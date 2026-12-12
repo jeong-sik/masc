@@ -4256,10 +4256,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(view.container.textContent).not.toContain('recovered append error')
   })
 
-  it('holds an ordinary retraction until a verified read reaches the journal revision', async () => {
+  it.each([false, true])('holds the retraction until recovery, reopen = %s', async (reopen) => {
     const keeper = 'journal-replay'
     const json = (data: unknown, status = 200) =>
       new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+    let release!: () => void
+    const delayed = new Promise<void>(resolve => { release = resolve })
     let revision = 4
     let writes = 0
     let reads = 0
@@ -4275,6 +4277,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }
       if (url.endsWith('/memory/retractions')) {
         writes += 1
+        await delayed
         const body = JSON.parse(String(init?.body))
         return json({
           ok: false, code: 'memory_unwritable', keeper, plan_id: body.plan_id, stopped_at_memory_id: 'fact-A',
@@ -4285,16 +4288,28 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return json({ keeper, compaction: absentCompaction, canonical_turns: { present: false },
         memory_digest: { present: false }, librarian_molt: {} })
     }))
-    const view = render(html`<${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
+    const open = () => render(html`<${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
+    let view = open()
     fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
     fireEvent.click(await view.findByRole('button', { name: 'Retract 선택' }))
     const submit = () => view.getByRole('button', { name: 'Fact 철회' }) as HTMLButtonElement
     fireEvent.click(submit())
+    await waitFor(() => expect(writes).toBe(1))
+    if (reopen) {
+      view.unmount()
+      view = open()
+      fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
+      expect((await view.findByRole('button', { name: 'Retract 선택' }) as HTMLButtonElement).disabled).toBe(true)
+      const tools = view.getByTestId('memory-tools-disclosure') as HTMLDetailsElement
+      tools.open = true
+      fireEvent(tools, new Event('toggle'))
+    }
+    release()
     const verify = await view.findByRole('button', { name: /저널 확인 후 일반 기억 다시 읽기/ }) as HTMLButtonElement
     expect(submit().disabled).toBe(true)
     expect(view.queryByText('Before recovery')).toBeNull()
     fireEvent.click(verify)
-    await waitFor(() => expect(reads).toBe(2))
+    await waitFor(() => expect(reads).toBe(reopen ? 3 : 2))
     await waitFor(() => expect(verify.disabled).toBe(false))
     expect(submit().disabled).toBe(true)
     revision = 5

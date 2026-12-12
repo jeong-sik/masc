@@ -13,7 +13,7 @@ import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
 import { signal } from '@preact/signals-react'
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
-import { pendingRecovery, recoveryMessage, recoveryRead, requireRecovery } from './keeper-retraction-recovery'
+import { pendingRecovery, recoveryMessage, recoveryRead, retractionInFlight, startRetraction } from './keeper-retraction-recovery'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
@@ -208,7 +208,9 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   const [retractFeedback, setRetractFeedback] = useState<MemoryActionState | null>(null)
 
   const actRequest = useRef<AbortController | null>(null)
-  const retractRequest = useRef<AbortController | null>(null)
+  const mounted = useRef(false)
+  const retracting = retractionInFlight(keeperName)
+  const joined = useRef(retracting)
 
   // The three reads start together. The promise ends when all have ended: the
   // refresh button waits on it.
@@ -220,6 +222,14 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     () => Promise.all([refreshFacts(), refreshJournal(), refreshCaptures(), ...(diveOpen ? [refreshInternals()] : [])]),
     [refreshFacts, refreshInternals, refreshJournal, refreshCaptures, diveOpen],
   )
+
+  // A re-opened tab can have read its rows while a detached POST was
+  // committing. Its original component cannot refresh this resource.
+  useEffect(() => {
+    if (!joined.current || retracting) return
+    joined.current = false
+    if (!recovery) void loadAll()
+  }, [retracting, recovery, loadAll])
 
   useEffect(() => {
     const epoch = currentSessionEpoch()
@@ -245,9 +255,12 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     return () => { active = false; offFrame(); offReconnect(); offResync() }
   }, [keeperName, loadAll])
 
-  useEffect(() => () => {
-    actRequest.current?.abort()
-    retractRequest.current?.abort()
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      actRequest.current?.abort()
+    }
   }, [])
 
   const graphFacts = useMemo(
@@ -349,7 +362,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   }, [recovery])
 
   const selectFactForRetract = useCallback((memoryId: string) => {
-    if (pendingRecovery(keeperName, 'ordinary')) return
+    if (pendingRecovery(keeperName, 'ordinary') || retractionInFlight(keeperName)) return
     setRetractId(memoryId)
     setRetractReason((prev) => prev || 'operator_cleanup')
     setToolsOpen(true)
@@ -405,6 +418,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
         <button
           type="button"
           className="btn-ghost btn-compact"
+          disabled=${retracting}
           onClick=${() => selectFactForRetract(r.memory_id)}
         >
           Retract 선택
@@ -415,7 +429,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
         `}
       `,
     },
-  ], [selectFactForRetract, openClaims, toggleClaim, factsRead.received, postcardSelection])
+  ], [selectFactForRetract, retracting, openClaims, toggleClaim, factsRead.received, postcardSelection])
 
   const sourceBoundColumns = useMemo<readonly DataTableColumn<SourceBoundMemoryFact>[]>(() => [
     { id: 'path', header: 'Source Path', width: '18rem', accessor: (r) => r.path, sortable: true },
@@ -477,13 +491,16 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     if (!recovery) return
     const result = await refreshFacts()
     if (result?.kind !== 'received' || result.data?.ordinary.state !== 'present') return
-    if (recoveryRead(keeperName, 'ordinary', recovery, result.data.ordinary.revision)) void refreshJournal()
+    const revision = result.data.ordinary.observedRevision
+    if (mounted.current && revision !== undefined && recoveryRead(keeperName, 'ordinary', recovery, revision)) {
+      void refreshJournal()
+    }
   }
 
   const handleRetract = async () => {
     const cur = authSession.peek()
     if (!canAccessKeeperPrivateContent(props.ownership, cur)) return
-    if (retractRequest.current || pendingRecovery(keeperName, 'ordinary')) return
+    if (retractionInFlight(keeperName) || pendingRecovery(keeperName, 'ordinary')) return
     const id = retractId.trim()
     const reason = retractReason.trim()
     if (!id || !reason) {
@@ -491,17 +508,17 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       return
     }
     const epoch = currentSessionEpoch()
-    const controller = new AbortController()
-    retractRequest.current = controller
+    const finish = startRetraction(keeperName, 'ordinary')
+    if (!finish) return
     setRetractFeedback({ kind: 'pending' })
-    const res = await postKeeperMemoryRetractions(keeperName, [{ memory_id: id, reason }], undefined, controller.signal)
-    if (controller.signal.aborted || !isEpochCurrent(epoch)) return
-    retractRequest.current = null
+    const res = await postKeeperMemoryRetractions(keeperName, [{ memory_id: id, reason }])
+    if (!finish(res.ok ? undefined : res.error.recovery) || !isEpochCurrent(epoch)) return
+    if (!mounted.current) {
+      if (!res.ok) pushShellToast(res.error.message, 'info')
+      return
+    }
     if (!res.ok) {
-      if (res.error.recovery) {
-        requireRecovery(keeperName, res.error.recovery)
-        return
-      }
+      if (res.error.recovery) return
       setRetractFeedback({ kind: 'error', text: res.error.message })
       return
     }
@@ -948,7 +965,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                 <button
                   type="button"
                   className="kp-btn-danger"
-                  disabled=${!!recovery || retractFeedback?.kind === 'pending'}
+                  disabled=${!!recovery || retracting || retractFeedback?.kind === 'pending'}
                   onClick=${() => void handleRetract()}
                 >
                   ${retractFeedback?.kind === 'pending'

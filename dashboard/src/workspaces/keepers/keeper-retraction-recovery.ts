@@ -46,11 +46,36 @@ export function recoveryMessage(receipt: RetractionRecovery): string {
 // The two forms have separate GETs. Refreshing one cannot make the other
 // form's cached selection current. Keep only the receipt, never the fact.
 type View = 'personal' | 'ordinary'
+
+// A POST belongs to the session, even if the submitting tab unmounts.
+// Claim synchronously, then install recovery evidence before releasing.
+const inFlight = signal<ReadonlyMap<string, symbol>>(new Map())
+
+export function retractionInFlight(keeper: string) {
+  return inFlight.value.has(keeper)
+}
+
+export function startRetraction(keeper: string, view: View) {
+  if (inFlight.peek().has(keeper) || pending[view].peek().has(keeper)) return null
+  const ticket = Symbol()
+  inFlight.value = new Map(inFlight.peek()).set(keeper, ticket)
+  return (receipt?: RetractionRecovery) => {
+    if (inFlight.peek().get(keeper) !== ticket) return false
+    if (receipt) requireRecovery(keeper, receipt)
+    const next = new Map(inFlight.peek())
+    if (next.get(keeper) !== ticket) return false
+    next.delete(keeper)
+    inFlight.value = next
+    return true
+  }
+}
+
 const pending = {
   personal: signal<ReadonlyMap<string, RetractionRecovery>>(new Map()),
   ordinary: signal<ReadonlyMap<string, RetractionRecovery>>(new Map()),
 }
 sessionEpoch.subscribe(() => {
+  inFlight.value = new Map()
   pending.personal.value = new Map()
   pending.ordinary.value = new Map()
 })

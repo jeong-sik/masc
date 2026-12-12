@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { bumpSessionEpoch } from '../../core/auth'
 import { classifyHttpError } from '../../core/transport'
 import {
-  pendingRecovery, readRetractionRecovery, recoveryRead, requireRecovery,
+  pendingRecovery, readRetractionRecovery, recoveryRead, requireRecovery, startRetraction, retractionInFlight,
 } from './keeper-retraction-recovery'
 
 const row = {
@@ -34,6 +34,22 @@ describe('Memory retraction recovery', () => {
     expect(decode(uncertain)).toEqual({ kind: 'append_unconfirmed' })
     expect(decode({ ...uncertain, revision: 5 })).toBeNull()
     expect(decode({ ...uncertain, effect_disposition: 'proven_post_effect' })).toBeNull()
+  })
+
+  it('keeps one writer request per Keeper across both forms and late completions', () => {
+    const finish = startRetraction('w', 'personal')!
+    expect(startRetraction('w', 'ordinary')).toBeNull()
+    expect(retractionInFlight('w')).toBe(true)
+    bumpSessionEpoch()
+    const newer = startRetraction('w', 'ordinary')!
+    expect(finish({ kind: 'append_unconfirmed' })).toBe(false)
+    expect(startRetraction('w', 'personal')).toBeNull()
+    const pending = { kind: 'snapshot_pending', revision: 5, commitSeq: 9 } as const
+    expect(newer(pending)).toBe(true)
+    expect(newer({ kind: 'append_unconfirmed' })).toBe(false)
+    expect(startRetraction('w', 'personal')).toBeNull()
+    expect(pendingRecovery('w', 'ordinary')).toBe(pending)
+    bumpSessionEpoch()
   })
 
   it('binds each explicit refresh to the Keeper, view, session and pending receipt', () => {

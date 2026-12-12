@@ -12,7 +12,7 @@
 import { signal, type Signal } from '@preact/signals-react'
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
-import { pendingRecovery, recoveryMessage, recoveryRead, requireRecovery } from './keeper-retraction-recovery'
+import { pendingRecovery, recoveryMessage, recoveryRead, retractionInFlight, startRetraction } from './keeper-retraction-recovery'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -101,15 +101,17 @@ export function KeeperPersonalMemory({ keeperName, ownership, initialPostcardId,
   const retract = async (id: string, reason: string) => {
     const cur = authSession.peek()
     if (!canAccessKeeperPrivateContent(ownership, cur)) return
-    if (retractions.peek().has(keeperName) || pendingRecovery(keeperName, 'personal')) return
+    if (retractions.peek().has(keeperName)) return
+    const finish = startRetraction(keeperName, 'personal')
+    if (!finish) return
 
     const identity = { id, keeperName, epoch: currentSessionEpoch() }
     publishRetraction({ kind: 'pending', identity })
     const res = await postKeeperMemoryRetractions(keeperName, [{ memory_id: id, reason }])
+    if (!finish(res.ok ? undefined : res.error.recovery)) return
     if (!isEpochCurrent(identity.epoch) || retractions.peek().get(keeperName)?.identity !== identity) return
 
     if (!res.ok && res.error.recovery) {
-      requireRecovery(keeperName, res.error.recovery)
       releaseRetraction(identity)
       if (!opened.current) pushShellToast(res.error.message, 'info')
       return
@@ -281,7 +283,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
   const facts = data?.present ? data.facts : []
   const revision = data?.present ? data.revision : null
   const writing = retraction?.kind === 'pending'
-  const locked = retraction !== null || recovery !== undefined
+  const locked = retraction !== null || recovery !== undefined || retractionInFlight(keeperName)
   const canSelect = read.received && !locked
   const postcard = canSelect ? facts.find(fact => fact.memory_id === postcardId) : null
   const onPostcardAccessLost = useCallback(() => {

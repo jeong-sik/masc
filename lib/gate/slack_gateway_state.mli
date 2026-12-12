@@ -100,7 +100,10 @@ type slack_event =
           (** The users the text mentions ({!Slack_mention.user_ids}), both
               [<@U…>] and [<@U…|label>]. *)
       ; mentions_bot : bool
-          (** [mentioned_user_ids] names the bot user id the decoder was given. *)
+          (** From {!decode_event}: [mentioned_user_ids] names the bot user
+              id it was given. A turn the gateway rebuilds from stored
+              attention carries the stored fact instead, which also counts
+              an [app_mention] for the same message. *)
       ; bot_id : string option  (** Set when the author is a bot/app — suppresses loop-prone turns. *)
       ; files : inbound_file list
       ; conversation : conversation_kind option

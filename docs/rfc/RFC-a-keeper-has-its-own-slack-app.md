@@ -253,7 +253,8 @@ type shared_state = {
 ### 3.3 게이트웨이는 앱마다 하나다
 
 - 공유 앱 토큰이 있으면 공유 앱 하나, 그리고 `Started` 인 앱마다 하나씩 `Server_slack_in_process_gateway.start ~app` 를 부른다. 앱마다 fiber 하나와 Socket Mode 연결 하나를 갖는다.
-- `start` 의 전역 준비(§2)를 나눈다. `set_slack_configured`(트리거 정책, `connector_trigger_params.ml:65`)는 앱마다 부르지 않고 서버가 한 번 부른다. 정책은 앱마다 다르지 않다(§4). 시작 오류, 준비 시각, workspace id, 연결 상태는 `slack_app` 을 키로 하는 앱 표로 옮긴다.
+- `start` 의 전역 준비(§2)를 나눈다. `set_slack_configured`(트리거 정책, `connector_trigger_params.ml:65`)는 앱마다 부르지 않고 서버가 한 번 부른다. 정책은 앱마다 다르지 않다(§4).
+- 시작 오류, 준비 시각, workspace id, 연결 상태는 `slack_app` 을 키로 하는 앱 표로 옮긴다.
 - §2 의 받는 쪽 다섯 자리는 Keeper 를 고르는 함수를 게이트웨이 인자로 받는다.
   - `Shared` 는 지금처럼 연결 행을 본다.
   - `Keeper_app` 은 늘 그 Keeper 를 돌려준다.

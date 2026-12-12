@@ -390,6 +390,101 @@ let test_identity_rejection_closes_and_drops_the_rest () =
     (state_of (S.create ~config:(cfg ())) rejected)
 
 (* ---------------------------------------------------------------- *)
+(* The app table: a hello's app id against the other apps            *)
+(* (RFC a-keeper-has-its-own-slack-app §3.3 steps 4–6)               *)
+(* ---------------------------------------------------------------- *)
+
+module Apps = Slack_apps
+
+let keeper name = Slack_app.Keeper_app { keeper_name = name }
+let bot app_id = { Slack_app.bot_user_id = "UBOT"; team_id = "T1"; bot_app_id = app_id }
+
+let entry_label name =
+  match Apps.keeper_app ~keeper_name:name with
+  | None -> "none"
+  | Some (Slack_app.Not_started _) -> "not started"
+  | Some (Slack_app.Started Slack_app.Verifying) -> "verifying"
+  | Some (Slack_app.Started (Slack_app.Open { connected = true; _ })) -> "open"
+  | Some (Slack_app.Started (Slack_app.Open { connected = false; _ })) -> "open, disconnected"
+  | Some (Slack_app.Started (Slack_app.Closed reason)) ->
+    "closed: " ^ Slack_app.close_reason_to_string reason
+
+let verdict_label = function
+  | Ok () -> "open"
+  | Error rejection -> "closed: " ^ Slack_app.close_reason_to_string (Slack_app.Identity rejection)
+
+let fresh_table names =
+  Apps.set_keeper_apps (List.map (fun name -> (name, Slack_app.Started Slack_app.Verifying)) names);
+  Apps.claim_shared_hello ~app_id:None
+
+let test_hello_checks_run_in_order () =
+  fresh_table [ "nameless"; "crossed" ];
+  check string "a Keeper app's hello without an app id closes it"
+    "closed: Slack's hello named no app id"
+    (verdict_label (Apps.claim_keeper_hello ~keeper_name:"nameless" ~bot:(bot "A1") ~app_id:None));
+  check string "an app-level token of another app closes it"
+    "closed: the app-level token and the bot token belong to different Slack apps"
+    (verdict_label
+       (Apps.claim_keeper_hello ~keeper_name:"crossed" ~bot:(bot "A1") ~app_id:(Some "A2")));
+  check string "and the table says so" (verdict_label (Error Slack_app.App_id_mismatch))
+    (entry_label "crossed")
+
+let test_two_keeper_apps_on_one_app_both_close () =
+  fresh_table [ "first"; "second" ];
+  check string "the first hello opens" "open"
+    (verdict_label (Apps.claim_keeper_hello ~keeper_name:"first" ~bot:(bot "A1") ~app_id:(Some "A1")));
+  check string "the second names the first"
+    (verdict_label (Error (Slack_app.Same_app_as (keeper "first"))))
+    (verdict_label
+       (Apps.claim_keeper_hello ~keeper_name:"second" ~bot:(bot "A1") ~app_id:(Some "A1")));
+  check string "and closes the first too"
+    (verdict_label (Error (Slack_app.Same_app_as (keeper "second"))))
+    (entry_label "first");
+  check bool "the first learns it on its next input" true
+    (Option.is_some (Apps.closed_by_other (keeper "first")));
+  check string "a later hello of the first stays closed"
+    (verdict_label (Error (Slack_app.Same_app_as (keeper "second"))))
+    (verdict_label (Apps.claim_keeper_hello ~keeper_name:"first" ~bot:(bot "A1") ~app_id:(Some "A1")))
+
+let test_a_keeper_app_on_the_shared_app_closes_alone () =
+  fresh_table [ "early"; "late" ];
+  Apps.claim_shared_hello ~app_id:(Some "S1");
+  check string "a Keeper app after the shared hello closes"
+    (verdict_label (Error (Slack_app.Same_app_as Slack_app.Shared)))
+    (verdict_label (Apps.claim_keeper_hello ~keeper_name:"late" ~bot:(bot "S1") ~app_id:(Some "S1")));
+  Apps.claim_shared_hello ~app_id:None;
+  check string "an app on another app id opens" "open"
+    (verdict_label (Apps.claim_keeper_hello ~keeper_name:"early" ~bot:(bot "E1") ~app_id:(Some "E1")));
+  Apps.claim_shared_hello ~app_id:(Some "E1");
+  check string "a later shared hello on the same app closes the Keeper app"
+    (verdict_label (Error (Slack_app.Same_app_as Slack_app.Shared)))
+    (entry_label "early");
+  check bool "the shared app is never closed by another" true
+    (Option.is_none (Apps.closed_by_other Slack_app.Shared))
+
+let test_a_keeper_app_follows_its_connection () =
+  fresh_table [ "follower" ];
+  let app = keeper "follower" in
+  check bool "a started app is the Keeper's own route" true
+    (Apps.keeper_route ~keeper_name:"follower" = Slack_app.Own_app);
+  check bool "a Keeper with no app file uses the shared rows" true
+    (Apps.keeper_route ~keeper_name:"nobody" = Slack_app.Shared_rows);
+  ignore (Apps.claim_keeper_hello ~keeper_name:"follower" ~bot:(bot "F1") ~app_id:(Some "F1"));
+  Apps.set_connection app S.Connected;
+  check string "open after hello" "open" (entry_label "follower");
+  Apps.set_connection app (S.Reconnect_pending { backoff_until_mono = 1.0; reason = "refresh" });
+  check string "stays open while reconnecting" "open, disconnected" (entry_label "follower");
+  let refused = Slack_app.Rejected (Slack_app.Http_status { code = 404; body = "" }) in
+  Apps.set_connection app (S.Failed refused);
+  check string "a failed connection closes it"
+    ("closed: " ^ Slack_app.close_reason_to_string refused)
+    (entry_label "follower");
+  Apps.set_connection app S.Connected;
+  check string "nothing reopens a closed app"
+    ("closed: " ^ Slack_app.close_reason_to_string refused)
+    (entry_label "follower")
+
+(* ---------------------------------------------------------------- *)
 (* parse_envelope / decode_event                                     *)
 (* ---------------------------------------------------------------- *)
 
@@ -1115,5 +1210,14 @@ let () =
     ; ( "same phase"
       , [ test_case "a new retry reason is the same phase" `Quick
             test_same_phase_ignores_retry_details
+        ] )
+    ; ( "app table"
+      , [ test_case "hello checks run in order" `Quick test_hello_checks_run_in_order
+        ; test_case "two Keeper apps on one app both close" `Quick
+            test_two_keeper_apps_on_one_app_both_close
+        ; test_case "a Keeper app on the shared app closes alone" `Quick
+            test_a_keeper_app_on_the_shared_app_closes_alone
+        ; test_case "a Keeper app follows its connection" `Quick
+            test_a_keeper_app_follows_its_connection
         ] )
     ]

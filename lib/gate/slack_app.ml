@@ -117,3 +117,28 @@ let close_reason_to_string = function
   | Identity (Same_app_as other) ->
     "the same Slack app is already open as " ^ app_to_string other
   | Identity Hello_without_app_id -> "Slack's hello named no app id"
+
+type token_kind = App_token | Bot_token
+
+type bot_identity = { bot_user_id : string; team_id : string; bot_app_id : string }
+
+type keeper_app_state =
+  | Verifying
+  | Open of { bot : bot_identity; connected : bool }
+  | Closed of close_reason
+
+type refusal =
+  | Invalid_file of string
+  | Missing_token of token_kind
+  | Same_token_as of t
+  | Rows_unreadable of Channel_gate_binding_store.binding_store_error
+
+type not_started =
+  | Rows_remain of { channels : string list; direct_messages : string list }
+  | Refused of refusal
+
+type keeper_app_entry =
+  | Not_started of not_started
+  | Started of keeper_app_state
+
+type keeper_route = Shared_rows | Own_app

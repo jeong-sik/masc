@@ -869,3 +869,295 @@ Theorem checked_successor bound first count past index :
   checked_end bound first count = Some past ->
   first <= index < past -> index + 1 <= bound.
 Proof. rewrite checked_end_exact. lia. Qed.
+
+(** Event-labelled traces for progress. The lane may be silent whenever
+    it likes. A speaking verdict is determined by the question at hand.
+    A single item too large for any slot belongs to the bottom model. *)
+Inductive event := Silence | Append (items : nat) | Speak (yes : bool).
+
+Definition enabled (admits : snapshot -> bool) b s :=
+  pending s <> [] /\ admits s = b /\ (b = false -> wider (question s) = true).
+
+Definition scheduled pad admits s ev t :=
+  match ev with
+  | Silence => t = s
+  | Append h => 0 < pad + h /\ t = arrive s h
+  | Speak b => enabled admits b s /\
+       if b then t = accept pad s else t = reject pad s
+  end.
+
+Lemma scheduled_action pad admits s ev t :
+  scheduled pad admits s ev t -> action pad s t.
+Proof.
+  destruct ev as [|h|[|]]; cbn [scheduled enabled].
+  - intros ->. constructor.
+  - intros [P ->]. now apply Add.
+  - intros [[N _] ->]. now apply Answer.
+  - intros [[N [_ R]] ->]. apply Refuse; auto.
+Qed.
+
+Theorem silence_changes_nothing pad admits s t :
+  scheduled pad admits s Silence t ->
+  remembered t = remembered s /\ next (remembered t) = next (remembered s).
+Proof. intros ->. auto. Qed.
+
+Definition ghost_step g s ev :=
+  match ev with
+  | Silence | Append _ => g
+  | Speak true => reference_commit g (bill (next g) (pending s))
+  | Speak false => reference_push g (next g) (offer (next g) (pending s))
+  end.
+
+Theorem memory_is_reference pad admits s ev t g :
+  safe pad s -> scheduled pad admits s ev t -> g = remembered s ->
+  ghost_step g s ev = remembered t.
+Proof.
+  intros [[ [O _] _] _] S ->. destruct ev as [|h|[|]]; cbn [scheduled enabled] in S.
+  - subst. reflexivity.
+  - destruct S as [_ ->]. reflexivity.
+  - destruct S as [[N _] ->]. cbn [ghost_step accept remembered].
+    destruct (pending s) as [|x xs]; [contradiction|].
+    symmetry. apply reference_payment. now apply next_positive.
+  - destruct S as [[_ [_ W]] ->]. symmetry. apply reference_refusal. auto.
+Qed.
+
+Lemma mass_shown pad w xs : mass pad (shown w xs) <= mass pad xs.
+Proof.
+  destruct w as [|n|n]; [auto| |].
+  - cbn [shown]. pose proof (mass_app pad (firstn n xs) (skipn n xs)).
+    rewrite firstn_skipn in H. lia.
+  - destruct xs; cbn; lia.
+Qed.
+
+Definition rank pad s :=
+  let n := mass pad (pending s) in n*n + amount pad s.
+
+Theorem spoken_descent pad admits s t b :
+  safe pad s -> scheduled pad admits s (Speak b) t ->
+  rank pad t < rank pad s.
+Proof.
+  intros [[ [O _] _] [C _]] [[N [_ K0]] H].
+  destruct b.
+  - subst t. pose proof (@payment_progress pad _ _ (next_positive O) N C) as [_ [L _]].
+    assert (K : amount pad (accept pad s) <= mass pad (pending (accept pad s))) by
+      (apply mass_shown).
+    unfold rank. cbn [pending accept] in *. nia.
+  - subst t. pose proof (K0 eq_refl) as W. unfold rank, amount.
+    cbn [reject pending remembered]. unfold question in *.
+    rewrite (@immediate_half _ _ W (@offer_fits (next (remembered s)) _ N)).
+    pose proof (@strictly_shorter pad _ _ [] C W) as V. rewrite app_nil_r in V. lia.
+Qed.
+
+(** Weak fairness is separate for Answer and Refuse. After any prefix
+    each becomes disabled or occurs. A refusal is enabled only when the
+    current question is too wide for the lane. *)
+Definition weak_fair (admits : snapshot -> bool) (run : nat -> snapshot)
+           (events : nat -> event) b :=
+  forall i, exists j, i <= j /\
+    (~ enabled admits b (run j) \/ events j = Speak b).
+
+Definition after_last (times : list nat) := S (fold_right Nat.max 0 times).
+Lemma arrival_before times i : In i times -> i < after_last times.
+Proof.
+  unfold after_last. induction times as [|x xs IH]; [contradiction|].
+  cbn [fold_right]. intros [->|J]; [lia|specialize (IH J); lia].
+Qed.
+
+Section Drain.
+Variable pad : nat.
+Variable admits : snapshot -> bool.
+Variable run : nat -> snapshot.
+Variable events : nat -> event.
+Variable times : list nat.
+Hypothesis Init : history pad (run 0).
+Hypothesis Legal : forall i, scheduled pad admits (run i) (events i) (run (S i)).
+Hypothesis Limited : forall i h, events i = Append h -> In i times.
+Hypothesis Single_fits :
+  forall s, safe pad s -> pending s <> [] -> wider (question s) = false -> admits s = true.
+Hypothesis WFanswer : weak_fair admits run events true.
+Hypothesis WFrefuse : weak_fair admits run events false.
+
+Lemma reachable_at i : history pad (run i).
+Proof.
+  induction i; [exact Init|].
+  eapply Next; [exact IHi|exact (@scheduled_action pad admits _ (events i) _ (Legal i))].
+Qed.
+
+Theorem reference_trace i (ghost : nat -> memory) :
+  ghost 0 = remembered (run 0) ->
+  (forall j, ghost (S j) = ghost_step (ghost j) (run j) (events j)) ->
+  ghost i = remembered (run i).
+Proof.
+  intros E T. induction i; [exact E|].
+  rewrite T. exact (@memory_is_reference pad admits _ (events i) _ _ (all_safe (reachable_at i)) (Legal i) IHi).
+Qed.
+
+Lemma stable_or_descends i j :
+  after_last times <= i -> i <= j ->
+  run j = run i \/ rank pad (run j) < rank pad (run i).
+Proof.
+  intros B L. induction L; [auto|].
+  pose proof (Legal m) as D.
+  destruct (events m) as [|h|b] eqn:E.
+  - cbn [scheduled] in D. now rewrite D.
+  - pose proof (@arrival_before times m (@Limited m h E)). lia.
+  - pose proof (@spoken_descent pad admits _ _ b (all_safe (reachable_at m)) D) as V.
+    right. destruct IHL as [K|K]; [rewrite K in V|]; lia.
+Qed.
+
+Lemma enabled_verdict i :
+  pending (run i) <> [] -> enabled admits (admits (run i)) (run i).
+Proof.
+  intros N. split; [assumption|]. split; [auto|]. intros R.
+  destruct (wider (question (run i))) eqn:W; [auto|].
+  pose proof (@Single_fits _ (all_safe (reachable_at i)) N W). congruence.
+Qed.
+
+Lemma next_descent i :
+  after_last times <= i -> pending (run i) <> [] ->
+  exists j, i <= j /\ rank pad (run j) < rank pad (run i).
+Proof.
+  intros B N.
+  assert (Fair : weak_fair admits run events (admits (run i)))
+    by (destruct (admits (run i)); assumption).
+  destruct (Fair i) as [j [L A]].
+  destruct (@stable_or_descends i j B L) as [E|D]; [|eauto].
+  destruct A as [Q|R].
+  - exfalso. apply Q. rewrite E. now apply enabled_verdict.
+  - pose proof (Legal j) as U. rewrite R in U.
+    pose proof (@spoken_descent pad admits _ _ (admits (run i)) (all_safe (reachable_at j)) U) as D.
+    exists (S j). rewrite E in D. split; [lia|exact D].
+Qed.
+
+Theorem drains :
+  exists i, forall j, i <= j -> pending (run j) = [].
+Proof.
+  assert (D : forall n i, after_last times <= i -> rank pad (run i) = n ->
+              exists k, after_last times <= k /\ pending (run k) = []).
+  { intro n. induction n using lt_wf_ind. intros i B E.
+    destruct (pending (run i)) eqn:P; [eauto|].
+    destruct (@next_descent i B ltac:(rewrite P; discriminate)) as [j [L V]].
+    exact (H _ ltac:(rewrite <- E; exact V) j ltac:(lia) eq_refl). }
+  destruct (D _ (after_last times) (Nat.le_refl _) eq_refl) as [k [L P]].
+  exists k. intros j K. destruct (@stable_or_descends k j L K) as [E|D0]; [now rewrite E|].
+  unfold rank, amount in D0. rewrite P in D0.
+  destruct (next (remembered (run k))); cbn in D0; try rewrite firstn_nil in D0; cbn in D0; lia.
+Qed.
+End Drain.
+
+(** Instantiate the fixed lane from the original model. Item indices
+    start at [position] and traverse all exposed spans in order.
+    No uniformity or monotonicity of item weights is required. *)
+Fixpoint cost (weight : nat -> nat) first n :=
+  match n with
+  | 0 => 0
+  | S k => weight first + cost weight (S first) k
+  end.
+
+Definition within_capacity weight capacity s :=
+  cost weight (position s) (amount 0 s) <=? capacity.
+
+Lemma one_or_less pad s :
+  safe pad s -> pending s <> [] -> wider (question s) = false ->
+  amount 0 s <= 1.
+Proof.
+  intros [[[O _] _] _] N W. unfold amount, question in *.
+  destruct (pending s) as [|h rest]; [contradiction|].
+  pose proof (@valid_units h rest _ (next_positive O)) as U.
+  pose proof (breadth_exact (offer (next (remembered s)) (h :: rest))) as B.
+  rewrite W in B. assert (K : units (offer (next (remembered s)) (h :: rest)) = 1)
+    by (destruct B as [_ B]; destruct (le_dec 2 (units (offer (next (remembered s)) (h :: rest))));
+        [exfalso; specialize (B (or_introl l)); discriminate|lia]).
+  rewrite (proj1 (@shown_single _ _ _ K)). cbn [mass].
+  destruct B as [_ B]. destruct (le_dec 2 (head_items (offer (next (remembered s)) (h :: rest)))).
+  - specialize (B (or_intror (conj K l))). discriminate.
+  - lia.
+Qed.
+
+Theorem capacity_drains weight capacity run events times :
+  (forall i, weight i <= capacity) ->
+  history 0 (run 0) ->
+  (forall i, scheduled 0 (within_capacity weight capacity)
+       (run i) (events i) (run (S i))) ->
+  (forall i h, events i = Append h -> In i times) ->
+  weak_fair (within_capacity weight capacity) run events true ->
+  weak_fair (within_capacity weight capacity) run events false ->
+  exists i, forall j, i <= j -> pending (run j) = [].
+Proof.
+  intros W I L A Y R. refine (@drains 0 _ run events times I L A _ Y R).
+  intros s H N B. unfold within_capacity. apply Nat.leb_le.
+  pose proof (one_or_less H N B) as K. specialize (W (position s)).
+  destruct (amount 0 s) as [|[|n]]; cbn; lia.
+Qed.
+
+(** Concrete positive and negative controls. The first two refusals
+    reach both levels. After two items are committed, the remainder
+    still exceeds capacity. Matching on remaining alone or forgetting
+    the whole stack would both lose that boundary. *)
+Definition example_start := State [5;2] empty 0 [].
+Definition two_levels := reject 0 (reject 0 example_start).
+Definition partly_paid := accept 0 two_levels.
+Definition small_lane := within_capacity (fun _ => 1) 2.
+
+Theorem reaches_both_levels :
+  history 0 two_levels /\
+  unit_ranges (remembered two_levels) = [Range 1 1; Range 2 2] /\
+  item_ranges (remembered two_levels) = [Range 5 5] /\
+  scheduled 0 small_lane example_start (Speak false) (reject 0 example_start) /\
+  scheduled 0 small_lane (reject 0 example_start) (Speak false) two_levels /\
+  scheduled 0 small_lane two_levels (Speak true) partly_paid.
+Proof.
+  split.
+  - apply (@Next 0 (reject 0 example_start)); [|apply Refuse; [discriminate|reflexivity]].
+    apply (@Next 0 example_start); [apply Initial; repeat constructor|apply Refuse; [discriminate|reflexivity]].
+  - vm_compute. intuition discriminate.
+Qed.
+
+Theorem remembered_tail :
+  history 0 partly_paid /\
+  head_items (question partly_paid) = 3 /\
+  In (Range 5 3) (item_ranges (remembered partly_paid)) /\
+  next (remembered (reject 0 partly_paid)) = Items 1 /\
+  In (Range 1 1) (unit_ranges (remembered partly_paid)) /\
+  units (offer (next empty) (pending partly_paid)) > 1 /\
+  ~ scheduled 0 small_lane partly_paid Silence (reject 0 partly_paid).
+Proof.
+  split.
+  - eapply Next; [exact (proj1 reaches_both_levels)|apply Answer; discriminate].
+  - vm_compute. intuition (discriminate || lia).
+Qed.
+
+Definition skip_when_remaining s :=
+  match item_ranges (remembered s) with
+  | e :: _ => Nat.eqb (remaining e) (head_items (question s))
+  | [] => false
+  end.
+
+Inductive broken_reply (forget : bool) : snapshot -> snapshot -> Prop :=
+  | Stuck s : small_lane s = false -> wider (question s) = true ->
+      forget || skip_when_remaining s = true -> broken_reply forget s s.
+
+Theorem wrong_push_never_drains :
+  forall forget, exists run : nat -> snapshot,
+    history 0 (run 0) /\
+    (forall i, broken_reply forget (run i) (run (S i))) /\
+    (forall i, pending (run i) <> []) /\
+    (forall i, amount 0 (run i) = amount 0 (run (S i))).
+Proof.
+  intros [|].
+  - exists (fun _ => example_start). split.
+    + constructor. repeat constructor.
+    + split; [intros; apply Stuck; reflexivity|]. split; intros; discriminate || reflexivity.
+  - exists (fun _ => partly_paid). split; [exact (proj1 remembered_tail)|].
+    split; [intros; apply Stuck; reflexivity|]. split; intros; discriminate || reflexivity.
+Qed.
+
+Theorem sparse_spans :
+  let first := State [1;0] empty 0 [] in
+  let second := reject 1 first in
+  history 1 second /\ amount 0 first = amount 0 second /\ amount 1 second < amount 1 first.
+Proof.
+  split.
+  - apply (@Next 1 (State [1;0] empty 0 [])); [apply Initial; repeat constructor|apply Refuse; [discriminate|reflexivity]].
+  - vm_compute. split; [reflexivity|lia].
+Qed.

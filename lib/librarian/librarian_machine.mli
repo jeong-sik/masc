@@ -48,8 +48,8 @@
     msg.no, msg.res                   Ask_ended's ask and result
     v}
 
-    The narrowing's own rules are [specs/bug-models/LibrarianWidth.tla]'s;
-    {!Librarian_width} names them.
+    {!Librarian_width} applies the narrowing rules extracted from
+    [proofs/librarian_width/LibrarianWidthLaws.v].
 
     The model's results map to {!Librarian_read_result.t}: ["answer"] is
     [Answered], ["nothing"] [Nothing_to_ask], ["missing"] [Nothing_readable],

@@ -26,6 +26,12 @@ val first_message : t -> int
     so [checkpoint]'s messages are again the ones after it. *)
 val with_checkpoint : t -> Agent_core.Checkpoint.t -> t
 
+(** [t] as a save stored [stored] with the plan's [written] proof
+    ({!Keeper_checkpoint_store.Saved}). A tail keeps its base, and its proof
+    becomes the save's, so a recovery copy's new message values are proven. *)
+val as_saved :
+  t -> Agent_core.Checkpoint.t -> Agent_core.Checkpoint_objects.proof -> t
+
 (** Save the history in one locked transaction: [Full] with
     {!Keeper_checkpoint_store.save_agent_core_for_keeper}, [Tail] with
     {!Keeper_checkpoint_store.save_agent_core_tail_for_keeper}, which keeps

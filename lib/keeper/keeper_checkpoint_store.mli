@@ -112,6 +112,10 @@ type save_agent_core_outcome =
       ; head_digest : Agent_core.Checkpoint_objects.digest
         (** SHA-256 of the exact head bytes written, including the bundle
             references and message counts. *)
+      ; written : Agent_core.Checkpoint_objects.proof
+        (** The plan's proof of the written head for [checkpoint]'s
+            messages. A tail save's has the tail's base and holds the
+            stored messages, also a recovery copy's ({!tail_as_saved}). *)
       }
   | Stale_noop of { incoming_turn_count : int; known_turn_count : int }
 
@@ -195,6 +199,12 @@ type tail = private
 
 (** [tail] with [checkpoint] in place of its checkpoint, at the same base. *)
 val tail_with_checkpoint : tail -> Agent_core.Checkpoint.t -> tail
+
+(** [tail] as its save stored it: the stored checkpoint, which can be a
+    recovery copy with new message values, and the save's written proof
+    ({!Saved}'s [written]), which holds those messages at the tail's base. *)
+val tail_as_saved :
+  tail -> Agent_core.Checkpoint.t -> Agent_core.Checkpoint_objects.proof -> tail
 
 (** {!save_agent_core_for_keeper} for a tail [keeper_name]'s turn read with
     {!load_agent_core_tail_for_save}. The save is planned onto the stored
@@ -619,7 +629,9 @@ val tail_reference_error_to_string : tail_reference_error -> string
     the proofs the store keeps, which by then can be gone or another read's:
     without the read's proof a tail would be digested as a history of the
     tail alone. Only the messages after the proven ones are encoded, or the
-    tail's when this build has not confirmed the proof; nothing is read. *)
+    tail's when this build has not confirmed the proof; nothing is read. A
+    tail read past message 0 that holds no message has a proof that covers
+    no checkpoint, so it never gets a reference ([Tail_not_proven]). *)
 val exact_snapshot_of_tail :
   expected_session_id:Keeper_id.Trace_id.t ->
   tail ->

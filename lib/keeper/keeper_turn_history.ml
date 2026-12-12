@@ -15,6 +15,11 @@ let with_checkpoint t checkpoint =
   | Full _ -> Full checkpoint
   | Tail tail -> Tail (Keeper_checkpoint_store.tail_with_checkpoint tail checkpoint)
 
+let as_saved t stored written =
+  match t with
+  | Full _ -> Full stored
+  | Tail tail -> Tail (Keeper_checkpoint_store.tail_as_saved tail stored written)
+
 let save ~keeper_name ~session_dir ~history_retained ~boundary = function
   | Full checkpoint ->
     Keeper_checkpoint_store.save_agent_core_for_keeper ~keeper_name ~session_dir

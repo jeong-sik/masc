@@ -408,14 +408,54 @@ let tail_snapshot tail =
 
 let tail_reference tail = (Store.exact_tail_snapshot_reference (tail_snapshot tail)).sha256
 
-(* The store keeps no proof of the tail by the time the turn names it. The
-   tail's reference still names the whole stored history: as read, and with
-   the turn's messages, the history its save then writes. *)
-let test_a_tail_reference_names_the_whole_history_from_its_own_proof () =
+(* The tail's save stores a recovery copy whose messages are new values,
+   which the tail's read proof does not hold. The tail as saved, proven by
+   the save's written proof, names the history the files hold. *)
+let test_a_tail_saved_as_its_recovery_copy_is_named_by_its_save () =
   with_session (fun session_dir ->
     save_turns ~session_dir 5;
     let tail = load_tail ~session_dir ~from:6 in
-    Store.forget_turn_proofs ~session_root:(Filename.dirname session_dir) ~keeper_name:keeper;
+    let call =
+      Agent_core.Types.
+        { origin = Llm_provider.Types.Conversation
+        ; role = Assistant
+        ; content =
+            [ ToolUse
+                { id = "call-1"
+                ; name = "Execute"
+                ; input = `Assoc [ ("cmd", `String "a"); ("cmd", `String "b") ]
+                }
+            ]
+        ; name = None
+        ; tool_call_id = None
+        ; metadata = []
+        }
+    in
+    let next = with_messages tail [ message Agent_core.Types.User "run it"; call ] in
+    match save_tail ~session_dir next with
+    | Ok (Store.Saved { checkpoint = stored; written; _ }) ->
+      (match Store.exact_snapshot_of_tail ~expected_session_id:(expected_session_id ())
+               (Store.tail_with_checkpoint tail stored) with
+       | Error Store.Tail_not_proven -> ()
+       | Error error -> failf "the copy under the read proof: %s" (Store.tail_reference_error_to_string error)
+       | Ok (_ : Store.exact_tail_snapshot) -> fail "the read proof held the copy's new messages");
+      check string "the tail as saved" (whole_reference ~session_dir)
+        (tail_reference (Store.tail_as_saved tail stored written))
+    | other -> failf "the tail's save was %s" (outcome_to_string other))
+
+(* The store kept no proof when the tail was read and keeps none by the time
+   the turn names it. The tail's reference still names the whole stored
+   history: as read, and with the turn's messages, the history its save then
+   writes. *)
+let test_a_tail_reference_names_the_whole_history_from_its_own_proof () =
+  with_session (fun session_dir ->
+    save_turns ~session_dir 5;
+    let forget () = Store.forget_turn_proofs ~session_root:(Filename.dirname session_dir) ~keeper_name:keeper in
+    (* Read with no proof kept, the tail's proof is over the stored bytes
+       until its first reference confirms it. *)
+    forget ();
+    let tail = load_tail ~session_dir ~from:6 in
+    forget ();
     check string "the tail as read" (whole_reference ~session_dir) (tail_reference tail);
     let next = with_turn tail "turn 5" in
     let reference = tail_reference next in
@@ -563,7 +603,9 @@ let () =
         ; test_case "a tail retained or persisted holds the whole history" `Quick
             test_a_tail_retained_or_persisted_holds_the_whole_history
         ; test_case "a tail off its read or its base is refused" `Quick
-            test_a_tail_off_its_read_or_its_base_is_refused ] )
+            test_a_tail_off_its_read_or_its_base_is_refused
+        ; test_case "a tail saved as its recovery copy is named by its save" `Quick
+            test_a_tail_saved_as_its_recovery_copy_is_named_by_its_save ] )
     ; ( "saving a tail"
       , [ test_case "a tail saved onto its head keeps the messages before it" `Quick
             test_a_tail_saved_onto_its_head_keeps_the_messages_before_it

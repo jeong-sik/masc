@@ -16,6 +16,10 @@ type tail =
 
 let tail_with_checkpoint (tail : tail) checkpoint = { tail with checkpoint }
 
+(* A tail save plans after or onto the tail's base, so its written proof has
+   that base and holds the stored messages. *)
+let tail_as_saved (tail : tail) checkpoint written = { tail with checkpoint; proof = written }
+
 (* What a read is for decides what it returns: a checkpoint, or a tail with
    its proof. *)
 type _ read_use =

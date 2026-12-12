@@ -56,6 +56,12 @@ type tail = private
 (** [tail] with [checkpoint] in place of its checkpoint, at the same base. *)
 val tail_with_checkpoint : tail -> Agent_core.Checkpoint.t -> tail
 
+(** [tail] as its save stored it: the stored checkpoint, which can be a
+    recovery copy with new message values, and the save's written proof
+    ({!Saved}'s [written]), which holds those messages at the tail's base. *)
+val tail_as_saved :
+  tail -> Agent_core.Checkpoint.t -> Agent_core.Checkpoint_objects.proof -> tail
+
 val load_agent_core_tail_for_save :
   keeper_name:string ->
   session_dir:string ->

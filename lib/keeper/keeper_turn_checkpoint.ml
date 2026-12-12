@@ -87,6 +87,7 @@ let observe_stop_reason t hooks =
     ~outer:{ Agent_core.Hooks.empty with after_turn = Some after_turn } ~inner:hooks
 
 let history_of t checkpoint = Keeper_turn_history.with_checkpoint t.history checkpoint
+let history_as_saved t stored written = Keeper_turn_history.as_saved t.history stored written
 
 let write t ~boundary ~stage_label checkpoint =
   let started_at = Time_compat.now () in

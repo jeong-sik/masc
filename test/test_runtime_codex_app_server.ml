@@ -7830,7 +7830,7 @@ let assert_production_keeper_result result =
   check bool "production measured observation" true
     (Option.is_some result.runtime_observation);
   check bool "official client does not fabricate AGENT_CORE checkpoint" true
-    (Option.is_none result.checkpoint)
+    (Option.is_none result.history)
 ;;
 
 (* The same turn in the turn log, written beside the boundary line: the log's

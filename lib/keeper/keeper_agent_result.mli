@@ -58,10 +58,10 @@ type run_result =
   ; history : Keeper_turn_history.t option
       (** The Agent Core checkpoint the closing save stored, as the turn's
           history: a tail turn's holds only the messages from its base on,
-          with the read proof its reference is made from. *)
+          with the closing save's written proof its reference is made from. *)
   ; cooperative_boundary : Agent_core.Agent.Advanced.tool_boundary option
       (** Exact SDK yield witness retained through finalization. This can be
-          present when [checkpoint] is absent (for example a stale save no-op);
+          present when [history] is absent (for example a stale save no-op);
           it does not claim that finalization published checkpoint bytes. *)
   ; trace_ref : Agent_core.Raw_trace.run_ref option
   ; run_validation : Agent_core.Raw_trace.run_validation option

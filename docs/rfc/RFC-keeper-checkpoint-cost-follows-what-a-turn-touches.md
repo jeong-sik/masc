@@ -357,7 +357,7 @@ Keeper_turn_history.t =
 찾은 것 넷. 첫째는 지금도 비용이 들고, 나머지는 설계를 묶는다.
 
 - 입력 checkpoint producer 는 입력 참조가 있는 trace 의 매 턴에 retained head 를 전부 decode 하고 `is_prefix` 로 견준다(`keeper_input_checkpoint_producer.ml:37-66`). 참조 행은 지워지지 않는다. 운영에서 참조를 든 Keeper 는 20명이고 모두 지금 세션을 가리킨다. 이력은 모두 작다(최대 메시지 2,268개). 그래서 지금 비용은 작다.
-- retained 저장(`retain_exact_snapshot`)은 값 전체를 계획한다(`keeper_checkpoint_store_retained.ml:254-277`). 입력 대기 publish, Gate suspend, direct defer 가 이 길을 쓴다. 꼬리를 넘기면 둘로 갈린다.
+- retained 저장(`retain_exact_snapshot`)은 값 전체를 계획한다(`retain_exact_snapshot_with`). 입력 대기 publish, Gate suspend, direct defer 가 이 길을 쓴다. 꼬리를 넘기면 둘로 갈린다.
   - 꼬리를 덮는 증명이 있으면 참조가 전체 digest 라 `Candidate_content_mismatch` 로 거절된다.
   - 증명이 없으면(읽는 사이 파일이 바뀐 꼬리 읽기, 또는 전체 로드·저장이 꼬리의 증명을 바꾼 뒤) 참조와 계획이 모두 꼬리만의 digest 라 꼬리만 든 retained head 가 조용히 설치된다.
   - 그래서 S3d3b 에서 꼬리 읽기는 자기 증명을 든다. 참조는 그 증명으로만 만든다(`exact_snapshot_of_tail`).

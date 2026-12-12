@@ -242,7 +242,9 @@ let%test "byte scan preserves the scalar decoder's first repair at every offset"
       if first = String.length s then s else rewrite_from ~replace_controls:true s first
     in
     let actual = sanitize s in
-    String.equal actual expected && (first <> String.length s || actual == s)
+    scan s 0 (String.length s) = first
+    && String.equal actual expected
+    && (first <> String.length s || actual == s)
   in
   let rec position i =
     if i = 16 then true

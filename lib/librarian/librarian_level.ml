@@ -75,11 +75,9 @@ let running (t : Machine.t) ~unread ~request_behind =
      on. A write since then, or another lane value, is another question, so
      the old verdict is off. *)
   let e4 =
-    unread
-    &&
     match t.last_read with
     | Some (Refused_not_all_sized { basis; lane; slots = _ }) ->
-      snapshot_held_now t basis && lane_value_held_now t lane
+      Librarian_bottom_laws.e4 unread (snapshot_held_now t basis) (lane_value_held_now t lane)
     | Some (Committed | Lane _ | Input_fault _ | Ask_failed _) | None -> false
   in
   let e5 =

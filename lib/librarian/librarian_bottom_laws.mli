@@ -1,4 +1,6 @@
 
+val negb : bool -> bool
+
 val option_map : ('a1 -> 'a2) -> 'a1 option -> 'a2 option
 
 val fst : ('a1 * 'a2) -> 'a1
@@ -86,3 +88,24 @@ val retain : ('a1 -> 'a1 -> bool) -> ('a1, 'a2) facts -> ('a1 * 'a2) -> bool
 val learn :
   ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> ('a1, 'a2, 'a3) memory ->
   which -> 'a3 -> ('a1, 'a2) votes -> ('a1, 'a2, 'a3) memory
+
+type action =
+| Ask_again
+| Start_alone
+| Skip_size
+| Stop_sized
+| Rest_unsized
+| Rest_silent
+
+val choose : which -> bool -> bool -> judgment -> action
+
+val consistent : which -> which -> which -> bool -> bool
+
+val select :
+  ('a1 -> 'a1 -> bool) -> 'a1 list -> ('a1 * 'a2) list -> ('a1 * 'a2) list
+
+val e4 : bool -> bool -> bool -> bool
+
+val decision :
+  ('a1 -> 'a1 -> bool) -> ('a2 -> bool) -> which -> bool -> bool -> bool ->
+  'a1 list -> ('a1, 'a2) votes -> action

@@ -1,4 +1,10 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
 (** val option_map : ('a1 -> 'a2) -> 'a1 option -> 'a2 option **)
 
 let option_map f = function
@@ -226,3 +232,60 @@ let learn eq_key same m w q rows =
    | _ :: _ ->
      put m w (Some (q,
        (app fresh (filter (retain eq_key fresh) (known same m w q))))))
+
+type action =
+| Ask_again
+| Start_alone
+| Skip_size
+| Stop_sized
+| Rest_unsized
+| Rest_silent
+
+(** val choose : which -> bool -> bool -> judgment -> action **)
+
+let choose w current replaced j =
+  if (||) (negb current) replaced
+  then Ask_again
+  else (match j with
+        | All_inputs ->
+          (match w with
+           | With_memory -> Start_alone
+           | Alone -> Skip_size)
+        | Every_size -> Stop_sized
+        | Bare_left -> Rest_unsized
+        | Silent_left -> Rest_silent)
+
+(** val consistent : which -> which -> which -> bool -> bool **)
+
+let consistent outstanding reported shown one =
+  match outstanding with
+  | With_memory ->
+    (match reported with
+     | With_memory -> (match shown with
+                       | With_memory -> true
+                       | Alone -> false)
+     | Alone -> false)
+  | Alone ->
+    (match reported with
+     | With_memory -> false
+     | Alone -> (match shown with
+                 | With_memory -> false
+                 | Alone -> one))
+
+(** val select :
+    ('a1 -> 'a1 -> bool) -> 'a1 list -> ('a1 * 'a2) list -> ('a1 * 'a2) list **)
+
+let select eq_key keys rows =
+  filter (fun p -> existsb (eq_key (fst p)) keys) rows
+
+(** val e4 : bool -> bool -> bool -> bool **)
+
+let e4 unread current same_lane =
+  (&&) ((&&) unread current) same_lane
+
+(** val decision :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> bool) -> which -> bool -> bool -> bool ->
+    'a1 list -> ('a1, 'a2) votes -> action **)
+
+let decision eq_key input w current replaced unadmitted keys rows =
+  choose w current replaced (judge eq_key input unadmitted keys rows)

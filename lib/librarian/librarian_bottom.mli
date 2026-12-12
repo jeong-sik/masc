@@ -21,7 +21,7 @@
     [proofs/librarian_bottom/LibrarianBottomLaws.v]. *)
 
 (** Which of the head item's two questions. *)
-type which =
+type which = Librarian_bottom_laws.which =
   | With_memory (** The head item with Memory and the working state. *)
   | Alone (** The head item and nothing else ([Read_item_alone]). *)
 
@@ -72,3 +72,14 @@ val silent
   :  Librarian_memory_lane.t
   -> (Librarian_memory_lane.slot_key * Librarian_slot_outcome.unanswered) list
   -> bool
+
+(** The result of judging a one-item ask. A stale snapshot or a changed
+    lane with no overlap calls for a new range. Only a unanimous input
+    refusal can advance to the item alone or skip it. *)
+val decide
+  :  which
+  -> current:bool
+  -> replaced:bool
+  -> Librarian_memory_lane.t
+  -> (Librarian_memory_lane.slot_key * Librarian_slot_outcome.unanswered) list
+  -> Librarian_bottom_laws.action

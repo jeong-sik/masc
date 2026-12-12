@@ -105,9 +105,8 @@ export function KeeperSection(props: KeeperSectionProps) {
         ${item.taskSummaryText !== null && html`
           <span className="ln-spot-task mono">${item.taskSummaryText}</span>
         `}
-        ${item.lastWordsText !== null
-          ? html`<span className="ln-tail"><span>${item.lastWordsText}</span></span>`
-          : item.noteText !== null && html`<span className="ln-spot-note">${item.noteText}</span>`}
+        ${item.lastWordsText !== null && html`<span className="ln-tail"><span>${item.lastWordsText}</span></span>`}
+        ${item.noteText !== null && html`<span className="ln-spot-note">${item.noteText}</span>`}
       </div>
 
       <div className="ln-spot-foot">

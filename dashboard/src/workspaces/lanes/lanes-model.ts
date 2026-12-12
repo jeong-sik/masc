@@ -11,7 +11,7 @@
 import type { Observed } from '../../core/resource-cache'
 import { keeperGroupName } from '../../lib/keeper-group'
 import { isKeeperPathResting } from '../keepers/keepers-api'
-import { isWaitingUnavailable, startReasonLabel, waitingCountParts, waitingHoldingCount } from '../keepers/turn-context'
+import { isWaitingUnavailable, startReasonLabel, waitingBreakdown } from '../keepers/turn-context'
 import { listedOpenWork, turnDoing, TURN_RUNNING_PHRASE, type TurnDoing } from '../keepers/turn-doing'
 import { openActivityReachLabel } from '../keepers/turn-open-work'
 import type { KeeperRosterItem } from '../keepers/types'
@@ -93,7 +93,7 @@ export interface SpotlightActor {
   readonly whereText: string
   /** The newest words the running turn has written (the server's tail), uncut. */
   readonly lastWordsText: string | null
-  /** A waiting reason, for a card with no words to show. */
+  /** Inventory details. A failed read remains visible alongside the latest words. */
   readonly noteText: string | null
   /** Why the turn started. The list shows it on hover, not as a line. */
   readonly startReasonsText: string | null
@@ -150,6 +150,7 @@ interface KeeperFacts extends ActivityFields {
   readonly queuedHoldingCount: number
   readonly waitingParts: readonly string[]
   readonly waitingReason: string | null
+  readonly waitingDiagnostic: boolean
   readonly assignedTasks: readonly TaskItem[]
   readonly activeTaskCount: number
   readonly awaitingVerificationCount: number
@@ -208,18 +209,21 @@ function isKeeperOffline(roster: KeeperRosterItem): boolean {
 function summarizeWaiting(roster: KeeperRosterItem) {
   const ws = roster.waiting_summary
   if (!ws || isWaitingUnavailable(ws)) {
-    return { queuedHoldingCount: 0, needsOperatorStart: false, waitingParts: [], waitingReason: null }
+    return { queuedHoldingCount: 0, needsOperatorStart: false, waitingParts: [], waitingReason: null, waitingDiagnostic: false }
   }
   // A failed read still deserves a card. Only the shared summary can say
   // how much of the inventory is work, a diagnostic or a future schedule.
-  const queuedHoldingCount = waitingHoldingCount(ws)
+  const { holding, parts, diagnostic } = waitingBreakdown(ws, '건')
   const starter = ws.heads.find(head => head.next_action === 'operator_start_keeper')
-  const head = starter ?? ws.heads.find(h => h.next_action !== 'wait_until_due')
+  // A queue message can precede its read error. Do not pair an error badge
+  // with that message when the matching example is absent.
+  const head = starter ?? ws.heads.find(h => diagnostic ? h.source === diagnostic : h.next_action !== 'wait_until_due')
   return {
-    queuedHoldingCount,
+    queuedHoldingCount: holding,
     needsOperatorStart: starter !== undefined,
-    waitingParts: waitingCountParts(ws, '건'),
+    waitingParts: parts,
     waitingReason: head?.what ?? null,
+    waitingDiagnostic: diagnostic !== null,
   }
 }
 
@@ -393,16 +397,17 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>, turns: 
     taskSummaryText = `총 담당 ${k.assignedTasks.length}건`
   }
 
+  const lastWordsText = k.running ? k.turnTextTail : null
   let noteText: string | null = null
   if (statusKind === 'queued') {
     // The badge already shows the first count. Keep the others with the card.
     noteText = k.waitingParts.slice(1).join(' · ') || null
-  } else if (k.queuedHoldingCount > 0 || k.needsOperatorStart) {
+  } else if ((k.queuedHoldingCount > 0 || k.needsOperatorStart) && (!lastWordsText || k.waitingDiagnostic)) {
     const reason = statusKind === 'needs_start' ? null : k.waitingReason
     noteText = [...k.waitingParts, reason].filter(Boolean).join(' · ') || null
   }
-  const lastWordsText = k.running ? k.turnTextTail : null
   const startReasonsText = k.turnStartReasons.length > 0 ? k.turnStartReasons.join(' · ') : null
+  const context = startReasonsText ?? lastWordsText
   const whereParts = [...k.whereSummary]
   if (k.group !== null) whereParts.push(k.group)
 
@@ -422,7 +427,7 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>, turns: 
     whatText,
     taskSummaryText,
     // The failure is read apart from the reason: the list marks it, and the Patchbay Keeper card joins it back.
-    whyText: startReasonsText ?? lastWordsText ?? noteText,
+    whyText: context && noteText && k.waitingDiagnostic ? `${context} · ${noteText}` : context ?? noteText,
     faultText: k.blockerText,
     activeTaskCount: k.activeTaskCount,
     awaitingVerificationCount: k.awaitingVerificationCount,

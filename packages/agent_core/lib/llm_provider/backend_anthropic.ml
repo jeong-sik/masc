@@ -1096,6 +1096,29 @@ let build_request_payload
        | None -> None)
     | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> None
   in
+  (* At the turn boundary a large tool result may become a short reference.
+     Write the preceding retained observation on tool continuations and look
+     it up again on the next turn, even if the changed result lies outside
+     the final breakpoint's lookback. Tools, System and the final breakpoint
+     already have a slot each. Leave the fourth to any caller-marked tool. *)
+  let mark_retained_context msgs_json =
+    let tool_has_marker = function
+      | `Assoc fields -> List.mem_assoc "cache_control" fields
+      | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> false
+    in
+    match Prompt_cache_boundary.retained_context_before_results messages with
+    | None -> msgs_json
+    | Some _ when List.exists tool_has_marker tools -> msgs_json
+    | Some index ->
+      List.mapi
+        (fun i msg ->
+           if i <> index then msg
+           else
+             match attach_cache_control_to_message cache_control_json msg with
+             | Some marked -> marked
+             | None -> msg)
+        msgs_json
+  in
   let try_attach_pre_volatile_breakpoint cc ~messages ~msgs_json =
     match Prompt_cache_boundary.split ~prior_outside:Only_anchors messages with
     | None -> None
@@ -1134,6 +1157,7 @@ let build_request_payload
         then
           match config.kind with
           | Provider_config.Anthropic ->
+            let msgs_json = mark_retained_context msgs_json in
             (match
                try_attach_pre_volatile_breakpoint
                  cache_control_json

@@ -28,7 +28,7 @@ OCaml via `ExtrOcamlBasic`.
 | --- | --- | --- | --- | --- |
 | `goal_phase` | `proofs/goal_phase/GoalPhaseLaws.v` | `lib/goal/goal_phase_laws.{ml,mli}` | `lib/goal/goal_phase.ml` | 12 |
 | `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 19 |
-| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml` | 17 |
+| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml` | 32 |
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 15 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 15 |
 | `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml` | 13 |
@@ -64,6 +64,32 @@ Eio scheduling and the atomic primitives are outside that argument.
 settles. `check_wait` separates the caller deadline from the current slot's
 monotonic age. The cache claim, cancellation and lane tests exercise the
 OCaml callers with a real executor pool.
+
+### Task ownership
+
+`TaskLifecycleLaws.execution` records decisions on the locked list of Task
+rows. `commit_frame` preserves every other key, even when those rows have
+duplicate identities. `done_requires_live_approval` requires an earlier claim
+by the same producer and an approval for the current submission. Only failed
+review attempts for that ID can intervene. Replacing a submission invalidates
+the previous verdict. Recovery releases active work. Neither release nor a
+failed review completes a Task. Terminal states are final for that identity.
+
+The product permits several active Tasks per producer and one focus. A
+rejection immediately restores the producer and original start time. Another
+active, uniquely identified Task may keep focus. A worker can cancel an
+unowned Todo, and needs standing on assigned or submitted work. An
+authenticated operator can stop any open Task. `simultaneous_work_and_review`
+constructs a run through a stalled review, rejection, revision and approval
+while a second Task stays claimed. This replaces the older single-assignment
+and unowned-rejection assumptions of `TaskOwnership`.
+
+Both claim paths use the extracted start decision. The observation pair for a
+fresh auto-start represents one locked write. The proofs assume faithful
+identity comparison, fresh verification IDs, authenticated callers and a
+serialized primary snapshot. The proof history describes authorizations.
+Durable event delivery, I/O, lock implementation and judge availability are
+outside the proof. The identity and lifecycle tests cover the OCaml callers.
 
 ## Regenerating After a Proof Edit
 

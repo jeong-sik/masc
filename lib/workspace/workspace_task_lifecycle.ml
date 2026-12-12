@@ -53,7 +53,11 @@ type decision =
   }
 
 type claim_resolution =
-  | Worker_claim of Masc_domain.task_status
+  | Worker_claim of
+      { claimed_status : Masc_domain.task_status
+      ; final_status : Masc_domain.task_status
+      }
+  | Start_owned of Masc_domain.task_status
   | Self_owned
   | Held_by_other of string
   | Held_terminal of Masc_domain.task_status
@@ -146,9 +150,11 @@ let decide_operator_cancel ~operator_id ~task_status ~now ~reason =
   |> outcome_to_result ~ok:decision_of_laws ~err:invalid_of_laws
 ;;
 
-let resolve_claim ~same_actor ~agent_name ~now (task : Masc_domain.task) =
-  match Laws.resolve_claim same_actor agent_name now (status_to_laws task.task_status) with
-  | Laws.Worker_claim st -> Worker_claim (status_of_laws st)
+let resolve_claim ~same_actor ~auto_start ~agent_name ~now (task : Masc_domain.task) =
+  match Laws.resolve_claim same_actor auto_start agent_name now (status_to_laws task.task_status) with
+  | Laws.Worker_claim (claimed, final) ->
+    Worker_claim { claimed_status = status_of_laws claimed; final_status = status_of_laws final }
+  | Laws.Start_owned st -> Start_owned (status_of_laws st)
   | Laws.Self_owned -> Self_owned
   | Laws.Held_by_other holder -> Held_by_other holder
   | Laws.Held_terminal st -> Held_terminal (status_of_laws st)
@@ -219,6 +225,7 @@ let focus_after_rejection ~producer ~rejected_task ~current_task ~tasks =
   Laws.focus_after_rejection
     String.equal
     String.equal
+    String.trim
     producer
     rejected_task
     current_task

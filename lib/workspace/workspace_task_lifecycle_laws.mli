@@ -1,4 +1,8 @@
 
+val fst : ('a1 * 'a2) -> 'a1
+
+
+
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
 type ('actor, 'timestamp, 'vrf_id, 'text) status =
@@ -61,17 +65,28 @@ type ('actor, 'timestamp, 'vrf_id, 'text) claim_decision =
 
 type ('actor, 'timestamp, 'vrf_id, 'text) claim_resolution =
 | Worker_claim of ('actor, 'timestamp, 'vrf_id, 'text) status
+   * ('actor, 'timestamp, 'vrf_id, 'text) status
+| Start_owned of ('actor, 'timestamp, 'vrf_id, 'text) status
 | Self_owned
 | Held_by_other of 'actor
 | Held_terminal of ('actor, 'timestamp, 'vrf_id, 'text) status
 | Held_pending_verdict of 'vrf_id
 
+type 'a selection =
+| Missing
+| Unique of 'a
+| Ambiguous
+
+val locate : ('a1 -> bool) -> 'a1 list -> 'a1 selection
+
+val replace_if_selected : ('a1 -> bool) -> 'a1 -> 'a1 -> 'a1
+
 val claim_decision_for_status :
   ('a1, 'a2, 'a3, 'a4) status -> ('a1, 'a2, 'a3, 'a4) claim_decision
 
 val resolve_claim :
-  ('a1 -> bool) -> 'a1 -> 'a2 -> ('a1, 'a2, 'a3, 'a4) status -> ('a1, 'a2,
-  'a3, 'a4) claim_resolution
+  ('a1 -> bool) -> bool -> 'a1 -> 'a2 -> ('a1, 'a2, 'a3, 'a4) status -> ('a1,
+  'a2, 'a3, 'a4) claim_resolution
 
 val decide_operator_cancel :
   'a1 -> ('a1, 'a3, 'a4, 'a5) status -> 'a3 -> 'a5 option -> (('a1, 'a2, 'a3,
@@ -91,18 +106,9 @@ val is_active_for :
   ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1, 'a2, 'a3, 'a4) status -> bool
 
 val holds_active :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> ('a2 * ('a1, 'a3,
-  'a4, 'a5) status) list -> 'a2 -> bool
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2) -> 'a1 ->
+  ('a2 * ('a1, 'a3, 'a4, 'a5) status) list -> 'a2 -> bool
 
 val focus_after_rejection :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> 'a2 -> 'a2 option ->
-  ('a2 * ('a1, 'a3, 'a4, 'a5) status) list -> 'a2
-
-type 'a selection =
-| Missing
-| Unique of 'a
-| Ambiguous
-
-val locate : ('a1 -> bool) -> 'a1 list -> 'a1 selection
-
-val replace_if_selected : ('a1 -> bool) -> 'a1 -> 'a1 -> 'a1
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2) -> 'a1 -> 'a2
+  -> 'a2 option -> ('a2 * ('a1, 'a3, 'a4, 'a5) status) list -> 'a2

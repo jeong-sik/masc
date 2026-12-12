@@ -421,7 +421,7 @@ let test_awaiting_is_claimable_by_nobody () =
   let task = task_with_status awaiting in
   List.iter
     (fun actor ->
-       match L.resolve_claim ~same_actor:(String.equal actor) ~agent_name:actor ~now task with
+       match L.resolve_claim ~auto_start:true ~same_actor:(String.equal actor) ~agent_name:actor ~now task with
        | L.Held_pending_verdict { verification_id }
          when String.equal verification_id "vrf-1" -> ()
        | _ ->
@@ -436,10 +436,10 @@ let test_cancelled_task_resolves_as_terminal_not_held_by_other () =
   let task = task_with_status cancelled_status in
   List.iter
     (fun actor ->
-       (match L.resolve_claim ~same_actor:(String.equal actor) ~agent_name:actor ~now task with
+       (match L.resolve_claim ~auto_start:true ~same_actor:(String.equal actor) ~agent_name:actor ~now task with
         | L.Held_terminal (D.Cancelled { cancelled_by; _ })
           when String.equal cancelled_by owner -> ()
-        | L.Worker_claim _ | L.Self_owned | L.Held_by_other _
+        | L.Worker_claim _ | L.Start_owned _ | L.Self_owned | L.Held_by_other _
         | L.Held_terminal _ | L.Held_pending_verdict _ ->
           failwith (actor ^ " claim resolution on Cancelled must be Held_terminal"));
        (match
@@ -495,7 +495,15 @@ let test_rejection_keeps_the_focus_of_other_active_work () =
     (focus ~current_task:(Some "task-2")
        (D.Cancelled { cancelled_by = producer; cancelled_at = now; reason = None }));
   check "a task missing from the backlog does not" "task-1"
-    (focus ~current_task:(Some "task-9") (held_by producer))
+    (focus ~current_task:(Some "task-9") (held_by producer));
+  List.iter (fun id ->
+    check "ambiguous active work cannot retain focus" "task-1"
+      (L.focus_after_rejection ~producer ~rejected_task:"task-1" ~current_task:(Some "task-2")
+         ~tasks:[task "task-1" in_progress; task "task-2" (held_by producer); task id D.Todo]))
+    ["task-2"; " task-2 "];
+  check "an alias alone cannot retain focus" "task-1"
+    (L.focus_after_rejection ~producer ~rejected_task:"task-1" ~current_task:(Some "task-2")
+       ~tasks:[task "task-1" in_progress; task " task-2 " (held_by producer)])
 ;;
 
 (* Exhaustive 6 statuses x 6 actions x 2 (same_agent) = 72-case matrix plus

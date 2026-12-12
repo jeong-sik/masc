@@ -255,29 +255,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setDetachConfirm(null)
     setPastOverride(null)
   }
-  // `#/lanes/addons/<installation_id>` names a declaration, not a worker
-  // instance (#56660). Resolve it through `configuration.declarations[]`. After
-  // a detach the declaration keeps `instance_id: null` while the worker's
-  // record stays in `instances[]` as retained under the same `addon_id`, so the
-  // address still reaches that record.
-  const addressedDeclaration = props.entityId !== undefined && addonsObs.kind === 'value'
-    ? addonsObs.data?.configuration?.declarations?.find((d) => d.id === props.entityId)
-    : undefined
-  const addressedInstanceId = (() => {
-    const installationId = props.entityId
-    if (!installationId || addonsObs.kind !== 'value') return undefined
-    const declared = addressedDeclaration?.instance_id
-    if (declared) return declared
-    return addonsObs.data?.instances?.find((i) => i.addon_id === installationId)?.instance_id
-  })()
-  const addressedDeclared = addressedDeclaration !== undefined
-  const addressedRows = (() => {
-    if (addressedInstanceId === undefined || addonsObs.kind !== 'value') return []
-    return addonsObs.data?.instances?.filter((i) => i.instance_id === addressedInstanceId) ?? []
-  })()
-  // A retained installation named by the address is only listed under past
-  // records, so open that list for it; an attached one returns to the live list.
-  const addressedRetained = addressedRows.length > 0 ? addressedRows.every((i) => i.runtime_presence !== 'live') : undefined
   const setShowPast = (next: boolean) => setPastOverride(next)
   const [bindingText, setBindingText] = useState(EMPTY_BINDING_TEXT)
   const askPromptId = useId()
@@ -428,6 +405,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
     rows: payload.rows ?? [],
   }, asks ?? []), [payload, asks])
   const modules = rack === null ? [] : modulesOf(rack)
+  // After detach the declaration has no live instance. The rack already
+  // resolves its record by owner and revision. Several installations can
+  // share one package, so only use addon_id for an undeclared worker.
+  const addressedDeclaration = configuration?.declarations.find((d) => d.id === props.entityId)
+  const addressedDeclared = addressedDeclaration !== undefined
+  const addressedInstanceId = (() => {
+    if (props.entityId === undefined) return undefined
+    if (!addressedDeclaration) return instances.find((i) => i.addon_id === props.entityId)?.instance_id
+    return addressedDeclaration.instance_id
+      ?? modules.find((m) => m.declared && m.id === addressedDeclaration.id)?.instance?.instance_id
+  })()
+  const addressedRows = addressedInstanceId === undefined ? [] : instances.filter((i) => i.instance_id === addressedInstanceId)
+  const addressedRetained = addressedRows.length > 0 && addressedRows.every((i) => i.runtime_presence !== 'live')
   // null: not read (this session is not the operator's, or the read is out or failed). Not the same as none.
   const subscriptions = rack !== null && subscriptionsObs.kind === 'value' ? linkSubscriptions(rack, subscriptionsObs.data) : null
   // A save replaces the whole configuration and names the revision this render read. The configuration is read
@@ -489,7 +479,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // the user has since opened. Picking the addressed row still follows it.
   const followsAddress = pickedModule === undefined || pickedModule.installationId === props.entityId
     || pickedModule.instance?.instance_id === addressedInstanceId
-  const showPast = pastOverride ?? (followsAddress && addressedRetained === true)
+  const showPast = pastOverride ?? (followsAddress && addressedRetained)
   const selectedModule = showPast
     ? null
     : pickedModule
@@ -509,6 +499,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ?? past[0]
       ?? null
     : selectedModule?.instance ?? null
+  // The link names an installation. Only its resolved record can satisfy
+  // that link in the past list, where rows are otherwise keyed by worker.
+  const selectedPastKey = showPast && addressedDeclared && selectedInstance !== null
+    && selectedInstance.instance_id === addressedInstanceId
+    ? addressedDeclaration.id : selectedInstance?.instance_id
   const selectedAttached = selectedInstance?.runtime_presence === 'live'
   // The rack can fall back to another module for browsing. Never bind
   // private controls to that fallback when a specific target was lost.
@@ -1635,7 +1630,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 detailLabel="상세"
                 defaultMasterWidth=${560}
                 maxMasterWidth=${1100}
-                selectionKey=${selectedModule?.id ?? selectedInstance?.instance_id ?? WHOLE_RACK_KEY}
+                selectionKey=${selectedModule?.id ?? selectedPastKey ?? WHOLE_RACK_KEY}
                 onDetailVisibilityChange=${setDetailVisible}
                 linkedKey=${props.entityId ?? null}
                 linkRequest=${linkRequest}

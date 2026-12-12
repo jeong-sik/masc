@@ -337,6 +337,41 @@ describe('Add-ons browser connections', () => {
     expect(reads).toEqual([{ lane: 'live', clientId: blue.clientId }])
   })
 
+  it('reopens the linked past record when its worker and installation have different ids', async () => {
+    const config = rack.configuration!
+    const retained = (worker: string, owner: string, revision: string) => browserWorker(worker, {
+      addon_id: 'browser', configuration: { id: owner, revision },
+      runtime_presence: 'retained', phase: { kind: 'detached' },
+    })
+    rack = {
+      ...rack, rows: [],
+      configuration: { ...config, declarations: [{
+        ...config.declarations[0]!, instance_id: null, application: { kind: 'inactive' },
+      }] },
+      instances: [
+        retained('other', 'elsewhere', 'rev'),
+        retained('target', 'browser', 'rev'),
+        retained('outdated', 'browser', 'prior'),
+      ],
+    }
+    resetRouterForTests(entityPath(ROUTE.lanesAddons, 'browser'))
+    render(html`<${TopBar} />`)
+    open('browser')
+    const menu = await screen.findByTestId('addon-instance-menu')
+    const link = within(menu).getByRole('link', { name: /Browser/ })
+    const record = (id: string) => document.querySelector<HTMLButtonElement>(`button[data-instance-id="${id}"]`)!
+    await vi.waitFor(() => expect(record('target')?.getAttribute('aria-pressed')).toBe('true'))
+    fireEvent.click(record('other'))
+    expect(record('other').getAttribute('aria-pressed')).toBe('true')
+    const list = screen.getByRole('button', { name: '목록' })
+    fireEvent.click(list)
+    expect(list.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(link)
+    expect(record('target').getAttribute('aria-pressed')).toBe('true')
+    expect(list.getAttribute('aria-pressed')).toBe('false')
+    expect(count(clientsPath)).toBe(0)
+  })
+
   const retireAddressedWorker = async () => {
     rack = {
       ...rack,

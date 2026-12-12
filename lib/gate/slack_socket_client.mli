@@ -10,22 +10,25 @@
     machine module directly. *)
 type slack_event = Slack_gateway_state.slack_event
 type trigger_policy = Slack_gateway_state.trigger_policy
-type connection_state = Slack_gateway_state.connection_state
 
 val run :
   sw:Eio.Switch.t ->
   env:Eio_unix.Stdenv.base ->
+  app:Slack_app.t ->
   bot_user_id:string option ->
   app_token:string ->
   trigger_policy:(unit -> trigger_policy) ->
   on_event:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
   on_ambient:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
-  on_phase_change:(unit -> unit) ->
   unit ->
   unit
 (** Connect to Slack Socket Mode and dispatch events that pass
     [trigger_policy] to [on_event]. Blocks until [sw] is closed.
 
+    - [app] names the Slack app this connection belongs to. Each state
+      machine step writes its connection state into that app's
+      {!Slack_apps} entry, which connector presence reads; a move to another
+      phase announces the change there ({!Slack_apps.set_connection}).
     - [app_token] is the Slack app-level token ([xapp-...]) used for
       [apps.connections.open] (the WSS URL fetch). It is never sent over the
       wire to Slack after that — the URL itself carries the credential.
@@ -38,9 +41,6 @@ val run :
       [Message_create] events that failed the trigger policy and
       [Reaction_added] events from users other than the bot itself. It must
       not start a turn.
-    - [on_phase_change] runs after the published connection state moves to
-      another phase ({!Slack_gateway_state.same_phase}), inside the step that
-      moved it. It must not yield and must not raise.
 
     Event callbacks must return actual durable host acceptance (or a deliberate
     typed ignore), never an asynchronous handoff receipt. A refusal or callback
@@ -61,15 +61,6 @@ val run :
 
     No-ops (logs a warning, returns immediately) when [app_token] is empty, so a
     server without Slack configured is unaffected. *)
-
-(** {1 Connection state} *)
-
-val connection_state : unit -> connection_state
-(** Last connection state published by the {!run} loop's state machine.
-    [Disconnected] until [run] has started. One Slack gateway per process;
-    written only by [run], safe to read from any fiber. Feeds connector presence
-    ([Channel_gate_slack_state]). *)
-
 
 module For_testing : sig
   val deliver :

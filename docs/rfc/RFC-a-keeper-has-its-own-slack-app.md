@@ -154,7 +154,7 @@ bot_token = "xoxb-…"
 
 - 둘 곳: 모두 `masc_gate` 라이브러리(`lib/gate`)다.
   - 아래 타입은 `lib/gate/slack_app.ml` 에 둔다. 상태 기계(`slack_gateway_state`), REST 오류(`slack_rest_client`), 연결 행 저장소(`channel_gate_binding_store`)와 같은 층이다. 그래서 상태 기계의 `Failed` 가 `close_reason` 을 실을 수 있다. `lib/gate/dune` 의 `modules` 목록에 더한다.
-  - 앱 표, `bot_token_for`(§3.8), 앱 파일 폴더 경로 함수도 `slack_app.ml` 에 둔다. `Env_config_slack`(`masc_config`)과 `Channel_gate_binding_store` 에만 기대니 고리가 생기지 않는다.
+  - 앱 표, `bot_token_for`(§3.8), 앱 파일 폴더 경로 함수는 `lib/gate/slack_apps.ml` 에 둔다. 앱 표는 상태 기계의 연결 상태를 담는다. 그래서 `slack_app.ml` 에 두면 `slack_gateway_state` → `slack_app` 과 고리가 생긴다. `slack_apps` 는 `slack_gateway_state` 위, `slack_socket_client` 아래 층이다.
   - `reach`·`of_keeper`(§3.6)는 `channel_gate_slack_state` 에 둔다. 연결 행 저장소가 거기 있다(`channel_gate_slack_state.ml:43`, `:59`). `slack_app.ml` 에 두면 `channel_gate_slack_state` → `slack_socket_client` → `slack_gateway_state` → `slack_app` 과 고리가 생긴다.
   - 부르는 쪽은 `masc`(`lib/keeper` 의 도구)와 `masc_gate`(`Gate_surface`, `channel_gate_slack_state`, `slack_socket_client`)다. 그 위의 `masc_server` 에 두면 부를 수 없다(`lib/dune:303`, `lib/server/dune:198`).
   - 앱 파일 읽기(§3.1)는 `lib/server` 가 한다. `masc_gate` 에는 TOML 라이브러리(otoml)가 없다. 서버는 Keeper 선언(`masc.keeper_registry`, `lib/server/dune:144`)을 이미 보고 있어 앱 파일 이름을 Keeper 와 맞출 수 있다. 읽은 값으로 앱 표를 채운다.

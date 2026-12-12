@@ -125,44 +125,35 @@ let gateway_state_of = function
   | Reconnect_pending _ -> Gateway_reconnect_pending
   | Failed _ -> Gateway_failed
 
-(* Bot identity. Slack has no READY dispatch; [record_ready] is called from the
-   gateway's hello handler once the bot user id is known. *)
+(* Bot identity. Slack has no READY dispatch; the gateway calls [record_ready]
+   once [auth.test] has returned the bot user id. *)
 type ready_info = Channel_gate_connector.ready_info
 
-let last_ready : ready_info option Atomic.t = Atomic.make None
-let workspace_id : string option Atomic.t = Atomic.make None
-let startup_error : string option Atomic.t = Atomic.make None
+(* What the shared app's gateway learned lives in its {!Slack_apps} entry,
+   next to the connection state the socket loop writes there. The setters
+   announce changes, since the connector's availability, error, bot and
+   workspace are drawn from them (RFC-0480 §3.4). *)
+let shared () = Slack_apps.find Slack_app.Shared
 
-(* A startup error decides whether the connector is available and is its
-   whole error, so a write that changes it tells readers (RFC-0480 §3.4). *)
-let publish_startup_error next =
-  let previous = Atomic.exchange startup_error next in
-  if not (Option.equal String.equal previous next) then
-    Gate_connector_announce.changed ~connector_id
+let publish_startup_error next = Slack_apps.set_startup_error Slack_app.Shared next
 
 let record_startup_error message = publish_startup_error (Some message)
 let clear_startup_error () = publish_startup_error None
 
-(* A Keeper's channels tab draws the bot and the workspace, so both setters
-   announce (RFC-0480 §3.4). *)
 let record_ready ~bot_user_id =
-  Atomic.set last_ready
-    (Some
-       { ready_bot_user_id = bot_user_id
-       ; (* NDT-OK: hello wall-clock is operator-facing telemetry only. *)
-         ready_at = Gate_time_util.iso8601_of_unix (Unix.gettimeofday ()) });
-  Gate_connector_announce.changed ~connector_id
+  Slack_apps.set_ready Slack_app.Shared
+    { Channel_gate_connector.ready_bot_user_id = bot_user_id
+    ; (* NDT-OK: ready wall-clock is operator-facing telemetry only. *)
+      ready_at = Gate_time_util.iso8601_of_unix (Unix.gettimeofday ())
+    }
 
-let publish_workspace_id next =
-  let previous = Atomic.exchange workspace_id next in
-  if not (Option.equal String.equal previous next) then
-    Gate_connector_announce.changed ~connector_id
+let publish_workspace_id next = Slack_apps.set_workspace_id Slack_app.Shared next
 
 let record_workspace_id value =
   let value = String.trim value in
   if not (String.equal value "") then publish_workspace_id (Some value)
 
-let current_workspace_id () = Atomic.get workspace_id
+let current_workspace_id () = (shared ()).workspace_id
 let clear_workspace_id () = publish_workspace_id None
 
 (* One reading of the connector, rendered by [status_json] and
@@ -188,8 +179,11 @@ type status = {
 }
 
 let read_status ~audit_limit =
-  let gateway_state = Slack_socket_client.connection_state () in
-  let startup_error = Atomic.get startup_error in
+  (* One entry read, so the connection, startup error, bot and workspace
+     come from the same moment. *)
+  let app = shared () in
+  let gateway_state = app.connection in
+  let startup_error = app.startup_error in
   let bot_present = Option.is_some (bot_token_opt ()) in
   let app_present = Option.is_some (app_token_opt ()) in
   (* Socket Mode needs the app token; without it the gateway never starts. *)
@@ -257,12 +251,12 @@ let read_status ~audit_limit =
     audit_path = binding_audit_path ();
     binding_read;
     direct_messages_read;
-    workspace_id = current_workspace_id ();
+    workspace_id = app.workspace_id;
     recent_audit;
     bot_token_present = bot_present;
     app_token_present = app_present;
     updated_at;
-    last_ready = Atomic.get last_ready;
+    last_ready = app.ready;
   }
 
 let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
@@ -427,4 +421,4 @@ let connected () =
   (* The in-process gateway is the only Slack transport; its run
      loop publishes the typed connection state. Same definition [status_json]
      reports — see [gateway_connected]. *)
-  gateway_connected (Slack_socket_client.connection_state ())
+  gateway_connected (shared ()).connection

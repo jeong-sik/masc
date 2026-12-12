@@ -120,11 +120,9 @@ let test_both_tokens_present_is_available () =
 (* Narrow on purpose, and named for what it can actually decide.
 
    The interesting case for the unified definition is transport-up +
-   startup/binding-store-down, where the two old definitions disagreed. That
-   case is unreachable here: [Slack_socket_client]'s published state is a
-   module-private atomic written only by the run loop, so an in-process test
-   cannot report [Connected] without a socket. Adding a setter for the test
-   would be a backdoor into production state, so the divergence stays closed by
+   startup/binding-store-down, where the two old definitions disagreed. This
+   test does not reach it: it starts no socket, so the shared app's
+   {!Slack_apps} entry stays disconnected. The divergence stays closed by
    construction (one function, [gateway_connected]) rather than by this
    assertion. What this does catch is a status field that stops tracking the
    registry export at all — a hardcoded value, or a fold that ignores the

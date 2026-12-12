@@ -30,6 +30,8 @@
   discord_rest_client
   discord_voice_clip
   discord_wss_connection
+  slack_app
+  slack_apps
   slack_gateway_state
   slack_socket_client
   slack_rest_client

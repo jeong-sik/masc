@@ -1476,6 +1476,27 @@ Definition visible_to (viewer owner : option scope) : bool :=
     end
   end.
 
+(** Inspectors have no delivery grant. A turn rechecks the current
+    owner under the same per-journal lock that admits waits. If a free
+    receipt became owned after load, leave it for the new wait, even
+    when the newly waiting execution is the viewer itself. *)
+Inductive access := Inspect | Carry (viewer : option scope).
+
+Definition may_retire grant before current :=
+  match grant with
+  | Inspect => false
+  | Carry viewer =>
+    visible_to viewer before &&
+    match current with
+    | None => true
+    | Some _ =>
+      match before with
+      | None => false
+      | Some _ => visible_to viewer current
+      end
+    end
+  end.
+
 Definition owner_index := request -> option scope.
 
 Fixpoint first_conflict (owners : owner_index) (who : scope) (batch : list request)
@@ -1512,6 +1533,27 @@ Qed.
 Theorem patrol_cannot_see_owned holder :
   visible_to None (Some holder) = false.
 Proof. reflexivity. Qed.
+
+Theorem ack_ownership_exact grant before current :
+  may_retire grant before current = true <->
+  exists viewer,
+    grant = Carry viewer /\ (before = None \/ before = viewer) /\
+    (current = None \/ (current = before /\ current = viewer)).
+Proof.
+  destruct grant as [|viewer].
+  - simpl. split; [discriminate|intros (? & H & _); discriminate].
+  - cbn [may_retire]. rewrite Bool.andb_true_iff, delivery_scope.
+    destruct current as [a|], before as [b|];
+      try rewrite delivery_scope; split.
+    all: try (intros (v & E & H & K); inversion E; subst v; intuition congruence).
+    all: intro H; exists viewer; intuition congruence.
+Qed.
+
+Theorem no_stale_retirement grant owner :
+  may_retire grant None (Some owner) = false /\
+  may_retire (Carry None) (Some owner) (Some owner) = false /\
+  may_retire Inspect (Some owner) None = false.
+Proof. destruct grant; repeat split; reflexivity. Qed.
 
 Theorem accepted_batch_exact owners who batch :
   first_conflict owners who batch = None <->
@@ -1727,19 +1769,75 @@ Proof.
   exists Tk_succeeded. split; reflexivity.
 Qed.
 
-(** The checkpoint is held between claim and successful resume. A crash
-    before resume can requeue it. A crash after the checkpoint has been
-    consumed and without a replacement cannot replay it. *)
+(** A path through the claimed-but-not-resumed checkpoint. The base table
+    [Ev_restart] covers a running operation with no continuation. This
+    projection retains the actual ledger through the other branch. *)
+Module Continuation.
+Record row := make {
+  op : op_row_state;
+  saved : bool;
+  ledger : list obligation_state
+}.
+Inductive command := Claim | Suspend | Arrival | Crash | Resume | Complete.
+
+Definition advance s cmd :=
+  let aw := derive_awaiting (ledger s) in
+  match cmd, op s with
+  | Claim, Op_queued =>
+    match dispatch aw None, step (derive_task Op_queued aw) Ev_claim with
+    | Dispatch_phase, Out_moves_to Tk_running =>
+      Some (make Op_running (saved s) (ledger s))
+    | _, _ => None
+    end
+  | Suspend, Op_running =>
+    if saved s then None
+    else Some (make Op_queued true (ledger s ++ [Obs_pending]))
+  | Arrival, Op_queued =>
+    Some (make Op_queued (saved s) (resolve_all_pending Obs_in_outbox (ledger s)))
+  | Crash, Op_running =>
+    if requeue_on_restart (saved s) false false false
+    then Some (make Op_queued true (ledger s))
+    else Some (make Op_failed false [])
+  | Resume, Op_running =>
+    if saved s then Some (make Op_running false (ledger s)) else None
+  | Complete, Op_running =>
+    if saved s then None else Some (make Op_succeeded false [])
+  | _, _ => None
+  end.
+
+Fixpoint follow s commands :=
+  match commands with
+  | [] => Some s
+  | c :: rest =>
+    match advance s c with
+    | None => None
+    | Some next => follow next rest
+    end
+  end.
+
+Definition initial := make Op_queued false [].
+Definition prefix := [Claim; Suspend; Arrival; Claim].
+
 Theorem restart_requeue_witness :
-  step Tk_queued Ev_claim = Out_moves_to Tk_running /\
-  step Tk_running (Ev_wait Rp_not_written) = Out_moves_to Tk_waiting /\
-  step Tk_waiting Ev_resolve = Out_moves_to Tk_ready /\
-  step Tk_ready Ev_claim = Out_moves_to Tk_running /\
-  restart_projection true false false false [Obs_source_lost; Obs_in_outbox] =
-    (Tk_ready, [Obs_source_lost; Obs_in_outbox]) /\
-  step Tk_running Ev_complete = Out_moves_to Tk_succeeded.
+  follow initial (prefix ++ [Crash]) = Some (make Op_queued true [Obs_in_outbox]) /\
+  follow initial (prefix ++ [Crash; Claim; Resume; Complete]) =
+    Some (make Op_succeeded false []) /\
+  follow initial (prefix ++ [Resume; Crash]) = Some (make Op_failed false []) /\
+  follow initial (prefix ++ [Complete]) = None /\
+  follow initial [Claim; Suspend; Claim] = None.
 Proof. repeat split; reflexivity. Qed.
 
+Theorem every_reclaim_keeps_receipts entries next :
+  advance (make Op_queued true entries) Claim = Some next ->
+  ledger next = entries /\ saved next = true /\
+  advance next Crash = Some (make Op_queued true entries) /\ ~ In Obs_pending entries.
+Proof.
+  destruct derive_awaiting_characterization_iff as [_ [P _]].
+  rewrite <- P. unfold advance at 1. cbn [ledger saved op].
+  destruct (derive_awaiting entries); intro H; try discriminate;
+    inversion H; subst; repeat split; try discriminate.
+Qed.
+End Continuation.
 
 (** * A wait episode at a fixed execution scope
 
@@ -1754,35 +1852,46 @@ Proof. repeat split; reflexivity. Qed.
     Actions of other scopes stutter at this projection: a different turn
     cannot consume an owned receipt. Store admission and viewer decisions
     are proved separately above. Fairness below is conditional on readable
-    durable records, eventual receiver service and successful persistence.
+    durable records, passage of time for a scheduled wake, eventual
+    worker or scheduler completion, receiver service and persistence.
     It does not assume that a failed sweep succeeds on its first attempt. *)
 Module Episode.
-Inductive delivery := Result_written | Unfinished_written.
+(** A future wake survives reboot. A due or running schedule remains
+    dispatchable on restart, whereas an Execute worker is gone. Delivery
+    records how the Owner heard of the result, independently of its payload.
+    A boot-written unfinished receipt comes through the ordinary outbox.
+    A recovery command can lose its direct notification after publication. *)
+Inductive source := Execute_worker | Due_schedule.
+Inductive delivery := Via_outbox | Via_owner.
 Inductive stage :=
-| Working
+| Waiting_for_time
+| Working (origin : source)
 | Needs_recovery
 | Buffered (how : delivery)
 | Notified (how : delivery).
 
 Definition stage_obligation s :=
   match s with
-  | Working | Needs_recovery | Buffered _ => Obs_pending
-  | Notified Result_written => Obs_in_outbox
-  | Notified Unfinished_written => Obs_source_lost
+  | Waiting_for_time | Working _ | Needs_recovery | Buffered _ => Obs_pending
+  | Notified Via_outbox => Obs_in_outbox
+  | Notified Via_owner => Obs_source_lost
   end.
 
 Definition order s :=
   match s with
-  | Working => 0
-  | Needs_recovery => 1
-  | Buffered _ => 2
-  | Notified _ => 3
+  | Waiting_for_time => 0
+  | Working _ => 1
+  | Needs_recovery => 2
+  | Buffered _ => 3
+  | Notified _ => 4
   end.
 
 Definition after_crash s :=
   match s with
-  | Working => Needs_recovery
-  | Needs_recovery | Buffered _ | Notified _ => s
+  | Working Execute_worker => Needs_recovery
+  | Buffered Via_owner => Buffered Via_outbox
+  | Waiting_for_time | Working Due_schedule | Needs_recovery
+  | Buffered Via_outbox | Notified _ => s
   end.
 
 Section Many.
@@ -1794,7 +1903,7 @@ Definition snapshot := option (request -> stage).
 Definition replace (current : request -> stage) (r : request) v q :=
   if eqb q r then v else current q.
 Definition position (x : snapshot) r :=
-  match x with Some f => order (f r) | None => 3 end.
+  match x with Some f => order (f r) | None => 4 end.
 Definition state (batch : list request) (x : snapshot) :=
   match x with
   | Some f => derive_task Op_queued (derive_awaiting (map (fun r => stage_obligation (f r)) batch))
@@ -1802,22 +1911,33 @@ Definition state (batch : list request) (x : snapshot) :=
   end.
 
 Inductive action :=
+| Due (r : request)
 | Retain (r : request)
 | End_without_receipt (r : request)
 | Recover (r : request)
 | Notify (r : request)
+| Retry_notice (r : request)
 | Restart | Cancel | Other.
 
 Inductive tick : snapshot -> action -> snapshot -> Prop :=
-| Retained f r :
-    f r = Working ->
-    tick (Some f) (Retain r) (Some (replace f r (Buffered Result_written)))
-| Ended f r :
-    f r = Working ->
+| Became_due f r :
+    f r = Waiting_for_time ->
+    tick (Some f) (Due r) (Some (replace f r (Working Due_schedule)))
+| Retained f r origin :
+    f r = Working origin ->
+    tick (Some f) (Retain r) (Some (replace f r (Buffered Via_outbox)))
+| Cancelled_schedule f r :
+    f r = Waiting_for_time ->
     tick (Some f) (End_without_receipt r) (Some (replace f r Needs_recovery))
-| Recovered f r :
+| Ended f r origin :
+    f r = Working origin ->
+    tick (Some f) (End_without_receipt r) (Some (replace f r Needs_recovery))
+| Recovered f r how :
     f r = Needs_recovery ->
-    tick (Some f) (Recover r) (Some (replace f r (Buffered Unfinished_written)))
+    tick (Some f) (Recover r) (Some (replace f r (Buffered how)))
+| Lost_direct_notice f r :
+    f r = Buffered Via_owner ->
+    tick (Some f) (Retry_notice r) (Some (replace f r (Buffered Via_outbox)))
 | Delivered f r how :
     f r = Buffered how ->
     tick (Some f) (Notify r) (Some (replace f r (Notified how)))
@@ -1832,7 +1952,7 @@ Proof.
   intros T q. destruct T; cbn [position]; unfold replace;
     try (destruct (eqb q r) eqn:E;
          [apply equal in E; subst q; rewrite H; simpl; lia|lia]);
-    try (destruct (f q); simpl; lia); lia.
+    try (destruct (f q) as [|[]| |[]|[]]; simpl; lia); lia.
 Qed.
 
 Definition enabled s a := exists t, tick s a t.
@@ -1848,6 +1968,7 @@ Variable x : nat -> snapshot.
 Variable event : nat -> action.
 Hypothesis valid : forall k, tick (x k) (event k) (x (S k)).
 Variable tracked : list request.
+Hypothesis clock : forall r, In r tracked -> fair x event (Due r).
 Hypothesis worker : forall r, In r tracked -> fair x event (Retain r).
 Hypothesis recovery : forall r, In r tracked -> fair x event (Recover r).
 Hypothesis notices : forall r, In r tracked -> fair x event (Notify r).
@@ -1872,25 +1993,32 @@ Proof.
 Qed.
 
 Theorem each_request_resolves_or_is_cancelled r i (tracked_request : In r tracked) :
-  exists k, i <= k /\ position (x k) r = 3.
+  exists k, i <= k /\ position (x k) r = 4.
 Proof.
   assert (R : eqb r r = true) by (apply equal; reflexivity).
-  assert (P : exists j, i <= j /\ 0 < position (x j) r).
-  { apply (leave_level r 0 (Retain r) i (worker r tracked_request)).
+  assert (Time : exists j, i <= j /\ 0 < position (x j) r).
+  { apply (leave_level r 0 (Due r) i (clock r tracked_request)).
     - intros [f|] H; [|discriminate]. simpl in H.
-      destruct (f r) eqn:E; try discriminate. eexists; apply Retained; exact E.
+      destruct (f r) eqn:E; try discriminate. eexists; apply Became_due; exact E.
+    - intros s t T. inversion T; subst; simpl; unfold replace; rewrite R; simpl; lia.
+    - lia. }
+  destruct Time as (d & D & Clock).
+  assert (P : exists j, d <= j /\ 1 < position (x j) r).
+  { apply (leave_level r 1 (Retain r) d (worker r tracked_request)).
+    - intros [f|] H; [|discriminate]. simpl in H.
+      destruct (f r) eqn:E; try discriminate. eexists; eapply Retained; exact E.
     - intros s t T. inversion T; subst; simpl; unfold replace; rewrite R; simpl; lia.
     - lia. }
   destruct P as (j & J & A).
-  assert (Q : exists k, j <= k /\ 1 < position (x k) r).
-  { apply (leave_level r 1 (Recover r) j (recovery r tracked_request)).
+  assert (Q : exists k, j <= k /\ 2 < position (x k) r).
+  { apply (leave_level r 2 (Recover r) j (recovery r tracked_request)).
     - intros [f|] H; [|discriminate]. simpl in H.
-      destruct (f r) eqn:E; try discriminate. eexists; apply Recovered; exact E.
+      destruct (f r) eqn:E; try discriminate. eexists; apply (Recovered _ _ Via_outbox); exact E.
     - intros s t T. inversion T; subst; simpl; unfold replace; rewrite R; simpl; lia.
     - lia. }
   destruct Q as (k & K & B).
-  assert (S : exists l, k <= l /\ 2 < position (x l) r).
-  { apply (leave_level r 2 (Notify r) k (notices r tracked_request)).
+  assert (S : exists l, k <= l /\ 3 < position (x l) r).
+  { apply (leave_level r 3 (Notify r) k (notices r tracked_request)).
     - intros [f|] H; [|discriminate]. simpl in H.
       destruct (f r) eqn:E; try discriminate. eexists; eapply Delivered; exact E.
     - intros s t T. inversion T; subst; simpl; unfold replace; rewrite R; simpl; lia.
@@ -1901,7 +2029,7 @@ Qed.
 
 Lemma common_arrival batch i :
   incl batch tracked ->
-  exists k, i <= k /\ forall r, In r batch -> 3 <= position (x k) r.
+  exists k, i <= k /\ forall r, In r batch -> 4 <= position (x k) r.
 Proof.
   revert i. induction batch as [|r rest IH]; intros i Sub.
   - exists i. split; [lia|intros q H; contradiction].
@@ -1926,7 +2054,7 @@ Proof.
   { apply Arrived. split.
     - destruct tracked; [contradiction|discriminate].
     - intro I. apply in_map_iff in I. destruct I as (r & P & I).
-      specialize (A r I). simpl in A. destruct (f r) as [| |how|[]]; simpl in *; try lia; discriminate. }
+      specialize (A r I). simpl in A. destruct (f r) as [|origin| |how|[]]; simpl in *; try lia; discriminate. }
   rewrite All. reflexivity.
 Qed.
 End Eventually.
@@ -1934,9 +2062,10 @@ End Eventually.
 (** Dropping just notification fairness allows the same safe, durable
     receipt to remain pending forever. *)
 Theorem undelivered_notice_counterexample r :
-  let x := fun _ : nat => Some (fun _ : request => Buffered Result_written) in
+  let x := fun _ : nat => Some (fun _ : request => Buffered Via_outbox) in
   let event := fun _ : nat => Other in
   (forall k, tick (x k) (event k) (x (S k))) /\
+  (forall q, fair x event (Due q)) /\
   (forall q, fair x event (Retain q)) /\
   (forall q, fair x event (Recover q)) /\
   ~ fair x event (Notify r) /\
@@ -1946,8 +2075,47 @@ Proof.
   - intro k. constructor.
   - intros q i. exists i. split; [lia|]. left. intros [t T]. inversion T; subst; discriminate.
   - intros q i. exists i. split; [lia|]. left. intros [t T]. inversion T; subst; discriminate.
+  - intros q i. exists i. split; [lia|]. left. intros [t T]. inversion T; subst; discriminate.
   - intro F. destruct (F 0) as (k & _ & [Off | Do]); [|discriminate].
     apply Off. eexists. eapply Delivered. reflexivity.
 Qed.
 End Many.
 End Episode.
+
+(** A worker and a future wake owned by the same execution take different
+    restart paths. The ordinary outbox notification can report an
+    unfinished worker. The schedule retains its normal delivery. *)
+Module MixedWait.
+Import Episode.
+Definition running (r : bool) := if r then Working Execute_worker else Waiting_for_time.
+Definition restarted r := after_crash (running r).
+Definition boot := replace bool Bool.eqb restarted true (Buffered Via_outbox).
+Definition reported := replace bool Bool.eqb boot true (Notified Via_outbox).
+Definition due := replace bool Bool.eqb reported false (Working Due_schedule).
+Definition delivered := replace bool Bool.eqb due false (Buffered Via_outbox).
+Definition ready := replace bool Bool.eqb delivered false (Notified Via_outbox).
+
+Theorem mixed_restart :
+  tick bool Bool.eqb (Some running) (Restart bool) (Some restarted) /\
+  tick bool Bool.eqb (Some restarted) (Recover bool true) (Some boot) /\
+  tick bool Bool.eqb (Some boot) (Notify bool true) (Some reported) /\
+  state bool [true; false] (Some reported) = Tk_waiting /\
+  tick bool Bool.eqb (Some reported) (Due bool false) (Some due) /\
+  tick bool Bool.eqb (Some due) (Retain bool false) (Some delivered) /\
+  tick bool Bool.eqb (Some delivered) (Notify bool false) (Some ready) /\
+  state bool [true; false] (Some ready) = Tk_ready.
+Proof.
+  split; [apply Restarted|]. split; [apply Recovered; reflexivity|].
+  split; [apply Delivered; reflexivity|]. split; [reflexivity|].
+  split; [apply Became_due; reflexivity|].
+  split; [apply (Retained _ _ _ _ Due_schedule); reflexivity|].
+  split; [apply Delivered; reflexivity|reflexivity].
+Qed.
+
+Theorem direct_notice_may_be_recovered_from_disk :
+  after_crash (Buffered Via_owner) = Buffered Via_outbox /\
+  stage_obligation (Notified Via_owner) = Obs_source_lost /\
+  stage_obligation (Notified Via_outbox) = Obs_in_outbox /\
+  after_crash (Notified Via_owner) = Notified Via_owner.
+Proof. repeat split; reflexivity. Qed.
+End MixedWait.

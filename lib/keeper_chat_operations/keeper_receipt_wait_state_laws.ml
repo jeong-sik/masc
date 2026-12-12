@@ -219,6 +219,25 @@ let visible_to same_scope viewer = function
    | None -> false)
 | None -> true
 
+type 'scope access =
+| Inspect
+| Carry of 'scope option
+
+(** val may_retire :
+    ('a1 -> 'a1 -> bool) -> 'a1 access -> 'a1 option -> 'a1 option -> bool **)
+
+let may_retire same_scope grant before current =
+  match grant with
+  | Inspect -> false
+  | Carry viewer ->
+    (&&) (visible_to same_scope viewer before)
+      (match current with
+       | Some _ ->
+         (match before with
+          | Some _ -> visible_to same_scope viewer current
+          | None -> false)
+       | None -> true)
+
 type ('scope, 'request) owner_index = 'request -> 'scope option
 
 (** val first_conflict :

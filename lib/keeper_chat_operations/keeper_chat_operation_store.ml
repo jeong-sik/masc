@@ -2486,7 +2486,7 @@ let owns_receipt_waits execution = function
          List.exists (fun (entry : Semantic.receipt_obligation) ->
            String.equal entry.request_id wait.request_id) record.receipt_obligations) waits)
 
-let defer_direct_checkpoint ?(receipt_waits = []) store ~now ~operation_id ~execution_digest ~checkpoint =
+let defer_direct_checkpoint_locked ~receipt_waits store ~now ~operation_id ~execution_digest ~checkpoint =
   let* () = ensure_open store in
   let read_existing () =
     let* operation = operation_or_unknown store.db operation_id in
@@ -2550,6 +2550,14 @@ let defer_direct_checkpoint ?(receipt_waits = []) store ~now ~operation_id ~exec
     (match read_existing () with Ok operation -> Ok operation | Error _ -> Error error)
   | Error (Invalid_input _ | Unknown_operation _ | Not_queued _ | Not_running _
       | Idempotency_conflict _ | Integrity_error _ | Native_call_unsettled) as error -> error
+;;
+
+let defer_direct_checkpoint ?(receipt_waits = []) store ~now ~operation_id ~execution_digest ~checkpoint =
+  let defer () =
+    defer_direct_checkpoint_locked ~receipt_waits store ~now ~operation_id ~execution_digest ~checkpoint in
+  match receipt_waits with
+  | [] -> defer ()
+  | _ :: _ -> Keeper_receipt_admission.with_lock ~path:store.path defer
 ;;
 
 let resume_direct_checkpoint store ~now ~operation_id ~observed =

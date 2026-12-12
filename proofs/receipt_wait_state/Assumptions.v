@@ -35,7 +35,12 @@ Print Assumptions receipt_is_only_one_gate.
 Print Assumptions requeue_exact.
 Print Assumptions restart_preserves_owned_set.
 Print Assumptions reclaim_and_finish_after_restart.
-Print Assumptions restart_requeue_witness.
+Print Assumptions Continuation.restart_requeue_witness.
+Print Assumptions Continuation.every_reclaim_keeps_receipts.
+Print Assumptions MixedWait.mixed_restart.
+Print Assumptions MixedWait.direct_notice_may_be_recovered_from_disk.
+Print Assumptions ack_ownership_exact.
+Print Assumptions no_stale_retirement.
 Print Assumptions Episode.progress_monotone.
 Print Assumptions Episode.each_request_resolves_or_is_cancelled.
 Print Assumptions Episode.waiter_resolves.

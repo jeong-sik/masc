@@ -60,7 +60,7 @@ let task_scope name =
   Scope.direct_operation (get (Chat.Operation_id.of_string name))
 ;;
 
-let waiting_task_owning base_path requests =
+let waiting_task_owning ?(before_admission = Fun.id) base_path requests =
   let path = store_path base_path in
   let store = Store.open_or_create ~path |> store_ok in
   Fun.protect ~finally:(fun () -> Store.close store |> store_ok) (fun () ->
@@ -89,6 +89,7 @@ let waiting_task_owning base_path requests =
       | Ok reference -> reference
       | Error _ -> fail "checkpoint fixture rejected"
     in
+    before_admission ();
     ignore
       (Store.defer_direct_checkpoint
          ~receipt_waits:(List.map (fun request_id ->
@@ -166,6 +167,62 @@ let test_an_unreadable_journal_is_not_an_empty_owner_set () =
       (holds Outbox.Every_receipt base_path owned_request))
 ;;
 
+let test_new_owner_protected_after_load viewer () =
+  with_workspace (fun base_path ->
+    retain base_path owned_request;
+    retain base_path free_request;
+    let loaded = get (Outbox.load ~base_path ~keeper_name ~viewer) in
+    let owner = waiting_task_owning base_path [owned_request] in
+    get (Outbox.settle_after_turn loaded ~stop_reason:(Completed {provider_turn_ordinal=1}));
+    check bool "newly owned receipt stays pending" true
+      (holds (Outbox.Owner_and_unowned owner) base_path owned_request);
+    check bool "unchanged free receipt is acknowledged" false
+      (holds Outbox.Every_receipt base_path free_request);
+    let resumed = get (Outbox.load ~base_path ~keeper_name ~viewer:(Outbox.Owner_and_unowned owner)) in
+    get (Outbox.acknowledge resumed);
+    check bool "owner can retire its snapshot" false
+      (holds Outbox.Every_receipt base_path owned_request))
+;;
+
+let test_inspection_is_not_a_delivery () =
+  with_workspace (fun base_path ->
+    retain base_path free_request;
+    let read = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt) in
+    check bool "inspection has no ACK rights" true (Result.is_error (Outbox.acknowledge read));
+    check bool "original still pending" true (holds Outbox.Unowned_only base_path free_request))
+;;
+
+let test_admission_waits_for_retirement () =
+  with_workspace (fun base_path ->
+    retain base_path owned_request;
+    let loaded = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only) in
+    let started, start = Eio.Promise.create () in
+    let committed, commit = Eio.Promise.create () in
+    Eio.Switch.run (fun sw ->
+      Keeper_receipt_admission.with_lock ~path:(store_path base_path) (fun () ->
+        Eio.Fiber.fork ~sw (fun () ->
+          let owner = waiting_task_owning ~before_admission:(fun () -> Eio.Promise.resolve start ())
+              base_path [owned_request] in
+          Eio.Promise.resolve commit owner);
+        Eio.Promise.await started;
+        check bool "new ownership cannot publish inside retirement" false
+          (Eio.Promise.is_resolved committed)));
+    let owner = Eio.Promise.await committed in
+    get (Outbox.acknowledge loaded);
+    check bool "reader admitted after release keeps its receipt" true
+      (holds (Outbox.Owner_and_unowned owner) base_path owned_request))
+;;
+
+let test_journal_damaged_after_load () =
+  with_workspace (fun base_path ->
+    retain base_path free_request;
+    let read = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only) in
+    Out_channel.with_open_bin (store_path base_path) (fun channel ->
+      Out_channel.output_string channel "not a database");
+    check bool "uncertain authority refuses ACK" true (Result.is_error (Outbox.acknowledge read));
+    check bool "original still pending" true (holds Outbox.Every_receipt base_path free_request))
+;;
+
 let test_receipt_visible_covers_every_pair () =
   let owner = task_scope "owner" in
   let other = task_scope "other" in
@@ -190,6 +247,16 @@ let () =
         ; test_case "without an owner every run reads every receipt" `Quick test_without_an_owner_every_run_reads_every_receipt
         ; test_case "an unreadable journal is not an empty owner set" `Quick test_an_unreadable_journal_is_not_an_empty_owner_set
         ; test_case "receipt_visible covers every pair" `Quick test_receipt_visible_covers_every_pair
+        ; test_case "a prior patrol read cannot retire newly owned work" `Quick
+            (test_new_owner_protected_after_load Outbox.Unowned_only)
+        ; test_case "a different execution acquired the receipt" `Quick
+            (test_new_owner_protected_after_load (Outbox.Owner_and_unowned (task_scope "another")))
+        ; test_case "even the same scope needs a fresh read after acquiring ownership" `Quick
+            (test_new_owner_protected_after_load (Outbox.Owner_and_unowned (task_scope "waiting-task")))
+        ; test_case "inspection is not delivery" `Quick test_inspection_is_not_a_delivery
+        ; test_case "admission and retirement share the journal lock" `Quick
+            test_admission_waits_for_retirement
+        ; test_case "journal damaged between load and ACK" `Quick test_journal_damaged_after_load
         ] )
     ]
 ;;

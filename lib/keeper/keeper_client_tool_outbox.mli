@@ -373,7 +373,13 @@ val run_carrier_reprojection :
 
 val acknowledge : snapshot -> (unit, string) result
 (** Retire only the exact loaded receipts from pending delivery after the
-    consumer completes. Before deleting each pending file, publish its exact
+    consumer completes. A nonempty [Every_receipt] inspection has no delivery
+    authority. For ordinary loads, recheck ownership under the same process
+    lock as new waits. Leave newly owned entries for their next reader and
+    refuse removal if the journal cannot be read. The producer's confirmed
+    host results carry their own delivery frontier.
+
+    Before deleting each pending file, publish its exact
     validated JSON durably under the Keeper's [consumed-tool-results] directory.
     That original receipt remains a durable owner of its artifact references;
     pending loaders never deliver it again from the consumed directory.

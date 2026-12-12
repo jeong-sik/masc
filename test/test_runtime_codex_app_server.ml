@@ -5076,7 +5076,7 @@ let test_tool_outbox_acknowledges_only_its_snapshot () =
     let session_path = get (Keeper_official_client_session_store.path ~base_path ~keeper_name) in
     let staging = Filename.concat (Filename.dirname session_path) ".undelivered-tools-staging" in
     Fs_compat.save_file (Filename.concat staging "interrupted-write.tmp") "{partial";
-    let original = get (Keeper_client_tool_outbox.load ~base_path ~keeper_name ~viewer:Keeper_client_tool_outbox.Every_receipt) in
+    let original = get (Keeper_client_tool_outbox.load ~base_path ~keeper_name ~viewer:Keeper_client_tool_outbox.Unowned_only) in
     get (Keeper_client_tool_outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
       {first with turn_id = "turn-2"; response = `String "later-result"});
     get (Keeper_client_tool_outbox.acknowledge original);

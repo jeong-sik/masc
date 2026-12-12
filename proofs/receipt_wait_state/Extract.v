@@ -15,6 +15,7 @@ Extraction "keeper_receipt_wait_state_laws.ml"
   derive_awaiting
   derive_task
   visible_to
+  may_retire
   first_conflict
   register_once
   resolve_matching

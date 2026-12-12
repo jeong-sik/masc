@@ -10,6 +10,8 @@
 type working_context = Keeper_types.working_context
 type session_context = Keeper_types.session_context
 
+(** The messages of the stored history up to the context's last: those
+    before its first ([first_message]) and those it holds. *)
 val message_count : working_context -> int
 
 (** {1 Working-context construction & mutation} *)
@@ -134,8 +136,13 @@ val save_agent_core_checkpoint_classified :
 (** {1 AGENT_CORE checkpoint inspection} *)
 
 
-(** Project an AGENT_CORE checkpoint to a working context without rewriting its
-    messages. *)
+(** Project a turn's history to a working context without rewriting its
+    messages. The context's [first_message] is the history's, so its
+    {!message_count} and the Session [message_count] it syncs count the
+    stored messages before a tail too. *)
+val context_of_turn_history : Keeper_turn_history.t -> working_context
+
+(** {!context_of_turn_history} of a whole history. *)
 val context_of_agent_core_checkpoint :
   Agent_core.Checkpoint.t -> working_context
 
@@ -145,7 +152,7 @@ val context_of_agent_core_checkpoint :
     load ({!load_context_from_checkpoint_classified}) also logs one
     [checkpoint_load] line with its time and outcome, an absent one too. *)
 type checkpoint_load =
-  | Checkpoint_loaded of working_context
+  | Checkpoint_loaded of Keeper_turn_history.t
   | Checkpoint_absent  (** No checkpoint is saved for the trace. *)
   | Checkpoint_unread of Keeper_checkpoint_store.checkpoint_load_error
       (** The load failed for any other reason: a superseded version, a parse,

@@ -26,6 +26,7 @@ type run_context =
   ; system : Keeper_turn_system.t
   ; workspace_root : string
   ; ctx_work : working_context
+  ; history : Keeper_turn_history.t
   ; resume_agent_core_checkpoint : Agent_core.Checkpoint.t option
   ; start_turn_count : int
   ; receipt_started_at : string
@@ -198,15 +199,14 @@ let prepare_run_context
       ( Keeper_context_runtime.create_session
           ~session_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
           ~base_dir
-      , Keeper_context_runtime.Checkpoint_loaded
-          (Keeper_context_runtime.context_of_agent_core_checkpoint checkpoint) )
+      , Keeper_context_runtime.Checkpoint_loaded (Keeper_turn_history.Full checkpoint) )
     | None ->
       Keeper_context_runtime.load_context_from_checkpoint_classified
         ~keeper_name:meta.name
         ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
         ~base_dir
   in
-  let* ctx_opt, saved_history =
+  let* loaded_history, saved_history =
     match checkpoint_load with
     | Keeper_context_runtime.Checkpoint_loaded loaded -> Ok (Some loaded, Saved_history_loaded)
     | Keeper_context_runtime.Checkpoint_absent -> Ok (None, Saved_history_absent)
@@ -223,6 +223,7 @@ let prepare_run_context
          | Keeper_checkpoint_store.Objects_invalid _ ) as error) ->
       Error (Checkpoint_unread error)
   in
+  let ctx_opt = Option.map Keeper_context_runtime.context_of_turn_history loaded_history in
   let loaded_checkpoint_present = Option.is_some ctx_opt in
   let existing_history_messages =
     Option.fold ~none:[] ~some:Keeper_context_runtime.messages_of_context ctx_opt
@@ -324,6 +325,12 @@ let prepare_run_context
     | Some cp -> cp.turn_count
     | None -> 0
   in
+  let history =
+    let checkpoint = Keeper_context_runtime.checkpoint_of_context ctx_work in
+    match loaded_history with
+    | Some loaded -> Keeper_turn_history.with_checkpoint loaded checkpoint
+    | None -> Keeper_turn_history.Full checkpoint
+  in
   Ok { meta
   ; task_evidence
   ; temperature
@@ -335,6 +342,7 @@ let prepare_run_context
   ; system
   ; workspace_root
   ; ctx_work
+  ; history
   ; resume_agent_core_checkpoint
   ; start_turn_count
   ; receipt_started_at

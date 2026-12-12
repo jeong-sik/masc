@@ -27,14 +27,19 @@ let resume_checkpoint_of_context (ctx : working_context) : Agent_core.Checkpoint
     context = checkpoint_context;
   }
 
-let context_of_agent_core_checkpoint (cp : Agent_core.Checkpoint.t) : working_context =
+let context_of_turn_history (history : Keeper_turn_history.t) : working_context =
+  let cp = Keeper_turn_history.checkpoint history in
   let system_prompt = Option.value ~default:"" cp.system_prompt in
   let messages = cp.messages in
   let context = Agent_core.Context.copy ~eio:true cp.context in
   let checkpoint =
     { cp with system_prompt = Some system_prompt; messages; context }
   in
-  sync_agent_core_context { checkpoint }
+  sync_agent_core_context
+    { checkpoint; first_message = Keeper_turn_history.first_message history }
+
+let context_of_agent_core_checkpoint (cp : Agent_core.Checkpoint.t) : working_context =
+  context_of_turn_history (Keeper_turn_history.Full cp)
 
 let checkpoint_for_persistence
     ~base_path:_
@@ -129,7 +134,7 @@ let save_agent_core_checkpoint
    cause lets a turn distinguish an intentional version cut from a failed
    read, which must not produce an empty replacement history. *)
 type checkpoint_load =
-  | Checkpoint_loaded of working_context
+  | Checkpoint_loaded of Keeper_turn_history.t
   | Checkpoint_absent
   | Checkpoint_unread of Keeper_checkpoint_store.checkpoint_load_error
 
@@ -202,7 +207,7 @@ let classified_load
   let unread error = session, Checkpoint_unread error in
   match Keeper_checkpoint_store.turn_history_of_load agent_core_result with
   | Ok (Saved_history checkpoint) ->
-    session, Checkpoint_loaded (context_of_agent_core_checkpoint checkpoint)
+    session, Checkpoint_loaded (Keeper_turn_history.Full checkpoint)
   | Ok No_saved_history -> session, Checkpoint_absent
   | Ok (Saved_history_superseded { expected; got }) ->
     unread (Superseded_version { expected; got })
@@ -251,7 +256,7 @@ let load_context_from_checkpoint ~trace_id ~base_dir =
     classified_load ~load:Keeper_checkpoint_store.load_agent_core ~trace_id ~base_dir
   in
   match load with
-  | Checkpoint_loaded ctx -> session, Some ctx
+  | Checkpoint_loaded history -> session, Some (context_of_turn_history history)
   | Checkpoint_absent | Checkpoint_unread _ -> session, None
 
 (** Patch an AGENT_CORE checkpoint: unify session_id and normalize the last assistant

@@ -1208,7 +1208,7 @@ let keeper_context_status_json
         ([ "name", `String meta.name
          ; "trace_id", `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
          ; "checkpoint_bytes", Json_util.int_opt_to_json checkpoint_bytes
-         ; "message_count", `Int (List.length (messages_of_context ctx_work))
+         ; "message_count", `Int (message_count ctx_work)
          ]
          @ Keeper_sandbox.context_status_fields sandbox
          @ [ "sandbox_live", sandbox_live

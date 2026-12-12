@@ -835,8 +835,10 @@ let run_turn
   let ctx = match direct_resume_checkpoint with
     | None -> ctx
     | Some checkpoint ->
+      let history = Keeper_turn_history.Full checkpoint in
       { ctx with Keeper_run_context.ctx_work =
-          Keeper_context_runtime.context_of_agent_core_checkpoint checkpoint
+          Keeper_context_runtime.context_of_turn_history history
+      ; history
       ; resume_agent_core_checkpoint = Some checkpoint
       ; saved_history = Keeper_run_context.Saved_history_loaded
       ; start_turn_count = checkpoint.turn_count }
@@ -1243,10 +1245,12 @@ let run_turn
         (checkpoint_persistence_error ~keeper_name:meta.name ~detail)
     | Ok () ->
     let continue_from_checkpoint = Option.is_some admitted_checkpoint in
-    let ctx_work, history_messages, resume_agent_core_checkpoint, user_message, user_blocks =
+    let ctx_work, history, history_messages, resume_agent_core_checkpoint, user_message, user_blocks =
       match admitted_checkpoint with
       | Some checkpoint ->
-        ( Keeper_context_runtime.context_of_agent_core_checkpoint checkpoint
+        let history = Keeper_turn_history.Full checkpoint in
+        ( Keeper_context_runtime.context_of_turn_history history
+        , history
         , checkpoint.Agent_core.Checkpoint.messages
         , Some checkpoint
         (* Native continuation reads the persisted input without appending
@@ -1263,7 +1267,12 @@ let run_turn
               (Agent_core.Types.make_message ~metadata:input_metadata
                  ~role:Agent_core.Types.User [ Agent_core.Types.Text user_message ])
         in
-        ctx_work, history_messages, resume_agent_core_checkpoint, user_message, user_blocks
+        ( ctx_work
+        , ctx.Keeper_run_context.history
+        , history_messages
+        , resume_agent_core_checkpoint
+        , user_message
+        , user_blocks )
     in
     let prompt_metrics =
       Keeper_agent_prompt_metrics.build_prompt_metrics
@@ -1303,7 +1312,10 @@ let run_turn
                 , `Bool (Option.is_some prompt_ctx.dynamic_context_for_tools) )
               ; ( "temporal_context_digest"
                 , `String (digest_text temporal_context) )
-              ; "history_message_count", `Int (List.length history_messages)
+              ; ( "history_message_count"
+                , `Int
+                    (Keeper_turn_history.first_message history
+                     + List.length history_messages) )
               ; "history_messages_digest", `String history_messages_digest
               ; "context_window", `Int max_context
               ; "context_digest", `String context_digest
@@ -1774,7 +1786,8 @@ let run_turn
          let checkpoints =
            Keeper_turn_checkpoint.create ~base_path:config.base_path ~keeper_name:meta.name
              ~session_dir:session.session_dir ~trace_id:meta.runtime.trace_id
-             ~turn_id:manifest_keeper_turn_id ~turn_log ~source ~working_context:checkpoint_sidecar
+             ~turn_id:manifest_keeper_turn_id ~turn_log ~source ~history
+             ~working_context:checkpoint_sidecar
              ?on_stage:on_checkpoint_stage ()
          in
          (* masc#28885: typed pre_tool_use rejects recorded by the

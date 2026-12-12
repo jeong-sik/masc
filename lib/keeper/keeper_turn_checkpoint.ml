@@ -14,6 +14,7 @@ type t =
   ; trace_id : Keeper_id.Trace_id.t
   ; turn_id : int
   ; turn_log : Keeper_turn_log_turn.t
+  ; history : Keeper_turn_history.t
   ; cadence : Keeper_checkpoint_cadence.state
   ; clock : Mtime_clock.counter
   ; progress : Keeper_checkpoint_progress.t
@@ -24,14 +25,14 @@ type t =
   }
 
 let create ~base_path ~keeper_name ~session_dir ~trace_id ~turn_id ~turn_log
-    ~source ~working_context ?on_stage () =
+    ~source ~history ~working_context ?on_stage () =
   let clock = Mtime_clock.counter () in
   let input_owner = match source with
     | Native_continuation -> Native_owner
     | Keeper_checkpoint source ->
         Keeper_owner (Producer.prepare ~base_path ~keeper_name ~session_dir ~trace_id ~source)
   in
-  { keeper_name; session_dir; trace_id; turn_id; turn_log
+  { keeper_name; session_dir; trace_id; turn_id; turn_log; history
   ; cadence = Keeper_checkpoint_cadence.create ()
   ; clock
   ; progress = Keeper_checkpoint_progress.create ()
@@ -79,10 +80,10 @@ let write t ~boundary ~stage_label checkpoint =
   let started_at = Time_compat.now () in
   let started_mono = Mtime_clock.now () in
   let result =
-    Keeper_checkpoint_store.save_agent_core_for_keeper
+    Keeper_turn_history.save
       ~keeper_name:t.keeper_name ~session_dir:t.session_dir
       ~history_retained:(Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained)
-      ~boundary checkpoint
+      ~boundary (Keeper_turn_history.with_checkpoint t.history checkpoint)
   in
   let finished_mono = Mtime_clock.now () in
   let finished_at = Time_compat.now () in

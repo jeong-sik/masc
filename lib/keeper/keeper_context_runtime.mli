@@ -40,6 +40,8 @@ val context_of_agent_core_checkpoint
   :  Agent_core.Checkpoint.t
   -> working_context
 
+val context_of_turn_history : Keeper_turn_history.t -> working_context
+
 type post_turn_lifecycle =
   { updated_meta : keeper_meta
   ; checkpoint_bytes : int option
@@ -72,7 +74,7 @@ type context_budget_source =
     [Checkpoint_unread] is any failure other than a missing file: the saved
     history was not seen and may still hold what it held. *)
 type checkpoint_load = Keeper_context_core.checkpoint_load =
-  | Checkpoint_loaded of working_context
+  | Checkpoint_loaded of Keeper_turn_history.t
   | Checkpoint_absent
   | Checkpoint_unread of Keeper_checkpoint_store.checkpoint_load_error
 

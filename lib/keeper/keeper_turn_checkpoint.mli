@@ -10,8 +10,10 @@ type source =
 val create :
   base_path:string -> keeper_name:string -> session_dir:string ->
   trace_id:Keeper_id.Trace_id.t -> turn_id:int -> turn_log:Keeper_turn_log_turn.t ->
-  source:source -> working_context:Yojson.Safe.t option ->
+  source:source -> history:Keeper_turn_history.t -> working_context:Yojson.Safe.t option ->
   ?on_stage:(Agent_core.Agent.checkpoint_stage -> unit) -> unit -> t
+(** Every write saves the checkpoint it is given as [history] would be
+    saved ({!Keeper_turn_history.save}): whole, or as a tail after its base. *)
 
 val progress : t -> Keeper_checkpoint_progress.t
 (** The driver observes stages and the writer records confirmed saves in this

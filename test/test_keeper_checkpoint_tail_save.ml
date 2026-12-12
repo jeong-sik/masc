@@ -376,7 +376,9 @@ let test_model_retry_checks_canonical_tool_boundary () =
       (fun turn_log ->
         let owner =
           Checkpoints.create ~base_path ~keeper_name:keeper ~session_dir ~trace_id
-            ~turn_id:1 ~turn_log ~source:Checkpoints.Native_continuation ~working_context:None ()
+            ~turn_id:1 ~turn_log ~source:Checkpoints.Native_continuation
+            ~history:(Keeper_turn_history.Full (checkpoint ~turn_count:1 []))
+            ~working_context:None ()
         in
         let allowed = Checkpoints.saved_tool_boundary_is_current owner in
         let save stage messages =

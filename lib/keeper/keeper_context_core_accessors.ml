@@ -64,7 +64,7 @@ let empty_runtime_checkpoint ~system_prompt ~messages
   }
 
 let message_count (ctx : working_context) =
-  List.length (messages_of_context ctx)
+  ctx.first_message + List.length (messages_of_context ctx)
 
 let create_agent_core_context ~eio =
   if eio then Agent_core.Context.create () else Agent_core.Context.create_sync ()
@@ -74,18 +74,18 @@ let create ~eio ~system_prompt =
   let checkpoint =
     empty_runtime_checkpoint ~system_prompt ~messages:[] ~context
   in
-  { checkpoint }
+  { checkpoint; first_message = 0 }
 
 (* Only the prompt changes. A System message in history carries its own
    origin, and the request codec decides how each origin is sent. *)
 let set_system_prompt (ctx : working_context) ~system_prompt =
-  { checkpoint = { ctx.checkpoint with system_prompt = Some system_prompt } }
+  { ctx with checkpoint = { ctx.checkpoint with system_prompt = Some system_prompt } }
 
 let append ctx (msg : Agent_core.Types.message) =
   let checkpoint =
     { ctx.checkpoint with messages = messages_of_context ctx @ [ msg ] }
   in
-  { checkpoint }
+  { ctx with checkpoint }
 
 let append_many ctx msgs =
   List.fold_left append ctx msgs

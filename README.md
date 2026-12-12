@@ -76,8 +76,8 @@ Use **⌘K** or **Ctrl+K** to find a screen. **Settings** holds workspace defaul
 
 Think of a Eurorack patch cable. One end goes into an event output, the other
 into the input that should react. In **Lanes → Workflows → Patchbay (패치베이)**, choose
-the two ports, preview the route and save it. The **List (목록)** view shows the last
-signal and any pending handoff.
+the two ports, preview the route and save it. Check **List (목록)** for recent signals. Operators can inspect
+incomplete handoffs under **전체 전달 대기** in Patchbay.
 
 | Output | Input | Result |
 | --- | --- | --- |

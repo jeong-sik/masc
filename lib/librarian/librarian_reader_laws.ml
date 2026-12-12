@@ -1,4 +1,12 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+
+
 module Nat =
  struct
  end
@@ -43,3 +51,13 @@ let sweep_row root acc row = match row with
 | Metadata -> Some (Stdlib.List.append (roots root row) acc)
 | Closed (_, _, _) -> Some (Stdlib.List.append (roots root row) acc)
 | Reset (_, _, _) -> Some (Stdlib.List.append (roots root row) acc)
+
+(** val take_lock : bool -> bool -> bool **)
+
+let take_lock busy gate_unchanged =
+  (&&) (negb busy) gate_unchanged
+
+(** val allow_sweep : bool -> bool -> bool -> bool **)
+
+let allow_sweep busy canonical_unchanged retained_unchanged =
+  (&&) ((&&) (negb busy) canonical_unchanged) retained_unchanged

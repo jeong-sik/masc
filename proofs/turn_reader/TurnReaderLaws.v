@@ -177,3 +177,48 @@ Proof.
   intros E S0 I. rewrite E. apply no_early_deletion. apply unread_readable; auto.
 Qed.
 End Sweep.
+
+(** A writer publishes the old bundle on its reset/close line before
+    retiring the head. A sweep can observe the two sources at different
+    instants. [taken] is when the writer of the *commit log* passes that
+    line. Times describe the relative order of these events for a single
+    occurrence, with no bound on the number of intervening operations. *)
+Definition protected_at (head log published retired taken : nat) :=
+  head < retired \/ (published <= log /\ log < taken).
+
+Theorem handoff_order head log :
+  head <= log <->
+  forall published retired taken,
+    published <= retired -> log < taken ->
+    protected_at head log published retired taken.
+Proof.
+  split.
+  - intros. unfold protected_at. lia.
+  - intro H. specialize (H head head (S log)). unfold protected_at in H. lia.
+Qed.
+
+Theorem old_snapshot_gap : ~ protected_at 3 0 1 2 4.
+Proof. unfold protected_at. lia. Qed.
+
+Definition take_lock busy gate_unchanged := negb busy && gate_unchanged.
+Definition allow_sweep busy canonical_unchanged retained_unchanged :=
+  negb busy && canonical_unchanged && retained_unchanged.
+
+Theorem locked_sweep busy gate saving canonical retained :
+  take_lock busy gate && allow_sweep saving canonical retained = true <->
+  busy = false /\ gate = true /\ saving = false /\ canonical = true /\ retained = true.
+Proof.
+  unfold take_lock, allow_sweep. rewrite !andb_true_iff, !negb_true_iff. tauto.
+Qed.
+
+Theorem handoff_preserved {S B R} (root : S -> B -> R) rows other stored x
+    head log published retired taken :
+  stored x ->
+  head <= log -> published <= retired -> log < taken ->
+  (head < retired -> In x other) ->
+  (published <= log -> log < taken -> exists row, In row rows /\ In x (roots root row)) ->
+  preserve root rows other stored x.
+Proof.
+  intros E O P T H L. apply unread_readable; [assumption|].
+  destruct (proj1 (handoff_order head log) O _ _ _ P T) as [I|[I J]]; auto.
+Qed.

@@ -1,4 +1,8 @@
 
+val negb : bool -> bool
+
+
+
 module Nat :
  sig
  end
@@ -21,3 +25,7 @@ val roots : ('a1 -> 'a2 -> 'a3) -> ('a1, 'a2) line -> 'a3 list
 
 val sweep_row :
   ('a1 -> 'a2 -> 'a3) -> 'a3 list -> ('a1, 'a2) line -> 'a3 list option
+
+val take_lock : bool -> bool -> bool
+
+val allow_sweep : bool -> bool -> bool -> bool

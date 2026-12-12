@@ -1,0 +1,164 @@
+"""Offline view of one Patchbay probe. The driver owns the acceptance verdict."""
+
+from base64 import b64encode
+import hashlib
+import json
+from pathlib import Path
+import re
+
+
+MENUS = {
+    'preset': '프리셋', 'walkthrough': '따라 해보기', 'filter': '분류',
+    'modules': '모듈', 'add': '추가',
+}
+
+# Never scan for files or embed the manifest, raw API responses or diagnostic text.
+STYLE = """
+*{box-sizing:border-box}
+body{margin:0;background:#f2f5f8;color:#162b39;font:16px/1.6 system-ui,sans-serif;
+     word-break:keep-all;overflow-wrap:anywhere}
+main{max-width:1200px;margin:auto;padding:clamp(14px,3vw,38px)}
+header,section{background:white;border:1px solid #d7e1e7;border-radius:14px;
+               padding:clamp(14px,2.6vw,30px);margin-bottom:22px}
+header{border-top:4px solid #12665e}
+header small{display:block;color:#136257;font-weight:700;letter-spacing:.08em;margin-bottom:6px}
+h1+p b,h2 b{display:inline-block;border-radius:6px;padding:3px 10px;background:#fff1df}
+h1+p .good,h2 .good{background:#e2f5ed}
+h2 b{font-size:1rem;vertical-align:middle}
+h1,h2,h3{line-height:1.3;margin:0 0 .65em;letter-spacing:-.035em}
+h1{font-size:clamp(1.65rem,4vw,2.25rem)}
+h3{margin-top:1.5em;font-size:1.1rem}
+p{margin:.5em 0}
+small,code{font-size:.88rem;color:#44596b}
+nav{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}
+a{color:#075985;text-underline-offset:.2em}
+nav a,summary,label{cursor:pointer}
+nav a{padding:8px 14px;background:#eef5fa;border-radius:8px}
+:focus-visible{outline:3px solid #176aca;outline-offset:3px}
+section:target{border-color:#107080}
+.good{color:#07634b}
+.pending{color:#97400b}
+ul{padding:0;list-style:none;display:grid;gap:6px 22px;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr))}
+li{display:flex;gap:8px;justify-content:space-between;border-bottom:1px solid #e5ebef;padding:5px 0}
+li b{white-space:nowrap}
+.gallery{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,27rem),1fr))}
+.mobile{grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr))}
+figure{margin:0;min-width:0}
+figcaption{font-weight:600;margin:0 0 6px}
+.frame{overflow:auto;background:#f2f5f8;border:1px solid #d7e1e7;border-radius:8px}
+img{display:block;max-width:100%;height:auto;margin:auto}
+input{accent-color:#07634b;width:1rem;height:1rem;vertical-align:middle}
+input:checked~.gallery img{max-width:none}
+label{display:inline-block;padding:8px 4px;margin-bottom:6px}
+details{margin-top:18px}
+summary{font-weight:600;padding:8px 0}
+"""
+
+
+def receipt(folder, phase, source):
+    path = folder / f'{phase}-result.json'
+    if not path.is_file() or path.is_symlink():
+        return None
+    try:
+        row = json.loads(path.read_bytes())
+    except (json.JSONDecodeError, UnicodeError):
+        # A signal may have cut the browser off while writing its receipt.
+        return None
+    if (isinstance(row, dict) and row.get('phase') == phase and row.get('sourceSha') == source
+            and isinstance(row.get('checks'), list) and all(isinstance(key, str) for key in row['checks'])
+            and isinstance(row.get('screenshots'), dict) and isinstance(row.get('failure', {}), dict)):
+        return row
+    return None
+
+
+def picture(folder, preset, name, caption):
+    unavailable = f'<figure><figcaption>{caption}</figcaption>캡처 미확인</figure>'
+    path = folder / f'{name}.png'
+    if preset is None or not path.is_file() or path.is_symlink():
+        return unavailable, False
+    png = path.read_bytes()
+    if hashlib.sha256(png).hexdigest() != preset['screenshots'].get(name):
+        return unavailable, False
+    data = b64encode(png).decode('ascii')
+    return (f'<figure><figcaption>{caption}</figcaption>'
+            f'<div class="frame" tabindex="0"><img alt="{caption}" src="data:image/png;base64,{data}">'
+            '</div></figure>'), True
+
+
+def badge(ok, positive, negative):
+    return f'<b class="good">{positive}</b>' if ok else f'<b class="pending">{negative}</b>'
+
+
+def observation(label, row, *checks):
+    failure = row.get('failure', {}) if row else {}
+    failed = failure.get('check') in checks or failure.get('stage') in checks
+    confirmed = row is not None and not failed and all(check in row['checks'] for check in checks)
+    result = badge(confirmed, '확인', '실패') if failed or confirmed else '<b>미확인</b>'
+    return f'<li><span>{label}</span> {result}</li>', confirmed
+
+
+def installation(evidence, number, record, source):
+    folder = evidence / f'run-{number}'
+    if folder.is_symlink():
+        raise ValueError('unexpected installation evidence path')
+    title = f'설치 {number}'
+    if record is None:
+        return f'<section id="run-{number}"><h2>{title}</h2>설치 검사 기록 없음</section>', False
+    preset = receipt(folder, 'preset', source)
+    restart = receipt(folder, 'refusals', source)
+    desktop = [picture(folder, preset, 'preview', 'IT 스튜디오 미리보기'),
+               picture(folder, preset, 'reopened', '저장 후 다시 연 패치')]
+    mobile = [picture(folder, preset, f'menu-{key}', text) for key, text in MENUS.items()]
+    checks = [
+        observation('서버 프리셋과 저장한 배선', preset, 'saved-cables-match-template', 'saved-patch-disabled'),
+        observation('다시 연 배선', preset, 'reopened-cables-match-saved', 'reopened-patch-disabled'),
+        observation('재시작 뒤 배선', restart, 'restarted-cables-match-saved', 'restarted-patch-disabled'),
+        observation('비활성 예약 연결', restart, 'schedule-tick-accepted', 'schedule-probe-disabled'),
+        observation('지원하지 않는 출력 거절', restart, 'unsupported-sources-refused'),
+        observation('이전 엔진 상태 거절', restart, 'v2-state-malformed', 'v2-version-refused'),
+    ]
+    menus = [observation(text, preset, f'narrow-{key}-menu', f'narrow-{key}-focus',
+                         f'narrow-{key}-return') for key, text in MENUS.items()]
+    done = (record['passed'] is True
+            and all(row is not None and row.get('passed') is True and 'failure' not in row
+                    for row in (preset, restart))
+            and all(ok for _, ok in checks + menus + desktop + mobile))
+    return f"""<section id="run-{number}">
+<h2>{title} {badge(done, '통과', '미완료')}</h2>
+<ul>{''.join(line for line, _ in checks)}</ul>
+<h3>패치 저장 전후</h3>
+<input type="checkbox" id="zoom-{number}"><label for="zoom-{number}">원본 크기로 보기</label>
+<div class="gallery">{''.join(line for line, _ in desktop)}</div>
+<details><summary>320px에서 메뉴 열기와 키보드 이동</summary>
+<p>메뉴 경계, 키보드로 이동한 항목의 노출, Escape를 누른 뒤 초점 복귀를 확인합니다.</p>
+<ul>{''.join(line for line, _ in menus)}</ul>
+<div class="gallery mobile">{''.join(line for line, _ in mobile)}</div></details>
+<p><a href="#top">맨 위로</a></p></section>""", done
+
+
+def write_report(evidence: Path, manifest: dict, destination: Path) -> bool:
+    source = manifest['source_sha']
+    if not re.fullmatch('[0-9a-f]{40}', source):
+        raise ValueError('invalid source identity')
+    runs = {run['run']: run for run in manifest['runs']}
+    sections = [installation(evidence, n, runs.get(n), source) for n in (1, 2)]
+    complete = manifest['passed'] is True and all(done for _, done in sections)
+    verdict = badge(complete, '두 설치 모두 통과', '확인 미완료')
+    page = f"""<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>패치베이 설치 확인 · A12</title><style>{STYLE}</style></head>
+<body><main id="top"><header><small>MASC · A12</small>
+<h1>패치베이 설치 확인</h1>
+<p>{verdict}</p>
+<p>격리한 두 환경에서 IT 스튜디오 패치를 비활성으로 저장하고 다시 엽니다.
+예약과 웹훅은 실행하지 않습니다. 화면은 검사 당시의 캡처입니다.</p>
+<p><small>검사한 커밋</small> <code>{source}</code></p>
+<nav aria-label="설치별 결과"><a href="#run-1">설치 1</a><a href="#run-2">설치 2</a></nav>
+</header>{''.join(section for section, _ in sections)}
+<p>전체 검사 결과와 중단 단계는 같은 묶음의 <code>acceptance.json</code>에서 확인하세요.</p>
+</main></body></html>
+"""
+    destination.write_text(page, encoding='utf-8')
+    return complete

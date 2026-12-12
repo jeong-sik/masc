@@ -1,6 +1,7 @@
 // Original A12 installed-product browser journey, with no mocked API responses.
 import { chromium } from 'playwright'
 import { readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { strict as assert } from 'node:assert'
 let input = ''
 for await (const chunk of process.stdin) input += chunk
@@ -16,13 +17,18 @@ const context = await browser.newContext({ viewport: { width: 1600, height: 1050
 await context.route('**/*', route => new URL(route.request().url()).origin === origin
   ? route.continue() : route.abort('blockedbyclient'))
 const page = await context.newPage()
-const receipt = { phase, sourceSha, passed: false, checks: [], httpReadbacks: [] }
+const receipt = { phase, sourceSha, passed: false, checks: [], httpReadbacks: [], screenshots: {} }
 let stage = 'local-login'
 let check = 'local-login-status'
 function verify(id, assertion) {
   check = id
   assertion()
   receipt.checks.push(id)
+}
+async function capture(name, fullPage = false) {
+  check = `${name}-screenshot`
+  const bytes = await page.screenshot({ path: `${output}/${name}.png`, fullPage })
+  receipt.screenshots[name] = createHash('sha256').update(bytes).digest('hex')
 }
 const query = `query A12Readback { patchbay {
   templates { templateId patch { id enabled cables { id fromJack toJack } } }
@@ -88,7 +94,7 @@ try {
     await page.getByTestId('pb-preset-preset-it-studio').click()
     await page.getByTestId('patchbay-cable-task-done-join').waitFor()
     assert.equal(await page.locator('[data-cable-id]').count(), 8)
-    await page.screenshot({ path: `${output}/preview.png`, fullPage: true })
+    await capture('preview', true)
     stage = 'preset-save'
     check = 'preset-sheet-submit'
     await page.getByTestId('pb-preset-apply').click()
@@ -124,9 +130,11 @@ try {
     assert.equal(await page.locator('[data-cable-id]').count(), 8)
     assert.equal(await page.getByTestId('pb-preset-apply').count(), 0)
     const reopened = await readback()
-    verify('reopened-cables-match-saved', () => assert.deepEqual(
-      reopened.patches.find(patch => patch.id === stored.id)?.cables, stored.cables))
-    await page.screenshot({ path: `${output}/reopened.png`, fullPage: true })
+    const reopenedPatch = reopened.patches.find(patch => patch.id === stored.id)
+    verify('reopened-cables-match-saved', () => assert.deepEqual(reopenedPatch?.cables, stored.cables))
+    verify('reopened-patch-disabled', () => assert.equal(reopenedPatch?.enabled, false))
+    await capture('reopened', true)
+    check = 'write-preset-readback'
     writeFileSync(`${output}/preset-readback.json`, JSON.stringify({ saved, reopened }, null, 2))
     Object.assign(receipt, { catalogCount, savedId: stored.id, enabled: stored.enabled,
       cableCount: stored.cables.length, reopened: true,
@@ -149,6 +157,7 @@ try {
           && el.scrollWidth <= el.clientWidth
       })
       verify(check, () => assert.ok(fits))
+      check = `narrow-${item}-focus`
       await page.keyboard.press(item === 'filter' ? 'Tab' : 'End')
       const reachable = await menu.evaluate((el) => {
         const target = document.activeElement
@@ -158,10 +167,12 @@ try {
         const { x, y, width, height } = target.getBoundingClientRect()
         return target.contains(document.elementFromPoint(x + width / 2, y + height / 2))
       })
-      verify(`narrow-${item}-focus`, () => assert.ok(reachable))
+      verify(check, () => assert.ok(reachable))
+      await capture(`menu-${item}`)
+      check = `narrow-${item}-return`
       await page.keyboard.press('Escape')
       const returned = await trigger.evaluate((el) => el === document.activeElement)
-      verify(`narrow-${item}-return`, () => assert.ok(returned))
+      verify(check, () => assert.ok(returned))
     }
   } else {
     stage = 'refusal-readback'
@@ -176,15 +187,24 @@ try {
     verify('schedule-probe-disabled', () => assert.equal(scheduled.enabled, false))
     const expected = ['schedule does not expose out.failed', "unknown module address prefix 'connector'",
       "unknown domain source 'candle'", "unknown domain source 'artifacts'"]
-    expected.forEach((detail, index) => {
+    stage = 'unsupported-sources-refused'
+    verify(stage, () => expected.forEach((detail, index) => {
       const refusal = result.refusedPatches.find(item => item.idOrFile === `removed-${index}`)
       verify(`retired-${index}-refused`, () => assert.ok(refusal))
       verify(`retired-${index}-invalid-schema`, () => assert.equal(refusal.reason, 'invalid_schema'))
       verify(`retired-${index}-source-location`, () => assert.ok(refusal.detail.includes('[[cables]][0].from')))
       verify(`retired-${index}-source-family`, () => assert.ok(refusal.detail.includes(detail)))
-    })
-    verify('valid-patch-survives-refusals', () => assert.equal(
-      result.patches.find(patch => patch.id === 'preset-it-studio')?.cables.length, 8))
+    }))
+    // This is a fresh browser after the server restart. Compare to what this
+    // installation actually saved, even when a rewire preserves the count.
+    stage = 'restarted-patch'
+    check = 'read-saved-preset'
+    const { saved } = JSON.parse(readFileSync(`${output}/preset-readback.json`, 'utf8'))
+    const original = saved.patches.find(patch => patch.id === 'preset-it-studio')
+    const restarted = result.patches.find(patch => patch.id === original.id)
+    verify('restarted-cables-match-saved', () => assert.deepEqual(restarted?.cables, original.cables))
+    verify('restarted-patch-disabled', () => assert.equal(restarted?.enabled, false))
+    check = 'write-refusal-readback'
     writeFileSync(`${output}/refusal-readback.json`, JSON.stringify(result, null, 2))
     Object.assign(receipt, { state: result.state, refusals: result.refusedPatches })
   }

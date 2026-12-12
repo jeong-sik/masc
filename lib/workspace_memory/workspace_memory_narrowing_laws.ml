@@ -17,6 +17,10 @@ let snd = function
 
 
 
+module Nat =
+ struct
+ end
+
 (** val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list **)
 
 let map f =
@@ -48,6 +52,8 @@ let filter f =
   | [] -> []
   | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
   in filter0
+
+
 
 type wake =
 | Commit
@@ -152,3 +158,41 @@ let remember_size = function
 | Fresh -> false
 | Sized_only -> true
 | Other -> false
+
+(** val rest_after :
+    ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> 'a1 list option **)
+
+let rest_after equal =
+  let rec rest_after0 sent facts =
+    match sent with
+    | [] -> Some facts
+    | x :: xs ->
+      (match facts with
+       | [] -> None
+       | y :: ys -> if equal x y then rest_after0 xs ys else None)
+  in rest_after0
+
+(** val within : int option -> int -> bool **)
+
+let within cap count =
+  match cap with
+  | Some n -> (<=) count n
+  | None -> true
+
+(** val take_request :
+    ('a1 -> 'a1 -> bool) -> int option -> 'a1 list -> 'a1 list -> 'a1 list
+    option **)
+
+let take_request equal cap sent facts =
+  match sent with
+  | [] -> None
+  | _ :: _ ->
+    if within cap (List.length sent)
+    then rest_after equal sent facts
+    else None
+
+(** val halves : 'a1 list -> 'a1 list * 'a1 list **)
+
+let halves sent =
+  let n = (fun n -> n / 2) (List.length sent) in
+  ((List.take n sent), (List.drop n sent))

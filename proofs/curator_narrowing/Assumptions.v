@@ -14,3 +14,9 @@ Print Assumptions tick_only_when_fresh.
 Print Assumptions no_singleton_split.
 Print Assumptions size_only_from_sized_refusals.
 Print Assumptions mixed_cannot_become_sized.
+Print Assumptions sent_exact.
+Print Assumptions cap_enforced.
+Print Assumptions ordered_split.
+Print Assumptions proper_split.
+Print Assumptions split_work.
+Print Assumptions partial_consumption.

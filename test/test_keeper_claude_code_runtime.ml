@@ -5706,6 +5706,50 @@ let check_pre_dispatch_attempt label ~expected_error attempt =
     (Keeper_provider_attempt_effect.to_string attempt.effect_disposition)
 ;;
 
+let test_signed_out_attempt_does_not_claim_the_next_turn () =
+  let base_path = temp_workspace () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_tree base_path)
+    (fun () ->
+       let sent = ref 0 in
+       let turn cli_path =
+         run_direct_attempt ~base_path ~cli_path ~goal:"AUTH_RECOVERY" ~tools:[]
+           ~on_transmitted_model_input:(fun _ -> incr sent) ()
+       in
+       with_fixture ~auth_first_body:{|{"loggedIn":false}|}
+         [ Emit (assistant ~turn_id:"after-login" "ANSWER")
+         ; Emit (result ~turn_id:"after-login" "ANSWER") ]
+         (fun cli_path ->
+            (* A local refusal must leave the first status response untouched. *)
+            let blank =
+              run_direct_attempt ~base_path ~cli_path ~system_prompt:" "
+                ~goal:"AUTH_RECOVERY" ~tools:[] ()
+            in
+            (match blank.result with
+             | Error (Agent_core.Error.Config
+                 (Agent_core.Error.InvalidConfig { field = "system_prompt"; _ })) -> ()
+             | Error error -> fail (Agent_core.Error.to_string error)
+             | Ok _ -> fail "a blank Keeper prompt ran");
+            let denied = turn cli_path in
+            check_pre_dispatch_attempt "signed out" denied
+              ~expected_error:(function
+                | Agent_core.Error.Provider (Llm_provider.Error.AuthError _) -> ()
+                | error -> fail (Agent_core.Error.to_string error));
+            check int "no input was sent" 0 !sent;
+            let module Store = Keeper_official_client_session_store in
+            (match Store.load ~base_path ~keeper_name:"claude-pre-dispatch" with
+             | Ok None -> ()
+             | Ok (Some _) -> fail "signed-out attempt claimed a session"
+             | Error error -> fail (Store.read_error_to_string error));
+            let admitted = turn cli_path in
+            (match admitted.result with
+             | Error error -> fail (Agent_core.Error.to_string error)
+             | Ok _ -> ());
+            check int "the next attempt sent one input" 1 !sent;
+            check bool "the admitted turn settled" true
+              (Option.is_some admitted.settled_session)))
+;;
+
 let test_subscription_spawn_failure_is_pre_dispatch () =
   let base_path = temp_workspace () in
   Fun.protect
@@ -8136,6 +8180,10 @@ let () =
             "spawn failure fences the claim for recovery"
             `Quick
             test_spawn_failure_fences_claim
+        ; test_case
+            "a signed-out attempt leaves the next turn free to sign in"
+            `Quick
+            test_signed_out_attempt_does_not_claim_the_next_turn
         ; test_case
             "subscription spawn failure is pre-dispatch"
             `Quick

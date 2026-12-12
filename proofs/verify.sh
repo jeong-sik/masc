@@ -77,7 +77,7 @@ SUITES=(
   "proofs/board_attention|MascBoardAttention|BoardAttentionLaws.v|keeper_board_attention_laws|lib/keeper_board_attention_laws|21"
   "proofs/event_queue_transition|MascEventQueueTransition|EventQueueTransitionLaws.v|keeper_event_queue_transition_laws|lib/keeper_event_queue_transition_laws|19"
   "proofs/patchbay_join|MascPatchbayJoin|PatchbayJoinLaws.v|patchbay_join_laws|lib/patchbay_join_laws|11"
-  "proofs/row_facts|MascRowFacts|RowFactsLaws.v|fact_cell_laws|lib/core|37"
+  "proofs/row_facts|MascRowFacts|RowFactsLaws.v|fact_cell_laws|lib/core|52"
   "proofs/runtime_standing|MascRuntimeStanding|RuntimeStandingLaws.v|runtime_standing_laws|lib/runtime_standing_laws|13"
 )
 

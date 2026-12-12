@@ -65,6 +65,7 @@ let test_antigravity_model_groups () =
   let check_until label expected groups =
     let scope = scope label in
     Usage.record ~scope ~observed_at (report groups);
+    check bool label (Option.is_some expected) (Quota.is_exhausted ~scope ~now:observed_at);
     check (option (float 0.)) label expected (Quota.active_until ~scope ~now:observed_at)
   in
   Quota.reset_for_testing ();
@@ -77,6 +78,18 @@ let test_antigravity_model_groups () =
     check_until "one usable group" None [ [ weekly; short ]; [ available ] ];
     check_until "a disabled group cannot establish refusal" None
       [ [ weekly ]; [ `Assoc [ "disabled", `Bool true ] ] ];
+    let undated = `Assoc
+      [ "id", `String "u"; "window", `String "5h"; "remaining_fraction", `Float 0. ]
+    in
+    let missing_reset = report [ [ weekly ]; [ available; undated ] ] in
+    let live = scope "groups-unknown-reset" and restored = scope "groups-unknown-replay" in
+    Usage.record ~scope:live ~observed_at missing_reset;
+    (match Quota.rest ~scope:live ~now:observed_at with
+     | Some (Observed_until _) -> ()
+     | None | Some (Reset_stated _) -> fail "one unknown reset leaves only an observation");
+    Usage.restore ~scope:restored ~now:observed_at [ observed_at, missing_reset ];
+    check bool "restart does not renew a missing reset" false
+      (Quota.is_exhausted ~scope:restored ~now:observed_at);
     (* Old rows cannot supply a missing group. Indices from two reports
        that disagree on the number of groups cannot be combined either. *)
     let replay_mixed label model_group =
@@ -96,12 +109,12 @@ let test_antigravity_model_groups () =
     let replay label now =
       let scope = scope label in
       Usage.restore ~scope ~now [ observed_at, report blocked ];
-      Quota.active_until ~scope ~now
+      Quota.rest ~scope ~now
     in
-    check (option (float 0.)) "restored until the first usable group" (Some hour)
-      (replay "groups-before-reset" (observed_at +. 1.));
-    check (option (float 0.)) "the short limit has reset" None
-      (replay "groups-after-reset" hour))
+    check bool "restored until the first usable group" true
+      (replay "groups-before-reset" (observed_at +. 1.) = Some (Quota.Reset_stated hour));
+    check bool "the short limit has reset" true
+      (Option.is_none (replay "groups-after-reset" hour)))
 
 let test_sparse_codex_update () =
   let scope = scope "snapshot_codex_sparse" in

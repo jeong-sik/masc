@@ -747,6 +747,59 @@ let test_semantic_footer_corruption_preserves_authoritative_bytes () =
     unchanged "reopen")
 ;;
 
+let replace_event_frame bytes ~start ~event ~changed =
+  let changed = Event.to_json_string changed in
+  check int "same extent" (String.length (Event.to_json_string event)) (String.length changed);
+  Bytes.blit_string changed 0 bytes start (String.length changed);
+  let digest = Agent_core_sha256.(to_raw_string (digest_string changed)) in
+  Bytes.blit_string digest 0 bytes (start - String.length digest) (String.length digest)
+;;
+
+let test_exact_footer_still_checks_the_events () =
+  Eio_main.run
+  @@ fun env ->
+  let exercise select =
+    with_temp_dir env (fun codec dir ->
+      let first, last =
+        Eio.Switch.run (fun sw ->
+          let store = create_store ~codec ~sw ~dir in
+          let writer = attach_store store in
+          let events = select (make_four_events (Store.correlation_id store)) in
+          ignore (require_store (Store.append_batch writer ~expected_next_seq:1 events));
+          List.hd events, List.hd (List.rev events))
+      in
+      let wal = Eio.Path.(dir / "events.v1.wal") in
+      let original = Eio.Path.load wal in
+      let start payload = Str.search_forward (Str.regexp_string payload) original 0 in
+      let payload = Event.to_json_string first in
+      let final_payload = Event.to_json_string last in
+      let footer_offset = Int64.of_int (start final_payload + String.length final_payload) in
+      (* Replace one canonical event and its frame checksum. The begin and
+         commit frames still agree with each other, but no longer with the events. *)
+      let changed =
+        Str.replace_first (Str.regexp_string "store-test") "store-next" payload
+        |> Event.of_json_string
+        |> require_event
+      in
+      let bytes = Bytes.of_string original in
+      replace_event_frame bytes ~start:(start payload) ~event:first ~changed;
+      Eio.Path.with_open_out ~create:(`Or_truncate 0o600) wal (fun file ->
+        Eio.Flow.copy_string (Bytes.to_string bytes) file;
+        Eio.File.sync file);
+      let reject = function
+        | Error (Store.Corrupt_store { offset; detail }) ->
+          check int64 "error at the footer" footer_offset offset;
+          check string "actual event digest" "batch event digest mismatch" detail
+        | Error error -> fail (Store.error_to_string error)
+        | Ok _ -> fail "reframed event escaped the batch digest"
+      in
+      reject (Store.read_only_snapshot ~codec ~dir ());
+      Eio.Switch.run (fun sw -> reject (Store.open_existing ~codec ~sw ~dir)))
+  in
+  exercise (List.take 1);
+  exercise Fun.id
+;;
+
 let test_window_reports_the_first_bad_event () =
   Eio_main.run
   @@ fun env ->
@@ -774,16 +827,11 @@ let test_window_reports_the_first_bad_event () =
        The third event independently has a bad frame checksum. *)
     let bytes = Bytes.of_string original in
     let second_start = payload_start second in
-    let changed = Event.to_json_string (rewrite_event_seq second 3) in
-    check
-      int
-      "same extent"
-      (String.length (Event.to_json_string second))
-      (String.length changed);
-    Bytes.blit_string changed 0 bytes second_start (String.length changed);
-    let digest = Agent_core_sha256.(to_raw_string (digest_string changed)) in
-    let digest_start = second_start - String.length digest in
-    Bytes.blit_string digest 0 bytes digest_start (String.length digest);
+    replace_event_frame
+      bytes
+      ~start:second_start
+      ~event:second
+      ~changed:(rewrite_event_seq second 3);
     Bytes.set bytes (payload_start third) '\000';
     let damaged = Bytes.to_string bytes in
     Eio.Path.with_open_out ~create:(`Or_truncate 0o600) wal (fun file ->
@@ -2182,6 +2230,10 @@ let () =
             "semantic footer corruption preserves authoritative bytes"
             `Quick
             test_semantic_footer_corruption_preserves_authoritative_bytes
+        ; test_case
+            "a matching footer still checks single and multi-event batch digests"
+            `Quick
+            test_exact_footer_still_checks_the_events
         ; test_case
             "initial and incremental replay preserve the first corrupt offset"
             `Quick

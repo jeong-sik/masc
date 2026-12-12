@@ -1993,25 +1993,13 @@ let append_new_batch store ~expected_next_seq ~count payloads =
     | Ok value -> Ok value
     | Error detail -> Error (Identity_failure detail)
   in
-  let last_seq = expected_next_seq + count - 1 in
-  let digest = events_digest payloads in
-  let begin_payload =
-    Replay.batch_begin_to_string
-      { Batch_validation.batch_id = batch_id
-      ; expected_next_seq
-      ; count
-      ; events_sha256 = digest
-      }
+  let header : Batch_validation.header =
+    { batch_id; expected_next_seq; count; events_sha256 = events_digest payloads }
   in
-  let commit_payload =
-    Replay.batch_commit_to_string
-      { Batch_validation.batch_id = batch_id
-      ; first_seq = expected_next_seq
-      ; last_seq
-      ; count
-      ; events_sha256 = digest
-      }
-  in
+  let footer = Replay.footer_of_header header in
+  let last_seq = footer.last_seq in
+  let begin_payload = Replay.batch_begin_to_string header in
+  let commit_payload = Replay.batch_commit_to_string footer in
   let committed = with_read store (fun () -> store.committed) in
   let offset = committed.committed_offset in
   let* actual_size =

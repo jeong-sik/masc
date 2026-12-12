@@ -179,3 +179,9 @@ let verify (header : header) payload =
   then Error "frame payload changed during verified read"
   else Error "frame checksum mismatch"
 ;;
+
+let single_payload_digest payload =
+  if String.length payload <= Sys.io_buffer_size
+  then Sha256.(to_hex (digest_string (length_prefix payload ^ payload)))
+  else finish_payload_digest (feed_payload_digest Sha256.empty payload)
+;;

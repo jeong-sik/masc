@@ -38,12 +38,16 @@ def serve():
     # Limit the executable lookup to this process tree. Keep the interpreter
     # from the user's virtual environment, including when it is a symlink.
     with tempfile.TemporaryDirectory(prefix="radio-mlx-") as private:
-        wrapper = Path(private) / "ffmpeg"
+        executables = Path(private) / "bin"
+        executables.mkdir()
+        wrapper = executables / "ffmpeg"
         command = shlex.join([sys.executable, str(Path(__file__).resolve()), "--encode", os.path.abspath(ffmpeg)])
         wrapper.write_text('#!/bin/sh\nexec ' + command + ' "$@"\n', encoding="utf-8")
         wrapper.chmod(0o700)
-        os.environ["PATH"] = private + os.pathsep + os.environ.get("PATH", os.defpath)
-        sys.argv[1:] = ["--host", "127.0.0.1", "--port", str(args.port)]
+        os.environ["PATH"] = str(executables) + os.pathsep + os.environ.get("PATH", os.defpath)
+        sys.argv[1:] = ["--host", "127.0.0.1", "--port", str(args.port),
+                        "--allowed-origins", f"http://127.0.0.1:{args.port}",
+                        "--log-dir", str(Path(private) / "logs")]
         return main()
 
 

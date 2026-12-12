@@ -50,7 +50,12 @@ class LocalSpeech(unittest.TestCase):
             run = subprocess.run([sys.executable, SERVER, "--port", "8140"], env=env, cwd=base,
                                  check=True, text=True, capture_output=True, timeout=30)
             options, wrapper, encoded, decoded, stored = run.stdout.splitlines()
-            self.assertEqual(["--host", "127.0.0.1", "--port", "8140"], json.loads(options))
+            options = json.loads(options)
+            self.assertEqual("127.0.0.1", options[options.index("--host") + 1])
+            self.assertEqual("8140", options[options.index("--port") + 1])
+            self.assertEqual("http://127.0.0.1:8140", options[options.index("--allowed-origins") + 1])
+            self.assertNotIn("*", options)
+            self.assertEqual(Path(wrapper).parent.parent / "logs", Path(options[options.index("--log-dir") + 1]))
             self.assertFalse(Path(wrapper).exists())
             self.assertTrue(binary.is_file())
             exit_code, (regular, same, arguments) = json.loads(encoded)

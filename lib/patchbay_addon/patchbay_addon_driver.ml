@@ -194,6 +194,7 @@ let advance_request ~masc_dir ~lane ~request_id =
   let* existing = AC.read_receipt ~masc_dir ~request_id in
   match existing with
   | None | Some {phase=AC.Waiting_for_worker; _} -> Ok None
-  | Some receipt ->
+  | Some ({phase=(AC.Preparing_dispatch | Dispatched_to_worker
+                | Settled_pending_emit _ | Emitted _); _} as receipt) ->
     let* progress = advance ~masc_dir ~lane receipt in
     Ok (Some progress)

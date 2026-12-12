@@ -342,12 +342,16 @@ def episode(db, start):
     breaks = rows("SELECT * FROM breaks WHERE start=? ORDER BY issued")
     for turn in breaks:
         turn["programme"] = json.loads(turn["programme"])
+    intervals = rows("SELECT * FROM intervals WHERE start=? ORDER BY announced") if has_table(db, "intervals") else []
+    for row in intervals:
+        played, ended = row.get("played"), row.get("ended")
+        row["music_seconds"] = max(0, ended - played) if played is not None and ended is not None else None
     ending = next((b for b in reversed(breaks) if b["kind"] == "close" and b["status"] == "finished"), None)
     return {
         "start": start,
         "closing_words": ending["words"] if ending else None,
         "panels": rows("SELECT * FROM appearances WHERE start=? ORDER BY voiced") if has_table(db, "appearances") else [],
-        "intervals": rows("SELECT * FROM intervals WHERE start=? ORDER BY announced") if has_table(db, "intervals") else [],
+        "intervals": intervals,
         "votes": dict(db.execute("SELECT vote,count(*) FROM feedback WHERE start=? GROUP BY vote", (start,))),
         # Intake and event time can fall outside the shift that owns the ticket.
         "fulfilled_requests": rows("""SELECT c.start,c.at,c.selection,c.taken_by FROM choices c

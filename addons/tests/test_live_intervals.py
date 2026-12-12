@@ -77,6 +77,7 @@ class IntervalTests(Harness,unittest.IsolatedAsyncioTestCase):
         archive = read(self.root, "rehearsal", START)
         self.assertIsNone(archive["closing_words"])
         self.assertIsNone(archive["intervals"][0]["played"])
+        self.assertIsNone(archive["intervals"][0]["music_seconds"])
         self.assertIn("태양", archive["intervals"][0]["words"])
         with self.assertRaises(ValueError):
             read(self.root, "live", START)
@@ -493,6 +494,7 @@ class IntervalTests(Harness,unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resumed["host"], HOST)
         row, = self.journal.archive(START)["intervals"]
         self.assertEqual(row["ended"] - row["played"], MUSIC_OPENING)
+        self.assertEqual(row["music_seconds"], MUSIC_OPENING)
         self.assertEqual(self.voice.produce.await_count, 2)
 
     async def test_withdrawal_during_a_protected_opening_still_stops_playout(self):
@@ -516,6 +518,16 @@ class IntervalTests(Harness,unittest.IsolatedAsyncioTestCase):
         studio.tick()  # The interval worker did not replace the expired notice.
         self.assertEqual(self.link.public(self.now)["host"], HOST)
         self.assertFalse(self.journal.interludes()["tracks"])
+
+    async def test_late_stop_counts_only_time_covered_by_the_last_music_lease(self):
+        await self.launch_notice()
+        self.advance(1)
+        await self.loop.tick(self.now)
+        self.assertIsNone(self.journal.archive(START)["intervals"][0]["music_seconds"])
+        self.advance(LEASE + 8)
+        await self.loop.tick(self.now)
+        row, = self.journal.archive(START)["intervals"]
+        self.assertEqual(row["music_seconds"], LEASE)
 
     async def test_no_song_announcement_when_only_the_intro_would_fit(self):
         self.advance(START + SLOT - 6 - self.now)

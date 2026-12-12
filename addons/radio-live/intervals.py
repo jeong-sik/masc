@@ -113,16 +113,24 @@ class Intervals:
         if task:
             task.cancel()
             task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
-        self.cover = None
-        self.finish(now)
+        try:
+            self.finish(now)
+        finally:
+            self.cover = None
 
     def finish(self, now):
         previous, self.item, self.track = self.item, None, None
+        last = self.link.last
         self.link.send(now, None)
         if previous:
+            ended = min(now, previous["until"], previous["start"] + SLOT)
+            if self.cover:
+                ended = min(ended, self.cover.deadline)
+            if last and last["item"] == previous:
+                ended = min(ended, last["updated"] + LEASE)
             with self.db:
-                self.db.execute("UPDATE intervals SET ended=MAX(announced,?) WHERE ticket=?",
-                                (now, previous["ticket"]))
+                self.db.execute("UPDATE intervals SET ended=MAX(announced,coalesce(played,announced),?) WHERE ticket=?",
+                                (ended, previous["ticket"]))
 
     async def prepare(self, gap):
         if self.link.gap(time.time(), preparing=True) != gap:

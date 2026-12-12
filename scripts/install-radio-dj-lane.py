@@ -72,6 +72,8 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
     if listener_wake_port is not None:
         if not 1 <= listener_wake_port <= 65535:
             raise ValueError("Use the local MASC HTTP port for listener notifications")
+        if listener_wake_port == listener_port:
+            raise ValueError("The listening page and MASC must use different ports")
         listener_key(workspace, create=True)
         command += ["--listener-wake-port", str(listener_wake_port), "--listener-workspace", str(workspace)]
         manifest += '\n\n[world.outputs.mail]\nlanes = ["radio/mail"]\n'

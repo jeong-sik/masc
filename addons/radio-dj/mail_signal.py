@@ -2,11 +2,11 @@
 
 import asyncio
 import hmac
-import http.client
 import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import sqlite3
 import stat
 import sys
@@ -59,29 +59,42 @@ class MailSignal:
         self.port = port
         self.task = None
 
-    def deliver(self, delivery_id):
+    async def deliver(self, delivery_id):
         # No transcript, URL or show metadata goes into a cable or a host log.
         body = json.dumps({"delivery_id": delivery_id, "payload": {"kind": "listener_mail"}},
-                          separators=(",", ":")).encode()
-        signature = hmac.digest(listener_key(self.workspace), body, "sha256").hex()
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+                          separators=(",", ":"))
+        signature = hmac.digest(listener_key(self.workspace), body.encode(), "sha256").hex()
+        # Use the Mac's HTTP client with a total deadline. Cancel the child on
+        # detach even when the host is still holding the response open.
+        curl = shutil.which("curl", path=os.defpath)
+        if curl is None:
+            return None
+        config = f'header = "X-MASC-Signature: sha256={signature}"\ndata-binary = {json.dumps(body)}\n'
+        child = await asyncio.create_subprocess_exec(
+            curl, "--disable", "--silent", "--noproxy", "*", "--max-time", "5", "--max-filesize", "2048",
+            "--header", "Content-Type: application/json", "--write-out", "\\n%{http_code}", "--config", "-",
+            f"http://127.0.0.1:{self.port}/api/v1/lane-webhooks/radio-dj/listener",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         try:
-            connection.request("POST", "/api/v1/lane-webhooks/radio-dj/listener", body=body, headers={
-                "Content-Type": "application/json", "X-MASC-Signature": "sha256=" + signature,
-            })
-            with connection.getresponse() as response:
-                if response.status != 202:
-                    return None
-                receipt = json.loads(response.read(2048))
-                # Lane_webhook_ingress_store.make_row binds a receipt to this
-                # installation, binding and delivery, independent of key rotation.
-                expected = "webhook:" + stable_id("lane-webhook-event-v1", "radio-dj", "listener", delivery_id)
-                if (isinstance(receipt, dict) and receipt.get("state") in ("retained", "already_retained")
-                        and receipt.get("event_id") == expected):
-                    return expected
-                return None
+            output, _ = await child.communicate(config.encode())
         finally:
-            connection.close()
+            if child.returncode is None:
+                try:
+                    child.kill()
+                except ProcessLookupError:
+                    pass
+                await child.wait()
+        payload, _, status = output.rpartition(b"\n")
+        if child.returncode or status != b"202":
+            return None
+        receipt = json.loads(payload)
+        # Lane_webhook_ingress_store.make_row binds a receipt to this
+        # installation, binding and delivery, independent of key rotation.
+        expected = "webhook:" + stable_id("lane-webhook-event-v1", "radio-dj", "listener", delivery_id)
+        if (isinstance(receipt, dict) and receipt.get("state") in ("retained", "already_retained")
+                and receipt.get("event_id") == expected):
+            return expected
+        return None
 
     def start(self):
         if self.task is None or self.task.done():
@@ -93,11 +106,11 @@ class MailSignal:
                 SELECT m.seq, m.request_id, m.message_id FROM listener_mail m JOIN listener_signals s USING(seq)
                 WHERE m.keeper = ? AND m.answer IS NULL AND s.state = 'pending' ORDER BY m.seq LIMIT 1
             """, (self.keeper,)).fetchone():
-                delivery = stable_id("listener_mail", row["request_id"], row["message_id"])
+                delivery = stable_id("listener_mail", self.keeper, row["request_id"], row["message_id"])
                 self.db.execute("UPDATE listener_signals SET state = 'sending' WHERE seq = ?", (row["seq"],))
                 try:
-                    receipt = await asyncio.to_thread(self.deliver, delivery)
-                except (OSError, ValueError, RecursionError, http.client.HTTPException):
+                    receipt = await self.deliver(delivery)
+                except (OSError, ValueError, RecursionError):
                     receipt = None
                 self.db.execute("UPDATE listener_signals SET event_id = ?, state = ? WHERE seq = ?",
                                 (receipt, "retained" if receipt else "unconfirmed", row["seq"]))

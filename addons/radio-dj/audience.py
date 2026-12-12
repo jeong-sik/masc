@@ -41,7 +41,8 @@ class Mailbox:
 
     def recover(self):
         if self.signal is not None:
-            self.db.execute("UPDATE listener_signals SET state = 'unconfirmed' WHERE state = 'sending'")
+            self.db.execute("""UPDATE listener_signals SET state = 'unconfirmed' WHERE state = 'sending'
+                               AND seq IN (SELECT seq FROM listener_mail WHERE keeper = ?)""", (self.keeper,))
             self.db.execute("""UPDATE listener_signals SET state = 'pending' WHERE state = 'unconfirmed'
                                AND seq IN (SELECT seq FROM listener_mail WHERE keeper = ? AND answer IS NULL)""",
                             (self.keeper,))
@@ -84,8 +85,9 @@ class Mailbox:
         if not live:
             raise Refusal("show_not_live", "Send new messages only during this episode")
         with self.writing():
-            created = self.db.execute("INSERT INTO listener_mail(keeper, request_id, message_id, kind, body) VALUES (?, ?, ?, ?, ?)",
-                            (self.keeper, request_id, message_id, kind, body))
+            created = self.db.execute("""
+                INSERT INTO listener_mail(keeper, request_id, message_id, kind, body) VALUES (?, ?, ?, ?, ?)
+            """, (self.keeper, request_id, message_id, kind, body))
             if self.signal is not None:
                 self.db.execute("INSERT INTO listener_signals(seq, state) VALUES (?, 'pending')", (created.lastrowid,))
         if self.signal is not None:

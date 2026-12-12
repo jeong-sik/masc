@@ -303,6 +303,8 @@ def main(player_factory=MacPlayer):
     options = parser.parse_args()
     if not 0 <= options.listener_port <= 65535:
         parser.error("listener port must be between 0 and 65535")
+    if options.listener_wake_port == options.listener_port:
+        parser.error("The listening page and MASC must use different ports")
     os.umask(0o077)
     catalog = Catalog(options.catalog.resolve(strict=True))
     if (options.runtime_tts is None) != (options.runtime_base_path is None):

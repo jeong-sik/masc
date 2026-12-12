@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from threading import Thread
+from threading import Event, Thread
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
@@ -355,6 +355,36 @@ released_on = 2026-12-11
         self.assertNotIn(b"private", body)
         self.assertNotIn(b"mine", body)
         self.assertEqual(json.loads(body)["payload"], {"kind": "listener_mail"})
+
+    def test_detach_releases_a_listener_wake_while_waiting_for_a_reply(self):
+        self.close()
+        signing = self.root / "secrets/lane-webhooks/radio-dj/listener/signing"
+        signing.parent.mkdir(parents=True)
+        signing.write_bytes(b"local-listener-test-key")
+        signing.chmod(0o600)
+        waiting, released = Event(), Event()
+
+        class Held(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                waiting.set()
+                if self.rfile.read(1) == b"":
+                    released.set()
+
+        server = HTTPServer(("127.0.0.1", 0), Held)
+        self.addCleanup(server.server_close)
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.launch(("--listener-workspace", str(self.root), "--listener-wake-port", str(server.server_port)))
+        self.one.write_text("30 0")
+        self.call("radio_start", self.plan())
+        self.operator("media_message", {"request_id": "show", "message": {
+            "kind": "opinion", "text": "after the song", "message_id": "held"}})
+        self.assertTrue(waiting.wait(5))
+        self.worker.stdin.close()
+        self.worker.wait(timeout=2)  # Native worker shutdown grace.
+        self.assertTrue(released.wait(2))
+        self.close()
 
     def test_stop_runtime_voice_during_render_and_playback(self):
         self.close()

@@ -41,7 +41,7 @@ OCaml via `ExtrOcamlBasic`.
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 24 |
 | `patchbay_wake` | `proofs/patchbay_wake/PatchbayWakeLaws.v` | `lib/patchbay/patchbay_wake_laws.{ml,mli}` | `lib/patchbay/patchbay_engine.ml` (`check_sample_hold` calls `decide` with the actual recipient and persisted announcement state) | 21 |
 | `patchbay_heard_at` | `proofs/patchbay_heard_at/PatchbayHeardAtLaws.v` | `lib/patchbay_heard_at_laws/patchbay_heard_at_laws.{ml,mli}` | `lib/patchbay/patchbay_signal.ml` | 8 |
-| `librarian_bottom` | `proofs/librarian_bottom/LibrarianBottomLaws.v` | `lib/librarian/librarian_bottom_laws.{ml,mli}` | `lib/librarian/librarian_bottom.ml` | 62 |
+| `librarian_bottom` | `proofs/librarian_bottom/LibrarianBottomLaws.v` | `lib/librarian/librarian_bottom_laws.{ml,mli}` | `lib/librarian/librarian_bottom.ml` | 96 |
 | `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 21 |
 | `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml` | 19 |
 | `patchbay_join` | `proofs/patchbay_join/PatchbayJoinLaws.v` | `lib/patchbay_join_laws/patchbay_join_laws.{ml,mli}` | `lib/patchbay/patchbay_engine.ml` | 11 |
@@ -129,6 +129,42 @@ fit a single item is handled by the bottom decision. `remembered_tail`,
 `wrong_push_never_drains` and `sparse_spans` exercise lost outer ranges,
 incorrect duplicate detection, silent narrowing and missing rows.
 The width, unit-content and writer-machine tests cover the OCaml boundary.
+
+### Librarian head item
+
+`Librarian_bottom`, `Librarian_ask`, `Librarian_machine` and `Librarian_level`
+use the extracted rules for retaining size facts, selecting a walk,
+validating a returned range, deciding the next step and displaying E4.
+The signed count check happens before `fits`. One unit with no visible
+item cannot produce a refusal. A missing first unit is possible when
+a later unit has content. `Nothing_readable` has its own skip rule.
+
+`history_of_head` and `request_suppression_is_grounded` cover arbitrarily
+many walks. Every reused fact traces to a typed observation for the
+question kind, id and full slot key. A preflight input rejection counts
+as an observation. A scheduled key might never be visited. With no
+prior fact it stays unknown and prevents descent. `descends_only`,
+`bottom_only_when_all_sized` and `fresh_and_capable` include writes and
+declaration changes during an ask. `e4_exact` compares the recorded
+decision with an independent fold over the declaration held now.
+`Controls` exercises the two earlier workloads, the erroneous decisions
+and the five reachability checks in the thirteen LibrarianBottom cases.
+
+If the declaration changes from A to B and back to A during the next
+request, E4 can return while the request is still running. A completed
+request with no slots in common with A replaces that earlier refusal.
+The writer reports silence and immediately retries on A.
+
+The projection follows one unread item through successful commits. It
+assumes equality on stable question ids, snapshot digests and resolved
+keys, unique registry ids and faithful classification of slot visits.
+The question id can stay the same across a write when the item is shown
+alone. The basis check still applies. A CLI key depends on materialized
+execution settings and the selected routing environment. A change to the
+contents of a file behind an unchanged path can escape this comparison.
+The proofs do not run clients, establish provider honesty or verify the
+filesystem. The ask, memory-lane and account tests cover those adapters
+with local fixtures and an injected CLI runner.
 
 ### Task ownership
 

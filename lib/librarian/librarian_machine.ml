@@ -496,8 +496,10 @@ let no_answer place t ~at store (asking : asking) ~asked (question : Read_result
   let rest t last = { t with state = Resting store; last_read = Some last } in
   let bottom which =
     let t = { t with bottom = Bottom.learn t.bottom which question.id slots } in
+    (* An immediate retry also completes this ask (§12.2). It cannot
+       keep an earlier refusal alive on a lane that has returned. *)
     match t.lane with
-    | None -> next_ask place t ~at store
+    | None -> next_ask place (ended ~one_item:true t) ~at store
     | Some { value = lane; _ } ->
       let current =
         String.equal
@@ -505,7 +507,7 @@ let no_answer place t ~at store (asking : asking) ~asked (question : Read_result
           (Librarian_log.snapshot_after (Store.tail store) :> string)
       in
       (match Bottom.decide which ~current ~replaced lane slots with
-       | Ask_again -> next_ask place t ~at store
+       | Ask_again -> next_ask place (ended ~one_item:true t) ~at store
        | Start_alone -> ask place (ended ~one_item:true t) ~at store ~asked:Read_item_alone
        | Stop_sized -> { (ended ~one_item:true t) with state = Refused_at_bottom store }
        | Rest_silent -> rest t (lane_result ~one_item:true)
@@ -538,7 +540,7 @@ let no_answer place t ~at store (asking : asking) ~asked (question : Read_result
         }
         ~at store
     else if replaced
-    then next_ask place t ~at store
+    then next_ask place (ended ~one_item:false t) ~at store
     else rest t (lane_result ~one_item:false)
   | Read_range (_ : Librarian_width.width), One_item -> bottom With_memory
   | Read_item_alone, (One_item | Wider _) -> bottom Alone

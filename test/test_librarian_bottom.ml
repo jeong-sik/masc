@@ -63,8 +63,7 @@ let known_text bottom which question =
 
 let input : Outcome.unanswered = Refused (Sized Input_too_large)
 
-(* The model's DescendsOnlyOnInput, BottomOnlyWhenAllSized and
-   UnsizedLaneStaysAbove: only a size fact from every slot declared now is a
+(* Every slot declared now must supply one size fact for a
    verdict to go below the item or stop at it. *)
 let test_the_verdict_reads_every_slot_declared_now () =
   check (list string) "the verdicts"

@@ -71,15 +71,10 @@ let measure_facts_budget ~maximum_bytes ~ordinary_facts ~source_lines =
 
 let facts_budget_fits budget = budget.total_bytes <= budget.maximum_bytes
 
-let hard_backstop_multiplier = 4
+module Budget = Keeper_memory_budget_laws
 
-let hard_backstop_bytes ~maximum_bytes =
-  if maximum_bytes <= 0
-  then 0
-  else if maximum_bytes > max_int / hard_backstop_multiplier
-  then max_int
-  else maximum_bytes * hard_backstop_multiplier
-;;
+let hard_backstop_bytes ~maximum_bytes = Budget.hard_limit Int.max_int (Int.max 0 maximum_bytes)
+let hard_backstop_multiplier = hard_backstop_bytes ~maximum_bytes:1
 
 type molt_receiver_unavailable_reason =
   | Receiver_uninstalled
@@ -170,29 +165,20 @@ let evaluate_facts_budget ~keeper_id ~previous_bytes ~ordinary_facts ~source_lin
       ~ordinary_facts
       ~source_lines
   in
-  if facts_budget_fits budget || budget.total_bytes <= previous_bytes
-  then Within_threshold budget
-  else (
-    let unavailable_reason =
-      match Atomic.get on_molt_requested with
-      | None -> Some Receiver_uninstalled
-      | Some _ ->
-        (match Atomic.get is_molt_receiver_stopped with
-         | Some check when check ~keeper_id -> Some Receiver_stopped
-         | Some _ | None -> None)
-    in
-    match unavailable_reason with
-    | None -> Molt_recommended budget
-    | Some reason ->
-      let hard_limit_bytes = hard_backstop_bytes ~maximum_bytes:budget.maximum_bytes in
-      (* A decision, not a report: a caller that refuses the commit returns
-         [backstop_rejection_message] as its error, and the Librarian, which
-         commits first and only reads the outcome as a molt trigger, must not
-         log a refusal that did not happen (#54391 review, CR 07:03:00Z
-         item 4). *)
-      if budget.total_bytes > hard_limit_bytes
-      then Backstop_exceeded { budget; hard_limit_bytes; reason }
-      else Molt_recommended budget)
+  let unavailable () =
+    match Atomic.get on_molt_requested with
+    | None -> Some Receiver_uninstalled
+    | Some _ ->
+      (match Atomic.get is_molt_receiver_stopped with
+       | Some check when check ~keeper_id -> Some Receiver_stopped
+       | Some _ | None -> None)
+  in
+  (* The receiver is sampled only on strict growth above the soft threshold.
+     The ordinary writer consumes both outcomes as a wake after committing. *)
+  match Budget.classify Int.max_int budget.maximum_bytes previous_bytes budget.total_bytes unavailable with
+  | Quiet -> Within_threshold budget
+  | Wake -> Molt_recommended budget
+  | Refuse (hard_limit_bytes, reason) -> Backstop_exceeded { budget; hard_limit_bytes; reason }
 ;;
 
 let notify_molt_if_recommended ~keeper_id = function

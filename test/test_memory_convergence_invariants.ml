@@ -129,6 +129,13 @@ let test_uninstalled_receiver_warns_once () =
   Render.reset_uninstalled_receiver_warnings_for_testing ()
 ;;
 
+let test_backstop_edges () =
+  let q = Int.max_int / 4 in
+  List.iter (fun (maximum_bytes, expected) ->
+    check int "saturated backstop" expected (Render.hard_backstop_bytes ~maximum_bytes))
+    [ -1, 0; 0, 0; 1, 4; q, q * 4; q + 1, Int.max_int; Int.max_int, Int.max_int ]
+;;
+
 let test_evaluate_is_silent () =
   (* The decision itself no longer reports: a backstop past 4x with no
      receiver comes back as a value and changes no warning state. *)
@@ -274,6 +281,7 @@ let () =
     ; ( "molt_warning_once"
       , [ test_case "uninstalled receiver warns once per budget" `Quick
             test_uninstalled_receiver_warns_once
+        ; test_case "backstop edges" `Quick test_backstop_edges
         ; test_case "evaluate_facts_budget is silent" `Quick test_evaluate_is_silent
         ] )
     ; ( "memory_id_clset"

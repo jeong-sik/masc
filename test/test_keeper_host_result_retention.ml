@@ -46,7 +46,7 @@ let project ?result_scope ?hooks ?effect_state ?on_result_handoff ?loading_plan 
     ?loading_plan ?read_arrived ?raw_trace_run ~base_path ~stop ~terminal_error handler)
 
 let stop = Host.Terminal_tool_boundary {tool_name="CompleteEffect";outcome=Durable_stimulus_deferred}
-let load base_path = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt)
+let load base_path = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only)
 let returned () = Ok {Agent_core.Types.content=marker;
   content_blocks=Some [Llm_provider.Types.Text "original-block-bytes"];_meta=None}
 

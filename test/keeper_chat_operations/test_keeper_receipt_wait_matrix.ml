@@ -439,7 +439,13 @@ let test_a_restart_queues_a_running_task_that_holds_a_continuation () =
          execution.receipt_obligations
        = [ awaited, Execution.Arrived Execution.Receipt_in_outbox ]);
     check string "the same task is claimed again" "waiter"
-      (Chat.Operation_id.to_string (claim store ~now:7.).operation_id))
+      (Chat.Operation_id.to_string (claim store ~now:7.).operation_id);
+    ignore (Store.resume_direct_checkpoint store ~now:8. ~operation_id:waiter.operation_id
+              ~observed:(Execution.Agent_core (checkpoint ())) |> store_ok);
+    ignore (Store.succeed_running store ~now:9. ~operation_id:waiter.operation_id
+              ~outcome_ref:"done" |> store_ok);
+    check bool "finished after requeue" true (current_task store waiter = Wait.Succeeded);
+    check bool "all requests released" true (owner_of store awaited = None))
 ;;
 
 let test_restart_during_a_two_receipt_turn () =

@@ -20,6 +20,7 @@
   keeper_chat_operation_stored_row
   keeper_chat_request_index
   keeper_native_call
+  keeper_receipt_admission
   keeper_receipt_wait_state
   keeper_receipt_wait_state_laws
   keeper_semantic_execution)

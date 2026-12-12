@@ -61,6 +61,13 @@ val step : task_state -> wait_event -> step_outcome
 
 val visible_to : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
 
+type 'scope access =
+| Inspect
+| Carry of 'scope option
+
+val may_retire :
+  ('a1 -> 'a1 -> bool) -> 'a1 access -> 'a1 option -> 'a1 option -> bool
+
 type ('scope, 'request) owner_index = 'request -> 'scope option
 
 val first_conflict :

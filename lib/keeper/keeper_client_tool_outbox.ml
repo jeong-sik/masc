@@ -1,10 +1,23 @@
 open Result.Syntax
 
 type entry = { path : string; json : Yojson.Safe.t }
+module Receipt_laws = Keeper_receipt_wait_state_laws
+module Receipt_store = Keeper_chat_operation_store
+
+type delivery_authority =
+  | Host_frontier
+  | Inspection
+  | Turn of
+      { journal : string
+      ; viewer : Keeper_execution_scope_id.t option
+      ; loaded_owners : Receipt_store.receipt_owners
+      }
+
 type snapshot =
   { directory : string
   ; consumed_directory : string
   ; ownership_root : string
+  ; authority : delivery_authority
   ; entries : entry list
   }
 module Producer_map = Map.Make(String)
@@ -329,6 +342,7 @@ let rec close_delivery_frontier producer =
     {directory=producer.outbox_directory;
      consumed_directory=producer.consumed_directory;
      ownership_root=producer.base_path;
+     authority=Host_frontier;
      entries=Producer_map.bindings entries |> List.map snd} in
   let current = Atomic.get producer.delivery in
   match current with
@@ -414,7 +428,8 @@ let load_committed ~base_path ~keeper_name =
     let* json = read_committed path in
     let* inactive = producer_inactive json in
     if inactive then Ok ({path; json} :: acc) else Ok acc) (Ok []) paths in
-  Ok {directory; consumed_directory; ownership_root=base_path; entries = List.rev entries}
+  Ok {directory; consumed_directory; ownership_root=base_path;
+      authority=Inspection; entries = List.rev entries}
 
 (* A receipt with no [call_id] names no request, so no execution owns it. *)
 let call_id_of_entry entry =
@@ -428,36 +443,34 @@ let call_id_of_entry entry =
 (* The owner records are in the Keeper's chat operation journal, which the
    Owner writes. This reads it without the Owner, as other read-only
    inspections do, and only when the outbox holds a receipt to filter. *)
-let read_receipt_owners ~base_path ~keeper_name =
-  let path =
-    Keeper_chat_operation_store.path_for_keeper
-      ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path)
-      ~keeper_name
-  in
+let read_receipt_owners ~path =
   match
     Eio_guard.run_in_systhread ~label:"tool-outbox-receipt-owners" (fun () ->
-      Keeper_chat_operation_store.inspect_receipt_owners ~path)
+      Receipt_store.inspect_receipt_owners ~path)
   with
   | Ok owners -> Ok owners
   | Error error ->
     Error
       ("tool outbox receipt owners are unreadable: "
-       ^ Keeper_chat_operation_store.error_to_string error)
+       ^ Receipt_store.error_to_string error)
+
+let entry_owner owners entry =
+  Option.bind (call_id_of_entry entry) (fun request_id -> Receipt_store.receipt_owner owners ~request_id)
 
 let load ~base_path ~keeper_name ~viewer =
   let* snapshot = load_committed ~base_path ~keeper_name in
+  let load_turn scope =
+    let journal = Receipt_store.path_for_keeper
+        ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path) ~keeper_name in
+    let* loaded_owners = read_receipt_owners ~path:journal in
+    let visible entry = receipt_visible viewer ~owner:(entry_owner loaded_owners entry) in
+    Ok { snapshot with authority = Turn {journal; viewer = scope; loaded_owners};
+                       entries = List.filter visible snapshot.entries }
+  in
   match viewer, snapshot.entries with
   | Every_receipt, _ | (Unowned_only | Owner_and_unowned _), [] -> Ok snapshot
-  | (Unowned_only | Owner_and_unowned _), _ :: _ ->
-    let* owners = read_receipt_owners ~base_path ~keeper_name in
-    let visible entry =
-      let owner =
-        Option.bind (call_id_of_entry entry) (fun request_id ->
-          Keeper_chat_operation_store.receipt_owner owners ~request_id)
-      in
-      receipt_visible viewer ~owner
-    in
-    Ok { snapshot with entries = List.filter visible snapshot.entries }
+  | Unowned_only, _ :: _ -> load_turn None
+  | Owner_and_unowned scope, _ :: _ -> load_turn (Some scope)
 
 let id_of_entry entry = Filename.remove_extension (Filename.basename entry.path)
 
@@ -862,7 +875,7 @@ let publish_consumed (snapshot : snapshot) entry =
   | Some json when json = entry.json -> validate path json
   | None | Some _ -> Error "consumed tool outbox receipt readback differs from the original"
 
-let acknowledge snapshot =
+let retire_entries snapshot entries =
   List.fold_left (fun acc entry ->
     let* () = acc in
     let* () = pending_matches entry in
@@ -876,7 +889,24 @@ let acknowledge snapshot =
     |> Result.map_error (fun (error : Keeper_fs.durable_remove_error) ->
       Printf.sprintf "tool outbox pending retirement failed: removed=%b %s"
         error.removed (Keeper_fs.durable_remove_error_to_string error)))
-    (Ok ()) snapshot.entries
+    (Ok ()) entries
+
+let acknowledge snapshot =
+  match snapshot.authority, snapshot.entries with
+  | (Inspection | Host_frontier | Turn _), [] -> Ok ()
+  | Inspection, _ :: _ -> Error "an outbox inspection cannot acknowledge delivery"
+  | Host_frontier, entries -> retire_entries snapshot entries
+  | Turn {journal; viewer; loaded_owners}, entries ->
+    (* The read transaction ends before publication. Serialize new grants
+       through the durable unlink, without retaining a SQLite lock during
+       file I/O. Cancellation and settlement can only release ownership. *)
+    Keeper_receipt_admission.with_lock ~path:journal (fun () ->
+      let* current = read_receipt_owners ~path:journal in
+      let allowed entry =
+        Receipt_laws.may_retire Keeper_execution_scope_id.equal (Receipt_laws.Carry viewer)
+          (entry_owner loaded_owners entry) (entry_owner current entry)
+      in
+      retire_entries snapshot (List.filter allowed entries))
 
 let settle_after_turn snapshot ~(stop_reason : Runtime_agent_context.stop_reason) =
   match stop_reason with

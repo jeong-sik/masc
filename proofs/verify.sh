@@ -63,7 +63,7 @@ SUITES=(
   "proofs/sandbox_profile|MascSandboxProfile|SandboxProfileLaws.v|keeper_sandbox_profile_laws|lib/keeper_types_profile_sandbox|19"
   "proofs/task_lifecycle|MascTaskLifecycle|TaskLifecycleLaws.v|workspace_task_lifecycle_laws|lib/workspace|36"
   "proofs/turn_fsm|MascTurnFsm|TurnFsmLaws.v|turn_fsm_laws|lib/turn_fsm|15"
-  "proofs/receipt_wait_state|MascReceiptWaitState|ReceiptWaitStateLaws.v|keeper_receipt_wait_state_laws|lib/keeper_chat_operations|37"
+  "proofs/receipt_wait_state|MascReceiptWaitState|ReceiptWaitStateLaws.v|keeper_receipt_wait_state_laws|lib/keeper_chat_operations|42"
   "proofs/keeper_state_machine|MascKeeperStateMachine|KeeperStateMachineLaws.v|keeper_state_machine_laws|lib/keeper_registry|13"
   "proofs/turn_phase|MascTurnPhase|TurnPhaseLaws.v|keeper_turn_phase_laws|lib/keeper_registry|15"
   "proofs/chat_operation_reducer|MascChatOperationReducer|ChatOperationReducerLaws.v|keeper_chat_operation_reducer_laws|lib/keeper_chat_operations|17"

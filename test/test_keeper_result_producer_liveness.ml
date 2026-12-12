@@ -7,7 +7,7 @@ let retain producer =
   get (Outbox.retain_host_result producer ~invocation_index:0 ~call_id:"same-client-id"
     ~tool_name:"effect" ~arguments:(Outbox.Known (`Assoc ["owner",`String keeper_name]))
     ~response:(`Assoc ["content",`String "ORIGINAL_EFFECT_RESULT"]))
-let load base_path = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt)
+let load base_path = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only)
 let ids base_path = Outbox.receipt_ids (load base_path)
 
 let with_workspace f =

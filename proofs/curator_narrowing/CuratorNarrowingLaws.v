@@ -681,11 +681,64 @@ Definition supports (o : observation) (m : note) :=
   match m with
   | Refusal f s =>
       answered o = false /\ question o = [f] /\ In s (refusal_marks (votes o))
-  | Place batch => batch <> [] /\ incl batch (question o)
-  | Retry f => answered o = false /\ In f (question o)
+  | Place batch => answered o = false /\ batch <> [] /\ incl batch (question o)
+  | Retry f => answered o = false /\ In f (question o) /\
+               existsb has_word (map snd (votes o)) = false
   | Size n => answered o = true /\ n = length (question o) /\
               ancestry (lineage o) Sized_only
   end.
+
+Definition learned (o : observation) (prior : chain) (fixed : bool) :=
+  let xs := question o in
+  if answered o then
+    if remember_size prior then [Size (length xs)] else []
+  else
+    match xs with
+    | [] => []
+    | first :: rest =>
+      match decide_unanswered
+              (match rest with [] => true | _ => false end)
+              fixed prior (map snd (votes o)) with
+      | Wait_for_tick => map Retry xs
+      | Keep_place => [Place xs]
+      | Keep_single => Place xs :: map (Refusal first) (refusal_marks (votes o))
+      | Divide _ => [Place (fst (halves xs)); Place (snd (halves xs))]
+      end
+    end.
+
+Theorem learned_from_walk o prior fixed :
+  ancestry (lineage o) prior -> Forall (supports o) (learned o prior fixed).
+Proof.
+  intros T. unfold learned. destruct (answered o) eqn:A.
+  - destruct prior; cbn [remember_size]; try constructor; [|constructor].
+    cbn. auto.
+  - destruct (question o) as [|f rest] eqn:X; [constructor|].
+    assert (B : supports o (Place (f :: rest))).
+    { cbn. rewrite X. repeat split; [assumption|discriminate|apply incl_refl]. }
+    remember (match rest with [] => true | _ => false end) as single.
+    destruct (decide_unanswered single fixed prior (map snd (votes o))) eqn:D.
+    + apply tick_only_when_fresh in D as [_ [W _]].
+      apply Forall_forall. intros m I. apply in_map_iff in I as [x [E K]].
+      subst m. cbn. rewrite X. auto.
+    + constructor; auto.
+    + assert (L : rest = []).
+      { destruct rest as [|g rest]; [auto|]. subst single.
+        unfold decide_unanswered in D.
+        destruct (existsb _ _); [discriminate|destruct prior; discriminate]. }
+      subst rest. constructor; [exact B|].
+      apply Forall_forall. intros m I. apply in_map_iff in I as [s [E K]].
+      subst m. cbn. auto.
+    + assert (L : 2 <= length (f :: rest)).
+      { destruct rest; [|cbn; lia]. subst single.
+        destruct (no_singleton_split fixed prior (map snd (votes o))); congruence. }
+      set (xs := f :: rest).
+      destruct (proper_split xs L) as [[U _] [V _]].
+      assert (P : incl (fst (halves xs)) xs /\ incl (snd (halves xs)) xs).
+      { split; intros x I; rewrite <- (ordered_split xs); apply in_or_app; auto. }
+      constructor; [|constructor; [|constructor]]; cbn [supports]; rewrite X;
+        split; [assumption| |assumption|]; split; try tauto;
+        intro E; [rewrite E in U|rewrite E in V]; cbn in *; lia.
+Qed.
 
 Record knowledge := Knowledge
   { generation : nat
@@ -708,11 +761,11 @@ Inductive journal : knowledge -> knowledge -> Prop :=
   | Restart m : journal m (reset m)
   | Reconcile m kept : incl kept (held m) ->
       journal m (Knowledge (generation m) (S (revision m)) (observed m) kept)
-  | Record_walk m issued closed o retained learned :
+  | Record_walk m issued closed o retained prior fixed :
       may_publish Nat.eqb closed issued (revision m) = true ->
-      incl retained (held m) -> Forall (supports o) learned ->
+      incl retained (held m) -> ancestry (lineage o) prior ->
       journal m (Knowledge (generation m) (S (revision m))
-                 ((generation m, o) :: observed m) (learned ++ retained))
+                 ((generation m, o) :: observed m) (learned o prior fixed ++ retained))
   | Discard m issued closed :
       may_publish Nat.eqb closed issued (revision m) = false -> journal m m.
 
@@ -731,8 +784,9 @@ Proof.
   intros H J. destruct J; [intros x I; inversion I| | |assumption].
   - intros x I. apply H. auto.
   - intros x I. apply in_app_or in I as [L|R].
-    + exists o. split; [now left|]. rewrite Forall_forall in H2. auto.
-    + destruct (H x (H1 x R)) as [prior [V W]]. exists prior. split; [now right|auto].
+    + exists o. split; [now left|]. pose proof (learned_from_walk o fixed H2) as J.
+      rewrite Forall_forall in J. auto.
+    + destruct (H x (H1 x R)) as [past [V W]]. exists past. split; [now right|auto].
 Qed.
 
 Inductive journal_trace gen ticket : knowledge -> Prop :=
@@ -1346,9 +1400,77 @@ Proof.
   - right. apply load_zero; [lia|exact K].
 Qed.
 
+(** A lane-wide hold or host interruption leaves reservations intact.
+    Unsent fresh members return to the pool they came from. A reset
+    discards every reservation, including an in-flight one. Both retain
+    exactly the answers which reached the ledger before interruption. *)
+Fixpoint restore_pool (was_quiet : F -> bool) (xs : list F) (i : idle) :=
+  match xs with
+  | [] => i
+  | x :: rest =>
+      let r := restore_pool was_quiet rest i in
+      let n := new_facts r in
+      let q := sleeping r in
+      if was_quiet x then Idle n (ledger r) (x :: q) (waiting r) (remaining r)
+      else Idle (x :: n) (ledger r) q (waiting r) (remaining r)
+  end.
+
+Fixpoint restore_queue was_quiet (bs : list item) i :=
+  match bs with
+  | [] => i
+  | Item xs None :: rest =>
+      restore_pool was_quiet xs (restore_queue was_quiet rest i)
+  | b :: rest =>
+      let r := restore_queue was_quiet rest i in
+      Idle (new_facts r) (ledger r) (sleeping r) (b :: waiting r) (remaining r)
+  end.
+
+Lemma restore_pool_inventory w xs i :
+  Permutation (xs ++ inventory i) (inventory (restore_pool w xs i)).
+Proof.
+  induction xs as [|x xs IH]; [reflexivity|].
+  cbn [app restore_pool]. eapply Permutation_trans; [apply perm_skip; exact IH|].
+  destruct (w x); [|reflexivity]. unfold inventory.
+  cbn [new_facts ledger sleeping waiting].
+  rewrite (Permutation_middle (new_facts _)).
+  apply Permutation_app_head. apply Permutation_middle.
+Qed.
+
+Lemma restore_queue_inventory w bs i :
+  Permutation (flatten bs ++ inventory i) (inventory (restore_queue w bs i)).
+Proof.
+  induction bs as [|[xs [c|]] bs IH]; [reflexivity| |];
+    cbn [flatten restore_queue members]; rewrite <- app_assoc;
+    eapply Permutation_trans; [apply Permutation_app_head; exact IH| |apply Permutation_app_head; exact IH|].
+  - unfold inventory. cbn [new_facts ledger sleeping waiting flatten members].
+    rewrite (Permutation_app_swap_app xs (new_facts _)). apply Permutation_app_head.
+    rewrite (Permutation_app_swap_app xs (ledger _)). apply Permutation_app_head.
+    apply Permutation_app_swap_app.
+  - apply restore_pool_inventory.
+Qed.
+
+Definition paused w t := restore_queue w (queue t) (idle_after t).
+Definition restarted t :=
+  Idle (flatten (queue t) ++ quiet t ++ flatten (places t)) (classified t) [] [] (credit t).
+
+Theorem interrupt_inventory i s t w :
+  start_pass i s -> pass_prefix s t ->
+  Permutation (inventory i) (inventory (paused w t)) /\
+  Permutation (inventory i) (inventory (restarted t)) /\
+  ledger (restarted t) = classified t /\ sleeping (restarted t) = [] /\ waiting (restarted t) = [].
+Proof.
+  intros B P. pose proof (Permutation_trans (wake_inventory B) (pass_prefix_inventory P)) as I.
+  split.
+  - eapply Permutation_trans; [exact I|]. exact (restore_queue_inventory w (queue t) (idle_after t)).
+  - split; [|auto]. eapply Permutation_trans; [exact I|].
+    unfold restarted, inventory, due, returned.
+    cbn [new_facts ledger sleeping waiting flatten app].
+    rewrite app_nil_r, <- app_assoc. apply Permutation_app_head. apply Permutation_app_comm.
+Qed.
+
 (** Episodes are complete passes. [fair_pass_ends] justifies this
     projection under weak scheduling of the one owner. [fuel] bounds
-    future arrivals and resets together. It need not be known by the
+    future arrivals, resets and interruptions together. It need not be known by the
     owner. Neither the position of a fact nor its next visit is assumed. *)
 Inductive activity : idle -> nat -> idle -> nat -> Prop :=
   | RunPass i j fuel : episode i j -> activity i fuel j fuel
@@ -1357,7 +1479,11 @@ Inductive activity : idle -> nat -> idle -> nat -> Prop :=
         (Idle (new_facts i ++ [f]) (ledger i) (sleeping i) (waiting i) (remaining i)) fuel
   | Change_generation i xs fuel :
       Permutation (new_facts i ++ sleeping i ++ flatten (waiting i)) xs ->
-      activity i (S fuel) (Idle xs (ledger i) [] [] (remaining i)) fuel.
+      activity i (S fuel) (Idle xs (ledger i) [] [] (remaining i)) fuel
+  | Interrupted i s t w fuel : start_pass i s -> pass_prefix s t ->
+      activity i (S fuel) (paused w t) fuel
+  | Reset_during_pass i s t fuel : start_pass i s -> pass_prefix s t ->
+      activity i (S fuel) (restarted t) fuel.
 
 Theorem keeps_arrivals i a j b :
   activity i a j b -> incl (inventory i) (inventory j).
@@ -1371,13 +1497,16 @@ Proof.
     rewrite app_nil_r. rewrite <- H. rewrite <- !app_assoc.
     rewrite (Permutation_app_comm (ledger i) (sleeping i ++ flatten (waiting i))) in I.
     now rewrite <- !app_assoc in I.
+  - eapply Permutation_in; [exact (proj1 (interrupt_inventory w H H0))|exact I].
+  - eapply Permutation_in;
+      [exact (proj1 (proj2 (interrupt_inventory (fun _ => false) H H0)))|exact I].
 Qed.
 
 Lemma activity_decreases i a j b :
   activity i a j b -> 0 < unsettled i ->
   b < a \/ (b = a /\ distance j < distance i).
 Proof.
-  intros K U. destruct K; [right; split; [auto|apply (proj2 (episode_progress H)); auto]|lia|lia].
+  intros K U. destruct K; [right; split; [auto|apply (proj2 (episode_progress H)); auto]|lia|lia|lia|lia].
 Qed.
 
 Theorem system_settles (run : nat -> idle) (fuel : nat -> nat) :

@@ -70,3 +70,5 @@ Print Assumptions set_aside_has_all_witnesses.
 Print Assumptions unresolved_has_full_lane.
 Print Assumptions lane_rest_exact.
 Print Assumptions ready_sibling_continues.
+Print Assumptions learned_from_walk.
+Print Assumptions interrupt_inventory.

@@ -1042,6 +1042,32 @@ let test_late_classification () =
       check int "only the current refusal survives" 1 (set_aside base_path)))
 ;;
 
+let test_reset_mid_split () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let singles = Atomic.make 0 in
+    let server, asked = scene_server ~sw ~net ~clock (fun claims body ->
+      match claims with
+      | [ _ ] ->
+        (match Atomic.fetch_and_add singles 1 with
+         | 0 -> answered body
+         | 1 ->
+           check bool "reset after first commit" true (Curator.request ~base_path = Curator.Queued);
+           answered body
+         | _ -> bad_request)
+      | _ -> bad_request)
+    in
+    publish_lane base_path [ server.base_url ];
+    commit_facts ~base_path ~keeper_id:"writer" [ "One"; "Two" ];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check int "only the first answer reached the ledger" 1 (claim_count base_path);
+      check int "the new generation recorded the refusal" 1 (set_aside base_path);
+      match asked () with
+      | [ [ _; _ ]; [ first ]; [ second ]; [ last ] ] ->
+        check bool "the first fact never returned" true (first <> second);
+        check string "only uncommitted work returned" second last
+      | _ -> fail "expected one split and one retry after reset"))
+;;
+
 let test_late_briefing () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let first = Atomic.make true in
@@ -1157,6 +1183,7 @@ let () =
         ; test_case "one slot's Retry-After preserves siblings" `Quick (test_rest_is_local ~stated:true)
         ; test_case "briefing sends outside publication" `Quick test_notification_can_request_reset
         ; test_case "late classification" `Quick test_late_classification
+        ; test_case "reset during the second half" `Quick test_reset_mid_split
         ; test_case "late briefing" `Quick test_late_briefing
         ; test_case
             "the Librarian's Memory lane alone starts no curator request"

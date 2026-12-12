@@ -248,6 +248,9 @@ scripts/install-radio-dj-lane.py --base-path "$base" --connect playback --write
 `patches/radio-dj-playback.toml`에 `radio_start` 동작을 실행할 운영자 권한이 설정됩니다.
 설치 선언에서 발신 웹훅이 `radio_start`를 이미 담당하면 로컬 플레이어로 연결할 수 없어
 설치기가 멈춥니다. 해당 웹훅의 용도를 먼저 확인하세요.
+웹훅이 있으면 모두 `identity = { kind = "installation" }`이어야 합니다.
+DJ 본인 소유의 웹훅도 설치를 그 Keeper에게만 공개합니다. Patchbay가 방송표를 재생하는 시점에는
+DJ의 턴 권한을 사용할 수 없습니다. 기존 웹훅을 비공개로 유지하려면 직접 재생을 사용하세요.
 사연 케이블은 별도로 `--connect listener --write`를 실행해야 합니다. 두 명령 모두 저장된 파일을
 읽습니다. **Lanes → Workflows → 패치베이**에서 케이블과 마지막 전달 시각을 확인하세요.
 이미 같은 출력이나 모듈의 `.out.all`을 연결했다면 기존 패치를 검토하세요.

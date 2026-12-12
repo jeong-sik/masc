@@ -33,7 +33,7 @@ def directory(root):
     return root
 
 
-def publish(path, data):
+def publish(path, data, *, before_replace=None):
     raw = canonical({"version": VERSION, "value": data})
     if len(raw) > MAX_PACKET:
         raise ValueError("Exchange packet too large")
@@ -44,6 +44,8 @@ def publish(path, data):
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
+        if before_replace is not None:
+            before_replace()
         temp.replace(path)
         sync_folder(path.parent)
 

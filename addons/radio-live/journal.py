@@ -156,7 +156,7 @@ class Journal:
             if not row.rowcount:
                 raise ValueError("No current submitted break")
 
-    def finish(self, key, now, song=None):
+    def finish(self, key, now, song=None, *, publish_song=None):
         """A record can go on air only after its own introduction has finished."""
         start = slot(now)
         selected = self.selection(key)
@@ -181,6 +181,9 @@ class Journal:
                 self.db.execute("""UPDATE choices SET taken_by=? WHERE start<=? AND (? - start) % ? = 0
                                    AND selection=? AND taken_by IS NULL AND at<=?""",
                                 (key, start, start, DAY, song.video, now))
+                # A failed first clock must roll back both the placement and its requests.
+                if publish_song is not None:
+                    publish_song()
 
     def end_music(self, key, now):
         """Retire the current placement so a later rollback cannot truncate it."""

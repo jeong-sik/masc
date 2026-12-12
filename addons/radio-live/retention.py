@@ -62,45 +62,84 @@ def previous(db):
        ended REAL NOT NULL, retired INTEGER)""")
 
 
+def stage_recording(path, staged, candidate, original):
+    unchanged(candidate, original)
+    if candidate == path:
+        if os.path.lexists(staged):
+            raise ValueError("Conflicting pending recording")
+        path.rename(staged)
+    try:
+        moved = unchanged(staged, original, renamed=candidate == path)
+        sync_folder(path.parent)
+        if os.path.lexists(path):
+            raise ValueError("A replacement recording is present")
+        return unchanged(staged, moved)
+    except (ValueError, OSError):
+        # A hard link restores the original name only if nobody has reused it.
+        if candidate == path and os.path.lexists(staged) and not os.path.lexists(path):
+            os.link(staged, path, follow_symlinks=False)
+            staged.unlink()
+            sync_folder(path.parent)
+        raise
+
+
 def retire(db, table, query, row, audio, now):
     key, digest, size, suffix = row
     if suffix not in LEGACY_TYPES:
         raise ValueError("Unknown recording type")
     path = audio / (token(key) + suffix)
     staged = path.with_name("." + path.name + ".retiring")
+
+    def eligible():
+        current = db.execute(query + " AND ticket=?", (now - KEEP, key)).fetchone()
+        return current == row
+
+    def pending():
+        saved = db.execute("""SELECT ticket,recording,size,suffix FROM retiring_audio
+                              WHERE source=? AND ticket=?""", (table, key)).fetchone()
+        if saved is not None and saved != row:
+            raise ValueError("The pending recording no longer matches the archive")
+        return saved is not None
+
     candidate = staged if os.path.lexists(staged) else path
-    # Hash large recordings before taking the station journal's writer lock.
-    info = candidate.lstat()
-    if not stat.S_ISREG(info.st_mode):
-        raise ValueError("Expected a recording file")
-    verified(candidate, digest, size)
+    moved = None
+    if os.path.lexists(candidate):
+        # Hash before acquiring the writer lock, also on a resumed removal.
+        info = candidate.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("Expected a recording file")
+        verified(candidate, digest, size)
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if not eligible():
+                return False
+            private_folder(audio)
+            prepared = pending()
+            if prepared and candidate == path:
+                raise ValueError("A replacement recording is present")
+            moved = stage_recording(path, staged, candidate, info)
+            if not prepared:
+                db.execute("INSERT INTO retiring_audio VALUES(?,?,?,?,?)", (table, *row))
+
+    # Commit the identity of the verified, staged recording before unlink.
+    # A retry may find neither name only when this intent survived the crash.
     with db:
         db.execute("BEGIN IMMEDIATE")
-        current = db.execute(query + " AND ticket=?", (now - KEEP, key)).fetchone()
-        if current != row:
+        if not eligible():
             return False
         private_folder(audio)
-        unchanged(candidate, info)
-        if candidate == path:
-            if os.path.lexists(staged):
-                raise ValueError("Conflicting pending recording")
-            path.rename(staged)
-        try:
-            moved = unchanged(staged, info, renamed=candidate == path)
-            sync_folder(audio)
-            if os.path.lexists(path):
-                raise ValueError("A replacement recording is present")
+        if not pending():
+            raise FileNotFoundError(path)
+        if os.path.lexists(path):
+            raise ValueError("A replacement recording is present")
+        if moved is not None:
             unchanged(staged, moved)
             staged.unlink()
-        except (ValueError, OSError):
-            # A hard link restores the original name only if nobody has reused it.
-            if os.path.lexists(staged) and not os.path.lexists(path):
-                os.link(staged, path, follow_symlinks=False)
-                staged.unlink()
-                sync_folder(audio)
-            raise
+        elif os.path.lexists(staged):
+            raise ValueError("Recheck the staged recording before deleting it")
         sync_folder(audio)
         db.execute(f"UPDATE {table} SET retired=? WHERE ticket=? AND retired IS NULL", (int(now), key))
+        db.execute("DELETE FROM retiring_audio WHERE source=? AND ticket=?", (table, key))
     return True
 
 
@@ -120,6 +159,9 @@ def collect(root, mode, now):
         raise ValueError("Unexpected archive")
     with closing(sqlite3.connect(database.as_uri() + "?mode=rw", uri=True, timeout=1)) as db:
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        db.execute("""CREATE TABLE IF NOT EXISTS retiring_audio(
+            source TEXT NOT NULL, ticket TEXT NOT NULL, recording TEXT NOT NULL,
+            size INTEGER NOT NULL, suffix TEXT NOT NULL, PRIMARY KEY(source,ticket))""")
         for table, (end, eligible) in SOURCES.items():
             if table not in tables:
                 continue

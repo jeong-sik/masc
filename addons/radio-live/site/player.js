@@ -45,6 +45,8 @@ export class Receiver {
     this.request=0
     this.sequence=0
     this.reports=new Map()
+    // An expired station clock discards the iframe, not the listener's pause.
+    this.pausedCue=null
     this.visible=false
     this.anchor=$('dock').parentElement
     this.pin=()=>{
@@ -113,6 +115,7 @@ export class Receiver {
   }
   manual() {
     if (document.hidden) return
+    this.pausedCue=null
     if (!this.valid()) { this.restart(); return }
     this.context?.resume().catch(()=>{})
     const p=this.player
@@ -189,6 +192,7 @@ export class Receiver {
   stop() {
     if (!this.running) return
     this.running=false
+    this.pausedCue=null
     this.cancel()
     this.context?.suspend().catch(()=>{})
     $('listening').hidden=true
@@ -408,7 +412,7 @@ export class Receiver {
   }
   offer() {
     if (this.awaitingClock || !this.ready || !this.visible || !this.active(this.sequence)) return
-    if (this.current.kind!=='song') return
+    if (this.current.kind!=='song' || this.current.id===this.pausedCue) return
     if (this.returning) {
       this.returning=false
       if (videoId(this.player)===this.current.song.video) {
@@ -459,8 +463,8 @@ export class Receiver {
     $('sound').textContent='YouTube 연결 중'
     $('hear').disabled=true
     this.pin()
-    this.watchStart()
-    this.armed=true
+    this.armed=this.pausedCue!==air.id
+    if (this.armed) this.watchStart()
     try {
       const YT=await youtube()
       if (n!==this.sequence) return
@@ -476,6 +480,7 @@ export class Receiver {
             this.ready=true
             $('hear').disabled=false
             $('sound').textContent='소리가 안 들리세요?'
+            if (this.pausedCue===air.id) this.hint('재생을 멈췄습니다. 방송은 계속 진행됩니다.')
             const frame=e.target.getIframe()
             frame.title=song.artist+' · '+song.title+' · YouTube'
             this.observer.observe(frame)
@@ -499,6 +504,7 @@ export class Receiver {
             this.verify=null
             if (e.data===YT.PlayerState.PLAYING) {
               if (!this.visible) { e.target.pauseVideo(); return }
+              this.pausedCue=null
               this.armed=this.returning=false
               clearTimeout(this.guard)
               const pausedAt=this.firstPlay ? playbackTime(e.target) : this.pausedAt
@@ -508,6 +514,7 @@ export class Receiver {
               this.confirm(n,e.target,pausedAt)
             } else if (e.data===YT.PlayerState.PAUSED) {
               clearTimeout(this.guard)
+              if (this.visible && !this.awaitingClock && !this.returning) this.pausedCue=air.id
               this.pausedAt=videoId(e.target)===song.video ? playbackTime(e.target) : null
               this.hint('재생을 멈췄습니다. 방송은 계속 진행됩니다.')
             } else if (e.data===YT.PlayerState.ENDED) {

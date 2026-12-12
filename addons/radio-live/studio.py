@@ -204,6 +204,26 @@ class Studio:
         if closing and not self.next_booked(item["start"], item):
             self.cut("next_booking_changed")
             return
+        if previous and "transfer_end" in previous:
+            # The first regular clock must replace the same still-live transfer,
+            # even if startup or the temporary file's fsync was slow.
+            now, deadline = self.clock(), previous["transfer_end"]
+
+            def check_transfer():
+                if self.link.read(now) != dict(item, valid_until=deadline) or not now <= self.clock() < deadline:
+                    raise TimeoutError("Song transfer expired")
+
+            try:
+                self.link.send(now, item, before_replace=check_transfer)
+            except TimeoutError:
+                self.cut("transfer_expired")
+                return
+            except OSError:
+                self.cut("transfer_failed")
+                raise
+            if not now <= self.clock() < deadline:
+                self.cut("transfer_expired")
+            return
         self.link.send(self.clock(), item, prepare=waiting or closing, closing=closing)
         if not item or item["kind"] != "voice":
             return
@@ -244,16 +264,29 @@ class Studio:
             self.on = None
         else:
             song = self.library.songs.get(item["song"]) if item["song"] else None
-            self.j.finish(key, now, song)
-            self.voice_stamp = None
-            self.on = None
             if not song:
+                self.j.finish(key, now)
+                self.voice_stamp = self.on = None
                 self.signed_off = self.j.closed_show(item["start"])
-            if song:
-                self.on = cue(self.stage.mode, key, "song", now, song.seconds, item["host"],
-                              item["invitation"], item["speaker"], item["words"], song)
-                self.panel.flush()
-                LOG.info("song %s %s for %ds", song.artist, song.title, song.seconds)
+                return
+            music = cue(self.stage.mode, key, "song", now, song.seconds, item["host"],
+                        item["invitation"], item["speaker"], item["words"], song)
+
+            def publish_song():
+                # As with an interval, listeners cannot use this file until commit.
+                self.link.send(now, music)
+                host = self.stage.offered(item["start"])
+                if (not host or host["invitation"] != item["invitation"] or host["host"] != item["host"]
+                        or not self.link.last or self.link.last["item"] != music
+                        or packet(self.link.path) != self.link.last
+                        or not now <= self.clock() < min(now + LEASE, music["until"])):
+                    raise ValueError("Song clock unavailable")
+
+            self.j.finish(key, now, song, publish_song=publish_song)
+            self.voice_stamp = None
+            self.on = music
+            self.panel.flush()
+            LOG.info("song %s %s for %ds", song.artist, song.title, song.seconds)
 
     async def synthesize(self, call, reply, panel_seconds=0):
         def authorized():

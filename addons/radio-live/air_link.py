@@ -79,7 +79,8 @@ class Link:
             ticket, deadline = call["ticket"], call["deadline"]
         return (start, host["host"], host["invitation"], closing, deadline, ticket)
 
-    def send(self, now, item, *, stopped=False, closing=False, transfer_end=None, prepare=False):
+    def send(self, now, item, *, stopped=False, closing=False, transfer_end=None, prepare=False,
+             before_replace=None):
         record = {"updated": now, "format": self.plan.revision, "item": item}
         if transfer_end is not None:
             if not item or item["kind"] != "song" or not now < transfer_end <= now + LEASE:
@@ -113,7 +114,7 @@ class Link:
         # A stopped clock must also turn off receivers that predate gap grants.
         inactive = primary and item is None and "scope" not in record
         try:
-            publish(self.path, None if inactive else record)
+            publish(self.path, None if inactive else record, before_replace=before_replace)
         except OSError:
             self.last = None
             if inactive:
@@ -224,8 +225,17 @@ class Link:
                     return None
             elif not interval and item["speaker"] != item["host"]:
                 return None
-            if item["kind"] == "song" and item["song"] not in self.library.songs:
-                return None
+            if item["kind"] == "song":
+                if item["song"] not in self.library.songs:
+                    return None
+                # A bounded transfer bridges two studios while the old placement
+                # is retired. Ordinary clocks require the committed active row.
+                if "transfer_end" not in doc:
+                    db = self.journal.db
+                    if db.in_transaction or not db.execute("""SELECT 1 FROM active_music JOIN music USING(ticket)
+                            WHERE ticket=? AND start=? AND placed=? AND until=? AND video=?""",
+                            (item["ticket"], item["start"], item["started"], item["until"], item["song"])).fetchone():
+                        return None
             if interval:
                 gap = self.gap(now)
                 if not gap or item.get("generation") != gap.generation:

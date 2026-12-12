@@ -52,6 +52,16 @@ def bookable(actor):
         raise ValueError("Only the station director, calendar desk or operator can book a host")
 
 
+@contextmanager
+def publishing_committed_change():
+    """A rejected exchange file does not undo the committed desk record."""
+    try:
+        yield
+    except ValueError as exc:
+        # The adapter reserves ValueError for requests refused before a write.
+        raise OSError("Recorded at the desk, publication unconfirmed") from exc
+
+
 class Office:
     def __init__(self, db, folder, guests, plan=None):
         self.db = db
@@ -104,9 +114,10 @@ class Office:
                 self.block_pending()
             except (OSError, ValueError) as error:
                 failure = error
-        if failure is not None:
-            raise failure
-        self.export()
+        with publishing_committed_change():
+            if failure is not None:
+                raise failure
+            self.export()
 
     def bookings(self):
         rows = self.db.execute("""SELECT n,host,since,answered,i.ticket FROM shifts s JOIN invitations i USING(ticket)
@@ -205,7 +216,8 @@ class Office:
                     self.db.executemany("INSERT INTO shifts VALUES(?,?)", [(n, ticket) for n in indexes])
                 self.db.execute("UPDATE invitations SET decision=?,reason=?,answered=? WHERE ticket=?",
                                 (decision, reason, now, ticket))
-        self.export()
+        with publishing_committed_change():
+            self.export()
         return self.receipt(ticket)
 
     def revoke(self, actor, ticket, now):

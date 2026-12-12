@@ -54,6 +54,11 @@ function scenario(width=400) {
         getCurrentTime() { return now }
         getPlayerState() { return this.state }
         playVideo() { plays.push([now,!!context.hidden]); this.state=1 }
+        loadVideoById({videoId,startSeconds}) {
+          starts.push([videoId,startSeconds])
+          this.video=videoId
+          this.playVideo()
+        }
         pauseVideo() { this.state=2 }
         seekTo(t) { seeks.push([t,!!context.hidden]) }
         userPause() { this.pauseVideo(); this.events.onStateChange({target:this,data:2}) }
@@ -187,6 +192,46 @@ test('manual pause survives a hidden observer and a renewed foreground clock',as
   await s.tick(9)
   assert.deepEqual(s.plays,[[5,false]])
   assert.deepEqual(s.seeks,[])
+})
+
+test('a manual pause survives clock expiry and a new iframe until the listener resumes',async()=>{
+  const s=await retried()
+  s.ready()
+  s.intersect(1)
+  s.receiver.player.userPause()
+  s.visibility(true,6)
+  s.visibility(false,16)
+  await new Promise(setImmediate)
+  s.ready()
+  s.intersect(1)
+  await s.tick(17)
+  assert.deepEqual(s.starts,[['one',5],['one',16]])
+  assert.deepEqual(s.plays,[[5,false]])
+  assert.deepEqual(s.seeks,[])
+  s.receiver.manual()
+  assert.deepEqual(s.starts.at(-1),['one',17])
+  assert.deepEqual(s.plays,[[5,false],[17,false]])
+  await s.tick(28)
+  s.ready()
+  s.intersect(1)
+  assert.deepEqual(s.plays,[[5,false],[17,false],[28,false]])
+})
+
+test('a paused cue does not silence a later broadcast of the same video',async()=>{
+  const s=await retried()
+  s.ready()
+  s.intersect(1)
+  s.receiver.player.userPause()
+  s.visibility(true,6)
+  s.air.id='2'
+  s.air.started=14
+  s.visibility(false,16)
+  await new Promise(setImmediate)
+  s.ready()
+  s.intersect(1)
+  await s.tick(17)
+  assert.deepEqual(s.starts,[['one',5],['one',2]])
+  assert.deepEqual(s.plays,[[5,false],[16,false]])
 })
 
 test('a delayed playing event is paused even before onReady and hidden controls do not start video',async()=>{

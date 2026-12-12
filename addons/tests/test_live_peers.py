@@ -4,6 +4,7 @@ import asyncio
 from contextlib import closing
 from pathlib import Path
 import runpy
+import sqlite3
 import tomllib
 import unittest
 from unittest.mock import patch
@@ -11,6 +12,7 @@ from unittest.mock import patch
 
 from addons.tests.test_live_microphone import ROOT, Worker
 from addons.tests.test_live_selection import Harness, HOST, START
+from air_link import Link
 from exchange import packet, publish
 from journal import Journal
 from handover import request, resume
@@ -579,6 +581,73 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.studio.link.public(self.now)["host"], HOST)
         self.assertFalse(self.live.archive(START)["panels"])
 
+    async def ready_for_requested_song(self):
+        self.live.request(self.now, identity("listener"), self.track_id)
+        ask = self.submit()
+        self.studio.tick()
+        await asyncio.sleep(0)
+        self.studio.tick()
+        self.assertEqual(self.studio.link.public(self.now)["kind"], "voice")
+        self.advance(3)
+        return ask
+
+    def assert_unplaced_on_restart(self, ask):
+        with closing(Journal(self.root, "live")) as journal:
+            replacement = Studio(self.stage, journal, self.library, self)
+            replacement.begin(self.now)
+            self.assertEqual(replacement.link.public(self.now)["kind"], "waiting")
+            self.assertEqual(journal.requests(self.now), {self.track_id: 1})
+            self.assertEqual(journal.recent(self.now), [])
+            self.assertEqual(journal.archive(START)["fulfilled_requests"], [])
+            self.assertEqual(self.sync(), [])
+            self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["state"], "proposed")
+
+    async def test_failed_first_song_does_not_notify_guest_or_consume_request(self):
+        ask = await self.ready_for_requested_song()
+        with patch("air_link.publish", side_effect=OSError("clock unavailable")), self.assertRaises(OSError):
+            self.studio.tick()
+        self.assertEqual(self.studio.link.public(self.now)["kind"], "waiting")
+        self.studio.cut("studio_closed")
+        self.assert_unplaced_on_restart(ask)
+
+    async def test_uncommitted_song_is_hidden_from_both_connections(self):
+        await self.ready_for_requested_song()
+        reader = self.enterContext(closing(Journal(self.root, "live")))
+        listener = Link(reader, self.stage.plan, self.share, self.library)
+
+        def observe(path, data, **kwargs):
+            publish(path, data, **kwargs)
+            self.assertEqual(packet(listener.path)["item"]["kind"], "song")
+            self.assertIsNone(listener.read(self.now))
+            self.assertIsNone(self.studio.link.read(self.now))
+            self.assertEqual(reader.requests(self.now), {self.track_id: 1})
+            self.assertEqual(self.sync(), [])
+
+        with patch("air_link.publish", observe):
+            self.studio.tick()
+        self.assertEqual(listener.public(self.now)["kind"], "song")
+        self.assertEqual(reader.requests(self.now), {})
+        self.assertEqual(len(reader.archive(START)["fulfilled_requests"]), 1)
+        self.assertEqual(len(self.sync()), 1)
+
+    async def test_song_marker_left_by_a_failed_commit_cannot_authorize_playback(self):
+        ask = await self.ready_for_requested_song()
+
+        def reject_commit(action, operation, *unused):
+            if action == sqlite3.SQLITE_TRANSACTION and operation == "COMMIT":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        self.live.db.set_authorizer(reject_commit)
+        try:
+            with self.assertRaises(sqlite3.DatabaseError):
+                self.studio.tick()
+        finally:
+            self.live.db.set_authorizer(None)
+        self.assertEqual(packet(self.studio.link.path)["item"]["kind"], "song")
+        self.assertIsNone(self.studio.link.read(self.now))
+        self.assert_unplaced_on_restart(ask)
+
     async def test_missing_placement_retries_without_blocking_music(self):
         self.submit()
         self.studio.tick()
@@ -612,6 +681,65 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(resume(replacement.link, self.now))
         self.assertEqual(len(self.live.playlist()["tracks"]), 1)
         replacement.cut("stop")
+
+    async def transfer_before_first_tick(self):
+        await self.invite_panel()
+        deadline = self.studio.link.public(self.now)["valid_until"]
+        request(self.studio.link, self.now)
+        self.studio.cut("studio_closed")
+        self.advance(1)
+        replacement = Studio(self.stage, self.live, self.library, self)
+        self.addCleanup(replacement.cut, "exit")
+        replacement.begin(self.now)
+        self.assertEqual(replacement.link.public(self.now)["valid_until"], deadline)
+        return replacement, deadline
+
+    def assert_transfer_expired(self, replacement):
+        self.assertEqual(replacement.link.public(self.now)["kind"], "waiting")
+        self.assertIsNone(replacement.on)
+        self.assertIsNotNone(replacement.pending)
+        self.assertEqual(self.live.archive(START)["ticket_decisions"][-1]["action"], "transfer_expired")
+        self.assertIsNone(self.live.db.execute("SELECT 1 FROM active_music").fetchone())
+
+    async def test_transfer_cannot_revive_after_startup_delay(self):
+        replacement, deadline = await self.transfer_before_first_tick()
+        self.advance(deadline - self.now)
+        self.assertIsNone(replacement.link.read(self.now))
+        replacement.tick()
+        self.assert_transfer_expired(replacement)
+
+    async def test_first_regular_publication_must_finish_within_the_transfer(self):
+        replacement, deadline = await self.transfer_before_first_tick()
+        send = replacement.link.send
+
+        def delayed(at, item, **kwargs):
+            if item:
+                self.advance(deadline - self.now)
+            try:
+                send(at, item, **kwargs)
+            finally:
+                # No listener may see a fresh song before the studio cleans up.
+                self.assertIsNone(replacement.link.read(self.now))
+
+        with patch.object(replacement.link, "send", delayed):
+            replacement.tick()
+        self.assert_transfer_expired(replacement)
+
+    async def test_failed_first_renewal_cannot_retry_as_an_ordinary_song(self):
+        replacement, deadline = await self.transfer_before_first_tick()
+
+        def fail_song(path, data, **kwargs):
+            if data and data["item"]:
+                raise OSError("clock unavailable")
+            publish(path, data, **kwargs)
+
+        with patch("air_link.publish", fail_song), self.assertRaises(OSError):
+            replacement.tick()
+        self.advance(deadline - self.now)
+        replacement.tick()
+        self.assertIsNone(replacement.link.read(self.now))
+        self.assertIsNone(replacement.on)
+        self.assertIsNotNone(replacement.pending)
 
     async def test_renewal_after_transfer_request_does_not_extend_its_grant(self):
         await self.invite_panel()

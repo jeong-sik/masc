@@ -37,8 +37,21 @@ class IntervalTests(Harness,unittest.IsolatedAsyncioTestCase):
         self.loop=Intervals(self.journal,self.share,self.office.plan,self.local,self.voice)
         self.enterContext(patch("intervals.time.time",side_effect=lambda:self.now))
 
+    def place_song(self, call):
+        key = call["ticket"]
+        self.journal.begin(call, self.office.plan.brief(START))
+        self.reply(call)
+        reply = self.stage.receive()
+        self.stage.close()
+        self.journal.submit(reply)
+        self.journal.announce(key, self.now, 1, identity("intro"), 8000)
+        self.advance(1)
+        self.journal.finish(key, self.now, self.track)
+        return cue(self.journal.mode, key, "song", self.now, self.track.seconds, HOST,
+                   self.invite, HOST, reply["words"], self.track)
+
     async def test_only_announced_interlude_with_lease_and_live_priority(self):
-        self.open()
+        call = self.open()
         await self.loop.tick(self.now)
         self.assertIsNone(self.loop.item)
         self.link.send(self.now,None)
@@ -59,8 +72,7 @@ class IntervalTests(Harness,unittest.IsolatedAsyncioTestCase):
             {"start": START, "placed": self.now, "title": "태양"}])
         self.assertFalse(self.journal.interludes(self.now)["tracks"])
         self.assertEqual(self.journal.archive(START)["intervals"][0]["played"], self.now)
-        current=cue(self.journal.mode, identity("booked"),"song", self.now, self.track.seconds, HOST,
-                    self.invite,HOST,"다음 곡입니다.",self.track)
+        current = self.place_song(call)
         self.link.send(self.now,current)
         self.assertEqual(self.link.public(self.now)["kind"],"song")
         self.assertIsNone(self.link.speech(music["id"],self.now))
@@ -234,9 +246,9 @@ class IntervalTests(Harness,unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.loop.gap(self.now))
 
     def ending_song(self):
+        song = self.place_song(self.open())
+        self.advance(self.track.seconds - 7)
         self.open()
-        song = cue(self.journal.mode, identity("on_air"), "song", self.now, 7, HOST, self.invite, HOST,
-                   "지금 듣고 계십니다.", self.track)
         self.link.send(self.now, song, prepare=True)
         return song
 

@@ -58,6 +58,42 @@ class LiveTests(unittest.TestCase):
         self.now = START + 12
         publish(self.folder / "microphone.json", self.request)
 
+    def test_accepted_invitation_with_unpublished_roster_is_not_a_refusal(self):
+        self.folder.chmod(0o755)
+        try:
+            result = self.invoke(ACTOR, "rsvp", ticket=self.ticket, decision="accept", reason="yes")
+        finally:
+            self.folder.chmod(0o700)
+        self.assertEqual(self.office.receipt(self.ticket)["status"], "accept")
+        self.assertEqual(result["_meta"]["io.github.jeong-sik/masc.lane.failure"],
+                         {"class": "runtime_failure", "effect": "effect_outcome_unknown"})
+        self.office.export()
+        self.assertEqual(self.office.bookings()[0]["invitation"], self.ticket)
+
+    def test_pending_withdrawal_is_not_a_pre_effect_failure(self):
+        self.open()
+        self.folder.chmod(0o755)
+        try:
+            result = self.invoke(None, "revoke", ticket=self.ticket)
+        finally:
+            self.folder.chmod(0o700)
+        self.assertEqual(self.office.receipt(self.ticket)["status"], "revoking")
+        self.assertEqual(result["structuredContent"]["status"], "outcome_unknown")
+        self.office.export()
+        self.assertEqual(self.office.receipt(self.ticket)["status"], "revoked")
+        self.assertFalse(self.office.bookings())
+
+    def test_recorded_words_with_a_failed_publication_can_be_retried(self):
+        self.open()
+        ticket = self.request["ticket"]
+        with patch("microphone.publish", side_effect=ValueError("invalid exchange directory")):
+            result = self.invoke(ACTOR, "speak", ticket=ticket, **self.story)
+        self.assertIsNotNone(self.worker.mic.answered(ticket))
+        self.assertEqual(result["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"],
+                         "effect_outcome_unknown")
+        self.assertEqual(self.invoke(ACTOR, "speak", ticket=ticket, **self.story)["structuredContent"]["state"],
+                         "submitted")
+
     def test_only_rsvp_appears_on_an_invite(self):
         pages = list(self.worker.mic.pages(self.now))
         self.assertEqual([(r["host"], r["kind"]) for r in pages], [(ACTOR, "invitation")])

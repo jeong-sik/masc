@@ -1508,7 +1508,7 @@ let fusion_refusals config_root =
   else pending config_root |> List.filter_map (fun (row:Patchbay_engine.pending_delivery) ->
       match row.target,row.status with
       | Fusion _, Receiver_refused _ -> Some row.event
-      | Fusion _, (Ready | Awaiting_receipt _ | Outcome_unknown _)
+      | Fusion _, (Ready | Addon_act_held _ | Awaiting_receipt _ | Outcome_unknown _)
       | (Keeper _ | Addon_act _ | Addon_refresh _ | Addon_observation _),_ -> None)
 
 let resume_fusion ~clock ~config ~config_root =

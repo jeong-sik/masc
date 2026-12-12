@@ -137,7 +137,7 @@ for other in clean modified; do
         { cat "$ERR" >&2; fail "a $other Dashboard of another source kept the server back"; }
     assert_server_source "$replaced" "$old_commit/modified:$new_commit"
     assert_bundle_source "$replaced" "$other_identity" other-source
-    grep -qF "the Dashboard built from $other_identity is installed beside server source $old_commit/modified:$new_commit" "$ERR" ||
+    grep -qF "installed the Dashboard built from $other_identity at $replaced/assets/dashboard beside server source $old_commit/modified:$new_commit" "$ERR" ||
         fail "missing other-source warning: $(cat "$ERR")"
     assert_no_leftovers "$replaced"
 done
@@ -159,11 +159,20 @@ for bad_marker in \
         copy_pair "$prefix" "$marked"
         run_pair "$checkout" "$marked" "$server" >"$OUT" 2>"$ERR" ||
             { cat "$ERR" >&2; fail "an inconsistent marker kept the server back: $bad_marker"; }
+        assert_server_source "$marked" "$(source_identity_of "$server")"
         assert_bundle "$marked" "$new_commit" selected
-        grep -q 'holds no Dashboard with a readable build identity' "$ERR" ||
+        grep -q 'no Dashboard with a readable build identity to install; kept the Dashboard' "$ERR" ||
             fail "inconsistent marker accepted: $bad_marker"
+        assert_no_leftovers "$marked"
     done
 done
+# With no Dashboard installed either, the server goes in alone.
+bare="$FIXTURE_DIR/bare"
+run_pair "$checkout" "$bare" "$old_binary" >"$OUT" 2>"$ERR" ||
+    { cat "$ERR" >&2; fail "an unreadable checkout bundle kept a first server back"; }
+assert_server "$bare" "$old_commit"
+[ ! -e "$bare/assets" ] || fail "an unreadable checkout bundle created an assets root"
+grep -q 'installed the server without a prefix bundle' "$ERR" || fail "missing bare-server warning: $(cat "$ERR")"
 assert_server "$prefix" "$new_commit"
 assert_bundle "$prefix" "$new_commit" selected
 
@@ -343,7 +352,7 @@ make_server "$dir/repo/_build/default/bin/main_eio.exe" "$old_commit/clean"
 run_installer "$dir" >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "CLI kept a server of another source back"; }
 assert_server "$dir/prefix" "$old_commit"
 assert_bundle "$dir/prefix" "$new_commit" selected
-grep -qF "the Dashboard built from $new_commit/clean is installed beside server source $old_commit/clean" "$ERR" ||
+grep -qF "installed the Dashboard built from $new_commit/clean at $dir/prefix/assets/dashboard beside server source $old_commit/clean" "$ERR" ||
     fail "CLI did not warn of the other source: $(cat "$ERR")"
 
 # Use the real Make target, probe-commit.sh, builder, and installer for a Git
@@ -510,12 +519,44 @@ moved_state=$(dashboard_checkout_source_identity "$repo")
 [ "$moved_state" != "$built_state" ] || fail "the fixture did not change the checkout during the build"
 grep -q 'checkout source changed during build' "$ERR" ||
     fail "missing concurrent-edit warning: $(cat "$ERR")"
-grep -qF "the Dashboard built from $moved_state is installed beside server source $built_state" "$ERR" ||
+grep -qF "installed the Dashboard built from $moved_state at $dir/prefix/assets/dashboard beside server source $built_state" "$ERR" ||
     fail "missing other-source warning: $(cat "$ERR")"
 [ "$(wc -l <"$MASC_TEST_DASHBOARD_BUILDS" | tr -d ' ')" = "$((builds_before_race + 1))" ] ||
     fail "the changed checkout did not build its Dashboard once"
 assert_server_source "$dir/prefix" "$built_state"
 assert_bundle_source "$dir/prefix" "$moved_state" "$moved_state"
 assert_no_leftovers "$dir/prefix"
+
+# A Dashboard build that fails in the changed checkout is a warning too: the
+# server goes in beside the Dashboard already in the prefix.
+printf 'fourth local edit before build\n' >>"$repo/core.ml"
+failed_build_state=$(dashboard_checkout_source_identity "$repo")
+(cd "$repo" && MASC_TEST_MUTATE_AFTER_BUILD="$repo/core.ml" MASC_TEST_FORBID_DASHBOARD_BUILD=1 \
+    bash scripts/install-local-build.sh --prefix "$dir/prefix" --base-path "$dir/runtime") >"$OUT" 2>"$ERR" ||
+    { cat "$ERR" >&2; fail "a failed Dashboard build kept the server back"; }
+grep -q 'the Dashboard build failed' "$ERR" || fail "missing failed-build warning: $(cat "$ERR")"
+grep -qF "kept the Dashboard at $dir/prefix/assets/dashboard ($moved_state) beside server source $failed_build_state" "$ERR" ||
+    fail "missing kept-Dashboard warning: $(cat "$ERR")"
+assert_server_source "$dir/prefix" "$failed_build_state"
+assert_bundle_source "$dir/prefix" "$moved_state" "$moved_state"
+assert_no_leftovers "$dir/prefix"
+
+# A guest exec shim must be rebuilt from the server's own source, which a
+# changed checkout no longer is, and the server refuses any other. That stops
+# the install before the Dashboard is built, with the prefix unchanged.
+shim_dir="$dir/runtime/.masc/microvm/shim"
+mkdir -p "$shim_dir"
+printf '# MASC_SOURCE_IDENTITY=%s;\n' "$old_commit/clean" >"$shim_dir/masc-exec-shim"
+printf 'fifth local edit before build\n' >>"$repo/core.ml"
+builds_before_shim=$(wc -l <"$MASC_TEST_DASHBOARD_BUILDS" | tr -d ' ')
+if (cd "$repo" && MASC_TEST_MUTATE_AFTER_BUILD="$repo/core.ml" bash scripts/install-local-build.sh \
+    --prefix "$dir/prefix" --base-path "$dir/runtime") >"$OUT" 2>"$ERR"; then
+    fail "a shim that cannot be rebuilt from the changed checkout was let through"
+fi
+grep -q 'so a shim built from it would be refused too' "$ERR" || fail "missing shim refusal: $(cat "$ERR")"
+[ "$(wc -l <"$MASC_TEST_DASHBOARD_BUILDS" | tr -d ' ')" = "$builds_before_shim" ] ||
+    fail "the Dashboard was built for an install the shim stops"
+assert_server_source "$dir/prefix" "$failed_build_state"
+assert_bundle_source "$dir/prefix" "$moved_state" "$moved_state"
 
 echo "local installer publishes the selected server with a Dashboard, warning when their sources differ"

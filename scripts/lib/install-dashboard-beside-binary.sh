@@ -2,10 +2,11 @@
 # Sourced by install-local-build.sh. The local server and the prefix Dashboard
 # are published together. The installed Dashboard stays when it declares the
 # staged binary's source; otherwise the checkout's built Dashboard replaces
-# it. A Dashboard of another source is installed with a warning, as the
-# Dashboard connection popover also shows the two sources: a local server
-# serves any prefix bundle, and refusing would keep the server back too. The
-# release installer has its own manifest-bound publication path.
+# it, and with no checkout Dashboard whose identity can be read the installed
+# one stays. A Dashboard of another source is a warning, as the Dashboard
+# connection popover also shows the two sources: a local server serves any
+# prefix bundle, and refusing would keep the server back too. The release
+# installer has its own manifest-bound publication path.
 # A replaced Dashboard is moved aside only for the swap's two renames and is
 # deleted once the pair is committed. The server keeps no earlier binary
 # either.
@@ -146,6 +147,7 @@ lock_local_install_prefix() {
 }
 
 # install_server_and_dashboard CHECKOUT_BUNDLE_DIR PREFIX BUILT_SERVER WORKSPACE
+# CHECKOUT_BUNDLE_DIR is empty when the checkout has no Dashboard to offer.
 # The caller supplies source_identity_of, which reads the binary declaration.
 # The prefix lock must be held. WORKSPACE prepares dependencies after staging,
 # then receives either rollback or finish when the transaction ends.
@@ -154,7 +156,7 @@ install_server_and_dashboard() {
   local assets="$prefix/assets" dest="$prefix/assets/dashboard"
   local staged_server="" staged_dashboard="" staged_assets="" previous=""
   local workspace_prepared=false made_prefix=false
-  local source="" checkout_identity="" installed_identity="" install_bundle=false
+  local source="" checkout_identity="" installed_identity="" install_bundle=false mismatch=""
   local checkout_status=0 installed_status=0 reservation
 
   refuse() {
@@ -226,7 +228,11 @@ install_server_and_dashboard() {
     refuse "could not stage the server from $binary"
 
   installed_identity=$(dashboard_bundle_source_identity "$dest") || installed_status=$?
-  checkout_identity=$(dashboard_bundle_source_identity "$bundle" checkout) || checkout_status=$?
+  if [ -n "$bundle" ]; then
+    checkout_identity=$(dashboard_bundle_source_identity "$bundle" checkout) || checkout_status=$?
+  else
+    checkout_status=2
+  fi
   if [ "$installed_status" -eq 2 ] && [ "$checkout_status" -eq 2 ]; then
     printf '%s\n' "install-local-build: no built Dashboard; installing the server without a prefix bundle"
   else
@@ -237,12 +243,12 @@ install_server_and_dashboard() {
     elif [ "$checkout_status" -eq 0 ]; then
       install_bundle=true
       if [ "$checkout_identity" != "$source" ]; then
-        printf '%s\n' "install-local-build: WARN the Dashboard built from $checkout_identity is installed beside server source $source; build both from one checkout state, or pass --from REF, to pair them" >&2
+        mismatch="installed the Dashboard built from $checkout_identity at $dest beside server source $source; build both from one checkout state, or pass --from REF, to pair them"
       fi
     elif [ "$installed_status" -eq 2 ]; then
-      printf '%s\n' "install-local-build: WARN $bundle holds no Dashboard with a readable build identity; installing the server without a prefix bundle" >&2
+      mismatch="no Dashboard with a readable build identity to install; installed the server without a prefix bundle"
     else
-      printf '%s\n' "install-local-build: WARN $bundle holds no Dashboard with a readable build identity; kept the Dashboard at $dest (${installed_identity:-no readable build identity}) beside server source $source" >&2
+      mismatch="no Dashboard with a readable build identity to install; kept the Dashboard at $dest (${installed_identity:-no readable build identity}) beside server source $source"
     fi
   fi
 
@@ -292,7 +298,9 @@ install_server_and_dashboard() {
   dashboard_install_replace "$staged_server" "$prefix/masc" ||
     refuse "could not publish the server at $prefix/masc"
 
-  if [ "$install_bundle" = true ]; then
+  if [ -n "$mismatch" ]; then
+    printf '%s\n' "install-local-build: WARN $mismatch" >&2
+  elif [ "$install_bundle" = true ]; then
     printf '%s\n' "install-local-build: installed the Dashboard at $dest for server source $source"
   fi
   cleanup_server_pair

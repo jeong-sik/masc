@@ -3540,10 +3540,8 @@ let test_only_dropped_ranking_failure_keeps_all_partial () =
   with_temp_dir @@ fun base_path ->
   let config = Masc.Workspace.default_config base_path in
   let meta = make_meta "partial-dropped-only" in
-  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let removed = fact "CAFÉ" in
-  replace_current_facts ~keepers_dir ~keeper_id:meta.name [removed];
-  let id = Masc.Keeper_memory_os_types.memory_id removed in
+  let saved = write_tool ~config ~meta ~args:(make_args ~title:"" ~content:"CAFÉ") in
+  let id = string_field "memory_id" (Yojson.Safe.from_string saved.raw_output) in
   let retracted = retract_tool ~config ~meta
       ~args:(make_retract_args ~memory_id:id ~reason:"discarded") in
   Alcotest.(check bool) "only the dropped store holds the fact" true

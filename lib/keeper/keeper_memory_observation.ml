@@ -83,7 +83,10 @@ let finish ?journal t =
     let valid =
       scan.continuous &&
       match t.watch.before with
-      | Unchecked _ -> true
+      | Unchecked _ ->
+        (* After a restart the log may already record a removal that the
+           older snapshot still hides. Compare the bytes we actually read. *)
+        Option.fold ~none:true ~some:(matches (fun () -> identity t)) scan.live
       | Published held -> sees scan held
     in
     Laws.with_history verdict valid

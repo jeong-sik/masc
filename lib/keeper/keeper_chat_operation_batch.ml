@@ -27,13 +27,19 @@ let merge_attachments existing incoming =
       | Some prior when prior = attachment -> Some existing
       | Some _ -> None) (Some existing) incoming
 
-let blocks (input : Payload.decoded_input) =
-  match input.user_blocks with
-  | [] -> [Keeper_multimodal_input.User_text input.message]
+let member_blocks ~message ~user_blocks =
+  match user_blocks with
+  | [] -> [Keeper_multimodal_input.User_text message]
   | blocks ->
     if List.exists (function Keeper_multimodal_input.User_text _ -> true | User_image _ | User_document _ | User_audio _ | User_attachment _ -> false) blocks
     then blocks
-    else Keeper_multimodal_input.User_text input.message :: blocks
+    else Keeper_multimodal_input.User_text message :: blocks
+
+let supplies_message ~message ~user_blocks =
+  List.mem (Keeper_multimodal_input.User_text message) (member_blocks ~message ~user_blocks)
+
+let blocks (input : Payload.decoded_input) =
+  member_blocks ~message:input.message ~user_blocks:input.user_blocks
 
 let select head candidates =
   match decode head with

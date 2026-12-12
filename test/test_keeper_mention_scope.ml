@@ -519,12 +519,21 @@ let test_voice_audio_self_output_is_not_recent_context () =
 let test_recent_input_is_scoped_by_operation () =
   let module D = Keeper_chat_delivery_identity in
   let operation name = Keeper_chat_operation.Operation_id.of_string name |> Result.get_ok in
+  let input_operations =
+    [ "separate", "again", [ Masc.Keeper_multimodal_input.User_text "different" ]
+    ; "now", "again", []
+    ; "next", "last", [ Masc.Keeper_multimodal_input.User_text "last" ]
+    ]
+    |> List.filter_map (fun (name, message, user_blocks) ->
+         if Masc.Keeper_chat_operation_batch.supplies_message ~message ~user_blocks
+         then Some (operation name) else None)
+  in
   let current_input =
     Masc.Keeper_invocation_contract.direct_message
-      ~input_operations:[ operation "now"; operation "next" ]
+      ~input_operations
       ~media_store:(Agent_core.History.Memory_store.create ())
-      ~keeper_name:"alice" ~prompt:"again\n\nlast" ~direct_reply:true ~channel:""
-      ~user_blocks:[ Masc.Keeper_multimodal_input.User_text "again"; User_text "last" ]
+      ~keeper_name:"alice" ~prompt:"again\n\nagain\n\nlast" ~direct_reply:true ~channel:""
+      ~user_blocks:[ Masc.Keeper_multimodal_input.User_text "different"; User_text "again"; User_text "last" ]
       ~attachments:[] ()
     |> Result.get_ok
   in
@@ -538,14 +547,15 @@ let test_recent_input_is_scoped_by_operation () =
     ; row (D.Connector_message (id "now")) Accepted_user User "other delivery"
     ; msg ~role:Store.Role.User "no provenance"
     ; row current Terminal_result Assistant "answer"
+    ; row (D.Operation (id "separate")) Accepted_user User "again"
     ; row current Accepted_user User "again"
     ; row (D.Operation (id "next")) Accepted_user User "last"
     ]
   in
   let contents lines = List.map (fun (line : MS.recent_direct_line) -> line.content) lines in
   check (list string) "only the admitted batch's accepted user rows are removed before the limit"
-    [ "again"; "other delivery"; "no provenance"; "answer" ]
-    (MS.recent_direct_conversation_of_messages ~current_input ~limit:4 messages |> contents);
+    [ "again"; "other delivery"; "no provenance"; "answer"; "again" ]
+    (MS.recent_direct_conversation_of_messages ~current_input ~limit:5 messages |> contents);
   check (list string) "without a separately supplied input the row is retained"
     [ "last" ] (MS.recent_direct_conversation_of_messages ~limit:1 messages |> contents)
 ;;

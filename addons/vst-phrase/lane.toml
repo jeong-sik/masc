@@ -16,6 +16,7 @@ pids = 16
 max_reply_bytes = 4194304
 
 [interface]
+refresh_policy = "source_changes"
 presentation = '''{
   "description": "Latest native phrase render and local player process state",
   "readings": [

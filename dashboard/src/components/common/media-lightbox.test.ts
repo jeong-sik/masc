@@ -235,6 +235,7 @@ describe('MediaLightbox', () => {
       <${MediaLightbox}
         title="clip.mp4"
         content=${{ kind: 'video', src: 'blob:demo-video', poster: 'blob:demo-poster' }}
+        actions=${html`<button type="button">Download</button>`}
         onClose=${onClose}
       />
     `)
@@ -243,5 +244,12 @@ describe('MediaLightbox', () => {
     expect(video).not.toBeNull()
     expect(video.getAttribute('src')).toBe('blob:demo-video')
     expect(video.getAttribute('poster')).toBe('blob:demo-poster')
+    const close = document.querySelector<HTMLButtonElement>('.media-lightbox-close')!
+    // Native video controls must be reachable from both sides of the Tab loop.
+    expect(fireEvent.keyDown(close, { key: 'Tab' })).toBe(true)
+    video.focus()
+    expect(document.activeElement).toBe(video)
+    expect(fireEvent.keyDown(video, { key: 'Tab' })).toBe(true)
+    expect(fireEvent.keyDown(video, { key: 'Tab', shiftKey: true })).toBe(true)
   })
 })

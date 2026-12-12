@@ -261,7 +261,7 @@ function LightboxBody({
               <div className="media-lightbox-files" onKeyDown=${preventRepeatedEnter}>${actions}</div>
               ${footer}
             </div>
-          ` : actions}
+          ` : content.kind !== 'video' && actions}
           <button ref=${close} type="button" className="btn-ghost btn-compact media-lightbox-close"
             aria-label="닫기" title="닫기 (Esc)" onKeyDown=${preventRepeatedEnter} onClick=${onClose}>
             <${X} size=${16} aria-hidden="true" />
@@ -332,27 +332,27 @@ function LightboxBody({
                   hidden=${failed}
                 >
                   <div className="media-lightbox-art">
-                  <img
-                    key=${slotKey}
-                    src=${content.src}
-                    onError=${(event: SyntheticEvent<HTMLImageElement>) => {
-                      const stage = event.currentTarget.closest('.media-lightbox-stage')
-                      const focused = document.activeElement
-                    if (tools.current?.contains(focused) || stage?.parentElement?.contains(focused)) {
-                        close.current?.focus()
-                      }
-                      setFailed(true)
-                    }}
-                    alt=${content.alt}
-                    decoding="async"
-                    className=${zoom.kind === 'fit' ? 'media-lightbox-img is-fit' : 'media-lightbox-img is-zoomed'}
-                    onLoad=${(event: SyntheticEvent) => {
-                      const el = event.currentTarget as HTMLImageElement
-                      if (el.naturalWidth > 0 && el.naturalHeight > 0) {
-                        setNaturalSize({ width: el.naturalWidth, height: el.naturalHeight })
-                      }
-                    }}
-                  />
+                    <img
+                      key=${slotKey}
+                      src=${content.src}
+                      onError=${(event: SyntheticEvent<HTMLImageElement>) => {
+                        const stage = event.currentTarget.closest('.media-lightbox-stage')
+                        const focused = document.activeElement
+                        if (tools.current?.contains(focused) || stage?.parentElement?.contains(focused)) {
+                          close.current?.focus()
+                        }
+                        setFailed(true)
+                      }}
+                      alt=${content.alt}
+                      decoding="async"
+                      className=${zoom.kind === 'fit' ? 'media-lightbox-img is-fit' : 'media-lightbox-img is-zoomed'}
+                      onLoad=${(event: SyntheticEvent) => {
+                        const el = event.currentTarget as HTMLImageElement
+                        if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                          setNaturalSize({ width: el.naturalWidth, height: el.naturalHeight })
+                        }
+                      }}
+                    />
                   </div>
                   ${hotspots.map((spot, idx) => {
                     const selected = spot.id === activeHotspotId
@@ -387,6 +387,8 @@ function LightboxBody({
                   <video
                     className="att-video-modal-el"
                     data-testid="lightbox-video"
+                    tabIndex=${0}
+                    aria-label=${title}
                     controls
                     playsInline
                     preload="metadata"
@@ -406,6 +408,9 @@ function LightboxBody({
                   </span>
                 `}
         </div>
+        ${content.kind === 'video' && !footer && actions && html`
+          <div className="media-lightbox-files justify-end">${actions}</div>
+        `}
         ${errorBanner && html`
           <div className="ap-error" role="alert" data-testid="lightbox-download-error">${errorBanner}</div>
         `}

@@ -623,6 +623,19 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     fireEvent.click(within(dialog).getByRole('button', { name: '닫기' }))
     await waitFor(() => expect(document.activeElement).toBe(trigger))
     expect(fireEvent.keyDown(trigger, { key: 'Enter', repeat: true })).toBe(false)
+
+    // A delayed decode error on the original player removes the zoom trigger.
+    fireEvent.click(trigger)
+    await lightboxDialog()
+    fireEvent.error(videoCard.querySelector('video')!)
+    await waitFor(() => expect(view.queryByRole('dialog')).toBeNull())
+    expect(within(videoCard).getByRole('alert')).toBeTruthy()
+    const retry = within(videoCard).getByRole('button', { name: '다시 불러오기' })
+    await waitFor(() => expect(document.activeElement).toBe(retry))
+    fireEvent.click(retry)
+    await within(videoCard).findByRole('button', { name: 'capture.mp4 크게 보기' })
+    expect(videoCard.contains(document.activeElement)).toBe(true)
+    expect(view.queryByRole('dialog')).toBeNull()
   })
 
   it('hydrates same-origin /api/v1/attachments/* images inside MarkdownContent under cookie auth', async () => {

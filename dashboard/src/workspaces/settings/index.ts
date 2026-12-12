@@ -7,7 +7,8 @@
  *   provenance pills (default|global|project|keeper|env_override, or unknown when the
  *   server names none), secret redaction, inline descriptions.
  * - Embeds AppearancePanel under General & UI and the host provider keys
- *   (HostProvidersPanel) under Providers & Models.
+ *   (HostProvidersPanel) under Providers & Models. The host's shared folder
+ *   inventory has its own route, independent of the runtime schema.
  * - Supports Cards & compact Table views (`SegmentedControl`), responsive mobile
  *   `OverflowTabs` category strip, `/` `SlashCommandMenu` quick-jump commands, and
  *   inline validation (`aria-invalid` + `aria-describedby`).
@@ -20,6 +21,7 @@
 
 import { html } from '../../lib/html'
 import {
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -39,7 +41,7 @@ import {
 } from '../../core'
 import { currentUiLang, tCommon } from '../../lib/copy'
 import { isImeComposing } from '../../lib/keyboard'
-import { ROUTE } from '../../routes/paths'
+import { ROUTE, sharedStoragePath } from '../../routes/paths'
 import { currentRoute } from '../../routes/router'
 import { EmptyState, ErrorState, LoadingState } from '../../components/common/feedback-state'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
@@ -67,6 +69,7 @@ import {
 import type { WorkspaceViewProps } from '../types'
 import { AppearancePanel } from './appearance-panel'
 import { HostProvidersPanel } from './host-providers-panel'
+import { SharedStoragePanel } from './shared-storage-panel'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
 import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
 import {
@@ -89,6 +92,8 @@ export type { ConfigSchemaData } from '../../api/config-schema'
 
 type FieldDraft = ConfigPatchChange | { readonly op: 'invalid_number'; readonly value: string }
 type SettingsViewMode = 'cards' | 'table'
+
+const storageTab = { id: 'storage', label: 'Storage · 공유 폴더' } as const
 
 interface ConfigPreview {
   readonly target: string
@@ -167,6 +172,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const schemaCacheKey = `settings:schema:${target}`
   const schemaObs = resourceCache.observe<ConfigSchemaData>(schemaCacheKey).value
   const routeQuery = currentRoute.value.query
+  const canInspectStorage = !adminLocked && target === 'runtime'
+  const storageSelected = canInspectStorage
+    && (props.subroute === storageTab.id || routeQuery.section === storageTab.id)
 
   const [activeCategoryId, setActiveCategoryId] = useState<string>(() => resolveInitialCategoryId())
   const [searchQuery, setSearchQuery] = useState<string>(() => resolveInitialSearchKey())
@@ -174,6 +182,17 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const [slashIndex, setSlashIndex] = useState<number>(0)
   const [slashDismissed, setSlashDismissed] = useState<boolean>(false)
   const slashMenuId = useId()
+
+  const { onNavigate } = props
+  const selectCategory = useCallback((id: string) => {
+    setSearchQuery('')
+    if (id === storageTab.id) {
+      onNavigate(sharedStoragePath())
+      return
+    }
+    setActiveCategoryId(id)
+    if (storageSelected) onNavigate(`${ROUTE.settings}?section=${encodeURIComponent(id)}`)
+  }, [onNavigate, storageSelected])
 
   useEffect(() => {
     if (routeQuery.key) {
@@ -220,8 +239,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     setCasConflict(null)
     setErrorBanner(null)
     setBusy(null)
-    if (!adminLocked) void loadSchema('mount')
   }, [target, epoch, adminLocked])
+
+  useEffect(() => {
+    if (!adminLocked && !storageSelected) void loadSchema('mount')
+  }, [target, epoch, adminLocked, storageSelected])
 
   const schemaData = schemaObs.kind === 'value' ? schemaObs.data : null
 
@@ -422,11 +444,16 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       description: settingsCategoryLabel(cat.id, cat.title),
       category: 'Categories',
       keywords: [cat.title, settingsCategoryLabel(cat.id, cat.title), cat.id],
-      onSelect: () => {
-        setSearchQuery('')
-        setActiveCategoryId(cat.id)
-      },
+      onSelect: () => selectCategory(cat.id),
     }))
+    if (canInspectStorage) navItems.unshift({
+      id: 'cat:storage',
+      label: '/storage',
+      description: storageTab.label,
+      category: 'Categories',
+      keywords: ['공유', '폴더', 'dropbox', 'google drive', 'icloud'],
+      onSelect: () => selectCategory(storageTab.id),
+    })
     const actionItems: SlashCommandItem[] = [
       {
         id: 'view:table',
@@ -478,7 +505,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       })
     }
     return [...navItems, ...actionItems]
-  }, [categories, staged, stagedCount, hasInvalidNumber, busy, schemaData, canExportWorldConfig, uiLang])
+  }, [categories, staged, stagedCount, hasInvalidNumber, busy, schemaData, canExportWorldConfig, uiLang,
+    canInspectStorage, selectCategory])
 
   const slashOpen = isSlashMode && !slashDismissed
   const slashMatches = useMemo(
@@ -486,17 +514,18 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     [slashOpen, slashItems, slashTrigger?.query],
   )
 
-  const mobileCategoryTabs = useMemo<readonly OverflowTabItem<string>[]>(() =>
-    categories.map((cat) => {
+  const mobileCategoryTabs = useMemo<readonly OverflowTabItem<string>[]>(() => {
+    const tabs = categories.map((cat) => {
       const catStaged = cat.fields.filter((f) => f.full_key in staged).length
       return {
         id: cat.id,
         label: settingsCategoryLabel(cat.id, cat.title, uiLang),
         dirty: catStaged > 0,
-        badge: catStaged > 0 ? `*${catStaged}/${cat.field_count}` : cat.field_count,
+        badge: !schemaData ? undefined : catStaged > 0 ? `*${catStaged}/${cat.field_count}` : cat.field_count,
       }
-    }),
-  [categories, staged, uiLang])
+    })
+    return canInspectStorage ? [storageTab, ...tabs] : tabs
+  }, [categories, schemaData, staged, uiLang, canInspectStorage])
 
   const renderFieldInput = (field: ConfigField, compact = false) => {
     const stagedOp = staged[field.full_key]
@@ -772,6 +801,15 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       data-resizable="true"
       style=${{ '--set-nav-w': `${navWidth}px` }}
     >
+      ${storageSelected ? html`
+        <header className="ov-head set-full">
+          <div>
+            <span className="ov-eyebrow">SETTINGS · STORAGE</span>
+            <h1>공유 폴더</h1>
+            <p className="ov-sub">Keeper가 샌드박스 마운트 없이 서버의 로컬 폴더를 통해 파일을 주고받습니다.</p>
+          </div>
+        </header>
+      ` : html`
       <header className="ov-head set-full">
         <div>
           <span className="ov-eyebrow">SYSTEM · SCHEMA-DRIVEN SETTINGS</span>
@@ -910,23 +948,29 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         </section>
       `}
 
+      `}
+
       <!-- Mobile Horizontal Overflow Category Strip -->
       <div className="set-nav-mobile" data-testid="settings-mobile-nav">
         <${OverflowTabs}
           ariaLabel="설정 카테고리 (모바일)"
           tabs=${mobileCategoryTabs}
-          activeId=${activeCategory?.id ?? 'general'}
-          onSelect=${(id: string) => {
-            setSearchQuery('')
-            setActiveCategoryId(id)
-          }}
+          activeId=${storageSelected ? storageTab.id : activeCategory?.id ?? 'general'}
+          onSelect=${selectCategory}
         />
       </div>
 
       <!-- 2-Pane Category Tree + Property Inspector -->
-      <nav className="set-card-b set-nav" aria-label="설정 카테고리 (7개)">
+      <nav className="set-card-b set-nav" aria-label="설정 카테고리">
+        ${canInspectStorage && html`
+          <a
+            className=${`set-nav-btn${storageSelected ? ' is-active' : ''}`}
+            href=${`#${sharedStoragePath()}`}
+            aria-current=${storageSelected ? 'page' : undefined}
+          >${storageTab.label}</a>
+        `}
         ${categories.map((cat) => {
-          const isSel = !effectiveSearchQuery && activeCategory?.id === cat.id
+          const isSel = !storageSelected && !effectiveSearchQuery && activeCategory?.id === cat.id
           const catStagedCount = cat.fields.filter((f) => f.full_key in staged).length
           return html`
             <button
@@ -935,15 +979,12 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               className=${`set-nav-btn${isSel ? ' is-active' : ''}`}
               title=${settingsCategoryLabel(cat.id, cat.title)}
               aria-current=${isSel ? 'page' : undefined}
-              onClick=${() => {
-                setSearchQuery('')
-                setActiveCategoryId(cat.id)
-              }}
+              onClick=${() => selectCategory(cat.id)}
             >
               <span>${cat.title}</span>
-              <span className=${`mono tnum set-nav-count${catStagedCount > 0 ? ' is-staged' : ''}`}>
+              ${schemaData && html`<span className=${`mono tnum set-nav-count${catStagedCount > 0 ? ' is-staged' : ''}`}>
                 ${catStagedCount > 0 ? `*${catStagedCount} / ` : ''}${cat.field_count}
-              </span>
+              </span>`}
             </button>
           `
         })}
@@ -977,6 +1018,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         testId="settings-split-handle"
       />
 
+      ${storageSelected
+        ? html`<${SharedStoragePanel} keeper=${routeQuery.keeper} />`
+        : html`
       <section className="set-card-b set-inspector" aria-label="속성 인스펙터">
         ${(activeCategory?.id === 'general' && !effectiveSearchQuery) && html`<${AppearancePanel} />`}
         ${(target === 'runtime' && activeCategory?.id === 'providers' && !effectiveSearchQuery) && html`
@@ -1029,6 +1073,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             : html`<div className="set-field-list">${visibleFields.map(renderFieldRow)}</div>`
         )}
       </section>
+      `}
     </div>
   `
 }

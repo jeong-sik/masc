@@ -1,0 +1,81 @@
+import { useEffect } from 'react'
+import { graphql } from 'relay-runtime'
+import type { SharedStorageQuery, SharedStorageQuery$data } from '../__generated__/SharedStorageQuery.graphql'
+import { authSession, canAccessAdmin, sessionEpoch } from '../core/auth'
+import { fetchRelayQuery } from '../core/relay-environment'
+import { observedAbsent, resourceCache, RETAINED_VALUE_NOTE, type Observed } from '../core/resource-cache'
+import { ok } from '../lib/result'
+
+const query = graphql`
+  query SharedStorageQuery {
+    sharedStorage {
+      name
+      path
+      directoryVerified
+      grants {
+        keeperName
+        access
+        identity
+      }
+    }
+  }
+`
+
+type Inventory = SharedStorageQuery$data['sharedStorage']
+export type SharedFolder = Inventory[number]
+export type StorageGrant = SharedFolder['grants'][number]
+
+const key = 'admin:shared-storage'
+
+// The host CLI does not emit a configuration event. Recheck on entry and
+// on demand. A retryable error keeps the last observation, marked stale.
+export async function loadSharedStorage(reason: 'mount' | 'manual'): Promise<Observed<Inventory>> {
+  if (!canAccessAdmin(authSession.peek())) return observedAbsent()
+  return resourceCache.fetch<Inventory>(
+    key,
+    async signal => {
+      const result = await fetchRelayQuery<SharedStorageQuery>(query, {}, { signal })
+      return result.ok ? ok(result.value.sharedStorage) : result
+    },
+    { reason, ttlMs: 0, retainOnRetryableError: true },
+  )
+}
+
+export function useSharedStorage(): Observed<Inventory> {
+  const allowed = canAccessAdmin(authSession.value)
+  const epoch = sessionEpoch.value
+  useEffect(() => {
+    if (allowed) void loadSharedStorage('mount')
+  }, [allowed, epoch])
+  return allowed ? resourceCache.observe<Inventory>(key).value : observedAbsent()
+}
+
+export function storageNotice(observed: Observed<Inventory>): string | null {
+  switch (observed.kind) {
+    case 'loading':
+    case 'unreported': return '공유 폴더를 확인하는 중…'
+    case 'failed': return observed.error.kind === 'forbidden'
+      ? '공유 폴더를 보려면 관리자 권한이 필요합니다.'
+      : '공유 폴더를 읽지 못했습니다.'
+    case 'absent': return '서버에서 공유 폴더 조회를 사용할 수 없습니다.'
+    case 'value':
+      if (observed.refreshError) return RETAINED_VALUE_NOTE
+      return observed.stale ? '마지막 조회 · 다시 확인 중…' : null
+  }
+}
+
+export function accessLabel({ access }: StorageGrant): string {
+  switch (access) {
+    case 'READ': return '읽기'
+    case 'READ_WRITE': return '읽기 · 추가'
+    default: return '권한 확인 필요'
+  }
+}
+
+export function identityWarning({ identity }: StorageGrant): string | null {
+  switch (identity) {
+    case 'CURRENT': return null
+    case 'REPLACED': return '동명 Keeper로 교체됨 · 권한 없음'
+    default: return 'Keeper ID 확인 불가'
+  }
+}

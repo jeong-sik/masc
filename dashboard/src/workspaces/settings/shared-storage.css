@@ -1,0 +1,93 @@
+.storage-panel {
+  align-self: start;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-13);
+  line-height: 1.55;
+}
+
+.storage-row,
+.storage-panel h2,
+.storage-panel h3,
+.storage-grant,
+.storage-example {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.storage-row,
+.storage-example {
+  justify-content: space-between;
+}
+
+.storage-panel h2,
+.storage-panel h3,
+.storage-panel p,
+.storage-folder ul {
+  margin: 0;
+}
+
+.storage-panel h2,
+.storage-panel h3 {
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+
+.storage-folder,
+.storage-example {
+  padding: var(--sp-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+}
+
+.storage-row h2 span,
+.storage-permission {
+  background: var(--bg-4);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  padding: 0 var(--sp-2);
+  border-radius: var(--radius-sm);
+}
+
+.storage-path {
+  display: block;
+  margin-top: var(--sp-1);
+  white-space: pre-wrap;
+}
+
+.storage-folder ul {
+  margin-top: var(--sp-3);
+  padding: var(--sp-2) 0 0;
+  border-top: 1px solid var(--line-1);
+}
+
+.storage-grant + .storage-grant {
+  margin-top: var(--sp-2);
+}
+
+.storage-folder a,
+.storage-row a {
+  color: var(--fg-1);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.storage-verified { color: var(--ok-fg); }
+.storage-warning { color: var(--warn-fg); }
+.storage-path,
+.storage-note,
+.storage-guide p {
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.storage-guide {
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line-1);
+}
+
+.storage-guide summary { cursor: pointer; }
+.storage-guide p,
+.storage-example { margin-top: var(--sp-2); }

@@ -31,6 +31,26 @@
   padding: var(--sp-1) 0;
 }
 
+.kp-shared-folders {
+  padding: var(--sp-2);
+  border-bottom: 1px solid var(--line-1);
+  overflow-wrap: anywhere;
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+.kp-shared-folders a {
+  color: var(--fg-1);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.kp-shared-folders ul {
+  list-style: none;
+  padding: 0;
+  margin: var(--sp-1) 0 0;
+}
+
 .kp-files-node {
   display: grid;
   grid-template-columns: 1rem minmax(0, 1fr);

@@ -81,4 +81,6 @@ val record_json :
   Runtime_provider_usage_window.report ->
   Yojson.Safe.t list
 (** Encode the accepted report, with a complete-snapshot marker before its
-    windows when appropriate. [scope_id] is the caller's opaque scope digest. *)
+    windows when appropriate. [scope_id] is the caller's opaque scope digest.
+    The optional model group is stored for replay, outside the series key
+    and the daily display. Older records carry no group. *)

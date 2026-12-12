@@ -99,10 +99,20 @@ type window_role = Runtime_provider_usage_types.window_role =
       (** A Z.AI limit type this decoder does not know. *)
 [@@deriving enumerate]
 
+module Model_group : sig
+  type t = Runtime_provider_usage_types.Model_group.t = private { index : int; count : int }
+
+  val of_position : index:int -> count:int -> t option
+end
+
 type window = Runtime_provider_usage_types.window =
   { limit_id : string option
         (** Codex [limitId]; one account reports several limits.  Claude Code
             names none. *)
+  ; model_group : Model_group.t option
+      (** Position in this Antigravity report's [groups] array, shared
+          by the group's buckets. Absent on other sources and old records.
+          This is never a window key across reports. *)
   ; kind : window_kind
   ; role : window_role
   ; utilization : utilization
@@ -267,7 +277,9 @@ val decode_antigravity_usage : Yojson.Safe.t -> (report, decode_error) result
     [1 - remaining_fraction], [remaining_fraction] within [0..1];
     [reset_time] (RFC 3339, optional) is [resets_at]. Every window is
     {!Gates_model_calls}: both limits refuse model calls when spent. A bucket
-    with [disabled: true] does not currently apply and yields no window. *)
+    with [disabled: true] does not currently apply and yields no window.
+    Each applicable bucket carries its group's position and the number of
+    groups in the report, even if another group has no applicable bucket. *)
 
 val decode_muse_usage : Yojson.Safe.t -> (float * report, decode_error) result
 (** The whole JSON answer of [muse usage --json] (muse 1.4.25 or later), with

@@ -3801,6 +3801,7 @@ let test_rate_limit_updates_are_reported_without_changing_the_turn () =
           | [ { Runtime_provider_usage_window.source = Codex_account_rate_limits_updated
               ; windows =
                   [ { limit_id = Some "codex"
+                    ; model_group = None
                     ; kind = Five_hour
                     ; role = Gates_model_calls
                     ; utilization = Percent 100

@@ -3152,12 +3152,14 @@ let test_runtime_accounts_query () =
         { U.source = U.Claude_code_rate_limit_event
         ; windows =
             [ { U.limit_id = None
+              ; model_group = None
               ; kind = U.Five_hour
               ; role = U.Gates_model_calls
               ; utilization = U.Fraction 0.67
               ; resets_at = Some 1790187000
               }
             ; { U.limit_id = Some "extra"
+              ; model_group = None
               ; kind = U.Duration_minutes ninety_minutes
               ; role = U.Counts_other_use
               ; utilization = U.Credit_unlimited

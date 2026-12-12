@@ -44,8 +44,20 @@ type window_role =
   | Unclassified_limit
 [@@deriving enumerate]
 
+module Model_group = struct
+  type t = { index : int; count : int }
+
+  let enumerate groups =
+    let count = List.length groups in
+    List.mapi (fun index group -> { index; count }, group) groups
+
+  let of_position ~index ~count =
+    if index >= 0 && index < count then Some { index; count } else None
+end
+
 type window =
   { limit_id : string option
+  ; model_group : Model_group.t option
   ; kind : window_kind
   ; role : window_role
   ; utilization : utilization

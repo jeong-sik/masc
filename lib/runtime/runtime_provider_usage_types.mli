@@ -44,8 +44,18 @@ type window_role =
   | Unclassified_limit
 [@@deriving enumerate]
 
+(** A model group is local to one complete report. Its position survives
+    window sorting. The count includes groups with no applicable buckets. *)
+module Model_group : sig
+  type t = private { index : int; count : int }
+
+  val enumerate : 'a list -> (t * 'a) list
+  val of_position : index:int -> count:int -> t option
+end
+
 type window =
   { limit_id : string option
+  ; model_group : Model_group.t option
   ; kind : window_kind
   ; role : window_role
   ; utilization : utilization

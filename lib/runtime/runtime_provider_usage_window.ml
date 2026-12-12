@@ -184,6 +184,7 @@ let claude_window ~path (key, json) =
   let* resets_at = optional_int ~path "resetsAt" fields in
   Ok
     { limit_id = None
+    ; model_group = None
     ; kind = claude_window_kind key
     ; role = Gates_model_calls
     ; utilization
@@ -193,6 +194,7 @@ let claude_window ~path (key, json) =
 
 let claude_overage_retraction =
   { limit_id = None
+  ; model_group = None
   ; kind = Provider_label "overage credits"
   ; role = Counts_other_use
   ; utilization = Credit_retracted
@@ -217,6 +219,7 @@ let claude_overage_window ~path info_fields =
     Ok
       (Some
          { limit_id = None
+         ; model_group = None
          ; kind = Provider_label "overage credits"
          ; role = Counts_other_use
          ; utilization = Credit_overage { in_use }
@@ -322,6 +325,7 @@ let codex_window ~path ~limit_id ~slot fields =
     Ok
       (Some
          { limit_id
+         ; model_group = None
          ; kind = codex_window_kind ~slot duration
          ; role = Gates_model_calls
          ; utilization = Percent used_percent
@@ -347,6 +351,7 @@ let codex_decimal_number raw =
    cannot state one, no longer supports the balance it replaces. *)
 let codex_credit_retraction ~limit_id =
   { limit_id
+  ; model_group = None
   ; kind = Provider_label "credit balance"
   ; role = Counts_other_use
   ; utilization = Credit_retracted
@@ -371,6 +376,7 @@ let codex_credit_window ~path ~limit_id fields =
       Ok
         (Some
            { limit_id
+           ; model_group = None
            ; kind = Provider_label "credit balance"
            ; role = Counts_other_use
            ; utilization = Credit_unlimited
@@ -391,6 +397,7 @@ let codex_credit_window ~path ~limit_id fields =
            Ok
              (Some
                 { limit_id
+                ; model_group = None
                 ; kind = Provider_label "credit balance"
                 ; role = Counts_other_use
                 ; utilization = Credit_balance { currency = "credits"; total = None; remaining }
@@ -635,6 +642,7 @@ let openrouter_credit_window ~path fields =
      | Some used when Float.is_finite used && used >= 0.0 ->
        Ok (Some
          { limit_id = None
+         ; model_group = None
          ; kind = Provider_label "API key usage (all time)"
          ; role = Counts_other_use
          ; utilization = Usd { used; limit = None }
@@ -662,6 +670,7 @@ let openrouter_credit_window ~path fields =
     Ok
       (Some
          { limit_id = None
+         ; model_group = None
          ; kind = Provider_label "API key credit limit"
          ; role = Gates_model_calls
          ; utilization = Usd { used = limit -. remaining; limit = Some limit }
@@ -681,6 +690,7 @@ let openrouter_free_requests_window ~path fields =
     Ok
       (Some
          { limit_id = None
+         ; model_group = None
          ; kind = Provider_label "free model requests, daily"
          (* Counts requests to the free models only; paid calls go on. *)
          ; role = Counts_other_use
@@ -754,6 +764,7 @@ let decode_openrouter_credits json =
     { source = Openrouter_credits_read
     ; windows =
         [ { limit_id = None
+          ; model_group = None
           ; kind = Provider_label "account credit balance"
           ; role = Counts_other_use
           ; utilization
@@ -822,6 +833,7 @@ let zai_limit ~path json =
   let* next_reset_ms = optional_int ~path "nextResetTime" fields in
   Ok
     { limit_id = Some limit_type
+    ; model_group = None
     ; kind
     ; role = zai_window_role limit_type
     ; utilization = Percent percentage
@@ -915,7 +927,9 @@ let kimi_count_window ~path ~kind ~role fields =
   let* limit = positive_int ~path:(member_path path "limit") limit in
   let* used = kimi_used ~path ~limit fields in
   let* resets_at = optional_rfc3339 ~path "resetTime" fields in
-  Ok { limit_id = None; kind; role; utilization = fraction_of_counts ~used ~limit; resets_at }
+  Ok
+    { limit_id = None; model_group = None; kind; role
+    ; utilization = fraction_of_counts ~used ~limit; resets_at }
 ;;
 
 let kimi_minute_unit = "TIME_UNIT_MINUTE"
@@ -1015,6 +1029,7 @@ let kimi_booster_window ~path fields =
           Ok
             (Some
                { limit_id = None
+               ; model_group = None
                ; kind = Provider_label "booster credit balance"
                ; role = Counts_other_use
                ; utilization
@@ -1106,6 +1121,7 @@ let ollama_balance_window ~path ~kind ~role name fields =
     Ok
       (Some
          { limit_id = None
+         ; model_group = None
          ; kind
          ; role
          ; utilization = Fraction ((100.0 -. remaining) /. 100.0)
@@ -1136,6 +1152,7 @@ let ollama_included_credit ~path ~role fields =
   let* resets_at = required_rfc3339 ~path:period_path "until" period_fields in
   Ok
     { limit_id = None
+    ; model_group = None
     ; kind = Provider_label "included credit period"
     ; role
     ; utilization
@@ -1149,6 +1166,7 @@ let ollama_purchased_credit ~path remaining =
   in
   Ok
     { limit_id = None
+    ; model_group = None
     ; kind = Provider_label "purchased credit balance"
     ; role = Counts_other_use
     ; utilization
@@ -1236,6 +1254,7 @@ let deepseek_balance_info ~is_available ~path json =
   in
   Ok
     { limit_id = Some currency
+    ; model_group = None
     ; kind = Provider_label "account credit balance"
     ; role = Gates_model_calls
     ; utilization
@@ -1268,6 +1287,7 @@ let decode_deepseek_balance json =
     if (not is_available) && List.is_empty windows
     then
       [ { limit_id = None
+        ; model_group = None
         ; kind = Provider_label "account balance"
         ; role = Gates_model_calls
         ; utilization = Percent 100
@@ -1304,7 +1324,7 @@ let antigravity_reset_time ~path json =
     Error (Unexpected_value { path; expected = "an RFC 3339 time" })
 ;;
 
-let antigravity_bucket ~path json =
+let antigravity_bucket ~group ~path json =
   let* fields = fields_at ~path json in
   let* disabled = optional_as bool_at ~path "disabled" fields in
   match disabled with
@@ -1325,6 +1345,7 @@ let antigravity_bucket ~path json =
     Ok
       (Some
          { limit_id = Some limit_id
+         ; model_group = Some group
          ; kind
          ; role = Gates_model_calls
          ; utilization = Fraction (1.0 -. remaining)
@@ -1332,10 +1353,12 @@ let antigravity_bucket ~path json =
          })
 ;;
 
-let antigravity_group ~path json =
+let antigravity_group ~path (group, json) =
   let* fields = fields_at ~path json in
   let* buckets = required_as list_at ~path "buckets" fields in
-  let* windows = map_indexed ~path:(member_path path "buckets") antigravity_bucket buckets in
+  let* windows =
+    map_indexed ~path:(member_path path "buckets") (antigravity_bucket ~group) buckets
+  in
   Ok (List.filter_map Fun.id windows)
 ;;
 
@@ -1369,7 +1392,10 @@ let decode_antigravity_usage json =
   let path = member_path path "data" in
   let* data_fields = fields_at ~path data in
   let* groups = required_as list_at ~path "groups" data_fields in
-  let* windows = map_indexed ~path:(member_path path "groups") antigravity_group groups in
+  let* windows =
+    map_indexed ~path:(member_path path "groups") antigravity_group
+      (Model_group.enumerate groups)
+  in
   distinct_windows ~path { source = Antigravity_usage_read; windows = List.concat windows }
 ;;
 
@@ -1399,6 +1425,7 @@ let muse_window ~kind ~path json =
   let* resets_at_ms = positive_int ~path:(member_path path "resetsAtMs") resets_at_ms in
   Ok
     { limit_id = None
+    ; model_group = None
     ; kind
     ; role = Gates_model_calls
     ; utilization = Percent used_percent

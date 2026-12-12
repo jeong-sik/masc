@@ -25,6 +25,12 @@ let kind_of_stored kind =
              Some (Usage.Provider_label (String.sub kind from (String.length kind - from)))
            else None)
 
+let group_fields (group : Usage.Model_group.t option) =
+  match group with
+  | None -> []
+  | Some { index; count } ->
+      [ "model_group", `Assoc [ "index", `Int index; "count", `Int count ] ]
+
 let record_json ~scope_id ~observed_at (report : Usage.report) =
   let source = Usage.source_to_string report.source in
   let snapshot = match Usage.report_shape report.source with
@@ -49,7 +55,7 @@ let record_json ~scope_id ~observed_at (report : Usage.report) =
         ; "role", `String (Usage.window_role_to_string window.role)
         ; "observed_at", `Float observed_at
         ; "resets_at", Option.fold ~none:`Null ~some:(fun ts -> `Int ts) window.resets_at
-        ] @ Usage.utilization_fields window.utilization))
+        ] @ group_fields window.model_group @ Usage.utilization_fields window.utilization))
     report.windows
 
 type point = {
@@ -57,6 +63,7 @@ type point = {
   source : string;
   kind : Usage.window_kind;
   limit_id : string option;
+  model_group : Usage.Model_group.t option;
   role : Usage.window_role option;
       (* [None] for a row stored before rows carried a role. Only the
          restart read uses it. *)
@@ -77,6 +84,19 @@ let optional_string key json =
   | Some (`String value) -> Ok (Some value)
   | Some `Null -> Ok None
   | _ -> Error ("provider usage history: invalid " ^ key)
+
+let stored_group json =
+  let invalid = Error "provider usage history: invalid model group" in
+  match member "model_group" json with
+  | None -> Ok None
+  | Some (`Assoc _ as group) ->
+      (match member "index" group, member "count" group with
+       | Some (`Int index), Some (`Int count) ->
+           (match Usage.Model_group.of_position ~index ~count with
+            | Some group -> Ok (Some group)
+            | None -> invalid)
+       | _ -> invalid)
+  | Some _ -> invalid
 
 let optional_int key json =
   match member key json with
@@ -156,6 +176,7 @@ let decode_point json =
     | None -> Error "provider usage history: unknown kind"
   in
   let* limit_id = optional_string "limit_id" json in
+  let* model_group = stored_group json in
   let* role =
     match member "role" json with
     | None -> Ok None
@@ -168,7 +189,7 @@ let decode_point json =
   let* utilization = utilization_of_json json in
   let* observed_at = number "observed_at" json in
   let* resets_at = optional_int "resets_at" json in
-  Ok { scope_id; source; kind; limit_id; role; utilization; observed_at; resets_at }
+  Ok { scope_id; source; kind; limit_id; model_group; role; utilization; observed_at; resets_at }
 
 (* The report a stored item belongs to, read on its own so that an item whose
    other fields cannot be read still names its report. *)
@@ -491,6 +512,7 @@ let reading_of_point (point : point) =
       Restorable
         ( point.observed_at
         , { Usage.limit_id = point.limit_id
+          ; model_group = point.model_group
           ; kind = point.kind
           ; role
           ; utilization = point.utilization

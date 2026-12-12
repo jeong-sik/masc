@@ -40,7 +40,8 @@
   background: var(--bg-1);
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
@@ -51,6 +52,7 @@
 
 .kp-roster-head {
   display: flex;
+  flex-shrink: 0;
   flex-direction: column;
   gap: var(--sp-2);
   padding: var(--sp-3);
@@ -60,7 +62,7 @@
 
 .kp-roster-top {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
@@ -166,6 +168,18 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.kp-roster-head .kp-modes:not(.kp-scope-modes) {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.kp-roster-head .kp-mode-btn {
+  flex: 1 0 auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .kp-modes:focus-within {
   border-color: var(--focus);
 }
@@ -201,9 +215,40 @@
 }
 
 .kp-roster-list {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: none;
   min-width: 0;
+}
+
+.vlist.kp-roster-list {
+  flex: 1 1 auto;
+  min-height: clamp(120px, 40dvh, 180px);
+}
+
+/* In landscape the header, group bar and deletion history can exceed the
+   visible height. Let the page move past them while the virtual list keeps
+   its own viewport for measuring rows. */
+@media (max-width: 767px) {
+  .kp-workspace-shell[data-keeper-pane="list"] {
+    overflow-y: auto;
+  }
+
+  .kp-workspace-shell[data-keeper-pane="list"] > .kp-root {
+    container-type: inline-size;
+    flex: 1 0 auto;
+    height: auto;
+  }
+}
+
+@container keeper-roster (min-width: 33rem) {
+  .kp-roster-head {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+  }
+}
+
+.ap-shell[data-mobile="true"] .kp-roster-top .btn-primary {
+  min-height: var(--mobile-touch-target-min);
 }
 
 .kp-roster-row {
@@ -278,10 +323,6 @@
 
 .kp-roster-right {
   flex: none;
-}
-
-[data-keepers-mode="multi_account"] .kp-roster-list {
-  overflow-y: auto;
 }
 
 .kp-roster-line {
@@ -486,6 +527,7 @@
 }
 
 .kp-hero {
+  container: keeper-heading / inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
@@ -660,6 +702,7 @@
 
 .kp-activation-mode {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-1);
   font-size: var(--fs-12);
@@ -863,7 +906,6 @@
   cursor: not-allowed;
 }
 
-/* 5 Entity Tabs (mobile-only; desktop uses TopBar entity sub-tabs) */
 .kp-tabs {
   display: flex;
   align-items: center;
@@ -874,11 +916,39 @@
   min-width: 0;
 }
 
-/* A named route already exposes the hero entity tabs in the app shell. On the
-   desktop list route the default detail still needs its own navigation. Keep
-   section-level `.kp-tabs` (such as Config category tabs) visible. */
-[data-keeper-pane="detail"] .kp-hero > .kp-tabs {
+.kp-detail-nav > .kp-tabs {
+  flex-wrap: wrap;
+}
+
+.kp-detail-nav .kp-tab {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline: var(--sp-2);
+}
+
+/* Named routes already provide this navigation in the shell. */
+[data-keeper-pane="detail"] .kp-detail-nav,
+.kp-detail-nav > select {
   display: none;
+}
+
+@container keeper-heading (max-width: 33rem) {
+  .kp-detail-nav > .kp-tabs { display: none; }
+  .kp-detail-nav > select { display: block; }
+}
+
+@container keeper-heading (max-width: 14rem) {
+  .kp-hero-portrait-ring { display: none; }
+}
+
+.ap-shell[data-mobile="true"] .kp-lifecycle-bar {
+  --btn-h: var(--mobile-touch-target-min);
+}
+
+.ap-shell[data-mobile="true"] .kp-hero :is(.pm-trigger, select) {
+  min-width: var(--mobile-touch-target-min);
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
 }
 
 .kp-tab {

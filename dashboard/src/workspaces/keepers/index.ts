@@ -10,6 +10,7 @@
  *     `Portrait & Candle`, `Work & Sandbox`, `Files`, `Config`, `Prompt`.
  */
 
+import { useToggleToolbar } from '../../components/primitives/use-manual-tabs'
 import { html } from '../../lib/html'
 import {
   Suspense,
@@ -17,6 +18,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useId,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -32,7 +34,7 @@ import {
 import { extractObserverTopics, keeperRosterSources, markViewSynced, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { createPreloadableLazy } from '../../lib/lazy-component'
-import { currentRoute, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
+import { currentRoute, KEEPER_ENTITY_TAB_LABELS, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
 import { isMobileViewport } from '../../shell/shell-state'
 import { registerSubroutePreloader } from '../registry'
 import type { WorkspaceViewProps } from '../types'
@@ -160,12 +162,18 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const routeScope = parseKeepersScope(route.query.scope)
   const [selectedScope, setSelectedScope] = useState<KeepersScope>(() => routeScope ?? 'operator')
   const prevRouteRef = useRef(route)
+  const scopeRef = useRef<HTMLDivElement>(null)
+  const restoreScopeFocus = useRef(false)
+  const changeScope = useCallback((next: KeepersScope) => {
+    restoreScopeFocus.current = scopeRef.current?.contains(document.activeElement) === true
+    setSelectedScope(next)
+  }, [])
   useEffect(() => {
     if (prevRouteRef.current !== route) {
       prevRouteRef.current = route
-      setSelectedScope(routeScope ?? 'operator')
+      changeScope(routeScope ?? 'operator')
     }
-  }, [route, routeScope])
+  }, [route, routeScope, changeScope])
   const scope: KeepersScope = selectedScope === 'personal' && signedInAccount !== null
     ? 'personal'
     : 'operator'
@@ -173,6 +181,15 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
   const mobile = isMobileViewport.value
   const workspaceRef = useRef<HTMLDivElement>(null)
+  const panelId = useId()
+  const scopeBar = useToggleToolbar(scope)
+  // The two scopes mount different roster trees. Keep the keyboard on the
+  // selected switch when activation replaces the button that held focus.
+  useLayoutEffect(() => {
+    if (!restoreScopeFocus.current) return
+    restoreScopeFocus.current = false
+    scopeRef.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
+  }, [scope])
   const lastFocus = useRef<{ control: HTMLElement; workspace: HTMLDivElement; epoch: number } | null>(null)
 
   useLayoutEffect(() => {
@@ -493,14 +510,15 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   }, [props, refreshGroupMembership])
 
   const handleSelectScope = useCallback((nextScope: KeepersScope) => {
-    setSelectedScope(nextScope)
+    if (nextScope === scope) return
+    changeScope(nextScope)
     setLocalSelectedName(null)
     if (nextScope === 'personal') {
       props.onNavigate(`${ROUTE.keepers}?scope=personal`)
     } else {
       props.onNavigate(ROUTE.keepers)
     }
-  }, [props])
+  }, [props, scope, changeScope])
 
   if (!isMember) {
     return html`
@@ -519,36 +537,38 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     `
   }
 
-  const scopeSwitcher = signedInAccount !== null
-    ? html`
-        <div className="kp-modes kp-scope-modes" role="tablist" aria-label="Keeper 소유 범위" data-testid="keepers-scope-switcher">
+  const scopeSwitcher = html`
+    ${!mobile && html`
+      <button type="button" className="sr-only"
+        onClick=${() => workspaceRef.current?.querySelector<HTMLElement>('.kp-stage')?.focus()}>
+        Keeper 목록을 건너뛰고 상세로 이동
+      </button>
+    `}
+    ${signedInAccount !== null && html`
+        <div ref=${scopeRef} className="kp-modes kp-scope-modes" ...${scopeBar.list} aria-label="Keeper 소유 범위" data-testid="keepers-scope-switcher">
           <button
             type="button"
-            role="tab"
+            ...${scopeBar.toggle('operator')}
             className="kp-mode-btn"
             data-testid="keepers-scope-operator"
             title="워크스페이스 공용 Operator Fleet"
-            aria-selected=${scope === 'operator' ? 'true' : 'false'}
-            aria-pressed=${scope === 'operator' ? 'true' : 'false'}
             onClick=${() => handleSelectScope('operator')}
           >
             Operator
           </button>
           <button
             type="button"
-            role="tab"
+            ...${scopeBar.toggle('personal')}
             className="kp-mode-btn"
             data-testid="keepers-scope-personal"
             title="내 계정이 소유한 개인 Keeper"
-            aria-selected=${scope === 'personal' ? 'true' : 'false'}
-            aria-pressed=${scope === 'personal' ? 'true' : 'false'}
             onClick=${() => handleSelectScope('personal')}
           >
             Personal
           </button>
         </div>
-      `
-    : null
+    `}
+  `
 
   if (scope === 'personal' && signedInAccount !== null) {
     return html`
@@ -641,13 +661,16 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                 turnPreviews=${fleetTurnPreviews}
                 keeper=${activeKeeper}
                 turnStatus=${turns.kind}
+                panelId=${panelId}
                 activeTab=${activeTab}
                 onSelectTab=${handleSelectTab}
                 onLifecycleMutated=${() => void refreshRoster('manual')}
                 onDeleted=${handleDeletedKeeper}
               />
 
-              <div className="kp-body">
+              <div className="kp-body" id=${panelId} role=${props.entityId ? undefined : 'tabpanel'}
+                aria-labelledby=${props.entityId ? undefined : `${panelId}-tab-${activeTab}`}>
+                <h2 className="sr-only">${KEEPER_ENTITY_TAB_LABELS[activeTab]}</h2>
                 ${activeTab === 'chat' && html`
                   <${KeeperChatTab}
                     key=${draftScope ?? `chat:${epoch}:${activeKeeper.name}`}

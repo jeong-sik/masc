@@ -14,6 +14,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import { useEffect, useMemo, useState, type SyntheticEvent } from 'react'
 import {
   authSession,
@@ -113,6 +114,7 @@ export function WikiEmbedPicker({
 
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<EmbedPickerTab>('wiki')
+  const sourceTabs = useManualTabs(tab)
   const [query, setQuery] = useState('')
 
   // Read only while the picker is open, so a closed picker creates no cache entry.
@@ -309,12 +311,11 @@ export function WikiEmbedPicker({
       ariaLabel="위키·아티팩트 삽입"
     >
       ${() => html`
-        <div className="kn-chips" role="tablist" aria-label="삽입 대상 종류">
+        <div className="kn-chips" ...${sourceTabs.list} aria-label="삽입 대상 종류">
           <button
             type="button"
-            role="tab"
+            ...${sourceTabs.tab('wiki')}
             className="kn-chip"
-            aria-selected=${tab === 'wiki' ? 'true' : 'false'}
             data-testid="wiki-embed-tab-wiki"
             onClick=${() => setTab('wiki')}
           >
@@ -325,9 +326,8 @@ export function WikiEmbedPicker({
           </button>
           <button
             type="button"
-            role="tab"
+            ...${sourceTabs.tab('artifact')}
             className="kn-chip"
-            aria-selected=${tab === 'artifact' ? 'true' : 'false'}
             data-testid="wiki-embed-tab-artifact"
             onClick=${() => setTab('artifact')}
           >
@@ -338,17 +338,19 @@ export function WikiEmbedPicker({
           </button>
         </div>
 
-        <input
-          type="search"
-          className="kn-input"
-          placeholder=${tab === 'wiki' ? '위키 제목, slug, 태그 검색…' : '아티팩트 제목, ID 검색…'}
-          value=${query}
-          onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
-          aria-label=${tab === 'wiki' ? '위키 임베드 검색' : '아티팩트 임베드 검색'}
-          data-testid="wiki-embed-picker-search"
-        />
+        <div className="kn-stack-2" ...${sourceTabs.panel}>
+          <input
+            type="search"
+            className="kn-input"
+            placeholder=${tab === 'wiki' ? '위키 제목, slug, 태그 검색…' : '아티팩트 제목, ID 검색…'}
+            value=${query}
+            onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
+            aria-label=${tab === 'wiki' ? '위키 임베드 검색' : '아티팩트 임베드 검색'}
+            data-testid="wiki-embed-picker-search"
+          />
 
-        ${tab === 'wiki' ? renderWikiPages() : renderArtifacts()}
+          ${tab === 'wiki' ? renderWikiPages() : renderArtifacts()}
+        </div>
       `}
     <//>
   `

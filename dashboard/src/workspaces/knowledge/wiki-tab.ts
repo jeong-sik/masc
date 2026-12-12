@@ -12,6 +12,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
   useCallback,
   useEffect,
@@ -408,6 +409,7 @@ export function WikiTab(props: WorkspaceViewProps) {
   const [saveFeedback, setSaveFeedback] = useState<{ kind: 'err'; message: string } | null>(null)
   const [blockedDropNotice, setBlockedDropNotice] = useState<string | null>(null)
   const [editorViewMode, setEditorViewMode] = useState<WikiEditorViewMode>('split')
+  const editorTabs = useManualTabs(editorViewMode)
   const [previewBody, setPreviewBody] = useState('')
   const submitSaveRef = useRef<() => Promise<void>>(async () => {})
   const savingRef = useRef(false)
@@ -1420,12 +1422,11 @@ export function WikiTab(props: WorkspaceViewProps) {
           </div>
 
           <div className="kn-editor-toolbar" data-testid="wiki-editor-toolbar">
-            <div className="kn-chips" role="tablist" aria-label="편집기 보기 모드">
+            <div className="kn-chips" ...${editorTabs.list} aria-label="편집기 보기 모드">
               <button
                 type="button"
-                role="tab"
+                ...${editorTabs.tab('write')}
                 className="kn-chip"
-                aria-selected=${editorViewMode === 'write' ? 'true' : 'false'}
                 data-testid="wiki-editor-mode-write"
                 onClick=${() => setEditorViewMode('write')}
               >
@@ -1433,9 +1434,8 @@ export function WikiTab(props: WorkspaceViewProps) {
               </button>
               <button
                 type="button"
-                role="tab"
+                ...${editorTabs.tab('split')}
                 className="kn-chip"
-                aria-selected=${editorViewMode === 'split' ? 'true' : 'false'}
                 data-testid="wiki-editor-mode-split"
                 onClick=${() => {
                   setPreviewBody(editBody)
@@ -1446,9 +1446,8 @@ export function WikiTab(props: WorkspaceViewProps) {
               </button>
               <button
                 type="button"
-                role="tab"
+                ...${editorTabs.tab('preview')}
                 className="kn-chip"
-                aria-selected=${editorViewMode === 'preview' ? 'true' : 'false'}
                 data-testid="wiki-editor-mode-preview"
                 onClick=${() => {
                   setPreviewBody(editBody)
@@ -1539,6 +1538,7 @@ export function WikiTab(props: WorkspaceViewProps) {
 
           <div
             className=${editorViewMode === 'split' ? 'kn-editor-workspace kn-editor-workspace--split' : 'kn-editor-workspace'}
+            ...${editorTabs.panel}
             data-testid="wiki-editor-workspace"
             data-view-mode=${editorViewMode}
             onDragOver=${!dropUploadAvailable ? handleBlockedDragOver : undefined}

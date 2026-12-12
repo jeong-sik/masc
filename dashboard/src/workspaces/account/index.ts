@@ -10,6 +10,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import { type ReactElement, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import {
   authSession,
@@ -161,6 +162,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
   const epoch = sessionEpoch.value
   const mobile = isMobileViewport.value
   const activeTab = props.subroute || 'profile'
+  const accountTabs = useManualTabs(activeTab)
 
   return html`
     <div className="ap-workspace ap-account-workspace" data-testid="account-workspace">
@@ -217,7 +219,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
         const isAdminTab = ADMIN_TABS.has(activeTab)
         return html`
           ${mobile && html`
-            <div className="ap-acct-tabs" role="tablist" aria-label="계정 섹션">
+            <div className="ap-acct-tabs" ...${accountTabs.list} aria-label="계정 섹션">
               ${([
                 { id: 'profile', label: 'Profile & Sessions', requires: 'public' as const },
                 { id: 'pats', label: 'Personal Access Tokens', requires: 'member' as const },
@@ -233,8 +235,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
                   <button
                     key=${tab.id}
                     type="button"
-                    role="tab"
-                    aria-selected=${activeTab === tab.id ? 'true' : 'false'}
+                    ...${accountTabs.tab(tab.id)}
                     className=${`ap-acct-tab${activeTab === tab.id ? ' is-active' : ''}${locked ? ' is-locked' : ''}`}
                     data-rbac-locked=${locked ? 'true' : undefined}
                     onClick=${() => props.onNavigate(`${ROUTE.account}/${tab.id}`)}
@@ -247,6 +248,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
             </div>
           `}
 
+          <div ...${mobile ? accountTabs.panel : {}} className="ap-tab-body">
           ${isAdminTab && !isAdmin
             ? html`
                 <section className="ap-card" role="status" data-testid="account-admin-locked">
@@ -287,6 +289,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
                       : activeTab === 'changes'
                         ? html`<${ChangesTab} key=${epoch} />`
                         : html`<${ProfileSessionsTab} key=${epoch} session=${session} />`}
+          </div>
         `
       })()}
     </div>

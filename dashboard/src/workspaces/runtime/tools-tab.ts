@@ -12,6 +12,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
   Suspense,
   useEffect,
@@ -556,6 +557,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
   const openConnectors = currentRoute.value.query.section === 'connectors'
   const [section, setSection] = useState<ToolsSubSection>(openConnectors ? 'connectors' : 'catalog')
+  const viewTabs = useManualTabs(section)
   const connectorRouteWasOpen = useRef(openConnectors)
   useEffect(() => {
     if (connectorRouteWasOpen.current === openConnectors) return
@@ -1310,7 +1312,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       />
 
       <!-- Plug-in Surface Switcher -->
-      <div className="ap-viewseg" role="tablist" aria-label="플러그인 서피스 선택" style=${{ alignSelf: 'flex-start', flexWrap: 'wrap' }}>
+      <div className="ap-viewseg" ...${viewTabs.list} aria-label="플러그인 서피스 선택" style=${{ alignSelf: 'flex-start', flexWrap: 'wrap' }}>
         ${([
           ['catalog', 'Tools 카탈로그'],
           ['quality', '호출 품질'],
@@ -1322,8 +1324,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
           <button
             key=${id}
             type="button"
-            role="tab"
-            aria-selected=${section === id}
+            ...${viewTabs.tab(id)}
             className=${`ap-viewbtn ${section === id ? 'on' : ''}`}
             onClick=${() => {
               if (id === 'clients' && section !== 'clients' && canAccessMemberWorkspace(authSession.peek())) {
@@ -1337,6 +1338,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         `)}
       </div>
 
+      <div className="ap-tab-body" ...${viewTabs.panel}>
       ${section === 'catalog' && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
           <input
@@ -1751,6 +1753,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       ${section === 'clients' && canReadMember && html`
         <${ToolsMcpClientsSection} />
       `}
+      </div>
     </div>
   `
 }

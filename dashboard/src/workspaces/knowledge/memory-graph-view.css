@@ -84,7 +84,7 @@
   background: var(--bg-3);
 }
 
-.mg-seg-btn[aria-selected='true'] {
+.mg-seg-btn:is([aria-selected='true'], [aria-pressed='true']) {
   background: var(--bg-3);
   color: var(--fg-1);
   border-color: var(--line-2);

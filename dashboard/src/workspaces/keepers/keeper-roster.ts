@@ -1,3 +1,4 @@
+import { useToggleToolbar } from '../../components/primitives/use-manual-tabs'
 import { keeperGroupLabel } from '../../lib/keeper-group'
 /**
  * Left 260px Virtualized Keeper Roster + `+ Create Keeper` (`target=keeper_create`) Schema Drawer.
@@ -154,6 +155,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
   const turnsObservation = props.turnsObservation
   const adminLocked = !canAccessAdmin(authSession.value)
   const [mode, setMode] = useState<RosterMode>('companies')
+  const modeBar = useToggleToolbar(mode)
   const [query, setQuery] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
   const createButtonRef = useRef<HTMLButtonElement>(null)
@@ -237,11 +239,11 @@ export function KeeperRoster(props: KeeperRosterProps) {
           onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
         />
 
-        <div className="kp-modes" role="group" aria-label="로스터 정렬 모드">
+        <div className="kp-modes" ...${modeBar.list} aria-label="로스터 정렬 모드">
           <button
             type="button"
             className="kp-mode-btn"
-            aria-pressed=${mode === 'companies' ? 'true' : 'false'}
+            ...${modeBar.toggle('companies')}
             onClick=${() => setMode('companies')}
           >
             Companies
@@ -249,7 +251,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
           <button
             type="button"
             className="kp-mode-btn"
-            aria-pressed=${mode === 'attention' ? 'true' : 'false'}
+            ...${modeBar.toggle('attention')}
             onClick=${() => setMode('attention')}
           >
             Attention
@@ -257,7 +259,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
           <button
             type="button"
             className="kp-mode-btn"
-            aria-pressed=${mode === 'wall24h' ? 'true' : 'false'}
+            ...${modeBar.toggle('wall24h')}
             onClick=${() => setMode('wall24h')}
           >
             24h Wall

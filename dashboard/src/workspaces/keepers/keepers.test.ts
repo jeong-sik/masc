@@ -6306,8 +6306,16 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(true)
     })
-    fireEvent.click(wsView.getByTestId('keepers-scope-personal'))
+    const operator = wsView.getByTestId('keepers-scope-operator')
+    const personal = wsView.getByTestId('keepers-scope-personal')
+    act(() => { operator.focus() })
+    fireEvent.keyDown(operator, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(personal)
+    expect(operator.tabIndex).toBe(-1)
+    expect(navCalls).not.toContain('/keepers?scope=personal')
+    fireEvent.click(personal)
     expect(navCalls).toContain('/keepers?scope=personal')
+    expect(document.activeElement).toBe(wsView.getByTestId('keepers-scope-personal'))
     await waitFor(() => {
       expect(wsView.getByTestId('ma-personal-keepers-workspace')).toBeTruthy()
       expect(seenUrls).toContain('/api/v1/auth/keepers')

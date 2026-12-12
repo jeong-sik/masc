@@ -20,6 +20,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import { useEagerState } from '../../lib/eager-state'
 import {
   useCallback,
@@ -475,6 +476,7 @@ export function ArtifactDraftEditor({
   const [loading, setLoading] = useState(() => initialSeedRef.current === null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [viewMode, setViewMode] = useState<'write' | 'split' | 'preview'>('split')
+  const editorTabs = useManualTabs(viewMode)
 
   // Local dirty text edits keyed by block id with the draft revision at which
   // each block first became dirty — NEVER bumped by remote SSE deltas so saving
@@ -1406,10 +1408,10 @@ export function ArtifactDraftEditor({
           <h2 className="kn-heading">${artifactTitle}</h2>
         </div>
         <div className="kn-actions">
-          <div className="kn-chips" role="tablist" aria-label="초안 편집 보기 모드">
-            <button type="button" role="tab" className="kn-chip" aria-selected=${viewMode === 'write' ? 'true' : 'false'} onClick=${() => setViewMode('write')}>편집</button>
-            <button type="button" role="tab" className="kn-chip" aria-selected=${viewMode === 'split' ? 'true' : 'false'} onClick=${() => setViewMode('split')}>분할</button>
-            <button type="button" role="tab" className="kn-chip" aria-selected=${viewMode === 'preview' ? 'true' : 'false'} onClick=${() => setViewMode('preview')}>미리보기</button>
+          <div className="kn-chips" ...${editorTabs.list} aria-label="초안 편집 보기 모드">
+            <button type="button" ...${editorTabs.tab('write')} className="kn-chip" onClick=${() => setViewMode('write')}>편집</button>
+            <button type="button" ...${editorTabs.tab('split')} className="kn-chip" onClick=${() => setViewMode('split')}>분할</button>
+            <button type="button" ...${editorTabs.tab('preview')} className="kn-chip" onClick=${() => setViewMode('preview')}>미리보기</button>
           </div>
           <input
             ref=${mediaUpload.fileInputRef}
@@ -1751,7 +1753,7 @@ export function ArtifactDraftEditor({
       `}
 
       <div className="kn-draft-layout">
-        <div className=${viewMode === 'split' ? 'kn-editor-workspace kn-editor-workspace--split' : 'kn-editor-workspace'}>
+        <div ...${editorTabs.panel} className=${viewMode === 'split' ? 'kn-editor-workspace kn-editor-workspace--split' : 'kn-editor-workspace'}>
           ${viewMode !== 'preview' && html`
             <div className="kn-draft-blocks" role="list" aria-label="초안 블록 목록" data-testid="draft-blocks-list">
               ${draft.blocks.map((block) => {

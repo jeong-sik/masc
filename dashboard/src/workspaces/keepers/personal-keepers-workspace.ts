@@ -12,12 +12,16 @@
  * - Shared Observer SSE (`GET /api/v1/auth/events`) via `core/observer`
  */
 
+import { KeeperDetailTabs } from './keeper-detail-tabs'
 import { html } from '../../lib/html'
+import { focusNavigationControl } from '../../lib/keyboard'
 import {
   type ReactNode,
+  type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -41,7 +45,6 @@ import {
 import { resourceCache } from '../../core/resource-cache'
 import {
   KEEPER_ENTITY_TAB_LABELS,
-  KEEPER_ENTITY_TABS,
   parseKeeperEntityTab,
   type KeeperEntityTab,
 } from '../../routes/router'
@@ -88,6 +91,7 @@ async function loadProviderNames(): Promise<void> {
 export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   const { session } = props
   const activeTab: KeeperEntityTab = parseKeeperEntityTab(props.entityTab)
+  const panelId = useId()
 
   const [keepers, setKeepers] = useState<readonly PersonalKeeper[]>([])
   const [keepersLoading, setKeepersLoading] = useState(true)
@@ -589,40 +593,42 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                   </div>
                 `
               : html`
-                  <div className="kp-roster-list" role="list" aria-label="개인 Keeper 목록">
+                  <div className="kp-roster-list" role="list" aria-label="개인 Keeper 목록"
+                    aria-keyshortcuts="ArrowUp ArrowDown Home End"
+                    onKeyDown=${(event: ReactKeyboardEvent) => focusNavigationControl(event, '.kp-roster-row', 'vertical')}>
                     ${filteredKeepers.map((k) => {
                       const selected = activeKeeper?.keeper_id === k.keeper_id
                       const held = heldWords(heldRuntime(k.runtime_id, runtimeView))
                       return html`
-                        <button
-                          key=${k.keeper_id}
-                          type="button"
-                          role="listitem"
-                          className="kp-roster-row"
-                          data-keeper=${k.keeper_id}
-                          data-selected=${selected ? 'true' : 'false'}
-                          aria-current=${selected ? 'true' : undefined}
-                          onClick=${() => handleSelectKeeper(k.keeper_id)}
-                        >
-                          <span className="kp-roster-avatar">
-                            <span className="kp-hero-portrait-sigil kp-ma-roster-sigil" aria-hidden="true">
-                              ${kSigil(k.keeper_id)}
+                        <div key=${k.keeper_id} role="listitem">
+                          <button
+                            type="button"
+                            className="kp-roster-row"
+                            data-keeper=${k.keeper_id}
+                            data-selected=${selected ? 'true' : 'false'}
+                            aria-current=${selected ? 'true' : undefined}
+                            onClick=${() => handleSelectKeeper(k.keeper_id)}
+                          >
+                            <span className="kp-roster-avatar">
+                              <span className="kp-hero-portrait-sigil kp-ma-roster-sigil" aria-hidden="true">
+                                ${kSigil(k.keeper_id)}
+                              </span>
+                              <span
+                                className="kp-status-dot"
+                                data-tone=${held.tone}
+                              />
                             </span>
-                            <span
-                              className="kp-status-dot"
-                              data-tone=${held.tone}
-                            />
-                          </span>
-                          <span className="kp-roster-info">
-                            <span className="kp-roster-name" title=${k.keeper_id}>${k.keeper_id}</span>
-                            <span className="kp-roster-sub" title=${held.line}>${held.line}</span>
-                          </span>
-                          <span className="kp-roster-right">
-                            <span className="kp-pill" data-tone=${held.tone}>
-                              ${held.badge}
+                            <span className="kp-roster-info">
+                              <span className="kp-roster-name" title=${k.keeper_id}>${k.keeper_id}</span>
+                              <span className="kp-roster-sub" title=${held.line}>${held.line}</span>
                             </span>
-                          </span>
-                        </button>
+                            <span className="kp-roster-right">
+                              <span className="kp-pill" data-tone=${held.tone}>
+                                ${held.badge}
+                              </span>
+                            </span>
+                          </button>
+                        </div>
                       `
                     })}
                   </div>
@@ -671,23 +677,12 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                   </div>
                 `}
 
-                <nav className="kp-tabs" role="tablist" aria-label="Keeper 상세 탭">
-                  ${KEEPER_ENTITY_TABS.map((tab) => html`
-                    <button
-                      key=${tab}
-                      type="button"
-                      role="tab"
-                      className="kp-tab"
-                      aria-selected=${activeTab === tab ? 'true' : 'false'}
-                      onClick=${() => handleSelectTab(tab)}
-                    >
-                      ${KEEPER_ENTITY_TAB_LABELS[tab]}
-                    </button>
-                  `)}
-                </nav>
+                <${KeeperDetailTabs} activeTab=${activeTab} panelId=${panelId} onSelectTab=${handleSelectTab} />
               </header>
 
-              <div className="kp-body">
+              <div className="kp-body" id=${panelId} role=${props.entityId ? undefined : 'tabpanel'}
+                aria-labelledby=${props.entityId ? undefined : `${panelId}-tab-${activeTab}`}>
+                <h2 className="sr-only">${KEEPER_ENTITY_TAB_LABELS[activeTab]}</h2>
                 ${activeTab === 'chat' && html`
                   <${PersonalKeeperChatPanel}
                     key=${`ma-chat:${activeKeeper.keeper_id}`}

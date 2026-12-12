@@ -36,3 +36,16 @@ Print Assumptions Snapshot.mismatch_stops.
 Print Assumptions Snapshot.no_unconfirmed_open.
 Print Assumptions Snapshot.opens_decoded.
 Print Assumptions Snapshot.no_bad_image.
+Print Assumptions Opening.only_two_stops.
+Print Assumptions Opening.first_boot.
+Print Assumptions Opening.restore_tail.
+Print Assumptions Opening.lost_tail.
+Print Assumptions Opening.use_live_position.
+Print Assumptions Opening.start_retains_damage.
+Print Assumptions Opening.start_without_predecessor.
+Print Assumptions Opening.io_is_never_absence.
+Print Assumptions Opening.adopt_only_in_two_stops.
+Print Assumptions Opening.repaired_position.
+Print Assumptions Opening.uncertain_or_running.
+Print Assumptions Opening.inspect_exact.
+Print Assumptions Opening.wrong_digest.

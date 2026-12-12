@@ -3,6 +3,7 @@ module Digest = Agent_core.Checkpoint_objects
 module Snapshot_codec = Keeper_memory_os_snapshot_codec
 module Envelope = Librarian_envelope
 module Recovery = Librarian_recovery_laws
+module Opening = Recovery.Opening
 module Log = Librarian_log
 module Log_store = Librarian_log_store
 module Turn_store = Keeper_turn_log_store
@@ -259,19 +260,28 @@ let recover ~location ~log_path ~snapshot_path ~log_end ~row_sha ~(tail : Log.li
              | Error () -> Error Store_unwritable))
 ;;
 
+let journal path =
+  match Log_store.confirmed_tail path with
+  | Error (Log_store.Tail_undecodable { rows_end; row_sha; _ }) ->
+    Opening.Damaged (rows_end, row_sha)
+  | Error (Read_failed _ | Moved_while_reading) -> Unconfirmed
+  | Ok Nothing_written -> Absent
+  | Ok (Written { rows_end; row_sha; last; _ }) -> Readable (rows_end, row_sha, last)
+;;
+
 let boot ~memory_dir ~turns_dir ~keeper_id ~at =
   let location = { memory_dir; turns_dir; keeper_id } in
   let log_path = Log_store.path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id in
   let snapshot_path =
     Keeper_memory_os_current_layout.path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id
   in
-  match Log_store.confirmed_tail log_path with
-  | Error (Log_store.Tail_undecodable _) -> Error Log_unreadable
-  | Error (Read_failed _ | Moved_while_reading) -> Error Store_unwritable
-  | Ok Nothing_written ->
+  match Opening.boot (journal log_path) with
+  | Unreadable -> Error Log_unreadable
+  | Retry -> Error Store_unwritable
+  | Start ->
     let turn_log_path = Turn_store.path_for_keepers_dir ~keepers_dir:turns_dir ~keeper_id in
     first_boot ~location ~log_path ~snapshot_path ~turn_log_path ~at
-  | Ok (Written { rows_end; last; row_sha; last_at = (_ : int) }) ->
+  | Restore (rows_end, row_sha, last) ->
     recover ~location ~log_path ~snapshot_path ~log_end:rows_end ~row_sha ~tail:last
 ;;
 
@@ -713,12 +723,11 @@ let adopt ~memory_dir ~turns_dir ~keeper_id ~at ~by ~observed =
     | Error Snapshot_fault.Not_read -> Error (Not_adopted Store_unwritable)
     | Error (Absent | Not_a_snapshot_file) -> Error Snapshot_mismatch
     | Ok bytes ->
-      if not (same (Digest.digest_of_bytes bytes) observed)
-      then Error Snapshot_mismatch
-      else (
-        match decode_snapshot bytes with
-        | Some memory -> Ok memory
-        | None -> Error Snapshot_unreadable)
+      (match Opening.inspect same observed (Digest.digest_of_bytes bytes)
+               (fun () -> decode_snapshot bytes) with
+       | Mismatch -> Error Snapshot_mismatch
+       | Rejected -> Error Snapshot_unreadable
+       | Checked memory -> Ok memory)
   in
   let* () =
     if confirm_snapshot snapshot_path observed then Ok ()
@@ -730,12 +739,12 @@ let adopt ~memory_dir ~turns_dir ~keeper_id ~at ~by ~observed =
     Ok (at_end, None, row_sha, started ~at ~start ~memory ~digest:observed)
   in
   let* log_end, previous, row_sha, line =
-    match Log_store.confirmed_tail log_path with
-    | Error (Log_store.Read_failed _ | Moved_while_reading) -> Error (Not_adopted Store_unwritable)
-    | Error (Tail_undecodable { rows_end; row_sha; _ }) ->
+    match Opening.adopt (journal log_path) with
+    | No_write -> Error (Not_adopted Store_unwritable)
+    | From_start (Some (rows_end, row_sha)) ->
       start_over ~at_end:rows_end ~row_sha:(Some row_sha)
-    | Ok Nothing_written -> start_over ~at_end:0 ~row_sha:None
-    | Ok (Written { rows_end; last; row_sha; last_at = (_ : int) }) ->
+    | From_start None -> start_over ~at_end:0 ~row_sha:None
+    | Continue (rows_end, row_sha, last) ->
       let* make = Result.map_error (fun stop -> Not_adopted stop) (prepare last Stays) in
       Ok
         ( rows_end

@@ -457,3 +457,155 @@ Theorem no_bad_image bytes synced actual :
 Proof. unfold receipt. now intros ->. Qed.
 End Check.
 End Snapshot.
+
+(** A stop records why reading ended. It gives permission to try an
+    adoption, but the position to carry must come from a new confirmed
+    observation of the file. Damage retains the offset and digest of
+    the undecodable row. The unconfirmed case is never a new journal. *)
+Module Opening.
+Inductive stop := Diverged | Lost | Bad_memory | Unwritable | Raised.
+Definition permitted reason :=
+  match reason with Diverged | Lost => true | Bad_memory | Unwritable | Raised => false end.
+
+Inductive evidence (A B : Type) :=
+  | Absent
+  | Damaged (end_and_hash : A)
+  | Readable (last : B)
+  | Unconfirmed.
+Arguments Absent {A B}.
+Arguments Damaged {A B} _.
+Arguments Readable {A B} _.
+Arguments Unconfirmed {A B}.
+
+Inductive startup (B : Type) :=
+  | Start
+  | Restore (from : B)
+  | Unreadable
+  | Retry.
+Arguments Start {B}.
+Arguments Restore {B} _.
+Arguments Unreadable {B}.
+Arguments Retry {B}.
+
+Definition boot {A B} (now : evidence A B) :=
+  match now with
+  | Absent => Start
+  | Damaged _ => Unreadable
+  | Readable row => Restore row
+  | Unconfirmed => Retry
+  end.
+
+Inductive adoption (A B : Type) :=
+  | From_start (previous : option A)
+  | Continue (from : B)
+  | No_write.
+Arguments From_start {A B} _.
+Arguments Continue {A B} _.
+Arguments No_write {A B}.
+
+Definition adopt {A B} (now : evidence A B) :=
+  match now with
+  | Absent => From_start None
+  | Damaged tip => From_start (Some tip)
+  | Readable row => Continue row
+  | Unconfirmed => No_write
+  end.
+
+Inductive inspection (T : Type) :=
+  | Mismatch
+  | Rejected
+  | Checked (memory : T).
+Arguments Mismatch {T}.
+Arguments Rejected {T}.
+Arguments Checked {T} _.
+
+Definition inspect {D T} (same : D -> D -> bool) wanted actual
+    (decode : unit -> option T) :=
+  if same actual wanted then
+    match decode tt with None => Rejected | Some m => Checked m end
+  else Mismatch.
+
+Section Select.
+Context {A B : Type}.
+
+Theorem only_two_stops reason :
+  permitted reason = true <-> reason = Diverged \/ reason = Lost.
+Proof. destruct reason; cbn; intuition discriminate. Qed.
+
+Theorem first_boot (now : evidence A B) :
+  boot now = Start <-> now = Absent.
+Proof. destruct now; cbn; intuition discriminate. Qed.
+
+Theorem restore_tail (now : evidence A B) row :
+  boot now = Restore row <-> now = Readable row.
+Proof. destruct now; cbn; intuition congruence. Qed.
+
+Theorem lost_tail (now : evidence A B) :
+  boot now = Unreadable <-> exists bad, now = Damaged bad.
+Proof. destruct now; cbn; split; try discriminate;
+  try (intros [? H]; discriminate); eauto.
+Qed.
+
+Theorem use_live_position (now : evidence A B) row :
+  adopt now = Continue row <-> now = Readable row.
+Proof. destruct now; cbn; intuition congruence. Qed.
+
+Theorem start_retains_damage (now : evidence A B) bad :
+  adopt now = From_start (Some bad) <-> now = Damaged bad.
+Proof. destruct now; cbn; intuition congruence. Qed.
+
+Theorem start_without_predecessor (now : evidence A B) :
+  adopt now = From_start None <-> now = Absent.
+Proof. destruct now; cbn; intuition congruence. Qed.
+
+Theorem io_is_never_absence (now : evidence A B) :
+  boot now = Retry <-> adopt now = No_write.
+Proof. destruct now; cbn; intuition discriminate. Qed.
+
+(** [None] is a running writer. Reading the current row is a later
+    step than observing the stopped reason. *)
+Definition attempt (state : option stop) sealed (now : evidence A B) :=
+  match state with
+  | Some why => if permitted why && sealed then adopt now else No_write
+  | None => No_write
+  end.
+
+Theorem adopt_only_in_two_stops state sealed now :
+  attempt state sealed now <> No_write ->
+  (state = Some Diverged \/ state = Some Lost) /\ sealed = true /\ now <> Unconfirmed.
+Proof.
+  destruct state as [reason|]; cbn; [|tauto].
+  destruct (_ && _) eqn:E; [|tauto].
+  rewrite andb_true_iff,only_two_stops in E. destruct now; cbn; intuition congruence.
+Qed.
+
+Theorem repaired_position wins (row : B) :
+  attempt (Some Lost) true (Readable row) = Continue row /\
+  attempt (Some Diverged) true (Damaged wins) = From_start (Some wins).
+Proof. split; reflexivity. Qed.
+
+Theorem uncertain_or_running (state : option stop) sealed now :
+  attempt state sealed Unconfirmed = No_write /\
+  attempt None sealed now = No_write /\
+  attempt state false now = No_write.
+Proof. destruct state as [[| | | |]|],sealed; repeat split. Qed.
+End Select.
+
+Theorem inspect_exact {D T} (same : D -> D -> bool)
+    (equal : forall a b, same a b = true <-> a = b)
+    wanted actual decode (m : T) :
+  inspect same wanted actual decode = Checked m <->
+  actual = wanted /\ decode tt = Some m.
+Proof.
+  unfold inspect. rewrite <- equal. destruct (same actual wanted),(decode tt); intuition congruence.
+Qed.
+
+Theorem wrong_digest {D T} (same : D -> D -> bool)
+    (equal : forall a b, same a b = true <-> a = b)
+    wanted actual (decode : unit -> option T) :
+  inspect same wanted actual decode = Mismatch <-> actual <> wanted.
+Proof.
+  unfold inspect. rewrite <- (different same equal).
+  destruct (same actual wanted),(decode tt); intuition discriminate.
+Qed.
+End Opening.

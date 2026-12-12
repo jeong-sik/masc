@@ -90,3 +90,45 @@ module Snapshot :
 
   val confirm : ('a1 -> 'a1 -> bool) -> 'a1 -> bool -> 'a1 option -> bool
  end
+
+module Opening :
+ sig
+  type stop =
+  | Diverged
+  | Lost
+  | Bad_memory
+  | Unwritable
+  | Raised
+
+  val permitted : stop -> bool
+
+  type ('a, 'b) evidence =
+  | Absent
+  | Damaged of 'a
+  | Readable of 'b
+  | Unconfirmed
+
+  type 'b startup =
+  | Start
+  | Restore of 'b
+  | Unreadable
+  | Retry
+
+  val boot : ('a1, 'a2) evidence -> 'a2 startup
+
+  type ('a, 'b) adoption =
+  | From_start of 'a option
+  | Continue of 'b
+  | No_write
+
+  val adopt : ('a1, 'a2) evidence -> ('a1, 'a2) adoption
+
+  type 't inspection =
+  | Mismatch
+  | Rejected
+  | Checked of 't
+
+  val inspect :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> (unit -> 'a2 option) -> 'a2
+    inspection
+ end

@@ -1389,6 +1389,62 @@ let test_adopt () =
   check string "and is held" ("idle, holding: " ^ owner) (state_text value)
 ;;
 
+(* Stop reason and the row on disk are two different observations. *)
+let test_adopt_observes_the_tail_again () =
+  let place, asking = asking_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let q = question place asking in
+  let result = answered ~working_state:(Set "last read") q [Add (stated port)] in
+  let read = Machine.decide place asking ~at:200. (ended asking 1 result) in
+  let held = last_commit read in
+  let path = log_path place in
+  let good = file_bytes path in
+  let damaged = good ^ "broken\n" in
+  write_file path damaged;
+  let lost = booted place ~at:201. in
+  (match lost.state with Stopped Log_unreadable -> () | _ -> fail "expected damaged journal");
+  write_file path good;
+  let other = " " ^ other_snapshot () in
+  let observed = Digest.digest_of_bytes other in
+  write_file (snapshot_path place) other;
+  let adopt t = Machine.adopt place t ~at:204. ~by:"operator-1" ~observed in
+  let resumed, answer = adopt lost in
+  check string "repaired journal" "done" (act_text answer);
+  let adopted = last_commit resumed in
+  (match adopted.cause with
+   | Adopt a ->
+     check bool "original bytes of the accepted snapshot" true
+       (a.observed = observed && adopted.after = observed && adopted.basis = held.after)
+   | _ -> fail "a repaired position must not be reset");
+  check bool "carry the last read exactly" true
+    (adopted.turn_log = held.turn_log && adopted.turn_log_offset = held.turn_log_offset
+     && adopted.covers_through = held.covers_through && adopted.covered = held.covered
+     && adopted.working_state = Some "last read" && adopted.seq = held.seq + 1);
+  check string "preserve noncanonical bytes" other (file_bytes (snapshot_path place));
+  write_file path good;
+  let diverged = booted place ~at:205. in
+  (match diverged.state with Stopped (Log_diverged _) -> () | _ -> fail "expected a divergent log");
+  let restart bytes =
+    write_file path bytes;
+    let fresh, answer = adopt diverged in
+    check string "change since the stop" "done" (act_text answer);
+    (match Store.tail (open_store fresh) with
+     | Started s ->
+       check bool "restart at the beginning, no unit passed" true
+         (s.turn_log_offset = 0 && s.turn_log = turn_log && s.covered = mark 0 && s.snapshot = observed)
+     | Committed _ -> fail "a missing position must not be guessed");
+    let now = file_bytes path in
+    check bool "damaged bytes survive" true (String.starts_with ~prefix:bytes now);
+    let restarted = booted place ~lane:(declared [fast]) ~at:207. in
+    check int "the first turn is read again" q.reach.line (question place restarted).reach.line;
+    check string "normal boot adds no line" now (file_bytes path)
+  in
+  restart damaged;
+  restart ""
+;;
+
 let test_adopt_needs_recovery_after_failed_confirmation () =
   let place, stopped, _, other = diverged () in
   let path = log_path place in
@@ -2543,6 +2599,7 @@ let () =
         ; test_case "adopt after confirmation fails" `Quick
             test_adopt_needs_recovery_after_failed_confirmation
         ; test_case "adopt" `Quick test_adopt
+        ; test_case "repaired, damaged or lost after stop" `Quick test_adopt_observes_the_tail_again
         ; test_case "adopt is not the way out of every stop" `Quick
             test_adopt_is_not_the_way_out_of_every_stop
         ; test_case "a repair before restart" `Quick test_restart_after_a_repair

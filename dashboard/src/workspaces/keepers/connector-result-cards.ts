@@ -288,21 +288,22 @@ function ConnectorResultCards({ result, showLabel = true, attachments }: {
   return html`<${ConnectorWideView} title=${label}>${view}<//>`
 }
 
-export function ConnectorOutput({ result, inChat = false, attachments, gallery, template, children }: {
+export function ConnectorOutput({ result, inChat = false, inTimeline = false, attachments, gallery, template, children }: {
   readonly result: ConnectorResult | null
   readonly gallery?: ToolImagePage
   readonly template?: Pick<ConnectorResult, 'service' | 'operation'>
   readonly inChat?: boolean
+  readonly inTimeline?: boolean
   readonly attachments?: readonly AttachmentRef[]
   readonly children: ReactNode
 }) {
   return html`
     ${result && !(gallery && result.kind === 'images') && html`
-      <${ConnectorResultCards} result=${result} showLabel=${!inChat} attachments=${attachments} />
+      <${ConnectorResultCards} result=${result} showLabel=${!inChat && !inTimeline} attachments=${attachments} />
     `}
     ${gallery && html`
       <${ToolResultGallery} gallery=${gallery} label=${
-        !inChat && template && (!result || result.kind === 'images')
+        !inChat && !inTimeline && template && (!result || result.kind === 'images')
           ? html`<${ConnectorLabel} service=${template.service}
               operation=${`${template.operation} · ${gallery.images.length}장`} />`
           : undefined

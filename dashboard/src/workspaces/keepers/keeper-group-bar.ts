@@ -36,6 +36,7 @@ export interface KeeperGroupBarProps {
   readonly activeKeeper: KeeperRosterItem | null
   readonly onSelectKeeper?: (name: string) => void
   readonly onGroupAssigned?: () => void
+  readonly onOpenConnectors?: () => void
   /** Test seam. Assignments go through the dashboard's Patchbay transport by default. */
   readonly assignTransport?: GroupAssignmentTransport
   /** Test seam. Group settings go through the config API by default. */
@@ -265,6 +266,10 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
     >
       <div className="kgb-head">
         <div className="kgb-head-left">
+          ${props.onOpenConnectors && html`
+            <button type="button" className="btn-ghost btn-compact"
+              onClick=${props.onOpenConnectors}>커넥터 타임라인</button>
+          `}
           <button
             type="button"
             className="btn-ghost btn-compact"

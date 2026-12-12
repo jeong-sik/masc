@@ -14,6 +14,7 @@ import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent, sessi
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import { prettyFormatPayload, toolResultMarkdownPreview } from './chat-blocks'
 import { ConnectorOutput } from './connector-result-cards'
+import type { ReadTimelinePage } from './connector-timeline-read'
 import { imagesForExecution } from './tool-result-images'
 import { connectorResult, connectorTemplate } from './connector-results'
 import { fetchKeeperToolResultApi, recordedToolOutcomeTone } from './keepers-api'
@@ -34,6 +35,7 @@ export interface KeeperToolCallInspectorProps {
   readonly keeperName: string
   readonly ownership?: KeeperOwnership
   readonly entry: KeeperToolCallEntry
+  readonly timelineRead?: ReadTimelinePage
 }
 
 function formatEntryPayload(value: unknown): string {
@@ -53,7 +55,7 @@ function isPreviewTruncated(entry: KeeperToolCallEntry): boolean {
 }
 
 export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
-  const { keeperName, ownership, entry } = props
+  const { keeperName, ownership, entry, timelineRead } = props
   const ownershipKey = keeperOwnershipKey(ownership)
   const session = authSession.value
   const canInspectResult = canAccessKeeperPrivateContent(ownership, session)
@@ -92,7 +94,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
 
   const loadInitialPage = useCallback(async (force = false) => {
     const cur = authSession.peek()
-    if (!executionId || !canAccessKeeperPrivateContent(ownership, cur)) {
+    if (!executionId || !canAccessKeeperPrivateContent(ownership, cur) || (timelineRead && !canAccessAdmin(cur))) {
       setResultState(null)
       return
     }
@@ -105,7 +107,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
     const targetExec = executionId
     setResultState({ status: 'loading' })
     try {
-      const res = await fetchKeeperToolResultApi(
+      const res = await (timelineRead ?? fetchKeeperToolResultApi)(
         targetKeeper,
         targetExec,
         TOOL_RESULT_PAGE_BYTES,
@@ -132,7 +134,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         activeControllerRef.current = null
       }
     }
-  }, [abortActive, executionId, keeperName, ownershipKey])
+  }, [abortActive, executionId, keeperName, ownershipKey, timelineRead])
 
   const loadMorePages = useCallback(async (maxPages: number) => {
     const curSession = authSession.peek()
@@ -208,9 +210,10 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
     }
   }, [keeperName, executionId, entry.ts, entry.tool, loadInitialPage, abortActive])
 
-  const formattedInput = useMemo(() => formatEntryPayload(entry.input), [entry.input])
-  const previewOutput = useMemo(() => formatEntryPayload(entry.output), [entry.output])
-  const rawEntryJson = useMemo(() => JSON.stringify(entry, null, 2), [entry])
+  const formattedInput = useMemo(() => timelineRead ? '' : formatEntryPayload(entry.input), [entry.input, timelineRead])
+  const previewOutput = useMemo(() => timelineRead && executionId ? '' : formatEntryPayload(entry.output),
+    [entry.output, executionId, timelineRead])
+  const rawEntryJson = useMemo(() => timelineRead ? '' : JSON.stringify(entry, null, 2), [entry, timelineRead])
 
   const hydratedLoaded = resultState?.status === 'loaded'
   const effectiveOutput = hydratedLoaded
@@ -227,7 +230,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
   const gallery = allowCards && canAccessAdmin(session) && !resultState?.isError
     ? imagesForExecution(resultState?.gallery, keeperName, executionId, sessionEpoch.value)
     : undefined
-  const markdown = completeOutput ? toolResultMarkdownPreview(effectiveOutput) : null
+  const markdown = !timelineRead && completeOutput ? toolResultMarkdownPreview(effectiveOutput) : null
   const rawOutput = html`
     <${StructuredPayloadView}
       value=${effectiveOutput}
@@ -244,6 +247,35 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
     && !resultState.eof
     && !resultState.isBinary,
   )
+
+  if (timelineRead) {
+    if (!canInspectResult || !canAccessAdmin(session) || entry.keeper !== keeperName) return null
+    if (cards || gallery) {
+      return html`<${ConnectorOutput} inTimeline=${true} result=${cards} gallery=${gallery}>${rawOutput}<//>`
+    }
+    const failed = resultState?.status === 'error' || resultState?.status === 'unavailable'
+    const pending = resultState?.status === 'pending'
+    const loading = resultState?.status === 'loading'
+    return html`<div className="ct-original">
+      ${loading && html`<span>저장된 결과 불러오는 중…</span>`}
+      ${(failed || pending) && html`
+        <span>${pending ? '아직 준비되지 않은 결과입니다.' : '저장된 원본을 확인할 수 없습니다.'}</span>
+        <button type="button" className="btn-ghost" onClick=${() => void loadInitialPage(true)}>다시 확인</button>
+      `}
+      ${hydratedLoaded && resultState.isError && html`<span>오류로 기록된 결과입니다.</span>`}
+      ${canLoadMore && html`
+        <span>일부만 불러왔습니다. ${progressText}</span>
+        ${resultState?.loadMoreError && html`<span role="alert">${resultState.loadMoreError}</span>`}
+        ${resultState?.loadMoreConflict
+          ? html`<button type="button" className="btn-ghost" onClick=${() => void loadInitialPage(true)}>처음부터 다시 불러오기</button>`
+          : html`<button type="button" className="btn-ghost" disabled=${resultState?.loadingMore}
+              onClick=${() => void loadMorePages(TOOL_RESULT_MAX_PAGES_PER_BURST)}>${resultState?.loadingMore ? '불러오는 중…' : '이어서 불러오기'}</button>`}
+      `}
+      ${effectiveOutput ? html`<details className="connector-original">
+        <summary>${completeOutput ? '결과 원문' : '결과 미리보기'}</summary>${rawOutput}
+      </details>` : !failed && !pending && !loading && html`<span>기록된 출력이 없습니다.</span>`}
+    </div>`
+  }
 
   const secondaryMetaSummary: string[] = []
   if (entry.turn !== undefined) secondaryMetaSummary.push(`Turn #${entry.turn}`)

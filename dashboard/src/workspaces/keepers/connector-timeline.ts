@@ -1,0 +1,239 @@
+import {
+  memo, useDeferredValue, useEffect, useId, useMemo, useRef, useState,
+  type ChangeEvent, type ReactNode,
+} from 'react'
+import {
+  ArrowDownWideNarrow, Check, ChevronDown, Clock3, ListFilter, Search, Users, X,
+} from 'lucide-react'
+import { html } from '../../lib/html'
+import { IdentityMark } from '../../components/common/identity-mark'
+import type { RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
+import { filterCalls, type TimelineCall, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import './connector-timeline.css'
+
+const outcomes = {
+  succeeded: '완료', failed: '실패', deferred: '보류', unsettled: '미확정', malformed: '상태 확인 불가',
+} satisfies Record<RecordedToolOutcome, string>
+
+const dateLabel = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })
+const clock = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+type RenderResult = (row: TimelineCall) => ReactNode
+interface TimelineProps {
+  readonly sources: readonly TimelineSource[]
+  readonly rows: readonly TimelineCall[]
+  readonly renderResult: RenderResult
+  readonly busy?: boolean
+  readonly notice?: ReactNode
+  readonly actions?: ReactNode
+  readonly initialKeeper?: string
+  readonly onKeeper?: (name: string) => void
+  readonly onService?: (row: TimelineCall) => void
+}
+
+// Mount the actual inspector only near the visible page. Once activated it
+// remains mounted so scrolling past a table does not lose its sort or page.
+const TimelineBody = memo(function TimelineBody({ row, renderResult }: {
+  readonly row: TimelineCall
+  readonly renderResult: RenderResult
+}) {
+  const node = useRef<HTMLDivElement>(null)
+  const [seen, show] = useState(() => typeof IntersectionObserver !== 'function')
+  useEffect(() => {
+    if (seen || !node.current) return
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) show(true)
+    }, { rootMargin: '420px 0px' })
+    observer.observe(node.current)
+    return () => observer.disconnect()
+  }, [seen])
+  return html`<div className="ct-content" ref=${node}>
+    ${seen ? renderResult(row) : html`<button type="button" className="ct-reveal" onClick=${() => show(true)}>결과 보기</button>`}
+  </div>`
+})
+
+function toggle(items: readonly string[] = [], id: string) {
+  return items.includes(id) ? items.filter(item => item !== id) : [...items, id]
+}
+
+type Panel = 'keepers' | 'services' | 'date'
+const empty: TimelineFilters = {}
+const batch = 12
+
+export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, actions, onKeeper, onService, initialKeeper }: TimelineProps) {
+  const [filters, setFilters] = useState<TimelineFilters>(() => initialKeeper ? { keepers: [initialKeeper] } : empty)
+  const [panel, setPanel] = useState<Panel | null>(null)
+  const [needle, setNeedle] = useState('')
+  const [limit, setLimit] = useState(batch)
+  const bar = useRef<HTMLDivElement>(null)
+  const returnTo = useRef<HTMLButtonElement | null>(null)
+  const panelId = useId()
+  const next = useRef<HTMLButtonElement>(null)
+  const close = () => { setPanel(null); setNeedle('') }
+  const patch = (values: TimelineFilters) => { setFilters(prev => ({ ...prev, ...values })); setLimit(batch) }
+  const reset = () => { setFilters(empty); setLimit(batch); close() }
+  useEffect(() => {
+    if (!panel) return
+    const outside = (e: Event) => { if (!bar.current?.contains(e.target as Node)) close() }
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing) return
+      e.preventDefault()
+      close()
+      returnTo.current?.focus()
+    }
+    document.addEventListener('keydown', escape)
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    return () => {
+      document.removeEventListener('keydown', escape)
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+    }
+  }, [panel])
+  const services = useMemo(() => {
+    const list = new Map<string, string>()
+    for (const source of sources) {
+      for (const c of source.connections) list.set(c.providerId, c.providerLabel)
+    }
+    return list
+  }, [sources])
+  const later = useDeferredValue(filters)
+  const results = useMemo(() => filterCalls(rows, later), [rows, later])
+  const shown = results.slice(0, limit)
+  const remaining = results.length - shown.length
+  useEffect(() => {
+    if (remaining <= 0 || !next.current || typeof IntersectionObserver !== 'function') return
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setLimit(n => n + batch)
+    }, { rootMargin: '360px 0px' })
+    observer.observe(next.current)
+    return () => observer.disconnect()
+  }, [remaining, limit])
+  const input = (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => e.currentTarget.value
+  const chip = (label: string, remove: () => void) => html`
+    <button type="button" key=${label} aria-label=${label + ' 필터 해제'} onClick=${remove}>
+      <bdi>${label}</bdi><${X} size=${13} aria-hidden="true" />
+    </button>`
+  const picker = (id: Panel, label: string, count: number, Icon: typeof Users) => html`
+    <button type="button" aria-expanded=${panel === id} aria-controls=${panel === id ? panelId : undefined}
+      data-active=${count > 0} onClick=${(e: { currentTarget: HTMLButtonElement }) => {
+        returnTo.current = e.currentTarget
+        setNeedle('')
+        setPanel(panel === id ? null : id)
+      }}>
+      <${Icon} size=${16} aria-hidden="true" />${label} ${count > 0 && html`<b>${count}</b>`}
+      <${ChevronDown} size=${14} aria-hidden="true" />
+    </button>`
+  const keeperNames = useMemo(() => sources.map(s => s.name), [sources])
+  const optionIds = panel === 'keepers' ? keeperNames : Array.from(services.keys())
+  const choices = optionIds.filter(id =>
+    (id + (panel === 'services' ? services.get(id) : '')).toLowerCase().includes(needle.trim().toLowerCase()))
+  const selected = panel === 'keepers' ? filters.keepers : filters.services
+  const hasDates = !!(filters.from || filters.to)
+  const reversedDates = filters.from && filters.to && filters.from > filters.to
+  const active = filters.keepers?.length || filters.services?.length || hasDates || !!filters.outcome
+  return html`
+    <div className="ct-view">
+      <div className="ct-controls" ref=${bar}>
+        <div className="ct-title">
+          <h2><${Clock3} size=${20} aria-hidden="true" />커넥터 타임라인</h2>
+          <span className="ct-count" aria-live="polite">${results.length.toLocaleString()}건</span>
+          <div className="ct-actions">${actions}</div>
+        </div>
+        <div className="ct-options">
+          <label className="ct-search">
+            <${Search} size=${16} aria-hidden="true" />
+            <input type="search" aria-label="Keeper, 서비스, 작업 검색" placeholder="Keeper, 서비스, 작업 검색"
+              value=${filters.query ?? ''} onChange=${(e: ChangeEvent<HTMLInputElement>) => patch({ query: input(e) })} />
+          </label>
+          ${picker('keepers', 'Keeper', filters.keepers?.length ?? 0, Users)}
+          ${picker('services', '서비스', filters.services?.length ?? 0, ListFilter)}
+          ${picker('date', '기간', Number(hasDates), Clock3)}
+          <select aria-label="호출 상태" value=${filters.outcome ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
+            patch({ outcome: (input(e) || undefined) as RecordedToolOutcome | undefined })}>
+            <option value="">모든 상태</option>
+            ${Object.entries(outcomes).map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}
+          </select>
+          <button type="button" className="ct-sort" onClick=${() => patch({ oldest: !filters.oldest })}>
+            <${ArrowDownWideNarrow} size=${16} aria-hidden="true" /> ${filters.oldest ? '오래된 순' : '최신순'}
+          </button>
+        </div>
+        ${panel && html`<div className="ct-panel" id=${panelId}>
+          <div className="ct-panel-head">
+            ${panel === 'date' ? html`<strong>호출일</strong>` : html`
+              <input type="search" aria-label="필터 내 검색" value=${needle} placeholder=${panel === 'keepers' ? 'Keeper 찾기' : '서비스 찾기'}
+                onChange=${(e: ChangeEvent<HTMLInputElement>) => setNeedle(input(e))} />
+            `}
+            <button type="button" onClick=${() => {
+              if (panel === 'date') patch({ from: '', to: '' })
+              else patch({ [panel]: [] })
+            }}>전체</button>
+            <button type="button" onClick=${close}>완료</button>
+          </div>
+          ${panel === 'date' ? html`
+            <div className="ct-dates">
+              <label>시작일<input type="date" aria-label="시작일" value=${filters.from ?? ''}
+                onChange=${(e: ChangeEvent<HTMLInputElement>) => patch({ from: input(e) })} /></label>
+              <label>종료일<input type="date" aria-label="종료일" value=${filters.to ?? ''}
+                onChange=${(e: ChangeEvent<HTMLInputElement>) => patch({ to: input(e) })} /></label>
+            </div>
+          ` : html`
+            <div className="ct-choices">
+              ${choices.map(id => html`
+                <button key=${id} type="button" aria-pressed=${!!selected?.includes(id)}
+                  onClick=${() => patch({ [panel]: toggle(selected, id) })}>
+                  ${panel === 'services' && html`<${IdentityMark} providerId=${id} providerLabel=${services.get(id)} />`}
+                  <bdi>${panel === 'keepers' ? id : services.get(id)}</bdi>
+                  ${selected?.includes(id) && html`<${Check} size=${15} aria-hidden="true" />`}
+                </button>`)}
+              ${choices.length === 0 && html`<span>일치하는 항목이 없습니다.</span>`}
+            </div>
+          `}
+        </div>`}
+        ${(active || filters.query) && html`
+          <div className="ct-picked">
+            ${filters.keepers?.map(name => chip(name, () => patch({ keepers: toggle(filters.keepers, name) })))}
+            ${filters.services?.map(id => chip(services.get(id) ?? id, () => patch({ services: toggle(filters.services, id) })))}
+            ${hasDates && chip((filters.from || '처음') + ' – ' + (filters.to || '끝'), () => patch({ from: '', to: '' }))}
+            ${filters.outcome && chip(outcomes[filters.outcome], () => patch({ outcome: undefined }))}
+            <button type="button" className="ct-reset" onClick=${reset}>필터 초기화</button>
+          </div>
+        `}
+      </div>
+      <div className="ct-notice">${notice}</div>
+      ${reversedDates ? html`<p role="alert">종료일을 시작일과 같거나 더 늦게 선택하세요.</p>`
+        : !shown.length && html`<div className="ct-empty" role="status">
+          ${busy ? '커넥터 호출을 확인하고 있습니다…' : active || filters.query ? '조건에 맞는 호출이 없습니다.' : '조회한 기록에 커넥터 호출이 없습니다.'}
+        </div>`}
+      <div className="ct-list">
+        ${shown.map((row, i) => {
+          const { connection, entry, instant, outcome } = row
+          const label = connection.providerLabel
+          const day = instant ? dateLabel.format(instant) : '시각 미기록'
+          return html`<div key=${row.id}>
+            ${(i === 0 || shown[i - 1]?.day !== row.day) && html`<h3 className="ct-day">${day}</h3>`}
+            <article className="ct-row" aria-label=${entry.keeper + ' · ' + label + ' · ' + row.operation}>
+              <div className="ct-line">
+                <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>${instant ? clock.format(instant) : '—'}</time>
+                <button type="button" className="ct-service" aria-label=${label + '만 보기'}
+                  onClick=${() => patch({ services: [connection.providerId] })}>
+                  <${IdentityMark} providerId=${connection.providerId} providerLabel=${label} /><bdi>${label}</bdi>
+                </button>
+                <span className="ct-operation" title=${entry.tool}>${row.operation}</span>
+                <button type="button" className="ct-keeper" aria-label=${entry.keeper + ' Keeper만 보기'}
+                  onClick=${() => patch({ keepers: [entry.keeper] })}>@<bdi>${entry.keeper}</bdi></button>
+                ${connection.state.kind !== 'on' && html`<small>${connection.state.kind === 'off' ? '현재 꺼짐' : '연결 상태 미확인'}</small>`}
+                <span className="ct-outcome" data-state=${outcome}>${outcomes[outcome]}</span>
+                ${onKeeper && html`<button type="button" className="ct-go" onClick=${() => onKeeper(entry.keeper)}>대화 열기</button>`}
+                ${onService && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
+              </div>
+              <${TimelineBody} row=${row} renderResult=${renderResult} />
+            </article>
+          </div>`
+        })}
+      </div>
+      ${remaining > 0 && html`<button type="button" className="ct-next" ref=${next} onClick=${() => setLimit(n => n + batch)}>
+        더 보기 · ${remaining}건 남음
+      </button>`}
+    </div>
+  `
+}

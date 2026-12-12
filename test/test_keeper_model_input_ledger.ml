@@ -53,7 +53,7 @@ let request
   }
 ;;
 
-let usage ?(cache_read_input_tokens = 0) input_tokens : Ledger.usage =
+let usage ?cache_read_input_tokens input_tokens : Ledger.usage =
   { input_tokens; cache_read_input_tokens }
 ;;
 
@@ -452,11 +452,25 @@ let test_zero_input_tokens_is_not_a_usage () =
   check (option int) "zero is nothing" None
     (Option.map
        (fun (u : Ledger.usage) -> u.input_tokens)
-       (Ledger.usage_of_counts ~input_tokens:0 ~cache_read_input_tokens:0));
+       (Ledger.usage_of_counts ~input_tokens:0 ~cache_read_input_tokens:None));
   check (option int) "positive is a usage" (Some 5)
     (Option.map
        (fun (u : Ledger.usage) -> u.input_tokens)
-       (Ledger.usage_of_counts ~input_tokens:5 ~cache_read_input_tokens:0))
+       (Ledger.usage_of_counts ~input_tokens:5 ~cache_read_input_tokens:None))
+;;
+
+let test_cache_reads_keep_field_presence () =
+  let request = request ~first_atom:0 ~atom_count:3 () in
+  List.iter
+    (fun (read, expected) ->
+       let usage = Ledger.usage_of_counts ~input_tokens:150 ~cache_read_input_tokens:read in
+       let observed = step None request usage in
+       let open Yojson.Safe.Util in
+       let json = Ledger.observation_to_json observed |> member "ledger" in
+       check int "the full input is still measured" 150 (json |> member "total_tokens" |> to_int);
+       check bool "the ledger distinguishes unreported, zero and positive reads" true
+         (List.assoc_opt "cache_read_input_tokens" (to_assoc json) = Some expected))
+    [ None, `Null; Some 0, `Int 0; Some 120, `Int 120 ]
 ;;
 
 let test_prefix_digest_is_stable_and_separates_prompts () =
@@ -1138,6 +1152,7 @@ let () =
     ; "json", [ test_case "counts only" `Quick test_json_reports_counts_not_the_block_list ]
     ; ( "inputs"
       , [ test_case "zero usage" `Quick test_zero_input_tokens_is_not_a_usage
+        ; test_case "reported cache read presence" `Quick test_cache_reads_keep_field_presence
         ; test_case "prefix digest" `Quick test_prefix_digest_is_stable_and_separates_prompts
         ] )
     ; ( "message numbers"

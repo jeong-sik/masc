@@ -139,7 +139,8 @@ type request =
 
 type usage =
   { input_tokens : int  (** The provider's inclusive prompt total. *)
-  ; cache_read_input_tokens : int
+  ; cache_read_input_tokens : int option
+      (** A reported zero is [Some 0]. Occupancy alone says nothing about reads. *)
   }
 
 type block =
@@ -238,7 +239,7 @@ val observe
     [request] was composed from; the last request's positions are checked
     against it, and a block appended from it is named by it. *)
 
-val usage_of_counts : input_tokens:int -> cache_read_input_tokens:int -> usage option
+val usage_of_counts : input_tokens:int -> cache_read_input_tokens:int option -> usage option
 (** [None] unless [input_tokens] is positive: a zero-filled usage is the
     shape of a response that reported nothing. *)
 

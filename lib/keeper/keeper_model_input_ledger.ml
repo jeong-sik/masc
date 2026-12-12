@@ -31,7 +31,7 @@ type request =
 
 type usage =
   { input_tokens : int
-  ; cache_read_input_tokens : int
+  ; cache_read_input_tokens : int option
   }
 
 type block =
@@ -535,7 +535,7 @@ let to_json t =
     ; ( "measured_blocks"
       , `Int (List.length (List.filter (fun b -> Option.is_some b.tokens) t.blocks)) )
     ; ( "cache_read_input_tokens"
-      , int_opt (Option.map (fun (u : usage) -> u.cache_read_input_tokens) t.last_usage) )
+      , int_opt (Option.bind t.last_usage (fun u -> u.cache_read_input_tokens)) )
     ; "last_input_tokens", int_opt t.growth.last_input
     ; "turn_opened_at", int_opt t.growth.opened_at
     ; "largest_turn_growth", int_opt (larger t.growth.largest (finished_growth t.growth))

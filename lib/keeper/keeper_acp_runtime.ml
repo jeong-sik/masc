@@ -3680,7 +3680,7 @@ let run_without_lifecycle
                ~usage:
                  (Keeper_model_input_ledger.usage_of_counts
                     ~input_tokens:used
-                    ~cache_read_input_tokens:0)
+                    ~cache_read_input_tokens:None)
            in
            Log.Keeper.debug
              ~keeper_name

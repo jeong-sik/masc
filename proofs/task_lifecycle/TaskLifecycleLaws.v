@@ -16,7 +16,7 @@
     - [ExtrOcamlBasic] mapping Rocq [bool], [list], [option], [prod], and
       [unit] to OCaml's built-in types. *)
 
-From Coq Require Import List Bool.
+From Coq Require Import List Bool PeanoNat Lia.
 Import ListNotations.
 
 (** * Core parametric data types *)
@@ -216,7 +216,48 @@ Section Backlog.
     target first = true -> target second = true ->
     locate (first :: second :: rows) = Ambiguous.
   Proof. intros H K; simpl; rewrite H, K; reflexivity. Qed.
+
+  (** The approval outbox admits at most one row per Task, and both
+      delivery codecs require nonblank producer and verification names. *)
+  Definition can_stage_verdict producer_present verification_present approvals :=
+    producer_present && verification_present && negb (existsb target approvals).
+
+  Theorem verdict_outbox_safe producer_present verification_present approvals :
+    can_stage_verdict producer_present verification_present approvals = true <->
+      producer_present = true /\ verification_present = true /\ filter target approvals = [].
+  Proof.
+    unfold can_stage_verdict. rewrite !andb_true_iff, negb_true_iff, has_target.
+    destruct (filter target approvals); intuition congruence.
+  Qed.
 End Backlog.
+
+(** Reserve a consecutive range in a nonnegative machine integer. Check
+    the remaining capacity by subtraction before computing a successor.
+    [highest] is a maximum observed by the workspace, initially zero. *)
+Definition allocation_start (ceiling highest count : nat) : option nat :=
+  if (0 <? count) && (count <=? ceiling) && (highest <=? ceiling - count)
+  then Some (S highest)
+  else None.
+
+Theorem allocation_exact ceiling highest count first :
+  allocation_start ceiling highest count = Some first <->
+  0 < count /\ first = S highest /\ highest + count <= ceiling.
+Proof.
+  unfold allocation_start.
+  destruct ((0 <? count) && (count <=? ceiling) && (highest <=? ceiling - count)) eqn:B.
+  - rewrite !andb_true_iff, Nat.ltb_lt, !Nat.leb_le in B.
+    split; [intro H; inversion H; lia|intros [_ [-> _]]; reflexivity].
+  - rewrite !andb_false_iff, Nat.ltb_ge, !Nat.leb_gt in B.
+    split; [discriminate|lia].
+Qed.
+
+Theorem allocation_fresh_and_bounded ceiling highest count first index :
+  allocation_start ceiling highest count = Some first -> index < count ->
+  highest < first + index /\ first + index <= ceiling.
+Proof. rewrite allocation_exact. lia. Qed.
+
+Theorem distinct_offsets first i j : i <> j -> first + i <> first + j.
+Proof. lia. Qed.
 
 (** * Executable decision core (zero wildcard catch-alls) *)
 

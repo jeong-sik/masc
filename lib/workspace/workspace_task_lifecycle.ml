@@ -218,7 +218,19 @@ let decide_verdict
        ~err:verdict_invalid_of_laws
 ;;
 
+let can_stage_verdict ~task_id decided approvals =
+  let present value = not (String.equal (String.trim value) "") in
+  Laws.can_stage_verdict
+    (fun (pending : Masc_domain.pending_completion_approval) ->
+      String.equal (String.trim pending.task_id) task_id)
+    (present decided.producer)
+    (present decided.verification_id)
+    approvals
+;;
+
 let focus_after_rejection ~producer ~rejected_task ~current_task ~tasks =
+  let current_task = Option.bind current_task (fun id ->
+      Result.to_option (Workspace_utils_ops.validate_task_id_r id)) in
   let projected =
     List.map (fun (task : Masc_domain.task) -> (task.id, status_to_laws task.task_status)) tasks
   in

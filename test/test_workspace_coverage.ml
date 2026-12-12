@@ -2784,6 +2784,172 @@ let archived_task config id =
       (Printf.sprintf "%s: expected one archive row, found %d" id (List.length rows))
 ;;
 
+let test_gc_moves_only_unambiguous_rows () =
+  with_test_env (fun config ->
+    let todo id = gc_make_task ~id ~created_at:gc_ancient_ts ~status:Masc_domain.Todo in
+    let row = Masc_domain.task_to_yojson in
+    let done_a = gc_done_task "task-950" in
+    let done_b = { done_a with title = "other result" } in
+    let shared = gc_done_task "task-951" in
+    let blocked = gc_done_task "task-952" in
+    let move = gc_done_task "task-953" in
+    let restore = todo "task-954" in
+    let live = [done_a; shared; done_b; todo shared.id; blocked] in
+    let archived = [
+      row (todo done_a.id);
+      row (todo blocked.id); row blocked;
+      row (todo "task-955"); row (todo "task-955");
+      row (todo "task-956"); `Assoc ["id", `String " task-956 "];
+      row (todo "task-957"); `Assoc ["id", `String "task-957"]
+    ] in
+    write_tasks config (move :: live);
+    Workspace.write_json config (archive_file config)
+      (`Assoc ["tasks", `List (row restore :: archived)]);
+    let content = "task-955 still needs resolution" in
+    ignore (Workspace.broadcast ~audience:Workspace_broadcast.System_record
+              config ~from_agent:"claude" ~content);
+    let message = gc_backdate_message config ~content in
+    ignore (Workspace.gc config ~days:1 ());
+    let after = Workspace.read_backlog config in
+    Alcotest.(check bool) "only the unambiguous rows moved" true
+      (after.tasks = live @ [restore]);
+    Alcotest.(check bool) "the archive retained the disputed rows" true
+      (archive_rows config = archived @ [row move]);
+    Alcotest.(check bool) "message for disputed obligation retained" true
+      (Sys.file_exists message);
+    let bytes = Fs_compat.load_file (archive_file config) in
+    ignore (Workspace.archive_terminal_tasks config ~days:1 ());
+    Alcotest.(check bool) "retry leaves disputed backlog alone" true
+      (after = Workspace.read_backlog config);
+    Alcotest.(check string) "retry leaves disputed archive alone" bytes
+      (Fs_compat.load_file (archive_file config)))
+;;
+
+let test_gc_retains_every_disputed_message () =
+  with_test_env (fun config ->
+    let raw = {|{"tasks":[{"id":"task-960","id":"task-961","status":"todo"},{"id":null,"id":"task-962","status":"todo"}]}|} in
+    Fs_compat.save_file (archive_file config) raw;
+    let old_message id =
+      let content = "evidence for " ^ id in
+      ignore (Workspace.broadcast ~audience:Workspace_broadcast.System_record
+                config ~from_agent:"claude" ~content);
+      gc_backdate_message config ~content
+    in
+    let messages = List.map old_message ["task-960"; "task-961"; "task-962"] in
+    let unrelated = old_message "task-963" in
+    ignore (Workspace.gc config ~days:1 ());
+    Alcotest.(check bool) "messages for all disputed identities" true
+      (List.for_all Sys.file_exists messages);
+    Alcotest.(check bool) "other messages expired" false (Sys.file_exists unrelated);
+    Alcotest.(check string) "original archive" raw (Fs_compat.load_file (archive_file config)))
+;;
+
+let test_gc_cannot_restore_invalid_or_deleted_work () =
+  with_test_env (fun config ->
+    let deleted_task_id = match Masc_domain.task_deletion_task_id_of_string "task-970" with
+      | Ok id -> id
+      | Error detail -> Alcotest.fail detail in
+    let tombstone : Masc_domain.task_deletion_receipt =
+      { deletion_id = "delete-970"; deleted_task_id; requested_at = gc_ancient_ts
+      ; phase = Cleanup_verified } in
+    let backlog = Workspace.read_backlog config in
+    Workspace.write_backlog config { backlog with task_deletion_receipts = [tombstone] };
+    let snapshot = Workspace.read_backlog config in
+    let raw = {|{"tasks":[{"id":"bad/id","status":"todo"},{"id":"task-970","status":"todo"}]}|} in
+    Fs_compat.save_file (archive_file config) raw;
+    ignore (Workspace.archive_terminal_tasks config ~days:1 ());
+    Alcotest.(check bool) "no resurrection or invalid scheduler candidate" true
+      (Workspace.read_backlog config = snapshot);
+    Alcotest.(check string) "copies preserved for repair" raw (Fs_compat.load_file (archive_file config)))
+;;
+
+let test_gc_rechecks_rows_before_dropping_a_restored_task () =
+  with_test_env (fun config ->
+    let id = "task-958" in
+    let orphan = gc_make_task ~id ~created_at:gc_ancient_ts ~status:Masc_domain.Todo in
+    append_archive config [orphan];
+    let disputed = List.map Masc_domain.task_to_yojson [orphan; gc_done_task id] in
+    let previous = Atomic.get Workspace_hooks.on_task_mutation_fn in
+    Atomic.set Workspace_hooks.on_task_mutation_fn (fun () ->
+      Workspace.write_json config (archive_file config) (`Assoc ["tasks", `List disputed]));
+    Fun.protect
+      ~finally:(fun () -> Atomic.set Workspace_hooks.on_task_mutation_fn previous)
+      (fun () ->
+        match Workspace.archive_terminal_tasks config ~days:1 () with
+        | _ -> Alcotest.fail "a late duplicate must stop the drop"
+        | exception Workspace.Task_archive_failed _ -> ());
+    let live = Workspace.read_backlog config in
+    Alcotest.(check bool) "restore already committed" true (live.tasks = [orphan]);
+    ignore (Workspace.archive_terminal_tasks config ~days:1 ());
+    Alcotest.(check bool) "no second restore" true (live = Workspace.read_backlog config);
+    Alcotest.(check bool) "both disputed copies survive" true (archive_rows config = disputed))
+;;
+
+let test_archive_writers_refuse_ambiguous_targets () =
+  with_test_env (fun config ->
+    let path = archive_file config in
+    let raw = {|{"tasks":[{"id":"task-960"},{"id":"task-960"},{"id":"task-961","id":"task-962"}]}|} in
+    Fs_compat.save_file path raw;
+    let duplicate = gc_done_task "task-963" in
+    Alcotest.(check bool) "duplicate input refused" true
+      (Result.is_error (Workspace.append_archive_tasks config [duplicate; duplicate]));
+    List.iter (fun id ->
+      Alcotest.(check bool) "ambiguous replacement refused" true
+        (Result.is_error (Workspace.append_archive_tasks config [gc_done_task id]));
+      Alcotest.(check bool) "ambiguous drop refused" true
+        (Result.is_error (Workspace_task_id.drop_archive_tasks config ~ids:[id])))
+      ["task-960"; "task-961"; "task-962"];
+    Alcotest.(check string) "no archive write" raw (Fs_compat.load_file path))
+;;
+
+let test_archive_lookup_refuses_hidden_alias () =
+  with_test_env (fun config ->
+    let task_id = "task-973" in
+    let row = Masc_domain.task_to_yojson (gc_done_task task_id) in
+    let path = archive_file config in
+    let lookup rows =
+      Fs_compat.save_file path (Yojson.Safe.to_string (`Assoc ["tasks", `List rows]));
+      Workspace_task_id.read_archived_task_r config ~task_id
+    in
+    (match lookup [row] with
+     | Ok (Some _) -> ()
+     | _ -> Alcotest.fail "missing the original archived task");
+    List.iter (fun alias ->
+      Alcotest.(check bool) "ambiguous archive" true (Result.is_error (lookup [row; alias])))
+      [ `Assoc ["id", `String " task-973 "]
+      ; `Assoc ["id", `String "another"; "id", `String task_id] ])
+;;
+
+let test_task_number_reserves_aliases_and_entire_batch () =
+  with_test_env (fun config ->
+    let next count =
+      Workspace_task_id.next_task_number_r config (Workspace.read_backlog config) ~count in
+    let expect n = function
+      | Ok actual -> Alcotest.(check int) "next number" n actual
+      | Error detail -> Alcotest.fail detail in
+    write_tasks config [gc_done_task " task-970 "];
+    expect 971 (next 1);
+    let path = archive_file config in
+    Fs_compat.save_file path {|{"tasks":[{"id":" task-972 "}]}|};
+    expect 973 (next 2);
+    let numbered n = gc_done_task (Printf.sprintf "task-%d" n) in
+    write_tasks config [numbered (max_int - 1)];
+    expect max_int (next 1);
+    Alcotest.(check bool) "second number would wrap" true (Result.is_error (next 2));
+    write_tasks config [numbered max_int];
+    Alcotest.(check bool) "single number would wrap" true (Result.is_error (next 1));
+    write_tasks config [gc_done_task (Printf.sprintf "task-%d0" max_int)];
+    Alcotest.(check bool) "oversize number cannot vanish" true (Result.is_error (next 1));
+    write_tasks config [];
+    List.iter (fun raw ->
+      Fs_compat.save_file path raw;
+      Alcotest.(check bool) "unknown archive maximum" true (Result.is_error (next 1));
+      Alcotest.(check string) "no replacement of damaged archive" raw (Fs_compat.load_file path))
+      [ "broken"; ""; {|{"tasks":null}|}; {|{"tasks":[],"tasks":[{"id":"task-970"}]}|}
+      ; {|{"tasks":[{"id":"task-001","id":"task-972"}]}|}; {|{"tasks":[{}]}|}
+      ; {|{"tasks":[{"id":42}]}|} ])
+;;
+
 (* Only the tasks given replace anything. A row with no id is not a duplicate
    of anything, and two rows that share an id are not ours to merge: the rule
    [drop_archive_tasks] already applies to the same file. *)
@@ -3563,6 +3729,14 @@ let () =
             "archives terminal tasks"
             `Quick
             test_gc_archives_terminal_tasks
+        ; Alcotest.test_case "moves only unambiguous identities" `Quick
+            test_gc_moves_only_unambiguous_rows
+        ; Alcotest.test_case "GC retains every disputed reference" `Quick
+            test_gc_retains_every_disputed_message
+        ; Alcotest.test_case "GC cannot restore invalid or deleted work" `Quick
+            test_gc_cannot_restore_invalid_or_deleted_work
+        ; Alcotest.test_case "rechecks archive after restoring before cleanup" `Quick
+            test_gc_rechecks_rows_before_dropping_a_restored_task
         ; Alcotest.test_case
             "archives before it commits the backlog"
             `Quick
@@ -3603,6 +3777,10 @@ let () =
             "durable history high-water mark"
             `Quick
             test_next_task_number_includes_durable_event_history
+        ; Alcotest.test_case "reserves padded ids and the whole batch" `Quick
+            test_task_number_reserves_aliases_and_entire_batch
+        ; Alcotest.test_case "archive read rejects a hidden id alias" `Quick
+            test_archive_lookup_refuses_hidden_alias
         ; Alcotest.test_case
             "durable history unreadable or broken file rejects id reuse"
             `Quick
@@ -3611,6 +3789,8 @@ let () =
     ; (* === Archive === *)
       ( "archive"
       , [ Alcotest.test_case "append tasks" `Quick test_append_archive_tasks
+        ; Alcotest.test_case "rejects ambiguous write targets" `Quick
+            test_archive_writers_refuse_ambiguous_targets
         ; Alcotest.test_case
             "append refuses a file that is not an archive"
             `Quick

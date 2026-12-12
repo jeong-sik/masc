@@ -117,13 +117,19 @@ val decide_verdict
   -> notes:string
   -> (verdict_decision, verdict_invalid) result
 
+(** Both delivery records need nonblank identities. A live submission
+    cannot also have an approval queued for that Task. *)
+val can_stage_verdict :
+  task_id:string -> verdict_decision -> Masc_domain.pending_completion_approval list -> bool
+
 (** The task the producer keeps as [current_task] once a rejection returns
     [rejected_task] to them. The rejected task takes the focus unless
     [current_task] names a different task in [tasks] that [producer] still
     holds as [Claimed] or [InProgress]: a verdict never moves the producer off
     work they started while it was pending. A [current_task] that is missing
-    from [tasks], ambiguous, aliased, finished, awaiting a verdict or held by someone else does not
-    keep the focus. The rejected task is [InProgress] for the producer either
+    from [tasks], invalid, ambiguous, aliased, finished, awaiting a verdict
+    or held by someone else does not keep the focus. The rejected task is
+    [InProgress] for the producer either
     way and resumes from its rejection handoff. *)
 val focus_after_rejection
   :  producer:string

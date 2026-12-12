@@ -262,6 +262,146 @@ let test_interleaved_verdict () =
     Alcotest.(check bool) "other Task unchanged across verdicts" true (task other_id = other))
 ;;
 
+let test_reservation_before_creation () =
+  with_workspace (fun config ->
+    let archive = Workspace_utils_paths_backend.archive_path config in
+    let read () = read_backlog config in
+    let create () =
+      Workspace_task_create.add_task_with_result config ~title:"work" ~priority:1 ~description:""
+    in
+    let row = "more", 1, "", None, None in
+    let batch = Workspace_task_create.batch_add_tasks_with_contracts_result config in
+    let expect_batch_failure before =
+      (match batch [row; row] with
+       | Error (Batch_backlog_read_failed (Task_numbers_unavailable _)) -> ()
+       | _ -> Alcotest.fail "batch did not reject an unavailable range");
+      Alcotest.(check bool) "no partial batch" true (read () = before)
+    in
+    let expect_failure before =
+      (match create () with
+       | Error (Backlog_read_failed (Task_numbers_unavailable _)) -> ()
+       | _ -> Alcotest.fail "single creation reused an unavailable number");
+      Alcotest.(check bool) "no rejected creation" true (read () = before)
+    in
+    let initial = read () in
+    Fs_compat.save_file archive {|{"tasks":[],"tasks":[{"id":"task-009"}]}|};
+    expect_failure initial;
+    expect_batch_failure initial;
+    let numbered n = Printf.sprintf "task-%d" n in
+    Fs_compat.save_file archive
+      (Printf.sprintf {|{"tasks":[{"id":" %s "}]}|} (numbered (max_int - 1)));
+    expect_batch_failure initial;
+    (match create () with
+     | Ok created -> Alcotest.(check string) "last valid id" (numbered max_int) created.task_id
+     | Error e -> Alcotest.fail (Workspace_task_create.add_task_error_to_string e));
+    let last = read () in
+    expect_failure last;
+    (match batch [] with
+     | Ok { count = 0; task_ids = []; _ } -> ()
+     | _ -> Alcotest.fail "empty batch tried to reserve a number");
+    Alcotest.(check bool) "no empty commit" true (read () = last))
+;;
+
+let authority = D.Human_operator { operator_id = "operator" }
+
+let test_verdict_preserves_readable_copies () =
+  with_workspace (fun config ->
+    let task_id = "task-1" in
+    let files () =
+      Fs_compat.load_file (Workspace_backlog.backlog_path config),
+      Fs_compat.load_file (Workspace_backlog.backlog_recovery_path config)
+    in
+    let pending : D.pending_completion_approval =
+      { task_id; producer = owner; verification_id = "old"; authority; committed_at = now }
+    in
+    List.iter (fun (assignee, verification_id, pending_completion_approvals) ->
+      let task = make_task ~id:task_id
+          ~status:(D.AwaitingVerification {assignee; started_at = now; submitted_at = now;
+                                            verification_id}) in
+      Workspace_backlog.write_backlog config
+        { (read_backlog config) with tasks = [task]; pending_completion_approvals };
+      let snapshot = read_backlog config in
+      let before = files () in
+      List.iter (fun verdict ->
+        let result =
+          Workspace_task.commit_verdict_r config ~task_id ~authority ~verification_id ~verdict () in
+        Alcotest.(check bool) "primary and recovery retained" true (before = files ());
+        (match result with
+         | Error (D.Task (D.Task_error.InvalidState _)) -> ()
+         | _ -> Alcotest.fail "unsafe delivery was not rejected");
+        Alcotest.(check bool) "backlog remains readable" true (read_backlog config = snapshot))
+        [D.Verdict_approved; D.Verdict_rejected {reason = "revise"}])
+      ["", "v", []; "  ", "v", []; owner, "", []; owner, " ", []; owner, "v", [pending]])
+;;
+
+let test_rejection_reconciles_agent_file () =
+  with_workspace (fun config ->
+    let task_id = "task-1" and verification_id = "v" in
+    let path = Filename.concat (Workspace_utils_paths_backend.agents_dir config) (owner ^ ".json") in
+    let pending = make_task ~id:task_id
+        ~status:(D.AwaitingVerification {assignee = owner; started_at = now; submitted_at = now;
+                                          verification_id}) in
+    let active id = make_task ~id ~status:(D.InProgress {assignee = owner; started_at = now}) in
+    List.iter (fun (current, others, expected) ->
+      Workspace_utils.write_json config path (D.agent_to_yojson
+        { id = None; name = owner; agent_type = "worker"; status = D.Busy; capabilities = [];
+          current_task = Some current; session_bound_at = now; last_seen = now; meta = None });
+      Workspace_backlog.write_backlog config
+        { (read_backlog config) with tasks = pending :: others; pending_completion_rejections = [] };
+      ignore (require (Workspace_task.commit_verdict_r config ~task_id ~verification_id ~authority
+                         ~verdict:(D.Verdict_rejected {reason = "revise"}) ()));
+      (match D.agent_of_yojson (Workspace_utils.read_json config path) with
+       | Error detail -> Alcotest.fail detail
+       | Ok agent ->
+         Alcotest.(check (option string)) "focus after rejection" (Some expected) agent.current_task;
+         Alcotest.(check bool) "busy" true (agent.status = D.Busy));
+      Alcotest.(check bool) "other rows unchanged" true
+        (List.tl (read_backlog config).tasks = others))
+      [ "bad/id", [active "bad/id"], task_id
+      ; "task-2", [active "task-2"; active " task-2 "], task_id
+      ; "task-2", [active "task-2"], "task-2" ])
+;;
+
+let test_restart_after_delete () =
+  with_workspace (fun config ->
+    let task_id = "task-971" in
+    let stale = make_task ~id:task_id ~status:D.Todo in
+    (* A restore has committed the live row, but the process stopped
+       before dropping the nonterminal archive copy. *)
+    Workspace_backlog.write_backlog config { (read_backlog config) with tasks = [stale] };
+    (match Workspace_task_id.append_archive_tasks config [stale] with
+     | Ok () -> ()
+     | Error detail -> Alcotest.fail detail);
+    ignore (require (Workspace_task.delete_task_r config ~task_id));
+    let deleted = read_backlog config in
+    Alcotest.(check bool) "deletion recorded" true
+      (deleted.tasks = [] && deleted.task_deletion_receipts <> []);
+    for _pass = 1 to 2 do
+      ignore (Workspace_gc.archive_terminal_tasks config ~days:1 ());
+      Alcotest.(check bool) "no resurrection" true (read_backlog config = deleted)
+    done)
+;;
+
+let test_verdict_numbers_survive_restore () =
+  with_workspace (fun config ->
+    let empty = read_backlog config in
+    let approval : D.pending_completion_approval =
+      { task_id = "task-991"; producer = owner; verification_id = "old";
+        authority; committed_at = now } in
+    let rejected : D.pending_completion_rejection =
+      { task_id = "task-992"; producer = owner; verification_id = "old";
+        authority; committed_at = now; reason = "retry" } in
+    List.iter (fun (backlog, next) ->
+      Workspace_backlog.write_backlog config backlog;
+      match Workspace_task_create.add_task_with_result config ~title:"new" ~priority:1
+              ~description:"" with
+      | Ok created -> Alcotest.(check string) "previously used identity is reserved" next created.task_id
+      | Error e -> Alcotest.fail (Workspace_task_create.add_task_error_to_string e))
+      [{empty with pending_completion_approvals = [approval]}, "task-992";
+       {empty with pending_completion_rejections = [rejected]}, "task-993";
+       {empty with delivered_completion_rejections = [{rejected with task_id = "task-993"}]}, "task-994"])
+;;
+
 let () =
   Alcotest.run "task identity"
     [ "backlog", [
@@ -271,6 +411,16 @@ let () =
           test_alias_and_predecessor;
         Alcotest.test_case "wire identity cannot disappear on decode" `Quick test_wire_identity;
         Alcotest.test_case "live approval amid other work" `Quick test_interleaved_verdict;
+        Alcotest.test_case "reserve a complete id range before creation" `Quick
+          test_reservation_before_creation;
+        Alcotest.test_case "unsafe verdict leaves both copies readable" `Quick
+          test_verdict_preserves_readable_copies;
+        Alcotest.test_case "rejection updates a real agent file" `Quick
+          test_rejection_reconciles_agent_file;
+        Alcotest.test_case "GC after interrupted restore and deletion" `Quick
+          test_restart_after_delete;
+        Alcotest.test_case "verdict deliveries reserve their original ids" `Quick
+          test_verdict_numbers_survive_restore;
         Alcotest.test_case "an unrelated duplicate cannot move the selected row" `Quick
           test_one_target_among_unrelated_duplicates
       ] ]

@@ -129,6 +129,9 @@ let test_task_create_failure_route_splits_workflow_from_runtime () =
     ; ( "Backlog_read_failed (Backlog_unreadable)"
       , Workspace_task.Backlog_read_failed
           (Workspace_task.Backlog_unreadable "corrupt backlog") )
+    ; ( "Backlog_read_failed (Task_numbers_unavailable)"
+      , Workspace_task.Backlog_read_failed
+          (Workspace_task.Task_numbers_unavailable "corrupt archive") )
     ; ( "Backlog_read_failed (Workspace_not_initialized)"
       , Workspace_task.Backlog_read_failed Workspace_task.Workspace_not_initialized )
     ; ( "Goal_lock_failed"

@@ -51,9 +51,9 @@ exception Task_archive_failed of string
 (** Task-archive phase of {!gc} on its own: archive terminal tasks older than
     [days] and self-heal mis-archived non-terminal tasks, without deleting
     old messages or touching backend pubsub. Scheduled maintenance calls this;
-    the manual [masc_gc] tool calls {!gc} for the full pass. Returns the live
-    task rows after the pass plus the human-readable summary lines. *)
-let archive_terminal_tasks config ~days () =
+    the manual [masc_gc] tool calls {!gc} for the full pass. Keep unresolved
+    archive obligations separate from live tasks for message retention. *)
+let archive_task_phase config ~days () =
   if days < 1 then invalid_arg "Workspace_gc.archive_terminal_tasks: days must be >= 1";
   ensure_initialized config;
 
@@ -81,17 +81,25 @@ let archive_terminal_tasks config ~days () =
   in
   let cutoff_iso = Masc_domain.iso8601_of_unix_seconds cutoff_time in
 
-  let live_tasks_after_gc, archived_tasks, restored, archive_drop =
+  let live_tasks_after_gc, archived_tasks, restored, withheld, blocked, archive_drop =
     let lock_path = backlog_lock_path config in
     with_file_lock config lock_path (fun () ->
       (* Keep the archive snapshot and its cleanup on the same backlog
          revision lineage: a competing GC must not replace an orphan with a
          terminal row between this read and the drop below. *)
-      let orphaned = read_orphaned_nonterminal_tasks config in
       let backlog =
         match read_backlog_r config with
         | Ok backlog -> backlog
         | Error message -> raise (Backlog_read_failed message)
+      in
+      let { orphan_candidates = orphaned; live_task_ids; blocked_task_ids; withheld_open_ids } =
+        match read_archive_for_gc config ~backlog with
+        | Ok inputs -> inputs
+        | Error detail -> raise (Task_archive_failed ("tasks-archive.json: " ^ detail))
+      in
+      let cannot_move (task : task) =
+        let key = String.trim task.id in
+        key = "" || Task_id_set.mem key blocked_task_ids
       in
       let kept_tasks, archived_tasks =
         List.partition
@@ -105,7 +113,7 @@ let archive_terminal_tasks config ~days () =
                 live backlog. For a terminal task the last transition is its
                 Done or Cancelled time. *)
              let is_old = Masc_domain.task_last_transition_at task < cutoff_iso in
-             not (is_old && is_terminal))
+             not (is_old && is_terminal) || cannot_move task)
           backlog.tasks
       in
 
@@ -115,16 +123,10 @@ let archive_terminal_tasks config ~days () =
          a task. The ids about to be archived count as held: for each of them
          the backlog's row is the current one, and an archive copy with the
          same id is the stale one, not an obligation to bring back. *)
-      let backlog_ids =
-        List.fold_left
-          (fun acc (t : task) -> Workspace_backlog.Task_id_set.add t.id acc)
-          Workspace_backlog.Task_id_set.empty
-          backlog.tasks
-      in
       let restored =
         List.filter
           (fun (t : task) ->
-             not (Workspace_backlog.Task_id_set.mem t.id backlog_ids))
+             not (Task_id_set.mem t.id live_task_ids))
           orphaned
       in
       let live_tasks_after_gc = kept_tasks @ restored in
@@ -172,7 +174,7 @@ let archive_terminal_tasks config ~days () =
           orphaned
       in
       let archive_drop = drop_archive_tasks config ~ids:stale_orphan_ids in
-      live_tasks_after_gc, archived_tasks, restored, archive_drop)
+      live_tasks_after_gc, archived_tasks, restored, withheld_open_ids, blocked_task_ids, archive_drop)
   in
   let stale_count = List.length archived_tasks in
   let restore_count = List.length restored in
@@ -215,14 +217,20 @@ let archive_terminal_tasks config ~days () =
     task_results :=
       Printf.sprintf "Restored %d non-terminal task(s) from archive" restore_count
       :: !task_results;
-  live_tasks_after_gc, String.concat "\n" (List.rev !task_results)
+  if not (Task_id_set.is_empty blocked && Task_id_set.is_empty withheld) then
+    task_results := "Disputed Task identities were left in place" :: !task_results;
+  live_tasks_after_gc, withheld, String.concat "\n" (List.rev !task_results)
+
+let archive_terminal_tasks config ~days () =
+  let live, _, summary = archive_task_phase config ~days () in
+  live, summary
 
 (** Explicit age-based garbage collection. The caller must choose the retention
     horizon; this layer has no default retention policy. Agent lifecycle is not
     part of GC and remains an explicit operator action. *)
 let gc config ~days () =
   if days < 1 then invalid_arg "Workspace_gc.gc: days must be >= 1";
-  let live_tasks_after_gc, task_summary = archive_terminal_tasks config ~days () in
+  let live_tasks_after_gc, withheld, task_summary = archive_task_phase config ~days () in
   let results = ref [ task_summary ] in
   (* The message-retention cutoff is recomputed here rather than threaded
      through: the archive pass owns its cutoff, and the two agree to well
@@ -237,12 +245,16 @@ let gc config ~days () =
   let old_msg_count = ref 0 in
   let preserved_count = ref 0 in
 
-  (* Get open task IDs (not Done or Cancelled) *)
+  (* A disputed archive obligation still needs its messages. A missing id
+     cannot identify a message, and an empty regexp would match all of them. *)
   let open_task_ids =
-    List.filter_map (fun task ->
-      if Masc_domain.task_status_is_terminal task.task_status then None
-      else Some task.id
-    ) live_tasks_after_gc
+    let collect ids (task : task) =
+      if Masc_domain.task_status_is_terminal task.task_status then ids
+      else
+        let id = String.trim task.id in
+        if id = "" then ids else id :: ids
+    in
+    List.fold_left collect (Task_id_set.elements withheld) live_tasks_after_gc
   in
 
   (* Substring check against any open task ID.

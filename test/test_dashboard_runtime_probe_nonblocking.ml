@@ -13,15 +13,26 @@ open Masc
    [run_dashboard_runtime_probe], [slow_runner_invoked] becomes 1 and these
    tests fail. *)
 
+(* A probe whose only content is a marker in [observations], so a test can tell
+   a cached value served as it is from a placeholder. *)
+let marker_probe marker : Runtime_probe_view.probe =
+  Runtime_probe_view.degraded_probe
+    ~source:"test"
+    ~checked_at:"1970-01-01T00:00:00Z"
+    ~status:Runtime_probe_view.Degraded
+    ~error:"none"
+    ~observation:marker
+    ~limitation:"test value"
+
 let slow_runner_invoked = ref 0
 
-let slow_runner () : Yojson.Safe.t =
+let slow_runner () : Runtime_probe_view.probe =
   incr slow_runner_invoked;
   (* Simulate an expensive probe (e.g. cold Ollama model load). The tests assert
      on [slow_runner_invoked], not on elapsed time; the sleep only makes a
      synchronous-call regression additionally visible as a slow run. *)
   Unix.sleepf 3.0;
-  `Null
+  marker_probe "slow-runner"
 
 (* Inspectors for the [http_json] response envelope (top-level fields wrapping
    the [probe] value). *)
@@ -56,28 +67,19 @@ let probe_marker_of = function
   | `Assoc fields ->
     (match List.assoc_opt "probe" fields with
      | Some (`Assoc inner) ->
-       (match List.assoc_opt "marker" inner with
-        | Some (`String s) -> Some s
+       (match List.assoc_opt "observations" inner with
+        | Some (`List [ `String s ]) -> Some s
         | _ -> None)
      | _ -> None)
   | _ -> None
 
-(* Inspectors for a bare envelope value (top-level fields), used by the
-   failure-envelope contract test. *)
+(* Inspectors for a bare probe value, used by the failure-envelope contract
+   test. *)
 
-let envelope_probe_ok = function
-  | `Assoc fields ->
-    (match List.assoc_opt "probe_ok" fields with
-     | Some (`Bool b) -> b
-     | _ -> true)
-  | _ -> true
+let envelope_probe_ok (probe : Runtime_probe_view.probe) = probe.probe_ok
 
-let envelope_status = function
-  | `Assoc fields ->
-    (match List.assoc_opt "status" fields with
-     | Some (`String s) -> s
-     | _ -> "?")
-  | _ -> "?"
+let envelope_status (probe : Runtime_probe_view.probe) =
+  Runtime_probe_view.probe_status_to_string probe.status
 
 let reset_probe_seams () =
   Server_dashboard_http_runtime_info.clear_dashboard_runtime_probe_runner_for_tests ();
@@ -122,13 +124,7 @@ let test_force_with_stale_cache_serves_stale_without_probe () =
   Server_dashboard_http_runtime_info.set_dashboard_runtime_probe_runner_for_tests
     slow_runner;
   slow_runner_invoked := 0;
-  let stale_probe =
-    `Assoc
-      [ "probe_ok", `Bool true
-      ; "status", `String "reachable"
-      ; "marker", `String "stale-cache-value"
-      ]
-  in
+  let stale_probe = marker_probe "stale-cache-value" in
   (* Older than both the TTL (30s) and the force window (10s). *)
   Server_dashboard_http_runtime_info.set_dashboard_runtime_probe_cache_for_tests
     ~probe:stale_probe ~age_sec:100.0 ();
@@ -152,13 +148,7 @@ let test_force_within_recent_window_serves_recent () =
   Server_dashboard_http_runtime_info.set_dashboard_runtime_probe_runner_for_tests
     slow_runner;
   slow_runner_invoked := 0;
-  let recent_probe =
-    `Assoc
-      [ "probe_ok", `Bool true
-      ; "status", `String "reachable"
-      ; "marker", `String "recent-cache-value"
-      ]
-  in
+  let recent_probe = marker_probe "recent-cache-value" in
   (* Within the force window (10s). *)
   Server_dashboard_http_runtime_info.set_dashboard_runtime_probe_cache_for_tests
     ~probe:recent_probe ~age_sec:1.0 ();
@@ -181,13 +171,7 @@ let test_fresh_hit_serves_fresh_without_probe () =
   Server_dashboard_http_runtime_info.set_dashboard_runtime_probe_runner_for_tests
     slow_runner;
   slow_runner_invoked := 0;
-  let fresh_probe =
-    `Assoc
-      [ "probe_ok", `Bool true
-      ; "status", `String "reachable"
-      ; "marker", `String "fresh-value"
-      ]
-  in
+  let fresh_probe = marker_probe "fresh-value" in
   (* Within the cache TTL (30s) and outside the force window (10s). *)
   Server_dashboard_http_runtime_info.set_dashboard_runtime_probe_cache_for_tests
     ~probe:fresh_probe ~age_sec:20.0 ();

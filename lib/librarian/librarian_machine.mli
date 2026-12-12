@@ -300,13 +300,15 @@ type event =
                       the lane value is the one the item was asked with; otherwise
                       the next ask
     Nothing_to_ask    the next ask
-    No_answer         The slots the lane declares now are the ones read.
+    No_answer         Inconsistent question kinds and a purported item alone
+                      of any other size are read failures. Only outcomes from the
+                      original walk count. Judge them over the lane declared now.
                       More than one item: one of them refused, narrowed by what the
                       question carried; the next ask. None refused: rest.
                       One item, or the item alone: its sized refusals are learnt
                       ({!Librarian_bottom.learn}). A question made against another
                       snapshot than the tail's now: the next ask. Otherwise
-                      {!Librarian_bottom.fold} over the lane now:
+                      {!Librarian_bottom.decide} over the lane now:
                         Input, with Memory     the item alone is asked at once
                         Input, alone           Skip (Item_exceeds_window missing)
                                                committed at reach; the narrowing counts

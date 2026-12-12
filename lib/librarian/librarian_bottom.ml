@@ -49,3 +49,8 @@ let silent (lane : Lane.t) slots =
   Laws.silent Lane.equal_slot_key (not (List.is_empty lane.unadmitted))
     (lane.http @ lane.cli) (votes slots)
 ;;
+
+let decide which ~current ~replaced (lane : Lane.t) slots =
+  Laws.decision Lane.equal_slot_key input which current replaced
+    (not (List.is_empty lane.unadmitted)) (lane.http @ lane.cli) (votes slots)
+;;

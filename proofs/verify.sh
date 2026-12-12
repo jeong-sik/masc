@@ -74,7 +74,7 @@ SUITES=(
   "proofs/keeper_scheduling|MascKeeperScheduling|KeeperSchedulingLaws.v|keeper_scheduling_laws|lib/keeper_scheduling_laws|24"
   "proofs/patchbay_wake|MascPatchbayWake|PatchbayWakeLaws.v|patchbay_wake_laws|lib/patchbay|21"
   "proofs/patchbay_heard_at|MascPatchbayHeardAt|PatchbayHeardAtLaws.v|patchbay_heard_at_laws|lib/patchbay_heard_at_laws|8"
-  "proofs/librarian_bottom|MascLibrarianBottom|LibrarianBottomLaws.v|librarian_bottom_laws|lib/librarian|18"
+  "proofs/librarian_bottom|MascLibrarianBottom|LibrarianBottomLaws.v|librarian_bottom_laws|lib/librarian|37"
   "proofs/board_attention|MascBoardAttention|BoardAttentionLaws.v|keeper_board_attention_laws|lib/keeper_board_attention_laws|21"
   "proofs/event_queue_transition|MascEventQueueTransition|EventQueueTransitionLaws.v|keeper_event_queue_transition_laws|lib/keeper_event_queue_transition_laws|19"
   "proofs/patchbay_join|MascPatchbayJoin|PatchbayJoinLaws.v|patchbay_join_laws|lib/patchbay_join_laws|11"

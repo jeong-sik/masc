@@ -1457,6 +1457,85 @@ let alarms_of (value : Machine.t) =
   List.map alarm_text (Level.alarms (Level.Running { machine = value; unread = true; request_behind = false }))
 ;;
 
+let test_only_issued_slots_can_speak () =
+  let place, value = asking_place () in
+  let shown = question place value in
+  let current =
+    Machine.decide place value ~at:300.0 (Declaration_changed (Some (declared [ fast; wide ])))
+  in
+  let rested =
+    Machine.decide place current ~at:301.0
+      (ended current 1
+         (No_answer
+            { question = shown
+            ; slots = [ fast, Refused (Sized Input_too_large); wide, Refused (Sized Input_too_large) ]
+            }))
+  in
+  check string "an extra result from an unasked key cannot justify descent"
+    "resting, holding: " (state_text rested);
+  check int "nothing learnt about the new slot" 1 (facts_held rested With_memory);
+  check string "the new slot has no outcome" "lane, one item, a slot silent" (last_read_text rested)
+;;
+
+let test_e4_reads_the_judged_lane () =
+  let place = started_place () in
+  close_turn place ~from:0 ~until:64;
+  let value = booted ~lane:(declared [ fast; wide ]) place ~at:100.0 in
+  let change value cli =
+    Machine.decide place value ~at:300.0 (Declaration_changed (Some (declared cli)))
+  in
+  let now = change value [ fast ] in
+  let rested =
+    Machine.decide place now ~at:301.0
+      (ended now 1
+         (No_answer
+            { question = question place value; slots = [ fast, Refused Unsized; wide, Silent Busy ] }))
+  in
+  check (list string) "the removed slot cannot silence a current refusal" [ "E4"; "W1" ]
+    (alarms_of rested);
+  check (list string) "nothing unread" []
+    (List.map alarm_text
+       (Level.alarms (Running { machine = rested; unread = false; request_behind = false })));
+  let changed = change rested [ fast; wide ] in
+  check (list string) "the original lane is different from the one judged" [ "W1" ]
+    (alarms_of changed);
+  let back = change changed [ fast ] in
+  check (list string) "the last verdict applies to this declaration again" [ "E4"; "W1" ]
+    (alarms_of back)
+;;
+
+let test_spurious_alone_cannot_skip () =
+  let place, value = asking_place () in
+  let original = question place value in
+  let bytes = file_bytes (log_path place) in
+  let forged =
+    Machine.Ask_ended
+      { ask = 1
+      ; result =
+          Read_ended
+            { asked = Read_item_alone
+            ; result = No_answer { question = alone_of original; slots = sized Input_too_large }
+            }
+      }
+  in
+  let after = Machine.decide place value ~at:301.0 forged in
+  check string "a range cannot skip by reporting that it ran alone" "resting, holding: "
+    (state_text after);
+  check string "failure" "failed: read failed" (last_read_text after);
+  check int "nothing learnt" 0 (facts_held after Alone);
+  let alone =
+    Machine.decide place value ~at:302.0
+      (ended value 1 (No_answer { question = original; slots = sized Input_too_large }))
+  in
+  let wider = { (alone_of original) with offered = { units = 1; head_items = 2 } } in
+  let rejected =
+    Machine.decide place alone ~at:303.0
+      (ended alone 2 (No_answer { question = wider; slots = sized Input_too_large }))
+  in
+  check string "a wider result cannot skip the item" "failed: read failed" (last_read_text rejected);
+  check string "neither result committed a skip" bytes (file_bytes (log_path place))
+;;
+
 (* E4 reads the refusal the last ask left, not the writer's state: it stays
    on while the pulse asks the item again (#54141). Other slots are another
    lane value and a write is another Memory, so the refusal is off until an
@@ -2107,6 +2186,9 @@ let () =
             test_a_one_item_rest_says_whether_a_slot_was_silent
         ; test_case "an item every slot sized is not the refusal E4 reads" `Quick
             test_an_item_every_slot_sized_is_not_the_refusal_e4_reads
+        ; test_case "only issued slots can speak" `Quick test_only_issued_slots_can_speak
+        ; test_case "E4 on the lane judged at completion" `Quick test_e4_reads_the_judged_lane
+        ; test_case "a spurious item-alone result cannot skip" `Quick test_spurious_alone_cannot_skip
         ; test_case "E4 stands while the pulse asks the item again" `Quick
             test_e4_stands_while_the_pulse_asks_the_item_again
         ; test_case "a slot not admitted is a silent slot" `Quick

@@ -311,3 +311,159 @@ Proof.
         rewrite replace_id by assumption; contradiction.
 Qed.
 End Evidence.
+
+(** A verdict is about the snapshot at question construction, not the
+    one at the fibre's launch and not the identifier used by the cache. *)
+Inductive action :=
+  | Ask_again | Start_alone | Skip_size | Stop_sized | Rest_unsized | Rest_silent.
+
+Definition choose (w : which) (current replaced : bool) j :=
+  if negb current || replaced then Ask_again
+  else match j with
+       | All_inputs => match w with With_memory => Start_alone | Alone => Skip_size end
+       | Every_size => Stop_sized
+       | Bare_left => Rest_unsized
+       | Silent_left => Rest_silent
+       end.
+
+Definition lower a := a = Start_alone \/ a = Skip_size.
+Definition uses_size a := lower a \/ a = Stop_sized.
+
+Theorem stale_ignored w b j : choose w false b j = Ask_again.
+Proof. reflexivity. Qed.
+
+Theorem all_replaced w c j : choose w c true j = Ask_again.
+Proof. now destruct c. Qed.
+
+Theorem fresh_iff w c b j : choose w c b j <> Ask_again <-> c = true /\ b = false.
+Proof. destruct w,c,b,j; intuition discriminate. Qed.
+
+Theorem alone_requires_range w c b j :
+  choose w c b j = Start_alone <->
+  w = With_memory /\ c = true /\ b = false /\ j = All_inputs.
+Proof. destruct w,c,b,j; intuition discriminate. Qed.
+
+Theorem skip_requires_alone w c b j :
+  choose w c b j = Skip_size <->
+  w = Alone /\ c = true /\ b = false /\ j = All_inputs.
+Proof. destruct w,c,b,j; intuition discriminate. Qed.
+
+Theorem rest_without_size w c b j :
+  choose w c b j = Rest_unsized <-> c = true /\ b = false /\ j = Bare_left.
+Proof. destruct w,c,b,j; intuition discriminate. Qed.
+
+Theorem silent_outcome w c b j :
+  choose w c b j = Rest_silent <-> c = true /\ b = false /\ j = Silent_left.
+Proof. destruct w,c,b,j; intuition discriminate. Qed.
+
+Theorem lower_iff w c b j :
+  lower (choose w c b j) <-> c = true /\ b = false /\ j = All_inputs.
+Proof. unfold lower. rewrite alone_requires_range, skip_requires_alone. destruct w; tauto. Qed.
+
+Theorem sized_iff w c b j :
+  uses_size (choose w c b j) <->
+  c = true /\ b = false /\ (j = All_inputs \/ j = Every_size).
+Proof.
+  unfold uses_size. rewrite lower_iff.
+  assert (E : choose w c b j = Stop_sized <-> c = true /\ b = false /\ j = Every_size).
+  { destruct w,c,b,j; intuition discriminate. }
+  rewrite E. tauto.
+Qed.
+
+(** The ask number alone cannot turn a range into permission to skip.
+    Check both independent projections of the result against the ask. *)
+Definition consistent (outstanding reported shown : which) (one : bool) :=
+  match outstanding, reported, shown with
+  | With_memory, With_memory, With_memory => true
+  | Alone, Alone, Alone => one
+  | _, _, _ => false
+  end.
+
+Theorem consistent_exact outstanding reported shown one :
+  consistent outstanding reported shown one = true <->
+  outstanding = reported /\ reported = shown /\ (outstanding = Alone -> one = true).
+Proof. destruct outstanding, reported, shown, one; intuition discriminate. Qed.
+
+Theorem skip_only_if_issued outstanding reported shown one c b j :
+  consistent outstanding reported shown one = true ->
+  choose reported c b j = Skip_size ->
+  outstanding = Alone /\ shown = Alone /\ one = true /\ c = true /\ j = All_inputs.
+Proof.
+  rewrite consistent_exact, skip_requires_alone.
+  intros [-> [<- E]] [-> [C [_ F]]]. auto.
+Qed.
+
+Section Declaration.
+Context {Key T : Type}.
+Variable eq_key : Key -> Key -> bool.
+Hypothesis key_ok : forall k s, eq_key k s = true <-> k = s.
+
+Definition select (keys : list Key) (rows : list (Key * T)) :=
+  filter (fun p => existsb (eq_key (fst p)) keys) rows.
+
+Theorem select_exact keys rows k v :
+  In (k,v) (select keys rows) <-> In (k,v) rows /\ In k keys.
+Proof.
+  unfold select. rewrite filter_In. cbn [fst]. rewrite existsb_exists.
+  setoid_rewrite key_ok. firstorder congruence.
+Qed.
+
+Theorem present_now issued keys rows k v :
+  In (k,v) (select keys (select issued rows)) <->
+  In (k,v) rows /\ In k issued /\ In k keys.
+Proof. rewrite !select_exact. tauto. Qed.
+
+Theorem unissued_absent issued rows k :
+  ~ In k issued -> matches eq_key k (select issued rows) = [].
+Proof.
+  intro N. destruct (matches eq_key k (select issued rows)) as [|[s v] rest] eqn:M; auto.
+  assert (I : In (s,v) (matches eq_key k (select issued rows))) by (rewrite M; now left).
+  apply (matches_in eq_key key_ok) in I as [I ->].
+  apply select_exact in I as [_ I]. contradiction.
+Qed.
+End Declaration.
+
+(** The operator row is keyed by the lane that was judged, held across
+    pulses and suppressed while the writer has no corresponding work. *)
+Definition e4 (unread current same_lane : bool) := unread && current && same_lane.
+
+Theorem e4_held unread current same_lane :
+  e4 unread current same_lane = true <->
+  unread = true /\ current = true /\ same_lane = true.
+Proof. unfold e4. rewrite !andb_true_iff. tauto. Qed.
+
+Theorem e4_ends unread current same_lane :
+  current = false \/ same_lane = false -> e4 unread current same_lane = false.
+Proof. destruct unread,current,same_lane; intuition discriminate. Qed.
+
+Section Guard.
+Context {Key Fact : Type}.
+Variable eq_key : Key -> Key -> bool.
+Hypothesis key_ok : forall k s, eq_key k s = true <-> k = s.
+Variable input : Fact -> bool.
+
+Definition decision w current replaced unadmitted keys (rows : votes (Key:=Key) (Fact:=Fact)) :=
+  choose w current replaced (judge eq_key input unadmitted keys rows).
+
+Theorem descends_exact w c b u ks rows :
+  lower (decision w c b u ks rows) <->
+  c = true /\ b = false /\ u = false /\ ks <> [] /\
+  forall k, In k ks ->
+    exists f, matches eq_key k rows = [(k,Measured f)] /\ input f = true.
+Proof. unfold decision. rewrite lower_iff, (all_inputs eq_key key_ok). tauto. Qed.
+
+Theorem sizing_exact w c b u ks rows :
+  uses_size (decision w c b u ks rows) <->
+  c = true /\ b = false /\ u = false /\ ks <> [] /\
+  forall k, In k ks -> exists f, matches eq_key k rows = [(k,Measured f)].
+Proof. unfold decision. rewrite sized_iff, (all_sized eq_key key_ok). tauto. Qed.
+
+Theorem missing_never_counts w c b u ks issued rows k :
+  In k ks -> ~ In k issued ->
+  ~ uses_size (decision w c b u ks (select eq_key issued rows)).
+Proof.
+  intros I N D. apply sizing_exact in D as [_ [_ [_ [_ H]]]].
+  destruct (H k I) as [f E]. rewrite (unissued_absent eq_key key_ok issued rows k N) in E.
+  discriminate.
+Qed.
+End Guard.

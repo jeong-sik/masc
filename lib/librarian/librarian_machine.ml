@@ -4,6 +4,8 @@ module Lane = Librarian_memory_lane
 module Read_result = Librarian_read_result
 module Room_result = Librarian_room_result
 module Last = Librarian_last
+module Bottom = Librarian_bottom
+module Bottom_laws = Librarian_bottom_laws
 
 type place =
   { memory_dir : string
@@ -467,16 +469,14 @@ let after_skip place t ~at ~narrowing ~last : (Store.skipped, Store.stop) result
    that changed only slots, the ask is still out and what it holds is
    empty. *)
 let no_answer place t ~at store (asking : asking) ~asked (question : Read_result.question) slots =
+  let issued = asking.lane.value in
+  let slots = Bottom_laws.select Lane.equal_slot_key (issued.http @ issued.cli) slots in
   let declared_now =
     match t.lane with
     | None -> []
     | Some declared -> declared.value.http @ declared.value.cli
   in
-  let still_declared =
-    List.filter
-      (fun ((key : Lane.slot_key), _) -> List.exists (Lane.equal_slot_key key) declared_now)
-      slots
-  in
+  let still_declared = Bottom_laws.select Lane.equal_slot_key declared_now slots in
   let lane_moved =
     match t.lane with
     | None -> true
@@ -492,37 +492,33 @@ let no_answer place t ~at store (asking : asking) ~asked (question : Read_result
   in
   let lane_result ~one_item = Last.Lane { one_item; silent; basis = question.basis; slots } in
   let ended ~one_item t = { t with last_read = Some (lane_result ~one_item) } in
-  (* With no slot declared now in the result, the ask said nothing about the
-     lane held now, so it sets nothing. *)
-  let rest t ~last =
-    if List.is_empty still_declared && lane_moved
-    then next_ask place t ~at store
-    else { t with state = Resting store; last_read = Some last }
-  in
-  (* [Not_all] at one item. With no slot silent, every slot the lane
-     declares now refused the question and not every one gave a size: the
-     end E4 reads (§12.2). It keeps the lane value the verdict was
-     folded over, the one declared now, which is not the one the ask started
-     with after a declaration that changed only slots. *)
-  let not_all (t : t) =
+  let replaced = List.is_empty still_declared && lane_moved in
+  let rest t last = { t with state = Resting store; last_read = Some last } in
+  let bottom which =
+    let t = { t with bottom = Bottom.learn t.bottom which question.id slots } in
     match t.lane with
-    | Some declared when not silent ->
-      rest t
-        ~last:
-          (Last.Refused_not_all_sized
-             { basis = question.basis; lane = declared.value; slots })
-    | Some (_ : declared) | None -> rest t ~last:(lane_result ~one_item:true)
-  in
-  (* §7.4 「옛 Memory 를 두고 한 판정으로 내려가지 않는다」. *)
-  let judged_now =
-    String.equal
-      (question.basis :> string)
-      (Librarian_log.snapshot_after (Store.tail store) :> string)
-  in
-  let verdict () : Librarian_bottom.verdict =
-    match t.lane with
-    | None -> Not_all
-    | Some declared -> Librarian_bottom.fold declared.value slots
+    | None -> next_ask place t ~at store
+    | Some { value = lane; _ } ->
+      let current =
+        String.equal
+          (question.basis :> string)
+          (Librarian_log.snapshot_after (Store.tail store) :> string)
+      in
+      (match Bottom.decide which ~current ~replaced lane slots with
+       | Ask_again -> next_ask place t ~at store
+       | Start_alone -> ask place (ended ~one_item:true t) ~at store ~asked:Read_item_alone
+       | Stop_sized -> { (ended ~one_item:true t) with state = Refused_at_bottom store }
+       | Rest_silent -> rest t (lane_result ~one_item:true)
+       | Rest_unsized ->
+         (* E4 follows the declaration that supplied the verdict. *)
+         rest t (Last.Refused_not_all_sized { basis = question.basis; lane; slots })
+       | Skip_size ->
+         let narrowing =
+           Librarian_width.committed t.narrowing
+             (Librarian_width.passed question.offered question.reach.within)
+         in
+         after_skip place t ~at ~narrowing ~last:(lane_result ~one_item:true)
+           (Store.commit_skip store ~at ~hole:(Item_exceeds_window question.missing) question.reach))
   in
   match (asked : Read_result.asked), Librarian_width.breadth question.offered with
   | Read_range asked, Wider wider ->
@@ -541,31 +537,27 @@ let no_answer place t ~at store (asking : asking) ~asked (question : Read_result
           narrowing = Librarian_width.refused t.narrowing ~asked wider
         }
         ~at store
-    else rest t ~last:(lane_result ~one_item:false)
-  | Read_range (_ : Librarian_width.width), One_item ->
-    let t = { t with bottom = Librarian_bottom.learn t.bottom With_memory question.id slots } in
-    if not judged_now
+    else if replaced
     then next_ask place t ~at store
-    else (
-      match verdict () with
-      | Input -> ask place (ended ~one_item:true t) ~at store ~asked:Read_item_alone
-      | All_not_input -> { (ended ~one_item:true t) with state = Refused_at_bottom store }
-      | Not_all -> not_all t)
-  | Read_item_alone, (One_item | Wider (_ : Librarian_width.wider)) ->
-    let t = { t with bottom = Librarian_bottom.learn t.bottom Alone question.id slots } in
-    if not judged_now
-    then next_ask place t ~at store
-    else (
-      match verdict () with
-      | Input ->
-        let narrowing =
-          Librarian_width.committed t.narrowing
-            (Librarian_width.passed question.offered question.reach.within)
-        in
-        after_skip place t ~at ~narrowing ~last:(lane_result ~one_item:true)
-          (Store.commit_skip store ~at ~hole:(Item_exceeds_window question.missing) question.reach)
-      | All_not_input -> { (ended ~one_item:true t) with state = Refused_at_bottom store }
-      | Not_all -> not_all t)
+    else rest t (lane_result ~one_item:false)
+  | Read_range (_ : Librarian_width.width), One_item -> bottom With_memory
+  | Read_item_alone, (One_item | Wider _) -> bottom Alone
+;;
+
+(* The envelope, echoed ask and the question must agree. In particular a
+   matching ask number is insufficient authority for a size skip. *)
+let consistent_read (outstanding : Read_result.asked) reported (question : Read_result.question) =
+  let kind : Read_result.asked -> Bottom.which = function
+    | Read_range _ -> With_memory
+    | Read_item_alone -> Alone
+  in
+  let shown : Bottom.which =
+    match question.shown with
+    | Range _ -> With_memory
+    | Item_alone _ -> Alone
+  in
+  let one = Int.equal question.offered.units 1 && Int.equal question.offered.head_items 1 in
+  Bottom_laws.consistent (kind outstanding) (kind reported) shown one
 ;;
 
 (* After an item read alone, making room is asked at once, unless a direct
@@ -632,7 +624,12 @@ let ended_read place t ~at store (asking : asking) ~(asked : Read_result.asked)
               { (moved t ~narrowing) with last_read = Some Last.Committed; read_alone = true })
            ~at store asking ~trace:question.trace))
   | Nothing_to_ask -> next_ask place t ~at store
-  | No_answer { question; slots } -> no_answer place t ~at store asking ~asked question slots
+  | No_answer { question; slots } ->
+    (match asking.asked with
+     | Read issued when consistent_read issued asked question ->
+       no_answer place t ~at store asking ~asked:issued question slots
+     | Read _ | Room _ ->
+       { t with state = Resting store; last_read = Some (Last.Ask_failed Read_failed) })
   | Nothing_readable { reach; missing; offered } ->
     (* A skip counts as a commit of what it passed (§7.6). *)
     let narrowing =

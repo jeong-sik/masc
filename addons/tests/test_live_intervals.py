@@ -1,5 +1,6 @@
 """Station originals can play only after a fresh identification, outside DJ songs."""
 
+import asyncio
 from contextlib import closing
 import hashlib
 import json
@@ -11,7 +12,8 @@ from air_link import LEASE, Link, cue
 from exchange import directory, packet, publish
 from intervals import Intervals
 from journal import Journal
-from radio_plan import identity
+from radio_plan import SLOT, identity
+from studio import Studio
 from voice_output import Recording
 
 
@@ -73,7 +75,6 @@ class IntervalTests(Harness,unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.link.public(self.now)["kind"],"waiting")
 
     async def test_restart_after_close_does_not_reopen_this_show(self):
-        from studio import Studio
         call=self.stage.open({"allow":["close"],"songs":[]},seconds=90,expected_start=START)
         self.journal.begin(call,self.office.plan.brief(START))
         self.mic.answer(HOST,call["ticket"],{"kind":"close","story":"오늘은 여기까지입니다.","consent":True},self.now)
@@ -88,3 +89,225 @@ class IntervalTests(Harness,unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.stage.call)
         await self.loop.tick(self.now)
         self.assertEqual(self.link.public(self.now)["interval"],"notice")
+        self.advance(1)
+        studio.tick()
+        await self.loop.tick(self.now)
+        music = self.link.public(self.now)
+        self.assertEqual(music["interval"], "music")
+        studio.cut("studio_closed")
+        self.assertEqual(self.link.public(self.now)["kind"], "waiting")
+        self.assertIsNone(self.link.speech(music["id"], self.now))
+        self.assertIsNone(self.loop.gap(self.now))
+        studio.begin(self.now)
+        studio.tick()
+        self.assertEqual(self.link.public(self.now)["kind"], "waiting")
+        await self.loop.tick(self.now)
+        self.assertIsNone(self.loop.item)
+        await self.loop.tick(self.now)
+        self.assertEqual(self.link.public(self.now)["interval"], "notice")
+
+    async def launch_notice(self):
+        self.open()
+        self.link.send(self.now, None)
+        await self.loop.tick(self.now)
+        notice = self.link.public(self.now)
+        self.assertEqual(notice["interval"], "notice")
+        return notice
+
+    async def test_recording_save_precedes_start_of_the_full_notice(self):
+        save = Recording.save
+
+        def slow_save(*args):
+            save(*args)
+            self.advance(2)
+
+        with patch.object(Recording, "save", slow_save):
+            notice = await self.launch_notice()
+        self.assertEqual((notice["started"], notice["until"]), (self.now, self.now + 1))
+        self.assertEqual(self.journal.db.execute("SELECT announced FROM intervals").fetchone()[0], self.now)
+        await self.loop.tick(self.now)
+        self.assertEqual(self.link.public(self.now)["interval"], "notice")
+        self.advance(1)
+        await self.loop.tick(self.now)
+        self.assertEqual(self.link.public(self.now)["interval"], "music")
+
+    async def test_stall_during_save_cannot_consume_the_notice(self):
+        self.open()
+        self.link.send(self.now, None)
+        save = Recording.save
+
+        def stall(*args):
+            save(*args)
+            self.advance(21)
+            self.link.send(self.now, None)
+
+        with patch.object(Recording, "save", stall):
+            await self.loop.tick(self.now)
+        self.assertFalse(list(self.journal.audio.iterdir()))
+        self.assertIsNone(self.loop.item)
+        await self.loop.tick(self.now)
+        self.assertEqual(self.link.public(self.now)["interval"], "notice")
+
+    async def test_expired_notice_lease_cannot_be_refreshed_into_music(self):
+        self.voice.produce.return_value = Recording(b"n" * 160000, 20)
+        notice = await self.launch_notice()
+        for _ in range(3):
+            self.advance(7)
+            self.link.send(self.now, None)
+        await self.loop.tick(self.now)
+        self.assertEqual(self.link.public(self.now)["kind"], "waiting")
+        self.assertIsNone(self.journal.db.execute("SELECT played FROM intervals").fetchone()[0])
+        await self.loop.tick(self.now)
+        current = self.link.public(self.now)
+        self.assertEqual(current["interval"], "notice")
+        self.assertNotEqual(current["id"], notice["id"])
+
+    async def test_mic_close_and_renewal_require_new_identification(self):
+        await self.launch_notice()
+        self.advance(1)
+        await self.loop.tick(self.now)
+        music = self.link.public(self.now)
+        self.stage.close()
+        self.assertEqual(self.link.public(self.now)["kind"], "waiting")
+        self.assertIsNone(self.link.speech(music["id"], self.now))
+        self.open()
+        self.link.send(self.now, None)
+        self.assertEqual(self.link.public(self.now)["kind"], "waiting")
+        await self.loop.tick(self.now)
+        await self.loop.tick(self.now)
+        self.assertEqual(self.link.public(self.now)["interval"], "notice")
+
+    async def test_interrupted_notice_and_old_studio_cannot_grant_music(self):
+        await self.launch_notice()
+        publish(self.loop.link.path, None)
+        self.advance(1)
+        await self.loop.tick(self.now)
+        self.assertIsNone(self.loop.item)
+        self.assertIsNone(self.journal.db.execute("SELECT played FROM intervals").fetchone()[0])
+        await self.loop.tick(self.now)
+        publish(self.link.path, {"updated": self.now, "format": self.office.plan.revision, "item": None})
+        self.assertEqual(self.link.public(self.now)["kind"], "waiting")
+        self.assertIsNone(self.loop.gap(self.now))
+
+    async def test_prepare_one_next_announcement_before_music_ends(self):
+        await self.launch_notice()
+        started, resume = asyncio.Event(), asyncio.Event()
+
+        async def slow(*args):
+            started.set()
+            await resume.wait()
+            return Recording(b"n" * 8000, 1)
+
+        self.voice.produce.side_effect = slow
+        self.advance(1)
+        await self.loop.tick(self.now)
+        await asyncio.wait_for(started.wait(), 1)
+        for i in range(5):
+            self.assertEqual(self.link.public(self.now)["interval"], "music")
+            self.advance(4)
+            self.link.send(self.now, None)
+            if i == 1:
+                resume.set()
+                await self.loop.upcoming
+            await self.loop.tick(self.now)
+        notice = self.link.public(self.now)
+        self.assertEqual(notice["interval"], "notice")
+        self.assertEqual(self.link.speech(notice["id"], self.now), b"n" * 8000)
+        self.assertEqual(self.voice.produce.await_count, 2)
+
+    async def test_public_files_are_rejected_at_selection_and_handover(self):
+        path, = self.local.glob("*.mp3")
+        path.chmod(0o644)
+        with self.assertRaises(ValueError):
+            self.loop.pick()
+        path.chmod(0o600)
+        await self.launch_notice()
+        path.chmod(0o644)
+        self.advance(1)
+        with self.assertRaises(ValueError):
+            await self.loop.tick(self.now)
+        self.assertIsNone(self.journal.db.execute("SELECT played FROM intervals").fetchone()[0])
+        self.assertEqual(self.link.public(self.now)["kind"], "waiting")
+
+    async def test_interrupted_farewell_allows_replacement_call(self):
+        self.advance(START + SLOT - 70 - self.now)
+        self.voice.provider = "local"
+        self.voice.produce.return_value = Recording(b"n" * 32000, 4)
+        studio = Studio(self.stage, self.journal, self.library, self.voice)
+        studio.begin(self.now)
+        studio.tick()
+        first = self.stage.call
+        self.assertEqual(first["context"]["allow"], ["close"])
+        self.mic.answer(HOST, first["ticket"], {"kind": "close", "story": "오늘은 여기까지입니다.",
+                                                "consent": True}, self.now)
+        studio.tick()
+        await studio.render
+        studio.tick()
+        self.assertEqual(self.link.public(self.now)["kind"], "voice")
+        self.advance(1)
+        self.office.revoke(None, self.invite, self.now)
+        studio.tick()
+        self.assertFalse(self.journal.closed_show(START))
+        ticket = self.office.invite(None, HOST, [0], START, "again", self.now)["ticket"]
+        self.office.respond(HOST, ticket, "accept", "마무리하겠습니다.", self.now)
+        studio.tick()
+        self.assertIsNotNone(self.stage.call)
+        self.assertNotEqual(first["ticket"], self.stage.call["ticket"])
+        self.assertEqual(self.stage.call["invitation"], ticket)
+
+    async def test_real_studio_renewal_never_reuses_the_expired_tickets_music(self):
+        studio = Studio(self.stage, self.journal, self.library, self.voice)
+        studio.begin(self.now)
+        studio.tick()
+        first = self.stage.call
+        self.assertEqual(first["deadline"], self.now + 300)
+        self.advance(282)
+        studio.tick()
+        await self.loop.tick(self.now)
+        for seconds in (1, 4, 4, 4, 4):
+            self.advance(seconds)
+            studio.tick()
+            await self.loop.tick(self.now)
+        current = self.link.public(self.now)
+        self.assertEqual(current["interval"], "music")
+        self.assertEqual(current["valid_until"], first["deadline"])
+        self.advance(1)
+        studio.tick()
+        self.assertNotEqual(first["ticket"], self.stage.call["ticket"])
+        self.assertIsNone(self.link.speech(current["id"], self.now))
+        await self.loop.tick(self.now)
+        await self.loop.tick(self.now)
+        self.assertEqual(self.link.public(self.now)["interval"], "notice")
+
+    async def test_no_announcement_from_an_abandoned_prefetch(self):
+        await self.launch_notice()
+        started, stopped = asyncio.Event(), asyncio.Event()
+
+        async def pending(*args):
+            try:
+                started.set()
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        self.voice.produce.side_effect = pending
+        self.advance(1)
+        await self.loop.tick(self.now)
+        await asyncio.wait_for(started.wait(), 1)
+        self.stage.close()
+        await self.loop.tick(self.now)
+        await asyncio.wait_for(stopped.wait(), 1)
+        self.assertIsNone(self.loop.upcoming)
+        self.assertEqual(self.link.public(self.now)["kind"], "waiting")
+        self.assertEqual(self.journal.db.execute("SELECT COUNT(*) FROM intervals").fetchone()[0], 1)
+
+    async def test_db_delay_before_publication_does_not_shorten_notice(self):
+        def delay(query):
+            if query.strip().startswith("INSERT INTO intervals"):
+                self.advance(2)
+
+        self.journal.db.set_trace_callback(delay)
+        notice = await self.launch_notice()
+        self.assertEqual((notice["started"], notice["until"]), (self.now, self.now + 1))
+        await self.loop.tick(self.now)
+        self.assertEqual(self.link.public(self.now)["interval"], "notice")

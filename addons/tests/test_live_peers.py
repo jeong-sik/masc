@@ -5,11 +5,14 @@ from contextlib import closing
 import runpy
 import tomllib
 import unittest
+from unittest.mock import patch
+
 
 from addons.tests.test_live_microphone import ROOT, Worker
 from addons.tests.test_live_selection import Harness, HOST, START
 from exchange import packet, publish
 from journal import Journal
+from handover import request, resume
 from panel_link import current_panel, panel_path, result_path
 from radio_plan import SLOT
 from stage import Stage
@@ -200,6 +203,85 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.call(GUEST, "keeper_peer_answer", id=ask, decision="accept", words=WORDS, consent=True, denied=True)
         self.assertEqual(self.call(GUEST, "keeper_peer_inbox")["questions"], [])
         self.assertIsNone(self.worker.peers.candidate(START+SLOT, START+SLOT))
+
+    async def test_receipt_error_does_not_block_dj_or_reactivation(self):
+        ask, key = await self.guest_live()
+        self.advance(3)
+        with patch("panel.publish", side_effect=OSError("media offline")), self.assertLogs(level="WARNING"):
+            self.studio.tick()
+            await asyncio.sleep(0)
+            self.studio.tick()
+            self.assertEqual(self.studio.link.public(self.now)["host"], HOST)
+            second = Studio(self.stage, self.live, self.library, self)
+            second.panel.flush()
+        self.studio.panel.flush()
+        self.sync()
+        self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["state"], "performed")
+        # An older station journal must also honor the independent completion receipt.
+        with self.live.db:
+            self.live.db.execute("DELETE FROM appearances WHERE ticket=?", (key,))
+        self.assertIsNone(self.studio.panel.available(self.now, self.now))
+
+    async def test_failed_guest_makes_room_for_a_fresh_host_turn(self):
+        real = self.produce
+        async def failed(name, *args, **kwargs):
+            if name == GUEST:
+                raise ValueError("guest encoder unavailable")
+            return await real(name, *args, **kwargs)
+        with patch.object(self, "produce", failed):
+            ask, key = await self.prepare_panel()
+            self.advance(15)
+            self.studio.tick()
+        self.sync()
+        self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["state"], "interrupted")
+        self.assertNotIn("panel_reply", self.stage.call["context"])
+        mic = self.call(HOST, "live_radio_desk")["microphone"]
+        reply = dict(self.form, ticket=mic["ticket"], track=mic["context"]["songs"][0]["id"])
+        self.call(HOST, "live_radio_speak", **reply)
+        self.studio.tick()
+        await asyncio.sleep(0)
+        self.studio.tick()
+        self.assertEqual(self.studio.link.public(self.now)["host"], HOST)
+        self.assertFalse(self.live.archive(START)["panels"])
+
+    async def test_missing_placement_retries_without_blocking_music(self):
+        self.submit()
+        self.studio.tick()
+        await asyncio.sleep(0)
+        self.studio.tick()
+        self.advance(3)
+        with patch("panel.placed", side_effect=OSError("offline")), self.assertLogs(level="WARNING"):
+            self.studio.tick()
+        self.assertEqual(self.studio.link.public(self.now)["kind"], "song")
+        self.assertEqual(self.sync(), [])
+        self.advance(6)
+        self.studio.tick()
+        self.assertEqual(len(self.sync()), 1)
+
+    async def test_intentional_live_studio_transfer_preserves_clock_only(self):
+        with self.assertRaises(ValueError):
+            request(self.studio.link, self.now)
+        await self.invite_panel()
+        heard = self.studio.link.public(self.now)
+        request(self.studio.link, self.now)
+        self.studio.cut("studio_closed")
+        self.advance(1)
+        replacement = Studio(self.stage, self.live, self.library, self)
+        replacement.begin(self.now)
+        replacement.tick()
+        current = replacement.link.public(self.now)
+        self.assertEqual(current["kind"], "song")
+        self.assertEqual((current["id"], current["started"], current["until"]),
+                         (heard["id"], heard["started"], heard["until"]))
+        self.assertIsNone(resume(replacement.link, self.now))
+        self.assertEqual(len(self.live.playlist()["tracks"]), 1)
+        replacement.cut("stop")
+
+    async def test_stale_transfer_and_explicit_stop_do_not_resume_music(self):
+        await self.invite_panel()
+        request(self.studio.link, self.now)
+        self.studio.cut("stop")
+        self.assertIsNone(resume(self.studio.link, self.now))
 
     async def test_only_requested_signed_routes(self):
         (self.root / ".masc/config").mkdir(parents=True)

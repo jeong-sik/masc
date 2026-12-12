@@ -19,8 +19,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from air_link import LEASE, Link, cue
 from exchange import directory, packet
 from journal import Journal
+from handover import resume
 from panel import Panel
-from panel_link import current_panel, placed
+from panel_link import current_panel
 from radio_plan import KST, SLOT, Plan, slot
 from selection import Library
 from speech_service import Voices
@@ -30,7 +31,7 @@ LOG = logging.getLogger("studio")
 # The DJ has one present-tense question, at most until this show's end.
 REPLY_WINDOW = 300
 VOICE_LEAD = 25
-NEXT_BREAK = 175
+NEXT_BREAK = 85
 
 
 class Studio:
@@ -58,9 +59,18 @@ class Studio:
 
     def begin(self, now):
         self.stage.close()
-        self.j.interrupted(now)
+        try:
+            transfer = resume(self.link, now)
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            transfer = None
+        if transfer:
+            self.on, self.show = transfer, transfer["start"]
+            self.link.send(self.clock(), transfer)
+            LOG.info("same running song transferred")
+        else:
+            self.j.interrupted(now)
+            self.link.send(now, None, stopped=True)
         self.panel.interrupted(now)
-        self.link.send(now, None)
         self.j.note(now, "studio_open")
 
     def cancel(self, reason):
@@ -87,7 +97,7 @@ class Studio:
             self.signed_off = False
         now = self.clock()
         try:
-            self.link.send(now, None)
+            self.link.send(now, None, stopped=True)
         finally:
             try:
                 if item and item.get("appearance"):
@@ -120,7 +130,6 @@ class Studio:
             return
         if start + SLOT - now < 12:
             return
-        self.panel.flush()
         context = self.question(now, start)
         after = self.on["until"] if self.on else now
         offer = self.panel.available(now, after)
@@ -196,11 +205,12 @@ class Studio:
             self.j.finish(key, now, song)
             self.voice_stamp = None
             self.on = None
+            if not song:
+                self.signed_off = self.j.closed_show(item["start"])
             if song:
                 self.on = cue(self.stage.mode, key, "song", now, song.seconds, item["host"],
                               item["invitation"], item["speaker"], item["words"], song)
-                if self.j.mode == "live":
-                    placed(self.stage.folder, item, now)
+                self.panel.flush()
                 LOG.info("song %s %s for %ds", song.artist, song.title, song.seconds)
 
     async def synthesize(self, call, reply):
@@ -221,7 +231,11 @@ class Studio:
             self.cancel("microphone_closed")
             return
         if self.panel.offer is not None:
-            guest = self.panel.take(self.on, VOICE_LEAD)
+            try:
+                guest = self.panel.take(self.on, VOICE_LEAD)
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                self.cancel("panel_unavailable")
+                return
             if guest:
                 self.on = guest
                 LOG.info("panel live %s %s", guest["speaker"], self.voices.provider)
@@ -269,7 +283,6 @@ class Studio:
                       reply["invitation"], host, reply["words"], song, recording)
         self.pending = self.answer = self.render = None
         self.stage.close()
-        self.signed_off = reply["kind"] == "close"
         self.j.note(now, "voice_" + self.voices.provider, key)
         LOG.info("voice %s %s %.1fs", host, self.voices.provider, recording.seconds)
 
@@ -277,10 +290,13 @@ class Studio:
         now = self.clock()
         start = slot(now)
         if now < self.latest:
-            if self.on or self.pending:
+            if self.on or self.pending or self.signed_off:
                 self.cut("wall_clock_rollback")
             return
         self.latest = now
+        if now >= self.panel.retry:
+            self.panel.retry = now + 5
+            self.panel.flush()
         if start != self.show:
             self.cut("programme_change")
             self.show = start
@@ -292,8 +308,12 @@ class Studio:
             else:
                 self.advance(now)
         self.take(now)
-        self.publish()
+        if self.on:
+            self.publish()
         self.ask(now, start)
+        if not self.on:
+            self.link.send(self.clock(), None, closing=self.signed_off,
+                           stopped=not (self.pending or self.signed_off))
 
     async def run(self):
         try:

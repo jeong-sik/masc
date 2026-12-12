@@ -17,26 +17,27 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from air_link import LEASE, Link, cue
-from exchange import assignment, current_call, directory, packet, roster, token
+from air_link import LEASE, Link, audio_file, cue
+from exchange import directory, packet, token
 from journal import Journal
-from radio_plan import KST, SLOT, Plan, exact, identity, plain, slot
+from radio_plan import KST, SLOT, Plan, exact, identity, plain
 from speech_service import Voices
 from stage import exclusive
 
 LOG = logging.getLogger("intervals")
+NOTICE_LEAD = 25
 
 
 class Intervals:
     def __init__(self, journal, folder, plan, audio, voices):
         self.j = journal
         self.db = journal.db
-        self.folder = folder
         self.plan = plan
         self.audio = audio
         self.voices = voices
         self.link = Link(journal, plan, folder, None)
-        self.primary = self.link.path
+        self.cover = None
+        self.upcoming = None
         self.link.path = self.j.root / "interval.json"
         self.track = None
         self.item = None
@@ -46,20 +47,12 @@ class Intervals:
           size INTEGER NOT NULL,retired INTEGER,played REAL,ended REAL)""")
 
     def gap(self, now):
-        doc = packet(self.primary)
-        if (not doc or doc["format"] != self.plan.revision or doc["item"] is not None
-                or not 0 <= now-doc["updated"] < LEASE):
-            return None
-        start = slot(now)
-        bookings = roster(self.folder, self.plan)
-        guest = assignment(bookings, start)
-        if not guest or guest["accepted"] > now:
-            return None
-        closing = self.j.closed_show(start)
-        call = current_call(self.folder, self.plan, now, bookings)
-        if not closing and (not call or call["mode"] != self.j.mode or call["start"] != start):
-            return None
-        return (start, guest["host"], guest["invitation"], bool(closing))
+        return self.link.gap(now)
+
+    def continuous(self, now):
+        last = self.link.last
+        return (last and last["item"] == self.item and 0 <= now - last["updated"] < LEASE
+                and packet(self.link.path) == last)
 
     def pick(self):
         data = json.loads((self.audio / "catalog.json").read_bytes())
@@ -68,11 +61,14 @@ class Intervals:
             exact(row, ("digest", "key", "title", "seconds", "genre"))
             digest = token(row["digest"])
             path = self.audio / (digest + ".mp3")
-            if (path.is_symlink() or not path.is_file() or not 0 < row["seconds"] <= SLOT
-                    or path.stat().st_size != round(16000 * row["seconds"])):
+            if not 0 < row["seconds"] <= SLOT:
                 raise ValueError("Invalid interval audio")
             plain(row["title"], 60)
-            choices[digest] = row
+            try:
+                with audio_file(path, round(16000 * row["seconds"])):
+                    choices[digest] = row
+            except (OSError, ValueError):
+                continue
         if not choices:
             raise ValueError("No station IDs are installed")
         used = [r[0] for r in self.db.execute("SELECT track FROM intervals ORDER BY announced DESC LIMIT ?",
@@ -81,6 +77,14 @@ class Intervals:
         return secrets.choice(pool)
 
     def stop(self, now):
+        task, self.upcoming = self.upcoming, None
+        if task:
+            task.cancel()
+            task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+        self.cover = None
+        self.finish(now)
+
+    def finish(self, now):
         previous, self.item, self.track = self.item, None, None
         self.link.send(now, None)
         if previous:
@@ -88,66 +92,121 @@ class Intervals:
                 self.db.execute("UPDATE intervals SET ended=MAX(announced,?) WHERE ticket=?",
                                 (now, previous["ticket"]))
 
-    async def announce(self, gap):
-        start, host, invitation, closing = gap
+    async def prepare(self, gap):
+        if self.gap(time.time()) != gap:
+            return None
+        start, closing = gap.start, gap.closing
         song = self.pick()
         show = self.plan.brief(start + SLOT if closing else start)
         next_up = datetime.fromtimestamp(show["start"], KST).strftime("%H시 ") if closing else ""
-        words = (f'여기는 주파수 이십사. 잠시 뒤 {next_up}{show["title"]}에서 만나요. '
-                 f'그사이 들으실 곡은 방송국이 직접 만든 연주곡, {song["title"]}입니다.')
+        title = song["title"]
+        intro = (f'다음 방송은 {next_up}{show["title"]}입니다.' if closing else
+                 f'{show["title"]}, 잠시 뒤에 이야기를 이어갑니다.')
+        count, = self.db.execute("SELECT count(*) FROM intervals WHERE start=?", (start,)).fetchone()
+        words = (
+            f'여기는 주파수 이십사. {intro} 그사이 들으실 곡은 방송국이 직접 만든 연주곡, {title}입니다.',
+            f'{intro} 지금은 주파수 이십사가 만든 곡, {title} 들으며 쉬어 가세요.',
+            f'여러분은 주파수 이십사를 듣고 계십니다. {intro} 먼저 방송국 자작곡, {title}입니다.',
+            f'{intro} 주파수 이십사에서 직접 만든 연주곡 한 곡 들려드릴게요. {title}.',
+        )[count % 4]
+
         def authorized():
-            now = time.time()
-            doc = packet(self.primary)
-            if not doc or doc["item"] is not None or not 0 <= now - doc["updated"] < LEASE:
-                return False
-            booked = assignment(roster(self.folder, self.plan), slot(now))
-            return bool(booked and start == slot(now) and booked["invitation"] == invitation)
-        recording = await self.voices.produce("station", words, live=authorized)
-        now = time.time()
-        if recording is None or self.gap(now) != gap or now + recording.seconds >= start + SLOT:
+            return self.link.gap(time.time(), worker=True) == gap
+
+        if self.j.mode == "live":
+            recording = await self.voices.produce("station", words, live=authorized)
+        else:
+            recording = await self.voices.produce("station", words)
+        return (song, words, recording) if recording else None
+
+    async def announce(self, gap):
+        task, self.upcoming = self.upcoming, None
+        prepared = await task if task else await self.prepare(gap)
+        if not prepared or self.gap(time.time()) != gap:
             return
-        key = identity("station-id", self.j.mode, start, invitation, secrets.token_hex(16))
-        recording.save(self.j.audio, key)
-        with self.db:
-            self.db.execute("""INSERT INTO intervals(ticket,start,host,words,title,track,announced,recording,size)
-                             VALUES (?,?,?,?,?,?,?,?,?)""",
-                            (key, start, host, words, song["title"], song["digest"], now,
-                             recording.digest, len(recording.body)))
-        self.track = song
-        self.item = cue(self.j.mode, key, "voice", now, recording.seconds, host, invitation,
+        song, words, recording = prepared
+        key = identity("station-id", self.j.mode, gap.start, gap.invitation, secrets.token_hex(16))
+        registered = False
+        try:
+            recording.save(self.j.audio, key)
+            now = time.time()
+            if self.gap(now) != gap or now + recording.seconds >= gap.deadline:
+                return
+            with self.db:
+                self.db.execute("""INSERT INTO intervals(ticket,start,host,words,title,track,announced,recording,size)
+                                 VALUES (?,?,?,?,?,?,?,?,?)""",
+                                (key, gap.start, gap.host, words, song["title"], song["digest"], now,
+                                 recording.digest, len(recording.body)))
+            registered = True
+        finally:
+            if not registered:
+                (self.j.audio / (key + ".mp3")).unlink(missing_ok=True)
+        now = time.time()
+        self.cover, self.track = gap, song
+        self.item = cue(self.j.mode, key, "voice", now, recording.seconds, gap.host, gap.invitation,
                         "주파수 24", words, None, recording)
-        self.item["interval"] = "notice"
-        self.item["title"] = song["title"]
-        self.link.send(now, self.item)
+        self.item.update(interval="notice", title=song["title"], generation=gap.generation)
+        if self.gap(now) != gap or self.item["until"] >= gap.deadline:
+            self.stop(now)
+            return
+        if not self.publish(now):
+            return
         LOG.info("station identification before %s", song["title"])
+
+    def publish(self, now):
+        self.link.send(now, self.item)
+        published = time.time()
+        if published >= self.item["until"] or not self.continuous(published) or self.gap(published) != self.cover:
+            self.stop(published)
+            return False
+        return True
+
+    def play(self):
+        record, track = self.item, self.track
+        key = record["ticket"]
+        notice = self.j.audio / (key + ".mp3")
+        path = self.audio / (track["digest"] + ".mp3")
+        with audio_file(notice, round(8000 * (record["until"] - record["started"]))) as source:
+            if hashlib.file_digest(source, "sha256").hexdigest() != record["digest"]:
+                raise ValueError("Station notice was replaced")
+        with audio_file(path, round(16000 * track["seconds"])) as source:
+            if hashlib.file_digest(source, "sha256").hexdigest() != track["digest"]:
+                raise ValueError("Station track was replaced")
+        now = time.time()
+        if now < record["until"] or not self.continuous(now) or self.gap(now) != self.cover:
+            self.stop(now)
+            return
+        self.item = {**record, "started": now, "until": now + track["seconds"], "interval": "music",
+                     "digest": track["digest"], "id": identity("air", self.j.mode, key, "interval")}
+        if not self.publish(now):
+            return
+        with self.db:
+            self.db.execute("UPDATE intervals SET played=? WHERE ticket=?", (now, key))
+        LOG.info("station original %s", track["title"])
 
     async def tick(self, now):
         gap = self.gap(now)
-        if (not gap or (self.item and (self.item["start"], self.item["host"],
-                                       self.item["invitation"]) != gap[:3])):
+        if not gap or (self.cover and gap != self.cover) or (self.item and not self.continuous(now)):
             self.stop(now)
             return
         if self.item and self.item["until"] <= now:
             if self.item["interval"] == "music":
-                self.stop(now)
+                self.finish(now)
             else:
-                record = self.item
-                key = record["ticket"]
-                track = self.track
-                path = self.audio / (track["digest"] + ".mp3")
-                with path.open("rb") as source:
-                    if hashlib.file_digest(source, "sha256").hexdigest() != track["digest"]:
-                        raise ValueError("Station track was replaced")
-                with self.db:
-                    self.db.execute("UPDATE intervals SET played=? WHERE ticket=?", (now, key))
-                self.item = {**record, "started": now, "until": now + track["seconds"], "interval": "music",
-                             "digest": track["digest"], "id": identity("air", self.j.mode, key, "interval")}
-                LOG.info("station original %s", track["title"])
-        if not self.item:
-            if gap[0]+SLOT-now > 15:
-                await self.announce(gap)
-        else:
+                self.play()
+                if not self.item:
+                    return
+        elif self.item:
             self.link.send(now, self.item)
+        if not self.item:
+            if gap.deadline - now > 15:
+                await self.announce(gap)
+            elif self.upcoming:
+                self.stop(now)
+            return
+        if (self.item["interval"] == "music" and self.upcoming is None
+                and self.item["until"] - now <= NOTICE_LEAD and gap.deadline - self.item["until"] > 15):
+            self.upcoming = asyncio.create_task(self.prepare(gap))
 
     async def run(self):
         self.link.send(time.time(), None)
@@ -161,7 +220,12 @@ class Intervals:
                     await asyncio.sleep(3)
                 await asyncio.sleep(.4)
         finally:
-            self.stop(time.time())
+            task = self.upcoming
+            try:
+                self.stop(time.time())
+            finally:
+                if task:
+                    await asyncio.gather(task, return_exceptions=True)
 
 
 async def run(args):

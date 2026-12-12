@@ -1211,8 +1211,8 @@ let get_or_compute_value_with_timeout ~preparation
     in
     (* One window for every attempt of this lookup: a retry after a released
        claim gets what is left of it, not a fresh one. *)
-    let deadline = Eio.Time.now clock +. timeout_sec in
-    let remaining () = Float.max 0. (deadline -. Eio.Time.now clock) in
+    let deadline = Monotonic_deadline.after ~seconds:timeout_sec in
+    let remaining () = Monotonic_deadline.remaining_seconds deadline in
     let within f = compute_under_timeout ~clock ~key ~timeout_sec:(remaining ()) f in
     let looked_up =
       if Eio_guard.is_ready () then

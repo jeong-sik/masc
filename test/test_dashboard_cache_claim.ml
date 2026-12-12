@@ -350,7 +350,8 @@ let test_old_failure_leaves_the_replacement () =
 ;;
 
 (* The first sleep spans both the caller's deadline and a cache invalidation.
-   The second owner still has its own independent compute window. *)
+   The caller's wall clock stands still while monotonic time passes. The
+   second owner still has its own independent compute window. *)
 let test_replacement_does_not_reopen_a_waiter_window () =
   with_pool ~domain_count:1 (fun ~sw ~clock ->
     let key = "claim-replaced-while-waiting" in
@@ -361,20 +362,23 @@ let test_replacement_does_not_reopen_a_waiter_window () =
     let module Wait_clock = struct
       type time = float
       type t = unit
-      let expired = ref false
-      let now () = if !expired then 1. else 0.
+      let parked = ref false
+      let now () = 0.
       let sleep_until () _ =
-        if !expired then fail "waiter polled the new epoch after its deadline";
-        expired := true;
+        if !parked then fail "waiter polled the new epoch after its deadline";
+        parked := true;
         Eio.Promise.await resume
     end in
     let waiter_clock = Eio.Resource.T ((), Eio.Time.Pi.clock (module Wait_clock)) in
     Time_compat.set_clock waiter_clock;
     Fun.protect ~finally:(fun () -> Time_compat.set_clock clock; finish ()) (fun () ->
-      let waiter = start_owner ~timeout_sec:1. ~sw ~clock:waiter_clock key
+      let timeout_sec = 0.1 in
+      let waiter = start_owner ~timeout_sec ~sw ~clock:waiter_clock key
           (fun () -> fail "the waiter computed") in
+      check bool "waiter observed the first epoch" true !(Wait_clock.parked);
       Dashboard_cache.invalidate key;
       let replacement = start_owner ~sw ~clock key (fun () -> `String "new") in
+      Eio.Time.sleep clock timeout_sec;
       Eio.Promise.resolve wake ();
       let answer = Eio.Promise.await_exn waiter in
       check string "deadline is still the waiter's" "waiter"

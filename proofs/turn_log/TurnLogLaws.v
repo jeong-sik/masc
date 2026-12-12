@@ -104,3 +104,314 @@ Theorem monotone_no_reset same point b n :
   replacement same point (Some (true,b)) n = false ->
   b <= n /\ point <= split_at false point b n <= n.
 Proof. rewrite same_history. unfold split_at. lia. Qed.
+
+(** One automaton for validation and writing. The open offset is the
+    identity of an Opened within this append-only log incarnation. *)
+Inductive phase :=
+| Blank
+| Between
+| In_turn (opened : nat) (reset : bool).
+
+Inductive row :=
+| Start
+| Admission (at_byte : nat)
+| End_turn (turn : nat) (has_own : bool)
+| Reset.
+
+Inductive fault :=
+| Missing_start
+| Duplicate_start
+| Duplicate_open (opened : nat)
+| Missing_open
+| Wrong_turn (opened closed : nat)
+| Claim_after_reset (opened : nat).
+
+Definition advance (p : phase) (r : row) : phase + fault :=
+  match p,r with
+  | Blank,Start => inl Between
+  | Blank,_ => inr Missing_start
+  | _,Start => inr Duplicate_start
+  | Between,Admission k => inl (In_turn k false)
+  | In_turn k _,Admission _ => inr (Duplicate_open k)
+  | Between,End_turn _ _ => inr Missing_open
+  | In_turn k reset,End_turn j own =>
+      if k =? j then
+        if reset && own then inr (Claim_after_reset k) else inl Between
+      else inr (Wrong_turn k j)
+  | Between,Reset => inl Between
+  | In_turn k _,Reset => inl (In_turn k true)
+  end.
+
+Inductive legal : phase -> row -> phase -> Prop :=
+| Begin_log : legal Blank Start Between
+| Admit_turn : forall k, legal Between (Admission k) (In_turn k false)
+| Close_turn : forall k reset own,
+    (reset = true -> own = false) ->
+    legal (In_turn k reset) (End_turn k own) Between
+| Reset_closed : legal Between Reset Between
+| Reset_open : forall k reset, legal (In_turn k reset) Reset (In_turn k true).
+
+Theorem order_exact p r p' :
+  advance p r = inl p' <-> legal p r p'.
+Proof.
+  split.
+  - destruct p as [| |k b], r as [|j|j o|]; cbn; try discriminate;
+      try (intros E; inversion E; constructor).
+    destruct (k =? j) eqn:E; [apply Nat.eqb_eq in E; subst|discriminate].
+    destruct b,o; intro H; inversion H; constructor; intuition discriminate.
+  - intro H. destruct H; cbn; try reflexivity.
+    rewrite Nat.eqb_refl. destruct reset,own; simpl; intuition discriminate.
+Qed.
+
+Theorem rejection_exact p r :
+  (exists f, advance p r = inr f) <-> ~exists q, legal p r q.
+Proof.
+  split.
+  - intros [f E] [q L]. apply order_exact in L. congruence.
+  - destruct (advance p r) as [q|f] eqn:E; [|eauto].
+    intro H. exfalso. apply H. exists q. now apply order_exact.
+Qed.
+
+Inductive writes : phase -> list row -> phase -> Prop :=
+| Kept : forall p, writes p [] p
+| Appended : forall p r q rs f,
+    legal p r q -> writes q rs f -> writes p (r::rs) f.
+
+Theorem every_prefix p rs tail q :
+  writes p (rs ++ tail) q ->
+  exists m, writes p rs m /\ writes m tail q.
+Proof.
+  revert p. induction rs as [|r rs IH]; cbn; intros p H.
+  - exists p. split; [constructor|assumption].
+  - inversion H; subst. destruct (IH _ H5) as [m [M E]].
+    exists m. split; [econstructor; eauto|exact E].
+Qed.
+
+Theorem only_written_order p rs q tail f :
+  writes p rs q -> writes q tail f -> writes p (rs ++ tail) f.
+Proof. intros H T. induction H; cbn; [exact T|econstructor; eauto]. Qed.
+
+Theorem no_open_lost k b rs q :
+  writes (In_turn k b) rs q ->
+  (forall own, ~ In (End_turn k own) rs) ->
+  exists b', q = In_turn k b'.
+Proof.
+  revert b. induction rs as [|r rs IH]; intros b H N; inversion H; subst; [eauto|].
+  match goal with H : legal _ _ _ |- _ => inversion H; subst end.
+  - exfalso. eapply N. now left.
+  - eapply IH; [eassumption|]. intros o I. apply (N o). now right.
+Qed.
+
+(** The writer decides on the tail of the file, without manufacturing
+    opening offsets. A finish carries the receipt of the actual append.
+    Materializing rows and offsets is left to the storage adapter. *)
+Inductive file (T : Type) :=
+| Empty
+| Written (pending : option T).
+Arguments Empty {T}.
+Arguments Written {T} _.
+
+Inductive event (Entry Change Outcome : Type) :=
+| Admit (e : Entry)
+| Finish (admitted : option nat) (reason : Outcome)
+| Process_start
+| Announce (c : Change).
+Arguments Admit {Entry Change Outcome} _.
+Arguments Finish {Entry Change Outcome} _ _.
+Arguments Process_start {Entry Change Outcome}.
+Arguments Announce {Entry Change Outcome} _.
+
+Inductive instruction (T Entry Change Outcome : Type) :=
+| Begin
+| Gap
+| Open (e : Entry)
+| Close (pending : T) (reason : Outcome)
+| Announced (c : Change).
+Arguments Begin {T Entry Change Outcome}.
+Arguments Gap {T Entry Change Outcome}.
+Arguments Open {T Entry Change Outcome} _.
+Arguments Close {T Entry Change Outcome} _ _.
+Arguments Announced {T Entry Change Outcome} _.
+
+Definition empty_file {T} (log : file T) :=
+  match log with Empty => true | Written _ => false end.
+
+Section Schedule.
+Context {T Entry Change Outcome : Type}.
+Variable offset : T -> nat.
+Variables missing exited : Outcome.
+
+Definition schedule (log : file T) (replaced : bool)
+    (act : event Entry Change Outcome) : list (instruction T Entry Change Outcome) :=
+  let pre := if replaced then [Gap] else [] in
+  match log,act with
+  | Empty,Admit e => [Begin; Open e]
+  | Empty,Process_start => [Begin]
+  | Empty,Announce c => [Begin; Announced c]
+  | Written None,Admit e => pre ++ [Open e]
+  | Written (Some t),Admit e => pre ++ [Close t missing; Open e]
+  | Written (Some t),Finish (Some k) why =>
+      if offset t =? k then pre ++ [Close t why] else []
+  | Written (Some t),Process_start => pre ++ [Close t exited]
+  | Written _,Announce c => pre ++ [Announced c]
+  | _,_ => []
+  end.
+
+Variable retired : T -> bool.
+Variable byte : nat.
+Variable names_own : T -> bool.
+
+Definition phase_of (log : file T) :=
+  match log with
+  | Empty => Blank
+  | Written None => Between
+  | Written (Some t) => In_turn (offset t) (retired t)
+  end.
+
+Definition row_of (gap : bool) (i : instruction T Entry Change Outcome) :=
+  match i with
+  | Begin => Start
+  | Gap | Announced _ => Reset
+  | Open _ => Admission byte
+  | Close t _ => End_turn (offset t) (negb (gap || retired t) && names_own t)
+  end.
+
+Definition output log gap act :=
+  map (row_of gap) (schedule log gap act).
+
+Theorem schedule_valid log gap act :
+  exists final, writes (phase_of log) (output log gap act) final.
+Proof.
+  destruct log as [|[t|]], act as [a|[k|] why| |c], gap;
+    unfold output; cbn;
+    try destruct (offset t =? k); cbn;
+    eexists; repeat (eapply Appended; [constructor|]); try constructor;
+    try (intros E; rewrite E; reflexivity).
+Qed.
+
+Theorem interrupted_append log gap act prefix rest :
+  output log gap act = prefix ++ rest ->
+  exists here, writes (phase_of log) prefix here.
+Proof.
+  intro H. destruct (schedule_valid log gap act) as [final W]. rewrite H in W.
+  destruct (every_prefix _ _ W) as [m [M _]]. eauto.
+Qed.
+
+Theorem opened_is_last log gap (e : Entry) :
+  exists front, schedule log gap (Admit e) = front ++ [Open e].
+Proof.
+  destruct log as [|[t|]],gap; cbn.
+  all: repeat match goal with
+       | |- exists _, ?x :: ?y :: ?z :: [] = _ => exists [x;y]
+       | |- exists _, ?x :: ?y :: [] = _ => exists [x]
+       | |- exists _, ?x :: [] = _ => exists []
+       end; reflexivity.
+Qed.
+
+Theorem only_recorded_finish log gap receipt why :
+  schedule log gap (Finish receipt why) <> [] <->
+    exists t, log = Written (Some t) /\ receipt = Some (offset t).
+Proof.
+  destruct log as [|[t|]], receipt as [k|]; cbn;
+    try (split; [congruence|intros [? [? ?]]; congruence]).
+  destruct (offset t =? k) eqn:E.
+  - apply Nat.eqb_eq in E. subst. split; [eauto|destruct gap; discriminate].
+  - apply Nat.eqb_neq in E. split; [congruence|].
+    intros [u [A B]]. inversion A; subst. congruence.
+Qed.
+
+Theorem recovery_closes_open t gap :
+  schedule (Written (Some t)) gap Process_start =
+    (if gap then [Gap] else []) ++ [Close t exited].
+Proof. reflexivity. Qed.
+
+Theorem admit_after_crash t gap e :
+  schedule (Written (Some t)) gap (Admit e) =
+    (if gap then [Gap] else []) ++ [Close t missing; Open e].
+Proof. reflexivity. Qed.
+
+Theorem reset_keeps_open t gap c :
+  writes (phase_of (Written (Some t))) (output (Written (Some t)) gap (Announce c))
+    (In_turn (offset t) true).
+Proof.
+  destruct gap; unfold output; cbn;
+    repeat (eapply Appended; [constructor|]); constructor.
+Qed.
+
+Theorem gap_precedes_write pending act :
+  schedule (Written pending) true act <> [] ->
+  schedule (Written pending) true act = Gap :: schedule (Written pending) false act.
+Proof.
+  destruct pending as [t|], act as [e|[k|] why| |c]; cbn;
+    try destruct (offset t =? k); congruence.
+Qed.
+
+Theorem store_start_safe log :
+  let lines := if empty_file log then [Start] else [] in
+  writes (phase_of log) lines (if empty_file log then Between else phase_of log).
+Proof. destruct log; cbn; [eapply Appended; constructor|constructor]. Qed.
+
+End Schedule.
+
+(** Independent projection reconstructed by the tail reader. It notices
+    the newest Opened or Closed, and any Reset since that Opened. *)
+Definition observe p r :=
+  match r with
+  | Start | End_turn _ _ => Between
+  | Admission k => In_turn k false
+  | Reset => match p with In_turn k _ => In_turn k true | _ => p end
+  end.
+
+Theorem read_back p rs q :
+  writes p rs q -> fold_left observe rs p = q.
+Proof.
+  intro W. induction W; cbn; [reflexivity|].
+  destruct H; exact IHW.
+Qed.
+
+Theorem unique_readback p rs q f :
+  writes p rs q -> writes p rs f -> q = f.
+Proof. intros W V. rewrite <- (read_back W). exact (read_back V). Qed.
+
+(** A planned append either lands, loses a suffix (including the
+    entire append), or is retried against a newly observed tail. *)
+Section History.
+Context {T Entry Change Outcome : Type}.
+Variable offset : T -> nat.
+Variables missing exited : Outcome.
+Variable retired : T -> bool.
+
+Inductive installed : list row -> Prop :=
+| No_file : installed []
+| Append_prefix : forall rs log gap (act : event Entry Change Outcome) byte own front lost,
+    installed rs ->
+    fold_left observe rs Blank = phase_of offset retired log ->
+    output offset missing exited retired byte own log gap act = front ++ lost ->
+    installed (rs ++ front)
+| Initialize_store : forall rs, installed rs ->
+    fold_left observe rs Blank = Blank ->
+    installed (rs ++ [Start]).
+
+Theorem written_order rs :
+  installed rs -> writes Blank rs (fold_left observe rs Blank).
+Proof.
+  intro I. induction I.
+  - constructor.
+  - rewrite H in IHI.
+    destruct (interrupted_append offset missing exited retired byte own log gap act front lost H0)
+      as [q P].
+    rewrite fold_left_app, H, (read_back P).
+    exact (only_written_order IHI P).
+  - rewrite H in IHI. rewrite fold_left_app, H. eapply only_written_order.
+    + exact IHI.
+    + eapply Appended; constructor.
+Qed.
+
+Theorem order_at_every_cut front rest :
+  installed (front ++ rest) ->
+  writes Blank front (fold_left observe front Blank).
+Proof.
+  intro H. destruct (every_prefix _ _ (written_order H)) as [m [P _]].
+  now rewrite (read_back P).
+Qed.
+End History.

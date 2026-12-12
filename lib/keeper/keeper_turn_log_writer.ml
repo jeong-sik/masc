@@ -73,66 +73,61 @@ let closed ~at ~covered ~(point : Log.mark) ~(now : Log.mark) ~(open_turn : Stor
   Ok (Log.Closed { turn = open_turn.opened; at; outcome; after = now; unattributed; own })
 ;;
 
-let plan ~at ~new_log_id ~(tail : Store.tail) ~(now : Log.mark) ~covered event =
-  let opened ~turn_ref ~runtime ~task ~stimuli =
-    Log.Opened { at; turn_ref; runtime; task; stimuli; baseline = now }
-  in
-  let announced ~cause ~after closed_before =
-    Log.Reset { at; cause = Announced cause; before = now; after = after now; closed_before }
-  in
+let file (tail : Store.tail) =
   match tail with
-  | Nothing_written ->
-    let started = Log.Log_started { id = new_log_id; at; mark = now } in
-    (match event with
-     | Admit { turn_ref; runtime; task; stimuli } ->
-       Ok [ started; opened ~turn_ref ~runtime ~task ~stimuli ]
-     | Process_start -> Ok [ started ]
-     | Reset { cause; after } -> Ok [ started; announced ~cause ~after [] ]
-     | Finish { admitted = Recorded { opened = (_ : int) } | Not_recorded; ending = (_ : ending) }
-       -> Ok [])
-  | Written { point; open_turn; rows_end = (_ : int); last = (_ : Log.line) } ->
-    let replaced =
-      Laws.replacement (String.equal point.trace now.trace) point.closed_messages
-        (opening ~trace:now.trace open_turn) now.closed_messages
-    in
-    (* The reset goes in front of this event's own line, in the same append. *)
-    let reset, point =
-      if replaced
-      then (
-        let after = replaced_start ~point ~trace:now.trace in
-        ( [ Log.Reset { at; cause = Unannounced; before = point; after; closed_before = [] } ]
-        , after ))
-      else [], point
-    in
-    let close (open_turn : Store.open_turn) outcome =
-      let* line =
-        closed ~at ~covered ~point ~now ~open_turn
-          ~reset_since:(open_turn.reset_since || replaced)
-          outcome
+  | Nothing_written -> Laws.Empty
+  | Written { open_turn; _ } -> Written open_turn
+;;
+
+let plan ~at ~new_log_id ~(tail : Store.tail) ~(now : Log.mark) ~covered event =
+  let before, replaced =
+    match tail with
+    | Nothing_written -> now, false
+    | Written { point; open_turn; _ } ->
+      ( point
+      , Laws.replacement (String.equal point.trace now.trace) point.closed_messages
+          (opening ~trace:now.trace open_turn) now.closed_messages )
+  in
+  let point = if replaced then replaced_start ~point:before ~trace:now.trace else before in
+  let action =
+    match event with
+    | Admit { turn_ref; runtime; task; stimuli } ->
+      Laws.Admit (Log.Opened { at; turn_ref; runtime; task; stimuli; baseline = now })
+    | Finish { admitted; ending } ->
+      let opened = match admitted with Recorded { opened } -> Some opened | Not_recorded -> None in
+      Finish (opened, outcome_of_ending ending)
+    | Process_start -> Process_start
+    | Reset { cause; after } -> Announce (cause, after)
+  in
+  let line = function
+    | Laws.Begin -> Ok (Log.Log_started { id = new_log_id; at; mark = now })
+    | Gap ->
+      Ok (Log.Reset { at; cause = Unannounced; before; after = point; closed_before = [] })
+    | Open row -> Ok row
+    | Close ((open_turn : Store.open_turn), outcome) ->
+      closed ~at ~covered ~point ~now ~open_turn
+        ~reset_since:(open_turn.reset_since || replaced)
+        outcome
+    | Announced (cause, after) ->
+      let* closed_before =
+        match tail with
+        | Nothing_written -> Ok []
+        | Written _ ->
+          Marks.slices covered ~from:point.closed_messages ~through:now.closed_messages
       in
-      Ok (reset @ [ line ])
-    in
-    (match event, open_turn with
-     | Admit { turn_ref; runtime; task; stimuli }, None ->
-       Ok (reset @ [ opened ~turn_ref ~runtime ~task ~stimuli ])
-     | Admit { turn_ref; runtime; task; stimuli }, Some open_turn ->
-       let* lines = close open_turn Close_missing in
-       Ok (lines @ [ opened ~turn_ref ~runtime ~task ~stimuli ])
-     | Finish { admitted = Recorded { opened }; ending }, Some open_turn ->
-       (* Another writer closed this turn already, and the open one is not
-          this turn's to close. *)
-       if Int.equal open_turn.opened opened
-       then close open_turn (outcome_of_ending ending)
-       else Ok []
-     | Finish { admitted = Not_recorded; ending = (_ : ending) }, Some (_ : Store.open_turn)
-     | Finish { admitted = Recorded _ | Not_recorded; ending = (_ : ending) }, None -> Ok []
-     | Process_start, Some open_turn -> close open_turn Process_exited
-     | Process_start, None -> Ok []
-     | Reset { cause; after }, (Some (_ : Store.open_turn) | None) ->
-       let* closed_before =
-         Marks.slices covered ~from:point.closed_messages ~through:now.closed_messages
-       in
-       Ok (reset @ [ announced ~cause ~after closed_before ]))
+      Ok (Log.Reset { at; cause = Announced cause; before = now; after = after now; closed_before })
+  in
+  (* Materialize every range before offering any part to the append. *)
+  let rec lines = function
+    | [] -> Ok []
+    | instruction :: rest ->
+      let* row = line instruction in
+      let* rows = lines rest in
+      Ok (row :: rows)
+  in
+  Laws.schedule (fun (turn : Store.open_turn) -> turn.opened) Log.Close_missing Log.Process_exited
+    (file tail) replaced action
+  |> lines
 ;;
 
 type named =
@@ -159,9 +154,9 @@ let drop ~at ~new_log_id ~(tail : Store.tail) ~(now : Log.mark) ~after =
 ;;
 
 let start ~at ~new_log_id ~(tail : Store.tail) ~now =
-  match tail with
-  | Written _ -> Ok []
-  | Nothing_written ->
+  if Laws.empty_file (file tail)
+  then (
     let* mark = now () in
-    Ok [ Log.Log_started { id = new_log_id; at; mark } ]
+    Ok [ Log.Log_started { id = new_log_id; at; mark } ])
+  else Ok []
 ;;

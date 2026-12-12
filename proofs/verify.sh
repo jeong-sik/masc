@@ -65,7 +65,7 @@ SUITES=(
   "proofs/turn_fsm|MascTurnFsm|TurnFsmLaws.v|turn_fsm_laws|lib/turn_fsm|15"
   "proofs/receipt_wait_state|MascReceiptWaitState|ReceiptWaitStateLaws.v|keeper_receipt_wait_state_laws|lib/keeper_chat_operations|42"
   "proofs/keeper_state_machine|MascKeeperStateMachine|KeeperStateMachineLaws.v|keeper_state_machine_laws|lib/keeper_registry|13"
-  "proofs/turn_log|MascTurnLog|TurnLogLaws.v|keeper_turn_log_laws|lib/keeper|14"
+  "proofs/turn_log|MascTurnLog|TurnLogLaws.v|keeper_turn_log_laws|lib/keeper|32"
   "proofs/turn_phase|MascTurnPhase|TurnPhaseLaws.v|keeper_turn_phase_laws|lib/keeper_registry|15"
   "proofs/chat_operation_reducer|MascChatOperationReducer|ChatOperationReducerLaws.v|keeper_chat_operation_reducer_laws|lib/keeper_chat_operations|17"
   "proofs/keeper_heartbeat|MascKeeperHeartbeat|KeeperHeartbeatLaws.v|keeper_heartbeat_laws|lib/keeper_heartbeat_laws|19"

@@ -303,6 +303,44 @@ let test_ranges () =
        (finish (Recorded { opened = 40 })))
 ;;
 
+(* A lost suffix after a reset or after the close must remain a valid
+   starting point. Only the final Opened would issue the new receipt. *)
+let test_interrupted_readmission () =
+  let old = mark 12 in
+  let now = mark 9 in
+  let tail = written ~open_turn:(open_at 40 old) (mark 5) in
+  let gap, close, opened =
+    match Writer.plan ~at:1.0 ~new_log_id:log_id ~tail ~now ~covered:nine admit with
+    | Ok [ (Log.Reset { cause = Unannounced; _ } as gap)
+         ; (Closed { turn = 40; outcome = Close_missing; own = []; _ } as close)
+         ; (Opened _ as opened) ] -> gap, close, opened
+    | Ok _ | Error _ -> fail "expected a reset, a missing close and a fresh opening"
+  in
+  let step position offset row =
+    match Log.step position ~offset row with
+    | Ok position -> position
+    | Error error -> fail (Log.order_error_to_string error)
+  in
+  let position = step (Turn_open { opened = 40; reset_since = false }) 80 gap in
+  let after_gap = written ~open_turn:(open_at ~reset_since:true 40 old) (mark 0) in
+  let start tail =
+    Writer.start ~at:2.0 ~new_log_id:log_id ~tail ~now:(fun () -> fail "store read")
+  in
+  check bool "store start leaves the open turn alone" true (start after_gap = Ok []);
+  check string "process start closes it exactly once"
+    "closed 40 process_exited to a:9/chat 0 before [a+0:3 b+0:2 c+0:4] own []"
+    (plan_text ~tail:after_gap ~now Process_start);
+  let position = step position 120 close in
+  check string "process start after the close leaves no second line" "nothing"
+    (plan_text ~tail:(written now) ~now Process_start);
+  let position = step position 160 opened in
+  check bool "only the new receipt can close this turn" true
+    (position = Log.Turn_open { opened = 160; reset_since = false });
+  check string "the old receipt is stale even on a replaced head" "nothing"
+    (plan_text ~tail:(written ~open_turn:(open_at 160 now) now)
+       ~now:(mark ~trace:"b" 9) (finish (Recorded { opened = 40 })))
+;;
+
 (* {1 The model} *)
 
 type message =
@@ -881,6 +919,7 @@ let () =
         ; test_case "a reset inside the turn" `Quick test_reset_inside_the_turn
         ; test_case "an announced reset" `Quick test_announced_reset
         ; test_case "what the log has named" `Quick test_named
+        ; test_case "restart from a prefix" `Quick test_interrupted_readmission
         ; test_case "a drop" `Quick test_drop
         ; test_case "ranges" `Quick test_ranges
         ] )

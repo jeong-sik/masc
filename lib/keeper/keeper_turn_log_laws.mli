@@ -1,7 +1,11 @@
 
 val negb : bool -> bool
 
+type ('a, 'b) sum =
+| Inl of 'a
+| Inr of 'b
 
+val app : 'a1 list -> 'a1 list -> 'a1 list
 
 module Nat :
  sig
@@ -14,3 +18,47 @@ val replacement : bool -> int -> witness -> int -> bool
 val named_below : bool -> int -> witness -> int -> int
 
 val split_at : bool -> int -> int -> int -> int
+
+type phase =
+| Blank
+| Between
+| In_turn of int * bool
+
+type row =
+| Start
+| Admission of int
+| End_turn of int * bool
+| Reset
+
+type fault =
+| Missing_start
+| Duplicate_start
+| Duplicate_open of int
+| Missing_open
+| Wrong_turn of int * int
+| Claim_after_reset of int
+
+val advance : phase -> row -> (phase, fault) sum
+
+type 't file =
+| Empty
+| Written of 't option
+
+type ('entry, 'change, 'outcome) event =
+| Admit of 'entry
+| Finish of int option * 'outcome
+| Process_start
+| Announce of 'change
+
+type ('t, 'entry, 'change, 'outcome) instruction =
+| Begin
+| Gap
+| Open of 'entry
+| Close of 't * 'outcome
+| Announced of 'change
+
+val empty_file : 'a1 file -> bool
+
+val schedule :
+  ('a1 -> int) -> 'a4 -> 'a4 -> 'a1 file -> bool -> ('a2, 'a3, 'a4) event ->
+  ('a1, 'a2, 'a3, 'a4) instruction list

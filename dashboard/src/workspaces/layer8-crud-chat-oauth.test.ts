@@ -1227,7 +1227,10 @@ candidates = ["safe.model"]
     expect(settled).not.toHaveBeenCalled()
   })
 
-  it('keeps a newer login running when an older attempt finishes cancelling', async () => {
+  it.each([202, 409])('keeps a newer login and its draft when an older cancel and input (%s) settle', async (status) => {
+    let finishInput!: () => void
+    const pendingInput = new Promise<void>((resolve) => { finishInput = resolve })
+    const inputs = vi.fn()
     let finishCancellation!: () => void
     const pendingCancellation = new Promise<void>((resolve) => { finishCancellation = resolve })
     const cancels = vi.fn()
@@ -1258,11 +1261,16 @@ candidates = ["safe.model"]
         }
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(new TextEncoder().encode(`event: started\ndata: ${JSON.stringify(receipt)}\n\n`))
+            controller.enqueue(new TextEncoder().encode(`event: started\ndata: ${JSON.stringify(receipt)}\n\nevent: input_ready\ndata: {}\n\n`))
             signal.addEventListener('abort', () => controller.close(), { once: true })
           },
         })
         return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url === '/api/v1/setup/host-accounts/login/login-1/input') {
+        inputs()
+        await pendingInput
+        return jsonResponse(status === 202 ? { accepted: true } : { message: 'old input rejected' }, status)
       }
       if (url === '/api/v1/setup/host-accounts/login/login-1/cancel') {
         cancels()
@@ -1282,14 +1290,28 @@ candidates = ["safe.model"]
     })
     button('CLI OAuth')!.click()
     await vi.waitFor(() => expect(panel()).toContain('login-1'))
+    const response = () => container.querySelector<HTMLInputElement>('input[aria-label="CLI 로그인 응답 입력"]')
+    const typeResponse = async (text: string) => {
+      const input = response()!
+      input.value = text
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await flushUi()
+    }
+    await typeResponse('first')
+    button('응답 전송')!.click()
+    await vi.waitFor(() => expect(inputs).toHaveBeenCalledOnce())
     button('로그인 취소')!.click()
     await vi.waitFor(() => expect(cancels).toHaveBeenCalledOnce())
     button('CLI OAuth')!.click()
     await vi.waitFor(() => expect(panel()).toContain('login-2'))
+    await typeResponse('new draft')
     finishCancellation()
+    finishInput()
     await flushUi()
     expect(streams[1]?.aborted).toBe(false)
     expect(panel()).toContain('running')
+    expect(response()?.value).toBe('new draft')
+    expect(container.textContent).not.toContain('CLI 입력 전송 실패')
   })
 
   it.each(['complete', 'disconnect'] as const)('keeps the latest login receipt when the stream ends with %s', async (streamEnd) => {

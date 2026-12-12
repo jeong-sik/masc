@@ -191,26 +191,27 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
   }
 
   const sendInput = async (input: { kind: 'text'; text: string } | { kind: 'key'; key: 'enter' }, failure: string) => {
-    if (!receipt?.loginId) return false
-    if (!optionsRef.current.allowed(authSession.peek())) return false
+    const owner = streamRef.current
+    if (!owner || owner.signal.aborted || !receipt?.loginId || busy === 'login-input') return
+    if (!optionsRef.current.allowed(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     setBusy('login-input')
     const res = await sendSetupLoginInput(receipt.loginId, input, scope)
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return false
+    if (!mountedRef.current || !isEpochCurrent(startEpoch) || streamRef.current !== owner || owner.signal.aborted) return
     setBusy(null)
     if (!res.ok) {
       optionsRef.current.onFailure(`${failure}: ${res.error.message}`)
-      return false
+      return
     }
+    if (input.kind === 'text') setInputText((current) => current === inputText ? '' : current)
     setReceipt((cur) => (cur ? { ...cur, inputReady: false } : cur))
-    return true
   }
 
   const submitInput = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     const text = inputText.trim()
     if (!text) return
-    if (await sendInput({ kind: 'text', text }, 'CLI 입력 전송 실패')) setInputText('')
+    await sendInput({ kind: 'text', text }, 'CLI 입력 전송 실패')
   }
 
   const sendEnter = async () => {
@@ -227,6 +228,8 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || streamRef.current !== owner) return
     owner?.abort('cancelled')
     cancelReceiptRead()
+    setBusy(null)
+    setInputText('')
     setReceipt((cur) => (cur ? { ...cur, status: 'cancelled', streaming: false, inputReady: false } : cur))
   }
 
@@ -255,6 +258,9 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
 
   const dismiss = () => {
     streamRef.current?.abort('dismissed')
+    cancelReceiptRead()
+    setBusy(null)
+    setInputText('')
     setReceipt(null)
   }
 

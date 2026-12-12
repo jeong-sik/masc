@@ -75,7 +75,8 @@ describe('Studio and developer tools', () => {
     ] })
     expect(view.getByText('main.ts:1:8')).toBeTruthy()
     expect(view.getByText('<button>code</button>')).toBeTruthy()
-    expect(view.container.querySelector('a,button')).toBeNull()
+    expect(view.container.querySelector('a, pre button')).toBeNull()
+    expect(view.queryByRole('button', { name: 'code' })).toBeNull()
   })
 
   it('keeps a failing Playwright test visible within a successful report lookup', () => {

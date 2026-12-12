@@ -19,15 +19,19 @@ type error =
   | Invalid_config
   | Registry_unavailable
   | Change_unconfirmed
+  | Registration_changed
+  | Keeper_changed
   | Folder_unavailable
   | Denied
 
 let error_message = function
   | Invalid_name -> "Use a lowercase storage name with letters, digits, dots, underscores or hyphens."
-  | Invalid_grants -> "Give at least one Keeper access. Specify each Keeper once."
+  | Invalid_grants -> "Specify each Keeper and identity once."
   | Invalid_config -> "Invalid storage declaration. Check the folder and Keeper grants on the host."
   | Registry_unavailable -> "Cannot access the private storage registry. Check the workspace owner and permissions."
   | Change_unconfirmed -> "Storage may have changed. Check 'masc storage list' in this workspace before retrying."
+  | Registration_changed -> "The registration changed. Refresh the folder before editing it."
+  | Keeper_changed -> "Check the current Keeper identity. Revoke a previous Keeper's grant before assigning a replacement."
   | Folder_unavailable -> "Use a service-owned directory outside MASC state and configuration, without group or other write access. Register it again if it was replaced or remounted."
   | Denied -> "This Keeper does not have the requested storage access."
 ;;
@@ -42,8 +46,7 @@ let validate_name name =
 
 let validate_grants grants =
   let distinct compare = List.length (List.sort_uniq compare grants) = List.length grants in
-  if grants <> []
-     && distinct (fun a b -> Name.compare a.keeper b.keeper)
+  if distinct (fun a b -> Name.compare a.keeper b.keeper)
      && distinct (fun a b -> Uid.compare a.uid b.uid)
   then Ok ()
   else Error Invalid_grants
@@ -62,9 +65,17 @@ let render {path; device; inode; grants; name = _} =
        [ "path", TomlString path
        ; "device", TomlInteger device
        ; "inode", TomlInteger inode
-       ; "grant", TomlTableArray (List.map grant grants)
+       ; "grant", (match grants with
+                   | [] -> TomlArray []
+                   | _ :: _ -> TomlTableArray (List.map grant grants))
        ])
 ;;
+
+let revision name contents =
+  Agent_core_sha256.(to_hex (digest_string (name ^ "\000" ^ contents)))
+;;
+
+let keeper_revision keeper uid = revision (Name.to_string keeper) (Uid.to_string uid)
 
 let parse ~name content =
   let checked value = Result.map_error (fun _ -> Invalid_config) value in
@@ -148,12 +159,14 @@ let with_registry ~base_path ~create ~absent run =
   with Unix.Unix_error _ | Sys_error _ -> Error Registry_unavailable
 ;;
 
-let load ~root ~registry name =
+let load ?(missing = Denied) ~root ~registry name =
   let* () = validate_name name in
   match Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ())
           ~single_link:true ~ownership_root:root (file registry name) with
-  | Ok (Some record) -> parse ~name record.content
-  | Ok None -> Error Denied
+  | Ok (Some record) ->
+      let* folder = parse ~name record.content in
+      Ok (folder, record.content)
+  | Ok None -> Error missing
   | Error _ -> Error Registry_unavailable
 ;;
 
@@ -178,10 +191,44 @@ let rec selected_path path =
   else Filename.concat parent leaf
 ;;
 
+(* Lock a stable sidecar. Atomic replacement changes the declaration's
+   inode, so locking that inode would let a second writer through. *)
+let with_writer registry f =
+  let lock_path = Filename.concat registry ".registrations.lock" in
+  let* () = match Unix.lstat lock_path with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+    | stat when stat.st_kind = Unix.S_REG && stat.st_uid = Unix.geteuid () && stat.st_nlink = 1 -> Ok ()
+    | _ -> Error Registry_unavailable
+  in
+  match File_lock_eio.with_durable_lock_observed ~lock_path f with
+  | Lock_not_acquired _ -> Error Registry_unavailable
+  | Body_completed { value; release_error = None } -> value
+  | Body_completed { value = Error reason; release_error = Some _ } -> Error reason
+  | Body_completed { value = Ok (); release_error = Some _ } -> Error Change_unconfirmed
+;;
+
+let save ~root ~registry (folder : folder) =
+  let name = folder.name in
+  let* () = validate_grants folder.grants in
+  (* The revision hashes the exact bytes read under the registry lock.
+     Stamp each publication, including a re-registration of the same path
+     or a return to the old grants. The stamp is not a permission field. *)
+  let data = "# write " ^ Random_id.uuid_v7 () ^ "\n" ^ render folder in
+  let* parsed = parse ~name data in
+  if parsed <> folder then Error Invalid_config else
+  match Fs_compat.save_file_atomic_strict_staged (file registry name) data with
+  | Error { stage = Before_rename; _ } -> Error Registry_unavailable
+  | Error { stage = After_rename; _ } -> Error Change_unconfirmed
+  | Ok () ->
+      (match load ~root ~registry name with
+       | Ok (_, saved) when String.equal saved data -> Ok ()
+       | Ok _ | Error _ -> Error Change_unconfirmed)
+;;
+
 let set ~base_path ~name ~path ~grants =
   let* () = validate_name name in
-  let* () = validate_grants grants in
   with_registry ~base_path ~create:true ~absent:(Error Registry_unavailable) @@ fun ~root ~registry ~config ->
+  with_writer registry @@ fun () ->
   let* path, device, inode =
     try
       let observed = Unix.lstat (selected_path path) in
@@ -190,22 +237,13 @@ let set ~base_path ~name ~path ~grants =
     with Unix.Unix_error _ -> Error Folder_unavailable
   in
   let* _ = check_directory ~root ~config ~device ~inode path in
-  let folder = { name; path; device; inode; grants } in
-  let data = render folder in
-  let* parsed = parse ~name data in
-  if parsed <> folder then Error Invalid_config else
-  match Fs_compat.save_file_atomic_strict_staged (file registry name) data with
-  | Error { stage = Before_rename; _ } -> Error Registry_unavailable
-  | Error { stage = After_rename; _ } -> Error Change_unconfirmed
-  | Ok () ->
-      (match load ~root ~registry name with
-       | Ok saved when saved = folder -> Ok ()
-       | Ok _ | Error _ -> Error Change_unconfirmed)
+  save ~root ~registry { name; path; device; inode; grants }
 ;;
 
 let remove ~base_path ~name =
   let* () = validate_name name in
   with_registry ~base_path ~create:false ~absent:(Ok ()) @@ fun ~root:_ ~registry ~config:_ ->
+  with_writer registry @@ fun () ->
   (try Unix.unlink (file registry name) with Unix.Unix_error (Unix.ENOENT, _, _) -> ());
   try Keeper_fs_durable_directory.fsync_directory registry; Ok ()
   with Unix.Unix_error _ -> Error Change_unconfirmed
@@ -219,15 +257,15 @@ let map_folders ~base_path project =
         (match Filename.chop_suffix_opt ~suffix:".toml" leaf with
          | None -> collect acc rest
          | Some name ->
-             let* folder = load ~root ~registry name in
-             collect (project ~root ~config folder :: acc) rest)
+             let* folder, data = load ~root ~registry name in
+             collect (project ~root ~config ~data folder :: acc) rest)
   in
   let* names = Fs_compat.read_owned_directory ~owner_uid:(Unix.geteuid ()) ~ownership_root:root registry
                |> Result.map_error (fun _ -> Registry_unavailable) in
   collect [] (List.sort String.compare names)
 ;;
 
-let list ~base_path = map_folders ~base_path (fun ~root:_ ~config:_ folder -> folder)
+let list ~base_path = map_folders ~base_path (fun ~root:_ ~config:_ ~data:_ folder -> folder)
 
 let access_for ~keeper ~uid folder =
   List.find_map (fun (grant : grant) ->
@@ -246,13 +284,13 @@ type binding = { directory : string; registry : string; stat : Unix.stats; acces
 let resolve ~base_path ~keeper ~uid ~name =
   let* () = validate_name name in
   with_registry ~base_path ~create:false ~absent:(Error Denied) @@ fun ~root ~registry ~config ->
-  let* folder = load ~root ~registry name in
+  let* folder, _ = load ~root ~registry name in
   let* access = access_for ~keeper ~uid folder |> Option.to_result ~none:Denied in
   let* stat = check_directory ~root ~config ~device:folder.device ~inode:folder.inode folder.path in
   Ok {directory = folder.path; registry; stat; access}
 ;;
 
-let current_uid ~base_path keeper =
+let read_uid ~base_path ~eligible keeper =
   let keeper_name = Name.to_string keeper in
   let ownership_root = Common.masc_dir_from_base_path ~base_path in
   let metadata =
@@ -260,8 +298,74 @@ let current_uid ~base_path keeper =
       (Keeper_runtime_root_entry.keeper_basename ~keeper_name Keeper_runtime_root_entry.Metadata)
   in
   match Keeper_meta_store.read_meta_file_path_read_only ~ownership_root metadata with
-  | Ok (Some { name; keeper_id; _ }) when String.equal name keeper_name -> keeper_id
+  | Ok (Some meta) when String.equal meta.name keeper_name && eligible meta -> meta.keeper_id
   | Ok (Some _ | None) | Error _ -> None
+;;
+
+let current_uid ~base_path = read_uid ~base_path ~eligible:(Fun.const true)
+
+(* Dashboard writes run in the server, which has the Keeper admissions and
+   tool gate. The standalone CLI has no running server's account state. *)
+let assignable_uid ~base_path =
+  let eligible (meta : Keeper_meta_contract.keeper_meta) =
+    match Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+            ~base_path meta.name with
+    | Error _ -> false
+    | Ok profile ->
+        let denied = Keeper_tool_deny.matches ~lane_addon:false
+            ~name:Keeper_runtime_schemas_toml.peer_artifact.name in
+        not (List.exists denied profile.tool_deny)
+        && (match Keeper_meta_contract.effective_meta_of_profile_defaults profile meta with
+            | Ok effective -> Keeper_meta_contract.effective_masc_tools_enabled effective
+            | Error _ -> false)
+  in
+  read_uid ~base_path ~eligible
+;;
+
+let candidates ~base_path ~reads_keeper =
+  Systhread_host.run ~label:__FUNCTION__ @@ fun () ->
+  let* names = Keeper_meta_store.persisted_keeper_names_in_base_path_read_only_result ~base_path
+    |> Result.map_error (fun _ -> Registry_unavailable) in
+  Ok (List.filter_map (fun raw ->
+    match Name.of_string raw with
+    | Ok keeper when reads_keeper raw ->
+        Option.map (fun uid -> keeper, keeper_revision keeper uid) (assignable_uid ~base_path keeper)
+    | Ok _ | Error _ -> None) names)
+;;
+
+type change =
+  | Grant of { access : access; keeper_revision : string }
+  | Revoke
+
+let change_grant ~base_path ~name ~expected_revision ~reads_keeper ~keeper change =
+  let* () = validate_name name in
+  with_registry ~base_path ~create:false ~absent:(Error Registration_changed)
+  @@ fun ~root ~registry ~config ->
+  with_writer registry @@ fun () ->
+  let* folder, data = load ~missing:Registration_changed ~root ~registry name in
+  if not (String.equal (revision name data) expected_revision)
+  then Error Registration_changed
+  else
+    let target g = Name.equal g.keeper keeper in
+    let previous = List.find_opt target folder.grants in
+    let* grants = match change with
+      | Revoke ->
+          if Option.is_none previous then Error Registration_changed
+          else Ok (List.filter (fun g -> not (target g)) folder.grants)
+      | Grant {access; keeper_revision = expected} ->
+          let* () = if reads_keeper (Name.to_string keeper) then Ok () else Error Denied in
+          let* uid = assignable_uid ~base_path keeper |> Option.to_result ~none:Keeper_changed in
+          if not (String.equal (keeper_revision keeper uid) expected)
+             || Option.exists (fun g -> not (Uid.equal g.uid uid)) previous
+          then Error Keeper_changed
+          else
+            let* _ = check_directory ~root ~config ~device:folder.device ~inode:folder.inode folder.path in
+            let next = {keeper; uid; access} in
+            Ok (match previous with
+              | None -> folder.grants @ [next]
+              | Some _ -> List.map (fun g -> if target g then next else g) folder.grants)
+    in
+    save ~root ~registry {folder with grants}
 ;;
 
 type identity = Current | Replaced | Unverified
@@ -269,6 +373,7 @@ type identity = Current | Replaced | Unverified
 type inspection =
   { name : string
   ; path : string
+  ; revision : string
   ; directory_verified : bool
   ; checked_grants : (grant * identity) list
   }
@@ -292,10 +397,10 @@ let inspect ~base_path ~reads_keeper =
     in
     grant, identity
   in
-  map_folders ~base_path @@ fun ~root ~config folder ->
+  map_folders ~base_path @@ fun ~root ~config ~data folder ->
   let directory_verified =
     Result.is_ok (check_directory ~root ~config ~device:folder.device ~inode:folder.inode folder.path)
   in
-  { name = folder.name; path = folder.path; directory_verified
+  { name = folder.name; path = folder.path; revision = revision folder.name data; directory_verified
   ; checked_grants = List.map check folder.grants }
 ;;

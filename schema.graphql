@@ -1434,6 +1434,7 @@ type Mutation {
   deleteKeeperGroup(id: String!): DeleteKeeperGroupResult!
   setKeeperGroup(groupId: String, keeperName: String!): SetKeeperGroupResult!
   generateLaneCover(archetype: PatchbayLaneArchetype, title: String!, topic: String): GenerateLaneCoverResult!
+  changeSharedStorageGrant(action: SharedStorageGrantAction!, expectedRevision: String!, keeperName: String!, keeperRevision: String, storage: String!): SharedStorageGrantOutcome!
 }
 
 interface Node {
@@ -2530,6 +2531,7 @@ type Query {
   keeperIdentityConnections(keepers: [String!]!): [KeeperIdentityConnections!]!
   keeperAddonSubscriptions: [KeeperAddonSubscription!]!
   sharedStorage: [SharedStorageFolder!]!
+  sharedStorageCandidates: [SharedStorageCandidate!]!
   patchbayQueuedWakes: PatchbayQueuedWakesResult!
 }
 
@@ -3025,9 +3027,15 @@ enum SharedStorageAccess {
   READ_WRITE
 }
 
+type SharedStorageCandidate {
+  keeperName: String!
+  keeperRevision: String!
+}
+
 type SharedStorageFolder {
   name: String!
   path: String!
+  revision: String!
   directoryVerified: Boolean!
   grants: [SharedStorageGrant!]!
 }
@@ -3036,6 +3044,20 @@ type SharedStorageGrant {
   keeperName: String!
   access: SharedStorageAccess!
   identity: SharedStorageIdentity!
+}
+
+enum SharedStorageGrantAction {
+  ALLOW_READ
+  ALLOW_READ_WRITE
+  REVOKE
+}
+
+enum SharedStorageGrantOutcome {
+  SAVED
+  REGISTRATION_CHANGED
+  KEEPER_CHANGED
+  DIRECTORY_UNAVAILABLE
+  UNCONFIRMED
 }
 
 enum SharedStorageIdentity {

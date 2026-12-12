@@ -11,6 +11,12 @@ let with_workspace f () =
   Fs_compat.set_fs fs;
   let base_path = Unix.realpath (Filename.temp_dir "masc-shared-query-" "") in
   Fun.protect ~finally:(fun () -> Eio.Path.rmtree Eio.Path.(fs / base_path)) @@ fun () ->
+  let previous = Sys.getenv_opt "MASC_CONFIG_DIR" in
+  Fun.protect ~finally:(fun () ->
+    match previous with
+    | Some dir -> Unix.putenv "MASC_CONFIG_DIR" dir
+    | None -> Unix.unsetenv "MASC_CONFIG_DIR") @@ fun () ->
+  Unix.putenv "MASC_CONFIG_DIR" (Filename.concat base_path ".masc/config");
   Unix.mkdir (Common.masc_dir_from_base_path ~base_path) 0o700;
   let config = Masc.Workspace.default_config base_path in
   let query ?(caller = Masc_test_deps.operator_caller ()) ?reads_keeper () =
@@ -28,13 +34,19 @@ let grant name access =
           ; uid = Uid.generate (); access }
 ;;
 
-let persist ~base_path (grant : Storage.grant) =
+let persist ?(enabled = true) ?(deny_transfer = false) ~base_path (grant : Storage.grant) =
   let keeper_name = Keeper_id.Keeper_name.to_string grant.keeper in
   let dir = Common.keepers_runtime_dir_of_base ~base_path in
   Fs_compat.mkdir_p dir;
   let meta = Result.get_ok (Masc_test_deps.meta_of_json_fixture
       (`Assoc ["name", `String keeper_name])) in
   let meta = {meta with keeper_id = Some grant.uid} in
+  let profiles = Filename.concat base_path ".masc/config/keepers" in
+  Fs_compat.mkdir_p profiles;
+  Fs_compat.save_file (Filename.concat profiles (keeper_name ^ ".toml"))
+    (Printf.sprintf
+       "[keeper]\nname = %S\ninstructions = \"Shared storage test\"\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n[keeper.tools]\nmasc_enabled = %b\ndeny = [%s]\n"
+       keeper_name enabled (if deny_transfer then "\"keeper_artifact_transfer\"" else ""));
   let leaf = Keeper_runtime_root_entry.keeper_basename ~keeper_name Keeper_runtime_root_entry.Metadata in
   Fs_compat.save_file (Filename.concat dir leaf)
     (Yojson.Safe.to_string (Masc.Keeper_meta_json.meta_to_json meta))
@@ -105,11 +117,165 @@ let test_failure ~base_path (query : query) =
     (Json.member "data" response = `Null && Json.to_list (Json.member "errors" response) <> [])
 ;;
 
+let run ~base_path ?(caller = Masc_test_deps.operator_caller ())
+    ?(reads_keeper = Fun.const true) ?(allow_mutations = true) ?variables_json query =
+  let config = Masc.Workspace.default_config base_path in
+  let response = Masc.Graphql_api.handle_query ~config ~caller ~reads_keeper
+      ~allow_mutations ?variables_json ~query () in
+  Yojson.Safe.from_string response.body
+;;
+
+let revision ~base_path =
+  match rows (run ~base_path "{ sharedStorage { revision } }") with
+  | [row] -> Json.member "revision" row |> Json.to_string
+  | _ -> Alcotest.fail "expected a single storage revision"
+;;
+
+let candidates ~base_path ?reads_keeper () =
+  run ~base_path ?reads_keeper "{ sharedStorageCandidates { keeperName keeperRevision } }"
+  |> Json.member "data" |> Json.member "sharedStorageCandidates" |> Json.to_list
+  |> List.map (fun row ->
+    Json.member "keeperName" row |> Json.to_string,
+    Json.member "keeperRevision" row |> Json.to_string)
+;;
+
+let edit ~base_path ?caller ?reads_keeper ?allow_mutations ?keeper_revision
+    ~expected keeper action =
+  let variables_json = `Assoc
+    [ "storage", `String "studio"; "revision", `String expected
+    ; "name", `String keeper; "action", `String action
+    ; "identity", (match keeper_revision with Some id -> `String id | None -> `Null)
+    ]
+  in
+  run ~base_path ?caller ?reads_keeper ?allow_mutations ~variables_json
+    {|mutation Edit($storage: String!, $revision: String!, $name: String!,
+                    $action: SharedStorageGrantAction!, $identity: String) {
+        changeSharedStorageGrant(storage: $storage, expectedRevision: $revision,
+          keeperName: $name, action: $action, keeperRevision: $identity)
+      }|}
+;;
+
+let check_status expected response =
+  Alcotest.(check string) (Yojson.Safe.to_string response) expected
+    (response |> Json.member "data" |> Json.member "changeSharedStorageGrant" |> Json.to_string)
+;;
+
+let test_assign ~base_path (_ : query) =
+  let module Exchange = Masc.Keeper_host_exchange in
+  let author = grant "audio-author" Read_write and guest = grant "audio-guest" Read in
+  let path = Filename.concat base_path "Studio" in
+  Unix.mkdir path 0o700;
+  persist ~base_path author;
+  persist ~base_path guest;
+  persist ~base_path ~enabled:false (grant "tools-off" Read);
+  let register () = Result.get_ok (Storage.set ~base_path ~path ~name:"studio" ~grants:[]) in
+  register ();
+  let keepers = candidates ~base_path () in
+  Alcotest.(check (list string)) "offer only enabled Keepers" ["audio-author"; "audio-guest"]
+    (List.map fst keepers);
+  let author_id = List.assoc "audio-author" keepers in
+  let select (g : Storage.grant) access =
+    Exchange.select ~base_path ~keeper:(Keeper_id.Keeper_name.to_string g.keeper)
+      ~uid:(Some g.uid) ~access (Shared {storage = "studio"; directory = []})
+  in
+  let check_denied g access =
+    Alcotest.(check bool) "no transfer right" true
+      (select g access = Error (Exchange.Storage_error Denied))
+  in
+  let assign expected action = edit ~base_path ~expected ~keeper_revision:author_id "audio-author" action in
+  let original = revision ~base_path in
+  check_denied author Read;
+  check_status "SAVED" (assign original "ALLOW_READ_WRITE");
+  let folder = Result.get_ok (select author Read_write) in
+  let content = "wave\000\255" and name = "take.wav" in
+  ignore (Result.get_ok (Exchange.send folder ~name ~content));
+  check_status "SAVED" (edit ~base_path ~expected:(revision ~base_path)
+    ~keeper_revision:(List.assoc "audio-guest" keepers) "audio-guest" "ALLOW_READ");
+  let receive g = Exchange.receive (Result.get_ok (select g Read)) ~name ~max_bytes:64 in
+  Alcotest.(check bool) "guest receives the author's bytes" true (receive guest = Ok content);
+  check_denied guest Read_write;
+  check_status "SAVED" (assign (revision ~base_path) "ALLOW_READ");
+  check_denied author Read_write;
+  Alcotest.(check bool) "downgrade retains read" true (receive author = Ok content);
+  let revoke name =
+    check_status "SAVED" (edit ~base_path ~expected:(revision ~base_path) name "REVOKE")
+  in
+  revoke "audio-author";
+  check_denied author Read;
+  Alcotest.(check bool) "other grants preserved" true (receive guest = Ok content);
+  revoke "audio-guest";
+  check_denied guest Read;
+  check_status "REGISTRATION_CHANGED" (assign original "ALLOW_READ_WRITE");
+  check_denied author Read;
+  let before_remove = revision ~base_path in
+  Result.get_ok (Storage.remove ~base_path ~name:"studio");
+  register ();
+  check_status "REGISTRATION_CHANGED" (assign before_remove "ALLOW_READ_WRITE");
+  check_denied author Read;
+  Alcotest.(check string) "host file preserved" content (Fs_compat.load_file (Filename.concat path name))
+;;
+
+let test_edit_authority ~base_path (_ : query) =
+  let writer = grant "audio-author" Read_write in
+  let path = Filename.concat base_path "Studio" in
+  Unix.mkdir path 0o700;
+  persist ~base_path writer;
+  Result.get_ok (Storage.set ~base_path ~path ~name:"studio" ~grants:[]);
+  let worker = { (Masc_test_deps.operator_caller ()) with role = Masc_domain.Worker } in
+  let denied label response =
+    Alcotest.(check bool) label true
+      (Json.member "data" response = `Null && Json.to_list (Json.member "errors" response) <> [])
+  in
+  denied "worker cannot enumerate grant candidates" (run ~base_path ~caller:worker
+    "{ sharedStorageCandidates { keeperName } }");
+  let hidden = Fun.const false in
+  Alcotest.(check bool) "private record outside caller scope" true
+    (candidates ~base_path ~reads_keeper:hidden () = []);
+  let identity () = List.assoc "audio-author" (candidates ~base_path ()) in
+  let initial = identity () in
+  let before = revision ~base_path in
+  let assign ?caller ?allow_mutations ?reads_keeper ?(expected = before) keeper_revision =
+    edit ~base_path ?caller ?allow_mutations ?reads_keeper ~expected ~keeper_revision
+      "audio-author" "ALLOW_READ_WRITE"
+  in
+  denied "worker cannot grant" (assign ~caller:worker initial);
+  denied "GET cannot mutate" (assign ~allow_mutations:false initial);
+  denied "grant checks Keeper read access again" (assign ~reads_keeper:hidden initial);
+  denied "grant needs the selected identity"
+    (edit ~base_path ~expected:before "audio-author" "ALLOW_READ");
+  persist ~base_path ~enabled:false writer;
+  check_status "KEEPER_CHANGED" (assign initial);
+  persist ~base_path ~deny_transfer:true writer;
+  Alcotest.(check bool) "profile denies only file transfer" true (candidates ~base_path () = []);
+  check_status "KEEPER_CHANGED" (assign initial);
+  let replacement = grant "audio-author" Read in
+  persist ~base_path replacement;
+  check_status "KEEPER_CHANGED" (assign initial);
+  let latest = identity () in
+  check_status "SAVED" (assign latest);
+  let after = revision ~base_path in
+  persist ~base_path writer;
+  check_status "KEEPER_CHANGED" (assign ~expected:after (identity ()));
+  let grants () = List.concat_map (fun (f : Storage.folder) -> f.grants)
+      (Result.get_ok (Storage.list ~base_path)) in
+  Alcotest.(check bool) "no silent rebinding on an access edit" true
+    (grants () = [{replacement with access = Read_write}]);
+  Unix.rename path (path ^ ".offline");
+  Unix.mkdir path 0o700;
+  check_status "SAVED" (edit ~base_path ~reads_keeper:hidden ~expected:after "audio-author" "REVOKE");
+  check_status "DIRECTORY_UNAVAILABLE" (assign ~expected:(revision ~base_path) (identity ()));
+  Alcotest.(check bool) "a replacement directory stays unassigned" true (grants () = [])
+;;
+
 let () =
   Alcotest.run "Shared storage"
     [ "query",
       [ Alcotest.test_case "admin inventory and identity checks" `Quick (with_workspace test_query)
       ; Alcotest.test_case "failed inventory" `Quick (with_workspace test_failure)
+      ; Alcotest.test_case "assign, transfer, downgrade, revoke and refuse stale edits" `Quick
+          (with_workspace test_assign)
+      ; Alcotest.test_case "verify caller, tool readiness, identity and folder at save time" `Quick
+          (with_workspace test_edit_authority)
       ]
     ]
 ;;

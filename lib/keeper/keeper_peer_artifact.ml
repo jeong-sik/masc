@@ -153,7 +153,7 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
           | Publication_uncertain -> Runtime_failure, Effect_outcome_unknown
           | Storage_error Denied -> Policy_rejection, Proven_pre_effect
           | Storage_error (Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable
-                          | Change_unconfirmed | Folder_unavailable)
+                          | Change_unconfirmed | Folder_unavailable | Registration_changed | Keeper_changed)
           | Invalid_name | Unavailable | Unsupported_file | Too_large | Different_file ->
               Workflow_rejection, Proven_pre_effect
         in

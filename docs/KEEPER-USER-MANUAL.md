@@ -633,6 +633,10 @@ files. Repeat either flag for more Keepers. Start each Keeper at least once
 before granting access. MASC binds its name to its stored ID, so a newly
 created Keeper with the same name needs a fresh grant.
 
+To assign Keepers later, run `masc storage set studio "/path/to/synced/Studio" --unassigned`.
+For an existing registration this revokes every Keeper's access. Use
+`--unassigned` on its own, without `--read` or `--write`.
+
 Each `set` replaces the path and **all** grants for that name. Run
 `masc storage remove studio` to revoke the registration. Both operations take
 effect on the next request. They leave the folder and its contents in place.

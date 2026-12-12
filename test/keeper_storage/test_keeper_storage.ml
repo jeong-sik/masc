@@ -60,11 +60,53 @@ let test_grants ~base_path ~root ~path =
   Alcotest.(check string) "host content preserved" "host" (Fs_compat.load_file file)
 ;;
 
+let test_concurrent_revoke ~base_path ~root:_ ~path =
+  let name = "team" and a = grant "writer" Read_write and b = grant "reader" Read in
+  let read () =
+    match ok (Storage.inspect ~base_path ~reads_keeper:(Fun.const false)) with
+    | [folder] -> folder
+    | _ -> Alcotest.fail "expected one registered folder"
+  in
+  let revoke expected_revision keeper () =
+    Storage.change_grant ~base_path ~name ~expected_revision ~keeper
+      ~reads_keeper:(fun _ -> Alcotest.fail "revoking does not read private data") Revoke
+  in
+  ok (Storage.set ~base_path ~name ~path ~grants:[a; b]);
+  let before = (read ()).revision in
+  let results = Eio.Fiber.pair (revoke before a.keeper) (revoke before b.keeper) in
+  let kept, conflict = match results with
+    | Ok (), (Error _ as conflict) -> b, conflict
+    | (Error _ as conflict), Ok () -> a, conflict
+    | Ok (), Ok () | Error _, Error _ -> Alcotest.fail "expected one successful edit"
+  in
+  expect_error "stale grant edit" Registration_changed conflict;
+  let after = read () in
+  Alcotest.(check bool) "the losing operation's grant is intact" true
+    (List.map fst after.checked_grants = [kept]);
+  Unix.rename path (path ^ ".offline");
+  ok (revoke after.revision kept.keeper ());
+  let empty = read () in
+  Alcotest.(check bool) "an offline registration survives its last revocation" true
+    (empty.checked_grants = [] && not empty.directory_verified);
+  ok (Storage.remove ~base_path ~name);
+  expect_error "an old edit cannot recreate a registration" Registration_changed
+    (revoke empty.revision kept.keeper ());
+  Alcotest.(check bool) "removal stands" true (ok (Storage.list ~base_path) = [])
+;;
+
 let test_authority ~base_path ~root ~path =
   let a = grant "writer" Read_write in
   let name = "team" in
   let set name path = Storage.set ~base_path ~name ~path ~grants:[a] in
   let resolve () = Storage.resolve ~base_path ~keeper:"writer" ~uid:(Some a.uid) ~name in
+  let registry = Filename.concat root "storage" in
+  Unix.mkdir registry 0o700;
+  let lock = Filename.concat registry ".registrations.lock" in
+  let target = Filename.concat path "external" in
+  Unix.symlink target lock;
+  expect_error "refuse a linked writer lock" Registry_unavailable (set name path);
+  Alcotest.(check bool) "no external lock created" false (Sys.file_exists target);
+  Unix.unlink lock;
   expect_error "invalid name" Invalid_name (set "../outside" path);
   expect_error "cannot share runtime" Folder_unavailable (set name root);
   expect_error "cannot share an ancestor of runtime" Folder_unavailable (set name base_path);
@@ -323,6 +365,8 @@ let () =
   Alcotest.run "Keeper storage"
     [ "registration",
       [ Alcotest.test_case "share, revoke and preserve host data" `Quick (with_workspace fs test_grants)
+      ; Alcotest.test_case "serialize stale revocations and keep an empty registration" `Quick
+          (with_workspace fs test_concurrent_revoke)
       ; Alcotest.test_case "refuse unsafe or ambiguous declarations" `Quick (with_workspace fs test_authority)
       ; Alcotest.test_case "keep shares and registry outside mounted config" `Quick (with_workspace fs test_config_mount)
       ]

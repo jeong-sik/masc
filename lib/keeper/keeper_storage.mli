@@ -26,6 +26,8 @@ type error =
   | Registry_unavailable
   | Change_unconfirmed
       (** The declaration may have changed. Inspect the registry before retrying. *)
+  | Registration_changed
+  | Keeper_changed
   | Folder_unavailable
   | Denied
 
@@ -34,7 +36,8 @@ val error_message : error -> string
 (** Operator operations. [set] binds the directory's physical identity and
     replaces the entire grant list of one name. A replacement directory needs
     a fresh registration. [remove] unlinks only its declaration. Neither
-    creates a shared folder. *)
+    creates a shared folder. An empty grant list keeps a registered folder
+    private until the operator assigns a Keeper. *)
 val set :
   base_path:string -> name:string -> path:string -> grants:grant list ->
   (unit, error) result
@@ -45,11 +48,31 @@ val list : base_path:string -> (folder list, error) result
 (** Read the persisted Keeper identity without creating or repairing it. *)
 val current_uid : base_path:string -> Keeper_id.Keeper_name.t -> Keeper_id.Uid.t option
 
+(** Readable operator Keepers with persisted identities whose profiles
+    permit the transfer tool. The revision identifies the selected lifetime. *)
+val candidates :
+  base_path:string -> reads_keeper:(string -> bool) ->
+  ((Keeper_id.Keeper_name.t * string) list, error) result
+
+type change =
+  | Grant of { access : access; keeper_revision : string }
+  | Revoke
+
+(** Change a single name under the same writer lock as [set] and [remove].
+    A grant requires a matching physical directory and current Keeper.
+    A stale grant can be revoked even if the folder or Keeper has gone.
+    An existing name cannot be rebound to a new Keeper by changing access. *)
+val change_grant :
+  base_path:string -> name:string -> expected_revision:string ->
+  reads_keeper:(string -> bool) -> keeper:Keeper_id.Keeper_name.t ->
+  change -> (unit, error) result
+
 type identity = Current | Replaced | Unverified
 
 type inspection = private
   { name : string
   ; path : string
+  ; revision : string
   ; directory_verified : bool
   ; checked_grants : (grant * identity) list
   }

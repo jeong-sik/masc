@@ -38,14 +38,21 @@ let is_workspace_message (msg : Masc_domain.message) =
   | Some (Masc_domain.Msg_broadcast | Masc_domain.Msg_cache_invalidated) | None -> true
 ;;
 
+(* A context recipient can see this message even if the primary mention
+   was rejected. Keep the receipt with the address that owns it. *)
+let mention_receipt (msg : Masc_domain.message) =
+  [ "primary_mention", Json_util.string_opt_to_json msg.mention
+  ; "mention_delivery", `String (Masc_domain.message_mention_delivery_to_string msg.mention_delivery)
+  ]
+;;
+
 let message_json (msg : Masc_domain.message) =
   let body = msg.content in
   let mentions = mentions_of_message msg in
   let base =
     [ "id", `String (message_id msg)
     ; "request_id", `String msg.request_id
-    ; ( "mention_delivery"
-      , `String (Masc_domain.message_mention_delivery_to_string msg.mention_delivery) )
+    ; "workspace_only", `Bool msg.workspace_only
     ; "workspace_id", `String workspace_id
     ; "ts", `String msg.timestamp
     ; "sender", `String msg.from_agent
@@ -55,7 +62,7 @@ let message_json (msg : Masc_domain.message) =
     ; ("expires_at", Json_util.float_opt_to_json msg.expires_at)
     ]
   in
-  `Assoc base
+  `Assoc (mention_receipt msg @ base)
 ;;
 
 (* The cut moves back to a UTF-8 character boundary so a Korean message does
@@ -82,17 +89,14 @@ let mention_inbox_json ?me (msg : Masc_domain.message) =
   then None
   else
     Some
-      (`Assoc
+      (`Assoc (mention_receipt msg @
           [ "message_id", `String (message_id msg)
           ; "request_id", `String msg.request_id
-          ; ( "mention_delivery"
-            , `String
-                (Masc_domain.message_mention_delivery_to_string msg.mention_delivery) )
           ; "workspace_id", `String workspace_id
           ; "ts", `String msg.timestamp
           ; "sender", `String msg.from_agent
           ; "snippet", `String (snippet msg.content)
-          ])
+          ]))
 ;;
 
 let active_agent_names config =

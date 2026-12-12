@@ -316,7 +316,9 @@ Use `@@all` for a fleet announcement. Keeper-originated notices and confirmed
 browser administrator announcements keep their fleet default. With `@alpha @beta`,
 only the first address owns the wake and `mention_delivery` receipt. Other
 registered addressees see a pending mention on their next observation.
-MCP inboxes match exact session names and get at most one copy per call. In
+The dashboard's `primary_mention` names the owner of the receipt even in a
+secondary recipient's inbox. MCP inboxes match exact session names and get
+at most one copy per call. In
 `@alpha @@all`, the selector overrides the name, so there is no individual
 wake or mention receipt. Separate names with spaces. Use ASCII letters,
 digits, `_` and `-` or a configured single-word

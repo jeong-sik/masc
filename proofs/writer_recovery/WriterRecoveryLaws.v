@@ -791,6 +791,7 @@ Inductive step : state -> state -> Prop :=
 | Replaced_on_adopt s reason r :
     owner s = Stopped reason -> Opening.permitted reason = true -> serial r <= maximum ->
     step s (replaced s r (Stopped reason))
+| Raise_event s : step s (switch s (Stopped Opening.Raised))
 | Other_event s : step s s.
 
 Definition follows (h r : entry) :=
@@ -978,7 +979,7 @@ Proof.
   intros S E. pose proof S as [C [A [L _]]].
   destruct E as [s r ack I |s r I|s r result H|s r _ _ H R|s r made _ _ H R F|
                  s r made _ _ H R Stable N|s r _ _ H R|s r _ _ H R|s _ _|s|s|s|s B|
-                 s value B|s mark B|s h H U|s h H _ _ M _|s h r x y equivalent H _ _ _ _ _|s r _ _|s reason r _ _ _|s].
+                 s value B|s mark B|s h H U|s h H _ _ M _|s h r x y equivalent H _ _ _ _ _|s r _ _|s reason r _ _ _|s|s].
   - eapply received; eauto.
   - apply stationary; [exact S|constructor|discriminate].
   - apply publish_safe; auto.
@@ -1006,6 +1007,7 @@ Proof.
   - apply segment_safe. right. eauto.
   - apply segment_safe. auto.
   - apply segment_safe. right. eauto.
+  - apply stationary; [exact S|constructor|discriminate].
   - exact S.
 Qed.
 
@@ -1191,15 +1193,12 @@ Inductive before_boot (s : state) : state -> Prop :=
 | Now : before_boot s s
 | Next t u : before_boot s t -> step t u -> owner u <> Booting -> before_boot s u.
 
-Definition blocked s := owner s = Stopped Opening.Unwritable \/ owner s = Gone.
+Definition blocked s :=
+  owner s = Stopped Opening.Unwritable \/ owner s = Gone \/ owner s = Stopped Opening.Raised.
 
 Lemma blocked_no_issue s t : blocked s -> ~issue s t.
 Proof.
-  intros [S|S] I; destruct I; try congruence.
-  all: match goal with
-       | O : owner _ = Stopped ?reason |- _ =>
-         assert (reason = Opening.Unwritable) by congruence; subst; discriminate
-       end.
+  unfold blocked. intros B I. destruct I; try rewrite Opening.only_two_stops in *; intuition congruence.
 Qed.
 
 Lemma remains_blocked s t :
@@ -1211,7 +1210,7 @@ Proof.
        | I : issue _ _ |- _ => exfalso; exact (blocked_no_issue B I)
        | H : inspecting _ |- _ => destruct H as [|[h H]]; intuition congruence
        | O : owner _ = Stopped ?reason |- _ =>
-         assert (reason = Opening.Unwritable) by (intuition congruence); subst; discriminate
+         rewrite Opening.only_two_stops in *; intuition congruence
        end.
 Qed.
 

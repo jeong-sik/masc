@@ -89,8 +89,12 @@ before the rename.
   and the first reply. `first_reply` and `journaled_exactly_after_settle`
   show that an exception before settlement can still give an unknown
   result even for a durable row. A later notification failure cannot
-  change the answer. The state at collection projects the outcome of
-  this write, before any subsequent event or writer shutdown. `boot_after_effect` shows how to recover without
+  change the answer. `out` is the state immediately after snapshot
+  publication. `handler_exit` also follows the handler to completion.
+  An ordinary exception leaves the Writer stopped with a raised error.
+  For a reserved exception it finishes shutdown. The caller might
+  already have seen its reply by the time these operations finish.
+  `boot_after_effect` shows how to recover without
   reissuing the write. `unknown_has_two_histories` keeps both outcomes of
   an unconfirmed I/O failure possible.
 

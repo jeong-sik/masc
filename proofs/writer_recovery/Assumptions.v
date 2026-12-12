@@ -97,5 +97,6 @@ Print Assumptions Composition.Call.one_call.
 Print Assumptions Composition.Call.checked_bytes.
 Print Assumptions Composition.Call.first_reply.
 Print Assumptions Composition.Call.journaled_exactly_after_settle.
+Print Assumptions Composition.Call.handler_exit.
 Print Assumptions Composition.Call.both_races.
 Print Assumptions Composition.denied_adoption.

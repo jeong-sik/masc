@@ -383,8 +383,11 @@ End Confirmed.
     below follows one invocation all the way to the actual first reply,
     including failure during publication of the in-memory state. *)
 Module Call.
+Inductive completion :=
+| Clean
+| Failure (before_reply reserved : bool).
 Inductive progress :=
-  Taken | Appended | Published | Settled (early : bool) | Collected (early : bool).
+  Taken | Appended | Published | Settled (how : completion) | Collected (how : completion).
 
 Section Job.
 Context {Hash Row Position : Type}
@@ -429,7 +432,19 @@ Definition recheck :=
     (Some (old h)) candidate (observation b).
 
 Definition pending := L.receive same (frozen h) (line candidate) L.Synced.
+(** [out] is the store outcome immediately after the snapshot step.
+    [cleanup] separately projects the owner after its exception handler
+    and any switch teardown finish. The caller can observe the promise
+    before teardown. The two activities need not finish in that order. *)
 Definition out := L.publish pending (line candidate) publication.
+Definition cleanup (s : @L.state Hash Position) how :=
+  match how with
+  | Clean => s
+  | Failure _ false => L.switch s (L.Stopped R.Opening.Raised)
+  | Failure _ true => L.switch s L.Gone
+  end.
+Definition early how :=
+  match how with Clean => false | Failure before _ => before end.
 Definition answer := reply (line candidate) (Durable publication).
 
 (** Publish and follow run before resolve. An exception there can
@@ -451,25 +466,29 @@ Inductive joint : progress -> @L.state Hash Position -> M.phase -> Prop :=
     joint Appended s M.Changed ->
     joint Published (L.publish s (line candidate) publication) M.Changed
 | Settle s : joint Published s M.Changed ->
-    joint (Settled false) s (M.Answer answer)
-| Interrupt s : joint Published s M.Changed ->
-    joint (Settled true) s (M.Answer (first None))
-| Try_again early s r : joint (Settled early) s (M.Answer r) ->
-    joint (Settled early) s (M.Answer (first (Some r)))
-| Collect early s r won observed :
-    joint (Settled early) s (M.Answer r) ->
+    joint (Settled Clean) s (M.Answer answer)
+| Interrupt s reserved : joint Published s M.Changed ->
+    joint (Settled (Failure true reserved)) (cleanup s (Failure true reserved))
+      (M.Answer (first None))
+| Try_again s r reserved :
+    publication = L.Installed ->
+    joint (Settled Clean) s (M.Answer r) ->
+    joint (Settled (Failure false reserved)) (cleanup s (Failure false reserved))
+      (M.Answer (first (Some r)))
+| Collect how s r won observed :
+    joint (Settled how) s (M.Answer r) ->
     (won = Some r \/ won = None) ->
     W.first_answer won (fun _ => M.receipt (M.Answer r)) = Some observed ->
-    joint (Collected early) s (M.Done observed).
+    joint (Collected how) s (M.Done observed).
 
-Definition answered (early : bool) := if early then M.Unknown else answer.
+Definition answered how := if early how then M.Unknown else answer.
 Definition shape p s m :=
   match p with
   | Taken => s = frozen h /\ m = M.Taken M.Running
   | Appended => s = pending /\ m = M.Changed
   | Published => s = out /\ m = M.Changed
-  | Settled early => s = out /\ m = M.Answer (answered early)
-  | Collected early => s = out /\ m = M.Done (answered early)
+  | Settled how => s = cleanup out how /\ m = M.Answer (answered how)
+  | Collected how => s = cleanup out how /\ m = M.Done (answered how)
   end.
 
 Theorem one_call p s m :
@@ -478,8 +497,9 @@ Theorem one_call p s m :
   L.why (line candidate) = L.Direct /\ M.trace (M.Taken M.Running) 1 0 /\
   (p <> Taken -> recheck = D.Committed (past b)) /\ shape p s m.
 Proof.
-  intro J. induction J; unfold shape in *; unfold out in *; cbn [first] in *;
+  intro J. induction J; unfold shape in *; unfold out in *; cbn [first answered early cleanup] in *;
     try solve [intuition congruence].
+  all: try solve [destruct reserved; intuition congruence].
   destruct H as [->| ->]; cbn in H0; intuition congruence.
 Qed.
 
@@ -498,9 +518,16 @@ Qed.
 
 (** The projected phases follow the same actual row. The reply can be
     interrupted until settlement. No late exception changes its value. *)
-Theorem first_reply s early actual :
-  joint (Collected early) s (M.Done actual) ->
-  s = out /\ actual = answered early /\
+Lemma cleanup_reachable :
+  L.reachable same start maximum out ->
+  forall how, L.reachable same start maximum (cleanup out how).
+Proof.
+  intros Live [|before []]; cbn [cleanup]; eauto using L.Take, L.Raise_event, L.Crash.
+Qed.
+
+Theorem first_reply s how actual :
+  joint (Collected how) s (M.Done actual) ->
+  s = cleanup out how /\ actual = answered how /\
   found b = slot h /\ decode (raw b) = Some candidate /\
   (exists prev, previous b = Some prev /\ digest prev = digest (bytes h)) /\
   L.head s = Some (line candidate) /\ L.history s = line candidate :: L.history (frozen h) /\
@@ -512,45 +539,67 @@ Proof.
   injection E as Answer. subst s actual.
   destruct (checked_bytes (Ok ltac:(discriminate))) as [Found [Bytes Prev]].
   pose proof (simultaneous equal (Durable publication) Live I C A T) as [B [Sent _]].
-  assert (Rows : L.history out = line candidate :: L.history (frozen h)).
-  { unfold out. destruct publication; reflexivity. }
+  assert (Rows : L.history (cleanup out how) = line candidate :: L.history (frozen h)).
+  { unfold out. destruct how as [|before []],publication; reflexivity. }
   repeat split; try assumption.
   - unfold L.head. rewrite Rows. reflexivity.
-  - destruct early; [|exact Sent].
+  - exact (cleanup_reachable B how).
+  - unfold answered. destruct (early how); [|exact Sent].
     pose proof (M.Later T (M.Append true)) as Change.
     exact (M.Later (M.Later Change (M.After_line true))
       (@M.Observe true M.Unknown None (or_introl eq_refl) eq_refl)).
 Qed.
 
-Theorem journaled_exactly_after_settle s early actual :
+Theorem journaled_exactly_after_settle s how actual :
   publication <> L.Installed ->
-  joint (Collected early) s (M.Done actual) ->
-  (actual = M.Journaled <-> early = false) /\
-  (actual = M.Unknown <-> early = true) /\
+  joint (Collected how) s (M.Done actual) ->
+  (actual = M.Journaled <-> early how = false) /\
+  (actual = M.Unknown <-> early how = true) /\
   (forall x a t why, M.step x a (M.Done actual) t ->
     t = M.Done actual /\ a <> M.Depart why /\ a <> M.Send /\ a <> M.Take).
 Proof.
   intros NotInstalled J. destruct (first_reply J) as [_ [Actual [_ [_ [_ [_ [_ [_ T]]]]]]]].
-  split; [unfold answered,answer in Actual; destruct publication,early; cbn in Actual; intuition congruence|].
-  split; [unfold answered,answer in Actual; destruct publication,early; cbn in Actual; intuition congruence|].
+  unfold answered,answer in Actual.
+  split; [destruct publication,(early how); cbn in Actual; intuition congruence|].
+  split; [destruct publication,(early how); cbn in Actual; intuition congruence|].
   intros x a t why N. split; [now apply M.end_is_final in N|].
   exact (M.no_resend_after_take T ltac:(lia) why N).
+Qed.
+
+Theorem handler_exit s before reserved actual :
+  joint (Collected (Failure before reserved)) s (M.Done actual) ->
+  L.owner s = (if reserved then L.Gone else L.Stopped R.Opening.Raised) /\
+  L.disk s = L.disk out /\ actual = (if before then M.Unknown else answer) /\
+  (forall t, L.before_boot same start maximum s t -> forall x, ~L.issue start maximum t x).
+Proof.
+  intro J. destruct (first_reply J) as [-> [-> _]].
+  assert (B : L.blocked (cleanup out (Failure before reserved))).
+  { destruct reserved; [right; left|right; right]; reflexivity. }
+  split; [destruct reserved; reflexivity|].
+  split; [destruct reserved; reflexivity|].
+  split; [reflexivity|]. intros t Steps.
+  exact (proj2 (proj2 (L.blocked_until_boot B Steps))).
 Qed.
 
 Theorem both_races :
   valid h -> L.issue start maximum (frozen h) (line candidate) ->
   L.why (line candidate) = L.Direct -> M.trace (M.Taken M.Running) 1 0 ->
   recheck = D.Committed (past b) ->
-  joint (Collected false) out (M.Done answer) /\
-  joint (Collected true) out (M.Done M.Unknown).
+  joint (Collected Clean) out (M.Done answer) /\
+  joint (Collected (Failure true false)) (L.switch out (L.Stopped R.Opening.Raised))
+    (M.Done M.Unknown) /\
+  (publication = L.Installed ->
+    joint (Collected (Failure false true)) (L.switch out L.Gone) (M.Done answer)).
 Proof.
   intros Valid I Cause T Confirm.
   pose proof (Publish (Append (Take Valid I Cause T) Confirm)) as Finish.
   split.
-  - exact (Collect (Try_again (Settle Finish)) (won:=None)
-      (or_intror eq_refl) eq_refl).
-  - exact (Collect (Interrupt Finish) (won:=Some M.Unknown)
-      (or_introl eq_refl) eq_refl).
+  - exact (Collect (Settle Finish) (won:=None) (or_intror eq_refl) eq_refl).
+  - split.
+    + exact (Collect (Interrupt false Finish) (won:=Some M.Unknown)
+        (or_introl eq_refl) eq_refl).
+    + intro Installed. exact (Collect (Try_again true Installed (Settle Finish))
+        (won:=None) (or_intror eq_refl) eq_refl).
 Qed.
 
 End Job.

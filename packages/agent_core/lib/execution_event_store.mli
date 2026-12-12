@@ -159,8 +159,9 @@ type read_only_snapshot = private
 
 (** Capture the current committed prefix without acquiring writer authority.
     Supplying [previous] avoids rescanning the already validated prefix;
-    [appended_events] then contains only the newly committed suffix (and all
-    events for the initial snapshot). Authority identity changes or
+    [appended_events] then contains only the newly committed suffix. It is
+    empty when the watermark is unchanged. The initial snapshot includes
+    all committed events. Authority identity changes or
     regressions are rejected rather than interpreted as a new scope.
     Non-authoritative WAL and authority tails are ignored and never modified. *)
 val read_only_snapshot

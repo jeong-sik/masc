@@ -293,6 +293,14 @@ let test_append_reopen_idempotency_and_paging () =
       let initial = require_store (Store.read_only_snapshot ~codec ~dir ()) in
       check int "initial read-only watermark" 2 initial.last_seq;
       check_events "initial read-only event order" [ first; second ] initial.appended_events;
+      let unchanged (previous : Store.read_only_snapshot) =
+        let next = require_store (Store.read_only_snapshot ~codec ~dir ~previous ()) in
+        check int "stable sequence" previous.last_seq next.last_seq;
+        check int64 "stable committed offset" previous.committed_offset next.committed_offset;
+        check_events "unchanged authority yields an empty suffix" [] next.appended_events;
+        next
+      in
+      let initial = unchanged initial in
       let page =
         require_store
           (Store.read_page store ~after:(Store.beginning_cursor store) ~limit:1 ())
@@ -309,6 +317,7 @@ let test_append_reopen_idempotency_and_paging () =
       in
       check int "incremental read-only watermark" 4 suffix.last_seq;
       check_events "incremental read-only suffix order" remaining suffix.appended_events;
+      ignore (unchanged (unchanged suffix));
       let frozen =
         require_store
           (Store.read_page

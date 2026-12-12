@@ -1645,8 +1645,12 @@ let read_only_snapshot ~codec ~dir ?previous () =
              })
     in
     match previous with
-    | Some previous when Int64.equal previous.committed_offset authority.committed_offset
-      -> Ok previous
+    | Some previous when Int64.equal previous.committed_offset authority.committed_offset ->
+      (* The events were new to the previous read. Only the watermark
+         carries over to this one. Keep reusing an already empty snapshot. *)
+      (match previous.appended_events with
+       | [] -> Ok previous
+       | _ :: _ -> Ok { previous with appended_events = [] })
     | None ->
       let* scope_id, correlation_id, committed_offset, last_seq, _locations, events =
         scan_store codec file ~file_size:authority.committed_offset ~mode:Read_only_events

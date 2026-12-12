@@ -2,6 +2,7 @@ module Current = Keeper_memory_os_current_types
 module Digest = Agent_core.Checkpoint_objects
 module Snapshot_codec = Keeper_memory_os_snapshot_codec
 module Envelope = Librarian_envelope
+module Recovery = Librarian_recovery_laws
 module Log = Librarian_log
 module Log_store = Librarian_log_store
 module Turn_store = Keeper_turn_log_store
@@ -192,46 +193,34 @@ let recover ~location ~log_path ~snapshot_path ~log_end ~(tail : Log.line) =
   | Ok (memory, observed) ->
     let expected = named tail in
     let diverged = Error (Log_diverged { expected; observed }) in
-    let last_promotions = promotions_of_tail tail in
-    if same observed expected
-    then
-      Ok
-        { location
-        ; log_path
-        ; snapshot_path
-        ; log_end
-        ; tail
-        ; memory
-        ; digest = observed
-        ; last_promotions
-        }
-    else (
+    let opened memory digest =
+      Ok { location; log_path; snapshot_path; log_end; tail; memory; digest;
+           last_promotions = promotions_of_tail tail }
+    in
+    let revision, basis =
+      match tail with
+      | Started { revision; _ } -> revision, None
+      | Committed c -> c.revision, Some c.basis
+    in
+    let target = revision, expected in
+    match Recovery.recover same basis target (memory.revision, observed) with
+    | Reuse -> opened memory observed
+    | Conflict -> diverged
+    | Invalid_revision -> Error Log_unreadable
+    | Replay ->
       match tail with
       | Started _ -> diverged
-      | Committed commit when not (same observed commit.basis) -> diverged
       | Committed commit ->
-        (* The line is on disk and its snapshot is not: write it from the
-           line. *)
         (match Envelope.after ~previous:memory commit with
          | Error (_ : Envelope.refusal) | Ok Unchanged -> diverged
          | Ok (Rewritten { snapshot = next; bytes }) ->
            let digest = Digest.digest_of_bytes bytes in
-           if not (same digest expected)
+           if not (Recovery.matches same target (next.revision, digest))
            then diverged
            else (
              match write_snapshot snapshot_path bytes with
-             | Ok () ->
-               Ok
-                 { location
-                 ; log_path
-                 ; snapshot_path
-                 ; log_end
-                 ; tail
-                 ; memory = next
-                 ; digest
-                 ; last_promotions
-                 }
-             | Error () -> Error Store_unwritable)))
+             | Ok () -> opened next digest
+             | Error () -> Error Store_unwritable))
 ;;
 
 let boot ~memory_dir ~turns_dir ~keeper_id ~at =

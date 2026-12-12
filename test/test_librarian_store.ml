@@ -454,6 +454,30 @@ let test_snapshot_one_line_behind () =
   check string "a second recovery changes nothing" written (file_bytes (snapshot_path place))
 ;;
 
+let test_a_matching_hash_also_needs_the_named_revision () =
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let opened = booted place in
+  let initial = file_bytes (log_path place) in
+  let reject changed =
+    let bytes = file_bytes (snapshot_path place) in
+    write_file (log_path place) changed;
+    check string "a conflicting revision cannot become an open store" "log unreadable" (boot_text place);
+    check string "no publication" bytes (file_bytes (snapshot_path place));
+    check string "no fresh start" changed (file_bytes (log_path place))
+  in
+  (match Store.tail opened with
+   | Started line -> reject (encoded (Log.Started { line with revision = 8 }) ^ "\n")
+   | Committed _ -> fail "expected a first boot");
+  write_file (log_path place) initial;
+  let _, last = committed opened ~at:201. (remember port) in
+  reject (initial ^ encoded (Log.Committed { last with revision = last.revision + 1 }) ^ "\n");
+  write_file (log_path place) (initial ^ encoded (Log.Committed last) ^ "\n");
+  check string "the repaired tail reopens" "booted" (boot_text place)
+;;
+
 let test_snapshot_changed_from_outside () =
   let place = started_place () in
   let store, line = committed (booted place) ~at:201.0 (remember port) in
@@ -1115,6 +1139,8 @@ let () =
         ] )
     ; ( "recovery"
       , [ test_case "a snapshot one line behind" `Quick test_snapshot_one_line_behind
+        ; test_case "a matching hash also needs the named revision" `Quick
+            test_a_matching_hash_also_needs_the_named_revision
         ; test_case "a snapshot changed from outside" `Quick test_snapshot_changed_from_outside
         ; test_case "a line that does not make its snapshot" `Quick
             test_a_line_that_does_not_make_its_snapshot

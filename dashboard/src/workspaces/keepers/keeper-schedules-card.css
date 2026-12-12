@@ -1,10 +1,10 @@
-/* The schedules card of the Keeper Config tab: one line per active schedule. */
+/* Keep the due time and state visible even when the card is narrow.
+   The repeat rule, author and changes belong to the individual schedule. */
+.kp-schedule-card {
+  container: keeper-schedules / inline-size;
+}
 
-/* One page of the ledger holds up to 200 schedules. The list scrolls inside
-   the card past about eight lines, so the settings below it stay in reach. */
 .kp-schedules {
-  display: flex;
-  flex-direction: column;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -13,58 +13,84 @@
   overflow-y: auto;
 }
 
-.kp-schedule {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2);
-  padding: var(--sp-2) 0;
+.kp-schedule + .kp-schedule {
   border-top: 1px solid var(--line-1);
-  min-width: 0;
 }
 
-.kp-schedule:first-child {
-  border-top: 0;
-  padding-top: 0;
+.kp-schedule summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-height: var(--btn-h);
+  padding: var(--sp-2) var(--sp-1);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  list-style: none;
 }
 
-.kp-schedule-main {
-  display: flex;
-  flex: 1 1 220px;
-  flex-direction: column;
-  gap: var(--sp-1);
-  min-width: 0;
+.kp-schedule summary::-webkit-details-marker { display: none; }
+
+.kp-schedule summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
+
+.kp-schedule summary:hover,
+.kp-schedule details[open] > summary {
+  background: var(--bg-2);
+}
+
+.kp-schedule-chevron { color: var(--fg-2); }
+.kp-schedule details[open] .kp-schedule-chevron { transform: rotate(180deg); }
 
 .kp-schedule-title {
   font-size: var(--fs-13);
   font-weight: 600;
   color: var(--fg-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.kp-schedule-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-1) var(--sp-3);
-  font-size: var(--fs-11);
-  color: var(--fg-3);
-  min-width: 0;
-}
-
-.kp-schedule-meta > span {
+  word-break: keep-all;
   overflow-wrap: anywhere;
 }
 
-.kp-schedule-repeat {
+.kp-schedule details:not([open]) .kp-schedule-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.kp-schedule-time,
+.kp-schedule-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-11);
   color: var(--fg-2);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.kp-schedule-info {
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-1);
 }
 
 .kp-schedule-actions {
   display: inline-flex;
-  flex: none;
+  flex-wrap: wrap;
   gap: var(--sp-1);
+  margin-inline-start: auto;
+}
+
+.kp-schedule-actions button:focus-visible { outline-offset: -2px; }
+
+@container keeper-schedules (max-width: 38rem) {
+  .kp-schedule summary { grid-template-columns: minmax(0, 1fr) auto; }
+  .kp-schedule-time { grid-column: 1; }
+  .kp-schedule-chevron { grid-area: 1 / 2 / 3; }
+}
+
+.ap-shell[data-mobile="true"] .kp-schedule summary {
+  min-height: var(--mobile-touch-target-min, 44px);
 }

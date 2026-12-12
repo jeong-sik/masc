@@ -11,7 +11,9 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useRef, useState } from 'react'
+import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
+import { ShellIcon } from '../../shell/icons'
+import { useEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import {
@@ -117,28 +119,51 @@ function ScheduleLine({ row, canWrite, current, onOpen }: {
   const changes = scheduleRowChanges(row)
   // A write names the instance it expects, read from a page that is up to date.
   const blocked = !current || row.scheduleInstanceId === null
+  const badge = scheduleStatus(row.status)
+  const showActions = canWrite && changes.cancel
+  const due = scheduleDueLabel(row)
   return html`
     <li className="kp-schedule" data-schedule-id=${row.scheduleId}>
-      <div className="kp-schedule-main">
-        <span className="kp-schedule-title" title=${title}>${title}</span>
-        <span className="kp-schedule-meta">
+      <details
+        onToggle=${(event: SyntheticEvent<HTMLDetailsElement>) => {
+          // The last row expands below the list's scroll edge.
+          if (event.currentTarget.open) event.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+        }}
+        onKeyDown=${(event: KeyboardEvent<HTMLDetailsElement>) => {
+          const disclosure = event.currentTarget
+          if (!disclosure.open || !isDismissEscape(event)) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (event.repeat) return
+          disclosure.open = false
+          disclosure.querySelector('summary')?.focus()
+        }}>
+        <summary onKeyDown=${preventRepeatedEnter}>
+          <span className="kp-schedule-title">${title}</span>
+          <span className="kp-schedule-time">
+            <${ScheduleBadge} label=${row.status === 'scheduled' ? [due, badge[1]] : badge} />
+            <span>
+              ${row.status !== 'scheduled' && due} <${ScheduleTime} at=${row.nextDueAt ?? row.dueAt} />
+            </span>
+          </span>
+          <${ShellIcon} name="chevron" size=${16} className="kp-schedule-chevron" />
+        </summary>
+        <div className="kp-schedule-info">
           <span className="kp-schedule-repeat">${row.recurrence ?? '반복 규칙 미확인'}</span>
-          <span>${scheduleDueLabel(row)} <${ScheduleTime} at=${row.nextDueAt ?? row.dueAt} /></span>
-          ${row.requestedBy && html`<span title="이 예약을 등록한 주체">등록 ${row.requestedBy}</span>`}
-        </span>
-      </div>
-      <${ScheduleBadge} label=${scheduleStatus(row.status)} />
-      ${canWrite && changes.cancel && html`
-        <span className="kp-schedule-actions">
-          ${changes.edit && html`
-            <button type="button" className="btn-ghost" disabled=${blocked} aria-label=${`${title} 수정`}
-              ...${scheduleDialogTrigger(() => onOpen({ kind: 'edit', row }))}>수정</button>
+          ${row.requestedBy && html`<span>등록 ${row.requestedBy}</span>`}
+          ${showActions && html`
+            <span className="kp-schedule-actions">
+              ${changes.edit && html`
+                <button type="button" className="btn-ghost" disabled=${blocked} aria-label=${`${title} 수정`}
+                  ...${scheduleDialogTrigger(() => onOpen({ kind: 'edit', row }))}>수정</button>
+              `}
+              <button type="button" className="btn-ghost wk-schedule-destructive" disabled=${blocked}
+                aria-label=${`${title} 예약 취소`}
+                ...${scheduleDialogTrigger(() => onOpen({ kind: 'cancel', row }))}>예약 취소</button>
+            </span>
           `}
-          <button type="button" className="btn-ghost wk-schedule-destructive" disabled=${blocked}
-            aria-label=${`${title} 예약 취소`}
-            ...${scheduleDialogTrigger(() => onOpen({ kind: 'cancel', row }))}>예약 취소</button>
-        </span>
-      `}
+        </div>
+      </details>
     </li>
   `
 }
@@ -250,11 +275,13 @@ export function KeeperSchedulesCard({ keeperName }: { readonly keeperName: strin
   const count = page.kind === 'value' && page.data.state === 'available' ? page.data.totalCount : null
 
   return html`
-    <section className="kp-card" tabIndex="-1" aria-label="이 Keeper의 예약" data-testid="keeper-schedules-card">
+    <section className="kp-card kp-schedule-card" tabIndex="-1" aria-label="이 Keeper의 예약" data-testid="keeper-schedules-card">
       <div className="kp-card-head">
-        <h3>예약</h3>
         <div className="kp-pill-row">
+          <h3>예약</h3>
           ${count !== null && html`<span className="kp-pill">활성 ${count}건</span>`}
+        </div>
+        <div className="kp-pill-row">
           ${canRead && html`<${RefreshButton} label="예약 새로고침" onRefresh=${() => loadSchedulePage(url, 'manual')} />`}
           ${canRead && html`
             <button type="button" className="btn-ghost" onClick=${() => navigate(scheduleHistoryRoute(keeperName))}>

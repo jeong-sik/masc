@@ -70,18 +70,20 @@ type projection =
 
 type t =
   { projection : projection
+  ; fleet_context : Keeper_fleet_context.t option
   ; attribution : attribution option
   ; wire_evidence : wire_evidence option
   }
 
 let empty =
-  { projection = Unprojected; attribution = None; wire_evidence = None }
+  { projection = Unprojected; fleet_context = None; attribution = None; wire_evidence = None }
 
 let projection state = state.projection
+let fleet_context state = state.fleet_context
 let attribution state = state.attribution
 let wire_evidence state = state.wire_evidence
 
-let observe_projection projection state = { state with projection }
+let observe_projection ?fleet_context projection state = { state with projection; fleet_context }
 let observe_attribution attribution state =
   { state with attribution = Some attribution }
 let observe_wire wire_evidence state =

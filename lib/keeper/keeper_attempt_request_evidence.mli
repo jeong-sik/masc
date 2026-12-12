@@ -78,6 +78,8 @@ val empty : t
     materialized-attempt reset boundary, without clearing turn-local evidence. *)
 
 val projection : t -> projection
+val fleet_context : t -> Keeper_fleet_context.t option
+(** The current projection's carrier evidence, never an earlier candidate's. *)
 val attribution : t -> attribution option
 (** [None] means no retained attribution in this attempt. [Some] returns the
     original object; reading or updating other fields preserves its identity. *)
@@ -86,7 +88,7 @@ val wire_evidence : t -> wire_evidence option
 (** [None] means no retained wire observation in this attempt. Optional fields
     inside an observed wire record retain their independent availability. *)
 
-val observe_projection : projection -> t -> t
+val observe_projection : ?fleet_context:Keeper_fleet_context.t -> projection -> t -> t
 (** Replace only the retained projection; preserve attribution and wire. *)
 
 val observe_attribution : attribution -> t -> t

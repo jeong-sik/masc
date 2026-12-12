@@ -3196,6 +3196,9 @@ let bounded_model_input_projection
                  composed.projection))
          ctx.on_model_input_window_observation
      | Error _ -> ());
+    let result = match ctx.model_input_projection with
+      | None -> Ok windowed
+      | Some inner -> inner windowed in
     (* What this request carried, for the ledger the after-turn hook writes
        once the provider reports its count, and for the front a refusal
        moves: the carried atom range and the bytes of the per-request tail
@@ -3221,11 +3224,11 @@ let bounded_model_input_projection
            List.partition
              (fun message ->
                 not (Runtime_model_input_tail_window.is_synthetic_preamble message))
-             view.projected_carried
+             (Result.value result ~default:view.projected_carried)
          in
-         (* The projector preserves roles, origins and metadata, so these
-            labels select the same pinned occurrences. Only their projected
-            bodies contribute bytes; canonical atom coordinates stay above. *)
+         (* Measure the final pinned tail: an outside carrier can shrink or
+            disappear when its fleet list survives the selected cut.
+            Canonical atom coordinates stay above. *)
          let labelled, _ =
            Runtime_model_input_tail_window.annotate history
          in
@@ -3290,9 +3293,6 @@ let bounded_model_input_projection
           ; openings = history_openings
           ; origin = view.composed.origin
           });
-    let result = match ctx.model_input_projection with
-      | None -> Ok windowed
-      | Some inner -> inner windowed in
     (match view.transmitted, result with
      | Ok _, Ok _ ->
        let first_atom = composed.projection.Runtime_model_input_tail_window.dropped_atoms in

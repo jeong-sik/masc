@@ -62,6 +62,11 @@ type checkpoint_owner =
   | Masc_agent_core
   | Official_client
 
+val retains_outside_in_history : t -> bool
+(** True for the Agent Core lane whose pipeline stores outside messages
+    beside the response in the selected history. A provider-side response
+    chain and an official client's session do not establish this. *)
+
 val supports_request_only_context : t -> bool
 (** An Agent Core request whose outside context will not become part of a
     retained conversation. Anthropic may checkpoint carriers alongside signed

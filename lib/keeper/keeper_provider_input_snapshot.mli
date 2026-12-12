@@ -41,12 +41,13 @@ type tool_schema =
 type pending_ordinary_digest
 
 val bind_ordinary_digest :
+  ?fleet_context:Keeper_fleet_context.t ->
   outside_text:string ->
   Keeper_memory_os_recall.ordinary_digest_proof ->
   Agent_core.Types.message list ->
   pending_ordinary_digest option
 (** [Some] only when exactly one fresh Outside_context message contains the
-    entire issued carrier. A conversation message or replayed historical
+    entire issued carrier or its exact fleet projection. A conversation message or replayed historical
     context cannot establish fresh inclusion. *)
 
 type ordinary_digest =

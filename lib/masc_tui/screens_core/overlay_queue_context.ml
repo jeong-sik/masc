@@ -419,35 +419,20 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                  end;
                  incr vy
              | _ -> ());
-            let ctx_used, ctx_hint, ctx_estimated =
-              match keeper_opt with
-              | Some k -> context_gauge_reading k
-              | None -> (Observed.unreported, None, false)
-            in
-            let used_obs, lim_obs, unit_kind =
+            let used_obs, lim_obs, unit_kind, ctx_hint, ctx_estimated =
               match turn_entry with
               | Some e ->
-                  let r = e.record in
-                  let denom =
-                    match r.provider_context_window with
-                    | Some w when w > 0 -> Some w
-                    | Some _ | None -> r.context_window
-                  in
-                  ( (match r.usage.input_tokens with
-                     | Some n ->
-                         Observed.known ~observed_at:Clock.Mono.zero
-                           (float_of_int n)
-                     | None -> Observed.unreported),
-                    (match denom with
-                     | Some n ->
-                         Observed.known ~observed_at:Clock.Mono.zero
-                           (float_of_int n)
-                     | None -> Observed.unreported),
-                    Format_val.Tokens )
+                  let gauge = Keeper_context_usage.gauge e.record in
+                  (gauge.used, gauge.limit, Format_val.Tokens, gauge.hint, gauge.estimated)
               | None ->
+                  let ctx_used, hint, estimated =
+                    match keeper_opt with
+                    | Some k -> context_gauge_reading k
+                    | None -> (Observed.unreported, None, false)
+                  in
                   ( ctx_used,
                     Observed.known ~observed_at:Clock.Mono.zero 100.0,
-                    Format_val.Percent )
+                    Format_val.Percent, hint, estimated )
             in
             (let sy = screen_y_for !vy in
              if !vy >= skip && sy + 2 <= bottom then begin
@@ -455,7 +440,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                let spec : Chart.Spec.t =
                  {
                    title =
-                     (if ctx_estimated && Option.is_none turn_entry then
+                     (if ctx_estimated then
                         Say.make ~ko:"컨텍스트 윈도우 점유율 (추정)"
                           ~en:"Context Window Fill (estimate)"
                       else

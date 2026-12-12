@@ -1,0 +1,55 @@
+open Masc_tui_core
+
+let window_counts ~provider_window ~configured_window (usage : Turn_record.usage) =
+  let window = match provider_window with Some _ -> provider_window | None -> configured_window in
+  match usage.scope, usage.input_provenance, usage.input_tokens, window with
+  | Per_request, Some _, Some used, Some limit when limit > 0 && used >= 0 && used <= limit ->
+      Some (used, limit)
+  | (Per_request | Turn_total | Conversation_cumulative | Usage_scope_unavailable), _, _, _ ->
+      None
+
+type gauge = {
+  used : float Observed.t;
+  limit : float Observed.t;
+  hint : Say.t option;
+  estimated : bool;
+}
+
+let gauge (record : Turn_record.t) =
+  let counts =
+    window_counts ~provider_window:record.provider_context_window
+      ~configured_window:record.context_window record.usage
+  in
+  match counts, record.usage.input_provenance with
+  | Some (used, limit), Some source ->
+      let observed n = Observed.known ~observed_at:Clock.Mono.zero (float_of_int n) in
+      let hint, estimated =
+        match source with
+        | Turn_input_provenance.Measured_request ->
+            Say.make ~ko:"실측 요청" ~en:"dispatched", false
+        | Agent_held_context -> Say.make ~ko:"에이전트 집계" ~en:"agent count", false
+        | Context_estimate -> Say.make ~ko:"추정치" ~en:"estimate", true
+      in
+      { used = observed used; limit = observed limit; hint = Some hint; estimated }
+  | None, _ | Some _, None ->
+      { used = Observed.unreported; limit = Observed.unreported; hint = None; estimated = false }
+
+let request_input (usage : Turn_record.usage) =
+  match usage.scope, usage.input_provenance, usage.input_tokens with
+  | Per_request, Some Measured_request, Some n when n >= 0 -> Some n
+  | (Per_request | Turn_total | Conversation_cumulative | Usage_scope_unavailable), _, _ -> None
+
+let cache_hit_ratio (usage : Turn_record.usage) =
+  match usage.scope, usage.input_provenance, usage.input_tokens, usage.cache_read_input_tokens with
+  | (Per_request | Turn_total), Some Measured_request, Some input, Some read
+    when input > 0 && read >= 0 && read <= input ->
+      (match usage.cache_creation_input_tokens with
+       | Some writes when writes < 0 || writes > input - read -> None
+       | Some _ | None -> Some (float_of_int read /. float_of_int input))
+  | (Per_request | Turn_total | Conversation_cumulative | Usage_scope_unavailable), _, _, _ -> None
+
+let plain_rate_counts (usage : Turn_record.usage) =
+  match request_input usage, usage.output_tokens,
+        usage.cache_read_input_tokens, usage.cache_creation_input_tokens with
+  | Some input, Some output, Some 0, Some 0 when output >= 0 -> Some (input, output)
+  | _ -> None

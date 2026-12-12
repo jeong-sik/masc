@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { chromium, type Page } from 'playwright'
+import { clock, schedules } from './examples'
 
 async function readTabs(page: Page) {
   const panel = page.getByTestId('browser-lane-section')
@@ -85,8 +86,20 @@ async function checkReadOnly(page: Page, output: string) {
   const viewer = page.frameLocator('iframe')
   await viewer.locator('summary').filter({ hasText: 'docs-preview' }).click()
   await viewer.getByText('릴리스 체크리스트', { exact: true }).waitFor()
-  await viewer.locator('summary').filter({ hasText: '오늘의 작업 요약' }).click()
-  await viewer.getByText('Keeper review · 매일 09:00').waitFor()
+  for (const [keeper, title, hour, minute, state] of schedules) {
+    const item = viewer.locator('details').filter({ hasText: title })
+    const summary = item.locator('summary')
+    const scheduled = state !== 'cancelled'
+    const time = clock(hour, minute)
+    assert.equal((await summary.innerText()).includes(time), scheduled)
+    await summary.click()
+    const detail = item.locator('p')
+    await detail.waitFor()
+    const text = await detail.innerText()
+    assert.ok(text.includes(keeper))
+    assert.equal(text.includes(time), scheduled)
+    assert.equal(await detail.locator('time').count(), scheduled ? 1 : 0)
+  }
 }
 
 export async function checkPreview(output: string) {

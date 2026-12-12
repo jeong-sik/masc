@@ -44,6 +44,9 @@ occurrence of a recurring job.
 The same file also works in the dashboard artifact viewer, where scripts
 are disabled. Expand a space or a schedule to inspect its example data.
 The read-only view uses the same examples as the interactive screen.
+Expand a cancelled schedule to confirm that it has no upcoming run.
+The preview bundles a sample worker and a simulated session from the
+dashboard test fixtures. It uses no account or worker from the live workspace.
 
 To exercise these interactions in Chromium, run
 `pnpm --dir dashboard preview:lanes --check`. This needs Playwright Chromium

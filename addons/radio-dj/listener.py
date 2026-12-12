@@ -101,10 +101,13 @@ class Listener:
 
     def request_stop(self):
         current = self.segment
-        if current is not None and not current.finished.done():
+        if current is not None and not current.finished.done() and not current.cancel:
             current.cancel = True
             if self.client is None:
                 current.finished.set_result(Result.STOPPED)
+            else:
+                # A heartbeat cannot stand in for the player's stop ACK.
+                self.renew()
 
     def end(self, phase):
         self.phase = phase
@@ -140,7 +143,8 @@ class Listener:
             self.client = client
         if self.client != client:
             return 403, {"error": "listener_not_connected"}
-        self.renew()
+        if self.segment is None or not self.segment.cancel:
+            self.renew()
         try:
             if method == "POST":
                 validate_json(payload)
@@ -164,6 +168,7 @@ class Listener:
             if current is not None and not current.finished.done():
                 value["segment"] = {
                     "index": current.index, "title": current.title, "provider": current.track.provider,
+                    "lease_ms": int(LEASE_SECONDS * 1000),
                     "id": current.track.id, "url": current.track.url, "stopping": current.cancel,
                 }
             return 200, value
@@ -248,7 +253,10 @@ class Listener:
                         return
                     try:
                         size = int(self.headers.get("Content-Length", "0"))
-                        if not 1 <= size <= 2048:
+                        # A valid mail body and ID can each expand sixfold
+                        # when encoded with JSON unicode escapes.
+                        limit = 2048 + 6 * (1500 + 128) if self.path == "/message" else 2048
+                        if not 1 <= size <= limit:
                             raise ValueError("Invalid event size")
                         payload = json.loads(self.rfile.read(size))
                     except (ValueError, RecursionError, OSError):

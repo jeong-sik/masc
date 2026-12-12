@@ -711,7 +711,8 @@ class Radio:
                 return self.status(request)
             return status
         if control is Control.SKIP:
-            if active.control is Control.STOP or status["segment_kind"] != "music" or status["segment_index"] != args["segment_index"]:
+            if (active.control in (Control.STOP, Control.INTERRUPT) or status["segment_kind"] != "music"
+                    or status["segment_index"] != args["segment_index"]):
                 raise Refusal("stale_segment", "Read radio_status for the current music segment")
         active.apply(control)
         self.listener.request_stop()

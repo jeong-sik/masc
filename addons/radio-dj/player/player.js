@@ -50,7 +50,14 @@ function loadScript(url) {
 function closeTrack(track) {
   if (!track.closed) {
     track.closed = true;
-    track.closePromise = Promise.resolve().then(() => track.stop?.());
+    // If the SDK never confirms shutdown, release the lease and report an
+    // uncertain outcome. Never advance the show from a timer.
+    let timer;
+    const unconfirmed = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('provider_stop_unconfirmed')), track.lease_ms);
+    });
+    track.closePromise = Promise.race([Promise.resolve().then(() => track.stop?.()), unconfirmed])
+      .finally(() => clearTimeout(timer));
   }
   return track.closePromise;
 }
@@ -230,8 +237,8 @@ function showTrack(segment) {
 async function refresh(generation) {
   if (!connected || generation !== connection) return;
   try {
-    const selection = bar.selection();
-    const state = await request('/state', selection ? { message_id: selection } : undefined);
+    const selection = bar.beginRead();
+    const state = await request('/state', selection.messageId ? { message_id: selection.messageId } : undefined);
     if (generation !== connection) return;
     elements.title.textContent = state.title;
     const segment = state.segment;
@@ -293,12 +300,20 @@ function handle(work) {
 }
 
 elements.join.addEventListener('click', () => handle(async () => {
+  const generation = connection;
   elements.join.disabled = true;
   await request('/join', {});
+  if (generation !== connection) return;
   connected = true;
   elements.join.hidden = true;
   void refresh(++connection);
 }));
+window.addEventListener('hashchange', () => {
+  if (location.hash.slice(1) !== session) location.reload();
+});
+window.addEventListener('pageshow', event => {
+  if (event.persisted) void lostConnection();
+});
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && active?.reported === 'playing' && !active.closed) active.pauseWhenHidden?.();
 });

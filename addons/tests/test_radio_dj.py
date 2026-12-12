@@ -837,7 +837,7 @@ with patch.object(ElevenLabsVoice, "command", with_provider_fixture), \
         self.assertNotIn(str(self.root), str(bar))
         self.assertEqual(bar["current"], {"kind": "music", "title": "Older", "artist": "Band", "provider": "file"})
         self.assertEqual(bar["next"]["kind"], "speech")
-        q = {"kind": "question", "message_id": "first", "text": "선곡 이유?"}
+        q = {"kind": "question", "message_id": "first", "text": "선곡 이유?" + '"' * 1100}
         for path, body, client, code in [
                 ("/message", q, "unconnected", 403), ("/message", {**q, "request_id": "other"}, "player", 400),
                 ("/message", {**q, "text": "\ud800"}, "player", 400),
@@ -873,6 +873,72 @@ with patch.object(ElevenLabsVoice, "command", with_provider_fixture), \
         self.assertEqual(expired.exception.code, 403)
         expired.exception.close()
         self.assertEqual(self.call("radio_status")["request_id"], "replacement")
+
+    def test_browser_state_still_works_during_mail_outage_and_requires_stop_ack(self):
+        self.close()
+        # Make the real listener lease short for a non-acknowledging SDK.
+        self.launch(wrapper=WRAPPER.replace("main(TestPlayer)", "import listener; listener.LEASE_SECONDS = 0.6; main(TestPlayer)"))
+        outcome = self.call("radio_start", {"request_id": "no-ack", "title": "No ACK",
+                            "tracks": [{"intro": "hello", "url": "https://youtu.be/M7lc1UVf-VE"}]})
+        self.wait_for(lambda s: s["phase"] == "awaiting_listener")
+        origin, token = urldefrag(outcome["listener_url"])
+        origin = origin.rstrip("/")
+        headers = {"X-Radio-Session": token, "X-Radio-Client": "browser",
+                   "Origin": origin, "Content-Type": "application/json"}
+
+        def send(path, data=None):
+            req = Request(origin + path, headers=headers, data=json.dumps(data).encode() if data is not None else None)
+            with urlopen(req, timeout=3) as response:
+                return json.load(response)
+
+        send("/join", {})
+        with closing(sqlite3.connect(self.root / "radio.sqlite3")) as db:
+            db.execute("ALTER TABLE listener_mail RENAME TO inaccessible")
+        state = send("/state")
+        self.assertEqual(state["playbar"]["mail_error"], "mail_unavailable")
+        self.assertEqual(state["segment"]["provider"], "youtube")
+        send("/control", {"command": "stop"})
+        deadline = time.monotonic() + 3
+        while self.call("radio_status")["phase"] != "failed":
+            self.assertLess(time.monotonic(), deadline)
+            try:
+                self.assertTrue(send("/state")["segment"]["stopping"])
+            except HTTPError as expired:
+                self.assertEqual(expired.code, 403)
+                expired.close()
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.wait_for(lambda s: s["phase"] == "failed")["error"], "listener_disconnected")
+
+    def test_late_browser_skip_cannot_resume_a_detaching_worker(self):
+        outcome = self.call("radio_start", {"request_id": "detach", "title": "End",
+                            "tracks": [{"intro": "hello", "url": "https://youtu.be/M7lc1UVf-VE"}],
+                            "closing": "should not air"})
+        origin, token = urldefrag(outcome["listener_url"])
+        origin = origin.rstrip("/")
+        headers = {"X-Radio-Session": token, "X-Radio-Client": "browser",
+                   "Origin": origin, "Content-Type": "application/json"}
+
+        def send(path, data=None):
+            req = Request(origin + path, headers=headers, data=json.dumps(data).encode() if data else None)
+            with urlopen(req, timeout=3) as response:
+                return json.load(response)
+
+        self.wait_for(lambda s: s["phase"] == "awaiting_listener")
+        send("/join", {"connect": True})
+        self.worker.stdin.close()
+        try:
+            deadline = time.monotonic() + 3
+            while not (segment := send("/state")["segment"])["stopping"]:
+                self.assertLess(time.monotonic(), deadline)
+            with self.assertRaises(HTTPError) as refused:
+                send("/control", {"command": "skip", "segment_index": segment["index"]})
+            self.assertEqual(refused.exception.code, 409)
+            refused.exception.close()
+        finally:
+            send("/event", {"event": "stopped", "index": 1})
+        self.close()
+        self.assertNotIn("begin should not air", self.events())
 
     def test_visible_player_events_advance_the_same_show(self):
         outcome = self.call("radio_start", {

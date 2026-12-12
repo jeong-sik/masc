@@ -35,7 +35,11 @@ class Playbar:
             view["current"] = active.segments[index].cue()
             if index + 1 < len(active.segments):
                 view["next"] = active.segments[index + 1].cue()
-        view["mail"] = radio.mail.page(request, message_id, live=radio.live(request))
+        try:
+            view["mail"] = radio.mail.page(request, message_id, live=radio.live(request))
+        except sqlite3.Error:
+            # A mail read must never stop provider events or hide Stop.
+            view["mail_error"] = "mail_unavailable"
         return view
 
     def message(self, body):

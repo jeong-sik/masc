@@ -15,6 +15,10 @@ function createPlaybar(request) {
   const form = get('mailForm');
   const body = get('body');
   let selection = null;
+  let generation = 0;
+  let readIndex = 0;
+  let applied = 0;
+  let finished = false;
   let mailbox = null;
   let submitted = null;
   let acknowledged = null;
@@ -37,7 +41,7 @@ function createPlaybar(request) {
 
   function updateButtons() {
     const live = available && recent?.active && !recent.pending_control;
-    get('compose').disabled = !live || sending || recent?.phase === 'receipt_unavailable';
+    get('compose').disabled = !live || sending || !!recent?.mail_error || recent?.phase === 'receipt_unavailable';
     get('skip').hidden = !live || recent.current?.kind !== 'music';
     get('stop').hidden = !available || !recent?.active;
     get('stop').disabled = operating || recent?.pending_control === 'stop';
@@ -81,16 +85,45 @@ function createPlaybar(request) {
     get('answer').textContent = item.answer ?? '';
   }
 
-  function refreshMail(messageId) {
+  function beginRead() {
+    return { messageId: selection, generation, index: ++readIndex };
+  }
+
+  function owns(cursor) {
+    return cursor.generation === generation && cursor.messageId === selection && cursor.index > applied;
+  }
+
+  function applyMail(view, cursor) {
+    if (!owns(cursor)) return;
+    applied = cursor.index;
+    if (view.mail_error) {
+      get('mailError').textContent = '사연을 불러오지 못했습니다. 재생 상태는 계속 확인합니다.';
+      return;
+    }
+    get('mailError').textContent = '';
+    showMail(view.mail);
+  }
+
+  async function refreshMail(messageId) {
     selection = messageId;
-    const cursor = selection;
-    void request('/state', cursor ? { message_id: cursor } : {}).then(state => {
-      if (selection === cursor) showMail(state.playbar.mail);
-    }).catch(() => notice('사연을 가져오지 못했습니다. 다시 확인해 주세요.', true));
+    const cursor = beginRead();
+    try {
+      // A finished show no longer polls. Reacquire its single-client lease
+      // before a manual read, without restarting any media or polling.
+      if (finished) await request('/join', {});
+      if (!owns(cursor)) return;
+      const state = await request('/state', messageId ? { message_id: messageId } : {});
+      applyMail(state.playbar, cursor);
+    } catch {
+      if (!owns(cursor)) return;
+      applied = cursor.index;
+      get('mailError').textContent = '사연을 가져오지 못했습니다. 방송 링크를 확인해 주세요.';
+    }
   }
 
   function show(view, cursor, browser, ended) {
     available = true;
+    finished = ended;
     recent = view;
     document.body.classList.toggle('live', view.active);
     get('lamp').textContent = labels[view.phase] ?? '상태 확인 중';
@@ -109,15 +142,19 @@ function createPlaybar(request) {
       get('next').textContent = next ? '다음  ·  ' + (kinds[next.kind] ?? next.title) : '';
     }
     get('reload').hidden = !ended;
-    if (selection === cursor) showMail(view.mail);
+    applyMail(view, cursor);
     updateButtons();
   }
 
   function disconnect() {
+    generation += 1;
+    finished = false;
     available = false;
     document.body.classList.remove('live');
     get('lamp').textContent = '연결 끊김';
     get('reload').hidden = true;
+    get('older').disabled = true;
+    get('newer').disabled = true;
     updateButtons();
   }
 
@@ -134,20 +171,24 @@ function createPlaybar(request) {
     if (submitted?.text !== text || submitted.kind !== kind) {
       submitted = { text, kind, message_id: crypto.randomUUID() };
     }
+    const origin = generation;
     sending = true;
     updateButtons();
     notice('사연을 보내고 있습니다.');
     try {
       const item = await request('/message', submitted);
+      if (origin !== generation) return;
       submitted = null;
       acknowledged = item.message_id;
       body.value = '';
       canSend();
       notice(item.notification === 'manual'
         ? '사연을 저장했습니다. DJ에게 받은함 확인을 요청해 주세요.' : '사연을 저장했습니다.');
-      refreshMail(item.message_id);
+      void refreshMail(item.message_id);
     } catch (error) {
+      if (origin !== generation) return;
       notice(error.message === 'show_not_live' ? '이 방송의 접수가 끝났습니다.'
+        : error.message === 'invalid_listener_input' ? '내용을 확인하고 다시 보내 주세요.'
         : '접수를 확인하지 못했습니다. 같은 내용으로 다시 보내면 중복 접수되지 않습니다.', true);
     } finally {
       sending = false;
@@ -159,5 +200,5 @@ function createPlaybar(request) {
   get('reload').onclick = () => refreshMail(selection);
   get('stop').onclick = () => void control('stop');
   get('skip').onclick = () => void control('skip');
-  return { show, disconnect, selection: () => selection };
+  return { show, disconnect, beginRead };
 }

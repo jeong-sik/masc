@@ -51,7 +51,6 @@ let test_query ~base_path (query : query) =
   check "empty registry" true (rows (query ()) = []);
   Unix.mkdir path 0o700;
   persist ~base_path writer;
-  persist ~base_path reader;
   Result.get_ok (Storage.set ~base_path ~name ~path ~grants:[writer; reader]);
   let worker = { (Masc_test_deps.operator_caller ()) with role = Masc_domain.Worker } in
   let denied = query ~caller:worker ~reads_keeper:(fun _ -> Alcotest.fail "read before authorization") () in
@@ -69,6 +68,13 @@ let test_query ~base_path (query : query) =
   in
   let expected = Alcotest.(list (triple string string string)) in
   let read_all () = read ~reads_keeper:(Fun.const true) () in
+  Alcotest.check expected "missing metadata leaves only that grant unverified"
+    ["audio-author", "READ_WRITE", "CURRENT"; "audio-listener", "READ", "UNVERIFIED"]
+    (grants (read_all ()));
+  persist ~base_path reader;
+  Alcotest.check expected "without reads_keeper the admin sees stored grants but no verified identities"
+    ["audio-author", "READ_WRITE", "UNVERIFIED"; "audio-listener", "READ", "UNVERIFIED"]
+    (grants (read ()));
   let folder = read_all () in
   check "registered host directory" true
     (Json.member "name" folder = `String name && Json.member "path" folder = `String path

@@ -1019,6 +1019,7 @@ function decodeHistoryBlocks(rawBlocks: unknown): {
             name,
             args: stringifyPayloadField(step.args),
             result: stringifyPayloadField(step.result),
+            ...(asStr(step.execution_id) && step.result != null ? { tracePreview: true as const } : {}),
             status: mapTraceToolStatus(asStr(step.status)),
             duration: asStr(step.dur) ?? undefined,
             ...(stepAtts.length > 0 ? { attachments: stepAtts } : {}),

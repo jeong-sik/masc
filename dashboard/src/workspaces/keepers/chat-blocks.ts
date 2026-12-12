@@ -347,6 +347,7 @@ function parseChatMessageBlocksUncached(msg: ChatTranscriptEntry): ParsedChatBlo
     toolBlocks.push({
       executionId: msg.executionId,
       name: inferredName,
+      ...(!msg.toolName && inferredName !== 'tool' ? { inferredName: true as const } : {}),
       args: argsVal !== undefined ? prettyFormatPayload(argsVal) : undefined,
       result: typeof resVal === 'string' ? resVal
         : resVal !== undefined ? prettyFormatPayload(resVal) : undefined,
@@ -499,6 +500,8 @@ export function dedupeHistoryToolRows(
         toolRowByExecId.set(eid, {
           ...existing,
           name: existing.name !== 'tool' ? existing.name : tb.name,
+          ...(tb.inferredName ? { inferredName: true as const } : {}),
+          ...(tb.tracePreview ? { tracePreview: true as const } : {}),
           args: existing.args ?? tb.args,
           result: existing.result ?? tb.result,
           status: existing.status ?? tb.status,
@@ -541,6 +544,8 @@ export function dedupeHistoryToolRows(
         return {
           ...tc,
           name: nextName,
+          ...(sibling?.inferredName ? { inferredName: true as const } : {}),
+          ...(sibling?.tracePreview ? { tracePreview: true as const } : {}),
           args: nextArgs,
           result: nextResult,
           status: nextStatus,

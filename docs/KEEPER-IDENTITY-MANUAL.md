@@ -126,6 +126,16 @@ the current one, and fall back to the same https address if refused.
 Tool names read `<service>_<original name>`, so fetching a Jira issue is
 `atlassian_getJiraIssue`. Two services using the same name do not collide.
 
+Readers with access to private tool details can view result cards in Keeper
+chat and the tool inspector. Supported searches and lookups include Confluence
+pages, Jira issues, Atlassian Rovo search results, GitHub issues and pull requests,
+and Google Drive files. A linked title opens the item in a new tab. Expand the
+sections below the cards to see more matches or the original result.
+
+Open a tool in chat history to load its recorded result. For paginated results,
+load the final page to see the cards. Failed or unrecognized results keep the
+original viewer. Viewing a result never runs the remote tool again.
+
 The tool list is read once, when the service attaches. Nothing re-reads it on
 a timer -- press `도구 새로고침` on the dashboard when a service has added
 tools.

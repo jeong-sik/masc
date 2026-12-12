@@ -279,6 +279,10 @@ export type ChatDeliveryState =
 
 export interface ChatToolBlock {
   readonly id?: string
+  /** Set when the tool name came only from JSON in a message body. */
+  readonly inferredName?: true
+  /** The trajectory can clip this field. An execution id addresses the original. */
+  readonly tracePreview?: true
   readonly streamKey?: string
   readonly executionId?: string
   readonly name: string

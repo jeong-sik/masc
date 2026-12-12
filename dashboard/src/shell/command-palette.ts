@@ -78,7 +78,7 @@ export interface PaletteCommand extends CommandSearchItem {
 }
 
 import { ROUTE } from '../routes/paths'
-import { isDismissEscape, isUnmodifiedKeyDown } from '../lib/keyboard'
+import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/keyboard'
 
 export function buildPaletteCommands(session: AuthSession): readonly PaletteCommand[] {
   const cmds: PaletteCommand[] = []
@@ -650,9 +650,13 @@ export function CommandPalette(): ReactElement | null {
     const onWindowKeyDown = (event: KeyboardEvent) => {
       const dialog = dialogRef.current
       if (event.key === 'Enter') {
+        const valid = !event.defaultPrevented && !isImeComposing(event)
         if (!event.repeat) {
-          heldEnter = isUnmodifiedKeyDown(event) && event.target instanceof Node && !!dialog?.contains(event.target)
-        } else if (heldEnter && isUnmodifiedKeyDown(event)) {
+          // A native button accepts Shift+Enter as well. Releasing Shift
+          // while still holding Enter must not change who owns that press.
+          heldEnter = valid && event.target instanceof Node && !!dialog?.contains(event.target)
+            && (event.target instanceof HTMLButtonElement || isUnmodifiedKeyDown(event))
+        } else if (heldEnter && valid) {
           event.preventDefault()
           event.stopPropagation()
         }

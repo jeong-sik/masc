@@ -179,16 +179,16 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     expect(document.activeElement).toBe(last)
   })
 
-  it.each(['close', 'command'])('contains held Enter after the palette returns focus via %s', async (action) => {
+  it.each(['close', 'shift-close', 'command'])('contains held Enter after the palette returns focus via %s', async (action) => {
     const view = render(html`<div><button>Origin</button><${CommandPalette} /></div>`)
     const origin = view.getByRole('button', { name: 'Origin' })
     origin.focus()
     await act(async () => { openCommandPalette() })
     const input = view.getByRole('combobox', { name: '명령 검색' })
-    if (action === 'close') {
+    if (action !== 'command') {
       const close = view.getByRole('button', { name: /팔레트 닫기/ })
       close.focus()
-      expect(fireEvent.keyDown(close, { key: 'Enter' })).toBe(true)
+      expect(fireEvent.keyDown(close, { key: 'Enter', shiftKey: action === 'shift-close' })).toBe(true)
       fireEvent.click(close)
     } else {
       fireEvent.input(input, { target: { value: 'Toggle Navigation Rail' } })
@@ -196,8 +196,10 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     }
     expect(document.activeElement).toBe(origin)
     expect(fireEvent.keyDown(origin, { key: 'Enter', repeat: true })).toBe(false)
-    expect(fireEvent.keyDown(origin, { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(origin, { key: 'Enter', repeat: true, shiftKey: true })).toBe(false)
+    expect(fireEvent.keyDown(origin, { key: 'Enter', repeat: true, ctrlKey: true })).toBe(false)
     expect(fireEvent.keyDown(origin, { key: 'Enter', repeat: true, isComposing: true })).toBe(true)
+    expect(fireEvent.keyDown(origin, { key: 'Enter', repeat: true, keyCode: 229 })).toBe(true)
     fireEvent.keyUp(origin, { key: 'Enter' })
     expect(fireEvent.keyDown(origin, { key: 'Enter' })).toBe(true)
     expect(fireEvent.keyDown(origin, { key: 'Enter', repeat: true })).toBe(true)

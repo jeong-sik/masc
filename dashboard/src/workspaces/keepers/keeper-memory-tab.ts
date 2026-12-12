@@ -343,6 +343,8 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     void refreshFacts()
   }, [closeOrdinary, refreshFacts])
 
+  // The same response carries two independently versioned snapshots. An
+  // ordinary retraction leaves the source-bound snapshot unchanged.
   const sourceBound = factsRead.data?.source_bound
   const filteredSourceBound = useMemo<readonly SourceBoundMemoryFact[]>(() => {
     if (sourceBound?.state !== 'present') return []

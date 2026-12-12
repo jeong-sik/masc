@@ -382,11 +382,11 @@ type write_answer =
       asked.
     - [Refused_at_bottom]: a commit is followed by the next ask. Memory
       changed, so the head item with Memory is another question (§9.3).
-    - A failed check before the append stops the store and answers
-      [Unavailable (Store_stopped _)]. Once an append is attempted, a
-      failure to confirm the line or to publish its snapshot answers
-      [Recovery_required]. A later boot checks the tail and recovers
-      the snapshot when possible.
+    - If a check returns [Stopped] before the append, the machine stops
+      and answers [Unavailable (Store_stopped _)]. Once an append is
+      attempted, a failure to confirm the line or publish its snapshot
+      answers [Recovery_required]. A later boot checks the tail and
+      recovers the snapshot when possible.
     - [Stopped s]: [Unavailable (Store_stopped s)]. *)
 val write
   :  place

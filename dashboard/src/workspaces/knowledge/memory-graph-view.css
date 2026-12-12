@@ -527,7 +527,6 @@
   line-height: 1.5;
   color: var(--fg-1);
   white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .mg-inspector--empty {
@@ -799,7 +798,6 @@
   font-size: 0.82rem;
   color: var(--fg-1);
   white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .mg-diff-raw {

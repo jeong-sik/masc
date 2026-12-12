@@ -182,7 +182,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
           onInput=${(e: SyntheticEvent) => setSearch((e.currentTarget as HTMLInputElement).value)}
           style=${{ ...fieldStyle, flex: '1 1 12rem', minWidth: 0 }}
         />
-        <select aria-label="카테고리" value=${category} onChange=${(e: SyntheticEvent) => setCategory((e.currentTarget as HTMLSelectElement).value)} style=${fieldStyle}>
+        <select className="ap-select" aria-label="카테고리" value=${category} onChange=${(e: SyntheticEvent) => setCategory((e.currentTarget as HTMLSelectElement).value)}>
           <option value="">모든 카테고리</option>
           ${categories.map(c => html`<option key=${c} value=${c}>${c}</option>`)}
         </select>

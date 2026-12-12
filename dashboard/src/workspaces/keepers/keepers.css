@@ -118,8 +118,9 @@
 
 .kp-input {
   width: 100%;
+  min-height: var(--btn-h);
   min-width: 0;
-  padding: var(--sp-1) var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--input-border);
   background: var(--input-bg);
@@ -710,9 +711,7 @@
 }
 
 .kp-activation-mode select {
-  min-height: var(--btn-h, 28px);
-  height: var(--btn-h, 28px);
-  padding: 0 var(--sp-1);
+  padding-block: var(--sp-1);
   border: 1px solid var(--line-1);
   border-radius: var(--radius-sm);
   background: var(--bg-2);
@@ -2343,7 +2342,7 @@ details[open] > .kp-sub-summary::before {
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4);
+  padding: var(--card-pad);
   border-radius: var(--radius-xl);
   border: 1px solid var(--line-1);
   background: var(--bg-1);

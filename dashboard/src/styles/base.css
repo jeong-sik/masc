@@ -67,7 +67,7 @@
   :where(input, select, textarea):not(.ap-cmdk-input):focus-visible {
     outline: none;
     border-color: var(--input-border-focus);
-    background: var(--input-bg-focus);
+    background-color: var(--input-bg-focus);
     box-shadow: var(--focus-ring);
   }
 
@@ -84,6 +84,11 @@
     outline: 2px solid var(--focus);
     outline-offset: 2px;
     background: transparent;
+  }
+
+  select {
+    min-inline-size: 0;
+    max-inline-size: 100%;
   }
 
   button, input, select, textarea {

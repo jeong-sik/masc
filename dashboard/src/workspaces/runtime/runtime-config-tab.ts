@@ -218,7 +218,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
         <button type="button" className="btn-ghost" disabled=${busy !== null} onClick=${() => void load()}>
           최신 원문 읽기
         </button>
-        ${base && html`<code className="min-w-0 break-all">${base.source_path}</code>`}
+        ${base && html`<code className="min-w-0">${base.source_path}</code>`}
       </div>
       ${busy && html`<p role="status">${{ read: '원문 읽는 중…', preview: '변경 검증 중…', save: '설정 저장 중…' }[busy]}</p>`}
       ${feedback && html`<div role=${feedback.kind === 'error' ? 'alert' : 'status'}>${feedback.lines.map((line, index) => html`<p key=${index}>${line}</p>`)}</div>`}

@@ -585,11 +585,11 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
                   <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                     <span>반복 종류</span>
                     <select
+                      className="ap-select"
                       aria-label="반복 종류"
                       value=${draft.recurrenceKind}
                       disabled=${busy}
                       onChange=${(e: SyntheticEvent) => updateRecurrenceKind((e.currentTarget as HTMLSelectElement).value)}
-                      style=${INPUT_STYLE}
                     >
                       <option value="one_shot">one_shot (한 번)</option>
                       <option value="interval">interval (간격)</option>
@@ -600,11 +600,11 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
                   <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                     <span>첫 실행 시각</span>
                     <select
+                      className="ap-select"
                       aria-label="첫 실행 시각 방식"
                       value=${draft.dueMode}
                       disabled=${busy}
                       onChange=${(e: SyntheticEvent) => updateDueMode((e.currentTarget as HTMLSelectElement).value)}
-                      style=${INPUT_STYLE}
                     >
                       <option value="relative">due_in_sec (초 후)</option>
                       <option value="iso">due_at_iso (RFC 3339)</option>

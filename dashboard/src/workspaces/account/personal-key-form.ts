@@ -43,10 +43,10 @@ export function PersonalKeyForm(props: PersonalKeyFormProps): ReactElement {
         <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
           <span>제공자</span>
           <select
+            className="ap-select"
             aria-label="API 키로 연결할 제공자"
             value=${value.providerId}
             onChange=${(e: SyntheticEvent) => props.onProvider((e.target as HTMLSelectElement).value)}
-            style=${INPUT_STYLE}
             required
           >
             <option value="" disabled>${keyRows.length === 0 ? 'API 키로 연결할 수 있는 제공자가 없어요' : '제공자를 골라요'}</option>

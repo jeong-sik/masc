@@ -1342,6 +1342,30 @@
   padding: var(--sp-1) var(--sp-2);
 }
 
+/* Keep the platform picker. Only the collapsed control gets an inset
+   chevron, drawn in the text colour so it follows every theme. */
+select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
+  min-block-size: var(--btn-h);
+  text-overflow: ellipsis;
+  padding-inline: var(--sp-3);
+
+  @media screen and (forced-colors: none) {
+    --arrow-inset: var(--sp-3);
+    appearance: none;
+    padding-inline-end: calc(var(--arrow-inset) + 11px + var(--sp-2));
+    background-image:
+      linear-gradient(45deg, transparent 38%, currentColor 42% 58%, transparent 62%),
+      linear-gradient(-45deg, transparent 38%, currentColor 42% 58%, transparent 62%);
+    background-size: 6px 6px;
+    background-repeat: no-repeat;
+    background-position: right calc(var(--arrow-inset) + 5px) center, right var(--arrow-inset) center;
+
+    &:dir(rtl) {
+      background-position: left var(--arrow-inset) center, left calc(var(--arrow-inset) + 5px) center;
+    }
+  }
+}
+
 .ap-textarea {
   padding: var(--sp-2);
   line-height: var(--lh-body);
@@ -1351,7 +1375,7 @@
 .ap-select:hover:not(:disabled),
 .ap-textarea:hover:not(:disabled),
 .ap-input:hover:not(:disabled) {
-  background: var(--input-bg-hover);
+  background-color: var(--input-bg-hover);
 }
 
 .ap-select:disabled,

@@ -1550,6 +1550,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             ${keeperOptions.length > 0
               ? html`
                   <select
+                    className="ap-select"
                     aria-label="OAuth 대상 Keeper"
                     value=${oauthKeeper}
                     onChange=${(e: SyntheticEvent) => {
@@ -1557,7 +1558,6 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                       selectOAuthKeeper(next)
                       void loadKeeperOAuth(next)
                     }}
-                    style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                   >
                     ${keeperOptions.map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
                   </select>

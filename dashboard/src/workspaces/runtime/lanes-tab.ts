@@ -1772,6 +1772,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                         <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
                           <span>레인 종류</span>
                           <select
+                            className="ap-select"
                             aria-label="레인 종류"
                             disabled=${laneEditor.mode === 'edit'}
                             value=${laneEditor.kind}
@@ -1780,7 +1781,6 @@ export function LanesTab(props: WorkspaceViewProps) {
                               setLaneEditor((cur) => (cur ? { ...cur, kind } : null))
                               discardLanePreview()
                             }}
-                            style=${{ minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                           >
                             <option value="failover">Failover Lane ([runtime.lanes.*])</option>
                             <option value="exact_output">Exact Output Lane ([runtime.exact_output_lanes.*])</option>
@@ -2299,9 +2299,9 @@ export function LanesTab(props: WorkspaceViewProps) {
                 <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
                   <span>토폴로지 (닫힌 합타입)</span>
                   <select
+                    className="ap-select"
                     value=${fusionTopology}
                     onChange=${(e: SyntheticEvent) => setFusionTopology((e.target as HTMLSelectElement).value as FusionTopology)}
-                    style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                   >
                     ${FUSION_TOPOLOGIES.map((t) => html`<option key=${t.value} value=${t.value}>${t.label}</option>`)}
                   </select>

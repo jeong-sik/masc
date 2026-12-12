@@ -104,7 +104,7 @@ export function LaneAddonReadings({ instance, rows }: {
                               return html`
                                 <${Fragment} key=${reading.path.join('.')}>
                                   <dt style=${{ color: 'var(--fg-3)' }}>${reading.label}</dt>
-                                  <dd style=${{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+                                  <dd style=${{ margin: 0, whiteSpace: 'pre-wrap' }}>
                                     ${value.kind === 'value'
                                       ? `${value.text}${reading.unit ? ` ${reading.unit}` : ''}`
                                       : `표시 불가 · ${value.reason}`}
@@ -252,7 +252,7 @@ export function LaneAddonActionForm({ schema, onSubmit, onInvalid }: {
       ? required && choices.length === 1
         ? html`<input name=${name} className="mono" readOnly value=${String(choices[0])} style=${inputStyle} />`
         : html`
-            <select name=${name} value=${value} onChange=${onInput} style=${inputStyle}>
+            <select className="ap-select" name=${name} value=${value} onChange=${onInput}>
               <option value="">${required ? '선택…' : '(보내지 않음)'}</option>
               ${choices.map((choice, i) => html`<option key=${i} value=${String(i)}>${String(choice)}</option>`)}
             </select>
@@ -274,7 +274,7 @@ export function LaneAddonActionForm({ schema, onSubmit, onInvalid }: {
       ${!showRaw && variants!.length > 1 && html`
         <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
           <span>액션 형식</span>
-          <select data-testid="addon-action-variant" value=${String(variantIndex)} style=${inputStyle}
+          <select className="ap-select" data-testid="addon-action-variant" value=${String(variantIndex)}
             onChange=${(e: SyntheticEvent) => { setVariantIndex(Number((e.target as HTMLSelectElement).value)); setDraft({}) }}>
             ${variants!.map((v, i) => html`<option key=${i} value=${String(i)}>${variantLabel(v, i)}</option>`)}
           </select>
@@ -297,7 +297,7 @@ export function LaneAddonActionForm({ schema, onSubmit, onInvalid }: {
       </div>
       <details>
         <summary>광고된 action schema</summary>
-        <pre className="mono" style=${{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 'var(--fs-11)' }}>${JSON.stringify(schema, null, 2)}</pre>
+        <pre className="mono" style=${{ whiteSpace: 'pre-wrap', fontSize: 'var(--fs-11)' }}>${JSON.stringify(schema, null, 2)}</pre>
       </details>
     </div>
   `

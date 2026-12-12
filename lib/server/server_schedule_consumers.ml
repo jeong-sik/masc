@@ -946,7 +946,13 @@ let dispatch_patchbay_tick config ~now (signal : Schedule_runner.wake_signal)
       (* The cable changed between the due scan and this claim. *)
       retryable_dispatch_failure "the selected Keeper's next tick has not arrived"
   | Wake_scheduled_keeper patchbay_route ->
-      dispatch_keeper_wake ~patchbay_route config ~now signal request ~commit_acceptance payload
+      let* accepted =
+        dispatch_keeper_wake ~patchbay_route config ~now signal request ~commit_acceptance payload
+      in
+      (* The rack reads the accepted schedule receipt and the Keeper queue
+         together. A retry can commit both without routing the cable again. *)
+      Workspace_dataset_event.announce Workspace_dataset_event.Patchbay;
+      Ok accepted
   | Tick_only ->
       let detail =
         dispatch_receipt_to_yojson

@@ -1630,33 +1630,20 @@ let prepare_trigger_step ~config ~now ~subject_owner ~needs enabled_patches =
     Patchbay_engine.step_trigger ~require_membership ~require_roster
       ~patches:enabled_patches ~eval_gate ~rosters ~owner_of_subject ~now_unix:now state envelope
 
-let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?goal_input ?queued_source ?(deferred=[]) ~subject_owner
-    (envelope : Patchbay_signal.trigger_envelope) :
-    (Patchbay_engine.dispatched_effect list, emit_error) result =
-  try
-  let config_root = config_root_of config in
-  let open Result.Syntax in
-  let* enabled_patches = readable_patches ~config_root
-    |> Result.map_error (fun error ->
-        match queued_source with
-        | Some (row : Patchbay_engine.pending_source)
-          when row.order = Patchbay_engine.Requested_addon_output ->
-            refused Addon_output_unavailable error.detail
-        | Some _ | None ->
-            if Patchbay_signal.is_native_terminal envelope
-            then refused Terminal_routes_unavailable error.detail else error) in
+let stage_trigger ~config ~config_root ~enabled_patches ~now ~from_goal_ledger
+    ~goal_input ~(queued_source : Patchbay_engine.pending_source option) ~deferred
+    ~subject_owner (envelope : Patchbay_signal.trigger_envelope) =
   (* A queued source or producer checkpoint commits its routing decision even
      when no cable is installed. A later patch cannot receive a replay. *)
   match enabled_patches, queued_source with
-  | [], None when not from_goal_ledger -> Ok []
+  | [], None when not from_goal_ledger -> Ok ([], [], false)
   | [], _ | _ :: _, _ -> (
       let now = match now with Some t -> t | None -> Time_compat.now () in
       let needs = preload_needs_of_patches enabled_patches in
       let step = prepare_trigger_step ~config ~now ~subject_owner ~needs enabled_patches in
       let module E = Patchbay_engine in
-      let step_res =
-        let open Result.Syntax in
-        with_state_lock ~config_root (fun () ->
+      let open Result.Syntax in
+      with_state_lock ~config_root (fun () ->
             let* prior = load_state_unlocked ~config_root in
             let loaded = prior in
             let* prior = match goal_input with
@@ -1697,8 +1684,14 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
                        | None -> next in
                      let json = E.state_to_yojson next in
                      if json = E.state_to_yojson loaded then Ok (effects, deliveries, false)
-                     else let+ () = save_state_unlocked ~config_root json in effects, deliveries, true))
-      in
+                     else let+ () = save_state_unlocked ~config_root json in effects, deliveries, true)))
+
+(* Scheduling and ordinary triggers use the same delivery and notification
+   path outside the state lock. The scheduler publishes active wakes only
+   after queue admission and the schedule receipt are both durable. *)
+let publish_routing ~config ~config_root ~enabled_patches = function
+  | Ok ([], [], false) -> Ok []
+  | (Ok _ | Error _) as step_res -> (
       let open Result.Syntax in
       let* effects, deliveries, changed = step_res in
       let* () = offer_deliveries ~config ~config_root deliveries in
@@ -1706,6 +1699,25 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
       if enabled_patches <> [] && (changed || effects <> []) then
         broadcast_patchbay_updated ~effect_count:(List.length effects);
       Ok effects)
+
+let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?goal_input ?queued_source ?(deferred=[]) ~subject_owner
+    (envelope : Patchbay_signal.trigger_envelope) :
+    (Patchbay_engine.dispatched_effect list, emit_error) result =
+  try
+  let config_root = config_root_of config in
+  let open Result.Syntax in
+  let* enabled_patches = readable_patches ~config_root
+    |> Result.map_error (fun error ->
+        match queued_source with
+        | Some (row : Patchbay_engine.pending_source)
+          when row.order = Patchbay_engine.Requested_addon_output ->
+            refused Addon_output_unavailable error.detail
+        | Some _ | None ->
+            if Patchbay_signal.is_native_terminal envelope
+            then refused Terminal_routes_unavailable error.detail else error) in
+  stage_trigger ~config ~config_root ~enabled_patches ~now ~from_goal_ledger
+    ~goal_input ~queued_source ~deferred ~subject_owner envelope
+  |> publish_routing ~config ~config_root ~enabled_patches
   with Routing_input_unavailable detail -> Error (refused Routing_inputs_unavailable detail)
 
 (* Named worker observations use the ordinary event routing entry. *)
@@ -2032,19 +2044,19 @@ let emit_schedule_tick ~config ~pass ~now ~due_at ~schedule_id ~occurrence_id ~k
         match pass with
         | Preview -> let+ _, selected, _ = plan snapshot in selected
         | Claimed ->
-            let* selected, deliveries, changed = with_state_lock ~config_root (fun () ->
+            let* selected, passive, deliveries = with_state_lock ~config_root (fun () ->
               let* state = load_state_unlocked ~config_root in
               match decision state with
-              | Some selected -> Ok (selected, [], false)
+              | Some selected -> Ok (selected, [], [])
               | None ->
                   let* routed, selected, passive = plan state in
                   let* staged, deliveries = stage_deliveries ~now routed passive in
                   let next = E.note_schedule_routed staged ~schedule_id ~occurrence_id selected in
                   let+ () = save_state_unlocked ~config_root (E.state_to_yojson next) in
-                  selected, deliveries, true) in
-            let* () = offer_deliveries ~config ~config_root deliveries in
-            if changed && patches <> [] then broadcast_patchbay_updated ~effect_count:(List.length deliveries);
-            Ok selected
+                  selected, passive, deliveries) in
+            let+ _ = publish_routing ~config ~config_root ~enabled_patches:patches
+                (Ok (passive, deliveries, deliveries <> [])) in
+            selected
   in
   (try route () with
    | Routing_input_unavailable detail -> Error (refused Routing_inputs_unavailable detail))

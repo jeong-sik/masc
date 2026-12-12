@@ -63,6 +63,8 @@ it.each([[false, true], [true, false]])('avoids automatic reads for host=%s and 
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '방송 중지' })) })
   expect(calls.map(call => call.tool)).toEqual(['media_playbar', 'media_control'])
+  expect(screen.queryByRole('button', { name: '청취 링크 받기' })).toBeNull()
+  expect(screen.getByRole('button', { name: '곡 건너뛰기' }).hasAttribute('disabled')).toBe(true)
 })
 
 beforeEach(() => { authSession.value = makeSignedInSession({ role: 'admin' }) })

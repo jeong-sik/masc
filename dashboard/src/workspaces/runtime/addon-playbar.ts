@@ -106,6 +106,7 @@ interface EpisodeProps {
 function Episode({ view, connection, stale, current }: EpisodeProps) {
   type Action = 'link' | 'skip' | 'stop'
   const [busy, setBusy] = useState<Action | null>(null)
+  const [accepted, setAccepted] = useState<{ action: 'skip' | 'stop'; position: number | null } | null>(null)
   const [link, setLink] = useState<string | null>(null)
   const [issue, setIssue] = useState<string | null>(null)
   const inFlight = useRef<{ action: Action } | null>(null)
@@ -125,6 +126,10 @@ function Episode({ view, connection, stale, current }: EpisodeProps) {
         if (latest()) setLink(url)
       } else {
         await connection.session.control(view.request, action, view.position)
+        if (latest()) {
+          setAccepted({ action, position: view.position })
+          if (action === 'stop') setLink(null)
+        }
       }
     } catch (error) {
       if (latest()) setIssue(errorMessage(error))
@@ -136,7 +141,8 @@ function Episode({ view, connection, stale, current }: EpisodeProps) {
       }
     }
   }
-  const stopping = busy === 'stop' || view.pending === 'stop' || view.pending === 'interrupt'
+  const stopping = busy === 'stop' || accepted?.action === 'stop' || view.pending === 'stop' || view.pending === 'interrupt'
+  const skipping = accepted?.action === 'skip' && accepted.position === view.position
   return html`
     ${view.title && html`<h3>${view.title}</h3>`}
     ${view.active && !(connection.effects && view.passive) && html`<p>수동 갱신 중입니다. 조작한 뒤 새로고침으로 결과를 확인해 주세요.</p>`}
@@ -156,7 +162,7 @@ function Episode({ view, connection, stale, current }: EpisodeProps) {
           : html`<button type="button" className="btn-primary" disabled=${busy !== null}
               onClick=${() => void perform('link')}>청취 링크 받기</button>`)}
         ${view.current?.kind === 'music' && html`
-          <button type="button" className="btn-ghost" disabled=${stale || busy !== null || view.pending !== null}
+          <button type="button" className="btn-ghost" disabled=${stale || stopping || skipping || busy !== null || view.pending !== null}
             onClick=${() => void perform('skip')}>곡 건너뛰기</button>`}
         <button type="button" className="btn-ghost" disabled=${stopping}
           onClick=${() => void perform('stop')}>${stopping ? '중지 요청됨' : '방송 중지'}</button>

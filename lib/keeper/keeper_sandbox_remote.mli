@@ -194,7 +194,10 @@ val check_preflight : ?force:bool -> ?access:access -> t -> (unit, string) resul
     leaves out the free-disk floor and nothing else: a host under the floor
     still answers a read. A [Read_write] call keeps the floor even when its
     command deletes, because the preflight cannot tell a delete from a write.
-    One pass fills the cache for both. *)
+    One pass fills the cache for both. Concurrent misses for the same
+    endpoint, Keeper and environment share the refresh. A forced caller
+    can reuse a pass only if its probe began after that caller requested
+    the check. *)
 
 val check_admission_preflight : t -> (unit, string) result
 (** Refresh the write preflight and verify the endpoint's provisioned GitHub
@@ -216,7 +219,7 @@ val check_workspace_preflight : t -> (unit, string) result
 
 val invalidate_preflight : t -> unit
 (** Forget this endpoint and Keeper's cached preflight after workspace
-    bootstrap. *)
+    bootstrap. A pass already in progress cannot repopulate the cache. *)
 
 val observe_supported : t -> bool
 (** Whether this endpoint's shim advertises the box: the

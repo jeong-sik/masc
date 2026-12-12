@@ -40,8 +40,9 @@ let write_file path content =
 ;;
 
 let increment path =
-  let current = Option.value (int_of_string_opt (String.trim (read_file path))) ~default:0 in
-  write_file path (string_of_int (current + 1))
+  (* Concurrent stubs must not lose an invocation to a read/modify/write race. *)
+  Out_channel.with_open_gen [ Open_wronly; Open_append; Open_creat; Open_binary ]
+    0o600 path (fun out -> output_char out 'x')
 ;;
 
 let stub_main () =
@@ -122,7 +123,11 @@ let stub_main () =
         (trailer (if String.equal mode "gh-unconfigured" then 1 else 0))
     | "test" :: _ -> write_all Unix.stderr (trailer 0)
     | "df" :: _ ->
-      let available = if String.equal mode "disk-low" then 1 else 2_097_152 in
+      let paused = String.equal mode "paused-disk-low" in
+      if paused then (
+        write_file (count_path ^ ".started") "";
+        while not (Sys.file_exists (count_path ^ ".release")) do Unix.sleepf 0.01 done);
+      let available = if paused || String.equal mode "disk-low" then 1 else 2_097_152 in
       write_all Unix.stdout
         (Printf.sprintf
            "Filesystem 1024-blocks Used Available Capacity Mounted on\nfixture 4000000 10 %d 1%% /srv\n"
@@ -212,15 +217,17 @@ let with_env key value f =
     f
 ;;
 
-let with_eio f =
+let with_eio_env f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Process_eio.init
     ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
     ~proc_mgr:(Eio.Stdenv.process_mgr env)
     ~clock:(Eio.Stdenv.clock env);
-  Fun.protect ~finally:Process_eio.reset_for_testing f
+  Fun.protect ~finally:Process_eio.reset_for_testing (fun () -> f env)
 ;;
+
+let with_eio f = with_eio_env (fun _ -> f ())
 
 let state_for_endpoint ~base_path ~ssh_bin endpoint =
   match
@@ -231,9 +238,7 @@ let state_for_endpoint ~base_path ~ssh_bin endpoint =
   | Error error -> fail error
 ;;
 
-let invocation_count path =
-  Option.value (int_of_string_opt (String.trim (read_file path))) ~default:0
-;;
+let invocation_count path = String.length (read_file path)
 
 let make_state ~base_path ~ssh_bin = state_for_endpoint ~base_path ~ssh_bin endpoint
 ;;
@@ -259,6 +264,88 @@ let test_ready_ttl_and_force () =
   check (result unit string) "forced ready" (Ok ())
     (Keeper_sandbox_remote.check_preflight ~force:true state);
   check int "force respawned" 12 (invocation_count count_path)
+;;
+
+(* Hold the first pass at its last command. Later commands see a repaired disk,
+   so a duplicate pass, stale cache write or lost write refusal is observable. *)
+let with_pending_disk_check f =
+  with_eio_env @@ fun env ->
+  with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" "60" @@ fun () ->
+  let base_path = temp_dir () in
+  let ssh_bin, mode_path = make_switchable_stub ~dir:base_path in
+  let count_path = Filename.concat base_path "switchable.count" in
+  let state () = make_state ~base_path ~ssh_bin in
+  let clock = Eio.Stdenv.clock env in
+  let release () = write_file (count_path ^ ".release") "" in
+  Eio.Switch.run @@ fun sw ->
+  let start check =
+    let result, finish = Eio.Promise.create () in
+    Eio.Fiber.fork ~sw (fun () -> Eio.Promise.resolve finish (check (state ())));
+    result
+  in
+  write_file mode_path "paused-disk-low";
+  let first = start (fun t -> Keeper_sandbox_remote.check_preflight t) in
+  Fun.protect ~finally:release @@ fun () ->
+  Eio.Time.with_timeout_exn clock 5.0 (fun () ->
+    while not (Sys.file_exists (count_path ^ ".started")) do Eio.Time.sleep clock 0.01 done);
+  write_file mode_path "ok";
+  let finish () =
+    release ();
+    check bool "the first writer saw a full disk" true
+      (contains_prefix "remote_ssh_disk_low:" (Eio.Promise.await first))
+  in
+  f ~state ~start ~finish ~count:(fun () -> invocation_count count_path)
+;;
+
+let test_parallel_cache_misses_share_a_pass () =
+  with_pending_disk_check @@ fun ~state:_ ~start ~finish ~count ->
+  let reader = start (fun t ->
+    Keeper_sandbox_remote.check_preflight ~access:Keeper_sandbox_remote.Read_only t) in
+  let writer = start (fun t -> Keeper_sandbox_remote.check_preflight t) in
+  finish ();
+  check (result unit string) "reader shares the readable verdict" (Ok ()) (Eio.Promise.await reader);
+  check bool "writer shares the disk refusal" true
+    (contains_prefix "remote_ssh_disk_low:" (Eio.Promise.await writer));
+  check int "one probe and five commands" 6 (count ())
+;;
+
+let test_forced_waiters_need_a_new_pass () =
+  with_pending_disk_check @@ fun ~state:_ ~start ~finish ~count ->
+  let force t = Keeper_sandbox_remote.check_preflight ~force:true t in
+  let a = start force in
+  let b = start force in
+  finish ();
+  List.iter (fun pending ->
+    check (result unit string) "force sees the repaired disk" (Ok ()) (Eio.Promise.await pending))
+    [ a; b ];
+  check int "forced callers share only the newer pass" 12 (count ())
+;;
+
+let test_invalidation_detaches_a_pending_pass () =
+  with_pending_disk_check @@ fun ~state ~start:_ ~finish ~count ->
+  Keeper_sandbox_remote.invalidate_preflight (state ());
+  let write () = Keeper_sandbox_remote.check_preflight (state ()) in
+  check (result unit string) "new pass sees the repair" (Ok ()) (write ());
+  finish ();
+  check (result unit string) "old refusal cannot overwrite the repair" (Ok ()) (write ());
+  check int "repair remains cached" 12 (count ())
+;;
+
+let test_cancelled_waiter_leaves_the_pass_running () =
+  with_pending_disk_check @@ fun ~state ~start ~finish ~count ->
+  let context, provide = Eio.Promise.create () in
+  let waiter = start (fun t ->
+    try Eio.Cancel.sub (fun ctx ->
+      Eio.Promise.resolve provide ctx;
+      ignore (Keeper_sandbox_remote.check_preflight ~force:true t);
+      false)
+    with Eio.Cancel.Cancelled _ -> true) in
+  Eio.Cancel.cancel (Eio.Promise.await context) Exit;
+  check bool "queued force cancelled" true (Eio.Promise.await waiter);
+  finish ();
+  check bool "other writers still see the disk refusal" true
+    (contains_prefix "remote_ssh_disk_low:" (Keeper_sandbox_remote.check_preflight (state ())));
+  check int "cancelled force did not start a pass" 6 (count ())
 ;;
 
 let test_reconfigured_endpoint_does_not_inherit_readiness () =
@@ -531,6 +618,14 @@ let () =
     run "keeper_ssh_preflight"
       [ ( "preflight"
         , [ test_case "ready TTL + force" `Quick test_ready_ttl_and_force
+          ; test_case "parallel cache misses share a pass" `Quick
+              test_parallel_cache_misses_share_a_pass
+          ; test_case "forced waiters need a new pass" `Quick
+              test_forced_waiters_need_a_new_pass
+          ; test_case "invalidation detaches a pending pass" `Quick
+              test_invalidation_detaches_a_pending_pass
+          ; test_case "cancelled waiter leaves the pass running" `Quick
+              test_cancelled_waiter_leaves_the_pass_running
           ; test_case "reconfigured endpoint has independent readiness" `Quick
               test_reconfigured_endpoint_does_not_inherit_readiness
           ; test_case "zero TTL rechecks" `Quick test_zero_ttl_rechecks

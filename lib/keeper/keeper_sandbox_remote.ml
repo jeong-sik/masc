@@ -824,8 +824,9 @@ let run_probe_locked t =
   outcome
 ;;
 
-let run_probe_coalescing ~force t =
-  let request_number = Atomic.fetch_and_add t.shared.probe_requests 1 in
+let request_probe t = Atomic.fetch_and_add t.shared.probe_requests 1
+
+let run_probe_coalescing ~force ~request_number t =
   let before = Atomic.get t.shared.probe_completion in
   Cross_context_mutex.with_lock t.shared.probe_lock (fun () ->
     let after = Atomic.get t.shared.probe_completion in
@@ -837,12 +838,13 @@ let run_probe_coalescing ~force t =
     match after with
     | Some completion
       when request_number < completion.requests_before_start
-           || (not force && completed_while_waiting) -> completion.result
+           || (not force && completed_while_waiting) -> completion
     | None | Some _ ->
       let requests_before_start = Atomic.get t.shared.probe_requests in
       let result = run_probe_locked t in
-      Atomic.set t.shared.probe_completion (Some { requests_before_start; result });
-      result)
+      let completion = { requests_before_start; result } in
+      Atomic.set t.shared.probe_completion (Some completion);
+      completion)
 ;;
 
 type lane_standing =
@@ -892,19 +894,20 @@ let lane_standing ~base_path ~keeper_name =
    (the preflight stops at it), so it counts as the lane not delivering
    whether the endpoint was unreachable or its shim speaks a protocol this
    server does not. *)
-let run_probe_recording ~force (t : t) =
-  let result = run_probe_coalescing ~force t in
+let run_probe_recording ~force ~request_number (t : t) =
+  let completion = run_probe_coalescing ~force ~request_number t in
   let at = Unix.gettimeofday () in
   set_lane_standing
     ~base_path:t.base_path
     ~keeper_name:t.keeper_name
-    (match result with
+    (match completion.result with
      | Ok _major -> Lane_answering { at }
      | Error detail -> Lane_failed { at; endpoint = t.name; detail });
-  result
+  completion
 ;;
 
-let run_probe (t : t) = run_probe_recording ~force:false t
+let run_probe (t : t) =
+  (run_probe_recording ~force:false ~request_number:(request_probe t) t).result
 ;;
 
 let rec record_dispatch (shared : shared_state) ~keeper_name record =
@@ -1941,16 +1944,35 @@ type preflight_verdict =
 
 type preflight_cache_entry =
   { checked_at : float
+  ; requests_before_probe : int
   ; verdict : preflight_verdict
   }
 
 type preflight_identity = endpoint_identity * string * string * (string * string) list
 
-let preflight_cache : (preflight_identity, preflight_cache_entry) Hashtbl.t = Hashtbl.create 8
+type preflight_slot =
+  { refresh : Cross_context_mutex.t
+  ; entry : preflight_cache_entry option Atomic.t
+  }
+
+let preflight_cache : (preflight_identity, preflight_slot) Hashtbl.t = Hashtbl.create 8
 let preflight_cache_mu = Stdlib.Mutex.create ()
 
 let preflight_cache_key t =
   t.identity, t.keeper_name, t.gh_config_dir, t.injected_env
+;;
+
+(* Only the registry is shared across identities. Invalidation detaches the
+   entire slot so a check still running cannot repopulate the new cache. *)
+let preflight_slot t =
+  let key = preflight_cache_key t in
+  Stdlib.Mutex.protect preflight_cache_mu (fun () ->
+    match Hashtbl.find_opt preflight_cache key with
+    | Some slot -> slot
+    | None ->
+      let slot = { refresh = Cross_context_mutex.create (); entry = Atomic.make None } in
+      Hashtbl.add preflight_cache key slot;
+      slot)
 ;;
 
 let verdict_for access verdict =
@@ -1965,30 +1987,18 @@ let verdict_for access verdict =
    every answer a writer relies on keep [ssh_ttl_sec], so a freed disk or a
    repaired workspace is noticed within that time. Each step costs an SSH
    connection when the transport does not reuse connections. *)
-let cached_preflight ~now ~access t =
-  let ttl = float_of_int (Env_config_sandbox.Preflight.ssh_ttl_sec ()) in
-  if ttl <= 0.0
-  then None
-  else
-    Stdlib.Mutex.protect preflight_cache_mu (fun () ->
-      match Hashtbl.find_opt preflight_cache (preflight_cache_key t) with
-      | None -> None
-      | Some entry ->
-        let reusable_for =
-          match access, verdict_for access entry.verdict with
-          | Read_only, Ok () ->
-            Float.max
-              ttl
-              (float_of_int (Env_config_sandbox.Preflight.ssh_read_ttl_sec ()))
-          | Read_only, Error _ | Read_write, (Ok () | Error _) -> ttl
-        in
-        if now -. entry.checked_at < reusable_for then Some entry.verdict else None)
-;;
-
-let store_preflight ~now t verdict =
-  Stdlib.Mutex.protect preflight_cache_mu (fun () ->
-    Hashtbl.replace preflight_cache (preflight_cache_key t)
-      { checked_at = now; verdict })
+let cached_preflight ~now ~access slot =
+  match Atomic.get slot.entry with
+  | None -> None
+  | Some entry ->
+    let ttl = float_of_int (Env_config_sandbox.Preflight.ssh_ttl_sec ()) in
+    let reusable_for =
+      match access, verdict_for access entry.verdict with
+      | Read_only, Ok () ->
+        Float.max ttl (float_of_int (Env_config_sandbox.Preflight.ssh_read_ttl_sec ()))
+      | Read_only, Error _ | Read_write, (Ok () | Error _) -> ttl
+    in
+    if ttl > 0.0 && now -. entry.checked_at < reusable_for then Some entry.verdict else None
 ;;
 
 let invalidate_preflight t =
@@ -2157,8 +2167,8 @@ let available_kib output =
     | _ -> None)
 ;;
 
-let perform_endpoint_preflight ?(force_probe = false) t =
-  let* (_ : Exec_ssh_protocol.major) = run_probe_recording ~force:force_probe t in
+let perform_endpoint_preflight ~probe t =
+  let* (_ : Exec_ssh_protocol.major) = probe in
   let* _ =
     run_endpoint_preflight_command t ~error_code:(code t "root_missing")
       [ "test"; "-d"; t.remote_root ]
@@ -2237,9 +2247,9 @@ let perform_identity_preflight t =
   Ok ()
 ;;
 
-let perform_preflight ?(force_probe = false) t =
+let perform_preflight ~probe t =
   let readable =
-    let* () = perform_endpoint_preflight ~force_probe t in
+    let* () = perform_endpoint_preflight ~probe t in
     let* () = perform_workspace_preflight t in
     perform_payload_tool_preflight t
   in
@@ -2247,20 +2257,44 @@ let perform_preflight ?(force_probe = false) t =
   { readable; writable }
 ;;
 
-let check_endpoint_preflight t = perform_endpoint_preflight t
+let check_endpoint_preflight t = perform_endpoint_preflight ~probe:(run_probe t) t
 let check_workspace_preflight t = perform_workspace_preflight t
 
 let check_preflight ?(force = false) ?(access = Read_write) t =
   (* NDT-OK: wall time controls only readiness-cache freshness; it is neither
      persisted authority nor a policy decision. *)
-  let now = Unix.gettimeofday () in
+  let slot = preflight_slot t in
+  let cached () = cached_preflight ~now:(Unix.gettimeofday ()) ~access slot in
   let verdict =
-    match if force then None else cached_preflight ~now ~access t with
+    match if force then None else cached () with
     | Some verdict -> verdict
     | None ->
-      let verdict = perform_preflight ~force_probe:force t in
-      store_preflight ~now t verdict;
-      verdict
+      (* Register a forced request before waiting so it can share a pass
+         whose probe started after that request. A regular miss registers
+         only once it actually needs to probe, after rechecking its TTL. *)
+      let forced_request = if force then Some (request_probe t) else None in
+      Cross_context_mutex.with_lock slot.refresh (fun () ->
+        let reusable =
+          match forced_request with
+          | None -> cached ()
+          | Some request_number ->
+            (match Atomic.get slot.entry with
+             | Some entry when request_number < entry.requests_before_probe ->
+               Some entry.verdict
+             | Some _ | None -> None)
+        in
+        match reusable with
+        | Some verdict -> verdict
+        | None ->
+          let checked_at = Unix.gettimeofday () in
+          let request_number =
+            match forced_request with Some number -> number | None -> request_probe t
+          in
+          let probe = run_probe_recording ~force ~request_number t in
+          let verdict = perform_preflight ~probe:probe.result t in
+          let requests_before_probe = probe.requests_before_start in
+          Atomic.set slot.entry (Some { checked_at; requests_before_probe; verdict });
+          verdict)
   in
   verdict_for access verdict
 ;;

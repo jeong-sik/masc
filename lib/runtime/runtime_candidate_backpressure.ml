@@ -47,11 +47,34 @@ type answered =
   ; at : float
   }
 
+(* [State] records the latest refusal. Concurrent requests can also leave
+   older, still binding Retry-After values. Keep the original observations
+   in order of decreasing deadline and increasing observation time. A later
+   refusal with an equal or later deadline covers an earlier one completely:
+   any success that clears the later one clears the earlier one too. *)
+type provider_wait = { noted_at : float; seconds : float }
+
+let deadline wait = wait.noted_at +. wait.seconds
+
+let rec add_wait incoming = function
+  | [] -> [incoming]
+  | held :: rest as waits ->
+    if incoming.noted_at < held.noted_at then
+      if deadline incoming > deadline held then incoming :: waits else waits
+    else if deadline incoming >= deadline held then add_wait incoming rest
+    else if Float.equal incoming.noted_at held.noted_at then waits
+    else held :: add_wait incoming rest
+
+let active_waits ~now = function
+  | first :: _ as waits when now < deadline first -> waits
+  | _ -> []
+
 (* The evidence the walks read and the last answer, in one value: an answer
    clears older evidence and is recorded in the same compare-and-set, so a
    reader never sees the answer without the clearing or the other way round. *)
 type observation =
   { backpressure : candidate_backpressure
+  ; waits : provider_wait list
   ; answered : answered option
   }
 
@@ -61,7 +84,7 @@ type candidate =
   }
 
 let create_candidate ~binding =
-  { binding; observation = Atomic.make { backpressure = State.empty; answered = None } }
+  { binding; observation = Atomic.make { backpressure = State.empty; waits = []; answered = None } }
 
 let same_candidate_binding left right =
   match left.binding, right.binding with
@@ -98,11 +121,23 @@ let rest_observer : (unit -> unit) Atomic.t = Atomic.make ignore
 let install_rest_observer observer_fn = Atomic.set rest_observer observer_fn
 let notify_rest_recorded () = (Atomic.get rest_observer) ()
 
-let note_rate_limit ~candidate ~retry_after =
-  let noted_at = now () in
-  (* See update_candidate: CAS publishes the observation; discard its read-back value, not an error. *)
-  ignore (update_backpressure candidate (State.note_rate_limit ~noted_at ~retry_after));
+let note_rate_limit_at ~noted_at ~candidate ~retry_after =
+  let retry_after = Keeper_runtime_failure_route.usable_retry_after retry_after in
+  ignore (update_candidate candidate (fun observation ->
+    match observation.answered with
+    | Some { started_at = Some start; _ } when noted_at < start -> observation
+    | Some _ | None ->
+      let backpressure = State.note_rate_limit ~noted_at ~retry_after observation.backpressure in
+      let waits = active_waits ~now:noted_at observation.waits in
+      let waits = match retry_after with
+        | Some seconds -> add_wait { noted_at; seconds } waits
+        | None -> waits
+      in
+      { observation with backpressure; waits }));
   notify_rest_recorded ()
+
+let note_rate_limit ~candidate ~retry_after =
+  note_rate_limit_at ~noted_at:(now ()) ~candidate ~retry_after
 
 let note_failed_attempt ~candidate ~failure ~recorded_by =
   let noted_at = now () in
@@ -119,6 +154,7 @@ let note_candidate_success ~candidate ~started_at =
        keep_latest_answer answer
          { observation with
            backpressure = State.clear_before_answered_attempt ~started_at observation.backpressure
+         ; waits = List.drop_while (fun wait -> wait.noted_at < started_at) observation.waits
          }));
   notify_rest_recorded ()
 
@@ -127,12 +163,27 @@ let note_unstarted_answer ~candidate =
   ignore (update_candidate candidate (keep_latest_answer answer));
   notify_rest_recorded ()
 
-let observe_at ~now ~candidate = update_backpressure candidate (State.observe ~now)
+(* Project the same effective rate limit for the dispatcher and the dashboard.
+   Do not write that projection back over the latest refusal. In particular,
+   an undated refusal must still be visible when an older wait expires. *)
+let observe_at ~now ~candidate =
+  let observation = update_candidate candidate (fun current ->
+    let backpressure = State.observe ~now current.backpressure in
+    let waits = active_waits ~now current.waits in
+    if backpressure == current.backpressure && waits == current.waits then current
+    else { current with backpressure; waits }) in
+  let backpressure = observation.backpressure in
+  let effective =
+    match observation.waits with
+    | [] -> backpressure
+    | { noted_at; seconds } :: _ ->
+      { backpressure with rate_limit =
+          Some (Unknown_scope_rate_limit { noted_at; retry_after = Some seconds }) }
+  in
+  effective, observation.answered
 
 let candidate_backpressure ~now ~candidate =
-  let observed = (observe_at ~now ~candidate).backpressure in
+  let observed, _ = observe_at ~now ~candidate in
   if State.is_empty observed then None else Some observed
 
-let standing_evidence ~now ~candidate =
-  let { backpressure; answered } = observe_at ~now ~candidate in
-  backpressure, answered
+let standing_evidence = observe_at

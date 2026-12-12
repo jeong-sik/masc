@@ -117,6 +117,64 @@ let test_a_rate_limit_and_a_failed_attempt_are_held_independently () =
     (State.is_empty after_hint)
 ;;
 
+let with_overlapping_limits f =
+  let module B = Runtime_candidate_backpressure in
+  let candidate = B.create_candidate ~binding:(B.Http_binding_unavailable "fixture") in
+  let note noted_at retry_after = B.note_rate_limit_at ~candidate ~noted_at ~retry_after in
+  let check_rate label now expected =
+    let pressure, _ = B.standing_evidence ~now ~candidate in
+    let rate = function
+      | None -> None
+      | Some (B.Unknown_scope_rate_limit { noted_at; retry_after }) -> Some (noted_at, retry_after)
+    in
+    let from_walk = Option.bind (B.candidate_backpressure ~now ~candidate)
+        (fun pressure -> rate pressure.B.rate_limit) in
+    let check = Alcotest.(check (option (pair (float 0.) (option (float 0.))))) in
+    check (label ^ " in standing") expected (rate pressure.rate_limit);
+    check (label ^ " in walk") expected from_walk
+  in
+  f note check_rate (fun started_at -> B.note_candidate_success ~candidate ~started_at)
+;;
+
+let test_later_refusal_preserves_provider_wait () =
+  with_overlapping_limits @@ fun note check_rate answer ->
+  note 10. (Some 300.);
+  note 11. (Some 2.);
+  note 12. None;
+  note 13. (Some 0.);
+  check_rate "original deadline survives shorter and missing hints" 309. (Some (10., Some 300.));
+  check_rate "fresh undated refusal remains at expiry" 310. (Some (13., None));
+  answer 311.;
+  check_rate "later success clears the refusal" 312. None
+;;
+
+let test_each_wait_keeps_its_start_boundary () =
+  with_overlapping_limits @@ fun note check_rate answer ->
+  note 10. (Some 300.);
+  note 20. (Some 100.);
+  note 30. (Some 10.);
+  note 31. None;
+  answer 20.;
+  check_rate "only the oldest wait predates this success" 32. (Some (20., Some 100.));
+  answer 21.;
+  check_rate "third refusal still binds" 33. (Some (30., Some 10.));
+  check_rate "its deadline is not extended" 40. (Some (31., None));
+  answer 41.;
+  note 19. (Some 300.);
+  check_rate "delayed publication cannot undo the answer" 42. None
+;;
+
+let test_provider_wait_order () =
+  with_overlapping_limits @@ fun note check_rate _ ->
+  note 20. (Some 30.);
+  note 10. (Some 60.);
+  check_rate "delayed longer wait" 21. (Some (10., Some 60.));
+  note 22. (Some 70.);
+  note 22. (Some 20.);
+  check_rate "equal observation times keep the later deadline" 23. (Some (22., Some 70.));
+  check_rate "newer longer wait expires exactly" 92. None
+;;
+
 let test_late_answer_preserves_newer_retry_after () =
   let module Backpressure = Runtime_candidate_backpressure in
   let candidate =
@@ -209,6 +267,12 @@ let () =
             test_a_rate_limit_and_a_failed_attempt_are_held_independently
         ; Alcotest.test_case "late answer preserves newer Retry-After" `Quick
             test_late_answer_preserves_newer_retry_after
+        ; Alcotest.test_case "later refusal preserves provider wait" `Quick
+            test_later_refusal_preserves_provider_wait
+        ; Alcotest.test_case "each wait keeps its start boundary" `Quick
+            test_each_wait_keeps_its_start_boundary
+        ; Alcotest.test_case "provider waits are ordered by end time" `Quick
+            test_provider_wait_order
         ; Alcotest.test_case "a candidate cell holds the observation until success" `Quick
             test_a_candidate_cell_holds_the_observation_until_success
         ; Alcotest.test_case "a zero-second hint holds until success" `Quick

@@ -69,7 +69,12 @@ val same_candidate_binding : candidate -> candidate -> bool
 
 val note_rate_limit : candidate:candidate -> retry_after:float option -> unit
 (** Record coarse HTTP/Provider rate-limit evidence for this attempted runtime
-    only. Siblings sharing a credential are not marked exhausted. *)
+    only. Overlapping refusals preserve each still-binding provider wait.
+    Siblings sharing a credential are not marked exhausted. *)
+
+val note_rate_limit_at :
+  noted_at:float -> candidate:candidate -> retry_after:float option -> unit
+(** As {!note_rate_limit}, with the time the refusal was observed. *)
 
 val note_failed_attempt :
   candidate:candidate -> failure:attempt_failure -> recorded_by:recorder -> unit
@@ -100,8 +105,9 @@ val candidate_backpressure : now:float -> candidate:candidate -> candidate_backp
 (** The evidence the walks read, [None] when the cell holds none. A Keeper
     walk only orders on it; an Exact-output walk also holds a candidate inside
     its usable Retry-After (RFC-exact-lane-waits-for-a-stated-reset).
-    Retry-After is retained when usable; no-hint rate limits and failed
-    attempts have no invented deadline and are cleared by success. *)
+    The latest active deadline takes precedence, with its original observation
+    time and duration. A newer undated limit remains after that deadline.
+    No-hint rate limits and failed attempts have no invented deadline. *)
 
 val standing_evidence :
   now:float -> candidate:candidate -> candidate_backpressure * answered option

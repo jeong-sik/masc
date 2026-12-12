@@ -29,6 +29,6 @@ val pending_users : ?ack_id:string -> t -> Keeper_chat_types.chat_message list
     references and delivery keys are checked across the entire prefix. *)
 
 val fleet_candidates_rev : t -> Keeper_chat_types.chat_message list
-(** Newest-first user rows on Agent/Broadcast surfaces. The observer applies
-    its current targets and lane classifier before taking its requested limit;
-    this context is independent of the reactive acknowledgement. *)
+(** Newest-first user rows without mentions on Agent/Broadcast surfaces.
+    Addressed rows remain in the reactive index. The observer applies its lane
+    classifier before taking its limit, independently of acknowledgement. *)

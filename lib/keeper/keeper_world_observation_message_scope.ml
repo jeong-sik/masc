@@ -133,7 +133,10 @@ let recent_direct_conversation_of_messages
   : recent_direct_line list
   =
   messages
-  |> List.filter is_conversation_row
+  |> List.filter (fun (m : Keeper_chat_store.chat_message) ->
+    is_conversation_row m
+    && not (m.mentions <> []
+            && Option.equal Surface_ref.equal m.surface (Some Surface_ref.Broadcast)))
   |> List.filter_map (fun (m : Keeper_chat_store.chat_message) ->
     let content = preview_text m.content in
     if content = "" then None
@@ -172,9 +175,8 @@ let collect_recent_direct_conversation
       ()
   : recent_direct_line list
   =
-  (* The whole transcript, not [load]'s window: that window counts passive rows
-     before they are left out here, so enough of them would push every direct
-     line out of it. *)
+  (* Select direct conversation before the limit. A burst of addressed copies
+     or passive rows must not displace the last exchange. *)
   Keeper_chat_store.load_all ~base_dir:config.base_path ~keeper_name:meta.name
   |> recent_direct_conversation_of_messages ?limit
 ;;

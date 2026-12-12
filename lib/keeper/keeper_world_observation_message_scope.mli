@@ -84,9 +84,8 @@ val preview_text : string -> string
     else the surface's lane label, else ["someone"]. *)
 val speaker_display : Keeper_chat_store.chat_message -> string
 
-(** The newest [limit] lines of the transcript, oldest first. A passive row is
-    left out before the limit applies, so passive chatter never pushes a direct
-    line out. *)
+(** The newest [limit] lines of the transcript, oldest first. Passive rows
+    and copies of addressed broadcasts are excluded before applying the limit. *)
 val recent_direct_conversation_of_messages
   :  ?limit:int
   -> Keeper_chat_store.chat_message list
@@ -126,10 +125,9 @@ val pending_messages_of_index
 
 (** [fleet_messages_of_messages ~limit ~targets messages] returns the newest
     [limit] keeper broadcasts projected into this transcript, in arrival order.
-    A row qualifies when it is a user line on the [Surface_ref.Broadcast]
-    (fleet fanout) or [Surface_ref.Agent] (direct keeper delivery) surface
-    that the lane classifier places in no reactive lane — the lanes take its
-    [Some], this layer takes its [None], so the same row cannot reach both.
+    Only unaddressed [Surface_ref.Broadcast] or [Surface_ref.Agent] rows
+    outside the reactive lanes qualify. An addressed broadcast can
+    enter its recipient's pending messages but never the fleet layer.
     [limit <= 0] returns
     the empty list. No watermark: unlike the lanes this is standing context,
     and lane acknowledgement only advances on autonomous turns. Pure. *)

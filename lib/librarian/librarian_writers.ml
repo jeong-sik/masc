@@ -1,5 +1,6 @@
 module Digest = Agent_core.Checkpoint_objects
 module Machine = Librarian_machine
+module Registry = Librarian_registry_laws
 module Writer = Librarian_writer
 module By_keeper = Map.Make (String)
 module StringSet = Set_util.StringSet
@@ -98,47 +99,65 @@ let live_writer writers keeper =
      | Booting | Open _ | Stopped _ -> Some writer)
 ;;
 
-(* The table is replaced only when it is still the one that was read, so
-   finding no live writer and registering a new one are one step. A writer
-   that loses the race was never run and is dropped. *)
+(* Only the writer that retired leaves the table: by now the Keeper may be
+   registered again and have another. *)
+let rec forget t keeper writer =
+  let writers = Atomic.get t.writers in
+  let current = By_keeper.find_opt keeper writers in
+  if Registry.detach ( == ) writer current
+     && not (Atomic.compare_and_set t.writers writers (By_keeper.remove keeper writers))
+  then forget t keeper writer
+;;
+
+(* A removal can finish while another domain builds the candidate.
+   Publish the reservation before confirming membership. An intervening
+   Retire either sees that reservation or prevents this boot. A failed
+   callback must also release callers waiting for the new writer. *)
+let start_reserved t keeper writer registered =
+  let abandon () =
+    Writer.abort_unstarted writer;
+    forget t keeper writer
+  in
+  match Registry.start (is_closed t) registered with
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    abandon ();
+    Printexc.raise_with_backtrace exn backtrace
+  | false ->
+    abandon ();
+    None
+  | true ->
+    Eio.Stream.add t.to_run writer;
+    if is_closed t
+    then (
+      drain_unstarted t;
+      None)
+    else Some writer
+;;
+
 let rec ensure t keeper =
-  if is_closed t
-  then None
-  else (
-    let writers = Atomic.get t.writers in
-    match live_writer writers keeper with
-    | Some _ as found -> found
-    | None ->
-      if not (t.registered keeper)
-      then None
-      else (
-        let writer =
-          Writer.create
-            ~on_world_promotions:(fun ~keeper_id promos ->
-              Option.iter (fun cb -> cb ~keeper_id promos) (Atomic.get t.on_world_promotions))
-            ~now:t.now
-            ~registered:(fun () -> t.registered keeper)
-            ~declared:(fun () -> Atomic.get t.declared)
-            ~stores:(t.stores keeper)
-            ~ask:t.ask
-            ~ask_room:t.ask_room
-            ~start_turn_log:(fun () -> t.start_turn_log keeper)
-            (t.place keeper)
-        in
-        if Atomic.compare_and_set t.writers writers (By_keeper.add keeper writer writers)
-        then
-          if is_closed t
-          then (
-            Writer.abort_unstarted writer;
-            None)
-          else (
-            Eio.Stream.add t.to_run writer;
-            if is_closed t
-            then (
-              drain_unstarted t;
-              None)
-            else Some writer)
-        else ensure t keeper))
+  let writers = Atomic.get t.writers in
+  let registered () = t.registered keeper in
+  match Registry.route (is_closed t) (live_writer writers keeper) registered with
+  | Unavailable -> None
+  | Use writer -> Some writer
+  | Reserve ->
+    let writer =
+      Writer.create
+        ~on_world_promotions:(fun ~keeper_id promos ->
+          Option.iter (fun cb -> cb ~keeper_id promos) (Atomic.get t.on_world_promotions))
+        ~now:t.now
+        ~registered
+        ~declared:(fun () -> Atomic.get t.declared)
+        ~stores:(t.stores keeper)
+        ~ask:t.ask
+        ~ask_room:t.ask_room
+        ~start_turn_log:(fun () -> t.start_turn_log keeper)
+        (t.place keeper)
+    in
+    if Atomic.compare_and_set t.writers writers (By_keeper.add keeper writer writers)
+    then start_reserved t keeper writer registered
+    else ensure t keeper
 ;;
 
 let rec view t keeper =
@@ -187,18 +206,6 @@ let skip_line t keeper ~offset =
   asked t keeper ~unregistered:act_unregistered (fun writer -> Writer.skip_line writer ~offset)
 ;;
 
-(* Only the writer that retired leaves the table: by now the Keeper may be
-   registered again and have another. *)
-let rec forget t keeper writer =
-  let writers = Atomic.get t.writers in
-  match By_keeper.find_opt keeper writers with
-  | None -> ()
-  | Some current ->
-    if current == writer
-       && not (Atomic.compare_and_set t.writers writers (By_keeper.remove keeper writers))
-    then forget t keeper writer
-;;
-
 let retire_writer t keeper writer =
   let retirement = Writer.retire writer in
   (match retirement with
@@ -207,10 +214,19 @@ let retire_writer t keeper writer =
   retirement
 ;;
 
-let retire t keeper =
-  match By_keeper.find_opt keeper (Atomic.get t.writers) with
-  | None -> Writer.Retired_now
-  | Some writer -> retire_writer t keeper writer
+(* Membership first, then the current entry. A writer can publish and
+   boot before the membership check finishes. After waiting for one
+   writer, repeat both reads in case its successor took the slot. *)
+let rec retire t keeper =
+  let registered = t.registered keeper in
+  let current = By_keeper.find_opt keeper (Atomic.get t.writers) in
+  match Registry.removal registered current with
+  | Protected -> Writer.Still_registered
+  | Release -> Writer.Retired_now
+  | Wait writer ->
+    (match retire_writer t keeper writer with
+     | Still_registered -> Writer.Still_registered
+     | Retired_now -> retire t keeper)
 ;;
 
 let turn_closed t keeper = Option.iter Writer.turn_closed (ensure t keeper)

@@ -6,6 +6,8 @@
  * never eagerly pulls the lazy debug companion chunk.
  *
  * Honesty contract (`lib/types/runtime_usage_scope.mli`):
+ * - Only measured input can be paired with cache counters. Estimates, held
+ *   context and records predating input provenance have no proven denominator.
  * - `per_request`: single-request cache hit (`cache_read / input`).
  * - `turn_total`: weighted cache hit across the requests of one official-client
  *   turn (`sum(cache_read) / sum(input)`). Clearly labelled as turn-total scope.
@@ -37,34 +39,37 @@ function finiteNonNegative(v: number | undefined | null): number | null {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null
 }
 
-export function computeTurnCacheHit(record: TurnRecordEntry | null | undefined): TurnCacheHitMetric | null {
-  if (!record) return null
+/** A reported zero input can still be partitioned, but cannot give a percentage. */
+export function measuredCacheCounts(record: TurnRecordEntry) {
+  if (record.input_provenance !== 'measured_request') return null
   if (record.usage_scope !== 'per_request' && record.usage_scope !== 'turn_total') {
     return null
   }
   const inputTokens = finiteNonNegative(record.input_tokens)
   const cacheRead = finiteNonNegative(record.cache_read_input_tokens)
-  if (inputTokens === null || inputTokens <= 0 || cacheRead === null) {
-    return null
-  }
-  if (cacheRead > inputTokens) return null
-
+  if (inputTokens === null || cacheRead === null || cacheRead > inputTokens) return null
   const cacheCreate = finiteNonNegative(record.cache_creation_input_tokens)
-  if (cacheCreate !== null && cacheRead + cacheCreate > inputTokens) {
-    return null
-  }
+  if (record.cache_creation_input_tokens != null && cacheCreate === null) return null
+  if (cacheCreate !== null && cacheCreate > inputTokens - cacheRead) return null
 
-  const outputTokens = finiteNonNegative(record.output_tokens)
-  const latencyMs = finiteNonNegative(record.request_latency_ms)
-  const hitPct = Math.min(100, Math.max(0, Math.round((cacheRead / inputTokens) * 100)))
   return {
-    hitPct,
+    hitPct: inputTokens > 0 ? Math.round((cacheRead / inputTokens) * 100) : null,
     scope: record.usage_scope,
     cacheRead,
     cacheCreate,
     inputTokens,
-    outputTokens,
-    latencyMs,
+  }
+}
+
+export function computeTurnCacheHit(record: TurnRecordEntry | null | undefined): TurnCacheHitMetric | null {
+  if (!record) return null
+  const counts = measuredCacheCounts(record)
+  if (counts === null || counts.hitPct === null) return null
+  return {
+    ...counts,
+    hitPct: counts.hitPct,
+    outputTokens: finiteNonNegative(record.output_tokens),
+    latencyMs: finiteNonNegative(record.request_latency_ms),
   }
 }
 

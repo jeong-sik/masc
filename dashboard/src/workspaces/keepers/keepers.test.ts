@@ -409,6 +409,19 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
     expect(partialCache.uncachedInput).toBeNull()
     expect(partialCache.cacheHitPct).toBeNull()
 
+    for (const input_provenance of ['context_estimate', 'agent_held_context', undefined] as const) {
+      const segments = computePromptCacheSegments({ ...sampleRecord, input_provenance })
+      // Older records remain inspectable even when no denominator is proven.
+      expect(segments).toEqual({
+        cacheRead: 70_000,
+        cacheCreate: 10_000,
+        uncachedInput: null,
+        output: 5_000,
+        total: null,
+        cacheHitPct: null,
+      })
+    }
+
     for (const usage_scope of ['turn_total', 'conversation_cumulative', 'unavailable'] as const) {
       const scoped = computePromptCacheSegments({ ...sampleRecord, usage_scope })
       expect(scoped.cacheRead).toBe(70_000)
@@ -7099,6 +7112,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           absolute_turn: 2,
           ts: ts2,
           usage_scope: 'turn_total',
+          input_provenance: 'measured_request',
           input_tokens: 200_000,
           output_tokens: 2_000,
           cache_read_input_tokens: 120_000,
@@ -7116,6 +7130,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           absolute_turn: 1,
           ts: ts1,
           usage_scope: 'per_request',
+          input_provenance: 'measured_request',
           input_tokens: 100_000,
           output_tokens: 1_000,
           cache_read_input_tokens: 85_000,

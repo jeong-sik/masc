@@ -19,6 +19,7 @@ function makeRecord(overrides: Partial<TurnRecordEntry> = {}): TurnRecordEntry {
     ts: 1_800_000_000,
     turn_kind: 'direct',
     usage_scope: 'per_request',
+    input_provenance: 'measured_request',
     runtime_profile: 'anthropic.claude-sonnet',
     request_runtime_profile: 'anthropic.claude-sonnet',
     request_body_bytes: 12_000,
@@ -77,6 +78,7 @@ describe('turn-cache-hit', () => {
     expect(computeTurnCacheHit(makeRecord({ usage_scope: 'unavailable' }))).toBeNull()
     expect(computeTurnCacheHit(makeRecord({ input_tokens: 0, cache_read_input_tokens: 0 }))).toBeNull()
     expect(computeTurnCacheHit(makeRecord({ cache_read_input_tokens: undefined }))).toBeNull()
+    expect(computeTurnCacheHit(makeRecord({ cache_creation_input_tokens: -1 }))).toBeNull()
     // Contradictory: cache_read exceeds input
     expect(computeTurnCacheHit(makeRecord({ input_tokens: 50_000, cache_read_input_tokens: 60_000 }))).toBeNull()
     // Contradictory: cache_read + cache_create exceeds input
@@ -85,6 +87,19 @@ describe('turn-cache-hit', () => {
       cache_read_input_tokens: 40_000,
       cache_creation_input_tokens: 20_000,
     }))).toBeNull()
+  })
+
+  it('only pairs cache reads with measured input, including explicit zero reads', () => {
+    const recorded = makeRecord({ cache_read_input_tokens: 0, cache_creation_input_tokens: undefined })
+    const other = (['context_estimate', 'agent_held_context', undefined] as const).flatMap(input_provenance =>
+      (['per_request', 'turn_total'] as const).map(usage_scope =>
+        makeRecord({ usage_scope, input_provenance, input_tokens: 200_000 })))
+    for (const r of other) expect(computeTurnCacheHit(r)).toBeNull()
+    expect(computeTurnCacheHit(recorded)?.hitPct).toBe(0)
+    const series = buildTurnCacheHitSeries([recorded, ...other])
+    expect(series.sampleCount).toBe(1)
+    expect(series.scopeKind).toBe('per_request')
+    expect(series.avgHitPct).toBe(0)
   })
 
   it('classifies tone bands and builds 60-turn cache hit series with weighted average', () => {

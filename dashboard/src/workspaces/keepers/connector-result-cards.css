@@ -240,3 +240,53 @@
 .connector-statistics div:first-child dd { color: var(--info-fg); }
 .connector-row[data-kind="alert"] .connector-icon { color: var(--warn-fg); }
 .connector-row[data-kind="log"] p { font-family: var(--font-mono); white-space: pre-wrap; -webkit-line-clamp: 5; }
+
+.connector-swatches, .connector-timeline, .connector-snippet { grid-column: 1 / -1; min-width: 0; }
+.connector-swatches, .connector-swatches span, .connector-timeline { display: flex; align-items: center; gap: var(--sp-2); }
+.connector-swatches { flex-wrap: wrap; }
+.connector-swatches span {
+  font-size: var(--fs-12);
+  border: 1px solid var(--line-1);
+  padding-inline-end: var(--sp-2);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.connector-swatches i { width: 1.75rem; height: 1.75rem; border-inline-end: 1px solid var(--line-1); }
+.connector-snippet {
+  background: var(--bg-1);
+  border-radius: var(--radius-sm);
+  margin: 0;
+  overflow: auto;
+  max-height: 16rem;
+  white-space: pre;
+  padding: var(--sp-3);
+  font-size: var(--fs-12);
+}
+.connector-timeline > div {
+  position: relative;
+  height: 1.8rem;
+  flex: 1;
+  background-color: var(--bg-1);
+  background-image: linear-gradient(to right, var(--line-1) 1px, transparent 1px);
+  background-size: 12.5% 100%;
+  border-radius: var(--radius-sm);
+}
+.connector-timeline span {
+  position: absolute;
+  inset-block: 0;
+  background: color-mix(in srgb, var(--info-fg) 23%, var(--bg-1));
+  border-inline-start: 2px solid var(--info-fg);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  white-space: nowrap;
+  box-sizing: border-box;
+  padding-inline-start: min(var(--sp-2), 1%);
+  font-size: var(--fs-12);
+  line-height: 1.8rem;
+}
+.connector-timeline small { color: var(--fg-2); }
+.connector-row[data-kind="video"] { grid-template-columns: minmax(0, 1fr); }
+.connector-row[data-kind="video"] .connector-icon { display: none; }
+.connector-row[data-kind="video"] .connector-meta { margin-block-start: var(--sp-2); }
+.connector-row[data-kind="video"] .att-card-head,
+.connector-row[data-kind="video"] .att-card-actions { flex-wrap: wrap; }

@@ -195,6 +195,7 @@ type own_recent_actions_ok_run =
 type own_recent_actions_rows =
   { finished_newest_first : string list
   ; open_run : own_recent_actions_ok_run option
+  ; details_visible : bool
   }
 
 let same_provenance
@@ -208,6 +209,22 @@ let same_provenance
        b.Keeper_own_recent_actions.trace_id
 ;;
 
+(* Two distinct argument objects can share a shortened preview. Leave the
+   reason in their digest entries when the usual coordinates would no
+   longer distinguish them. *)
+let ambiguous_refusal_preview failures (digest : Keeper_own_recent_actions.failure_digest) preview =
+  List.exists
+    (fun (other : Keeper_own_recent_actions.failure_digest) ->
+       other.failure_last_turn = digest.failure_last_turn
+       && String.equal other.failure_tool digest.failure_tool
+       && same_provenance other.failure_provenance digest.failure_provenance
+       && other.failure_input <> digest.failure_input
+       && match other.failure_input with
+          | Arguments input -> String.equal (rejected_digest_input input) preview
+          | Artifact_reference | Unstated_input -> false)
+    failures
+;;
+
 let add_tool_to_run run tool =
   match run.run_tools_newest_first with
   | (last_tool, count) :: earlier when String.equal last_tool tool ->
@@ -215,7 +232,7 @@ let add_tool_to_run run tool =
   | tools -> { run with run_tools_newest_first = (tool, 1) :: tools }
 ;;
 
-let format_own_recent_actions_turn ~current_task_id (turn : Keeper_own_recent_actions.turn) : string =
+let format_own_recent_actions_turn ~current_task_id (turn : Keeper_own_recent_actions.turn) =
   let turn_id = string_of_int turn.turn_id in
   let provenance_json provenance =
     Keeper_own_recent_actions.provenance_to_json ~current_task_id provenance
@@ -241,7 +258,7 @@ let format_own_recent_actions_turn ~current_task_id (turn : Keeper_own_recent_ac
     | Some run -> ok_run_row run :: rows.finished_newest_first
   in
   let add_own_row rows row =
-    { finished_newest_first = row :: close_run rows; open_run = None }
+    { rows with finished_newest_first = row :: close_run rows; open_run = None }
   in
   let add_call rows (call : Keeper_own_recent_actions.call) =
     let provenance = provenance_json call.provenance in
@@ -252,7 +269,7 @@ let format_own_recent_actions_turn ~current_task_id (turn : Keeper_own_recent_ac
        | Some run when same_provenance run.run_provenance call.provenance ->
          { rows with open_run = Some (add_tool_to_run run call.tool) }
        | Some _ | None ->
-         { finished_newest_first = close_run rows
+         { rows with finished_newest_first = close_run rows
          ; open_run =
              Some
                { run_provenance = call.provenance
@@ -287,16 +304,21 @@ let format_own_recent_actions_turn ~current_task_id (turn : Keeper_own_recent_ac
            Prompt_names.keeper_world_own_recent_actions_turn_rejected_row
            [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool; "input", input ])
     | Failed_call (Some detail), Arguments input ->
-      add_own_row
-        rows
-        (render_fragment
-           Prompt_names.keeper_world_own_recent_actions_turn_rejected_detail_row
-           [ "provenance", provenance
-           ; "turn_id", turn_id
-           ; "tool", call.tool
-           ; "input", input
-           ; "detail", detail
-           ])
+      let key = Prompt_names.keeper_world_own_recent_actions_turn_rejected_detail_row in
+      let vars =
+        [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool
+        ; "input", input; "detail", detail ]
+      in
+      (* Check the template that actually rendered this row. An override
+         may omit the reason or its attribution. In that case keep the
+         digest's original detail, as on a failed render. *)
+      (match Prompt_registry.resolve_and_render_prompt_template
+               ~required_variables:(List.map fst vars) key vars with
+       | Ok (_, row) -> add_own_row rows row
+       | Error _ ->
+         (* Respect a shorter override. Its row alone cannot replace the
+            digest's reason, even if the template changes on the retry. *)
+         add_own_row { rows with details_visible = false } (render_fragment key vars))
     | Deferred_call, (Arguments _ | Artifact_reference | Unstated_input) ->
       add_own_row
         rows
@@ -310,10 +332,9 @@ let format_own_recent_actions_turn ~current_task_id (turn : Keeper_own_recent_ac
            Prompt_names.keeper_world_own_recent_actions_turn_unrecorded_row
            [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool ])
   in
-  List.fold_left add_call { finished_newest_first = []; open_run = None } turn.calls
-  |> close_run
-  |> List.rev
-  |> String.concat "\n"
+  let initial = { finished_newest_first = []; open_run = None; details_visible = true } in
+  let rows = List.fold_left add_call initial turn.calls in
+  (close_run rows |> List.rev |> String.concat "\n"), rows.details_visible
 ;;
 
 
@@ -1669,7 +1690,12 @@ let format_recent_actions_section ~current_task_id own_recent_actions
           ^ "\n\n"))
   | Ok turns ->
     let failures = Keeper_own_recent_actions.digest_failures turns in
-    let rows = List.map (format_own_recent_actions_turn ~current_task_id) turns in
+    let rows, visible =
+      List.map (format_own_recent_actions_turn ~current_task_id) turns |> List.split
+    in
+    (* The digest points to the latest turn. Each row is sent with it or
+       already held by the resumed session under that row's exact digest. *)
+    let details_in_rows = List.for_all Fun.id visible in
     let ubuf = Buffer.create 1024 in
     Buffer.add_string ubuf
       (render_fragment
@@ -1740,12 +1766,14 @@ let format_recent_actions_section ~current_task_id own_recent_actions
                       " "
                       [ "-"; digest.failure_tool; "×" ^ count; "@" ^ last_turn; provenance ])
              | Keeper_own_recent_actions.Arguments input ->
+               let input = rejected_digest_input input in
                let detail_suffix =
                  match digest.failure_detail with
                  | None -> ""
+                 | Some _ when details_in_rows
+                               && not (ambiguous_refusal_preview failures digest input) -> ""
                  | Some detail -> " — " ^ detail
                in
-               let input = rejected_digest_input input in
                render
                  Prompt_names.keeper_observation_rejected_digest_row
                  [ "provenance", provenance

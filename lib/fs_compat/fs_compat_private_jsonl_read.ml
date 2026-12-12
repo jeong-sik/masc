@@ -512,6 +512,55 @@ let read_private_jsonl_window_if_prefix_locked_result path ~prefix ~from ~max_ro
          if String.equal prefix (Bytes.unsafe_to_string actual) then Some (read fd) else None))
 ;;
 
+(* A writer can lose both the append fsync and its rollback. A readable
+   row alone is then insufficient evidence to publish a snapshot or to
+   drop an unread bundle. Use the same locked descriptor throughout. *)
+let confirm_private_jsonl_tail_locked ~before_sync_file ~before_sync_parent path =
+  let operation_failed (failure : private_jsonl_operation_failure) =
+    Private_jsonl_rows.Io_failed failure.exception_
+  in
+  let on_missing () =
+    match Private_jsonl_absence.check path with
+    | Ok () -> Ok None
+    | Error (Operation_failed failure) -> Error (operation_failed failure)
+    | Error (Binding_refused error) ->
+      Error (Private_jsonl_rows.Io_failed (Sys_error (private_jsonl_transaction_error_to_string error)))
+  in
+  read_private_jsonl_locked_with_errors ~io:private_jsonl_transaction_unix_io ~on_missing
+    ~non_regular:(fun kind -> Private_jsonl_rows.Non_regular_file kind) ~operation_failed path
+    (fun fd ->
+       let before = Unix.fstat fd in
+       let validate () =
+         match private_jsonl_validate_open_binding ~operation:Inspect_transaction_path ~path fd with
+         | Error error -> raise (Sys_error (private_jsonl_transaction_error_to_string error))
+         | Ok () ->
+           if not (same_file_snapshot before (Unix.fstat fd))
+           then raise (Sys_error "private JSONL file changed during tail confirmation")
+       in
+       validate ();
+       let chunk = Bytes.create private_jsonl_read_chunk_bytes in
+       let newline ~until = private_jsonl_newline_before fd ~chunk ~until ~floor:0 in
+       match newline ~until:before.st_size with
+       | None -> validate (); None
+       | Some stop ->
+         let at = match newline ~until:stop with None -> 0 | Some prior -> prior + 1 in
+         let length = stop - at in
+         let bytes = Bytes.create length in
+         private_jsonl_read_at fd ~offset:at bytes ~length;
+         before_sync_file ();
+         Unix.fsync fd;
+         before_sync_parent ();
+         fsync_parent_directory (Filename.dirname path);
+         validate ();
+         Some (at, Bytes.unsafe_to_string bytes))
+;;
+
+let confirm_private_jsonl_tail_locked_result path =
+  confirm_private_jsonl_tail_locked ~before_sync_file:ignore ~before_sync_parent:ignore path
+;;
+
+let confirm_private_jsonl_tail_locked_for_testing = confirm_private_jsonl_tail_locked
+
 module Private_jsonl_tail = struct
   type t =
     | Tail_missing

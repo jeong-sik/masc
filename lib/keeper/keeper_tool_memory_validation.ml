@@ -29,9 +29,9 @@ type derivation_rejection =
       ; premise_id : string
       }
 
-(** Why Memory took no write. None of them is in the arguments of the call,
-    and each is answered before a line is appended, so nothing was
-    committed. *)
+(** Why Memory could not acknowledge the write. A failed journal
+    confirmation stops the writer. Recovery determines whether the
+    write reached the journal. *)
 type memory_unwritable =
   | Store_stopped of Librarian_store.stop
   (** The Keeper's store is stopped. An operator resumes or adopts it. *)

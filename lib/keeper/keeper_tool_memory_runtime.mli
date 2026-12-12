@@ -141,9 +141,8 @@ type derivation_rejection = Keeper_tool_memory_validation.derivation_rejection =
       ; premise_id : string
       }
 
-(** Why Memory took no write. None of them is in the arguments of the call,
-    and each is answered before a line is appended, so nothing was
-    committed. *)
+(** Why Memory could not acknowledge the write. Recovery must
+    confirm the journal before a failed append can be retried. *)
 type memory_unwritable = Keeper_tool_memory_validation.memory_unwritable =
   | Store_stopped of Librarian_store.stop
   (** The Keeper's store is stopped. An operator resumes or adopts it. *)

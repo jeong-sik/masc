@@ -126,3 +126,21 @@ type resolution =
 | Diverged
 
 val resolve : int -> int -> int -> bool -> bool -> resolution
+
+type 'row observation =
+| Unconfirmed
+| Unreadable
+| Empty
+| Synced_row of int * int * 'row
+
+type 'row acknowledgement =
+| Committed of int
+| Need_boot
+| Broken
+| Conflict of 'row option
+
+val same_previous : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool
+
+val reconcile :
+  ('a1 -> 'a1 -> bool) -> int -> 'a1 option -> 'a1 -> 'a1 observation -> 'a1
+  acknowledgement

@@ -197,6 +197,15 @@ type patchbay_host_action = {
 }
 type 'a patchbay_executor = Package_at_revision of string | Host_webhook of 'a
 type patchbay_admission = Worker_unavailable | Admitted of Yojson.Safe.t
+(* A live worker holds an answer during evidence publication so cleanup
+   can retain it on interruption. Only a failed publication needs repair
+   by a reader. Both can carry the same provisional outcome. *)
+type current_action =
+  | Action_in_progress of Lane_addon_action.receipt
+  | Action_publication_failed of Lane_addon_action.receipt
+let current_receipt = function
+  | Action_in_progress receipt | Action_publication_failed receipt -> receipt
+
 type queued_action = { receipt : Lane_addon_action.receipt; host_action : patchbay_host_action option;
                        output_origin : Lane_addon_output_source.origin option }
 type action_origin =
@@ -243,7 +252,7 @@ type entry = {
   webhook_outputs : string list;
   action_queue : queued_action Queue.t;
   named_observations : string Queue.t;
-  mutable current_action : Lane_addon_action.receipt option;
+  mutable current_action : current_action option;
   mutable host_due : bool;
   mutable host_status : host_status;
   mutable host_cycle_resolved_asks : String_set.t option;
@@ -1240,10 +1249,11 @@ let finalize_actions m e =
     | Ok () -> notify_action_settled m receipt; None
     | Error message ->
         Log.Misc.error "Lane action finalization persistence: %s" message;
-        Some receipt in
+        Some (Action_publication_failed receipt) in
   (match e.current_action with
    | None -> ()
-   | Some receipt ->
+   | Some current ->
+       let receipt = current_receipt current in
        let state, detail = match receipt.state with
          | Lane_addon_action.Queued -> Lane_addon_action.Failed_before_effect,
              "worker lifetime ended before dispatch"
@@ -1322,7 +1332,7 @@ let commit_output ?observation_request ?output_origin m e ~sources output =
        | Ok () -> Error detail
        | Error error -> Error (detail ^ "; binding persistence: " ^ error))
 let perform_action m e (c : connection) ({receipt = queued; host_action;output_origin} : queued_action) =
-  e.current_action <- Some queued;
+  e.current_action <- Some (Action_in_progress queued);
   let executor = match host_action with None -> Some c.resource | Some _ -> None in
   let running = {queued with state = Lane_addon_action.Running; executor} in
   match save_action m running with
@@ -1333,7 +1343,7 @@ let perform_action m e (c : connection) ({receipt = queued; host_action;output_o
        | Ok () -> e.current_action <- None; notify_action_settled m receipt
        | Error error -> raise (Action_persistence_failed error))
   | Ok () ->
-      e.current_action <- Some running;
+      e.current_action <- Some (Action_in_progress running);
       let result = try
         match host_action with
         | None ->
@@ -1355,7 +1365,7 @@ let perform_action m e (c : connection) ({receipt = queued; host_action;output_o
               detail = Some "package result received; evidence and receipt durability not yet established"} in
             (* Filesystem publication can fail after rename. Preserve the
                received payload before either evidence or receipt writes yield. *)
-            e.current_action <- Some received;
+            e.current_action <- Some (Action_in_progress received);
             let sources = `Assoc ["kind", `String "lane_action";
               "request", Lane_addon_action.to_json running;
               "package_status", `String (match package_result.Lane_addon_action.status with
@@ -1378,13 +1388,13 @@ let perform_action m e (c : connection) ({receipt = queued; host_action;output_o
                    ~default:"outcome reported by the package; interpret its result and retained evidence"
                    host_detail in
                  {received with state; detail = Some detail}) in
-      e.current_action <- Some finished;
+      e.current_action <- Some (Action_in_progress finished);
       let uncertain message =
         let detail = match finished.detail with
           | None -> "action result persistence failed: " ^ message
           | Some previous -> previous ^ "; action result persistence failed: " ^ message in
-        e.current_action <- Some {finished with state = Lane_addon_action.Outcome_unknown;
-          detail = Some detail} in
+        e.current_action <- Some (Action_publication_failed
+          {finished with state = Lane_addon_action.Outcome_unknown; detail = Some detail}) in
       (* Publish the save outcome to readers before releasing their serializer.
          A post-rename fsync error must not expose its visible terminal JSON as
          a confirmed result while failure handling yields to other fibers. *)
@@ -5008,12 +5018,11 @@ let retained_action_unlocked m ~instance_id ~request_id =
      retains a failed-publication outcome. Persist that knowledge first. *)
   let* () = match Hashtbl.find_opt m.entries instance_id with
     | Some e -> (match e.current_action with
-        | Some current when current.request_id = request_id
-            && current.state = Lane_addon_action.Outcome_unknown ->
+        | Some (Action_publication_failed current) when current.request_id = request_id ->
             let* () = save_action_unlocked m current in
             if not e.running then e.current_action <- None;
             Ok ()
-        | _ -> Ok ())
+        | Some (Action_publication_failed _ | Action_in_progress _) | None -> Ok ())
     | None -> Ok () in
   let* json = offload (fun () -> Lane_addon_store.load_action m.store ~instance_id ~request_id) in
   match json with
@@ -5025,7 +5034,7 @@ let retained_action_unlocked m ~instance_id ~request_id =
       let active = match Hashtbl.find_opt m.entries instance_id with
         | Some e when e.running ->
             let owns (queued : Lane_addon_action.receipt) = queued.request_id = request_id in
-            Option.fold ~none:false ~some:owns e.current_action
+            Option.fold ~none:false ~some:(fun action -> owns (current_receipt action)) e.current_action
               || Queue.fold (fun owned queued -> owned || owns queued.receipt) false e.action_queue
         | _ -> false in
       let recovered = match active, receipt.state with

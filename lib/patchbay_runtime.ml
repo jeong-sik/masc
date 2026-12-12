@@ -1985,16 +1985,18 @@ let receive_terminal ~config ~subject_inputs event =
   let open Result.Syntax in
   let config_root = config_root_of config in
   let result =
-    let* () = with_state_lock ~config_root (fun () ->
+    let* previous = with_state_lock ~config_root (fun () ->
       let* prior = load_state_unlocked ~config_root in
       let* next = Patchbay_engine.retain_terminal_source ~subject_inputs prior ~now:(Time_compat.now ()) event
         |> Result.map_error (refused State_malformed) in
-      if next == prior then Ok () else save_state_unlocked ~config_root (Patchbay_engine.state_to_yojson next)) in
+      let+ () = if next == prior then Ok ()
+        else save_state_unlocked ~config_root (Patchbay_engine.state_to_yojson next) in
+      Patchbay_engine.terminal_source_deliveries prior ~event_id:event.event_id) in
     let* report = drain_sources_with ~config in
     let* () = source_drain_result ~event_id:event.Patchbay_signal.event_id report in
-    let* snapshot = load_state_unlocked ~config_root in
-    let* () = offer_deliveries ~config ~config_root
-      (Patchbay_engine.terminal_source_deliveries snapshot ~event_id:event.Patchbay_signal.event_id) in
+    (* The routing pass offers every new delivery. Only an earlier pass can
+       have outstanding receivers that the current producer must reoffer. *)
+    let* () = offer_deliveries ~config ~config_root previous in
     let+ state = load_state_unlocked ~config_root in
     Patchbay_engine.terminal_source_ready state ~event_id:event.event_id in
   Result.map_error emit_error_to_string result

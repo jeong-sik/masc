@@ -1511,18 +1511,24 @@ let fusion_refusals config_root =
       | Fusion _, (Ready | Addon_act_held _ | Awaiting_receipt _ | Outcome_unknown _)
       | (Keeper _ | Addon_act _ | Addon_refresh _ | Addon_observation _),_ -> None)
 
-let resume_fusion ~clock ~config ~config_root =
+(* The worker publishing an action and the caller retrying a delivery run
+   on separate fibers. Install the same panel before either fiber starts. *)
+let with_held_fusion ?manifest ~initial_patch f =
   let module F = Patchbay_fusion_receipt in
   let prompted = ref [] in
   let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~(invocation:F.patchbay_fusion_invocation) =
     prompted := (Yojson.Safe.from_string invocation.prompt |> member "evidence"
                  |> Yojson.Safe.Util.to_list) :: !prompted;
     Fusion_orchestrator.Compute_denied Fusion_types.Disabled in
-  Sys.remove (F.receipts_dir ~masc_dir:(Workspace.masc_dir config));
-  Patchbay_fusion_host.For_testing.with_compute compute (fun () ->
-    await clock (fun () -> retry config; pending config_root = []);
-    retry config);
-  !prompted
+  let with_runtime ~root:_ ~env:_ ~sw:_ run = Patchbay_fusion_host.For_testing.with_compute compute run in
+  with_chain ?manifest ~initial_patch ~with_runtime ~with_workspace:hold_fusion
+    (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+      let resume () =
+        Sys.remove (F.receipts_dir ~masc_dir:(Workspace.masc_dir config));
+        await clock (fun () -> retry config; pending config_root = []);
+        retry config;
+        !prompted in
+      f ~clock ~config ~config_root ~worker ~resume)
 
 let observation_review = {|[patch]
 name="Review each observation"
@@ -1537,15 +1543,15 @@ to="fusion:fixture.in.deliberate"
 let review_manifest = manifest ^ "\n[world.outputs.review]\nlanes=[\"selected\"]\n"
 
 let with_observation_review f =
-  with_chain ~manifest:review_manifest ~initial_patch:observation_review ~with_workspace:hold_fusion f
+  with_held_fusion ~manifest:review_manifest ~initial_patch:observation_review f
 
 let test_fusion_reads_the_selected_rows_of_each_commit () =
   with_observation_review
-    (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    (fun ~clock ~config ~config_root ~worker ~resume ->
       await clock (fun () -> List.length (fusion_refusals config_root) = 1);
       goal_refresh config config_root;
       await clock (fun () -> List.length (fusion_refusals config_root) = 2);
-      let prompts = resume_fusion ~clock ~config ~config_root in
+      let prompts = resume () in
       let selected = List.map (function
         | [item] ->
             check string "exact declared port" "desk/composer:review" (text "id" item);
@@ -1560,7 +1566,7 @@ let test_fusion_reads_the_selected_rows_of_each_commit () =
       check int "no additional observation on evidence replay" 2 !(worker.observations))
 
 let test_fusion_rejects_uncommitted_observation () =
-  with_observation_review (fun ~clock ~config ~config_root ~worker:_ ~declare:_ ->
+  with_observation_review (fun ~clock ~config ~config_root ~worker:_ ~resume ->
     let module Store = Lane_addon_store in
     await clock (fun () -> List.length (fusion_refusals config_root) = 1);
     let instance_id = Option.get (live_instance config) in
@@ -1571,7 +1577,7 @@ let test_fusion_rejects_uncommitted_observation () =
        still cover that immutable sequence when the receiver reads it. *)
     let before = obj (("observation_seq",`Int 0) :: List.remove_assoc "observation_seq" fields) in
     Store.save_binding store ~instance_id before |> unwrap;
-    let prompts = resume_fusion ~clock ~config ~config_root in
+    let prompts = resume () in
     Store.save_binding store ~instance_id binding |> unwrap;
     check int "no model receives an uncommitted row" 0 (List.length prompts);
     let masc_dir = Workspace.masc_dir config in
@@ -1735,8 +1741,8 @@ id="second-review"
 from="addon:desk/composer.out.action_completed:compose"
 to="fusion:fixture.in.deliberate"
 |} in
-  with_chain ~initial_patch ~with_workspace:hold_fusion
-    (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+  with_held_fusion ~initial_patch
+    (fun ~clock ~config ~config_root ~worker ~resume ->
       let task_id = (submit_committed_task config).subject_key in
       let verification_id = match Workspace_backlog.find_task_in_backlog_opt
           (Workspace_backlog.read_backlog config) task_id with
@@ -1751,7 +1757,7 @@ to="fusion:fixture.in.deliberate"
       await clock (fun () -> List.length (fusion_refusals config_root) = 1);
       let action = List.hd !(worker.calls) |> member "action" in
       check bool "worker receives no private decision" true (member "subject_inputs" action = `Null);
-      match resume_fusion ~clock ~config ~config_root with
+      match resume () with
       | [items] ->
           let record = List.find (fun item -> text "id" item = task_id) items |> member "record" in
           check string "retained immutable submission" verification_id (text "id" (member "request" record));
@@ -1787,8 +1793,8 @@ id="direct"
 from="addon:desk/composer.out.action_completed:compose"
 to="fusion:fixture.in.deliberate"
 |} in
-  with_chain ~initial_patch ~with_workspace:hold_fusion
-    (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+  with_held_fusion ~initial_patch
+    (fun ~clock ~config ~config_root ~worker ~resume ->
       let hold,release = Eio.Promise.create () in
       worker.barrier := Some hold;
       let request_id,goal = deliver_committed_goal ~config ~config_root in
@@ -1805,7 +1811,7 @@ to="fusion:fixture.in.deliberate"
       check bool "one original terminal, one derived Join" true
         (List.exists Patchbay_signal.is_addon_action_terminal events
          && List.exists (fun (event:Patchbay_signal.trigger_envelope) -> Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_utility_fire event.fact) events);
-      let prompts = resume_fusion ~clock ~config ~config_root in
+      let prompts = resume () in
       check int "both receivers resolved every input before the model boundary" 2 (List.length prompts);
       List.iter (fun items ->
         let find id = List.find (fun item -> text "id" item = id) items |> member "record" in

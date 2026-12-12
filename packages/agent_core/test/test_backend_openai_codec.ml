@@ -1141,6 +1141,19 @@ let test_non_base64_media_source_fails_closed () =
     |> ignore)
 ;;
 
+let test_user_text_projection () =
+  let project blocks =
+    Serialize.openai_messages_of_message (msg User blocks)
+    |> only "one user message" |> member "content" |> to_string
+  in
+  check_string "empty Text is still a message" "" (project [ Text "" ]);
+  let blocks =
+    [ Text "a\000b"; Thinking { signature = None; content = "mid" }
+    ; Text "\255끝"; RedactedThinking "omitted" ]
+  in
+  check_string "block order, separator and UTF-8 repair" "a b\nmid\n�끝" (project blocks)
+;;
+
 let test_openai_user_messages_reject_tool_result_and_drop_empty () =
   let user =
     msg
@@ -5065,6 +5078,7 @@ let () =
             "openai user text/tool/empty"
             `Quick
             test_openai_user_messages_reject_tool_result_and_drop_empty
+        ; Alcotest.test_case "user text projection" `Quick test_user_text_projection
         ; Alcotest.test_case
             "non-base64 media source fail-closed"
             `Quick

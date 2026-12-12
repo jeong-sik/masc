@@ -70,6 +70,7 @@ class Worker:
         self.pending = None
         self.target = None
         self.latest = None
+        self.terminal_unobserved = False
 
     def output(self):
         return {"rows": [self.latest] if self.latest else [], "coverage": []}
@@ -91,7 +92,7 @@ class Worker:
 
     def act(self, args):
         try:
-            if self.pending:
+            if self.pending or self.terminal_unobserved:
                 raise InvalidInput("Wait for the outstanding transfer.")
             request_id = string(args.get("request_id"), "request_id")
             action = object_value(args.get("action"), "action")
@@ -137,10 +138,14 @@ class Worker:
         if status == "ok":
             fields = {"bytes": result["bytes"], "sha256": result["sha256"]}
         self.record(request_id, stage, status, **fields)
+        # The host can dispatch a queued action before its next observation.
+        # Preserve this terminal result until lane_observe returns it.
+        self.terminal_unobserved = True
         return {"accepted": True}
 
     def call(self, name, args):
         if name == "lane_observe":
+            self.terminal_unobserved = False
             return self.output()
         if name == "lane_act":
             return self.act(args)

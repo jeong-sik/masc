@@ -58,4 +58,6 @@ destination if the worker stops, the receipt is missing, or the host reports
 `publication_incomplete` or `publication_uncertain`. This example holds one
 pending transfer in memory and does not resume it after restart. MASC records
 the action arguments (including file names), status and receipt. The worker
-keeps file bytes out of its observations.
+keeps file bytes out of its observations. If another action arrives before
+the previous result is observed, it receives `failed_before_effect`.
+Wait for the final observation and submit the new action with a fresh ID.

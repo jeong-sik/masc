@@ -199,3 +199,42 @@ let collect size make =
 
 let slices size make xs lo hi =
   Stdlib.List.rev (collect size make xs lo hi [])
+
+type 'job requirement =
+| Unchanged
+| Remove of 'job
+| Shrink of 'job
+
+type ('plan, 'job) directive =
+| Recheck
+| Seal of 'plan * 'job
+| Write_line of 'plan * 'job
+| Install of 'plan
+
+(** val prepare_change :
+    bool -> 'a1 -> 'a2 requirement -> ('a1, 'a2) directive **)
+
+let prepare_change closed p = function
+| Unchanged -> Install p
+| Remove job -> Write_line (p, job)
+| Shrink job -> if closed then Write_line (p, job) else Seal (p, job)
+
+(** val sealed : 'a1 -> 'a2 -> bool -> ('a1, 'a2) directive **)
+
+let sealed p job = function
+| true -> Recheck
+| false -> Write_line (p, job)
+
+(** val recovering : int -> bool **)
+
+let recovering dropped =
+  (<) 0 dropped
+
+(** val rewrite_below : int -> int -> int option -> int **)
+
+let rewrite_below kept dropped named =
+  if recovering dropped
+  then kept
+  else (match named with
+        | Some n -> if (&&) ((<) 0 n) ((<=) n kept) then n else 0
+        | None -> kept)

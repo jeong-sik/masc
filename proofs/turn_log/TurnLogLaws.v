@@ -643,3 +643,175 @@ Proof.
   rewrite app_nil_l. f_equal; [lia|f_equal; lia].
 Qed.
 End Bundles.
+
+(** A reset is ordered against the installed checkpoint. Plans and
+    writes are data; the OCaml interpreter runs only the next effect.
+    A successful closing save invalidates both the plan and its write. *)
+Inductive requirement (Job : Type) :=
+| Unchanged
+| Remove (job : Job)
+| Shrink (job : Job).
+Arguments Unchanged {Job}.
+Arguments Remove {Job} _.
+Arguments Shrink {Job} _.
+
+Inductive directive (Plan Job : Type) :=
+| Recheck
+| Seal (p : Plan) (job : Job)
+| Write_line (p : Plan) (job : Job)
+| Install (p : Plan).
+Arguments Recheck {Plan Job}.
+Arguments Seal {Plan Job} _ _.
+Arguments Write_line {Plan Job} _ _.
+Arguments Install {Plan Job} _.
+
+Section Changes.
+Context {P J : Type}.
+
+Definition prepare_change (closed : bool) (p : P) (r : requirement J) : directive P J :=
+  match r with
+  | Unchanged => Install p
+  | Remove job => Write_line p job
+  | Shrink job => if closed then Write_line p job else Seal p job
+  end.
+
+Definition sealed (p : P) (job : J) (saved : bool) : directive P J :=
+  if saved then Recheck else Write_line p job.
+
+Inductive action :=
+| Prepared (p : P) (r : requirement J)
+| No_open
+| Closed_open
+| Recorded (job : J).
+
+Inductive valid : list action -> directive P J -> Prop :=
+| Planned : forall p r, valid [Prepared p r] (prepare_change false p r)
+| Nothing_open : forall log p j,
+    valid log (Seal p j) -> valid (No_open :: log) (sealed p j false)
+| Saved : forall log p j,
+    valid log (Seal p j) -> valid (Closed_open :: log) Recheck
+| New_plan : forall log p r,
+    valid log Recheck -> valid (Prepared p r :: log) (prepare_change true p r)
+| Appended_change : forall log p j,
+    valid log (Write_line p j) -> valid (Recorded j :: log) (Install p).
+
+Theorem must_close log p j :
+  valid log (Seal p j) -> log = [Prepared p (Shrink j)].
+Proof.
+  intro H. inversion H; subst; try (destruct r; cbn in *; congruence).
+Qed.
+
+Theorem seal_once log :
+  valid log Recheck ->
+  exists p j, log = [Closed_open;Prepared p (Shrink j)].
+Proof.
+  intro H. inversion H; subst; try (destruct r; discriminate).
+  match goal with H : valid _ (Seal _ _) |- _ => apply must_close in H; subst end.
+  eauto.
+Qed.
+
+Definition recent log p r :=
+  log = [Prepared p r] \/
+  exists old j, log = [Prepared p r;Closed_open;Prepared old (Shrink j)].
+
+Theorem before_write log p j :
+  valid log (Write_line p j) ->
+  recent log p (Remove j) \/
+  log = [No_open;Prepared p (Shrink j)] \/
+  exists old k, log = [Prepared p (Shrink j);Closed_open;Prepared old (Shrink k)].
+Proof.
+  intro H. inversion H; subst.
+  - destruct r; cbn in *; try discriminate. left. unfold recent. left. congruence.
+  - match goal with H : valid _ (Seal _ _) |- _ => apply must_close in H; subst end.
+    cbn in *. right. left. congruence.
+  - match goal with H : valid _ Recheck |- _ =>
+      destruct (seal_once H) as [old [k ->]] end.
+    destruct r; cbn in *; try discriminate.
+    + left. right. exists old,k. congruence.
+    + right. right. exists old,k. congruence.
+Qed.
+
+Theorem line_first log p :
+  valid log (Install p) ->
+  recent log p Unchanged \/
+  exists j tail, log = Recorded j :: tail /\ valid tail (Write_line p j).
+Proof.
+  intro H. inversion H; subst.
+  - destruct r; cbn in *; try discriminate. left. left. congruence.
+  - match goal with H : valid _ Recheck |- _ =>
+      destruct (seal_once H) as [old [k ->]] end.
+    destruct r; cbn in *; try discriminate. left. right. exists old,k. congruence.
+  - right. eauto.
+Qed.
+
+Theorem required_receipt log p :
+  valid log (Install p) ->
+  ~ recent log p Unchanged ->
+  exists j tail, log = Recorded j :: tail /\
+    (recent tail p (Remove j) \/
+     tail = [No_open;Prepared p (Shrink j)] \/
+     exists old k, tail = [Prepared p (Shrink j);Closed_open;Prepared old (Shrink k)]).
+Proof.
+  intros H N. destruct (line_first H) as [X|[j [tail [A W]]]]; [contradiction|].
+  exists j,tail. split; [exact A|now apply before_write].
+Qed.
+
+Theorem discard_stays_discard (p : P) (job : J) closed :
+  prepare_change closed p (Remove job) = Write_line p job.
+Proof. reflexivity. Qed.
+
+Theorem saved_rereads (p : P) job :
+  sealed p job true = Recheck /\
+  forall fresh fresh_job,
+    prepare_change true fresh (Shrink fresh_job) = Write_line fresh fresh_job.
+Proof. split; reflexivity. Qed.
+End Changes.
+
+(** An ordinary purge may only rewrite a prefix that the turn log no
+    longer reads from this head. For a shrinking repair the Reset must
+    instead cover the old head before any rewrite can be installed. *)
+Definition recovering dropped := 0 <? dropped.
+
+Definition rewrite_below kept dropped named :=
+  if recovering dropped then kept
+  else match named with
+    | None => kept
+    | Some n => if (0 <? n) && (n <=? kept) then n else 0
+    end.
+
+Theorem no_rewrite_past_point kept n :
+  rewrite_below kept 0 (Some n) <= n /\
+  rewrite_below kept 0 (Some n) <= kept.
+Proof.
+  unfold rewrite_below. change (recovering 0) with false.
+  destruct ((0 <? n) && (n <=? kept)) eqn:E; [apply andb_true_iff in E|]; cbn;
+    try rewrite Nat.leb_le in E; lia.
+Qed.
+
+Theorem named_only kept n :
+  n <= kept -> rewrite_below kept 0 (Some n) = n.
+Proof.
+  intro H. unfold rewrite_below. change (recovering 0) with false.
+  rewrite (proj2 (Nat.leb_le n kept) H). destruct n; reflexivity.
+Qed.
+
+Theorem misplaced_count kept n :
+  kept < n -> rewrite_below kept 0 (Some n) = 0.
+Proof.
+  intro H. unfold rewrite_below. change (recovering 0) with false.
+  rewrite (proj2 (Nat.leb_gt n kept) H), andb_false_r. reflexivity.
+Qed.
+
+Theorem enlarged_purge_records_loss kept dropped n i :
+  n <= i < rewrite_below kept dropped (Some n) ->
+  recovering dropped = true /\ 0 < dropped.
+Proof.
+  unfold rewrite_below,recovering. destruct (0 <? dropped) eqn:E.
+  - rewrite Nat.ltb_lt in E. auto.
+  - destruct (_ && _); lia.
+Qed.
+
+Theorem protect_unseen retained trace point observation closed :
+  replacement trace point observation closed = true ->
+  rewrite_below retained 0 (Some (named_below trace point observation closed)) = 0.
+Proof. intro H. now rewrite (protect_new_head trace point observation closed H). Qed.

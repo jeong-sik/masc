@@ -32,7 +32,7 @@ OCaml via `ExtrOcamlBasic`.
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 15 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 42 |
 | `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml` | 13 |
-| `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 45 |
+| `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 57 |
 | `turn_phase` | `proofs/turn_phase/TurnPhaseLaws.v` | `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` | 15 |
 | `chat_operation_reducer` | `proofs/chat_operation_reducer/ChatOperationReducerLaws.v` | `lib/keeper_chat_operations/keeper_chat_operation_reducer_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` | 17 |
 | `keeper_heartbeat` | `proofs/keeper_heartbeat/KeeperHeartbeatLaws.v` | `lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}` | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 19 |
@@ -76,6 +76,17 @@ the named bundles. Loading a predecessor strictly decreases the first
 covered index and preserves the end. Its counts must be positive and
 their sum must fit an OCaml integer before the segment can be used.
 The history header is checked by Agent Core's checkpoint decoder.
+The adapter checks the session id, each loaded segment digest and the
+terminal chain named by the head. Older segments carry digest links.
+
+The reset interpreter suspends each append until any closing save has
+completed. A successful save discards the original plan. Only a matching
+append or the most recent no-line plan permits installation. An ordinary
+purge rewrites at most the named prefix. An out-of-range mark authorizes
+no rewrite. With a structural break the purge must instead announce a
+recovery before installing the shortened history. This uses the caller's
+existing exclusion of turns during a reset and the classification of the
+plan by the maintenance path.
 
 ### Curator narrowing
 

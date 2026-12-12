@@ -1,3 +1,4 @@
+module Laws = Keeper_turn_log_laws
 module Closing = Keeper_turn_log_closing
 module Recorder = Keeper_turn_log_recorder
 module Writer = Keeper_turn_log_writer
@@ -25,27 +26,30 @@ let run ~at ~new_log_id place ~prepare ~line ~change =
     | Ok (Recorder.Appended { lines = (_ : Keeper_turn_log.line list); at = (_ : Keeper_turn_log_store.appended) })
       -> Ok (change plan)
   in
-  (* [closed] once the closing save has run: the checks after it are the
-     last, and their plan is followed whatever line it asks for. *)
-  let rec follow ~closed plan =
+  (* Keep the append suspended. If sealing moved the checkpoint, even
+     the kind of line can change when the path prepares again. *)
+  let requirement plan =
     match line plan with
-    | No_line -> Ok (change plan)
-    | Drop { after } -> written (Recorder.record_drop ~at ~new_log_id place ~after) plan
+    | No_line -> Laws.Unchanged
+    | Drop { after } ->
+      Remove (fun () -> Recorder.record_drop ~at ~new_log_id place ~after)
     | Announce { cause; after } ->
-      let announce () =
-        written (Recorder.record ~at ~new_log_id place (Writer.Reset { cause; after })) plan
-      in
-      if closed
-      then announce ()
-      else (
-        match Closing.close_open place with
-        | Closing.Nothing_open -> announce ()
-        (* The save moved the head the plan was made against. *)
-        | Closing.Closed_open { messages = (_ : int) } ->
-          Result.bind (checked ()) (follow ~closed:true)
-        | Closing.Not_closed error -> Error (Open_not_closed error))
+      Shrink (fun () -> Recorder.record ~at ~new_log_id place (Writer.Reset { cause; after }))
   in
-  Result.bind (checked ()) (follow ~closed:false)
+  let rec prepare ~closed =
+    Result.bind (checked ()) (fun plan ->
+      drive (Laws.prepare_change closed plan (requirement plan)))
+  and drive = function
+    | Laws.Recheck -> prepare ~closed:true
+    | Install plan -> Ok (change plan)
+    | Write_line (plan, append) -> written (append ()) plan
+    | Seal (plan, append) ->
+      (match Closing.close_open place with
+       | Nothing_open -> drive (Laws.sealed plan append false)
+       | Closed_open _ -> drive (Laws.sealed plan append true)
+       | Not_closed error -> Error (Open_not_closed error))
+  in
+  prepare ~closed:false
 ;;
 
 let refusal_to_string refused_to_string = function

@@ -45,3 +45,15 @@ Print Assumptions split_same_run.
 Print Assumptions folded_same_messages.
 Print Assumptions slice_origin.
 Print Assumptions after_segment_loaded.
+Print Assumptions must_close.
+Print Assumptions seal_once.
+Print Assumptions before_write.
+Print Assumptions line_first.
+Print Assumptions required_receipt.
+Print Assumptions discard_stays_discard.
+Print Assumptions saved_rereads.
+Print Assumptions no_rewrite_past_point.
+Print Assumptions named_only.
+Print Assumptions misplaced_count.
+Print Assumptions enlarged_purge_records_loss.
+Print Assumptions protect_unseen.

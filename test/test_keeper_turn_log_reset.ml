@@ -262,6 +262,24 @@ let test_the_line_comes_before_the_change =
   check int "the checks ran before and after the closing save" 2 !runs
 ;;
 
+let test_recheck_replaces_the_write =
+  with_keeper "replace-plan"
+  @@ fun place ->
+  turn_two_open place;
+  let runs, prepare = checks (fun n -> Ok n) in
+  let line = function
+    | 1 -> Reset.Announce { cause = Cleared; after = (fun _ -> fail "used obsolete plan") }
+    | _ -> Reset.No_line
+  in
+  let result = reset ~line place ~prepare ~change:Fun.id in
+  check string "only the refreshed plan was installed" "changed: 2"
+    (result_text string_of_int result);
+  check int "one closing save and one recheck" 2 !runs;
+  check int "the earlier open tail was sealed" 0 (open_messages place);
+  check string "the obsolete reset was never appended" (turn_one_closed ^ "\nopened 2 at 2")
+    (log_text place)
+;;
+
 (* No open message: the checks run once, and the line names nothing new. *)
 let test_nothing_open =
   with_keeper "nothing-open"
@@ -441,6 +459,7 @@ let () =
   run "keeper_turn_log_reset"
     [ ( "reset"
       , [ test_case "the line comes before the change" `Quick test_the_line_comes_before_the_change
+        ; test_case "the recheck replaces the write" `Quick test_recheck_replaces_the_write
         ; test_case "nothing open" `Quick test_nothing_open
         ; test_case "a refusal writes no line" `Quick test_a_refusal_writes_no_line
         ; test_case "a closing save that fails" `Quick test_a_closing_save_that_fails

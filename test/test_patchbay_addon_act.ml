@@ -1534,9 +1534,10 @@ from="addon:desk/composer.out.review"
 to="fusion:fixture.in.deliberate"
 |}
 
+let review_manifest = manifest ^ "\n[world.outputs.review]\nlanes=[\"selected\"]\n"
+
 let with_observation_review f =
-  let manifest = manifest ^ "\n[world.outputs.review]\nlanes=[\"selected\"]\n" in
-  with_chain ~manifest ~initial_patch:observation_review ~with_workspace:hold_fusion f
+  with_chain ~manifest:review_manifest ~initial_patch:observation_review ~with_workspace:hold_fusion f
 
 let test_fusion_reads_the_selected_rows_of_each_commit () =
   with_observation_review
@@ -1581,6 +1582,184 @@ let test_fusion_rejects_uncommitted_observation () =
       (match evidence.record.body with
        | Degraded_terminal (Ref_resolution_failed {ref_id;_}) -> ref_id = "desk/composer:review"
        | Degraded_terminal _ | Settled_evidence _ -> false))
+
+(* Take the real receiver obligation through native enqueue without waking
+   the worker. The next pass starts from the persisted receipt alone. *)
+let queue_observation ~config ~config_root ~clock =
+  let module E = Patchbay_engine in
+  let module F = Patchbay_fusion_receipt in
+  await clock (fun () -> List.length (fusion_refusals config_root) = 1);
+  let masc_dir = Workspace.masc_dir config in
+  Sys.remove (F.receipts_dir ~masc_dir);
+  let state = Fs_compat.load_file (Patchbay_runtime.state_file_path ~config_root)
+    |> Yojson.Safe.from_string |> E.state_of_yojson |> unwrap in
+  let delivery = match E.pending_deliveries state with
+    | [delivery] -> delivery
+    | [] | _ :: _ :: _ -> fail "expected one held observation" in
+  match delivery.target with
+  | E.Fusion {preset;graph;revision_digest;_} ->
+      let event = delivery.event and primary = delivery.primary in
+      let inputs = E.frozen_inputs_for_event state ~event_id:event.event_id in
+      F.enqueue_for_graph ~graph ~masc_dir ~patch_id:primary.ref_patch_id ~cable_id:primary.ref_cable_id
+        ~preset_slug:(Patchbay_first_class.slug_to_string preset) ~subject_key:event.subject_key
+        ~input_revision_digest:(F.revision_for_wiring ~graph revision_digest) ~inputs ~event
+      |> unwrap |> Option.get
+  | Keeper _ | Addon_refresh _ | Addon_observation _ | Addon_act _ -> fail "expected a Fusion receiver"
+
+let test_unreadable_observation_stays_queued () =
+  let module F = Patchbay_fusion_receipt in
+  let module Store = Lane_addon_store in
+  with_chain_env ~manifest:review_manifest ~initial_patch:observation_review ~with_workspace:hold_fusion
+    (fun ~env:_ ~sw ~clock ~config ~config_root ~worker:_ ~declare:_ ->
+      let row = queue_observation ~config ~config_root ~clock in
+      let root = Store.root (Store.of_config config) in
+      let path = Filename.concat root (Store.binding_path (Option.get (live_instance config))) in
+      let original = Fs_compat.load_file path in
+      let calls = ref 0 in
+      let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~invocation:_ =
+        incr calls;
+        Fusion_orchestrator.Compute_denied Fusion_types.Disabled in
+      let pass () = Patchbay_fusion_host.For_testing.run_once ~config ~sw
+          ~net:(Option.get (Eio_context.get_net_opt ())) ~compute ~request_id:row.request_id in
+      write path "{";
+      check bool "no terminal refusal on an unreadable binding" true (Result.is_error (pass ()));
+      let masc_dir = Workspace.masc_dir config in
+      let held = F.read_receipt ~masc_dir ~request_id:row.request_id |> unwrap |> Option.get in
+      check bool "the original queued request stayed intact" true (F.equal_receipt row held);
+      check int "the unreadable binding never reached a panel" 0 !calls;
+      write path original;
+      let sibling = Filename.concat root (Store.binding_path "unrelated") in
+      write sibling "{";
+      pass () |> unwrap;
+      Sys.remove sibling;
+      check int "only the selected binding had to recover" 1 !calls)
+
+let test_observation_survives_fusion_action_recovery () =
+  let module F = Patchbay_fusion_receipt in
+  let initial_patch = {|[patch]
+name="Two reviews of one observation"
+enabled=true
+operator_authority=true
+[[cables]]
+id="first-review"
+from="addon:probe/survey.out.review"
+to="fusion:fixture.in.deliberate"
+[[cables]]
+id="compose"
+from="fusion:fixture.out.degraded"
+to="addon:desk/composer.in.act:compose"
+[[cables]]
+id="second-review"
+from="addon:desk/composer.out.action_completed:compose"
+to="fusion:followup.in.deliberate"
+|} in
+  let survey root = Filename.concat root ".masc/config/lane-addons/survey.toml" in
+  let with_workspace root f =
+    write (survey root) {|id="survey"
+enabled=true
+run_id="probe"
+manifest_path="../../package.toml"
+[binding]
+sources=[]
+|};
+    hold_fusion root f in
+  let prompts = ref [] in
+  let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~(invocation:F.patchbay_fusion_invocation) =
+    prompts := (Yojson.Safe.from_string invocation.prompt |> member "evidence"
+                |> Yojson.Safe.Util.to_list) :: !prompts;
+    Fusion_orchestrator.Compute_denied Fusion_types.Disabled in
+  let with_runtime ~root:_ ~env:_ ~sw:_ f = Patchbay_fusion_host.For_testing.with_compute compute f in
+  with_chain ~manifest:review_manifest ~initial_patch ~with_workspace ~with_runtime
+    (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+      let masc_dir = Workspace.masc_dir config in
+      let first = queue_observation ~config ~config_root ~clock in
+      let event = Option.get first.source_event in
+      F.acquire_dispatch ~masc_dir ~patch_id:first.patch_id ~cable_id:first.cable_id
+        ~preset_slug:first.preset_slug ~subject_key:first.subject_key
+        ~input_revision_digest:first.input_revision_digest |> unwrap |> ignore;
+      let read () = F.read_receipt ~masc_dir ~request_id:first.request_id |> unwrap |> Option.get in
+      let check_inputs phase = check (list string) phase [event.event_id]
+          (List.map Patchbay_frozen_input.event_id (read ()).subject_inputs) in
+      check_inputs "dispatch retains the selected observation";
+      F.record_degraded ~masc_dir ~request_id:first.request_id
+        ~reason:Fusion_evidence_store.Interrupted_unknown_outcome |> unwrap |> ignore;
+      check_inputs "the terminal can recover after a crash";
+      let terminal = read () in
+      let shifted = match Patchbay_frozen_input.addons terminal.subject_inputs with
+        | [{origin=Observation {instance_id;sequence;output_id};pointer;_}] ->
+            let sequence = sequence + 1 in
+            let event_id,revision_digest =
+              Patchbay_addon_input.observation_identity ~instance_id ~sequence ~output_id in
+            let event = {event with event_id;refs=[{pointer with revision_digest}]} in
+            Patchbay_addon_input.observation ~instance_id ~sequence ~event |> unwrap
+        | [] | [{origin=Completion;_}] | _ :: _ :: _ -> fail "the original observation was not retained" in
+      let altered = {terminal with subject_inputs=[Patchbay_frozen_input.Addon shifted]} in
+      check bool "another revision cannot enter the recovered terminal" true
+        (Result.is_error (F.receipt_of_yojson (F.receipt_to_yojson altered)));
+      await clock (fun () ->
+        retry config;
+        List.exists (fun id -> id <> first.request_id) (F.request_ids ~masc_dir |> unwrap)
+        && pending config_root = []);
+      check bool "the acknowledged producer released its private inputs" true ((read ()).subject_inputs = []);
+      check int "both reviews committed exactly one result" 2 (List.length (F.request_ids ~masc_dir |> unwrap));
+      check int "one action between the two reviews" 1 (List.length !(worker.calls));
+      let action = member "action" (List.hd !(worker.calls)) in
+      check bool "the worker saw only the public Fusion output" true
+        (match member "refs" action with
+         | `List [pointer] -> text "kind" pointer = "fusion_run" && text "id" pointer = first.request_id
+         | _ -> false);
+      (match !prompts with
+       | [items] ->
+           let find id = List.find (fun item -> text "id" item = id) items |> member "record" in
+           check bool "the second review read the confirmed action" true
+             (member "composed" (find "desk/composer:act:compose") = `Bool true);
+           let original = find "probe/survey:review" in
+           check bool "the original observation retained its output scope" true
+             (match member "rows" original with
+              | `List [row] -> String.starts_with ~prefix:"selected" (text "title" row)
+              | _ -> false)
+       | _ -> fail "only the second review should invoke a panel");
+      Sys.remove (survey config.base_path))
+
+let test_rejection_survives_action () =
+  let initial_patch = {|[patch]
+name="Review a rejected Task after an action"
+enabled=true
+operator_authority=true
+[[cables]]
+id="compose"
+from="domain:verifier.out.verdict_rejected"
+to="addon:desk/composer.in.act:compose"
+[[cables]]
+id="second-review"
+from="addon:desk/composer.out.action_completed:compose"
+to="fusion:fixture.in.deliberate"
+|} in
+  with_chain ~initial_patch ~with_workspace:hold_fusion
+    (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+      let task_id = (submit_committed_task config).subject_key in
+      let verification_id = match Workspace_backlog.find_task_in_backlog_opt
+          (Workspace_backlog.read_backlog config) task_id with
+        | Some {task_status=Masc_domain.AwaitingVerification pending;_} -> pending.verification_id
+        | Some {task_status=(Todo | Claimed _ | InProgress _ | Done _ | Cancelled _);_} | None ->
+            fail "no submitted Task" in
+      let reason = "missing reproducible evidence" in
+      Workspace_task.commit_verdict_r config ~task_id ~verification_id
+        ~authority:(Masc_domain.Human_operator {operator_id="reviewer"})
+        ~verdict:(Masc_domain.Verdict_rejected {reason}) ~notes:"" ()
+      |> Result.map_error Masc_domain.masc_error_to_string |> unwrap |> ignore;
+      await clock (fun () -> List.length (fusion_refusals config_root) = 1);
+      let action = List.hd !(worker.calls) |> member "action" in
+      check bool "worker receives no private decision" true (member "subject_inputs" action = `Null);
+      match resume_fusion ~clock ~config ~config_root with
+      | [items] ->
+          let record = List.find (fun item -> text "id" item = task_id) items |> member "record" in
+          check string "retained immutable submission" verification_id (text "id" (member "request" record));
+          let decision = member "verdict" record in
+          check string "original rejection reason" reason (text "reason" decision);
+          check string "original producer" "task-author" (text "producer" decision);
+          check string "original authority" "reviewer" (text "authority_actor" decision)
+      | _ -> fail "the rejection did not reach Fusion exactly once")
 
 let test_fusion_reads_action_and_goal_across_join () =
   let initial_patch = {|[patch]
@@ -2872,6 +3051,12 @@ let () =
             test_fusion_reads_the_selected_rows_of_each_commit;
           test_case "an uncommitted observation never reaches the model" `Quick
             test_fusion_rejects_uncommitted_observation;
+          test_case "an unreadable target binding keeps Fusion queued" `Quick
+            test_unreadable_observation_stays_queued;
+          test_case "an observation survives a recovered Fusion terminal and another Add-on" `Quick
+            test_observation_survives_fusion_action_recovery;
+          test_case "an action retains the original private rejection for Fusion" `Quick
+            test_rejection_survives_action;
           test_case "action and Goal evidence survive Join and delayed delivery" `Quick
             test_fusion_reads_action_and_goal_across_join ] )
     ; ( "Fusion terminal routing", [

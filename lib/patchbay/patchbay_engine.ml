@@ -256,6 +256,15 @@ let subject_pointer (env : Patchbay_signal.trigger_envelope) =
        | [subject] -> Some subject
        | _ -> None)
 
+let input_matches_subject (event : Patchbay_signal.trigger_envelope) input =
+  match subject_pointer event with
+  | Some pointer ->
+      String.equal pointer.id event.subject_key && Patchbay_frozen_input.matches_ref input pointer
+  | None -> false
+
+let input_matches_event (event : Patchbay_signal.trigger_envelope) input =
+  List.exists (Patchbay_frozen_input.matches_ref input) event.refs || input_matches_subject event input
+
 let join_subject (env : Patchbay_signal.trigger_envelope) =
   let open Patchbay_signal in
   let reference kind = Referenced_subject (kind, env.subject_key) in
@@ -557,12 +566,11 @@ let insert_source ?idle_check ?(required_measurements=[]) ?(required_board=[]) ?
 let enqueue_source ?required_measurements ?required_board ?order ?code_turn_ref st ~now ~owner env =
   insert_source ?required_measurements ?required_board ?order ?code_turn_ref st ~now ~owner env
 
-let retain_input ?(subject_inputs=[]) st ~(event:Patchbay_signal.trigger_envelope) input =
+let retain_inputs st ~(event:Patchbay_signal.trigger_envelope) inputs =
   let ( let* ) = Result.bind in
-  let* rows = Patchbay_frozen_input.merge (input :: subject_inputs) in
-  if Patchbay_frozen_input.event_id input <> event.event_id
-     || not (List.for_all (fun row ->
-         List.exists (Patchbay_frozen_input.matches_ref row) event.refs) rows)
+  let* rows = Patchbay_frozen_input.merge inputs in
+  if rows = [] then Ok st
+  else if not (List.for_all (input_matches_event event) rows)
   then Error "private input does not belong to the routed occurrence"
   else
     let all = Input_map.fold (fun _ prior acc -> prior @ acc) st.inputs rows in
@@ -571,6 +579,11 @@ let retain_input ?(subject_inputs=[]) st ~(event:Patchbay_signal.trigger_envelop
     | Some prior when List.equal Patchbay_frozen_input.equal prior rows -> Ok st
     | Some _ -> Error "the source event already holds a different private input"
     | None -> Ok {st with inputs=Input_map.add event.event_id rows st.inputs}
+
+let retain_input st ~(event:Patchbay_signal.trigger_envelope) input =
+  if Patchbay_frozen_input.event_id input <> event.event_id
+  then Error "private input does not belong to the routed occurrence"
+  else retain_inputs st ~event [input]
 
 (* Live custody, removed only after the producer durably acknowledges emission.
    Routing and the actual receiver obligations are committed in the same state. *)
@@ -583,12 +596,15 @@ let retain_terminal_source ?(subject_inputs=[]) st ~now (event : Patchbay_signal
        | Some row when row.event = event -> Ok st
        | Some _ -> Error "native terminal identity has different evidence"
        | None ->
-           let* st =
+           let* () =
+             if List.for_all (input_matches_subject event) subject_inputs then Ok ()
+             else Error "terminal inputs do not match the original subject" in
+           let* inputs =
              if Patchbay_signal.is_addon_action_terminal event then
                let* input = Patchbay_addon_input.completion ~event in
-               retain_input ~subject_inputs st ~event (Patchbay_frozen_input.Addon input)
-             else if subject_inputs=[] then Ok st
-             else Error "Fusion outputs carry only their terminal reference" in
+               Ok (Patchbay_frozen_input.Addon input :: subject_inputs)
+             else Ok subject_inputs in
+           let* st = retain_inputs st ~event inputs in
            let queued = Delivery_map.bindings st.sources |> List.filter_map
              (fun (_, (row:pending_source)) ->
                if String.equal row.envelope.event_id event.event_id then Some row.envelope else None) in
@@ -887,7 +903,7 @@ let inherit_inputs st ~from (event:Patchbay_signal.trigger_envelope) =
   if Input_map.mem event.event_id st.inputs then st else
     let rows = from |> List.concat_map (fun (source:Patchbay_signal.trigger_envelope) ->
         frozen_inputs_for_event st ~event_id:source.event_id)
-      |> List.filter (fun input -> List.exists (Patchbay_frozen_input.matches_ref input) event.refs)
+      |> List.filter (input_matches_event event)
       |> List.sort_uniq Stdlib.compare in
     match rows with [] -> st | _::_ ->
       {st with inputs=Input_map.add event.event_id rows st.inputs}

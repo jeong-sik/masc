@@ -337,6 +337,13 @@ val subject_pointer :
     payload refs that these producers publish to recipients. An action's
     own output is distinct from the optional subject it answered. *)
 
+val input_matches_subject : Patchbay_signal.trigger_envelope -> Patchbay_frozen_input.t -> bool
+(** An exact typed match to the original business subject and its revision. *)
+
+val input_matches_event : Patchbay_signal.trigger_envelope -> Patchbay_frozen_input.t -> bool
+(** A public reference or the private subject retained for a later action.
+    A subject alone never adds a public reference to an envelope. *)
+
 val join_subject : Patchbay_signal.trigger_envelope -> join_subject
 (** Tasks and Goals keep their business identity across revisions. An
     Add-on output names a port, so only its specific revision and answers

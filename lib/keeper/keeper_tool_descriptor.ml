@@ -357,8 +357,9 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
   | Tool_execute | Tool_search_files | Tool_read_file | Tool_edit_file | Tool_write_file
   | Tool_ide_annotate ->
       Some Keeper_tool_reach.Sandbox
-  (* keeper_peer_artifact.ml writes the fetched blob into the sandbox. *)
-  | Tool_peer_artifact -> Some Keeper_tool_reach.Sandbox
+  (* The request can address the workspace blob store, private exchange,
+     sandbox or a shared host folder. The handler alone cannot say which. *)
+  | Tool_peer_artifact -> None
   (* keeper_image_read.ml reads the sandbox file. *)
   | Tool_read_image -> Some Keeper_tool_reach.Sandbox
   (* masc-alphatex, a Node process on the host. It opens no connection. *)

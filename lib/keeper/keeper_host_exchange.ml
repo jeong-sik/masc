@@ -1,6 +1,26 @@
 type t = { root : string; keeper : string; directory : string }
 type entry = { name : string; bytes : int; sha256 : string }
-type error = Invalid_name | Unavailable | Unsupported_file | Too_large | Different_file
+type error =
+  | Invalid_name
+  | Unavailable
+  | Unsupported_file
+  | Too_large
+  | Different_file
+  | Storage_error of Keeper_storage.error
+
+type location =
+  | Private
+  | Shared of { storage : string; directory : string list }
+
+type folder =
+  | Exchange of t
+  | Storage of { binding : Keeper_storage.binding; directory : string list }
+
+type listing =
+  { files : (string * int) list
+  ; directories : string list
+  ; unavailable : string list
+  }
 
 let ( let* ) = Result.bind
 let host_directory t = t.directory
@@ -10,11 +30,12 @@ let valid_leaf name =
   && not (Fs_compat.is_unpublished_write_name name)
 
 let error_message = function
-  | Invalid_name -> "Choose a single file name in this Keeper's exchange folder."
-  | Unavailable -> "This Keeper's private exchange folder is unavailable. Check its owner and permissions on the host."
+  | Invalid_name -> "Choose one file name. Use directory for a shared subfolder."
+  | Unavailable -> "The host folder is unavailable. Check its owner and permissions on the host."
   | Unsupported_file -> "The requested exchange file must be a regular file owned by the host service, with one link."
   | Too_large -> "This file exceeds the configured Keeper file transfer size."
-  | Different_file -> "Another file has this name in from-keeper. Choose another name or move it on the host."
+  | Different_file -> "Another file has this name in the destination. Choose another name or move it on the host."
+  | Storage_error reason -> Keeper_storage.error_message reason
 
 let private_directory path =
   (try Unix.mkdir path 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
@@ -37,16 +58,26 @@ let prepare ~base_path ~keeper =
     then Ok {root; keeper; directory} else Error Unavailable
   with Unix.Unix_error _ -> Error Unavailable
 
+let select ~base_path ~keeper ~uid ~access = function
+  | Private -> prepare ~base_path ~keeper |> Result.map (fun t -> Exchange t)
+  | Shared {storage; directory} ->
+      if not (List.for_all valid_leaf directory) then Error Invalid_name else
+      let* binding = Keeper_storage.resolve ~base_path ~keeper ~uid ~name:storage
+                     |> Result.map_error (fun reason -> Storage_error reason) in
+      (match access, binding.access with
+       | Keeper_storage.Read_write, Read -> Error (Storage_error Denied)
+       | Read, (Read | Read_write) | Read_write, Read_write -> Ok (Storage {binding; directory}))
+
 let entry name content =
   { name; bytes = String.length content; sha256 = Agent_core_sha256.(to_hex (digest_string content)) }
 
-let inspect_at root name f =
-  let* path = Fs_compat.owned_relative_path [name] |> Result.map_error (fun _ -> Invalid_name) in
+let inspect_at root components f =
+  let* path = Fs_compat.owned_relative_path components |> Result.map_error (fun _ -> Invalid_name) in
   Fs_compat.with_owned_inventory_regular_file ~owner_uid:(Unix.geteuid ()) root path f
   |> Result.map_error (fun _ -> Unsupported_file)
 
-let read_at root name max_bytes =
-  let* read = inspect_at root name (fun ~file ~parent:_ ~stat ->
+let read_at root components max_bytes =
+  let* read = inspect_at root components (fun ~file ~parent:_ ~stat ->
         if stat.Unix.st_size > max_bytes then Error Too_large else
         let channel = Unix.in_channel_of_descr (Unix.dup ~cloexec:true file) in
         Fun.protect ~finally:(fun () -> close_in_noerr channel) (fun () ->
@@ -64,18 +95,30 @@ let with_inbox t f =
   | Ok (Some result) -> result
   | Ok None | Error _ -> Error Unavailable
 
-let receive t ~name ~max_bytes =
-  if not (valid_leaf name) then Error Invalid_name
-  else with_inbox t (fun root _ -> read_at root name max_bytes)
+let read_shared (binding : Keeper_storage.binding) components max_bytes =
+  Systhread_host.run ~label:__FUNCTION__ @@ fun () ->
+  match Fs_compat.with_owned_inventory_root binding.directory (fun root ->
+    let held = Fs_compat.owned_inventory_root_stat root in
+    if held.st_dev <> binding.stat.st_dev || held.st_ino <> binding.stat.st_ino
+    then Ok (Error Unavailable)
+    else Ok (read_at root components max_bytes)) with
+  | Ok result -> result
+  | Error _ -> Error Unavailable
 
-let incoming t ~max_bytes =
+let receive folder ~name ~max_bytes =
+  if not (valid_leaf name) then Error Invalid_name else
+  match folder with
+  | Exchange t -> with_inbox t (fun root _ -> read_at root [name] max_bytes)
+  | Storage {binding; directory} -> read_shared binding (directory @ [name]) max_bytes
+
+let private_incoming t ~max_bytes =
   with_inbox t @@ fun root names ->
   let rows, skipped = List.fold_left (fun (rows, skipped) name ->
     if not (valid_leaf name) then rows, skipped else
-    match inspect_at root name (fun ~file:_ ~parent:_ ~stat -> stat.Unix.st_size) with
+    match inspect_at root [name] (fun ~file:_ ~parent:_ ~stat -> stat.Unix.st_size) with
     | Ok bytes when bytes <= max_bytes -> (name, bytes) :: rows, skipped
     | Ok _ | Error _ -> rows, name :: skipped) ([], []) names in
-  Ok (List.rev rows, List.rev skipped)
+  Ok {files = List.rev rows; directories = []; unavailable = List.rev skipped}
 
 let with_private_child parent name use =
   let path = Eio.Path.(parent / name) in
@@ -86,8 +129,80 @@ let with_private_child parent name use =
   let held = Eio.Path.stat ~follow:true child in
   if held.dev <> before.dev || held.ino <> before.ino then Error Unavailable else use child
 
-let send t ~name ~content =
-  if not (valid_leaf name) then Error Invalid_name else
+let owned_directory (st : Eio.File.Stat.t) =
+  st.kind = `Directory && st.uid = Int64.of_int (Unix.geteuid ()) && st.perm land 0o022 = 0
+
+(* Open one directory at a time. Compare each held capability with the
+   no-follow observation, including the registration at the root. *)
+let with_shared_dir (binding : Keeper_storage.binding) directory use =
+  match Fs_compat.get_fs_opt () with
+  | None -> Error Unavailable
+  | Some fs ->
+      try
+        let rec descend path dev ino rest =
+          Eio.Path.with_open_dir path @@ fun dir ->
+          let held = Eio.Path.stat ~follow:true dir in
+          if not (owned_directory held && held.dev = dev && held.ino = ino)
+          then Error Unavailable else
+          match rest with
+          | [] -> use fs dir
+          | name :: tail ->
+              let path = Eio.Path.(dir / name) in
+              let next = Eio.Path.stat ~follow:false path in
+              if owned_directory next then descend path next.dev next.ino tail
+              else Error Unavailable
+        in
+        descend Eio.Path.(fs / binding.directory)
+          (Int64.of_int binding.stat.st_dev) (Int64.of_int binding.stat.st_ino) directory
+      with Eio.Io _ -> Error Unavailable
+
+(* Directory browsing must not open every file. On a sync drive even a
+   read-only open may start downloading a file that is only online. *)
+let shared_incoming binding directory ~max_bytes =
+  with_shared_dir binding directory @@ fun _ dir ->
+  let classify name acc =
+    if not (valid_leaf name) then acc else
+    let skip () = {acc with unavailable = name :: acc.unavailable} in
+    match Eio.Path.stat ~follow:false Eio.Path.(dir / name) with
+    | stat when owned_directory stat ->
+        {acc with directories = name :: acc.directories}
+    | stat when stat.kind = `Regular_file && stat.nlink = 1L
+                && stat.uid = Int64.of_int (Unix.geteuid ()) && stat.perm land 0o022 = 0
+                && Optint.Int63.compare stat.size (Optint.Int63.of_int max_bytes) <= 0 ->
+        {acc with files = (name, Optint.Int63.to_int stat.size) :: acc.files}
+    | _ | exception Eio.Io _ -> skip ()
+  in
+  Ok (List.fold_right classify (Eio.Path.read_dir dir)
+        {files = []; directories = []; unavailable = []})
+
+let incoming folder ~max_bytes =
+  match folder with
+  | Exchange t -> private_incoming t ~max_bytes
+  | Storage {binding; directory} -> shared_incoming binding directory ~max_bytes
+
+let publish ~fs ~registry_root ~outbox ~root ~dev ~ino ~components ~name ~content ~existing =
+  let* target = Fs_compat.capability_publication_target ~allowed_root_path:root
+      ~allowed_root_device:dev ~allowed_root_inode:ino ~parent_components:components
+      ~target_leaf:name ~permissions:0o600 |> Result.map_error (fun _ -> Unavailable) in
+  Eio.Switch.run @@ fun sw ->
+  let* registry = Fs_compat.Publication_recovery.open_registry ~sw ~fs ~registry_root
+      |> Result.map_error (fun _ -> Unavailable) in
+  let write recovery = Fs_compat.create_capability_file_exclusive ~recovery ~parent:outbox ~target content in
+  let* result = Fs_compat.Publication_recovery.with_lane ~registry ~owner:"exchange" write
+      |> Result.map_error (fun _ -> Unavailable) in
+  match result with
+  | Lane_released (Ok ()) -> Ok (entry name content)
+  | Lane_release_failed _ -> Error Unavailable
+  | Lane_released (Error _) ->
+      (* A concurrent writer may have won. Only the same complete bytes
+         count as a successful retry. Never overwrite the winner. *)
+      match existing () with
+      | Ok data when String.equal data content -> Ok (entry name content)
+      | Ok _ | Error Too_large -> Error Different_file
+      | Error (Invalid_name | Unavailable | Unsupported_file | Different_file | Storage_error _) ->
+          Error Unavailable
+
+let send_private t ~name ~content =
   match Fs_compat.get_fs_opt () with
   | None -> Error Unavailable
   | Some fs ->
@@ -98,28 +213,29 @@ let send t ~name ~content =
       with_private_child room "from-keeper" @@ fun outbox ->
       let held = Eio.Path.stat ~follow:true outbox in
       let directory = Filename.concat t.directory "from-keeper" in
-      let* target = Fs_compat.capability_publication_target ~allowed_root_path:directory
-          ~allowed_root_device:held.dev ~allowed_root_inode:held.ino ~parent_components:[]
-          ~target_leaf:name ~permissions:0o600 |> Result.map_error (fun _ -> Unavailable) in
-      Eio.Switch.run @@ fun sw ->
-      let* registry = Fs_compat.Publication_recovery.open_registry ~sw ~fs ~registry_root:room
-          |> Result.map_error (fun _ -> Unavailable) in
-      let publish recovery = Fs_compat.create_capability_file_exclusive ~recovery ~parent:outbox ~target content in
-      let* result = Fs_compat.Publication_recovery.with_lane ~registry ~owner:"exchange" publish
-          |> Result.map_error (fun _ -> Unavailable) in
-      match result with
-      | Lane_released (Ok ()) -> Ok (entry name content)
-      | Lane_release_failed _ -> Error Unavailable
-      | Lane_released (Error _) ->
-        (* No-replace publication can race a previous send or the host. Only
-           the same complete file is evidence that this transfer succeeded. *)
+      let existing () =
         Systhread_host.run ~label:__FUNCTION__ @@ fun () ->
         match Fs_compat.with_owned_inventory_root t.root (fun root ->
           Fs_compat.with_owned_directory_inventory_if_present ~owner_uid:(Unix.geteuid ())
             ~inventory_root:root ~sync_directory:ignore directory (fun root _ ->
-              read_at root name (String.length content))) with
-        | Ok (Some (Ok existing)) when String.equal existing content -> Ok (entry name content)
-        | Ok (Some (Ok _ | Error Too_large)) -> Error Different_file
-        | Ok (Some (Error (Invalid_name | Unavailable | Unsupported_file | Different_file)))
+              read_at root [name] (String.length content))) with
+        | Ok (Some result) -> result
         | Ok None | Error _ -> Error Unavailable
+      in
+      publish ~fs ~registry_root:room ~outbox ~root:directory ~dev:held.dev ~ino:held.ino
+        ~components:[] ~name ~content ~existing
     with Eio.Io _ -> Error Unavailable
+
+let send folder ~name ~content =
+  if not (valid_leaf name) then Error Invalid_name else
+  match folder with
+  | Exchange t -> send_private t ~name ~content
+  | Storage {binding = {access = Read; _}; _} -> Error (Storage_error Denied)
+  | Storage {binding = ({access = Read_write; _} as binding); directory} ->
+      with_shared_dir binding directory @@ fun fs outbox ->
+      Eio.Path.with_open_dir Eio.Path.(fs / Filename.dirname binding.registry) @@ fun state ->
+      with_private_child state (Filename.basename binding.registry) @@ fun registry_root ->
+      publish ~fs ~registry_root ~outbox ~root:binding.directory
+        ~dev:(Int64.of_int binding.stat.st_dev) ~ino:(Int64.of_int binding.stat.st_ino)
+        ~components:directory ~name ~content
+        ~existing:(fun () -> read_shared binding (directory @ [name]) (String.length content))

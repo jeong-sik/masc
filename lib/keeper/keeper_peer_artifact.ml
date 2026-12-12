@@ -137,9 +137,11 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
   let ceiling = Env_config_keeper.KeeperPeerArtifact.max_bytes () in
   let read_sandbox path = Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix ?turn_sandbox_factory
       ~config ~meta ~path ~max_bytes:(ceiling + 1) () in
-  let with_host run =
+  let base_path = config.Workspace.base_path and keeper = meta.Keeper_meta_contract.name in
+  let uid = meta.keeper_id in
+  let with_host folder access run =
     let result =
-      let* room = Keeper_host_exchange.prepare ~base_path:config.Workspace.base_path ~keeper:meta.Keeper_meta_contract.name in
+      let* room = Keeper_host_exchange.select ~base_path ~keeper ~uid ~access folder in
       run room in
     match result with
     | Ok execution -> execution
@@ -148,11 +150,25 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
     `Assoc ["name", `String entry.name; "bytes", `Int entry.bytes; "sha256", `String entry.sha256] in
   match Keeper_peer_artifact_request.of_json args with
   | Error detail -> fail Tool_result.Policy_rejection detail
-  | Ok Host_list -> with_host (fun room ->
-      let* entries, skipped = Keeper_host_exchange.incoming room ~max_bytes:ceiling in
-      Ok (Keeper_tool_execution.success_data (`Assoc [
-        "files", `List (List.map (fun (name, bytes) -> `Assoc ["name", `String name; "bytes", `Int bytes]) entries); "unavailable", `List (List.map (fun n -> `String n) skipped)])))
-  | Ok (To_host { path; name }) -> with_host (fun room ->
+  | Ok Storage_list ->
+      (match Keeper_storage.visible ~base_path ~keeper ~uid with
+       | Error reason -> fail Tool_result.Workflow_rejection (Keeper_storage.error_message reason)
+       | Ok folders ->
+           let describe (name, access) =
+             `Assoc ["name", `String name; "access", `String (Keeper_storage.access_name access)]
+           in
+           Keeper_tool_execution.success_data (`Assoc ["storages", `List (List.map describe folders)]))
+  | Ok (Host_list folder) -> with_host folder Read (fun room ->
+      let* listing = Keeper_host_exchange.incoming room ~max_bytes:ceiling in
+      let files = List.map (fun (name, bytes) ->
+        `Assoc ["name", `String name; "bytes", `Int bytes]) listing.files in
+      let names xs = `List (List.map (fun name -> `String name) xs) in
+      let fields = ["files", `List files; "unavailable", names listing.unavailable] in
+      let fields = match folder with
+        | Private -> fields
+        | Shared _ -> ("directories", names listing.directories) :: fields in
+      Ok (Keeper_tool_execution.success_data (`Assoc fields)))
+  | Ok (To_host { folder; path; name }) -> with_host folder Read_write (fun room ->
       match read_sandbox path with
       | Error (Keeper_sandbox_read_backend.Missing_file detail | Not_a_file detail | Read_refused detail) ->
         Ok (fail Tool_result.Workflow_rejection detail)
@@ -161,7 +177,7 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
       | Ok content ->
         let* entry = Keeper_host_exchange.send room ~name ~content in
         Ok (Keeper_tool_execution.success_data (describe entry)))
-  | Ok (From_host { path; name; digest }) -> with_host (fun room ->
+  | Ok (From_host { folder; path; name; digest }) -> with_host folder Read (fun room ->
       let* content = Keeper_host_exchange.receive room ~name ~max_bytes:ceiling in
       let observed = Agent_core_sha256.(to_hex (digest_string content)) in
       if Option.for_all (fun (digest : Keeper_peer_artifact_ref.t) -> String.equal observed (digest :> string)) digest then

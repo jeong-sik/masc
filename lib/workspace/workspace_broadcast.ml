@@ -22,6 +22,7 @@ let broadcast_error_to_string = function
 type mention_delivery_deferred =
   | Handler_unavailable
   | Target_state_unavailable
+  | Ambiguous_alias
   | Intake_store_unavailable
   | Workspace_status_unavailable
   | Handler_failed
@@ -174,7 +175,7 @@ let mention_delivery_reason = function
     Some
       (match reason with
        | Handler_unavailable -> "handler_unavailable"
-       | Target_state_unavailable -> "target_state_unavailable"
+       | Target_state_unavailable | Ambiguous_alias -> "target_state_unavailable"
        | Intake_store_unavailable -> "intake_store_unavailable"
        | Workspace_status_unavailable -> "workspace_status_unavailable"
        | Handler_failed -> "handler_failed"
@@ -642,7 +643,23 @@ let rematerialize_committed_message config message =
     notify_workspace_message_mutation config message;
     Ok message
 
-let reconcile_pending_mentions_unlocked config =
+(* An ambiguous alias has no selected Keeper. It still orders later uses of
+   that address, but cannot hold a producer's exact Keeper of the same name.
+   All other failures keep the original cross-route barrier. *)
+type predecessor_scope = All_routes | Alias_resolution
+
+let same_target a b = String.equal (String.lowercase_ascii a) (String.lowercase_ascii b)
+
+let predecessor_blocks ~routing target blocked =
+  List.exists (fun (name, scope) ->
+    same_target name target
+    && match scope, routing with
+       | Alias_resolution, Exact_keeper -> false
+       | Alias_resolution, Resolve_mentions _ | All_routes, _ -> true)
+    blocked
+;;
+
+let reconcile_pending_mentions_unlocked ?before_seq config =
   let open Result.Syntax in
   let* names = authoritative_outbox_names config in
   let* current, quarantine_receipts =
@@ -684,7 +701,9 @@ let reconcile_pending_mentions_unlocked config =
                          "filename_request_id=%s payload_request_id=%s"
                          filename_request_id message.request_id)
                   | Ok (message : Masc_domain.message) ->
-                    Ok ((message, name) :: messages, receipts))))
+                    (match before_seq with
+                     | Some seq when message.seq >= seq -> Ok (messages, receipts)
+                     | Some _ | None -> Ok ((message, name) :: messages, receipts)))))
          (Ok ([], []))
     |> Result.map (fun (messages, receipts) ->
       ( List.sort
@@ -707,10 +726,15 @@ let reconcile_pending_mentions_unlocked config =
       (fun (report, blocked_targets)
            ((outbox_message : Masc_domain.message), _name) ->
            let target = outbox_message.mention in
+           let block scope = match target with
+             | None -> blocked_targets
+             | Some name ->
+                 (name, scope) :: List.filter (fun (other, _) -> not (same_target name other)) blocked_targets
+           in
            let target_is_blocked =
              Option.fold
                ~none:false
-               ~some:(fun value -> List.mem value blocked_targets)
+               ~some:(fun value -> predecessor_blocks ~routing:outbox_message.routing value blocked_targets)
                target
            in
            if target_is_blocked
@@ -736,29 +760,20 @@ let reconcile_pending_mentions_unlocked config =
                   "workspace mention recovery committed read failed request_id=%s: %s"
                   outbox_message.request_id detail;
                 ( { report with corrupt_rows = report.corrupt_rows + 1 }
-                , Option.fold
-                    ~none:blocked_targets
-                    ~some:(fun value -> value :: blocked_targets)
-                    target )
+                , block All_routes )
               | Error (Committed_message_corrupt detail) ->
                    Log.Misc.error
                      "workspace mention recovery committed decode failed request_id=%s: %s"
                      outbox_message.request_id detail;
                    ( { report with corrupt_rows = report.corrupt_rows + 1 }
-                   , Option.fold
-                       ~none:blocked_targets
-                       ~some:(fun value -> value :: blocked_targets)
-                       target )
+                   , block All_routes )
               | Ok message when
                      not (String.equal message.request_id outbox_message.request_id) ->
                    Log.Misc.error
                      "workspace mention recovery committed identity mismatch outbox_request_id=%s request_id=%s"
                      outbox_message.request_id message.request_id;
                    ( { report with corrupt_rows = report.corrupt_rows + 1 }
-                   , Option.fold
-                       ~none:blocked_targets
-                       ~some:(fun value -> value :: blocked_targets)
-                       target )
+                   , block All_routes )
               | Ok message ->
                 (match reconcile_persisted_mention config message with
                  | None -> report, blocked_targets
@@ -773,26 +788,35 @@ let reconcile_pending_mentions_unlocked config =
                       ( { report with already_accepted = report.already_accepted + 1 }
                       , blocked_targets )
                     | Deferred _ | Pending ->
+                      let scope = match message.routing with
+                        | Resolve_mentions _ when delivery = Deferred Ambiguous_alias -> Alias_resolution
+                        | Resolve_mentions _ | Exact_keeper -> All_routes in
                       ( { report with deferred = report.deferred + 1 }
-                      , Option.fold
-                          ~none:blocked_targets
-                          ~some:(fun value -> value :: blocked_targets)
-                          target )
+                      , block scope )
                     | Rejected _ ->
                       { report with rejected = report.rejected + 1 }, blocked_targets
                     | Passive -> report, blocked_targets))))
       (initial_report, [])
       current
   in
-  Ok
-    { report with
-      blocked_targets = List.rev blocked_targets
-    ; global_barrier = false
-    }
+  Ok ({ report with blocked_targets = List.rev_map fst blocked_targets }, blocked_targets)
 
 let reconcile_pending_mentions config =
   Cross_context_mutex.with_lock mention_delivery_mutex (fun () ->
-    reconcile_pending_mentions_unlocked config)
+    Result.map fst (reconcile_pending_mentions_unlocked config))
+
+let deferred_by_predecessor ?before_seq config ~routing target =
+  match reconcile_pending_mentions_unlocked ?before_seq config with
+  | Error detail ->
+    Log.Misc.error
+      "workspace mention predecessor reconciliation unavailable target=%s: %s"
+      target detail;
+    Some Recovery_unavailable
+  | Ok (report, blocked) ->
+    if report.global_barrier || predecessor_blocks ~routing target blocked
+    then Some Predecessor_pending
+    else None
+;;
 
 let rewrite_task_cache_signal config ~msg_type ~task_cache_signal ~content =
   match task_cache_signal with
@@ -1074,20 +1098,7 @@ let broadcast_internal ?trace_context ?request_id ?on_committed ?(fleet_delivery
      | None -> run None
      | Some target ->
        Cross_context_mutex.with_lock mention_delivery_mutex (fun () ->
-         let deferred_by_predecessor =
-           match reconcile_pending_mentions_unlocked config with
-           | Error detail ->
-             Log.Misc.error
-               "workspace mention predecessor reconciliation unavailable target=%s: %s"
-               target
-               detail;
-             Some Recovery_unavailable
-           | Ok report ->
-             if report.global_barrier || List.mem target report.blocked_targets
-             then Some Predecessor_pending
-             else None
-         in
-         run deferred_by_predecessor))
+         run (deferred_by_predecessor config ~routing target)))
 
 let broadcast ?trace_context ?msg_type ?task_cache_signal ?sender_origin ~audience config ~from_agent ~content =
   broadcast_internal ?trace_context ?msg_type ?task_cache_signal ?sender_origin
@@ -1197,7 +1208,17 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
           fanout_state=Fanout_finished} in
     match message.mention with
     | None -> run ()
-    | Some _ -> Cross_context_mutex.with_lock mention_delivery_mutex run in
+    | Some target -> Cross_context_mutex.with_lock mention_delivery_mutex (fun () ->
+        (* A retry of a queued row cannot overtake an earlier pending
+           delivery or reconcile its own outbox entry twice. *)
+        let blocked = match message.mention_delivery with
+          | Mention_pending ->
+            deferred_by_predecessor ~before_seq:message.seq config ~routing:message.routing target
+          | Mention_passive | Mention_accepted | Mention_rejected -> None in
+        match blocked with
+        | None -> run ()
+        | Some reason ->
+          Ok { delivery with mention_delivery = Deferred reason; fanout_state = Fanout_not_started }) in
   let key = masc_dir config, request_id in
   let own operation f =
     Fun.protect ~finally:(fun () -> finish_exact_request key operation) f in

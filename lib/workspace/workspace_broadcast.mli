@@ -12,6 +12,10 @@ val broadcast_error_to_string : broadcast_error -> string
 type mention_delivery_deferred =
   | Handler_unavailable
   | Target_state_unavailable
+  | Ambiguous_alias
+      (** Multiple Keepers claim the text address. A producer-selected
+          Keeper with that spelling does not depend on alias resolution.
+          The public delivery reason remains [target_state_unavailable]. *)
   | Intake_store_unavailable
   | Workspace_status_unavailable
   | Handler_failed

@@ -824,7 +824,7 @@ let test_deferred_addresses_survive_reconciliation () =
   let receipt = broadcast config "@review @beta inspect the change" in
   check bool "ambiguous alias defers the actual handler" true
     (receipt.mention_delivery =
-     Workspace_broadcast.Deferred Workspace_broadcast.Target_state_unavailable);
+     Workspace_broadcast.Deferred Workspace_broadcast.Ambiguous_alias);
   let rows keeper_name =
     count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name
       ~request_id:receipt.request_id
@@ -842,6 +842,83 @@ let test_deferred_addresses_survive_reconciliation () =
   check int "another replay owes no wake" 0 (reconcile ());
   check (list int) "the outbox preserved only the named listeners" [ 1; 1; 0 ]
     (List.map rows listeners)
+;;
+
+(* Interrupt after the outbox write, before the workspace row exists. *)
+let interrupt_workspace_commit send =
+  let previous = Workspace_broadcast.For_testing.replace_write_json_commit
+    (fun _ _ _ -> Error "fixture workspace commit interrupted") in
+  Fun.protect
+    ~finally:(fun () ->
+      let (_ : Workspace_utils_backend_setup.config -> string -> Yojson.Safe.t ->
+          (Workspace_utils.write_json_commit, string) result) =
+        Workspace_broadcast.For_testing.replace_write_json_commit previous in
+      ())
+    send
+;;
+
+let test_ambiguous_alias_does_not_hold_exact_keeper ~interrupt () =
+  with_workspace @@ fun config ->
+  let listeners = [ "alpha"; "beta"; "gamma" ] in
+  configure_mention_targets config "alpha" [ "review" ];
+  configure_mention_targets config "beta" [ "alpha" ];
+  configure_mention_targets config "gamma" [ "alpha" ];
+  with_broadcast_handler config listeners @@ fun () ->
+  let ordinary = broadcast config "@alpha inspect this" in
+  check bool "the ordinary alias has two owners" true
+    (ordinary.mention_delivery = Workspace_broadcast.Deferred Workspace_broadcast.Ambiguous_alias);
+  let recipient = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
+  let request_id = "wmsg-" ^ String.make 32 'e' in
+  let send () = Workspace_broadcast.broadcast_once_to_keeper ~request_id ~recipient config
+    ~from_agent:"external-agent" ~content:"artifact comment" |> committed in
+  if interrupt then (
+    let exact = interrupt_workspace_commit send in
+    check bool "the artifact is pending in the outbox" true
+      (exact.mention_delivery = Workspace_broadcast.Deferred Workspace_broadcast.Workspace_status_unavailable);
+    let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+    check int "only the artifact can recover" 1 report.accepted;
+    check int "the ambiguous mention remains pending" 1 report.deferred)
+  else
+    check bool "the artifact can reach its selected Keeper immediately" true
+      ((send ()).mention_delivery = Workspace_broadcast.Accepted);
+  let rows request_id =
+    List.map (fun keeper_name ->
+      count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name ~request_id) listeners in
+  check (list int) "only the selected Keeper has the artifact" [ 1; 0; 0 ] (rows request_id);
+  check (list int) "the ambiguous request still waits" [ 0; 0; 0 ] (rows ordinary.request_id);
+  configure_mention_targets config "gamma" [ "gamma" ];
+  let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check int "only the ordinary request needed recovery" 1 report.accepted;
+  check (list int) "the original address recovers at its owner" [ 0; 1; 0 ] (rows ordinary.request_id)
+;;
+
+let test_retry_respects_known_predecessor () =
+  with_workspace @@ fun config ->
+  let open Workspace_broadcast in
+  let unavailable = ref (Some Target_state_unavailable) and accepted = ref [] in
+  let previous = For_testing.replace_on_broadcast_mention (fun delivery ->
+    match delivery.routing, !unavailable with
+    | Resolve_mentions _, Some reason -> Deferred reason
+    | Resolve_mentions _, None | Exact_keeper, _ ->
+      accepted := delivery.request_id :: !accepted;
+      Accepted) in
+  Fun.protect ~finally:(fun () -> set_on_broadcast_mention previous) @@ fun () ->
+  let ordinary = broadcast ~audience:Fleet_conversation config
+    ~from_agent:"external-agent" ~content:"@alpha first" |> committed in
+  let recipient = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
+  let request_id = "wmsg-" ^ String.make 32 'f' in
+  let send () = broadcast_once_to_keeper ~request_id ~recipient config
+    ~from_agent:"external-agent" ~content:"artifact second" |> committed in
+  check bool "an unavailable lookup preserves order" true
+    ((send ()).mention_delivery = Deferred Predecessor_pending);
+  unavailable := Some Intake_store_unavailable;
+  check bool "retry cannot overtake an earlier failed intake" true
+    ((send ()).mention_delivery = Deferred Predecessor_pending);
+  check (list string) "neither request was accepted" [] !accepted;
+  unavailable := None;
+  check bool "the retry can settle both rows" true ((send ()).mention_delivery = Accepted);
+  check (list string) "earlier row, then one artifact" [ ordinary.request_id; request_id ]
+    (List.rev !accepted)
 ;;
 
 let test_bad_address_is_not_a_fleet_announcement () =
@@ -918,18 +995,7 @@ let test_exact_keeper_recovery_does_not_follow_an_alias () =
     | Ok _ -> fail "a request id changed recipient or addressing mode"
   in
   let request_id = "wmsg-" ^ String.make 32 'c' in
-  (* Interrupt after the outbox write, before the workspace row exists. *)
-  let previous = Workspace_broadcast.For_testing.replace_write_json_commit
-    (fun _ _ _ -> Error "fixture workspace commit interrupted") in
-  let initial =
-    Fun.protect
-      ~finally:(fun () ->
-        let (_ : Workspace_utils_backend_setup.config -> string -> Yojson.Safe.t ->
-            (Workspace_utils.write_json_commit, string) result) =
-          Workspace_broadcast.For_testing.replace_write_json_commit previous in
-        ())
-      (fun () -> exact request_id |> committed)
-  in
+  let initial = interrupt_workspace_commit (fun () -> exact request_id |> committed) in
   check bool "outbox owns the interrupted delivery" true
     (initial.mention_delivery = Workspace_broadcast.Deferred Workspace_broadcast.Workspace_status_unavailable);
   expect_conflict (ordinary request_id);
@@ -1474,6 +1540,12 @@ let () =
             test_korean_broadcast_aliases
         ; test_case "reconciliation preserves named context recipients" `Quick
             test_deferred_addresses_survive_reconciliation
+        ; test_case "an ambiguous alias does not hold the exact Keeper" `Quick
+            (test_ambiguous_alias_does_not_hold_exact_keeper ~interrupt:false)
+        ; test_case "recovery can pass an ambiguous alias for an exact Keeper" `Quick
+            (test_ambiguous_alias_does_not_hold_exact_keeper ~interrupt:true)
+        ; test_case "a pending retry respects its earlier recipient" `Quick
+            test_retry_respects_known_predecessor
         ; test_case "malformed addresses do not open a fleet announcement" `Quick
             test_bad_address_is_not_a_fleet_announcement
         ; test_case "producer recipient wins over text and selectors" `Quick

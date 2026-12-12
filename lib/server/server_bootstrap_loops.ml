@@ -168,15 +168,28 @@ let broadcast_mention_wakeup_action = function
   | Some target when String.trim target <> "" -> `Wake_keeper target
   | Some _ | None -> `Suppress_no_target
 
+let unavailable_recipient detail = Error (Workspace_broadcast.Target_state_unavailable, detail)
+
+(* Only a successful metadata scan can establish conflicting alias claims.
+   A failed read must still preserve ordering with an exact delivery. *)
+let alias_lookup config =
+  let metas = lazy (Keeper_meta_store.persisted_effective_metas
+      ~on_undecodable:Skip_undecodable_meta config) in
+  fun ~mention_target ->
+    match Lazy.force metas with
+    | Error detail -> unavailable_recipient detail
+    | Ok metas ->
+      Keeper_meta_store.keeper_for_mention_target_in metas ~mention_target
+      |> Result.map_error (fun detail -> Workspace_broadcast.Ambiguous_alias, detail)
+;;
+
 (* A mention reaches a Keeper the Board router delivers the same name to. The
    written name is folded to its id first, as the Board lookup folds it, and a
    Keeper name is that lower-case id. The settings under that name are taken
    only when they belong to that Keeper and it answers to the name
    ([Keeper_board_recipient_lookup.answers]). A Keeper whose [mention_targets]
    leave its own name out is looked up among the aliases like any other name. *)
-let resolve_broadcast_mention_target ~config
-      ?(lookup_alias = Keeper_meta_store.persisted_keeper_for_mention_target config)
-      target =
+let resolve_broadcast_mention_target ~config ?(lookup_alias = alias_lookup config) target =
   match Keeper_identity.Keeper_id.of_string target with
   | None -> Ok None
   | Some id ->
@@ -187,7 +200,7 @@ let resolve_broadcast_mention_target ~config
      | Error _ -> alias ()
      | Ok keeper ->
        match Keeper_meta_store.read_effective_meta config (Keeper_id.Keeper_name.to_string keeper) with
-       | Error detail -> Error detail
+       | Error detail -> unavailable_recipient detail
        | Ok (Some meta)
          when String.equal meta.Keeper_meta_contract.name name
               && Keeper_board_recipient_lookup.answers meta id ->
@@ -205,11 +218,11 @@ let resolve_primary_recipient ~config ~routing target =
      | Ok keeper ->
        let name = Keeper_id.Keeper_name.to_string keeper in
        match Keeper_meta_store.read_effective_meta_presence config name with
-       | Error detail | Ok (Meta_not_current detail) -> Error detail
+       | Error detail | Ok (Meta_not_current detail) -> unavailable_recipient detail
        | Ok Meta_absent -> Ok None
        | Ok (Meta_present meta) ->
          if String.equal name meta.name then Ok (Some (name, meta))
-         else Error "Keeper metadata does not match the selected recipient")
+         else unavailable_recipient "Keeper metadata does not match the selected recipient")
 ;;
 
 (* Producers with authority record how they observed the sender. Rows
@@ -253,11 +266,11 @@ let deliver_broadcast_mention
         Keeper_chat_delivery_identity.Workspace_message request_id)
     in
     (match resolve_primary_recipient ~config ~routing:delivery.routing requested_target with
-     | Error message ->
+     | Error (reason, message) ->
        Log.Keeper.error
          "broadcast mention target metadata is unavailable; delivery deferred keeper=%s request_id=%s seq=%d: %s"
          requested_target delivery.request_id delivery.seq message;
-       Workspace_broadcast.Deferred Workspace_broadcast.Target_state_unavailable
+       Workspace_broadcast.Deferred reason
      | Ok None ->
        Log.Keeper.warn
          "broadcast mention target is a name no persisted Keeper answers to; delivery rejected keeper=%s request_id=%s seq=%d"
@@ -460,12 +473,7 @@ let register_lane_fleet_backend () =
    Resolve aliases once per projection. A typed producer may quote arbitrary
    names, so the stored addresses, never the rendered text, choose listeners. *)
 let context_recipients ~config ~request_id names =
-  let metas = lazy (Keeper_meta_store.persisted_effective_metas
-      ~on_undecodable:Skip_undecodable_meta config) in
-  let lookup_alias ~mention_target =
-    Result.bind (Lazy.force metas) (fun metas ->
-      Keeper_meta_store.keeper_for_mention_target_in metas ~mention_target)
-  in
+  let lookup_alias = alias_lookup config in
   names
   |> List.filter Board_addressing.is_workspace_target
   |> Keeper_lane_mentions.target_ids_of
@@ -477,7 +485,7 @@ let context_recipients ~config ~request_id names =
       Log.Keeper.warn "broadcast context target not configured keeper=%s request_id=%s"
         name request_id;
       None
-    | Error detail ->
+    | Error (_, detail) ->
       Log.Keeper.error "broadcast context lookup failed keeper=%s request_id=%s: %s"
         name request_id detail;
       None)

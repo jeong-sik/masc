@@ -350,3 +350,13 @@
 }
 .connector-thumb bdi { margin-inline-end: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .connector-thumb small, .connector-thumb svg { flex: none; color: var(--fg-2); }
+
+/* A tool result may be inside a narrow inspector even on a wide display. */
+.connector-results:has(> .connector-gallery) { container: connector-media / inline-size; }
+@container connector-media (min-width: 14rem) and (max-width: 26.5rem) {
+  .connector-gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .connector-thumb:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+  .connector-thumb:first-child:nth-last-child(odd):not(:only-child) img { max-height: 11rem; }
+  .connector-thumb:not(:first-child:nth-last-child(odd)) small { display: none; }
+  .connector-thumb > span { padding: var(--sp-2); }
+}

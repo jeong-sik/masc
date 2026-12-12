@@ -672,7 +672,7 @@ let test_layer2_dedup_invariant_under_first_items_and_resume () =
   let full_read =
     match Content.read stores base_span ~take:Rest_of_unit with
     | Ok { unit = u; ends = Whole } -> flatten_items u
-    | Ok { ends = Item _; _ } -> fail "Rest_of_unit must terminate with Whole"
+    | Ok { ends = Item _ | Bound_item _; _ } -> fail "Rest_of_unit must terminate with Whole"
     | Error _ -> fail "Rest_of_unit read failed"
   in
   check int "full deduplicated read keeps 6 items (op, failure, corrupt, external, 2 ckpt)" 6
@@ -696,12 +696,117 @@ let test_layer2_dedup_invariant_under_first_items_and_resume () =
       let acc = acc @ step_items in
       (match ends with
        | Masc.Librarian_log.Whole -> acc
-       | Masc.Librarian_log.Item name ->
+       | Masc.Librarian_log.Item name | Bound_item (name, _) ->
          walk_steps { current_span with resume = Some name } acc (left - 1))
   in
   let stepped = walk_steps base_span [] (List.length full_read + 1) in
   check (list string) "First_items + resume yields identical item names and bodies as Rest_of_unit" full_read
     stepped
+;;
+
+(* A checkpoint message follows an earlier history entry while the
+   opening can split the turn. If the opening later stops decoding,
+   flattening the two segments would move that message before the
+   committed history item. Test with and without another pending item. *)
+let test_partition_change include_internal () =
+  with_stores @@ fun stored ->
+  let module Log = Masc.Librarian_log in
+  let module Codec = Masc.Librarian_log_codec in
+  let module Turn = Masc.Keeper_turn_log in
+  let module Store = Masc.Keeper_turn_log_store in
+  let module Q = Masc.Librarian_question_units in
+  let module W = Masc.Librarian_width in
+  let turns_path = Filename.concat stored.session_dir "turns.jsonl" in
+  let turn_log = Turn.Log_id.fresh () in
+  let start = { through with closed_messages = 0 } in
+  let baseline = { start with history_bytes = List.hd stored.history } in
+  let after =
+    { baseline with closed_messages = 1; internal_bytes = if include_internal then stored.internal else 0 }
+  in
+  let add at_end line =
+    match Store.append ~path:turns_path ~at_end (line, []) with
+    | Ok appended -> appended.new_end
+    | Error _ -> fail "could not append a fixture row"
+  in
+  let turn = add 0 (Log_started { id = turn_log; at = 1.; mark = start }) in
+  let line =
+    add turn (Opened { at = 2.; turn_ref; runtime = "glm-main"; task = No_task; stimuli = []; baseline })
+  in
+  let own = [ slice stored.bundle 0 1 ] in
+  ignore (add line
+    (Closed { turn; at = 3.; outcome = Completed; after; unattributed = []; own }) : int);
+  let snapshot = Objects.digest_of_bytes "test" in
+  let started = Log.Started { at = 4.; turn_log; snapshot; revision = 0; turn_log_offset = 0; covered = start } in
+  let tail (r : Masc.Librarian_read_result.reach) =
+    let committed =
+      Log.Committed
+        { seq = 2; at = 5.; basis = snapshot; after = snapshot; revision = 0
+        ; cause = Adopt { by = "operator"; observed = snapshot }
+        ; effects = Masc.Librarian_effects.empty; turn_log; turn_log_offset = r.turn_log_offset
+        ; covers_through = Through { line = r.line; within = r.within }
+        ; covered = r.covered; working_state = None }
+    in
+    match Codec.of_json (Codec.to_json committed) with
+    | Ok log -> log
+    | Error _ -> fail "the commit did not survive a round trip"
+  in
+  let head tail =
+    match Q.units ~turns_path ~width:W.head_item tail with
+    | Ok range ->
+      (match Q.contents stored.stores ~width:W.head_item range with
+       | Ok { units = [ unit ]; reach; _ } ->
+         (match Read_unit.first_item unit with
+          | Some name -> name.store, reach
+          | None -> fail "a pending item disappeared")
+       | _ -> fail "the unit must be readable")
+    | Error _ -> fail "the turn must be readable"
+  in
+  let first, reach = head started in
+  check bool "history first" true (first = History);
+  let partial = tail reach in
+  check bool "the next item is in the checkpoint" true (fst (head partial) = Agent_core);
+  let original = In_channel.with_open_bin turns_path In_channel.input_all in
+  let bad = String.make (line - turn - 1) '?' in
+  Out_channel.with_open_gen [ Open_wronly; Open_binary ] 0o600 turns_path
+    (fun oc -> Out_channel.seek oc (Int64.of_int turn); Out_channel.output_string oc bad);
+  (match Q.units ~turns_path ~width:W.head_item partial with
+   | Error (Turn_log_fault (Position_lost { offset; _ })) -> check int "unit" line offset
+   | _ -> fail "a changed layout cannot consume the pending checkpoint message");
+  (* The hole can precede the first item read. That stable, unsplit
+     layout remains resumable in its own order. *)
+  let taken = tail { line = turn; within = Whole; covered = start; turn_log_offset = line } in
+  let first, reach = head taken in
+  check bool "after an intentional pass the checkpoint comes first" true (first = Agent_core);
+  let second, next = head (tail reach) in
+  check bool "then history" true (second = History);
+  if include_internal then
+    check bool "then the internal reply" true (fst (head (tail next)) = Internal);
+  let legacy =
+    match reach.within with
+    | Bound_item (name, _) -> tail { reach with within = Item name }
+    | Item _ | Whole -> fail "a new partial position must be bound"
+  in
+  Out_channel.with_open_bin turns_path (fun oc -> Out_channel.output_string oc original);
+  List.iter
+    (fun saved ->
+       match Q.units ~turns_path ~width:W.head_item saved with
+       | Error (Turn_log_fault (Position_lost { offset; _ })) -> check int "restored opening" line offset
+       | _ -> fail "reading the repaired opening cannot move history ahead of the cursor")
+    [ tail reach; legacy ];
+  (* A repaired opening can also hide the whole official history
+     behind the turn's checkpoint. Count it before selecting records. *)
+  Unix.truncate turns_path turn;
+  let line =
+    add turn (Opened { at = 2.; turn_ref; runtime = "glm-main"; task = No_task; stimuli = []; baseline = start })
+  in
+  ignore (add line
+    (Closed { turn; at = 3.; outcome = Completed; after; unattributed = []; own }) : int);
+  let old =
+    tail { line; within = Item { store = Agent_core; at = 0 }; covered = start; turn_log_offset = line }
+  in
+  match Q.units ~turns_path ~width:W.head_item old with
+  | Error (Turn_log_fault (Position_lost { offset; _ })) -> check int "hidden history" line offset
+  | _ -> fail "a hidden history range still counts when the partition is unknown"
 ;;
 
 let test_width_after_store_loss () =
@@ -740,14 +845,14 @@ let test_width_after_store_loss () =
   let before = read half whole [] in
   check int "half a stable head" 2 before.offered.head_items;
   (match before.reach.within with
-   | Item _ -> ()
-   | Whole -> fail "a stable prefix must leave the next two items");
+   | Bound_item _ -> ()
+   | Whole | Item _ -> fail "a stable prefix must leave the next two items");
   Unix.truncate path mid;
   let changed = read half whole [] in
   check int "only two readable rows remain" 2 changed.offered.head_items;
   (match changed.reach.within with
    | Whole -> ()
-   | Item _ -> fail "the missing end is accounted for");
+   | Item _ | Bound_item _ -> fail "the missing end is accounted for");
   check bool "missing bytes stay explicit" true (Read_unit.missing_at changed.units <> []);
   let sparse = read W.All (unit_at mid last) [ unit_at 0 mid ] in
   check int "nonempty spans still count" 2 sparse.offered.units;
@@ -829,6 +934,10 @@ let () =
             test_layer2_preserves_concurrent_op_and_request_failure_drops_external_dupe
         ; test_case "layer-2 dedup invariant under First_items and resume" `Quick
             test_layer2_dedup_invariant_under_first_items_and_resume
+        ; test_case "a changed split cannot silently consume the last message" `Quick
+            (test_partition_change false)
+        ; test_case "a changed split cannot jump over one of two remaining items" `Quick
+            (test_partition_change true)
         ; test_case "width after store loss" `Quick test_width_after_store_loss
         ; test_case "exclusive checkpoint end" `Quick test_coordinate_limit
         ; test_case "bundle interval" `Quick test_bundle_interval

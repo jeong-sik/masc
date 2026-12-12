@@ -33,6 +33,7 @@ let f_reason = wire_field_reason
 let f_old = "old"
 let f_id = "id"
 let f_within = "within"
+let f_partition = "partition"
 let f_store = "store"
 let f_added = "added"
 let f_touched = "touched"
@@ -477,9 +478,15 @@ let cause_to_json = function
 
 let within_to_json = function
   | Whole -> `Assoc [ kind (within_kind_token Kind_whole) ]
-  | Item { store; at } ->
+  | (Item { store; at } | Bound_item ({ store; at }, _)) as within ->
+    let partition =
+      match within with
+      | Bound_item (_, digest) -> [ f_partition, digest_json digest ]
+      | Whole | Item _ -> []
+    in
     `Assoc
-      [ kind (within_kind_token Kind_item); f_store, `String (store_token store); f_at, `Int at ]
+      ([ kind (within_kind_token Kind_item); f_store, `String (store_token store); f_at, `Int at ]
+       @ partition)
 ;;
 
 let position_to_json = function
@@ -853,10 +860,16 @@ let within_of_json json =
     let* () = exact_field_names_result [ f_kind ] fields in
     Ok Whole
   | Kind_item ->
-    let* () = exact_field_names_result [ f_kind; f_store; f_at ] fields in
+    let bound = List.mem_assoc f_partition fields in
+    let names = [ f_kind; f_store; f_at ] in
+    let* () = exact_field_names_result (if bound then f_partition :: names else names) fields in
     let* store = of_token ~token_of:store_token Librarian_unit.stores f_store fields in
     let* at = count_field f_at fields in
-    Ok (Item { store; at })
+    if bound
+    then
+      let* digest = digest_field f_partition fields in
+      Ok (Bound_item ({ store; at }, digest))
+    else Ok (Item { store; at })
 ;;
 
 let position_of_json json =

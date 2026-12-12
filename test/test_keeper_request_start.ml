@@ -102,7 +102,7 @@ let standing_label = function
 let lines_label = function
   | Start.From_read_unit { line; within = Librarian_log.Whole } ->
     Printf.sprintf "from the read unit at %d" line
-  | Start.From_read_unit { line; within = Librarian_log.Item (_ : Librarian_unit.item_name) } ->
+  | Start.From_read_unit { line; within = Librarian_log.Item _ | Bound_item _ } ->
     Printf.sprintf "from the part-read unit at %d" line
   | Start.From_request { log_end } -> Printf.sprintf "from the request at %d" log_end
 ;;

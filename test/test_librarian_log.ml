@@ -201,6 +201,8 @@ let every_line =
   [ started
   ; committed ()
   ; committed ~covers_through:Log.Before_first ~working_state:None ()
+  ; committed ~covers_through:(Log.Through
+       { line = 512; within = Bound_item ({ store = History; at = 0 }, digest 'd') }) ()
   ; committed ~covers_through:(Log.Through { line = 0; within = Whole }) ()
   ; committed ~working_state:(Some "") ()
   ; committed ~effects:full_effects ()
@@ -283,6 +285,11 @@ let test_pinned_text () =
   check string "a whole unit" {|{"kind":"through","line":0,"within":{"kind":"whole"}}|}
     (part_text [ "covers_through" ]
        (committed ~covers_through:(Log.Through { line = 0; within = Whole }) ()));
+  check string "a partition-bound partial unit"
+    (Printf.sprintf {|{"kind":"item","store":"history","at":0,"partition":"%s"}|} (String.make 64 'd'))
+    (part_text [ "covers_through"; "within" ]
+       (committed ~covers_through:(Log.Through
+          { line = 512; within = Bound_item ({ store = History; at = 0 }, digest 'd') }) ()));
   check string "no working state" "null"
     (part_text [ "working_state" ] (committed ~working_state:None ()));
   check string "a retraction by the keeper"
@@ -450,6 +457,10 @@ let test_rejections () =
          ())
   in
   expect_rejected "not an object" ~path:[] ~reason:Expected_object "[]";
+  expect_rejected "a malformed partition must not downgrade to a legacy item"
+    ~path:[ Wire_field "covers_through"; Wire_field "within"; Wire_field "partition" ]
+    ~reason:(Unknown_token "broken")
+    (replace_once ~old:{|"store":"agent_core","at":3|} ~by:{|"store":"agent_core","at":3,"partition":"broken"|} committed_text);
   expect_rejected "an unknown line" ~path:[ Wire_field "line" ] ~reason:(Unknown_token "ended")
     (replace_once ~old:{|"started"|} ~by:{|"ended"|} started_text);
   expect_rejected "an extra field" ~path:[]

@@ -370,6 +370,29 @@ let test_scan_pinned_to_first_row () =
   | _ -> fail "a missing pinned file is a move, even at zero"
 ;;
 
+let test_a_refused_close_must_still_exist () =
+  List.iter (fun cut ->
+    let path = new_path () in
+    let start = appended path ~at_end:0 (started, []) in
+    let at = appended path ~at_end:start (opened 4, []) in
+    let past = appended path ~at_end:at (closed start 5, []) in
+    let source = reader path in
+    let scan =
+      Store.scan_from source ~from:at ~require_row:true ~init:()
+        ~f:(fun () row ->
+          let confirm () =
+            Store.confirm_row source ~at ~past ~matches:(String.equal row.row)
+          in
+          check bool "the original row" true (Result.is_ok (confirm ()));
+          Unix.truncate path (cut start at past);
+          Scan.Stop (confirm ()))
+    in
+    match scan with
+    | Ok (Stopped (Error Scan.Moved)) -> ()
+    | _ -> fail "a vanished row must not become a skip")
+    [ (fun start _ _ -> start); (fun _ at _ -> at); (fun _ _ past -> past - 1) ]
+;;
+
 let test_scan_across_windows () =
   let path = new_path () in
   let tail = List.init Store.scan_window_rows (fun _ -> reset 4 0) in
@@ -550,6 +573,7 @@ let () =
         ] )
     ; ( "decoding"
       , [ test_case "check the first row even at EOF" `Quick test_scan_pinned_to_first_row
+        ; test_case "a refused close survives revalidation" `Quick test_a_refused_close_must_still_exist
         ; test_case "never continue into another file" `Quick test_scan_across_windows
         ; test_case "decoded rows keep their offsets" `Quick test_decoded_rows_keep_their_offsets
         ; test_case "a stop decodes one chunk" `Quick test_a_stop_decodes_one_chunk

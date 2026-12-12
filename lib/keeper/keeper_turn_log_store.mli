@@ -165,6 +165,15 @@ val scan_from
   -> f:('acc -> scanned -> ('acc, 'stop) Private_jsonl_scan.step)
   -> (('acc, 'stop) Private_jsonl_scan.folded, Private_jsonl_scan.from_error) result
 
+(** Revalidate a row before reporting a broken reference or passing
+    the row. The predicate sees the same bytes as [scanned.row]. *)
+val confirm_row
+  :  reader
+  -> at:int
+  -> past:int
+  -> matches:(string -> bool)
+  -> (unit, Private_jsonl_scan.error) result
+
 (** Only {!End_moved} is worth reading the tail again for at once. After the
     other two the caller writes no line for this event; whoever writes next
     reads the tail afresh. *)

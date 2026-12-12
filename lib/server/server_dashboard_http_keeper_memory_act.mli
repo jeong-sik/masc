@@ -26,7 +26,8 @@
       because the log's last line does not decode (§8.7).
     - [restart_reading] reads the turn log file from its first line: the
       way out of reading that stands in another turn log than the file is,
-      or at an offset the file does not hold. [observed] is the id the
+      or at a position that is lost, including when the order of a
+      partial unit has changed. [observed] is the id the
       file's [Log_started] line names, so a file replaced again meanwhile is
       not read.
     - [skip_item] passes the head of reading with no answer: the first

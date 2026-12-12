@@ -625,7 +625,7 @@ let read_committed store ~at plan =
 let position_text : Log.position -> string = function
   | Before_first -> "before the first"
   | Through { line; within = Whole } -> Printf.sprintf "through %d, whole" line
-  | Through { line; within = Item { at; store = (_ : Masc.Librarian_unit.store) } } ->
+  | Through { line; within = Item { at; _ } | Bound_item ({ at; _ }, _) } ->
     Printf.sprintf "through %d, item at %d" line at
 ;;
 

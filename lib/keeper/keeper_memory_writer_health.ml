@@ -98,7 +98,7 @@ let position_json : Log_line.position -> Yojson.Safe.t = function
         , `String
             (match within with
              | Whole -> "whole"
-             | Item (_ : Librarian_unit.item_name) -> "item") )
+             | Item _ | Bound_item _ -> "item") )
       ]
 ;;
 

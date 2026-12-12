@@ -438,7 +438,7 @@ let causes fixture = List.map (fun (commit : Log_line.commit) -> cause_text comm
 let position_text : Log_line.position -> string = function
   | Before_first -> "before the first unit"
   | Through { line; within = Whole } -> Printf.sprintf "through the unit at %d" line
-  | Through { line; within = Item { at; store = (_ : Librarian_unit.store) } } ->
+  | Through { line; within = Item { at; _ } | Bound_item ({ at; _ }, _) } ->
     Printf.sprintf "through the item at %d of the unit at %d" at line
 ;;
 

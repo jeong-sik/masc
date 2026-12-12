@@ -280,6 +280,16 @@ let scan_from reader ~from ~require_row ~init ~f =
     ~rows_per_read:scan_window_rows ~decode:scanned ~init ~f
 ;;
 
+let confirm_row reader ~at ~past ~matches =
+  let module Scan = Private_jsonl_scan in
+  match Scan.fold_from_decoded reader.path ~prefix:reader.prefix ~require_row:true
+          ~from:at ~rows_per_read:1 ~decode:(fun ~at:(_ : int) row -> row)
+          ~init:() ~f:(fun () row -> Scan.Stop row) with
+  | Ok (Stopped row) when past - at = String.length row + 1 && matches row -> Ok ()
+  | Ok (Reached_end () | Stopped _) | Error (Not_a_row_start _) -> Error Scan.Moved
+  | Error (Scan_failed error) -> Error error
+;;
+
 (* The lock used to sample rows_end already returned the first row.
    Bind the opening receipt to this incarnation without a third read. *)
 let read_for_append ~new_log_id path =

@@ -11,6 +11,14 @@ module Nat =
  struct
  end
 
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
 (** val root_from :
     ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1 * int) option -> int **)
 
@@ -164,3 +172,22 @@ let check_cursor eq expected observed through offset =
     then if consistent through offset then Read_rows else Lost
     else Wrong_file
   | None -> Wrong_file
+
+(** val same_partition :
+    ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool -> bool **)
+
+let same_partition eq saved current intact =
+  match saved with
+  | Some key -> eq key current
+  | None -> intact
+
+(** val legacy_turn : bool -> bool list -> bool **)
+
+let legacy_turn reset sources = match sources with
+| [] -> (&&) reset (existsb (fun x -> x) sources)
+| b :: l ->
+  if b
+  then (match l with
+        | [] -> true
+        | _ :: _ -> (&&) reset (existsb (fun x -> x) sources))
+  else (&&) reset (existsb (fun x -> x) sources)

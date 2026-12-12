@@ -1,3 +1,4 @@
+module Digest = Agent_core.Checkpoint_objects
 module Cursor = Librarian_cursor
 module Laws = Librarian_reader_laws
 module Log = Keeper_turn_log
@@ -105,8 +106,46 @@ let has_items span =
   | Announced_reset { segment; _ } -> segment_has_items segment
 ;;
 
+(* A partial position orders an item within one specific partition of
+   the stores. If replay can no longer split the turn, a later store's
+   items can move ahead of the position and silently disappear. Bind
+   the coordinates, not the available content: missing stores remain
+   reportable as missing. This encoding is part of the persisted cursor. *)
+let partition (span : span) (name : Librarian_unit.item_name) =
+  let range ({ from; until } : Librarian_unit.range) =
+    `List [ `Int from; `Int until ]
+  in
+  let slices xs = `List (List.map Keeper_turn_log_codec.slice_to_json xs) in
+  let segment { chat; external_rows; record } =
+    let entries =
+      match record with
+      | Checkpoint { slices = xs; internal } -> [ slices xs; `Null; range internal ]
+      | Official_files { history; internal } -> [ `Null; range history; range internal ]
+      | Every_record { slices = xs; history; internal } ->
+        [ slices xs; range history; range internal ]
+    in
+    `List (range chat :: range external_rows :: entries)
+  in
+  let parts =
+    match span.source with
+    | Turn { turn; unattributed; own; _ } -> [ `Int turn; segment unattributed; segment own ]
+    | Announced_reset { segment = reset; _ } -> [ segment reset ]
+  in
+  let mark = Keeper_turn_log_codec.mark_to_json in
+  `List
+    [ `String "turn-partition-v1"; `Int span.line; `Int span.past_line
+    ; `String (Librarian_log_codec.store_token name.store); `Int name.at
+    ; mark span.from; mark span.through; mark span.next; `List parts ]
+  |> Yojson.Safe.to_string
+  |> Digest.digest_of_bytes
+;;
+
 let reach span (within : Librarian_log.within) : Librarian_read_result.reach =
-  let whole = match within with Whole -> true | Item _ -> false in
+  let whole, within =
+    match within with
+    | Whole -> true, Librarian_log.Whole
+    | Item name | Bound_item (name, _) -> false, Bound_item (name, partition span name)
+  in
   let turn_log_offset, covered =
     Laws.advance span.line span.past_line span.from span.next whole
   in
@@ -177,6 +216,36 @@ type split =
   (* A [Reset] followed the turn's [Opened], or reading went past a line of
      the turn without reading it (§5.4). The turn claims nothing: every range
      and every slice of its [Closed] is unattributed. *)
+
+(* An older item has no partition. A repaired opening can change the
+   order just as a damaged one can. Inspect every declared range before
+   an owned checkpoint can hide the official history file. *)
+let legacy_turn ~from ~through ~reset_since ~unattributed ~own
+    (name : Librarian_unit.item_name) =
+  let all = ranges ~from ~through in
+  let file store (r : Librarian_unit.range) =
+    if non_empty r
+    then Some (Librarian_unit.equal_store name.store store && r.from <= name.at && name.at < r.until)
+    else None
+  in
+  let rec contains i = function
+    | [] -> false
+    | (slice : Log.slice) :: rest -> i < slice.take || contains (i - slice.take) rest
+  in
+  let checkpoint =
+    if List.is_empty unattributed && List.is_empty own
+    then None
+    else
+      Some
+        (Librarian_unit.equal_store name.store Agent_core
+         && name.at >= from.closed_messages
+         && contains (name.at - from.closed_messages) (unattributed @ own))
+  in
+  Laws.legacy_turn reset_since
+    (List.filter_map Fun.id
+       [ file Chat all.chat; file External all.external_rows; checkpoint
+       ; file History all.history; file Internal all.internal ])
+;;
 
 let turn_segments ~from ~(through : Log.mark) ~split ~unattributed ~own =
   let all = ranges ~from ~through in
@@ -279,8 +348,8 @@ let opened_and_split ({ opening; offset = (_ : int) } : open_turn) ~reset_since
 
 type walk =
   { place : place
-  ; through : Librarian_unit.item_name Laws.coverage
-  (** The unit the tail read through an item, by its line, and that item. *)
+  ; cursor : Cursor.t
+  ; observed_length : int
   ; from : Log.mark (** Where the next unit starts. *)
   ; spans : span list (** Newest first. *)
   ; with_items : int
@@ -316,7 +385,7 @@ type replaying =
    are read again, each as an announced [Reset], which is in order anywhere.
    One of them that does not read now is a file that changed between the
    two reads. *)
-let replay ~reader ~start ~turn ~closed ~expected_row =
+let replay ~reader ~start ~turn ~closed ~past_closed ~expected_row =
   let ended state bytes =
     match state with
     | Before_opened -> No_opened
@@ -351,15 +420,21 @@ let replay ~reader ~start ~turn ~closed ~expected_row =
          | Error (_ : Log.order_error) -> not_read state ~at bytes)
   in
   match Store.scan_from reader ~from:turn ~require_row:true ~init:(Before_opened, 0) ~f:read with
-  | Ok (Stopped replayed) -> replayed
+  | Ok (Stopped (Ok No_opened)) | Error (Not_a_row_start _) ->
+    (* A bad reference is skippable only if the referencing Closed is
+       still there. A truncation between the two scans is a failed read. *)
+    (match Store.confirm_row reader ~at:closed ~past:past_closed ~matches:(String.equal expected_row) with
+     | Ok () -> Ok No_opened
+     | Error error -> read_failed error)
+  | Ok (Stopped (Ok (Replayed _ as replayed))) -> Ok replayed
+  | Ok (Stopped (Error error)) -> Error error
   | Ok (Reached_end ((_ : replaying), (_ : int))) -> read_failed Scan.Moved
-  | Error (Not_a_row_start { from = (_ : int); length = (_ : int) }) -> Ok No_opened
   | Error (Scan_failed error) -> read_failed error
 ;;
 
 let stopped walk stop = Scan.Stop (Ok (walk, stop))
 
-let resume_at walk ~line = Laws.resume walk.through line
+let resume_at walk ~line = Laws.resume walk.cursor.through line
 
 (* [row] is the line at [at] without its line break, and [past] is just past
    that line break. *)
@@ -374,20 +449,32 @@ let refused walk ~at ~past ~row reason =
        })
 ;;
 
-let add_span ~until walk span =
-  let items = has_items span in
-  let with_items = if items then walk.with_items + 1 else walk.with_items in
-  let walk = { walk with spans = span :: walk.spans; from = span.next; with_items } in
-  match until with
-  | First_with_items count when items && with_items >= count -> stopped walk Limit_reached
-  | To_end | First_with_items _ -> Scan.Continue walk
+let lost_position walk =
+  Scan.Stop (Error (Fault (Position_lost { offset = walk.cursor.offset; length = walk.observed_length })))
+;;
+
+let add_span ~until ~intact walk span =
+  let same (a : Digest.digest) (b : Digest.digest) = String.equal (a :> string) (b :> string) in
+  let compatible =
+    match span.resume with
+    | None -> true
+    | Some name -> Laws.same_partition same walk.cursor.partition (partition span name) intact
+  in
+  if not compatible then lost_position walk
+  else (
+    let items = has_items span in
+    let with_items = if items then walk.with_items + 1 else walk.with_items in
+    let walk = { walk with spans = span :: walk.spans; from = span.next; with_items } in
+    match until with
+    | First_with_items count when items && with_items >= count -> stopped walk Limit_reached
+    | To_end | First_with_items _ -> Scan.Continue walk)
 ;;
 
 let on_reset ~until walk ~at ~past ~written ~(cause : Log.reset_cause) ~before ~after ~closed_before =
   match cause with
   | Unannounced -> stopped walk (Unannounced_reset { line = at; past_line = past; before; after })
   | Announced cause ->
-    add_span ~until walk
+    add_span ~until ~intact:true walk
       { line = at
       ; past_line = past
       ; at = written
@@ -414,10 +501,16 @@ let on_known ~until walk known ~at ~past ~row (line : Log.line) =
        (match known with
         | In_turn { turn = open_turn; reset_since } ->
           let opened, split = opened_and_split open_turn ~reset_since in
+          let intact =
+            match walk.cursor.partition, resume_at walk ~line:at with
+            | None, Some name ->
+              legacy_turn ~from:walk.from ~through:after ~reset_since ~unattributed ~own name
+            | Some _, _ | None, None -> false
+          in
           let unattributed, own =
             turn_segments ~from:walk.from ~through:after ~split ~unattributed ~own
           in
-          add_span ~until walk
+          add_span ~until ~intact walk
             { line = at
             ; past_line = past
             ; at = closed_at
@@ -443,7 +536,7 @@ let on_line ~reader ~until ~start walk ~at ~past ~row (line : Log.line) =
     if not (Laws.earlier turn start)
     then on_known ~until walk Between_turns ~at ~past ~row line
     else (
-      match replay ~reader ~start ~turn ~closed:at ~expected_row:row with
+      match replay ~reader ~start ~turn ~closed:at ~past_closed:past ~expected_row:row with
       | Error error -> Scan.Stop (Error error)
       | Ok No_opened -> refused walk ~at ~past ~row (Out_of_order Closed_without_open)
       | Ok (Replayed { known; bytes }) ->
@@ -473,7 +566,8 @@ let read ~turns_path ~until (tail : Librarian_log.line) =
   | Ok reader ->
     let init =
       { place = (if Int.equal start 0 then Known Not_started else Resumed)
-      ; through = cursor.through
+      ; cursor
+      ; observed_length = reader.length
       ; from = cursor.covered
       ; spans = []
       ; with_items = 0
@@ -487,7 +581,15 @@ let read ~turns_path ~until (tail : Librarian_log.line) =
            let walk = { walk with bytes = walk.bytes + (past - at) } in
            match line with
            | Error reason -> refused walk ~at ~past ~row (Undecodable reason)
-           | Ok line -> on_line ~reader ~until ~start walk ~at ~past ~row line)
+           | Ok line ->
+             let unit_line =
+               match line with
+               | Closed _ | Reset { cause = Announced _; _ } -> true
+               | Log_started _ | Opened _ | Reset { cause = Unannounced; _ } -> false
+             in
+             if not unit_line && Option.is_some (resume_at walk ~line:at)
+             then lost_position walk
+             else on_line ~reader ~until ~start walk ~at ~past ~row line)
      with
      | Ok (Reached_end walk) -> reading walk Log_end
      | Ok (Stopped (Ok (walk, stop))) -> reading walk stop

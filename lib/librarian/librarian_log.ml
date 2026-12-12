@@ -3,6 +3,7 @@ module Digest = Agent_core.Checkpoint_objects
 type within =
   | Whole
   | Item of Librarian_unit.item_name
+  | Bound_item of Librarian_unit.item_name * Digest.digest
 
 type position =
   | Before_first

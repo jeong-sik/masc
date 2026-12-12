@@ -30,3 +30,21 @@ let select holds rows =
 
 let pending holds blocked rows =
   (||) blocked (existsb holds rows)
+
+(** val read_through :
+    ('a1 -> 'a2 option) -> ('a1 * 'a2) list -> 'a1 list -> ('a1 * 'a2) list **)
+
+let read_through load =
+  let rec read_through0 seen = function
+  | [] -> Stdlib.List.rev seen
+  | span :: rest ->
+    (match load span with
+     | Some content -> read_through0 ((span, content) :: seen) rest
+     | None -> Stdlib.List.rev seen)
+  in read_through0
+
+(** val successful_after :
+    ('a1 -> 'a2 option) -> 'a1 list -> ('a1 * 'a2) list **)
+
+let successful_after load spans =
+  read_through load [] spans

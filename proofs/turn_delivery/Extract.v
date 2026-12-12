@@ -15,4 +15,5 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_delivery_laws.ml"
-  select pending.
+  select pending
+  successful_after.

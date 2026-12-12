@@ -35,7 +35,7 @@ type execution_mode =
   | Serial
 [@@deriving enumerate]
 
-type line_range = { start_line : int; end_line : int }
+type line_range = Keeper_file_change_evidence.line_range
 
 type file_target =
   { path : string
@@ -67,9 +67,10 @@ type row =
   }
 
 val row_of_json : Yojson.Safe.t -> (row, string) result
-(** Read one log row. A field of the wrong JSON type, a [failure_class] or
-    [execution_mode] spelling no variant has, or a row with no [tool] is an
-    [Error] naming the key. An absent optional key is [None]. *)
+(** Read one indexed row. An unreadable outcome is [Malformed]. Other
+    decoding errors, including invalid file ranges and unknown [failure_class]
+    or [execution_mode] values, name the key. Absent and null optional keys
+    are [None]. *)
 
 type source_status =
   { latest_ts : float option  (** The newest row's [ts]. *)
@@ -96,7 +97,8 @@ type error =
       (** The read index could not be built or read. Not answered as an empty
           list: a Keeper that made no calls is a different fact. *)
   | Row_unreadable of string
-      (** A stored row has a key this module cannot read. *)
+      (** One unreadable indexed row fails the entire query. The error
+          identifies the row and the field that failed decoding. *)
   | Invalid_request of string
 
 val error_message : error -> string

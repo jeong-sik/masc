@@ -255,7 +255,7 @@ let draw_subscription_windows ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                cx := !cx + bar_w + pct_w + 1);
           if show_eta && !cx + 2 < Rect.right content then begin
             let eta_txt =
-              match w.resets_at_unix with
+              match Runtime_store.window_reset_for_display ~now_unix w with
               | Some ts ->
                   let cd = H.format_countdown ~now_unix ts in
                   Say.resolve lang
@@ -951,7 +951,7 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
                       ~is_spent:(Runtime_store.window_spent ~now_unix)
                       (subscription_windows_of a)
                   with
-                  | { source = Some (Antigravity_model_group _); _ } :: _ ->
+                  | { source = Some (Antigravity_model_group _ | Antigravity_usage); _ } :: _ ->
                       (* An individual bucket need not be the one that reopens
                          the account. Only standing carries that decision. *)
                       let detail =
@@ -962,9 +962,9 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
                             Say.resolve lang (Say.make ~ko:"한도 도달" ~en:"limit hit")
                       in
                       Theme.Status_attention, detail
-                  | ({ source = (Some (Antigravity_usage | Other_usage) | None); _ } as w) :: _ ->
+                  | ({ source = (Some Other_usage | None); _ } as w) :: _ ->
                       let eta =
-                        match w.resets_at_unix with
+                        match Runtime_store.window_reset_for_display ~now_unix w with
                         | Some ts ->
                             " · "
                             ^ Say.resolve lang (Say.make ~ko:"리셋 " ~en:"rst ")
@@ -1825,7 +1825,7 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                            Say.resolve lang (Say.make ~ko:"철회됨" ~en:"retracted")
                      in
                      let eta_s =
-                       match w.resets_at_unix with
+                       match Runtime_store.window_reset_for_display ~now_unix w with
                        | Some ts ->
                            Say.resolve lang (Say.make ~ko:"리셋 " ~en:"rst ")
                            ^ H.format_countdown ~now_unix ts

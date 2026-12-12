@@ -1536,6 +1536,11 @@ let is_window_spent_at ~now_unix (w : Wire_runtime.usage_window) =
 let window_spent ~now_unix w =
   is_window_spent_at ~now_unix:(valid_now_unix (Some now_unix)) w
 
+let window_reset_for_display ~now_unix (w : Wire_runtime.usage_window) =
+  match w.resets_at_unix with
+  | Some t when t <= now_unix && window_spent ~now_unix w -> None
+  | reset -> reset
+
 let gates_spent_at ~now_unix (acct : Wire_runtime.account_usage) =
   match acct.state with
   | Wire_runtime.Account_not_reported_since_start

@@ -449,6 +449,10 @@ val is_account_usable : t -> Wire_runtime.account_usage -> bool
 val window_spent : now_unix:float -> Wire_runtime.usage_window -> bool
 (** A spent window stops counting when its reset passes after the reading. *)
 
+val window_reset_for_display :
+  now_unix:float -> Wire_runtime.usage_window -> float option
+(** A window observed spent at or after its reset has no known end. *)
+
 val subscription_gates_spent : now_unix:float -> Wire_runtime.account_usage -> bool
 (** Whether a reported window that gates model calls is spent now. The
     Quotas row draws such a limit as spent; only the account's standing says

@@ -29549,6 +29549,16 @@ let test_antigravity_subscription_gates () =
   Alcotest.(check bool) "each group has a spent limit" true (spent_at ~now_unix groups);
   Alcotest.(check bool) "the short limit has reset in one group" false
     (spent_at ~now_unix:reset groups);
+  let no_end = account [ bucket ~group:1 ~at:now_unix "short" 1.0; left ] in
+  Alcotest.(check bool) "a spent reading at its own reset still counts" true
+    (spent_at ~now_unix no_end);
+  (match no_end.state with
+   | Wire_runtime.Account_reported [ short; long ] ->
+       let reset_of = Runtime_store.window_reset_for_display ~now_unix in
+       Alcotest.(check bool) "spent reset has no end" true (Option.is_none (reset_of short));
+       Alcotest.(check bool) "future reset stays known" true (Option.is_some (reset_of long))
+   | Wire_runtime.Account_reported _ | Wire_runtime.Account_not_reported_since_start
+   | Wire_runtime.Account_reported_no_windows _ -> Alcotest.fail "expected both reported limits");
   Alcotest.(check bool) "two spent limits in one group leave another free" false
     (spent_at ~now_unix (account [ left; bucket ~group:0 "short" 1.0; remaining ]));
   Alcotest.(check bool) "a missing group cannot establish exhaustion" false

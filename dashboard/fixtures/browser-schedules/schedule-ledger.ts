@@ -1,6 +1,7 @@
 // Only the responses used by the schedule screen. This ledger records edits
 // in memory. It has no clock that runs jobs or predicts future occurrences.
 import { readInstantMs } from '../../src/lib/format-time'
+import { randomUuid } from '../../src/lib/uuid'
 import { isRecord, asNonEmptyString } from '../../src/workspaces/work/types'
 
 const examples = [
@@ -15,6 +16,7 @@ const clock = (h: number, m: number) => [h, m].map(n => String(n).padStart(2, '0
 
 function initialRows(): Entry[] {
   const now = new Date()
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
   return examples.map<Entry>(([keeper, title, hour, minute], index) => {
     const cancelled = index === examples.length - 1
     const at = new Date(now)
@@ -30,8 +32,8 @@ function initialRows(): Entry[] {
       payload: { kind: 'masc.keeper_wake', body: { keeper_name: keeper, title, message: '완료한 사항과 확인이 필요한 항목을 정리해 주세요.' } },
       due_at_iso: at.toISOString(),
       next_due_at_iso: cancelled ? null : at.toISOString(),
-      recurrence_summary: '매일 ' + clock(hour, minute),
-      recurrence: { kind: 'daily', hour, minute, second: 0, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+      recurrence_summary: dailySummary(hour, minute, 0, timezone),
+      recurrence: { kind: 'daily', hour, minute, second: 0, timezone },
     }
   })
 }
@@ -63,23 +65,33 @@ function scheduleOrder(a: Entry, b: Entry): number {
   const left = readInstantMs(a.due_at_iso) ?? Infinity
   const right = readInstantMs(b.due_at_iso) ?? Infinity
   if (left !== right) return left - right
-  return a.schedule_id < b.schedule_id ? -1 : a.schedule_id > b.schedule_id ? 1 : 0
+  if (a.schedule_id === b.schedule_id) return 0
+  return a.schedule_id < b.schedule_id ? -1 : 1
+}
+
+function dailySummary(hour: number, minute: number, second: number, zone: string) {
+  return '매일 ' + clock(hour, minute) + ':' + String(second).padStart(2, '0') + ' ' + zone
 }
 
 function timing(args: Record<string, unknown>) {
   const kind = args.recurrence_kind
-  const timezone = args.recurrence_timezone
+  const timezone = asNonEmptyString(args.recurrence_timezone)
   const next_due_at_iso = asNonEmptyString(args.due_at_iso)
   switch (kind) {
     case 'daily': {
+      if (!timezone) return null
       const hour = Number(args.recurrence_hour)
       const minute = Number(args.recurrence_minute)
-      return { next_due_at_iso, recurrence_summary: '매일 ' + clock(hour, minute),
-        recurrence: { kind, timezone, hour, minute, second: args.recurrence_second } }
+      const second = Number(args.recurrence_second)
+      return { next_due_at_iso, recurrence_summary: dailySummary(hour, minute, second, timezone),
+        recurrence: { kind, timezone, hour, minute, second } }
     }
-    case 'cron':
-      return { next_due_at_iso, recurrence_summary: String(args.recurrence_cron),
-        recurrence: { kind, timezone, expression: args.recurrence_cron } }
+    case 'cron': {
+      const expression = asNonEmptyString(args.recurrence_cron)
+      if (!timezone || !expression) return null
+      return { next_due_at_iso, recurrence_summary: 'Cron ' + expression + ' ' + timezone,
+        recurrence: { kind, timezone, expression } }
+    }
     case 'interval':
       return { next_due_at_iso, recurrence_summary: String(args.recurrence_interval_sec) + '초마다',
         recurrence: { kind, interval_sec: args.recurrence_interval_sec } }
@@ -91,7 +103,6 @@ function timing(args: Record<string, unknown>) {
 
 export function scheduleLedger() {
   const rows = initial.map(row => ({ ...row }))
-  let sequence = 0
 
   function read(query: URLSearchParams) {
     const id = query.get('schedule_id')
@@ -133,8 +144,9 @@ export function scheduleLedger() {
     const title = asNonEmptyString(args.title)
     const rule = row && args.recurrence_kind === undefined ? row : timing(args)
     if (!keeper || !message || !rule) return invalid()
-    const schedule_instance_id = 'edit-' + ++sequence
-    const schedule_id = row?.schedule_id ?? 'created-' + sequence
+    // An older history entry must not reach a new edit after a reset.
+    const schedule_instance_id = randomUuid()
+    const schedule_id = row?.schedule_id ?? randomUuid()
     const saved: Entry = {
       schedule_id, schedule_instance_id, status: 'scheduled',
       payload_summary: title ?? message, payload_keeper_name: keeper, payload_target: 'keeper:' + keeper,

@@ -33,7 +33,8 @@ async function changeSchedules(page: Page) {
   await page.locator('#schedule-title').fill('제목만 변경')
   await submit()
   await detail.getByText('제목만 변경', { exact: true }).first().waitFor()
-  await detail.getByText('매일 11:30', { exact: true }).first().waitFor()
+  await detail.getByText('매일 11:30:00 Asia/Seoul', { exact: true }).first().waitFor()
+  const previousEdit = page.url()
 
   // The edited instance only exists until reload. Its address must not
   // select the initial record as if it were still the edited version.
@@ -41,6 +42,16 @@ async function changeSchedules(page: Page) {
   await detail.waitFor()
   assert.equal(await page.getByText('제목만 변경').count(), 0)
   assert.equal(new URL(page.url()).hash, '#/work/schedules')
+
+  await select('릴리스 체크리스트 점검')
+  await detail.getByRole('button', { name: '수정' }).click()
+  await page.locator('#schedule-title').fill('두 번째 편집')
+  await page.locator('.wk-schedule-timing-toggle input').check()
+  await page.locator('#schedule-clock').fill('11:30:15')
+  await page.locator('#schedule-zone').fill('UTC')
+  await submit()
+  await detail.getByText('매일 11:30:15 UTC', { exact: true }).first().waitFor()
+  assert.notEqual(page.url(), previousEdit)
 
   await page.getByRole('button', { name: /새 예약/ }).click()
   await page.locator('#schedule-keeper').fill('review')

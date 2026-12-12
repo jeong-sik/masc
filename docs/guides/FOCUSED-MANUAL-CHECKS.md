@@ -50,8 +50,8 @@ the rack refresh and the client UI without connecting to a MASC server.
 To include a link to a real dashboard, pass its public base URL when
 generating the file, for example
 `pnpm --dir dashboard preview:lanes --dashboard https://example.org/dashboard/`.
-The address becomes part of the file. Opening the link starts a separate
-dashboard session in the browser and does not transfer the examples.
+The address becomes part of the file. Opening the link opens the dashboard
+in a separate tab and does not transfer the examples.
 
 ### Chat component cases
 

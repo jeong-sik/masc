@@ -1,6 +1,6 @@
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
-  collection, date, hasError, list, meta, operations, serviceLink, single,
+  collection, date, hasError, list, meta, nonnegativeInt, operations, serviceLink, single,
   type ConnectorItem, type Registration, type Row, type Template,
 } from './connector-model'
 
@@ -21,12 +21,45 @@ function slackMessage(row: Row, envelope: Row | null): ConnectorItem | null {
   if (!text || !(author || channel || asString(row.ts))) return null
   return {
     kind: 'message', title: author ?? '메시지', href: serviceLink(row.permalink, '.slack.com'),
-    metadata: meta({ channel: channel && '#' + channel.replace(/^#/, ''), updated: date(row.timestamp) }),
+    metadata: meta({ channel: channel && '#' + channel.replace(/^#/, ''), updated: date(row.timestamp), replies: nonnegativeInt(row.reply_count) }),
     excerpt: text, timestamp: sentAt(row.ts),
   }
 }
 
+// The public search connector also produces a labelled transcript. Only
+// accept a complete set of message blocks. Never turn message links into
+// actions, and do not display the query, sender address, IDs or cursor.
+function slackTranscript(text: string) {
+  const [header, ...blocks] = text.replaceAll('\r\n', '\n').trim().split(/^### Result /m)
+  const count = header?.match(/^# Search Results for: [^\n]+\n+## Messages \((\d+) results?\)\s*$/)?.[1]
+  if (Number(count) !== blocks.length) return null
+  const items: ConnectorItem[] = []
+  for (const block of blocks) {
+    const [position, room, from, when, stamp, link, label, ...lines] = block.trimEnd().split('\n')
+    if (position !== `${items.length + 1} of ${blocks.length}` || !room?.startsWith('Channel: #')
+      || !from?.startsWith('From: ') || !when?.startsWith('Time: ') || !stamp?.startsWith('Message_ts: ')
+      || label?.trimEnd() !== 'Text:') return null
+    const target = link?.match(/^Permalink: \[[^\]]+\]\(([^\s]+)\)$/)?.[1]
+    if (!target) return null
+    if (lines.at(-1) === '---') lines.pop()
+    while (lines.at(-1) === '') lines.pop()
+    if (!lines.every(line => line === '>' || line.startsWith('> '))) return null
+    const message = slackMessage({
+      channel: room.slice('Channel: '.length).split(' (ID:', 1)[0],
+      username: from.slice('From: '.length).split(' (ID:', 1)[0]?.split(' <', 1)[0],
+      ts: stamp.slice('Message_ts: '.length), permalink: target,
+      text: lines.map(line => line.slice(2)).join('\n'),
+    }, null)
+    if (!message?.timestamp) return null
+    items.push(message)
+  }
+  return items.length ? { kind: 'list' as const, items } : null
+}
+
 const slackMessages: Template['decode'] = (value, envelope) => {
+  if (typeof envelope?.results === 'string' && envelope.messages == null && envelope.matches == null) {
+    return slackTranscript(envelope.results)
+  }
   const messages = asRecord(envelope?.messages)
   if (hasError(messages)) return null
   return list(Array.isArray(value) ? value : messages?.matches ?? envelope?.messages ?? envelope?.matches, slackMessage, envelope)

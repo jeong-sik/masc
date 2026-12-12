@@ -1,7 +1,7 @@
 import { redactJsonValue } from '../../components/primitives/structured-payload'
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
-  collection, date, hasError, isSheetCell, meta, operations, serviceLink, single,
+  collection, date, hasError, isSheetCell, list, meta, nonnegativeInt, operations, serviceLink, single,
   type ConnectorItem, type ConnectorResult, type Row, type SheetResult, type Template,
 } from './connector-model'
 import { mediaTemplates } from './connector-media'
@@ -19,16 +19,16 @@ const templates = new Map<string, Template>([
   ...operations('atlassian', ['searchConfluenceUsingCql', 'searchConfluence'], 'Confluence 검색', collection('results', page)),
   ...operations('atlassian', ['getConfluencePage'], 'Confluence 페이지', single(page)),
   ...operations('atlassian', ['getConfluenceContent'], 'Confluence 콘텐츠', single(page)),
-  ...operations('atlassian', ['searchJiraIssuesUsingJql'], 'Jira 검색', collection('issues', issue)),
+  ...operations('atlassian', ['searchJiraIssuesUsingJql'], 'Jira 검색', jiraSearch),
   ...operations('atlassian', ['getJiraIssue'], 'Jira 이슈', single(issue)),
   ...operations('atlassian', ['search'], 'Rovo 검색', collection('results', reference)),
   ...operations('atlassian', ['fetch'], 'Rovo 조회', single(reference)),
-  ...operations('github', ['search_issues'], '이슈 검색', collection('items', githubIssue)),
+  ...operations('github', ['search_issues'], '이슈 검색', githubSearch(githubIssue)),
   ...operations('github', ['list_issues'], '이슈 목록', collection('items', githubIssue)),
   ...operations('github', ['issue_read'], '이슈 조회', single(githubIssue)),
-  ...operations('github', ['search_pull_requests'], 'PR 검색', collection('items', githubPull)),
+  ...operations('github', ['search_pull_requests', 'search_prs'], 'PR 검색', githubSearch(githubPull)),
   ...operations('github', ['list_pull_requests'], 'PR 목록', collection('items', githubPull)),
-  ...operations('github', ['pull_request_read'], 'PR 조회', single(githubPull)),
+  ...operations('github', ['pull_request_read', 'get_pr_info'], 'PR 조회', single(githubPull)),
   ...operations('googledrive', ['search_files', 'list_recent_files'], '파일 검색', collection('files', driveFile)),
   ...operations('googledrive', ['get_file_metadata'], '파일 정보', single(driveFile)),
   ...workspaceTemplates,
@@ -57,33 +57,49 @@ function atlassian(raw: unknown) {
   return serviceLink(raw, '.atlassian.net', 'www.atlassian.com')
 }
 
+function pageLink(target: string | undefined, base: string | null) {
+  if (!target) return null
+  if (!target.startsWith('/')) {
+    const web = atlassian(target)
+    return web && (!base || new URL(web).origin === new URL(base).origin) ? web : null
+  }
+  if (!base || target.startsWith('//') || target.includes('\\')) return null
+  const root = new URL(base)
+  const path = target.startsWith('/wiki/') ? target : root.pathname.replace(/\/$/, '') + target
+  const url = new URL(path, root)
+  return url.origin === root.origin ? atlassian(url.href) : null
+}
+
 function page(row: Row, envelope: Row | null): ConnectorItem | null {
   const doc = asRecord(row.content) ?? row
   const title = asString(doc.title) ?? asString(row.title)
   const links = asRecord(doc._links)
   if (!title || !(asString(doc.id) || asString(row.url) || asString(links?.webui))) return null
   const base = atlassian(links?.base ?? asRecord(envelope?._links)?.base)
-  const target = asString(links?.webui) ?? asString(row.url)
-  const relative = base && target?.startsWith('/') && !target.startsWith('//')
-    ? target.startsWith('/wiki/') ? new URL(target, base).href : base.replace(/\/$/, '') + target
-    : target
-  const version = asRecord(doc.version)
+  const target = asString(links?.webui) ?? asString(row.url) ?? asString(row.webUrl)
+  const body = asRecord(doc.body)
+  if (hasError(doc) || hasError(body)) return null
+  const metadata = asRecord(doc.metadata)
+  const version = asRecord(doc.version) ?? asRecord(metadata?.version)
   const space = asRecord(doc.space)
-  const author = asRecord(version?.by) ?? asRecord(doc.author) ?? asRecord(asRecord(doc.history)?.createdBy)
+  const author = asRecord(version?.by) ?? asRecord(version?.author) ?? asRecord(doc.author) ?? asRecord(asRecord(doc.history)?.createdBy)
   return {
-    kind: 'page', title, href: atlassian(relative),
+    kind: 'page', title, href: pageLink(target, base),
     metadata: meta({
       space: space?.name ?? asRecord(row.resultGlobalContainer)?.title ?? space?.key,
       author: author?.displayName ?? asString(doc.author),
       updated: date(row.lastModified ?? version?.when ?? version?.createdAt ?? doc.createdAt),
+      version: nonnegativeInt(version?.number),
     }),
     excerpt: asString(row.excerpt)?.replaceAll('@@@hl@@@', '').replaceAll('@@@endhl@@@', '')
-      ?? asString(doc.body) ?? asString(doc.description),
+      ?? asString(asRecord(doc.summary)?.excerpt) ?? asString(doc.body)
+      ?? (body?.representation === 'markdown' || body?.format === 'markdown' ? asString(body.value) : undefined)
+      ?? asString(doc.description),
   }
 }
 
 function jiraLink(row: Row, key: string): string | null {
-  const direct = atlassian(row.url)
+  const direct = atlassian(row.webUrl) ?? atlassian(row.url)
   if (direct) return direct
   const self = atlassian(row.self)
   if (!self) return null
@@ -95,8 +111,16 @@ function jiraLink(row: Row, key: string): string | null {
   }
 }
 
+function jiraSearch(value: unknown, envelope: Row | null) {
+  const issues = envelope?.issues
+  const group = asRecord(issues)
+  if (hasError(group)) return null
+  return list(Array.isArray(value) ? value : group?.nodes ?? issues, issue)
+}
+
 function issue(row: Row): ConnectorItem | null {
   const fields = asRecord(row.fields) ?? row
+  if (hasError(fields)) return null
   const key = asString(row.key)
   const summary = asString(fields.summary)
   if (!key || !summary) return null
@@ -106,6 +130,7 @@ function issue(row: Row): ConnectorItem | null {
     metadata: meta({
       project: asRecord(fields.project)?.name, status: asRecord(fields.status)?.name ?? fields.status,
       assignee: asRecord(fields.assignee)?.displayName, updated: date(fields.updated),
+      priority: asRecord(fields.priority)?.name, type: asRecord(fields.issuetype)?.name,
     }),
     excerpt: asString(fields.description),
   }
@@ -122,16 +147,35 @@ function reference(row: Row): ConnectorItem | null {
   }
 }
 
+function githubSearch(decode: typeof githubIssue): Template['decode'] {
+  return (value, envelope) => {
+    if (envelope?.items != null && envelope.issues != null) return null
+    return list(envelope?.items ?? envelope?.issues ?? value, decode)
+  }
+}
+
 function githubItem(row: Row, kind: 'issue' | 'pull_request'): ConnectorItem | null {
   const title = asString(row.title)
-  if (!title || !Number.isSafeInteger(row.number) || Number(row.number) <= 0) return null
+  const number = row.number ?? row.issue_number
+  if (!title || !Number.isSafeInteger(number) || Number(number) <= 0) return null
+  const ref = (value: unknown) => asString(asRecord(value)?.ref) ?? asString(value)
+  const added = nonnegativeInt(row.additions)
+  const deleted = nonnegativeInt(row.deletions)
+  const labels = Array.isArray(row.labels)
+    ? row.labels.map(v => asString(asRecord(v)?.name ?? v)).filter(Boolean).join(', ') : undefined
+  const pull = kind === 'pull_request'
+  const status = pull && (row.merged === true || asString(row.merged_at)) ? 'merged'
+    : pull && row.draft === true && row.state === 'open' ? 'draft' : row.state
   return {
-    kind, title: '#' + row.number + ' · ' + title, href: serviceLink(row.html_url ?? row.url, 'github.com'),
+    kind, title: '#' + number + ' · ' + title,
+    href: serviceLink(row.html_url ?? row.display_url ?? row.url, 'github.com'),
     metadata: meta({
-      status: row.state, author: asRecord(row.user)?.login ?? asRecord(row.author)?.login,
-      updated: date(row.updated_at ?? row.updatedAt),
-    }),
-    excerpt: asString(row.body),
+      status, author: asRecord(row.user)?.login ?? asRecord(row.author)?.login,
+      updated: date(row.updated_at ?? row.updatedAt), labels,
+      comments: nonnegativeInt(row.comments), files: nonnegativeInt(row.changed_files),
+      head: ref(row.head), base: ref(row.base),
+      added: added && '+' + added, deleted: deleted && '−' + deleted,
+    }), excerpt: asString(row.body),
   }
 }
 
@@ -207,7 +251,8 @@ function serviceHasMore(service: Template['service'], row: Row): boolean {
       const info = asRecord(row.result_info)
       return !!asString(info?.cursor) || hasLaterPage(info?.page, info?.total_pages)
     }
-    case 'atlassian': return Array.isArray(row.issues) && row.isLast === false
+    case 'atlassian': return (Array.isArray(row.issues) && row.isLast === false)
+      || asRecord(asRecord(row.issues)?.pageInfo)?.hasNextPage === true
     case 'spotify': return !!asString(asRecord(row.tracks)?.next ?? row.next)
     case 'applemusic': return !!asString(asRecord(asRecord(row.results)?.songs)?.next ?? row.next)
     case 'datadog':
@@ -234,7 +279,14 @@ export function connectorResult(name: string, content: string): ConnectorResult 
   const projected = projectedValue(content)
   const wrapper = asRecord(projected)
   if (hasError(wrapper)) return null
-  const value = wrapper && Object.hasOwn(wrapper, 'structuredContent') ? wrapper.structuredContent : projected
+  let value = wrapper && Object.hasOwn(wrapper, 'structuredContent') ? wrapper.structuredContent : projected
+  const outer = asRecord(value)
+  if (hasError(outer)) return null
+  // Rovo can wrap the text response in data. Other providers own that key.
+  if (template.service === 'atlassian' && outer && Object.hasOwn(outer, 'data')) {
+    if (['results', 'issues', 'id', 'key', 'content'].some(key => Object.hasOwn(outer, key))) return null
+    value = outer.data
+  }
   const envelope = asRecord(value)
   if (hasError(envelope)) return null
   // Use the original viewer's masking rules before deriving labels,

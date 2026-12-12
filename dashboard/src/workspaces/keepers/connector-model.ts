@@ -28,6 +28,8 @@ export const columnNames = {
   branch: '브랜치', level: '등급', count: '건수', users: '사용자 수',
   artist: '아티스트', album: '앨범', duration: '길이', instrument: '악기', clips: '클립',
   path: '파일', code: '코드', model: '모델', host: '호스트', screen: '크기 (px)',
+  priority: '우선순위', version: '버전', comments: '댓글', replies: '답글', files: '파일 수',
+  head: '변경 브랜치', base: '대상 브랜치', added: '추가', deleted: '삭제', labels: '라벨',
   sender: '보낸 사람', recipient: '받는 사람', size: '크기', start: '시작', end: '종료', endExclusive: '종료일(미포함)', location: '위치',
 }
 export type Dimension = keyof typeof columnNames
@@ -149,6 +151,10 @@ export function collection(key: string, decode: ItemDecoder): Template['decode']
 
 export function single(decode: ItemDecoder): Template['decode'] {
   return (value, envelope) => list([value], decode, envelope)
+}
+
+export function nonnegativeInt(value: unknown): string | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : undefined
 }
 
 export function meta(fields: Partial<Record<Dimension, unknown>>): ConnectorItem['metadata'] {

@@ -2,16 +2,87 @@
 """Read a station through the private operator port of the selected local MASC server."""
 
 import argparse
-from contextlib import closing
+from contextlib import ExitStack, closing
 import hashlib
 from http.client import HTTPConnection, HTTPException
 import json
+import os
 from pathlib import Path
+import re
+import stat
 import subprocess
 import sys
 
 
 INSTALLATION = "radio-station"
+
+
+class StationUnavailable(ValueError):
+    """Operator-facing messages that contain no raw HTTP exceptions or credentials."""
+
+
+def session_cookie(base):
+    # authz_local_operator.ml allows .masc to point to a storage volume. Open
+    # everything below that physical root without following further symlinks.
+    with ExitStack() as resources:
+        directory = None
+        for path in ((base / ".masc").resolve(strict=True), "auth"):
+            directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            resources.callback(os.close, directory)
+            info = os.fstat(directory)
+            if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+                raise StationUnavailable("The workspace auth directory must be owner-controlled")
+        fd = os.open("local-operator.session", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb") as session:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or info.st_nlink != 1 or info.st_mode & 0o077):
+                raise StationUnavailable("Use a private local operator session file")
+            cookie = session.read().strip(b" \t\n\r\f")
+    # Authz_id.Make and Authz_browser_session.Cookie.of_value. Dots can occur in the ID.
+    identity, _, secret = cookie.rpartition(b".")
+    if (not re.fullmatch(rb"[a-zA-Z0-9._:-]{1,255}", identity) or identity in (b".", b"..")
+            or not re.fullmatch(rb"[0-9a-f]{64}", secret)):
+        raise StationUnavailable("Use masc login to refresh the local operator session")
+    return cookie.decode("ascii")
+
+
+def applied_instance(snapshot):
+    """Manual attachments can have the same package and run as the declared station."""
+    config = snapshot.get("configuration")
+    if not isinstance(config, dict) or config.get("complete") is not True:
+        raise StationUnavailable("MASC has no complete Lane Add-on declaration inventory")
+    declarations = [d for d in config["declarations"] if d.get("id") == INSTALLATION]
+    if len(declarations) != 1:
+        raise StationUnavailable("Expected one radio-station declaration")
+    declaration, = declarations
+    application = declaration.get("application") or {}
+    package = declaration.get("package") or {}
+    revision = declaration.get("desired_revision")
+    instance_id = declaration.get("instance_id")
+    source = declaration.get("source_path")
+    if (declaration.get("enabled") is not True or declaration.get("run_id") != INSTALLATION
+            or application.get("kind") != "applied" or package.get("id") != INSTALLATION
+            or not all(isinstance(v, str) and v.strip() for v in (revision, instance_id, source, package.get("revision")))
+            or declaration.get("applied_revision") != revision or application.get("instance_id") != instance_id):
+        raise StationUnavailable("Enable radio-station and wait for its desired revision to be applied")
+
+    live = [item for item in snapshot["instances"] if item.get("runtime_presence") == "live"
+            and (item.get("configuration") or {}).get("id") == INSTALLATION]
+    if len(live) != 1:
+        raise StationUnavailable("Expected one live worker owned by the radio-station declaration")
+    instance, = live
+    owner = instance["configuration"]
+    installed = instance.get("package") or {}
+    # The declaration revision includes bindings. The package revision identifies the worker code.
+    if (instance.get("instance_id") != instance_id or instance.get("incarnation") != instance_id
+            or instance.get("addon_id") != INSTALLATION or instance.get("run_id") != INSTALLATION
+            or owner.get("revision") != revision or owner.get("source_path") != source
+            or installed.get("id") != package["id"] or installed.get("revision") != package["revision"]
+            or instance.get("revision") != package["revision"]
+            or (instance.get("phase") or {}).get("kind") not in ("attached", "observing")):
+        raise StationUnavailable("The live station does not match the applied declaration")
+    return instance
 
 
 def routes(outputs, cables):
@@ -48,23 +119,18 @@ class Operator:
     def __init__(self, base, port):
         args = ["masc", "setup-server", "--base-path", str(base), "--port", str(port)]
         owner = json.loads(subprocess.check_output(args, stderr=subprocess.DEVNULL))
-        if owner.get("status") != "same_workspace":
-            raise ValueError("This is not the port of the running workspace")
+        if owner.get("status") != "same_workspace" or owner.get("server_answers") is not True:
+            raise StationUnavailable("Select the port of the running workspace")
         self.port = port
-        session = base / ".masc" / "auth" / "local-operator.session"
-        if not session.is_file():
-            raise ValueError("Use masc login on this workspace first")
-        self.headers = {"Cookie": "__Host-masc_session=" + session.read_text().strip()}
+        self.headers = {"Cookie": "__Host-masc_session=" + session_cookie(base)}
         if self.http("/health?full=1")["paths"]["effective_base_path"] != str(base):
-            raise ValueError("Server workspace changed")
+            raise StationUnavailable("Server workspace changed")
+        csrf = self.http("/auth/session")["csrf_token"]
+        if not isinstance(csrf, str) or not re.fullmatch(r"[0-9a-f]{64}", csrf):
+            raise StationUnavailable("Use masc login to refresh the local operator session")
         self.headers.update({"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json",
-                             "x-masc-csrf-token": self.http("/auth/session")["csrf_token"]})
-        candidates = [item for item in self.http("/api/v1/lane-addons")["instances"]
-                      if item["addon_id"] == "radio-station" and item["run_id"] == "radio-station"
-                      and item["phase"]["kind"] == "attached"]
-        if len(candidates) != 1:
-            raise ValueError("Expected one attached radio-station installation")
-        self.instance = candidates[0]
+                             "x-masc-csrf-token": csrf})
+        self.instance = applied_instance(self.http("/api/v1/lane-addons"))
 
     def http(self, path, data=None):
         with closing(HTTPConnection("127.0.0.1", self.port, timeout=10)) as conn:
@@ -72,7 +138,7 @@ class Operator:
                          body=None if data is None else json.dumps(data))
             with conn.getresponse() as response:
                 if response.status != 200:
-                    raise ValueError(f"{path} returned HTTP {response.status}. Check masc login and installation state")
+                    raise StationUnavailable(f"{path} returned HTTP {response.status}. Check masc login and installation state")
                 return json.load(response)
 
     def call(self, tool, **arguments):
@@ -81,25 +147,37 @@ class Operator:
             "mode": "invoke", "arguments": {"tool": tool, "arguments": arguments},
         })
         if response["status"] != "confirmed":
-            raise ValueError(f'{tool} refused ({response["result"]["code"]})')
+            raise StationUnavailable("The station worker refused the requested operation")
         return response["result"]
 
     def log(self, start):
         result = self.call("station_log", start=start)
+        paged = "next_cursor" in result
         while "next_cursor" in result:
             cursor = result.pop("next_cursor")
             page = self.call("station_log", start=start, cursor=cursor)
             if page.get("next_cursor") == cursor:
-                raise ValueError("Station log cursor did not advance")
+                raise StationUnavailable("Station log cursor did not advance")
             for key in ("history", "pages"):
                 result[key].extend(page.pop(key))
-            result.update(page)
+            if "draft" in page:
+                result["draft"] = page["draft"]
+            if "next_cursor" in page:
+                result["next_cursor"] = page["next_cursor"]
+        if paged:
+            current = self.call("station_log", start=start)
+            if (current["edition"] != result["edition"] or current.get("return_note") != result.get("return_note")
+                    or ("draft" in current and current["draft"] != result.get("draft"))):
+                raise StationUnavailable("The edition changed while reading the log. Run log again")
+            # Coverage advances independently while this very programme is on air.
+            if "coverage" in current:
+                result["coverage"] = current["coverage"]
         return result
 
     def graphql(self, query):
         response = self.http("/graphql", {"query": query})
         if response.get("errors"):
-            raise ValueError("Cannot read the Patchbay rack or Skill catalog")
+            raise StationUnavailable("Cannot read the Patchbay rack or Skill catalog")
         return response["data"]
 
     def latest_wakes(self, cables):
@@ -112,6 +190,7 @@ class Operator:
               c{i}: patchbayCableWakes(patchId:"radio-station", cableId:{key}, limit:1) {{
                 __typename
                 ... on PatchbayCableWakes {{total newest {{scheduleId keeperName requestedAt dueAt status}}}}
+                ... on PatchbayCableWakesUnreadable {{detail}}
               }}""")
         data = self.graphql("query RadioWakes {" + "".join(fields) + "}")
         return {cable["id"]: data[f"c{i}"] for i, cable in enumerate(cables)}
@@ -120,6 +199,7 @@ class Operator:
         data = self.graphql("""
           query RadioPatch {
             patchbay {
+              configuredKeeperNames
               availableAddons { enabled installationId runId outputs }
               patches { id enabled cables { id fromJack toJack fromJackProduced wake whenFilter gate lastFiredAt } }
               state { __typename }
@@ -138,9 +218,12 @@ class Operator:
                    and a["installationId"] == a["runId"] == INSTALLATION]
         if (len(patches) != 1 or len(sources) != 1
                 or rack["state"]["__typename"] != "PatchbayStateLoaded"):
-            raise ValueError("Load and enable the radio-station installation and patch in Patchbay")
+            raise StationUnavailable("Load and enable the radio-station installation and patch in Patchbay")
         cables = patches[0]["cables"]
         problems = routes(sources[0]["outputs"], cables)
+        crew = {key.removeprefix("page-") for key in sources[0]["outputs"] if key.startswith("page-")}
+        for missing in sorted(crew - set(rack["configuredKeeperNames"])):
+            problems.append(f"Keeper {missing} is missing from the Patchbay roster")
         skill = skill_reference(data["skills"])
         if not skill:
             problems.append("Station Skill missing. Check the runtime Skill catalog and source order")
@@ -148,10 +231,25 @@ class Operator:
         for key, result in wakes.items():
             if result["__typename"] != "PatchbayCableWakes":
                 problems.append(f"Cannot read wake history for {key}")
+                continue
+            for wake in result["newest"]:
+                if wake["status"] in ("FAILED", "EXPIRED", "CANCELLED"):
+                    problems.append(f'Latest recorded wake for {key} ended as {wake["status"]}')
+        # Patch and Skill reads are separate requests. Reject a replacement
+        # during these reads before invoking the previously selected worker.
+        current = applied_instance(self.http("/api/v1/lane-addons"))
+        if (current["instance_id"] != self.instance["instance_id"]
+                or current["configuration"] != self.instance["configuration"]
+                or current["revision"] != self.instance["revision"]):
+            raise StationUnavailable("The station changed during this check. Run check again")
+        if set(sources[0]["outputs"]) != set(current["package"]["outputs"]):
+            problems.append("Patchbay outputs differ from the applied station package")
         station = self.call("station_status")
         if station["fault"]:
             problems.append(station["fault"])
         return {"instance_id": self.instance["instance_id"], "revision": self.instance["revision"],
+                "configuration_revision": self.instance["configuration"]["revision"],
+                "signals_awaiting_receipt": station["outstanding_signals"],
                 "cables": cables, "recent_wakes": wakes, "skill": skill, "problems": problems,
                 "station": station}
 
@@ -186,8 +284,12 @@ def main():
         print(json.dumps(result, ensure_ascii=False, indent=2))
         if args.operation == "check" and result["problems"]:
             return 1
-    except (OSError, ValueError, HTTPException, KeyError, TypeError, subprocess.CalledProcessError) as error:
+    except StationUnavailable as error:
         print(f"Station unavailable ({error})", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, HTTPException, KeyError, TypeError, AttributeError, subprocess.CalledProcessError):
+        # HTTP exceptions can echo the complete Cookie or CSRF header.
+        print("Station unavailable. Check the workspace, masc login and server response", file=sys.stderr)
         return 1
 
 

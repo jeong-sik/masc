@@ -65,7 +65,7 @@ masc workspace-connection --base-path "$base" --port "$port" --save
 3. Mac에서는 `say -v '?'`에 표시되는 한국어 음성 이름을 확인합니다. 각 화자의 `voice`를 설치한 음성으로 바꿉니다. MASC TTS로 합성하려면 `--runtime-tts "$(command -v masc)"`를 지정하고 [화자별 음성](../radio-dj/voice-options.md)을 설정하세요. 이때 Keeper 이름으로 음성을 고르며 설정한 공급자에 방송 원고가 전송될 수 있습니다.
 4. [곡 목록 형식](../radio-dj/README.md#설치)에 맞는 보유 음원을 준비하세요. `reserve`에 있는 모든 곡과 각 DJ가 선호하는 장르의 곡이 적어도 하나씩 필요합니다. 브라우저 승인이나 계정 연결이 필요한 URL은 무인 송출 목록에서 제외합니다. 설정한 장르와 예비곡에 해당하는 로컬 파일을 설치할 때 44.1kHz 스테레오 PCM으로 변환합니다.
 
-음원이 없으면 예제의 다섯 곡을 로컬에서 만들 수 있습니다. NumPy로 직접 합성하며 새 디렉터리를 사용합니다. 긴 방송의 선곡이 반복되지 않도록 실운영에는 곡을 충분히 추가하세요.
+음원이 없으면 예제의 다섯 곡을 로컬에서 만들 수 있습니다. NumPy로 직접 합성하며 새 디렉터리를 사용합니다. 아래 명령에 `--extended`를 붙이면 장르별 다섯 곡씩 총 25곡을 만듭니다. 긴 방송에서 선곡을 다양하게 하려면 보유 음원을 추가하세요.
 
 ```sh
 uv run --no-project --with numpy python scripts/radio-station-music.py "$base/music"
@@ -88,9 +88,15 @@ masc start --base-path "$base" --host 127.0.0.1 --port "$port"
 
 기본 `--station` 파일은 [station.toml](station.toml)입니다. 편성표의 제목·관점·청취자, 역할별 Keeper 이름, 장르, 준비 시각과 예비곡을 바꾼 복사본을 지정할 수 있습니다. 기존 파일과 값이 다르면 설치기가 덮어쓰지 않습니다. 업데이트는 방송 사이에 준비한 선언과 케이블을 운영자 편집기에서 확인해 적용하세요. 이름을 바꾼 경우 새 수신자의 키가 필요합니다. 같은 상태 저장소의 두 시간 경계가 달라지는 시간대 변경은 새 워크스페이스에서 전환하세요. 명단이나 곡 목록을 바꾸면 대기 회차는 이전 원고를 이력에 남기고 다시 제작합니다.
 
-새 터미널에서 로그인한 후 방송 상태를 읽습니다.
+이미 다중 계정으로 초기화한 서버에 명단을 추가할 때는 관리자 권한으로 새 제작진을 등록하세요. 선언 파일만 있는 신규 이름은 소유자 등록 전까지 기동하지 않습니다. 서버를 계속 가동하려면 로그인한 운영자의 Keeper Up 기능 또는 `POST /api/v1/keepers/<name>/up`으로 **새로 만든 이름만** 등록합니다. 이미 만든 프로필의 값을 쓰려면 본문에 `expected_workspace`만 지정합니다. 이 값은 실제 절대 경로 `base_path`와 `masc_root`를 담은 객체입니다. 등록 시 운영자 이름으로 영구 예약됩니다. 서버가 중지된 경우 `masc auth register-operator-keepers --base-path "$base" --keeper <name>`도 지원합니다. 기존 개인 Keeper 이름은 사용하지 마세요.
+
+기동 시에는 패키지 적용과 신호 접수가 Keeper 등록보다 빠를 수 있습니다. 첫 호출이 누락되면 등록 및 모델 상태를 점검한 후 국장 또는 일정 담당이 미제출자를 다시 부릅니다. 다음 독촉 시각에도 미제출이면 방송국이 재호출합니다. 대화창에 완료라고 답해도 방송국 양식으로 제출한 기록이 없으면 업무가 남습니다.
+
+새 터미널에서 위와 같은 경로·포트로 로그인한 후 방송 상태를 읽습니다.
 
 ```sh
+base="$HOME/work/radio"
+port=8936
 masc login --base-path "$base" --port "$port"
 station=(python3 scripts/radio-station.py --base-path "$base" --port "$port")
 "${station[@]}" check
@@ -99,7 +105,7 @@ station=(python3 scripts/radio-station.py --base-path "$base" --port "$port")
 "${station[@]}" listen
 ```
 
-- `check`는 적용된 패키지 리비전, Skill 출처, 지정된 수신자와 즉시 호출 설정을 검사합니다. `problems`가 비어 있지 않으면 종료 코드 1을 반환합니다. `recent_wakes`는 케이블별 마지막 기동 이력으로, 이전 회차의 호출일 수 있습니다. **Lanes → Workflows → Patchbay**에서 각 선의 받는 사람이 맞는지 확인합니다. **Keepers**에서 전원이 기동했고 방송국 도구를 읽는지 봅니다. 예제에는 15명이 있습니다. 케이블이 보이더라도 원고가 도착했는지는 따로 확인합니다.
+- `check`는 적용된 패키지 리비전, Skill 출처, 지정된 수신자와 즉시 호출 설정을 검사합니다. `problems`가 비어 있지 않으면 종료 코드 1을 반환합니다. `recent_wakes`는 케이블별 마지막 기동 이력으로, 이전 회차의 호출일 수 있습니다. `signals_awaiting_receipt`는 아직 웹훅 접수를 확인하지 못한 건수입니다. **Lanes → Workflows → Patchbay**에서 각 선의 받는 사람이 맞는지 확인합니다. **Keepers**에서 전원이 기동했고 방송국 도구를 읽는지 봅니다. 예제에는 15명이 있습니다. 케이블이 보이더라도 원고가 도착했는지는 따로 확인합니다.
 - `listen`이 출력한 비공개 주소를 **서버와 같은 컴퓨터**에서 열고 재생 버튼을 누릅니다. 주소를 공유하지 마세요. 다시 기동하면 새 주소를 받습니다. `--listen-port`로 청취 전용 포트를 고정할 수 있습니다. TUI의 운영자 포트에서도 `/addon operator <instance_id> {"tool":"station_listen","arguments":{}}`을 사용할 수 있습니다.
 - `grid`에서 회차의 `start` 숫자를 골라 `"${station[@]}" log "$start"`로 조회합니다. `grid --at "$start"`는 그 회차부터 하루를 읽습니다. 제작진은 같은 값을 `station_log`와 `station_grid`로 확인합니다. 긴 제출 이력은 CLI가 `next_cursor`를 따라 다음 페이지까지 읽습니다.
 

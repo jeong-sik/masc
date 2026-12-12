@@ -18,6 +18,31 @@ TUNES = [
     ("postcard", "주소 없는 엽서", "jazz", 108, 48, [2, 7, 0, -3], [1, 3, 5, 6]),
 ]
 
+# Additional arrangements for longer rotations. Each tune has its own
+# harmonic rhythm, tempo and phrasing, even within the same DJ's styles.
+ROTATION = [
+    ("seawall", "먼 방파제", "ambient", 68, 45, [0, 8, 3, 10], [1, 5, 7]),
+    ("paper", "제본소의 밤", "funk", 110, 43, [0, 5, 7, 3], [0, 2, 3, 5, 7]),
+    ("peach", "복숭아를 깎으며", "folk", 91, 48, [0, -4, 3, 5], [0, 1, 3, 6]),
+    ("ferry", "건너편에 닿으면", "soul", 86, 50, [0, 3, -2, -5], [1, 2, 5, 7]),
+    ("cafe", "토요일 네 자리", "jazz", 116, 45, [0, -5, -2, 3], [0, 3, 4, 6]),
+    ("low", "수평선의 낮은 구름", "ambient", 80, 47, [0, -2, 5, 3], [0, 4]),
+    ("tram", "종점에서 만나요", "funk", 98, 47, [0, -2, 3, 5], [1, 2, 4, 5, 7]),
+    ("fence", "울타리 너머", "folk", 83, 43, [0, 5, 3, 8], [0, 2, 4, 5, 7]),
+    ("lobby", "약속보다 조금 일찍", "soul", 90, 48, [0, -5, 3, -2], [0, 1, 3, 5]),
+    ("stair", "나선 계단", "jazz", 104, 50, [0, 2, 5, -2], [0, 2, 3, 4, 7]),
+    ("pebble", "바닷돌을 쥐고", "ambient", 64, 50, [0, -5, 0, 3], [0, 3, 6]),
+    ("lemon", "레몬 사탕", "funk", 116, 48, [0, 7, 3, 5], [0, 1, 3, 5, 7]),
+    ("slope", "여름 언덕", "folk", 98, 46, [0, 3, -2, 5], [0, 1, 4, 6]),
+    ("tile", "푸른 타일의 집", "soul", 78, 45, [0, 5, 8, 3], [1, 3, 4, 6]),
+    ("shuffle", "세 걸음씩", "jazz", 122, 47, [0, 3, 2, -5], [0, 1, 3, 4, 6]),
+    ("square", "빈 광장", "ambient", 73, 43, [0, 3, 8, 10], [1, 6]),
+    ("glass", "탄산수 한 잔", "funk", 101, 45, [0, 3, 5, 10], [0, 3, 5, 6]),
+    ("pencil", "연필로 그린 산책로", "folk", 86, 50, [0, -2, -5, 3], [1, 2, 4, 6, 7]),
+    ("brick", "벽돌 사이의 봄", "soul", 94, 43, [0, 3, 7, 5], [0, 2, 3, 5, 6]),
+    ("platform2", "반대편 승강장", "jazz", 100, 46, [0, 5, -2, 3], [1, 3, 4, 6, 7]),
+]
+
 
 @lru_cache(None)
 def note(midi, patch):
@@ -101,12 +126,15 @@ def compose(path, genre, bpm, key, roots, pattern):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
-    folder = parser.parse_args().folder
+    parser.add_argument("--extended", action="store_true", help="Add twenty more original arrangements")
+    args = parser.parse_args()
+    folder = args.folder
     if folder.exists():
         parser.error("Choose a new directory. Existing files are never replaced.")
     folder.mkdir(mode=0o700, parents=True)
     with (folder / "tracks.toml").open("x", encoding="utf-8") as catalog:
-        for name, title, genre, *score in TUNES:
+        tunes = TUNES + ROTATION if args.extended else TUNES
+        for name, title, genre, *score in tunes:
             compose(folder / f"{name}.wav", genre, *score)
             print(f'[[tracks]]\nid = "{name}"\ntitle = "{title}"\nartist = "주파수 24"\n'
                   f'genre = "{genre}"\nfile = "{name}.wav"\n', file=catalog)

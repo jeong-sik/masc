@@ -195,14 +195,98 @@ if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
   export DUNE_CACHE="${MASC_DUNE_CACHE:-disabled}"
 fi
 
+# Exit 75 (EX_TEMPFAIL) is what lockf and flock -E report when the lock is busy.
+_lock_busy_exit=75
+
+# Prints "held", "free" or "unknown" for the flock(2) on a lock file. Dune takes
+# that lock on _build/.lock for the length of a build, so a try-lock separates
+# a running build from a process that only has the file open. "unknown" means
+# the platform has no non-blocking probe or the probe failed for another reason.
+_build_lock_probe() {
+  local lock_file="$1"
+  local rc=0
+  if command -v lockf >/dev/null 2>&1; then
+    lockf -s -k -t 0 "$lock_file" true >/dev/null 2>&1 || rc=$?
+  elif command -v flock >/dev/null 2>&1; then
+    flock -n -E "${_lock_busy_exit}" "$lock_file" true >/dev/null 2>&1 || rc=$?
+  else
+    printf 'unknown\n'
+    return 0
+  fi
+  case "$rc" in
+    0) printf 'free\n' ;;
+    "${_lock_busy_exit}") printf 'held\n' ;;
+    *) printf 'unknown\n' ;;
+  esac
+}
+
+# Whether a running container has a bind mount that contains the build dir or
+# lies inside it. Prints "yes", "no" or "unknown". A container that runs Dune
+# on such a mount takes flock(2) inside the VM kernel, and the host's try-lock
+# does not see it, so a free host probe says nothing about that build.
+_container_mounts_build_dir() {
+  local build_dir="$1"
+  local ids sources src candidate mount physical_build physical_src link_path
+  command -v docker >/dev/null 2>&1 || { printf 'unknown\n'; return 0; }
+  ids="$(docker ps -q 2>/dev/null)" || { printf 'unknown\n'; return 0; }
+  if [[ -z "${ids}" ]]; then
+    printf 'no\n'
+    return 0
+  fi
+  sources="$(printf '%s\n' "${ids}" \
+    | xargs docker inspect -f '{{range .Mounts}}{{.Source}}{{"\n"}}{{end}}' 2>/dev/null)" \
+    || { printf 'unknown\n'; return 0; }
+  # Either path can end in a symlink, including _build itself. Keep the
+  # original names too: Docker can report the lexical parent of a link.
+  physical_build="$(realpath -- "${build_dir}" 2>/dev/null)" \
+    || { printf 'unknown\n'; return 0; }
+  link_path="${build_dir%/}"
+  if [[ -L "${link_path}" ]]; then
+    link_path="$(realpath -- "$(dirname "${link_path}")" 2>/dev/null)/${link_path##*/}" \
+      || { printf 'unknown\n'; return 0; }
+  fi
+  while IFS= read -r src; do
+    [[ -n "${src}" ]] || continue
+    # Volume sources in the VM may have no path on the host.
+    physical_src="${src}"
+    if [[ -e "${src}" || -L "${src}" ]]; then
+      physical_src="$(realpath -- "${src}" 2>/dev/null)" \
+        || { printf 'unknown\n'; return 0; }
+    fi
+    for candidate in "${build_dir%/}" "${link_path}" "${physical_build%/}"; do
+      for mount in "${src%/}" "${physical_src%/}"; do
+        case "${candidate}/" in "${mount}"/*) printf 'yes\n'; return 0 ;; esac
+        case "${mount}/" in "${candidate}"/*) printf 'yes\n'; return 0 ;; esac
+      done
+    done
+  done <<<"${sources}"
+  printf 'no\n'
+}
+
+# Print who has the build-dir lock file open and stop, unless the operator
+# opted into waiting behind it.
+_stop_for_live_build_lock() {
+  local lock_file="$1"
+  printf '[dune-local] live Dune build-dir lock holder(s) on %s\n' \
+    "${lock_file}" >&2
+  _print_lock_holders "${lock_file}" "Dune build-dir"
+  if [[ "${MASC_DUNE_ALLOW_LIVE_BUILD_LOCK:-0}" != "1" ]]; then
+    printf '[dune-local] refusing to wait behind a live _build/.lock holder outside the local wrapper\n' >&2
+    printf '[dune-local] stop the bare `dune` process or set MASC_DUNE_ALLOW_LIVE_BUILD_LOCK=1 to wait anyway\n' >&2
+    exit "${_lock_busy_exit}"
+  fi
+  printf '[dune-local] continuing because MASC_DUNE_ALLOW_LIVE_BUILD_LOCK=1\n' >&2
+}
+
 # --- stale Dune lock/RPC cleanup ----------------------------------------
-# Dune uses `_build/.lock` (0-byte) for exclusive build-dir access and
+# Dune holds flock(2) on `_build/.lock` for the length of a build and uses
 # `~/.local/share/dune/rpc/<pid>.csexp` sockets for RPC daemon
-# communication.  When Dune crashes or is killed, both can linger and
-# cause subsequent builds to hang (scheduler event-loop wait on a dead
-# socket, or exclusive-lock spin on a stale file).
+# communication.  The kernel drops the flock when Dune dies, so a leftover
+# lock file does not block anything; a leftover RPC socket can make a later
+# build hang on a dead scheduler event-loop wait.
 #
-# This guard removes stale artifacts when no live Dune process holds them.
+# This guard refuses to start while a build holds the lock, and removes stale
+# RPC sockets and, when the lock cannot be probed, a lock file nobody has open.
 # It runs after the worktree-local wrapper lock is acquired. Other worktrees
 # use independent build directories and do not participate in this decision.
 #
@@ -225,16 +309,22 @@ if [[ "${GITHUB_ACTIONS:-}" != "true" \
       _lock_probe=1
       _lock_holders="$(lsof -t "${_build_lock}" 2>/dev/null | sort -u || true)"
     fi
-    if [[ "${_lock_probe}" -eq 1 && -n "${_lock_holders}" ]]; then
-      printf '[dune-local] live Dune build-dir lock holder(s) on %s\n' \
-        "${_build_lock}" >&2
-      _print_lock_holders "${_build_lock}" "Dune build-dir"
-      if [[ "${MASC_DUNE_ALLOW_LIVE_BUILD_LOCK:-0}" != "1" ]]; then
-        printf '[dune-local] refusing to wait behind a live _build/.lock holder outside the local wrapper\n' >&2
-        printf '[dune-local] stop the bare `dune` process or set MASC_DUNE_ALLOW_LIVE_BUILD_LOCK=1 to wait anyway\n' >&2
-        exit 75
-      fi
-      printf '[dune-local] continuing because MASC_DUNE_ALLOW_LIVE_BUILD_LOCK=1\n' >&2
+    _lock_state="$(_build_lock_probe "${_build_lock}")"
+    _lock_mounted=""
+    if [[ "${_lock_state}" == "free" && -n "${_lock_holders}" ]]; then
+      _lock_mounted="$(_container_mounts_build_dir "$(dirname "${_build_lock}")")"
+    fi
+    if [[ "${_lock_state}" == "held" ]]; then
+      _stop_for_live_build_lock "${_build_lock}"
+    elif [[ "${_lock_state}" == "free" && -n "${_lock_holders}" && "${_lock_mounted}" == "no" ]]; then
+      printf '[dune-local] %s is free and no running container mounts its directory; ignoring pid(s) that only have it open: %s\n' \
+        "${_build_lock}" "$(tr '\n' ' ' <<<"${_lock_holders}")" >&2
+    elif [[ "${_lock_state}" == "free" && -z "${_lock_holders}" ]]; then
+      # Nobody holds or has the file open. A flock outlives nothing, so the
+      # file stays; removing it could race with a build that starts now.
+      :
+    elif [[ "${_lock_probe}" -eq 1 && -n "${_lock_holders}" ]]; then
+      _stop_for_live_build_lock "${_build_lock}"
     elif [[ "${_lock_probe}" -eq 1 ]]; then
       printf '[dune-local] removing stale _build/.lock (no dune process running)\n' >&2
       rm -f "${_build_lock}"

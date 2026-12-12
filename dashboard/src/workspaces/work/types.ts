@@ -752,7 +752,7 @@ export function decodeVerificationRequestItem(raw: unknown): VerificationRequest
   }
 }
 
-// ── 2. Tasks & Schedules Closed-Sum Types & Reconciled Counters ───────────
+// ── 2. Tasks ──────────────────────────────────────────────────────────
 
 export type TaskStatus =
   | 'Todo'
@@ -771,7 +771,6 @@ export type TaskFilterChip =
   | 'unlinked'
   | 'done'
   | 'cancelled'
-  | 'schedules'
 
 export interface TaskItem {
   readonly id: string
@@ -945,8 +944,6 @@ export function filterTasksByChip(tasks: readonly TaskItem[], chip: TaskFilterCh
       return tasks.filter((t) => t.status === 'Done')
     case 'cancelled':
       return tasks.filter((t) => t.status === 'Cancelled')
-    case 'schedules':
-      return []
   }
 }
 

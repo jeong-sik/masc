@@ -4,11 +4,11 @@ import type { WorkspaceViewProps } from '../types'
 import type { GoalsTabProps } from './goals-tab-reads'
 import type { TasksTabProps } from './tasks-tab'
 
-export type WorkSubroute = 'goals' | 'tasks' | 'inbox' | 'candle'
+export type WorkSubroute = 'goals' | 'tasks' | 'schedules' | 'inbox' | 'candle'
 
 export function normalizeWorkSubroute(raw: string): WorkSubroute {
   const s = raw.trim().toLowerCase()
-  if (s === 'tasks' || s === 'inbox' || s === 'candle' || s === 'goals') return s
+  if (s === 'tasks' || s === 'schedules' || s === 'inbox' || s === 'candle' || s === 'goals') return s
   return 'goals'
 }
 
@@ -17,6 +17,7 @@ export function normalizeWorkSubroute(raw: string): WorkSubroute {
 export const workTabs = {
   goals: createPreloadableLazy<GoalsTabProps>(async () => (await import('./goals-tab')).GoalsTab),
   tasks: createPreloadableLazy<TasksTabProps>(async () => (await import('./tasks-tab')).TasksTab),
+  schedules: createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./schedules-tab')).SchedulesTab),
   inbox: createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./inbox-tab')).InboxTab),
   candle: createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./candle-tab')).CandleTab),
 }

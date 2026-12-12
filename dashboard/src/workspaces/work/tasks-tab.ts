@@ -1,22 +1,4 @@
-/**
- * `2 Work > Tasks & Schedules` Tab (`tasks-tab.ts`)
- *
- * - `MasterDetail` + `VirtualList` (bounded DOM even with hundreds of tasks).
- * - 8 status filter chips (`All | Active | AwaitingVerify | Todo | Unlinked | Done | Cancelled | Schedules`)
- *   with exact reconciled counts (`Active = Claimed + InProgress`, fixing `#7`!).
- *   The tab opens on `Active`, the tasks someone is working on, unless the route names a filter.
- * - Full CRUD: Create Task (`masc_add_task`), Claim/Transition (`masc_transition`),
- *   Goal-link (`POST /api/v1/tasks/:id/link-goal` — strictly goalless tasks only per `constitution.xml`),
- *   Cancel (`POST /api/v1/dashboard/tasks/cancel`), Delete (`POST /api/v1/dashboard/tasks/delete`).
- * - Cursor-paginated Task History Timeline (`GET /api/v1/dashboard/tasks/history/page?task_id=&limit=20[&cursor=]`,
- *   with per-effect `AbortController` race guard and explicit `409 task_history_source_changed` handling).
- * - A link to a task the list does not hold is read through `GET /api/v1/dashboard/tasks/inspection`
- *   (the backlog, then the archive). An archived task is shown read-only.
- * - Scheduled Automation view, create & prune (`GET /api/v1/dashboard/scheduled-automation?active_only=true`,
- *   `POST /api/v1/tools/masc_schedule_create`, `POST /api/v1/tools/masc_schedule_cancel`,
- *   `POST /api/v1/dashboard/schedule/prune`).
- */
-
+/** Work → Tasks. A link can also reach a read-only Task in the archive. */
 import { html } from '../../lib/html'
 import {
   useCallback,
@@ -29,7 +11,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import '../knowledge/wiki-editor.css'
-import './schedule.css'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { WorkMaterials } from './work-materials'
 import { formatRelativeTime } from '../../lib/format-time'
@@ -41,22 +22,15 @@ import {
 } from '../../lib/review-observation'
 import { WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
 import {
-  activeWorkspaceId, authSession, canAccessAdmin, canAccessMemberWorkspace, canManageWorkspaceContent, canWriteWorkspaceContent,
+  activeWorkspaceId, authSession, canAccessMemberWorkspace, canManageWorkspaceContent, canWriteWorkspaceContent,
   isEpochCurrent, isSharedWorkspaceReadOnly, sessionEpoch,
 } from '../../core/auth'
-import { pruneSchedules } from '../../api/dashboard-schedule'
 import { fetchVerificationRuns, type VerificationRunRecord } from '../../api/dashboard-verification-runs'
-import {
-  extractObserverTopics,
-  markViewSynced,
-  subscribeObserverFrames,
-  subscribeObserverReconnect,
-  subscribeObserverResync,
-} from '../../core/observer'
+import { markViewSynced } from '../../core/observer'
 import { currentRoute } from '../../routes/router'
-import { routedScheduleScope, routedTaskFilter } from '../../routes/work-tasks-view'
+import { routedTaskFilter } from '../../routes/work-tasks-view'
 import { useLateRead } from '../../core/late-read'
-import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
+import { resourceCache } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
 import { VerificationSubmission } from './verification-submission'
 import { InlineSpinner } from '../../components/common/inline-spinner'
@@ -67,21 +41,8 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
-import { ShellIcon } from '../../shell/icons'
 import { pushShellToast } from '../../shell/shell-state'
-import { ScheduleActionDialog, type ScheduleDialog } from './schedule-editor'
-import {
-  keeperQueueTopic, loadSchedulePage, schedulePageKey, scheduleReadTopics, scheduleTopics, SCHEDULE_READ_TTL_MS,
-} from './schedule-read'
-import { scheduleReadOnlyNotice, scheduleRowChanges, scheduleWriteNotice, writeSchedule } from './schedule-write'
-import {
-  decodeScheduleDetail, isTerminalSchedule, runStatus, scheduleDate, scheduleDetailPath,
-  scheduleKey, schedulePagePath, scheduleStatus,
-  type ScheduleDetail, type ScheduleProjection, type ScheduleRow,
-} from './schedule-observation'
-import {
-  ScheduleBadge, ScheduleClock, ScheduleOverview, SchedulePayload, ScheduleRunHistory, ScheduleScopeSummary,
-} from './schedule-view'
+import { renderWorkSyncPill, sourceAlert, useWorkRefresh } from './work-read'
 import {
   callMcpToolViaCore,
   checkTaskGoalLinkable,
@@ -109,7 +70,6 @@ import {
   inspectedTask, loadTaskInspection, taskInspectionKey, TaskInspectionNotice, type TaskInspection,
 } from './task-inspection'
 import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-state-age'
-import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { ROUTE, entityPath } from '../../routes/paths'
 import { isImeComposing } from '../../lib/keyboard'
 
@@ -118,49 +78,7 @@ interface TaskReadOwner {
   readonly taskId: string
 }
 
-function sourceAlert(label: string, observation: Observed<unknown>) {
-  switch (observation.kind) {
-    case 'loading':
-    case 'value':
-      return null
-    case 'absent':
-    case 'unreported':
-    case 'failed': {
-      const reason = observation.kind === 'failed' ? observation.error.message : observation.reason
-      return html`
-        <div className="wk-notice wk-notice--warn wk-inset" role="alert">
-          ${label} 조회 불가${reason ? ` · ${reason}` : ''}
-        </div>
-      `
-    }
-  }
-}
-
-/** Each source's `late` is `useLateRead` of its observation. A retained
- *  result is an earlier read whatever the cache says, so it is said at once. */
-function renderTaskSyncPill(sources: readonly { label: string; observation: Observed<unknown>; late: boolean; retained?: boolean }[]) {
-  const loadingLabels: string[] = []
-  const staleLabels: string[] = []
-  for (const s of sources) {
-    if (s.observation.kind === 'loading') {
-      loadingLabels.push(s.label)
-    } else if (s.observation.kind === 'value' && (s.late || Boolean(s.retained))) {
-      staleLabels.push(s.label)
-    }
-  }
-  const parts: string[] = []
-  if (loadingLabels.length > 0) parts.push(`${loadingLabels.join(', ')} 불러오는 중…`)
-  if (staleLabels.length > 0) parts.push(`${staleLabels.join(', ')} · 마지막 조회 결과`)
-  if (parts.length === 0) return null
-  const text = parts.join(' · ')
-  const tone = staleLabels.length > 0 ? 'warn' : 'info'
-  return html`
-    <span className=${`wk-status-pill wk-status-pill--${tone}`} role="status" title=${text}>
-      ${loadingLabels.length > 0 && html`<${InlineSpinner} />`}
-      <span className="wk-status-pill-text">${text}</span>
-    </span>
-  `
-}
+const verificationTopics = ['verification', 'verification_requests']
 
 interface TaskVerificationReport {
   readonly rows: readonly VerificationRequestItem[]
@@ -230,42 +148,15 @@ export interface TasksTabProps extends WorkspaceViewProps {
 
 export function TasksTab(props: TasksTabProps) {
   const epoch = sessionEpoch.value
-  const schedulePayloadRef = useRef<HTMLDivElement>(null)
   const routeViewParam = currentRoute.value.query.view
   const [chip, setChip] = useState<TaskFilterChip>(() => routedTaskFilter(routeViewParam) ?? 'active')
-  // The scope is this tab's own choice under one session and one routed
-  // scope: a new session, or a route that names another scope, starts it over.
-  const routedScope = routedScheduleScope(currentRoute.value.query)
-  const scopeOwner = `${epoch}:${routedScope.activeOnly ? 'active' : 'history'}:${routedScope.keeper}`
-  const startingScope = { owner: scopeOwner, ...routedScope, cursors: [null] as readonly (string | null)[] }
-  const [scheduleScope, setScheduleScope] = useState(startingScope)
-  // What the tab chose under an earlier owner is dropped here, so it does not
-  // come back when the route returns to that owner.
-  if (scheduleScope.owner !== scopeOwner) setScheduleScope(startingScope)
-  const scope = scheduleScope.owner === scopeOwner ? scheduleScope : startingScope
-  const { activeOnly: schedulesActiveOnly, keeper: scheduleKeeper, cursors: scheduleCursors } = scope
-  const scheduleCursor = scheduleCursors.at(-1) ?? null
-  const scheduleUrl = schedulePagePath(schedulesActiveOnly, scheduleKeeper, scheduleCursor)
-  const scheduleCacheKey = schedulePageKey(scheduleUrl)
   const planningObs = resourceCache.observe<PlanningTasks>(planningKey).value
   const executionObs = resourceCache.observe<ExecutionTasks>(executionKey).value
-  const scheduleObs = resourceCache.observe<ScheduleProjection>(scheduleCacheKey).value
-  const keeperTargets = new Set<string>()
-  for (const activeOnly of [true, false]) {
-    const rootKey = schedulePageKey(schedulePagePath(activeOnly, ''))
-    const root = resourceCache.observe<ScheduleProjection>(rootKey).value
-    if (root.kind === 'value' && root.data.state === 'available') {
-      for (const keeper of root.data.keeperTargets) keeperTargets.add(keeper)
-    }
-  }
-  if (scheduleKeeper) keeperTargets.add(scheduleKeeper)
   const planningLate = useLateRead(planningObs)
   const executionLate = useLateRead(executionObs)
-  const scheduleLate = useLateRead(scheduleObs)
 
   const planning = planningObs.kind === 'value' ? planningObs.data : null
   const execution = executionObs.kind === 'value' ? executionObs.data : null
-  const schedules = scheduleObs.kind === 'value' ? scheduleObs.data : null
   const tasks = useMemo(() => {
     const byId = new Map<string, TaskItem>()
     for (const task of planning?.tasks ?? []) byId.set(task.id, task)
@@ -274,8 +165,6 @@ export function TasksTab(props: TasksTabProps) {
   }, [planning, execution])
   const tasksCurrent = planningObs.kind === 'value' && !planningObs.stale
     && executionObs.kind === 'value' && !executionObs.stale && !executionObs.data.retained
-  const schedulesCurrent = scheduleObs.kind === 'value' && !scheduleObs.stale
-    && schedules?.state === 'available'
 
   useEffect(() => {
     const named = routedTaskFilter(routeViewParam)
@@ -283,14 +172,10 @@ export function TasksTab(props: TasksTabProps) {
   }, [routeViewParam])
   const [query, setQuery] = useState('')
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(props.entityId ?? null)
-  const [selectedScheduleId, setSelectedScheduleId] = useState<string | null>(null)
 
   useEffect(() => {
     setSelectedTaskId(props.entityId ?? null)
   }, [props.entityId, epoch])
-  useEffect(() => {
-    setSelectedScheduleId(null)
-  }, [epoch])
 
   // Task Create form
   const [showCreateTask, setShowCreateTask] = useState(false)
@@ -299,16 +184,12 @@ export function TasksTab(props: TasksTabProps) {
   const [newTaskPriority, setNewTaskPriority] = useState(2)
   const [newTaskGoalId, setNewTaskGoalId] = useState('')
 
-  const [scheduleDialog, setScheduleDialog] = useState<ScheduleDialog | null>(null)
-  const [scheduleActionError, setScheduleActionError] = useState<string | null>(null)
-
   // Mutations & Detail controls
   const [linkGoalId, setLinkGoalId] = useState('')
   const [cancelReason, setCancelReason] = useState('')
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<{ kind: 'err' | 'warn'; message: string } | null>(null)
   const mountedRef = useRef(true)
-  const scheduleActionOwnerRef = useRef<{ readonly epoch: number; readonly action: string } | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -332,12 +213,7 @@ export function TasksTab(props: TasksTabProps) {
   })
 
   useEffect(() => {
-    if (scheduleActionOwnerRef.current?.epoch !== epoch) {
-      scheduleActionOwnerRef.current = null
-      setBusyAction(null)
-      setScheduleDialog(null)
-      setScheduleActionError(null)
-    }
+    setBusyAction(null)
     setFeedback(null)
   }, [epoch])
 
@@ -362,110 +238,15 @@ export function TasksTab(props: TasksTabProps) {
   const runsAbortRef = useRef<AbortController | null>(null)
   const selectedTaskKeyRef = useRef<string | null>(null)
 
-  const loadSchedules = useCallback(
-    (reason: FetchReason) => loadSchedulePage(scheduleUrl, reason),
-    [scheduleUrl],
-  )
-  const loadSchedulesRef = useRef(loadSchedules)
-  loadSchedulesRef.current = loadSchedules
   useWorkTaskSources(!props.readsOwnedByWorkspace)
   useLayoutEffect(() => {
     // The tab can arrive after a transient failure in the earlier workspace read.
     if (props.readsOwnedByWorkspace) void loadTaskSources('mount', 'retryable-failures')
   }, [props.readsOwnedByWorkspace, epoch])
   useEffect(() => {
-    if (!canReadMember) return
-    void loadSchedules('mount')
-  }, [loadSchedules, epoch, canReadMember])
-  useEffect(() => {
-    if (!canReadMember) return
-    if (chip === 'schedules') void loadSchedulesRef.current('route')
-  }, [chip, canReadMember])
-  useEffect(() => {
-    if (chip === 'schedules' ? schedulesCurrent : tasksCurrent) markViewSynced()
-  }, [chip, planningObs, executionObs, scheduleObs, tasksCurrent, schedulesCurrent])
-  useEffect(() => {
-    if (schedules?.state !== 'available') return
-    setSelectedScheduleId((prev) => {
-      if (prev && (!schedulesCurrent || schedules.rows.some((row) => scheduleKey(row) === prev))) return prev
-      const first = schedules.rows[0]
-      return first ? scheduleKey(first) : null
-    })
-  }, [schedules, schedulesCurrent, epoch])
-
-  const selectedSchedule = schedules?.state === 'available'
-    ? schedules.rows.find((row) => scheduleKey(row) === selectedScheduleId) ?? schedules.rows[0] ?? null
-    : null
-  const detailId = chip === 'schedules' ? selectedSchedule?.scheduleId ?? null : null
-  const detailInstance = chip === 'schedules' ? selectedSchedule?.scheduleInstanceId ?? null : null
-  const detailCacheKey = 'work:schedule-history:' + JSON.stringify([detailId, detailInstance])
-  const scheduleDetailObs = resourceCache.observe<ScheduleDetail>(detailCacheKey).value
-  const scheduleDetail = scheduleDetailObs.kind === 'value' ? scheduleDetailObs.data : null
-  const scheduleDetailCurrent = scheduleDetailObs.kind === 'value' && !scheduleDetailObs.stale
-  const schedulesVisible = useRef(false)
-  schedulesVisible.current = chip === 'schedules'
-  const loadScheduleDetail = useCallback((reason: FetchReason) => {
-    if (!canAccessMemberWorkspace(authSession.peek())) return
-    if (detailId === null || detailInstance === null) return
-    return resourceCache.fetch(
-      detailCacheKey,
-      signal => apiGet(scheduleDetailPath(detailId), {
-        signal, decode: raw => decodeScheduleDetail(raw, detailId, detailInstance),
-      }),
-      { ttlMs: SCHEDULE_READ_TTL_MS, topics: scheduleReadTopics, reason },
-    )
-  }, [detailCacheKey, detailId, detailInstance])
-  const scheduleDetailLoader = useRef(loadScheduleDetail)
-  scheduleDetailLoader.current = loadScheduleDetail
-  useEffect(() => {
-    if (!canReadMember) return
-    void loadScheduleDetail('mount')
-  }, [loadScheduleDetail, epoch, canReadMember])
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null
-    let pendingScheduleReload = false
-    let pendingVerifReload = false
-    const scheduleReload = (scheduleChanged: boolean, verificationsChanged: boolean) => {
-      pendingScheduleReload ||= scheduleChanged
-      pendingVerifReload ||= verificationsChanged
-      if (timer) return
-      timer = setTimeout(() => {
-        timer = null
-        if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
-        if (pendingScheduleReload) {
-          void loadSchedulesRef.current('sse')
-          void scheduleDetailLoader.current('sse')
-        }
-        if (pendingVerifReload) setVerifRefreshTick((t) => t + 1)
-        pendingScheduleReload = false
-        pendingVerifReload = false
-      }, WORK_READ_COALESCE_MS)
-    }
-    const unsub = subscribeObserverFrames((frame) => {
-      if (!isEpochCurrent(epoch)) return
-      const topics = extractObserverTopics(frame)
-      const scheduleChanged = topics.some((t) => scheduleTopics.includes(t))
-        || (schedulesVisible.current && topics.includes(keeperQueueTopic))
-      const verificationsChanged = topics.includes('verification') || topics.includes('verification_requests')
-      if (scheduleChanged || verificationsChanged) scheduleReload(scheduleChanged, verificationsChanged)
-    })
-    const invalidateSources = () => {
-      if (!isEpochCurrent(epoch)) return
-      resourceCache.invalidateTopic('schedules')
-    }
-    const unsubResync = subscribeObserverResync((reason) => {
-      invalidateSources()
-      if (reason === 'observer_resync_required') scheduleReload(true, true)
-    })
-    const unsubReconnect = subscribeObserverReconnect(() => scheduleReload(true, true))
-    return () => {
-      unsub()
-      unsubResync()
-      unsubReconnect()
-      if (timer) clearTimeout(timer)
-    }
-  }, [epoch])
+    if (tasksCurrent) markViewSynced()
+  }, [planningObs, executionObs, tasksCurrent])
+  useWorkRefresh(verificationTopics, () => setVerifRefreshTick(tick => tick + 1))
 
   const counts = useMemo(() => computeTaskFilterCounts(tasks), [tasks])
   // The list filter matches loaded rows only. What was typed can still be the
@@ -503,7 +284,7 @@ export function TasksTab(props: TasksTabProps) {
   // The list leaves out finished rows past its window and the archive pass
   // moves finished tasks out of the backlog, so the inspection read asks the
   // workspace where it holds this one.
-  const unlistedTaskId = chip !== 'schedules' && planning !== null && execution !== null
+  const unlistedTaskId = planning !== null && execution !== null
     && listedTask === null && selectedTaskId !== null && selectedTaskId === (props.entityId ?? null)
     ? selectedTaskId
     : null
@@ -564,10 +345,6 @@ export function TasksTab(props: TasksTabProps) {
     setHistoryNextCursor(res.value.next_cursor ?? null)
   }, [epoch])
 
-  const canPruneSchedules = canAccessAdmin(session)
-  const canWriteSchedules = canWriteTasks
-  const isSchedulesView = chip === 'schedules'
-  useEffect(() => { setScheduleDialog(null); setScheduleActionError(null) }, [epoch, isSchedulesView])
   const selectedTaskKey = selectedTask?.id ?? null
   const historyCurrent = historyOwner?.epoch === epoch && historyOwner.taskId === selectedTaskKey
   const visibleVerificationRead = taskVerificationRead?.taskId === selectedTaskKey
@@ -588,7 +365,7 @@ export function TasksTab(props: TasksTabProps) {
     }
   }
 
-  selectedTaskKeyRef.current = isSchedulesView ? null : selectedTaskKey
+  selectedTaskKeyRef.current = selectedTaskKey
 
   useEffect(() => {
     runsAbortRef.current?.abort()
@@ -604,16 +381,16 @@ export function TasksTab(props: TasksTabProps) {
     return () => {
       runsAbortRef.current?.abort()
     }
-  }, [selectedTaskKey, selectedSchedule?.scheduleId, chip, epoch])
+  }, [selectedTaskKey, chip, epoch])
 
   useEffect(() => {
-    if (isSchedulesView || !selectedTaskKey || !canReadMember) return undefined
+    if (!selectedTaskKey || !canReadMember) return undefined
     void loadHistoryPage(selectedTaskKey, null, false)
     return () => historyAbortRef.current?.abort()
-  }, [isSchedulesView, selectedTaskKey, canReadMember, loadHistoryPage])
+  }, [selectedTaskKey, canReadMember, loadHistoryPage])
 
   useEffect(() => {
-    if (isSchedulesView || !selectedTaskKey || !canReadTaskVerifications) return undefined
+    if (!selectedTaskKey || !canReadTaskVerifications) return undefined
     const controller = new AbortController()
     const scope = { taskId: selectedTaskKey, epoch }
     const lastReport = (read: TaskVerificationRead | null) =>
@@ -636,7 +413,7 @@ export function TasksTab(props: TasksTabProps) {
     return () => {
       controller.abort()
     }
-  }, [isSchedulesView, selectedTaskKey, verifRefreshTick, canReadTaskVerifications, epoch])
+  }, [selectedTaskKey, verifRefreshTick, canReadTaskVerifications, epoch])
 
   const handleLoadVerificationRuns = async (taskId: string) => {
     runsAbortRef.current?.abort()
@@ -861,71 +638,7 @@ export function TasksTab(props: TasksTabProps) {
     await loadTaskSources('manual')
   }
 
-  const openScheduleDialog = (dialog: ScheduleDialog) => {
-    const current = authSession.peek()
-    const removesHistory = dialog.kind === 'delete' || dialog.kind === 'prune'
-    if (removesHistory ? !canAccessAdmin(current) : !canWriteWorkspaceContent(current)) return
-    setScheduleActionError(null)
-    setScheduleDialog(dialog)
-  }
-
-  const handleScheduleAction = async (args: Record<string, unknown>) => {
-    if (scheduleDialog === null || busyAction !== null || !isEpochCurrent(epoch)) return
-    const cur = authSession.peek()
-    const { kind } = scheduleDialog
-    const row = 'row' in scheduleDialog ? scheduleDialog.row : null
-    const instance = row?.scheduleInstanceId
-    const removesHistory = kind === 'delete' || kind === 'prune'
-    if (removesHistory ? !canAccessAdmin(cur) : !canWriteWorkspaceContent(cur)) return
-    if (row && !instance) return
-    const startEpoch = epoch
-    if (scheduleActionOwnerRef.current?.epoch === startEpoch) return
-    const action = 'schedule-' + kind
-    const owner = { epoch: startEpoch, action }
-    scheduleActionOwnerRef.current = owner
-    setBusyAction(action)
-    setScheduleActionError(null)
-    const ownsAction = () =>
-      mountedRef.current && scheduleActionOwnerRef.current === owner && isEpochCurrent(startEpoch)
-    try {
-      let message: string
-      if (removesHistory) {
-        const { pruned_count: count } = await pruneSchedules(row && instance
-          ? { scheduleId: row.scheduleId, instanceId: instance } : undefined)
-        if (kind === 'delete' && count !== 1) throw new Error('삭제된 예약이 없습니다. 현재 이력을 다시 확인하세요.')
-        message = count > 0 ? `완료된 예약 ${count}건을 정리했습니다.` : '정리할 완료된 예약이 없습니다.'
-      } else {
-        const written = await writeSchedule(kind, row, args)
-        if (!written.ok) throw new Error(written.error)
-        const updated = written.value.scheduleInstanceId
-        if (ownsAction() && kind !== 'cancel' && updated !== null) setSelectedScheduleId(updated)
-        message = scheduleWriteNotice(kind)
-      }
-      if (!ownsAction()) return
-      setScheduleDialog(null)
-      pushShellToast(message, 'success')
-    } catch (err) {
-      if (!ownsAction()) return
-      setScheduleActionError(err instanceof Error ? err.message : String(err))
-    } finally {
-      try {
-        if (ownsAction()) {
-          resourceCache.invalidateTopic('schedules')
-          await loadSchedulesRef.current('manual')
-        }
-      } finally {
-        if (scheduleActionOwnerRef.current === owner) {
-          scheduleActionOwnerRef.current = null
-          if (mountedRef.current) setBusyAction((prev) => (prev === action ? null : prev))
-        }
-      }
-    }
-  }
-
   const taskCountLabel = (count: number) => tasksCurrent ? String(count) : '—'
-  const scheduleCountLabel = schedulesCurrent && schedules?.state === 'available'
-    ? String(schedules.totalCount)
-    : '—'
 
   const chipItems: readonly { id: TaskFilterChip; label: string; count: string }[] = [
     { id: 'all', label: '전체', count: taskCountLabel(counts.all) },
@@ -936,44 +649,23 @@ export function TasksTab(props: TasksTabProps) {
     { id: 'unlinked', label: 'Unlinked', count: taskCountLabel(counts.unlinked) },
     { id: 'done', label: 'Done', count: taskCountLabel(counts.done) },
     { id: 'cancelled', label: 'Cancelled', count: taskCountLabel(counts.cancelled) },
-    { id: 'schedules', label: 'Schedules', count: scheduleCountLabel },
   ]
 
-  const tasksSyncPill = isSchedulesView
-    ? renderTaskSyncPill([{ label: '예약 목록', observation: scheduleObs, late: scheduleLate }])
-    : renderTaskSyncPill([
-        { label: '계획 목록', observation: planningObs, late: planningLate },
-        { label: '실행 Task', observation: executionObs, late: executionLate, retained: execution?.retained },
-      ])
+  const tasksSyncPill = renderWorkSyncPill([
+    { label: '계획 목록', observation: planningObs, late: planningLate },
+    { label: '실행 Task', observation: executionObs, late: executionLate, retained: execution?.retained },
+  ])
 
   const masterPane = html`
     <div className="wk-pane-col">
       <div className="wk-pane-head">
-        <h2 className="wk-pane-title">
-          ${isSchedulesView && html`<${ShellIcon} name="layers" size=${17} />`}
-          ${chip === 'schedules' ? '예약' : 'Tasks'}
-        </h2>
+        <h2 className="wk-pane-title">Tasks</h2>
         <div className="wk-pane-status-slot" data-testid="tasks-sync-slot">
           ${tasksSyncPill}
         </div>
         <div className="wk-actions">
-          ${chip === 'schedules' && canPruneSchedules && html`
-            <button
-              type="button"
-              className="btn-ghost"
-              data-testid="prune-schedules-btn"
-              disabled=${busyAction !== null}
-              onClick=${() => openScheduleDialog({ kind: 'prune' })}
-            >
-              완료된 예약 정리
-            </button>
-          `}
-          ${isSchedulesView
-            ? canWriteSchedules && html`<button type="button" className="btn-primary" disabled=${busyAction !== null} onClick=${() => openScheduleDialog({ kind: 'create' })}>+ 새 예약</button>`
-            : canWriteTasks && html`<button type="button" className="btn-primary" onClick=${() => setShowCreateTask((v) => !v)}>${showCreateTask ? '닫기' : '+ 새 Task'}</button>`}
-          <${RefreshButton} onRefresh=${() => isSchedulesView
-            ? Promise.all([loadSchedules('manual'), loadScheduleDetail('manual')])
-            : loadTaskSources('manual')} />
+          ${canWriteTasks && html`<button type="button" className="btn-primary" onClick=${() => setShowCreateTask((v) => !v)}>${showCreateTask ? '닫기' : '+ 새 Task'}</button>`}
+          <${RefreshButton} onRefresh=${() => loadTaskSources('manual')} />
         </div>
       </div>
 
@@ -990,52 +682,18 @@ export function TasksTab(props: TasksTabProps) {
               <option key=${item.id} value=${item.id}>${item.label} (${item.count})</option>
             `)}
           </select>
-          ${chip === 'schedules'
-            ? html`
-                <div className="wk-chips wk-schedule-switch" role="group" aria-label="예약 범위 필터">
-                  <button
-                    type="button"
-                    className="wk-chip"
-                    aria-pressed=${schedulesActiveOnly}
-                    onClick=${() => setScheduleScope({ ...scope, activeOnly: true, cursors: [null] })}
-                  >
-                    활성만
-                  </button>
-                  <button
-                    type="button"
-                    className="wk-chip"
-                    aria-pressed=${!schedulesActiveOnly}
-                    onClick=${() => setScheduleScope({ ...scope, activeOnly: false, cursors: [null] })}
-                  >
-                    전체 이력
-                  </button>
-                </div>
-                <select
-                  className="wk-select wk-schedule-keeper"
-                  aria-label="예약 대상 Keeper"
-                  value=${scheduleKeeper}
-                  onChange=${(e: SyntheticEvent) => setScheduleScope({
-                    ...scope, keeper: (e.currentTarget as HTMLSelectElement).value, cursors: [null],
-                  })}
-                >
-                  <option value="">모든 대상</option>
-                  ${[...keeperTargets].sort().map(name => html`<option key=${name} value=${name}>${name}</option>`)}
-                </select>
-              `
-            : html`
-                <input
-                  type="search"
-                  className="wk-input wk-filter-search"
-                  placeholder="Task 제목, ID, 담당 Keeper, Goal ID 검색…"
-                  value=${query}
-                  onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
-                  aria-label="Task 검색"
-                />
-              `}
+          <input
+            type="search"
+            className="wk-input wk-filter-search"
+            placeholder="Task 제목, ID, 담당 Keeper, Goal ID 검색…"
+            value=${query}
+            onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
+            aria-label="Task 검색"
+          />
         </div>
       </div>
 
-      ${canWriteTasks && showCreateTask && chip !== 'schedules' && html`
+      ${canWriteTasks && showCreateTask && html`
         <form className="wk-form wk-inset" onSubmit=${handleCreateTask}>
           <div className="wk-section-title">새 Task 추가</div>
           <div className="wk-field">
@@ -1127,196 +785,76 @@ export function TasksTab(props: TasksTabProps) {
         </form>
       `}
 
-      ${isSchedulesView
-        ? html`
-            ${feedback && !selectedSchedule && html`<div className=${`wk-notice wk-notice--${feedback.kind} wk-inset`} role="alert">${feedback.message}</div>`}
-            ${sourceAlert('예약 목록', scheduleObs)}
-            ${schedules?.state === 'unavailable' && html`
-              <div className="wk-notice wk-notice--warn wk-inset" role="alert">예약 저장소 조회 불가 · ${schedules.reason}</div>
-            `}
-            ${schedules?.state === 'available' && html`
-              <${ScheduleScopeSummary} page=${schedules} />
-              ${schedules.truncated && html`
-                <div className="wk-notice wk-notice--warn wk-inset" role="note">
-                  예약 목록이 표시 제한으로 일부만 표시됩니다 (${schedules.rows.length} / ${schedules.totalCount}건).
+      ${sourceAlert('계획 목록', planningObs)}
+      ${sourceAlert('실행 Task', executionObs)}
+      ${execution !== null && execution.omitted > 0 && html`
+        <div className="wk-notice wk-inset" role="note">
+          종료된 실행 Task ${execution.omitted}건이 현재 목록의 표시 범위 밖에 있습니다.
+        </div>
+      `}
+        <${VirtualList}
+          items=${filteredTasks}
+          estimateSize=${76}
+          height="100%"
+          ariaLabel="Task 목록"
+          keyboardNavigation=${true}
+          getItemKey=${(t: TaskItem) => t.id}
+          empty=${tasksCurrent
+            ? html`
+                <div className="wk-detail-pad">
+                  <span className="dtable-absent">${(execution?.omitted ?? 0) > 0
+                    ? '표시 범위에 해당하는 Task가 없습니다.'
+                    : '조건에 맞는 Task가 없습니다.'}</span>
+                  ${idQuery !== '' && html`
+                    <div className="wk-actions wk-mt-1">
+                      <button
+                        type="button"
+                        className="btn-ghost wk-btn-compact"
+                        data-testid="task-find-by-id"
+                        data-opens-detail
+                        onClick=${() => {
+                          // The route can already name this id while another row is
+                          // selected, and navigating to the same path changes nothing.
+                          setSelectedTaskId(idQuery)
+                          props.onNavigate(entityPath(ROUTE.workTasks, idQuery))
+                        }}
+                      >
+                        「${idQuery}」를 Task ID 로 보관함까지 찾기
+                      </button>
+                    </div>
+                  `}
                 </div>
-              `}
-              <${VirtualList}
-                key=${scheduleUrl}
-                items=${schedules.rows}
-                estimateSize=${104}
-                height="100%"
-                ariaLabel="예약 자동화 목록"
-                keyboardNavigation=${true}
-                getItemKey=${scheduleKey}
-                empty=${schedulesCurrent
-                  ? html`<div className="wk-detail-pad"><span className="dtable-absent">${schedulesActiveOnly ? '활성 예약이 없습니다 (0).' : '기록된 예약 이력이 없습니다 (0).'}</span></div>`
-                  : null}
-                renderItem=${(s: ScheduleRow, index: number) => {
-                  const at = s.nextDueAt ?? s.dueAt
-                  const day = scheduleDate(at)
-                  const previous = schedules.rows[index - 1]
-                  const previousDay = scheduleDate(previous?.nextDueAt ?? previous?.dueAt ?? null)
-                  return html`
-                  ${day && day !== previousDay && html`<div className="wk-schedule-day tnum">${day}</div>`}
-                  <div className="wk-schedule-list-item">
-                    <button
-                      type="button"
-                      className="wk-schedule-row"
-                      aria-current=${selectedSchedule !== null && scheduleKey(selectedSchedule) === scheduleKey(s)}
-                      onClick=${() => setSelectedScheduleId(scheduleKey(s))}
-                    >
-                      <${ScheduleClock} at=${at} />
-                      <span className="wk-schedule-row-body">
-                        <span className="wk-schedule-row-title" title=${s.summary ?? s.scheduleId}>${s.summary ?? s.scheduleId}</span>
-                        <span className="wk-schedule-row-meta">
-                          ${s.keeperName ? html`<${KeeperBadge} id=${s.keeperName} size="sm" />` : s.target}
-                          <${ScheduleBadge} label=${runStatus(s.lastWake, s.queueStatus)} />
-                        </span>
-                        ${s.recurrence && html`<span className="wk-schedule-recurrence" title=${s.recurrence}>${s.recurrence}</span>`}
-                      </span>
-                      <${ScheduleBadge} label=${scheduleStatus(s.status)} />
-                    </button>
-                  </div>
-                `}}
-              />
-            `}
-            ${(scheduleCursors.length > 1 || (schedules?.state === 'available' && schedules.nextCursor)) && html`
-              <nav className="wk-inset wk-schedule-pager" aria-label="예약 원장 페이지">
-                <button type="button" className="btn-ghost" disabled=${scheduleCursors.length < 2}
-                  onClick=${() => setScheduleScope({ ...scope, cursors: scheduleCursors.slice(0, -1) })}>이전 페이지</button>
-                <span>${scheduleCursors.length}쪽</span>
-                <button type="button" className="btn-ghost"
-                  disabled=${!schedulesCurrent || schedules?.state !== 'available' || !schedules.nextCursor}
-                  onClick=${() => {
-                    if (schedules?.state === 'available' && schedules.nextCursor !== null) {
-                      setScheduleScope({ ...scope, cursors: [...scheduleCursors, schedules.nextCursor] })
-                    }
-                  }}>다음 페이지</button>
-              </nav>
-            `}
-          `
-        : html`
-            ${sourceAlert('계획 목록', planningObs)}
-            ${sourceAlert('실행 Task', executionObs)}
-            ${execution !== null && execution.omitted > 0 && html`
-              <div className="wk-notice wk-inset" role="note">
-                종료된 실행 Task ${execution.omitted}건이 현재 목록의 표시 범위 밖에 있습니다.
+              `
+            : null}
+          renderItem=${(t: TaskItem) => html`
+            <button
+              type="button"
+              className="wk-row-btn"
+              title=${t.id}
+              data-selected=${selectedTask?.id === t.id ? 'true' : 'false'}
+              onClick=${() => setSelectedTaskId(t.id)}
+            >
+              <div className="wk-row-top">
+                <span className="wk-row-title">${t.title}</span>
+                <span className=${`wk-badge wk-badge--${taskStatusTone(t.status)}`}>${t.status}</span>
+                <${TaskRejectionBadge} task=${t} />
+                <${TaskStateAge} task=${t} />
               </div>
-            `}
-              <${VirtualList}
-                items=${filteredTasks}
-                estimateSize=${76}
-                height="100%"
-                ariaLabel="Task 목록"
-                keyboardNavigation=${true}
-                getItemKey=${(t: TaskItem) => t.id}
-                empty=${tasksCurrent
-                  ? html`
-                      <div className="wk-detail-pad">
-                        <span className="dtable-absent">${(execution?.omitted ?? 0) > 0
-                          ? '표시 범위에 해당하는 Task가 없습니다.'
-                          : '조건에 맞는 Task가 없습니다.'}</span>
-                        ${idQuery !== '' && html`
-                          <div className="wk-actions wk-mt-1">
-                            <button
-                              type="button"
-                              className="btn-ghost wk-btn-compact"
-                              data-testid="task-find-by-id"
-                              data-opens-detail
-                              onClick=${() => {
-                                // The route can already name this id while another row is
-                                // selected, and navigating to the same path changes nothing.
-                                setSelectedTaskId(idQuery)
-                                props.onNavigate(entityPath(ROUTE.workTasks, idQuery))
-                              }}
-                            >
-                              「${idQuery}」를 Task ID 로 보관함까지 찾기
-                            </button>
-                          </div>
-                        `}
-                      </div>
-                    `
-                  : null}
-                renderItem=${(t: TaskItem) => html`
-                  <button
-                    type="button"
-                    className="wk-row-btn"
-                    title=${t.id}
-                    data-selected=${selectedTask?.id === t.id ? 'true' : 'false'}
-                    onClick=${() => setSelectedTaskId(t.id)}
-                  >
-                    <div className="wk-row-top">
-                      <span className="wk-row-title">${t.title}</span>
-                      <span className=${`wk-badge wk-badge--${taskStatusTone(t.status)}`}>${t.status}</span>
-                      <${TaskRejectionBadge} task=${t} />
-                      <${TaskStateAge} task=${t} />
-                    </div>
-                    <div className="wk-row-meta">
-                      <span className="mono">P${t.priority}</span>
-                      ${t.assignee ? html`<${KeeperBadge} id=${t.assignee} size="sm" />` : html`<span>미배정</span>`}
-                      ${t.goalId
-                        ? html`<span className="wk-badge wk-badge--info" title=${t.goalId}>Goal 연결됨</span>`
-                        : html`<span className="wk-badge wk-badge--idle">Unlinked</span>`}
-                    </div>
-                  </button>
-                `}
-              />
-            `}
+              <div className="wk-row-meta">
+                <span className="mono">P${t.priority}</span>
+                ${t.assignee ? html`<${KeeperBadge} id=${t.assignee} size="sm" />` : html`<span>미배정</span>`}
+                ${t.goalId
+                  ? html`<span className="wk-badge wk-badge--info" title=${t.goalId}>Goal 연결됨</span>`
+                  : html`<span className="wk-badge wk-badge--idle">Unlinked</span>`}
+              </div>
+            </button>
+          `}
+        />
     </div>
   `
 
-  const scheduleViewRow = scheduleDetailCurrent ? scheduleDetail?.request ?? selectedSchedule : selectedSchedule
-  const scheduleActions = scheduleViewRow && (canWriteSchedules || canPruneSchedules) && html`
-    <div className="wk-actions wk-schedule-actions">
-      ${canWriteSchedules && scheduleRowChanges(scheduleViewRow).cancel && html`
-        ${scheduleRowChanges(scheduleViewRow).edit && html`
-          <button type="button" className="btn-ghost"
-            disabled=${busyAction !== null || !schedulesCurrent || scheduleViewRow.scheduleInstanceId === null}
-            onClick=${() => openScheduleDialog({ kind: 'edit', row: scheduleViewRow })}>수정</button>
-        `}
-        <button type="button" className="btn-ghost wk-schedule-destructive"
-          disabled=${busyAction !== null || !schedulesCurrent || scheduleViewRow.scheduleInstanceId === null}
-          onClick=${() => openScheduleDialog({ kind: 'cancel', row: scheduleViewRow })}>예약 취소</button>
-      `}
-      ${canPruneSchedules && isTerminalSchedule(scheduleViewRow.status) && html`
-        <button type="button" className="btn-ghost wk-schedule-destructive"
-          disabled=${busyAction !== null || !schedulesCurrent || scheduleViewRow.scheduleInstanceId === null}
-          onClick=${() => openScheduleDialog({ kind: 'delete', row: scheduleViewRow })}>실행 기록 삭제</button>
-      `}
-    </div>
-  `
-  const detailPane = chip === 'schedules'
-    ? scheduleViewRow
-      ? html`
-          <div className="wk-detail-pad wk-schedule-detail">
-            ${feedback && html`<div className=${`wk-notice wk-notice--${feedback.kind}`} role="alert">${feedback.message}</div>`}
-            <${ScheduleOverview} row=${scheduleViewRow} detail=${scheduleDetailCurrent ? scheduleDetail : null} actions=${scheduleActions} />
-            ${(scheduleViewRow.message !== null || scheduleViewRow.action !== undefined) && html`
-              <button type="button" className="btn-ghost wk-schedule-payload-jump"
-                onClick=${() => {
-                  schedulePayloadRef.current?.focus({ preventScroll: true })
-                  schedulePayloadRef.current?.scrollIntoView({ block: 'start' })
-                }}>${scheduleViewRow.message !== null ? '예약 프롬프트로 이동' : '예약 Lane 작업으로 이동'}
-              </button>
-            `}
-            <div className="wk-schedule-content">
-              <div className="wk-schedule-history-region">
-                ${sourceAlert('회차 원장', scheduleDetailObs)}
-                ${scheduleDetailObs.kind === 'value' && scheduleDetailObs.stale && html`
-                  <p className="wk-notice wk-notice--info" role="status">회차 원장 · 마지막 확인 기록</p>
-                `}
-                ${detailInstance !== null && scheduleDetail === null && scheduleDetailObs.kind === 'loading'
-                  && html`<${InlineSpinner} label="회차 원장을 읽는 중" />`}
-                <${ScheduleRunHistory} key=${scheduleKey(scheduleViewRow)} row=${scheduleViewRow} detail=${scheduleDetail} />
-              </div>
-              <${SchedulePayload} row=${scheduleViewRow} panelRef=${schedulePayloadRef} />
-            </div>
-            ${!canWriteSchedules && html`<div className="wk-notice wk-notice--info" data-testid="schedule-mode-notice" role="status">${scheduleReadOnlyNotice(sharedReadOnly)}</div>`}
-          </div>
-        `
-      : null
-    : selectedTask
+  const detailPane =
+    selectedTask
       ? (() => {
           const linkCheck = checkTaskGoalLinkable(selectedTask)
           // Every control below changes the backlog, and none of them reaches
@@ -1743,23 +1281,15 @@ export function TasksTab(props: TasksTabProps) {
         : null
 
   return html`
-    ${isSchedulesView && scheduleDialog
-      && ((scheduleDialog.kind === 'delete' || scheduleDialog.kind === 'prune') ? canPruneSchedules : canWriteSchedules)
-      && html`
-      <${ScheduleActionDialog} dialog=${scheduleDialog} keepers=${[...keeperTargets].sort()}
-        defaultKeeper=${scheduleKeeper} busy=${busyAction !== null} error=${scheduleActionError}
-        onSubmit=${handleScheduleAction} onClose=${() => setScheduleDialog(null)} />
-    `}
     <${MasterDetail}
       splitId="work-tasks"
-      className=${isSchedulesView ? 'wk-schedule-split' : undefined}
       master=${masterPane}
       detail=${detailPane}
-      hasSelection=${chip === 'schedules' ? selectedSchedule !== null : selectedTask !== null || unlistedTaskId !== null}
-      selectionKey=${chip === 'schedules' ? selectedScheduleId : selectedTaskId}
+      hasSelection=${selectedTask !== null || unlistedTaskId !== null}
+      selectionKey=${selectedTaskId}
       linkedKey=${props.entityId ?? null}
-      masterLabel=${chip === 'schedules' ? '예약 목록' : 'Task 목록'}
-      detailLabel=${chip === 'schedules' ? '예약 상세' : 'Task 상세'}
+      masterLabel="Task 목록"
+      detailLabel="Task 상세"
       emptyDetail=${html`<div className="wk-detail-pad"><span className="dtable-absent">항목을 선택하세요.</span></div>`}
     />
   `

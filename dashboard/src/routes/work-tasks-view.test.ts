@@ -1,40 +1,49 @@
 import { describe, expect, it } from 'vitest'
-import { resolveRoute } from './router'
-import { routedScheduleScope, routedTaskFilter, scheduleHistoryRoute, tasksRouteForFilter } from './work-tasks-view'
+import { resolveRoute, routeAddress, ROUTE_MANIFEST, WORKSPACE_NAV } from './router'
+import { routedScheduleScope, routedTaskFilter, scheduleHistoryRoute, schedulesRoute, tasksRouteForFilter } from './work-tasks-view'
 
-describe('routes/work-tasks-view', () => {
-  it('builds the route that opens Work > Tasks on a filter', () => {
-    expect(tasksRouteForFilter('schedules')).toBe('/work/tasks?view=schedules')
-    expect(tasksRouteForFilter('rejected')).toBe('/work/tasks?view=rejected')
-  })
-
-  it('reads back the filter its own route names, through the router', () => {
-    for (const filter of ['schedules', 'rejected'] as const) {
-      const resolved = resolveRoute(tasksRouteForFilter(filter))
-      expect(resolved.path).toBe('/work/tasks')
-      expect(routedTaskFilter(resolved.query.view)).toBe(filter)
+describe('Work routes', () => {
+  it('opens Tasks and schedules independently from the Work tabs and the command palette', () => {
+    const tabs = WORKSPACE_NAV.find(item => item.id === 'work')!.subtabs
+    for (const subroute of ['tasks', 'schedules']) {
+      const tab = tabs.find(item => item.id === subroute)!
+      const command = ROUTE_MANIFEST.find(item => item.workspace === 'work' && item.subroute === subroute)!
+      expect(resolveRoute(tab.path)).toMatchObject({ workspace: 'work', subroute, access: 'member' })
+      expect(command.path).toBe(tab.path)
+    }
+    for (const keyword of ['schedule', '예약', '일정', 'cron']) {
+      const routes = ROUTE_MANIFEST.filter(item => item.workspace === 'work' && item.keywords.includes(keyword))
+      expect(routes.map(item => item.path)).toEqual(['/work/schedules'])
     }
   })
 
-  it('reads a view that names no routed filter, and a route with none, as no filter', () => {
-    expect(routedTaskFilter(undefined)).toBeNull()
-    expect(routedTaskFilter('')).toBeNull()
-    expect(routedTaskFilter('active')).toBeNull()
-    expect(routedTaskFilter('Rejected')).toBeNull()
-    expect(routedTaskFilter(resolveRoute('/work/tasks').query.view)).toBeNull()
+  it('keeps rejection links on Tasks', () => {
+    const route = resolveRoute(tasksRouteForFilter('rejected'))
+    expect(route.path).toBe('/work/tasks')
+    expect(routedTaskFilter(route.query.view)).toBe('rejected')
+    for (const view of [undefined, '', 'active', 'Rejected', 'schedules']) expect(routedTaskFilter(view)).toBeNull()
   })
 
-  it("builds the route that opens one Keeper's whole schedule history, and reads its scope back", () => {
-    expect(scheduleHistoryRoute('acme-clerk')).toBe('/work/tasks?view=schedules&keeper=acme-clerk&history=1')
-    // A name with the characters a query gives meaning to comes back as it went in.
-    const resolved = resolveRoute(scheduleHistoryRoute('acme clerk/ö&x=1'))
-    expect(resolved.path).toBe('/work/tasks')
-    expect(routedTaskFilter(resolved.query.view)).toBe('schedules')
-    expect(routedScheduleScope(resolved.query)).toEqual({ keeper: 'acme clerk/ö&x=1', activeOnly: false })
+  it('opens existing bookmarks on the schedule tab, retaining scope and dropping only the view selector', () => {
+    for (const address of ['#/work/tasks?view=schedules', '/tasks?view=schedules', '#/schedule', '/work/schedules']) {
+      const route = resolveRoute(address)
+      expect(routeAddress(route)).toBe('/work/schedules')
+      expect(routedScheduleScope(route.query)).toEqual({ keeper: '', activeOnly: true })
+    }
+    const old = resolveRoute('#/work/tasks?view=schedules&keeper=acme%2F2026&history=1')
+    expect(routeAddress(old)).toBe(scheduleHistoryRoute('acme/2026'))
+    expect(routedScheduleScope(old.query)).toEqual({ keeper: 'acme/2026', activeOnly: false })
+    expect(routedScheduleScope({ history: 'yes' }).activeOnly).toBe(true)
   })
 
-  it('reads a route that names no scope as the active schedules of every Keeper', () => {
-    expect(routedScheduleScope(resolveRoute(tasksRouteForFilter('schedules')).query)).toEqual({ keeper: '', activeOnly: true })
-    expect(routedScheduleScope({ history: 'yes' })).toEqual({ keeper: '', activeOnly: true })
+  it('round-trips scope, including reserved characters, and binds a notification to the instance', () => {
+    const keeper = 'acme clerk/ö&x=1'
+    for (const activeOnly of [true, false]) {
+      const scope = { keeper, activeOnly }
+      expect(routedScheduleScope(resolveRoute(schedulesRoute(scope)).query)).toEqual(scope)
+    }
+    const route = resolveRoute(scheduleHistoryRoute(keeper, { scheduleId: 'am / ?', scheduleInstanceId: 'one&two' }))
+    expect(route).toMatchObject({ subroute: 'schedules', entityId: 'am / ?', query: { keeper, history: '1', instance: 'one&two' } })
+    expect(scheduleHistoryRoute(null, { scheduleId: 'unknown', scheduleInstanceId: null })).toBe('/work/schedules?history=1')
   })
 })

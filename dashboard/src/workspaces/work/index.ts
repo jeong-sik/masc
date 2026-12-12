@@ -1,7 +1,7 @@
 /**
  * `2 Work` Workspace Entry (`dashboard/src/workspaces/work/index.ts`)
  *
- * L1 subroutes: `goals | tasks | inbox | candle`.
+ * L1 subroutes: `goals | tasks | schedules | inbox | candle`.
  */
 
 import { html } from '../../lib/html'
@@ -10,8 +10,6 @@ import { RelayEnvironmentProvider } from 'react-relay'
 import './work.css'
 import { sessionEpoch } from '../../core/auth'
 import { observerConnected } from '../../core/observer'
-import { currentRoute } from '../../routes/router'
-import { routedTaskFilter } from '../../routes/work-tasks-view'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { READ_LATE_AFTER_MS, useStayedTrue } from '../../core/late-read'
 import { WorkspaceLoading } from '../workspace-loading'
@@ -102,7 +100,7 @@ export function WorkWorkspace(props: WorkspaceViewProps) {
   // A fresh Observer handshake invalidates reads that preceded it. Choose one
   // owner for this visit. The tab still reads on mount when the stream is offline.
   const readsOwnedByWorkspace = useMemo(
-    () => tasksSelected && routedTaskFilter(currentRoute.peek().query.view) !== 'schedules' && observerConnected.peek(),
+    () => tasksSelected && observerConnected.peek(),
     [tasksSelected, epoch],
   )
   useWorkTaskSources(readsOwnedByWorkspace)
@@ -113,6 +111,7 @@ export function WorkWorkspace(props: WorkspaceViewProps) {
         ${activeTab === 'goals' ? html`<${GoalsTab} key=${epoch} ...${props} />` : html`
           <${Suspense} fallback=${null}>
             ${activeTab === 'tasks' && html`<${workTabs.tasks.Component} ...${props} readsOwnedByWorkspace=${readsOwnedByWorkspace} />`}
+            ${activeTab === 'schedules' && html`<${workTabs.schedules.Component} key=${epoch} ...${props} />`}
             ${activeTab === 'inbox' && html`<${workTabs.inbox.Component} ...${props} />`}
             ${activeTab === 'candle' && html`<${workTabs.candle.Component} ...${props} />`}
           <//>

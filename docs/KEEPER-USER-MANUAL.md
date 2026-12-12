@@ -1442,7 +1442,7 @@ message. A checkpoint keeps unfinished requests pending; completion
 acknowledges the requests admitted to that turn. An arrival preview alone
 does not acknowledge a request.
 
-Open **Work → Tasks → Schedules** in Dashboard. Select a Keeper, then choose
+Open **Work → 예약** (Schedules) in Dashboard. Select a Keeper, then choose
 the upcoming list or the retained ledger. The detail shows the saved prompt,
 next due time, last observation and most recent retained failure. Creation
 and edit times come from the schedule ledger. Older rows can have a recorded

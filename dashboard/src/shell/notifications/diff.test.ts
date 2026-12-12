@@ -216,6 +216,28 @@ describe('askSeed', () => {
 })
 
 describe('NotificationDiffer · schedules', () => {
+  it('primes historical attempts on the first partial sighting and remembers them across page gaps', () => {
+    const differ = new NotificationDiffer()
+    const seen = schedules([
+      scheduleRow({ last_wake: wake() }),
+      scheduleRow({ schedule_id: 'sched-2', last_wake: wake({ status: 'failed' }) }),
+    ])
+    expect(differ.ingestSchedules(seen, OBSERVED, false)).toEqual([])
+    expect(differ.ingestSchedules([], OBSERVED, false)).toEqual([])
+    expect(differ.ingestSchedules(seen, OBSERVED)).toEqual([])
+    expect(differ.ingestSchedules(seen, OBSERVED)).toEqual([])
+  })
+
+  it('forgets a replaced instance on a partial page without ending it or replaying the new history', () => {
+    const differ = new NotificationDiffer()
+    differ.ingestSchedules(schedules([scheduleRow({ schedule_instance_id: 'old' })]), OBSERVED)
+    const edited = schedules([scheduleRow({ schedule_instance_id: 'new', last_wake: wake() })])
+    expect(differ.ingestSchedules(edited, OBSERVED, false)).toEqual([])
+    expect(differ.ingestSchedules(edited, OBSERVED, false)).toEqual([])
+    expect(differ.ingestSchedules([], OBSERVED, false)).toEqual([])
+    expect(differ.ingestSchedules([], OBSERVED).map(seed => seed.id)).toEqual(['schedule:end:sched-1:new'])
+  })
+
   it('reports a delivered run once per attempt', () => {
     const differ = new NotificationDiffer()
     differ.ingestSchedules(schedules([scheduleRow()]), OBSERVED)
@@ -225,8 +247,8 @@ describe('NotificationDiffer · schedules', () => {
     expect(seeds[0]).toMatchObject({
       id: 'schedule:run:sched-1:att-1:delivered',
       kind: 'schedule',
-      title: '스케줄 실행 · sangsu',
-      href: '/work/tasks',
+      title: '예약 실행 · sangsu',
+      href: '/work/schedules?keeper=sangsu&history=1',
       at: Date.parse('2026-12-11T07:00:00.000Z'),
     })
     expect(seeds[0]?.body).toContain('매시 순찰 — 전달 성공 · 턴 확인 전')
@@ -254,7 +276,7 @@ describe('NotificationDiffer · schedules', () => {
     })
     const first = differ.ingestSchedules(schedules([failedDispatch]), OBSERVED)
     expect(first.map((seed) => seed.id)).toEqual(['schedule:run:sched-1:att-2:failed'])
-    expect(first[0]?.title).toBe('스케줄 실행 실패 · sangsu')
+    expect(first[0]?.title).toBe('예약 실행 실패 · sangsu')
 
     // A delivered attempt whose turn is observed failing afterwards is reported
     // once for the delivery and once for the failure.
@@ -290,7 +312,7 @@ describe('NotificationDiffer · schedules', () => {
     // Ended: absent, with no successor under its id.
     const seeds = differ.ingestSchedules(schedules([other]), OBSERVED)
     expect(seeds.map((seed) => seed.id)).toEqual(['schedule:end:sched-1:inst-2'])
-    expect(seeds[0]).toMatchObject({ kind: 'schedule', title: '스케줄 종료 · sangsu', href: '/work/tasks' })
+    expect(seeds[0]).toMatchObject({ kind: 'schedule', title: '예약 종료 · sangsu', href: '/work/schedules/sched-1?keeper=sangsu&history=1&instance=inst-2' })
     expect(seeds[0]?.body).toContain('활성 예약에서 빠졌습니다')
   })
 
@@ -299,6 +321,6 @@ describe('NotificationDiffer · schedules', () => {
     const lane = scheduleRow({ payload_keeper_name: null, payload_summary: 'lane 점검' })
     differ.ingestSchedules(schedules([lane]), OBSERVED)
     const seeds = differ.ingestSchedules(schedules([{ ...lane, last_wake: wake() }]), OBSERVED)
-    expect(seeds[0]?.title).toBe('스케줄 실행 · Lane')
+    expect(seeds[0]?.title).toBe('예약 실행 · Lane')
   })
 })

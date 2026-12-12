@@ -113,9 +113,11 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   'approval:resolved': ['approval', 'tool_approval', 'gate'],
   'approval:summary_updated': ['approval', 'tool_approval', 'gate'],
   pending_confirms_changed: ['goal', 'goals', 'approval'],
-  schedule_store_changed: ['schedules', 'task', 'tasks'],
-  scheduled_automation_changed: ['schedules', 'task', 'tasks'],
-  scheduled_automation: ['schedules', 'task', 'tasks'],
+  // A schedule change can accompany a backlog change. Only the latter
+  // invalidates the shared Task reads.
+  schedule_store_changed: ['schedules'],
+  scheduled_automation_changed: ['schedules'],
+  scheduled_automation: ['schedules'],
   goal_projection_changed: ['goal', 'goals', 'task', 'tasks', 'shell'],
   provider_standing: ['provider', 'quota', 'keeper', keeperRosterSources.listing],
   provider_usage: ['provider', 'quota'],
@@ -136,7 +138,6 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   tasks: ['task', 'tasks', 'shell'],
   goals: ['goal', 'goals', 'shell'],
   keepers: ['keeper', 'keeper_lifecycle', 'shell', keeperRosterSources.listing, keeperRosterSources.turns],
-  schedules: ['schedules', 'task', 'tasks'],
   // The server sends this observation for a standing change as well as for a
   // usage report or a config commit, so it reaches only the runtime document.
   // A usage report also arrives as the raw `provider_usage` dataset.
@@ -217,6 +218,9 @@ export function markViewSnapshot(): void {
 export function markStreamGap(reason: string): void {
   batch(() => {
     provenanceSignal.value = 'STREAM_GAP'
+    // A replay gap may skip changes to a cached schedule page or its history
+    // while every ledger reader is closed. Only mounted readers request data.
+    resourceCache.invalidateTopic('schedules')
     const listeners = getResyncListenersSnapshot()
     for (let i = 0; i < listeners.length; i++) {
       try { listeners[i]!(reason) } catch { /* isolate listener */ }

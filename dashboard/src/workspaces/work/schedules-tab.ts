@@ -1,0 +1,478 @@
+/** Work → 예약. The route owns the scope, the list owns its pagination. */
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { signal } from '@preact/signals-react'
+import { pruneSchedules } from '../../api/dashboard-schedule'
+import { InlineSpinner } from '../../components/common/inline-spinner'
+import { KeeperBadge } from '../../components/keeper-badge'
+import { MasterDetail } from '../../components/primitives/master-detail'
+import { RefreshButton } from '../../components/primitives/refresh-button'
+import { VirtualList } from '../../components/primitives/virtual-list'
+import {
+  authSession, canAccessAdmin, canAccessMemberWorkspace, canWriteWorkspaceContent,
+  isEpochCurrent, isSharedWorkspaceReadOnly, sessionEpoch,
+} from '../../core/auth'
+import { useLateRead } from '../../core/late-read'
+import { markViewSynced } from '../../core/observer'
+import { resourceCache, type FetchReason } from '../../core/resource-cache'
+import { apiGet } from '../../core/transport'
+import { html } from '../../lib/html'
+import { currentRoute } from '../../routes/router'
+import { routedScheduleScope, schedulesRoute, type ScheduleViewScope } from '../../routes/work-tasks-view'
+import type { WorkspaceViewProps } from '../types'
+import { ShellIcon } from '../../shell/icons'
+import { pushShellToast } from '../../shell/shell-state'
+import { ScheduleActionDialog, type ScheduleDialog } from './schedule-editor'
+import {
+  loadSchedulePage, schedulePageKey, scheduleReadTopics, SCHEDULE_READ_TTL_MS,
+} from './schedule-read'
+import { scheduleReadOnlyNotice, scheduleRowChanges, scheduleWriteNotice, writeSchedule } from './schedule-write'
+import {
+  decodeScheduleDetail, isTerminalSchedule, runStatus, scheduleDate, scheduleDetailPath,
+  scheduleKey, schedulePagePath, scheduleStatus,
+  type ScheduleDetail, type ScheduleProjection, type ScheduleRow,
+} from './schedule-observation'
+import {
+  ScheduleBadge, ScheduleClock, ScheduleOverview, SchedulePayload, ScheduleRunHistory, ScheduleScopeSummary,
+} from './schedule-view'
+import { renderWorkSyncPill, sourceAlert, useWorkRefresh } from './work-read'
+import './schedule.css'
+
+type Selection = Pick<ScheduleRow, 'scheduleId' | 'scheduleInstanceId'>
+
+// A write can settle after its dialog or the whole ledger has gone away.
+// Only the currently mounted ledger may decide which page and detail to read.
+const lateScheduleWrites = signal(0)
+
+function matches(row: Selection, selected: Selection): boolean {
+  return row.scheduleId === selected.scheduleId && row.scheduleInstanceId === selected.scheduleInstanceId
+}
+
+export function SchedulesTab({ onNavigate }: WorkspaceViewProps) {
+  const { entityId, query } = currentRoute.value
+  const scope = routedScheduleScope(query)
+  const link = entityId && query.instance ? { scheduleId: entityId, scheduleInstanceId: query.instance } : null
+  if (!link && (entityId !== undefined || query.instance !== undefined)) {
+    return html`
+      <div className="wk-detail-pad">
+        <p role="alert">이 링크로는 어떤 예약을 열지 확인할 수 없습니다.</p>
+        <button type="button" className="btn-ghost" onClick=${() => onNavigate(schedulesRoute(scope))}>예약 목록 열기</button>
+      </div>
+    `
+  }
+  return html`
+    <${ScheduleLedger} key=${JSON.stringify(scope)} scope=${scope} link=${link}
+      onNavigate=${onNavigate} />
+  `
+}
+
+function ScheduleLedger({ scope, link, onNavigate }: {
+  readonly scope: ScheduleViewScope
+  readonly link: Selection | null
+  readonly onNavigate: WorkspaceViewProps['onNavigate']
+}) {
+  const epoch = sessionEpoch.value
+  const lateWrite = lateScheduleWrites.value
+  const schedulePayloadRef = useRef<HTMLDivElement>(null)
+  const { activeOnly: schedulesActiveOnly, keeper: scheduleKeeper } = scope
+  const [scheduleCursors, setScheduleCursors] = useState<readonly (string | null)[]>([null])
+  const scheduleCursor = scheduleCursors.at(-1) ?? null
+  const scheduleUrl = schedulePagePath(schedulesActiveOnly, scheduleKeeper, scheduleCursor)
+  const scheduleCacheKey = schedulePageKey(scheduleUrl)
+  const scheduleObs = resourceCache.observe<ScheduleProjection>(scheduleCacheKey).value
+  const keeperTargets = new Set<string>()
+  for (const activeOnly of [true, false]) {
+    const rootKey = schedulePageKey(schedulePagePath(activeOnly, ''))
+    const root = resourceCache.observe<ScheduleProjection>(rootKey).value
+    if (root.kind === 'value' && root.data.state === 'available') {
+      for (const keeper of root.data.keeperTargets) keeperTargets.add(keeper)
+    }
+  }
+  if (scheduleKeeper) keeperTargets.add(scheduleKeeper)
+  const scheduleLate = useLateRead(scheduleObs)
+  const schedules = scheduleObs.kind === 'value' ? scheduleObs.data : null
+  const schedulesCurrent = scheduleObs.kind === 'value' && !scheduleObs.stale
+    && schedules?.state === 'available'
+
+  // An explicit pick with a known instance gets its own URL. A default row
+  // or a row without an instance stays local to this page.
+  const [localSelection, setLocalSelection] = useState<Selection | null>(null)
+  const selection = link ?? localSelection
+  const select = (next: Selection | null) => {
+    if (next?.scheduleInstanceId) {
+      onNavigate(schedulesRoute(scope, next))
+    } else {
+      setLocalSelection(next)
+      if (link) onNavigate(schedulesRoute(scope))
+    }
+  }
+  const [scheduleDialog, setScheduleDialog] = useState<ScheduleDialog | null>(null)
+  const [scheduleActionError, setScheduleActionError] = useState<string | null>(null)
+  const [busyAction, setBusyAction] = useState<string | null>(null)
+  const scheduleActionOwnerRef = useRef<{ readonly epoch: number; readonly action: string } | null>(null)
+
+  useLayoutEffect(() => {
+    setBusyAction(null)
+    setScheduleDialog(null)
+    setScheduleActionError(null)
+    // Release ownership during the route commit. A write can settle before
+    // passive effects run and must never navigate away from the new selection.
+    return () => {
+      scheduleActionOwnerRef.current = null
+    }
+  }, [link?.scheduleId, link?.scheduleInstanceId])
+
+  const session = authSession.value
+  const canReadMember = canAccessMemberWorkspace(session)
+  const sharedReadOnly = isSharedWorkspaceReadOnly(session)
+  const canWriteSchedules = canWriteWorkspaceContent(session)
+  const canPruneSchedules = canAccessAdmin(session)
+
+  const loadSchedules = useCallback(
+    (reason: FetchReason) => loadSchedulePage(scheduleUrl, reason),
+    [scheduleUrl],
+  )
+  useEffect(() => {
+    if (!canReadMember) return
+    void loadSchedules('mount')
+  }, [loadSchedules, epoch, canReadMember, lateWrite])
+  useEffect(() => {
+    if (schedulesCurrent) markViewSynced()
+  }, [scheduleObs, schedulesCurrent])
+
+  // The linked instance may be on a later page. A missing or replaced
+  // instance must never select the first row or another run with the same ID.
+  const rows = schedules?.state === 'available' ? schedules.rows : []
+  const selectedSchedule = selection ? rows.find(row => matches(row, selection)) ?? null : rows[0] ?? null
+  const target = selection ?? selectedSchedule
+  // A newly inserted first row must not take over the detail being read.
+  useEffect(() => {
+    if (!selection && schedulesCurrent && selectedSchedule) {
+      const { scheduleId, scheduleInstanceId } = selectedSchedule
+      setLocalSelection({ scheduleId, scheduleInstanceId })
+    }
+  }, [schedulesCurrent, selectedSchedule, selection])
+  const detailId = target?.scheduleId ?? null
+  const detailInstance = target?.scheduleInstanceId ?? null
+  const detailCacheKey = 'work:schedule-history:' + JSON.stringify([detailId, detailInstance])
+  const scheduleDetailObs = resourceCache.observeKeepingLastValue<ScheduleDetail>(detailCacheKey).value
+  const scheduleDetail = scheduleDetailObs.kind === 'value' ? scheduleDetailObs.data : null
+  const scheduleDetailCurrent = scheduleDetailObs.kind === 'value' && !scheduleDetailObs.stale && !scheduleDetailObs.refreshError
+  const loadScheduleDetail = useCallback((reason: FetchReason) => {
+    if (!canAccessMemberWorkspace(authSession.peek())) return
+    if (detailId === null || detailInstance === null) return
+    return resourceCache.fetch(
+      detailCacheKey,
+      signal => apiGet(scheduleDetailPath(detailId), {
+        signal, decode: raw => decodeScheduleDetail(raw, detailId, detailInstance),
+      }),
+      { ttlMs: SCHEDULE_READ_TTL_MS, topics: scheduleReadTopics, reason },
+    )
+  }, [detailCacheKey, detailId, detailInstance])
+  useEffect(() => {
+    if (!canReadMember) return
+    void loadScheduleDetail('mount')
+  }, [loadScheduleDetail, epoch, canReadMember, lateWrite])
+
+  useWorkRefresh(scheduleReadTopics, () => {
+    void loadSchedules('sse')
+    void loadScheduleDetail('sse')
+  })
+
+  const refresh = () => Promise.all([loadSchedules('manual'), loadScheduleDetail('manual')])
+  const hasCurrentTarget = (row: ScheduleRow, action: ScheduleDialog['kind']) => {
+    const detail = resourceCache.peek<ScheduleDetail>(detailCacheKey)
+    const page = resourceCache.peek<ScheduleProjection>(scheduleCacheKey)
+    if (detail?.kind !== 'value' || detail.stale || detail.refreshError || !matches(row, detail.data.request)
+      || page?.kind !== 'value' || page.stale || page.data.state !== 'available') return false
+    const latest = detail.data.request
+    if (action === 'delete') return isTerminalSchedule(latest.status)
+    return (action === 'edit' || action === 'cancel') && scheduleRowChanges(latest)[action]
+  }
+
+  const openScheduleDialog = (dialog: ScheduleDialog) => {
+    const current = authSession.peek()
+    const removesHistory = dialog.kind === 'delete' || dialog.kind === 'prune'
+    if (removesHistory ? !canAccessAdmin(current) : !canWriteWorkspaceContent(current)) return
+    setScheduleActionError(null)
+    setScheduleDialog(dialog)
+  }
+
+  const handleScheduleAction = async (args: Record<string, unknown>) => {
+    if (scheduleDialog === null || busyAction !== null || !isEpochCurrent(epoch)) return
+    const cur = authSession.peek()
+    const { kind } = scheduleDialog
+    const row = 'row' in scheduleDialog ? scheduleDialog.row : null
+    const instance = row?.scheduleInstanceId
+    const removesHistory = kind === 'delete' || kind === 'prune'
+    if (removesHistory ? !canAccessAdmin(cur) : !canWriteWorkspaceContent(cur)) return
+    if (row && !instance) return
+    if (row && !hasCurrentTarget(row, kind)) {
+      setScheduleActionError('예약 정보가 변경됐거나 갱신 중입니다. 목록에서 다시 확인해 주세요.')
+      return
+    }
+    const startEpoch = epoch
+    if (scheduleActionOwnerRef.current?.epoch === startEpoch) return
+    const action = 'schedule-' + kind
+    const owner = { epoch: startEpoch, action }
+    scheduleActionOwnerRef.current = owner
+    setBusyAction(action)
+    setScheduleActionError(null)
+    const ownsAction = () =>
+      scheduleActionOwnerRef.current === owner && isEpochCurrent(startEpoch)
+    let saved: Selection | null = null
+    try {
+      let message: string
+      if (removesHistory) {
+        const { pruned_count: count } = await pruneSchedules(row && instance
+          ? { scheduleId: row.scheduleId, instanceId: instance } : undefined)
+        if (kind === 'delete' && count !== 1) throw new Error('삭제된 예약이 없습니다. 현재 이력을 다시 확인하세요.')
+        message = count > 0 ? `완료된 예약 ${count}건을 정리했습니다.` : '정리할 완료된 예약이 없습니다.'
+      } else {
+        const written = await writeSchedule(kind, row, args)
+        if (!written.ok) throw new Error(written.error)
+        const id = written.value.scheduleId ?? row?.scheduleId
+        const instanceId = written.value.scheduleInstanceId
+        if (id && instanceId && kind !== 'cancel') saved = { scheduleId: id, scheduleInstanceId: instanceId }
+        message = scheduleWriteNotice(kind)
+      }
+      if (!ownsAction()) return
+      setScheduleDialog(null)
+      pushShellToast(message, 'success')
+    } catch (err) {
+      if (!ownsAction()) return
+      setScheduleActionError(err instanceof Error ? err.message : String(err))
+    } finally {
+      try {
+        if (isEpochCurrent(startEpoch)) resourceCache.invalidateTopic('schedules')
+        if (ownsAction()) {
+          if (saved) {
+            select(saved)
+            await loadSchedules('manual')
+          } else {
+            await refresh()
+          }
+        } else if (isEpochCurrent(startEpoch)) {
+          lateScheduleWrites.value += 1
+        }
+      } finally {
+        if (scheduleActionOwnerRef.current === owner) {
+          scheduleActionOwnerRef.current = null
+          setBusyAction((prev) => (prev === action ? null : prev))
+        }
+      }
+    }
+  }
+
+  const masterPane = html`
+    <div className="wk-pane-col">
+      <div className="wk-pane-head">
+        <h2 className="wk-pane-title"><${ShellIcon} name="layers" size=${17} />예약</h2>
+        <div className="wk-pane-status-slot">
+          ${renderWorkSyncPill([{ label: '예약 목록', observation: scheduleObs, late: scheduleLate }])}
+        </div>
+        <div className="wk-actions">
+          ${canWriteSchedules && html`<button type="button" className="btn-primary" disabled=${busyAction !== null} onClick=${() => openScheduleDialog({ kind: 'create' })}>+ 새 예약</button>`}
+          ${canPruneSchedules && html`
+            <button
+              type="button"
+              className="btn-ghost"
+              data-testid="prune-schedules-btn"
+              disabled=${busyAction !== null}
+              onClick=${() => openScheduleDialog({ kind: 'prune' })}
+            >
+              완료된 예약 정리
+            </button>
+          `}
+          <${RefreshButton} onRefresh=${refresh} />
+        </div>
+      </div>
+
+      <div className="wk-filter-bar">
+        <div className="wk-filter-row">
+          <div className="wk-chips wk-schedule-switch" role="group" aria-label="예약 범위 필터">
+            <button
+              type="button"
+              className="wk-chip"
+              aria-pressed=${schedulesActiveOnly}
+              onClick=${() => onNavigate(schedulesRoute({ ...scope, activeOnly: true }))}
+            >
+              활성만
+            </button>
+            <button
+              type="button"
+              className="wk-chip"
+              aria-pressed=${!schedulesActiveOnly}
+              onClick=${() => onNavigate(schedulesRoute({ ...scope, activeOnly: false }))}
+            >
+              전체 이력
+            </button>
+          </div>
+          <select
+            className="wk-select wk-schedule-keeper"
+            aria-label="예약 대상 Keeper"
+            value=${scheduleKeeper}
+            onChange=${(e: SyntheticEvent) => onNavigate(schedulesRoute({ ...scope, keeper: (e.currentTarget as HTMLSelectElement).value }))}
+          >
+            <option value="">모든 대상</option>
+            ${[...keeperTargets].sort().map(name => html`<option key=${name} value=${name}>${name}</option>`)}
+          </select>
+        </div>
+      </div>
+
+      ${sourceAlert('예약 목록', scheduleObs)}
+      ${schedules?.state === 'unavailable' && html`
+        <div className="wk-notice wk-notice--warn wk-inset" role="alert">예약 저장소 조회 불가 · ${schedules.reason}</div>
+      `}
+      ${schedules?.state === 'available' && html`
+        <${ScheduleScopeSummary} page=${schedules} />
+        ${schedules.truncated && html`
+          <div className="wk-notice wk-notice--warn wk-inset" role="note">
+            예약 목록이 표시 제한으로 일부만 표시됩니다 (${schedules.rows.length} / ${schedules.totalCount}건).
+          </div>
+        `}
+        <${VirtualList}
+          key=${scheduleUrl}
+          items=${schedules.rows}
+          estimateSize=${104}
+          height="100%"
+          ariaLabel="예약 자동화 목록"
+          keyboardNavigation=${true}
+          getItemKey=${scheduleKey}
+          empty=${schedulesCurrent
+            ? html`<div className="wk-detail-pad"><span className="dtable-absent">${schedules.totalCount > 0
+                ? '이 페이지에 표시할 예약이 없습니다. 이전 페이지를 확인해 주세요.'
+                : schedulesActiveOnly ? '활성 예약이 없습니다.' : '기록된 예약 이력이 없습니다.'}</span></div>`
+            : null}
+          renderItem=${(s: ScheduleRow, index: number) => {
+            const at = s.nextDueAt ?? s.dueAt
+            const day = scheduleDate(at)
+            const previous = schedules.rows[index - 1]
+            const previousDay = scheduleDate(previous?.nextDueAt ?? previous?.dueAt ?? null)
+            return html`
+            ${day && day !== previousDay && html`<div className="wk-schedule-day tnum">${day}</div>`}
+            <div className="wk-schedule-list-item">
+              <button
+                type="button"
+                className="wk-schedule-row"
+                aria-current=${selectedSchedule !== null && matches(s, selectedSchedule)}
+                onClick=${() => select({ scheduleId: s.scheduleId, scheduleInstanceId: s.scheduleInstanceId })}
+              >
+                <${ScheduleClock} at=${at} />
+                <span className="wk-schedule-row-body">
+                  <span className="wk-schedule-row-title" title=${s.summary ?? s.scheduleId}>${s.summary ?? s.scheduleId}</span>
+                  <span className="wk-schedule-row-meta">
+                    ${s.keeperName ? html`<${KeeperBadge} id=${s.keeperName} size="sm" />` : s.target}
+                    <${ScheduleBadge} label=${runStatus(s.lastWake, s.queueStatus)} />
+                  </span>
+                  ${s.recurrence && html`<span className="wk-schedule-recurrence" title=${s.recurrence}>${s.recurrence}</span>`}
+                </span>
+                <${ScheduleBadge} label=${scheduleStatus(s.status)} />
+              </button>
+            </div>
+          `}}
+        />
+      `}
+      ${(scheduleCursors.length > 1 || (schedules?.state === 'available' && schedules.nextCursor)) && html`
+        <nav className="wk-inset wk-schedule-pager" aria-label="예약 원장 페이지">
+          <button type="button" className="btn-ghost" disabled=${scheduleCursors.length < 2}
+            onClick=${() => {
+              select(null)
+              setScheduleCursors(scheduleCursors.slice(0, -1))
+            }}>이전 페이지</button>
+          <span>${scheduleCursors.length}쪽</span>
+          <button type="button" className="btn-ghost"
+            disabled=${!schedulesCurrent || schedules?.state !== 'available' || !schedules.nextCursor}
+            onClick=${() => {
+              if (schedules?.state === 'available' && schedules.nextCursor !== null) {
+                select(null)
+                setScheduleCursors([...scheduleCursors, schedules.nextCursor])
+              }
+            }}>다음 페이지</button>
+        </nav>
+      `}
+    </div>
+  `
+
+  const scheduleViewRow = scheduleDetail?.request ?? selectedSchedule
+  const actionsDisabled = busyAction !== null || !schedulesCurrent || !scheduleDetailCurrent || !detailInstance
+  const scheduleActions = scheduleViewRow && scheduleDetail && (canWriteSchedules || canPruneSchedules) && html`
+    <div className="wk-actions wk-schedule-actions">
+      ${canWriteSchedules && scheduleRowChanges(scheduleViewRow).cancel && html`
+        ${scheduleRowChanges(scheduleViewRow).edit && html`
+          <button type="button" className="btn-ghost"
+            disabled=${actionsDisabled}
+            onClick=${() => openScheduleDialog({ kind: 'edit', row: scheduleViewRow })}>수정</button>
+        `}
+        <button type="button" className="btn-ghost wk-schedule-destructive"
+          disabled=${actionsDisabled}
+          onClick=${() => openScheduleDialog({ kind: 'cancel', row: scheduleViewRow })}>예약 취소</button>
+      `}
+      ${canPruneSchedules && isTerminalSchedule(scheduleViewRow.status) && html`
+        <button type="button" className="btn-ghost wk-schedule-destructive"
+          disabled=${actionsDisabled}
+          onClick=${() => openScheduleDialog({ kind: 'delete', row: scheduleViewRow })}>실행 기록 삭제</button>
+      `}
+    </div>
+  `
+  const detailPane = scheduleViewRow
+    ? html`
+        <div className="wk-detail-pad wk-schedule-detail">
+          ${schedulesCurrent && !selectedSchedule && html`
+            <p className="wk-notice wk-notice--info" role="status">현재 목록에 없는 예약의 상세를 보고 있습니다.</p>
+          `}
+          <${ScheduleOverview} row=${scheduleViewRow} detail=${scheduleDetailCurrent ? scheduleDetail : null} actions=${scheduleActions} />
+          ${(scheduleViewRow.message !== null || scheduleViewRow.action !== undefined) && html`
+            <button type="button" className="btn-ghost wk-schedule-payload-jump"
+              onClick=${() => {
+                schedulePayloadRef.current?.focus({ preventScroll: true })
+                schedulePayloadRef.current?.scrollIntoView({ block: 'start' })
+              }}>${scheduleViewRow.message !== null ? '예약 프롬프트로 이동' : '예약 Lane 작업으로 이동'}
+            </button>
+          `}
+          <div className="wk-schedule-content">
+            <div className="wk-schedule-history-region">
+              ${sourceAlert('회차 원장', scheduleDetailObs)}
+              ${scheduleDetailObs.kind === 'value' && !scheduleDetailCurrent && html`
+                <p className="wk-notice wk-notice--info" role="status">
+                  마지막으로 확인한 예약입니다. ${scheduleDetailObs.refreshError?.message ?? '새 기록을 확인 중입니다.'}
+                </p>
+              `}
+              ${detailInstance !== null && scheduleDetail === null && scheduleDetailObs.kind === 'loading'
+                && html`<${InlineSpinner} label="회차 원장을 읽는 중" />`}
+              <${ScheduleRunHistory} key=${scheduleKey(scheduleViewRow)} row=${scheduleViewRow} detail=${scheduleDetail} />
+            </div>
+            <${SchedulePayload} row=${scheduleViewRow} panelRef=${schedulePayloadRef} />
+          </div>
+          ${!canWriteSchedules && html`<div className="wk-notice wk-notice--info" data-testid="schedule-mode-notice" role="status">${scheduleReadOnlyNotice(sharedReadOnly)}</div>`}
+        </div>
+      `
+    : selection && html`
+        <div className="wk-detail-pad">
+          ${sourceAlert('연결된 예약', scheduleDetailObs)}
+          ${detailInstance === null && html`<p role="alert">현재 페이지에서 이 예약을 확인할 수 없습니다.</p>`}
+          ${scheduleDetailObs.kind === 'loading' && html`<${InlineSpinner} label="연결된 예약을 읽는 중" />`}
+        </div>
+      `
+
+  return html`
+    ${scheduleDialog
+      && ((scheduleDialog.kind === 'delete' || scheduleDialog.kind === 'prune') ? canPruneSchedules : canWriteSchedules)
+      && html`
+      <${ScheduleActionDialog} dialog=${scheduleDialog} keepers=${[...keeperTargets].sort()}
+        defaultKeeper=${scheduleKeeper} busy=${busyAction !== null} error=${scheduleActionError}
+        onSubmit=${handleScheduleAction} onClose=${() => setScheduleDialog(null)} />
+    `}
+    <${MasterDetail}
+      splitId="work-schedules"
+      className="wk-schedule-split"
+      master=${masterPane}
+      detail=${detailPane}
+      hasSelection=${target !== null}
+      selectionKey=${detailInstance ?? detailId}
+      linkedKey=${link?.scheduleInstanceId ?? null}
+      masterLabel="예약 목록"
+      detailLabel="예약 상세"
+      emptyDetail=${html`<div className="wk-detail-pad"><span className="dtable-absent">항목을 선택하세요.</span></div>`}
+    />
+  `
+}

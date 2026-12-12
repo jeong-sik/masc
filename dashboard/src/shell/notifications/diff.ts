@@ -7,7 +7,8 @@
  *
  * - the first accepted snapshot only primes the baseline. What was already
  *   there when the page opened is history, not news, and is never replayed;
- * - a failed or partial read is not ingested, so a gap never reads as events;
+ * - a failed read leaves the baseline untouched. A partial schedule page
+ *   updates only the rows it actually observed.
  * - every seed id is derived from the source's own identity (post id + comment
  *   count, task id + verdict stamp, ask id, schedule key + attempt id), so
  *   re-observing the same event yields the same id and the store drops it.
@@ -19,6 +20,7 @@
  */
 
 import { ROUTE, entityPath } from '../../routes/paths'
+import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import type { BoardPostItem } from '../../workspaces/knowledge/types'
 import {
   runStatus,
@@ -86,7 +88,7 @@ interface ScheduleRunBaseline {
 
 interface ScheduleBaseline extends ScheduleRunBaseline {
   readonly scheduleId: string
-  readonly status: string | null
+  readonly scheduleInstanceId: string | null
   /** Display text kept for the row that later leaves the active page. */
   readonly summary: string | null
   readonly keeperName: string | null
@@ -231,77 +233,57 @@ export class NotificationDiffer {
     return settled
   }
 
-  ingestSchedules(rows: readonly ScheduleRow[], observedAt: number): ShellNotificationSeed[] {
+  ingestSchedules(rows: readonly ScheduleRow[], observedAt: number, complete = true): ShellNotificationSeed[] {
     const seeds: ShellNotificationSeed[] = []
     const next = new Map<string, ScheduleBaseline>()
-    const keyByScheduleId = new Map<string, string>()
+    const present = new Set<string>()
     for (const row of rows) {
       const key = scheduleKey(row)
-      keyByScheduleId.set(row.scheduleId, key)
-      const prev = this.schedules?.get(key) ?? null
+      present.add(row.scheduleId)
+      const prev = this.schedules?.get(key)
       const run = row.lastWake
       let base: ScheduleBaseline = {
         scheduleId: row.scheduleId,
-        status: typeof row.status === 'string' ? row.status : row.status?.kind === 'unknown' ? row.status.raw : null,
+        scheduleInstanceId: row.scheduleInstanceId,
         summary: row.summary,
         keeperName: row.keeperName,
         attemptId: prev?.attemptId ?? null,
         delivered: prev?.delivered ?? false,
         failed: prev?.failed ?? false,
       }
-      if (prev !== null && run !== null && run.attemptId !== null) {
+      if (run !== null && run.attemptId !== null) {
         const attemptId = run.attemptId
-        if (prev.attemptId !== attemptId) {
-          const failure = scheduleRunFailure(run)
-          const delivered = run.dispatchFinishedAt !== null && run.status === 'succeeded'
+        const seen = prev?.attemptId === attemptId ? prev : undefined
+        const failure = scheduleRunFailure(run)
+        const delivered = run.dispatchFinishedAt !== null && run.status === 'succeeded'
+        // A new instance can already have a settled attempt when it enters the page.
+        // Remember it silently, then report only transitions observed afterwards.
+        if (prev !== undefined && !seen?.failed) {
           if (failure !== null) {
             seeds.push({
               id: `schedule:run:${key}:${attemptId}:failed`,
               kind: 'schedule',
-              title: `스케줄 실행 실패 · ${scheduleWho(row)}`,
+              title: `예약 실행 실패 · ${scheduleWho(row)}`,
               body: `${clipNotificationText(scheduleTitle(row), 80)} — ${failure.label}${failure.reason ? `: ${clipNotificationText(failure.reason, 100)}` : ''}`,
               at: epochMs(failure.at ?? run.dispatchFinishedAt, observedAt),
-              href: ROUTE.workTasks,
+              href: scheduleHistoryRoute(row.keeperName, row),
             })
-            base = { ...base, attemptId, failed: true }
-          } else if (delivered) {
+          } else if (delivered && !seen?.delivered) {
             seeds.push({
               id: `schedule:run:${key}:${attemptId}:delivered`,
               kind: 'schedule',
-              title: `스케줄 실행 · ${scheduleWho(row)}`,
+              title: `예약 실행 · ${scheduleWho(row)}`,
               body: `${clipNotificationText(scheduleTitle(row), 80)} — ${runStatus(run, row.queueStatus)[0]}`,
               at: epochMs(run.dispatchFinishedAt, observedAt),
-              href: ROUTE.workTasks,
+              href: scheduleHistoryRoute(row.keeperName, row),
             })
-            base = { ...base, attemptId, delivered: true }
           }
-          // An attempt still in flight does not advance the baseline: the next
-          // read sees it again and reports it once it settles.
-        } else {
-          if (!prev.delivered && run.dispatchFinishedAt !== null && run.status === 'succeeded') {
-            seeds.push({
-              id: `schedule:run:${key}:${attemptId}:delivered`,
-              kind: 'schedule',
-              title: `스케줄 실행 · ${scheduleWho(row)}`,
-              body: `${clipNotificationText(scheduleTitle(row), 80)} — ${runStatus(run, row.queueStatus)[0]}`,
-              at: epochMs(run.dispatchFinishedAt, observedAt),
-              href: ROUTE.workTasks,
-            })
-            base = { ...base, delivered: true }
-          }
-          if (!prev.failed) {
-            const failure = scheduleRunFailure(run)
-            if (failure !== null) {
-              seeds.push({
-                id: `schedule:run:${key}:${attemptId}:failed`,
-                kind: 'schedule',
-                title: `스케줄 실행 실패 · ${scheduleWho(row)}`,
-                body: `${clipNotificationText(scheduleTitle(row), 80)} — ${failure.label}${failure.reason ? `: ${clipNotificationText(failure.reason, 100)}` : ''}`,
-                at: epochMs(failure.at ?? run.dispatchFinishedAt, observedAt),
-                href: ROUTE.workTasks,
-              })
-              base = { ...base, failed: true }
-            }
+        }
+        if (failure !== null || delivered) {
+          base = {
+            ...base, attemptId,
+            delivered: delivered || seen?.delivered === true,
+            failed: failure !== null || seen?.failed === true,
           }
         }
       }
@@ -309,17 +291,20 @@ export class NotificationDiffer {
     }
     if (this.schedules !== null) {
       for (const [key, prev] of this.schedules) {
-        if (next.has(key)) continue
-        // A replaced request shows up again under a new instance key: an edit,
-        // not an end.
-        if (keyByScheduleId.get(prev.scheduleId) !== undefined && keyByScheduleId.get(prev.scheduleId) !== key) continue
+        // Seeing the same schedule under a new instance retires the old baseline,
+        // even on a partial page. Only a complete page can prove an absence.
+        if (present.has(prev.scheduleId)) continue
+        if (!complete) {
+          next.set(key, prev)
+          continue
+        }
         seeds.push({
           id: `schedule:end:${prev.scheduleId}:${key}`,
           kind: 'schedule',
-          title: `스케줄 종료 · ${prev.keeperName?.trim() || 'Lane'}`,
+          title: `예약 종료 · ${prev.keeperName?.trim() || 'Lane'}`,
           body: `${clipNotificationText(prev.summary?.trim() || prev.scheduleId, 80)} — 활성 예약에서 빠졌습니다(완료·실패·만료·취소). 예약 화면에서 결과를 확인하세요.`,
           at: observedAt,
-          href: ROUTE.workTasks,
+          href: scheduleHistoryRoute(prev.keeperName, prev),
         })
       }
     }

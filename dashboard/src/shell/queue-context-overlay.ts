@@ -15,7 +15,6 @@ import { formatObserved, resourceCache } from '../core/resource-cache'
 import { apiGet } from '../core/transport'
 import { formatTimestampKo } from '../lib/format-time'
 import { navigate } from '../routes/router'
-import { tasksRouteForFilter } from '../routes/work-tasks-view'
 import {
   closeActiveOverlay,
   effectiveHitlSourceStatus,
@@ -542,9 +541,9 @@ export function QueueContextOverlayBody(): ReactElement {
                 <button
                   type="button"
                   className="btn-ghost"
-                  onClick=${() => { closeActiveOverlay(); navigate(tasksRouteForFilter('schedules')) }}
+                  onClick=${() => { closeActiveOverlay(); navigate(ROUTE.workSchedules) }}
                 >
-                  Open Schedules →
+                  예약 열기 →
                 </button>
               </header>
               ${schedulesLoading && !schedules && html`

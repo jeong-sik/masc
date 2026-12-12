@@ -319,8 +319,8 @@ describe('Keeper schedules card', () => {
     await waitFor(() => expect(pagesAsked()).toHaveLength(1))
 
     fireEvent.click(button(view.container, '전체 이력'))
-    expect(currentRoute.value.path).toBe('/work/tasks')
-    expect(currentRoute.value.query).toEqual({ view: 'schedules', keeper: KEEPER, history: '1' })
+    expect(currentRoute.value.path).toBe('/work/schedules')
+    expect(currentRoute.value.query).toEqual({ keeper: KEEPER, history: '1' })
   })
 
   it('says how many active schedules it does not list', async () => {

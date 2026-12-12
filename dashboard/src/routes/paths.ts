@@ -11,6 +11,7 @@ export const ROUTE = {
   pulse: '/observability/pulse',
   workGoals: '/work/goals',
   workTasks: '/work/tasks',
+  workSchedules: '/work/schedules',
   workInbox: '/work/inbox',
   workCandle: '/work/candle',
   knowledgeBoard: '/knowledge/board',

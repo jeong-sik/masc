@@ -54,7 +54,6 @@ export function orderTasksForChip(tasks: readonly TaskItem[], chip: TaskFilterCh
     case 'unlinked':
     case 'done':
     case 'cancelled':
-    case 'schedules':
       return tasks
   }
 }

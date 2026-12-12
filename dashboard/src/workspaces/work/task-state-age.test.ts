@@ -77,7 +77,7 @@ describe('workspaces/work task state age', () => {
       task('old', 'AwaitingVerification', isoBefore(HOUR_MS)),
     ]
     const ordered: readonly TaskFilterChip[] = ['active', 'rejected', 'awaiting_verify']
-    const untouched: readonly TaskFilterChip[] = ['all', 'todo', 'unlinked', 'done', 'cancelled', 'schedules']
+    const untouched: readonly TaskFilterChip[] = ['all', 'todo', 'unlinked', 'done', 'cancelled']
     for (const chip of ordered) expect(ids(orderTasksForChip(tasks, chip))).toEqual(['old', 'new'])
     for (const chip of untouched) expect(orderTasksForChip(tasks, chip)).toBe(tasks)
   })

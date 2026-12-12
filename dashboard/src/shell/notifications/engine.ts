@@ -54,7 +54,7 @@ export async function refreshNotifications(reason: FetchReason): Promise<void> {
         seeds.push(askSeed(row, null, observedAt))
       }
     }
-    if (schedules !== null) seeds.push(...differ.ingestSchedules(schedules, observedAt))
+    if (schedules !== null) seeds.push(...differ.ingestSchedules(schedules.rows, observedAt, schedules.complete))
     const fresh = addShellNotifications(seeds)
     // A push is for what arrived unseen; an event that landed while the panel
     // was on screen was already seen there.

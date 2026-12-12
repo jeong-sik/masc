@@ -432,7 +432,7 @@ let test_durable_obligation_and_atomic_discharge () = with_repo @@ fun ~sw _env 
   Patchbay_runtime.resolve_code_source ~config ~expected:current (Code_produced [proof]) |> runtime_ok;
   check int "stale retry cannot republish discharged evidence" 0 (List.length (rows ()))
 
-let test_board_settlement_while_code_is_parked () =
+let parked_board_inputs () =
   let module E = Patchbay_engine in
   let turn = Ids.Turn_ref.make ~trace_id:"parked-board" ~absolute_turn:1 in
   let witness digit : Board_work_ref.t =
@@ -451,6 +451,11 @@ let test_board_settlement_while_code_is_parked () =
     {source_event_id;observed_at=11.;required_task=Some 7;required_measurements=[];required_board;
      envelope={envelope with causes=[prior]};
      source={descriptor;status=Waiting_on_source [Source_unreadable "offline"]}} in
+  refused, accepted, other, row
+
+let test_board_settlement_while_code_is_parked () =
+  let module E = Patchbay_engine in
+  let refused, accepted, other, row = parked_board_inputs () in
   let reload state = E.state_to_yojson state |> E.state_of_yojson |> ok in
   let parked = row "parked" [refused;accepted] and unrelated = row "other" [other] in
   let state = E.park_code_source (E.park_code_source E.empty_state parked) unrelated |> reload in
@@ -463,13 +468,55 @@ let test_board_settlement_while_code_is_parked () =
   let state = E.resolve_board_witness state accepted ~confirmed:true |> reload in
   let root : Patchbay_signal.causal_root = {root_event_id=Board_work_ref.event_id accepted;
     revision_digest=accepted.revision; visits=[]} in
-  let envelope = {parked.envelope with causes=List.sort Stdlib.compare [root;prior]} in
+  let envelope = {parked.envelope with causes=List.sort Stdlib.compare (root :: parked.envelope.causes)} in
   check bool "a confirmation carries its root alongside earlier work" true
     (get state "parked" = {parked with required_board=[];envelope});
   check bool "same comment at another revision is still pending" true
     (get state "other" = unrelated && E.board_witnesses state = [other]);
   check bool "replaying a settlement cannot add a second root" true
     (E.resolve_board_witness state accepted ~confirmed:true == state)
+
+let test_code_proof_survives_board_settlement () = with_repo @@ fun ~sw:_ _env base_path ->
+  let module E = Patchbay_engine in
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:None);
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  Fs_compat.mkdir_p config_root;
+  let file = Patchbay_runtime.state_file_path ~config_root in
+  let read () = Yojson.Safe.from_file file |> E.state_of_yojson |> ok in
+  let save row =
+    let state = E.park_code_source E.empty_state row in
+    Fs_compat.save_file_atomic_strict file (Yojson.Safe.to_string (E.state_to_yojson state)) |> ok in
+  let refused, accepted, other, row = parked_board_inputs () in
+  let expected = row "tool" [refused;accepted;other] in
+  let apply result = Patchbay_runtime.resolve_code_source ~config ~expected result |> runtime_ok in
+  let proof : Patchbay_signal.causal_root =
+    {root_event_id="pull-7";revision_digest="observed-before-close";visits=[]} in
+  (* The provider read started with [expected]. Both Board decisions reach
+     the engine before that read can return its result. *)
+  let state = E.park_code_source E.empty_state expected in
+  let state = E.resolve_board_witness state refused ~confirmed:false in
+  let state = E.resolve_board_witness state accepted ~confirmed:true in
+  let current = E.find_code_source state ~source_event_id:"tool" |> Option.get in
+  let changed = {current with source={current.source with status=Waiting_on_source
+      [Source_unreadable "new observation"]}} in
+  save changed;
+  apply (Code_produced [proof]);
+  check bool "a new code status rejects stale proof" true (E.pending_code_sources (read ()) = [changed]);
+  let unrelated = {current with envelope={current.envelope with causes=[proof]}} in
+  save unrelated;
+  apply (Code_produced [proof]);
+  check bool "an unrelated edit to the causal roots rejects stale proof" true
+    (E.pending_code_sources (read ()) = [unrelated]);
+  save current;
+  apply (Code_unattestable [Baseline_unattestable "old failure"]);
+  check bool "stale failure cannot undo Board progress" true (E.pending_code_sources (read ()) = [current]);
+  apply (Code_produced [proof]);
+  let released = match E.first_source (read ()) with
+    | Some source -> source | None -> fail "discarded an in-window PR observation" in
+  check bool "unrelated work stays pending" true (released.required_board = [other]);
+  check bool "only confirmed Board work and actual code join the original input" true
+    (released.envelope.causes = Patchbay_signal.merge_causal_roots (proof :: current.envelope.causes))
 
 let test_recovered_idle_waits_for_the_same_commits_as_close () =
   with_repo @@ fun ~sw _env base_path ->
@@ -521,6 +568,7 @@ let () = Alcotest.run "Keeper code progress" ["outputs",[
   test_case "PR-only work reaches the carry and the active review cable" `Quick (test_subscribed_tool Pull_publication);
   test_case "recovered idle waits for the close Task and Board commits" `Quick test_recovered_idle_waits_for_the_same_commits_as_close;
   test_case "Board settlement preserves parked code obligations" `Quick test_board_settlement_while_code_is_parked;
+  test_case "in-flight PR proof survives only Board settlement" `Quick test_code_proof_survives_board_settlement;
   test_case "durable unknown and atomic recovery" `Quick test_durable_obligation_and_atomic_discharge;
   test_case "real commit-only output" `Quick test_real_commit;
   test_case "empty/amend/dirty is not committed output" `Quick test_no_content;

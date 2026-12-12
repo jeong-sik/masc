@@ -229,6 +229,37 @@ describe('DialogOverlay behavior', () => {
     expect(newClose).toHaveBeenCalledTimes(1)
   })
 
+  it('gives a portal mounted with its parent first focus and the first Escape', () => {
+    const outer = vi.fn()
+    const inner = vi.fn()
+    const primary = { current: null as HTMLButtonElement | null }
+    const dialogs = (preview: boolean) => html`
+      <${DialogOverlay} labelledBy="outer" onClose=${outer} initialFocusRef=${primary}>
+        <h2 id="outer">Outer</h2>
+        <button ref=${primary}>Preview</button>
+        ${preview && html`<${ChatPreviewModal} title="Diagram" onClose=${inner}>Image<//>`}
+      <//>
+    `
+    document.body.style.overflow = 'auto'
+    outsideButton.focus()
+    const view = render(dialogs(true), { container, baseElement: document.body })
+    const escape = () => document.activeElement!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    )
+    expect(document.activeElement).toBe(view.getByRole('button', { name: '닫기' }))
+    escape()
+    expect(inner).toHaveBeenCalledTimes(1)
+    expect(outer).not.toHaveBeenCalled()
+    view.rerender(dialogs(false))
+    expect(document.body.style.overflow).toBe('hidden')
+    expect(document.activeElement).toBe(primary.current)
+    escape()
+    expect(outer).toHaveBeenCalledTimes(1)
+    view.rerender(null)
+    expect(document.activeElement).toBe(outsideButton)
+    expect(document.body.style.overflow).toBe('auto')
+  })
+
   it('allows a control in a chat preview to handle Escape before the dialog', () => {
     const close = vi.fn()
     outsideButton.focus()

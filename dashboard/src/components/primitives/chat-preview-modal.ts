@@ -4,6 +4,18 @@ import { createPortal } from 'react-dom'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import { DialogOverlay } from '../common/dialog'
 
+export function previewTrigger(open: () => void) {
+  return {
+    'aria-haspopup': 'dialog' as const,
+    onKeyDown: preventRepeatedEnter,
+    onClick: (event: SyntheticEvent<HTMLButtonElement>) => {
+      // A pointer click does not focus buttons on every platform.
+      event.currentTarget.focus({ preventScroll: true })
+      open()
+    },
+  }
+}
+
 export function ChatPreviewModal({
   title,
   subtitle,

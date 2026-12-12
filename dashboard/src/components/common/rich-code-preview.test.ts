@@ -37,6 +37,18 @@ afterEach(() => {
   document.documentElement.removeAttribute('data-theme')
 })
 
+function exercisePreview(button: HTMLElement) {
+  expect(fireEvent.keyDown(button, { key: 'Enter' })).toBe(true)
+  fireEvent.click(button)
+  const close = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"] button[aria-label="닫기"]')!
+  expect(document.activeElement).toBe(close)
+  expect(fireEvent.keyDown(close, { key: 'Enter', repeat: true })).toBe(false)
+  fireEvent.click(close)
+  expect(document.activeElement).toBe(button)
+  expect(fireEvent.keyDown(button, { key: 'Enter', repeat: true })).toBe(false)
+  expect(fireEvent.keyDown(button, { key: 'Enter', repeat: true, isComposing: true })).toBe(true)
+}
+
 describe('AlphaTex score rendering, theme palette, profile switching, diagnostics, and synth fallback', () => {
   it('enforces minimum 560px render width when host clientWidth is 0 and resolves dark/light palettes', () => {
     const el = document.createElement('div')
@@ -80,10 +92,12 @@ describe('AlphaTex score rendering, theme palette, profile switching, diagnostic
     fireEvent.click(scoreBtn)
     expect(scoreBtn.getAttribute('aria-pressed')).toBe('true')
 
-    // Click zoom opens ChatPreviewModal
-    fireEvent.click(view.getByRole('button', { name: '악보 확대 보기' }))
-    expect(document.querySelector('[role="dialog"][aria-modal="true"]')).not.toBeNull()
-    fireEvent.click(document.querySelector('[role="dialog"] button[aria-label="닫기"]')!)
+    const zoom = view.getByRole('button', { name: '악보 확대 보기' })
+    exercisePreview(zoom)
+    scoreBtn.focus()
+    fireEvent.click(view.getByTestId('alphatex-score-svg'))
+    fireEvent.click(view.getByRole('button', { name: '닫기' }))
+    expect(document.activeElement).toBe(zoom)
 
     // Clicking Play in jsdom (no AudioContext) surfaces graceful inline notice instead of throwing
     fireEvent.click(view.getByRole('button', { name: '악보 재생' }))
@@ -233,10 +247,8 @@ describe('Pele 33-type diagram support & theme variables', () => {
       expect(decodedSvg).toContain('--pele-series-8:')
     }, { timeout: 10000 })
 
-    // Open lightbox
-    fireEvent.click(view.getByRole('button', { name: '다이어그램 확대 보기' }))
-    expect(document.querySelector('[role="dialog"][aria-modal="true"]')).not.toBeNull()
-    fireEvent.click(document.querySelector('[role="dialog"] button[aria-label="닫기"]')!)
+    exercisePreview(view.getByRole('button', { name: '다이어그램 확대 보기' }))
+    exercisePreview(view.getByRole('button', { name: '다이어그램 크게 보기' }))
 
     // Invalid syntax shows error card with source fallback
     cleanup()

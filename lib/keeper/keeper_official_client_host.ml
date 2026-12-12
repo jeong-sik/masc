@@ -417,7 +417,7 @@ type range_plan =
       }
 
 let carried_start_range_on_source
-      ~source_messages
+      ~openings
       ~keeper_name
       ~runtime_id
       ~carried_front_seed
@@ -426,10 +426,6 @@ let carried_start_range_on_source
       ~turn_start
       messages
   =
-  let openings =
-    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-      Runtime_model_input_tail_window.openings source_messages)
-  in
   let digest_at = Runtime_model_input_tail_window.opening_digest openings in
   let history_atom_count = Runtime_model_input_tail_window.openings_atom_count openings in
   let seed_read =
@@ -692,7 +688,11 @@ let carried_start_range_on_source
 
 let carried_start_range ~keeper_name ~runtime_id ~carried_front_seed
     ~librarian_front ~own_first_atom ~turn_start messages =
-  carried_start_range_on_source ~source_messages:messages ~keeper_name ~runtime_id
+  let openings =
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Runtime_model_input_tail_window.openings messages)
+  in
+  carried_start_range_on_source ~openings ~keeper_name ~runtime_id
     ~carried_front_seed ~librarian_front ~own_first_atom ~turn_start messages
 ;;
 
@@ -1015,8 +1015,8 @@ type selected_start_range =
 let start_range_projection ~input_source ?argument_projection
     ~capacity_bytes ~unbounded_capacity_bytes
     ~reserved_bytes ?on_model_input_window_observation ?carried_front_seed
-    ?librarian_front ?on_carried_front ~turn_start ~base_path ~keeper_name ~runtime_id
-    ~finish messages =
+    ?librarian_front ?on_carried_front ~turn_start ~first_message ~base_path ~keeper_name
+    ~runtime_id ~finish messages =
   let messages = Runtime_model_input_tail_window.for_compaction_replay messages in
   match input_source with
   | Keeper_request_source.Completion_review -> finish messages
@@ -1036,7 +1036,9 @@ let start_range_projection ~input_source ?argument_projection
   let plan = plan_arguments argument_projection ~measure_message_bytes messages in
   let source_messages = messages in
   let planned_messages = plan.messages in
-  let source_openings = Runtime_model_input_tail_window.openings source_messages in
+  let source_openings =
+    Runtime_model_input_tail_window.openings_from ~first_message source_messages
+  in
   let history_atom_count = Runtime_model_input_tail_window.openings_atom_count source_openings in
   let observe_window projection =
     Option.iter
@@ -1076,7 +1078,8 @@ let start_range_projection ~input_source ?argument_projection
     in
     let compose librarian_front =
       let carried =
-        carried_start_range_on_source ~source_messages ~keeper_name ~runtime_id ~carried_front_seed
+        carried_start_range_on_source ~openings:source_openings ~keeper_name ~runtime_id
+          ~carried_front_seed
           ~librarian_front ~own_first_atom ~turn_start messages
       in
       match capacity_cut with

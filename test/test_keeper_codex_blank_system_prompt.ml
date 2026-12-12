@@ -161,7 +161,7 @@ let with_direct_attempt ~base_path ~cli_path body =
                   ~accepts_image_input:(Runtime_agent.runtime_accepts_image_input ~runtime)
                   ~runtime_id:"codex.codex"
                   ~keeper_name:"codex-blank-prompt"
-                  ~turn_start:(Keeper_carried_front.Turn_boundary { end_atom = 0 })
+                  ~turn_start:(Keeper_carried_front.Turn_boundary { end_atom = 0 }) ~first_message:0
                   ~pre_tool_rejects:(ref [])
                   ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
                   ~goal:"Return the fixture marker"

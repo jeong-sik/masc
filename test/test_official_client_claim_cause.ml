@@ -26,7 +26,7 @@ let run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path =
         ~context_window:None
         ~configured_reasoning_effort:None
         ~accepts_image_input:false ~runtime_id ~keeper_name
-        ~turn_start:(Keeper_carried_front.Turn_boundary { end_atom = 0 })
+        ~turn_start:(Keeper_carried_front.Turn_boundary { end_atom = 0 }) ~first_message:0
         ~pre_tool_rejects:(ref []) ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path) ~goal:"synthetic claim probe"
         ~goal_blocks:None ~system_prompt:"Synthetic claim probe."
         ~tools:[] ~initial_messages:[] ~model_input_projection:None
@@ -41,7 +41,7 @@ let run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path =
     let outcome = Keeper_claude_code_runtime.run ~read_retained_media:None ~outbox_viewer:Keeper_client_tool_outbox.Unowned_only ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = keeper_name })
         ~autocompact_window:None
         ~configured_reasoning_effort:None
-        ~turn_start:(Masc.Keeper_carried_front.Turn_boundary { end_atom = 0 }) ~accepts_image_input:false ~runtime_id ~keeper_name
+        ~turn_start:(Masc.Keeper_carried_front.Turn_boundary { end_atom = 0 }) ~first_message:0 ~accepts_image_input:false ~runtime_id ~keeper_name
         ~pre_tool_rejects:(ref []) ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path) ~goal:"synthetic claim probe"
         ~goal_blocks:None ~system_prompt:"Synthetic claim probe."
         ~tools:[] ~initial_messages:[] ~model_input_projection:None
@@ -86,7 +86,7 @@ let run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path =
         ~configured_reasoning_effort:None
         ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = keeper_name })
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
-        ~turn_start:(Masc.Keeper_carried_front.Turn_boundary { end_atom = 0 })
+        ~turn_start:(Masc.Keeper_carried_front.Turn_boundary { end_atom = 0 }) ~first_message:0
         ~accepts_image_input:false
         ~runtime_id
         ~keeper_name

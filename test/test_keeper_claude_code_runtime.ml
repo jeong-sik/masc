@@ -3815,7 +3815,7 @@ let run_direct_attempt
                     ?argument_source ?librarian_front
                     ?on_memory_capacity_refusal
                     ?required_native_posture ?on_native_task_observation ?on_child_content_observation
-                    ~turn_start
+                    ~turn_start ~first_message:0
                     ~accepts_image_input:(Runtime_agent.runtime_accepts_image_input
                       ~runtime)
                     ~pre_tool_rejects:(ref [])

@@ -324,6 +324,10 @@ type try_provider_ctx =
   ; request_input : request_input
   ; turn_boundary : Keeper_carried_front.turn_start
   ; this_turn_start : int option
+  ; first_message : int
+        (* The message number of the history's first message in the list a
+           request is built from: 0 for a whole history, a tail's base. The
+           list only grows at its end during a turn. *)
   ; carried_front_after_refusal : unit -> Keeper_carried_front.seed option
   ; (* Where a front moved after a refusal is kept for the rest of the
        turn. The position is a fact about the history, not about the
@@ -2785,7 +2789,8 @@ let bounded_model_input_projection
        composed in that vocabulary and the wire's projection runs afterwards
        over the carried range alone ([request_view]). *)
     let history_openings =
-      offload_model_input_cpu (fun () -> Runtime_model_input_tail_window.openings messages)
+      offload_model_input_cpu (fun () ->
+        Runtime_model_input_tail_window.openings_from ~first_message:ctx.first_message messages)
     in
     let history_digest_at = Runtime_model_input_tail_window.opening_digest history_openings in
     if !(state.ledger_unread)

@@ -2509,6 +2509,7 @@ let run_without_lifecycle
       ~librarian_front
       ~on_carried_front
       ~turn_start
+      ~first_message
       ~pre_tool_rejects
       ~base_path
       ~goal
@@ -2769,9 +2770,12 @@ let run_without_lifecycle
         ~prefer_handoff
         messages
     in
-    (* The same list the host composes from, so atom positions agree. *)
+    (* The same list the host composes from, so atom positions agree. A
+       handoff list comes from the canonical turn store, not the checkpoint,
+       so its numbers start at 0 whatever the turn read. *)
+    let first_message = if prefer_handoff then 0 else first_message in
     let source_messages = Runtime_model_input_tail_window.for_compaction_replay hydrated in
-    let openings = Runtime_model_input_tail_window.openings source_messages in
+    let openings = Runtime_model_input_tail_window.openings_from ~first_message source_messages in
     let carried_front_seed =
       match Keeper_request_source.trace_id input_source with
       | None -> carried_front_seed
@@ -2815,6 +2819,7 @@ let run_without_lifecycle
         ?librarian_front
         ~on_carried_front
         ~turn_start
+        ~first_message
         ~base_path
         ~keeper_name
         ~runtime_id
@@ -4340,6 +4345,7 @@ let run
       ?librarian_front
       ?on_carried_front
       ~turn_start
+      ~first_message
       ?on_official_client_tool_boundary
       ?(on_official_client_result_handoff = fun ~invocation:_ ~content:_ -> ())
       ?on_native_tool_completion
@@ -4461,6 +4467,7 @@ let run
              ~librarian_front
              ~on_carried_front:(Some on_carried_front)
              ~turn_start
+             ~first_message
              ~pre_tool_rejects
              ~base_path
              ~goal

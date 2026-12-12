@@ -501,6 +501,9 @@ val run_named :
   ?tool_requirement:Keeper_required_tools.t ->
   ?required_native_posture:Runtime_native_tools.posture ->
   ?initial_messages:Agent_core.Types.message list ->
+  ?first_message:int ->
+  (* The message number of [initial_messages]' first message: 0, the
+     default, for a whole history, a checkpoint tail's base for a tail. *)
   ?argument_demotion_seed:Agent_core.Types.message list ->
   (* Raw pre-admission history; native continuations supply their retained
      initial seed. Absence leaves ToolUse inputs verbatim. *)

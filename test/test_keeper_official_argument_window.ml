@@ -80,7 +80,7 @@ let project ?argument_projection ?(capacity_bytes=max_int) ?carried_front_seed
     ~capacity_bytes ~unbounded_capacity_bytes:max_int ~reserved_bytes:0
     ?carried_front_seed ~librarian_front
     ?on_carried_front ?on_model_input_window_observation
-    ~turn_start ~base_path ~keeper_name:"official-arguments"
+    ~turn_start ~first_message:0 ~base_path ~keeper_name:"official-arguments"
     ~runtime_id:"official.sample"
     ~finish:Result.ok messages
   |> Result.map_error Agent_core.Error.to_string |> require
@@ -231,7 +231,7 @@ let test_finished_turn_results_leave_as_markers_from_the_floor () = with_base @@
       ?argument_projection
       ~capacity_bytes:max_int ~unbounded_capacity_bytes:max_int ~reserved_bytes:0
       ~librarian_front:progress
-      ~turn_start ~base_path:unregistered_base_path ~keeper_name:"official-results"
+      ~turn_start ~first_message:0 ~base_path:unregistered_base_path ~keeper_name:"official-results"
       ~runtime_id:"official.sample"
       ~finish:Result.ok history
     |> Result.map_error Agent_core.Error.to_string |> require in

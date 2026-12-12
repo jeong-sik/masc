@@ -32,11 +32,17 @@ let test_sha256_feeding () =
   check_hex "iterator" (sha256_hex (String.concat "" pieces))
     Agent_core_sha256.(to_hex (digesti_string (fun f -> List.iter f pieces)))
 
+(* Distinguish adjacent slices even though their length is a multiple of 256. *)
+let binary_input length =
+  String.init length (fun i ->
+    Char.chr (((i * 17) + (i / Agent_core_sha256.slice_bytes)) land 255))
+;;
+
 let test_sha256_slice_edges () =
   let n = Agent_core_sha256.slice_bytes in
   List.iter
     (fun length ->
-       let s = String.init length (fun i -> Char.chr (i land 0xff)) in
+       let s = binary_input length in
        let one_byte_feeds =
          let ctx = ref Agent_core_sha256.empty in
          String.iteri (fun i _ -> ctx := Agent_core_sha256.feed_string !ctx ~off:i ~len:1 s) s;
@@ -51,7 +57,7 @@ let test_sha256_slice_edges () =
 let test_sha256_bundle_ranges () =
   let module H = Agent_core_sha256 in
   let n = H.slice_bytes in
-  let bytes = String.init (3 * n + 37) (fun i -> Char.chr ((i * 17) land 255)) in
+  let bytes = binary_input (3 * n + 37) in
   let check ?off ?len () =
     let actual = H.digest_string ?off ?len bytes in
     let expected = H.get (H.feed_string H.empty ?off ?len bytes) in
@@ -63,6 +69,24 @@ let test_sha256_bundle_ranges () =
   check ~off:(String.length bytes) ();
   check ~off:13 ();
   check ~len:(n + 7) ()
+;;
+
+let test_sha256_domains () =
+  let module H = Agent_core_sha256 in
+  let bytes = binary_input (4 * H.slice_bytes) in
+  let hash off =
+    let expected = H.get (H.feed_string H.empty ~off bytes) in
+    let rec verify = function
+      | 0 -> true
+      | n -> H.equal expected (H.digest_string ~off bytes) && verify (n - 1)
+    in
+    verify 16
+  in
+  let worker = Domain.spawn (fun () -> hash 17) in
+  Gc.minor ();
+  let main = hash 3 in
+  let other = Domain.join worker in
+  Alcotest.(check bool) "concurrent ranges equal independent feeds" true (main && other)
 ;;
 
 let test_sha256_rejects_ranges () =
@@ -105,6 +129,7 @@ let () =
           Alcotest.test_case "feeding" `Quick test_sha256_feeding;
           Alcotest.test_case "slice edges" `Quick test_sha256_slice_edges;
           Alcotest.test_case "binary bundle ranges" `Quick test_sha256_bundle_ranges;
+          Alcotest.test_case "concurrent ranges" `Quick test_sha256_domains;
           Alcotest.test_case "invalid ranges" `Quick test_sha256_rejects_ranges;
           Alcotest.test_case "hex round trip" `Quick test_sha256_hex_round_trip ] );
       ("md5", [ Alcotest.test_case "test vectors" `Quick test_md5_vectors ]);

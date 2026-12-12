@@ -35,11 +35,18 @@ let feed_bytes ctx ?off ?len b =
 external system_digest : string -> int -> int -> int -> string option
   = "caml_masc_sha256_string"
 
-let digest_string ?off ?len s =
+let digest_with_system ?off ?len s =
   let off, len = string_range ?off ?len s in
   match system_digest s off len slice_bytes with
   | Some raw -> D.of_raw_string raw
   | None -> get (feed_range empty s off len)
+
+(* Probe once so platforms without a system implementation keep a direct
+   Digestif call. A later system failure still falls back for that range. *)
+let digest_string =
+  match system_digest "" 0 0 slice_bytes with
+  | None -> (fun ?off ?len s -> get (feed_string empty ?off ?len s))
+  | Some _ -> digest_with_system
 
 let digesti_string iter =
   let ctx = ref empty in

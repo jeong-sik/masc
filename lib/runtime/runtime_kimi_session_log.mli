@@ -83,9 +83,23 @@ type mark
 val mark : root -> session_id:string -> (mark, error) result
 
 (** Before the next [session/prompt], mark the current end of the same file
-    for the prompt's result. Preserve the offset for uncounted compactions.
+    for the prompt's result. Preserve the offset for uncounted compactions
+    and any submission still missing a start. Unclosed starts remain
+    outstanding even after an intervening numbered prompt has ended.
     A [turn.ended] without a new [turn.prompt] cannot settle this prompt. *)
 val mark_next_prompt : mark -> (mark, error) result
+
+(** Associate this mark with one outgoing ACP submission. Pass [Some text]
+    only for a single text block. The mark holds a digest, never the body.
+    Call after {!mark} or {!mark_next_prompt}, before sending the RPC.
+    Indistinguishable starts after this mark cannot establish a result
+    even if both eventually end. A start with an incomparable input may
+    leave an unidentified submission pending across later calls. *)
+val expect_prompt : mark -> text:string option -> mark
+
+(** False when further records cannot settle this submission. In
+    particular, overlapping unnumbered starts need no extra polling. *)
+val can_still_end : mark -> bool
 
 (** Only the named, non-retryable quota error on a provider 429 establishes
     that the plan is spent. The host supplies no reset in these fields. *)
@@ -126,11 +140,20 @@ type prompt_record =
       (** The [turn.ended] record of the last prompt that started after the
           mark ([turn.prompt]). A numbered start accepts only the same
           [turnId] and [agentId]. An unrelated end leaves that start pending.
-          Older unnumbered starts retain the ordered-record behavior. *)
+          A matching numbered end takes precedence over an unnumbered
+          start in the same agent. A missing agent ID cannot distinguish
+          overlapping starts or establish a match to a named agent.
+          An unnumbered start overlapping any other start of that agent
+          cannot establish a result. *)
   }
 
 (** [read_prompt mark] reads the records written after [mark] and returns
-    what they say about the prompt, with the mark the next read starts from:
+    what they say about the prompt. At the first new start it also checks
+    the prefix for unclosed turns, without counting old events. A malformed
+    prefix or one larger than the slice limit leaves unnumbered results
+    unassigned. Valid starts on either side of a malformed history row
+    still count towards duplicate keys. Keep the returned mark for the
+    next read. Its offset is
     the end of the last whole record read. A prompt still waiting for its
     ending continues across reads from that mark. A different opened file returns
     {!Record_replaced}. Only records ending in a newline

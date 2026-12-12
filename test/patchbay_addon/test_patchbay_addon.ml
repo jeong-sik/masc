@@ -741,7 +741,7 @@ let test_completion_keeps_its_selected_input () =
   let module C = Patchbay_causes in
   with_temp_masc_dir (fun masc_dir ->
     let request_id = request_id_of_char '8' in
-    let visit cable recipient : C.cable_visit = {patch_id="p-chain";cable_id=cable;recipient} in
+    let visit cable recipient : C.cable_visit = {patch_id="p-chain";cable_id=cable;recipient=Keeper_visit recipient} in
     let common = visit "return" "worker" and first_only = visit "other" "reader" in
     let root id visits : C.causal_root = {root_event_id=id;revision_digest="revision";visits} in
     let parents = [root "a" [first_only]; root "a" [common]; root "b" [common]] in

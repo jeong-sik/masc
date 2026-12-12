@@ -3,7 +3,8 @@
 module Revision = Revision
 module Action = Shared_types.Task_action
 
-type cable_visit = Patchbay_causes.cable_visit = { patch_id : string; cable_id : string; recipient : string }
+type visit_recipient = Patchbay_causes.visit_recipient = Keeper_visit of string | Stall_visit of string
+type cable_visit = Patchbay_causes.cable_visit = { patch_id : string; cable_id : string; recipient : visit_recipient }
 type causal_root = Patchbay_causes.causal_root = { root_event_id : string; revision_digest : string; visits : cable_visit list }
 val roots_to_yojson : causal_root list -> Yojson.Safe.t
 val roots_of_yojson : Yojson.Safe.t -> (causal_root list, string) result

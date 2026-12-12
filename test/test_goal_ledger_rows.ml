@@ -555,7 +555,7 @@ let test_measurement_retains_the_original_turn () = with_workspace (fun config -
   let ref_for n = Ids.Turn_ref.make ~trace_id:"observer-measurement" ~absolute_turn:n in
   let current = ref (ref_for 3) in
   let root : Patchbay_causes.causal_root = { root_event_id="first-input";revision_digest="input-v2";
-    visits=[{patch_id="review"; cable_id="request";recipient="observer"}] } in
+    visits=[{patch_id="review"; cable_id="request";recipient=Keeper_visit "observer"}] } in
   Goal_measurement.set_turn_capture (fun ~keeper ->
     if String.equal keeper "observer" then Some {Goal_event_row.keeper;turn= !current;prior_roots=[root]}
     else None);

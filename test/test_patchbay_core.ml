@@ -1989,6 +1989,64 @@ to = "keeper:a.in.inbox"
   Alcotest.(check (list string)) "a new committed revision crosses the same cable"
     [] (feedback_stalls forwarded)
 
+(* A report may use a real asynchronous receiver. Its answer is new
+   evidence but cannot announce the very same stall back to that receiver. *)
+let test_stall_feedback_through_fusion () =
+  let module E = Patchbay_engine in
+  let module S = Patchbay_signal in
+  let patch = must_parse_patch ~id:"feedback" {|[patch]
+name="Degraded result and its stall report"
+operator_authority=true
+[[cables]]
+id="return"
+from="fusion:review.out.degraded"
+to="keeper:worker.in.inbox"
+wake="now"
+exclude_actor=false
+[[cables]]
+id="report"
+from="keeper:worker.out.stalled"
+to="fusion:review.in.deliberate"
+[[cables]]
+id="watch"
+from="keeper:worker.out.stalled"
+to="keeper:monitor.in.inbox"
+wake="carry"
+|} in
+  let step = E.step_trigger ~patches:[patch] ~rosters:[] ~eval_gate:(fun _ -> true)
+    ~owner_of_subject:(fun ~subject_key:_ -> None) in
+  let degraded id parents =
+    let event_id = "terminal-" ^ id in
+    let revision_digest = "evidence-" ^ id in
+    Patchbay_producer.envelope (Fusion_finished {
+      event_id; preset=must_id "review"; result=Fusion_degraded;
+      output_ref={kind=Fusion_run_ref;id;revision_digest};
+      subject_key="worker";subject_ref=None;
+      causes=S.derived_output_causes ~parents ~event_id ~revision_digest }) in
+  let st, initial = step E.empty_state (degraded "initial" []) in
+  let parents = admitted_wake "worker" initial in
+  let st, held = step st (degraded "after-close" parents) in
+  Alcotest.(check (list string)) "the monitor receives one report" ["monitor"] (woke_keepers held);
+  let report = match List.filter_map (function
+    | E.Trigger_fusion_deliberate {envelope;_} -> Some envelope
+    | _ -> None) held with
+    | [event] -> event
+    | _ -> Alcotest.fail "the report must reach its Fusion receiver once" in
+  let read = function Ok v -> v | Error reason -> Alcotest.fail reason in
+  let st = E.state_of_yojson (E.state_to_yojson st) |> read in
+  let predecessors = E.causal_roots_of_yojson (E.causal_roots_to_yojson report.causes) |> read in
+  let reply = degraded "answer-to-report" predecessors in
+  let st, stopped = step st reply in
+  Alcotest.(check int) "a new receipt cannot reopen the same report" 0 (List.length stopped);
+  let changed = Patchbay_producer.envelope (Task_moved {
+      event_id="new-task";task_id="task-b";move=Submitted;goal_ids=[];
+      revision_digest="new-revision"; actor=Some "worker"}) in
+  let st, independent = step st (degraded "productive" (reply.causes @ E.roots_of_event changed)) in
+  let parents = admitted_wake "worker" independent in
+  let _, held_again = step st (degraded "another-close" parents) in
+  Alcotest.(check (list string)) "a different input is allowed its own stall" ["keeper:worker"]
+    (feedback_stalls held_again)
+
 let test_code_publications_reserve_each_real_recipient () =
   let module E = Patchbay_engine in
   let patch = must_parse_patch ~id:"code-output" {|
@@ -5532,6 +5590,8 @@ let () =
             test_engine_sample_and_hold;
           Alcotest.test_case "A1 direct wake terminates and productive revision passes" `Quick
             test_causal_direct_loop;
+          Alcotest.test_case "an answer to a stalled report cannot keep Fusion running" `Quick
+            test_stall_feedback_through_fusion;
           Alcotest.test_case "code output survives between tool and close across receiver acknowledgement" `Quick
             test_code_publications_reserve_each_real_recipient;
           Alcotest.test_case "A2 common tool cannot alternate historical work" `Quick

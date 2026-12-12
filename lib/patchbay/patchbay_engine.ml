@@ -57,7 +57,7 @@ let admitted_causes ~keeper_name ~active (receipt : wake_receipt) =
   if not active then roots else
     let visits = List.map (fun cable ->
         { Patchbay_signal.patch_id = cable.ref_patch_id;
-          cable_id = cable.ref_cable_id; recipient = keeper_name })
+          cable_id = cable.ref_cable_id; recipient = Keeper_visit keeper_name })
         (receipt.primary :: receipt.active_via) in
     List.map (fun (root : Patchbay_signal.causal_root) ->
         { root with visits = List.sort_uniq Stdlib.compare (root.visits @ visits) }) roots
@@ -1052,7 +1052,7 @@ let dispatch_one_in_group st ~patch_id ~gid ~eligible
       in
       (st2, Enqueued_group_inbox item)
 
-(* Only a wake admitted through a cable adds a visit. Identity and content
+(* Both admission and the causal return of a stall are traversals. Identity and content
    come from the producer. Neither the current actor nor a new turn id can
    refresh a returning root. *)
 module Root_revision = Set.Make (struct
@@ -1063,9 +1063,7 @@ end)
 let identity_of_root (root : Patchbay_signal.causal_root) =
   root.root_event_id, root.revision_digest
 
-let all_roots_returned ~patch_id ~cable_id ~recipient
-    (env : Patchbay_signal.trigger_envelope) =
-  let visit = { Patchbay_signal.patch_id; cable_id; recipient } in
+let all_roots_visited visit (env : Patchbay_signal.trigger_envelope) =
   let all, reached =
     List.fold_left (fun (all, reached) root ->
         let id = identity_of_root root in
@@ -1074,6 +1072,9 @@ let all_roots_returned ~patch_id ~cable_id ~recipient
       (Root_revision.empty, Root_revision.empty) env.causes
   in
   not (Root_revision.is_empty all) && Root_revision.subset all reached
+
+let all_roots_returned ~patch_id ~cable_id ~recipient =
+  all_roots_visited { Patchbay_signal.patch_id; cable_id; recipient = Keeper_visit recipient }
 
 (* The sample, its stall announcement and the next dispatch must address the
    same input. A new upstream turn can carry an unchanged Add-on or Fusion
@@ -1113,13 +1114,21 @@ let stall_key ~patch_id ~cable_id scope env =
   in
   patch_id, cable_id, Yojson.Safe.to_string channel
 
-let announce_stall st ~patch_id ~cable_id ~scope ~source env =
+let announce_stall st ~patch_id ~cable_id ~scope ~target ~source env =
   let value = hold_value scope env in
   let key = stall_key ~patch_id ~cable_id scope env in
-  if Scoped_map.find_opt key st.stall_announcements = Some value then st, None
+  (* A Fusion or Add-on result can carry a fresh evidence ID while
+     answering this very stall. Its causes inherit the traversal. A
+     newly committed input has no such visit and can ring again. *)
+  let visit = { Patchbay_signal.patch_id; cable_id;
+                recipient = Stall_visit (Patchbay_first_class.module_addr_to_string target) } in
+  if all_roots_visited visit env || Scoped_map.find_opt key st.stall_announcements = Some value
+  then st, None
   else
     let id = Yojson.Safe.to_string (`List [`String patch_id; `String cable_id; `String value]) in
-    let stalled = { env with Patchbay_signal.causes = roots_of_event env;
+    let causes = List.map (fun (root : Patchbay_signal.causal_root) ->
+      {root with visits = List.sort_uniq Stdlib.compare (visit :: root.visits)}) (roots_of_event env) in
+    let stalled = { env with Patchbay_signal.causes;
         event_id = "stalled-" ^ Agent_core_sha256.(digest_string id |> to_hex);
         source; fact = Patchbay_signal.Patch_stalled } in
     let st = inherit_inputs st ~from:[env] stalled in
@@ -1411,7 +1420,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
     let source = match wake_target_kind target with
       | Patchbay_wake_laws.Turn_bearing -> target
       | Patchbay_wake_laws.Turnless -> stall_source in
-    match announce_stall st ~patch_id ~cable_id:cable.id ~scope:(hold_scope cable env) ~source env with
+    match announce_stall st ~patch_id ~cable_id:cable.id ~scope:(hold_scope cable env) ~target ~source env with
     | next, None -> next, []
     | next, Some stalled ->
         Hashtbl.replace derived_subjects stalled.event_id (subject_of_event env);
@@ -2009,7 +2018,7 @@ let reconcile_group_inboxes ~observed ~rosters ~unreadable_members ?idle_group ~
         let source = Patchbay_first_class.Mod_group gid in
         let next = List.fold_left (fun acc (item : group_inbox_item) ->
             match announce_stall acc ~patch_id:item.patch_id ~cable_id:item.cable_id
-                    ~scope:(Active_roots source) ~source item.envelope with
+                    ~scope:(Active_roots source) ~target:source ~source item.envelope with
             | updated, None -> updated
             | updated, Some stalled -> enqueue_source updated ~now ~owner:Owner_in_backlog stalled)
           { next with group_inboxes } exhausted in

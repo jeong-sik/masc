@@ -51,6 +51,9 @@ val models_metrics_stream_path : string
     the chart's snapshot. *)
 val runtime_metrics_path : string
 val tool_series_path : bucket:[ `Hour | `Day ] -> since_hours:int -> string
+(** [GET /graphql] path of [Query.toolSeries]: every tool, the clock at offset 0,
+    a span under one hour read as one. The filtered read below keeps the REST
+    path. *)
 val tool_series_filtered_path :
   bucket:[ `Hour | `Day ] -> since_hours:int -> ?tool:string -> unit -> string
 val dashboard_tools_path : ?keeper:string -> unit -> string
@@ -699,6 +702,15 @@ type tool_series = {
 }
 
 val decode_tool_series : Yojson.Safe.t -> (tool_series, string) result
+(** Decode the REST series body, which the filtered read and the series stream
+    answer. *)
+
+val decode_tool_series_chart :
+  bucket_width:[ `Hour | `Day ] -> Yojson.Safe.t -> (tool_series, string) result
+(** Decode the answer of {!tool_series_path}. The answer names neither the
+    bucket width nor the clock offset, so the width is the one asked for and
+    the offset is 0. A bucket that counts a call without a p95, or more failed
+    or deferred calls than calls, is an error, as in the REST body. *)
 
 type tool_summary = {
   name : string;

@@ -2180,11 +2180,11 @@ let rec execute_get t ~epoch req =
                    ~decode:Wire_runtime.decode_fusion_runs_snapshot)
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_tool_series _ ->
+        | Cmd.Get_tool_series { bucket; since_hours = _ } ->
             let reply =
               Msg.Reply_tool_series
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_tool_series)
+                   ~decode:(Wire_runtime.decode_tool_series_chart ~bucket_width:bucket))
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_tool_series_filtered { since_hours; tool; _ } ->

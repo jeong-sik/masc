@@ -1,0 +1,42 @@
+(* TUI read model for GraphQL [Query.toolSeries].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [tool_series_graphql_query.ml] and
+   [tool_series_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~bucket ~since_hours].
+
+   The answer carries neither the bucket width nor the clock offset: the
+   reader asked for the width and the server reads at offset 0, so the TUI
+   fills both from its request. [p95_ms] is null in a bucket where nothing
+   ran. *)
+
+type tool_series_width = [
+  | Width_hour <json name="HOUR">
+  | Width_day <json name="DAY">
+] <ocaml repr="classic">
+
+type bucket = {
+  start : float;
+  call_count <json name="callCount"> : int;
+  failure_count <json name="failureCount"> : int;
+  deferred_count <json name="deferredCount"> : int;
+  p95_ms <json name="p95Ms"> : float nullable;
+}
+
+type series = {
+  generated_at <json name="generatedAt"> : float;
+  buckets : bucket list;
+}
+
+type query_variables = {
+  bucket : tool_series_width;
+  since_hours <json name="sinceHours"> : int;
+}
+
+type query_root = {
+  tool_series <json name="toolSeries"> : series;
+}

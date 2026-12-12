@@ -13,6 +13,8 @@ import { StructuredPayloadView } from '../../components/primitives/structured-pa
 import { authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import { prettyFormatPayload, toolResultMarkdownPreview } from './chat-blocks'
+import { connectorResult } from './connector-results'
+import { ConnectorResultCards } from './connector-result-cards'
 import { fetchKeeperToolResultApi, recordedToolOutcomeTone } from './keepers-api'
 import {
   TOOL_RESULT_MAX_PAGES_PER_BURST,
@@ -217,6 +219,10 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
   const progressText = formatToolResultProgress(resultState ?? undefined)
   const previewTruncated = isPreviewTruncated(entry)
   const completeOutput = hydratedLoaded ? resultState.eof && !resultState.isBinary : !previewTruncated
+  const allowCards = canInspectResult && entry.record_kind === 'tool_call' && outcomeTone === 'ok'
+    && completeOutput && (!executionId || hydratedLoaded)
+  const cards = useMemo(() => allowCards ? connectorResult(entry.tool, effectiveOutput) : null,
+    [allowCards, entry.tool, effectiveOutput])
   const markdown = completeOutput ? toolResultMarkdownPreview(effectiveOutput) : null
   const rawOutput = html`
     <${StructuredPayloadView}
@@ -378,7 +384,13 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
           </div>
         `}
 
-        ${effectiveOutput
+        ${cards ? html`
+          <${ConnectorResultCards} result=${cards} />
+          <details className="connector-original">
+            <summary>결과 원문</summary>
+            ${rawOutput}
+          </details>
+        ` : effectiveOutput
           ? markdown === null ? rawOutput : html`
               <${MarkdownContent} text=${markdown} />
               <details open=${outputExpanded || undefined}>

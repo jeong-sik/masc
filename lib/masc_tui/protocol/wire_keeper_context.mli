@@ -303,6 +303,34 @@ type tool_file_target = {
   lines : (int * int) option;  (** Touched lines, 1-based inclusive. *)
 }
 
+(** How a recorded call ended: its execution disposition when the record has
+    one, its wire outcome otherwise. The server decides; the TUI does not
+    classify a string. [Unsettled] is a record with no outcome yet and
+    [Malformed] one whose outcome the server could not read. *)
+type tool_call_outcome =
+  | Succeeded
+  | Deferred
+  | Failed
+  | Unsettled
+  | Malformed
+
+type tool_failure_class =
+  | Dependency_unavailable
+  | Policy_rejection
+  | Runtime_failure
+  | Workflow_rejection
+  | Operator_cancelled
+
+type tool_execution_mode =
+  | Concurrent
+  | Serial
+
+val tool_call_outcome_label : tool_call_outcome -> string
+(** [completed], [deferred], [failed], [unsettled] or [malformed]. *)
+
+val tool_failure_class_label : tool_failure_class -> string
+val tool_execution_mode_label : tool_execution_mode -> string
+
 type tool_call_entry = {
   ts_unix : float;
   tool : string;
@@ -310,10 +338,9 @@ type tool_call_entry = {
   tool_use_id : string option;
   turn_kind : string option;
   duration_ms : float option;
-  ok : bool option;
-  disposition : string option;
-  failure_class : string option;
-  execution_mode : string option;
+  outcome : tool_call_outcome;
+  failure_class : tool_failure_class option;
+  execution_mode : tool_execution_mode option;
   batch_index : int option;
   batch_size : int option;
   definition_source : string option;
@@ -324,7 +351,6 @@ type tool_call_entry = {
   file_target : tool_file_target option;
       (** The file a filesystem tool resolved when it ran; [None] for other
           tools. *)
-  raw : Yojson.Safe.t;
 }
 
 type keeper_tool_calls_page = {
@@ -332,9 +358,10 @@ type keeper_tool_calls_page = {
   count : int;
   health : string option;
   stale_reason : string option;
-  coverage_gaps_count : int;
   entries : tool_call_entry list;
 }
+(** [health] and [stale_reason] are [None] on a lookup by execution id, which
+    answers calls and nothing about the Keeper's source. *)
 
 type tool_result_response =
   | Tool_result_pending
@@ -356,6 +383,15 @@ type tool_result_response =
 
 val decode_keeper_tool_stats : Yojson.Safe.t -> (keeper_tool_stats, string) result
 val decode_keeper_tool_calls : Yojson.Safe.t -> (keeper_tool_calls_page, string) result
+
+val decode_keeper_tool_call_lookup :
+  keeper:string -> Yojson.Safe.t -> (keeper_tool_calls_page, string) result
+(** The calls of the execution ids {!tool_call_lookup_ids} asked for. *)
+
+val tool_call_lookup_ids : string list option -> string list option
+(** The ids a lookup reads: trimmed, non-blank, distinct. [None] when none are
+    left, which reads the Keeper's recent calls instead. The path and the
+    decoder both follow this one answer. *)
 val decode_tool_result : Yojson.Safe.t -> (tool_result_response, string) result
 
 val unfold_json_strings : Yojson.Safe.t -> Yojson.Safe.t
@@ -438,14 +474,6 @@ type oauth_attached_tools_snapshot = {
   keeper : string;
   providers : oauth_attached_provider list;
 }
-
-type tool_call_disposition =
-  | Disposition_deferred
-  | Disposition_completed
-  | Disposition_failed
-  | Disposition_other of string
-
-val classify_tool_call_disposition : string -> tool_call_disposition
 
 type oauth_attempt_state =
   | Oauth_completed

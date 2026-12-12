@@ -24638,7 +24638,6 @@ let test_layer2_pane_scroll_nav_wayfinding () =
       count = 1;
       health = Some "healthy";
       stale_reason = None;
-      coverage_gaps_count = 0;
       entries =
         [
           {
@@ -24648,8 +24647,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
             tool_use_id = None;
             turn_kind = Some "direct";
             duration_ms = Some 10.0;
-            ok = Some true;
-            disposition = Some "completed";
+            outcome = Wire_keeper_context.Succeeded;
             failure_class = None;
             execution_mode = None;
             batch_index = None;
@@ -24660,7 +24658,6 @@ let test_layer2_pane_scroll_nav_wayfinding () =
             original_bytes = Some 512;
             truncated_to = None;
             file_target = None;
-            raw = `Null;
           };
         ];
     }
@@ -33568,8 +33565,7 @@ let () =
                   tool_use_id = Some "tu-big";
                   turn_kind = Some "direct";
                   duration_ms = Some 80.0;
-                  ok = Some true;
-                  disposition = Some "completed";
+                  outcome = Wire_keeper_context.Succeeded;
                   failure_class = None;
                   execution_mode = None;
                   batch_index = None;
@@ -33580,7 +33576,6 @@ let () =
                   original_bytes = Some 40000;
                   truncated_to = Some 1024;
                   file_target = None;
-                  raw = `Assoc [];
                 }
               in
               let m_tc0 =
@@ -33591,7 +33586,6 @@ let () =
                       count = 1;
                       health = None;
                       stale_reason = None;
-                      coverage_gaps_count = 0;
                       entries = [ call_entry ];
                     }
                     Keeper_context_store.empty
@@ -34249,7 +34243,6 @@ let () =
                        count = 1;
                        health = None;
                        stale_reason = None;
-                       coverage_gaps_count = 0;
                        entries = [ tall_call ];
                      }
               in
@@ -34299,7 +34292,6 @@ let () =
                            count = 1;
                            health = None;
                            stale_reason = None;
-                           coverage_gaps_count = 0;
                            entries = [ call_2hdr ];
                          };
                 }

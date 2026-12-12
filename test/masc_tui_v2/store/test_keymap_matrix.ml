@@ -6668,7 +6668,6 @@ let test_wave2_100pct_menu_reachability_matrix () =
       count = 1;
       health = Some "healthy";
       stale_reason = None;
-      coverage_gaps_count = 0;
       entries =
         [
           {
@@ -6678,8 +6677,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
             tool_use_id = None;
             turn_kind = Some "direct";
             duration_ms = Some 12.0;
-            ok = Some true;
-            disposition = Some "completed";
+            outcome = Wire_keeper_context.Succeeded;
             failure_class = None;
             execution_mode = None;
             batch_index = None;
@@ -6690,7 +6688,6 @@ let test_wave2_100pct_menu_reachability_matrix () =
             original_bytes = Some 512;
             truncated_to = None;
             file_target = None;
-            raw = `Null;
           };
         ];
     }

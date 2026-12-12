@@ -39,21 +39,52 @@ let keeper : Wire_fleet.keeper_summary =
     active_turn = None;
   }
 
+(* A call as [Query.keeperToolCalls] answers it: every selected key is
+   present, null where the call has no value. *)
+let call_json ~ts ~tool ~input_json ~file_target =
+  Yojson.Safe.to_string
+    (`Assoc
+      [ ("ts", `Float ts)
+      ; ("tool", `String tool)
+      ; ("executionId", `Null)
+      ; ("toolUseId", `Null)
+      ; ("turnKind", `Null)
+      ; ("durationMs", `Null)
+      ; ("outcome", `String "SUCCEEDED")
+      ; ("failureClass", `Null)
+      ; ("executionMode", `Null)
+      ; ("batchIndex", `Null)
+      ; ("batchSize", `Null)
+      ; ("definitionSource", `Null)
+      ; ("inputJson", `String input_json)
+      ; ("output", `String "")
+      ; ("resultBytes", `Null)
+      ; ("truncatedTo", `Null)
+      ; ("fileTarget", file_target)
+      ])
+
 let page entries_json =
   match
     Wire_keeper_context.decode_keeper_tool_calls
       (Yojson.Safe.from_string
-         (Printf.sprintf {|{"keeper":"alpha","count":1,"coverage_gaps":[],"entries":[%s]}|}
+         (Printf.sprintf
+            {|{"data":{"keeperToolCalls":{"keeper":"alpha","count":1,"health":"healthy","staleReason":null,"calls":[%s]}}}|}
             entries_json))
   with
   | Ok p -> p
   | Error e -> Alcotest.failf "tool-calls page: %s" e
 
 let edit_row =
-  {|{"ts":2.0,"tool":"edit_file","input":{},"output":"",
-     "file_target":{"path":"lib/a.ml","lines":{"start_line":12,"end_line":40}}}|}
+  call_json ~ts:2.0 ~tool:"edit_file" ~input_json:"{}"
+    ~file_target:
+      (`Assoc
+        [ ("path", `String "lib/a.ml")
+        ; ("lines", `Assoc [ ("startLine", `Int 12); ("endLine", `Int 40) ])
+        ])
 
-let shell_row = {|{"ts":1.0,"tool":"masc_shell","input":{"cmd":"ls"},"output":""}|}
+let shell_row =
+  call_json ~ts:1.0 ~tool:"masc_shell" ~input_json:{|{"cmd":"ls"}|}
+    ~file_target:`Null
 
 let tool_calls_model entries_json =
   let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in

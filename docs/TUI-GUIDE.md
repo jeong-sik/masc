@@ -444,7 +444,7 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
    - **Context** (`Trace_context`): per-turn context window & execution-flow inspector backed
      by live `/turn-records`, `/turn-flow`, `/provider-input`, `/cache-outcome`,
      `/next-request`, `Query.keeperPromptCaptures`, `/prompt-capture`, `/prompt-diff`,
-     `/turn-transcript`, `/tool-calls`, `Query.keeperCheckpoints`, and
+     `/turn-transcript`, `Query.keeperToolCalls`, `Query.keeperCheckpoints`, and
      `/operator-note`, with SSE auto-refresh and live retry/checkpoint/native-tool
      progress tracking. Press `<`/`>` to step turns and `v` to cycle all **6 views**:
      **Composition** (context occupancy bar, carried history reach, stacked
@@ -461,7 +461,7 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
      captured turns). Also
      summarized in `Ctrl+T` → **Context** drawer (`Enter` dives straight into full
      view). Keeper lifecycle & context actions are available via `/ctl`.
-   - **Tools** (`Trace_tool_calls`): per-Keeper tool statistics summary (`Query.keeperToolStats`), `/tool-calls` table,
+   - **Tools** (`Trace_tool_calls`): per-Keeper tool statistics summary (`Query.keeperToolStats`), `Query.keeperToolCalls` table,
      unfolded `Json_tree` payload viewer, and lazy `Enter` `/tool-result` fetch.
    - **Logs** (`Trace_metrics_logs`): remote-safe HTTP telemetry & sandbox stdout/stderr viewer (`v`
      toggles `Query.keeperMetrics` vs

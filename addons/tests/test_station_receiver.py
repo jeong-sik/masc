@@ -6,6 +6,7 @@ from http.client import HTTPConnection
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 from threading import Event, Thread
@@ -16,9 +17,15 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_radio_station import STATION
 from test_station_playout import tone
 from dial import Dial
-from receiver import Endpoint, IncompatibleStation, Receiver, reserve
+from receiver import Endpoint, IncompatibleStation, ListenerNotice, Receiver, reserve
 from reel import FRAME_BYTES, RATE
 from transmitter import Packet, Source
+
+
+class TestStationPlayer(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "browser player tests use Node")
+    def test_rejoin_the_audible_frame_after_a_stall(self):
+        subprocess.run(["node", str(Path(__file__).with_name("station_player.mjs"))], check=True)
 
 
 class TestReceiver(unittest.TestCase):
@@ -33,6 +40,11 @@ class TestReceiver(unittest.TestCase):
         (music / "index.json").write_text(json.dumps([{"track_id": "orbit", "clip": vars(self.clip)}]))
         self.receiver = Receiver(None, self.root)
         self.addCleanup(self.receiver.dial.close)
+
+    def test_a_missing_spare_has_a_safe_startup_notice(self):
+        (self.root / "music/index.json").write_text("[]")
+        with self.assertRaisesRegex(ListenerNotice, "no verified spare track"):
+            Receiver(None, self.root)
 
     def test_no_redirect_or_nonlocal_target(self):
         for url in ("https://127.0.0.1:3021/#pass", "http://user@127.0.0.1:3021/#pass",

@@ -55,9 +55,13 @@ function display(state) {
 
 async function refresh() {
   try {
+    // During playback the label belongs to the audible frame. A poll started
+    // before the click can still finish after listening begins.
+    if (playing) return
     const state = await (await read('/now')).json()
-    if (state.rate) display(state)
+    if (!playing && state.rate) display(state)
   } catch {
+    if (playing) return
     set('connection', '연결 끊김')
     online = false
     set('problem', lostConnection)
@@ -79,6 +83,81 @@ function stop() {
   set('mode', '실시간 듣기')
 }
 
+// Dial sends one JSON line and one second of stereo s16le per frame.
+// Neither the newline nor a sample has to align with a network chunk.
+async function* frames(response, sampleRate) {
+  if (response.headers.get('Content-Type') !== 'application/vnd.masc.radio-frames.v1') {
+    throw new Error('incompatible stream')
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  const block = new Uint8Array(sampleRate * 4)
+  const pcm = new DataView(block.buffer)
+  let header = ''
+  let state = null
+  let previous = null
+  let used = 0
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) throw new Error('stream closed')
+    let offset = 0
+    while (offset < value.length) {
+      if (!state) {
+        const end = value.indexOf(10, offset)
+        if (end < 0) {
+          header += decoder.decode(value.subarray(offset), { stream: true })
+          break
+        }
+        state = JSON.parse(header + decoder.decode(value.subarray(offset, end)))
+        if (state?.rate !== sampleRate || !Number.isSafeInteger(state.second)
+          || (previous !== null && state.second <= previous)) throw new Error('invalid station frame')
+        previous = state.second
+        header = ''
+        offset = end + 1
+      }
+      const count = Math.min(value.length - offset, block.length - used)
+      block.set(value.subarray(offset, offset + count), used)
+      offset += count
+      used += count
+      if (used === block.length) {
+        yield { state, pcm }
+        state = null
+        used = 0
+      }
+    }
+  }
+}
+
+// Both the station and the optional local receiver use this computer's clock.
+// The receiver emits the preceding second. Allow that one-second relay delay
+// plus the player's one-second buffer on both paths.
+const playbackDelay = 2
+
+function schedule(session, state, pcm, at) {
+  const start = Math.max(at, context.currentTime)
+  const offset = start - at
+  if (offset >= 1) return
+  const audio = context.createBuffer(2, state.rate, state.rate)
+  for (let ch = 0; ch < 2; ch++) {
+    const samples = audio.getChannelData(ch)
+    for (let i = 0; i < state.rate; i++) samples[i] = pcm.getInt16(4 * i + ch * 2, true) / 32768
+  }
+  const cue = context.createBufferSource()
+  cue.buffer = audio
+  cue.connect(gain)
+  cue.start(start, offset)
+  const show = () => {
+    if (playing !== session) return
+    const until = at - context.currentTime
+    if (until > 0) return setTimeout(show, Math.ceil(until * 1000))
+    if (until <= -audio.duration) return
+    display(state)
+    document.body.classList.add('playing')
+    set('mode', '듣는 중')
+  }
+  show()
+}
+
 async function listen() {
   const session = new AbortController()
   playing = session
@@ -98,44 +177,19 @@ async function listen() {
         set('problem', '기기가 재생을 멈췄습니다. 실시간 듣기를 누르면 지금 방송에 다시 연결됩니다.')
       }
     }
-    const response = await read('/stream', session.signal)
-    const reader = response.body.getReader()
-    const block = new Uint8Array(rate * 4)
-    const view = new DataView(block.buffer)
-    let used = 0
-    let at = 0
-    while (playing === session) {
-      const { done, value } = await reader.read()
-      if (done) throw new Error('stream closed')
+    const origin = Date.now() / 1000 - context.currentTime
+    const response = await read('/frames', session.signal)
+    if (playing !== session) return
+    element('playIcon').setAttribute('d', 'M5 4h5v16H5zm9 0h5v16h-5z')
+    button.setAttribute('aria-label', '청취 중지')
+    set('mode', '방송 연결 중')
+    for await (const { state, pcm } of frames(response, rate)) {
       if (playing !== session) return
-      let offset = 0
-      while (offset < value.length) {
-        const count = Math.min(value.length - offset, block.length - used)
-        block.set(value.subarray(offset, offset + count), used)
-        offset += count
-        used += count
-        if (used !== block.length) continue
-        used = 0
-        const audio = context.createBuffer(2, rate, rate)
-        for (let ch = 0; ch < 2; ch++) {
-          const samples = audio.getChannelData(ch)
-          for (let i = 0; i < rate; i++) samples[i] = view.getInt16(4 * i + ch * 2, true) / 32768
-        }
-        if (context.state !== 'running') {
-          stop()
-          return
-        }
-        const cue = context.createBufferSource()
-        cue.buffer = audio
-        cue.connect(gain)
-        if (at < context.currentTime || at === 0) at = context.currentTime + 1
-        cue.start(at)
-        at += audio.duration
-        document.body.classList.add('playing')
-        element('playIcon').setAttribute('d', 'M5 4h5v16H5zm9 0h5v16h-5z')
-        button.setAttribute('aria-label', '청취 중지')
-        set('mode', '듣는 중')
+      if (context.state !== 'running') {
+        stop()
+        return
       }
+      schedule(session, state, pcm, state.second + playbackDelay - origin)
     }
   } catch {
     if (playing !== session) return

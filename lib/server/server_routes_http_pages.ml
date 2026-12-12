@@ -616,6 +616,15 @@ let favicon_svg = {|
 let serve_favicon _request reqd =
   Http.Response.bytes ~content_type:"image/svg+xml" favicon_svg reqd
 
+(* The cost window [Query.keeperCosts] reads: the read behind
+   GET /api/v1/dashboard/keeper-costs, over a window refused outside its
+   range. *)
+let read_keeper_costs ~config ~window_minutes =
+  Result.bind
+    (Dashboard_http_keeper_feeds.keeper_costs_window_of_minutes window_minutes)
+    (fun window_minutes ->
+      Dashboard_http_keeper_feeds.keeper_costs ~config ~window_minutes)
+
 let graphql_content_type ~prefers_graphql_response =
   if prefers_graphql_response then graphql_response_content_type
   else graphql_json_content_type
@@ -779,6 +788,8 @@ let handle_get_graphql state request reqd =
                ~config:(Mcp_server.workspace_config state)
                ~caller
                ~read_cache_stats:Dashboard_cache.stats_snapshot
+               ~keeper_costs:
+                 (read_keeper_costs ~config:(Mcp_server.workspace_config state))
                ~reads_keeper
                ~board_reader
                ~authz_state
@@ -818,7 +829,8 @@ let handle_post_graphql state request reqd =
   Http.Request.read_body_async reqd (fun body_str ->
     let response =
       Graphql_api.handle_request ~config ~caller
-        ~read_cache_stats:Dashboard_cache.stats_snapshot ~reads_keeper
+        ~read_cache_stats:Dashboard_cache.stats_snapshot
+        ~keeper_costs:(read_keeper_costs ~config) ~reads_keeper
         ~board_reader ~authz_state body_str
     in
     let status =

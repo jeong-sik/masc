@@ -534,18 +534,6 @@ let keeper_config_json (config : Workspace.config) (name : string)
     keeper_config_json_once ~config_revision:(Error detail) config name
 ;;
 
-(** Per-keeper cost/latency aggregates for the O4 cost dashboard.
-
-    Reads each keeper's metrics JSONL, extracts cost_usd / latency_ms /
-    token fields, and returns per-keeper totals plus p50/p95 latency
-    percentiles and a redacted runtime cost breakdown.
-
-    This closes the Phase-2 gap between runtime metrics (already in
-    /api/v1/models/metrics) and per-agent spend (required by preview). *)
-let keeper_cost_aggregates =
-  Dashboard_http_keeper_feeds.keeper_cost_aggregates
-;;
-
 (** Read per-keeper [.decisions.jsonl] files and return a unified,
     time-sorted stream of recent events (turn telemetry, tool_exec,
     memory_search, etc.).  Each event is normalized to a flat record so

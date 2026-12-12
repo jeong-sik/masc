@@ -1,7 +1,6 @@
 open Alcotest
 
 module Workspace = Masc.Workspace
-module Dashboard_http_keeper = Dashboard_http_keeper
 module Keeper_types = Keeper_types
 module Keeper_types_support = Masc.Keeper_types_support
 module Keeper_metrics_record = Masc.Keeper_metrics_record
@@ -11,7 +10,7 @@ module Keeper_cost_view = Masc.Keeper_cost_view
    so they check the JSON written from the typed value. *)
 let keeper_cost_aggregates_json ~config ~keepers ~window_minutes ~now_ts =
   Keeper_cost_view.to_json
-    (Dashboard_http_keeper.keeper_cost_aggregates ~config ~keepers
+    (Dashboard_http_keeper_feeds.keeper_cost_aggregates ~config ~keepers
        ~window_minutes ~now_ts)
 
 let test_counter = ref 0
@@ -647,6 +646,18 @@ let test_window_bounds () =
       | Error _ -> ()
       | Ok minutes -> failf "window %S was accepted as %d" raw minutes)
     [ "0"; "-1"; string_of_int (max + 1); string_of_int max_int; "1e12"; "abc"; "" ]
+  ;
+  (* The reader GraphQL calls has an integer, not a query string, and refuses
+     the same windows. *)
+  check window_result "minutes: one is the least" (Ok 1) (Feeds.keeper_costs_window_of_minutes 1);
+  check window_result "minutes: the maximum is accepted" (Ok max)
+    (Feeds.keeper_costs_window_of_minutes max);
+  List.iter
+    (fun minutes ->
+      match Feeds.keeper_costs_window_of_minutes minutes with
+      | Error _ -> ()
+      | Ok accepted -> failf "window %d was accepted as %d" minutes accepted)
+    [ 0; -1; max + 1; max_int ]
 
 (* Several reads of one workspace, as the server makes them. *)
 let with_workspace prefix f =

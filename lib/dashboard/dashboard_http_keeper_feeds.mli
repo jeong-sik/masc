@@ -6,6 +6,18 @@ val keeper_costs_window_of_query : string option -> (int, string) result
     value that is not an integer in [1, keeper_costs_max_window_minutes] is
     an error, never clamped. *)
 
+val keeper_costs_window_of_minutes : int -> (int, string) result
+(** A window given as an integer: the same range as
+    {!keeper_costs_window_of_query}, refused outside it, never clamped. *)
+
+val keeper_costs :
+  config:Workspace.config ->
+  window_minutes:int ->
+  (Keeper_cost_view.t, string) result
+(** The cost window over the Keepers the workspace lists, read now with
+    {!keeper_cost_aggregates}. [Error] is an inventory that could not be read.
+    [window_minutes] is a window {!keeper_costs_window_of_minutes} accepted. *)
+
 val keeper_cost_aggregates :
   config:Workspace.config ->
   keepers:Keeper_meta_contract.keeper_meta list ->

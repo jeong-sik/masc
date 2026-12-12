@@ -1024,6 +1024,27 @@ type KeeperCheckpoints {
   historyErrors: [KeeperCheckpointFailure!]!
 }
 
+type KeeperCostRow {
+  keeperName: String!
+  sampleCount: Int!
+  totalTokens: Int
+  totalCostUsd: Float
+  tokensSamples: KeeperCostSampleCounts!
+  costSamples: KeeperCostSampleCounts!
+}
+
+type KeeperCostSampleCounts {
+  reported: Int!
+  unreported: Int!
+  unread: Int!
+}
+
+type KeeperCostWindow {
+  windowMinutes: Int!
+  generatedAt: Float!
+  keepers: [KeeperCostRow!]!
+}
+
 enum KeeperCycleChannel {
   REACTIVE
   SCHEDULED_AUTONOMOUS
@@ -2409,6 +2430,7 @@ type Query {
   tuiPreferences: TuiPreferences!
   toolQuality(n: Int, windowHours: Float): ToolQuality!
   keeperEfficiency: KeeperEfficiencyMonth!
+  keeperCosts(windowMinutes: Int!): KeeperCostWindow!
   tasks: TasksResult!
   repositoryPulls: RepositoryPulls!
   wikiIndex: WikiIndex!

@@ -4,6 +4,7 @@
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
+module Keeper_cost_view = Masc.Keeper_cost_view
 
 let temp_dir () =
   let dir = Filename.temp_file "test_graphql_api_" "" in
@@ -68,10 +69,11 @@ let read_schema_file () =
 (* A case that tests who calls names its caller; the rest run as the
    operator. *)
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
-    ?read_cache_stats ?allow_mutations ?variables_json ?operation_name query =
+    ?read_cache_stats ?keeper_costs ?allow_mutations ?variables_json
+    ?operation_name query =
   let response =
-    Graphql_api.handle_query ~config ~caller ?read_cache_stats ?allow_mutations
-      ?variables_json ?operation_name ~query ()
+    Graphql_api.handle_query ~config ~caller ?read_cache_stats ?keeper_costs
+      ?allow_mutations ?variables_json ?operation_name ~query ()
   in
   (match response.status with
    | `OK -> ()
@@ -2319,6 +2321,115 @@ let test_runtime_resolved_query () =
         (List.exists
            (fun l -> l |> member "runtimeIds" |> to_list |> List.map to_string = [ "rr_codex.sol" ])
            lanes))
+
+(* Query.keeperCosts hands the window the server's reader answered over as
+   typed fields: a sum no sample reported is null, the three sample counts stay
+   apart, a reader that is not supplied fails closed, and a reader's refusal
+   is the field's error. *)
+let test_keeper_costs_query () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let counts reported unreported unread : Keeper_cost_view.sample_counts =
+    { reported; unreported; unread }
+  in
+  let row keeper_name ~total_cost_usd ~total_tokens ~cost_samples
+      ~tokens_samples ~sample_count : Keeper_cost_view.keeper_row =
+    { keeper_name
+    ; total_cost_usd
+    ; cost_samples
+    ; total_input_tokens = None
+    ; total_output_tokens = None
+    ; total_tokens
+    ; cache_read_tokens = None
+    ; cache_creation_tokens = None
+    ; cache_hit_pct = None
+    ; tokens_samples
+    ; p50_latency_ms = None
+    ; p95_latency_ms = None
+    ; sample_count
+    ; metrics_read = Keeper_cost_view.Read { malformed_rows = 0; unread_turn_rows = 0 }
+    }
+  in
+  let reader ~window_minutes : (Keeper_cost_view.t, string) result =
+    Ok
+      { Keeper_cost_view.keepers =
+          [ row "alpha" ~total_cost_usd:(Some 1.5) ~total_tokens:(Some 300)
+              ~cost_samples:(counts 2 1 1) ~tokens_samples:(counts 3 1 0)
+              ~sample_count:4
+          ; row "beta" ~total_cost_usd:None ~total_tokens:None
+              ~cost_samples:(counts 0 2 0) ~tokens_samples:(counts 0 2 0)
+              ~sample_count:2
+          ]
+      ; window_minutes
+      ; generated_at = 1790000000.5
+      ; reconciliation =
+          { keeper_attributed_usd = 1.5
+          ; cost_reported_turns = 2
+          ; subscription_zero_cost_turns = 3
+          ; unread_cost_turns = 1
+          ; total_turns = 6
+          }
+      }
+  in
+  let query =
+    "query Q($w: Int!) { keeperCosts(windowMinutes: $w) { windowMinutes \
+     generatedAt keepers { keeperName sampleCount totalTokens totalCostUsd \
+     tokensSamples { reported unreported unread } costSamples { reported \
+     unreported unread } } } }"
+  in
+  let variables_json = `Assoc [ ("w", `Int 60) ] in
+  let errors json = json |> member "errors" |> to_list in
+  let answered =
+    exec_ok ~config ~keeper_costs:reader ~variables_json query
+  in
+  Alcotest.(check int) "an answered read has no errors" 0
+    (match answered |> member "errors" with `Null -> 0 | e -> List.length (to_list e));
+  let window = answered |> member "data" |> member "keeperCosts" in
+  Alcotest.(check int) "the window is the one asked for" 60
+    (window |> member "windowMinutes" |> to_int);
+  Alcotest.(check (float 0.0)) "generatedAt is the reader's" 1790000000.5
+    (window |> member "generatedAt" |> to_float);
+  let by_name name =
+    List.find
+      (fun r -> r |> member "keeperName" |> to_string = name)
+      (window |> member "keepers" |> to_list)
+  in
+  let counts_of r field =
+    let c = r |> member field in
+    ( c |> member "reported" |> to_int
+    , c |> member "unreported" |> to_int
+    , c |> member "unread" |> to_int )
+  in
+  let triple = Alcotest.(triple int int int) in
+  let alpha = by_name "alpha" and beta = by_name "beta" in
+  Alcotest.(check (float 0.0)) "a reported cost sum" 1.5
+    (alpha |> member "totalCostUsd" |> to_float);
+  Alcotest.(check int) "a reported token sum" 300
+    (alpha |> member "totalTokens" |> to_int);
+  Alcotest.(check int) "sample count" 4 (alpha |> member "sampleCount" |> to_int);
+  Alcotest.check triple "cost samples keep reported, null and unread apart"
+    (2, 1, 1) (counts_of alpha "costSamples");
+  Alcotest.check triple "token samples keep reported, null and unread apart"
+    (3, 1, 0) (counts_of alpha "tokensSamples");
+  Alcotest.(check bool) "a cost no sample reported is null, not 0" true
+    (beta |> member "totalCostUsd" = `Null);
+  Alcotest.(check bool) "a token sum no sample reported is null, not 0" true
+    (beta |> member "totalTokens" = `Null);
+  Alcotest.check triple "a row of nulls counts them as unreported" (0, 2, 0)
+    (counts_of beta "costSamples");
+  Alcotest.(check bool) "an entry point that supplied no reader fails closed"
+    true
+    (List.length (errors (exec_ok ~config ~variables_json query)) >= 1);
+  let refusal = "window must be a whole number of minutes from 1 to 1440, got 0" in
+  let refused =
+    exec_ok ~config
+      ~keeper_costs:(fun ~window_minutes:_ -> Error refusal)
+      ~variables_json:(`Assoc [ ("w", `Int 0) ]) query
+  in
+  Alcotest.(check bool) "the reader's refusal is the field's error" true
+    (List.exists
+       (fun e -> to_string_option (member "message" e) = Some refusal)
+       (errors refused))
 
 (* Query.runtimeAccounts renders the operator's accounts typed: the accounts
    and their order are the view's, an account that reported carries its
@@ -8044,6 +8155,10 @@ let () =
     ; ( "runtimeAccounts"
       , [ test_case "lists the accounts typed, with their windows or since when they have been silent"
             `Quick test_runtime_accounts_query
+        ] )
+    ; ( "keeperCosts"
+      , [ test_case "hands the reader's window over typed, fails closed without a reader and carries its refusal"
+            `Quick test_keeper_costs_query
         ] )
     ; ( "personIntegrations"
       , [ test_case "answers a member and refuses a Player and a service"

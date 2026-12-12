@@ -46,6 +46,8 @@ export interface PatchbayRereads {
   readonly ask: (askNumber: number) => void
   /** Drops the read in flight, if any, and starts one now: a person must not wait on a read that never answers. */
   readonly restart: (askNumber: number) => void
+  /** Invalidate an overlapping read and any queued follow-up. The caller can replay the ask after committing. */
+  readonly cancelPending: () => boolean
 }
 
 /**
@@ -110,7 +112,15 @@ export function usePatchbayLiveReread(
       inFlight?.abort()
       void read()
     }
-    const rereads: PatchbayRereads = { ask, restart }
+    const cancelPending = () => {
+      if (!inFlight) return false
+      const pending = inFlight
+      inFlight = null
+      readAgain = false
+      pending.abort()
+      return true
+    }
+    const rereads: PatchbayRereads = { ask, restart, cancelPending }
     rereadsRef.current = rereads
     const readSoon = () => ask(asked)
     const unsubscribeFrames = subscribeObserverFrames((frame) => {
@@ -131,6 +141,7 @@ export function usePatchbayLiveReread(
     () => ({
       ask: (askNumber: number) => rereadsRef.current?.ask(askNumber),
       restart: (askNumber: number) => rereadsRef.current?.restart(askNumber),
+      cancelPending: () => rereadsRef.current?.cancelPending() ?? false,
     }),
     [],
   )

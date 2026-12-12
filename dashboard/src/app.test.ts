@@ -329,6 +329,20 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     })
     expect(activeOverlay.value?.kind).toBe('queue_context')
 
+    const modal = document.createElement('dialog')
+    modal.setAttribute('aria-modal', 'true')
+    modal.setAttribute('open', '')
+    container.appendChild(modal)
+    try {
+      for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
+        await act(async () => {
+          expect(fireEvent.keyDown(modal, { key: 'k', ...mod })).toBe(false)
+        })
+        expect(commandPaletteOpen.value).toBe(false)
+      }
+    } finally {
+      modal.remove()
+    }
     expect(commandPaletteMounted.value).toBe(false)
     await act(async () => {
       fireEvent.keyDown(document, { key: 'k', ctrlKey: true })

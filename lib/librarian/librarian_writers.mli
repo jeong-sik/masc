@@ -8,9 +8,9 @@
     Keeper up and the code that takes it out of the registry do not call
     this module to start or stop anything.
 
-    Finding a writer and registering a new one are one step, so a Keeper
-    never has two live writers here. A new writer's boot reads its files
-    after that step, in the fiber this table runs it in.
+    The table reserves one writer by compare-and-set, then confirms the
+    registration before handing it to the boot fiber. A concurrent removal
+    either finds that reservation or prevents it from opening any files.
 
     Every function but {!create} can be called from any domain. *)
 
@@ -97,10 +97,11 @@ val skip_item
 
 val skip_line : t -> string -> offset:int -> Librarian_machine.act_answer
 
-(** For the path that removes a Keeper: call it after the Keeper is out of
-    the registry and before its files are removed. [Retired_now] says no
-    writer holds them. [Still_registered] says the Keeper is registered
-    again and its writer goes on. *)
+(** Call after unregistering and before removing the Keeper's files.
+    [Retired_now] requires both an absent registration and no writer
+    holding the files. [Still_registered] blocks removal even when the
+    Keeper has yet to request its first writer. The caller holds the
+    lifecycle fence against a new registration during removal. *)
 val retire : t -> string -> Librarian_writer.retirement
 
 (** A [Closed] or a [Reset] line was appended to the Keeper's turn log

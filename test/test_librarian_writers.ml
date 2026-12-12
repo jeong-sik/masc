@@ -68,6 +68,8 @@ type fixture =
 let fixture
       ?(without_turn_log = [])
       ?(store_start = fun (_ : string) -> Ok ())
+      ?(before_create = fun () -> ())
+      ?(before_lookup = fun () -> ())
       ?(now = ticking ())
       ~sw
       keepers
@@ -81,8 +83,12 @@ let fixture
   let registered = ref keepers in
   { writers =
       Writers.create ~sw ~now
-        ~registered:(fun keeper -> List.mem keeper !registered)
-        ~place
+        ~registered:(fun keeper ->
+          before_lookup ();
+          List.mem keeper !registered)
+        ~place:(fun keeper ->
+          before_create ();
+          place keeper)
         ~stores:(fun keeper -> Masc_test_deps.stores_of_place (place keeper))
         ~ask:Masc_test_deps.never_asks ~ask_room:Masc_test_deps.never_makes_room
         ~start_turn_log:store_start
@@ -338,7 +344,7 @@ let test_retire_before_the_files_go () =
   with_switch (fun sw ->
     let f = fixture ~sw [ "keeper-a" ] in
     let retire () = retirement_text (Writers.retire f.writers "keeper-a") in
-    check string "a Keeper that has no writer" "retired" (retire ());
+    check string "registration protects the files even before first use" "still registered" (retire ());
     check string "its first write" "written as commit 1" (write f "keeper-a" port);
     check string "a registered Keeper's writer is not retired" "still registered" (retire ());
     check string "and goes on" "written as commit 2" (write f "keeper-a" owner);
@@ -359,6 +365,78 @@ let test_retire_before_the_files_go () =
       (match Writer.write bare ~by:Effects.Keeper ~trace:"turn" (remember probe) with
        | Answered answer -> write_text answer
        | Ended -> "the writer ended"))
+;;
+
+let test_retire_before_writer_publication () =
+  with_switch (fun sw ->
+    let creating, ready = Eio.Promise.create () in
+    let retired, resume = Eio.Promise.create () in
+    let boots = ref 0 in
+    let before_create () =
+      Eio.Promise.resolve ready ();
+      Eio.Promise.await retired
+    in
+    let store_start _ = incr boots; Ok () in
+    let f = fixture ~sw ~before_create ~store_start [ "keeper-a" ] in
+    let answer, retirement =
+      Eio.Fiber.pair
+        (fun () -> write f "keeper-a" port)
+        (fun () ->
+           Eio.Promise.await creating;
+           f.registered := [];
+           let outcome = Writers.retire f.writers "keeper-a" in
+           Eio.Promise.resolve resume ();
+           retirement_text outcome)
+    in
+    check string "removal can proceed" "retired" retirement;
+    check string "the old lookup cannot write after retirement" "the keeper is retired" answer;
+    check int "no boot" 0 !boots;
+    check (list string) "no abandoned reservation" [] (statuses f);
+    check int "the store is still absent" 0 (Array.length (Sys.readdir f.memory_dir)))
+;;
+
+let test_lookup_failure_after_publication () =
+  with_switch (fun sw ->
+    let reserved = ref (fun () -> false) in
+    let failed = ref false in
+    let before_lookup () =
+      if not !failed && !reserved ()
+      then (
+        failed := true;
+        failwith "registry unavailable")
+    in
+    let f = fixture ~sw ~before_lookup [ "keeper-a" ] in
+    reserved := (fun () -> statuses f <> []);
+    check_raises "registration could not be confirmed" (Failure "registry unavailable")
+      (fun () -> ignore (view_text f "keeper-a" : string));
+    check (list string) "the failed lookup releases the reservation" [] (statuses f);
+    check string "a fresh writer can commit" "written as commit 1" (write f "keeper-a" port))
+;;
+
+let test_removal_checks_writer_after_membership () =
+  with_switch (fun sw ->
+    let checking, ready = Eio.Promise.create () in
+    let unregistered, resume = Eio.Promise.create () in
+    let block_once = ref true in
+    let before_lookup () =
+      if !block_once
+      then (
+        block_once := false;
+        Eio.Promise.resolve ready ();
+        Eio.Promise.await unregistered)
+    in
+    let f = fixture ~sw ~before_lookup [ "keeper-a" ] in
+    let result, () =
+      Eio.Fiber.pair
+        (fun () -> Writers.retire f.writers "keeper-a")
+        (fun () ->
+           Eio.Promise.await checking;
+           check string "the new writer boots" "written as commit 1" (write f "keeper-a" owner);
+           f.registered := [];
+           Eio.Promise.resolve resume ())
+    in
+    check string "removal completed" "retired" (retirement_text result);
+    check (list string) "the writer installed during the check also ended" [] (statuses f))
 ;;
 
 let test_pulse_gives_every_registered_keeper_its_writer () =
@@ -583,6 +661,12 @@ let () =
             test_unregistered_keeper_has_no_writer
         ; test_case "off and on again" `Quick test_off_and_on_again
         ; test_case "retire before the files go" `Quick test_retire_before_the_files_go
+        ; test_case "retirement can finish between lookup and publication" `Quick
+            test_retire_before_writer_publication
+        ; test_case "the registry raises after publication" `Quick
+            test_lookup_failure_after_publication
+        ; test_case "a concurrent writer is retired after checking membership" `Quick
+            test_removal_checks_writer_after_membership
         ; test_case "the pulse" `Quick test_pulse_gives_every_registered_keeper_its_writer
         ] )
     ; ( "a writer whose code raises"

@@ -1,0 +1,22 @@
+
+val negb : bool -> bool
+
+
+
+type 'writer route_to =
+| Unavailable
+| Use of 'writer
+| Reserve
+
+val route : bool -> 'a1 option -> (unit -> bool) -> 'a1 route_to
+
+val start : bool -> (unit -> bool) -> bool
+
+val detach : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool
+
+type 'writer retirement =
+| Protected
+| Release
+| Wait of 'writer
+
+val removal : bool -> 'a1 option -> 'a1 retirement

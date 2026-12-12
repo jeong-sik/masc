@@ -1,0 +1,47 @@
+
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+
+
+type 'writer route_to =
+| Unavailable
+| Use of 'writer
+| Reserve
+
+(** val route : bool -> 'a1 option -> (unit -> bool) -> 'a1 route_to **)
+
+let route closed live registered =
+  if closed
+  then Unavailable
+  else (match live with
+        | Some writer -> Use writer
+        | None -> if registered () then Reserve else Unavailable)
+
+(** val start : bool -> (unit -> bool) -> bool **)
+
+let start closed registered =
+  (&&) (negb closed) (registered ())
+
+(** val detach : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool **)
+
+let detach same retiring = function
+| Some w -> same w retiring
+| None -> false
+
+type 'writer retirement =
+| Protected
+| Release
+| Wait of 'writer
+
+(** val removal : bool -> 'a1 option -> 'a1 retirement **)
+
+let removal registered entry =
+  if registered
+  then Protected
+  else (match entry with
+        | Some w -> Wait w
+        | None -> Release)

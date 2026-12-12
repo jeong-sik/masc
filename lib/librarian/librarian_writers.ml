@@ -310,6 +310,14 @@ let is_stopped t keeper =
      | Booting | Open _ | Retired -> false)
 ;;
 
+let observe t keeper : Writer.observation =
+  if is_closed t then Unchecked Offline
+  else
+    match By_keeper.find_opt keeper (Atomic.get t.writers) with
+    | None -> Unchecked Not_started
+    | Some writer -> Writer.observe writer
+;;
+
 let statuses t =
   List.map
     (fun (keeper, writer) -> keeper, Writer.status writer)

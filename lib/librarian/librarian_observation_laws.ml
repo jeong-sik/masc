@@ -1,0 +1,166 @@
+
+module Nat =
+ struct
+ end
+
+type 'stop notice =
+| Offline
+| Not_started
+| Booting
+| Busy
+| Retired
+| Stopped of 'stop
+| Changed
+| Mismatch
+
+type ('stop, 'stamp) observation =
+| Unchecked of 'stop notice
+| Published of 'stamp
+
+type 'stop assessment = { warning : 'stop notice option; incomplete : bool }
+
+(** val warn : 'a1 notice -> 'a1 assessment **)
+
+let warn n =
+  { warning = (Some n); incomplete = true }
+
+(** val decide :
+    ('a2 -> 'a2 -> bool) -> ('a2 -> bool) -> ('a1, 'a2) observation -> ('a1,
+    'a2) observation -> 'a1 assessment **)
+
+let decide same matches before after =
+  match before with
+  | Unchecked n ->
+    (match n with
+     | Offline ->
+       (match after with
+        | Unchecked n0 ->
+          (match n0 with
+           | Offline -> { warning = (Some Offline); incomplete = false }
+           | Not_started -> warn n0
+           | Booting -> warn n0
+           | Busy -> warn n0
+           | Retired -> warn n0
+           | Stopped reason -> warn (Stopped reason)
+           | Changed -> warn n0
+           | Mismatch -> warn n0)
+        | Published _ -> warn n)
+     | Not_started ->
+       (match after with
+        | Unchecked n0 ->
+          (match n0 with
+           | Offline -> warn n0
+           | Not_started ->
+             { warning = (Some Not_started); incomplete = false }
+           | Booting -> warn n0
+           | Busy -> warn n0
+           | Retired -> warn n0
+           | Stopped reason -> warn (Stopped reason)
+           | Changed -> warn n0
+           | Mismatch -> warn n0)
+        | Published _ -> warn n)
+     | Booting ->
+       (match after with
+        | Unchecked n0 ->
+          (match n0 with
+           | Offline -> warn n0
+           | Not_started -> warn n0
+           | Booting -> warn n0
+           | Busy -> warn n0
+           | Retired -> warn n0
+           | Stopped reason -> warn (Stopped reason)
+           | Changed -> warn n0
+           | Mismatch -> warn n0)
+        | Published _ -> warn n)
+     | Busy ->
+       (match after with
+        | Unchecked n0 ->
+          (match n0 with
+           | Offline -> warn n0
+           | Not_started -> warn n0
+           | Booting -> warn n0
+           | Busy -> warn n0
+           | Retired -> warn n0
+           | Stopped reason -> warn (Stopped reason)
+           | Changed -> warn n0
+           | Mismatch -> warn n0)
+        | Published _ -> warn n)
+     | Retired ->
+       (match after with
+        | Unchecked n0 ->
+          (match n0 with
+           | Offline -> warn n0
+           | Not_started -> warn n0
+           | Booting -> warn n0
+           | Busy -> warn n0
+           | Retired -> warn n0
+           | Stopped reason -> warn (Stopped reason)
+           | Changed -> warn n0
+           | Mismatch -> warn n0)
+        | Published _ -> warn n)
+     | Stopped reason ->
+       (match after with
+        | Unchecked n0 ->
+          (match n0 with
+           | Offline -> warn (Stopped reason)
+           | Not_started -> warn (Stopped reason)
+           | Booting -> warn (Stopped reason)
+           | Busy -> warn (Stopped reason)
+           | Retired -> warn (Stopped reason)
+           | Stopped reason0 -> warn (Stopped reason0)
+           | Changed -> warn (Stopped reason)
+           | Mismatch -> warn (Stopped reason))
+        | Published _ -> warn (Stopped reason))
+     | Changed ->
+       (match after with
+        | Unchecked n0 ->
+          (match n0 with
+           | Offline -> warn n0
+           | Not_started -> warn n0
+           | Booting -> warn n0
+           | Busy -> warn n0
+           | Retired -> warn n0
+           | Stopped reason -> warn (Stopped reason)
+           | Changed -> warn n0
+           | Mismatch -> warn n0)
+        | Published _ -> warn n)
+     | Mismatch ->
+       (match after with
+        | Unchecked n0 ->
+          (match n0 with
+           | Offline -> warn n0
+           | Not_started -> warn n0
+           | Booting -> warn n0
+           | Busy -> warn n0
+           | Retired -> warn n0
+           | Stopped reason -> warn (Stopped reason)
+           | Changed -> warn n0
+           | Mismatch -> warn n0)
+        | Published _ -> warn n))
+  | Published earlier ->
+    (match after with
+     | Unchecked n ->
+       (match n with
+        | Offline -> warn n
+        | Not_started -> warn n
+        | Booting -> warn n
+        | Busy -> warn n
+        | Retired -> warn n
+        | Stopped reason -> warn (Stopped reason)
+        | Changed -> warn n
+        | Mismatch -> warn n)
+     | Published later ->
+       if same earlier later
+       then if matches earlier
+            then { warning = None; incomplete = false }
+            else warn Mismatch
+       else warn Changed)
+
+(** val checked :
+    ('a1 -> 'a1 -> bool) -> int -> 'a1 -> (int * 'a1) option -> bool **)
+
+let checked same revision expected = function
+| Some p ->
+  let (read_revision, actual) = p in
+  (&&) ((=) revision read_revision) (same expected actual)
+| None -> false

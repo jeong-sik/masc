@@ -5,6 +5,7 @@ open Keeper_context_runtime
 module StringSet = Set_util.StringSet
 module StringMap = Set_util.StringMap
 module Query_match = Keeper_memory_search_match
+module Observation = Keeper_memory_observation
 
 
 (* Issue #8484: Variant SSOT for memory search scope. Adding a new
@@ -301,19 +302,18 @@ let search_durable_facts
            ])) }
 ;;
 
+let read_observed ~config ~keepers_dir ~keeper_id =
+  Observation.read ~config ~keepers_dir ~keeper_id
+  |> Result.map_error (fun detail -> Snapshot_read_failed detail)
+;;
+
 let search_current ~config ~keepers_dir ~(meta : keeper_meta) ~query ~limit =
-  let read =
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Keeper_memory_os_current.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id:meta.name)
-    |> Result.map_error (fun detail -> Snapshot_read_failed detail)
-  in
-  match read with
+  match read_observed ~config ~keepers_dir ~keeper_id:meta.name with
   | Error _ as error -> error
-  | Ok snapshot ->
-    Result.map
-      (fun answer -> snapshot, answer)
-      (search_durable_facts
-         ~config ~keepers_dir ~meta ~facts:(current_facts (Option.map fst snapshot)) ~query ~limit)
+  | Ok read ->
+    let facts = current_facts (Option.map fst (Observation.snapshot read)) in
+    Result.map (fun answer -> read, answer)
+      (search_durable_facts ~config ~keepers_dir ~meta ~facts ~query ~limit)
 ;;
 
 (* [first_seen] and [last_seen] are absolute UTC ISO 8601, the form of the
@@ -355,47 +355,6 @@ let emitted_fact (matched : fact_match) =
     in
     `Assoc (("fact_version", `String fact_version) :: fields),
     Some { memory_id; fact_version }
-;;
-
-(* --- The Memory writer beside a search (RFC librarian-call-only-proposes §11.5) --- *)
-
-(* The snapshot is read whatever the writer's state, and the answer says
-   what that state was. An open store says nothing. A stopped one says why.
-   A writer that has not opened its store, or none at all, means the snapshot
-   was read before it was checked against the commit log, so it can be one
-   write behind (§8.6). The table is only read: a search makes no writer. *)
-let memory_writer_fields ~(config : Workspace.config) ~keeper_name =
-  let not_checked state =
-    [ ( "memory_writer"
-      , `Assoc
-          [ "state", `String state
-          ; ( "guidance"
-            , `String
-                "Memory was read before its writer checked it against the commit log; it can be one write behind." )
-          ] )
-    ]
-  in
-  match Keeper_memory_writers.find ~base_path:config.base_path with
-  | None -> not_checked "none_in_process"
-  | Some writers ->
-    (match List.assoc_opt keeper_name (Librarian_writers.statuses writers) with
-     | None -> not_checked "not_started"
-     | Some Booting -> not_checked "booting"
-     | Some Retired -> not_checked "retired"
-     | Some (Open (_ : Librarian_log.line)) -> []
-     | Some (Stopped stop) ->
-       [ ( "memory_writer"
-         , `Assoc
-             [ "state", `String "stopped"
-             ; ( "stop"
-               , `String
-                   (Keeper_tool_memory_validation.memory_unwritable_to_string
-                      (Keeper_tool_memory_validation.Store_stopped stop)) )
-             ; ( "guidance"
-               , `String
-                   "Memory writes are refused until an operator resumes or adopts the store. This is the snapshot the store last held." )
-             ] )
-       ])
 ;;
 
 (* --- Facts that left Memory (RFC librarian-call-only-proposes §11.5) --- *)
@@ -759,10 +718,13 @@ let keeper_memory_search_with_outcome
         ~base_path:config.Workspace.base_path
     in
     let source_label = memory_search_source_to_string source in
-    let durable_answer ~fact_jsons ~fact_total ~coverage ~read_errors ~read_error_fields
+    let durable_answer read ~fact_jsons ~fact_total ~coverage ~read_errors ~read_error_fields
         ~matched_memory_ids ~retained_artifacts ~observed_search =
       let match_count = List.length fact_jsons in
-      let read_errors = read_errors || coverage = Query_match.Index_unavailable in
+      let writer = Observation.finish read in
+      let read_errors =
+        writer.incomplete || read_errors || coverage = Query_match.Index_unavailable
+      in
       let output =
         [ "query", `String query
         ; "source", `String source_label
@@ -772,7 +734,7 @@ let keeper_memory_search_with_outcome
         ]
         @ (if match_count = 0 && not read_errors then ["no_match", `Bool true] else [])
         @ ranking_coverage_fields coverage
-        @ read_error_fields @ memory_writer_fields ~config ~keeper_name:meta.name in
+        @ read_error_fields @ Observation.fields writer in
       Ok { output; match_count; durable_candidates = Some fact_total; read_errors; matched_memory_ids
          ; retained_artifacts; observed_search }
     in
@@ -816,7 +778,7 @@ let keeper_memory_search_with_outcome
     let current_stores cursor =
       match search_current ~config ~keepers_dir ~meta ~query ~limit:None with
       | Error _ as error -> error
-      | Ok (snapshot, { matches; total = fact_total; verification; coverage; corpus_revision
+      | Ok (read, { matches; total = fact_total; verification; coverage; corpus_revision
                      ; changed_sources; duplicates_removed; _ }) ->
         (* Rank the complete current answer before slicing. The per-page bound
            must not discard the facts later pages need. *)
@@ -852,10 +814,10 @@ let keeper_memory_search_with_outcome
              match matched.identity with
              | Ordinary_memory_id { memory_id; _ } -> Some memory_id
              | File_source _ -> None) fact_matches in
-           durable_answer ~fact_jsons:facts
+           durable_answer read ~fact_jsons:facts
              ~fact_total ~coverage ~read_errors:(verification.deferred <> [])
              ~read_error_fields:(page_fields @ source_fields) ~matched_memory_ids ~retained_artifacts
-             ~observed_search:(observed_search snapshot observations))
+             ~observed_search:(observed_search (Observation.snapshot read) observations))
     in
     (* Source=all combines current facts, absorbed/dropped rows, and history. The match
        tier before the store order ({!Query_match.select}): a weaker current fact does
@@ -866,7 +828,7 @@ let keeper_memory_search_with_outcome
     let all_stores () =
       match search_current ~config ~keepers_dir ~meta ~query ~limit:(Some limit) with
       | Error _ as error -> error
-      | Ok (snapshot, { facts; matches = fact_matches; total = fact_total; verification; coverage = current_coverage; _ }) ->
+      | Ok (read, { facts; matches = fact_matches; total = fact_total; verification; coverage = current_coverage; _ }) ->
         (
            (* An absorbed fact names the claim that now says it. When that
               claim answers this search too, the absorbed fact says the same
@@ -925,27 +887,28 @@ let keeper_memory_search_with_outcome
              || (match left with Some { unreadable; _ } -> unreadable > 0 | None -> false)
              || unavailable <> None
            in
-           durable_answer ~fact_jsons:facts
+           durable_answer read ~fact_jsons:facts
              ~fact_total:(fact_total + left_total) ~coverage ~read_errors
              ~read_error_fields:(["left_guidance", `String left_guidance]
                @ left_fields ~left ~unavailable @ history_read_error_fields history
                @ source_fields)
              ~matched_memory_ids:(List.filter_map memory_id_of_all_match selected)
-             ~retained_artifacts ~observed_search:(observed_search snapshot observations))
+             ~retained_artifacts ~observed_search:(observed_search (Observation.snapshot read) observations))
     in
     (* source=absorbed and source=dropped. A fact that left and comes back in
        the answer is a retrieval like a current one, so a later reader can
        tell whether it was needed after it left. [page] picks the facts of one
        source, names them, and counts them. *)
     let left_answer page =
-      match read_current_facts ~keepers_dir ~keeper_id:meta.name with
+      match read_observed ~config ~keepers_dir ~keeper_id:meta.name with
       | Error _ as error -> error
-      | Ok current ->
+      | Ok read ->
+        let current = current_facts (Option.map fst (Observation.snapshot read)) in
         (match read_left ~keepers_dir ~keeper_id:meta.name ~current with
          | Error _ as error -> error
          | Ok left ->
            let fact_jsons, memory_ids, total, coverage = page left in
-           durable_answer ~fact_jsons ~fact_total:total ~coverage
+           durable_answer read ~fact_jsons ~fact_total:total ~coverage
              ~read_errors:(left.Keeper_memory_left.unreadable > 0)
              ~read_error_fields:(["left_guidance", `String left_guidance] @ left_fields ~left:(Some left) ~unavailable:None)
              ~matched_memory_ids:memory_ids ~retained_artifacts:[] ~observed_search:None)

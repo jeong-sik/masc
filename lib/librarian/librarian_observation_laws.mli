@@ -1,0 +1,28 @@
+
+module Nat :
+ sig
+ end
+
+type 'stop notice =
+| Offline
+| Not_started
+| Booting
+| Busy
+| Retired
+| Stopped of 'stop
+| Changed
+| Mismatch
+
+type ('stop, 'stamp) observation =
+| Unchecked of 'stop notice
+| Published of 'stamp
+
+type 'stop assessment = { warning : 'stop notice option; incomplete : bool }
+
+val warn : 'a1 notice -> 'a1 assessment
+
+val decide :
+  ('a2 -> 'a2 -> bool) -> ('a2 -> bool) -> ('a1, 'a2) observation -> ('a1,
+  'a2) observation -> 'a1 assessment
+
+val checked : ('a1 -> 'a1 -> bool) -> int -> 'a1 -> (int * 'a1) option -> bool

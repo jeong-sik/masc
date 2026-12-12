@@ -1,0 +1,24 @@
+(** Evidence for one read of the ordinary Keeper snapshot. Searches
+    neither start a writer nor wait for its mailbox. *)
+
+type snapshot =
+  Keeper_memory_os_current.t * (unit -> Agent_core.Checkpoint_objects.digest)
+
+type t
+type assessment = Librarian_store.stop Librarian_observation_laws.assessment
+
+(** Capture the writer before opening the file and retain the exact
+    bytes used by the ordinary projection. *)
+val read
+  :  config:Workspace.config
+  -> keepers_dir:string
+  -> keeper_id:string
+  -> (t, string) result
+
+val snapshot : t -> snapshot option
+
+(** Call after consulting any dependent journal rows. An empty warning
+    requires a single open interval and matching revision and digest. *)
+val finish : t -> assessment
+
+val fields : assessment -> (string * Yojson.Safe.t) list

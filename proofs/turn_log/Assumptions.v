@@ -76,3 +76,11 @@ Print Assumptions finish_same_file.
 Print Assumptions seal_left_open_only.
 Print Assumptions closing_outcome.
 Print Assumptions process_closes_before_record.
+Print Assumptions Ledger.saved_prefix.
+Print Assumptions Ledger.drop_without_install.
+Print Assumptions Ledger.roles_survive_clear.
+Print Assumptions Ledger.owned_input_survives_clear.
+Print Assumptions Ledger.only_temporary_reply_removed.
+Print Assumptions Ledger.deliberate_withdrawal_only.
+Print Assumptions kept_exact.
+Print Assumptions withdrawn_exact.

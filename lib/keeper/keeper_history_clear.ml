@@ -72,8 +72,10 @@ let nonwaiting checkpoint = match checkpoint.Agent_core.Checkpoint.pending_input
   | None -> Ok ()
   | Some _ -> Error (Invalid_clear "history clear cannot discard a pending input request; resolve it first")
 let kept_messages ~preserve_system messages =
-  if not preserve_system then [] else List.filter (fun (message : Agent_core.Types.message) ->
-    match message.role with System -> true | User | Assistant | Tool -> false) messages
+  Keeper_turn_log_laws.preserve_system preserve_system
+    (fun (message : Agent_core.Types.message) ->
+       match message.role with System -> true | User | Assistant | Tool -> false)
+    messages
 
 let json checkpoint = Agent_core.Checkpoint.to_json_result checkpoint
   |> Result.map_error (fun error -> Invalid_clear (Agent_core.Error.to_string error))
@@ -178,7 +180,8 @@ let prepare ~(authority:authority) ~session_dir ~preserve_system =
 (* What the planned change does to the head. *)
 let head_change (plan : plan) =
   match plan.action with
-  (* The head is there and decodes; its kept messages go in open. *)
+  (* The reset starts at zero. Turn_continues can reuse a matching
+     prefix of closed bundles and leaves the rest of the selection open. *)
   | Payload { source = Some (_ : Keeper_checkpoint_ref.t); _ } -> Empties_head
   (* An undecodable head is removed, and the retained input put in or not. *)
   | Payload { source = None; remove_undecodable = true; _ } | No_payload Undecodable ->

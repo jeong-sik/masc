@@ -4963,20 +4963,11 @@ let run_try_provider_with_history_recovery
 ;;
 
 let checkpoint_before_incomplete_response (checkpoint : Agent_core.Checkpoint.t) =
-  match List.rev checkpoint.messages with
-  | ({ Agent_core.Types.role = Agent_core.Types.Assistant; _ } :
-      Agent_core.Types.message)
-    :: earlier ->
-    Some { checkpoint with messages = List.rev earlier }
-  | ({ role =
-         ( Agent_core.Types.User
-         | Agent_core.Types.System
-         | Agent_core.Types.Tool )
-       ; _
-       } : Agent_core.Types.message)
-    :: _
-  | [] ->
-    None
+  let assistant (message : Agent_core.Types.message) =
+    match message.role with Assistant -> true | User | System | Tool -> false
+  in
+  Keeper_turn_log_laws.before_rejected assistant checkpoint.messages
+  |> Option.map (fun messages -> { checkpoint with messages })
 ;;
 
 (* Every no-progress rejection the provider stopped at [MaxTokens] cuts the

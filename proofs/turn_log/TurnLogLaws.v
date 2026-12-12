@@ -816,6 +816,35 @@ Theorem protect_unseen retained trace point observation closed :
   rewrite_below retained 0 (Some (named_below trace point observation closed)) = 0.
 Proof. intro H. now rewrite (protect_new_head trace point observation closed H). Qed.
 
+(** The history selection keeps System messages wherever they occur.
+    The checked caller supplies the role predicate and the source. *)
+Definition preserve_system {A : Type} (preserve : bool) (is_system : A -> bool) xs :=
+  if preserve then filter is_system xs else [].
+
+Theorem kept_exact {A : Type} b (role : A -> bool) xs x :
+  In x (preserve_system b role xs) <-> b = true /\ In x xs /\ role x = true.
+Proof. destruct b; unfold preserve_system; [rewrite filter_In|cbn]; intuition congruence. Qed.
+
+(** A MaxTokens rejection is permitted to withdraw just the last
+    Assistant message. Other messages remain in their original order. *)
+Definition before_rejected {A : Type} (assistant : A -> bool) xs :=
+  match rev xs with
+  | [] => None
+  | x :: rest => if assistant x then Some (rev rest) else None
+  end.
+
+Theorem withdrawn_exact {A : Type} (assistant : A -> bool) xs ys :
+  before_rejected assistant xs = Some ys <->
+  exists x, xs = ys ++ [x] /\ assistant x = true.
+Proof.
+  split.
+  - unfold before_rejected. destruct (rev xs) as [|x rest] eqn:R; [discriminate|].
+    destruct (assistant x) eqn:E; [|discriminate]. intro H. inversion H; subst.
+    exists x. split; [|exact E]. rewrite <- (rev_involutive xs),R. reflexivity.
+  - intros [x [-> E]]. unfold before_rejected. rewrite rev_app_distr. cbn.
+    now rewrite E,rev_involutive.
+Qed.
+
 Module Ledger.
 (** Ids distinguish message occurrences, including identical bytes.
     [prefix ++ due] is the closed history, [live] is still open. The
@@ -828,10 +857,11 @@ Record state := {
   lines : list nat;
   gaps : list nat;
   replays : list nat;
-  seen : list nat
+  seen : list nat;
+  withdrawn : list nat
 }.
 
-Definition blank := Build_state [] [] [] [] [] [] [].
+Definition blank := Build_state [] [] [] [] [] [] [] [].
 Definition closed s := prefix s ++ due s.
 Definition head s := closed s ++ live s.
 Definition record s := lines s ++ gaps s.
@@ -840,33 +870,49 @@ Definition record s := lines s ++ gaps s.
     save, or may survive the turn that issued it. A closing save and
     the append naming those messages need not both succeed. *)
 Definition add s x := Build_state (prefix s) (due s) (live s ++ [x])
-  (lines s) (gaps s) (replays s) (x :: seen s).
+  (lines s) (gaps s) (replays s) (x :: seen s) (withdrawn s).
 Definition save s := Build_state (prefix s) (due s ++ live s) []
-  (lines s) (gaps s) (replays s) (seen s).
+  (lines s) (gaps s) (replays s) (seen s) (withdrawn s).
+Definition partial s n := Build_state (prefix s) (due s ++ firstn n (live s))
+  (skipn n (live s)) (lines s) (gaps s) (replays s) (seen s) (withdrawn s).
+Definition reject s xs x := Build_state (prefix s) (due s) xs
+  (lines s) (gaps s) (replays s) (seen s) (x :: withdrawn s).
 Definition name s := Build_state (closed s) [] (live s)
-  (lines s ++ due s) (gaps s) (replays s) (seen s).
+  (lines s ++ due s) (gaps s) (replays s) (seen s) (withdrawn s).
 Definition begin_file s := Build_state (closed s) [] (live s)
-  [] (gaps s ++ lines s ++ due s) (replays s) (seen s).
+  [] (gaps s ++ lines s ++ due s) (replays s) (seen s) (withdrawn s).
 Definition remove s := Build_state [] [] [] (lines s)
-  (gaps s ++ due s ++ live s) (replays s) (seen s).
+  (gaps s ++ due s ++ live s) (replays s) (seen s) (withdrawn s).
+
+(** An unannounced drop can fail after its line, before any
+    deletion. Unlike a readable reset it did not first close the tail. *)
+Definition drop_failed s := Build_state [] (closed s) (live s) (lines s)
+  (gaps s) (replays s ++ prefix s) (seen s) (withdrawn s).
 
 (** A reset line commits a mark before its checkpoint write. If that
     write fails, the old suffix becomes due for a second reading.
-    A clear can instead keep a prefix open in the new history. *)
+    A clear filters the history. Already matching closed bundles may
+    survive, and the remaining selection is written open. Both parts
+    start after a reset to zero. *)
 Inductive result :=
 | Recovered (kept : nat)
-| Cleared (kept : nat)
+| Cleared (keep : bool) (closed_prefix : nat)
 | Not_applied (after : nat).
+
+Section Roles.
+Variables is_system is_assistant : nat -> bool.
 
 Definition apply_reset (s : state) how :=
   let whole := head s in
   let named := lines s ++ due s ++ live s in
   match how with
-  | Recovered n => Build_state (firstn n whole) [] [] named (gaps s) (replays s) (seen s)
-  | Cleared n => Build_state [] [] (firstn n whole) named
-      (gaps s) (replays s ++ firstn n whole) (seen s)
+  | Recovered n => Build_state (firstn n whole) [] [] named (gaps s) (replays s) (seen s) (withdrawn s)
+  | Cleared keep n =>
+      let kept := preserve_system keep is_system whole in
+      Build_state [] (firstn n kept) (skipn n kept) named
+        (gaps s) (replays s ++ kept) (seen s) (withdrawn s)
   | Not_applied n => Build_state (firstn n whole) (skipn n whole) [] named
-      (gaps s) (replays s ++ skipn n whole) (seen s)
+      (gaps s) (replays s ++ skipn n whole) (seen s) (withdrawn s)
   end.
 
 (** A detectable external loss invalidates the comparison point. A
@@ -874,10 +920,25 @@ Definition apply_reset (s : state) how :=
     observations on the same trace are not detectable. *)
 Definition cut s k := Build_state [] (firstn k (closed s)) [] (lines s)
   (gaps s ++ due s ++ live s)
-  (replays s ++ firstn k (prefix s)) (seen s).
+  (replays s ++ firstn k (prefix s)) (seen s) (withdrawn s).
+
+(** An owned retained checkpoint can be newer than the readable
+    canonical, or the sole source after removal. In the latter case
+    the old head is empty, so there are no slices to name. The retained
+    payload contributes only its System occurrences. Replays are
+    credited only for those that were already observed in this log. *)
+Definition appeared s x := existsb (Nat.eqb x) (seen s).
+
+Definition retained_clear s source keep n :=
+  let kept := preserve_system keep is_system source in
+  Build_state [] (firstn n kept) (skipn n kept)
+    (lines s ++ due s ++ live s) (gaps s)
+    (replays s ++ filter (appeared s) kept)
+    (seen s ++ filter (fun x => negb (appeared s x)) kept) (withdrawn s).
 
 Inductive kind :=
 | Normal
+| Rejected (x : nat)
 | After_reset (how : result)
 | Stop_or_unreadable
 | External.
@@ -886,10 +947,17 @@ Inductive transition : kind -> state -> state -> Prop :=
 | Idle : forall s, transition Normal s s
 | Introduce : forall s x, ~In x (seen s) -> transition Normal s (add s x)
 | Save : forall s, transition Normal s (save s)
+| Rollover : forall s n, transition Normal s (partial s n)
+| Max_tokens : forall s earlier x,
+    live s = earlier ++ [x] -> is_assistant x = true ->
+    transition (Rejected x) s (reject s earlier x)
 | Named : forall s, transition Normal s (name s)
 | New_file : forall s, transition Normal s (begin_file s)
 | Reset_installed : forall s how, transition (After_reset how) s (apply_reset s how)
+| From_retained : forall s source keep n,
+    NoDup source -> transition (After_reset (Cleared keep n)) s (retained_clear s source keep n)
 | Discarded : forall s, transition Stop_or_unreadable s (remove s)
+| Drop_interrupted : forall s, transition Stop_or_unreadable s (drop_failed s)
 | Detected_edit : forall s k, transition External s (cut s k).
 
 Inductive reachable : state -> Prop :=
@@ -900,7 +968,7 @@ Definition copies k xs := count_occ Nat.eq_dec xs k.
 Definition accounted s k :=
   copies k (head s) <= 1 /\
   copies k (prefix s) <= copies k (record s) /\
-  copies k (seen s) <= copies k (record s) + copies k (due s) + copies k (live s) /\
+  copies k (seen s) <= copies k (record s) + copies k (due s) + copies k (live s) + copies k (withdrawn s) /\
   copies k (lines s) + copies k (due s) + copies k (live s) <= 1 + copies k (replays s) /\
   (copies k (seen s) = 0 -> copies k (head s) + copies k (record s) = 0).
 
@@ -912,9 +980,35 @@ Lemma retained k n xs :
   copies k (firstn n xs) <= copies k xs.
 Proof. pose proof (parts k n xs). lia. Qed.
 
+Lemma filtered k b system xs :
+  copies k (preserve_system b system xs) <= copies k xs.
+Proof.
+  destruct b; [|apply Nat.le_0_l].
+  unfold copies,preserve_system. induction xs as [|x xs IH]; [reflexivity|].
+  cbn [filter]. destruct (system x); cbn [count_occ]; destruct (Nat.eq_dec x k); lia.
+Qed.
+
+Lemma copies_filter k f xs :
+  copies k (filter f xs) = if f k then copies k xs else 0.
+Proof.
+  unfold copies. induction xs as [|x xs IH]; cbn [filter count_occ].
+  - destruct (f k); reflexivity.
+  - destruct (Nat.eq_dec x k) as [->|N].
+    + destruct (f k); cbn [count_occ]; destruct (Nat.eq_dec k k); auto; congruence.
+    + destruct (f x); cbn [count_occ]; destruct (Nat.eq_dec x k); auto; congruence.
+Qed.
+
+Lemma appeared_iff k s :
+  appeared s k = true <-> copies k (seen s) > 0.
+Proof.
+  unfold appeared,copies. rewrite existsb_exists, <- count_occ_In.
+  split; [intros [x [I E]]; now apply Nat.eqb_eq in E; subst|].
+  intro I. exists k. split; [assumption|apply Nat.eqb_refl].
+Qed.
+
 Ltac counts :=
   unfold accounted, head, closed, record, copies in *;
-  cbn [add save name begin_file remove prefix due live lines gaps replays seen] in *;
+  cbn [add save partial reject name begin_file remove drop_failed prefix due live lines gaps replays seen withdrawn] in *;
   try unfold closed in *;
   repeat rewrite count_occ_app in *;
   cbn [count_occ] in *.
@@ -927,10 +1021,25 @@ Proof.
   - apply (proj1 (count_occ_not_In Nat.eq_dec _ _)) in H.
     counts. destruct (Nat.eq_dec x k); subst; lia.
   - counts; lia.
+  - pose proof (parts k n (live s)). counts; lia.
+  - counts. rewrite H in A. repeat rewrite count_occ_app in A.
+    cbn [count_occ] in *. destruct (Nat.eq_dec x k); lia.
   - counts; lia.
   - counts; lia.
-  - destruct how as [n|n|n]; cbn [apply_reset];
-      pose proof (parts k n (head s)) as P; counts; lia.
+  - destruct how as [n|b n|n]; cbn [apply_reset].
+    + pose proof (parts k n (head s)). counts; lia.
+    + pose proof (parts k n (preserve_system b is_system (head s))).
+      pose proof (filtered k b is_system (head s)). counts; lia.
+    + pose proof (parts k n (head s)). counts; lia.
+  - unfold retained_clear. pose proof (parts k n (preserve_system keep is_system source)).
+    pose proof (filtered k keep is_system source).
+    pose proof (proj1 (NoDup_count_occ Nat.eq_dec _) H k) as U.
+    pose proof (copies_filter k (appeared s) (preserve_system keep is_system source)).
+    pose proof (copies_filter k (fun x => negb (appeared s x)) (preserve_system keep is_system source)).
+    pose proof (appeared_iff k s).
+    cbn beta in *.
+    destruct (appeared s k); cbn [negb] in *; counts; intuition lia.
+  - counts; lia.
   - counts; lia.
   - pose proof (retained k k0 (closed s)).
     assert (B : copies k (firstn k0 (closed s)) <=
@@ -952,7 +1061,7 @@ Proof. intro R. rewrite (NoDup_count_occ Nat.eq_dec). exact (fun k => proj1 (led
 
 Theorem no_silent_skip s k :
   reachable s -> In k (seen s) ->
-  In k (lines s) \/ In k (gaps s) \/ In k (due s) \/ In k (live s).
+  In k (lines s) \/ In k (gaps s) \/ In k (due s) \/ In k (live s) \/ In k (withdrawn s).
 Proof.
   intro R. pose proof (ledger_holds R k) as A.
   repeat rewrite (count_occ_In Nat.eq_dec). counts. lia.
@@ -967,7 +1076,7 @@ Proof.
 Qed.
 
 Theorem every_closed_in_one_unit s k :
-  reachable s -> In k (seen s) -> ~In k (live s) ->
+  reachable s -> In k (seen s) -> ~In k (live s) -> ~In k (withdrawn s) ->
   copies k (lines s) = 1 \/
   (copies k (lines s) = 0 /\ (In k (gaps s) \/ In k (due s))) \/
   (2 <= copies k (lines s) /\ In k (replays s)).
@@ -999,11 +1108,13 @@ Qed.
 
 Theorem no_open_lost s t k how :
   transition how s t -> In k (live s) ->
-  In k (head t) \/ In k (lines t) \/ In k (gaps t).
+  In k (head t) \/ In k (lines t) \/ In k (gaps t) \/ how = Rejected k.
 Proof.
-  intros E H. destruct E; try destruct how; unfold head, closed;
-    cbn [add save name begin_file apply_reset cut remove prefix due live lines gaps];
-    repeat rewrite in_app_iff; tauto.
+  intros E L. destruct E; try destruct how; unfold head, closed;
+    cbn [add save partial reject name begin_file apply_reset retained_clear cut remove drop_failed
+      prefix due live lines gaps]; repeat rewrite in_app_iff; try tauto.
+  - rewrite <- (firstn_skipn n (live s)), in_app_iff in L. tauto.
+  - rewrite H, in_app_iff in L. cbn in L. intuition congruence.
 Qed.
 
 Theorem shrink_only_named_paths s t how :
@@ -1011,7 +1122,7 @@ Theorem shrink_only_named_paths s t how :
   (exists r, how = After_reset r) \/ how = Stop_or_unreadable \/ how = External.
 Proof.
   intro E. destruct E; intros L; try solve [eauto].
-  all: unfold closed in L; cbn [add save name begin_file prefix due] in L;
+  all: unfold closed in L; cbn [add save partial reject name begin_file prefix due] in L;
     try unfold closed in L; repeat rewrite length_app in L; cbn in L; lia.
 Qed.
 
@@ -1063,6 +1174,65 @@ Proof.
   { unfold head,closed. cbn. now rewrite app_nil_r,app_assoc. }
   destruct r; unfold apply_reset; rewrite H; cbn; now rewrite app_nil_r.
 Qed.
+
+Theorem saved_prefix s n :
+  head (partial s n) = head s /\
+  length (closed (partial s n)) = length (closed s) + Nat.min n (length (live s)) /\
+  live (partial s n) = skipn n (live s).
+Proof.
+  unfold head,closed. cbn [partial prefix due live]. split.
+  - now rewrite <- !app_assoc, firstn_skipn.
+  - rewrite !length_app, length_firstn. auto with arith.
+Qed.
+
+Theorem drop_without_install s :
+  head (drop_failed s) = head s /\
+  due (drop_failed s) = closed s /\ live (drop_failed s) = live s /\
+  lines (drop_failed s) = lines s /\
+  lines (name (drop_failed s)) = lines s ++ closed s.
+Proof. repeat split. Qed.
+
+Theorem roles_survive_clear s b n :
+  let selected := preserve_system b is_system (head s) in
+  let t := apply_reset s (Cleared b n) in
+  head t = selected /\ due t = firstn n selected /\ live t = skipn n selected /\
+  replays t = replays s ++ selected.
+Proof.
+  cbn zeta. unfold head at 1. unfold closed at 1.
+  cbn [apply_reset prefix due live replays app]. now rewrite firstn_skipn.
+Qed.
+
+Theorem owned_input_survives_clear s xs b n x :
+  In x (head (retained_clear s xs b n)) <->
+  b = true /\ In x xs /\ is_system x = true.
+Proof.
+  unfold head,closed. cbn [retained_clear prefix due live app].
+  rewrite firstn_skipn. apply kept_exact.
+Qed.
+
+Theorem only_temporary_reply_removed s t x :
+  transition (Rejected x) s t ->
+  closed t = closed s /\ live s = live t ++ [x] /\
+  before_rejected is_assistant (live s) = Some (live t) /\
+  withdrawn t = x :: withdrawn s.
+Proof.
+  intro T. inversion T; subst. rewrite withdrawn_exact.
+  cbn [reject live withdrawn]. repeat split; auto; now exists x.
+Qed.
+
+Theorem deliberate_withdrawal_only s t k how :
+  transition how s t -> In k (live s) ->
+  ~In k (head t) -> ~In k (lines t) -> ~In k (gaps t) ->
+  how = Rejected k /\ is_assistant k = true /\ live s = live t ++ [k].
+Proof.
+  intros E L A B C. pose proof (no_open_lost k E L) as N.
+  assert (R : how = Rejected k) by tauto. subst how.
+  pose proof (only_temporary_reply_removed E) as [_ [S [D _]]].
+  rewrite withdrawn_exact in D. destruct D as [x [X T]].
+  rewrite S in X. apply app_inv_head in X. inversion X; subst. auto.
+Qed.
+
+End Roles.
 End Ledger.
 
 (** A store file can be replaced between admission and completion.

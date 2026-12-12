@@ -96,6 +96,10 @@ val recovering : int -> bool
 
 val rewrite_below : int -> int -> int option -> int
 
+val preserve_system : bool -> ('a1 -> bool) -> 'a1 list -> 'a1 list
+
+val before_rejected : ('a1 -> bool) -> 'a1 list -> 'a1 list option
+
 val admitted_offset : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> int -> int option
 
 type 'outcome saved =

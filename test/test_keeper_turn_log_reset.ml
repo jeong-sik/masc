@@ -455,6 +455,94 @@ let test_a_change_that_does_not_land =
     (log_text place)
 ;;
 
+let test_clear_keeps_system_occurrences ~newer =
+  with_keeper "kept-system"
+  @@ fun place ->
+  let module Clear = Keeper_history_clear in
+  let module Store = Keeper_checkpoint_store in
+  let first = message System "first" and later = message System "later" in
+  must "start" (record place Writer.Process_start);
+  save place ~boundary:Objects.Turn_closes ~turn_count:1 [ first ];
+  save place ~boundary:Objects.Turn_closes ~turn_count:2 [ first; message User "drop"; later ];
+  let trace_id =
+    match Keeper_id.Trace_id.of_string place.session_id with
+    | Ok id -> id
+    | Error error -> fail error
+  in
+  let extra = message System "retained only" in
+  let observed =
+    if not newer
+    then None
+    else (
+      let input = checkpoint place ~turn_count:3 [ extra; message User "other"; later ] in
+      match Store.exact_snapshot_of_value ~expected_session_id:trace_id input with
+      | Error error -> fail (Store.checkpoint_ref_load_error_to_string error)
+      | Ok snapshot ->
+        (match Store.require_confirmed_installation
+                 (Store.retain_exact_snapshot ~session_dir:place.session_dir snapshot) with
+         | Ok reference -> Some reference
+         | Error _ -> fail "could not retain a newer input"))
+  in
+  let authority =
+    Clear.authorize ~session_root:(Filename.dirname place.session_dir) ~trace_id ~observed
+  in
+  let prepare () = Clear.prepare ~authority ~session_dir:place.session_dir ~preserve_system:true in
+  let line plan =
+    match Clear.head_change plan with
+    | Empties_head -> cleared plan
+    | Removes_undecodable_head | No_head -> fail "expected a readable checkpoint"
+  in
+  (match reset ~line place ~prepare ~change:Clear.execute with
+   | Error error -> fail (Reset.refusal_to_string Clear.error_to_string error)
+   | Ok (Error error) -> fail (Clear.error_to_string error)
+   | Ok (Ok _) -> ());
+  let expected = if newer then [ extra; later ] else [ first; later ] in
+  (match Store.load_agent_core ~session_dir:place.session_dir ~session_id:place.session_id with
+   | Error error -> fail (Store.checkpoint_load_error_to_string error)
+   | Ok installed ->
+     check bool "all System messages from the selected source in order" true
+       (installed.messages = expected));
+  check int "the unshared part of the selection is open" (if newer then 2 else 1)
+    (open_messages place);
+  let third = admitted place 3 in
+  save place ~boundary:Objects.Turn_closes ~turn_count:4 (expected @ [ message User "new" ]);
+  finish place third Writer.Completed;
+  check string "the earlier closed bundle is due before the new turn"
+    (String.concat "\n"
+       [ "started at 0"
+       ; "reset cleared 3 to 0, named [0+1,0+2]"
+       ; (if newer then "opened 3 at 0" else "opened 3 at 1")
+       ; (if newer
+          then "closed completed at 3, before [], own [0+3]"
+          else "closed completed at 3, before [0+1], own [0+2]")
+       ])
+    (log_text place)
+;;
+
+let test_interrupted_drop =
+  with_keeper "interrupted-drop"
+  @@ fun place ->
+  turn_two_open place;
+  check string "removal failed after the gap line" "changed: failed"
+    (result_text Fun.id
+       (reset ~line:dropped place ~prepare:(fun () -> Ok ()) ~change:(fun () -> "failed")));
+  check int "a drop did not seal the open message" 1 (open_messages place);
+  let third = admitted place 3 in
+  save place ~boundary:Objects.Turn_closes ~turn_count:3
+    (waiting @ [ message Assistant "a answers 3" ]);
+  finish place third Writer.Completed;
+  check string "only closed messages replay, the later save still owns the open message"
+    (String.concat "\n"
+       [ turn_one_closed
+       ; "opened 2 at 2"
+       ; "reset unannounced 2 to 0, named []"
+       ; "closed close missing at 2, before [0+2], own []"
+       ; "opened 3 at 2"
+       ; "closed completed at 4, before [], own [0+2]"
+       ])
+    (log_text place)
+;;
+
 let () =
   run "keeper_turn_log_reset"
     [ ( "reset"
@@ -465,6 +553,11 @@ let () =
         ; test_case "a closing save that fails" `Quick test_a_closing_save_that_fails
         ; test_case "a line that cannot be written" `Quick test_a_line_that_cannot_be_written
         ; test_case "a change that does not land" `Quick test_a_change_that_does_not_land
+        ; test_case "retained System occurrences" `Quick
+            (test_clear_keeps_system_occurrences ~newer:false)
+        ; test_case "System occurrences in a newer retained source" `Quick
+            (test_clear_keeps_system_occurrences ~newer:true)
+        ; test_case "an interrupted drop" `Quick test_interrupted_drop
         ; test_case "no line" `Quick test_no_line
         ; test_case "a drop reads no head" `Quick test_a_drop_reads_no_head
         ; test_case "a drop before the log started" `Quick test_a_drop_before_the_log_started

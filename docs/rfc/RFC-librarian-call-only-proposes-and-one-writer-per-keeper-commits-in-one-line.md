@@ -316,7 +316,7 @@ head 를 줄이거나 없애는 제품 경로는 셋이다. 이력 지우기, �
 
   | 갈래 | 쓰는 줄 |
   |---|---|
-  | head 가 있다 | `Reset {Announced Cleared; after = 지우기가 넣을 head 의 끝자리}`. 남기는 메시지는 열린 채로 들어가므로(`keeper_history_clear.ml:199`) 닫힌 메시지 수는 0 이다 |
+  | head 가 있다 | `Reset {Announced Cleared; after = 지우기가 넣을 head 의 끝자리}`. 남기는 메시지를 처음부터 다시 읽도록 기록의 기준을 0에 둔다. 앞에서 재사용된 묶음은 닫힌 채로 남을 수 있다 |
   | head 가 없고 넣을 것이 있다 | 따로 쓰지 않는다. head 가 마지막 끝자리보다 아래면 위 표의 `Unannounced` 가 쓰인다. 넣은 것은 다음 줄이 싣는다 |
   | 해석 못 하는 head 를 치우고 새로 넣는다 | `Reset {Unannounced; before = 마지막 끝자리; after = 그 trace 의 빈 끝자리}`. 넣는 메시지는 열린 채 들어가서 새 head 의 끝자리가 빈 끝자리다. 그 head 에서 무엇이 닫혔는지 셀 수 없다. 지금은 줄을 쓰지 않는다 |
   | 해석 못 하는 head 를 치우기만 한다 | 위와 같은 줄 |
@@ -515,7 +515,7 @@ type purge_error = … | Purge_turn_log_unreadable of string
 - sweep 은 턴 기록이 있는 Keeper 디렉터리를 모두 읽는다. Keeper 가 켜져 있든 꺼져 있든 같다.
 - Keeper 를 멈추면서 session 을 지우면(`remove_session`) head 와 그 trace 의 bundle 이 함께 없어지고 턴 기록은 남는다. 정지가 지우기 전에 `Unannounced` 줄을 쓴다(§5.2). 그 앞의 안 읽은 단위는 `Content_missing` 으로 적힌다.
 - 이력 지우기는 그 trace 의 옛 object 와 `covered` 뒤의 fragment 바이트를 그대로 둔다.
-- 지우기가 남기는 System 메시지는 열린 채로 들어간다. 다음 턴의 닫는 저장이 닫고, 그 메시지는 한 번 더 읽힌다.
+- 지우기는 원본의 모든 위치에서 System 메시지를 순서대로 남긴다. 기존의 닫힌 묶음과 일치하는 앞부분은 닫힌 채 남을 수 있다. 나머지는 열린 채 들어가며 다음 닫는 저장이 닫는다. 두 부분 모두 처음부터 다시 읽힌다.
 
 이 규칙의 값은 디스크다. 안 읽은 줄이 가리키는 bundle 은 읽힌 뒤 첫 프로세스 시작까지 남는다. Librarian 이 많이 밀린 Keeper 는 purge 를 해도 그만큼의 옛 bundle 을 그대로 갖고 있다. purge 가 바꿔 놓은 object 는 지금처럼 다음 시작 때 지워진다.
 
@@ -2487,7 +2487,7 @@ head 하나와 턴 기록 하나, 그 기록을 읽는 쪽이다. 메시지는 �
 | 속성 | 뜻 |
 |---|---|
 | `NoSilentSkip`, `NoSkipOfHeadMessage` | 닫힌 메시지는 모두 줄에 이름이 있거나, 기록된 모르는 구간에 있거나, 없어진 파일과 함께 갔거나, 다음 단위 줄이 싣는다 |
-| `NoOpenLost` | 열린 채로 head 를 떠나는 메시지는 없다. 줄에 구간을 적은 정지만 다르다 |
+| `NoOpenLost` | 열린 메시지는 보존하거나 닫는다. 세션 삭제는 먼저 구간을 기록한다. MaxTokens로 반려한 마지막 임시 Assistant 응답은 별도 단계에서 폐기한다 |
 | `EveryClosedInOneUnit` | 닫힌 메시지는 단위 하나에 든다. 둘에 드는 것은 지우기가 남긴 메시지와 일어나지 않은 head 변경뿐이다 |
 | `OwnNotClosedBefore` | 턴의 `own` 은 그 턴을 받아들일 때 이미 닫혀 있던 메시지를 싣지 않는다. 그때 열려 있던 메시지는 그 턴이 닫을 것이라 실을 수 있다 |
 | `UnreadReadable`, `UndeliveredReadable` | 아직 읽지 않은 것은 줄이 이름 붙인 내용 그대로 저장소에 있다. 파일이 잘리거나 바뀐 뒤에도 같다 |

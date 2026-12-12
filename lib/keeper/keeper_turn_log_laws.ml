@@ -239,6 +239,18 @@ let rewrite_below kept dropped named =
         | Some n -> if (&&) ((<) 0 n) ((<=) n kept) then n else 0
         | None -> kept)
 
+(** val preserve_system : bool -> ('a1 -> bool) -> 'a1 list -> 'a1 list **)
+
+let preserve_system preserve is_system xs =
+  if preserve then Stdlib.List.filter is_system xs else []
+
+(** val before_rejected : ('a1 -> bool) -> 'a1 list -> 'a1 list option **)
+
+let before_rejected assistant xs =
+  match Stdlib.List.rev xs with
+  | [] -> None
+  | x :: rest -> if assistant x then Some (Stdlib.List.rev rest) else None
+
 (** val admitted_offset :
     ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> int -> int option **)
 

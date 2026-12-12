@@ -1014,8 +1014,8 @@ let test_a_keeper_app_event_reaches_its_keeper_without_rows () =
    the triggered lane and the ambient lane alike. *)
 let test_a_shared_row_for_an_own_app_keeper_is_dropped () =
   with_bound_slack @@ fun env sw base ->
-  Slack_apps.set_keeper_apps [ ("luna", Slack_apps.Starting { bot_token = "xoxb-luna" }) ];
-  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps []) @@ fun () ->
+  Slack_apps.set_keeper_apps ~folder_problems:[] [ ("luna", Slack_apps.Starting { bot_token = "xoxb-luna" }) ];
+  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] []) @@ fun () ->
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let dispatch ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
       ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ =
@@ -1042,14 +1042,14 @@ let test_a_shared_row_for_an_own_app_keeper_is_dropped () =
    app; the shared token for every Keeper without a started app. *)
 let test_a_keeper_writes_with_its_own_apps_token () =
   with_env "SLACK_BOT_TOKEN" "xoxb-shared" @@ fun () ->
-  Slack_apps.set_keeper_apps
+  Slack_apps.set_keeper_apps ~folder_problems:[]
     [ ("sangsu", Slack_apps.Starting { bot_token = "xoxb-sangsu" })
     ; ("luna", Slack_apps.Not_starting (Slack_app.Rows_remain { channels = [ "C1" ]; direct_messages = [] }))
     ];
   let sangsu_app = Slack_app.Keeper_app { keeper_name = "sangsu" } in
   Fun.protect
     ~finally:(fun () ->
-      Slack_apps.set_keeper_apps [];
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
       Slack_apps.set_connection sangsu_app Slack_gateway_state.Disconnected)
   @@ fun () ->
   let token keeper_name =
@@ -1092,6 +1092,15 @@ let test_an_app_file_needs_both_tokens () =
   check string "an empty app token" "missing app_token"
     (refusal_of "app_token = \"\"\nbot_token = \"xoxb-1\"\n");
   check string "a number" "invalid" (refusal_of "app_token = 1\nbot_token = \"xoxb-1\"\n");
+  check string "a number too large to read" "invalid"
+    (refusal_of "app_token = 99999999999999999999999\nbot_token = \"xoxb-1\"\n");
+  check string "a blank app token" "missing app_token"
+    (refusal_of "app_token = \"  \"\nbot_token = \"xoxb-1\"\n");
+  check (option string) "a token is trimmed like the shared tokens" (Some "xoxb-1")
+    (with_temp_toml "app_token = \"xapp-1\"\nbot_token = \" xoxb-1 \"\n" (fun path ->
+       match K.read_app_file path with
+       | Ok { K.bot_token; _ } -> Some bot_token
+       | Error _ -> None));
   check string "not TOML" "invalid" (refusal_of "app_token = [\n");
   let detail =
     with_temp_toml "xoxb-pasted-alone\n" (fun path ->
@@ -1204,8 +1213,8 @@ let test_a_thread_reply_is_a_turn_only_in_a_joined_thread () =
    this one it is ambient. *)
 let test_a_reply_to_another_apps_bot_is_ambient () =
   with_bound_slack @@ fun env sw base ->
-  Slack_apps.set_keeper_apps [ ("sangsu", Slack_apps.Starting { bot_token = "xoxb-sangsu" }) ];
-  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps []) @@ fun () ->
+  Slack_apps.set_keeper_apps ~folder_problems:[] [ ("sangsu", Slack_apps.Starting { bot_token = "xoxb-sangsu" }) ];
+  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] []) @@ fun () ->
   let other_bot = { Slack_app.bot_user_id = "USANGSU"; team_id = "T123"; bot_app_id = "ASANGSU" } in
   (match Slack_apps.claim_keeper_hello ~keeper_name:"sangsu" ~bot:other_bot ~app_id:(Some "ASANGSU") with
    | Ok () -> ()

@@ -1239,11 +1239,14 @@ let start_keeper_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path
     with
     | Eio.Cancel.Cancelled _ as e -> raise e
     | exn ->
+      (* Nothing receives for this app any more: its status says so. *)
+      Slack_apps.set_connection slack_app Gw.Disconnected;
       Log.Server.error "Slack app gateway of keeper=%s crashed: %s" keeper_name
         (Printexc.to_string exn))
 
 (* RFC a-keeper-has-its-own-slack-app §3.1, §3.7: what each app file becomes,
-   once per start. Each app that does not start says why in the log. *)
+   once per start. Each app that does not start says why in the log and in
+   the connector's error ({!Slack_apps.keeper_app_problems}). *)
 let load_keeper_apps ~state =
   let shared =
     { Server_slack_keeper_apps.shared_app_token = Env_config_slack.app_token_opt ()
@@ -1252,10 +1255,12 @@ let load_keeper_apps ~state =
   in
   match Server_slack_keeper_apps.load ~config:(Mcp_server.workspace_config state) ~shared with
   | Error detail ->
+    Slack_apps.set_keeper_apps ~folder_problems:[ Slack_apps.Folder_unread detail ] [];
     Log.Server.error "Slack app files unread; no Keeper app starts: %s" detail;
     []
   | Ok { decisions; stray_files } ->
     Slack_apps.set_keeper_apps
+      ~folder_problems:(List.map (fun name -> Slack_apps.Stray_file name) stray_files)
       (List.map
          (fun (keeper_name, (decision : Server_slack_keeper_apps.decision)) ->
             match decision with

@@ -6,9 +6,14 @@ let token_key : Slack_app.token_kind -> string = function
 
 let read_token toml kind : (string, Slack_app.refusal) result =
   let key = token_key kind in
+  (* Trimmed like the shared tokens ({!Env_config_slack}), so the
+     same-token checks compare like with like. *)
   match Otoml.find_opt toml Fun.id [ key ] with
-  | None | Some (Otoml.TomlString "") -> Error (Slack_app.Missing_token kind)
-  | Some (Otoml.TomlString value) -> Ok value
+  | None -> Error (Slack_app.Missing_token kind)
+  | Some (Otoml.TomlString value) -> (
+    match String.trim value with
+    | "" -> Error (Slack_app.Missing_token kind)
+    | trimmed -> Ok trimmed)
   | Some
       ( Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
       | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _
@@ -25,6 +30,9 @@ let parse_app_file content =
     Error (Slack_app.Invalid_file (Printf.sprintf "not TOML at line %d, character %d" line column))
   | exception Otoml.Parse_error (None, _) -> Error (Slack_app.Invalid_file "not TOML")
   | exception Otoml.Duplicate_key _ -> Error (Slack_app.Invalid_file "a key or table is repeated")
+  (* Otoml converts numbers with [int_of_string] and friends, so an oversized
+     number raises [Failure]. *)
+  | exception Failure _ -> Error (Slack_app.Invalid_file "not TOML")
 
 let read_app_file path =
   let open Result.Syntax in

@@ -53,9 +53,17 @@ type keeper_start =
   | Not_starting of Slack_app.not_started
   | Starting of { bot_token : string }
 
-val set_keeper_apps : (string * keeper_start) list -> unit
+(** What reading the app folder found beside each Keeper's file (RFC
+    a-keeper-has-its-own-slack-app §3.1). *)
+type folder_problem =
+  | Folder_unread of string
+      (** The Keeper names or the folder could not be read; no Keeper app
+          starts. *)
+  | Stray_file of string  (** A file named for no Keeper. *)
+
+val set_keeper_apps : folder_problems:folder_problem list -> (string * keeper_start) list -> unit
 (** Once, when the server starts, by Keeper name. Replaces every Keeper entry
-    and announces. *)
+    and the folder problems, and announces. *)
 
 val keeper_app : keeper_name:string -> Slack_app.keeper_app_entry option
 (** [None] when the Keeper had no app file at startup. *)
@@ -94,9 +102,9 @@ val bot_token_for : keeper_name:string -> (string, Slack_app.token_error) result
     for a {!Slack_app.Shared_rows} Keeper. Never in a status reader's view. *)
 
 val keeper_app_problems : unit -> string list
-(** One line per Keeper app file that did not start or whose app closed, by
-    Keeper name (RFC a-keeper-has-its-own-slack-app §3.3). No token is in
-    them. *)
+(** The folder problems, then one line per Keeper app file that did not
+    start or whose app closed, by Keeper name (RFC
+    a-keeper-has-its-own-slack-app §3.3). No token is in them. *)
 
 val workspace_id_for : keeper_name:string -> string option
 (** The workspace of the app a Keeper reaches: its own app's, or the shared

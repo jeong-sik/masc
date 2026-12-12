@@ -468,12 +468,14 @@ let verdict_label = function
   | Error rejection -> "closed: " ^ Slack_app.close_reason_to_string (Slack_app.Identity rejection)
 
 let fresh_table names =
-  Apps.set_keeper_apps
+  Apps.set_keeper_apps ~folder_problems:[]
     (List.map (fun name -> (name, Apps.Starting { bot_token = "xoxb-" ^ name })) names);
   Apps.claim_shared_hello ~app_id:None
 
 let test_hello_checks_run_in_order () =
-  fresh_table [ "nameless"; "crossed" ];
+  fresh_table [ "nameless"; "crossed"; "holder" ];
+  check string "another Keeper app opens on A2" "open"
+    (verdict_label (Apps.claim_keeper_hello ~keeper_name:"holder" ~bot:(bot "A2") ~app_id:(Some "A2")));
   check string "a Keeper app's hello without an app id closes it"
     "closed: Slack's hello named no app id"
     (verdict_label (Apps.claim_keeper_hello ~keeper_name:"nameless" ~bot:(bot "A1") ~app_id:None));
@@ -482,7 +484,10 @@ let test_hello_checks_run_in_order () =
     (verdict_label
        (Apps.claim_keeper_hello ~keeper_name:"crossed" ~bot:(bot "A1") ~app_id:(Some "A2")));
   check string "and the table says so" (verdict_label (Error Slack_app.App_id_mismatch))
-    (entry_label "crossed")
+    (entry_label "crossed");
+  (* [crossed]'s hello named A2, the open app of [holder]: the mismatch is
+     checked first, so only [crossed] closes. *)
+  check string "the app that holds that app id stays open" "open" (entry_label "holder")
 
 let test_two_keeper_apps_on_one_app_both_close () =
   fresh_table [ "first"; "second" ];
@@ -1148,18 +1153,24 @@ let test_same_phase_ignores_retry_details () =
 (* RFC a-keeper-has-its-own-slack-app §3.3: a Keeper app that did not
    start, or closed, is named in the connector's error, one line each. *)
 let test_keeper_app_problems_name_each_keeper () =
-  Apps.set_keeper_apps
+  Apps.set_keeper_apps ~folder_problems:[ Apps.Stray_file "Sangsu.toml" ]
     [ ("bound", Apps.Not_starting (Slack_app.Rows_remain { channels = [ "C1" ]; direct_messages = [] }))
     ; ("closing", Apps.Starting { bot_token = "xoxb-closing" })
     ; ("verifying", Apps.Starting { bot_token = "xoxb-verifying" })
     ];
   Apps.set_connection (Slack_app.Keeper_app { keeper_name = "closing" })
     (S.Failed (Slack_app.Rejected (Slack_app.Network "down")));
-  check (list string) "one line for each Keeper app that is not running"
-    [ "Slack app of bound: shared-app binding rows still name this Keeper (channels C1)"
+  check (list string) "the folder's problems, then one line for each Keeper app that is not running"
+    [ "Slack app file Sangsu.toml names no Keeper; it is not opened"
+    ; "Slack app of bound: shared-app binding rows still name this Keeper (channels C1)"
     ; "Slack app of closing: closed: refused: network: down"
     ]
     (Apps.keeper_app_problems ());
+  Apps.set_keeper_apps ~folder_problems:[ Apps.Folder_unread "Keeper names unread: disk" ] [];
+  check (list string) "an unread folder starts no Keeper app and says so"
+    [ "Slack app files unread, so no Keeper app starts: Keeper names unread: disk" ]
+    (Apps.keeper_app_problems ());
+  Apps.set_keeper_apps ~folder_problems:[] [];
   Apps.set_connection (Slack_app.Keeper_app { keeper_name = "closing" }) S.Disconnected
 
 let () =

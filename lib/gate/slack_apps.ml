@@ -16,9 +16,14 @@ type slot =
 
 (* One immutable value, so a [hello] compares app ids and opens its app in
    one update (RFC a-keeper-has-its-own-slack-app §3.3 step 6). *)
+type folder_problem =
+  | Folder_unread of string
+  | Stray_file of string
+
 type table = {
   apps : entry App_map.t;
   keepers : slot Name_map.t;
+  folder_problems : folder_problem list;
   shared_app_id : string option;  (** The shared app's [hello] app id. *)
 }
 
@@ -30,7 +35,8 @@ let not_started =
   }
 
 let table : table Atomic.t =
-  Atomic.make { apps = App_map.empty; keepers = Name_map.empty; shared_app_id = None }
+  Atomic.make
+    { apps = App_map.empty; keepers = Name_map.empty; folder_problems = []; shared_app_id = None }
 
 let entry_in apps app =
   match App_map.find_opt app apps with
@@ -75,7 +81,7 @@ type keeper_start =
   | Not_starting of Slack_app.not_started
   | Starting of { bot_token : string }
 
-let set_keeper_apps starts =
+let set_keeper_apps ~folder_problems starts =
   let keepers =
     List.fold_left
       (fun keepers (keeper_name, start) ->
@@ -87,7 +93,7 @@ let set_keeper_apps starts =
          Name_map.add keeper_name slot keepers)
       Name_map.empty starts
   in
-  ignore (update (fun current -> { current with keepers }) : table);
+  ignore (update (fun current -> { current with keepers; folder_problems }) : table);
   announce ()
 
 let with_state keepers ~keeper_name ~bot_token state =
@@ -237,8 +243,14 @@ let bot_token_for ~keeper_name : (string, Slack_app.token_error) result =
       | Some token -> Ok token
       | None -> Error Slack_app.Shared_token_unset))
 
+let folder_problem_to_string = function
+  | Folder_unread detail -> "Slack app files unread, so no Keeper app starts: " ^ detail
+  | Stray_file name -> "Slack app file " ^ name ^ " names no Keeper; it is not opened"
+
 let keeper_app_problems () =
-  Name_map.fold
+  let current = Atomic.get table in
+  List.map folder_problem_to_string current.folder_problems
+  @ (Name_map.fold
     (fun keeper_name slot problems ->
        let problem reason = Printf.sprintf "Slack app of %s: %s" keeper_name reason in
        match slot with
@@ -246,8 +258,8 @@ let keeper_app_problems () =
        | With_app { state = Slack_app.Closed reason; _ } ->
          problem ("closed: " ^ Slack_app.close_reason_to_string reason) :: problems
        | With_app { state = Slack_app.Verifying | Slack_app.Open _; _ } -> problems)
-    (Atomic.get table).keepers []
-  |> List.rev
+    current.keepers []
+  |> List.rev)
 
 let reaching_app ~keeper_name =
   match keeper_route ~keeper_name with

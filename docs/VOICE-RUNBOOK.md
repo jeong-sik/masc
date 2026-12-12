@@ -658,9 +658,10 @@ for cache matching and the limits of that declaration identity.
 For the workspace HTTP TTS bridge, configure the provider or reverse proxy to
 return a 2xx response, more than 100 bytes of audio and a `Content-Type` of
 `audio/*` (such as `audio/mpeg`) or `application/octet-stream`. Parameters
-such as `audio/mpeg; charset=binary` are ignored. A missing media type,
-`binary/octet-stream` or a JSON error inside a 200 response fails the audio
-check. This applies to both the dashboard and `masc voice-render`.
+after the media type are ignored. A missing media type, `binary/octet-stream`
+or `application/json` fails the check even on HTTP 200. The bridge checks the
+header and size. A mislabeled body can still fail at playback. This applies to
+both the dashboard and `masc voice-render`.
 
 Check the provider's logs for its explanation of an HTTP rejection. The bridge
 reports the status code and keeps the provider response body out of diagnostics.

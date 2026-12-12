@@ -14,10 +14,12 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parent))
 from test_radio_station import StationFixture, submission
 from broadcast import Station
+from dial import Dial
 from editorial import script
 from inputs import Refusal
 from newsroom import Newsroom
 from reel import AudioError, Clip, FRAME_BYTES, RATE, ROUND_FRAMES, Reel
+from station_worker import Worker
 from studio import Studio
 from transmitter import Transmitter
 
@@ -107,6 +109,107 @@ class TestOutput(StationFixture):
                          [{"first": self.start + 7200, "until": self.start + 14400}])
         self.assertFalse(resumed.coverage(self.start, self.now)["full_show_emitted"])
 
+    def test_clock_rollback_survives_a_restart_without_replaying_or_opening_old_slots(self):
+        last = self.start + 10
+        self.now = last
+        station = self.station()
+        station.tick()
+        station.tick()
+        self.assertIsNone(station.fault)  # A submission can wake us twice in the same second.
+        self.now -= 86400
+        past = next(iter(self.lineup.preparation(self.now)))
+        self.assertIsNone(self.room.lookup(past))
+        station.tick()
+        station.tick()
+        self.assertEqual(station.status()["fault"], "station_clock_rollback")
+        self.assertEqual([p.second for p in station.dial.received], [last])
+        dial = Dial(0)
+        self.addCleanup(dial.close)
+        restarted = Station(self.room, self.studio, dial, self.root, 0, clock=lambda: self.now)
+        asyncio.run(restarted.start())
+        self.assertIsNone(self.room.lookup(past))
+        self.assertFalse(dial.buffer)
+        self.assertEqual(restarted.status()["fault"], "station_clock_rollback")
+        self.now = last
+        restarted.tick()
+        self.assertFalse(dial.buffer)
+        self.assertEqual(restarted.fault, "station_clock_rollback")
+        self.now += 1
+        restarted.tick()
+        self.assertIsNone(restarted.fault)
+        self.assertEqual(dial.now["second"], last + 1)
+        log = restarted.log(self.start)
+        self.assertEqual(log["coverage"]["emitted_seconds"], 2)
+        self.assertEqual(log["coverage"]["outages"], [])
+        events = [e for e in log["history"] if e["action"] == "clock_rollback"]
+        self.assertEqual([(e["at"], e["body"]["resume_at"]) for e in events], [(last - 86400, last + 1)])
+
+    def test_clock_report_remembers_a_packet_whose_receipt_failed(self):
+        station = self.station()
+        self.now = self.start
+        station.tick()
+        self.room.db.execute("""CREATE TRIGGER reject_receipt BEFORE INSERT ON transmissions
+                                BEGIN SELECT RAISE(ABORT, 'receipt failed'); END""")
+        self.now += 10
+        station.tick()
+        self.room.db.execute("DROP TRIGGER reject_receipt")
+        self.now -= 6
+        station.tick()
+        self.assertEqual(station.fault, "station_clock_rollback")
+        restarted = self.station()
+        restarted.air = Transmitter(self.room, self.studio, self.studio.warm())
+        for self.now in (self.start + 4, self.start + 10):
+            restarted.tick()
+            self.assertFalse(restarted.dial.received)
+            self.assertEqual(restarted.fault, "station_clock_rollback")
+        self.now += 1
+        restarted.tick()
+        self.assertEqual([p.second for p in restarted.dial.received], [self.start + 11])
+        self.assertEqual(restarted.log(self.start)["coverage"]["outages"],
+                         [{"first": self.start + 1, "until": self.start + 11}])
+
+    def test_clock_report_waits_for_the_journal_without_recovering_old_audio(self):
+        self.transmitter.emit(self.start, lambda packet: None)
+        # Only the saved cursor is available in this worker.
+        station = self.station()
+        station.air = Transmitter(self.room, self.studio, self.studio.warm())
+        self.now = self.start - 5
+        with closing(sqlite3.connect(self.root / "station.db")) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            station.tick()
+            self.assertEqual(station.fault, "station_clock_rollback")
+            self.assertEqual(station.dial.received, [])
+            writer.rollback()
+        self.now = self.start + 1
+        station.tick()
+        self.assertEqual([p.second for p in station.dial.received], [self.now])
+        self.assertIsNone(station.fault)
+        self.assertEqual([e["at"] for e in station.log(self.start)["history"]
+                          if e["action"] == "clock_rollback"], [self.start - 5])
+
+    def test_restart_across_an_unopened_slot_has_a_read_only_log(self):
+        missed = self.start + 7200
+        self.transmitter.emit(self.start, lambda _: None)
+        self.now = missed + 7200
+        self.restart()
+        self.transmitter = Transmitter(self.room, self.studio, self.studio.warm())
+        self.transmitter.emit(self.now, lambda _: None)
+        station = self.station()
+        worker = Worker(station, 32768)
+        self.assertIsNone(self.room.lookup(missed))
+        changes = self.room.db.total_changes
+        grid = worker.dispatch(None, "station_grid", {"at": missed})["editions"]
+        self.assertEqual(grid[0]["phase"], "unobserved")
+        self.assertEqual(grid[0]["unobserved_seconds"], 7200)
+        log = worker.dispatch(None, "station_log", {"start": missed})
+        self.assertEqual(log, station.log(missed))
+        self.assertEqual(log["edition"]["phase"], "unobserved")
+        self.assertIsNone(log["edition"]["feed"])
+        self.assertEqual((log["draft"], log["history"], log["pages"]), ({}, [], []))
+        self.assertEqual(log["coverage"]["outages"], [{"first": missed, "until": self.now}])
+        self.assertEqual(log["coverage"]["spans"], [])
+        self.assertEqual(self.room.db.total_changes, changes)
+
     def test_recovery_pages_only_current_management_for_an_old_missing_reel(self):
         heard = []
         self.transmitter.emit(self.start, heard.append)
@@ -170,8 +273,15 @@ class TestOutput(StationFixture):
             def __init__(self):
                 self.received = []
 
+            def pause_until(self, second):
+                self.resume_at = second
+
             def publish(self, packet):
                 self.received.append(packet)
+
+            def describe(self, packet, state):
+                if self.received[-1] is packet:
+                    self.now = state
 
         station = Station(self.room, self.studio, Monitor(), self.root, 0, clock=lambda: self.now)
         station.air = self.transmitter

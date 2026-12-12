@@ -143,7 +143,7 @@ class Worker:
     def log(self, start, now, cursor, *, operator):
         result = {"history": [], "pages": [], "next_cursor": MAX_CURSOR}
         if cursor is None:
-            result.update(self.room.log_header(start), coverage=self.station.air.coverage(start, now))
+            result.update(self.room.log_header(start, now=now), coverage=self.station.air.coverage(start, now))
             cursor = {"history": 0, "pages": 0}
             # Coverage grows after the take. Send a large script on its own
             # next page if it no longer fits alongside the measured spans.

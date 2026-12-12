@@ -209,11 +209,14 @@ class Newsroom:
             self.db.execute("UPDATE pages SET attempted=?,event=? WHERE delivery=? AND event IS NULL",
                             (now, event, delivery))
 
-    def summary(self, row):
+    def summary(self, row, *, now=None):
         draft = json.loads(row["draft"])
         brief = json.loads(row["brief"])
         step = current(draft)
-        active = row["feed"] is None and row["configuration"] == self.configuration
+        # The take receipt records who was pending just before the cut. Live
+        # reads also close a missed assignment even if no take was recorded.
+        active = (row["feed"] is None and row["configuration"] == self.configuration
+                  and (now is None or now < row["start"]))
         return {**brief, "dj": draft.get(Step.GRID, brief)["dj"],
                 "panel": draft[Step.BOOK]["guests"] if Step.BOOK in draft else brief["panel"],
                 "topic": draft.get(Step.TOPIC, {}).get("topic"), "phase": row["phase"], "step": step,
@@ -221,16 +224,30 @@ class Newsroom:
                 "revision": row["revision"], "feed": row["feed"], "taken_at": row["taken_at"],
                 "error": row["error"]}
 
-    def grid(self, timestamp):
+    def unobserved(self, start):
+        # Today's rotation cannot tell us who was booked during a gap.
+        slot = self.lineup.brief(start)
+        return {"start": start, "local": slot["local"], "end": slot["end"],
+                "phase": "unobserved", "feed": None, "taken_at": None, "waiting_for": None}
+
+    def grid(self, timestamp, *, now=None):
         start = self.lineup.start(timestamp)
         end = start + SLOTS_PER_DAY * SLOT_SECONDS
         self.lineup.local(start)
         self.lineup.local(end)
-        rows = {r["start"]: self.summary(r) for r in self.db.execute(
+        rows = {r["start"]: self.summary(r, now=now) for r in self.db.execute(
             """SELECT * FROM editions WHERE start>=? AND start<?
-               AND (feed IS NOT NULL OR configuration=?) ORDER BY start""", (start, end, self.configuration))}
-        return [rows[t] if t in rows else {**self.lineup.brief(t), "phase": "scheduled"}
-                for t in range(start, end, SLOT_SECONDS)]
+               AND (feed IS NOT NULL OR configuration=? OR start<=?) ORDER BY start""",
+            (start, end, self.configuration, now))}
+
+        def slot(t):
+            if t in rows:
+                return rows[t]
+            if now is not None and t + SLOT_SECONDS <= now:
+                return self.unobserved(t)
+            return {**self.lineup.brief(t), "phase": "scheduled"}
+
+        return [slot(t) for t in range(start, end, SLOT_SECONDS)]
 
     @staticmethod
     def ticket(row):
@@ -294,7 +311,8 @@ class Newsroom:
                 """SELECT * FROM editions WHERE start>=? AND (feed IS NOT NULL OR configuration=?) ORDER BY start""",
                 (self.lineup.start(now), self.configuration))
             keys = ("start", "phase", "step", "waiting_for", "revision", "feed", "error")
-            result["control_room"] = [{k: item[k] for k in keys} for item in map(self.summary, rows)]
+            result["control_room"] = [{k: item[k] for k in keys}
+                                      for item in (self.summary(row, now=now) for row in rows)]
         return result
 
     def transition(self, row, draft, phase, note, now):
@@ -317,7 +335,7 @@ class Newsroom:
                         or (form is not None and form != recorded_form)
                         or json.loads(old["body"]) != args["content"]):
                     raise Refusal("ticket_conflict", "This ticket already has a different receipt")
-                return {"recorded": old["action"], "duplicate": True, "edition": self.summary(row)}
+                return {"recorded": old["action"], "duplicate": True, "edition": self.summary(row, now=now)}
             draft = json.loads(row["draft"])
             step = current(draft)
             if now >= row["start"] or row["feed"] is not None:
@@ -419,12 +437,17 @@ class Newsroom:
             key = page.pop("rowid")
             yield "pages", key, page
 
-    def log_header(self, start):
-        row = self.get(start)
-        return {"edition": self.summary(row), "draft": json.loads(row["draft"]), "return_note": row["note"]}
+    def log_header(self, start, *, now=None):
+        if now is not None and type(start) is int and start + SLOT_SECONDS <= now:
+            row = self.lookup(start)
+            if row is None:
+                return {"edition": self.unobserved(start), "draft": {}, "return_note": None}
+        else:
+            row = self.get(start)
+        return {"edition": self.summary(row, now=now), "draft": json.loads(row["draft"]), "return_note": row["note"]}
 
-    def log(self, start):
-        result = {**self.log_header(start), "history": [], "pages": []}
+    def log(self, start, *, now=None):
+        result = {**self.log_header(start, now=now), "history": [], "pages": []}
         for key, _, entry in self.log_entries(start, history=0, pages=0):
             result[key].append(entry)
         return result

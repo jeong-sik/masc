@@ -21,12 +21,13 @@ import {
   FOOTER_NAV,
   TRUNK_NAV,
   currentRoute,
+  isKeeperTimeline,
   isRouteLockedForSession,
   navigate,
   type WorkspaceNavDef,
 } from '../routes/router'
 import { preloadWorkspace } from '../workspaces/registry'
-import { ConnectorTimelineLink, isKeeperTimeline } from './connector-timeline-link'
+import { ConnectorTimelineLink } from './connector-timeline-link'
 import { ShellIcon, type ShellIconName } from './icons'
 import {
   formatInboxBadge,

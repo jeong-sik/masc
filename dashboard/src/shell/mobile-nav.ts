@@ -19,11 +19,12 @@ import { focusNavigationControl } from '../lib/keyboard'
 import {
   WORKSPACE_NAV_BY_ID,
   currentRoute,
+  isKeeperTimeline,
   isRouteLockedForSession,
   navigate,
 } from '../routes/router'
 import type { WorkspaceId } from '../workspaces/types'
-import { ConnectorTimelineLink, isKeeperTimeline } from './connector-timeline-link'
+import { ConnectorTimelineLink } from './connector-timeline-link'
 import { ShellIcon, type ShellIconName } from './icons'
 import {
   formatInboxBadge,

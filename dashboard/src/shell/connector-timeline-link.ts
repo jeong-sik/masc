@@ -1,14 +1,10 @@
 import type { MouseEvent as ReactMouseEvent, ReactElement } from 'react'
 import { authSession, canAccessAdmin } from '../core/auth'
 import { html } from '../lib/html'
-import { KEEPER_TIMELINE, navigate, type ResolvedRoute } from '../routes/router'
+import { KEEPER_TIMELINE, navigate } from '../routes/router'
 import { preloadEntrySubroute, preloadWorkspace } from '../workspaces/registry'
 import { ShellIcon } from './icons'
 import { mobileMoreOpen } from './shell-state'
-
-export function isKeeperTimeline(route: ResolvedRoute): boolean {
-  return route.workspace === 'keepers' && route.subroute === KEEPER_TIMELINE.id
-}
 
 function preloadTimeline(): void {
   if (!canAccessAdmin(authSession.peek())) return

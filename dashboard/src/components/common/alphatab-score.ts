@@ -17,7 +17,7 @@ import type * as AlphaTabNs from '@coderline/alphatab'
 import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url'
 import { MusicOpenButton } from './music-open'
 import { sessionEpoch } from '../../core/auth'
-import { ChatPreviewModal } from '../primitives/chat-preview-modal'
+import { ChatPreviewModal, previewTrigger } from '../primitives/chat-preview-modal'
 import { copyToClipboard } from './copyable-code'
 import { sanitizeHtml } from '../../lib/dompurify'
 
@@ -1212,6 +1212,7 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
   const [loading, setLoading] = useState(true)
   const [profile, setProfile] = useState<ScoreProfileChoice>('score-tab')
   const [zoomOpen, setZoomOpen] = useState(false)
+  const zoomButton = useRef<HTMLButtonElement>(null)
   const [copiedSource, setCopiedSource] = useState(false)
 
   useEffect(() => {
@@ -1323,7 +1324,8 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
           <button
             type="button"
             className="rich-code-btn"
-            onClick=${() => setZoomOpen(true)}
+            ref=${zoomButton}
+            ...${previewTrigger(() => setZoomOpen(true))}
             aria-label="악보 확대 보기"
           >
             확대
@@ -1337,7 +1339,7 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
         alphaTab=${alphaTab}
         score=${score}
         profile=${profile}
-        onClickZoom=${() => setZoomOpen(true)}
+        onClickZoom=${() => zoomButton.current?.click()}
       />
 
       ${showSourceToggle && html`

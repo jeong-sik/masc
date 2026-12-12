@@ -23,7 +23,7 @@ import { formatByteSize } from '../../workspaces/keepers/tool-result-state'
 import { html } from '../../lib/html'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createIsland, type Island } from '../../lib/island'
-import { ChatPreviewModal } from '../primitives/chat-preview-modal'
+import { ChatPreviewModal, previewTrigger } from '../primitives/chat-preview-modal'
 import { AlphaTexScoreView, resolveCssColorToRgba } from './alphatab-score'
 import { copyToClipboard } from './copyable-code'
 import { StructuredChartView, parseChartFenceJson } from './structured-chart'
@@ -370,7 +370,7 @@ function PeleDiagramView({
           <button
             type="button"
             className="rich-code-btn"
-            onClick=${() => setZoomOpen(true)}
+            ...${previewTrigger(() => setZoomOpen(true))}
             aria-label="다이어그램 확대 보기"
           >
             확대
@@ -381,7 +381,7 @@ function PeleDiagramView({
       <button
         type="button"
         className="rich-code-diagram-btn"
-        onClick=${() => setZoomOpen(true)}
+        ...${previewTrigger(() => setZoomOpen(true))}
         aria-label="다이어그램 크게 보기"
       >
         <img

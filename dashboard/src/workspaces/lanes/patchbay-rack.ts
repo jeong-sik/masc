@@ -13,7 +13,7 @@
 
 import { PopoverMenu, type PopoverMenuControls } from '../../components/primitives/popover-menu'
 import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
-import { isDismissEscape, isSubmitEnter } from '../../lib/keyboard'
+import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { markViewSynced } from '../../core/observer'
 import { html } from '../../lib/html'
@@ -25,7 +25,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type SetStateAction,
@@ -303,12 +302,6 @@ const VIEW_MODE_EDIT_NOTE = '보기 중입니다. 연결을 바꾸려면 「편�
 
 /** Why a jack nothing rings shows no 통과 미리보기: a signal from it cannot happen. */
 const SILENT_PULSE_NOTE = `${SILENT_JACK_REASON}. 통과 미리보기도 없어요.`
-
-// A menu can return focus to a draft before the user releases Enter.
-// The browser would submit the newly focused form on the next key repeat.
-function preventRepeatedEnter(event: ReactKeyboardEvent<HTMLElement>): void {
-  if (event.repeat && isSubmitEnter(event)) event.preventDefault()
-}
 
 type NewPatchForm = { readonly suggestion: string; readonly slug: string }
 
@@ -1196,7 +1189,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
         return
       }
       if (event.repeat) return
-      if (armedOutJack !== null) {
+      if (event.target instanceof Element && event.target.getAttribute('aria-controls') === keeperCardId) {
+        event.preventDefault()
+        setOpenKeeperKey(null)
+      } else if (armedOutJack !== null) {
         setArmedOutJack(null)
         setHoveredInJack(null)
         setPointer(null)
@@ -1242,6 +1238,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     activeWalkthroughId,
     exitWalkthrough,
     openKeeperKey,
+    keeperCardId,
     fullscreen,
   ])
 

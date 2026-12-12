@@ -2887,10 +2887,13 @@ describe('PatchbayRack DOM integration', () => {
     for (const id of ['pb-stage-member-builders:b-2', 'pb-stage-keeper-keeper:b-2']) {
       const opener = onRack(id) as HTMLButtonElement
       await act(async () => { opener.focus() })
+      expect(fireEvent.keyDown(opener, { key: 'Enter', repeat: true })).toBe(false)
+      expect(fireEvent.keyDown(opener, { key: 'Enter', repeat: true, isComposing: true })).toBe(true)
       await press(id)
       const panel = onRack('pb-keeper-card-b-2') as HTMLElement
       expect(document.getElementById(opener.getAttribute('aria-controls')!)).toBe(panel)
       const close = within(panel).getByRole('button', { name: 'b-2 상태 닫기' })
+      expect(fireEvent.keyDown(close, { key: 'Enter', repeat: true })).toBe(false)
       await act(async () => {
         close.focus()
         fireEvent.keyDown(close, { key: 'Escape' })
@@ -6272,6 +6275,7 @@ describe('PatchbayRack DOM integration', () => {
       }
       expect(card.isConnected).toBe(false)
       expect(document.activeElement).toBe(opener)
+      expect(fireEvent.keyDown(opener, { key: 'Enter', repeat: true })).toBe(false)
       expect(opener.hasAttribute('aria-controls')).toBe(false)
     })
 
@@ -6476,6 +6480,9 @@ describe('PatchbayRack DOM integration', () => {
       expect(cardText('b-2')).not.toBeNull()
       expect(outJack.dataset.armed).toBe('true')
       expect(container.querySelector('[data-testid="patchbay-armed-strip"]')).not.toBeNull()
+      await act(async () => { fireEvent.keyDown(memberEl('builders:b-2'), { key: 'Escape' }) })
+      expect(cardText('b-2')).toBeNull()
+      expect(outJack.dataset.armed).toBe('true')
     })
 
     it('still closes an open popover when a member is pressed', async () => {

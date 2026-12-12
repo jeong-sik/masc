@@ -15,7 +15,7 @@ import {
   type KeeperNowIndex,
 } from './patchbay-keeper-card'
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
-import { KeeperChip, keeperChipTitle, keeperDot, KeeperProgressTag } from './patchbay-keeper-progress'
+import { KeeperChip, keeperChipTitle, keeperDisclosureProps, keeperDot, KeeperProgressTag } from './patchbay-keeper-progress'
 import type { PatchbayMemberStatus } from './patchbay-model'
 
 /** Who the Keepers on the stages are, as the rack lists them. The maps are
@@ -109,11 +109,9 @@ export function StageKeeperTitle(props: {
       className="pb-stage-title-btn"
       data-testid=${testId}
       data-status=${dot}
-      aria-expanded=${props.open}
-      aria-controls=${props.open ? roster.keeperCardId : undefined}
+      ...${keeperDisclosureProps(roster.keeperCardId, props.open, () => roster.onToggleKeeper(seatedKey(roster, seated)))}
       aria-label=${title}
       title=${title}
-      onClick=${() => roster.onToggleKeeper(seatedKey(roster, seated))}
     >
       <span className="pb-dot" data-state=${dot === 'unknown' ? undefined : dot} aria-hidden="true"></span>
       ${props.title}

@@ -33,6 +33,11 @@ export function isSubmitEnter(event: KeyEvent): boolean {
   return true
 }
 
+// Held Enter can activate a newly focused button or submit a form as a menu closes.
+export function preventRepeatedEnter(event: KeyEvent): void {
+  if (event.repeat && isSubmitEnter(event)) event.preventDefault()
+}
+
 /** True when Escape is available to dismiss the current overlay or menu.
  * Input-owned and IME composition keydowns remain with their owner. */
 export function isDismissEscape(event: KeyEvent): boolean {

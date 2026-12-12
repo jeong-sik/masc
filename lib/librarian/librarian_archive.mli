@@ -103,7 +103,8 @@ type journal =
   (** End position and decoded last complete row of the live scan.
       [None] if missing or undecodable. *)
   ; continuous : bool
-  (** The merged sequence suffix is complete after any folded prefix. *)
+  (** The merged sequence suffix is complete after a known prefix.
+      A legacy fold with only lower bounds cannot establish absence. *)
   }
 
 (** The evidence comes from the same scan as the removed facts.

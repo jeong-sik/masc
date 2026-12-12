@@ -273,10 +273,23 @@ let compact_details (history : history) =
   let folded = List.fold_left (fun prior (c : Change.t) -> add_folded prior
     { through_seq = c.seq; min_revision = c.revision; max_revision = c.revision;
       min_at = c.at; max_at = c.at }) history.folded old in
-  (* Opaque rows and all versions of a conflict survive every checkpoint.
-     Other gaps must stay observable until the archive is repaired. *)
+  (* With an older sidecar, the first checkpoint may start beyond
+     sequence one. Keep the gap in the durable lower-bound bit when
+     its first surviving row leaves the detail window. *)
+  let id_counts =
+    match old with
+    | [] -> history.id_counts
+    | first :: _ ->
+      let counts = id_counts_through history old in
+      if Option.is_none history.folded && first.seq > 1
+      then Some (Memory_id_clset.mark_lower_bound counts)
+      else Some counts
+  in
   let retained = history.retained in
-  let damage = not (Opaque_rows.is_empty retained.opaque && List.is_empty retained.conflicts) in
+  let damage =
+    Option.fold ~none:false ~some:(fun c -> c.Memory_id_clset.lower_bound) id_counts
+    || not (Opaque_rows.is_empty retained.opaque && List.is_empty retained.conflicts)
+  in
   if not (Librarian_observation_laws.may_fold sequence (through_seq history.folded)
             (through_seq folded) old retained.counts_match damage)
   then Error "checkpoint would hide a gap in Memory history"
@@ -284,7 +297,6 @@ let compact_details (history : history) =
   else
     let changes = List.drop excess history.changes in
     let unsequenced = (left_of_history { history with changes = old } ~current:[]).left in
-    let id_counts = Some (id_counts_through history old) in
     Ok { history with unsequenced; changes; folded; id_counts }
 ;;
 
@@ -519,8 +531,13 @@ let read_with_journal path ~current =
     | None | Some (_, Log.Started _) -> 0
     | Some (_, Committed c) -> c.seq
   in
+  let prefix_known =
+    match history.id_counts with
+    | Some counts -> Memory_id_clset.has_exact_coverage counts ~through_seq:(through_seq history.folded)
+    | None -> Option.is_none history.folded && List.is_empty history.unsequenced
+  in
   let continuous =
-    history.retained.counts_match
+    prefix_known && history.retained.counts_match
     && Librarian_observation_laws.covers sequence (through_seq history.folded) last_seq
          history.changes
   in

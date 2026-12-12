@@ -301,6 +301,36 @@ let test_memory_diff_through_compaction () =
   check bool "legacy link has event time and current successor with unknown revision" true
     (links historical = [None, None, 205., Types.memory_id old, id_of_claim new_owner, Diff.Current_snapshot]);
   check bool "missing original sequences visible" true (historical.gaps <> []);
+  (* Legacy checkpoints can start beyond sequence one without a folded
+     watermark. Keep this uncertainty across later, bounded compactions. *)
+  let legacy_path = Filename.concat place.memory_dir "legacy.memory-log.jsonl" in
+  let legacy_archive = Log_store.archive_path_of_log_path legacy_path in
+  let legacy = read () in
+  let first = List.hd legacy.changes in
+  let later = List.init Archive.max_detailed_rows (fun index ->
+    { first with seq = first.seq + index + 1 }) in
+  let save_legacy h =
+    match Archive.write_history ~archive_path:legacy_archive h with
+    | Ok () -> ()
+    | Error detail -> fail detail
+  in
+  save_legacy { legacy with changes = first :: later };
+  let check_legacy seq =
+    let baseline = match last with
+      | Masc.Librarian_log.Committed commit -> Masc.Librarian_log.Committed { commit with seq }
+      | Started _ -> fail "expected a checkpoint"
+    in
+    Out_channel.with_open_bin legacy_path (fun oc ->
+      output_string oc (Yojson.Safe.to_string (Masc.Librarian_log_codec.to_json baseline) ^ "\n"));
+    let h = Result.get_ok (Archive.history legacy_path) in
+    check int "legacy detail stays bounded" (Archive.max_detailed_rows + 1) (List.length h.changes);
+    check bool "prefix has only lower bounds" true (Archive.memory_id_counts h).lower_bound;
+    check bool "fold does not certify missing history" false (latest legacy_path).continuous;
+    h
+  in
+  let next_seq = first.seq + Archive.max_detailed_rows + 1 in
+  save_legacy (check_legacy next_seq);
+  ignore (check_legacy (next_seq + 1) : Archive.history);
   check bool "revision filter never guesses a revision for an old timestamp" true
     ((project (Diff.Revisions (c.revision, c.revision))).events = []);
   Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ] 0o600 archive_path

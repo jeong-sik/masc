@@ -3,11 +3,33 @@
   container: keeper-config / inline-size;
 }
 
+.kp-modal.kp-config-reload {
+  max-width: 26rem;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.kp-config-reload h2 {
+  font-size: var(--fs-16);
+}
+
+.kp-config-reload .kp-lifecycle-bar {
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
 .kp-config-card fieldset {
   min-inline-size: 0;
   padding: 0;
   margin: 0;
   border: 0;
+}
+
+/* Keep the opener on the opposite side from discard, even when the header
+   wraps. A second tap on refresh must not accept the dialog. */
+.kp-config-card .kp-card-head > fieldset {
+  margin-inline-start: auto;
+  justify-content: flex-end;
 }
 
 .kp-config-tabs {

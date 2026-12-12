@@ -29,6 +29,12 @@ export function changedKeeperField(field: ConfigFieldSpec, draft?: KeeperFieldDr
   return field.writable && draft !== undefined && keeperValue(field, draft) !== keeperValue(field)
 }
 
+// A disabled allow list can have text waiting for the next toggle, even
+// when its declaration is unchanged and there is nothing to submit.
+export function hasHiddenListEdit(field: ConfigFieldSpec, draft?: KeeperFieldDraft): boolean {
+  return !!draft?.remove && usesAllowList(field) && draft.text !== serializeConfigValue(field.current_value)
+}
+
 export function optionalKeeperScalar(field: ConfigFieldSpec): boolean {
   switch (field.full_key) {
     case 'keeper.group':

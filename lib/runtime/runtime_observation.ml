@@ -8,10 +8,7 @@
 (* Runtime types                                                     *)
 (* ================================================================ *)
 
-type request_cache = {
-  cache_creation_input_tokens : int;
-  cache_read_input_tokens : int;
-}
+type request_cache = Agent_core.Types.reported_cache_usage
 
 type input_provenance = Turn_input_provenance.t
 

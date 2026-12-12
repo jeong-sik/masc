@@ -857,8 +857,8 @@ let test_real_two_request_turn_routes_spend_and_occupancy_apart () =
                  (match context.cache with
                   | None -> fail "the request's cache split was dropped"
                   | Some cache ->
-                    check int "occupancy cache read" 22834 cache.cache_read_input_tokens;
-                    check int "occupancy cache creation" 2747
+                    check (option int) "occupancy cache read" (Some 22834) cache.cache_read_input_tokens;
+                    check (option int) "occupancy cache creation" (Some 2747)
                       cache.cache_creation_input_tokens)))))
 ;;
 
@@ -891,7 +891,36 @@ let test_assistant_usage_without_result_usage_keeps_spend_unavailable () =
                   | None -> fail "the request's occupancy was dropped"
                   | Some context ->
                     check int "occupancy is the request's inclusive input" 205
-                      context.input_tokens))))
+                      context.input_tokens;
+                    check (option (pair (option int) (option int)))
+                      "an assistant frame can report a read without a write"
+                      (Some (Some 5, None))
+                      (Option.map
+                         (fun (cache : Runtime_observation.request_cache) ->
+                           cache.cache_read_input_tokens, cache.cache_creation_input_tokens)
+                         context.cache)))))
+;;
+
+let test_request_cache_presence () =
+  let observe read write =
+    Keeper_claude_code_runtime.For_testing.request_context_of_request_input
+      { input_tokens = 20
+      ; cache_creation_input_tokens = Option.value write ~default:0
+      ; cache_read_input_tokens = Option.value read ~default:0
+      ; reported_cache_creation_input_tokens = write
+      ; reported_cache_read_input_tokens = read
+      }
+  in
+  List.iter
+    (fun (read, write, inclusive) ->
+       let context = observe read write in
+       check int "inclusive input is counted once" inclusive context.input_tokens;
+       check (option (pair (option int) (option int))) "keep each reported field"
+         (Some (read, write))
+         (Option.map (fun (cache : Runtime_observation.request_cache) ->
+              cache.cache_read_input_tokens, cache.cache_creation_input_tokens) context.cache))
+    [ Some 5, None, 25; None, Some 3, 23; Some 0, Some 0, 20; Some 5, Some 3, 28 ];
+  check bool "neither reported" true (Option.is_none (observe None None).cache)
 ;;
 
 let test_child_tool_metadata_does_not_replace_root_observation () =
@@ -7966,6 +7995,8 @@ let () =
             test_real_two_request_turn_routes_spend_and_occupancy_apart
         ; test_case "assistant usage without result usage keeps spend unavailable" `Quick
             test_assistant_usage_without_result_usage_keeps_spend_unavailable
+        ; test_case "Claude request cache fields are independent" `Quick
+            test_request_cache_presence
         ; test_case "child tool metadata does not replace the root observation" `Quick
             test_child_tool_metadata_does_not_replace_root_observation
         ] )

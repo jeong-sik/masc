@@ -8091,10 +8091,7 @@ let test_production_keeper_reports_codex_token_usage () =
                   | Some context ->
                     check int "the newest request's occupancy" 1200 context.input_tokens;
                     check (option int) "its cache read" (Some 1000)
-                      (Option.map
-                         (fun (cache : Runtime_observation.request_cache) ->
-                            cache.cache_read_input_tokens)
-                         context.cache);
+                      (Option.bind context.cache (fun cache -> cache.cache_read_input_tokens));
                     check (option int) "its final output" (Some 80) context.output_tokens
                   | None -> fail "the newest request's occupancy was dropped");
                  check (option int) "the client's model window" (Some 272000)
@@ -8166,15 +8163,9 @@ let test_production_keeper_records_newest_codex_request_context () =
                  check int "second request input, not the first or the thread total"
                    2000 context.input_tokens;
                  check (option int) "second request cache read" (Some 1500)
-                   (Option.map
-                      (fun (cache : Runtime_observation.request_cache) ->
-                         cache.cache_read_input_tokens)
-                      context.cache);
+                   (Option.bind context.cache (fun cache -> cache.cache_read_input_tokens));
                  check (option int) "second request cache write" (Some 0)
-                   (Option.map
-                      (fun (cache : Runtime_observation.request_cache) ->
-                         cache.cache_creation_input_tokens)
-                      context.cache)
+                   (Option.bind context.cache (fun cache -> cache.cache_creation_input_tokens))
                | Some { Runtime_observation.request_context = None; _ } ->
                  fail "a two-request Codex turn recorded no request context"
                | None -> fail "production turn recorded no runtime observation");

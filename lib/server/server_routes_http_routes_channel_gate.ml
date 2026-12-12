@@ -634,13 +634,15 @@ let gate_keepers_http_ttl_s = 2.0
    this bound says so instead of returning a short list that looks complete. *)
 let keeper_list_max_limit = 200
 
-(** GET /api/v1/gate/keepers?limit=200&detailed=true&fresh=true&name=<keeper>
+(** GET /api/v1/gate/keepers?limit=200&detailed=true&fresh=true&offset=<position>
 
     Authenticated keeper discovery for channel-side connectors. [limit] only
     narrows: it is clamped to [1, keeper_list_max_limit] and defaults to the
     bound. [name] narrows the roster to that Keeper's row, or to no row when
     it is not listed; that read never uses the list cache and is not cut by
-    [limit]. A [name] that is not one Keeper name answers 400. *)
+    [limit]. A [name] that is not one Keeper name answers 400.
+    Only a detailed roster without [name] accepts [offset]. Follow
+    [next_offset] while [roster_revision] and the observer stay the same. *)
 let handle_gate_keepers ~read_candle ~sw ~clock state request reqd =
   let scope = Mcp_server.workspace_scope state in
   let config = scope.config in
@@ -700,6 +702,15 @@ let handle_gate_keepers ~read_candle ~sw ~clock state request reqd =
     |> fun value -> max 1 (min keeper_list_max_limit value)
   in
   let detailed = bool_query_param request "detailed" ~default:true in
+  let offset =
+    Keeper_roster_page.parse_offset ~detailed ~named:(Option.is_some named)
+      (Uri.query (Uri.of_string request.Httpun.Request.target))
+  in
+  match offset with
+  | Error detail ->
+      respond_json_value_with_cors ~status:`Bad_request request reqd
+        (Channel_gate.error_json detail)
+  | Ok offset ->
   let args =
     `Assoc
       ([ ("limit", `Int limit); ("detailed", `Bool detailed); ("fresh", `Bool fresh) ]
@@ -724,15 +735,17 @@ let handle_gate_keepers ~read_candle ~sw ~clock state request reqd =
             ~config ~candle:(Lazy.force observed) roster in
       let roster = with_keeper_ownership authz_state roster in
       match roster with
-      | `Assoc fields -> `Assoc (("observer_instance_id", `String instance) :: fields)
+      | `Assoc fields ->
+          let fields = Keeper_roster_page.bind_projection ~instance ~admin:is_admin ~authz_head fields in
+          `Assoc (("observer_instance_id", `String instance) :: fields)
       | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as other -> other
     in
-    project, Some (Keeper_tool_surface.observer_list ?candle ~instance ~config args)
+    project, Some (Keeper_tool_surface.observer_list ?candle ?offset ~instance ~config args)
   in
   let compute () =
     compute_gate_tool_result ~config ~kind:Pool_work.Cpu ~sw ~clock ~tool_name:"masc_keeper_list" ~read
   in
-  if fresh || Option.is_some named then
+  if fresh || Option.is_some named || Option.is_some offset then
     respond_gate_tool_result request reqd (compute ())
   else
     let key = instance, limit, detailed, is_admin in

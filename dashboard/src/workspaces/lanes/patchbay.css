@@ -738,24 +738,15 @@
   flex: none;
 }
 
+/* Wrap whole routes before shortening either endpoint. Even a compact rack
+   should not collapse several different senders to the same ellipsis. */
 .pb-flow-chips {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   min-width: 0;
   flex: 1 1 auto;
-  overflow: hidden;
-}
-
-.pb-bar2--expanded .pb-flow-chips {
-  flex-wrap: wrap;
-  overflow: visible;
-}
-
-/* Unfolded chips wrap onto their own rows, so a name is cut only by the row's width. */
-.pb-bar2--expanded .pb-flow-text {
-  max-width: none;
 }
 
 .pb-flow-chip {
@@ -783,7 +774,6 @@
   display: inline-flex;
   align-items: center;
   min-width: 0;
-  max-width: calc(44ch + 2em);
   overflow: hidden;
   white-space: nowrap;
 }
@@ -811,26 +801,30 @@
 .pb-flow-chip[data-signal="stalled"],
 .pb-flow-chip[data-signal="trigger"] { --chip-color: var(--pb-orange); }
 
-/* A chip's state in a word, in the colour its cables are drawn with. */
+/* Keep the state word readable on both themes, including when the chip is dim. */
 .pb-flow-state {
   flex: none;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
-  color: var(--pb-muted);
+  color: var(--pb-ink-soft);
 }
 
-.pb-flow-chip[data-state="live"] .pb-flow-state { color: var(--pb-orange); }
-.pb-flow-chip[data-state="warm"] .pb-flow-state { color: var(--pb-blue); }
-.pb-flow-chip[data-state="blocked"] .pb-flow-state { color: var(--pb-closed); }
-.pb-flow-chip[data-state="stalled"] .pb-flow-state { color: var(--pb-ochre); }
-.pb-flow-chip[data-state="silent"] .pb-flow-state { color: var(--pb-muted); }
+.pb-flow-chip[data-state="live"] .pb-flow-state { color: var(--pb-pulse-ink); }
+.pb-flow-chip[data-state="warm"] .pb-flow-state {
+  color: color-mix(in srgb, var(--pb-blue) 71%, var(--pb-ink));
+}
+.pb-flow-chip[data-state="stalled"] .pb-flow-state {
+  color: color-mix(in srgb, var(--pb-ochre) 55%, var(--pb-ink));
+}
 
 .pb-flow-num {
-  color: var(--chip-color);
+  color: color-mix(in srgb, var(--chip-color) 65%, var(--pb-ink));
   font-weight: 600;
   font-size: 12px;
   flex: none;
 }
+
+.pb-bar2--flows .pb-bar-label { color: var(--pb-ink-soft); }
 
 .pb-flow-chip:hover,
 .pb-flow-chip[data-active="true"] {
@@ -2845,6 +2839,15 @@
 .pb-delivery-note strong { color: var(--pb-ink); }
 
 @media (max-width: 650px) {
+  .pb-bar2--flows { flex-wrap: wrap; padding: 8px 10px; }
+  .pb-flow-chips {
+    flex-basis: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pb-flow-chip { min-height: 36px; height: auto; padding-block: 6px; }
+  .pb-flow-text { flex: 1 1 auto; text-align: start; white-space: normal; }
+  .pb-flow-end { overflow-wrap: anywhere; word-break: keep-all; }
   .pb-deliveries summary { padding: 8px 10px; gap: 6px; }
   .pb-delivery-summary { gap: 5px; }
   .pb-delivery-filter { padding: 8px 10px; }

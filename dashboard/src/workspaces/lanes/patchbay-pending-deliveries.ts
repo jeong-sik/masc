@@ -1,4 +1,4 @@
-import { useMemo, useState, type SyntheticEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import {
   formatRelativeTimeKo,
@@ -8,6 +8,12 @@ import {
 } from './patchbay-model'
 
 type Delivery = PatchbayPendingDelivery
+export type DeliverySelection = Pick<Delivery, 'deliveryId' | 'eventId' | 'patchId' | 'cableId' | 'fromJack' | 'toJack'>
+
+export const isSelectedDelivery = (row: Delivery, selected: DeliverySelection) =>
+  row.deliveryId === selected.deliveryId && row.eventId === selected.eventId
+  && row.patchId === selected.patchId && row.cableId === selected.cableId
+  && row.fromJack === selected.fromJack && row.toJack === selected.toJack
 
 const statusInfo = {
   READY: { label: '전달 준비', attention: false },
@@ -20,7 +26,7 @@ const needsAttention = (row: Delivery) => statusInfo[row.status].attention
 
 /** A group can select a Keeper after the cable fired. Compare the original
  *  jacks, never the current group roster or the resolved recipient. */
-export function sameDeliveryCable(row: Delivery, patchId: string, cable: PatchbayCable): boolean {
+export function sameDeliveryCable(row: DeliverySelection, patchId: string, cable: PatchbayCable): boolean {
   return row.patchId === patchId && row.cableId === cable.id
     && row.fromJack === cable.fromJack && row.toJack === cable.toJack
 }
@@ -34,14 +40,27 @@ function unavailableReason(row: Delivery, patch: PatchbayPatch | undefined): str
 }
 
 /** Receipt state is separate from the cable's last signal time. */
-export function CableDeliveryStatus({ rows }: { readonly rows: readonly Delivery[] }) {
-  const first = rows.find(needsAttention) ?? rows[0]
-  if (first === undefined) return null
+export function CableDeliveryStatus({ rows, selection }: {
+  readonly rows: readonly Delivery[]
+  readonly selection: DeliverySelection | null
+}) {
+  const chosen = selection ? rows.find((row) => isSelectedDelivery(row, selection))
+    : rows.length === 1 ? rows[0] : undefined
+  if (chosen) {
+    return html`
+      <div className="pb-delivery-note" role="status" data-attention=${needsAttention(chosen)}>
+        <strong>전달 #${chosen.deliveryId} · ${statusInfo[chosen.status].label}</strong>
+        <span className="mono">${chosen.target}</span>
+        ${chosen.detail && html`<span>${chosen.detail}</span>`}
+      </div>
+    `
+  }
+  const attention = rows.filter(needsAttention).length
   return html`
-    <div className="pb-delivery-note" role="status" data-attention=${needsAttention(first)}>
-      <strong>전달 대기 ${rows.length}건</strong>
-      <span>${statusInfo[first.status].label} · ${first.target}</span>
-      ${first.detail && html`<span>${first.detail}</span>`}
+    <div className="pb-delivery-note" role="status" data-attention=${attention > 0}>
+      ${selection && html`<span>선택한 전달은 대기 목록에서 사라졌습니다.</span>`}
+      <strong>이 연결의 전달 대기 ${rows.length}건</strong>
+      ${attention > 0 && html`<span>확인 필요 ${attention}건</span>`}
     </div>
   `
 }
@@ -53,12 +72,17 @@ interface PendingProps {
   readonly patches: readonly PatchbayPatch[]
   readonly patchId: string | null
   readonly nowSec: number
+  readonly selection: DeliverySelection | null
   readonly saving: boolean
   readonly onInspect: (row: Delivery) => void
 }
 
 /** Workspace-wide queue. Nothing in this panel replays a delivery. */
-export function PendingDeliveries({ rows, patches, patchId, nowSec, saving, onInspect }: PendingProps) {
+export function PendingDeliveries({ rows, patches, patchId, nowSec, saving, onInspect, selection }: PendingProps) {
+  const panel = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    if (selection && panel.current) panel.current.open = false
+  }, [selection])
   const [open, setOpen] = useState(false)
   const [scope, setScope] = useState<Scope>('all')
   const attention = useMemo(() => rows.filter(needsAttention), [rows])
@@ -75,6 +99,7 @@ export function PendingDeliveries({ rows, patches, patchId, nowSec, saving, onIn
   `
   return html`
     <details
+      ref=${panel}
       className="pb-deliveries"
       data-attention=${attention.length > 0}
       onToggle=${(event: SyntheticEvent<HTMLDetailsElement>) => setOpen(event.currentTarget.open)}
@@ -93,17 +118,20 @@ export function PendingDeliveries({ rows, patches, patchId, nowSec, saving, onIn
             ${filter('attention', '확인 필요', attention.length)}
             ${patchId !== null && filter('patch', '이 패치', here.length)}
           </div>
-          <span>신호가 통과해도 수신이 끝나지 않은 건이 있습니다.</span>
+          <span>수신이 확인되면 목록에서 사라집니다.</span>
         </div>
         <ul aria-label="전달 대기 목록">
           ${ordered.map((row) => {
             const patch = patchesById.get(row.patchId)
             const reason = unavailableReason(row, patch)
             return html`
-              <li key=${row.deliveryId} data-attention=${needsAttention(row)}>
+              <li key=${row.deliveryId} data-attention=${needsAttention(row)}
+                aria-current=${selection && isSelectedDelivery(row, selection) ? 'true' : undefined}>
                 <div className="pb-delivery-state">
                   <strong data-status=${row.status}>${statusInfo[row.status].label}</strong>
-                  <span className="tnum">${formatRelativeTimeKo(row.plannedAt, nowSec)}</span>
+                  <span className="tnum" title="엔진이 전달 계획에 사용한 시각입니다. 보류된 신호는 처음 관측한 시각일 수 있습니다.">
+                    기준 ${formatRelativeTimeKo(row.plannedAt, nowSec)}
+                  </span>
                 </div>
                 <div className="pb-delivery-body">
                   <div className="pb-delivery-path">
@@ -121,7 +149,7 @@ export function PendingDeliveries({ rows, patches, patchId, nowSec, saving, onIn
                 </div>
                 ${reason === null ? html`
                   <button type="button" className="pb-btn pb-btn--sm" disabled=${saving}
-                    aria-label=${`${row.patchId} · ${row.cableId} 연결 보기`}
+                    aria-label=${`${row.patchId} · ${row.cableId} 연결 보기 · 전달 #${row.deliveryId}`}
                     onClick=${() => onInspect(row)}>
                     연결 보기 <span aria-hidden="true">↗</span>
                   </button>

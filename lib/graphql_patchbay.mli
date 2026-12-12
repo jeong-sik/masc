@@ -7,7 +7,7 @@
     - [<config_root>/patches/<id>.toml] via {!Patchbay_toml}
     - [<config_root>/patchbay-state.json] via {!Patchbay_engine.state_of_yojson}
       ([state] distinguishes loaded, absent, unreadable and malformed files.
-      [pendingDeliveries] lists delivery identities, status, selection time
+      [pendingDeliveries] lists delivery identities, status, planning timestamp
       and the original jacks when known for an operator
       reading loaded state. It is null for other readers or unloaded state
       and empty when the loaded state has no pending deliveries. Raw receiver

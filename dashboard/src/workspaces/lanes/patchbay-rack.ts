@@ -58,7 +58,13 @@ import {
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
 import { KeeperChip } from './patchbay-keeper-progress'
 import { ShelfMoreCue } from './patchbay-shelf-cue'
-import { CableDeliveryStatus, PendingDeliveries, sameDeliveryCable } from './patchbay-pending-deliveries'
+import {
+  CableDeliveryStatus,
+  PendingDeliveries,
+  isSelectedDelivery,
+  sameDeliveryCable,
+  type DeliverySelection,
+} from './patchbay-pending-deliveries'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-drafts'
 import { usePatchbayLiveReread } from './patchbay-live'
 import { useJackDrag } from './patchbay-jack-drag'
@@ -291,7 +297,7 @@ const SILENT_PULSE_NOTE = `${SILENT_JACK_REASON}. 통과 미리보기도 없어�
 /** A step that would replace the edited patch on the rack. It waits until the
  *  reader says what happens to the edits. */
 type PendingMove =
-  | { readonly kind: 'delivery'; readonly deliveryId: string; readonly eventId: string }
+  | { readonly kind: 'delivery'; readonly selection: DeliverySelection }
   | { readonly kind: 'open'; readonly patchId: string }
   | { readonly kind: 'new'; readonly patch: PatchbayPatch }
   /** The id the template opens under is chosen when it is put on the rack. */
@@ -800,7 +806,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const moduleSummary = useModuleSummary(armedOutJack !== null)
   const [pointer, setPointer] = useState<Point2D | null>(null)
   const [hoveredInJack, setHoveredInJack] = useState<string | null>(null)
-  const [selectedCableId, setSelectedCableId] = useState<string | null>(null)
+  const [selectedCableId, setCableId] = useState<string | null>(null)
+  const [inspection, setInspection] = useState<DeliverySelection | null>(null)
+  const setSelectedCableId = useCallback((next: SetStateAction<string | null>) => {
+    setInspection(null)
+    setCableId(next)
+  }, [])
   const cableStrip = useRef<HTMLDivElement>(null)
   const [focusDelivery, setFocusDelivery] = useState(false)
   useEffect(() => {
@@ -1186,10 +1197,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const latestDeliveryView = useRef({ deliveries, patches })
   latestDeliveryView.current = { deliveries, patches }
   useEffect(() => {
-    if (pendingMove?.kind === 'delivery' && !deliveries?.some((row) =>
-      row.deliveryId === pendingMove.deliveryId && row.eventId === pendingMove.eventId)) {
+    if (pendingMove?.kind === 'delivery' && !deliveries?.some((row) => isSelectedDelivery(row, pendingMove.selection))) {
       setPendingMove(null)
     }
+    if (deliveries === null) setInspection(null)
   }, [deliveries, pendingMove])
   // A patch file that could not be read is not among `patches`, and still holds its id.
   const takenPatchIds = useMemo(
@@ -2076,7 +2087,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const inspectDelivery = (move: Extract<PendingMove, { kind: 'delivery' }>, keepDraft: boolean) => {
     const current = latestDeliveryView.current
-    const row = current.deliveries?.find((r) => r.deliveryId === move.deliveryId && r.eventId === move.eventId)
+    const row = current.deliveries?.find((r) => isSelectedDelivery(r, move.selection))
     const saved = current.patches.find((p) => p.id === row?.patchId)
     if (!row || !saved || !saved.cables.some((c) => sameDeliveryCable(row, saved.id, c))) {
       setOpError('전달 대기 목록이나 저장된 배선이 바뀌었습니다. 목록에서 다시 확인해 주세요.')
@@ -2097,12 +2108,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setRackView('shelf')
     setShowToml(false)
     setHoveredFlowId(null)
-    setSelectedCableId(row.cableId)
+    setCableId(row.cableId)
+    setInspection(move.selection)
     setFocusDelivery(true)
   }
 
   const handleInspectDelivery = (row: PatchbayPendingDelivery) => {
-    const move = { kind: 'delivery', deliveryId: row.deliveryId, eventId: row.eventId } as const
+    const { deliveryId, eventId, patchId, cableId, fromJack, toJack } = row
+    const move = { kind: 'delivery', selection: { deliveryId, eventId, patchId, cableId, fromJack, toJack } } as const
     const keepDraft = savedPatchId === row.patchId
     if (!keepDraft && askBeforeReplacing(move)) return
     inspectDelivery(move, keepDraft)
@@ -2682,6 +2695,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const savedSelectedCable = selectedCableId !== null
     ? savedShownCables.find((c) => c.id === selectedCableId)
     : undefined
+  useEffect(() => {
+    if (inspection && (!savedSelectedCable || !selectedCable || savedPatchId === null
+      || !sameDeliveryCable(inspection, savedPatchId, savedSelectedCable)
+      || !sameDeliveryCable(inspection, savedPatchId, selectedCable))) {
+      setSelectedCableId(null)
+      setOpError('저장된 배선이 바뀌어 선택한 연결을 닫았습니다.')
+    }
+  }, [inspection, savedPatchId, savedSelectedCable, selectedCable, setSelectedCableId, setOpError])
   const selectedDeliveries = deliveries !== null && savedPatchId !== null && selectedCable && savedSelectedCable
     ? deliveries.filter((row) => sameDeliveryCable(row, savedPatchId, selectedCable)
       && sameDeliveryCable(row, savedPatchId, savedSelectedCable))
@@ -4483,7 +4504,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               }}
             >×</button>
           </div>
-          ${selectedDeliveries.length > 0 && html`<${CableDeliveryStatus} rows=${selectedDeliveries} />`}
+          ${selectedDeliveries.length > 0 && html`<${CableDeliveryStatus} rows=${selectedDeliveries} selection=${inspection} />`}
         </div>
       `
     }
@@ -4844,6 +4865,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   ${patchStatus.power}
                 </span>
                 <span className="pb-status-rest">${`${PATCH_STATUS_SEPARATOR}${patchStatusTail(patchStatus)}`}</span>
+                ${deliveries?.length === 0 && html`<span className="pb-status-rest"> · 전달 대기 없음</span>`}
               </p>
             `}
             ${editsOnRack && html`
@@ -5377,7 +5399,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
       ${deliveries !== null && deliveries.length > 0 && html`
         <${PendingDeliveries} rows=${deliveries} patches=${patches} patchId=${savedPatchId}
-          nowSec=${nowSec} saving=${saving} onInspect=${handleInspectDelivery} />
+          nowSec=${nowSec} saving=${saving} onInspect=${handleInspectDelivery} selection=${inspection} />
       `}
 
       ${showToml && draft !== null && html`

@@ -3439,7 +3439,7 @@ describe('PatchbayRack DOM integration', () => {
       patchId: patch.id, cableId: 'stored-cable', fromJack: OUT_JACK, toJack: IN_JACK,
     }
     return { ...first, patches: [first.patches[0]!, patch], pendingDeliveries: [
-      { ...delivery, status: 'AWAITING_RECEIPT', deliveryId: '13', eventId: 'submit-43', detail: null },
+      { ...delivery, status: 'AWAITING_RECEIPT', deliveryId: '13', eventId: 'submit-43', target: 'keeper:sol', detail: null },
       delivery,
     ] }
   }
@@ -3450,6 +3450,7 @@ describe('PatchbayRack DOM integration', () => {
   }
 
   const inspectFirst = async () => {
+    if (!container.querySelector('.pb-deliveries[open]')) await openDeliveryList()
     await act(async () => { fireEvent.click(container.querySelector('.pb-deliveries li button')!) })
   }
 
@@ -3472,6 +3473,29 @@ describe('PatchbayRack DOM integration', () => {
     await send(patchbayChanged())
     await waitFor(() => expect(container.querySelector('.pb-delivery-note')).toBeNull())
     expect(q('patchbay-cable-strip')).not.toBeNull()
+  })
+
+  it('tracks the chosen recipient through sibling ACKs and closes the inspector on a live rewire', async () => {
+    const input = pendingGroup()
+    const next = { current: input }
+    const { send } = await mountListening(input, next)
+    await openDeliveryList()
+    await act(async () => { fireEvent.click(container.querySelector('[aria-label$="전달 #13"]')!) })
+    const note = () => container.querySelector('.pb-delivery-note')?.textContent
+    expect(note()).toContain('keeper:sol')
+    expect(note()).not.toContain('Check access')
+    await waitFor(() => expect(container.querySelector('.pb-deliveries[open]')).toBeNull())
+    next.current = { ...input, pendingDeliveries: input.pendingDeliveries!.filter((row) => row.deliveryId !== '13') }
+    await send(patchbayChanged())
+    await waitFor(() => expect(note()).not.toContain('keeper:sol'))
+    expect(note()).not.toContain('keeper:reader')
+    expect(q('patchbay-cable-strip')).not.toBeNull()
+    next.current = { ...next.current, patches: input.patches.map((patch) => ({ ...patch,
+      cables: patch.cables.map((c) => ({ ...c, toJack: 'keeper:reader.in.inbox' })),
+    })) }
+    await send(patchbayChanged())
+    await waitFor(() => expect(q('patchbay-cable-strip')).toBeNull())
+    expect(q('patchbay-error')).not.toBeNull()
   })
 
   it('preserves edits while inspecting another patch and when reselecting a changed wake', async () => {

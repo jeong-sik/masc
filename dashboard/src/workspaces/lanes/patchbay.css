@@ -2801,6 +2801,8 @@
 }
 .pb-deliveries li[data-attention="false"] { --pb-delivery-accent: var(--pb-blue); }
 .pb-deliveries li:hover { background: var(--pb-surface-hover); }
+.pb-deliveries li[aria-current="true"] { box-shadow: inset 3px 0 var(--pb-blue); }
+.pb-cable-strip .pb-route-text { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .pb-delivery-state {
   display: flex;
   flex-direction: column;

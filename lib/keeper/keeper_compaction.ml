@@ -220,14 +220,22 @@ let render_anchor_text (a : compaction_anchor) =
     buf
     "Last archived user excerpt: %s\n"
     (Yojson.Safe.to_string (`String a.active_intent));
-  List.iter
-    (fun (observation, name) ->
-       Printf.bprintf
-         buf
-         "[atom:%s] %s\n"
-         (Keeper_compaction_atom.name_to_string name)
-         (Keeper_compaction_observation.render observation))
-    a.observations;
+  (* A request and its receipts often share an atom. Only consecutive rows
+     share a label. Rendering after eviction also labels the first survivor
+     when the row that used to open its group has rolled off. *)
+  let rec rows previous = function
+    | [] -> ()
+    | (observation, name) :: rest ->
+      (match previous with
+       | Some prior when Keeper_compaction_atom.equal_name prior name ->
+         Buffer.add_string buf "  "
+       | Some _ | None ->
+         Printf.bprintf buf "[atom:%s] " (Keeper_compaction_atom.name_to_string name));
+      Buffer.add_string buf (Keeper_compaction_observation.render observation);
+      Buffer.add_char buf '\n';
+      rows (Some name) rest
+  in
+  rows None a.observations;
   Buffer.contents buf
 ;;
 
@@ -426,7 +434,9 @@ let truncate_intent_to_budget s budget =
   else utf8_safe_prefix s (budget - 3) ^ "..."
 ;;
 
-(* "[atom:" + "] " + "\n" around each rendered observation. *)
+(* Rank sections by the stand-alone size of each row, including its own
+   "[atom:" + "] " + "\n". Any surviving row can become its group's first.
+   [fits] measures the actual grouped message for every proposed cut. *)
 let observation_line_overhead = 9
 
 (* The turn an observation belongs to. Atoms written before turn ids were

@@ -593,6 +593,53 @@ let test_tool_output_structured_handle_and_head_tail_preview () =
      fail "malformed marker must fail closed")
 ;;
 
+let test_grouped_atom_receipts () =
+  let module O = Keeper_compaction_observation in
+  let first = turn_name "receipt#1" 0 and second = turn_name "receipt#1" 1 in
+  let request = O.Tool_requested { call_id = "same"; name = String.make 256 'x' } in
+  let receipt =
+    O.Tool_result_recorded
+      { call_id = "same"
+      ; name = None
+      ; outcome = Tool_failed { failure_kind = Writer_exited_tool_error; error_class = None }
+      }
+  in
+  let quote = O.Assistant_said "a\n[atom:spoof/3] b" in
+  let anchor observations : C.compaction_anchor =
+    { epoch_id = 1
+    ; coverage = { through = None; beyond = [ first; second ] }
+    ; archived_epochs_through = Some 1
+    ; active_intent = ""
+    ; observations
+    }
+  in
+  let bytes a = msg_bytes (C.anchor_to_message a) in
+  let body a = Agent_core.Types.text_of_content (C.anchor_to_message a).content in
+  let grouped = anchor [ request, first; receipt, first ] in
+  let distinct = anchor [ request, first; receipt, second ] in
+  check bool "one source label leaves more room for its receipts" true
+    (bytes grouped < bytes distinct);
+  let named name observation =
+    Printf.sprintf "[atom:%s] %s" (A.name_to_string name) (O.render observation)
+  in
+  let refolded = anchor (grouped.observations @ [ quote, second; quote, first ]) in
+  check bool "a new ordinal and a returning atom each restore attribution" true
+    (String.ends_with
+       ~suffix:(String.concat "\n"
+          [ named first request; "  " ^ O.render receipt; named second quote; named first quote; "" ])
+       (body refolded));
+  let only_receipt = anchor [ receipt, first ] in
+  let kept =
+    C.bound_anchor_to_budget
+      ~measure_message_bytes:msg_bytes
+      ~max_anchor_bytes:(bytes only_receipt)
+      grouped
+  in
+  check bool "a retained result still names its source when its request rolls off" true
+    (kept.observations = only_receipt.observations
+     && String.ends_with ~suffix:(named first receipt ^ "\n") (body kept))
+;;
+
 let test_transcript_evidence_survives_restart () =
   let module O = Keeper_compaction_observation in
   let module W = Runtime_model_input_tail_window in
@@ -2521,7 +2568,9 @@ let () =
             test_tool_output_structured_handle_and_head_tail_preview
         ] )
     ; ( "anchored compaction"
-      , [ test_case "typed tool evidence survives restart" `Quick
+      , [ test_case "consecutive receipts keep their source through roll-off" `Quick
+            test_grouped_atom_receipts
+        ; test_case "typed tool evidence survives restart" `Quick
             test_transcript_evidence_survives_restart
         ; test_case "leading atoms are archived once" `Quick test_leading_atoms_are_archived_once
         ; test_case "a prepared epoch commits only when asked" `Quick

@@ -1095,9 +1095,14 @@ let owed_step (receipt : chain_receipt) =
   | Settled_pending_emit (Action_aborted _) ->
     Ok (Some (Finalize_aborted receipt))
 
+let request_of_receipt_file file =
+  if not (is_receipt_json_file file) then Error "expected an Add-on receipt filename"
+  else
+    let request_id = request_id_prefix ^ Filename.chop_suffix file ".json" in
+    Result.map (fun _ -> request_id) (hex_digest_of_request_id request_id)
+
 let recover_file ~masc_dir file =
-  let stem = Filename.chop_suffix file ".json" in
-  let request_id = request_id_prefix ^ stem in
+  let* request_id = request_of_receipt_file file in
   let* receipt = require_existing_receipt ~masc_dir ~request_id in
   owed_step receipt
 

@@ -7,8 +7,8 @@
     hands the completed signal to the durable terminal receiver.
 
     Before dispatch, {!accept_act} returns any hold to the engine. After
-    admission, the receipt on disk keeps what is still owed. {!recover}
-    or the next {!settle} reconciles that worker's answer.
+    admission, the receipt on disk keeps what is still owed. A settlement
+    notification and {!retry_publications} both reconcile that worker's answer.
 
     @stability Evolving *)
 
@@ -73,10 +73,11 @@ val publish_outputs :
     pending source before routing. A stop before that write can lose the offer. *)
 
 val retry_publications : config:Workspace.config -> unit
-(** Retry interrupted publication in this server. Startup recovery restores
-    outstanding transfers from the native receipts. *)
+(** Recheck pending worker answers and interrupted transfers for this
+    workspace. Reads only the recorded worker, never resubmits an action.
+    Startup recovery restores these obligations from the native receipts. *)
 
 val recover : config:Workspace.config -> unit
 (** Reconcile every unresolved dispatch a stopped server left open. The
-    engine alone resumes an explicit [Waiting_for_worker]. When custody
-    was possible and the outcome cannot be read, close as aborted. *)
+    engine alone resumes an explicit [Waiting_for_worker]. A failed read
+    remains pending. A worker that confirms absence settles the request. *)

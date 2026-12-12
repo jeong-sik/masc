@@ -454,6 +454,38 @@ let pending config_root =
 let retry config = Patchbay_runtime.retry_pending_deliveries ~config
   |> Result.map_error Patchbay_runtime.emit_error_to_string |> unwrap
 
+let test_live_retry_after_interrupted_settlement () =
+  with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let hold, release = Eio.Promise.create () in
+    worker.barrier := Some hold;
+    let settled, signal = Eio.Promise.create () in
+    let request_id = Runtime.For_testing.with_action_settled_observer
+      (fun ~base_path:_ ~instance_id:_ ~request_id ~requester:_ ->
+        Eio.Promise.resolve signal request_id) (fun () ->
+        let id = fire config (submitted ~task:"interrupted-result" ~revision:"one") in
+        await clock (fun () -> !(worker.calls) <> []);
+        check bool "the engine handed off the action" true (pending config_root = []);
+        retry config;
+        check closed "a worker still running remains responsible" Open (ledger config id);
+        worker.barrier := None;
+        Eio.Promise.resolve release ();
+        check string "the worker durably committed the same request" id (Eio.Promise.await settled);
+        id) in
+    let path = AC.receipt_path ~masc_dir:(Workspace.masc_dir config) ~request_id |> unwrap in
+    let original = Fs_compat.load_file path in
+    Fun.protect ~finally:(fun () -> write path original) (fun () ->
+      write path "{";
+      Patchbay_addon_host.settle ~config ~request_id;
+      Patchbay_addon_host.retry_publications ~config;
+      Sys.remove path;
+      Patchbay_addon_host.retry_publications ~config;
+      check delivery "neither unreadability nor absence proves a terminal" [] (told_reader ~config_root));
+    retry config;
+    check closed "ordinary retry reconciled the original worker" Confirmed (ledger config request_id);
+    retry config;
+    check delivery "one original completion" (completion ~task:"interrupted-result") (told_reader ~config_root);
+    check int "the worker was never asked again" 1 (List.length !(worker.calls)))
+
 (* A fresh process can only observe the native ledger and the engine file.
    [cut] exits after every original receiver accepted, before the source ACK.
    A competing process runs while this publisher still owns that exact request. *)
@@ -1354,9 +1386,10 @@ let test_webhook_confirmed_recovery () =
         (Option.get receipt.result |> member "http_status" |> Yojson.Safe.Util.to_int);
       check bool "the worker was not named as the HTTP executor" true (Option.is_none receipt.executor);
       check closed "the completion callback was interrupted" Open (ledger config request_id);
+      retry config;
+      check closed "a live retry settles the original POST without a callback" Confirmed (ledger config request_id);
+      retry config;
       Patchbay_runtime.recover_addon_acts ~config;
-      Patchbay_runtime.recover_addon_acts ~config;
-      check closed "recovery settles the original cable" Confirmed (ledger config request_id);
       check delivery "exactly one downstream completion" (completion ~task:"task-webhook-confirmation") (told_reader ~config_root);
       check int "recovery issued no second POST" 1 (List.length !posts);
       check int "package action does not also execute on this port" 0 (List.length !(worker.calls));
@@ -3001,6 +3034,8 @@ let () =
             test_a_worker_that_ends_first_closes_the_receipt_and_publishes_nothing
         ; test_case "recovery settles a receipt a stopped server left open" `Quick
             test_recovery_settles_a_receipt_a_stopped_server_left_open
+        ; test_case "a live retry settles the worker after an interrupted receipt read" `Quick
+            test_live_retry_after_interrupted_settlement
         ; test_case "confirmed output retains only its original receivers through a publisher crash" `Quick
             test_confirmed_terminal_crosses_a_receiver_ack_crash
         ; test_case "the last receiver ACK crosses the still-held publication claim" `Quick

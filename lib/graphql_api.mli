@@ -182,6 +182,7 @@ val handle_query :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
   ?read_cache_stats:(unit -> cache_stats_snapshot) ->
+  ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?authz_state:Authz_state.t ->
@@ -197,7 +198,10 @@ val handle_query :
     [caller] is the caller the auth gate admitted. Every field permission
     and every Patchbay read and write is judged against it.
     When [read_cache_stats] is omitted, queries selecting [Query.cacheStats]
-    fail closed with a GraphQL error. [reads_keeper keeper] says whether the
+    fail closed with a GraphQL error. [keeper_costs] reads the cost window for
+    a window in minutes and refuses one outside its range; when it is omitted,
+    queries selecting [Query.keeperCosts] fail closed with a GraphQL error.
+    [reads_keeper keeper] says whether the
     caller may read that Keeper's private records. When it is omitted, queries
     selecting [Query.keeperToolApprovals], [Query.keeperIdentityConnections],
     [Query.keeperAddonSubscriptions] or a [KeeperToolApproval] node fail closed
@@ -213,6 +217,7 @@ val handle_request :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
   ?read_cache_stats:(unit -> cache_stats_snapshot) ->
+  ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?authz_state:Authz_state.t ->

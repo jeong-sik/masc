@@ -40,13 +40,6 @@ val keeper_config_json :
     Reads only; it avoids [bootstrap_runtime] mutations to keep the HTTP
     request path off the keeper-meta mutex (#3335). *)
 
-val keeper_cost_aggregates :
-  config:Workspace.config ->
-  keepers:Keeper_meta_contract.keeper_meta list ->
-  window_minutes:int ->
-  now_ts:float ->
-  Keeper_cost_view.t
-
 val keeper_decisions_json :
   config:Workspace.config ->
   keepers:Keeper_meta_contract.keeper_meta list ->

@@ -105,6 +105,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "setupInventory", Holds Masc_domain.CanAdmin)
   ; ("Query", "toolQuality", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperEfficiency", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperCosts", Holds Masc_domain.CanReadState)
   ; ("Query", "tasks", Holds Masc_domain.CanReadState)
   ; ("Query", "repositoryPulls", Holds Masc_domain.CanReadState)
   ; ("Query", "tuiPreferences", Holds Masc_domain.CanReadState)
@@ -768,6 +769,12 @@ type live_ctx = {
   workspace_config : Workspace_utils.config;
   caller : Auth_gate.authenticated;
   read_cache_stats : (unit -> cache_stats_snapshot) option;
+  (* The cost window over the workspace's Keepers, for a window the caller
+     named in minutes. [None] when the entry point did not supply one; a field
+     that reads it then fails instead of answering no Keepers. The reader
+     refuses a window outside its range. *)
+  keeper_costs :
+    (window_minutes:int -> (Keeper_cost_view.t, string) result) option;
   (* Whether the caller may read one Keeper's private records. [None] when the
      entry point did not supply a judge; a field that lists per-Keeper rows
      then fails instead of listing every Keeper's. *)
@@ -1359,7 +1366,7 @@ let project_goal_activity config goal_links_lookup =
       Ok lookup
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
-    ?reads_keeper ?board_reader ?authz_state () =
+    ?keeper_costs ?reads_keeper ?board_reader ?authz_state () =
   let tasks_cache = ref None in
   let load_tasks () =
     memoize "tasks" tasks_cache (fun () -> load_tasks_uncached config)
@@ -1380,6 +1387,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       workspace_config = config;
       caller;
       read_cache_stats;
+      keeper_costs;
       reads_keeper;
       board_reader;
       authz_state;
@@ -12424,6 +12432,73 @@ let keeper_efficiency_month_typ =
           ~resolve:(fun _ (v : Keeper_efficiency.month_view) -> v.keepers)
       ]
 
+(* The cost window [GET /api/v1/dashboard/keeper-costs] answers, as the TUI
+   reads it: one row per Keeper with the token and cost sums and how many
+   samples reported, gave null, or could not be read. A sum is null when no
+   sample in the window reported it. The latency percentiles, the cache
+   fields, the per-row read state and the reconciliation note are not part of
+   this type; the TUI does not read them. *)
+let keeper_cost_sample_counts_typ =
+  Schema.obj "KeeperCostSampleCounts"
+    ~fields:
+      [ Schema.field "reported"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Keeper_cost_view.sample_counts) -> c.reported)
+      ; Schema.field "unreported"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Keeper_cost_view.sample_counts) -> c.unreported)
+      ; Schema.field "unread"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Keeper_cost_view.sample_counts) -> c.unread)
+      ]
+
+let keeper_cost_row_typ =
+  Schema.obj "KeeperCostRow"
+    ~fields:
+      [ Schema.field "keeperName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) -> r.keeper_name)
+      ; Schema.field "sampleCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) -> r.sample_count)
+      ; Schema.field "totalTokens" ~typ:Schema.int ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) -> r.total_tokens)
+      ; Schema.field "totalCostUsd" ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) -> r.total_cost_usd)
+      ; Schema.field "tokensSamples"
+          ~typ:(Schema.non_null keeper_cost_sample_counts_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) -> r.tokens_samples)
+      ; Schema.field "costSamples"
+          ~typ:(Schema.non_null keeper_cost_sample_counts_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) -> r.cost_samples)
+      ]
+
+let keeper_cost_window_typ =
+  Schema.obj "KeeperCostWindow"
+    ~fields:
+      [ Schema.field "windowMinutes"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Keeper_cost_view.t) -> v.window_minutes)
+      ; Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Keeper_cost_view.t) -> v.generated_at)
+      ; Schema.field "keepers"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_cost_row_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Keeper_cost_view.t) -> v.keepers)
+      ]
+
 let harness_health_snapshot_typ =
   Schema.obj "HarnessHealthSnapshot"
     ~fields:
@@ -15582,6 +15657,20 @@ let schema : ctx Schema.schema =
                       Error
                         (Printf.sprintf "%s(%s): %s" op arg
                            (Unix.error_message err))))
+    ; Schema.io_field "keeperCosts"
+        ~typ:(Schema.non_null keeper_cost_window_typ)
+        ~args:Arg.[ Arg.arg "windowMinutes" ~typ:(Arg.non_null Arg.int) ]
+        ~resolve:(fun info () window_minutes ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"keeperCosts"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (match live.keeper_costs with
+               | None -> Error "Keeper costs reader is not configured"
+               | Some read ->
+                   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                     (fun () -> read ~window_minutes)))
     ; Schema.io_field "tasks"
         ~typ:(Schema.non_null tasks_result_typ)
         ~args:Arg.[]
@@ -15783,8 +15872,8 @@ let parse_query_safe query =
   try Graphql_parser.parse query
   with Failure msg -> Error ("Invalid query literal: " ^ msg)
 
-let handle_query ~config ~caller ?read_cache_stats ?reads_keeper ?board_reader
-    ?authz_state ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
+let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?reads_keeper
+    ?board_reader ?authz_state ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     response =
   let operation_name = normalize_operation_name operation_name in
   match parse_raw_variables variables_json with
@@ -15807,7 +15896,8 @@ let handle_query ~config ~caller ?read_cache_stats ?reads_keeper ?board_reader
                  | Ok variables ->
                      let ctx =
                        make_live_ctx ~config ~caller ?read_cache_stats
-                         ?reads_keeper ?board_reader ?authz_state ()
+                         ?keeper_costs ?reads_keeper ?board_reader ?authz_state
+                         ()
                      in
                      let result =
                        match variables with
@@ -15831,7 +15921,7 @@ let handle_query ~config ~caller ?read_cache_stats ?reads_keeper ?board_reader
                             body = Yojson.Basic.to_string err_json;
                           }))))
 
-let handle_request ~config ~caller ?read_cache_stats ?reads_keeper
+let handle_request ~config ~caller ?read_cache_stats ?keeper_costs ?reads_keeper
     ?board_reader ?authz_state body_str :
     response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
@@ -15859,8 +15949,8 @@ let handle_request ~config ~caller ?read_cache_stats ?reads_keeper
                 { status = `Bad_request; body = graphql_error msg }
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
-                handle_query ~config ~caller ?read_cache_stats ?reads_keeper
-                  ?board_reader ?authz_state ~allow_mutations:true ?variables_json ?operation_name ~query
+                handle_query ~config ~caller ?read_cache_stats ?keeper_costs
+                  ?reads_keeper ?board_reader ?authz_state ~allow_mutations:true ?variables_json ?operation_name ~query
                   ())
        | Some _ ->
            {

@@ -29,32 +29,9 @@ let is_standard_keeper_costs_window = function
   | _ -> false
 
 let compute_keeper_costs_json ~config ~window =
-  let keeper_names =
-    match Keeper_meta_store.keeper_names_result config with
-    | Ok names -> names
-    | Error detail -> raise (Keeper_cost_inventory_unavailable detail)
-    | exception ((Eio.Io _ | Unix.Unix_error _ | Sys_error _) as exn) ->
-        raise (Keeper_cost_inventory_unavailable (Printexc.to_string exn))
-  in
-  (* Only Keepers whose meta reads have a row. A Keeper whose meta
-     is there but does not read is reported once, by the operator
-     snapshot's [keepers_unread], which the execution render carries; a
-     reader that asks this answer for it finds no row and draws it
-     unknown. *)
-  let keepers =
-    List.filter_map
-      (fun name ->
-        match Keeper_meta_store.read_meta_presence config name with
-        | Ok (Keeper_meta_store.Meta_present m) -> Some m
-        | Ok Keeper_meta_store.Meta_absent
-        | Ok (Keeper_meta_store.Meta_not_current _)
-        | Error _ -> None)
-      keeper_names
-  in
-  (* NDT-OK: request-time clock for a cost window; a dashboard read endpoint, not durable output. *)
-  Keeper_cost_view.to_json
-    (Dashboard_http_keeper.keeper_cost_aggregates ~config
-       ~keepers ~window_minutes:window ~now_ts:(Unix.gettimeofday ()))
+  match Dashboard_http_keeper_feeds.keeper_costs ~config ~window_minutes:window with
+  | Ok costs -> Keeper_cost_view.to_json costs
+  | Error detail -> raise (Keeper_cost_inventory_unavailable detail)
 
 let serve_keeper_costs ~(config : Workspace.config) ~window req reqd =
   let compute () = compute_keeper_costs_json ~config ~window in

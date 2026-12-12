@@ -92,6 +92,14 @@ let keeper_costs_max_window_minutes = 24 * 60
 
 let keeper_costs_default_window_minutes = keeper_costs_max_window_minutes
 
+let keeper_costs_window_in_range minutes =
+  minutes >= 1 && minutes <= keeper_costs_max_window_minutes
+
+let keeper_costs_window_error got =
+  Error
+    (Printf.sprintf "window must be a whole number of minutes from 1 to %d, got %s"
+       keeper_costs_max_window_minutes got)
+
 (* [window] as the request spelled it. Absent is the default; anything that
    is not a whole number of minutes in [1, max] is refused, never clamped:
    a clamped answer would be labelled with a window nobody asked for. *)
@@ -99,12 +107,14 @@ let keeper_costs_window_of_query = function
   | None -> Ok keeper_costs_default_window_minutes
   | Some raw -> (
       match int_of_string_opt raw with
-      | Some minutes when minutes >= 1 && minutes <= keeper_costs_max_window_minutes ->
-          Ok minutes
-      | Some _ | None ->
-          Error
-            (Printf.sprintf "window must be a whole number of minutes from 1 to %d, got %S"
-               keeper_costs_max_window_minutes raw))
+      | Some minutes when keeper_costs_window_in_range minutes -> Ok minutes
+      | Some _ | None -> keeper_costs_window_error (Printf.sprintf "%S" raw))
+
+(* The same refusal for a reader that has an integer, not a query string. *)
+let keeper_costs_window_of_minutes minutes =
+  if keeper_costs_window_in_range minutes
+  then Ok minutes
+  else keeper_costs_window_error (string_of_int minutes)
 
 (* What one metrics row the window may hold says, placed in time where the
    row allows it. *)
@@ -455,6 +465,34 @@ let keeper_cost_aggregates
       ; total_turns
       }
   }
+;;
+
+(** The cost window over the Keepers the workspace lists, read now. A listed
+    Keeper whose meta has no readable row is left out: the operator snapshot's
+    [keepers_unread] reports it once, and a reader that asks this answer for
+    it finds no row and draws it unknown. [Error] is an inventory that could
+    not be read. *)
+let keeper_costs ~(config : Workspace.config) ~(window_minutes : int)
+  : (Keeper_cost_view.t, string) result =
+  match Keeper_meta_store.keeper_names_result config with
+  | exception ((Eio.Io _ | Unix.Unix_error _ | Sys_error _) as exn) ->
+      Error (Printexc.to_string exn)
+  | Error detail -> Error detail
+  | Ok keeper_names ->
+      let keepers =
+        List.filter_map
+          (fun name ->
+            match Keeper_meta_store.read_meta_presence config name with
+            | Ok (Keeper_meta_store.Meta_present m) -> Some m
+            | Ok Keeper_meta_store.Meta_absent
+            | Ok (Keeper_meta_store.Meta_not_current _)
+            | Error _ -> None)
+          keeper_names
+      in
+      (* NDT-OK: request-time clock for a cost window; a dashboard read, not durable output. *)
+      Ok
+        (keeper_cost_aggregates ~config ~keepers ~window_minutes
+           ~now_ts:(Unix.gettimeofday ()))
 ;;
 
 (** Read per-keeper [.decisions.jsonl] files and return a unified,

@@ -854,7 +854,7 @@ let serialize_http_request_body_with_thinking_control
     ~messages
     ~tools
   |> Result.map (fun (_http_codec, json, _output_token_receipt, _message_rows) ->
-    Yojson.Safe.to_string json)
+    Compact_json.to_string json)
 ;;
 
 let serialize_http_request_body ~stream ~(config : Provider_config.t) ~messages ~tools =
@@ -865,7 +865,7 @@ let serialize_http_request_body ~stream ~(config : Provider_config.t) ~messages 
     ~messages
     ~tools
   |> Result.map (fun (_http_codec, json, _output_token_receipt, _message_rows) ->
-    Yojson.Safe.to_string json)
+    Compact_json.to_string json)
 ;;
 
 let serialize_gemini_cached_http_request
@@ -902,7 +902,7 @@ let serialize_http_request ~stream ~(config : Provider_config.t) ~messages ~tool
     ~messages
     ~tools
   |> Result.map (fun (http_codec, json, output_token_receipt, message_rows) ->
-    seal_serialized ~http_codec ~body:(Yojson.Safe.to_string json)
+    seal_serialized ~http_codec ~body:(Compact_json.to_string json)
       ~output_token_receipt ~message_rows)
 ;;
 
@@ -922,7 +922,7 @@ let encode_final_body ~stream ~http_codec json =
   | false, ( Provider_http_codec.Anthropic_messages | Ollama_chat | Openai_responses
            | Openai_chat | Gemini_generate_content | Glm_chat )
   | true, (Provider_http_codec.Gemini_generate_content | Openai_responses) ->
-    Ok (Yojson.Safe.to_string json)
+    Ok (Compact_json.to_string json)
   | true, (Provider_http_codec.Anthropic_messages | Ollama_chat) ->
     with_stream_fields Http_request_stream.Stream_only
   | true, (Provider_http_codec.Openai_chat | Glm_chat) ->

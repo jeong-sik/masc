@@ -10,6 +10,7 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "workspace_task_lifecycle_laws.ml"
+  locate replace_if_selected
   claim_decision_for_status
   resolve_claim
   decide_operator_cancel

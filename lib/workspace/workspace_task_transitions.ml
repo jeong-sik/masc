@@ -211,12 +211,7 @@ let perform_task_transition
                     { expected = v; actual = backlog.version }))
           | _ -> Ok ()
         in
-        let task_opt = List.find_opt (fun (t : task) -> t.id = task_id) backlog.tasks in
-        let* task =
-          match task_opt with
-          | None -> Error (Masc_domain.Task (Masc_domain.Task_error.NotFound task_id))
-          | Some task -> Ok task
-        in
+        let* task = Workspace_task_lifecycle.require_for_update ~task_id backlog.tasks in
         let* prepared_transition =
           match request with
           | Agent_action _ | Operator_cancel _ -> Ok (Continue_transition handoff_context)
@@ -378,9 +373,7 @@ let perform_task_transition
               replaced_unreadable_handoff = None;
               persisted_handoff_context = None;
               backlog = { backlog with tasks =
-                List.map (fun (updated : task) ->
-                  if String.equal updated.id task_id then transitioned_task else updated)
-                  backlog.tasks }
+                Workspace_task_lifecycle.replace_task transitioned_task backlog.tasks }
             }
         in
         (* The obligation the lifecycle just created, if any: the evidence
@@ -956,11 +949,9 @@ let commit_verdict_r
         match read_backlog_r config with
         | Error msg -> Error (Masc_domain.System (Masc_domain.System_error.IoError msg))
         | Ok backlog ->
-          (match
-             List.find_opt (fun (t : task) -> String.equal t.id task_id) backlog.tasks
-           with
-           | None -> Error (Masc_domain.Task (Masc_domain.Task_error.NotFound task_id))
-           | Some task ->
+          (match Workspace_task_lifecycle.require_for_update ~task_id backlog.tasks with
+           | Error _ as error -> error
+           | Ok task ->
              let now = now_iso () in
              let* decided =
                match
@@ -1084,13 +1075,7 @@ let commit_verdict_r
                  pending_completion_rejections;
                  delivered_completion_rejections;
                  pending_completion_approvals;
-                 tasks =
-                   List.map
-                     (fun (t : task) ->
-                        if String.equal t.id task_id
-                        then committed_task
-                        else t)
-                     backlog.tasks
+                 tasks = Workspace_task_lifecycle.replace_task committed_task backlog.tasks
                }
              in
              let observation = match new_status with

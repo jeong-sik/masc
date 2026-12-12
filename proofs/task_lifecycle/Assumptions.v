@@ -15,3 +15,8 @@ Print Assumptions verdict_requires_identity_and_nonblank_rejection_reason.
 Print Assumptions two_boundary_completion_trace.
 Print Assumptions submit_from_todo_requires_claim.
 Print Assumptions focus_after_rejection_exact.
+Print Assumptions locate_exact.
+Print Assumptions unique_iff.
+Print Assumptions unrelated_rows_unchanged.
+Print Assumptions commit_exactly_once.
+Print Assumptions duplicate_rows_have_no_winner.

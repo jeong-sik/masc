@@ -861,3 +861,89 @@ Proof.
 Qed.
 
 End Core.
+
+(** * Authoritative target of a multi-task transition.
+
+    The store is a list, not a total function from id to status. An id
+    projected by a first-row index must not authorize replacing every row
+    with that id. [locate] checks the whole identity, including identical
+    duplicates. It stops at the second match and allocates no filtered list. *)
+Inductive selection (A : Type) :=
+| Missing
+| Unique (row : A)
+| Ambiguous.
+Arguments Missing {A}.
+Arguments Unique {A} row.
+Arguments Ambiguous {A}.
+
+Section Backlog.
+  Variable A : Type.
+  Variable target : A -> bool.
+
+  Fixpoint locate (rows : list A) : selection A :=
+    match rows with
+    | [] => Missing
+    | row :: rest =>
+        if target row then
+          if existsb target rest then Ambiguous else Unique row
+        else locate rest
+    end.
+
+  Definition replace_if_selected (updated row : A) : A :=
+    if target row then updated else row.
+
+  Lemma has_target rows :
+    existsb target rows = match filter target rows with [] => false | _ :: _ => true end.
+  Proof.
+    induction rows as [|row rows IH]; simpl; [reflexivity|].
+    destruct (target row); simpl; auto.
+  Qed.
+
+  Theorem locate_exact rows :
+    locate rows =
+    match filter target rows with
+    | [] => Missing
+    | [row] => Unique row
+    | _ :: _ :: _ => Ambiguous
+    end.
+  Proof.
+    induction rows as [|row rows IH]; simpl; [reflexivity|].
+    destruct (target row); [rewrite has_target; destruct (filter target rows)|]; auto.
+  Qed.
+
+  Theorem unique_iff rows row :
+    locate rows = Unique row <-> filter target rows = [row].
+  Proof.
+    rewrite locate_exact. destruct (filter target rows) as [|r [|r' rs]];
+      simpl; split; intros; congruence.
+  Qed.
+
+  Theorem unrelated_rows_unchanged updated rows :
+    target updated = true ->
+    filter (fun r => negb (target r)) (map (replace_if_selected updated) rows) =
+    filter (fun r => negb (target r)) rows.
+  Proof.
+    intro U. induction rows as [|r rows IH]; simpl; [reflexivity|].
+    unfold replace_if_selected in *. destruct (target r) eqn:R;
+      simpl; rewrite ?U, ?R, IH; reflexivity.
+  Qed.
+
+  Theorem commit_exactly_once old updated rows :
+    locate rows = Unique old -> target updated = true ->
+    locate (map (replace_if_selected updated) rows) = Unique updated.
+  Proof.
+    rewrite !unique_iff. intros H U.
+    assert (M : forall rs,
+      filter target (map (replace_if_selected updated) rs) =
+      map (fun _ => updated) (filter target rs)).
+    { induction rs as [|r rs IH]; simpl; [reflexivity|].
+      unfold replace_if_selected in *. destruct (target r) eqn:R;
+        simpl; rewrite ?U, ?R, IH; reflexivity. }
+    rewrite M, H; reflexivity.
+  Qed.
+
+  Theorem duplicate_rows_have_no_winner first second rows :
+    target first = true -> target second = true ->
+    locate (first :: second :: rows) = Ambiguous.
+  Proof. intros H K; simpl; rewrite H, K; reflexivity. Qed.
+End Backlog.

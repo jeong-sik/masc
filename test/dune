@@ -1870,6 +1870,7 @@
   test_board_karma_ledger
   test_board_close_state
   test_workspace_task_delete
+  test_workspace_task_identity
   test_workspace_task_lifecycle
   test_workspace_task_verification_phase_e
   test_tool_contract_truth
@@ -2003,6 +2004,7 @@
   test_board_karma_ledger
   test_board_close_state
   test_workspace_task_delete
+  test_workspace_task_identity
   test_workspace_task_lifecycle
   test_workspace_task_verification_phase_e
   test_tool_contract_truth

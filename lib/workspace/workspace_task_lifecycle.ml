@@ -1,10 +1,34 @@
-(* Pure lifecycle rules (claim admission, agent transitions, operator cancel,
+(* Pure lifecycle rules (unique mutation target, claim, transitions, cancellation,
    verdict provenance/matching, and rejection focus) are proved in
    proofs/task_lifecycle/TaskLifecycleLaws.v and extracted to
    Workspace_task_lifecycle_laws. This module owns string trimming/emptiness
    normalization and total constructor bijections with Masc_domain types. *)
 
 module Laws = Workspace_task_lifecycle_laws
+
+let has_id task_id (task : Masc_domain.task) = String.equal task.id task_id
+
+let find_for_update ~task_id tasks =
+  match Laws.locate (has_id task_id) tasks with
+  | Laws.Missing -> Ok None
+  | Laws.Unique task -> Ok (Some task)
+  | Laws.Ambiguous ->
+    Error
+      (Masc_domain.Task
+         (Masc_domain.Task_error.InvalidState
+            (Printf.sprintf "Backlog contains duplicate rows for task %s." task_id)))
+;;
+
+let require_for_update ~task_id tasks =
+  match find_for_update ~task_id tasks with
+  | Ok (Some task) -> Ok task
+  | Ok None -> Error (Masc_domain.Task (Masc_domain.Task_error.NotFound task_id))
+  | Error _ as error -> error
+;;
+
+let replace_task (updated : Masc_domain.task) tasks =
+  List.map (Laws.replace_if_selected (has_id updated.id) updated) tasks
+;;
 
 type invalid =
   | Verification_submission_required

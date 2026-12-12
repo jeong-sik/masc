@@ -1,4 +1,12 @@
 
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
 type ('actor, 'timestamp, 'vrf_id, 'text) status =
 | Todo
 | Claimed of 'actor * 'timestamp
@@ -324,3 +332,24 @@ let focus_after_rejection actor_eqb task_eqb producer rejected_task current_task
          then other
          else rejected_task
   | None -> rejected_task
+
+type 'a selection =
+| Missing
+| Unique of 'a
+| Ambiguous
+
+(** val locate : ('a1 -> bool) -> 'a1 list -> 'a1 selection **)
+
+let locate target =
+  let rec locate0 = function
+  | [] -> Missing
+  | row :: rest ->
+    if target row
+    then if existsb target rest then Ambiguous else Unique row
+    else locate0 rest
+  in locate0
+
+(** val replace_if_selected : ('a1 -> bool) -> 'a1 -> 'a1 -> 'a1 **)
+
+let replace_if_selected target updated row =
+  if target row then updated else row

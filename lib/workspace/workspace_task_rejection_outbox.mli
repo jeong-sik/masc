@@ -21,7 +21,7 @@ val standing_in_backlog :
     With no relation, InProgress under the same producer cannot establish which
     rejection is current and returns an error so intake preserves its source.
     A missing Task or another owner/state positively makes that source obsolete.
-    Conflicting payloads or relation/Task inconsistencies are errors. *)
+    Conflicting payloads, duplicate Task ids or relation/Task inconsistencies are errors. *)
 
 val standing :
   Workspace_utils_backend_setup.config ->

@@ -117,19 +117,27 @@ let with_publication ~masc_dir ~request_id f =
   | Ok Held_elsewhere -> Ok None
   | Ok (Claimed result) -> result
 
-(* A failed first transfer has no engine entry yet. Retry only those live
-   requests here; after process exit [recover] finds them in the native ledger. *)
+(* Engine delivery ends when the native ledger owns the action. Until
+   the engine accepts the result, the worker notification can only speed up
+   reconciliation. Recovery rebuilds this index from the durable receipts. *)
+type retry = Scan_receipts | Worker_result of string | Terminal_transfer of string
+
 module Publications = Set.Make (struct
-  type t = string * string
+  type t = string * retry
   let compare = Stdlib.compare
 end)
 
 let transfer_retries = Atomic.make Publications.empty
+let remember key = Atomic_util.update transfer_retries (Publications.add key)
+let release key = Atomic_util.update transfer_retries (Publications.remove key)
+let pending key = Publications.mem key (Atomic.get transfer_retries)
 
 let publish_terminal ~config ~request_id ~acknowledged_event =
   let masc_dir = Workspace.masc_dir config in
-  let key = masc_dir, request_id in
-  if Option.is_none acknowledged_event then Atomic_util.update transfer_retries (Publications.add key);
+  let key = masc_dir, Terminal_transfer request_id in
+  if Option.is_none acknowledged_event then
+    Atomic_util.update transfer_retries (fun retries ->
+      Publications.add key (Publications.remove (masc_dir, Worker_result request_id) retries));
   let receiver = Atomic.get terminal_receiver in
   let* pending = with_publication ~masc_dir ~request_id (fun () ->
     let* current = AC.read_receipt ~masc_dir ~request_id in
@@ -160,7 +168,7 @@ let publish_terminal ~config ~request_id ~acknowledged_event =
       let* _ = with_request ~config ~masc_dir ~request_id (fun () ->
         AC.mark_emitted ~masc_dir ~request_id) in
       forget () in
-    Atomic_util.update transfer_retries (Publications.remove key);
+    release key;
     Ok pending) in
   (* A different fiber or process may have completed the last receiver just
      after our snapshot, while its ACK could only see the held claim. Now
@@ -180,14 +188,16 @@ module For_testing = struct
 end
 
 let conclude ~config ~request_id (step : (AD.progress option, string) result) =
-  let result =
-    let* progress = step in
-    match progress with
-    | None | Some (AD.Waiting_on_worker _) -> Ok ()
-    | Some (AD.Closed receipt) ->
+  let key = Workspace.masc_dir config, Worker_result request_id in
+  let result = match step with
+    | Error detail -> remember key; Error detail
+    | Ok None -> Ok ()
+    | Ok (Some (AD.Waiting_on_worker _)) -> remember key; Ok ()
+    | Ok (Some (AD.Closed receipt)) ->
+        release key;
         log_closed receipt;
         Ok ()
-    | Some (AD.Owes_completed_signal _) ->
+    | Ok (Some (AD.Owes_completed_signal _)) ->
         publish_terminal ~config ~request_id ~acknowledged_event:None
   in
   match result with
@@ -205,19 +215,22 @@ let guarded ~what f =
       Log.Keeper.warn "patchbay_addon_host: %s raised: %s" what
         (Printexc.to_string exn)
 
-let retry_publications ~config =
-  let masc_dir = Workspace.masc_dir config in
-  Publications.iter (fun (origin, request_id) ->
-    if String.equal origin masc_dir then
-      guarded ~what:("Add-on terminal transfer " ^ request_id) (fun () ->
-        match publish_terminal ~config ~request_id ~acknowledged_event:None with
-        | Ok () -> ()
-        | Error detail -> Log.Keeper.warn "Add-on terminal %s still pending: %s" request_id detail))
-    (Atomic.get transfer_retries)
-
 let advance ~(config : Workspace.config) ~masc_dir ~request_id =
   with_request ~config ~masc_dir ~request_id (fun () ->
-      AD.advance_request ~masc_dir ~lane:(lane ~config ()) ~request_id)
+    let key = masc_dir, Worker_result request_id in
+    let* progress = AD.advance_request ~masc_dir ~lane:(lane ~config ()) ~request_id in
+    match progress with
+    | Some _ -> Ok progress
+    | None when not (pending key) -> Ok None
+    | None ->
+        (* A temporarily missing ledger cannot release a known request.
+           Only explicit non-admission transfers that work back to the engine. *)
+        let* receipt = AC.read_receipt ~masc_dir ~request_id in
+        match receipt with
+        | Some { phase = AC.Waiting_for_worker; _ } -> release key; Ok None
+        | None | Some {phase=AC.Preparing_dispatch | Dispatched_to_worker
+                             | Settled_pending_emit _ | Emitted _;_} ->
+            Error "the pending Add-on receipt is unavailable")
 
 type act_error = Held of E.addon_act_hold | Refused of string
 
@@ -365,14 +378,19 @@ let publish_outputs ~(emit : emit) ~run_id ~installation_id ~instance_id ~seq
 let recover ~(config : Workspace.config) =
   let masc_dir = Workspace.masc_dir config in
   guarded ~what:"addon act recovery" (fun () ->
+      remember (masc_dir, Scan_receipts);
       match AC.recover_all ~masc_dir with
       | Error detail ->
           Log.Keeper.warn
             "patchbay_addon_host: addon act receipts not read: %s" detail
       | Ok owed ->
+          release (masc_dir, Scan_receipts);
           List.iter
             (function
               | AC.Unreadable_receipt { file; reason } ->
+                  (match AC.request_of_receipt_file file with
+                   | Ok request_id -> remember (masc_dir, Worker_result request_id)
+                   | Error _ -> ());
                   Log.Keeper.warn
                     "patchbay_addon_host: addon act receipt %s unreadable: %s"
                     file reason
@@ -381,5 +399,20 @@ let recover ~(config : Workspace.config) =
               | AC.Finalize_aborted receipt
               | AC.Reemit_action_completed
                   { receipt; out_jack = _; output_ref = _ } ->
+                  remember (masc_dir, Worker_result receipt.request_id);
                   settle ~config ~request_id:receipt.request_id)
             owed)
+
+let retry_publications ~config =
+  let masc_dir = Workspace.masc_dir config in
+  Publications.iter (fun ((origin, work) as key) ->
+    if String.equal origin masc_dir && pending key then
+      match work with
+      | Scan_receipts -> recover ~config
+      | Worker_result request_id -> settle ~config ~request_id
+      | Terminal_transfer request_id ->
+          guarded ~what:("Add-on terminal transfer " ^ request_id) (fun () ->
+            match publish_terminal ~config ~request_id ~acknowledged_event:None with
+            | Ok () -> ()
+            | Error detail -> Log.Keeper.warn "Add-on terminal %s still pending: %s" request_id detail))
+    (Atomic.get transfer_retries)

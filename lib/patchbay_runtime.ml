@@ -2498,8 +2498,8 @@ let fork_for_addon ~base_path (work : Workspace.config -> unit) =
       with Eio.Cancel.Cancelled _ -> ())
   | Some _, None | None, Some _ | None, None -> ()
 
-(* A settle that does not run leaves the receipt owing it until
-   [recover_addon_acts]. *)
+(* The callback speeds up the ordinary receipt reconciliation in
+   [retry_pending_deliveries]. Startup restores it from the same ledger. *)
 let on_addon_action_settled ~base_path ~instance_id:_ ~request_id ~requester =
   if String.equal requester Patchbay_addon_host.requester then
     fork_for_addon ~base_path (fun config ->

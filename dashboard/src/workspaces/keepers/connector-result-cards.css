@@ -1,0 +1,98 @@
+.connector-label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  --identity-mark-size: 16px;
+}
+
+.connector-label strong { color: var(--fg-1); }
+
+.connector-label .identity-mark,
+.connector-icon { color: var(--info-fg); }
+
+.connector-results {
+  min-width: 0;
+  font-size: var(--fs-13);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.connector-results ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+  border: 1px solid var(--line-1);
+}
+
+.connector-results .connector-label { margin-bottom: var(--sp-2); }
+
+.connector-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-3);
+}
+
+.connector-row + .connector-row { border-top: 1px solid var(--line-1); }
+
+.connector-icon {
+  display: grid;
+  place-items: center;
+  padding: var(--sp-2);
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+}
+
+.connector-entry > a,
+.connector-entry > strong {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-weight: 600;
+  color: var(--fg-1);
+  text-decoration: none;
+}
+
+.connector-entry a svg { flex: none; color: var(--fg-2); }
+.connector-entry a:hover bdi,
+.connector-entry a:focus-visible bdi { text-decoration: underline; }
+
+.connector-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.connector-meta bdi + bdi::before {
+  content: '·';
+  margin-inline-end: var(--sp-2);
+}
+
+.connector-row p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--fg-2);
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.connector-results summary,
+.connector-original > summary {
+  cursor: pointer;
+  color: var(--fg-2);
+  padding: var(--sp-2) 0;
+  font-size: var(--fs-12);
+}

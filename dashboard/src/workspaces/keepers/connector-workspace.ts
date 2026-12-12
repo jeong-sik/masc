@@ -110,7 +110,9 @@ function event(row: Row): ConnectorItem | null {
   if (!title || !asString(row.id) || !asString(start?.date ?? start?.dateTime)) return null
   return {
     kind: 'event', title, href: serviceLink(row.htmlLink, 'calendar.google.com', 'www.google.com'),
-    metadata: meta({ start: start?.date ?? start?.dateTime, end: end?.date ?? end?.dateTime, location: row.location }),
+    metadata: meta({
+      start: start?.date ?? start?.dateTime, end: end?.dateTime, endExclusive: end?.date, location: row.location,
+    }),
     excerpt: asString(row.description),
   }
 }

@@ -80,7 +80,7 @@ describe('Studio and developer tools', () => {
 
   it('keeps a failing Playwright test visible within a successful report lookup', () => {
     const view = preview('playwright_test_report', { suites: [{ specs: [], suites: [{ specs: [
-      { title: 'Launch', file: 'app.ts', tests: [{ projectName: 'Web', status: 'unexpected',
+      { ok: false, title: 'Launch', file: 'app.ts', tests: [{ projectName: 'Web', status: 'unexpected',
         results: [{ status: 'failed', duration: 20, error: { message: 'Timeout' } }] }] },
     ] }] }] })
     expect(view.getByText('Timeout')).toBeTruthy()
@@ -109,6 +109,8 @@ describe('Studio and developer tools', () => {
       ['figma_get_metadata', '<frame>'],
       ['figma_get_nodes', { nodes: { X: { document: { id: 'Y', type: 'FRAME', name: 'Home' } } } }],
       ['playwright_test_report', { suites: [{ specs: [], suites: [null] }] }],
+      ['playwright_test_report', { ok: false, suites: [] }],
+      ['playwright_test_report', { suites: [{ specs: [{ ok: false, error: 'unavailable', tests: [] }] }] }],
       ['BrowserTabs', { tabs: [], complete: false, unavailableTabs: [] }],
       ['masc_browser_tabs', { tabs: [], complete: false, unavailableTabs: [{ id: 7, error: 'unavailable' }] }],
       ['masc_browser_tabs', { tabs: [{ title: 'A', url: 'https://example.test' }], unavailableTabs: [{ id: 3, error: 'closed' }] }],

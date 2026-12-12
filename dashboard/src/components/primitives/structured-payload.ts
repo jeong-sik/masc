@@ -154,11 +154,10 @@ export function redactJsonValue(
     if (Array.isArray(value)) {
       return value.map((item) => redactJsonValue(item, inSecret, seen))
     }
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = redactJsonValue(v, inSecret || isSecretJsonKey(k), seen)
-    }
-    return out
+    // Preserve arbitrary JSON keys as data, even when a caller reads
+    // the masked object before serializing it.
+    return Object.fromEntries(Object.entries(value).map(([key, child]) =>
+      [key, redactJsonValue(child, inSecret || isSecretJsonKey(key), seen)]))
   } finally {
     seen.delete(value)
   }

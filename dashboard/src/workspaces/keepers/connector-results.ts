@@ -1,3 +1,4 @@
+import { redactJsonValue } from '../../components/primitives/structured-payload'
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
   collection, date, hasError, isSheetCell, meta, operations, serviceLink, single,
@@ -181,6 +182,27 @@ function projectedValue(text: string): unknown {
   }
 }
 
+// Keep only the presence of a continuation, never the cursor itself.
+// Dropbox also returns a cursor on the last page, when has_more is false.
+function nextPage(service: Template['service'], row: Row) {
+  switch (service) {
+    case 'spotify': return asRecord(row.tracks)?.next ?? row.next
+    case 'cloudflare': return asRecord(row.result_info)?.cursor
+    case 'datadog': return asRecord(asRecord(row.meta)?.page)?.after
+    default: return undefined
+  }
+}
+
+function pageInfo(service: Template['service'], row: Row | null) {
+  if (!row) return undefined
+  const more = row.has_more === true || row.hasMore === true
+    || [nextPage(service, row), row.nextPageToken, row.NextToken, row.ContinuationToken, row['@odata.nextLink'],
+      asRecord(row.response_metadata)?.next_cursor, asRecord(row.next_page)?.offset,
+      asRecord(row._links)?.next].some(value => !!asString(value))
+  const incomplete = row.incompleteSearch === true || row.incomplete_results === true
+  return more || incomplete ? { more, incomplete } : undefined
+}
+
 export function connectorResult(name: string, content: string): ConnectorResult | null {
   const template = connectorTemplate(name)
   if (!template) return null
@@ -190,6 +212,16 @@ export function connectorResult(name: string, content: string): ConnectorResult 
   const value = wrapper && Object.hasOwn(wrapper, 'structuredContent') ? wrapper.structuredContent : projected
   const envelope = asRecord(value)
   if (hasError(envelope)) return null
-  const view = template.decode(value, envelope)
-  return view ? { service: template.service, operation: template.operation, ...view } : null
+  // Use the original viewer's masking rules before deriving labels,
+  // groups, chart data or searchable table cells.
+  let masked: unknown
+  try {
+    masked = redactJsonValue(value)
+  } catch {
+    return null
+  }
+  const view = template.decode(masked, asRecord(masked))
+  if (!view) return null
+  const page = view.kind === 'list' && (view.page ?? pageInfo(template.service, envelope))
+  return { service: template.service, operation: template.operation, ...view, ...(page && { page }) }
 }

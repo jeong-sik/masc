@@ -82,7 +82,10 @@ const report: Template['decode'] = (value, envelope) => {
     if (!suite || hasError(suite) || !Array.isArray(suite.specs)) return null
     for (const entry of suite.specs) {
       const spec = asRecord(entry)
-      if (!spec || hasError(spec) || !Array.isArray(spec.tests)) return null
+      if (!spec || !Array.isArray(spec.tests)) return null
+      // A failed spec is data in a successful Playwright report.
+      const { ok, ...fields } = spec
+      if ((ok !== undefined && typeof ok !== 'boolean') || hasError(fields)) return null
       for (const raw of spec.tests) {
         const test = asRecord(raw)
         if (!test || hasError(test) || !Array.isArray(test.results)) return null

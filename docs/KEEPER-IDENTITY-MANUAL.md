@@ -147,7 +147,10 @@ original viewer. Viewing a result never runs the remote tool again.
 | Google Docs, Slides, Drive, Dropbox, Figma | Page through extracted text, browse file lists or inspect frame dimensions and solid fills. |
 | Images and Keeper attachments | Open a thumbnail. Use the arrow keys to navigate, `+` and `-` to zoom, `R` and `Shift+R` to rotate, `0` to reset and fit, and `Esc` to close. The original stays unchanged. |
 
-Counts use the rows returned in this result. Charts keep missing measurements
+Counts use only the rows in this result. A notice tells you when the service
+reports another page or an incomplete search, even on an empty page. The viewer
+does not request further pages. Cards, tables and charts use the same masking
+rules as the original JSON viewer. Charts keep missing measurements
 distinct from zero. Images require PNG, JPEG, GIF or WebP data or a verified MASC
 attachment. A path, remote image URL or textual image description alone never
 triggers a download.

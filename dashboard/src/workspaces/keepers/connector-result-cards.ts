@@ -112,7 +112,8 @@ function resultRow(item: ConnectorItem, index: number) {
           <div className="connector-meta">
             ${item.timestamp && html`<time dateTime=${item.timestamp}>${item.timestamp}</time>`}
             ${metadata.map(field => html`
-              <bdi key=${field} data-field=${field} title=${columnNames[field]}>${item.metadata[field]}</bdi>
+              <bdi key=${field} data-field=${field} title=${columnNames[field]}>${field === 'endExclusive'
+                ? columnNames[field] + ' ' + item.metadata[field] : item.metadata[field]}</bdi>
             `)}
           </div>
         `}
@@ -125,7 +126,6 @@ function resultRow(item: ConnectorItem, index: number) {
 
 function Cards({ items }: { readonly items: readonly ConnectorItem[] }) {
   const [visible, setVisible] = useState(PREVIEW_ROWS)
-  if (!items.length) return html`<p>검색 결과가 없습니다.</p>`
   return html`
     <ul>${items.slice(0, visible).map(resultRow)}</ul>
     ${items.length > PREVIEW_ROWS && html`
@@ -159,9 +159,15 @@ function ConnectorResultCards({ result, showLabel = true, attachments }: {
       ${result.kind === 'sheet' && html`<${ConnectorSheet} sheet=${result} />`}
       ${result.kind === 'document' && html`<${ConnectorReader} doc=${result} />`}
       ${result.kind === 'list' && html`
-        <${ConnectorItemViews} items=${result.items}>
-          <${Cards} items=${result.items} />
-        <//>
+        ${result.items.length === 0 && html`<p>${result.page
+          ? '이 페이지에는 항목이 없습니다.' : '검색 결과가 없습니다.'}</p>`}
+        ${result.page?.incomplete && html`<p>검색이 완료되지 않았습니다.</p>`}
+        ${result.page?.more && html`<p>다음 페이지가 있습니다.</p>`}
+        ${result.items.length > 0 && html`
+          <${ConnectorItemViews} items=${result.items}>
+            <${Cards} items=${result.items} />
+          <//>
+        `}
       `}
     </section>
   `

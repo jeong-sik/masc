@@ -28,7 +28,7 @@ export const columnNames = {
   branch: '브랜치', level: '등급', count: '건수', users: '사용자 수',
   artist: '아티스트', album: '앨범', duration: '길이', instrument: '악기', clips: '클립',
   path: '파일', code: '코드', model: '모델', host: '호스트', screen: '크기 (px)',
-  sender: '보낸 사람', recipient: '받는 사람', size: '크기', start: '시작', end: '종료', location: '위치',
+  sender: '보낸 사람', recipient: '받는 사람', size: '크기', start: '시작', end: '종료', endExclusive: '종료일(미포함)', location: '위치',
 }
 export type Dimension = keyof typeof columnNames
 
@@ -69,6 +69,7 @@ export interface SheetResult {
 export interface ListResult {
   readonly kind: 'list'
   readonly items: readonly ConnectorItem[]
+  readonly page?: { readonly more: boolean; readonly incomplete: boolean }
 }
 export interface DocumentPage {
   readonly title: string
@@ -160,7 +161,7 @@ export function meta(fields: Partial<Record<Dimension, unknown>>): ConnectorItem
 export function date(value: unknown): string | undefined {
   const text = asString(value)
   if (!text || !Number.isFinite(Date.parse(text))) return undefined
-  return text.split('T', 1)[0]
+  return /^\d{4}-\d{2}-\d{2}T/.test(text) ? text.slice(0, 10) : text
 }
 
 // Link to an explicitly named service host. A leading dot permits tenant

@@ -226,6 +226,29 @@ let check_checkpoint_json_contract checkpoint =
        Alcotest.fail ("serializer emitted an undecodable checkpoint: " ^ Error.to_string error))
 ;;
 
+let test_checkpoint_preserves_yojson_bytes () =
+  let open Types in
+  let raw = String.init 256 Char.chr in
+  let text = String.concat "" [ "한글"; String.make 1025 'x'; raw; "\n\"\\\000\127" ] in
+  let messages =
+    [ message ~metadata:[ "weight", `Float (-0.0); "text", `String text ] User (Text text)
+    ; message Assistant (Text (String.make 65537 'a'))
+    ]
+  in
+  let cp = make_checkpoint ~system_prompt:(Some text) ~messages ~tools:[sample_tool_schema] () in
+  let expected = Yojson.Safe.to_string (Checkpoint.to_json cp) in
+  Alcotest.(check string) "document bytes" expected (Checkpoint.to_string cp);
+  let pieces memo value =
+    Checkpoint.to_pieces_with_encoding_memo memo value |> fst |> String.concat ""
+  in
+  Alcotest.(check string) "cold message pieces" expected
+    (pieces (Checkpoint.create_encoding_memo ()) cp);
+  match Checkpoint.of_string_with_encoding_memo expected with
+  | Error error -> Alcotest.fail (Error.to_string error)
+  | Ok (loaded, memo) ->
+    Alcotest.(check string) "held message pieces" expected (pieces memo loaded)
+;;
+
 (* 한 턴의 단계별 저장처럼 같은 레코드 뒤에 메시지를 붙여 가며 저장한다. memo 가
    앞 저장의 인코딩을 다시 써도 바이트는 [to_string] 과 같아야 한다. 값은 같고
    [-0.0] 만 [0.0] 으로 바뀐 새 레코드는 다시 인코딩돼야 하고, 계약을 어긴 저장이
@@ -1158,6 +1181,8 @@ let () =
             | Ok _ -> fail "invalid current checkpoint was serialized")
         ; test_case "to_json_result Ok is serializable and decodable" `Quick (fun () ->
             check_checkpoint_json_contract (make_checkpoint ()))
+        ; test_case "document and memo preserve compact Yojson bytes" `Quick
+            test_checkpoint_preserves_yojson_bytes
         ; test_case "the encoding memo writes the bytes of to_string" `Quick
             test_encoding_memo_writes_to_string_bytes
         ; test_case "a second save does not allocate the document again" `Quick

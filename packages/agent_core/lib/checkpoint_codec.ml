@@ -733,7 +733,12 @@ let of_json json =
          (VersionMismatch { expected = checkpoint_version; got = version }))
 ;;
 
-let to_string cp = to_json cp |> Yojson.Safe.to_string
+(* Heads and bundles commit to the exact compact Yojson bytes. The shared
+   writer copies string runs in blocks and leaves scalar formatting to Yojson.
+   Validation and readback still operate on every new message. *)
+let compact = Llm_provider.Compact_json.to_string
+
+let to_string cp = to_json cp |> compact
 
 (* Saves of one checkpoint lineage write a growing message list whose records
    stay the same objects: [Agent_checkpoint.build_checkpoint] takes
@@ -803,7 +808,7 @@ let decode_written_slice ~decode bytes ~off ~len =
    [decode_current_json]. *)
 let validated_message_encoding_of_json json =
   let* () = validate_checkpoint_json ~context:checkpoint_context json in
-  let bytes = Yojson.Safe.to_string json in
+  let bytes = compact json in
   let+ decoded = decode_written_bytes ~decode:message_of_json bytes in
   { bytes; decoded }
 ;;
@@ -820,7 +825,7 @@ let validated_fields_around_messages cp =
   in
   let* () = validate_checkpoint_json ~context:checkpoint_context header in
   let+ decoded_header =
-    decode_written_bytes ~decode:decode_current_json (Yojson.Safe.to_string header)
+    decode_written_bytes ~decode:decode_current_json (compact header)
   in
   (before_messages, after_messages), decoded_header
 ;;
@@ -838,7 +843,7 @@ let separated separator = function
    save. *)
 let encoded_checkpoint_pieces ~before_messages ~after_messages messages =
   let key name = Yojson.Safe.to_string (`String name) in
-  let field (name, value) = [ key name; ":"; Yojson.Safe.to_string value ] in
+  let field (name, value) = [ key name; ":"; compact value ] in
   let messages_member =
     (key messages_field :: ":[" :: separated "," messages) @ [ "]" ]
   in
@@ -889,7 +894,7 @@ let to_pieces_with_encoding_memo memo (cp : Checkpoint_types.t) =
   | Error _ ->
     (* A refusal is reported by the whole-checkpoint encoder, whose message
        names the failing path inside the checkpoint. *)
-    ( [ Yojson.Safe.to_string
+    ( [ compact
           (validated_checkpoint_json_exn
              ~scope:"Checkpoint.to_pieces_with_encoding_memo"
              cp)
@@ -932,7 +937,7 @@ let held_read_message message json =
     let+ () = validate_checkpoint_json ~context:checkpoint_context encoded in
     encoded
   with
-  | Ok encoded when same_printed_json encoded json -> Some (Yojson.Safe.to_string encoded)
+  | Ok encoded when same_printed_json encoded json -> Some (compact encoded)
   | Ok _ | Error _ -> None
 ;;
 

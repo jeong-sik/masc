@@ -6958,10 +6958,14 @@ let test_direct_retry_resumes_after_another_operation () =
   let load () = Retry.load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id in
   let resumed = load () |> require "resume the original operation" |> Option.get in
   let checkpoint = Retry.checkpoint resumed in
+  Retry.For_testing.validate_scope ~operation_id checkpoint |> require "restore original scope";
   Alcotest.(check bool) "newer history survives" true
     (List.take (List.length newer) checkpoint.messages = newer);
   (match List.drop (List.length newer) checkpoint.messages with
-   | [{ origin = Recovery_instruction; role = User; _ }] -> ()
+   | [resume] when resume.origin = Agent_core.Types.Recovery_instruction
+                   && resume.role = Agent_core.Types.User ->
+     Alcotest.(check bool) "the instruction carries the original input" true
+       (contains ~needle:message (Agent_core.Types.text_of_message resume))
    | _ -> Alcotest.fail "expected one recovery instruction after the newer history");
   Retry.consume ~base_path ~keeper_name ~operation_id resumed |> require "consume once";
   Alcotest.(check bool) "no pending retry after consumption" true

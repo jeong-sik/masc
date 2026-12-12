@@ -74,14 +74,14 @@ let add_reading tally ~add reading =
   | Unread -> tally.unread_samples <- tally.unread_samples + 1
 
 (* A sum is known only when some sample reported a value. *)
-let reported_sum_json tally to_json =
-  if tally.reported_samples = 0 then `Null else to_json tally.reported
+let reported_sum tally project =
+  if tally.reported_samples = 0 then None else Some (project tally.reported)
 
-let tally_count_fields prefix tally =
-  [ prefix ^ "_reported_samples", `Int tally.reported_samples
-  ; prefix ^ "_unreported_samples", `Int tally.unreported_samples
-  ; prefix ^ "_unread_samples", `Int tally.unread_samples
-  ]
+let sample_counts tally =
+  { Keeper_cost_view.reported = tally.reported_samples
+  ; unreported = tally.unreported_samples
+  ; unread = tally.unread_samples
+  }
 
 (* The longest window a keeper-costs request may ask for. Every day file the
    window touches is read on each refresh, and the route is a public read,
@@ -284,7 +284,7 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
   let latencies_rev = ref [] in
   let metrics_read =
     match reading with
-    | Error reason -> `Assoc [ "state", `String "failed"; "reason", `String reason ]
+    | Error reason -> Keeper_cost_view.Failed { reason }
     | Ok files ->
         let malformed_rows = ref 0 in
         let unread_turn_rows = ref 0 in
@@ -324,11 +324,10 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
                        | (Unreported | Unread), _ -> ()))
               rows.timed
           end);
-        `Assoc
-          [ "state", `String "read"
-          ; "malformed_rows", `Int !malformed_rows
-          ; "unread_turn_rows", `Int !unread_turn_rows
-          ]
+        Keeper_cost_view.Read
+          { malformed_rows = !malformed_rows
+          ; unread_turn_rows = !unread_turn_rows
+          }
   in
   let latency_arr =
     let arr = Array.of_list !latencies_rev in
@@ -350,25 +349,22 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
       then None
       else Some (Float.min 100.0 (Float.max 0.0 pct))
   in
-  let json =
-    `Assoc
-      ([ "keeper_name", `String keeper_name
-       ; "total_cost_usd", reported_sum_json cost (fun sum -> `Float sum)
-       ]
-       @ tally_count_fields "cost" cost
-       @ [ "total_input_tokens", reported_sum_json tokens (fun sum -> `Int sum.input)
-         ; "total_output_tokens", reported_sum_json tokens (fun sum -> `Int sum.output)
-         ; "total_tokens", reported_sum_json tokens (fun sum -> `Int sum.total)
-         ; "cache_read_tokens", reported_sum_json cache_read (fun sum -> `Int sum)
-         ; "cache_creation_tokens", reported_sum_json cache_creation (fun sum -> `Int sum)
-         ; "cache_hit_pct", Json_util.float_opt_to_json cache_hit_pct
-         ]
-       @ tally_count_fields "tokens" tokens
-       @ [ "p50_latency_ms", Json_util.float_opt_to_json (percentile 50.0)
-         ; "p95_latency_ms", Json_util.float_opt_to_json (percentile 95.0)
-         ; "sample_count", `Int !sample_count
-         ; "metrics_read", metrics_read
-         ])
+  let row =
+    { Keeper_cost_view.keeper_name
+    ; total_cost_usd = reported_sum cost Fun.id
+    ; cost_samples = sample_counts cost
+    ; total_input_tokens = reported_sum tokens (fun sum -> sum.input)
+    ; total_output_tokens = reported_sum tokens (fun sum -> sum.output)
+    ; total_tokens = reported_sum tokens (fun sum -> sum.total)
+    ; cache_read_tokens = reported_sum cache_read Fun.id
+    ; cache_creation_tokens = reported_sum cache_creation Fun.id
+    ; cache_hit_pct
+    ; tokens_samples = sample_counts tokens
+    ; p50_latency_ms = percentile 50.0
+    ; p95_latency_ms = percentile 95.0
+    ; sample_count = !sample_count
+    ; metrics_read
+    }
   in
   let metered_turns = max 0 (cost.reported_samples - !zero_cost_reported_samples) in
   let stats =
@@ -380,7 +376,7 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
     ; sample_count = !sample_count
     }
   in
-  json, stats
+  row, stats
 
 (** Per-keeper cost/latency aggregates for the O4 cost dashboard.
 
@@ -390,18 +386,18 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
     turn rows at or after its start in the day files from the day it starts
     in to today: p50/p95 latency and the cost and token sums. Cost and
     tokens are summed only over samples that reported them;
-    [cost_*_samples] and [tokens_*_samples] say how many samples reported
-    the value, gave [null], or could not be read. A sum is [null] when no
-    sample in the window reported it.
+    [cost_samples] and [tokens_samples] say how many samples reported the
+    value, gave [null], or could not be read. A sum is [None] when no sample
+    in the window reported it.
 
     [metrics_read] says whether the whole window was read (#38364). It was
     once the last 500 lines, which a busy day outgrows: turns older than
-    those lines vanished from the sums without a trace. [read] carries the
+    those lines vanished from the sums without a trace. [Read] carries the
     rows that were not JSON, any of which may have been a turn, so a sum
-    beside a non-zero count is a floor. [failed] is a store that could not
-    be read; its sums are zeroed and say nothing.
+    beside a non-zero count is a floor. [Failed] is a store that could not
+    be read; its sums are [None] and its counts 0, and say nothing.
 
-    [read.unread_turn_rows] counts turn rows the window may hold but whose
+    [Read.unread_turn_rows] counts turn rows the window may hold but whose
     [ts_unix] or [latency_ms] has a shape the writer never produces: a time
     that cannot place the row, or an in-window row with no readable latency.
     Either may have been a turn in the window, so a sum beside a non-zero
@@ -411,12 +407,12 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
     and counts nowhere. A row with no readable time counts while its day
     file is in the window: the count is rows that may be in the window, not
     rows known to be. *)
-let keeper_cost_aggregates_json
+let keeper_cost_aggregates
     ~(config : Workspace.config)
     ~(keepers : Keeper_meta_contract.keeper_meta list)
     ~(window_minutes : int)
     ~(now_ts : float)
-  : Yojson.Safe.t =
+  : Keeper_cost_view.t =
   let readings =
     List.map
       (fun (m : Keeper_meta_contract.keeper_meta) ->
@@ -448,42 +444,17 @@ let keeper_cost_aggregates_json
       (0.0, 0, 0, 0, 0)
       row_pairs
   in
-  let unread_suffix =
-    if total_unread_cost > 0
-    then Printf.sprintf "; %d turn(s) had unreadable cost fields" total_unread_cost
-    else ""
-  in
-  let reconciliation_note =
-    if total_subscription_zero > 0
-    then
-      Printf.sprintf
-        "Per-keeper metrics attribute $%.2f across %d metered turn(s); %d of %d turn(s) had null/$0 subscription cost%s, and non-keeper system calls (verifier, librarian, harness, compaction) are reported only in /api/v1/models/metrics."
-        total_attributed_usd
-        total_metered_turns
-        total_subscription_zero
-        total_turns
-        unread_suffix
-    else
-      Printf.sprintf
-        "Per-keeper metrics attribute $%.2f across %d metered turn(s)%s; non-keeper system calls (verifier, librarian, harness, compaction) are reported only in /api/v1/models/metrics."
-        total_attributed_usd
-        total_metered_turns
-        unread_suffix
-  in
-  `Assoc
-    [ "keepers", `List keeper_rows
-    ; "window_minutes", `Int window_minutes
-    ; "generated_at", `Float now_ts
-    ; ( "reconciliation"
-      , `Assoc
-          [ "keeper_attributed_usd", `Float total_attributed_usd
-          ; "cost_reported_turns", `Int total_metered_turns
-          ; "subscription_zero_cost_turns", `Int total_subscription_zero
-          ; "unread_cost_turns", `Int total_unread_cost
-          ; "total_turns", `Int total_turns
-          ; "note", `String reconciliation_note
-          ] )
-    ]
+  { Keeper_cost_view.keepers = keeper_rows
+  ; window_minutes
+  ; generated_at = now_ts
+  ; reconciliation =
+      { keeper_attributed_usd = total_attributed_usd
+      ; cost_reported_turns = total_metered_turns
+      ; subscription_zero_cost_turns = total_subscription_zero
+      ; unread_cost_turns = total_unread_cost
+      ; total_turns
+      }
+  }
 ;;
 
 (** Read per-keeper [.decisions.jsonl] files and return a unified,

@@ -43,13 +43,13 @@ val execution_trust_dashboard_observation :
     The deadline is computed from the same receipt timestamp, count and gap
     observation used to render [health], before encoding any wire fields. *)
 
-val keeper_cost_aggregates_json :
+val keeper_cost_aggregates :
   config:Workspace.config ->
   keepers:Keeper_meta_contract.keeper_meta list ->
   window_minutes:int ->
   now_ts:float ->
-  Yojson.Safe.t
-(** Renders per-keeper cost and latency aggregates for the provider dashboard. *)
+  Keeper_cost_view.t
+(** Per-keeper cost and latency aggregates for the provider dashboard. *)
 
 val keeper_decisions_json :
   config:Workspace.config ->

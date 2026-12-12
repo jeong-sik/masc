@@ -542,8 +542,8 @@ let keeper_config_json (config : Workspace.config) (name : string)
 
     This closes the Phase-2 gap between runtime metrics (already in
     /api/v1/models/metrics) and per-agent spend (required by preview). *)
-let keeper_cost_aggregates_json =
-  Dashboard_http_keeper_feeds.keeper_cost_aggregates_json
+let keeper_cost_aggregates =
+  Dashboard_http_keeper_feeds.keeper_cost_aggregates
 ;;
 
 (** Read per-keeper [.decisions.jsonl] files and return a unified,

@@ -5,6 +5,14 @@ module Dashboard_http_keeper = Dashboard_http_keeper
 module Keeper_types = Keeper_types
 module Keeper_types_support = Masc.Keeper_types_support
 module Keeper_metrics_record = Masc.Keeper_metrics_record
+module Keeper_cost_view = Masc.Keeper_cost_view
+
+(* The tests read the document [GET /api/v1/dashboard/keeper-costs] answers,
+   so they check the JSON written from the typed value. *)
+let keeper_cost_aggregates_json ~config ~keepers ~window_minutes ~now_ts =
+  Keeper_cost_view.to_json
+    (Dashboard_http_keeper.keeper_cost_aggregates ~config ~keepers
+       ~window_minutes ~now_ts)
 
 let test_counter = ref 0
 
@@ -139,7 +147,7 @@ let test_only_current_turn_rows_count_as_cost_samples () =
          ]);
     ]);
   let aggregate =
-    Dashboard_http_keeper.keeper_cost_aggregates_json
+    keeper_cost_aggregates_json
       ~config ~keepers:[ meta ] ~window_minutes:60 ~now_ts:(Unix.gettimeofday ())
     |> keeper_item
   in
@@ -185,7 +193,7 @@ let run_keeper_aggregate ~prefix ~keeper_name rows =
   let config = Workspace.default_config base_dir in
   ignore (Workspace.init config ~agent_name:None);
   List.iter (append_metric config keeper_name) rows;
-  Dashboard_http_keeper.keeper_cost_aggregates_json
+  keeper_cost_aggregates_json
     ~config ~keepers:[ make_meta keeper_name ] ~window_minutes:60
     ~now_ts:(Unix.gettimeofday ())
   |> keeper_item
@@ -468,7 +476,7 @@ let aggregate_of_workspace ?(now_ts = Unix.gettimeofday ()) ?(window_minutes = d
   let config = Workspace.default_config (temp_dir prefix) in
   ignore (Workspace.init config ~agent_name:None);
   write config;
-  Dashboard_http_keeper.keeper_cost_aggregates_json
+  keeper_cost_aggregates_json
     ~config ~keepers:[ make_meta keeper_name ] ~window_minutes ~now_ts
   |> keeper_item
 
@@ -650,7 +658,7 @@ let with_workspace prefix f =
   f config
 
 let aggregate_at config ~keeper_name ~now_ts =
-  Dashboard_http_keeper.keeper_cost_aggregates_json
+  keeper_cost_aggregates_json
     ~config ~keepers:[ make_meta keeper_name ] ~window_minutes:default_window_minutes ~now_ts
   |> keeper_item
 
@@ -794,7 +802,7 @@ let test_cache_telemetry_and_reconciliation () =
                ] )
          ]);
     let full =
-      Dashboard_http_keeper.keeper_cost_aggregates_json
+      keeper_cost_aggregates_json
         ~config
         ~keepers:[ make_meta "cache-alpha"; make_meta "sub-beta" ]
         ~window_minutes:60
@@ -969,7 +977,7 @@ let test_metrics_snapshot_unreported_cache_roundtrip () =
          })
     ~cost_usd:0.20;
   let full =
-    Dashboard_http_keeper.keeper_cost_aggregates_json
+    keeper_cost_aggregates_json
       ~config
       ~keepers:[ meta_unrep; meta_rep ]
       ~window_minutes:60

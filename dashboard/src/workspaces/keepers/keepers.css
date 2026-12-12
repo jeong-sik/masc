@@ -733,8 +733,31 @@
   color: var(--warn-fg);
 }
 
-.kp-hero-text .pm-wrap {
+/* The stage clips its children. Keep the actions on the right even when
+   they wrap to a new line, and size both menus against the whole header. */
+.kp-hero-top > .kp-lifecycle-bar {
+  margin-inline-start: auto;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.kp-hero-top .pm-wrap {
   position: static;
+}
+
+.kp-hero-top .kp-lifecycle-bar .pm-popover {
+  width: max-content;
+  min-width: 0;
+  max-width: min(20rem, 100%);
+}
+
+.kp-hero-top .pm-item {
+  flex-shrink: 0;
+}
+
+.kp-hero-top :is(.pm-item-label, .pm-item-desc) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .kp-hero-top .kp-meta-popover {
@@ -745,10 +768,9 @@
   gap: var(--sp-2);
 }
 
-/* The narrow roster is stacked above Chat. Open its status sheet in the
-   viewport so the scrollable diagnostics stay reachable below the header. */
+/* A short stage cannot always fit a menu below the last header row. */
 @media (max-width: 767px), (max-height: 600px) {
-  .kp-hero-top .kp-meta-popover {
+  .kp-hero-top .pm-popover[data-align] {
     position: fixed;
     inset: auto var(--sp-3) max(var(--sp-3), env(safe-area-inset-bottom));
     width: auto;

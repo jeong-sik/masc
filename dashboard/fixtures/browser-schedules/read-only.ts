@@ -28,7 +28,9 @@ export function readOnlyPreview(): string {
           ${schedules.map(([keeper, title, hour, minute, state]) => html`
             <details key=${title}>
               <summary>${state === 'cancelled' ? '취소' : clock(hour, minute)} · ${title}</summary>
-              <p>Keeper ${keeper} · 매일 ${clock(hour, minute)}</p>
+              <p>Keeper ${keeper} · ${state === 'cancelled'
+                ? '다음 실행 없음'
+                : html`매일 <time dateTime=${clock(hour, minute)}>${clock(hour, minute)}</time>`}</p>
             </details>
           `)}
         </section>

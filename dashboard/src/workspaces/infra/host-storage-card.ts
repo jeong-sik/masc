@@ -29,6 +29,7 @@ import {
   type PreloadedQuery,
 } from 'react-relay'
 import { fetchQuery, graphql, type Environment } from 'relay-runtime'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { getRelayEnvironment, RelayTransportError } from '../../core/relay-environment'
 import type { HostStorageCardRuntimeObservablesQuery } from '../../__generated__/HostStorageCardRuntimeObservablesQuery.graphql'
@@ -137,6 +138,7 @@ type RelayStoreObservation = {
   readonly read: HostStorageCardStoreRow_store$data['read']
 }
 
+const storeNetworkConfig = { force: true, metadata: { timeoutMs: DEFAULT_GET_TIMEOUT_MS } }
 const preloadedByEnvironment = new WeakMap<
   Environment,
   PreloadedQuery<HostStorageCardRuntimeObservablesQuery>
@@ -163,7 +165,7 @@ export function preloadHostStorageObservables(
     environment,
     hostStorageCardRuntimeObservablesQuery,
     {},
-    { fetchPolicy: 'network-only' },
+    { fetchPolicy: 'network-only', networkCacheConfig: storeNetworkConfig },
   )
   preloadedByEnvironment.set(environment, next)
   return next
@@ -435,6 +437,12 @@ class StoresErrorBoundary extends Component<StoresErrorBoundaryProps, StoresErro
   }
 }
 
+function formatStoreShare(percent: number): string {
+  if (percent > 0 && percent < 1) return '<1%'
+  if (percent > 99 && percent < 100) return '>99%'
+  return `${percent.toFixed(0)}%`
+}
+
 function HostStorageCardStoreRow(props: {
   readonly storeRef: HostStorageCardStoreRow_store$key
   readonly shareTotal: number | null
@@ -466,9 +474,9 @@ function HostStorageCardStoreRow(props: {
           ${share === null ? '—' : html`
             <div className="hst-store-bar-cell">
               <div className="hst-store-bar-track" aria-hidden="true">
-                <div className="hst-store-bar-fill" style=${{ width: `${share.toFixed(1)}%` }} />
+                <div className="hst-store-bar-fill" style=${{ width: `${share}%` }} />
               </div>
-              <span className="mono tnum hst-store-share">${share.toFixed(0)}%</span>
+              <span className="mono tnum hst-store-share">${formatStoreShare(share)}</span>
             </div>
           `}
         </td>
@@ -695,8 +703,9 @@ export function HostStorageCard(props: HostStorageCardProps) {
     })
   }, [env])
 
+  const storesBusy = effectiveRefreshing || effectiveHeader.kind === 'loading'
   const handleRefresh = useCallback(() => {
-    if (!fetchObservables || effectiveRefreshing) return
+    if (!fetchObservables || storesBusy) return
     const targetEnv = getRelayEnvironment()
 
     if (effectiveHeader.kind === 'unavailable' || effectiveQueryRef === null) {
@@ -723,7 +732,7 @@ export function HostStorageCard(props: HostStorageCardProps) {
       {},
       {
         fetchPolicy: 'network-only',
-        networkCacheConfig: { force: true },
+        networkCacheConfig: storeNetworkConfig,
       },
     )
     refreshSubRef.current = observable.subscribe({
@@ -741,7 +750,7 @@ export function HostStorageCard(props: HostStorageCardProps) {
         setRefreshState({ env: targetEnv, refreshing: false, error: null })
       },
     })
-  }, [effectiveHeader.kind, effectiveQueryRef, effectiveRefreshing, fetchObservables])
+  }, [effectiveHeader.kind, effectiveQueryRef, storesBusy, fetchObservables])
 
   const fs = decoded?.filesystem ?? null
   const capacityPct = fs?.capacityPercent ?? null
@@ -847,11 +856,11 @@ export function HostStorageCard(props: HostStorageCardProps) {
               type="button"
               className="btn-ghost hst-btn-sm"
               aria-label="런타임 저장소 새로고침"
-              aria-disabled=${effectiveRefreshing}
-              aria-busy=${effectiveRefreshing}
+              aria-disabled=${storesBusy}
+              aria-busy=${storesBusy}
               onClick=${handleRefresh}
             >
-              ${effectiveRefreshing ? '갱신 중…' : '새로고침'}
+              ${storesBusy ? '갱신 중…' : '새로고침'}
             </button>
           </div>
 

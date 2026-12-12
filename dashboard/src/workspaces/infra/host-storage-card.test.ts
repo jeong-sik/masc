@@ -743,6 +743,63 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     expect(refreshBtn.getAttribute('aria-disabled')).toBe('false')
   })
 
+  it('keeps measured zero distinct from small shares and reserves 100% for all the measured bytes', async () => {
+    const payload = makeObservablesPayload(3)
+    for (const [i, row] of payload.data.runtimeObservables.stores.entries()) {
+      row.read.bytes = ['0', '1', '9999'][i]!
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(payload)))
+    const view = render(html`<${HostStorageCard} hostStorage=${null} />`)
+    await view.findByText('>99%')
+    expect(view.getByText('<1%')).toBeTruthy()
+    expect(view.getAllByText('0%')).toHaveLength(1)
+    expect(view.queryByText('100%')).toBeNull()
+  })
+
+  it('bounds the first store read, retry and refresh and accepts another press after a timeout', async () => {
+    const clock = holdRetries()
+    const silent = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const stalled = () => new Response(new ReadableStream(), { headers: { 'Content-Type': 'application/json' } })
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(stalled())
+      .mockResolvedValueOnce(stalled())
+      .mockResolvedValueOnce(Response.json(makeObservablesPayload(2)))
+      .mockResolvedValueOnce(stalled())
+      .mockResolvedValueOnce(Response.json(makeObservablesPayload(1)))
+    vi.stubGlobal('fetch', fetcher)
+    try {
+      const view = render(html`<${HostStorageCard} hostStorage=${null} />`)
+      const button = view.getByRole('button', { name: '런타임 저장소 새로고침' })
+      const timeOut = async () => {
+        expect(button.getAttribute('aria-busy')).toBe('true')
+        expect(button.getAttribute('aria-disabled')).toBe('true')
+        const before = fetcher.mock.calls.length
+        fireEvent.click(button)
+        expect(fetcher).toHaveBeenCalledTimes(before)
+        const pending = clock.deadlines.filter(timer => !timer.cancelled)
+        expect(pending).toHaveLength(1)
+        await act(async () => { pending[0]!.run() })
+        await waitFor(() => expect(button.getAttribute('aria-busy')).toBe('false'))
+      }
+      await timeOut()
+      fireEvent.click(button)
+      await timeOut()
+      fireEvent.click(button)
+      await view.findByText('store-2')
+      fireEvent.click(button)
+      await timeOut()
+      expect(view.getByTestId('host-storage-refresh-error')).toBeTruthy()
+      fireEvent.click(button)
+      await waitFor(() => expect(view.queryByText('store-2')).toBeNull())
+      expect(view.getByText('store-1')).toBeTruthy()
+      expect(view.queryByTestId('host-storage-refresh-error')).toBeNull()
+      expect(fetcher).toHaveBeenCalledTimes(5)
+    } finally {
+      silent.mockRestore()
+      clock.restore()
+    }
+  })
+
   it('recovers StoresErrorBoundary and resets mid-refresh state when sessionEpoch advances', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const epoch2Payload = {

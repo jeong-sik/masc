@@ -153,6 +153,20 @@ let test_a_row_that_is_not_an_object_is_not_kept () =
     check string "and keeps that" "kept: turn 1" (kept config))
 ;;
 
+let test_decision_rejects_split_row () =
+  with_workspace (fun config ->
+    append config (row 1);
+    check string "first decision" "turn 1" (shown config);
+    let rejected =
+      match append config (`Assoc ["turn_id", `Intlit "7\n"]) with
+      | () -> false
+      | exception Invalid_argument _ -> true
+    in
+    check string "same result in memory and on disk" (in_the_file config) (shown config);
+    check bool "no split decision" true rejected;
+    check string "previous decision survives" "turn 1" (shown config))
+;;
+
 (* The longest row that is kept is one byte shorter than the reader's
    window: the newline before it is then the window's first byte, and the
    file read finds the row. One byte more and the window starts at the row's
@@ -551,6 +565,7 @@ let () =
             "a row that is not an object is not kept"
             `Quick
             test_a_row_that_is_not_an_object_is_not_kept
+        ; test_case "split decision" `Quick test_decision_rejects_split_row
         ; test_case "how long a kept row can be" `Quick test_how_long_a_kept_row_can_be
         ; test_case
             "a row behind a blank run is what the file says"

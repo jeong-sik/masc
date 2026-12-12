@@ -33,3 +33,7 @@ Print Assumptions rotation_keeps_lines.
 Print Assumptions terminate_preserves_fragment.
 Print Assumptions append_after_fragment.
 Print Assumptions rotated_window.
+Print Assumptions physical_row_exact.
+Print Assumptions fresh_segment.
+Print Assumptions no_segment_wrap.
+Print Assumptions projection_stable.

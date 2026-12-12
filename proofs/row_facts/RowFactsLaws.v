@@ -486,3 +486,37 @@ Theorem rotated_window X k (fs : files X) x :
   window k (physical (write_line (rotate fs) x)) =
   window_step k (window k (physical fs)) x.
 Proof. now rewrite append_after_fragment, rotation_keeps_lines, window_advances. Qed.
+
+(** Admission to a physical change. The byte scanner supplies [has_data]
+    and [has_break]. The directory scan must have succeeded before asking
+    for a successor. The OS then enforces exclusive publication. *)
+Definition one_line (has_data has_break : bool) := has_data && negb has_break.
+
+Theorem physical_row_exact has_data has_break :
+  one_line has_data has_break = true <-> has_data = true /\ has_break = false.
+Proof. unfold one_line. now rewrite andb_true_iff, negb_true_iff. Qed.
+
+Definition segment_after (limit highest : nat) :=
+  if limit <=? highest then None else Some (S highest).
+
+Theorem fresh_segment limit highest next :
+  segment_after limit highest = Some next ->
+  next <= limit /\ (forall existing, existing <= highest -> existing < next).
+Proof.
+  unfold segment_after. destruct (limit <=? highest) eqn:E; [discriminate|].
+  apply Nat.leb_gt in E. intros H. inversion H. split; [lia|intros; lia].
+Qed.
+
+Theorem no_segment_wrap limit : segment_after limit limit = None.
+Proof. unfold segment_after. now rewrite Nat.leb_refl. Qed.
+
+(** Rotating a file changes the path handed to a selection function on a
+    malformed row. Even a previously rejected candidate may be selected
+    under the new path. Physical windows discard paths entirely. *)
+Definition may_follow (older rotated examined_malformed : bool) :=
+  negb older && negb (rotated && examined_malformed).
+
+Theorem projection_stable older rotated examined :
+  may_follow older rotated examined = true <->
+  older = false /\ (rotated = true -> examined = false).
+Proof. destruct older, rotated, examined; cbn; intuition discriminate. Qed.

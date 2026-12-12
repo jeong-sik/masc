@@ -10,6 +10,7 @@
  (modules
   atomic_util
   json_util
+  jsonl_row
   safe_ops
   common
   runtime_params

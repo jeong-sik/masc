@@ -11,4 +11,5 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "fact_cell_laws.ml"
-  settle_slot display_next cache_allowed window_step selected_step decision_visible.
+  settle_slot display_next cache_allowed window_step selected_step decision_visible
+  one_line segment_after may_follow.

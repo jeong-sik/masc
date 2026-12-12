@@ -736,6 +736,87 @@ let test_the_selection_is_held_with_the_files_gone () =
   check selection_answer "no file was opened" ("held", Some 2) (newest_even_of store)
 ;;
 
+(* A directory with search and write but no list permission can still
+   accept a rename over an existing segment. Failure to list is not evidence
+   that segment one is free. *)
+let test_rotation_needs_the_directory_listing () =
+  let location = temp_location "djkf_no_listing" in
+  let store = D.open_store location in
+  D.append store (row 1);
+  let first = match D.append_rotating store ~max_current_file_bytes:1 (row 2) with
+    | D.Appended_after_rotation { segment } -> segment
+    | D.Appended_to_current | D.Skipped_rotation_exhausted _ | D.Skipped_by_append_guard ->
+      fail "first rotation skipped"
+  in
+  let path = (D.Store.dated_path_now location).path in
+  let dir = Filename.dirname path in
+  let completed = Filename.concat dir first in
+  let bytes path = In_channel.with_open_bin path In_channel.input_all in
+  let before = bytes completed, bytes path in
+  let committed = ref false in
+  ignore (window store : string * Yojson.Safe.t option list);
+  let mode = (Unix.stat dir).st_perm in
+  let blocked =
+    Fun.protect ~finally:(fun () -> Unix.chmod dir mode) (fun () ->
+      Unix.chmod dir 0o300;
+      match Sys.readdir dir with
+      | _ -> false (* privileged test user *)
+      | exception Sys_error _ ->
+        (match D.append_rotating store ~max_current_file_bytes:1
+                 ~on_committed:(fun () -> committed := true) (row 3) with
+         | _ -> ()
+         | exception Sys_error _ -> ());
+        true)
+  in
+  if blocked then (
+    check (pair string string) "both files survive" before (bytes completed, bytes path);
+    check bool "no acknowledgement" false !committed;
+    check_the_window_is_the_files "after restoring list access" store)
+;;
+
+let test_invalid_physical_row json () =
+  let location = temp_location "djkf_invalid" in
+  let store = D.open_store location in
+  D.append store (row 1);
+  ignore (window store : string * Yojson.Safe.t option list);
+  let committed = ref false in
+  let rejected =
+    match D.append_rotating store ~max_current_file_bytes:1
+            ~on_committed:(fun () -> committed := true) json with
+    | _ -> false
+    | exception Invalid_argument _ -> true
+  in
+  check_the_window_is_the_files "a logical append must be one physical row" store;
+  check bool "enforced before rotation" true rejected;
+  check bool "no acknowledgement" false !committed;
+  let dir = Filename.dirname (D.Store.dated_path_now location).path in
+  check int "no new file" 1 (Array.length (Sys.readdir dir));
+  D.append store (`String "escaped\nline");
+  check_the_window_is_the_files "an escaped newline is ordinary JSON" store
+;;
+
+let test_malformed_selection_tracks_rotation () =
+  let location = temp_location "djkf_malformed_path" in
+  let store = D.open_store location in
+  let path = write_behind_the_store location ~ts:(now ()) "invalid\n" in
+  let select ~base_dir:_ = function
+    | D.Parsed _ -> None
+    | D.Malformed_json { path; _ } -> Some (Filename.basename path)
+  in
+  let fact = D.newest_selected ~name:"malformed_file" ~select in
+  let actual () =
+    match D.read_fact store fact with
+    | Fact_cell.Held value | Fact_cell.Read_and_kept value | Fact_cell.Read_not_kept value -> value
+    | Fact_cell.Read_failed error -> fail (D.read_error_to_string error)
+  in
+  check (option string) "current file" (Some (Filename.basename path)) (actual ());
+  match D.append_rotating store ~max_current_file_bytes:1 (row 1) with
+  | D.Appended_after_rotation { segment } ->
+    check (option string) "selected path is now a segment" (Some segment) (actual ())
+  | D.Appended_to_current | D.Skipped_rotation_exhausted _ | D.Skipped_by_append_guard ->
+    fail "rotation skipped"
+;;
+
 (* The selected row goes out with its file when the file is rotated by size.
    It is still the newest selected row, and the fact stays held. *)
 let test_a_rotation_keeps_the_selection () =
@@ -899,8 +980,8 @@ let test_two_facts_across_rotated_fragment () =
   D.append store (row 5);
   check window_answer "the old match falls out of the window"
     ("held", None :: rows [ 3; 5 ]) (window store);
-  check selection_answer "the same match is still newest across files"
-    ("held", Some 2) (newest_even_of store);
+  check selection_answer "recheck the match after the fragment changed path"
+    ("read and kept", Some 2) (newest_even_of store);
   check_the_window_is_the_files "physical lines" store;
   check_the_newest_even_is_the_files "filtered read" store;
   D.append store (row 6);
@@ -1613,6 +1694,11 @@ let () =
             "it is held with the files gone"
             `Quick
             test_the_selection_is_held_with_the_files_gone
+        ; test_case "rotation requires a listing" `Quick test_rotation_needs_the_directory_listing
+        ; test_case "whitespace literal" `Quick (test_invalid_physical_row (`Intlit " "))
+        ; test_case "literal containing LF" `Quick
+            (test_invalid_physical_row (`Assoc ["n", `Intlit "7\n"]))
+        ; test_case "selected malformed path" `Quick test_malformed_selection_tracks_rotation
         ; test_case "a rotation keeps it" `Quick test_a_rotation_keeps_the_selection
         ; test_case
             "the selection is told the store's directory"

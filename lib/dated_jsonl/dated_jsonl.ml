@@ -2920,11 +2920,6 @@ let last_row : recent_entry option fact =
    [of_written] the same row from an append. The value names no file. *)
 let window ~what ~name ~count ~of_line ~of_written =
   if count < 1 then invalid_arg (Printf.sprintf "Dated_jsonl.%s: count %d" what count);
-  let rec drop excess rows =
-    match rows with
-    | _ :: rest when excess > 0 -> drop (excess - 1) rest
-    | [] | _ :: _ -> rows
-  in
   { id = Type.Id.make ()
   ; name
   ; read =
@@ -2938,9 +2933,7 @@ let window ~what ~name ~count ~of_line ~of_written =
                | (path, _) :: _ -> Some (place_of_day_file_path path))
           }))
   ; step =
-      (fun held written ->
-        let rows = held @ [ of_written written ] in
-        Some (drop (List.length rows - count) rows))
+      (fun held written -> Some (Fact_cell_laws.window_step count held (of_written written)))
   }
 
 let last_rows ~name ~count : Yojson.Safe.t option list fact =
@@ -2999,12 +2992,12 @@ let newest_selected ~name ~select : 'a option fact =
             { value = Some value; newest = Some (place_of_day_file_path path) }))
   ; step =
       (fun held written ->
-        match Lazy.force written.row with
-        | Malformed_json _ -> None
-        | Parsed _ as row ->
-          (match select ~base_dir:written.store_dir row with
-           | Some value -> Some (Some value)
-           | None -> Some held))
+        let decoded =
+          match Lazy.force written.row with
+          | Malformed_json _ -> None
+          | Parsed _ as row -> Some (select ~base_dir:written.store_dir row)
+        in
+        Fact_cell_laws.selected_step held decoded)
   }
 
 (* The newest row that is JSON: every row that is JSON is selected. *)

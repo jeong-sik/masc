@@ -12,7 +12,9 @@ let decision_window_lines = 20
    the window's first byte, and the reader drops it as the piece the window
    may have cut. A row that is the file's only line is found whatever its
    length; the bound does not look at what the file held. *)
-let decision_row_bytes_followed = decision_window_bytes - 1
+let fits_tail row =
+  Fact_cell_laws.decision_visible
+    decision_window_bytes decision_window_lines (String.length row)
 
 type decision_line =
   | Decision_row of Yojson.Safe.t
@@ -55,7 +57,7 @@ type appended =
    record's last line. [None] when the row is not one a read is sure to
    answer with. *)
 let decision_after row =
-  if String.length row + 1 > decision_row_bytes_followed
+  if not (fits_tail row)
   then None
   else (
     match decision_line row with

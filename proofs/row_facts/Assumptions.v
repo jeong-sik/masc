@@ -21,3 +21,15 @@ Print Assumptions generations_only_grow.
 Print Assumptions trace_valid.
 Print Assumptions quiescent_agreement.
 Print Assumptions changing_trace_never_reuses_epoch.
+Print Assumptions window_bound.
+Print Assumptions window_advances.
+Print Assumptions all_window_reads.
+Print Assumptions latest_selected.
+Print Assumptions selected_is_last.
+Print Assumptions all_selected_reads.
+Print Assumptions decision_visible_exact.
+Print Assumptions exact_fit_can_be_skipped.
+Print Assumptions rotation_keeps_lines.
+Print Assumptions terminate_preserves_fragment.
+Print Assumptions append_after_fragment.
+Print Assumptions rotated_window.

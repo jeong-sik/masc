@@ -91,7 +91,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     expect(container.querySelector('.copilot-dock')).toBeNull()
   })
 
-  it('blocks non-Admin Workers on Admin-only routes (/infra/sandboxes, /settings) without speculative 403 fetches', async () => {
+  it.each(['/infra/sandboxes', '/keepers?view=connectors'])('blocks a worker on %s without fetching protected data', async path => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url === '/health') {
@@ -127,8 +127,8 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       return jsonResponse({ ok: true })
     })
 
-    window.location.hash = '#/infra/sandboxes'
-    resetRouterForTests('/infra/sandboxes')
+    window.location.hash = '#' + path
+    resetRouterForTests(path)
 
     await act(async () => {
       render(h(App, {}), { container })
@@ -139,6 +139,11 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       expect(container.querySelector('[data-testid="route-gate-admin-only"]')).not.toBeNull()
     })
     const calledUrls = fetchSpy.mock.calls.map(([u]) => String(u))
+    if (path === '/keepers?view=connectors') {
+      const gate = container.querySelector('[data-testid="route-gate-admin-only"]')
+      expect(gate?.textContent).toContain('커넥터 타임라인')
+      expect(calledUrls.some(url => url.includes('/tool-calls') || url.includes('/tool-result'))).toBe(false)
+    }
     expect(calledUrls.some((u) => u.includes('/api/v1/infra/'))).toBe(false)
     expect(calledUrls).not.toContain('/dashboard/.build-identity.json')
     expect(historicalIncidents.value).toHaveLength(0)

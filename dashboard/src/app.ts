@@ -39,10 +39,12 @@ import { startServerBootWatch } from './core/server-boot-watch'
 import { releaseAllViewStreams } from './core/view-stream-slot'
 import { isEditableTarget, isImeComposing } from './lib/keyboard'
 import {
+  KEEPER_TIMELINE,
   TRUNK_NAV,
   currentRoute,
   evaluateRouteAccess,
   initAPlusRouter,
+  isKeeperTimeline,
   isRouteLockedForSession,
   navigate,
   routeAddress,
@@ -384,13 +386,14 @@ function WorkspaceHost(): ReactElement {
       `
     }
     if (decision.reason === 'admin_only') {
+      const destination = isKeeperTimeline(route) ? KEEPER_TIMELINE.label : route.path
       return html`
         <section className="ap-gate" role="status" data-testid="route-gate-admin-only">
           <div className="ap-card">
             <span className="ap-eyebrow">RBAC · ADMIN ONLY</span>
             <h1 className="ap-card-title">관리자 전용 경로입니다</h1>
             <p className="ap-muted">
-              현재 계정은 <code className="mono">${route.path}</code> 접근 권한이 없습니다.
+              현재 계정은 <code className="mono">${destination}</code> 접근 권한이 없습니다.
               권한 없는 API 요청은 전송하지 않습니다.
             </p>
             <div className="ap-placeholder-actions">

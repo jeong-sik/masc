@@ -34,7 +34,7 @@ import {
 import { extractObserverTopics, keeperRosterSources, markViewSynced, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { createPreloadableLazy } from '../../lib/lazy-component'
-import { currentRoute, KEEPER_ENTITY_TAB_LABELS, KEEPER_TIMELINE, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
+import { currentRoute, isKeeperTimeline, KEEPER_ENTITY_TAB_LABELS, KEEPER_TIMELINE, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
 import { isMobileViewport } from '../../shell/shell-state'
 import { registerSubroutePreloader } from '../registry'
 import type { WorkspaceViewProps } from '../types'
@@ -182,7 +182,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     ? 'personal'
     : 'operator'
   const isOperatorScope = isMember && scope === 'operator'
-  const timelineOpen = isOperatorScope && route.subroute === KEEPER_TIMELINE.id && canAccessAdmin(session)
+  const timelineOpen = isOperatorScope && isKeeperTimeline(route) && canAccessAdmin(session)
   const [openingTimeline, setOpeningTimeline] = useState(false)
   const epoch = sessionEpoch.value
   const mobile = isMobileViewport.value

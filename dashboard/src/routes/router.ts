@@ -92,6 +92,10 @@ export const KEEPER_TIMELINE = {
   access: 'admin',
 } as const
 
+export function isKeeperTimeline(route: ResolvedRoute): boolean {
+  return route.workspace === 'keepers' && route.subroute === KEEPER_TIMELINE.id
+}
+
 export const KEEPER_ENTITY_TAB_LABELS: Readonly<Record<KeeperEntityTab, string>> = Object.freeze({
   chat: 'Chat',
   memory: 'Memory',

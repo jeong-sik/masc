@@ -3297,7 +3297,10 @@ let delivery_of_json index json =
         let* () = check_allowed_fields ~ctx ~allowed:["kind"; "reason"] fields in
         let* reason = require_string ~ctx fields "reason" in
         (match target, reason with
-         | Addon_act {executor=Unverified_action; _}, "authority_unverified" -> Ok (Addon_act_held Authority_unverified)
+         | Addon_act {executor; _}, "authority_unverified" ->
+             (match executor with
+              | Unverified_action -> Ok (Addon_act_held Authority_unverified)
+              | Package_action _ | Webhook_action _ -> Error (ctx ^ ": inconsistent Act authority"))
          | Addon_act _, "authority_unavailable" -> Ok (Addon_act_held Authority_unavailable)
          | Addon_act _, "authority_changed" -> Ok (Addon_act_held Authority_changed)
          | Addon_act _, "request_target_conflict" -> Ok (Addon_act_held Request_target_conflict)

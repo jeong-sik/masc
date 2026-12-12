@@ -59,3 +59,24 @@ val all_stale_restore_unit : unit stale_restore_action list
 
 val decide_stale_restore :
   stale_origin -> 'a1 unfinished_kind -> 'a1 stale_restore_action
+
+type claim_source =
+| Owner_start
+| Worker_lookup
+| Fiber_lookup
+
+val claim_at : claim_source -> claim_holder -> claim_holder option
+
+type ('a, 'e) claim_outcome =
+| Published of 'a
+| Failed of 'e
+| Released
+
+val claim_raised : bool -> 'a2 -> ('a1, 'a2) claim_outcome
+
+type 'a slot_effect =
+| Install of 'a
+| Evict
+| Preserve
+
+val settle_slot : bool -> ('a1, 'a2) claim_outcome -> 'a1 slot_effect

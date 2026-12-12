@@ -9,6 +9,8 @@
 
 import { lazy } from '../lib/html'
 import { whenLoadFailureShown } from '../lib/lazy-component'
+import { KEEPER_TIMELINE } from '../routes/router'
+import { connectorTimeline } from './keepers/connector-timeline-entry'
 import { preloadWorkSubroute } from './work/subroutes'
 import type {
   WorkspaceComponent,
@@ -51,6 +53,9 @@ export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntr
   keepers: {
     id: 'keepers',
     title: '3 Keepers',
+    preloadSubroute: async (subroute: string) => {
+      if (subroute === KEEPER_TIMELINE.id) await connectorTimeline.preload()
+    },
     load: async () => {
       const mod = await import('./keepers/index')
       return { default: mod.KeepersWorkspace }

@@ -13,6 +13,7 @@ export type ShellIconName =
   | 'work'
   | 'knowledge'
   | 'keepers'
+  | 'timeline'
   | 'runtime'
   | 'infra'
   | 'settings'
@@ -36,6 +37,7 @@ export type ShellIconName =
   | 'contrast'
 
 const ICON_PATHS: Readonly<Record<ShellIconName, string>> = Object.freeze({
+  timeline: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2',
   lanes: 'M4 6h5v5H4V6Zm11 0h5v5h-5V6Zm0 8h5v5h-5v-5ZM9 8.5h6M12 8.5v8h3',
   observability: 'M2 12h3.5l2-6 4 12 2.5-6H22',
   pulse: 'M2 12h3.5l2-6 4 12 2.5-6H22',

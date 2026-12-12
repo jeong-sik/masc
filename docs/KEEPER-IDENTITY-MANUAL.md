@@ -145,7 +145,10 @@ document page. Press Esc to return.
 
 ### Reading connector activity across Keepers
 
-Admins can open **Keepers → 커넥터 타임라인** at `#/keepers?view=connectors`.
+Admins can open **커넥터 타임라인** directly below **Keepers** in the Dashboard
+sidebar. Look for the clock icon when the sidebar is collapsed. On mobile, open
+**More → 커넥터 타임라인**. You can also press **⌘K** or **Ctrl+K** and search
+for `connector timeline`, or bookmark `#/keepers?view=connectors`.
 The timeline includes attached services on the workspace roster for Keepers
 whose private tool history you may read. A switched-off service is marked
 **현재 꺼짐**. Detaching it removes its calls from this view once the list of

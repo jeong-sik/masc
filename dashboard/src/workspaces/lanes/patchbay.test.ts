@@ -2883,13 +2883,24 @@ describe('PatchbayRack DOM integration', () => {
     await press('pb-stage-member-builders:b-1')
     expect(onRack('pb-keeper-card-b-1')).toBeNull()
 
-    // Escape closes a card opened on the stages.
-    await press('pb-stage-member-builders:b-2')
-    expect(onRack('pb-keeper-card-b-2')).not.toBeNull()
-    await act(async () => {
-      fireEvent.keyDown(window, { key: 'Escape' })
-    })
-    expect(onRack('pb-keeper-card-b-2')).toBeNull()
+    // The same Keeper has a group button and a title, but just one panel.
+    for (const id of ['pb-stage-member-builders:b-2', 'pb-stage-keeper-keeper:b-2']) {
+      const opener = onRack(id) as HTMLButtonElement
+      await act(async () => { opener.focus() })
+      expect(fireEvent.keyDown(opener, { key: 'Enter', repeat: true })).toBe(false)
+      expect(fireEvent.keyDown(opener, { key: 'Enter', repeat: true, isComposing: true })).toBe(true)
+      await press(id)
+      const panel = onRack('pb-keeper-card-b-2') as HTMLElement
+      expect(document.getElementById(opener.getAttribute('aria-controls')!)).toBe(panel)
+      const close = within(panel).getByRole('button', { name: 'b-2 상태 닫기' })
+      expect(fireEvent.keyDown(close, { key: 'Enter', repeat: true })).toBe(false)
+      await act(async () => {
+        close.focus()
+        fireEvent.keyDown(close, { key: 'Escape' })
+      })
+      expect(onRack('pb-keeper-card-b-2')).toBeNull()
+      expect(document.activeElement).toBe(opener)
+    }
   })
 
   it('seats a Keeper in no group on the stages with its own card, which lists the cables that end at it', async () => {
@@ -6244,6 +6255,43 @@ describe('PatchbayRack DOM integration', () => {
       expect(cardText('b-1')).toBeNull()
     })
 
+    it.each(['Escape', 'button'])('returns from the status card to its own Keeper via %s', async method => {
+      await mountWithKeeperNow(new Map())
+      const opener = memberEl('builders:b-2')
+      await act(async () => { opener.focus() })
+      await click(opener)
+      const card = q('pb-keeper-card-b-2')!
+      const close = within(card).getByRole('button', { name: 'b-2 상태 닫기' })
+      await act(async () => { close.focus() })
+      expect(q('pb-module-summary')).toBeNull()
+      for (const marks of [{ isComposing: true }, { repeat: true }]) {
+        await act(async () => { fireEvent.keyDown(close, { key: 'Escape', ...marks }) })
+        expect(card.isConnected).toBe(true)
+      }
+      if (method === 'Escape') {
+        await act(async () => { fireEvent.keyDown(close, { key: 'Escape' }) })
+      } else {
+        await click(close)
+      }
+      expect(card.isConnected).toBe(false)
+      expect(document.activeElement).toBe(opener)
+      expect(fireEvent.keyDown(opener, { key: 'Enter', repeat: true })).toBe(false)
+      expect(opener.hasAttribute('aria-controls')).toBe(false)
+    })
+
+    it('does not take focus from another control when Esc collapses a status card', async () => {
+      await mountWithKeeperNow(new Map())
+      const opener = memberEl('reviewers:r-1')
+      await act(async () => { opener.focus() })
+      await click(opener)
+      expect(document.getElementById(opener.getAttribute('aria-controls')!)).toBe(q('pb-keeper-card-r-1'))
+      const other = memberEl('builders:b-1')
+      await act(async () => { other.focus() })
+      await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
+      expect(cardText('r-1')).toBeNull()
+      expect(document.activeElement).toBe(other)
+    })
+
     it('closes a member’s card when the category leaves its group off the shelves, so it does not come back open', async () => {
       const pickCategory = async (id: string) => {
         if (container.querySelector(`[data-testid="pb-cat-${id}"]`) === null) {
@@ -6432,6 +6480,9 @@ describe('PatchbayRack DOM integration', () => {
       expect(cardText('b-2')).not.toBeNull()
       expect(outJack.dataset.armed).toBe('true')
       expect(container.querySelector('[data-testid="patchbay-armed-strip"]')).not.toBeNull()
+      await act(async () => { fireEvent.keyDown(memberEl('builders:b-2'), { key: 'Escape' }) })
+      expect(cardText('b-2')).toBeNull()
+      expect(outJack.dataset.armed).toBe('true')
     })
 
     it('still closes an open popover when a member is pressed', async () => {

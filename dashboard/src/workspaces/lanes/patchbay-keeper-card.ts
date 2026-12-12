@@ -16,7 +16,9 @@
  * patchbay is read again only when it changes.
  */
 
+import { useLayoutEffect, useRef, type KeyboardEvent } from 'react'
 import { html } from '../../lib/html'
+import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import type { SpotlightActor } from './lanes-model'
 import type { PatchbayMemberStatus, PatchbayWakeMode } from './patchbay-model'
 
@@ -138,6 +140,7 @@ export type InboundCables =
   | { readonly kind: 'patch'; readonly enabled: boolean; readonly lines: readonly InboundCableLine[] }
 
 export interface KeeperNowCardProps {
+  readonly id: string
   readonly name: string
   readonly facts: KeeperCardFacts
   /** The patchbay's read of the model turn, for a group member; null for a Keeper in no group. */
@@ -163,13 +166,46 @@ export const KEEPER_CARD_TEXT = {
 } as const
 
 export function KeeperNowCard(props: KeeperNowCardProps) {
-  const { name, facts, inbound } = props
+  const { name, facts, inbound, id } = props
+  const panel = useRef<HTMLDivElement>(null)
+  const opener = useRef<HTMLButtonElement | null>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
+  const close = () => {
+    props.onClose()
+    if (opener.current?.isConnected) opener.current.focus()
+  }
+  useLayoutEffect(() => {
+    const card = panel.current
+    const rack = card?.closest('.pb-root')
+    if (!card || !rack) return
+    // A stage can offer both a group chip and a title for the same Keeper.
+    const controls = rack.querySelectorAll<HTMLButtonElement>(`button[aria-controls="${id}"]`)
+    const active = Array.from(controls).find(button => button === card.ownerDocument.activeElement)
+    opener.current = active ?? controls[0] ?? null
+    // Switching rack views can remount a card. Only an explicit open moves the view.
+    if (!active) return
+    card.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    // A separate stage can scroll the button out of sight. Keep the keyboard
+    // with the details in that case, and on the trigger for an inline card.
+    const rect = active.getBoundingClientRect()
+    if (rect.width && !active.contains(card.ownerDocument.elementFromPoint(
+      rect.left + rect.width / 2, rect.top + rect.height / 2,
+    ))) closeButton.current?.focus()
+  }, [name, id])
   return html`
     <div
+      id=${id}
+      ref=${panel}
       className="pb-keeper-card"
       role="group"
       aria-label=${`${name} 상태`}
       data-testid=${`pb-keeper-card-${name}`}
+      onKeyDown=${(e: KeyboardEvent<HTMLDivElement>) => {
+        if (!isDismissEscape(e)) return
+        e.preventDefault()
+        e.stopPropagation()
+        if (!e.repeat) close()
+      }}
       onClick=${(e: { stopPropagation: () => void }) => e.stopPropagation()}
     >
       <div className="pb-keeper-card-head">
@@ -178,7 +214,9 @@ export function KeeperNowCard(props: KeeperNowCardProps) {
           type="button"
           className="pb-icon-x"
           aria-label=${`${name} 상태 닫기`}
-          onClick=${props.onClose}
+          ref=${closeButton}
+          onKeyDown=${preventRepeatedEnter}
+          onClick=${close}
         >
           ×
         </button>

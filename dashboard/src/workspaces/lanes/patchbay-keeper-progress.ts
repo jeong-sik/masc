@@ -10,6 +10,7 @@
 
 import type { MouseEvent } from 'react'
 import { html } from '../../lib/html'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import { KeeperTurnElapsed, type KeeperTurnsObservation } from '../keepers/turn-elapsed'
 import { turnText, type KeeperCardFacts } from './patchbay-keeper-card'
 import type { PatchbayMemberStatus } from './patchbay-model'
@@ -73,7 +74,24 @@ export function KeeperProgressTag(props: {
   `
 }
 
+export function keeperDisclosureProps(
+  id: string, expanded: boolean, onClick: (event: MouseEvent<HTMLButtonElement>) => void,
+) {
+  return {
+    'aria-controls': expanded ? id : undefined,
+    'aria-expanded': expanded,
+    onKeyDown: preventRepeatedEnter,
+    onClick: (event: MouseEvent<HTMLButtonElement>) => {
+      // A pointer click need not focus a button in WebKit. Record the same
+      // opener as a keyboard press, including when it has two representations.
+      event.currentTarget.focus({ preventScroll: true })
+      onClick(event)
+    },
+  }
+}
+
 export interface KeeperChipProps {
+  readonly keeperCardId: string
   readonly name: string
   readonly testId: string
   readonly facts: KeeperCardFacts
@@ -94,10 +112,9 @@ export function KeeperChip(props: KeeperChipProps) {
       className="pb-member"
       data-status=${dot}
       data-testid=${props.testId}
-      aria-expanded=${props.expanded}
+      ...${keeperDisclosureProps(props.keeperCardId, props.expanded, props.onClick)}
       aria-label=${title}
       title=${title}
-      onClick=${props.onClick}
     >
       <span className="pb-dot" data-state=${dot === 'unknown' ? undefined : dot} aria-hidden="true"></span>
       <span className="pb-member-name">${props.name}</span>

@@ -15,7 +15,7 @@ import {
   type KeeperNowIndex,
 } from './patchbay-keeper-card'
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
-import { KeeperChip, keeperChipTitle, keeperDot, KeeperProgressTag } from './patchbay-keeper-progress'
+import { KeeperChip, keeperChipTitle, keeperDisclosureProps, keeperDot, KeeperProgressTag } from './patchbay-keeper-progress'
 import type { PatchbayMemberStatus } from './patchbay-model'
 
 /** Who the Keepers on the stages are, as the rack lists them. The maps are
@@ -33,6 +33,7 @@ export interface StageRoster {
   readonly turnsObservation: KeeperTurnsObservation | null
   /** The key of the Keeper whose card is open: a member's or a Keeper's in no group. */
   readonly openKeeperKey: string | null
+  readonly keeperCardId: string
   readonly onToggleKeeper: (key: string) => void
   /** The cables of the patch on the rack that end at a module, by the module's address: a member's
    *  group, or a Keeper in no group. */
@@ -108,10 +109,9 @@ export function StageKeeperTitle(props: {
       className="pb-stage-title-btn"
       data-testid=${testId}
       data-status=${dot}
-      aria-expanded=${props.open}
+      ...${keeperDisclosureProps(roster.keeperCardId, props.open, () => roster.onToggleKeeper(seatedKey(roster, seated)))}
       aria-label=${title}
       title=${title}
-      onClick=${() => roster.onToggleKeeper(seatedKey(roster, seated))}
     >
       <span className="pb-dot" data-state=${dot === 'unknown' ? undefined : dot} aria-hidden="true"></span>
       ${props.title}
@@ -135,6 +135,7 @@ export function StageCardMembers(props: {
             const key = roster.memberKeyOf(group, member)
             return html`
               <${KeeperChip}
+                keeperCardId=${roster.keeperCardId}
                 key=${member.name}
                 name=${member.name}
                 testId=${`pb-stage-member-${key}`}
@@ -157,6 +158,7 @@ export function StageCardKeeper(props: { readonly roster: StageRoster; readonly 
   return html`
     <div className="pb-stage-keeper">
       <${KeeperNowCard}
+        id=${roster.keeperCardId}
         name=${name}
         facts=${keeperCardFacts(name, roster.keeperNow)}
         turn=${seatedTurn(open)}

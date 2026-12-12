@@ -105,6 +105,7 @@ describe('KeeperNowCard', () => {
     ], ['ada']))
     return render(
       h(KeeperNowCard, {
+        id: 'ada-details',
         name: 'ada',
         facts,
         turn: 'IDLE',

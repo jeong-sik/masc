@@ -13,18 +13,18 @@
 
 import { PopoverMenu, type PopoverMenuControls } from '../../components/primitives/popover-menu'
 import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
-import { isDismissEscape, isSubmitEnter } from '../../lib/keyboard'
+import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { markViewSynced } from '../../core/observer'
 import { html } from '../../lib/html'
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type SetStateAction,
@@ -302,12 +302,6 @@ const VIEW_MODE_EDIT_NOTE = '보기 중입니다. 연결을 바꾸려면 「편�
 
 /** Why a jack nothing rings shows no 통과 미리보기: a signal from it cannot happen. */
 const SILENT_PULSE_NOTE = `${SILENT_JACK_REASON}. 통과 미리보기도 없어요.`
-
-// A menu can return focus to a draft before the user releases Enter.
-// The browser would submit the newly focused form on the next key repeat.
-function preventRepeatedEnter(event: ReactKeyboardEvent<HTMLElement>): void {
-  if (event.repeat && isSubmitEnter(event)) event.preventDefault()
-}
 
 type NewPatchForm = { readonly suggestion: string; readonly slug: string }
 
@@ -837,7 +831,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const creatingGroup = newGroup !== null
   // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
   const [fullscreen, setFullscreen] = useState(false)
-  // The member whose status card is open, as `<group id>:<member name>`; one card at a time.
+  // Both rack views show at most one Keeper status card.
+  const keeperCardId = useId()
   const [openKeeperKey, setOpenKeeperKey] = useState<string | null>(null)
 
   // These fields have not yet reached the patch or its dirty flag. Only the
@@ -1194,7 +1189,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
         return
       }
       if (event.repeat) return
-      if (armedOutJack !== null) {
+      if (event.target instanceof Element && event.target.getAttribute('aria-controls') === keeperCardId) {
+        event.preventDefault()
+        setOpenKeeperKey(null)
+      } else if (armedOutJack !== null) {
         setArmedOutJack(null)
         setHoveredInJack(null)
         setPointer(null)
@@ -1240,6 +1238,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     activeWalkthroughId,
     exitWalkthrough,
     openKeeperKey,
+    keeperCardId,
     fullscreen,
   ])
 
@@ -3773,6 +3772,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // selection. A popover is still an outside click for it, so close it.
   const toggleKeeperCard = (e: ReactMouseEvent<HTMLButtonElement>, key: string) => {
     e.stopPropagation()
+    moduleSummary.dismiss()
     if (openPopover !== null) setOpenPopover(null)
     setOpenKeeperKey((open) => (open === key ? null : key))
   }
@@ -3810,6 +3810,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     keeperNow: props.keeperNow,
     turnsObservation: props.turnsObservation ?? null,
     openKeeperKey,
+    keeperCardId,
     onToggleKeeper: (key: string) => {
       if (openPopover !== null) setOpenPopover(null)
       setOpenKeeperKey((open) => (open === key ? null : key))
@@ -4018,6 +4019,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   const memberKey = memberCardKey(group.id, member.name)
                   return html`
                     <${KeeperChip}
+                      keeperCardId=${keeperCardId}
                       key=${member.name}
                       name=${member.name}
                       testId=${`pb-member-${memberKey}`}
@@ -4033,6 +4035,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
           ${openMember !== null && html`
             <${KeeperNowCard}
+              id=${keeperCardId}
               name=${openMember.name}
               facts=${keeperCardFacts(openMember.name, props.keeperNow)}
               turn=${openMember.status}
@@ -4140,6 +4143,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             <div className="pb-member-list" aria-label="이 패치가 부르는 개인 Keeper">
               ${wiredShelfKeepers.map((k) => html`
                 <${KeeperChip}
+                  keeperCardId=${keeperCardId}
                   key=${k.name}
                   name=${k.name}
                   testId=${`pb-direct-keeper-${k.name}`}
@@ -4154,6 +4158,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           `}
           ${openDirectKeeper !== undefined && html`
             <${KeeperNowCard}
+              id=${keeperCardId}
               name=${openDirectKeeper.name}
               facts=${keeperCardFacts(openDirectKeeper.name, props.keeperNow)}
               turn=${memberTurnByName.get(openDirectKeeper.name) ?? null}

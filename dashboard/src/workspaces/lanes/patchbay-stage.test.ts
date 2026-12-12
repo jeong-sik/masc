@@ -1131,6 +1131,7 @@ describe('PatchbayStageView', () => {
       keeperNow: KEEPER_NOW,
       turnsObservation: null,
       openKeeperKey: null,
+      keeperCardId: 'keeper-details',
       onToggleKeeper: () => {},
       inboundFor: (groupAddress) => ({
         kind: 'patch',

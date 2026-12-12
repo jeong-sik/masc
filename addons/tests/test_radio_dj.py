@@ -93,11 +93,11 @@ released_on = 2026-12-11
         self.addCleanup(self.close)
         self.launch()
 
-    def launch(self):
+    def launch(self, extra=()):
         self.worker = subprocess.Popen(
             [sys.executable, "-B", "-c", WRAPPER, str(PACKAGE), "--keeper", KEEPER,
              "--state-dir", str(self.root), "--catalog", str(self.catalog),
-             "--voice", str(self.log), "--max-reply-bytes", "65536"],
+             "--voice", str(self.log), "--max-reply-bytes", "65536", *extra],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
         )
         self.seq = 0
@@ -309,7 +309,7 @@ released_on = 2026-12-11
     def test_provider_links_and_pending_playback_can_be_stopped(self):
         spotify = "https://open.spotify.com/track/4iV5W9uYEdYUVa79Axb7Rh"
         apple = "https://music.apple.com/us/album/hello/1544491232?i=1544491266"
-        self.assertEqual(self.call("radio_link", {"url": spotify}), {
+        self.assertEqual(self.call("radio_link", {"url": spotify.replace("/track/", "/intl-ko/track/")}), {
             "provider": "spotify", "url": spotify, "mode": "open_in_provider",
         })
         self.call("radio_link", {"url": "https://www.youtube.com.example/watch?v=M7lc1UVf-VE"}, error="invalid_request")
@@ -323,6 +323,66 @@ released_on = 2026-12-11
         self.call("radio_control", {"request_id": "stream", "command": "stop"})
         outcome = self.wait_for(lambda status: status["phase"] == "stopped")
         self.assertEqual(outcome["played"], 1)
+
+    def test_soloist_plays_exact_tracks_and_waits_for_exit(self):
+        self.close()
+        profile = self.root / "spotify"
+        (profile / "data").mkdir(parents=True)
+        binary = profile / "soloist"
+        binary.write_text(f"#!{sys.executable}\n" + """
+from pathlib import Path
+import sys
+import time
+
+root = Path(sys.argv[0]).parent
+uri = sys.argv[-1]
+assert sys.argv[1:] == [
+    "--device-name", "Keeper Radio DJ", "--data-dir", str(root / "data"),
+    "--cache-dir", str(root / "cache"), "--single-track", uri,
+]
+if uri.endswith("0001"):
+    print("Soloist playback failed", file=sys.stderr)
+    raise SystemExit(1)
+with (root.parent / "audio-events").open("a") as log:
+    print("begin", uri, file=log)
+time.sleep(0.12 if uri.endswith("PZu") else 30)
+with (root.parent / "audio-events").open("a") as log:
+    print("end", uri, file=log)
+""")
+        binary.chmod(0o700)
+        self.launch(("--spotify-soloist-dir", str(profile)))
+        first_id, second_id = "6UCFZ9ZOFRxK8oak7MdPZu", "4iV5W9uYEdYUVa79Axb7Rh"
+        first_uri, second_uri = (f"spotify:track:{track_id}" for track_id in (first_id, second_id))
+        plan = {"request_id": "soloist", "title": "Spotify", "closing": "goodnight", "tracks": [
+            {"intro": "hello", "url": f"https://open.spotify.com/intl-ko/track/{first_id}"},
+            {"intro": "next", "url": f"https://open.spotify.com/track/{second_id}"},
+        ]}
+        self.call("radio_start", {**plan, "tracks": [
+            plan["tracks"][0], {"intro": "video", "url": "https://youtu.be/M7lc1UVf-VE"},
+        ]}, error="mixed_streaming_providers")
+        self.assertEqual(self.call("radio_status")["phase"], "idle")
+        self.assertNotIn("listener_url", self.call("radio_start", plan))
+        canonical_first = {**plan["tracks"][0], "url": f"https://open.spotify.com/track/{first_id}"}
+        same_request = self.call("radio_start", {**plan, "tracks": [canonical_first, plan["tracks"][1]]})
+        self.assertEqual(same_request["request_id"], plan["request_id"])
+        playing = self.wait_for(lambda status: f"begin {second_uri}" in self.events())
+        self.assertEqual((playing["played"], playing["track_id"]), (3, f"spotify:{second_id}"))
+        self.call("radio_control", {"request_id": "soloist", "command": "skip",
+                                    "segment_index": playing["segment_index"]})
+        completed = self.wait_for(lambda status: status["phase"] == "completed")
+        self.assertEqual((completed["played"], completed["skipped"]), (4, 1))
+        self.assertEqual(self.events(), [
+            "begin hello", "end hello", f"begin {first_uri}", f"end {first_uri}",
+            "begin next", "end next", f"begin {second_uri}", "begin goodnight", "end goodnight",
+        ])
+
+        self.call("radio_start", {**plan, "request_id": "soloist-failed", "tracks": [{
+            "intro": "unable to play", "url": "https://open.spotify.com/track/0000000000000000000001",
+        }]})
+        failed = self.wait_for(lambda status: status["phase"] == "failed")
+        self.assertEqual((failed["played"], failed["error"]), (1, "spotify_exit_1"))
+        self.assertEqual(self.events()[-2:], ["begin unable to play", "end unable to play"])
+        self.assertIn("Soloist playback failed", (self.root / "soloist.log").read_text())
 
 
 if __name__ == "__main__":

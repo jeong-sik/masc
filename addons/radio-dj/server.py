@@ -20,7 +20,7 @@ from protocol import (INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, decode_json, en
                       object_value, reply_id, stable_id, validate_json)
 from listener import Listener
 from media import provider_track
-from radio import Catalog, MacPlayer, Radio, Receipts, Refusal, fields, text
+from radio import Catalog, MacPlayer, Radio, Receipts, Refusal, Soloist, fields, text
 
 
 def closed(properties, required=()):
@@ -33,7 +33,7 @@ REQUEST = {"request_id": TEXT}
 TOOLS = {
     "radio_catalog": ("List operator-listed tracks and their sources, newest release dates first. Filter by song/artist or exact genre and page with next_offset.",
                       closed({"query": TEXT, "genre": TEXT, "offset": INDEX}), True),
-    "radio_start": ("Accept a personal show. Supply intro and either track_id or a listener-supplied YouTube or Apple Music url. Each intro plays first. Share listener_url when returned so the listener can play in the visible browser. Use the wake occurrence ID for scheduled shows. Check radio_status for playback.",
+    "radio_start": ("Accept a personal show. Supply intro and either track_id or a listener-supplied track URL for YouTube, Apple Music, or paired Spotify Soloist. Use a separate show for Spotify and browser players. Each intro plays first. Share listener_url when returned so the listener can play in the visible browser. Use the wake occurrence ID for scheduled shows. Check radio_status for playback.",
                     closed({**REQUEST, "title": TEXT, "tracks": {
                         "type": "array", "minItems": 1, "items": closed({"intro": TEXT, "track_id": TEXT, "url": TEXT}, ("intro",))},
                         "closing": TEXT}, ("request_id", "title", "tracks")), False),
@@ -211,6 +211,7 @@ def main(player_factory=MacPlayer):
     parser.add_argument("--voice")
     parser.add_argument("--listener-port", type=int, default=0, metavar="PORT")
     parser.add_argument("--apple-music-token-file", type=Path)
+    parser.add_argument("--spotify-soloist-dir", type=Path)
     parser.add_argument("--max-reply-bytes", type=int, required=True)
     options = parser.parse_args()
     if not 0 <= options.listener_port <= 65535:
@@ -219,7 +220,8 @@ def main(player_factory=MacPlayer):
     catalog = Catalog(options.catalog.resolve(strict=True))
     player = player_factory(options.voice)
     listener = Listener(options.listener_port, options.apple_music_token_file)
-    worker = Worker(Radio(catalog, player, Receipts(options.state_dir), listener), options.keeper)
+    soloist = Soloist(options.spotify_soloist_dir) if options.spotify_soloist_dir is not None else None
+    worker = Worker(Radio(catalog, player, Receipts(options.state_dir), listener, soloist), options.keeper)
     asyncio.run(serve(worker, options.max_reply_bytes))
 
 

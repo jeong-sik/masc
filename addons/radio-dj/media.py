@@ -19,11 +19,12 @@ class ProviderTrack:
     provider: Provider
     id: str
     url: str
+    spotify_track_uri: str | None = None
 
 
 YOUTUBE_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 APPLE_ID = re.compile(r"[0-9]{1,20}")
-SPOTIFY_ITEM = re.compile(r"/(track|album|playlist|artist)/([A-Za-z0-9]{22})")
+SPOTIFY_ITEM = re.compile(r"(?:/intl-[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)?/(track|album|playlist|artist)/([A-Za-z0-9]{22})")
 
 
 def provider_track(raw: str) -> ProviderTrack:
@@ -62,5 +63,6 @@ def provider_track(raw: str) -> ProviderTrack:
         raise InvalidInput("Invalid Apple Music song ID")
     if url.netloc == "open.spotify.com" and (item := SPOTIFY_ITEM.fullmatch(url.path)):
         kind, identifier = item.groups()
-        return ProviderTrack(Provider.SPOTIFY, identifier, f"https://open.spotify.com/{kind}/{identifier}")
+        track_uri = f"spotify:track:{identifier}" if kind == "track" else None
+        return ProviderTrack(Provider.SPOTIFY, identifier, f"https://open.spotify.com/{kind}/{identifier}", track_uri)
     raise InvalidInput("Supply an HTTPS music link from YouTube, Apple Music or Spotify")

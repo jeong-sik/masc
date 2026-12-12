@@ -1,0 +1,35 @@
+.addon-playbar {
+  display: grid;
+  min-width: 0;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
+.addon-playbar h3, .addon-playbar p { margin: 0; }
+.addon-playbar h3 { font-size: var(--fs-15); }
+.addon-playbar-row, .addon-playbar-now, .addon-playbar-meter {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+}
+.addon-playbar-row, .addon-playbar-now { flex-wrap: wrap; }
+.addon-playbar-row > [role="status"] { margin-right: auto; }
+.addon-playbar-live { color: var(--ok-fg); font-weight: 600; }
+.addon-playbar-live::before { content: "●"; margin-right: var(--sp-1); }
+.addon-playbar [role="alert"] { color: var(--err-fg); }
+.addon-playbar-now span, .addon-playbar p, .addon-playbar-meter {
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+.addon-playbar-meter { font-variant-numeric: tabular-nums; }
+.addon-playbar-meter progress {
+  accent-color: var(--brass-1);
+  min-width: 0;
+  flex: 1;
+  height: .45rem;
+}

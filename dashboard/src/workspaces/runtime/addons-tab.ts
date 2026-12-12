@@ -48,6 +48,8 @@ import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type Packag
 import { decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
 import { AddonBrowserPanel } from './addon-browser-panel'
 import { AddonDeclarationCard } from './addon-declaration-card'
+import { mediaCandidate } from './addon-media'
+import { AddonPlaybar } from './addon-playbar'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import {
   type DetachTarget,
@@ -1358,6 +1360,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
             </div>
           `}
         </div>
+      `}
+
+      ${canAdminAddons && selectedInstance && mediaCandidate(selectedInstance) && html`
+        <${AddonPlaybar} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
+          instance=${selectedInstance} epoch=${epoch} />
       `}
 
       ${browser !== null && selectedModule !== null && (browser.shared

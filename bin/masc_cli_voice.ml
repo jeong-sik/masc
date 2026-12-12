@@ -29,6 +29,77 @@ let voice_verify_show heading = function
     print_endline heading;
     print_endline ("  " ^ reason)
 
+let with_voice_context run =
+  Eio_main.run (fun env ->
+    Eio.Switch.run (fun sw ->
+      Eio_context.set_env env;
+      Eio_context.set_switch sw;
+      Eio_context.set_net (Eio.Stdenv.net env);
+      Eio_context.set_clock (Eio.Stdenv.clock env);
+      Eio_context.set_mono_clock (Eio.Stdenv.mono_clock env);
+      Masc_http_client.with_scoped_pool ~sw ~env run))
+
+let render_failure (error : Masc_cli_runtime_config_remote.voice_error) =
+  match error with
+  | Server_not_running -> "server_not_running", "Start the workspace server to render voice audio"
+  | Server_unavailable reason -> "server_unavailable", reason
+  | Session_unavailable -> "session_unavailable", "No local operator session is available"
+  | Request_failed reason -> "request_failed", reason
+  | Render_failed error ->
+    let code = Masc.Voice_render_error.code error in
+    code, "The workspace could not render voice audio (" ^ code ^ ")"
+  | Http_status status ->
+    Printf.sprintf "http_%d" status,
+    Printf.sprintf "The workspace could not render voice audio (HTTP %d)" status
+  | Invalid_audio -> "invalid_audio", "The workspace did not return audio"
+  | Empty_audio -> "empty_audio", "The workspace returned an empty clip"
+
+let with_render_status status_fd run =
+  (* Reopen only an inherited descriptor, without creating or truncating a
+     file. stdout remains exclusively audio and stderr is for the terminal. *)
+  match status_fd with
+  | None -> run None
+  | Some fd when fd <= 2 ->
+    prerr_endline "Use an inherited descriptor separate from stdin, stdout and stderr.";
+    2
+  | Some fd ->
+    let path = Printf.sprintf "/dev/fd/%d" fd in
+    (match Out_channel.open_gen [ Open_wronly; Open_binary ] 0 path with
+     | exception Sys_error reason -> prerr_endline reason; 2
+     | channel ->
+       Fun.protect ~finally:(fun () -> close_out channel) (fun () -> run (Some channel)))
+
+let voice_render_exit base_path port agent_id status_fd =
+  with_render_status status_fd @@ fun status ->
+  let module Remote = Masc_cli_runtime_config_remote in
+  let result =
+    Remote.with_client (fun ~clock ->
+      let ( let* ) = Result.bind in
+      let* server = Remote.find_voice_server ~clock ~base_path ~port in
+      Remote.render_voice ~clock server ~agent_id ~message:(In_channel.input_all stdin))
+  in
+  match result with
+  | Error error ->
+    let code, reason = render_failure error in
+    Printf.eprintf "%s\n%!" reason;
+    Option.iter (fun channel -> output_string channel code) status;
+    1
+  | Ok bytes ->
+    set_binary_mode_out stdout true;
+    output_string stdout bytes;
+    flush stdout;
+    0
+
+let voice_render_cmd ~base_path ~port =
+  let agent = Arg.(required & opt (some string) None & info ["agent"] ~docv:"KEEPER"
+    ~doc:"Keeper whose configured voice to use.") in
+  let status_fd =
+    Arg.(value & opt (some int) None & info ["status-fd"] ~docv:"FD"
+      ~doc:"Write a body-free failure code to this inherited file descriptor on error.")
+  in
+  Cmd.v (Cmd.info "voice-render" ~doc:"Render text on stdin with the workspace TTS and write audio to stdout.")
+    Term.(const voice_render_exit $ base_path $ port $ agent $ status_fd)
+
 let voice_verify_cmd_exit message audio agent as_json () =
   (* The keeper whose voice is being checked, when one is named. A voice is
      resolved per keeper and per endpoint, so "does this configuration work"
@@ -46,13 +117,7 @@ let voice_verify_cmd_exit message audio agent as_json () =
      the key of the host (plan D2-4). *)
   let account_request = Runtime_account_access.Operator_call in
   let tts, stt =
-    Eio_main.run (fun env ->
-      Eio.Switch.run (fun sw ->
-        Eio_context.set_env env;
-        Eio_context.set_switch sw;
-        Eio_context.set_net (Eio.Stdenv.net env);
-        Eio_context.set_clock (Eio.Stdenv.clock env);
-        Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
+    with_voice_context (fun () ->
           let tts =
             match agent with
             | Some agent_id ->
@@ -65,7 +130,7 @@ let voice_verify_cmd_exit message audio agent as_json () =
                 audio_file, Masc.Voice_bridge.probe_stt ~account_request ~audio_file ())
               audio
           in
-          tts, stt)))
+          tts, stt)
   in
   let section name = function
     | Ok attempts -> name, `List (List.map Masc.Voice_bridge.probe_attempt_json attempts)

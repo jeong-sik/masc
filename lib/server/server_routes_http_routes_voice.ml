@@ -205,6 +205,37 @@ let probe_answer request reqd = function
 let handle_probe_tts request reqd body =
   probe_answer request reqd (Server_voice_probe.tts_report ~body)
 
+let handle_render request reqd body =
+  let respond_error ~status message =
+    respond_json ~status ~request reqd (`Assoc [ "error", `String message ])
+  in
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error _ ->
+      respond_error ~status:`Bad_request "Expected a JSON object with agent and message"
+  | `Assoc fields -> (
+      match List.assoc_opt "agent" fields, List.assoc_opt "message" fields with
+      | Some (`String agent_id), Some (`String message)
+        when String.trim agent_id <> "" -> (
+          match Voice_bridge.render_audio ~account_request:Runtime_account_access.Operator_call
+                  ~agent_id ~message with
+          | Error reason ->
+              let status =
+                match reason with
+                | Voice_render_error.Empty_message -> `Bad_request
+                | No_tts_configured | Invalid_configuration | Provider _ -> `Service_unavailable
+              in
+              respond_json ~status ~request reqd (Voice_render_error.to_json reason)
+          | Ok path ->
+              let clip = Fun.protect ~finally:(fun () -> try Sys.remove path with Sys_error _ -> ())
+                (fun () -> Fs_compat.load_file_opt path) in
+              (match clip with
+              | Some bytes ->
+                  Http.Response.bytes ~content_type:"audio/mpeg"
+                    ~headers:[ "cache-control", "no-store" ] bytes reqd
+              | None -> respond_error ~status:`Internal_server_error "The rendered clip could not be read"))
+      | _ -> respond_error ~status:`Bad_request "Voice rendering needs an agent and a message")
+  | _ -> respond_error ~status:`Bad_request "Expected a JSON object with agent and message"
+
 let handle_probe_stt request reqd body =
   probe_answer request reqd
     (Server_voice_probe.stt_report
@@ -303,6 +334,9 @@ let add_routes router =
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/voice/probe/tts" (fun _state _agent_name request reqd ->
            Http.Request.read_body_async reqd (fun body ->
              handle_probe_tts request reqd body))
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/voice/render" (fun _state _agent_name request reqd ->
+           Http.Request.read_body_async reqd (fun body ->
+             handle_render request reqd body))
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/voice/probe/stt" (fun _state _agent_name request reqd ->
            Http.Request.read_body_async reqd (fun body ->
              handle_probe_stt request reqd body))

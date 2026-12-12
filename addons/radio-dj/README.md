@@ -46,6 +46,16 @@ ElevenLabs에서 목소리의 **Voice ID**를 복사하고 TTS 권한이 있는 
 
 방송 멘트는 `eleven_multilingual_v2`로 합성하고, Mac에서 음성이 끝나면 다음 곡을 시작합니다. 합성할 때 ElevenLabs에 멘트 텍스트를 전송합니다. 목소리를 바꾸려면 새 Voice ID로 선언을 다시 준비합니다. [ElevenLabs TTS API](https://elevenlabs.io/docs/api-reference/text-to-speech/convert)
 
+### MASC 런타임 방송 음성
+
+`voice-render`를 지원하는 MASC 서버를 실행하고, 같은 버전의 실행 파일을 설치 옵션 `--runtime-tts "$(command -v masc)"`로 지정합니다. 서버가 워크스페이스의 `[voice.tts]`에 연결된 HTTP TTS로 합성하고 애드온에 오디오를 보냅니다. OpenAI 호환 TTS와 ElevenLabs에서 Keeper별 목소리 설정을 사용합니다.
+
+이 방식의 패널 설정 파일에는 Keeper 이름을 `keepers = ["guest-keeper"]`로 적습니다. 패널마다 해당 Keeper에 지정된 런타임 음성으로 답변을 읽습니다.
+
+`radio_status.error`와 애드온 상태 디렉터리의 `speech.log`에서 합성 실패 원인을 확인합니다. `runtime_tts_server_not_running`이면 워크스페이스 서버를 시작하고, `runtime_tts_no_tts_configured`이면 활성 HTTP TTS 엔드포인트와 모델을 확인하세요. `runtime_tts_session_unavailable`이면 로컬 운영자 세션을 확인합니다. `runtime_tts_http_403`은 워크스페이스의 권한 거절이고 `runtime_tts_provider_http_429`는 음성 공급자의 요청 제한입니다. 합성이 끝난 뒤 로컬 재생기가 실패하면 `audio_exit_숫자`로 기록됩니다.
+
+`masc voice-render`는 성공 시 표준 출력에 오디오를 씁니다. 실패 시 `--status-fd`로 지정한 별도 파일 디스크립터에 원인 코드만 씁니다. Radio DJ는 렌더러의 오류 출력과 응답 본문을 로그에 복사하지 않습니다.
+
 ### 음악 서비스
 
 - **YouTube**. 영상 링크를 보내고 Keeper가 돌려준 청취 페이지를 엽니다. 연결 버튼을 누른 뒤 화면에 나타난 공식 플레이어 안에서 재생을 시작합니다. 영상이 끝나면 다음 멘트가 시작됩니다. 탭을 옮기거나 영상의 절반 넘게 화면 밖으로 나가면 일시정지합니다. 청취 페이지로 돌아와 재생을 다시 누르면 이어집니다. [YouTube IFrame Player API](https://developers.google.com/youtube/iframe_api_reference)

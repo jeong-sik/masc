@@ -22,6 +22,16 @@ type saved =
   | Unchanged
   | Saved of { path : string }
 
+type voice_error =
+  | Server_not_running
+  | Server_unavailable of string
+  | Session_unavailable
+  | Request_failed of string
+  | Render_failed of Masc.Voice_render_error.t
+  | Http_status of int
+  | Invalid_audio
+  | Empty_audio
+
 let raw_path = "/api/v1/runtime/config/raw"
 let voice_setup_path = "/api/v1/voice/setup"
 
@@ -32,12 +42,21 @@ let voice_setup_path = "/api/v1/voice/setup"
    file is written locally only when nothing holds the lease; any other owner
    stops the command. The port is read without credentials only for
    [/health/ready]. *)
-let find ~clock ~base_path ~port =
+let find_owner ~unavailable ~no_session ~follow_port ~clock ~base_path ~port =
+  let refused reason = Error (unavailable reason) in
   let root = (Host_config.host ()).base_path_lease_root in
-  match Upgrade.owner_without_making root ~base_path ~port with
+  let owner =
+    match Upgrade.owner_without_making root ~base_path ~port with
+    | Ok (Upgrade.Server_elsewhere { port; _ }) when follow_port ->
+      Upgrade.owner_without_making root ~base_path ~port
+    | (Ok (Upgrade.Unowned | Upgrade.Server_here _ | Upgrade.Server_elsewhere _
+          | Upgrade.Owner_unannounced _) | Error _) as result ->
+      result
+  in
+  match owner with
   | Ok Upgrade.Unowned -> Ok No_server
   | Error unread ->
-    Error
+    refused
       (Printf.sprintf "The owner of %s could not be checked (%s). Nothing was saved." base_path
          (Server_startup_takeover.owner_capture_error_to_string unread))
   | Ok (Upgrade.Server_here owner) ->
@@ -58,7 +77,7 @@ let find ~clock ~base_path ~port =
         | Error _ ->
           (match Upgrade.confirm owner with
            | Error departure ->
-             Error
+             refused
                (Upgrade.departure_sentence owner departure ^ " Nothing was saved.")
            | Ok () ->
              (match Masc_cli_owner_upgrade.ensure_local_operator_session ~clock ~origin ~base_path with
@@ -69,21 +88,34 @@ let find ~clock ~base_path ~port =
                      ; origin
                      ; headers = Masc_cli_owner_upgrade.session_headers ~origin cookie
                      })
-              | Error _ ->
-                Error
-                  "The workspace server is running, and this command saves through it. No local operator session is available for this workspace.")))
-     | Ok ((_ : int), (_ : string)) -> Error "The workspace server is starting. Run this again when it is ready."
+              | Error _ -> Error no_session)))
+     | Ok ((_ : int), (_ : string)) -> refused "The workspace server is starting. Run this again when it is ready."
      | Error (_ : string) ->
-       Error
+       refused
          (Printf.sprintf
             "The server of %s (pid %d) announces port %d and does not answer there. Run this again \
              when it does. Nothing was saved."
-            base_path (Upgrade.listener_pid owner) port))
+            base_path (Upgrade.listener_pid owner) (Upgrade.listener_port owner)))
   | Ok ((Upgrade.Server_elsewhere _ | Upgrade.Owner_unannounced _) as owner) ->
-    Error
+    refused
       (Upgrade.owner_sentence ~lease_dir:(Upgrade.lease_directory root ~base_path) ~base_path ~port
          owner
        ^ " Nothing was saved.")
+
+let find ~clock ~base_path ~port =
+  find_owner ~unavailable:Fun.id
+    ~no_session:"The workspace server is running, and this command saves through it. No local operator session is available for this workspace."
+    ~follow_port:false ~clock ~base_path ~port
+
+let find_voice_server ~clock ~base_path ~port =
+  let open Result.Syntax in
+  let* target =
+    find_owner ~unavailable:(fun why -> Server_unavailable why)
+      ~no_session:Session_unavailable ~follow_port:true ~clock ~base_path ~port
+  in
+  match target with
+  | No_server -> Error Server_not_running
+  | Running_server server -> Ok server
 
 (* Every send of the bearer asks the kernel again, right
    before it, whether it still names the server [find] found. A command that
@@ -114,30 +146,60 @@ let error_of_body ~status body =
    it at. *)
 type source = { text : string; revision : string; path : string }
 
-let get_with_session_refresh ~clock ~url server =
+let with_session_refresh ~clock ~status server send =
   let open Result.Syntax in
-  checked server ~refused:Result.error @@ fun () ->
-  let* status, body =
-    Result.map_error
-      (fun detail -> "The workspace server did not answer: " ^ detail)
-      (Masc_http_client.get_sync ~clock ~url ~headers:server.headers ())
+  let request () =
+    checked server ~refused:Result.error @@ fun () ->
+    send ~headers:server.headers
+    |> Result.map_error (fun detail -> "The workspace server did not answer: " ^ detail)
   in
+  let* answer = request () in
   let base_path = Upgrade.listener_base_path server.owner in
-  if status = 401 && Authz_local_operator.has_key ~base_path
+  if status answer = 401 && Authz_local_operator.has_key ~base_path
   then
     checked server ~refused:Result.error @@ fun () ->
     match
       Masc_cli_owner_upgrade.refresh_local_operator_session
         ~clock ~origin:server.origin ~base_path
     with
-    | Error _ -> Ok (status, body)
+    | Error _ -> Ok answer
     | Ok cookie ->
       server.headers <- Masc_cli_owner_upgrade.session_headers ~origin:server.origin cookie;
-      checked server ~refused:Result.error @@ fun () ->
-      Result.map_error
-        (fun detail -> "The workspace server did not answer: " ^ detail)
-        (Masc_http_client.get_sync ~clock ~url ~headers:server.headers ())
-  else Ok (status, body)
+      request ()
+  else Ok answer
+
+let get_with_session_refresh ~clock ~url server =
+  with_session_refresh ~clock ~status:fst server (fun ~headers ->
+    Masc_http_client.get_sync ~clock ~url ~headers ())
+
+let render_voice ~clock server ~agent_id ~message =
+  let open Result.Syntax in
+  let body = Yojson.Safe.to_string (`Assoc [ "agent", `String agent_id; "message", `String message ]) in
+  let url = server.origin ^ "/api/v1/voice/render" in
+  let* response =
+    with_session_refresh ~clock ~status:(fun (response : Masc_http_client.response) -> response.status)
+      server (fun ~headers -> Masc_http_client.post_response_sync ~clock ~url ~headers ~body ())
+    |> Result.map_error (fun reason -> Request_failed reason)
+  in
+  let audio =
+    List.exists (fun (name, value) ->
+      String.equal (String.lowercase_ascii name) "content-type"
+      && String.starts_with ~prefix:"audio/" (String.lowercase_ascii value)) response.headers
+  in
+  match response.status with
+  | 200 when not audio -> Error Invalid_audio
+  | 200 when response.body = "" -> Error Empty_audio
+  | 200 -> Ok response.body
+  | (400 | 503) as status ->
+    (* Only these route responses carry a typed render failure. A proxy
+       response or an unknown error stays an HTTP failure, without its body. *)
+    (match Yojson.Safe.from_string response.body with
+     | exception Yojson.Json_error _ -> Error (Http_status status)
+     | json ->
+       (match Masc.Voice_render_error.of_json ~status json with
+        | Some reason -> Error (Render_failed reason)
+        | None -> Error (Http_status status)))
+  | status -> Error (Http_status status)
 
 let fetch ~clock server =
   let open Result.Syntax in

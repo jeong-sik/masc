@@ -11,6 +11,12 @@ val voice_verify_cmd : workspace_published:unit Cmdliner.Term.t -> int Cmdliner.
     line that is rejected never reaches it. [main_eio] owns that publication
     and passes its own term. *)
 
+val voice_render_cmd :
+  base_path:string Cmdliner.Term.t -> port:int Cmdliner.Term.t -> int Cmdliner.Cmd.t
+(** Read text on stdin and write the resulting runtime TTS clip to stdout.
+    On failure, [--status-fd] names an inherited descriptor for a body-free
+    diagnosis independent of stderr. *)
+
 val voice_local_voices_exit : unit -> int
 (** Print the voices macOS [say] has as one JSON object; returns an exit code.
     Talks to no server. *)

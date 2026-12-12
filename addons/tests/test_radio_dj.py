@@ -22,14 +22,13 @@ PACKAGE = Path(__file__).resolve().parents[1] / "radio-dj"
 KEEPER = "test-dj"
 WRAPPER = """
 import sys, subprocess
-from pathlib import Path
 sys.path.insert(0, sys.argv.pop(1))
 log_path = sys.argv.pop(1)
 from server import main
 from radio import Speech
 
 class TestPlayer:
-    def __init__(self, voice, panel):
+    def __init__(self, _voice, panel):
         self.log = log_path
         self.panel = panel
 
@@ -66,6 +65,18 @@ raise SystemExit(int(sys.argv[4]))
         return player
 
 main(TestPlayer)
+"""
+MAC_PLAYER_WRAPPER = """
+from pathlib import Path
+import sys
+from unittest.mock import patch
+
+sys.path.insert(0, sys.argv.pop(1))
+afplay = Path(sys.argv.pop(1)).with_name("afplay")
+from server import main
+
+with patch("radio.shutil.which", return_value=str(afplay)):
+    main()
 """
 
 
@@ -165,6 +176,98 @@ released_on = 2026-12-11
 
     def events(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_stop_runtime_voice_during_render_and_playback(self):
+        self.close()
+        renderer = self.root / "masc"
+        renderer.write_text(f"#!{sys.executable}\n" + """
+from pathlib import Path
+import sys, time
+if sys.stdin.read() == "hold during render":
+    Path(__file__).with_name("rendering").touch()
+    time.sleep(30)
+sys.stdout.buffer.write(b"clip")
+""")
+        player = self.root / "afplay"
+        player.write_text(f"#!{sys.executable}\n" + """
+from pathlib import Path
+import time
+Path(__file__).with_name("speaking").touch()
+time.sleep(30)
+""")
+        renderer.chmod(0o700)
+        player.chmod(0o700)
+        self.launch(("--runtime-tts", str(renderer), "--runtime-base-path", str(self.root)),
+                    wrapper=MAC_PLAYER_WRAPPER)
+        for marker, intro in (("rendering", "hold during render"), ("speaking", "hold during playback")):
+            self.call("radio_start", {"request_id": marker, "title": "Stop test",
+                                     "tracks": [{"intro": intro, "track_id": "one"}]})
+            self.wait_for(lambda status: (self.root / marker).exists())
+            self.call("radio_control", {"request_id": marker, "command": "stop"})
+            stopped = self.wait_for(lambda status: status["phase"] == "stopped")
+            self.assertEqual(stopped["request_id"], marker)
+            self.assertEqual(stopped["played"], 0)
+            self.assertIsNone(stopped["error"])
+        self.assertEqual(self.events(), [])
+
+    def test_runtime_voice_errors_are_distinct_from_local_playback_failure(self):
+        self.close()
+        renderer = self.root / "masc"
+        renderer.write_text(f"#!{sys.executable}\n" + """
+import os, sys
+
+text = sys.stdin.read()
+if text.startswith("report "):
+    status_fd = int(sys.argv[sys.argv.index("--status-fd") + 1])
+    os.write(status_fd, text.removeprefix("report ").encode())
+    print("renderer response body")
+    print("renderer-secret", file=sys.stderr)
+    raise SystemExit(1)
+if text == "render failed":
+    print("renderer response body")
+    print("renderer-secret", file=sys.stderr)
+    raise SystemExit(1)
+if text != "empty render":
+    sys.stdout.buffer.write(b"clip")
+""")
+        player = self.root / "afplay"
+        player.write_text(f"#!{sys.executable}\n" + """
+from pathlib import Path
+import sys
+
+assert Path(sys.argv[1]).read_bytes() == b"clip"
+print("local player rejected clip", file=sys.stderr)
+raise SystemExit(1)
+""")
+        renderer.chmod(0o700)
+        player.chmod(0o700)
+        self.launch(("--runtime-tts", str(renderer), "--runtime-base-path", str(self.root)),
+                    wrapper=MAC_PLAYER_WRAPPER)
+        for index, (intro, error, diagnostic) in enumerate((
+            ("render failed", "runtime_tts_render_failed", "MASC voice-render failed (exit 1)"),
+            ("report server_not_running", "runtime_tts_server_not_running", "server_not_running"),
+            ("report no_tts_configured", "runtime_tts_no_tts_configured", "no_tts_configured"),
+            ("report empty_message", "runtime_tts_empty_message", "empty_message"),
+            ("report session_unavailable", "runtime_tts_session_unavailable", "session_unavailable"),
+            ("report http_403", "runtime_tts_http_403", "http_403"),
+            ("report http_503", "runtime_tts_http_503", "http_503"),
+            ("report provider_http_429", "runtime_tts_provider_http_429", "provider_http_429"),
+            ("report provider_timeout", "runtime_tts_provider_timeout", "provider_timeout"),
+            ("report http_503 renderer-secret", "runtime_tts_render_failed", "MASC voice-render failed (exit 1)"),
+            ("report renderer-secret", "runtime_tts_render_failed", "MASC voice-render failed (exit 1)"),
+            ("empty render", "runtime_tts_empty_audio", "empty audio clip (0 bytes)"),
+            ("playback failed", "audio_exit_1", "local player rejected clip"),
+        )):
+            with self.subTest(intro=intro):
+                request_id = f"failure-{index}"
+                self.call("radio_start", {"request_id": request_id, "title": "Failure test",
+                                         "tracks": [{"intro": intro, "track_id": "one"}]})
+                failed = self.wait_for(lambda row: row["request_id"] == request_id and row["phase"] == "failed")
+                self.assertEqual((failed["played"], failed["error"]), (0, error))
+                log = (self.root / "speech.log").read_text()
+                self.assertIn(diagnostic, log)
+                self.assertNotIn("renderer-secret", log)
+                self.assertNotIn("renderer response body", log)
 
     def test_panel_voice_plays_in_the_show_order(self):
         self.close()
@@ -510,6 +613,34 @@ with (root.parent / "audio-events").open("a") as log:
         self.assertEqual((failed["played"], failed["error"]), (1, "spotify_exit_1"))
         self.assertEqual(self.events()[-2:], ["begin unable to play", "end unable to play"])
         self.assertIn("Soloist playback failed", (self.root / "soloist.log").read_text())
+
+
+class RuntimeVoiceTest(unittest.TestCase):
+    def test_plays_audio_rendered_for_the_selected_keeper(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            masc = root / "masc"
+            masc.write_text(f"#!{sys.executable}\n" + """
+import sys
+assert sys.argv[1] == "voice-render"
+assert sys.argv[2] == "--base-path"
+assert sys.argv[4:6] == ["--agent", "guest-keeper"]
+assert sys.stdin.buffer.read() == "안녕하세요".encode("utf-8")
+sys.stdout.buffer.write(b"rendered clip")
+""")
+            player = root / "afplay"
+            player.write_text(f"#!{sys.executable}\n" + """
+import sys
+with open(sys.argv[1], "rb") as clip:
+    assert clip.read() == b"rendered clip"
+""")
+            masc.chmod(0o700)
+            player.chmod(0o700)
+            with tempfile.TemporaryFile() as status:
+                fd = status.fileno()
+                subprocess.run([sys.executable, "-B", str(PACKAGE / "runtime_voice_player.py"),
+                                str(masc), str(root), "guest-keeper", str(player), str(fd)],
+                               input="안녕하세요".encode("utf-8"), pass_fds=(fd,), check=True, timeout=5)
 
 
 class ElevenLabsTest(unittest.TestCase):

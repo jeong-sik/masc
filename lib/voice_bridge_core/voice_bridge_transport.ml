@@ -47,7 +47,6 @@ let command_failure_reason output =
 ;;
 
 let write_text path content = Fs_compat.save_file path content
-let read_file path = Fs_compat.load_file path
 
 let run_voice_status ?(timeout_sec = 35.0) ?(stdin_content = "") argv =
   Process_eio.run_argv_with_stdin_and_status
@@ -93,6 +92,23 @@ let command_refusal_reason ~command (refusal : Process_eio.spawn_refusal) =
       (Process_eio.spawn_refusal_to_string refusal)
 ;;
 
+type tts_failure =
+  | Http_rejected of int
+  | Timed_out
+  | Invalid_audio
+  | Request_failed
+
+let accepts_audio content_type =
+  let essence =
+    match String.index_opt content_type ';' with
+    | None -> content_type
+    | Some i -> String.sub content_type 0 i
+  in
+  match String.split_on_char '/' (String.lowercase_ascii (String.trim essence)) with
+  | [ "audio"; subtype ] -> subtype <> ""
+  | [ "application"; "octet-stream" ] -> true
+  | _ -> false
+
 let run_audio_http_request_to_file ~url ~headers ~body_json ~output_file =
   let body_file = Filename.temp_file "masc_voice_request" ".json" in
   Eio_guard.protect
@@ -109,53 +125,35 @@ let run_audio_http_request_to_file ~url ~headers ~body_json ~output_file =
        let argv =
          [ "curl"; "-sS"; "--max-time"; "30"; "-X"; "POST"; url ]
          @ header_args
-         @ [ "--data-binary"; "@" ^ body_file; "-o"; output_file; "-w"; "%{http_code}" ]
+         @ [ "--data-binary"; "@" ^ body_file; "-o"; output_file; "-w"; "%{http_code}\n%{content_type}" ]
        in
-       let status, http_code_str =
+       let status, metadata =
          run_voice_status
            ~timeout_sec:(Env_config_runtime.Voice.http_request_timeout_sec ())
            argv
        in
        match status with
        | Unix.WEXITED 0 ->
-         let http_code =
-           Option.value ~default:0 (int_of_string_opt (String.trim http_code_str))
-         in
-         if http_code >= 200 && http_code < 300
-         then (
-           let file_size =
-             try (Unix.stat output_file).st_size with
-             | Unix.Unix_error _ -> 0
-           in
-           if file_size > 100
-           then Ok file_size
-           else (
-             let detail =
-               try
-                 read_file output_file
-                 |> Secret_patterns.redact_text
-                 |> String_util.utf8_prefix ~max_bytes:200
-               with
-               | Sys_error _ -> "response too small"
-             in
-             Error
-               (Printf.sprintf
-                  "HTTP %d returned small audio payload (%d bytes): %s"
-                  http_code
-                  file_size
-                  detail)))
-         else (
-           let detail =
-             try
-               read_file output_file
-               |> Secret_patterns.redact_text
-               |> String_util.utf8_prefix ~max_bytes:200
-             with
-             | Sys_error _ -> "request failed"
-           in
-           Error (Printf.sprintf "HTTP %d: %s" http_code detail))
-       | Unix.WEXITED 28 -> Error "request timed out"
-       | Unix.WEXITED code -> Error (Printf.sprintf "curl exit %d" code)
+         (match String.split_on_char '\n' metadata with
+          | [ raw_status; content_type ] ->
+            (match int_of_string_opt raw_status with
+             | Some code when code >= 200 && code < 300 && not (accepts_audio content_type) ->
+               Error (Invalid_audio, "TTS returned a non-audio content type")
+             | Some code when code >= 200 && code < 300 ->
+               (match Unix.stat output_file with
+                | exception Unix.Unix_error _ ->
+                  Error (Invalid_audio, "Could not read the synthesized audio")
+                | { st_size; _ } when st_size > 100 -> Ok st_size
+                | { st_size; _ } ->
+                  Error
+                    (Invalid_audio,
+                     Printf.sprintf "HTTP %d returned small audio payload (%d bytes)" code st_size))
+             | Some code when code >= 100 && code <= 599 ->
+               Error (Http_rejected code, Printf.sprintf "HTTP %d" code)
+             | None | Some _ -> Error (Request_failed, "No valid HTTP status from TTS"))
+          | _ -> Error (Request_failed, "No valid HTTP metadata from TTS"))
+       | Unix.WEXITED 28 -> Error (Timed_out, "request timed out")
+       | Unix.WEXITED code -> Error (Request_failed, Printf.sprintf "curl exit %d" code)
        (* [Unix.process_status] is a closed sum of WEXITED / WSIGNALED
           / WSTOPPED — the previous [| _ -> "curl process failed"]
           discarded both the variant and the signal number, leaving
@@ -166,9 +164,9 @@ let run_audio_http_request_to_file ~url ~headers ~body_json ~output_file =
           it.  Mirrors sibling pattern in
           [lib/tool_local_runtime_http.ml:79-82]. *)
        | Unix.WSIGNALED sig_num ->
-         Error (Printf.sprintf "TTS curl killed by signal %d" sig_num)
+         Error (Request_failed, Printf.sprintf "TTS curl killed by signal %d" sig_num)
        | Unix.WSTOPPED sig_num ->
-         Error (Printf.sprintf "TTS curl stopped by signal %d" sig_num))
+         Error (Request_failed, Printf.sprintf "TTS curl stopped by signal %d" sig_num))
 ;;
 
 let speak_via_http_tts_to_file endpoint ~api_key ~agent_id ~message ~voice ~model ~output_file =
@@ -181,6 +179,7 @@ let speak_via_http_tts_to_file endpoint ~api_key ~agent_id ~message ~voice ~mode
       ~voice
       ~model
       ~tuning
+    |> Result.map_error (fun detail -> Request_failed, detail)
   in
   run_audio_http_request_to_file
     ~url:request.url

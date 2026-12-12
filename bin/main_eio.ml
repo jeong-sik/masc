@@ -3531,6 +3531,7 @@ let cmd =
     ; runtime_token_sample_status_cmd
     ; runtime_verify_cmd
     ; Masc_cli_voice.voice_verify_cmd ~workspace_published:requested_workspace_published
+    ; Masc_cli_voice.voice_render_cmd ~base_path ~port
     ; browser_lane_setup_cmd
     ; document_renderer_setup_cmd
     ; exact_addon_setup_cmd

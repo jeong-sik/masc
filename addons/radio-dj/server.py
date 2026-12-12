@@ -21,6 +21,7 @@ from protocol import (INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, decode_json, en
 from listener import Listener
 from media import provider_track
 from radio import Catalog, MacPlayer, Radio, Receipts, Refusal, Soloist, fields, panel_voices, speech_voice, text
+from runtime_voice_player import RuntimeVoice
 
 
 def closed(properties, required=()):
@@ -231,6 +232,8 @@ def main(player_factory=MacPlayer):
     parser.add_argument("--voice")
     parser.add_argument("--elevenlabs-key-file", type=Path)
     parser.add_argument("--elevenlabs-voice-id")
+    parser.add_argument("--runtime-tts", type=Path)
+    parser.add_argument("--runtime-base-path", type=Path)
     parser.add_argument("--panel-voices", type=Path)
     parser.add_argument("--listener-port", type=int, default=0, metavar="PORT")
     parser.add_argument("--apple-music-token-file", type=Path)
@@ -241,7 +244,11 @@ def main(player_factory=MacPlayer):
         parser.error("listener port must be between 0 and 65535")
     os.umask(0o077)
     catalog = Catalog(options.catalog.resolve(strict=True))
-    voice = speech_voice(options.voice, options.elevenlabs_key_file, options.elevenlabs_voice_id)
+    if (options.runtime_tts is None) != (options.runtime_base_path is None):
+        parser.error("runtime TTS needs the MASC executable and workspace path")
+    runtime_voice = (RuntimeVoice(options.runtime_tts, options.runtime_base_path, options.keeper)
+                     if options.runtime_tts is not None else None)
+    voice = speech_voice(options.voice, options.elevenlabs_key_file, options.elevenlabs_voice_id, runtime_voice)
     panel = panel_voices(options.panel_voices.read_bytes() if options.panel_voices else None, voice)
     player = player_factory(voice, panel)
     listener = Listener(options.listener_port, options.apple_music_token_file)

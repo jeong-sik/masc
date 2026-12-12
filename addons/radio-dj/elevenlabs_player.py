@@ -19,7 +19,7 @@ class SynthesisError(ValueError):
         super().__init__(detail)
 
 
-class ElevenLabsProcess(subprocess.Popen):
+class SpeechProcess(subprocess.Popen):
     def __init__(self, command, speech, log_path):
         # afplay owns the same PID after exec, so its exit code cannot identify
         # the phase that failed. Only the synthesis helper can write this file.
@@ -96,9 +96,18 @@ class ElevenLabsVoice:
 
 
 def synthesis_failed(fd, code, detail):
+    # Detail goes straight to speech.log. Never include provider bodies, keys or child stderr.
     print(detail, file=sys.stderr, flush=True)
     os.write(fd, code.encode("ascii"))
     return 1
+
+
+def play_audio(afplay, audio):
+    audio.seek(0)
+    fd = audio.fileno()
+    os.set_inheritable(fd, True)
+    # The player takes over the worker PID and the unnamed audio file.
+    os.execv(afplay, [afplay, f"/dev/fd/{fd}"])
 
 
 def main():
@@ -116,11 +125,7 @@ def main():
                 return synthesis_failed(fd, "elevenlabs_timeout", "The ElevenLabs speech request timed out")
             except (OSError, ValueError, http.client.HTTPException):
                 return synthesis_failed(fd, "elevenlabs_request_failed", "The ElevenLabs speech request failed")
-            audio.seek(0)
-            audio_fd = audio.fileno()
-            os.set_inheritable(audio_fd, True)
-            # Keep the same process so Stop also interrupts synthesis and playback.
-            os.execv(afplay, [afplay, f"/dev/fd/{audio_fd}"])
+            play_audio(afplay, audio)
     except OSError:
         print("Radio DJ could not start local speech playback", file=sys.stderr)
         return 1

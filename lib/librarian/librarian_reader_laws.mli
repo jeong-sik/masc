@@ -7,6 +7,8 @@ module Nat :
  sig
  end
 
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
 val root_from : ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1 * int) option -> int
 
 type scan_error =
@@ -77,3 +79,5 @@ val check_cursor :
   admission
 
 val same_partition : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool -> bool
+
+val legacy_turn : bool -> bool list -> bool

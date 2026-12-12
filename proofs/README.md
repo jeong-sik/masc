@@ -48,7 +48,7 @@ OCaml via `ExtrOcamlBasic`.
 | `patchbay_join` | `proofs/patchbay_join/PatchbayJoinLaws.v` | `lib/patchbay_join_laws/patchbay_join_laws.{ml,mli}` | `lib/patchbay/patchbay_engine.ml` | 11 |
 | `row_facts` | `proofs/row_facts/RowFactsLaws.v` | `lib/core/fact_cell_laws.{ml,mli}` | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` | 52 |
 | `curator_narrowing` | `proofs/curator_narrowing/CuratorNarrowingLaws.v` | `lib/workspace_memory/workspace_memory_narrowing_laws.{ml,mli}` | `lib/workspace_memory/workspace_memory_narrowing.ml` | 77 |
-| `turn_reader` | `proofs/turn_reader/TurnReaderLaws.v` | `lib/librarian/librarian_reader_laws.{ml,mli}` | `lib/keeper/keeper_unread_turn_bundles.ml`, `lib/librarian/librarian_unread.ml` | 43 |
+| `turn_reader` | `proofs/turn_reader/TurnReaderLaws.v` | `lib/librarian/librarian_reader_laws.{ml,mli}` | `lib/keeper/keeper_unread_turn_bundles.ml`, `lib/librarian/librarian_unread.ml` | 47 |
 | `librarian_width` | `proofs/librarian_width/LibrarianWidthLaws.v` | `lib/librarian/librarian_width_laws.{ml,mli}` | `lib/librarian/librarian_width.ml` | 50 |
 | `runtime_standing` | `proofs/runtime_standing/RuntimeStandingLaws.v` | `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}` | none yet; `test/test_runtime_standing_laws.ml` compares it with `lib/runtime/runtime_candidate_backpressure_state.ml` and `runtime_candidate_standing.ml` | 13 |
 
@@ -188,9 +188,10 @@ metadata but erases the split. A reset also erases the split.
 The extracted partition check rejects a changed ordering before seeking
 past a committed item. It assumes collision-free digests of a stable
 encoding and unchanged item order within each declared store range.
-The digest covers ranges, marks and slices. Available content can still
-become missing. Older cursors have no digest and rely on an intact split
-or a known reset. Arbitrary edits preserving the first row and those
+The digest covers the item, ranges, marks and slices. Available content
+can still become missing. A legacy partial turn without a digest needs
+a matching coordinate and either a witnessed reset or exactly one
+declared store, including any history masked by the current split. Arbitrary edits preserving the first row and those
 coordinates, including regrowth past an old whole-unit cursor, can
 escape detection. The checks do not grant an atomic filesystem snapshot.
 

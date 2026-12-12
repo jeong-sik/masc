@@ -22,4 +22,5 @@ Extraction "librarian_reader_laws.ml"
   consistent needs_row usable resume advance
   passed split earlier replay_boundary cut attribute
   check_cursor
-  same_partition.
+  same_partition
+  legacy_turn.

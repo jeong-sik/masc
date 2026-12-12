@@ -43,3 +43,7 @@ Print Assumptions stable_hole.
 Print Assumptions verified_suffix.
 Print Assumptions changed_order.
 Print Assumptions flattened_history.
+Print Assumptions legacy_single.
+Print Assumptions legacy_reset.
+Print Assumptions one_store_exact.
+Print Assumptions one_store_resume.

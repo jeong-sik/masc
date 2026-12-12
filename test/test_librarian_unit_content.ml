@@ -765,6 +765,7 @@ let test_partition_change include_internal () =
   check bool "history first" true (first = History);
   let partial = tail reach in
   check bool "the next item is in the checkpoint" true (fst (head partial) = Agent_core);
+  let original = In_channel.with_open_bin turns_path In_channel.input_all in
   let bad = String.make (line - turn - 1) '?' in
   Out_channel.with_open_gen [ Open_wronly; Open_binary ] 0o600 turns_path
     (fun oc -> Out_channel.seek oc (Int64.of_int turn); Out_channel.output_string oc bad);
@@ -776,10 +777,36 @@ let test_partition_change include_internal () =
   let taken = tail { line = turn; within = Whole; covered = start; turn_log_offset = line } in
   let first, reach = head taken in
   check bool "after an intentional pass the checkpoint comes first" true (first = Agent_core);
-  let second, reach = head (tail reach) in
+  let second, next = head (tail reach) in
   check bool "then history" true (second = History);
   if include_internal then
-    check bool "then the internal reply" true (fst (head (tail reach)) = Internal)
+    check bool "then the internal reply" true (fst (head (tail next)) = Internal);
+  let legacy =
+    match reach.within with
+    | Bound_item (name, _) -> tail { reach with within = Item name }
+    | Item _ | Whole -> fail "a new partial position must be bound"
+  in
+  Out_channel.with_open_bin turns_path (fun oc -> Out_channel.output_string oc original);
+  List.iter
+    (fun saved ->
+       match Q.units ~turns_path ~width:W.head_item saved with
+       | Error (Turn_log_fault (Position_lost { offset; _ })) -> check int "restored opening" line offset
+       | _ -> fail "reading the repaired opening cannot move history ahead of the cursor")
+    [ tail reach; legacy ];
+  (* A repaired opening can also hide the whole official history
+     behind the turn's checkpoint. Count it before selecting records. *)
+  Unix.truncate turns_path turn;
+  let line =
+    add turn (Opened { at = 2.; turn_ref; runtime = "glm-main"; task = No_task; stimuli = []; baseline = start })
+  in
+  ignore (add line
+    (Closed { turn; at = 3.; outcome = Completed; after; unattributed = []; own }) : int);
+  let old =
+    tail { line; within = Item { store = Agent_core; at = 0 }; covered = start; turn_log_offset = line }
+  in
+  match Q.units ~turns_path ~width:W.head_item old with
+  | Error (Turn_log_fault (Position_lost { offset; _ })) -> check int "hidden history" line offset
+  | _ -> fail "a hidden history range still counts when the partition is unknown"
 ;;
 
 let test_width_after_store_loss () =

@@ -536,3 +536,37 @@ Theorem flattened_history {I : Type} (history checkpoint : I) rest :
   skipn 2 ([checkpoint;history] ++ rest) = rest /\
   checkpoint :: rest <> rest.
 Proof. cbn. repeat split. intro H. apply (f_equal (@length I)) in H. cbn in H. lia. Qed.
+
+(** A legacy cursor carries no partition. Even a readable opening
+    today could have been unreadable when the item was committed. The
+    caller enumerates every nonempty store BEFORE hiding a history
+    duplicated by an owned checkpoint. Its flag says whether the item
+    names a coordinate of that store. *)
+Definition legacy_turn reset (sources : list bool) :=
+  match sources with
+  | [true] => true
+  | _ => reset && existsb (fun x => x) sources
+  end.
+
+Theorem legacy_single sources :
+  legacy_turn false sources = true <-> sources = [true].
+Proof.
+  destruct sources as [|[] [|b rest]]; cbn; intuition congruence.
+Qed.
+
+Theorem legacy_reset sources :
+  legacy_turn true sources = true <-> In true sources.
+Proof.
+  assert (E : legacy_turn true sources = existsb (fun x => x) sources).
+  { destruct sources as [|[] [|b rest]]; reflexivity. }
+  rewrite E, existsb_exists. firstorder congruence.
+Qed.
+
+Theorem one_store_exact {A} (items : list A) cut_at :
+  firstn cut_at items ++ skipn cut_at items = items.
+Proof. apply firstn_skipn. Qed.
+
+Theorem one_store_resume {A} (items : list A) left right offset :
+  skipn offset (firstn left items ++ skipn left items) =
+  skipn offset (firstn right items ++ skipn right items).
+Proof. now rewrite !one_store_exact. Qed.

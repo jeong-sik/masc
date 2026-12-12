@@ -111,7 +111,7 @@ let has_items span =
    items can move ahead of the position and silently disappear. Bind
    the coordinates, not the available content: missing stores remain
    reportable as missing. This encoding is part of the persisted cursor. *)
-let partition (span : span) =
+let partition (span : span) (name : Librarian_unit.item_name) =
   let range ({ from; until } : Librarian_unit.range) =
     `List [ `Int from; `Int until ]
   in
@@ -134,6 +134,7 @@ let partition (span : span) =
   let mark = Keeper_turn_log_codec.mark_to_json in
   `List
     [ `String "turn-partition-v1"; `Int span.line; `Int span.past_line
+    ; `String (Librarian_log_codec.store_token name.store); `Int name.at
     ; mark span.from; mark span.through; mark span.next; `List parts ]
   |> Yojson.Safe.to_string
   |> Digest.digest_of_bytes
@@ -143,7 +144,7 @@ let reach span (within : Librarian_log.within) : Librarian_read_result.reach =
   let whole, within =
     match within with
     | Whole -> true, Librarian_log.Whole
-    | Item name | Bound_item (name, _) -> false, Bound_item (name, partition span)
+    | Item name | Bound_item (name, _) -> false, Bound_item (name, partition span name)
   in
   let turn_log_offset, covered =
     Laws.advance span.line span.past_line span.from span.next whole
@@ -215,6 +216,36 @@ type split =
   (* A [Reset] followed the turn's [Opened], or reading went past a line of
      the turn without reading it (§5.4). The turn claims nothing: every range
      and every slice of its [Closed] is unattributed. *)
+
+(* An older item has no partition. A repaired opening can change the
+   order just as a damaged one can. Inspect every declared range before
+   an owned checkpoint can hide the official history file. *)
+let legacy_turn ~from ~through ~reset_since ~unattributed ~own
+    (name : Librarian_unit.item_name) =
+  let all = ranges ~from ~through in
+  let file store (r : Librarian_unit.range) =
+    if non_empty r
+    then Some (Librarian_unit.equal_store name.store store && r.from <= name.at && name.at < r.until)
+    else None
+  in
+  let rec contains i = function
+    | [] -> false
+    | (slice : Log.slice) :: rest -> i < slice.take || contains (i - slice.take) rest
+  in
+  let checkpoint =
+    if List.is_empty unattributed && List.is_empty own
+    then None
+    else
+      Some
+        (Librarian_unit.equal_store name.store Agent_core
+         && name.at >= from.closed_messages
+         && contains (name.at - from.closed_messages) (unattributed @ own))
+  in
+  Laws.legacy_turn reset_since
+    (List.filter_map Fun.id
+       [ file Chat all.chat; file External all.external_rows; checkpoint
+       ; file History all.history; file Internal all.internal ])
+;;
 
 let turn_segments ~from ~(through : Log.mark) ~split ~unattributed ~own =
   let all = ranges ~from ~through in
@@ -424,9 +455,12 @@ let lost_position walk =
 
 let add_span ~until ~intact walk span =
   let same (a : Digest.digest) (b : Digest.digest) = String.equal (a :> string) (b :> string) in
-  if Option.is_some span.resume
-     && not (Laws.same_partition same walk.cursor.partition (partition span) intact)
-  then lost_position walk
+  let compatible =
+    match span.resume with
+    | None -> true
+    | Some name -> Laws.same_partition same walk.cursor.partition (partition span name) intact
+  in
+  if not compatible then lost_position walk
   else (
     let items = has_items span in
     let with_items = if items then walk.with_items + 1 else walk.with_items in
@@ -467,11 +501,14 @@ let on_known ~until walk known ~at ~past ~row (line : Log.line) =
        (match known with
         | In_turn { turn = open_turn; reset_since } ->
           let opened, split = opened_and_split open_turn ~reset_since in
+          let intact =
+            match walk.cursor.partition, resume_at walk ~line:at with
+            | None, Some name ->
+              legacy_turn ~from:walk.from ~through:after ~reset_since ~unattributed ~own name
+            | Some _, _ | None, None -> false
+          in
           let unattributed, own =
             turn_segments ~from:walk.from ~through:after ~split ~unattributed ~own
-          in
-          let intact =
-            match open_turn.opening with Seen _ -> true | Uncertain _ | Absent -> reset_since
           in
           add_span ~until ~intact walk
             { line = at

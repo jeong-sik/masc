@@ -1,10 +1,9 @@
 /**
- * 6-Trunk Collapsible Labeled Rail (`Proposal A+` Locked Spec #30).
+ * Collapsible navigation rail.
  *
  * - `[b]` toggle (`208px` expanded ↔ `56px` collapsed).
  * - Auto-collapses at `<=1440px` whenever Quick-Peek Drawer / Overlay opens.
- * - 6 L0 Trunks (`1 Pulse`, `2 Work`, `3 Knowledge`, `4 Keepers`, `5 Runtime`, `6 Infra`)
- *   + ONLY 2 Rail Footer anchors (`Settings [,]`, `Account`).
+ * - Workspace shortcuts follow TRUNK_NAV. The timeline is a child of Keepers.
  * - Declarative RBAC gating: displays explicit lock signifiers (`data-rbac-locked="true"`)
  *   distinguishing Admin-only routes (`/infra/*`, `/settings`) from member routes
  *   (locked for `player`) without firing speculative 403 fetches.
@@ -16,7 +15,7 @@ import type {
   MouseEvent as ReactMouseEvent,
   KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
-import { authSession, canAccessMemberWorkspace } from '../core/auth'
+import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../core/auth'
 import { focusNavigationControl } from '../lib/keyboard'
 import {
   FOOTER_NAV,
@@ -27,6 +26,7 @@ import {
   type WorkspaceNavDef,
 } from '../routes/router'
 import { preloadWorkspace } from '../workspaces/registry'
+import { ConnectorTimelineLink, isKeeperTimeline } from './connector-timeline-link'
 import { ShellIcon, type ShellIconName } from './icons'
 import {
   formatInboxBadge,
@@ -44,13 +44,12 @@ function iconForWorkspace(id: WorkspaceNavDef['id']): ShellIconName {
 
 function renderNavItem(
   item: WorkspaceNavDef,
-  activeWorkspace: string,
+  isActive: boolean,
   expanded: boolean,
   badgeText: string | null,
   badgeLabel: string | null,
   locked: boolean,
 ): ReactElement {
-  const isActive = activeWorkspace === item.id
   const badge = item.id === 'work' ? badgeText : null
   const lockReason = item.access === 'admin' ? '관리자 전용' : '멤버 전용'
   const baseTooltip = locked
@@ -113,6 +112,7 @@ export function NavRail(): ReactElement {
   const expanded = railExpanded.value
   const route = currentRoute.value
   const session = authSession.value
+  const timelineActive = canAccessAdmin(session) && isKeeperTimeline(route)
   const pending = inboxPendingCount.value
   const pendingUnchecked = canAccessMemberWorkspace(session) && inboxUncheckedSources.value.length > 0
   const workBadge = formatInboxBadge(pending, pendingUnchecked)
@@ -159,23 +159,27 @@ export function NavRail(): ReactElement {
         aria-keyshortcuts="ArrowUp ArrowDown Home End"
         onKeyDown=${(event: ReactKeyboardEvent) => focusNavigationControl(event, 'a[data-nav-id]', 'vertical')}
       >
-        ${TRUNK_NAV.map((item) =>
-          renderNavItem(
+        ${TRUNK_NAV.flatMap((item) => {
+          const link = renderNavItem(
             item,
-            route.workspace,
+            route.workspace === item.id && !timelineActive,
             expanded,
             workBadge,
             workBadgeLabel,
             isRouteLockedForSession(item.access, session),
-          ),
-        )}
+          )
+          if (item.id !== 'keepers' || !canAccessAdmin(session)) return [link]
+          return [link, html`
+            <${ConnectorTimelineLink} key="keeper-connectors" placement=${expanded ? 'rail' : 'compact'} active=${timelineActive} />
+          `]
+        })}
       </div>
 
       <div className="ap-rail-footer" role="group" aria-label="시스템">
         ${FOOTER_NAV.map((item) =>
           renderNavItem(
             item,
-            route.workspace,
+            route.workspace === item.id,
             expanded,
             null,
             null,

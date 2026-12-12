@@ -897,6 +897,10 @@
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 
+.ap-rail[data-expanded="true"] .ap-timeline-link {
+  margin-inline-start: var(--sp-4);
+}
+
 .ap-rail[data-expanded="false"] .ap-rail-item {
   justify-content: center;
   width: 40px;
@@ -1146,6 +1150,10 @@
   color: var(--fg-1);
   font-size: var(--fs-13);
   cursor: pointer;
+}
+
+.ap-more-item.ap-timeline-link {
+  word-break: keep-all;
 }
 
 .ap-more-item.is-active {

@@ -1,9 +1,8 @@
 /**
  * Mobile Navigation (`<768px`): 4-Tab Bottom Bar + `More` Sheet.
  *
- * - Primary 4 tabs: `Pulse`, `Work`, `Keepers`, `Runtime` + `More` button (all `>=44px` touch targets).
- * - `More` sheet exposes `Knowledge`, `Infra` (RBAC-locked for non-admin), `Settings` (RBAC-locked),
- *   `Account`, `Queue & Context`, `Incidents`, and `Command Palette`.
+ * - Primary tabs and the More button retain their 44px touch targets.
+ * - More includes the operator timeline alongside the remaining workspaces.
  */
 
 import { html } from '../lib/html'
@@ -15,7 +14,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { useFocusScope } from '../../design-system/headless-react/use-focus-scope'
-import { authSession, canAccessMemberWorkspace } from '../core/auth'
+import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../core/auth'
 import { focusNavigationControl } from '../lib/keyboard'
 import {
   WORKSPACE_NAV_BY_ID,
@@ -24,6 +23,7 @@ import {
   navigate,
 } from '../routes/router'
 import type { WorkspaceId } from '../workspaces/types'
+import { ConnectorTimelineLink, isKeeperTimeline } from './connector-timeline-link'
 import { ShellIcon, type ShellIconName } from './icons'
 import {
   formatInboxBadge,
@@ -75,7 +75,8 @@ export function MobileNav(): ReactElement {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [moreOpen])
 
-  const inMore = MOBILE_MORE_WORKSPACES.includes(route.workspace)
+  const timelineActive = canAccessAdmin(session) && isKeeperTimeline(route)
+  const inMore = timelineActive || MOBILE_MORE_WORKSPACES.includes(route.workspace)
 
   return html`
     ${moreOpen && html`
@@ -126,6 +127,7 @@ export function MobileNav(): ReactElement {
               </button>
             `
           })}
+          ${canAccessAdmin(session) && html`<${ConnectorTimelineLink} placement="more" active=${timelineActive} />`}
         </div>
 
         <div className="ap-more-tools">
@@ -175,7 +177,7 @@ export function MobileNav(): ReactElement {
     >
       ${MOBILE_PRIMARY_TABS.map((id) => {
         const def = WORKSPACE_NAV_BY_ID[id]
-        const active = route.workspace === id
+        const active = route.workspace === id && !timelineActive
         const badge = id === 'work' ? workBadge : null
         return html`
           <a

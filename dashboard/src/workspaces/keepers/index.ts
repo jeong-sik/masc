@@ -68,7 +68,7 @@ import { clampSplitSize, SplitHandle, useSplitSize } from '../../components/prim
 import { loadSetupInventory } from '../runtime/setup-inventory-read'
 import { useKeeperAddonSubscriptions } from './keeper-addon-subscriptions'
 import { useKeeperChannelBindings } from './keeper-channel-bindings'
-import type { KeeperConnectorTimelineProps } from './keeper-connector-timeline'
+import { connectorTimeline } from './connector-timeline-entry'
 import { useKeeperIdentityConnections } from './keeper-identity-connections'
 import type { KeeperOwnership, KeeperRosterItem } from './types'
 import './keepers.css'
@@ -85,9 +85,6 @@ function parseKeepersScope(raw: string | undefined): KeepersScope | null {
   return null
 }
 
-const connectorTimeline = createPreloadableLazy<KeeperConnectorTimelineProps>(
-  async () => (await import('./keeper-connector-timeline')).KeeperConnectorTimeline,
-)
 const keeperMemoryTab = createPreloadableLazy<{
   readonly keeperName: string
   readonly ownership?: KeeperOwnership

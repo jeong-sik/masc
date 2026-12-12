@@ -7,6 +7,7 @@
  (modules tool_metrics_store tool_metrics_series)
  ; Sqlite3 here has no READONLY open (Masc_sqlite3, #36195).
  (flags (:standard -open Masc_sqlite3))
+ (preprocess (pps ppx_enumerate))
  (libraries
   fs_compat
   masc.config

@@ -13,6 +13,7 @@ let disposition_of_string = function
 type width =
   | Hour
   | Day
+[@@deriving enumerate]
 
 let width_of_string = function
   | "hour" -> Ok Hour

@@ -3366,6 +3366,7 @@
   masc.goal_measure
   masc.patchbay
   masc.patchbay_stage
+  masc.tool_metrics_store
   graphql_parser))
 
 (test

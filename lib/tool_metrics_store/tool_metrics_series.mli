@@ -31,6 +31,7 @@ val disposition_of_string : string -> (disposition, string) result
 type width =
   | Hour
   | Day
+[@@deriving enumerate]
 
 val width_of_string : string -> (width, string) result
 val string_of_width : width -> string

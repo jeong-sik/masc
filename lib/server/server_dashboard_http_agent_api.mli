@@ -61,6 +61,15 @@ val tool_series_window :
 (** The REST reader and mounted series stream share query validation and
     the exact sliding-window shape. *)
 
+val tool_series_view :
+  config:Masc.Workspace.config ->
+  since_hours:float ->
+  width:Tool_metrics_series.width ->
+  (Tool_metrics_series.t, string) result
+(** The series [Query.toolSeries] reads: every tool, the clock at offset 0, the
+    window validated as [tool_series_window] does. It runs on the executor pool
+    and bypasses the 30 s JSON cache that {!tool_series_cache_key} names. *)
+
 val tool_series_cache_key : Masc.Workspace.config -> tool_series_request -> string
 (** The REST read and native query deadline share this exact filtered key.
     Writer invalidation still clears the whole workspace series family. *)

@@ -111,6 +111,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "keeperEfficiency", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperCosts", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeProbe", Holds Masc_domain.CanReadState)
+  ; ("Query", "toolSeries", Holds Masc_domain.CanReadState)
   ; ("Query", "tasks", Holds Masc_domain.CanReadState)
   ; ("Query", "repositoryPulls", Holds Masc_domain.CanReadState)
   ; ("Query", "tuiPreferences", Holds Masc_domain.CanReadState)
@@ -757,6 +758,14 @@ type live_ctx = {
      a field that reads it then fails instead of answering no runtimes. [force]
      asks the loop for a new probe and still answers the value it has. *)
   runtime_probe : (force:bool -> Runtime_probe_view.envelope) option;
+  (* The tool-call series for the last [since_hours] hours in buckets of
+     [width], clock at offset 0. [None] when the entry point did not supply one;
+     a field that reads it then fails instead of answering an empty series. *)
+  tool_series :
+    (since_hours:float ->
+     width:Tool_metrics_series.width ->
+     (Tool_metrics_series.t, string) result)
+    option;
   (* Whether the caller may read one Keeper's private records. [None] when the
      entry point did not supply a judge; a field that lists per-Keeper rows
      then fails instead of listing every Keeper's. *)
@@ -1348,7 +1357,8 @@ let project_goal_activity config goal_links_lookup =
       Ok lookup
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
-    ?keeper_costs ?runtime_probe ?reads_keeper ?board_reader ?authz_state () =
+    ?keeper_costs ?runtime_probe ?tool_series ?reads_keeper ?board_reader
+    ?authz_state () =
   let tasks_cache = ref None in
   let load_tasks () =
     memoize "tasks" tasks_cache (fun () -> load_tasks_uncached config)
@@ -1371,6 +1381,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       read_cache_stats;
       keeper_costs;
       runtime_probe;
+      tool_series;
       reads_keeper;
       board_reader;
       authz_state;
@@ -11879,6 +11890,66 @@ let keeper_cost_row_typ =
           ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) -> r.cost_samples)
       ]
 
+(* The tool-call series as [Tool_metrics_series] holds it. Only the fields the
+   TUI chart reads are listed; the dashboard reads the REST body, which carries
+   the rest. The bucket width and the clock offset are what the caller asked
+   for, so the answer does not repeat them. *)
+let tool_series_width_name = function
+  | Tool_metrics_series.Hour -> "HOUR"
+  | Tool_metrics_series.Day -> "DAY"
+
+let tool_series_width_arg_typ =
+  Arg.enum "ToolSeriesWidth"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (tool_series_width_name v) ~value:v)
+         Tool_metrics_series.all_of_width)
+
+let tool_series_bucket_typ =
+  Schema.obj "ToolSeriesBucket"
+    ~fields:
+      [ Schema.field "start"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : Tool_metrics_series.bucket) -> b.start)
+      ; Schema.field "callCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : Tool_metrics_series.bucket) ->
+            b.summary.call_count)
+      ; Schema.field "failureCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : Tool_metrics_series.bucket) ->
+            b.summary.failure_count)
+      ; Schema.field "deferredCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : Tool_metrics_series.bucket) ->
+            b.summary.deferred_count)
+      ; Schema.field "p95Ms" ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ (b : Tool_metrics_series.bucket) -> b.summary.p95_ms)
+      ]
+
+let tool_series_typ =
+  Schema.obj "ToolSeries"
+    ~fields:
+      [ Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Tool_metrics_series.t) ->
+            snd (Tool_metrics_series.window_bounds s.window))
+      ; Schema.field "buckets"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null tool_series_bucket_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Tool_metrics_series.t) -> s.buckets)
+      ]
+
+(* The REST route reads the last 24 hours when no span is given. *)
+let tool_series_default_since_hours = 24
+
 let keeper_cost_window_typ =
   Schema.obj "KeeperCostWindow"
     ~fields:
@@ -15484,6 +15555,28 @@ let schema : ctx Schema.schema =
                | None -> Error "Runtime probe reader is not configured"
                | Some read ->
                    Ok (read ~force:(Option.value force ~default:false))))
+    ; Schema.io_field "toolSeries"
+        ~typ:(Schema.non_null tool_series_typ)
+        ~args:
+          Arg.
+            [ Arg.arg "bucket" ~typ:(Arg.non_null tool_series_width_arg_typ)
+            ; Arg.arg "sinceHours" ~typ:Arg.int
+            ]
+        ~resolve:(fun info () width since_hours ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"toolSeries"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (match live.tool_series with
+               | None -> Error "Tool series reader is not configured"
+               | Some read ->
+                   read
+                     ~since_hours:
+                       (Float.of_int
+                          (Option.value since_hours
+                             ~default:tool_series_default_since_hours))
+                     ~width))
     ; Schema.io_field "tasks"
         ~typ:(Schema.non_null tasks_result_typ)
         ~args:Arg.[]
@@ -15688,7 +15781,7 @@ let parse_query_safe query =
   with Failure msg -> Error ("Invalid query literal: " ^ msg)
 
 let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
-    ?reads_keeper
+    ?tool_series ?reads_keeper
     ?board_reader ?authz_state ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     response =
   let operation_name = normalize_operation_name operation_name in
@@ -15712,8 +15805,8 @@ let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
                  | Ok variables ->
                      let ctx =
                        make_live_ctx ~config ~caller ?read_cache_stats
-                         ?keeper_costs ?runtime_probe ?reads_keeper ?board_reader
-                         ?authz_state ()
+                         ?keeper_costs ?runtime_probe ?tool_series ?reads_keeper
+                         ?board_reader ?authz_state ()
                      in
                      let result =
                        match variables with
@@ -15738,7 +15831,7 @@ let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
                           }))))
 
 let handle_request ~config ~caller ?read_cache_stats ?keeper_costs
-    ?runtime_probe ?reads_keeper
+    ?runtime_probe ?tool_series ?reads_keeper
     ?board_reader ?authz_state body_str :
     response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
@@ -15767,7 +15860,7 @@ let handle_request ~config ~caller ?read_cache_stats ?keeper_costs
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
                 handle_query ~config ~caller ?read_cache_stats ?keeper_costs
-                  ?runtime_probe ?reads_keeper ?board_reader ?authz_state ~allow_mutations:true ?variables_json ?operation_name ~query
+                  ?runtime_probe ?tool_series ?reads_keeper ?board_reader ?authz_state ~allow_mutations:true ?variables_json ?operation_name ~query
                   ())
        | Some _ ->
            {

@@ -315,8 +315,14 @@ let usage_window_kind_json : Usage.window_kind -> Yojson.Safe.t = function
 ;;
 
 let usage_window_json ({ window; source; observed_at } : Usage.recorded) : Yojson.Safe.t =
+  let group : Yojson.Safe.t =
+    match window.model_group with
+    | None -> `Null
+    | Some { index; count } -> `Assoc [ "index", `Int index; "count", `Int count ]
+  in
   `Assoc
     [ "limit_id", string_opt_json window.limit_id
+    ; "model_group", group
     ; "window", usage_window_kind_json window.kind
     ; "utilization", `Assoc (Usage.utilization_fields window.utilization)
     ; "resets_at", int_opt_json window.resets_at

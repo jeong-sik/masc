@@ -308,7 +308,6 @@
   width: 100%;
   border-radius: 1px;
 }
-.qo-cell-err { background: var(--err); }
 .qo-cell-info { background: var(--qo-cache); }
 
 /* Expanded per-account breakdown list */

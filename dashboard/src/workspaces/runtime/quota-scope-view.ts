@@ -8,6 +8,7 @@ import {
   formatCreditBalance,
   isWindowResetElapsed,
   maxUtilizationPct,
+  windowResetForDisplay,
   windowKindLabel,
   type ProviderUsageHistoryPoint,
   type ProviderCredentialSource,
@@ -365,9 +366,7 @@ export function analyzeWindowBurn(w: ProviderUsageWindow, nowUnix: number): Wind
   const durationSec = windowDurationSec(w.window)
   const spent = isWindowCurrentlySpent(w, nowUnix)
   const utilizationPct = utilizationToPct(w.utilization)
-  const resetsAtSec = typeof w.resets_at === 'number' && Number.isFinite(w.resets_at) && w.resets_at > 0
-    ? w.resets_at
-    : null
+  const resetsAtSec = windowResetForDisplay(w, nowUnix)
   const windowStartSec = durationSec !== null && resetsAtSec !== null
     ? resetsAtSec - durationSec
     : null

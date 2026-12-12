@@ -19,6 +19,8 @@ import {
   formatCreditBalance,
   formatUsd,
   isWindowResetElapsed,
+  modelGroupLimits,
+  windowResetForDisplay,
   RESET_WITHOUT_OBSERVATION,
   type ProviderCredentialSource,
   type ProviderUsageScope,
@@ -271,9 +273,10 @@ export function humanRuntimeLabel(
   return rt.model.trim().length > 0 ? `${provider} · ${rt.model.trim()}` : provider
 }
 
-/** Avoid showing `'0%'` for a usable non-zero fraction (`0 < pct < 0.5`). */
+/** Reserve the endpoints for exact exhaustion and a completely unused limit. */
 export function formatRemainingPct(pct: number): string {
-  if (pct > 0 && pct < 0.5) return '<1%'
+  if (pct > 0 && pct < 1) return '<1%'
+  if (pct > 99 && pct < 100) return '>99%'
   return `${Math.round(pct)}%`
 }
 
@@ -314,6 +317,8 @@ export type AccountWindowChip =
       readonly isProviderLabel: boolean
       readonly remainingPct: number
       readonly spent: boolean
+      /** This limit has room but a sibling blocks its model group. */
+      readonly blockedByGroup: boolean
       readonly resetsAt: number | null
       readonly durationSec: number | null
       readonly isBottleneck: boolean
@@ -504,6 +509,7 @@ function buildAccountRow(
   nowUnix: number,
 ): AccountQuotaRow {
   const { scope } = item
+  const groups = modelGroupLimits(scope.windows, nowUnix)
   const rawChips: AccountWindowChip[] = scope.windows.map((window) => {
     const chipLabel = windowLabel(window, scope.windows)
     const u = window.utilization
@@ -521,7 +527,8 @@ function buildAccountRow(
           isProviderLabel: window.window.kind === 'provider_label',
           remainingPct,
           spent: remainingPct <= 0,
-          resetsAt: window.resets_at,
+          blockedByGroup: remainingPct > 0 && groups?.complete === true && !groups.relevant.has(window),
+          resetsAt: windowResetForDisplay(window, nowUnix),
           observedAt: window.observed_at,
           durationSec: windowDurationSec(window.window),
           isBottleneck: false,
@@ -532,14 +539,14 @@ function buildAccountRow(
   })
 
   const gatingChips = rawChips.filter(
-    (chip): chip is Extract<AccountWindowChip, { kind: 'gating_pct' }> => chip.kind === 'gating_pct',
+    (chip, index): chip is Extract<AccountWindowChip, { kind: 'gating_pct' }> =>
+      chip.kind === 'gating_pct' && (!groups || groups.relevant.has(scope.windows[index]!)),
   )
-  // Trust authoritative `item.isUsable` from `computeScopeUsability` + `classifyQuotaScope`
-  // so hybrid credits, overage, unlimited credits, and per-model sources (`antigravity.usage`)
-  // stay aligned with the backend and account detail drawer.
+  // Standing determines usability. Group limits determine which of the
+  // individual readings can represent the account's remaining allowance.
   const isUsable = item.isUsable
 
-  const bottleneckCandidates = isUsable
+  const bottleneckCandidates = isUsable && !groups?.exhausted
     ? gatingChips.filter((chip) => !chip.spent)
     : gatingChips
 
@@ -564,8 +571,11 @@ function buildAccountRow(
     }
   }
 
+  // A provider rate hold can make the account unavailable while every
+  // window still has room. Keep those readings in the details.
+  const displayedLimit = isUsable || bottleneckChip?.spent ? bottleneckChip : null
   const windows: readonly AccountWindowChip[] = rawChips
-    .map((chip) => (chip === bottleneckChip ? { ...chip, isBottleneck: true } : chip))
+    .map((chip) => (chip === displayedLimit ? { ...chip, isBottleneck: true } : chip))
     .sort((a, b) => {
       if (a.kind === 'gating_pct' && b.kind === 'gating_pct') {
         if (a.isBottleneck !== b.isBottleneck) return a.isBottleneck ? -1 : 1
@@ -680,8 +690,8 @@ function buildAccountRow(
     status,
     statusLabel,
     effectiveRemainingPct,
-    bottleneckLabel: bottleneckChip?.label ?? null,
-    bottleneckResetAt: bottleneckChip?.resetsAt ?? null,
+    bottleneckLabel: displayedLimit?.label ?? null,
+    bottleneckResetAt: displayedLimit?.resetsAt ?? null,
     soonestRecoveryAt,
     windows,
     summaryText,

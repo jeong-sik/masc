@@ -15,8 +15,14 @@
 import { Schema } from '../../lib/wire-schema'
 import { STANDING_CAUSES, STANDING_STATES, STANDING_UNTIL_BY } from './runtime-resolved'
 
+const ModelGroupSchema = Schema.Struct({
+  index: Schema.NonNegativeInt,
+  count: Schema.Int.pipe(Schema.positive()),
+}).pipe(Schema.filter(group => group.index < group.count, { description: 'Expected a valid model group position' }))
+
 const ProviderUsageWindowSchema = Schema.Struct({
   limit_id: Schema.NullOr(Schema.String),
+  model_group: Schema.optional(Schema.NullOr(ModelGroupSchema)),
   window: Schema.Union(
     Schema.Struct({ kind: Schema.Literal('five_hour') }),
     Schema.Struct({ kind: Schema.Literal('seven_day') }),

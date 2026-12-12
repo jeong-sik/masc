@@ -41,6 +41,11 @@ let outcome_of_ending : ending -> Log.outcome = function
   | Rolled_over -> Rolled_over
 ;;
 
+(* The tail bridge has a unit boundary but no pending opening. *)
+let head_was_replaced ~(point : Log.mark) ~trace ~closed_messages =
+  Laws.replacement (String.equal point.trace trace) point.closed_messages None closed_messages
+;;
+
 (* Opened observes the head without moving the unit boundary. Once a
    reset intervenes the opening belongs to a different history. The
    planner and the purge must use the same evidence. *)

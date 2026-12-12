@@ -104,9 +104,12 @@ type state = Goal_document.state = {
   updated_at : string;
   goals : goal list;
   pending_events : pending_event list;
+  measurement_revision_bound : int option;
 }
 (** On-disk shape persisted to {!goals_path}. [version] increments on every
-    write so concurrent readers detect drift. *)
+    write so concurrent readers detect drift. A known [measurement_revision_bound]
+    certifies that no later revision through [version] recorded a measurement.
+    No such claim is made when the field is absent. *)
 
 module Goal_id_map : Map.S with type key = string
 
@@ -299,7 +302,9 @@ val transact_goal_with_input_state :
   Workspace_utils.config -> goal_id:string ->
   (state -> goal -> (goal * 'a, string) result) -> (goal * 'a, write_error) result
 (** The callback can read the exact input state and pending events of this
-    transaction while the Goal lock is held. *)
+    transaction while the Goal lock is held. The measurement receipt owns
+    its entire revision, so [Measured] must be the sole outbox row.
+    Measurements and reviews pass their committed decoders before the write. *)
 
 val transact_goal :
   ?effects:(goal -> 'a -> Goal_event_row.t list) ->

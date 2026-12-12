@@ -3717,12 +3717,14 @@ let test_goal_work_recovers_without_the_commit_callback () =
     ignore (Workspace.init config ~agent_name:(Some "worker"));
     let goal, _, _ = Result.get_ok (Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "planner")
        ~title:"Recover committed Keeper measurements" ~measure:Goal_measure_fixture.measure ~procedure:"count" ()) in
-    ignore (Result.get_ok (Goal_store.flush_pending_events config));
+    if not (List.mem boundary [`Rival_ack;`Rival_ack_then_measure]) then
+      ignore (Result.get_ok (Goal_store.flush_pending_events config));
     write_carry_patch ~config_root ~name:"goal-durable"
       [carry_cable ~id:"close" ~from:"keeper:worker.out.turn_closed" ~to_:"keeper:audit.in.inbox"];
     let committed = match boundary with
-      | `Before_primary | `Rival_commit | `Primary_unavailable -> false
-      | `Primary_only | `In_ledger | `Torn_ledger -> true in
+      | `Before_primary | `Rival_commit | `Rival_review | `Rival_create | `Rival_ack | `Rival_ack_then_measure
+      | `Primary_unavailable -> false
+      | `Primary_only | `In_ledger | `Torn_ledger | `Lost_history | `Lost_outbox -> true in
     let mode = if committed then "--cut-goal-primary" else "--cut-before-goal-primary" in
     let exe = Unix.realpath Sys.executable_name in
     let child = Unix.create_process exe [|exe;mode;base_path;goal.id;goal.criterion_revision|]
@@ -3740,13 +3742,163 @@ let test_goal_work_recovers_without_the_commit_callback () =
       Alcotest.(check bool) "the one unresolved Goal remains in durable state" true
         (Patchbay_engine.measurement_witnesses (engine ()) = [witness]);
       Alcotest.(check bool) "a source with indeterminate evidence cannot fire" false (Sys.file_exists receiver) in
+    let replace key value json =
+      `Assoc ((key,value) :: List.remove_assoc key (Yojson.Safe.Util.to_assoc json)) in
+    let unresolved label =
+      let answers,issue = Goal_measurement.resolve_work config [witness] in
+      Alcotest.(check bool) label true (answers = [] && Option.is_some issue);
+      recover (); remains_parked () in
     remains_parked ();
     (match boundary with
      | `Primary_only | `Before_primary -> ()
      | `Rival_commit ->
          ignore (Result.get_ok (Goal_measurement.record config ~goal_id:goal.id ~criterion_revision:goal.criterion_revision
              ~observed_value:"different transaction" ~evidence:"note:confirmed by operator" ~actor:(Person "planner")))
-     | `In_ledger -> ignore (Result.get_ok (Goal_store.flush_pending_events config))
+     | `Rival_review ->
+         let ledger = Goal_store.goal_events_path config in
+         let prefix = read_raw ledger in
+         let effects _ () = [Goal_event_row.Criterion_reviewed
+           {request_id="other-review";criterion_revision=goal.criterion_revision; verdict=Deferred}] in
+         ignore (Result.get_ok (Goal_store.transact_goal config ~goal_id:goal.id ~effects
+           (fun current -> Ok (current,()))));
+         ignore (Result.get_ok (Goal_store.flush_pending_events config));
+         (* Reproduce an interrupted turn whose primary predates the optional
+            interval certificate. Only the real review row can settle it. *)
+         let path = Goal_store.goals_path config in
+         let fields = read_raw path |> Yojson.Safe.from_string |> Yojson.Safe.Util.to_assoc in
+         write_raw path (Yojson.Safe.to_string (`Assoc (List.remove_assoc "measurement_revision_bound" fields)));
+         let whole = read_raw ledger in
+         let reviewed = String.sub whole (String.length prefix) (String.length whole - String.length prefix)
+             |> Yojson.Safe.from_string in
+         let payload = json_member "payload" reviewed in
+         List.iter (fun (label,invalid) ->
+           let line = replace "payload" invalid reviewed |> Yojson.Safe.to_string in
+           Alcotest.(check bool) "the ledger refuses a malformed review" true
+             (Result.is_error (Goal_event_row.ledger_row_of_line line));
+           write_raw ledger (prefix ^ line ^ "\n");
+           unresolved label)
+           ["a viable review needs a reason", replace "verdict" (`String "viable") payload;
+            "a revision request needs a nonblank reason",
+              (replace "verdict" (`String "needs_revision") payload |> replace "reason" (`String " "));
+            "a deferred review cannot carry a reason", replace "reason" (`String "wait") payload;
+            "a deferred review rejects unexpected fields", replace "other" (`Bool true) payload];
+         write_raw ledger whole
+     | `Rival_create ->
+         ignore (Result.get_ok (Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "planner")
+           ~title:"A different Goal owns this revision" ~measure:Goal_measure_fixture.measure ~procedure:"count" ()))
+     | `Rival_ack -> ignore (Result.get_ok (Goal_store.flush_pending_events config))
+     | `In_ledger ->
+         ignore (Result.get_ok (Goal_store.flush_pending_events config));
+         let path = Goal_store.goals_path config and ledger = Goal_store.goal_events_path config in
+         let primary = read_raw path and complete = read_raw ledger in
+         let false_bound = `Int (witness.store_revision - 1) in
+         let tampered = replace "measurement_revision_bound" false_bound (Yojson.Safe.from_string primary) in
+         write_raw path (Yojson.Safe.to_string tampered);
+         unresolved "the primary cannot exclude an actual ledger commit";
+         (* The ACK of the initial creation took the preceding revision.
+            The real receipt certifies that gap independently of the primary. *)
+         let earlier = {witness with measurement_id="prepared-before-ack";
+                            store_revision=witness.store_revision - 1} in
+         let answers,issue = Goal_measurement.resolve_work config [witness;earlier] in
+         Alcotest.(check bool) "the conflict suspends only the affected turn" true
+           (answers = [earlier,Patchbay_causes.Measurement.Aborted] && Option.is_some issue);
+         Sys.remove ledger;
+         unresolved "a missing ledger cannot corroborate an exclusion";
+         write_raw ledger "";
+         unresolved "an empty ledger cannot corroborate an exclusion";
+         write_raw ledger (String.sub complete 0 (String.length complete - 1));
+         unresolved "a torn receipt cannot corroborate an exclusion";
+         write_raw path primary;
+         write_raw ledger (complete ^ "{broken\n");
+         let answers,issue = Goal_measurement.resolve_work config [witness] in
+         Alcotest.(check bool) "a damaged later line preserves an exact confirmation" true
+           (answers = [witness,Patchbay_causes.Measurement.Recorded] && Option.is_some issue);
+         write_raw ledger complete;
+         let effects _ () = [Goal_event_row.Measured {
+           measurement_id="another-observation"; criterion_revision=goal.criterion_revision;
+           observed_value="later"; evidence="note:after the original"; by=Person "planner";
+           recorded_at=goal.updated_at; work=None}] in
+         ignore (Result.get_ok (Goal_store.transact_goal ~effects config ~goal_id:goal.id
+           (fun current -> Ok (current,()))));
+         let intact = read_raw path in
+         let state = Yojson.Safe.from_string intact in
+         let later = match json_list (json_member "pending_events" state) with
+           | [later] -> later | _ -> Alcotest.fail "expected only the later measurement" in
+         let payload = json_member "payload" later in
+         let change_later value =
+           let pending = replace "payload" value later in
+           write_raw path (Yojson.Safe.to_string (replace "pending_events" (`List [pending]) state)) in
+         change_later (replace "previous_measurement_bound" false_bound payload);
+         unresolved "an outbox interval cannot cross the original ledger receipt";
+         change_later (replace "evidence" (`String "not a reference") payload);
+         let answers,issue = Goal_measurement.resolve_work config [witness] in
+         Alcotest.(check bool) "a disjoint later interval does not obstruct the receipt" true
+           (answers = [witness,Patchbay_causes.Measurement.Recorded] && Option.is_none issue);
+         write_raw path intact
+     | `Rival_ack_then_measure ->
+         ignore (Result.get_ok (Goal_store.flush_pending_events config));
+         let path = Goal_store.goal_events_path config in
+         let prefix = read_raw path in
+         ignore (Result.get_ok (Goal_measurement.record config ~goal_id:goal.id ~criterion_revision:goal.criterion_revision
+             ~observed_value:"new observation" ~evidence:"note:after ACK" ~actor:(Person "planner")));
+         let whole = read_raw path in
+         let later = String.sub whole (String.length prefix) (String.length whole - String.length prefix)
+           |> Yojson.Safe.from_string in
+         let payload = json_member "payload" later in
+         List.iter (fun (label,invalid) ->
+           let line = replace "payload" invalid later |> Yojson.Safe.to_string in
+           Alcotest.(check bool) "the ledger projection rejects the malformed measurement" true
+             (Result.is_error (Goal_event_row.ledger_row_of_line line));
+           write_raw path (prefix ^ line ^ "\n");
+           unresolved label)
+           ["a malformed evidence reference cannot prove the ACK gap",
+             replace "evidence" (`String "not a reference") payload;
+            "an unexpected measurement field cannot prove the ACK gap",
+             replace "unexpected" (`Bool true) payload];
+         write_raw path whole
+     | `Lost_outbox ->
+         let path = Goal_store.goals_path config in
+         let whole = read_raw path in
+         let fields = Yojson.Safe.from_string whole |> Yojson.Safe.Util.to_assoc in
+         write_raw path (Yojson.Safe.to_string (`Assoc (List.remove_assoc "pending_events" fields)));
+         recover (); remains_parked ();
+         write_raw path whole
+     | `Lost_history ->
+         let path = Goal_store.goal_events_path config in
+         let before = read_raw path in
+         ignore (Result.get_ok (Goal_store.flush_pending_events config));
+         let whole = read_raw path in
+         write_raw path before;
+         recover (); remains_parked ();
+         let line event_id (kind,payload) =
+           let event : Goal_store.pending_event = {event_id;goal_id=goal.id;store_revision=witness.store_revision;
+                                                  recorded_at=goal.updated_at;kind;payload} in
+           Yojson.Safe.to_string (Goal_store.pending_event_to_yojson event) ^ "\n" in
+         let proves label history =
+           write_raw path (before ^ history);
+           let answers,issue = Goal_measurement.resolve_work config [witness] in
+           Alcotest.(check bool) label true
+             (answers = [witness,Patchbay_causes.Measurement.Aborted] && Option.is_none issue) in
+         let by = Goal_event_row.Person "planner" in
+         let updated = {goal with priority=Goal_store.min_priority} in
+         let edit = Goal_event_row.edited ~by ~previous:goal updated |> Option.get |> line "edit" in
+         let snapshot = Goal_event_row.updated ~by ~store_version:witness.store_revision updated
+             |> line "updated" in
+         let previous = {goal with phase=Goal_phase.Completed} in
+         let archive = Goal_event_row.encode ~previous_measurement_bound:(witness.store_revision - 1)
+             ~previous goal (Proof_reopened {by;previous_completion=`Assoc ["state",`String "unknown"]})
+             |> Result.get_ok |> line "archive" in
+         let reopen = Goal_event_row.phase_changed ~previous goal (Public_action {action=Reopen;by})
+             |> Option.get |> line "reopen" in
+         write_raw path (before ^ line "unverified" (Goal_store.Edited,`Assoc []));
+         unresolved "a bare edit envelope cannot prove a competing write";
+         write_raw path (before ^ edit);
+         unresolved "the priority change requires its full updated Goal";
+         proves "the updated snapshot owns the edit revision" (snapshot ^ edit);
+         write_raw path (before ^ archive);
+         unresolved "an unknown archived proof alone cannot prove a reopen";
+         proves "the actual reopen transition owns the archive revision" (archive ^ reopen);
+         write_raw path whole
      | `Torn_ledger ->
          ignore (Result.get_ok (Goal_store.flush_pending_events config));
          let path = Goal_store.goal_events_path config in
@@ -3771,7 +3923,8 @@ let test_goal_work_recovers_without_the_commit_callback () =
         Alcotest.(check int) "the original waiting source has a terminal result" 0
           (List.length (Patchbay_engine.measurement_witnesses (engine ())))
     | _ -> Alcotest.fail "expected one recovered original close")))
-    [`Primary_only;`In_ledger;`Torn_ledger;`Before_primary;`Rival_commit;`Primary_unavailable]
+    [`Primary_only;`In_ledger;`Torn_ledger;`Lost_history;`Before_primary;`Rival_commit;
+     `Rival_review;`Rival_create;`Rival_ack;`Rival_ack_then_measure;`Lost_outbox;`Primary_unavailable]
 
 let run_task_recovery_child operation base_path task_id =
   Eio_main.run @@ fun env ->

@@ -24,27 +24,7 @@ let text json name =
   | Some (`String value) when String.trim value <> "" -> Ok value
   | _ -> Error ("goal_measurement: missing or blank " ^ name)
 
-(* Evidence the verification store can read: its reference classifier, plus
-   the artifact path check its snapshotter applies (an [artifact:] path that
-   is empty, absolute, or has [.]/[..]/empty segments snapshots as an invalid
-   reference). Both are calls into Workspace_verification_store, not copies.
-   A row is only built after this passes, when a request records it and when
-   the store is read. *)
-let evidence_reference value =
-  let reference = String.trim value in
-  let refused () =
-    Error
-      ("goal_measurement: evidence must be one of "
-       ^ String.concat ", " Workspace_verification_store.resolvable_reference_forms)
-  in
-  match Workspace_verification_store.classify_evidence_reference reference with
-  | Workspace_verification_store.Artifact_reference path ->
-      if Workspace_verification_store.valid_producer_relative_path path
-      then Ok reference
-      else refused ()
-  | Workspace_verification_store.Note_reference _
-  | Workspace_verification_store.Collaboration_reference _ -> Ok reference
-  | Workspace_verification_store.Unresolvable_reference -> refused ()
+let evidence_reference = Goal_event_row.measurement_evidence_reference
 
 let decode json =
   let* json =
@@ -155,22 +135,12 @@ let is_measured (event : Goal_document.pending_event) =
 let has_pending (state : Goal_document.state) = List.exists is_measured state.pending_events
 
 let of_pending (event : Goal_document.pending_event) =
-  let witness = match Json_util.assoc_member_opt "turn_work" event.payload with Some _ -> ["turn_work"] | None -> [] in
-  let* payload = fields "measured payload"
-    (witness @ [ "measurement_id"; "goal_id"; "criterion_revision"; "observed_value";
-      "evidence"; "actor"; "recorded_at" ]) event.payload in
-  let* _ = Goal_event_row.measurement_work_of_payload payload in
-  let* id = text payload "measurement_id" in
-  let* goal_id = text payload "goal_id" in
-  let* criterion_revision = text payload "criterion_revision" in
-  let* observed_value = text payload "observed_value" in
-  let* evidence = Result.bind (text payload "evidence") evidence_reference in
-  let* caller = Goal_event_row.caller_of_payload payload in
-  let* recorded_at = text payload "recorded_at" in
-  if String.equal goal_id event.goal_id then
-    Ok { id; goal_id; criterion_revision; observed_value; evidence;
-         actor = Goal_event_row.caller_id caller; recorded_at }
-  else Error ("measured payload and event name different Goals: " ^ event.event_id)
+  let* commit = Goal_event_row.commit_evidence event in
+  match commit with
+  | Supporting_row | Other_goal_write -> Error "expected a measured Goal event"
+  | Measurement_write { criterion_revision; observed_value; evidence; by; recorded_at; _ } ->
+      Ok { id=event.event_id; goal_id=event.goal_id; criterion_revision; observed_value;
+           evidence; actor=Goal_event_row.caller_id by; recorded_at }
 
 let without_goal rows goal_id =
   List.filter (fun row -> not (String.equal row.goal_id goal_id)) rows

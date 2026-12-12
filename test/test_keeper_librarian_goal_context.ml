@@ -22,7 +22,7 @@ let goal id title : Goal_store.goal =
 
 let write_goals config goals =
   Goal_store.write_state config
-    { pending_events = []; version = 1; updated_at = Masc_domain.now_iso (); goals }
+    { pending_events = []; measurement_revision_bound = None; version = 1; updated_at = Masc_domain.now_iso (); goals }
 
 let meta ?current_task_id () =
   let fields = [ "name", `String "keeper-goal"; "trace_id", `String "trace-goal" ] in

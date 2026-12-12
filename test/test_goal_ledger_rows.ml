@@ -180,6 +180,22 @@ let test_each_move_names_its_phases_actor_and_cause () = with_workspace (fun con
   check int "one phase row per move" (List.length expected) (List.length phase_rows);
   List.iteri (fun index (expected, row) -> check_phase_row index expected row)
     (List.combine expected phase_rows);
+  let receipts = ledger_rows config ~goal_id "goal_phase" |> List.map (fun row ->
+    { Goal_store.event_id=text "event_id" row; goal_id; kind=Phase; recorded_at=text "ts" row;
+      store_revision=U.member "store_revision" row |> U.to_int; payload=U.member "payload" row }) in
+  List.iter (fun event ->
+    match Goal_event_row.commit_evidence event with
+    | Ok Other_goal_write -> ()
+    | Ok (Supporting_row | Measurement_write _) -> fail "the phase move must own its transaction"
+    | Error detail -> fail ("real lifecycle move rejected: " ^ detail)) receipts;
+  let request = List.hd receipts in
+  let change key value =
+    {request with payload=`Assoc ((key,value) :: List.remove_assoc key (U.to_assoc request.payload))} in
+  List.iter (fun (label,event) ->
+      check bool label true (Result.is_error (Goal_event_row.commit_evidence event)))
+    ["an unchanged phase cannot own the measured revision", change "phase" (Goal_phase.to_yojson Executing);
+     "another action's phase cannot own the measured revision", change "cause" (`String "drop");
+     "unknown phase action cannot own the measured revision", change "cause" (`String "undocumented")];
   check string "a refutation keeps its reason" "the metric did not move"
     (List.nth phase_rows 1 |> U.member "reason" |> U.to_string);
   check string "a confirmation names the proof it confirmed" "run-proven"
@@ -246,6 +262,14 @@ let test_published_criterion_review_adds_one_row () = with_workspace (fun config
      check string "actor id" record.request_id (row |> U.member "actor" |> U.member "id" |> U.to_string)
    | reviewed -> failf "expected one goal_criterion_reviewed row, got %d" (List.length reviewed));
   check bool "the Goal row is unchanged" true (goal config goal_id = before);
+  let effects _ () = [Goal_event_row.Criterion_reviewed
+      {request_id=record.request_id; criterion_revision=before.criterion_revision;
+       verdict=Viable {reason=" "}}] in
+  (match Goal_store.transact_goal ~effects config ~goal_id (fun current -> Ok (current,())) with
+   | Error (Goal_store.Rejected _) -> ()
+   | Error error -> fail (Goal_store.write_error_to_string error)
+   | Ok _ -> fail "an unreadable review reached the outbox");
+  check int "a refused review leaves no pending row" 0 (List.length (pending_events config));
   (match Goal_criterion_review.publish config record with
    | Ok _ -> () | Error error -> fail (Goal_criterion_review.error_to_string error));
   check int "publishing a settled review adds no row" 1
@@ -691,6 +715,54 @@ let test_criterion_and_deletion_during_measurement_recovery () = with_workspace 
   | Ok rows -> check bool "recovery does not restore a deleted Goal's latest row" false
       (List.exists (fun (item : Goal_measurement.t) -> String.equal item.goal_id deleted_id) rows))
 
+let test_measurement_owns_the_revision () = with_workspace (fun config ->
+  let goal_id = create config (Person_client "planner") "Exclusive measurement revision" in
+  let path = Goal_store.goals_path config in
+  let bytes = Fs_compat.load_file path in
+  let effects (current : Goal_store.goal) () =
+    let criterion_revision = current.criterion_revision in
+    [ Goal_event_row.Measured { measurement_id="observation"; criterion_revision;
+        observed_value="one"; evidence="note:seen"; by=Person "planner";
+        recorded_at=current.updated_at; work=None };
+      Goal_event_row.Criterion_reviewed {request_id="review";criterion_revision;verdict=Deferred} ] in
+  (match Goal_store.transact_goal ~effects config ~goal_id (fun current -> Ok (current,())) with
+   | Error (Goal_store.Rejected _) -> ()
+   | Error error -> fail (Goal_store.write_error_to_string error)
+   | Ok _ -> fail "another event shared the measurement revision");
+  check string "an ambiguous transaction cannot change the primary" bytes (Fs_compat.load_file path);
+  let effects (current : Goal_store.goal) () =
+    [Goal_event_row.Measured {measurement_id="padded-reference";
+      criterion_revision=current.criterion_revision; observed_value="one";
+      evidence=" note:seen "; by=Person "planner"; recorded_at=current.updated_at; work=None}] in
+  (match Goal_store.transact_goal ~effects config ~goal_id (fun current -> Ok (current,())) with
+   | Error (Goal_store.Rejected _) -> ()
+   | Error error -> fail (Goal_store.write_error_to_string error)
+   | Ok _ -> fail "a measurement unreadable by the snapshot reached the outbox");
+  check string "a malformed measurement leaves the primary unchanged" bytes (Fs_compat.load_file path);
+  check bool "a later snapshot load remains usable" true (Result.is_ok (Goal_measurement.load config)))
+
+let test_pending_measurement_and_ledger_agree () = with_workspace (fun config ->
+  let goal_id = create config (Person_client "planner") "One decoded measurement" in
+  interrupt_measurement config ~goal_id ~value:"first" After_measurement_commit;
+  let state = match Goal_store.load_source config with
+    | Available state -> state
+    | Unavailable _ | Uninitialized -> fail "expected a pending Goal measurement" in
+  let row = match state.pending_events with
+    | [row] -> row | _ -> fail "expected a single measured row" in
+  let change key value = `Assoc ((key,value) :: List.remove_assoc key (U.to_assoc row.payload)) in
+  List.iter (fun (label,payload) ->
+    let changed = {row with payload} in
+    Goal_store.write_state config {state with pending_events=[changed]};
+    let line = Goal_store.pending_event_to_yojson changed |> Yojson.Safe.to_string in
+    check bool (label ^ " refused by the ledger") true (Result.is_error (Goal_event_row.ledger_row_of_line line));
+    check bool (label ^ " refused by the snapshot") true (Result.is_error (Goal_measurement.load config)))
+    ["unknown field", change "unexpected" (`String "extra");
+     "invalid evidence", change "evidence" (`String "artifact:../wrong");
+     "another measurement", change "measurement_id" (`String "some-other-id");
+     "nonpreceding bound", change "previous_measurement_bound" (`Int row.store_revision)];
+  Goal_store.write_state config state;
+  check string "the intact receipt is still usable" row.event_id (read_latest config goal_id).id)
+
 (* A phase row records a move. A commit that keeps the phase cannot add one,
    and the refusal writes nothing. *)
 let test_a_phase_row_needs_a_phase_move () = with_workspace (fun config ->
@@ -733,6 +805,9 @@ let () =
             test_measurement_commit_survives_each_delivery_boundary
         ; test_case "criterion edits and deletion while a measurement is pending" `Quick
             test_criterion_and_deletion_during_measurement_recovery
+        ; test_case "a measurement owns its revision" `Quick test_measurement_owns_the_revision
+        ; test_case "snapshot and ledger refuse the same invalid measurement" `Quick
+            test_pending_measurement_and_ledger_agree
         ; test_case "a phase row needs a phase move" `Quick test_a_phase_row_needs_a_phase_move
         ; test_case "a credential acts for its owner" `Quick test_a_credential_acts_for_its_owner
         ; test_case "an unknown caller writes no Goal" `Quick test_an_unknown_caller_writes_no_goal

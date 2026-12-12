@@ -346,10 +346,22 @@ let agent_tool
     projection.tool_result
   in
   let tool_name = offered.Keeper_identity_tools.schema.Agent_core.Types.name in
-  let observe result =
+  let dispatch result =
     Tool_dispatch.run_dispatch_observers Dispatch_outcome.Handled (Some result)
   in
   let gated invocation arguments =
+    (* The hook gets the model's answer, for which a queued approval is Ok.
+       Carry the actual outcome across the same invocation as the artifacts. *)
+    let observe (result : Tool_result.result) =
+      let disposition =
+        match result with
+        | Tool_result.Completed _ -> Tool_result.Completed ()
+        | Tool_result.Deferred _ -> Tool_result.Deferred ()
+        | Tool_result.Failed { class_; _ } -> Tool_result.Failed class_
+      in
+      Keeper_tool_call_log.set_disposition ~invocation ~disposition;
+      dispatch result
+    in
     let start_time = Tool_timing.start () in
     (* Provider annotations are hints, not authority to bypass this lane. *)
       let provider = offered.Keeper_identity_tools.provider in
@@ -428,7 +440,7 @@ let agent_tool
       | Some invocation -> gated invocation arguments
       | None ->
         let start_time = Tool_timing.start () in
-        observe (observed_failure ~tool_name ~start_time
+        dispatch (observed_failure ~tool_name ~start_time
           ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Proven_pre_effect);
         Error { Agent_core.Types.message =
             "this attached call has no execution identity to retain its result; nothing was sent"

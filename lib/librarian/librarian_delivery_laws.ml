@@ -270,3 +270,15 @@ let allows_restart equal hole file offset0 start =
 
 let item_advanced same_line_ same_store previous current =
   (||) (negb ((&&) same_line_ same_store)) ((<) previous current)
+
+type resolution =
+| Recorded
+| Did_not_land
+| Diverged
+
+(** val resolve : int -> int -> int -> bool -> bool -> resolution **)
+
+let resolve slot last_at rows_end same_candidate same_old =
+  if (&&) ((&&) ((=) slot last_at) ((<) slot rows_end)) same_candidate
+  then Recorded
+  else if (&&) ((=) slot rows_end) same_old then Did_not_land else Diverged

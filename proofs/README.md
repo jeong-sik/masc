@@ -42,7 +42,7 @@ OCaml via `ExtrOcamlBasic`.
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 24 |
 | `patchbay_wake` | `proofs/patchbay_wake/PatchbayWakeLaws.v` | `lib/patchbay/patchbay_wake_laws.{ml,mli}` | `lib/patchbay/patchbay_engine.ml` (`check_sample_hold` calls `decide` with the actual recipient and persisted announcement state) | 21 |
 | `patchbay_heard_at` | `proofs/patchbay_heard_at/PatchbayHeardAtLaws.v` | `lib/patchbay_heard_at_laws/patchbay_heard_at_laws.{ml,mli}` | `lib/patchbay/patchbay_signal.ml` | 8 |
-| `turn_delivery` | `proofs/turn_delivery/TurnDeliveryLaws.v` | `lib/librarian/librarian_delivery_laws.{ml,mli}` | `lib/librarian/librarian_question_units.ml`, `librarian_unread.ml` and `librarian_store.ml` | 54 |
+| `turn_delivery` | `proofs/turn_delivery/TurnDeliveryLaws.v` | `lib/librarian/librarian_delivery_laws.{ml,mli}` | `lib/librarian/librarian_question_units.ml`, `librarian_unread.ml` and `librarian_store.ml` | 58 |
 | `librarian_bottom` | `proofs/librarian_bottom/LibrarianBottomLaws.v` | `lib/librarian/librarian_bottom_laws.{ml,mli}` | `lib/librarian/librarian_bottom.ml` | 96 |
 | `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 21 |
 | `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml` | 19 |
@@ -262,6 +262,13 @@ content reader orders different stores. A room change may replace the
 working text while keeping the cursor, and a skip keeps that text.
 A gap records its after-mark, a rejected row its byte offset, and a
 restart records the former identity or position.
+
+An ambiguous append succeeds only if its recovery read finds the
+same decoded candidate at the prior end and a later complete boundary.
+An unchanged prior tail is a failed write. Any other complete line
+is divergence. The memory journal still assumes one owner with the
+writer lock. The equality check does not defend against coordinated
+replacement of the journal and its snapshots by another process.
 
 ### Librarian head item
 

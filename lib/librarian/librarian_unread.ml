@@ -546,10 +546,10 @@ let on_line ~reader ~until ~start walk ~at ~past ~row (line : Log.line) =
         on_known ~until { walk with bytes = walk.bytes + bytes } known ~at ~past ~row line)
 ;;
 
-let checked_reader ~turns_path (cursor : Cursor.t) =
+let checked_reader (cursor : Cursor.t) first =
   let expected = cursor.file in
   let replaced observed = Error (Fault (Turn_log_replaced { expected; observed })) in
-  match Store.read_for_scan turns_path with
+  match (first : (Store.reader option, Store.read_error) result) with
   | Ok (Some reader) ->
     let observed = Some reader.start.id in
     (match Laws.check_cursor Log.Log_id.equal expected observed cursor.through cursor.offset with
@@ -561,10 +561,10 @@ let checked_reader ~turns_path (cursor : Cursor.t) =
   | Error Moved_while_reading -> read_failed Scan.Moved
 ;;
 
-let read ~turns_path ~until (tail : Librarian_log.line) =
+let read_from first ~until (tail : Librarian_log.line) =
   let cursor = Cursor.of_tail tail in
   let start = cursor.offset in
-  match checked_reader ~turns_path cursor with
+  match checked_reader cursor first with
   | Error error -> Error error
   | Ok reader ->
     let init =
@@ -596,9 +596,22 @@ let read ~turns_path ~until (tail : Librarian_log.line) =
      with
      | Ok (Reached_end walk) -> reading walk Log_end
      | Ok (Stopped (Ok (walk, stop))) -> reading walk stop
-     | Ok (Stopped (Error error)) -> Error error
+     | Ok (Stopped (Error (Fault (Position_lost _) as error))) ->
+       (* The partition test can run in a later window. Do not report
+          an earlier size if the log changed between the two reads. *)
+       (match Store.read_for_scan reader.path with
+        | Ok (Some final)
+          when String.equal reader.prefix final.prefix && Int.equal reader.length final.length ->
+          Error error
+        | Ok _ | Error _ -> read_failed Scan.Moved)
+     | Ok (Stopped (Error (Fault (Line_unreadable _ | Content_unreadable _ | Turn_log_replaced _)
+                            | Unread _ as error))) -> Error error
      | Error (Not_a_row_start { from; length }) -> Error (Fault (Position_lost { offset = from; length }))
      | Error (Scan_failed error) -> read_failed error)
+;;
+
+let read ~turns_path ~until tail =
+  read_from (Store.read_for_scan turns_path) ~until tail
 ;;
 
 module Delivery = Librarian_delivery_laws
@@ -613,14 +626,18 @@ type refusal =
   | No_restart
   | Unavailable
 
-let interruption ~turns_path tail =
-  let found reason = Ok { path = turns_path; tail; reason } in
-  match read ~turns_path ~until:(First_with_items 1) tail with
+let diagnose path first tail =
+  let found reason = Ok { path; tail; reason } in
+  match read_from first ~until:(First_with_items 1) tail with
   | Error (Unread _) -> Error Unavailable
   | Error (Fault (Turn_log_replaced { observed = Some id; _ })) -> found (Different id)
   | Error (Fault (Position_lost { offset; length })) -> found (Lost_position (offset, length))
   | Error (Fault (Turn_log_replaced { observed = None; _ } | Line_unreadable _ | Content_unreadable _))
   | Ok _ -> Error No_restart
+;;
+
+let interruption ~turns_path tail =
+  diagnose turns_path (Store.read_for_scan turns_path) tail
 ;;
 
 let seal (reader : Store.reader) offset length again =
@@ -646,7 +663,7 @@ let restart { path; tail; reason } ~observed =
      | Begin_again (offset, length) ->
        (* A restore can put the original row or partition back without
           changing the length. Check the position again before recording it. *)
-       (match interruption ~turns_path:path tail with
+       (match diagnose path (Ok (Some reader)) tail with
         | Ok again -> seal reader offset length again
         | Error refusal -> Error refusal)
      | Check_again -> Error Unavailable

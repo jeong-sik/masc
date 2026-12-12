@@ -3,7 +3,9 @@
 
     A commit is on disk when its line is. The snapshot is written after the
     line and from it, so it is at most one line behind, and {!boot} writes it
-    again from that line.
+    again from that line. If a normal commit or skip reports an append error, its recovery
+    read must find the candidate line at the previous end of the journal.
+    An equal line at a different byte cannot acknowledge the write.
 
     Nothing here waits, takes the writer's lock or uses Eio. The writer holds
     [<keeper>.memory.lock] for as long as it lives and calls the commits

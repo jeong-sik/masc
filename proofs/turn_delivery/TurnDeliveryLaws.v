@@ -736,3 +736,53 @@ Proof. unfold item_advanced. cbn. apply Nat.ltb_lt. Qed.
 Theorem distinct_row_or_store a b previous current :
   a = false \/ b = false -> item_advanced a b previous current = true.
 Proof. unfold item_advanced. destruct a, b; cbn; intuition congruence. Qed.
+
+(** The file system can report an error after a durable append. Its
+    recovery read must witness this exact slot. An equal decoded line
+    elsewhere in the journal is not an acknowledgement. *)
+Inductive resolution := Recorded | Did_not_land | Diverged.
+
+Definition resolve slot last_at rows_end (same_candidate same_old : bool) :=
+  if (slot =? last_at) && (slot <? rows_end) && same_candidate then Recorded
+  else if (slot =? rows_end) && same_old then Did_not_land
+       else Diverged.
+
+Theorem recorded_at_slot slot last_at rows_end candidate previous :
+  resolve slot last_at rows_end candidate previous = Recorded <->
+  slot = last_at /\ slot < rows_end /\ candidate = true.
+Proof.
+  unfold resolve. destruct ((slot =? last_at) && (slot <? rows_end) && candidate) eqn:E.
+  - rewrite !andb_true_iff, Nat.eqb_eq, Nat.ltb_lt in E. tauto.
+  - split.
+    + destruct ((slot =? rows_end) && previous); discriminate.
+    + intros [-> [H ->]]. rewrite Nat.eqb_refl, (proj2 (Nat.ltb_lt _ _) H) in E. discriminate.
+Qed.
+
+Theorem unchanged_slot slot last_at rows_end candidate previous :
+  resolve slot last_at rows_end candidate previous = Did_not_land <->
+  slot = rows_end /\ previous = true.
+Proof.
+  unfold resolve. destruct ((slot =? last_at) && (slot <? rows_end) && candidate) eqn:E.
+  - rewrite !andb_true_iff, Nat.eqb_eq, Nat.ltb_lt in E. split; [discriminate|intuition lia].
+  - rewrite <- Nat.eqb_eq, <- andb_true_iff.
+    destruct ((slot =? rows_end) && previous); intuition congruence.
+Qed.
+
+Theorem extra_line_diverges slot last_at rows_end previous :
+  slot < last_at -> last_at < rows_end ->
+  resolve slot last_at rows_end true previous = Diverged.
+Proof.
+  intros H K. unfold resolve.
+  rewrite (proj2 (Nat.eqb_neq slot last_at) ltac:(lia)),
+    (proj2 (Nat.eqb_neq slot rows_end) ltac:(lia)). reflexivity.
+Qed.
+
+Definition publish {A} (before after : A) outcome :=
+  match outcome with
+  | Recorded => after
+  | Did_not_land | Diverged => before
+  end.
+
+Theorem interrupted {A} (before after : A) outcome :
+  outcome <> Recorded -> publish before after outcome = before.
+Proof. destruct outcome; intuition. Qed.

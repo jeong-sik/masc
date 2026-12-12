@@ -54,3 +54,7 @@ Print Assumptions restart_reason.
 Print Assumptions disjoint_skips.
 Print Assumptions same_store_progress.
 Print Assumptions distinct_row_or_store.
+Print Assumptions recorded_at_slot.
+Print Assumptions unchanged_slot.
+Print Assumptions extra_line_diverges.
+Print Assumptions interrupted.

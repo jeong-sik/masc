@@ -931,6 +931,30 @@ let test_adopt_after_an_unreadable_tail () =
   check string "and nothing is appended" log (file_bytes (log_path no_turn_log))
 ;;
 
+let test_uncertain_append_belongs_to_one_slot () =
+  let place = started_place () in
+  let initial = booted place in
+  let retry () = Store.commit_skip initial ~at:201.0 ~hole:(Content_missing []) reach in
+  let line =
+    match retry () with
+    | Ok { line; _ } -> line
+    | Error _ -> fail "initial append failed"
+  in
+  let once = file_bytes (log_path place) in
+  (match retry () with
+   | Ok { line = again; _ } ->
+     check int "the same line landed" line.seq again.seq
+   | Error _ -> fail "failed to recognise an ambiguous but durable append");
+  check string "no second write" once (file_bytes (log_path place));
+  append_raw (log_path place) (encoded (Log.Committed line) ^ "
+");
+  let twice = file_bytes (log_path place) in
+  (match retry () with
+   | Error (Log_diverged _) -> ()
+   | _ -> fail "another slot cannot acknowledge this append");
+  check string "the moved journal was left alone" twice (file_bytes (log_path place))
+;;
+
 let test_no_revision_wrap () =
   let place = started_place () in
   let empty = Envelope.empty ~at:10.0 ~turn_log in
@@ -1026,6 +1050,7 @@ let () =
         ] )
     ; ( "commit"
       , [ test_case "commits chain" `Quick test_commits_chain
+        ; test_case "an ambiguous append" `Quick test_uncertain_append_belongs_to_one_slot
         ; test_case "no revision wrap" `Quick test_no_revision_wrap
         ; test_case "no sequence wrap" `Quick test_no_sequence_wrap
         ; test_case "a cursor cannot pass twice" `Quick test_accepted_cursor_cannot_pass_twice

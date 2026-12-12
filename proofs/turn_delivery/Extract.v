@@ -24,4 +24,5 @@ Extraction "librarian_delivery_laws.ml"
   still_lost
   seal_position
   number_after move allows_pass allows_restart
-  item_advanced.
+  item_advanced
+  resolve.

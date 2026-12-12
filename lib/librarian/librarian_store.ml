@@ -323,13 +323,14 @@ let append t (line : Log.commit) =
      | Error (Log_store.Tail_undecodable _) -> Error Log_unreadable
      | Error (Read_failed _ | Moved_while_reading) -> Error Store_unwritable
      | Ok Nothing_written -> Error (Log_diverged { expected = t.digest; observed = t.digest })
-     | Ok (Written { rows_end; last; last_at = (_ : int) }) ->
-       let landed = String.equal (encoded last) (encoded (Committed line)) in
-       if landed
-       then Ok rows_end
-       else if Int.equal rows_end t.log_end && String.equal (encoded last) (encoded t.tail)
-       then Error Store_unwritable
-       else Error (Log_diverged { expected = named last; observed = t.digest }))
+     | Ok (Written { rows_end; last; last_at }) ->
+       let encoded_last = encoded last in
+       let candidate = String.equal encoded_last (encoded (Committed line)) in
+       let previous = Int.equal rows_end t.log_end && String.equal encoded_last (encoded t.tail) in
+       (match Journal.resolve t.log_end last_at rows_end candidate previous with
+        | Recorded -> Ok rows_end
+        | Did_not_land -> Error Store_unwritable
+        | Diverged -> Error (Log_diverged { expected = named last; observed = t.digest })))
 ;;
 
 (* Step 2 of §8.2: the file holds the snapshot the last line names. *)

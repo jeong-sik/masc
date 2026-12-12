@@ -5,7 +5,7 @@ import os
 import stat
 
 from exchange import assignment, packet, publish, roster, token
-from radio_plan import identity, slot
+from radio_plan import SLOT, identity, slot
 
 LEASE = 10
 
@@ -41,17 +41,30 @@ class Link:
             if not doc or doc["format"] != self.plan.revision or not 0 <= now - doc["updated"] < LEASE:
                 return None
             item = doc["item"]
+            interval = item is None
+            if interval:
+                secondary = packet(self.journal.root / "interval.json")
+                if (not secondary or secondary["format"] != self.plan.revision
+                        or not 0 <= now - secondary["updated"] < LEASE):
+                    return None
+                item = secondary["item"]
+                if not item or item["kind"] != "voice" or item.get("interval") not in ("notice", "music"):
+                    return None
             if not item or item["kind"] not in ("voice", "song"):
                 return None
             host = assignment(roster(self.folder, self.plan), slot(now))
             if (not host or host["invitation"] != item["invitation"] or host["host"] != item["host"]
                     or item["mode"] != self.mode or item["start"] != slot(now)
                     or not item["started"] <= now < item["until"]
-                    or item["id"] != identity("air", self.mode, token(item["ticket"]), item["kind"])):
+                    or item["id"] != identity("air", self.mode, token(item["ticket"]),
+                                               "interval" if item.get("interval") == "music" else item["kind"])):
                 return None
             if item["kind"] == "song" and item["song"] not in self.library.songs:
                 return None
-            return item
+            valid = min(doc["updated"] + LEASE, item["until"], item["start"] + SLOT)
+            if interval:
+                valid = min(valid, secondary["updated"] + LEASE)
+            return {**item, "valid_until": valid}
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             return None
 
@@ -59,8 +72,10 @@ class Link:
         item = self.read(now)
         if not item:
             return {"kind": "waiting"}
-        view = {k: item[k] for k in ("id", "started", "until", "words", "kind")}
+        view = {k: item[k] for k in ("id", "started", "until", "valid_until", "words", "kind")}
         view["host"] = item["speaker"]
+        if item.get("interval"):
+            view.update(interval=item["interval"], title=item["title"])
         if item["kind"] == "song":
             view["song"] = self.library.songs[item["song"]].public()
         return view
@@ -70,11 +85,14 @@ class Link:
         if not item or item["id"] != key or item["kind"] != "voice":
             return None
         source = self.journal.audio / (token(item["ticket"]) + ".mp3")
+        bed = item.get("interval") == "music"
+        if bed:
+            source = self.journal.root.parents[1] / "intervals" / (token(item["digest"]) + ".mp3")
         fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as f:
             info = os.fstat(fd)
             if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid()
-                    or info.st_size != round((item["until"]-item["started"]) * 8000)):
+                    or info.st_size != round((item["until"]-item["started"]) * (16000 if bed else 8000))):
                 return None
             body = f.read(info.st_size)
         return body if hashlib.sha256(body).hexdigest() == item["digest"] else None

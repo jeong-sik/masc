@@ -76,16 +76,19 @@ function reenable() {
   for (const button of $('matches').querySelectorAll('button')) button.refresh?.()
   message('result','')
 }
+const requests=new Map()
 function option(song) {
   const row=node('li'), label=node('div',song.title), choose=node('button','신청')
   label.append(node('span',song.artist+' · '+song.channel))
-  const issued=new Map(), saved=new Set(), pending=new Set()
+  if (!requests.has(song.video)) requests.set(song.video,{issued:new Map(),saved:new Set(),pending:new Set()})
+  const {issued,saved,pending}=requests.get(song.video)
   choose.refresh=()=>{
     const start=Number($('programme').value)
     choose.disabled=saved.has(start) || pending.has(start)
     choose.textContent=saved.has(start) ? '접수됨' : pending.has(start) ? '접수 중' : '신청'
   }
   choose.type='button'
+  choose.refresh()
   choose.addEventListener('click',async()=>{
     const start = Number($('programme').value)
     const show = current?.shows.find(s=>s.start===start)
@@ -102,7 +105,7 @@ function option(song) {
       message('result','신청을 확인하지 못했습니다. 프로그램 시간을 보고 다시 시도해 주세요.')
     } finally {
       pending.delete(start)
-      choose.refresh()
+      for (const button of $('matches').querySelectorAll('button')) button.refresh?.()
     }
   })
   row.append(label,choose)
@@ -173,7 +176,17 @@ $('pop').addEventListener('click',async()=>{
   if (mini && !mini.closed) { mini.focus(); return }
   if (!pip) {
     const popup=window.open('/?player=1','radio24Player','popup,width=490,height=780,resizable=yes')
-    if (popup) { receiver.stop(); popup.focus() }
+    if (popup) {
+      receiver.stop()
+      mini=popup
+      $('tune').hidden=true
+      popup.focus()
+      const closed=setInterval(()=>{
+        if (!popup.closed) return
+        clearInterval(closed)
+        if (popup===mini) { mini=null; $('tune').hidden=current?.mode==='off' }
+      },500)
+    }
     else message('notice','작은 창을 열려면 이 사이트에 팝업을 허용해 주세요.')
     return
   }
@@ -216,7 +229,7 @@ function show(data, air) {
   message('aim',first.aim)
   message('genre',first.sound)
   message('concept',first.concept)
-  message('lamp',off ? '방송 중지' : rehearsal ? '비공개 리허설' : broadcasting ? '생방송' : 'DJ 연결 중')
+  message('lamp',off ? '방송 중지' : rehearsal ? '비공개 리허설' : air.interval ? '방송 사이' : broadcasting ? '생방송' : 'DJ 연결 중')
   $('lamp').classList.toggle('active',!off && broadcasting)
   message('notice',off ? '지금은 방송을 쉬고 있습니다. 편성표와 신청곡 접수는 열려 있어요.'
     : '다른 작업을 할 때는 미니 창에서 ‘지금 듣기’를 눌러 주세요. 탭을 숨기면 YouTube 음악이 멈추고 돌아오면 방송 시점에 맞춰요.')

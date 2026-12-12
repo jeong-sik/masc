@@ -68,25 +68,23 @@ class Stage:
         self.end, self.latest, self.call = end, now, data
         return data
 
+    def current(self, call, now):
+        if (self.call is not call or self.mode != call["mode"] or self.monotonic() >= self.end
+                or now < self.latest or now >= call["deadline"]):
+            return False
+        return current_call(self.folder, self.plan, now, roster(self.folder, self.plan)) == call
+
     def authorized(self):
         if not self.call:
             return False
         now = int(self.clock())
-        if (self.monotonic() >= self.end or now < self.latest or now >= self.call["deadline"]
-                or self.mode != self.call["mode"]):
+        if not self.current(self.call, now):
             self.close()
             return False
         self.latest = now
-        live = current_call(self.folder, self.plan, now, roster(self.folder, self.plan))
-        if live != self.call:
-            self.close()
-            return False
         return True
 
-    def receive(self):
-        if not self.authorized():
-            return None
-        call = self.call
+    def response(self, call):
         result = packet(response_path(self.folder, call["ticket"]))
         if result is None:
             return None
@@ -100,7 +98,22 @@ class Stage:
         words, song = as_heard(call, result["content"])
         answer = {k: v for k, v in call.items() if k != "context"}
         answer.update(words=words, next=song, kind=result["content"]["kind"], submitted=result["submitted"])
-        return answer if self.authorized() else None
+        return answer
+
+    def receive(self):
+        if not self.authorized():
+            return None
+        answer = self.response(self.call)
+        return answer if answer is not None and self.authorized() else None
+
+    def matches(self, call, answer):
+        """Provider threads may check a turn but must never close a newer one."""
+        try:
+            return (self.call is call and self.response(call) == answer and self.current(call, int(self.clock()))
+                    and self.call is call and self.mode == call["mode"] and self.monotonic() < self.end
+                    and self.latest <= self.clock() < call["deadline"])
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            return False
 
     def close(self):
         self.call = None

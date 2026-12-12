@@ -2,14 +2,17 @@
 
 import asyncio
 from contextlib import closing
+import os
 from pathlib import Path
+import stat
 import sys
+from threading import Event
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from addons.tests.test_live_selection import Harness, HOST, START
 from air_link import LEASE
-from exchange import packet
+from exchange import packet, publish, response_path
 from journal import Journal
 from radio_plan import SLOT, identity
 from speech_service import Voices
@@ -103,6 +106,7 @@ class StudioTests(Harness, unittest.IsolatedAsyncioTestCase):
         call = self.answer()
         self.office.revoke(HOST, self.invite, self.now)
         await asyncio.sleep(0)
+        self.assertFalse(self.produced)
         self.room.tick()
         self.assertEqual(self.link.public(self.now)["kind"], "waiting")
         self.assertIsNone(self.stage.call)
@@ -135,15 +139,152 @@ class StudioTests(Harness, unittest.IsolatedAsyncioTestCase):
         with closing(Journal(self.root, "live")) as public, self.assertRaises(ValueError):
             Studio(self.stage, public, self.library, self.voices)
 
+    async def test_replaced_answer_never_starts_the_queued_voice(self):
+        call = self.answer()
+        path = response_path(self.share, call["ticket"])
+        publish(path, dict(packet(path), ticket=identity("replacement")))
+        await self.room.render
+        self.assertFalse(self.produced)
+        self.room.tick()
+        self.assertIsNone(self.room.on)
+
+    async def test_changed_mode_never_starts_the_queued_voice(self):
+        self.answer()
+        self.stage.mode = "live"
+        await self.room.render
+        self.assertFalse(self.produced)
+        self.room.cut("stop")
+
+    async def test_elapsed_deadline_never_starts_the_queued_voice(self):
+        call = self.answer()
+        self.elapsed += call["deadline"] - self.now
+        await self.room.render
+        self.assertFalse(self.produced)
+        self.room.tick()
+        self.assertIsNone(self.room.on)
+
+    async def test_private_recording_even_with_a_normal_umask(self):
+        previous = os.umask(0o022)
+        try:
+            call, _ = await self.first_voice()
+        finally:
+            os.umask(previous)
+        path = self.journal.audio / (call["ticket"] + ".mp3")
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    async def test_cancel_after_saving_discards_unannounced_audio(self):
+        call = self.answer()
+        await self.room.render
+        save = Recording.save
+
+        def withdraw(recording, folder, key):
+            save(recording, folder, key)
+            self.office.revoke(HOST, self.invite, self.now)
+
+        with patch.object(Recording, "save", withdraw):
+            self.room.tick()
+        self.assertFalse((self.journal.audio / (call["ticket"] + ".mp3")).exists())
+        self.assertEqual(self.journal.archive(START)["breaks"][0]["status"], "cancelled")
+
+    async def test_failed_stop_notification_cannot_leave_an_open_turn(self):
+        self.answer()
+        with patch.object(self.link, "send", side_effect=OSError("offline")), self.assertRaises(OSError):
+            self.room.cut("stop")
+        await asyncio.sleep(0)
+        self.assertFalse(self.produced)
+        self.assertIsNone(self.stage.call)
+        self.assertIsNone(packet(self.stage.mic))
+        self.assertIsNone(self.room.pending)
+        self.assertIsNone(self.room.render)
+
+    async def test_studio_shutdown_waits_for_cancelled_encoder_cleanup(self):
+        started, stopped = asyncio.Event(), asyncio.Event()
+
+        async def speaking(*args):
+            try:
+                started.set()
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0)
+                stopped.set()
+
+        with patch.object(self.voices, "produce", speaking):
+            self.answer()
+            await started.wait()
+            with patch.object(self.link, "send", side_effect=OSError("offline")), self.assertRaises(OSError):
+                await self.room.run()
+        self.assertTrue(stopped.is_set())
+        self.assertIsNone(self.stage.call)
+
+    async def test_rehearsal_with_a_provider_profile_stays_local(self):
+        voices = self.room.voices = Voices(self.root, Path("ffmpeg"), key="unused")
+        voices.profiles[HOST] = "profile"
+        with (patch.object(voices, "eleven") as remote,
+              patch.object(voices.local["F2"], "produce", return_value=Recording(b"x" * 32000, 4)) as local):
+            self.answer()
+            await self.room.render
+            remote.assert_not_called()
+            local.assert_awaited_once()
+        self.room.cut("stop")
+
+    async def test_withdrawal_during_https_setup_stops_the_request_and_the_fallback(self):
+        voices = Voices(self.root, Path("ffmpeg"), key="unused")
+        voices.profiles[HOST] = "profile"
+        self.stage.mode = "live"
+        self.journal = self.enterContext(closing(Journal(self.root, "live")))
+        self.room = Studio(self.stage, self.journal, self.library, voices)
+        self.room.begin(self.now)
+        entered, resume = asyncio.Event(), Event()
+        loop = asyncio.get_running_loop()
+
+        def connect():
+            loop.call_soon_threadsafe(entered.set)
+            resume.wait(5)
+
+        connection = Mock()
+        connection.connect.side_effect = connect
+        with (patch("speech_service.http.client.HTTPSConnection", return_value=connection),
+              patch.object(voices.local["F2"], "produce") as local):
+            self.answer()
+            try:
+                await asyncio.wait_for(entered.wait(), 3)
+                self.office.revoke(HOST, self.invite, self.now)
+            finally:
+                resume.set()
+            self.assertIsNone(await self.room.render)
+            connection.request.assert_not_called()
+            local.assert_not_awaited()
+        self.room.tick()
+        self.assertIsNone(self.room.on)
+
+    async def test_cancelled_queued_request_cannot_start_in_an_executor(self):
+        voices = Voices(self.root, Path("ffmpeg"), key="unused")
+        voices.profiles[HOST] = "profile"
+        queued = asyncio.Future()
+
+        async def enqueue(function, *args):
+            queued.set_result((function, args))
+            await asyncio.Event().wait()
+
+        with patch("speech_service.asyncio.to_thread", enqueue):
+            job = asyncio.create_task(voices.produce(HOST, "신청곡입니다.", live=lambda: True))
+            function, args = await asyncio.wait_for(queued, 3)
+            job.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await job
+        with patch("speech_service.http.client.HTTPSConnection") as connection:
+            self.assertIsNone(function(*args))
+            connection.assert_not_called()
+
     async def test_elevenlabs_unavailable_uses_only_the_same_current_words(self):
         voices = Voices(self.root, Path("ffmpeg"), key="not-a-key")
         voices.profiles[HOST] = "profile"
         recording = Recording(b"audio", 2)
         with patch.object(voices, "eleven", side_effect=TimeoutError) as provider, \
              patch.object(voices.local["F2"], "produce", return_value=recording) as local:
-            self.assertIs(await voices.produce(HOST, "방금 신청한 노래입니다."), recording)
+            self.assertIs(await voices.produce(HOST, "방금 신청한 노래입니다.", live=lambda: True), recording)
             local.assert_awaited_once_with("방금 신청한 노래입니다.")
-            self.assertIs(await voices.produce(HOST, "새로운 이야기입니다."), recording)
+            self.assertIs(await voices.produce(HOST, "새로운 이야기입니다.", live=lambda: True), recording)
             local.assert_awaited_with("새로운 이야기입니다.")
             provider.assert_called_once()
             self.assertEqual(voices.provider, "local")

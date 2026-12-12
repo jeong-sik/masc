@@ -42,6 +42,7 @@ export class Receiver {
     this.history=history
     this.running=false
     this.generation=0
+    this.request=0
     this.sequence=0
     this.reports=new Map()
     this.visible=false
@@ -69,6 +70,7 @@ export class Receiver {
     },{threshold:[0,.5]})
     document.addEventListener('visibilitychange',()=>{
       if (!this.running) return
+      if (this.current && !this.valid()) { this.restart(); return }
       // Do not reset a voice, a cued video, or the user's audio context on tab changes.
       // Only a foreground player can start or continue a YouTube video.
       if (document.hidden) {
@@ -84,12 +86,14 @@ export class Receiver {
     })
     window.addEventListener('pagehide',()=>this.stop())
     $('resume').addEventListener('click',()=>{
+      if (this.current && !this.valid()) { this.restart(); return }
       this.context?.resume().catch(()=>{})
       if (this.ready && this.current?.kind==='song') this.manual()
       else this.restart()
     })
   }
   manual() {
+    if (!this.valid()) { this.restart(); return }
     this.context?.resume().catch(()=>{})
     const p=this.player
     if (!(this.ready && p && this.current?.kind==='song')) { this.restart(); return }
@@ -162,6 +166,7 @@ export class Receiver {
   clear() {
     ++this.sequence
     clearTimeout(this.expiry)
+    this.deadline=null
     clearInterval(this.progress)
     clearTimeout(this.guard)
     this.voice?.abort()
@@ -186,30 +191,68 @@ export class Receiver {
     tell(message)
     $('resume').hidden=false
   }
+  valid() {
+    return this.running && !!this.current && seconds()<this.deadline
+  }
   active(n) {
-    return n===this.sequence && this.running && (this.current?.kind==='voice' || !document.hidden) && seconds()<this.end
+    return n===this.sequence && this.valid() && (this.current.kind==='voice' || !document.hidden)
+  }
+  limitVoice() {
+    // Web Audio enforces this even if the background tab's JS timers are
+    // throttled. A later stop() moves the prior deadline on the same source.
+    if (this.source) this.source.stop(this.context.currentTime+Math.max(0,this.deadline-seconds()))
+  }
+  renew(deadline) {
+    if (deadline===this.deadline) return
+    this.deadline=deadline
+    this.limitVoice()
+    clearTimeout(this.expiry)
+    const cue=this.sequence
+    this.expiry=setTimeout(()=>{
+      if (cue!==this.sequence || deadline!==this.deadline) return
+      this.restart()
+      tell('방송 시각을 다시 확인하고 있습니다.')
+    },Math.ceil((deadline-seconds())*1000))
   }
   async poll(gen) {
-    if (gen!==this.generation) return
+    if (gen!==this.generation || !this.running) return
+    const request=++this.request
+    const latest=()=>gen===this.generation && request===this.request && this.running
     let ms=1100
     try {
       const sent=seconds()
       const air=await this.access('/on-air')
-      if (gen!==this.generation) return
+      if (!latest()) return
       if (air.mode==='off') { this.stop(); return }
       if (!['song','voice'].includes(air.kind)) {
         if (this.current) this.clear()
         $('cue').textContent=air.kind==='unbooked' ? '진행자 섭외 중' : 'DJ 연결 중'
         tell('새 멘트가 도착하면 실시간으로 들려 드립니다.')
         ms=600
-      } else if (air.id!==this.current?.id || air.kind!==this.current?.kind) {
-        this.clear()
-        const transit=(seconds()-sent)/2
-        if (air.until-air.now<=transit) { ms=120; return }
-        this.current=air
-        this.end=seconds()+air.until-air.now-transit
-        this.length=air.until-air.started
-        this.expiry=setTimeout(()=>this.restart(),(this.end-seconds())*1000)
+        return
+      }
+
+      // Only the studio can renew a cue. Use the request start as a
+      // conservative bound on the time left when the reply arrives.
+      const same=this.valid() && air.id===this.current.id && air.kind===this.current.kind
+      if (!same) this.clear()
+      if (![air.now,air.started,air.until,air.valid_until].every(Number.isFinite)) {
+        if (!same) tell('방송 시각을 다시 확인하고 있습니다.')
+        return
+      }
+      const received=seconds()
+      let deadline=sent+(Math.min(air.valid_until,air.until)-air.now)
+      if (same && air.valid_until===this.current.valid_until) deadline=Math.min(deadline,this.deadline)
+      if (deadline<=received) {
+        if (same) this.clear()
+        ms=120
+        return
+      }
+      this.end=received+(air.until-air.now)-(received-sent)/2
+      this.length=air.until-air.started
+      this.renew(deadline)
+      this.current=air
+      if (!same) {
         this.progress=setInterval(()=>this.meter(),250)
         this.meter()
         $('words').textContent=air.words
@@ -219,8 +262,6 @@ export class Receiver {
           else tell('화면으로 돌아오면 음악에 합류합니다.')
         } else this.speech(n,air)
       } else if (this.active(this.sequence)) {
-        this.end=seconds()+air.until-air.now-(seconds()-sent)/2
-        if (this.end<=seconds()) { this.clear(); return }
         if (air.kind==='voice' && this.retryVoice) this.speech(this.sequence,air)
         if (air.kind==='song') {
           if (!this.player && !this.loadingVideo) this.music(this.sequence,air)
@@ -237,9 +278,9 @@ export class Receiver {
         }
       }
     } catch {
-      if (gen===this.generation && !this.current) tell('방송 시각을 다시 확인하고 있습니다.')
+      if (latest() && !this.current) tell('방송 시각을 다시 확인하고 있습니다.')
     } finally {
-      if (gen===this.generation && this.running) this.timer=setTimeout(()=>this.poll(gen),ms)
+      if (latest()) this.timer=setTimeout(()=>this.poll(gen),ms)
     }
   }
   elapsed() { return Math.max(0,this.length-this.end+seconds()) }
@@ -249,7 +290,8 @@ export class Receiver {
     $('elapsed').textContent=duration(value)+' / '+duration(this.length)
   }
   async speech(n,air) {
-    $('cue').textContent='DJ  '+air.host+' · 지금 이야기'
+    $('cue').textContent=air.interval ? (air.interval==='music' ? '방송국 자작곡 · '+air.title : '방송국 안내')
+      : 'DJ  '+air.host+' · 지금 이야기'
     this.retryVoice=false
     const request=this.voice=new AbortController()
     const timeout=setTimeout(()=>request.abort(),7500)
@@ -268,6 +310,7 @@ export class Receiver {
       source.connect(this.context.destination)
       source.start(0,offset)
       this.source=source
+      this.limitVoice()
       $('resume').hidden=true
       tell('')
     } catch {
@@ -389,7 +432,7 @@ export class Receiver {
         playerVars:{origin:location.origin,playsinline:1,controls:1,start:Math.floor(this.elapsed())},
         events:{
           onReady: e=>{
-            if (n!==this.sequence) return
+            if (n!==this.sequence || !this.valid()) return
             this.ready=true
             $('hear').disabled=false
             $('sound').textContent='소리가 안 들리세요?'
@@ -406,8 +449,8 @@ export class Receiver {
           },
           onStateChange:e=>{
             if (n!==this.sequence) return
-            if (document.hidden && e.data===YT.PlayerState.PLAYING) {
-              this.returning=true
+            if (e.data===YT.PlayerState.PLAYING && !this.active(n)) {
+              this.returning=document.hidden
               e.target.pauseVideo()
             }
             if (!this.active(n)) return

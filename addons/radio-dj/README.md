@@ -75,6 +75,9 @@ ElevenLabs에서 목소리의 **Voice ID**를 복사하고 TTS 권한이 있는 
 
 ### MASC 런타임 방송 음성
 
+[Radio DJ 목소리와 청취자 전사 설정](voice-options.md)에서 공급자 선택, 로컬 MLX Audio 예시,
+화자별 합성과 방송 전 확인 방법을 볼 수 있습니다.
+
 `voice-render`를 지원하는 MASC 서버를 실행하고, 같은 버전의 실행 파일을 설치 옵션 `--runtime-tts "$(command -v masc)"`로 지정합니다. 서버가 워크스페이스의 `[voice.tts]`에 연결된 HTTP TTS로 합성하고 애드온에 오디오를 보냅니다. OpenAI 호환 TTS와 ElevenLabs에서 Keeper별 목소리 설정을 사용합니다.
 
 런타임 HTTP TTS를 직접 운영한다면 합성 결과를 **MP3**로 인코딩하세요. 성공 응답은 HTTP 2xx이고 본문은 100바이트를 넘어야 합니다. `Content-Type`은 `audio/mpeg` 등 `audio/*` 또는 `application/octet-stream`으로 보내세요.

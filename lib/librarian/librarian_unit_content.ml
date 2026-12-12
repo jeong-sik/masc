@@ -251,6 +251,7 @@ let messages ~line ~session_dir ~first (slices : Keeper_turn_log.slice list) sta
     | [] -> Ok { entries = List.rev found; budget = left }
     | (_ : Keeper_turn_log.slice list) when spent left -> Ok { entries = List.rev found; budget = left }
     | ({ bundle; skip; take } : Keeper_turn_log.slice) :: rest ->
+      (* [past_messages] validated the full sequence before any read. *)
       let past = number + take in
       let low =
         match after with
@@ -259,7 +260,7 @@ let messages ~line ~session_dir ~first (slices : Keeper_turn_log.slice list) sta
       in
       if low >= past then walk past found left rest
       else (
-        let slice : Keeper_turn_log.slice = { bundle; skip = skip + low - number; take = past - low } in
+        let slice : Keeper_turn_log.slice = { bundle; skip = skip + (low - number); take = past - low } in
         match Objects.load_bundle ~read_object bundle with
         | Error (Object_missing (_ : Objects.digest)) -> walk past (Lacking (Bundle slice) :: found) left rest
         | Error
@@ -267,11 +268,12 @@ let messages ~line ~session_dir ~first (slices : Keeper_turn_log.slice list) sta
             | Bundle_invalid _ | Turn_mismatch _ | Message_invalid _ | Segment_invalid _
             | Header_object_invalid _ ) -> unreadable
         | Ok held ->
-          if List.length held < slice.skip + slice.take then unreadable
-          else (
+          (match Librarian_width_laws.checked_end (List.length held) slice.skip slice.take with
+           | None -> unreadable
+           | Some last ->
             let window =
               List.filteri
-                (fun index (_ : Agent_core.Types.message) -> index >= slice.skip && index < slice.skip + slice.take)
+                (fun index (_ : Agent_core.Types.message) -> index >= slice.skip && index < last)
                 held
             in
             let found, left, (_ : int) =
@@ -676,16 +678,23 @@ let resumed (name : Unit.item_name) =
   starts Unit.stores
 ;;
 
-let messages_in (slices : Keeper_turn_log.slice list) =
-  List.fold_left (fun count ({ take; _ } : Keeper_turn_log.slice) -> count + take) 0 slices
-;;
-
-(* A record that does not read the checkpoint is one whose slices take no
-   message (§5.3), so it numbers none. *)
-let messages_of (record : Unread.record) =
+(* Check all slice coordinates before the item budget or resume position
+   can hide a later invalid boundary. The first message of the next segment
+   is the checked exclusive end of this one. *)
+let past_messages ~line ~first (record : Unread.record) =
+  let rec advance cursor = function
+    | [] -> Ok cursor
+    | ({ skip; take; _ } : Keeper_turn_log.slice) :: rest ->
+      if skip < 0 || take <= 0 then Error (Unreadable { line })
+      else (
+        match Librarian_width_laws.checked_end max_int cursor take,
+              Librarian_width_laws.checked_end max_int skip take with
+        | Some next, Some _ -> advance next rest
+        | None, _ | Some _, None -> Error (Unreadable { line }))
+  in
   match checkpoint_slices record with
-  | Some slices -> messages_in slices
-  | None -> 0
+  | Some slices -> advance first slices
+  | None -> Ok first
 ;;
 
 (* Each store's [own] range starts where its [unattributed] range ends, and
@@ -750,18 +759,26 @@ let missing entries =
 ;;
 
 let read stores (span : Unread.span) ~take =
+  let first = span.from.closed_messages in
+  let* () =
+    match span.resume with
+    | Some name when name.at < 0 || name.at = max_int -> Error (Unreadable { line = span.line })
+    | Some _ | None ->
+      if first < 0 then Error (Unreadable { line = span.line }) else Ok ()
+  in
   let budget =
     match take with
     | Rest_of_unit -> Every
+    | First_items count when (count :> int) = max_int -> Every
     | First_items count -> Taking ((count :> int) + 1)
   in
-  let first = span.from.closed_messages in
   let seg_read ?keep ?preloaded_non_chat ~first seg starts budget =
     segment ?keep ?preloaded_non_chat stores ~line:span.line ~through:span.through ~first seg starts budget
   in
   match span.source with
   | Turn { turn; outcome; opened; unattributed; own } ->
-    let own_first = first + messages_of unattributed.record in
+    let* own_first = past_messages ~line:span.line ~first unattributed.record in
+    let* _ = past_messages ~line:span.line ~first:own_first own.record in
     let before_starts, own_starts =
       match span.resume with
       | None -> from_first, from_first
@@ -795,6 +812,7 @@ let read stores (span : Unread.span) ~take =
       ; ends
       }
   | Announced_reset { cause; segment = held } ->
+    let* _ = past_messages ~line:span.line ~first held.record in
     let starts =
       match span.resume with
       | None -> from_first

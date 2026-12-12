@@ -99,3 +99,10 @@ let next m =
            | [] -> All
            | e :: _ -> Units (limit e))
   | e :: _ -> Items (limit e)
+
+(** val checked_end : int -> int -> int -> int option **)
+
+let checked_end bound first count =
+  if (<=) first bound
+  then if (<=) count ((-) bound first) then Some ((+) first count) else None
+  else None

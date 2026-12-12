@@ -35,3 +35,5 @@ val committed : memory -> passed -> memory
 val limit : range -> int
 
 val next : memory -> width
+
+val checked_end : int -> int -> int -> int option

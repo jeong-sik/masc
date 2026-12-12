@@ -825,3 +825,47 @@ Proof.
   - destruct B as [L R]; [intro E; rewrite E in K; contradiction|].
     split; [exact L|apply (proj1 (@inside_interval _ _ e I R K))].
 Qed.
+
+(** A log slice is a half-open interval. Decide fit before computing
+    the exclusive end. This is also safe at the OCaml machine limit. *)
+Definition checked_end bound first count :=
+  if first <=? bound then
+    if count <=? bound - first then Some (first + count) else None
+  else None.
+
+Theorem checked_end_exact bound first count past :
+  checked_end bound first count = Some past <->
+  past = first + count /\ past <= bound.
+Proof.
+  unfold checked_end. destruct (first <=? bound) eqn:F.
+  - apply Nat.leb_le in F. destruct (count <=? bound - first) eqn:C.
+    + apply Nat.leb_le in C. split; [intro H; inversion H; lia|intros [-> _]; auto].
+    + apply Nat.leb_gt in C. split; [discriminate|lia].
+  - apply Nat.leb_gt in F. split; [discriminate|lia].
+Qed.
+
+Theorem cannot_wrap bound first count :
+  checked_end bound first count = None <-> bound < first + count.
+Proof.
+  destruct (checked_end bound first count) eqn:E.
+  - apply checked_end_exact in E. split; [discriminate|lia].
+  - split; [intros _|auto].
+    destruct (le_dec (first + count) bound) as [L|L]; [|lia].
+    pose proof (proj2 (checked_end_exact bound first count (first + count))
+                  (conj eq_refl L)). congruence.
+Qed.
+
+Theorem resumed_slice bound first skip take low past last :
+  checked_end bound first take = Some past ->
+  checked_end bound skip take = Some last ->
+  first <= low < past ->
+  skip <= skip + (low - first) <= bound /\
+  checked_end bound (skip + (low - first)) (past - low) = Some last.
+Proof.
+  rewrite !checked_end_exact. lia.
+Qed.
+
+Theorem checked_successor bound first count past index :
+  checked_end bound first count = Some past ->
+  first <= index < past -> index + 1 <= bound.
+Proof. rewrite checked_end_exact. lia. Qed.

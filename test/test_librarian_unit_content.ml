@@ -760,6 +760,62 @@ let test_width_after_store_loss () =
   | One_item -> fail "the second span still holds work"
 ;;
 
+let with_checkpoint f () =
+  with_empty_stores
+  @@ fun _base _session session_dir stores ->
+  let bundle = stored_bundle ~session_dir [ message ~role:User "included" ] in
+  let reset first slices =
+    let part =
+      span (Announced_reset { cause = Recovered; segment = segment ~record:(checkpoint slices) () })
+    in
+    { part with from = { part.from with closed_messages = first } }
+  in
+  let rejects part =
+    match Content.read stores part ~take:Rest_of_unit with
+    | Error (Unreadable { line }) -> check int "fault line" part.line line
+    | Error (Unread { detail }) -> fail detail
+    | Ok _ -> fail "an unrepresentable coordinate became a successful read"
+  in
+  f stores reset bundle rejects
+;;
+
+let test_coordinate_limit =
+  with_checkpoint (fun stores reset bundle rejects ->
+    let piece = slice bundle 0 1 in
+    let valid = reset (max_int - 1) [ piece ] in
+    (match Content.read stores valid ~take:Rest_of_unit with
+     | Ok { unit = { kind = Reset { items = [ item ]; _ }; _ }; ends = Whole } ->
+       check int "last representable message" (max_int - 1) item.name.at
+     | _ -> fail "a representable exclusive end must be accepted");
+    rejects (reset (max_int - 1) [ piece; piece; piece ]))
+;;
+
+let test_bundle_interval =
+  with_checkpoint (fun _ reset bundle rejects ->
+    rejects (reset 0 [ slice bundle max_int 1 ]))
+;;
+
+let test_across_segments =
+  with_checkpoint (fun _ _ bundle rejects ->
+    let record = checkpoint [ slice bundle 0 1 ] in
+    let opened : Read_unit.opened_line =
+      Opened_read { runtime = "glm-main"; task = No_task; stimuli = [] }
+    in
+    let part =
+      span (Turn
+         { turn = 1; outcome = Completed; opened
+         ; unattributed = segment ~record ()
+         ; own = segment ~record () })
+    in
+    rejects { part with from = { part.from with closed_messages = max_int - 1 } })
+;;
+
+let test_resume_limit store =
+  with_checkpoint (fun _ reset bundle rejects ->
+    let part = reset 0 [ slice bundle 0 1 ] in
+    rejects { part with resume = Some { store; at = max_int } })
+;;
+
 let () =
   run "librarian_unit_content"
     [ ( "content"
@@ -774,6 +830,11 @@ let () =
         ; test_case "layer-2 dedup invariant under First_items and resume" `Quick
             test_layer2_dedup_invariant_under_first_items_and_resume
         ; test_case "width after store loss" `Quick test_width_after_store_loss
+        ; test_case "exclusive checkpoint end" `Quick test_coordinate_limit
+        ; test_case "bundle interval" `Quick test_bundle_interval
+        ; test_case "coordinate across two segments" `Quick test_across_segments
+        ; test_case "checkpoint resume" `Quick (test_resume_limit Agent_core)
+        ; test_case "external resume" `Quick (test_resume_limit External)
         ] )
     ]
 ;;

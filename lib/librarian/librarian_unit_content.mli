@@ -52,7 +52,9 @@ type read_error =
   | Unreadable of { line : int }
   (** A bundle the unit at [line] names is there and does not read: it
       cannot be read now, it does not match its digest or does not decode, or
-      it holds fewer messages than a slice takes. A question reads it as
+      it holds fewer messages than a slice takes. An unrepresentable
+      slice, cumulative message position or resume offset also stops the
+      read before the question can advance. A question reads it as
       {!Librarian_unit.Content_unreadable}. *)
   | Unread of { detail : string }
   (** A byte file or the external store could not be read, or it changed

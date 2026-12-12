@@ -387,7 +387,7 @@ S3f 로더 규칙 셋을 더한다. 앞의 둘은 위 표의 `Full_required` 가
 
 S3d 는 여덟 PR 로 나눈다. 턴이 전체를 읽는 동안 S3d4 와 S3d8 말고는 동작이 같다. `first_message` 는 0 이고, `Full` 에서는 `Full_required` 가 나지 않는다.
 
-- S3d4 는 앞부분 검사를 저장된 바이트로 바꾼다. 인코딩이 바뀐 업그레이드를 걸친 입력 대기가 한 번 `Source_changed` 로 끝날 수 있다.
+- S3d4 는 앞부분 검사를 저장된 바이트의 chain 으로 바꾼다. retained head 는 이 빌드의 인코딩으로 쓰이고 canonical 은 읽은 바이트를 그대로 둔다. 그래서 두 chain 이 어긋나고 증명이 저장 바이트에 대한 것이면, source 의 앞 메시지를 이 빌드로 인코딩한 chain 이 정한다(`confirm_proof` 와 같은 규칙). 꼬리의 base 앞은 인코딩할 메시지가 없어 저장 chain 만 정한다.
 - S3d8 은 ACP 해시를 바꾼다. ACP Keeper 마다 vendor 세션이 한 번 새로 열린다.
 
 | 단계 | 하는 일 |
@@ -395,7 +395,7 @@ S3d 는 여덟 PR 로 나눈다. 턴이 전체를 읽는 동안 S3d4 와 S3d8 �
 | S3d1 | `Keeper_turn_history` 와 저장 함수. 턴 writer 가 history 로 저장한다. working context 가 `first_message` 를 들고, manifest·Session·memory 상태는 `first_message + 길이`, post-turn 은 디스크 head 에서 센다 |
 | S3d2 | `first_message` 를 forecast `read_range` 와 요청 `openings` 로 넘긴다. driver, try_provider, official host(Codex, Claude Code), ACP 가 받는다. ACP 는 Start 목록이 canonical handoff 이면 0, 턴 자기 목록(handoff 가 비었거나 못 읽은 경우 포함)이면 턴의 번호다. 단독 forecast 는 전체를 읽으니 0 이다 |
 | S3d3 | 두 PR 이다. S3d3a: 저장 결과가 head 바이트와 전체 이력의 digest 를 각각 든다(꼬리 저장도 같다). `saved_tool_boundary_is_current` 는 잠금 아래 head 바이트가 그대로면 메시지 디코드를 건너뛴다. 배치가 바뀌면 이력을 검증한 뒤 content digest 가 같을 때만 허용한다. S3d3b: `exact_reference` 와 꼬리 retain 은 턴 자기 증명으로만 만든다 |
-| S3d4 | agent_core `chain_at`·`head_chain`. 입력 producer 와 direct continuation 의 앞부분 검사를 chain 으로. 지금 걸리는 매 턴 전체 decode 가 여기서 사라진다 |
+| S3d4 | 두 PR 이다. S3d4a: agent_core `chain_at`·`head_chain`. 증명이 head 의 history 를 들어 base 앞 위치도 segment 와 bundle 하나로 chain 을 낸다. 입력 producer 는 retained head 만 읽고(`load_retained_head`) 턴 history 가 그 chain 으로 시작하는지 본다(`Keeper_turn_history.begins_with`). 지금 걸리는 매 턴 전체 decode 가 여기서 사라진다. S3d4b: direct continuation 과 입력 대기 응답의 앞부분 검사를 chain 으로 |
 | S3d5 | `Full_required` 처리(턴 시작 전체 로드). bridge, hydrate, admission 을 꼬리로. base 앞 열린 묶음을 막는 방법을 정한다 |
 | S3d6 | `full_view`. compaction 생산자가 그것과 메시지 번호 eviction 을 받는다 |
 | S3d7 | `persist_pre_tool_rejects` 꼬리 저장. 이미지 판단, identity tool, memory 검색이 history 를 받는다 |

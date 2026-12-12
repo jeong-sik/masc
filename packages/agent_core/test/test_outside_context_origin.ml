@@ -585,6 +585,102 @@ let test_anthropic_multi_round_signed_thinking_with_outside_context () =
     models
 ;;
 
+let test_archived_prefix_with_fresh_context () =
+  let open Yojson.Safe.Util in
+  let summary = message ~origin:Outside_context User [ Text "Compaction summary" ] in
+  let marked value = { summary with metadata = [ "masc.compaction_anchor.v2", value ] } in
+  let anchor = marked (`Bool true) in
+  let working = message ~origin:Agent_instruction User [ Text "Working state" ] in
+  let reply = message Assistant [ Text "Earlier reply" ] in
+  let fresh = message ~origin:System_context User [ Text "Current state" ] in
+  let history first = [ working; first; caller; reply; outside; fresh ] in
+  let anthropic ?(enabled = true) messages =
+    let config =
+      Provider_config.make
+        ~kind:Anthropic
+        ~model_id:"claude-sonnet-4-6"
+        ~base_url:"https://api.anthropic.com"
+        ~system_prompt:"Static host"
+        ~cache_system_prompt:enabled
+        ~cache_extended_ttl:true
+        ~max_tokens:128
+        ()
+    in
+    Backend_anthropic.build_request ~config ~messages () |> Yojson.Safe.from_string
+  in
+  let responses messages =
+    let config =
+      Provider_config.make
+        ~kind:OpenAI_compat
+        ~provider_id:"openai-responses"
+        ~model_id:"gpt-5.6-sol"
+        ~base_url:"https://api.openai.com"
+        ~request_path:"/v1/responses"
+        ~system_prompt:"Static host"
+        ~cache_system_prompt:true
+        ()
+    in
+    Backend_openai_responses.build_request ~config ~messages () |> Yojson.Safe.from_string
+  in
+  let markers field marker body =
+    body |> member field |> to_list
+    |> List.mapi (fun i item ->
+      let key =
+        if member "type" item = `String "function_call_output" then "output" else "content"
+      in
+      match member key item with
+      | `List parts ->
+        List.filter_map
+          (fun part -> match member marker part with `Null -> None | value -> Some (i, value))
+          parts
+      | _ -> [])
+    |> List.concat
+  in
+  let check = Alcotest.(check bool) in
+  let check_anthropic index messages =
+    let body = anthropic messages in
+    check "no automatic writes on the fresh tail" true (member "cache_control" body = `Null);
+    let marks = markers "messages" "cache_control" body in
+    Alcotest.(check (list (pair int string)))
+      "last stable message only, with the configured lifetime"
+      [ index, "1h" ]
+      (List.map (fun (i, cc) -> i, member "ttl" cc |> to_string) marks)
+  in
+  check_anthropic 3 (history anchor);
+  check_anthropic 0 [ anchor; outside; fresh ];
+  let call =
+    message Assistant [ ToolUse { id = "t"; name = "read"; input = `Assoc [] } ]
+  in
+  let result =
+    message Tool
+      [ ToolResult
+          { tool_use_id = "t"; content = "ok"; outcome = Tool_succeeded
+          ; json = None; content_blocks = None }
+      ]
+  in
+  let tool_history = [ anchor; caller; call; result; fresh ] in
+  check_anthropic 3 tool_history;
+  Alcotest.(check (list int)) "Responses marks the function output only" [ 4 ]
+    (List.map fst (markers "input" "prompt_cache_breakpoint" (responses tool_history)));
+  let body = responses (history anchor) in
+  check "explicit Responses mode" true
+    (body |> member "prompt_cache_options" |> member "mode" = `String "explicit");
+  (* Developer instructions lead the input. Assistant output cannot be marked. *)
+  Alcotest.(check (list int)) "last eligible input before fresh context" [ 3 ]
+    (List.map fst (markers "input" "prompt_cache_breakpoint" body));
+  List.iter
+    (fun messages ->
+       check "keep automatic mode" true (member "cache_control" (anthropic messages) <> `Null);
+       check "no explicit Responses marker" true
+         (member "prompt_cache_options" (responses messages) = `Null))
+    [ history summary; history (marked (`Bool false)); history (marked (`String "true"))
+    ; history { anchor with origin = System_context }; [ caller; anchor ]
+    ];
+  let disabled = anthropic ~enabled:false (history anchor) in
+  check "cache disabled" true
+    (member "cache_control" disabled = `Null && markers "messages" "cache_control" disabled = [])
+;;
+
 let test_pre_volatile_tail_breakpoint_with_prefix_compaction_anchor () =
   let compaction_anchor : message =
     { role = User
@@ -639,7 +735,17 @@ let test_pre_volatile_tail_breakpoint_with_prefix_compaction_anchor () =
   Alcotest.(check (list int))
     "breakpoint stays on conv_assistant before trailing volatile carriers"
     [ 3 ]
-    marked_indices
+    marked_indices;
+  let fresh = message ~origin:System_context User [ Text "Fresh context" ] in
+  let after_cut =
+    Backend_openai_request.build_request
+      ~config:or_config ~messages:[ compaction_anchor; outside; fresh ] ()
+    |> Yojson.Safe.from_string
+  in
+  Alcotest.(check (list bool))
+    "OpenRouter marks the summary even when no conversation remains after it"
+    [ false; true; false; false ]
+    (after_cut |> member "messages" |> to_list |> List.map msg_has_cache_control)
 ;;
 
 let () =
@@ -671,6 +777,10 @@ let () =
             "pre-volatile-tail cache breakpoint stays active with prefix compaction anchor"
             `Quick
             test_pre_volatile_tail_breakpoint_with_prefix_compaction_anchor
+        ; Alcotest.test_case
+            "a typed archive summary preserves the stable prefix before fresh context"
+            `Quick
+            test_archived_prefix_with_fresh_context
         ; Alcotest.test_case
             "Anthropic SSE stream preserves wire-reported cache_write_lifetime"
             `Quick

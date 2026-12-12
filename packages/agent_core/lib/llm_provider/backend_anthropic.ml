@@ -1049,36 +1049,8 @@ let build_request_payload
     then `Assoc [ "type", `String "ephemeral"; "ttl", `String "1h" ]
     else `Assoc [ "type", `String "ephemeral" ]
   in
-  (* Mirror backend_openai_request.ml:258-284, 525-538: when the conversation
-     ends with a strictly trailing volatile suffix ([System_context] /
-     [Outside_context]) that does not appear earlier in the prefix, place an
-     explicit [cache_control] breakpoint on the last cacheable block of the
-     stable prefix and omit top-level [cache_control], so ephemeral tail blocks
-     do not trigger 1.25x/2.0x cache-write charges on every turn. Preserve
-     top-level automatic [cache_control] when no volatile tail exists or when
-     no eligible cacheable block exists in the prefix. *)
-  let is_trailing_volatile_origin = function
-    | System_context | Outside_context -> true
-    | Conversation
-    | Historical_system_context
-    | Recovery_instruction
-    | Tool_result_followup
-    | Agent_instruction -> false
-  in
-  let split_strictly_trailing_volatile (msgs : message list) =
-    let rec peel acc = function
-      | msg :: rest when is_trailing_volatile_origin msg.origin ->
-        peel (msg :: acc) rest
-      | rev_prefix -> List.rev rev_prefix, acc
-    in
-    let prefix, trailing = peel [] (List.rev msgs) in
-    match trailing with
-    | [] -> None
-    | _ :: _ ->
-      if List.exists (fun msg -> is_trailing_volatile_origin msg.origin) prefix
-      then None
-      else Some (prefix, trailing)
-  in
+  (* A compaction summary precedes retained history. Keep the cache marker
+     on that history even when a fresh turn context follows it. *)
   let attach_cache_control_to_block cc = function
     | `Assoc block_fields ->
       let cacheable =
@@ -1125,7 +1097,7 @@ let build_request_payload
     | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> None
   in
   let try_attach_pre_volatile_breakpoint cc ~messages ~msgs_json =
-    match split_strictly_trailing_volatile messages with
+    match Prompt_cache_boundary.split ~prior_outside:Only_anchors messages with
     | None -> None
     | Some (prefix_msgs, _trailing) ->
       let prefix_len = List.length prefix_msgs in

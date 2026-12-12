@@ -1,0 +1,20 @@
+(** Explicit cache markers before turn-local context. Splitting the list
+    never changes a message's role, authority or position. *)
+
+val compaction_anchor_marker_key : string
+val is_compaction_anchor : _ Types.message_with -> bool
+(** Only an [Outside_context] carrying the host's boolean marker is an
+    archive summary. Text resembling a summary is ordinary input. *)
+
+type prior_outside =
+  | Only_anchors
+  | Allow_history
+      (** Chat Completions also permits earlier outside text in history. *)
+
+val split :
+  prior_outside:prior_outside ->
+  'a Types.message_with list ->
+  ('a Types.message_with list * 'a Types.message_with list) option
+(** [Some (prefix, tail)] for a nonempty tail of fresh outside and System
+    context. [None] if the tail is absent or other fresh context interrupts
+    the prefix. The codec still checks which prefix blocks it can mark. *)

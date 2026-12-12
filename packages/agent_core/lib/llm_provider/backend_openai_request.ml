@@ -250,36 +250,6 @@ type pre_ext_breakpoint_mode =
   | Anthropic_cache_control of Yojson.Safe.t
   | Openai_explicit_breakpoint
 
-let is_trailing_volatile_origin = function
-  | System_context | Outside_context -> true
-  | Conversation
-  | Historical_system_context
-  | Recovery_instruction
-  | Tool_result_followup
-  | Agent_instruction -> false
-;;
-
-(* Split [messages] into [(prefix, trailing)] iff [messages] ends with a
-   non-empty contiguous suffix of trailing volatile context messages
-   ([System_context] | [Outside_context]) AND no [System_context] appears
-   anywhere in [prefix]. Prefix-stable [Outside_context] anchors (such as a
-   compaction anchor at index 0) stay in [prefix] so explicit cache breakpoints
-   remain active after compaction. *)
-let split_strictly_trailing_system_context (messages : message list) =
-  let rec peel_trailing acc = function
-    | msg :: rest when is_trailing_volatile_origin msg.origin ->
-      peel_trailing (msg :: acc) rest
-    | rev_prefix -> List.rev rev_prefix, acc
-  in
-  let prefix, trailing = peel_trailing [] (List.rev messages) in
-  match trailing with
-  | [] -> None
-  | _ :: _ ->
-    if List.exists (fun msg -> msg.origin = System_context) prefix
-    then None
-    else Some (prefix, trailing)
-;;
-
 let split_serialized_tail ~provider_messages ~suffix_json =
   let total_len = List.length provider_messages in
   let suffix_len = List.length suffix_json in
@@ -390,7 +360,7 @@ let attach_breakpoint_to_prefix mode prefix_json =
 ;;
 
 let try_attach_pre_ext_breakpoint mode ~messages ~provider_messages ~serialize_suffix =
-  match split_strictly_trailing_system_context messages with
+  match Prompt_cache_boundary.split ~prior_outside:Allow_history messages with
   | None -> None
   | Some (_prefix_msgs, trailing_sys_ctx) ->
     (match serialize_suffix trailing_sys_ctx with

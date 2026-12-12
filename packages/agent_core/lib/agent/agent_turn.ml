@@ -195,21 +195,6 @@ let prepare_turn
     let tools_json, visible_tool_names =
       prepare_tools ~tools ~deferred_tools ~defer_loading ()
     in
-    let is_compaction_anchor_message (message : Llm_provider.Types.message) =
-      message.origin = Llm_provider.Types.Outside_context
-      && match List.assoc_opt "masc.compaction_anchor.v2" message.metadata with
-         | Some (`Bool true) -> true
-         | Some
-             ( `Bool false
-             | `Null
-             | `Int _
-             | `Intlit _
-             | `Float _
-             | `String _
-             | `Assoc _
-             | `List _ )
-         | None -> false
-    in
     (* Projections such as Gate replay may append [Recovery_instruction]
        evidence after the volatile carriers. Skip [Recovery_instruction]
        entries while peeling the post-conversation volatile carrier group, and
@@ -222,7 +207,7 @@ let prepare_turn
            | Llm_provider.Types.System_context ->
              peel (message :: acc) rest
            | Llm_provider.Types.Outside_context ->
-             if is_compaction_anchor_message message
+             if Llm_provider.Prompt_cache_boundary.is_compaction_anchor message
              then peel acc rest
              else peel (message :: acc) rest
            | Llm_provider.Types.Recovery_instruction ->

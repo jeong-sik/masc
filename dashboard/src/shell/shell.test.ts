@@ -402,6 +402,7 @@ describe('Proposal A+ Shell components', () => {
       ['provider quota', '/observability/quotas'],
       ['microphone', '/account/profile'],
       ['패치베이', '/lanes?view=patchbay'],
+      ['디스크', '/observability/sandboxes?section=storage'],
       ['설정 페일오버', '/settings?section=routing'],
     ] as const) {
       const result = search.search(term).find(match => match.item.destination === path)

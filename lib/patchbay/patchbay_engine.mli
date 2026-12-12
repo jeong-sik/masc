@@ -280,6 +280,7 @@ val empty_state : state
 
 type join_subject =
   | Referenced_subject of Patchbay_first_class.payload_ref_kind * string
+  | Output_revision of { output_id : string; revision_digest : string }
   | Named_subject of string
   | Event_occurrence of { event_id : string; subject_key : string }
 
@@ -292,9 +293,10 @@ val subject_pointer :
     typed work as the event the act answered. *)
 
 val join_subject : Patchbay_signal.trigger_envelope -> join_subject
-(** A Task or Goal keeps its own typed identity. Another fact takes the kind
-    of its {!subject_pointer}. A pulse with no business reference can fill
-    slots only while routing that occurrence. *)
+(** Tasks and Goals keep their business identity across revisions. An
+    Add-on output names a port, so only its specific revision and answers
+    carrying that same pointer can fill a round together. A pulse without
+    a reference can fill slots only while routing that occurrence. *)
 
 val active_joins : state -> (string * string * string * string list) list
 (** Patch, utility, subject label and arrived slots for each waiting subject. *)

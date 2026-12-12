@@ -105,8 +105,30 @@ and check_bytes s i non_ascii stop =
     else if non_ascii >= i then i else next_replacement ~replace_controls:true s non_ascii)
 ;;
 
+(* A truncated stream may end inside a code point. Test a suffix with
+   the same decoder first, before attempting bulk validation. At least one
+   of four consecutive byte positions in valid UTF-8 starts a scalar, even
+   when the suffix begins mid-character. Success here is only a hint. *)
+let rec clean_suffix s i =
+  let len = String.length s in
+  i < len - 4
+  && (next_replacement ~replace_controls:true s i = len || clean_suffix s (i + 1))
+;;
+
+(* On short non-ASCII strings the scalar decoder costs less than checking
+   a suffix and running two scans. 64 is a local crossover from a byte-length
+   sweep, with no effect on which bytes are admitted or replaced. *)
+let first_replacement s =
+  let len = String.length s in
+  if len < 8
+     || (Int64.logand (String.get_int64_ne s (len - 8)) 0x8080808080808080L <> 0L
+         && (len < 64 || not (clean_suffix s (len - 8))))
+  then next_replacement ~replace_controls:true s 0
+  else scan s 0 len
+;;
+
 let sanitize s =
-  let first = scan s 0 (String.length s) in
+  let first = first_replacement s in
   if first = String.length s then s else rewrite_from ~replace_controls:true s first
 ;;
 
@@ -242,7 +264,7 @@ let%test "byte scan preserves the scalar decoder's first repair at every offset"
       if first = String.length s then s else rewrite_from ~replace_controls:true s first
     in
     let actual = sanitize s in
-    scan s 0 (String.length s) = first
+    first_replacement s = first
     && String.equal actual expected
     && (first <> String.length s || actual == s)
   in
@@ -259,6 +281,9 @@ let%test "byte scan preserves the scalar decoder's first repair at every offset"
       && List.for_all (fun suffix -> check (prefix ^ suffix))
            [ "한글\t\n\r😀끝"; "\xE2\x82\000끝"; "한글\xFF\x7F"
            ; "\xF0\x9F\x98"; "\xED\xA0\x80\n"; "\xC0\x80x\x01" ]
+      && List.for_all
+           (fun suffix -> check (prefix ^ String.make 96 'x' ^ "한글" ^ suffix))
+           [ "😀😀끝"; "끝\xF0\x9F\x98"; "끝\xFF\n"; "\xC0\x80정상적인마지막" ]
       && position (i + 1))
   in
   position 0

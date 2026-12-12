@@ -2515,7 +2515,7 @@ let install () =
   if Atomic.compare_and_set installed false true then begin
     Patchbay_addon_host.install_terminal_receiver ~receive:receive_terminal ~forget:forget_terminal
       ~after_release:acknowledge_ready_terminal;
-    Patchbay_fusion_host.install_terminal_receiver ~receive:(receive_terminal ~subject_inputs:[]) ~forget:forget_terminal
+    Patchbay_fusion_host.install_terminal_receiver ~receive:receive_terminal ~forget:forget_terminal
       ~after_release:acknowledge_ready_terminal;
     Atomic.set Workspace_hooks.prepare_patchbay_task_source_fn prepare_patchbay_task_source;
     chain_atomic_hook Workspace_hooks.prepare_task_publication_fn chain_task_publication;

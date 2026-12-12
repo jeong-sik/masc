@@ -2,7 +2,8 @@
     once routing and all staged receiver ACKs are durable. [forget] is called
     only after the producer's own Emitted receipt is durable. *)
 val install_terminal_receiver :
-  receive:(config:Workspace.config -> Patchbay_signal.trigger_envelope -> (bool,string) result) ->
+  receive:(config:Workspace.config -> subject_inputs:Patchbay_frozen_input.t list ->
+           Patchbay_signal.trigger_envelope -> (bool,string) result) ->
   forget:(config:Workspace.config -> event_id:string -> (unit,string) result) ->
   after_release:(config:Workspace.config -> event_id:string -> (unit,string) result) -> unit
 

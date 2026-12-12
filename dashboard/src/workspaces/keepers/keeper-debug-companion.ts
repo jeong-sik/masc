@@ -80,6 +80,7 @@ import {
   computeTurnCacheHit,
   formatTurnCacheHitChipLabel,
   formatTurnCacheHitTooltip,
+  measuredCacheCounts,
   turnCacheHitPillTone,
 } from './turn-cache-hit'
 
@@ -105,30 +106,17 @@ export function computePromptCacheSegments(record: TurnRecordEntry | null): Prom
   }
   const cacheRead = record.cache_read_input_tokens ?? null
   const cacheCreate = record.cache_creation_input_tokens ?? null
-  const input = record.input_tokens ?? null
+  const counts = measuredCacheCounts(record)
   const output = record.output_tokens ?? null
   // Input usage can be divided into cache read, cache creation and uncached
   // tokens only when every operand was reported and the record is request scoped.
-  const uncachedInput = record.usage_scope === 'per_request'
-    && input !== null
-    && cacheRead !== null
-    && cacheCreate !== null
-    && input >= cacheRead + cacheCreate
-    ? input - cacheRead - cacheCreate
-    : null
-  const cacheHitPct = record.usage_scope === 'per_request'
-    && input !== null
-    && input > 0
-    && cacheRead !== null
-    && cacheCreate !== null
-    && input >= cacheRead + cacheCreate
-    ? Math.round((cacheRead / input) * 100)
-    : null
-  if (cacheRead !== null && cacheCreate !== null && uncachedInput !== null && output !== null) {
-    const total = cacheRead + cacheCreate + uncachedInput + output
-    return { cacheRead, cacheCreate, uncachedInput, output, total, cacheHitPct }
+  if (counts?.scope !== 'per_request' || counts.cacheCreate === null) {
+    return { cacheRead, cacheCreate, uncachedInput: null, output, total: null, cacheHitPct: null }
   }
-  return { cacheRead, cacheCreate, uncachedInput, output, total: null, cacheHitPct }
+  const uncachedInput = counts.inputTokens - counts.cacheRead - counts.cacheCreate
+  const parts = { cacheRead: counts.cacheRead, cacheCreate: counts.cacheCreate, uncachedInput, cacheHitPct: counts.hitPct }
+  if (output === null) return { ...parts, output, total: null }
+  return { ...parts, output, total: counts.inputTokens + output }
 }
 
 /**
@@ -1065,7 +1053,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                         <rect x=${segReadW + segCreateW} y="0" width=${segUncachedW} height="12" className="kp-seg-uncached" />
                         <rect x=${segReadW + segCreateW + segUncachedW} y="0" width=${segOutputW} height="12" className="kp-seg-output" />
                       </svg>`
-                        : html`<div className="kp-empty" role="status">4구간 막대에 필요한 요청별 사용량을 모두 보고하지 않았습니다.</div>`}
+                        : html`<div className="kp-empty" role="status">4구간 막대에는 한 요청에서 측정한 입력·출력과 캐시 읽기·쓰기 값이 모두 필요합니다.</div>`}
                       <div className="kp-grid-2">
                         <div className="kp-kv-box">
                           <span className="kp-kv-k">Cache Read</span>

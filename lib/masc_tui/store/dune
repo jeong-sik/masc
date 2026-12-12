@@ -13,7 +13,8 @@
   update_slash_chat
   update_reply_editor
   update_reply_keeper
-  update_reply_lifecycle)
+  update_reply_lifecycle
+  update_reply_runtime)
  (libraries
   masc.shared_types
   masc_tui_core

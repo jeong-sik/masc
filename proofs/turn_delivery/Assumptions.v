@@ -14,3 +14,17 @@ Print Assumptions completed_only.
 Print Assumptions prefix_exact.
 Print Assumptions no_fault_crossed.
 Print Assumptions all_successes.
+Print Assumptions exact_target.
+Print Assumptions accepted_tail.
+Print Assumptions writer_blocked.
+Print Assumptions gap_only_after_empty.
+Print Assumptions line_only_after_empty.
+Print Assumptions skip_only_rejected_line.
+Print Assumptions no_quiet_bad.
+Print Assumptions no_quiet_unknown.
+Print Assumptions confirmed_unchanged.
+Print Assumptions append_still_valid.
+Print Assumptions passed_line_confirmed.
+Print Assumptions trailing_fragment_is_not_a_row.
+Print Assumptions unchanged_last_line.
+Print Assumptions confirmed_window.

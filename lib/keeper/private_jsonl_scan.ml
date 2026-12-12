@@ -41,6 +41,18 @@ type from_error =
       }
   | Scan_failed of error
 
+let confirm_row_end path ~prefix ~at ~past ~matches =
+  match window ~prefix:(Some prefix) path ~from:at ~rows_per_read:1 with
+  | Error error -> Error error
+  | Ok (Fs_compat.Private_jsonl_window.Window_present
+          { from_starts_row = true; rows; window_end; rows_end; _ })
+    when Int.equal window_end past
+         && String.length rows > 0
+         && matches (String.sub rows 0 (String.length rows - 1)) ->
+    Ok rows_end
+  | Ok (Window_missing | Window_present _) -> Error Moved
+;;
+
 (* A whole-file scan never stops early, so its stop value has no case. *)
 type never = |
 

@@ -1,4 +1,8 @@
 
+module Nat :
+ sig
+ end
+
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
 val seek :
@@ -13,3 +17,41 @@ val read_through :
   ('a1 -> 'a2 option) -> ('a1 * 'a2) list -> 'a1 list -> ('a1 * 'a2) list
 
 val successful_after : ('a1 -> 'a2 option) -> 'a1 list -> ('a1 * 'a2) list
+
+type tail_read =
+| Ends_at of int
+| Rejected_at of int
+| Cannot_read
+| No_log
+
+type verdict =
+| Revalidate
+| Wrong_line
+| Repair
+| Retry
+
+val same_line : int -> int -> int -> bool
+
+val tail_check : int -> int -> tail_read -> verdict
+
+type ('m, 'd) stop =
+| Exhausted
+| Unknown of int * int * 'm * 'm
+| Bad of int * int * 'm * 'd
+
+type ('s, 'm, 'd) passage =
+| Finished
+| Question of 's list * 's * 's list
+| Record_gap of int * int * 'm * 'm
+| Require_operator of int * int * 'm * 'd
+
+val at_stop : ('a2, 'a3) stop -> ('a1, 'a2, 'a3) passage
+
+val dispatch :
+  ('a1 -> bool) -> 'a1 list -> ('a2, 'a3) stop -> ('a1, 'a2, 'a3) passage
+
+val retained : tail_read -> int -> bool
+
+val confirm : tail_read -> int -> bool -> bool -> bool
+
+val confirm_window : tail_read -> bool -> int option -> bool

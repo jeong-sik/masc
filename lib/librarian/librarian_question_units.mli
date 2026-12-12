@@ -12,8 +12,12 @@ type range =
   ; after : Librarian_unread.span list
   }
 
+(** The empty-prefix decision shared by the ask and line skip. *)
+type no_head =
+  (Keeper_turn_log.mark, Agent_core.Checkpoint_objects.digest) Librarian_delivery_laws.stop
+
 type units_error =
-  | No_head of Librarian_unread.stop
+  | No_head of no_head
   (** No unit before where reading stopped holds an item. *)
   | Turn_log_fault of Librarian_unit.input_fault
   | Turn_log_unread of { detail : string }
@@ -28,6 +32,28 @@ val units
   -> width:Librarian_width.width
   -> Librarian_log.line
   -> (range, units_error) result
+
+(** A specific unreadable row and the tail needed to get past it. *)
+type line
+
+type refusal =
+  | Wrong_line
+  | Writer_blocked
+  | Read_failed
+
+(** Check the operator's offset and the tail consulted by every append.
+    A row that blocks that writer must be repaired before reading can go on. *)
+val probe_line
+  :  turns_path:string
+  -> offset:int
+  -> Librarian_log.line
+  -> (line, refusal) result
+
+(** Check the log identity, the length needed for the tail decision and
+    the exact bytes at both row boundaries before recording a skip. *)
+val confirm_line
+  :  line
+  -> (Librarian_log.hole * Librarian_read_result.reach, refusal) result
 
 (** What one question is made of. *)
 type contents =

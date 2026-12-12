@@ -17,7 +17,7 @@ if not (HERE / "protocol.py").is_file():
     sys.path.extend((str(HERE.parent), str(HERE.parent / "radio-dj")))
 
 from booking import MANAGERS, Office, connect
-from exchange import handle
+from exchange import handle, workspace_root
 from inputs import fields
 from microphone import Microphone
 from patchbay_signal import deliver
@@ -280,13 +280,14 @@ async def refresh_panels(worker):
 
 
 async def serve(args):
+    workspace = workspace_root(args.base_path)
     guests = tomllib.loads((HERE / "presenters.toml").read_text())["presenters"]
     version = tomllib.loads((HERE / "lane.toml").read_text())["revision"]
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
     with contextlib.closing(connect(args.state_dir / "office.db")) as db:
         worker = Worker(Office(db, args.exchange, guests))
-        tasks = [asyncio.create_task(page(worker, args.base_path / ".masc", args.masc_port)),
+        tasks = [asyncio.create_task(page(worker, workspace, args.masc_port)),
                  asyncio.create_task(refresh_panels(worker))]
         try:
             await requests(worker, args.max_reply_bytes, NAME, version)

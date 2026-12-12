@@ -1,13 +1,16 @@
 """Use the real Lane frames, roles, offline state, timed prompts and confirmations."""
 
+import asyncio
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
 import sys
 import tempfile
 import tomllib
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -18,7 +21,7 @@ from booking import Office, connect
 from exchange import packet, publish, response_path
 from microphone import as_heard
 from radio_plan import identity, SLOT
-from worker import Worker
+from worker import Worker, serve
 
 START = 1797087600
 ACTOR = "radio-dj"
@@ -287,6 +290,59 @@ class LiveTests(unittest.TestCase):
         self.assertEqual((hook_root / "live-desk-radio-dj/signing").stat().st_ino, primary.st_ino)
         self.assertTrue((hook_root / "peer-guest/signing").is_file())
         self.assertTrue((hook_root / "agreements-radio-dj/signing").is_file())
+
+    def test_storage_volume_redirect_is_shared_by_installer_and_desk_only_at_root(self):
+        storage = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        storage.chmod(0o755)
+        config = storage / "config"
+        config.mkdir()
+        (self.base / ".masc").symlink_to(storage, target_is_directory=True)
+
+        def install(*flags, check=True):
+            args = [sys.executable, "-B", str(ROOT / "scripts/install-live-radio.py"), "--base-path", str(self.base),
+                    "--masc-port", "8935", "--exchange", str(self.folder), *flags]
+            return subprocess.run(args, env={"PATH": os.defpath, "HOME": str(self.base)}, umask=0o022,
+                                  capture_output=True, text=True, check=check)
+
+        preview = install()
+        install("--write")
+        files = [config / kind / "radio-live.toml" for kind in ("lane-addons", "patches")]
+        before = [path.read_text() for path in files]
+        manifest = Path(tomllib.loads(before[0])["manifest_path"])
+        self.assertTrue(manifest.is_relative_to(storage / "packages"))
+        self.assertIn(str(manifest), preview.stdout)
+        hooks = storage / "secrets/lane-webhooks/radio-live"
+        primary = hooks / "live-desk-radio-dj/signing"
+        original = primary.stat()
+        panel = self.base / "panel.toml"
+        panel.write_text('outlet="radio.example.org"\n[peers.guest]\ncredit="패널"\nindexes=[0]\n')
+        install("--peers", str(panel), "--provision-only")
+        self.assertTrue((hooks / "peer-guest/signing").is_file())
+        self.assertEqual(primary.stat().st_ino, original.st_ino)
+        self.assertEqual([path.read_text() for path in files], before)
+
+        async def desk():
+            state = self.base / "fresh"
+            state.mkdir()
+            args = SimpleNamespace(base_path=self.base, masc_port=8935, state_dir=state,
+                                   exchange=self.base / "fresh-exchange", max_reply_bytes=524288)
+            with (patch.object(asyncio.get_running_loop(), "add_signal_handler"),
+                  patch("worker.page") as page, patch("worker.requests")):
+                await serve(args)
+                self.assertEqual(page.call_args.args[1], storage)
+
+        asyncio.run(desk())
+        # A matching owner does not authorize a second redirect under .masc.
+        external = self.base / "other"
+        external.mkdir()
+        (storage / "secrets").rename(storage / "saved")
+        (storage / "secrets").symlink_to(external, target_is_directory=True)
+        for flag in ("--write", "--provision-only"):
+            self.assertNotEqual(install(flag, check=False).returncode, 0)
+        self.assertFalse(list(external.iterdir()))
+        self.assertEqual([path.read_text() for path in files], before)
+        storage.chmod(0o775)
+        self.assertNotEqual(install(check=False).returncode, 0)
 
     def test_install_without_importing_the_parent_repo(self):
         (self.base / ".masc/config").mkdir(parents=True)

@@ -18,7 +18,7 @@ sys.path[:0] = [str(HERE), str(DJ), str(ADDONS)]
 
 from booking import MANAGERS
 from peer import read_peers
-from exchange import directory, handle
+from exchange import directory, handle, workspace_root
 from patchbay_signal import signing_key
 from radio_plan import Plan, plain
 from worker import NAME, binding, ledger_binding
@@ -47,7 +47,10 @@ def routes(guests, peers=()):
 
 
 def prepare(base, port, exchange, *, source=HERE, panel=None):
-    workspace = base / ".masc"
+    return _prepare(base, workspace_root(base), port, exchange, source=source, panel=panel)
+
+
+def _prepare(base, workspace, port, exchange, *, source=HERE, panel=None):
     if not (workspace / "config").is_dir() or not 0 < port <= 65535:
         raise ValueError("Check the MASC workspace and port")
     folder = directory(exchange)
@@ -115,8 +118,9 @@ def provision(workspace, guests, peers=()):
 
 def install(args):
     base = args.base_path.resolve(strict=True)
-    guests, declaration, patch = prepare(base, args.masc_port, args.exchange.expanduser().absolute(), panel=args.peers)
-    workspace = base / ".masc"
+    workspace = workspace_root(base)
+    guests, declaration, patch = _prepare(base, workspace, args.masc_port,
+                                          args.exchange.expanduser().absolute(), panel=args.peers)
     config = base / Path(os.environ.get("MASC_CONFIG_DIR") or workspace / "config").expanduser()
     files = {config / kind / f"{NAME}.toml": body for kind, body in
              (("patches", patch), ("lane-addons", declaration))}

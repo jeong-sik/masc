@@ -14,6 +14,16 @@ BOOKINGS = "bookings.json"
 APPROVAL = "bookings-approval.json"
 
 
+def workspace_root(base):
+    # MASC may store .masc on another volume. Resolve only that boundary;
+    # webhook children are opened relative to this root with O_NOFOLLOW.
+    root = (base / ".masc").resolve(strict=True)
+    info = root.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ValueError("The MASC workspace must be an owner-controlled directory")
+    return root
+
+
 def directory(root):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)

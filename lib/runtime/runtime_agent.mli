@@ -604,6 +604,7 @@ val run_blocks :
   ?cooperative_yield_probe:cooperative_yield_probe ->
   ?allow_model_retry:(turn:int -> bool) ->
   ?model_retry_failover:Agent_core.Agent.Advanced.model_retry_failover ->
+  ?on_model_retry_attempt:(unit -> unit) ->
   ?input_metadata:Agent_core.Types.metadata ->
   execution_capture:execution_capture ->
   Agent_core.Types.content_block list ->

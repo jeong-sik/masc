@@ -421,6 +421,9 @@ val closing_at_input_limit :
 
 type try_provider_ctx =
   { runtime_id : string
+  ; request_runtime_id : unit -> string
+    (** The admitted model for per-request wire and response evidence.
+        [runtime_id] owns the whole invocation and its journal. *)
   ; input_runtime : Runtime_instance.t option
         (** Materialized dispatch's selected model/execution snapshot, carried
             unchanged to Runtime_agent preflight. [None] retains runtime-ID
@@ -523,6 +526,7 @@ type try_provider_ctx =
   ; checkpoint_progress : Keeper_checkpoint_progress.t
   ; saved_tool_boundary_is_current : (turn:int -> bool) option
   ; model_retry_failover : Agent_core.Agent.Advanced.model_retry_failover option
+  ; on_model_retry_attempt : unit -> unit
   ; context_injector : Agent_core.Hooks.context_injector option
   ; context : Agent_core.Context.t option
   ; enable_thinking : bool option

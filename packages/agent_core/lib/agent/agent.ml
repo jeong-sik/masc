@@ -146,6 +146,7 @@ let project_detailed_error result =
 let run_turn_core_detailed
       ?allow_model_retry
       ?model_retry_failover
+      ?on_model_retry_attempt
       ~sw
       ?clock
       ~api_strategy
@@ -180,6 +181,7 @@ let run_turn_core_detailed
            ~api_strategy:api_strat
            ?allow_model_retry
            ?model_retry_failover
+           ?on_model_retry_attempt
            ?raw_trace_run
            ?before_tool_execution
            ~on_provider_failure:(fun attribution -> provider_failure := attribution)
@@ -951,6 +953,7 @@ module Advanced = struct
   let run_loop_turns_detailed
         ?allow_model_retry
         ?model_retry_failover
+        ?on_model_retry_attempt
         ~sw
         ?clock
         ~api_strategy
@@ -980,6 +983,7 @@ module Advanced = struct
             ?before_tool_execution:release.before_tool_execution
             ?allow_model_retry:(if !tool_rounds > 0 then allow_model_retry else None)
             ?model_retry_failover
+            ?on_model_retry_attempt
             ~frontier
             agent
         with
@@ -1052,6 +1056,7 @@ module Advanced = struct
   let run_loop_detailed
         ?allow_model_retry
         ?model_retry_failover
+        ?on_model_retry_attempt
         ~sw
         ?clock
         ~api_strategy
@@ -1093,6 +1098,7 @@ module Advanced = struct
         ?raw_trace_run
         ?allow_model_retry
         ?model_retry_failover
+        ?on_model_retry_attempt
         ~on_tool_boundary
         agent
     in
@@ -1108,6 +1114,7 @@ module Advanced = struct
         ?(input_metadata = [])
         ?allow_model_retry
         ?model_retry_failover
+        ?on_model_retry_attempt
         ~api_strategy
         ~on_tool_boundary
         agent
@@ -1137,6 +1144,7 @@ module Advanced = struct
                ?execution_store
                ?allow_model_retry
                ?model_retry_failover
+               ?on_model_retry_attempt
                ~on_tool_boundary
                ~input_metadata
                agent
@@ -1152,6 +1160,7 @@ module Advanced = struct
         ?input_metadata
         ?allow_model_retry
         ?model_retry_failover
+        ?on_model_retry_attempt
         ~api_strategy
         ~on_tool_boundary
         agent
@@ -1166,6 +1175,7 @@ module Advanced = struct
       ?input_metadata
       ?allow_model_retry
       ?model_retry_failover
+      ?on_model_retry_attempt
       ~api_strategy
       ~on_tool_boundary
       agent

@@ -892,6 +892,14 @@ let read_runtime_usage_after_account_refusal runtime =
     ()
 ;;
 
+type 'candidate attempt_owner =
+  { attempted : 'candidate
+  ; attempt_runtime_id : string
+  ; attempt_quota_scope : Runtime_quota_window.scope option
+  ; attempt_candidate_backpressure : Runtime_candidate_backpressure.candidate option
+  ; started_at : float
+  }
+
 let attempt_runtime_candidates
     ?(pre_tool_rejects = ref [])
     ?(allow_retry = fun ~runtime_id:_ ~attempt:_ _error -> true)
@@ -1024,7 +1032,6 @@ let attempt_runtime_candidates
                  runtime_id)))
     | candidate :: rest -> attempt ~observed_overflow ~untried idx candidate rest
   and attempt ~observed_overflow ~untried idx candidate rest =
-    let is_last = rest = [] in
     (* A candidate inside a stated wait is not one the walk can go on to
        (K2): counted as remaining, it would make this attempt give up a busy
        account at once for a sibling the walk then does not call. *)
@@ -1040,28 +1047,45 @@ let attempt_runtime_candidates
         callable_rest
     in
     on_attempt_context ~has_remaining_candidates;
-    let untried =
+    let mark_attempted untried candidate =
       match untried, member_of candidate with
       | Untried_attempted, (Untried | Retry_of_tried | Failed_last)
       | No_untried_attempted, Untried -> Untried_attempted
       | No_untried_attempted, (Retry_of_tried | Failed_last) -> No_untried_attempted
     in
-    let attempt_runtime_id = runtime_id_of candidate in
-    (* Bind quota ownership to the exact candidate that will be dispatched.
-       [run_attempt] may span a runtime.toml reload; resolving the id after
-       the provider returns could then attribute the old credential's
-       response to the replacement catalog row. *)
-    let attempt_quota_scope = quota_scope_of candidate in
-    let attempt_candidate_backpressure = candidate_backpressure_of candidate in
+    (* One saved-tool round may open a second model on this lane attempt.
+       Capture each owner before its I/O, including across a catalog reload.
+       Offering the model or declining a replay does not open an attempt. *)
+    let open_attempt attempted =
+      let attempt_runtime_id = runtime_id_of attempted in
+      let attempt_quota_scope = quota_scope_of attempted in
+      let attempt_candidate_backpressure = candidate_backpressure_of attempted in
+      emit_runtime_manifest
+        ~status:"attempt"
+        ~decision:(runtime_attempt_decision ~idx ~runtime_id:attempt_runtime_id)
+        Keeper_runtime_manifest.Runtime_routed;
+      let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
+      { attempted; attempt_runtime_id; attempt_quota_scope; attempt_candidate_backpressure; started_at }
+    in
+    let original = open_attempt candidate in
+    let untried = mark_attempted untried candidate in
+    let retry = ref None in
+    let on_model_retry next = retry := Some (open_attempt next) in
+    let attempt = run_attempt ~on_model_retry ~idx ~runtime_id:original.attempt_runtime_id candidate in
+    let owner, untried, rest =
+      match !retry with
+      | None -> original, untried, rest
+      | Some owner ->
+        let remaining = List.filter (fun other ->
+          not (String.equal owner.attempt_runtime_id (runtime_id_of other))) rest in
+        owner, mark_attempted untried owner.attempted, remaining
+    in
+    let { attempted = candidate; attempt_runtime_id; attempt_quota_scope;
+          attempt_candidate_backpressure; started_at } = owner in
+    let is_last = rest = [] in
     let observe_standing observation =
       Runtime_candidate_standing.observe ~candidate:attempt_candidate_backpressure
         ~quota_scope:attempt_quota_scope observation in
-    emit_runtime_manifest
-      ~status:"attempt"
-      ~decision:(runtime_attempt_decision ~idx ~runtime_id:attempt_runtime_id)
-      Keeper_runtime_manifest.Runtime_routed;
-    let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
-    let attempt = run_attempt ~idx ~runtime_id:attempt_runtime_id candidate in
     let clear_answered_candidate_evidence () =
       observe_standing (Runtime_candidate_standing.Answered { started_at = Some started_at })
     in
@@ -1925,13 +1949,23 @@ let official_client_turn_start ~session_id ~read_boundary =
 
 (* Native recovery evidence can close the retry boundary, but cannot erase an
    effect already observed by the selected runtime adapter. *)
-let observe_native_attempt ?on_request_observation binding run ~idx ~runtime_id candidate =
+let observe_native_attempt ?on_request_observation binding run ~on_model_retry ~idx ~runtime_id candidate =
   let observed = ref false in
+  (* A single invocation journal includes all of its primary and retry
+     requests. Keep its original owner and attribute each wire observation
+     and ledger sample to the model active for that particular request. *)
+  let active = ref runtime_id in
+  let on_retry_runtime (runtime : Runtime_instance.t) =
+    active := runtime.id;
+    on_model_retry (Resolved_runtime runtime)
+  in
+  let active_id () = !active in
   let on_request_evidence = Option.map (fun observe evidence ->
     observed := true;
     observe {Request_observation.runtime_profile=runtime_id;attempt=idx;evidence})
     on_request_observation in
-  let result, checkpoint, effect_disposition, dispatch = run ?on_request_evidence ~idx ~runtime_id candidate in
+  let result, checkpoint, effect_disposition, dispatch =
+    run ?on_request_evidence ~on_retry_runtime ~active_id ~idx ~runtime_id candidate in
   if not !observed then Option.iter (fun observe ->
     let checkpoint_owner = match candidate with
       | Resolved_runtime runtime ->
@@ -2629,7 +2663,8 @@ let run_named
       | Missing_runtime runtime_id -> walk_member runtime_id)
     ~provider_answered:(fun (named : named_run_result) -> run_result_answered named.run_result)
     ~emit_runtime_manifest
-    ~run_attempt:(observe_native_attempt ?on_request_observation native_binding (fun ?on_request_evidence ~idx ~runtime_id:attempt_runtime_id candidate ->
+    ~run_attempt:(observe_native_attempt ?on_request_observation native_binding
+      (fun ?on_request_evidence ~on_retry_runtime ~active_id ~idx ~runtime_id:attempt_runtime_id candidate ->
       if not (List.exists (String.equal attempt_runtime_id) !attempted_runtime_ids)
       then attempted_runtime_ids := attempt_runtime_id :: !attempted_runtime_ids;
       let project_images =
@@ -3648,6 +3683,12 @@ let run_named
           in
           let selected_retry_runtime = ref None in
           let selected_retry_provider = ref None in
+          let pending = ref None in
+          let on_model_retry_attempt () =
+            Option.iter (fun (next : Runtime_instance.t) ->
+              attempted_runtime_ids := next.id :: !attempted_runtime_ids;
+              on_retry_runtime next) !pending
+          in
           let model_retry_failover : Agent_core.Agent.Advanced.model_retry_failover option =
             match saved_tool_boundary_is_current, provider_config_transform, output_contract with
             | Some _, None, Provider_default ->
@@ -3658,7 +3699,6 @@ let run_named
                 | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolReference _
                 | Image _ | Audio _ | Document _ -> false
               in
-              let pending = ref None in
               let next_provider ~(current : Llm_provider.Provider_config.t) ~messages ~tool_names =
                 if Option.is_some !pending
                    || not (List.for_all
@@ -3714,6 +3754,7 @@ let run_named
           in
           let try_provider_ctx : Keeper_turn_driver_try_provider.try_provider_ctx =
             { runtime_id = attempt_runtime_id
+            ; request_runtime_id = active_id
             ; input_runtime = Some runtime
             ; error_runtime_id
             ; turn_boundary = Eio.Lazy.force turn_boundary
@@ -3837,6 +3878,7 @@ let run_named
             ; checkpoint_progress
             ; saved_tool_boundary_is_current
             ; model_retry_failover
+            ; on_model_retry_attempt
             ; context_injector
             ; context
             ; enable_thinking = inference_policy.attempt_enable_thinking
@@ -3870,7 +3912,8 @@ let run_named
             ; on_request_wire_observation
             ; on_reply_request =
                 Option.map
-                  (fun observe -> observe ~runtime_id:attempt_runtime_id ~attempt:idx)
+                  (fun observe ~node_id ~provider_turn ~wire ->
+                    observe ~runtime_id:(active_id ()) ~attempt:idx ~node_id ~provider_turn ~wire)
                   on_reply_request
             ; on_model_input_window_observation
             ; on_response_observed_model_input
@@ -3985,7 +4028,9 @@ module For_testing = struct
   let apply_official_client_accept = apply_official_client_accept
 
 	  let attempt_inference_policy = attempt_inference_policy
-  let attempt_runtime_candidates = attempt_runtime_candidates
+  let attempt_runtime_candidates ~run_attempt =
+    attempt_runtime_candidates ~run_attempt:(fun ~on_model_retry:_ ~idx ~runtime_id candidate ->
+      run_attempt ~idx ~runtime_id candidate)
 
   let accept_no_progress_should_try_next =
     Keeper_turn_driver_try_runtime.accept_no_progress_should_try_next

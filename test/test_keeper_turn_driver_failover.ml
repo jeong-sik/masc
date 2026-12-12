@@ -3905,7 +3905,7 @@ let test_first_candidate_success_keeps_lane_attempt_index_zero () =
         ~runtime_id:"checkpoint_lane"
         ~runtime_id_of:(fun (runtime : Runtime_instance.t) -> runtime.id)
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-        ~run_attempt:(fun ~idx ~runtime_id:_ runtime ->
+        ~run_attempt:(fun ~idx ~runtime_id:_ (runtime : Runtime_instance.t) ->
           attempt_without_effect
             (Driver.For_testing.selected_runtime_result
                ~official_client_settlement:(native_settlement_fixture runtime.id)
@@ -9843,7 +9843,7 @@ let test_model_retry_requires_same_endpoint () =
   Alcotest.(check bool) "different request path" false
     (matches { current with request_path = "/v1/responses" })
 
-let test_model_retry_uses_eligible_runtime () =
+let test_model_retry_uses_eligible_runtime ~refuse_retry () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
@@ -9872,6 +9872,11 @@ data: [DONE]
   let handler _connection _request body =
     let body = Eio.Buf_read.(of_flow ~max_size:1_000_000 body |> take_all) in
     requests := body :: !requests;
+    if refuse_retry && List.length !requests = 4 then
+      Cohttp_eio.Server.respond_string ~status:`Too_many_requests
+        ~headers:(Cohttp.Header.of_list ["content-type", "application/json"; "retry-after", "137"])
+        ~body:{|{"error":{"type":"rate_limit_error","message":"throttled"}}|} ()
+    else
     let response =
       match List.length !requests with
       | (1 | 4) as index -> tool_round index
@@ -10025,6 +10030,10 @@ supports_tools = true
     Alcotest.(check bool) "credential admission unavailable" false
       (admitted { next with credential_admission = None } next_config);
     let session_id = "keeper-model-retry" in
+    let wire_owners = ref [] in
+    let failed_owners = ref [] in
+    let journal_owners = ref [] in
+    let response_owners = ref [] in
     let trace_id = Keeper_id.Trace_id.of_string session_id |> Result.get_ok in
     let turn_ref = Ids.Turn_ref.make ~trace_id:session_id ~absolute_turn:1 in
     let place : Masc.Keeper_turn_log_recorder.place =
@@ -10052,22 +10061,53 @@ supports_tools = true
             ~base_path:root ~media_store:(Core.History.Memory_store.create ())
             ~goal:"Read a value" ~system_prompt:"Use lookup to read values."
             ~agent_core_tools:[tool] ~on_event:(fun _ -> ())
+            ~on_runtime_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch:_ _ ->
+              failed_owners := runtime_id :: !failed_owners)
+            ~on_request_wire_observation:(fun ~runtime_id ~body_bytes:_ ~serialized:_ ~projected_messages:_ ->
+              wire_owners := runtime_id :: !wire_owners)
+            ~on_request_observation:(fun (observation : Request_observation.t) ->
+              journal_owners := observation.runtime_profile :: !journal_owners)
+            ~on_response_observed_model_input:(fun (observation : Turn_record.response_observed_model_input) ->
+              response_owners := observation.runtime_profile :: !response_owners)
             ~checkpoint_sink:(Checkpoints.sink checkpoints)
             ~checkpoint_progress:(Checkpoints.progress checkpoints)
             ~saved_tool_boundary_is_current:(Checkpoints.saved_tool_boundary_is_current checkpoints)
             ~sw ~net:env#net ())
     in
-    (match result with
-     | Error error -> Alcotest.fail (Core.Error.to_string error)
-     | Ok selected ->
-       Alcotest.(check string) "response attributed to the eligible runtime"
-         "primary.next_model" selected.selected_runtime_id);
-    Alcotest.(check int) "only the two distinct tool calls ran" 2 !tool_calls;
     let models = List.rev_map (fun body ->
       Yojson.Safe.from_string body |> Yojson.Safe.Util.member "model" |> Yojson.Safe.Util.to_string)
         !requests in
-    Alcotest.(check (list string)) "retry, eligible candidate, and next round"
-      ["test-model"; "test-model"; "test-model"; "test-next"; "test-next"] models))))
+    let sent = ["test-model"; "test-model"; "test-model"; "test-next"] in
+    let owners = [primary.id; primary.id; primary.id; next.id] in
+    Alcotest.(check (list string)) "invocation journal retains the original owner"
+      [primary.id] !journal_owners;
+    if refuse_retry then (
+      Alcotest.(check bool) "the final model refused the request" true (Result.is_error result);
+      Alcotest.(check (list string)) "no other replay after the saved tool" sent models;
+      Alcotest.(check int) "saved tool ran once" 1 !tool_calls;
+      Alcotest.(check (list string)) "wire owners" owners (List.rev !wire_owners);
+      Alcotest.(check (list string)) "refusal owner" [next.id] !failed_owners;
+      let wait runtime_id =
+        Option.bind (observed_candidate runtime_id) (fun observation ->
+          Option.bind observation.Runtime_candidate_backpressure.rate_limit
+            (fun (Runtime_candidate_backpressure.Unknown_scope_rate_limit { retry_after; _ }) ->
+              retry_after))
+      in
+      Alcotest.(check (option (float 0.))) "primary did not issue the 429" None (wait primary.id);
+      Alcotest.(check (option (float 0.))) "retry owns its stated wait" (Some 137.) (wait next.id))
+    else (
+      (match result with
+       | Error error -> Alcotest.fail (Core.Error.to_string error)
+       | Ok selected ->
+         Alcotest.(check string) "response attributed to the eligible runtime"
+           next.id selected.selected_runtime_id);
+      Alcotest.(check int) "only the two distinct tool calls ran" 2 !tool_calls;
+      Alcotest.(check (option string)) "last response belongs to the alternate"
+        (Some next.id) (List.nth_opt !response_owners 0);
+      Alcotest.(check (list string)) "retry, eligible candidate, and next round"
+        (sent @ ["test-next"]) models;
+      Alcotest.(check (list string)) "subsequent round stays on the selected model"
+        (owners @ [next.id]) (List.rev !wire_owners))))))
 ;;
 
 let () =
@@ -10076,7 +10116,9 @@ let () =
     [
       ( "model_retry"
       , [ Alcotest.test_case "eligible runtime serves the replay and next round" `Quick
-            test_model_retry_uses_eligible_runtime
+            (test_model_retry_uses_eligible_runtime ~refuse_retry:false)
+        ; Alcotest.test_case "refusing model retry owns the wait without replaying the tool" `Quick
+            (test_model_retry_uses_eligible_runtime ~refuse_retry:true)
         ; Alcotest.test_case "requires the same endpoint and protocol" `Quick
             test_model_retry_requires_same_endpoint ] );
       ( "runtime_lane_resolution"

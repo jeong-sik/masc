@@ -841,6 +841,14 @@ module For_testing : sig
     attempt_inference_policy
 
   val attempt_runtime_candidates :
+    run_attempt:
+      (idx:int ->
+      runtime_id:string ->
+      'candidate ->
+      ('result, Agent_core.Error.t) result
+      * Agent_core.Checkpoint.t option
+      * Keeper_provider_attempt_effect.t
+      * Keeper_attempt_dispatch.t) ->
     ?pre_tool_rejects:Keeper_official_client_host.rejected_tool_call list ref ->
     ?allow_retry:
       (runtime_id:string -> attempt:int -> Agent_core.Error.t -> bool) ->
@@ -873,14 +881,6 @@ module For_testing : sig
       ?decision:Yojson.Safe.t ->
       Keeper_runtime_manifest.event_kind ->
       unit) ->
-    run_attempt:
-      (idx:int ->
-      runtime_id:string ->
-      'candidate ->
-      ('result, Agent_core.Error.t) result
-      * Agent_core.Checkpoint.t option
-      * Keeper_provider_attempt_effect.t
-      * Keeper_attempt_dispatch.t) ->
     'candidate list ->
     ('result, Agent_core.Error.t) result
   (** [tool_results_saved] reads whether the attempt that just failed saved

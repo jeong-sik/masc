@@ -337,7 +337,8 @@ let test_agent_run_stream () =
   | Exit -> ()
 ;;
 
-let test_model_round_retry ?(partial = false) ?(failover = false) ~allowed () =
+let test_model_round_retry ?(partial = false) ?(failover = false)
+      ?(decline_alternate = false) ~allowed () =
   Eio_main.run @@ fun env ->
   try
     Eio.Switch.run @@ fun sw ->
@@ -413,6 +414,7 @@ data: [DONE]
     let agent = make_agent ~net:env#net ~tools:[tool] ~native_streaming:true ~project_input
         ~first_event_timeout_s:0.25 ~stream_idle_timeout_s:0.25 (Printf.sprintf "http://127.0.0.1:%d" port) in
     let selected = ref None in
+    let retry_attempts = ref 0 in
     let model_retry_failover : Agent.Advanced.model_retry_failover option =
       if failover then Some {
         active_provider = (fun () -> !selected);
@@ -431,27 +433,32 @@ data: [DONE]
     (match Agent.Advanced.run_blocks ~sw ~clock:env#clock ~execution_store
         ~api_strategy:(Agent.Stream { on_event; on_telemetry = None })
         ~on_tool_boundary:(fun _ -> Agent.Advanced.Continue)
-        ~allow_model_retry:(fun ~turn:_ -> incr approvals; allowed)
+        ~allow_model_retry:(fun ~turn:_ ->
+          incr approvals;
+          allowed && not (decline_alternate && !approvals = 2))
         ?model_retry_failover
+        ~on_model_retry_attempt:(fun () -> incr retry_attempts)
         agent [Types.Text "read the value"] with
-     | Ok (Agent.Advanced.Completed {response; _}) when allowed ->
+     | Ok (Agent.Advanced.Completed {response; _}) when allowed && not decline_alternate ->
        check string "final response" "recovered" (extract_text response)
      | Error (Error.Provider (Llm_provider.Error.Timeout
          {timeout_phase = Some (Stream_idle _); _})) when partial -> ()
      | Error (Error.Provider (Llm_provider.Error.Timeout
-         {timeout_phase = Some First_token; _})) when not allowed -> ()
+         {timeout_phase = Some First_token; _})) when not allowed || decline_alternate -> ()
      | Ok _ -> fail "unexpected completion"
      | Error error -> fail (Error.to_string error));
     check bool "partial text observed by stream consumer" partial !partial_seen;
-    check int "tool execution count" (if failover then 2 else 1) !executions;
+    let switched = failover && not decline_alternate in
+    check int "alternate attempts opened" (if switched then 1 else 0) !retry_attempts;
+    check bool "only a successful alternate stays selected" switched (Option.is_some !selected);
+    check int "tool execution count" (if switched then 2 else 1) !executions;
     check int "retry approval count" (if partial then 0 else if failover then 2 else 1) !approvals;
     (match List.rev !bodies with
-     | [_; failed; replay; fallback; _] when failover ->
+     | [_; failed; replay; fallback; _] when switched ->
        check string "first replay" failed replay;
        check string "fallback request" failed fallback;
        check (list string) "fallback endpoint" ["/v1/chat/completions"; "/v1/chat/completions";
-         "/v1/chat/completions"; "/fallback"; "/fallback"] (List.rev !paths);
-       check bool "fallback selected" true (Option.is_some !selected)
+         "/v1/chat/completions"; "/fallback"; "/fallback"] (List.rev !paths)
      | [_; failed; replay] when allowed ->
        check string "tool result request replayed byte for byte" failed replay
      | [_; _] when partial || not allowed -> ()
@@ -1212,6 +1219,8 @@ let () =
             (test_model_round_retry ~partial:true ~allowed:true)
         ; test_case "model round retry sends frozen input to next host candidate" `Quick
             (test_model_round_retry ~failover:true ~allowed:true)
+        ; test_case "declining an offered alternate opens no attempt" `Quick
+            (test_model_round_retry ~failover:true ~allowed:true ~decline_alternate:true)
         ; test_case
             "run_stream pre-dispatch serialization observer"
             `Quick

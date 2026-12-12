@@ -99,6 +99,7 @@ let stage_route
       ?before_provider_attempt
       ?retry_failed_attempt
       ?model_retry_failover
+      ?on_model_retry_attempt
       ~turn_config
       agent
       (prep : Agent_turn.turn_preparation)
@@ -113,7 +114,15 @@ let stage_route
     | None ->
       Pipeline_stage_route.provider_config_for_turn ?on_provider_failure ~turn_config agent
   in
-  let send provider_config prep api_strategy =
+  let send ?on_retry_attempt provider_config prep api_strategy =
+    let before_provider_attempt =
+      match on_retry_attempt with
+      | None -> before_provider_attempt
+      | Some opened ->
+        Some (fun binding ->
+          Pipeline_stage_route.admit_provider_attempt before_provider_attempt binding
+          |> Result.map opened)
+    in
     match api_strategy with
     | Sync ->
       Tracing.with_span
@@ -179,10 +188,10 @@ let stage_route
                ?before_provider_attempt
                ())
   in
-  let dispatch provider prep strategy =
+  let dispatch ?on_retry_attempt provider prep strategy =
     Llm_provider.Completion_outcome.map_result
       (Result.map (fun (response, sent) -> provider, response, sent))
-      (send provider prep strategy)
+      (send ?on_retry_attempt provider prep strategy)
   in
   match retry_failed_attempt, api_strategy with
     | Some retry_failed_attempt, Stream { on_event; on_telemetry }
@@ -218,7 +227,7 @@ let stage_route
               | Ok true ->
                 Eio.Switch.check sw;
                 let candidate = Llm_provider.Provider_config.freeze_for_request candidate in
-                let third = dispatch candidate fixed strategy in
+                let third = dispatch ?on_retry_attempt:on_model_retry_attempt candidate fixed strategy in
                 (match third.result with
                  | Ok _ -> policy.select_provider candidate
                  | Error _ -> ());
@@ -912,6 +921,7 @@ let run_new_turn
       ?before_tool_execution
       ?allow_model_retry
       ?model_retry_failover
+      ?on_model_retry_attempt
       ~turn
       agent
   =
@@ -977,6 +987,7 @@ let run_new_turn
           true
         else Ok false) allow_model_retry)
       ?model_retry_failover
+      ?on_model_retry_attempt
       ~turn_config
       agent
       prep
@@ -1043,6 +1054,7 @@ let run_turn
       ~on_reasoning_replay_exclusion
       ?allow_model_retry
       ?model_retry_failover
+      ?on_model_retry_attempt
       ?before_tool_execution
       ~frontier
       agent
@@ -1102,6 +1114,7 @@ let run_turn
         ?before_tool_execution
         ?allow_model_retry
         ?model_retry_failover
+        ?on_model_retry_attempt
         ~turn
         agent)
 ;;

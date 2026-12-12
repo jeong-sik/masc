@@ -158,6 +158,13 @@ let reaction snapshot ~keeper_name ~stimulus_id =
   owner, lookup snapshot ~keeper_name:owner ~stimulus_id
 ;;
 
+let reaction_for_wake snapshot wake =
+  match receipt_identity wake with
+  | None | Some (_, None) -> None
+  | Some (keeper_name, Some stimulus_id) ->
+    Some (snd (reaction snapshot ~keeper_name ~stimulus_id))
+;;
+
 let disposition snapshot ~keeper_name ~stimulus_id =
   match Occurrence_map.find_opt (keeper_name, stimulus_id) snapshot.disposition_by_occurrence with
   | Some result -> result

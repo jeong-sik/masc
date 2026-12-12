@@ -207,6 +207,19 @@ let test_schedule_workspace_read_h1_h2 () =
     let endpoint = "/api/v1/dashboard/scheduled-automation" in
     let query base root = "?expected_base_path=" ^ Uri.pct_encode base
       ^ "&expected_masc_root=" ^ Uri.pct_encode root in
+    let failures = endpoint ^ "/failures" in
+    pair_status "anonymous schedule failures" 401 (both gateway failures);
+    pair_status "foreign schedule failures" 409
+      (both gateway ~auth:admin (failures ^ query "/foreign-workspace" root));
+    let inbox = both gateway ~auth:admin (failures ^ query base_path root) in
+    pair_status "matching schedule failures" 200 inbox;
+    List.iter (fun reply ->
+      check (option string) "failure read attests its workspace"
+        (Some "matched-v1") (header "x-masc-workspace-read" reply);
+      check string "inbox schema" "masc.dashboard.schedule_failures.v1"
+        (field_string "schema" (json reply));
+      check_json "no failures in new workspace" (`List []) (member "requests" (json reply)))
+      [fst inbox; snd inbox];
     let matched = both gateway ~auth:admin (endpoint ^ query base_path root) in
     pair_status "matching schedule workspace" 200 matched;
     List.iter (fun reply ->

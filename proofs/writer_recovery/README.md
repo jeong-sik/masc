@@ -63,6 +63,41 @@ commit can run until recovery. A failed sync after a rename may leave
 the new bytes visible. The model separates this case from failure
 before the rename.
 
+## Confirmation and the caller
+
+`Composition.v` uses the verified append resolution in
+[Turn delivery](../turn_delivery/README.md), the Writer's mailbox in
+[Writer registry](../writer_registry/WriterRegistryLaws.v) and this ledger.
+
+- `receipt_iff` requires a complete synced candidate at the expected slot,
+  the previously held raw hash immediately before it, and a positive row
+  length. `same_size_swap` treats a journal with an unchanged end
+  separately. The original append cannot even cut a fragment. Decoding a
+  different row gives a conflict. Seeing a re-encoding of the same row
+  requires a fresh boot.
+- `adopt_uses_new_position` uses the external replacement's sequence,
+  basis and cursor after conflict. It requires a fresh inspection of
+  the bytes bound to the operator's digest, successful decoding, sync
+  and matching readback. `denied_adoption` covers the rejected request.
+  `Ledger.issue` alone describes possible writes with suitable inputs.
+  At the first observation of a readable replacement the model begins a
+  new logical segment containing the observed line. It draws no conclusion
+  about the older, externally supplied prefix.
+- `simultaneous` and `sync_to_caller` construct matching paths in
+  the mailbox and journal. `Call.joint` tracks a single invocation from
+  the held bytes and their end through interrupted I/O, re-confirmation
+  and the first reply. `first_reply` and `journaled_exactly_after_settle`
+  show that an exception before settlement can still give an unknown
+  result even for a durable row. A later notification failure cannot
+  change the answer. `out` is the state immediately after snapshot
+  publication. `handler_exit` also follows the handler to completion.
+  An ordinary exception leaves the Writer stopped with a raised error.
+  For a reserved exception it finishes shutdown. The caller might
+  already have seen its reply by the time these operations finish.
+  `boot_after_effect` shows how to recover without
+  reissuing the write. `unknown_has_two_histories` keeps both outcomes of
+  an unconfirmed I/O failure possible.
+
 ## Boundaries
 
 The trace uses arbitrary positions and byte identities. It assumes one

@@ -673,7 +673,15 @@ let test_a_replaced_predecessor_refuses_an_append () =
   let legacy = "  " ^ original in
   write_file (log_path place) legacy;
   let store = booted place in
-  append_raw (log_path place) "fragment";
+  let reformatted = " \t" ^ original ^ "fragment" in
+  write_file (log_path place) reformatted;
+  (match commit store ~at:202. write (plan store ~at:202. write) with
+   | Recovery_required (Append_unconfirmed Store_unwritable) -> ()
+   | _ -> fail "same decoded row, different bytes: require a fresh boot");
+  check string "no cut on re-encoding" reformatted (file_bytes (log_path place));
+  check string "no snapshot on re-encoding" snapshot (file_bytes (snapshot_path place));
+  write_file (log_path place) (legacy ^ "fragment");
+  let store = booted place in
   let _, line = committed store ~at:202. write in
   check string "verified exact old bytes before cutting the fragment"
     (legacy ^ encoded (Log.Committed line) ^ "\n") (file_bytes (log_path place))
@@ -1019,6 +1027,47 @@ let test_missing_while_live () =
   | _ -> fail "the absent journal has no position to continue"
 ;;
 
+let test_adopt_live_replacement () =
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let live = booted place in
+  let held = digest_of_file (snapshot_path place) in
+  let log = log_path place and fresh = Turn_log.Log_id.fresh () in
+  let old = file_bytes log in
+  let replacement = match Store.tail live with
+    | Started s -> Log.Started { s with turn_log = fresh }
+    | Committed _ -> fail "expected a first boot"
+  in
+  let bytes = encoded replacement ^ "\n" in
+  check int "same journal end" (String.length old) (String.length bytes);
+  write_file log bytes;
+  let write = remember owner in
+  (match commit live ~at:202. write (plan live ~at:202. write) with
+   | Recovery_required (Append_unconfirmed (Log_diverged { expected; observed })) ->
+     check bool "the snapshot did not change" true (expected = held && observed = held)
+   | _ -> fail "the first owner has lost its journal position");
+  let changed = " " ^ file_bytes (snapshot_path place) in
+  write_file (snapshot_path place) changed;
+  check string "the old digest no longer authorizes adoption" "snapshot mismatch"
+    (adoption_text (adopt place held));
+  check string "no line for the stale request" bytes (file_bytes log);
+  let fresh_digest = Digest.digest_of_bytes changed in
+  let next = match adopt place fresh_digest with
+    | Ok store -> store
+    | Error _ -> fail "the replacement can be read"
+  in
+  match Store.tail next with
+  | Committed ({ cause = Adopt _; _ } as c) ->
+    check bool "re-read the digest" true (c.basis = held && c.after = fresh_digest);
+    check bool "take the replacement position" true (Turn_log.Log_id.equal fresh c.turn_log);
+    check string "the new row follows that position" (bytes ^ encoded (Store.tail next) ^ "\n")
+      (file_bytes log);
+    check string "the new segment can be opened" "booted" (boot_text place)
+  | _ -> fail "adoption must preserve the replacement position"
+;;
+
 let test_adopt_refuses () =
   let place, (_ : Log.commit), other = diverged_place () in
   let log = file_bytes (log_path place) in
@@ -1334,6 +1383,11 @@ let test_inconsistent_row () =
   List.iter (fun (label, line) -> reject label (Log.Committed line))
     [ "a zero sequence", { first with seq = 0 }
     ; "a nonzero offset before the first unit", { first with turn_log_offset = 31 }
+    ; "the turn-log header is not a complete unit",
+      { first with covers_through = Through { line = 0; within = Whole }; turn_log_offset = 1 }
+    ; "the turn-log header has no items",
+      { first with covers_through = Through { line = 0; within = Item { store = Chat; at = 0 } }
+                 ; turn_log_offset = 0 }
     ; "a complete unit still pending", { first with covers_through = past; turn_log_offset = 30 }
     ; "a partial unit already passed", { first with covers_through = inside; turn_log_offset = 31 }
     ; "a direct write must replace the snapshot", { first with basis = first.after }
@@ -1517,6 +1571,7 @@ let () =
     ; ( "adopt"
       , [ test_case "a diverged snapshot" `Quick test_adopt_a_diverged_snapshot
         ; test_case "restoring the old basis cannot replay an adoption" `Quick test_old_basis_after_adoption
+        ; test_case "the visible journal changed" `Quick test_adopt_live_replacement
         ; test_case "journal disappeared while ready" `Quick test_missing_while_live
         ; test_case "what is refused" `Quick test_adopt_refuses
         ; test_case "a snapshot whose read fails" `Quick test_a_snapshot_whose_read_fails

@@ -210,6 +210,71 @@ let test_taken_request_is_not_retryable () =
     check string "an untouched later write can be retried" ended (write writer "the probe runs"))
 ;;
 
+(* Growth classification runs after persistence, before settlement.
+   The writer can lose its reply even after installing the snapshot. *)
+let test_exception_after_install () =
+  let module Render = Masc.Keeper_memory_os_render in
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  with_switch (fun sw ->
+    let writer = start ~sw place in
+    let taken =
+      Masc_test_deps.with_file_owned_values
+        [ Env_config.KeeperMemoryOs.facts_max_bytes_env_key, "200" ] @@ fun () ->
+      Fun.protect ~finally:(fun () ->
+        Render.set_is_molt_receiver_stopped None;
+        Render.set_on_molt_requested None)
+      @@ fun () ->
+      Render.set_on_molt_requested (Some (fun ~keeper_id:_ _ -> ()));
+      Render.set_is_molt_receiver_stopped (Some (fun ~keeper_id:_ -> failwith "after install"));
+      Writer.write writer ~by:Keeper ~trace:"turn" (remember (String.make 220 'x'))
+    in
+    (match taken, Writer.status writer with
+     | Answered (Recovery_required (Append_unconfirmed (Raised _))), Stopped (Raised _) -> ()
+     | _ -> failf "expected interruption before settlement, got %s" (write_text taken));
+    (match Writer.write writer ~by:Keeper ~trace:"turn" (remember "first retry") with
+     | Answered (Unavailable (Store_stopped (Raised _))) -> ()
+     | _ -> fail "a stopped writer took another write");
+    check string "resume" "done" (act_text (Writer.resume writer));
+    check string "the first write survived" "open at commit 1" (status_text writer);
+    check string "the next commit follows it" "written as commit 2" (write writer "second claim"))
+;;
+
+(* Cancellation from an observer happens after settlement. The raised
+   event cannot overwrite the promise when stopping the writer. *)
+let test_cancel_after_reply () =
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  with_switch (fun sw ->
+    let directory = Unix.realpath place.memory_dir in
+    let writer =
+      Writer.create ~now:(ticking ()) ~registered:(fun () -> true) ~declared:(fun () -> None)
+        ~stores:(Masc_test_deps.stores_of_place place) ~ask:Masc_test_deps.never_asks
+        ~ask_room:Masc_test_deps.never_makes_room ~start_turn_log:(fun () -> Ok ()) place
+    in
+    let unsubscribe =
+      Notifications.subscribe (fun (event : Notifications.event) ->
+        if String.equal event.keepers_dir directory && event.revision = 2 then
+          raise (Eio.Cancel.Cancelled Exit))
+    in
+    Eio.Switch.on_release sw unsubscribe;
+    let ended, finish = Eio.Promise.create () in
+    Eio.Fiber.fork ~sw (fun () ->
+      match Writer.run writer with
+      | () -> fail "notification cancellation was swallowed"
+      | exception Eio.Cancel.Cancelled Exit -> Eio.Promise.resolve finish ());
+    check string "settled before notify" "written as commit 1" (write writer "the port is 8935");
+    Eio.Promise.await ended;
+    unsubscribe ();
+    check string "retired after cleanup" "retired" (status_text writer);
+    let next = start ~sw place in
+    check string "only one commit before cancellation" "written as commit 2" (write next "the owner"))
+;;
+
 let test_stopped_until_resumed () =
   with_switch (fun sw ->
     let place = new_place () in
@@ -345,6 +410,8 @@ let () =
             test_writes_are_answered_in_the_order_they_came
         ; test_case "an interrupted write already taken is never resent" `Quick
             test_taken_request_is_not_retryable
+        ; test_case "failure after install before settlement" `Quick test_exception_after_install
+        ; test_case "cancellation after settlement" `Quick test_cancel_after_reply
         ; test_case "stopped until resumed" `Quick test_stopped_until_resumed
         ; test_case "the first step runs before every boot" `Quick
             test_the_first_step_runs_before_every_boot

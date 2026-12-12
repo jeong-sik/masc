@@ -120,8 +120,8 @@ module Row =
   let position p offset =
     match p with
     | Origin -> (=) offset 0
-    | Complete line -> (<) line offset
-    | Inside line -> (=) line offset
+    | Complete line -> (&&) ((<) 0 line) ((<) line offset)
+    | Inside line -> (&&) ((<) 0 line) ((=) line offset)
 
   (** val first : point -> bool **)
 

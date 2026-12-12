@@ -277,10 +277,12 @@ Record effects := Effects {
   facts : bool; notes : bool; promotions : bool }.
 Inductive fault := Bad_sequence | Bad_position | Bad_effects | Bad_snapshot.
 
+(** Byte zero belongs to Log_started. As in TurnReaderLaws.consistent,
+    only a later row can contain a complete or partial unit. *)
 Definition position (p : point) (offset : nat) :=
   match p with Origin => offset =? 0
-  | Complete line => line <? offset
-  | Inside line => line =? offset
+  | Complete line => (0 <? line) && (line <? offset)
+  | Inside line => (0 <? line) && (line =? offset)
   end.
 
 Definition first (p : point) := match p with Origin => true | _ => false end.
@@ -335,12 +337,15 @@ Theorem well_positioned seq why e unchanged p offset :
   check seq why e unchanged p offset = None ->
   match p with
   | Origin => offset = 0
-  | Inside line => offset = line
-  | Complete line => line < offset
+  | Inside line => 0 < line /\ offset = line
+  | Complete line => 0 < line < offset
   end.
 Proof.
   rewrite valid. unfold place. rewrite andb_true_iff. intros [_ [[P _] _]].
-  destruct p; cbn in P; [apply Nat.eqb_eq in P|apply Nat.ltb_lt in P|apply Nat.eqb_eq in P]; auto.
+  destruct p; unfold position in P.
+  - now apply Nat.eqb_eq.
+  - now rewrite andb_true_iff, !Nat.ltb_lt in P.
+  - rewrite andb_true_iff, Nat.ltb_lt, Nat.eqb_eq in P. intuition.
 Qed.
 
 Theorem nonempty_read seq e unchanged offset :
@@ -732,6 +737,17 @@ Definition rebuild s r made :=
   open_image same (prior r) (target r) (disk s)
     (if rewrites r then made else None) true.
 
+(** External replacement of the readable tip takes effect at the
+    next observation, just like tail damage. With an open handle the
+    attempted append fails the byte check. Its reconciliation then
+    distinguishes a changed decoded row from a re-encoding. A boot
+    or adoption can observe a new tip directly. Start a fresh logical
+    segment, making no claims about the prefix supplied externally. *)
+Definition replaced s row phase := State [row] (disk s) phase false.
+Definition rejected s row equivalent :=
+  replaced s row
+    (Stopped (if equivalent : bool then Opening.Unwritable else Opening.Diverged)).
+
 Inductive step : state -> state -> Prop :=
 | Store s r ack : issue s r -> step s (receive s r ack)
 | LostWrite s r : issue s r -> step s (switch s (Stopped Opening.Unwritable))
@@ -766,8 +782,21 @@ Inductive step : state -> state -> Prop :=
     owner s = Ready h -> disk s <> target h ->
     step s (switch s (Stopped Opening.Diverged))
 | Detect_missing s h :
-    owner s = Ready h -> history s = [] -> damage s = None ->
+    owner s = Ready h -> serial h < maximum -> disk s = target h ->
+    history s = [] -> damage s = None ->
     step s (switch s (Stopped Opening.Diverged))
+| Replaced_live s h r raw current equivalent :
+    owner s = Ready h -> serial h < maximum -> disk s = target h ->
+    serial r <= maximum -> Tail.accepts same raw (Some current) = false ->
+    (equivalent = true -> h = r) ->
+    step s (rejected s r equivalent)
+| Replaced_on_open s r :
+    owner s = Booting -> serial r <= maximum ->
+    step s (replaced s r Booting)
+| Replaced_on_adopt s reason r :
+    owner s = Stopped reason -> Opening.permitted reason = true -> serial r <= maximum ->
+    step s (replaced s r (Stopped reason))
+| Raise_event s : step s (switch s (Stopped Opening.Raised))
 | Other_event s : step s s.
 
 Definition follows (h r : entry) :=
@@ -933,6 +962,15 @@ Proof.
   - destruct (owner s) eqn:E; intuition (congruence || eapply B; eauto).
 Qed.
 
+Lemma segment_safe s r p :
+  (p = Booting \/ exists reason, p = Stopped reason) ->
+  safe (replaced s r p).
+Proof.
+  intros Q. unfold safe,chain,lag,attached,replaced. cbn. split.
+  - intros [|x [|y ys]] row h suffix; discriminate.
+  - destruct Q as [->|[reason ->]]; intuition discriminate.
+Qed.
+
 Lemma faithful s r :
   classify s r = Replay -> rewrites r = true ->
   rebuild s r (Some (target r)) = Some (target r).
@@ -946,7 +984,7 @@ Proof.
   intros S E. pose proof S as [C [A [L _]]].
   destruct E as [s r ack I |s r I|s r result H|s r _ _ H R|s r made _ _ H R F|
                  s r made _ _ H R Stable N|s r _ _ H R|s r _ _ H R|s _ _|s|s|s|s B|
-                 s value B|s mark B|s h H U|s h H M _|s].
+                 s value B|s mark B|s h H U|s h H _ _ M _|s h r x y equivalent H _ _ _ _ _|s r _ _|s reason r _ _ _|s|s].
   - eapply received; eauto.
   - apply stationary; [exact S|constructor|discriminate].
   - apply publish_safe; auto.
@@ -971,6 +1009,10 @@ Proof.
   - apply stationary; [exact S|constructor|]. intros T _.
     unfold attached in A. rewrite H in A. pose proof (proj1 (proj2 A T)) as E.
     unfold head in E. rewrite M in E. discriminate.
+  - apply segment_safe. right. eauto.
+  - apply segment_safe. auto.
+  - apply segment_safe. right. eauto.
+  - apply stationary; [exact S|constructor|discriminate].
   - exact S.
 Qed.
 
@@ -1066,6 +1108,7 @@ Proof.
   destruct E; cbn; auto; try constructor; auto.
   - eapply cap_respected; eauto.
   - destruct result; cbn; auto.
+  all: constructor.
 Qed.
 
 (** A fair host need not repair a broken device. Once a clean boot
@@ -1155,15 +1198,12 @@ Inductive before_boot (s : state) : state -> Prop :=
 | Now : before_boot s s
 | Next t u : before_boot s t -> step t u -> owner u <> Booting -> before_boot s u.
 
-Definition blocked s := owner s = Stopped Opening.Unwritable \/ owner s = Gone.
+Definition blocked s :=
+  owner s = Stopped Opening.Unwritable \/ owner s = Gone \/ owner s = Stopped Opening.Raised.
 
 Lemma blocked_no_issue s t : blocked s -> ~issue s t.
 Proof.
-  intros [S|S] I; destruct I; try congruence.
-  all: match goal with
-       | O : owner _ = Stopped ?reason |- _ =>
-         assert (reason = Opening.Unwritable) by congruence; subst; discriminate
-       end.
+  unfold blocked. intros B I. destruct I; try rewrite Opening.only_two_stops in *; intuition congruence.
 Qed.
 
 Lemma remains_blocked s t :
@@ -1174,6 +1214,8 @@ Proof.
   all: match goal with
        | I : issue _ _ |- _ => exfalso; exact (blocked_no_issue B I)
        | H : inspecting _ |- _ => destruct H as [|[h H]]; intuition congruence
+       | O : owner _ = Stopped ?reason |- _ =>
+         rewrite Opening.only_two_stops in *; intuition congruence
        end.
 Qed.
 
@@ -1229,14 +1271,14 @@ Proof.
 Qed.
 
 Theorem no_write_into_gap s h :
-  owner s = Ready h ->
+  owner s = Ready h -> serial h < maximum -> disk s = target h ->
   step s (lose s) /\
   step (lose s) (switch (lose s) (Stopped Opening.Diverged)) /\
   (forall x, ~issue (lose s) x).
 Proof.
-  intro R. split.
+  intros R Capacity Bytes. split.
   - apply Lost_file. unfold between. congruence.
-  - split; [apply Detect_missing with (h:=h); auto|].
+  - split; [apply Detect_missing with (h:=h); cbn; auto|].
     intros x I. destruct I; cbn in *; intuition congruence.
 Qed.
 

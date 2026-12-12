@@ -1,0 +1,114 @@
+import { useMemo, useState, type ChangeEvent, type ReactNode } from 'react'
+import { ChartBar, LayoutList, Table2 } from 'lucide-react'
+import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
+import { SegmentedControl } from '../../components/primitives/segmented-control'
+import { html } from '../../lib/html'
+import { columnNames, type ConnectorItem, type Dimension } from './connector-results'
+
+export const tableChoice = { value: 'table', label: '표', icon: html`<${Table2} size=${14} aria-hidden="true" />` }
+export const chartChoice = { value: 'chart', label: '차트', icon: html`<${ChartBar} size=${14} aria-hidden="true" />` }
+const cardsChoice = { value: 'cards', label: '카드', icon: html`<${LayoutList} size=${14} aria-hidden="true" />` }
+const dimensions = Object.keys(columnNames) as Dimension[]
+
+type Group = { readonly field: Dimension; readonly value: string | undefined }
+type View = { readonly kind: 'cards' | 'chart' } | { readonly kind: 'table'; readonly filter?: Group }
+
+function groupName(value: string | undefined): string {
+  return value === undefined ? '값 없음' : `“${value}”`
+}
+
+function counts(items: readonly ConnectorItem[], field: Dimension) {
+  // Group on the named field, including missing values. An actual category
+  // called "값 없음" must remain distinct from a missing category.
+  const totals = new Map<string | undefined, number>()
+  for (const item of items) {
+    const key = item.metadata[field]
+    totals.set(key, (totals.get(key) ?? 0) + 1)
+  }
+  return [...totals].sort((a, b) => b[1] - a[1])
+}
+
+function columns(fields: readonly Dimension[]): DataTableColumn<ConnectorItem>[] {
+  return [
+    {
+      id: 'title', header: '제목', width: '16rem', sortable: true, accessor: item => item.title,
+      cell: item => item.href
+        ? html`<a href=${item.href} target="_blank" rel="noopener noreferrer"><bdi>${item.title}</bdi></a>`
+        : html`<bdi>${item.title}</bdi>`,
+    },
+    ...fields.map(field => ({
+      id: field, header: columnNames[field], width: '8rem', sortable: true,
+      accessor: (item: ConnectorItem) => item.metadata[field],
+    })),
+  ]
+}
+
+function ResultTable({ items, fields, filter, clear }: {
+  readonly items: readonly ConnectorItem[]
+  readonly fields: readonly Dimension[]
+  readonly filter?: Group
+  readonly clear: () => void
+}) {
+  const data = filter ? items.filter(item => item.metadata[filter.field] === filter.value) : items
+  const cols = useMemo(() => columns(fields), [fields])
+  return html`
+    ${filter && html`
+      <div className="connector-controls">
+        <span>${columnNames[filter.field]} · <bdi>${groupName(filter.value)}</bdi> · ${data.length}건</span>
+        <button type="button" className="btn-ghost" onClick=${clear}>필터 해제</button>
+      </div>
+    `}
+    <${DataTable} data=${data} columns=${cols} caption="커넥터 조회 결과"
+      className="connector-grid" maxHeight="min(45dvh, 25rem)" />
+  `
+}
+
+export function ConnectorItemViews({ items, children }: {
+  readonly items: readonly ConnectorItem[]
+  readonly children: ReactNode
+}) {
+  const fields = useMemo(() => dimensions.filter(field => items.some(item => item.metadata[field] !== undefined)), [items])
+  const [view, setView] = useState<View>({ kind: 'cards' })
+  const [picked, setPicked] = useState<Dimension | null>(null)
+  const field = picked && fields.includes(picked) ? picked : fields[0]
+  if (items.length < 2) return children
+  const mode = view.kind === 'chart' && !field ? 'cards' : view.kind
+  return html`
+    <div className="connector-controls">
+      <span className="tnum">받은 결과 ${items.length}건</span>
+      <${SegmentedControl} ariaLabel="결과 보기" value=${mode}
+        options=${field ? [cardsChoice, tableChoice, chartChoice] : [cardsChoice, tableChoice]}
+        onChange=${(kind: View['kind']) => setView({ kind })} />
+    </div>
+    ${mode === 'cards' && children}
+    ${view.kind === 'table' && html`
+      <${ResultTable} items=${items} fields=${fields} filter=${view.filter} clear=${() => setView({ kind: 'table' })} />
+    `}
+    ${mode === 'chart' && field && html`
+      <div className="connector-summary">
+        <div className="connector-controls">
+          <label>집계 기준
+            <select value=${field} onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
+              const next = fields.find(key => key === e.currentTarget.value)
+              if (next) setPicked(next)
+            }}>
+              ${fields.map(key => html`<option key=${key} value=${key}>${columnNames[key]}</option>`)}
+            </select>
+          </label>
+          <small>막대를 누르면 해당 결과를 표로 봅니다.</small>
+        </div>
+        <div role="group" aria-label=${`${columnNames[field]}별 건수`} className="connector-bars">
+          ${counts(items, field).map(([value, count], i) => html`
+            <button key=${i} type="button" className="connector-bar"
+              aria-label=${`${groupName(value)} ${count}건 표로 보기`}
+              onClick=${() => setView({ kind: 'table', filter: { field, value } })}>
+              <bdi>${value === undefined ? html`<em>값 없음</em>` : groupName(value)}</bdi>
+              <span aria-hidden="true"><i style=${{ width: `${count / items.length * 100}%` }} /></span>
+              <strong className="tnum">${count}건</strong>
+            </button>
+          `)}
+        </div>
+      </div>
+    `}
+  `
+}

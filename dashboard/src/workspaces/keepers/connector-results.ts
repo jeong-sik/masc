@@ -5,31 +5,43 @@ type Row = Record<string, unknown>
 
 export type ResultKind = 'page' | 'issue' | 'pull_request' | 'file' | 'reference'
 
+export const columnNames = {
+  status: '상태', project: '프로젝트', space: '공간', type: '유형', assignee: '담당자',
+  author: '작성자', owner: '소유자', updated: '날짜',
+}
+export type Dimension = keyof typeof columnNames
+
 export interface ConnectorItem {
   readonly kind: ResultKind
   readonly title: string
   readonly href: string | null
-  readonly metadata: readonly string[]
+  readonly metadata: Readonly<Partial<Record<Dimension, string>>>
   readonly excerpt?: string
 }
 
-type Service = 'atlassian' | 'github' | 'googledrive'
+type Service = 'atlassian' | 'github' | 'googledrive' | 'googlesheets'
 
 interface Template {
-  readonly service: Service
+  readonly service: Exclude<Service, 'googlesheets'>
   readonly operation: string
   readonly collection?: 'results' | 'issues' | 'items' | 'files'
   readonly decode: (row: Row, envelope: Row | null) => ConnectorItem | null
 }
 
-export interface ConnectorResult {
-  readonly service: Service
-  readonly operation: string
-  readonly items: readonly ConnectorItem[]
+export type SheetCell = string | number | boolean | null
+interface SheetTemplate {
+  readonly service: 'googlesheets'
+  readonly operation: '범위 조회'
 }
+export type SheetResult = SheetTemplate & {
+  readonly range: string
+  readonly rows: readonly (readonly SheetCell[])[]
+}
+export type ConnectorResult = SheetResult
+  | (Pick<Template, 'service' | 'operation'> & { readonly items: readonly ConnectorItem[] })
 
 export const serviceName: Record<Service, string> = {
-  atlassian: 'Atlassian', github: 'GitHub', googledrive: 'Google Drive',
+  atlassian: 'Atlassian', github: 'GitHub', googledrive: 'Google Drive', googlesheets: 'Google Sheets',
 }
 
 // These are the complete names recorded by Keeper_identity_tools.model_tool_name.
@@ -39,7 +51,8 @@ const confluence: Template = { service: 'atlassian', operation: 'Confluence 검�
 const jira: Template = { service: 'atlassian', operation: 'Jira 검색', collection: 'issues', decode: issue }
 const githubIssues: Template = { service: 'github', operation: '이슈 검색', collection: 'items', decode: githubIssue }
 const githubPulls: Template = { service: 'github', operation: 'PR 검색', collection: 'items', decode: githubPull }
-const templates = new Map<string, Template>([
+const templates = new Map<string, Template | SheetTemplate>([
+  ['googlesheets_get_values', { service: 'googlesheets', operation: '범위 조회' }],
   ['atlassian_searchConfluenceUsingCql', confluence],
   ['atlassian_searchConfluence', confluence],
   ['atlassian_getConfluencePage', { service: 'atlassian', operation: 'Confluence 페이지', decode: page }],
@@ -62,8 +75,11 @@ export function connectorTemplate(name: string) {
   return templates.get(name)
 }
 
-function meta(...values: unknown[]): readonly string[] {
-  return values.flatMap(value => asString(value) ?? [])
+function meta(fields: Partial<Record<Dimension, unknown>>): ConnectorItem['metadata'] {
+  return Object.fromEntries(Object.entries(fields).flatMap(([key, raw]) => {
+    const value = asString(raw)
+    return value === undefined ? [] : [[key, value]]
+  }))
 }
 
 function date(value: unknown): string | undefined {
@@ -75,7 +91,7 @@ function date(value: unknown): string | undefined {
 
 // No remote icons, HTML or URL handlers. Links leave the app only for
 // HTTPS destinations owned by the service that produced this result.
-function link(service: Service, raw: unknown): string | null {
+function link(service: Template['service'], raw: unknown): string | null {
   const url = typeof raw === 'string' ? parseUrl(raw) : null
   if (!url || url.protocol !== 'https:' || url.username || url.password || url.port) return null
   switch (service) {
@@ -103,8 +119,11 @@ function page(row: Row, envelope: Row | null): ConnectorItem | null {
   const author = asRecord(version?.by) ?? asRecord(doc.author) ?? asRecord(asRecord(doc.history)?.createdBy)
   return {
     kind: 'page', title, href: link('atlassian', relative),
-    metadata: meta(space?.name ?? asRecord(row.resultGlobalContainer)?.title ?? space?.key,
-      author?.displayName ?? asString(doc.author), date(row.lastModified ?? version?.when ?? version?.createdAt ?? doc.createdAt)),
+    metadata: meta({
+      space: space?.name ?? asRecord(row.resultGlobalContainer)?.title ?? space?.key,
+      author: author?.displayName ?? asString(doc.author),
+      updated: date(row.lastModified ?? version?.when ?? version?.createdAt ?? doc.createdAt),
+    }),
     excerpt: asString(row.excerpt)?.replaceAll('@@@hl@@@', '').replaceAll('@@@endhl@@@', '')
       ?? asString(doc.body) ?? asString(doc.description),
   }
@@ -131,8 +150,10 @@ function issue(row: Row): ConnectorItem | null {
   return {
     kind: 'issue', title: key + ' · ' + summary,
     href: jiraLink(row, key),
-    metadata: meta(asRecord(fields.project)?.name, asRecord(fields.status)?.name ?? fields.status,
-      asRecord(fields.assignee)?.displayName, date(fields.updated)),
+    metadata: meta({
+      project: asRecord(fields.project)?.name, status: asRecord(fields.status)?.name ?? fields.status,
+      assignee: asRecord(fields.assignee)?.displayName, updated: date(fields.updated),
+    }),
     excerpt: asString(fields.description),
   }
 }
@@ -143,7 +164,7 @@ function reference(row: Row): ConnectorItem | null {
   if (!title || !href) return null
   const metadata = asRecord(row.metadata)
   return {
-    kind: 'reference', title, href, metadata: meta(row.type, metadata?.author, date(metadata?.updatedAt)),
+    kind: 'reference', title, href, metadata: meta({ type: row.type, author: metadata?.author, updated: date(metadata?.updatedAt) }),
     excerpt: asString(row.text) ?? asString(row.excerpt),
   }
 }
@@ -153,7 +174,10 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request'): ConnectorItem | n
   if (!title || !Number.isSafeInteger(row.number) || Number(row.number) <= 0) return null
   return {
     kind, title: '#' + row.number + ' · ' + title, href: link('github', row.html_url ?? row.url),
-    metadata: meta(row.state, asRecord(row.user)?.login ?? asRecord(row.author)?.login, date(row.updated_at ?? row.updatedAt)),
+    metadata: meta({
+      status: row.state, author: asRecord(row.user)?.login ?? asRecord(row.author)?.login,
+      updated: date(row.updated_at ?? row.updatedAt),
+    }),
     excerpt: asString(row.body),
   }
 }
@@ -172,7 +196,7 @@ function driveFile(row: Row): ConnectorItem | null {
   const owner = Array.isArray(row.owners) ? asRecord(row.owners[0]) : null
   return {
     kind: 'file', title, href: link('googledrive', row.webViewLink),
-    metadata: meta(owner?.displayName, date(row.modifiedTime), row.mimeType),
+    metadata: meta({ owner: owner?.displayName, updated: date(row.modifiedTime), type: row.mimeType }),
     excerpt: asString(row.description),
   }
 }
@@ -219,6 +243,16 @@ export function connectorResult(name: string, content: string): ConnectorResult 
   const value = wrapper && Object.hasOwn(wrapper, 'structuredContent') ? wrapper.structuredContent : projected
   const envelope = asRecord(value)
   if (hasError(envelope)) return null
+  if (template.service === 'googlesheets') {
+    const range = asString(envelope?.range)
+    const rows = envelope?.values
+    if (!range || !Array.isArray(rows)
+      || (envelope?.majorDimension !== undefined && envelope.majorDimension !== 'ROWS')
+      || !rows.every(row => Array.isArray(row) && row.every(cell =>
+        cell === null || typeof cell === 'string' || typeof cell === 'boolean'
+        || (typeof cell === 'number' && Number.isFinite(cell) && Math.abs(cell) <= Number.MAX_SAFE_INTEGER)))) return null
+    return { ...template, range, rows }
+  }
   const rows = template.collection
     ? (Array.isArray(value) ? value : envelope?.[template.collection])
     : [value]

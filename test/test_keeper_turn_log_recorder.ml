@@ -387,6 +387,47 @@ let test_shrink_below_opening =
   | Ok No_log | Error _ -> fail "the log or checkpoint could not be read"
 ;;
 
+let test_reused_offset =
+  in_workspace
+  @@ fun place ->
+  let old = admitted place 1 in
+  let path = log_path place in
+  let size = String.length (Fs_compat.load_file path) in
+  Unix.unlink path;
+  let other_id = Log.Log_id.fresh () in
+  must "start another log"
+    (Recorder.record ~at:100.0 ~new_log_id:other_id place Writer.Process_start);
+  let current = admitted place 1 in
+  let bytes = Fs_compat.load_file path in
+  check int "the new opening reused the old position" size (String.length bytes);
+  (match record place (Writer.Finish { admitted = old; ending = Errored }) with
+   | Ok Recorder.Nothing_to_append -> ()
+   | Ok (Appended _) -> fail "an old finish closed a different turn"
+   | Error error -> fail (Recorder.not_recorded_to_string error));
+  check string "no stale write" bytes (Fs_compat.load_file path);
+  finish place current Writer.Completed;
+  check string "the actual opening can still close"
+    "started at 0\nopened 1 at 0\nclosed completed at 0, before [], own []" (log_text place)
+;;
+
+let test_restored_prefix =
+  in_workspace
+  @@ fun place ->
+  must "start" (record place Writer.Process_start);
+  let path = log_path place in
+  let prefix = Fs_compat.load_file path in
+  let old = admitted place 1 in
+  Fs_compat.save_file path prefix;
+  let current = admitted place 2 in
+  let bytes = Fs_compat.load_file path in
+  (match record place (Writer.Finish { admitted = old; ending = Errored }) with
+   | Ok Recorder.Nothing_to_append -> ()
+   | Ok (Appended _) -> fail "an old finish after a cut closed a different turn"
+   | Error error -> fail (Recorder.not_recorded_to_string error));
+  check string "the replacement opening survives" bytes (Fs_compat.load_file path);
+  finish place current Writer.Completed
+;;
+
 let test_what_is_not_written =
   in_workspace
   @@ fun place ->
@@ -429,6 +470,8 @@ let () =
         ; test_case "a replaced history that is longer" `Quick
             test_a_replaced_history_that_is_longer
         ; test_case "head shrinks below the opening" `Quick test_shrink_below_opening
+        ; test_case "cut and reuse within the log" `Quick test_restored_prefix
+        ; test_case "same offset in another log" `Quick test_reused_offset
         ; test_case "what is not written" `Quick test_what_is_not_written
         ] )
     ]

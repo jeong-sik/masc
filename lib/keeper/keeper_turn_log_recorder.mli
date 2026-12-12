@@ -35,7 +35,8 @@ val not_recorded_to_string : not_recorded -> string
 type recorded =
   | Nothing_to_append
   | Appended of
-      { lines : Keeper_turn_log.line list
+      { log_id : Keeper_turn_log.Log_id.t
+      ; lines : Keeper_turn_log.line list
       ; at : Keeper_turn_log_store.appended
       }
 

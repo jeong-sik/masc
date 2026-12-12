@@ -19,6 +19,7 @@ val path_for_keepers_dir : keepers_dir:string -> keeper_id:string -> string
 (** The [Opened] line that no [Closed] follows. *)
 type open_turn =
   { opened : int (** Byte offset of the [Opened] line. A [Closed] names it. *)
+  ; turn_ref : Ids.Turn_ref.t
   ; baseline : Keeper_turn_log.mark
   ; reset_since : bool
   (** A [Reset] follows the [Opened]. What was closed since is then not this
@@ -63,6 +64,14 @@ val read_error_to_string : read_error -> string
     ends a unit and to the last [Opened] or [Closed]. In a file the writing
     rules produced that is a few lines. *)
 val read_tail : string -> (tail, read_error) result
+
+(** Samples the log id from the same first window as the end offset.
+    A nonempty log must have a readable [Log_started]. A new file uses
+    [new_log_id]. An offset from another log never identifies a turn. *)
+val read_for_append
+  :  new_log_id:Keeper_turn_log.Log_id.t
+  -> string
+  -> (Keeper_turn_log.Log_id.t * tail, read_error) result
 
 (** The line that ended the last unit a tail names, the one its [point]
     comes from. *)

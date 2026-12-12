@@ -95,3 +95,18 @@ val sealed : 'a1 -> 'a2 -> bool -> ('a1, 'a2) directive
 val recovering : int -> bool
 
 val rewrite_below : int -> int -> int option -> int
+
+val admitted_offset : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> int -> int option
+
+type 'outcome saved =
+| Nothing_saved
+| Left_open
+| Closing_save of 'outcome
+
+type 'o end_action =
+| Seal_exit
+| Finish_with of 'o option
+
+val close_at_exit : 'a1 saved -> bool -> 'a1 end_action
+
+val close_at_boot : 'a1 file -> bool

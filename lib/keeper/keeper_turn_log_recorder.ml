@@ -52,7 +52,8 @@ let not_recorded_to_string = function
 type recorded =
   | Nothing_to_append
   | Appended of
-      { lines : Log.line list
+      { log_id : Log.Log_id.t
+      ; lines : Log.line list
       ; at : Store.appended
       }
 
@@ -109,23 +110,25 @@ let log_path place =
 
 (* Reads the tail, plans against it, and appends at the end it read.
    [moved_at] is the end the attempt before read and could not append at. *)
-let append_planned place plan =
+let append_planned ~new_log_id place plan =
   let path = log_path place in
   let rec attempt ~moved_at =
-    let* tail = Result.map_error (fun error -> Tail_unread error) (Store.read_tail path) in
+    let* log_id, tail =
+      Result.map_error (fun error -> Tail_unread error) (Store.read_for_append ~new_log_id path)
+    in
     let at_end =
       match tail with
       | Store.Nothing_written -> 0
       | Written { rows_end; _ } -> rows_end
     in
-    let* lines = plan tail in
+    let* lines = plan ~log_id tail in
     match lines with
     | [] -> Ok Nothing_to_append
     | first :: rest ->
       (match Store.append ~path ~at_end (first, rest) with
        | Ok appended ->
          tell_writer place lines;
-         Ok (Appended { lines; at = appended })
+         Ok (Appended { log_id; lines; at = appended })
        | Error (Store.End_moved _ as error) ->
          (match moved_at with
           | Some before when Int.equal before at_end -> Error (Not_appended error)
@@ -137,18 +140,18 @@ let append_planned place plan =
 ;;
 
 let record ~at ~new_log_id place event =
-  append_planned place (fun tail ->
+  append_planned ~new_log_id place (fun ~log_id tail ->
     let* mark, covered = now place in
     Result.map_error
       (fun error -> Run_unnamed error)
       (Head.with_segments_as_needed ~session_dir:place.session_dir covered (fun covered ->
-         Writer.plan ~at ~new_log_id ~tail ~now:mark ~covered event)))
+         Writer.plan ~at ~log_id ~tail ~now:mark ~covered event)))
 ;;
 
 let record_drop ~at ~new_log_id place ~after =
-  append_planned place (fun tail ->
+  append_planned ~new_log_id place (fun ~log_id tail ->
     let* now = mark_at place ~closed_messages:0 in
-    Ok [ Writer.drop ~at ~new_log_id ~tail ~now ~after ])
+    Ok [ Writer.drop ~at ~new_log_id:log_id ~tail ~now ~after ])
 ;;
 
 let named place =
@@ -163,13 +166,16 @@ let named place =
 ;;
 
 let record_start ~at ~new_log_id place =
-  append_planned place (fun tail ->
-    Writer.start ~at ~new_log_id ~tail ~now:(fun () ->
+  append_planned ~new_log_id place (fun ~log_id tail ->
+    Writer.start ~at ~new_log_id:log_id ~tail ~now:(fun () ->
       let* mark, (_ : Keeper_turn_log_marks.covered) = now place in
       Ok mark))
 ;;
 
 let admitted = function
-  | Ok (Appended { at; _ }) -> Writer.Recorded { opened = at.last_at }
+  | Ok (Appended { log_id; at; lines }) ->
+    (match List.rev lines with
+     | Log.Opened { turn_ref; _ } :: _ -> Writer.Recorded { log_id; opened = at.last_at; turn_ref }
+     | (Log_started _ | Closed _ | Reset _) :: _ | [] -> Writer.Not_recorded)
   | Ok Nothing_to_append | Error (_ : not_recorded) -> Writer.Not_recorded
 ;;

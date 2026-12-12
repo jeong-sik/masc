@@ -106,11 +106,11 @@ let written ?open_turn point : Store.tail =
 ;;
 
 let open_at ?(reset_since = false) opened baseline : Store.open_turn =
-  { opened; baseline; reset_since }
+  { opened; turn_ref; baseline; reset_since }
 ;;
 
 let plan_text ?(covered = nine) ~tail ~now event =
-  match Writer.plan ~at:1.0 ~new_log_id:log_id ~tail ~now ~covered event with
+  match Writer.plan ~at:1.0 ~log_id ~tail ~now ~covered event with
   | Ok [] -> "nothing"
   | Ok lines -> String.concat " | " (List.map line_text lines)
   | Error (Starts_before_covered { from; first }) ->
@@ -129,7 +129,7 @@ let test_nothing_written () =
   check string "a process start starts the log" "started at a:9/chat 0"
     (plan_text ~tail:Nothing_written ~now Process_start);
   check string "an ending has nothing to close" "nothing"
-    (plan_text ~tail:Nothing_written ~now (finish (Recorded { opened = 40 })))
+    (plan_text ~tail:Nothing_written ~now (finish (Recorded { log_id; turn_ref; opened = 40 })))
 ;;
 
 let test_admission () =
@@ -144,25 +144,25 @@ let test_ending () =
   let tail = written ~open_turn:(open_at 40 (mark 5)) (mark 3) in
   check string "closed before the admission is not the turn's"
     "closed 40 completed to a:9/chat 0 before [b+0:2] own [c+0:4]"
-    (plan_text ~tail ~now:(mark 9) (finish (Recorded { opened = 40 })));
+    (plan_text ~tail ~now:(mark 9) (finish (Recorded { log_id; turn_ref; opened = 40 })));
   check string "the split falls inside a bundle"
     "closed 40 errored to a:9/chat 0 before [a+2:1 b+0:2 c+0:1] own [c+1:3]"
     (plan_text
        ~tail:(written ~open_turn:(open_at 40 (mark 6)) (mark 2))
        ~now:(mark 9)
-       (finish ~ending:Errored (Recorded { opened = 40 })));
+       (finish ~ending:Errored (Recorded { log_id; turn_ref; opened = 40 })));
   check string "a failed closing save closes nothing"
     "closed 40 save_failed to a:5/chat 0 before [b+0:2] own []"
     (plan_text
        ~covered:(covered_from [ turn 'a' 3; turn 'b' 2 ])
        ~tail ~now:(mark 5)
-       (finish ~ending:Save_failed (Recorded { opened = 40 })));
+       (finish ~ending:Save_failed (Recorded { log_id; turn_ref; opened = 40 })));
   check string "a turn whose Opened was not written writes nothing" "nothing"
     (plan_text ~tail ~now:(mark 9) (finish Not_recorded));
   check string "the open turn is another turn's" "nothing"
-    (plan_text ~tail ~now:(mark 9) (finish (Recorded { opened = 77 })));
+    (plan_text ~tail ~now:(mark 9) (finish (Recorded { log_id; turn_ref; opened = 77 })));
   check string "the turn is closed already" "nothing"
-    (plan_text ~tail:(written (mark 9)) ~now:(mark 9) (finish (Recorded { opened = 40 })))
+    (plan_text ~tail:(written (mark 9)) ~now:(mark 9) (finish (Recorded { log_id; turn_ref; opened = 40 })))
 ;;
 
 let test_process_start () =
@@ -195,7 +195,7 @@ let test_replaced_head () =
     (plan_text ~covered:two
        ~tail:(written ~open_turn:(open_at 40 (mark 9)) (mark 9))
        ~now:(mark ~trace:"b" 2)
-       (finish (Recorded { opened = 40 })));
+       (finish (Recorded { log_id; turn_ref; opened = 40 })));
   check string "after that reset the same head is not lower again" "opened from b:2/chat 0"
     (plan_text ~covered:two ~tail:(written (mark ~trace:"b" 0)) ~now:(mark ~trace:"b" 2) admit);
   check string "an empty head on a trace the log already starts from" "opened from a:0/chat 0"
@@ -294,13 +294,13 @@ let test_ranges () =
     (plan_text ~covered:behind
        ~tail:(written ~open_turn:(open_at 40 (mark 5)) (mark 3))
        ~now:(mark 9)
-       (finish (Recorded { opened = 40 })));
+       (finish (Recorded { log_id; turn_ref; opened = 40 })));
   check string "a baseline past the end reveals a replacement"
     "reset unannounced a:5/chat 0 -> a:0/chat 0 [] | closed 40 completed to a:9/chat 0 before [a+0:3 b+0:2 c+0:4] own []"
     (plan_text
        ~tail:(written ~open_turn:(open_at 40 (mark 12)) (mark 5))
        ~now:(mark 9)
-       (finish (Recorded { opened = 40 })))
+       (finish (Recorded { log_id; turn_ref; opened = 40 })))
 ;;
 
 (* A lost suffix after a reset or after the close must remain a valid
@@ -310,7 +310,7 @@ let test_interrupted_readmission () =
   let now = mark 9 in
   let tail = written ~open_turn:(open_at 40 old) (mark 5) in
   let gap, close, opened =
-    match Writer.plan ~at:1.0 ~new_log_id:log_id ~tail ~now ~covered:nine admit with
+    match Writer.plan ~at:1.0 ~log_id ~tail ~now ~covered:nine admit with
     | Ok [ (Log.Reset { cause = Unannounced; _ } as gap)
          ; (Closed { turn = 40; outcome = Close_missing; own = []; _ } as close)
          ; (Opened _ as opened) ] -> gap, close, opened
@@ -338,7 +338,7 @@ let test_interrupted_readmission () =
     (position = Log.Turn_open { opened = 160; reset_since = false });
   check string "the old receipt is stale even on a replaced head" "nothing"
     (plan_text ~tail:(written ~open_turn:(open_at 160 now) now)
-       ~now:(mark ~trace:"b" 9) (finish (Recorded { opened = 40 })))
+       ~now:(mark ~trace:"b" 9) (finish (Recorded { log_id; turn_ref; opened = 40 })))
 ;;
 
 (* {1 The model} *)
@@ -590,7 +590,7 @@ let apply_line ~dropping ~now state (line : Log.line) =
         Written
           { rows_end
           ; point
-          ; open_turn = Some { opened = offset; baseline; reset_since = false }
+          ; open_turn = Some { opened = offset; turn_ref; baseline; reset_since = false }
           ; last = line
           }
     ; opened_on = (offset, state.head.generation) :: state.opened_on
@@ -719,7 +719,7 @@ let append ?(dropping = false) state ~now lines =
 let plan state event =
   let now = mark_of state in
   match
-    Writer.plan ~at:(float_of_int state.clock) ~new_log_id:log_id ~tail:state.tail ~now
+    Writer.plan ~at:(float_of_int state.clock) ~log_id ~tail:state.tail ~now
       ~covered:(covered_of state) event
   with
   | Ok lines -> now, lines
@@ -742,7 +742,7 @@ let take state step =
       if append_ok
       then (
         let state = append state ~now lines in
-        state, Writer.Recorded { opened = last_offset state })
+        state, Writer.Recorded { log_id; turn_ref; opened = last_offset state })
       else state, Writer.Not_recorded
     in
     { state with

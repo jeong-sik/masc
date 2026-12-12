@@ -34,9 +34,10 @@ type ending =
 
 (** What a turn's admission left in the log. The turn carries it to its end. *)
 type admitted =
-  | Recorded of { opened : int }
-  (** Byte offset of the turn's [Opened]: [last_at] of the admission's
-      append. *)
+  | Recorded of { log_id : Keeper_turn_log.Log_id.t; opened : int; turn_ref : Ids.Turn_ref.t }
+  (** The file id, turn reference and byte offset of this turn's [Opened].
+      An old offset cannot authorize a finish in a new file or after
+      another turn has opened at that offset following a cut. *)
   | Not_recorded (** The tail was not read or the append failed. *)
 
 type event =
@@ -71,8 +72,8 @@ type event =
     open messages to its turn. When the last [Opened] is open at a process
     start, the caller ({!Keeper_turn_log_process_start}) closes them before
     it reads. A head that does not decode counts as an
-    empty head on its trace. [new_log_id] is used only when nothing is
-    written yet.
+    empty head on its trace. [log_id] is the id returned by
+    {!Keeper_turn_log_store.read_for_append} with this tail.
 
     An empty list means there is nothing to append. A turn whose [Opened] is
     not the open one in the log ends without a line, and what it closed
@@ -92,7 +93,7 @@ type event =
     [Starts_before_covered]: read the segment before and ask again. *)
 val plan
   :  at:float
-  -> new_log_id:Keeper_turn_log.Log_id.t
+  -> log_id:Keeper_turn_log.Log_id.t
   -> tail:Keeper_turn_log_store.tail
   -> now:Keeper_turn_log.mark
   -> covered:Keeper_turn_log_marks.covered

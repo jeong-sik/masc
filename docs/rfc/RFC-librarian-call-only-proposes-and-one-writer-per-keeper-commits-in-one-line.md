@@ -260,7 +260,7 @@ type turn_line =
 | 받아들일 때 덧붙임이 실패한다 | 줄 없이 턴이 돈다. 카운터 `turn_log_append_failed` 가 오른다. 턴은 거절하지 않는다 |
 | 턴이 끝난다(완료, 오류, 취소, 예외) | 닫는 저장을 한 뒤 `Closed {outcome; after = 지금 끝자리}`. 완료된 턴은 run 이 닫는 저장을 한다. 도중 저장만 하고 끝난 턴은 턴의 끝이 head 의 열린 메시지를 닫는다(아래). 저장이 실패하면 `Save_failed`, 이 턴의 메시지가 이력에 없으면 `Stale_save` 다 |
 | 끝날 때 덧붙임이 실패한다 | 더 하지 않는다. 다음 턴이나 다음 프로세스 시작이 닫는다 |
-| `Opened` 를 못 쓴 턴이 끝난다 | 쓰지 않는다. 이 턴이 닫은 것은 다음 단위가 싣는다. 턴은 받아들일 때 쓴 `Opened` 의 offset 을 끝까지 들고 간다. 꼬리의 열린 `Opened` 가 그 offset 이 아니면 쓰지 않는다 |
+| `Opened` 를 못 쓴 턴이 끝난다 | 쓰지 않는다. 이 턴이 닫은 것은 다음 단위가 싣는다. 턴은 받아들인 파일의 `Log_started.id`, `Opened`의 offset과 `turn_ref`를 끝까지 들고 간다. 파일이 바뀌었거나 꼬리의 열린 `Opened`의 offset 또는 턴 식별자가 다르면 쓰지 않는다 |
 | 프로세스가 시작한다. checkpoint 꼬리 복구가 끝났고 마지막 `Opened` 가 닫히지 않았다 | head 의 열린 메시지를 닫고(아래) `Closed {Process_exited}` 를 쓴다. Keeper 턴이 시작하기 전에 한다 |
 | 제품 경로가 head 를 줄이거나 바꾸려 한다 | 먼저 `Reset {Announced _; before; after; closed_before}` 를 쓴다. 덧붙임이 성공한 뒤에만 head 를 바꾼다 |
 | 줄을 쓰려는데 head 가 다른 trace 에 있거나, 마지막 단위나 아직 유효한 `Opened.baseline`보다 아래이거나, 해석되지 않는다 | 같은 덧붙임 안에서 자기 줄 앞에 `Reset {Unannounced; before = 그 끝자리; after = 지금 head 의 빈 끝자리}`. 까닭은 표 아래에 적었다 |

@@ -77,7 +77,7 @@ let tail_text path =
     Printf.sprintf "end %d, next unit from %d, %s, last %s" rows_end point.closed_messages
       (match open_turn with
        | None -> "no open turn"
-       | Some { opened; baseline; reset_since } ->
+       | Some { opened; baseline; reset_since; _ } ->
          Printf.sprintf "turn open at %d from %d%s" opened baseline.closed_messages
            (if reset_since then " and reset since" else ""))
       (match last with
@@ -309,7 +309,20 @@ let test_reads_only_as_far_as_it_must () =
   let after_closed = appended path ~at_end:garbage (closed 0 9, []) in
   check string "the walk stops at the closed line"
     (Printf.sprintf "end %d, next unit from 9, no open turn, last closed" after_closed)
-    (tail_text path)
+    (tail_text path);
+  (match Store.read_for_append ~new_log_id:log_id path with
+   | Error (Store.Row_undecodable { offset = 0; _ }) -> ()
+   | Error error -> fail (read_error_text error)
+   | Ok _ -> fail "no file id can be issued from a bad first row");
+  let started_path = new_path () in
+  let begin_at = appended started_path ~at_end:0 (started, []) in
+  write_raw started_path "not json\n";
+  let (_ : int) = appended started_path ~at_end:(begin_at + garbage) (closed 0 9, []) in
+  match Store.read_for_append ~new_log_id:(Log.Log_id.fresh ()) started_path with
+  | Ok (id, Written _) ->
+    check bool "use the existing id, without scanning the middle" true (Log.Log_id.equal id log_id)
+  | Ok (_, Nothing_written) -> fail "the file has complete lines"
+  | Error error -> fail (read_error_text error)
 ;;
 
 (* #57923: the scan under the turn log decodes rows in chunks, small ones

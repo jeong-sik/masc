@@ -12,7 +12,7 @@ type ending =
   | Rolled_over
 
 type admitted =
-  | Recorded of { opened : int }
+  | Recorded of { log_id : Log.Log_id.t; opened : int; turn_ref : Ids.Turn_ref.t }
   | Not_recorded
 
 type event =
@@ -79,7 +79,7 @@ let file (tail : Store.tail) =
   | Written { open_turn; _ } -> Written open_turn
 ;;
 
-let plan ~at ~new_log_id ~(tail : Store.tail) ~(now : Log.mark) ~covered event =
+let plan ~at ~log_id ~(tail : Store.tail) ~(now : Log.mark) ~covered event =
   let before, replaced =
     match tail with
     | Nothing_written -> now, false
@@ -94,13 +94,22 @@ let plan ~at ~new_log_id ~(tail : Store.tail) ~(now : Log.mark) ~covered event =
     | Admit { turn_ref; runtime; task; stimuli } ->
       Laws.Admit (Log.Opened { at; turn_ref; runtime; task; stimuli; baseline = now })
     | Finish { admitted; ending } ->
-      let opened = match admitted with Recorded { opened } -> Some opened | Not_recorded -> None in
+      let opened =
+        match admitted, tail with
+        | Recorded { log_id = original; opened; turn_ref }, Written { open_turn = Some t; _ } ->
+          let same (id, turn) (other, ref_) =
+            Log.Log_id.equal id other && Ids.Turn_ref.equal turn ref_
+          in
+          Laws.admitted_offset same (log_id, t.turn_ref) (original, turn_ref) opened
+        | Not_recorded, _
+        | Recorded _, (Nothing_written | Written { open_turn = None; _ }) -> None
+      in
       Finish (opened, outcome_of_ending ending)
     | Process_start -> Process_start
     | Reset { cause; after } -> Announce (cause, after)
   in
   let line = function
-    | Laws.Begin -> Ok (Log.Log_started { id = new_log_id; at; mark = now })
+    | Laws.Begin -> Ok (Log.Log_started { id = log_id; at; mark = now })
     | Gap ->
       Ok (Log.Reset { at; cause = Unannounced; before; after = point; closed_before = [] })
     | Open row -> Ok row

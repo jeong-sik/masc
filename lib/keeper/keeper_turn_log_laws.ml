@@ -238,3 +238,34 @@ let rewrite_below kept dropped named =
   else (match named with
         | Some n -> if (&&) ((<) 0 n) ((<=) n kept) then n else 0
         | None -> kept)
+
+(** val admitted_offset :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> int -> int option **)
+
+let admitted_offset eq current admitted opened =
+  if eq current admitted then Some opened else None
+
+type 'outcome saved =
+| Nothing_saved
+| Left_open
+| Closing_save of 'outcome
+
+type 'o end_action =
+| Seal_exit
+| Finish_with of 'o option
+
+(** val close_at_exit : 'a1 saved -> bool -> 'a1 end_action **)
+
+let close_at_exit s resumable =
+  match s with
+  | Nothing_saved -> Finish_with None
+  | Left_open -> if resumable then Finish_with None else Seal_exit
+  | Closing_save o -> Finish_with (Some o)
+
+(** val close_at_boot : 'a1 file -> bool **)
+
+let close_at_boot = function
+| Empty -> false
+| Written pending -> (match pending with
+                      | Some _ -> true
+                      | None -> false)

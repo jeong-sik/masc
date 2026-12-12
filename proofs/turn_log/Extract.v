@@ -20,4 +20,5 @@ Extraction "keeper_turn_log_laws.ml"
   replacement named_below split_at
   advance schedule empty_file
   count predecessor slices
-  prepare_change sealed recovering rewrite_below.
+  prepare_change sealed recovering rewrite_below
+  admitted_offset close_at_exit close_at_boot.

@@ -32,10 +32,15 @@ let step ~at ~new_log_id (place : Recorder.place) =
   match Store.read_tail path with
   | Error error -> Log_unread error
   | Ok tail ->
-    let closing =
+    let file =
       match tail with
-      | Store.Nothing_written | Written { open_turn = None; _ } -> No_open_turn
-      | Written { open_turn = Some (_ : Store.open_turn); _ } -> Closing (Closing.close_open place)
+      | Store.Nothing_written -> Keeper_turn_log_laws.Empty
+      | Written { open_turn; _ } -> Written open_turn
+    in
+    let closing =
+      if Keeper_turn_log_laws.close_at_boot file
+      then Closing (Closing.close_open place)
+      else No_open_turn
     in
     Stepped { closing; line = Recorder.record ~at ~new_log_id place Writer.Process_start }
 ;;

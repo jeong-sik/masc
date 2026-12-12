@@ -151,7 +151,7 @@ let turn_starts ~config ~keeper_name ~trace_id ~openings =
     let this_turn =
       match open_turn with
       | None | Some { Keeper_turn_log_store.reset_since = true; _ } -> None
-      | Some { Keeper_turn_log_store.baseline; reset_since = false; opened = (_ : int) } ->
+      | Some { Keeper_turn_log_store.baseline; reset_since = false; _ } ->
         if String.equal baseline.Keeper_turn_log.trace trace_id
         then (
           match atom_after baseline.closed_messages with

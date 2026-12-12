@@ -3118,6 +3118,86 @@ let test_fusion_result_reaches_only_selected_keepers () =
     Alcotest.(check bool) "reusing a genuine pointer on an unrelated terminal grants no result" false
       (Sys.file_exists (carry_path ~config_root "forged-reader")))) [true;false]
 
+let test_repeated_submission_in_one_turn () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let module E = Patchbay_engine in
+  let keeper_name = "maker" in
+  let start_task title =
+    let task_id = create_one config title in
+    Workspace_task.claim_task_r config ~agent_name:keeper_name ~task_id ~auto_start:true ()
+    |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore;
+    task_id in
+  let original = start_task "submitted work" and other = start_task "fresh cause" in
+  write_carry_patch ~config_root ~name:"review" [
+    {|[[cables]]
+id="submission"
+from="domain:tasks.out.task_submitted"
+to="keeper:reviewer.in.inbox"
+wake="now"
+|};
+    carry_cable ~id:"notice" ~from:"keeper:reviewer.out.stalled" ~to_:"keeper:audit.in.inbox"];
+  let read_state () = read_raw (Patchbay_runtime.state_file_path ~config_root)
+    |> Yojson.Safe.from_string |> E.state_of_yojson |> Result.get_ok |> E.state_to_yojson in
+  let submitted () =
+    submit_domain_task config ~keeper_name original;
+    match Workspace_backlog.find_task_in_backlog_opt (Workspace_backlog.read_backlog config) original with
+    | Some {task_status=Masc_domain.AwaitingVerification row;_} -> row.verification_id
+    | _ -> Alcotest.fail "the Task did not enter verification" in
+  let reject verification_id =
+    Workspace.commit_verdict_r config ~task_id:original ~verification_id
+      ~authority:(Masc_domain.Human_operator {operator_id="operator"})
+      ~verdict:(Masc_domain.Verdict_rejected {reason="missing evidence"}) ()
+    |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore in
+  with_installed_runtime ~config (fun () ->
+    Patchbay_runtime.with_turn_causality ~keeper_name (fun () ->
+      let started,_ = start ~config keeper_name in
+      let first = submitted () in
+      Alcotest.(check int) "one selected reviewer" 1 (schedule_count config);
+      ignore (read_state ());
+      reject first;
+      let second = submitted () in
+      Alcotest.(check bool) "a new verification exists" true (first <> second);
+      Alcotest.(check int) "the same roots cannot wake that reviewer twice" 1 (schedule_count config);
+      Alcotest.(check int) "the hold is announced once" 1 (List.length (pending_receipt_ids ~config_root "audit"));
+      reject second;
+      submit_domain_task config ~keeper_name other;
+      Alcotest.(check int) "another Task has its own cable sample" 2 (schedule_count config);
+      let third = submitted () in
+      Alcotest.(check int) "a new cause can carry the same result to the same reviewer" 3 (schedule_count config);
+      reject third;
+      ignore (submitted ());
+      Alcotest.(check int) "the replacement sample holds its own repeat" 3 (schedule_count config);
+      finish ~config keeper_name (Some Audit.Turn_cancelled) started));
+  let state = read_state () in
+  Alcotest.(check bool) "no turn stays open for Task receipts" true (json_member "code_turns" state = `List []);
+  Alcotest.(check int) "only the latest submission per subject remains" 2
+    (json_member "sample_hold_digests" state |> json_list |> List.length)
+
+let test_submission_visits_only_selected_members () =
+  let module E = Patchbay_engine in
+  let patch = Patchbay_toml.parse_toml ~id:"review" {|[patch]
+name="Review"
+[[cables]]
+id="read"
+from="domain:tasks.out.task_submitted"
+to="group:reviewers.in.dispatch_one"
+|} |> Result.get_ok in
+  let group_id = FC.validate_slug "reviewers" |> Result.get_ok in
+  let input = task_submitted ~event_id:"first" ~task_id:"work" in
+  let step event_id causes expected state =
+    let state, effects = E.step_trigger ~patches:[patch] ~eval_gate:(fun _ -> true)
+      ~rosters:[{group_id;members=["alice",E.Member_idle;"bob",E.Member_idle]}]
+      ~owner_of_subject:(fun ~subject_key:_ -> None) state {input with event_id;causes} in
+    let state, staged = E.stage_deliveries ~now:t0 ~due_for:(fun _ -> Some t0) state effects in
+    Alcotest.(check (list string)) event_id expected
+      (List.filter_map (function E.Wake_keeper wake -> Some wake.keeper_name | _ -> None) effects);
+    List.fold_left (fun st (row:E.pending_delivery) -> E.settle_delivery st ~id:row.id None)
+      state staged |> E.state_to_yojson |> E.state_of_yojson |> Result.get_ok in
+  let roots = E.roots_of_event input in
+  let fresh = E.roots_of_event {input with event_id="other-origin"} in
+  ignore (E.empty_state |> step "first" roots ["alice"] |> step "second" roots ["bob"]
+    |> step "both already selected" roots [] |> step "independent work" fresh ["alice"])
+
 let test_unscoped_task_dependencies () =
   let module E = Patchbay_engine in
   let module I = Patchbay_task_input in
@@ -4414,6 +4494,8 @@ let () =
           Alcotest.test_case "Task backlog retains the source through admission and acknowledgement failures" `Quick test_task_outbox_after_engine_and_ack_failure;
           Alcotest.test_case "a private Join holds its closing Task and lets another claim through" `Quick test_private_join_defers_only_its_closing_task;
           Alcotest.test_case "unscoped v3 Task moves preserve their actor's order" `Quick test_unscoped_task_dependencies;
+          Alcotest.test_case "a repeated submission in the same turn remembers the selected reviewer" `Quick test_repeated_submission_in_one_turn;
+          Alcotest.test_case "dispatch_one reserves only the selected member for a submission" `Quick test_submission_visits_only_selected_members;
           Alcotest.test_case "single and batch creation survive admission failure and replay" `Quick test_creation_outbox_recovery;
           Alcotest.test_case "approval and rejection survive a lost acknowledgement" `Quick test_verdict_outbox_recovery;
           Alcotest.test_case "an unreadable Task link waits for the authoritative primary" `Quick test_unreadable_task_links_wait_for_primary;

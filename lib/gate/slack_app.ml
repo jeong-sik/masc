@@ -60,3 +60,60 @@ let call_error_to_string = function
   | Http_status { code; body } -> Printf.sprintf "HTTP %d: %s" code body
   | Slack_api error -> "Slack: " ^ slack_api_error_to_string error
   | Malformed_response detail -> "unreadable answer: " ^ detail
+
+type identity_rejection =
+  | App_id_mismatch
+  | Same_app_as of t
+  | Hello_without_app_id
+
+type close_reason =
+  | Rejected of slack_call_error
+  | Identity of identity_rejection
+
+let slack_api_error_equal a b =
+  match a, b with
+  | Auth_rejected a, Auth_rejected b | Transient a, Transient b | Unknown a, Unknown b ->
+    String.equal a b
+  | Missing_scope, Missing_scope -> true
+  | ( (Auth_rejected _ | Missing_scope | Transient _ | Unknown _)
+    , (Auth_rejected _ | Missing_scope | Transient _ | Unknown _) ) ->
+    false
+
+let call_error_equal a b =
+  match a, b with
+  | Network a, Network b | Malformed_response a, Malformed_response b -> String.equal a b
+  | Rate_limited, Rate_limited -> true
+  | Server_error a, Server_error b -> Int.equal a b
+  | Http_status a, Http_status b -> Int.equal a.code b.code && String.equal a.body b.body
+  | Slack_api a, Slack_api b -> slack_api_error_equal a b
+  | ( ( Network _ | Rate_limited | Server_error _ | Http_status _ | Slack_api _
+      | Malformed_response _ )
+    , ( Network _ | Rate_limited | Server_error _ | Http_status _ | Slack_api _
+      | Malformed_response _ ) ) ->
+    false
+
+let identity_rejection_equal a b =
+  match a, b with
+  | App_id_mismatch, App_id_mismatch | Hello_without_app_id, Hello_without_app_id -> true
+  | Same_app_as a, Same_app_as b -> compare a b = 0
+  | ( (App_id_mismatch | Same_app_as _ | Hello_without_app_id)
+    , (App_id_mismatch | Same_app_as _ | Hello_without_app_id) ) ->
+    false
+
+let close_reason_equal a b =
+  match a, b with
+  | Rejected a, Rejected b -> call_error_equal a b
+  | Identity a, Identity b -> identity_rejection_equal a b
+  | (Rejected _ | Identity _), (Rejected _ | Identity _) -> false
+
+let app_to_string = function
+  | Shared -> "the shared app"
+  | Keeper_app { keeper_name } -> "the app of Keeper " ^ keeper_name
+
+let close_reason_to_string = function
+  | Rejected error -> "refused: " ^ call_error_to_string error
+  | Identity App_id_mismatch ->
+    "the app-level token and the bot token belong to different Slack apps"
+  | Identity (Same_app_as other) ->
+    "the same Slack app is already open as " ^ app_to_string other
+  | Identity Hello_without_app_id -> "Slack's hello named no app id"

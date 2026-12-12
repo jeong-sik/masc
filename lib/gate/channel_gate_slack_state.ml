@@ -233,7 +233,7 @@ let read_status ~audit_limit =
       [ binding_error
       ; direct_messages_error
       ; (match gateway_state with
-         | Failed msg -> Some msg
+         | Failed reason -> Some (Slack_app.close_reason_to_string reason)
          | Disconnected | Awaiting_hello | Connected | Reconnect_pending _ ->
            None)
       ; Option.map credential_error_message credential_error

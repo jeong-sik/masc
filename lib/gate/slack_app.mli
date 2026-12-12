@@ -54,3 +54,24 @@ val retryable : slack_call_error -> bool
 (** [Network], [Rate_limited], [Server_error] and [Slack_api (Transient _)]. *)
 
 val call_error_to_string : slack_call_error -> string
+
+(** {1 Why an app was closed} *)
+
+(** What the [hello]'s app id showed (RFC a-keeper-has-its-own-slack-app
+    §3.3). The state machine input [Identity_rejected] carries it. *)
+type identity_rejection =
+  | App_id_mismatch
+      (** The app-level token and the bot token belong to different apps. *)
+  | Same_app_as of t  (** Another open app has the same app id. *)
+  | Hello_without_app_id
+      (** A Keeper app's [hello] carried no [connection_info.app_id]. *)
+
+type close_reason =
+  | Rejected of slack_call_error
+      (** An opening call failed in a way that does not pass. *)
+  | Identity of identity_rejection
+
+val close_reason_equal : close_reason -> close_reason -> bool
+
+val close_reason_to_string : close_reason -> string
+(** For the log and the status line. *)

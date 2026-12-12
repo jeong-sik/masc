@@ -21,7 +21,12 @@
 (** The Slack Socket Mode envelope [{type}] field. Closed sum of what we handle;
     unknown types surface as {!Envelope_parse_error}, never a catch-all. *)
 type envelope_kind =
-  | Hello_env              (** [type: "hello"] — sent once on connect. *)
+  | Hello_env of { app_id : string option }
+      (** [type: "hello"] — sent once on connect. [app_id] is
+          [connection_info.app_id]: the app the app-level token belongs to
+          (RFC a-keeper-has-its-own-slack-app §3.3). [None] when the hello
+          names none. The state machine carries it; the I/O layer compares
+          it with the other apps. *)
   | Events_api_env         (** [type: "events_api"] — [payload.event] is the real event. *)
   | Disconnect_env of { reason : string }  (** [type: "disconnect"] — must reconnect. *)
   | Reconnect_env          (** [type: "reconnect"] — Slack asks for a fresh connection. *)
@@ -177,8 +182,12 @@ type envelope =
         Awaiting_hello --[hello envelope]--> Connected
         Connected --[disconnect/reconnect/wss_closed]--> Reconnect_pending
         Reconnect_pending --[backoff_elapsed]--> Awaiting_hello
-        any --[fatal]--> Failed
+        Awaiting_hello --[apps.connections.open refused, Close_on_rejection]--> Failed
+        Awaiting_hello | Connected | Reconnect_pending --[identity_rejected]--> Failed
     v}
+
+    [Failed] is final: nothing leaves it, and an envelope that arrives there
+    is neither delivered nor ACKed.
 
     No [Resuming]/[Identifying]: Slack reconnect is always a fresh
     [apps.connections.open] → new WSS → new [hello], never a resume of a prior
@@ -188,12 +197,12 @@ type connection_state =
   | Awaiting_hello     (** WSS connected, waiting for [hello] envelope. *)
   | Connected
   | Reconnect_pending of { backoff_until_mono : float; reason : string }
-  | Failed of string   (** Non-recoverable. Supervisor escalates. *)
+  | Failed of Slack_app.close_reason  (** The app is closed; it does not reconnect. *)
 
 val same_phase : connection_state -> connection_state -> bool
 (** Whether two states are the same phase for a reader: the same constructor,
-    and the same reason when both failed. A new backoff or retry reason in
-    [Reconnect_pending] is the same phase. *)
+    and the same reason when both failed ({!Slack_app.close_reason_equal}). A
+    new backoff or retry reason in [Reconnect_pending] is the same phase. *)
 
 (** {1 Input — what feeds the state machine} *)
 
@@ -201,13 +210,19 @@ type input =
   | Connect_requested             (** External: start a connection. *)
   | Apps_connections_open_succeeded of { url : string }
       (** [POST apps.connections.open] returned a fresh WSS URL — open it. *)
-  | Apps_connections_open_failed of { reason : string }
-      (** The URL-fetch HTTP call failed (transport / non-200 / malformed JSON). *)
+  | Apps_connections_open_failed of { error : Slack_app.slack_call_error }
+      (** The URL-fetch call failed. Under {!Close_on_rejection} a failure
+          that does not pass ({!Slack_app.retryable}) closes the app. *)
   | Envelope_received of envelope
   | Envelope_parse_error of string
       (** Decoded JSON, failed schema — log and continue, do not crash the reader. *)
   | Wss_closed of { reason : string }
   | Backoff_elapsed                (** Reconnect timer fired. *)
+  | Identity_rejected of Slack_app.identity_rejection
+      (** The I/O layer found the [hello]'s app id wrong for this app, or
+          another app closed this one (RFC a-keeper-has-its-own-slack-app
+          §3.3). Closes the app from [Awaiting_hello], [Connected] or
+          [Reconnect_pending]. *)
 
 (** A host ingress decision for one original event. A transport ACK is permitted
     only after this receipt. Refusal is retryable by the platform and never
@@ -276,9 +291,19 @@ val parse_trigger_policy : string -> (trigger_policy, string) result
 
 val trigger_policy_to_string : trigger_policy -> string
 
+(** What a refused [apps.connections.open] does (RFC
+    a-keeper-has-its-own-slack-app §3.3). The state machine does not know
+    which app it runs; the I/O layer picks the rule from the app. *)
+type retry_rule =
+  | Always_retry  (** The shared app: every failure reconnects with backoff. *)
+  | Close_on_rejection
+      (** A Keeper's own app: a failure that does not pass closes the app, so
+          a wrong or revoked app-level token is not retried forever. *)
+
 type config =
   { trigger_policy : trigger_policy
   ; bot_user_id : string option   (** The bot's own Slack user id, for [mentions_bot]. *)
+  ; retry_rule : retry_rule
   }
 
 (** {1 The state machine itself} *)

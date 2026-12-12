@@ -17,7 +17,7 @@ let next_backoff_ms attempts =
 ;;
 
 type envelope_kind =
-  | Hello_env
+  | Hello_env of { app_id : string option }
   | Events_api_env
   | Disconnect_env of { reason : string }
   | Reconnect_env
@@ -100,7 +100,7 @@ type connection_state =
   | Awaiting_hello
   | Connected
   | Reconnect_pending of { backoff_until_mono : float; reason : string }
-  | Failed of string
+  | Failed of Slack_app.close_reason
 
 let same_phase previous next =
   match previous, next with
@@ -109,18 +109,19 @@ let same_phase previous next =
   | Connected, Connected
   | Reconnect_pending _, Reconnect_pending _ ->
     true
-  | Failed previous, Failed next -> String.equal previous next
+  | Failed previous, Failed next -> Slack_app.close_reason_equal previous next
   | (Disconnected | Awaiting_hello | Connected | Reconnect_pending _ | Failed _),
     (Disconnected | Awaiting_hello | Connected | Reconnect_pending _ | Failed _) -> false
 
 type input =
   | Connect_requested
   | Apps_connections_open_succeeded of { url : string }
-  | Apps_connections_open_failed of { reason : string }
+  | Apps_connections_open_failed of { error : Slack_app.slack_call_error }
   | Envelope_received of envelope
   | Envelope_parse_error of string
   | Wss_closed of { reason : string }
   | Backoff_elapsed
+  | Identity_rejected of Slack_app.identity_rejection
 
 type ignored_reason =
   | Unbound_channel
@@ -170,7 +171,13 @@ let parse_trigger_policy raw =
   | other -> Error (Printf.sprintf "unknown trigger_policy: %S" other)
 ;;
 
-type config = { trigger_policy : trigger_policy; bot_user_id : string option }
+type retry_rule = Always_retry | Close_on_rejection
+
+type config =
+  { trigger_policy : trigger_policy
+  ; bot_user_id : string option
+  ; retry_rule : retry_rule
+  }
 
 type t =
   { state : connection_state
@@ -270,10 +277,26 @@ let step t ~now_mono input =
     (t, [ Apps_connections_open ])
   | Awaiting_hello, Apps_connections_open_succeeded { url } ->
     (t, [ Open_wss { url } ])
-  | Awaiting_hello, Apps_connections_open_failed { reason } ->
-    let t, delay = enter_reconnect_pending t ~now_mono ~reason in
-    (t, Schedule_backoff { delay_ms = delay } :: log `Warn ("apps.connections.open failed: " ^ reason))
-  | Awaiting_hello, Envelope_received { kind = Hello_env; _ } ->
+  | Awaiting_hello, Apps_connections_open_failed { error } -> (
+    let detail = Slack_app.call_error_to_string error in
+    match t.config.retry_rule, Slack_app.retryable error with
+    | Always_retry, (true | false) | Close_on_rejection, true ->
+      let t, delay = enter_reconnect_pending t ~now_mono ~reason:detail in
+      (t, Schedule_backoff { delay_ms = delay } :: log `Warn ("apps.connections.open failed: " ^ detail))
+    | Close_on_rejection, false ->
+      (* RFC a-keeper-has-its-own-slack-app §3.3: a wrong or revoked
+         app-level token is not retried forever. [Close_wss] closes a socket
+         a reconnect left behind. *)
+      let reason = Slack_app.Rejected error in
+      ( { t with state = Failed reason }
+      , Close_wss :: log `Error ("slack app closed: " ^ Slack_app.close_reason_to_string reason) ))
+  | (Awaiting_hello | Connected | Reconnect_pending _), Identity_rejected rejection ->
+    (* RFC a-keeper-has-its-own-slack-app §3.3. Envelopes still queued after
+       this reach [Failed] and are neither delivered nor ACKed. *)
+    let reason = Slack_app.Identity rejection in
+    ( { t with state = Failed reason }
+    , Close_wss :: log `Error ("slack app closed: " ^ Slack_app.close_reason_to_string reason) )
+  | Awaiting_hello, Envelope_received { kind = Hello_env _; _ } ->
     ({ t with state = Connected; reconnect_attempts = 0 }, log `Info "slack socket mode connected")
   | Connected, Envelope_received ({ kind = Events_api_env; event; envelope_id; _ } as env) ->
     let ack = ack_effect env in
@@ -308,7 +331,7 @@ let step t ~now_mono input =
        its durable receipt authorizes ACK; ignored/control events need no host
        work. No seen set consumes a retry before host acceptance. *)
     (t, match emit with [] -> ack | _ :: _ -> emit)
-  | Connected, Envelope_received ({ kind = Hello_env; envelope_id; _ } as env) ->
+  | Connected, Envelope_received ({ kind = Hello_env _; envelope_id; _ } as env) ->
     (* A mid-stream hello is unexpected; ack it and log, do not change state. *)
     (t, ack_effect env @ log `Warn "unexpected hello envelope while connected")
   | Connected, Envelope_received ({ kind = Disconnect_env { reason }; envelope_id; _ } as env) ->
@@ -343,9 +366,16 @@ let step t ~now_mono input =
   | Reconnect_pending _, Backoff_elapsed ->
     let t = { t with state = Awaiting_hello } in
     (t, [ Apps_connections_open ])
+  | Failed _, Envelope_received { envelope_id; _ } ->
+    (* Neither delivered nor ACKed: Slack sends it again over another
+       connection of the same app, if it has one. *)
+    ( t
+    , log `Info
+        ("slack app closed; envelope left unacknowledged: "
+         ^ Option.value envelope_id ~default:"(no envelope id)") )
   | ( Disconnected
     , ( Apps_connections_open_succeeded _ | Apps_connections_open_failed _ | Envelope_received _
-      | Wss_closed _ | Backoff_elapsed ) )
+      | Wss_closed _ | Backoff_elapsed | Identity_rejected _ ) )
   | ( Connected
     , ( Connect_requested | Apps_connections_open_succeeded _ | Apps_connections_open_failed _
       | Backoff_elapsed ) )
@@ -355,7 +385,7 @@ let step t ~now_mono input =
       | Wss_closed _ ) )
   | ( Failed _
     , ( Connect_requested | Apps_connections_open_succeeded _ | Apps_connections_open_failed _
-      | Envelope_received _ | Envelope_parse_error _ | Wss_closed _ | Backoff_elapsed ) ) ->
+      | Envelope_parse_error _ | Wss_closed _ | Backoff_elapsed | Identity_rejected _ ) ) ->
     (t, log `Warn "slack gateway: input unexpected in current state")
 
 
@@ -615,7 +645,16 @@ let parse_envelope ~bot_user_id json =
   let type_str = string_field "type" json in
   let envelope_id = string_field_opt "envelope_id" json in
   match type_str with
-  | "hello" -> Ok { kind = Hello_env; envelope_id; event = None }
+  | "hello" ->
+    let app_id =
+      match object_field "connection_info" json with
+      | Error _ -> None
+      | Ok connection_info -> (
+        match string_field_opt "app_id" connection_info with
+        | Some "" | None -> None
+        | Some _ as app_id -> app_id)
+    in
+    Ok { kind = Hello_env { app_id }; envelope_id; event = None }
   | "disconnect" -> (
       match object_field "payload" json with
       | Error e -> Error ("disconnect envelope " ^ e)

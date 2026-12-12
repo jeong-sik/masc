@@ -181,6 +181,26 @@ let test_opening_call_errors_decide_a_retry () =
   check bool "an unreadable answer does not retry" false
     (retries (R.Other "ok=true but missing 'user_id'"))
 
+(* RFC a-keeper-has-its-own-slack-app §3.3: the apps.connections.open answer
+   decides whether a Keeper's own app closes for good. *)
+let test_apps_connections_open_answer () =
+  let module A = Slack_app in
+  let read status body = Slack_socket_client.For_testing.wss_url_of_response ~status ~body in
+  let closes status body =
+    match read status body with
+    | Ok _ -> fail "expected a failure"
+    | Error error -> not (A.retryable error)
+  in
+  check bool "a url opens" true (read 200 {|{"ok":true,"url":"wss://x"}|} = Ok "wss://x");
+  check bool "ok without a url closes" true (closes 200 {|{"ok":true}|});
+  check bool "invalid_auth closes" true (closes 200 {|{"ok":false,"error":"invalid_auth"}|});
+  check bool "ratelimited retries" false (closes 200 {|{"ok":false,"error":"ratelimited"}|});
+  check bool "ok=false without a name closes" true (closes 200 {|{"ok":false}|});
+  check bool "a body that is not JSON closes" true (closes 200 "<html>");
+  check bool "HTTP 429 retries" false (closes 429 "");
+  check bool "HTTP 503 retries" false (closes 503 "");
+  check bool "HTTP 404 closes" true (closes 404 "")
+
 let test_parse_auth_test_response_slack_error () =
   match
     R.parse_auth_test_response ~status:200
@@ -308,6 +328,8 @@ let () =
             test_parse_auth_test_response_ok_missing_user_id_is_other;
           test_case "opening call errors decide a retry" `Quick
             test_opening_call_errors_decide_a_retry;
+          test_case "apps.connections.open answer" `Quick
+            test_apps_connections_open_answer;
         ] );
       ( "users_info",
         [

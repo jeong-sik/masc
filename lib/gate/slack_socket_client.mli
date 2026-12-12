@@ -56,8 +56,10 @@ val run :
     1. Create {!Slack_gateway_state.t} with [trigger_policy]. [trigger_policy] is read
        again before every step, so an operator changing it takes effect on the
        next inbound message rather than at the next reconnect.
-    2. [Apps_connections_open] effect → [Masc_http_client.get_sync] with the
-       app token → fresh WSS URL → {!Discord_wss_connection.connect}.
+    2. [Apps_connections_open] effect → [Masc_http_client.post_sync] with the
+       app token → fresh WSS URL → {!Discord_wss_connection.connect}. The
+       shared app reconnects after every failure; a Keeper's own app closes
+       on one that does not pass ({!Slack_gateway_state.Close_on_rejection}).
     3. Reader fiber on the connection's session switch: [read] →
        [Slack_gateway_state.parse_envelope] → [Envelope_received] → [step] →
        run effects ([Send_ack] via [send_text], [Emit_event] via [on_event]).
@@ -75,6 +77,10 @@ module For_testing : sig
   (** The actual delivery boundary used by the socket loop. No ACK on host
       refusal/exception; the ACK function runs only after the host receipt.
       An ACK exception propagates: the durable original remains replayable. *)
+
+  val wss_url_of_response :
+    status:int -> body:string -> (string, Slack_app.slack_call_error) result
+  (** Reads an [apps.connections.open] answer. *)
 
   val step_with_current_policy :
     Slack_gateway_state.t ->

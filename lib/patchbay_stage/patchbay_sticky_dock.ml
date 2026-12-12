@@ -686,6 +686,11 @@ let concrete_card_in_jacks (ctx : patch_context) (dst_addr : FC.module_addr) :
   | FC.Mod_tool _ ->
       Card_in_finite []
 
+(* Group cards and unbound splice templates have no concrete input jack
+   yet, so check the schedule's destination before opening their intake. *)
+let keeper_inbox_required =
+  Refuse_no_compatible_ports "connect a schedule output directly to its Keeper's inbox"
+
 let check_candidate_cable_pairs ~(cables : BL.cable_edge list)
     ~(out_jacks : FC.out_jack list) ~(card_ins : card_in_jacks) :
     (unit, refusal_reason) result =
@@ -693,6 +698,7 @@ let check_candidate_cable_pairs ~(cables : BL.cable_edge list)
   | Card_in_polyphonic_group -> (
       match out_jacks with
       | [] -> Error (Refuse_no_compatible_ports "no output ports")
+      | outputs when List.for_all FC.requires_keeper_inbox outputs -> Error keeper_inbox_required
       | _ :: _ -> Ok ())
   | Card_in_finite in_jacks -> (
       let pairs =
@@ -1006,12 +1012,14 @@ let evaluate_target_compatibility ~(ctx : patch_context)
       | Snap_cable_splice { cable_id } -> (
           match find_cable ctx.cables cable_id with
           | None -> Error (Refuse_cable_not_found cable_id)
-          | Some _ ->
+          | Some cable ->
               if template_is_output_only tpl then
                 Error
                   (Refuse_output_only_target
                      (Printf.sprintf "template '%s' is output-only"
                         (module_template_to_string tpl)))
+              else if FC.requires_keeper_inbox cable.BL.from_jack && tpl <> Tpl_keeper then
+                Error keeper_inbox_required
               else (
                 match tpl with
                 | Tpl_fusion when not (can_use_operator_ports ctx) ->
@@ -1344,8 +1352,9 @@ let template_identity_questions (ctx : patch_context) (tpl : module_template) =
           prompt_ko = "연결할 스케줄 ID";
           required = true;
           kind =
-            Q_ident
-              { placeholder = "daily-radio"; suggestions = ctx.known_schedules };
+            Q_select_one
+              { options = List.map (fun id -> { key = id; label = id }) ctx.known_schedules;
+                default_key = None };
         };
       ]
   | Tpl_addon ->
@@ -1861,9 +1870,9 @@ let merge_answers ~prev ~incoming =
   in
   replaced @ added
 
-let get_string_answer ~required ?default field_id answers =
+let get_string_answer ~required ?default ?(trim = true) field_id answers =
   match List.assoc_opt field_id answers with
-  | Some (Ans_string s) -> Ok (String.trim s)
+  | Some (Ans_string s) -> Ok (if trim then String.trim s else s)
   | Some (Ans_int _ | Ans_bool _ | Ans_string_list _) ->
       Error (Invalid_answer { field_id; detail = "expected string answer" })
   | None ->
@@ -2174,18 +2183,11 @@ let resolve_template_module (ctx : patch_context) (tpl : module_template)
             | Error detail ->
                 Error (Invalid_answer { field_id = "board_scope"; detail }))
   | Tpl_schedule ->
-      Result.bind (get_string_answer ~required:true "schedule_id" answers)
+      Result.bind (get_string_answer ~required:true ~trim:false "schedule_id" answers)
         (fun raw ->
-          let unavailable =
-            Invalid_answer
-              { field_id = "schedule_id"; detail = "schedule is unavailable" }
-          in
-          if List.mem raw ctx.known_schedules then
-            match FC.parse_module_addr ("schedule:" ^ raw) with
-            | Ok a -> Ok (a, None)
-            | Error _ -> Error unavailable
-          else
-            Error unavailable)
+          if List.mem raw ctx.known_schedules then Ok (FC.Mod_schedule raw, None)
+          else Error (Invalid_answer
+            { field_id = "schedule_id"; detail = "schedule is unavailable" }))
   | Tpl_addon ->
       Result.bind (get_string_answer ~required:true "run_id" answers)
         (fun run_id ->

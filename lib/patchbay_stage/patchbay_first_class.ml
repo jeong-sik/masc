@@ -132,6 +132,25 @@ type module_addr =
 
 let len_prefix s = Printf.sprintf "%d:%s" (String.length s) s
 
+(* A leading dot cannot occur in a plain identifier. Only this tagged form
+   decodes percent escapes: the literal ID [radio%2Eam] stays distinct from
+   [radio.am]. Escaping every dot keeps jack markers out of the component. *)
+let schedule_component id =
+  if String.exists (fun c -> c <= ' ' || c = '\127' || c = '.') id then
+    "." ^ Uri.pct_encode ~component:(`Custom (`Generic, "!'()*", ".")) id
+  else id
+
+let parse_schedule_component component =
+  let id =
+    match split_once '.' component with
+    | Some ("", encoded) -> Uri.pct_decode encoded
+    | Some _ | None -> component
+  in
+  if is_blank id || not (String.is_valid_utf_8 id) then Error "invalid schedule id"
+  else if not (String.equal (schedule_component id) component) then
+    Error "noncanonical schedule address"
+  else Ok (Mod_schedule id)
+
 let module_addr_to_string = function
   | Mod_keeper name -> "keeper:" ^ name
   | Mod_group id -> "group:" ^ id
@@ -142,7 +161,7 @@ let module_addr_to_string = function
   | Mod_fusion id -> "fusion:" ^ id
   | Mod_board All_boards -> "domain:board"
   | Mod_board (Sub_board sb) -> "board:" ^ sb
-  | Mod_schedule id -> "schedule:" ^ id
+  | Mod_schedule id -> "schedule:" ^ schedule_component id
   | Mod_addon { run_id; installation_id } ->
       Printf.sprintf "addon:%s/%s" run_id installation_id
   | Mod_tool name -> "tool:" ^ name
@@ -200,10 +219,7 @@ let parse_module_addr raw =
       Result.map_error
         (fun e -> "invalid sub-board slug: " ^ e)
         (Result.map (fun s -> Mod_board (Sub_board s)) (validate_slug sb))
-  | Some ("schedule", sid) ->
-      Result.map
-        (fun v -> Mod_schedule v)
-        (validate_plain_ident ~context:"schedule id" sid)
+  | Some ("schedule", sid) -> parse_schedule_component sid
   | Some ("addon", rest) -> (
       match split_once '/' rest with
       | None ->
@@ -899,7 +915,11 @@ let validate_addr_idents = function
   | Mod_keeper name -> validate_plain_ident_err ~context:"keeper name" name
   | Mod_goal (Specific_goal gid) ->
       validate_plain_ident_err ~context:"goal id" gid
-  | Mod_schedule sid -> validate_plain_ident_err ~context:"schedule id" sid
+  | Mod_schedule id ->
+      if is_blank id then [ Empty_identifier { context = "schedule id" } ]
+      else if not (String.is_valid_utf_8 id) then
+        [ Invalid_identifier { context = "schedule id"; value = id; reason = "invalid UTF-8" } ]
+      else []
   | Mod_addon { run_id; installation_id } ->
       validate_plain_ident_err ~context:"addon run_id" ~forbid_slash:true run_id
       @ validate_plain_ident_err ~context:"addon installation_id"
@@ -1595,7 +1615,21 @@ let format_ref_kinds = function
   | kinds ->
       kinds |> List.map payload_ref_kind_to_string |> String.concat ", "
 
+let requires_keeper_inbox (jack : out_jack) =
+  Option.is_some (schedule_id_of_module_addr jack.owner)
+
+let is_keeper_inbox (jack : in_jack) =
+  match jack.target with
+  | Mod_keeper _ -> equal_in_port jack.port In_keeper_inbox
+  | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _
+  | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _ | Mod_utility _ -> false
+
 let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
+  if requires_keeper_inbox from_jack && not (is_keeper_inbox to_jack) then
+    Error (Incompatible_module_port
+      { module_addr = module_addr_to_string from_jack.owner;
+        detail = "connect a schedule output directly to its Keeper's inbox" })
+  else
   let produced = produced_ref_kinds from_jack.port in
   let has_kind k = List.exists (equal_payload_ref_kind k) produced in
   match required_refs_of_in_port to_jack.port with

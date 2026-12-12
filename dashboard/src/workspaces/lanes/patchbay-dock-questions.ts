@@ -55,7 +55,7 @@ function untouched(question: DockQuestion): Typed {
 function dockAnswerFor(question: DockQuestion, typed: Typed): DockAnswer | null {
   switch (typed.kind) {
     case 'text':
-      return { kind: 'text', fieldId: question.fieldId, text: typed.text.trim() }
+      return { kind: 'text', fieldId: question.fieldId, text: question.kind === 'select' ? typed.text : typed.text.trim() }
     case 'number': {
       const value = Number(typed.text.trim())
       return typed.text.trim() !== '' && Number.isInteger(value)

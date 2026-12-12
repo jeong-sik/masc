@@ -3,7 +3,7 @@ import {
   Activity, BookOpen, CalendarDays, ChevronUp, CircleDot, CodeXml, Database, ExternalLink, File, FileText, Folder,
   GitPullRequest, Link2, ListTodo, Mail, MessageSquare, Monitor, Music, Palette, Hash,
   CircleCheck, Circle, FileSpreadsheet, FileImage, FileAudio, FileVideo, Presentation, UserRound, GitBranch,
-  CalendarClock, PanelsTopLeft, Paperclip, ArrowLeft, MessagesSquare,
+  CalendarClock, PanelsTopLeft, Paperclip, ArrowRight, MessagesSquare,
   Rocket, Server, Smartphone, TestTube2, TriangleAlert, Video,
 } from 'lucide-react'
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
@@ -21,6 +21,7 @@ import { columnNames, serviceName, type Clip, type Dimension, type Service, type
 import { ConnectorItemViews } from './connector-item-views'
 import { ConnectorSheet } from './connector-sheet'
 import './connector-result-cards.css'
+import './connector-service-views.css'
 
 const iconFor = {
   page: FileText, issue: CircleDot, pull_request: GitPullRequest, file: File, reference: Link2,
@@ -68,13 +69,36 @@ function visual(item: ConnectorItem) {
       return html`<${YoutubeEmbedCard} key=${preview.videoId} videoId=${preview.videoId} label=${item.title} />`
     case 'code':
       return html`<pre dir="ltr" className="connector-snippet"><code>${preview.source}</code></pre>`
+    case 'occurrences': {
+      const max = preview.buckets.reduce((peak, [, n]) => Math.max(peak, n), 1)
+      const label = `${preview.period} · 발생 수 ${preview.buckets.map(([, n]) => n).join(', ')}`
+      return html`
+        <div className="connector-occurrences" role="img" aria-label=${label}>
+          <small>${preview.period}</small>
+          <div dir="ltr">${preview.buckets.map(([time, n]) => html`
+            <span key=${time} title=${`${time} · ${n}건`}>
+              <i style=${{ height: `${n / max * 100}%` }}></i>
+            </span>`)}
+          </div>
+        </div>
+      `
+    }
     case 'swatches':
       return html`
-        <div className="connector-swatches" role="group" aria-label="채우기 색상">
+        ${preview.layout && html`
+          <figure className="connector-layout">
+            <svg role="img" aria-label=${item.title + ' 단색 레이어 배치'}
+              viewBox=${`0 0 ${preview.layout.width} ${preview.layout.height}`}>
+              ${preview.layout.layers.map((layer, i) => html`<rect key=${i} ...${layer} />`)}
+            </svg>
+            <figcaption>단색 레이어 배치</figcaption>
+          </figure>
+        `}
+        ${preview.colors.length > 0 && html`<div className="connector-swatches" role="group" aria-label="채우기 색상">
           ${preview.colors.map(color => html`<span key=${color} className="mono">
             <i style=${{ backgroundColor: color }} aria-hidden="true" />${color}
           </span>`)}
-        </div>
+        </div>`}
       `
     case 'timeline': {
       const { assigned, lanes } = timeline(preview.clips)
@@ -103,7 +127,7 @@ function cardMetadata(field: Dimension, value: string | undefined) {
   // Keep the source value and label the field only in the card view.
   const label = field === 'endExclusive' || field === 'count' || field === 'users' || field === 'clips'
     || field === 'replies' || field === 'files' || field === 'comments' || field === 'version'
-    || field === 'words' || field === 'sections' || field === 'views' || field === 'messages' || field === 'attachments'
+    || field === 'runNumber' || field === 'words' || field === 'sections' || field === 'views' || field === 'messages' || field === 'attachments'
     || ((field === 'level' || field === 'code') && /^\d+$/.test(value))
   return label ? columnNames[field] + ' ' + value : value
 }
@@ -137,7 +161,7 @@ function itemMark(item: ConnectorItem, index: number) {
 const fieldIcons: Partial<Record<Dimension, typeof UserRound>> = {
   assignee: UserRound, author: UserRound, owner: UserRound, sender: UserRound, channel: Hash,
   updated: CalendarClock, branch: GitBranch, head: GitBranch, space: PanelsTopLeft,
-  attachments: Paperclip, replies: MessagesSquare, base: ArrowLeft,
+  attachments: Paperclip, replies: MessagesSquare, base: ArrowRight,
 }
 
 function Metadata({ item, fields }: { readonly item: ConnectorItem; readonly fields: readonly Dimension[] }) {
@@ -150,6 +174,7 @@ function Metadata({ item, fields }: { readonly item: ConnectorItem; readonly fie
         return html`<span key=${field} data-field=${field} title=${columnNames[field]}
           data-value=${field === 'status' || field === 'level' ? value : undefined}>
           ${Symbol && html`<${Symbol} size=${13} aria-hidden="true" />`}
+          ${(field === 'firstSeen' || field === 'lastSeen') && html`<small>${columnNames[field]}</small>`}
           <bdi>${cardMetadata(field, value)}</bdi>
         </span>`
       })}

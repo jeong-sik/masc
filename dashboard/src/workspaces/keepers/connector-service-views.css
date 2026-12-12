@@ -1,0 +1,95 @@
+/* Keep the field order legible for results whose primary content is data. */
+.connector-row[data-kind="video"] > p { grid-column: 1 / -1; }
+.connector-detail > small { color: var(--fg-2); font-weight: 600; }
+.connector-row[data-kind="log"] > p,
+.connector-row .connector-snippet {
+  background: var(--bg-2);
+  border-radius: var(--radius-sm);
+  border-inline-start: 3px solid var(--source-color);
+  padding: var(--sp-2) var(--sp-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-13);
+}
+.connector-row[data-kind="log"]:has([data-value="error" i]) > p { border-color: var(--bad-fg); }
+.connector-row[data-kind="log"]:has([data-value="warning" i]) > p { border-color: var(--warn-fg); }
+.connector-row[data-kind="log"] .connector-meta [data-field="updated"] {
+  font: var(--fs-12) var(--font-mono);
+  order: -1;
+}
+.connector-occurrences {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--fg-2);
+}
+.connector-occurrences > div {
+  display: flex;
+  align-items: stretch;
+  gap: 1px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line-1);
+  flex: 1;
+  height: 2.4rem;
+}
+.connector-occurrences span { flex: 1; display: flex; align-items: end; }
+.connector-occurrences i { width: 100%; background: var(--source-color); border-radius: 2px 2px 0 0; }
+.connector-occurrences span:hover { background: var(--source-soft); }
+.connector-layout {
+  grid-column: 1 / -1;
+  margin: 0;
+  background: var(--bg-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  display: grid;
+  justify-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+}
+.connector-layout svg { max-width: 100%; max-height: 15rem; width: auto; height: auto; background: var(--bg-1); }
+.connector-layout figcaption { color: var(--fg-2); font-size: var(--fs-12); }
+.connector-results[data-service="sentry"] { --source-color: light-dark(#7752c4, #c7acff); }
+.connector-results[data-service="datadog"] { --source-color: light-dark(#7045ae, #c6a3fc); }
+.connector-results[data-service="daw"] { --source-color: light-dark(#167d70, #6aceb6); }
+.connector-results[data-service="daw"] .connector-row:nth-child(3n + 2) { --source-color: light-dark(#7752c4, #c7acff); }
+.connector-results[data-service="daw"] .connector-row:nth-child(3n) { --source-color: light-dark(#2469b1, #89bcff); }
+.connector-results .connector-timeline span {
+  background: color-mix(in srgb, var(--source-color) 20%, var(--bg-1));
+  border-color: var(--source-color);
+}
+.connector-results[data-service="spotify"] { --source-color: light-dark(#11713d, #77dfa1); }
+.connector-results[data-service="applemusic"] { --source-color: light-dark(#c32451, #ff90aa); }
+.connector-index {
+  min-width: 1.8rem;
+  line-height: 1.8;
+  color: var(--source-color);
+  text-align: center;
+  font-weight: 650;
+}
+.connector-row[data-kind="track"] [data-field="duration"] {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  margin-inline-start: auto;
+}
+@container connector-list (min-width: 46rem) {
+  .connector-row[data-kind="alert"]:has(.connector-occurrences) {
+    grid-template-columns: auto minmax(0, 1fr) 24% auto;
+  }
+  .connector-row:has(.connector-occurrences) .connector-local { grid-column: 4; }
+  .connector-occurrences { grid-column: 3; grid-row: 1; }
+  .connector-row[data-kind="log"] .connector-entry { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: var(--sp-3); }
+  .connector-row[data-kind="log"], .connector-row[data-kind="track"] { padding-block: var(--sp-3); }
+  .connector-row:has(.connector-index) { align-items: center; }
+  .connector-row:has(.connector-index) .connector-entry {
+    display: grid;
+    gap: var(--sp-4);
+    grid-template-columns: minmax(0,2fr) minmax(0,3fr);
+    align-items: center;
+  }
+  .connector-row:has(.connector-index) .connector-meta {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto;
+  }
+  .connector-row:has(.connector-index) [data-field="album"] { grid-column: 2; }
+  .connector-row:has(.connector-index) [data-field="duration"] { grid-column: 3; }
+}

@@ -20,7 +20,7 @@ function deployment(raw: Row): ConnectorItem | null {
     kind: 'deployment', title: asString(service) ?? id, href: serviceLink(row.url, 'railway.app', 'railway.com'),
     metadata: meta({
       status, environment: asRecord(row.environment)?.name ?? row.environmentName,
-      branch: detail?.branch, author: detail?.commitAuthor, updated: date(row.createdAt),
+      branch: detail?.branch, commit: detail?.commitHash, author: detail?.commitAuthor, updated: date(row.createdAt),
     }),
     excerpt: asString(detail?.commitMessage) ?? (service ? id : undefined),
   }
@@ -42,7 +42,7 @@ function workflow(row: Row): ConnectorItem | null {
   return {
     kind: 'deployment', title, href: serviceLink(row.html_url, 'github.com'),
     metadata: meta({
-      status: row.conclusion ?? row.status, branch: row.head_branch,
+      status: row.conclusion ?? row.status, branch: row.head_branch, runNumber: count(row.run_number),
       author: asRecord(row.actor)?.login, updated: date(row.updated_at),
     }),
     excerpt: asString(row.display_title),
@@ -123,6 +123,32 @@ function table(row: Row): ConnectorItem | null {
   }
 }
 
+// Equal-width bars are meaningful only when the returned buckets have a
+// constant interval. Never fill gaps or turn an unavailable count into zero.
+function occurrences(raw: unknown): ConnectorItem['preview'] {
+  const stats = asRecord(raw)
+  const period = Array.isArray(stats?.['24h']) ? '24h' : '14d'
+  const points = stats?.[period]
+  if (!Array.isArray(points) || points.length < 2) return
+  const buckets: [string, number][] = []
+  let last: number | undefined
+  let interval: number | undefined
+  for (const tuple of points) {
+    if (!Array.isArray(tuple) || tuple.length !== 2) return
+    const [seconds, value] = tuple
+    if (!Number.isSafeInteger(seconds) || !Number.isSafeInteger(value) || value < 0) return
+    const time = new Date(seconds * 1000)
+    if (!Number.isFinite(time.getTime())) return
+    if (last !== undefined) {
+      interval ??= seconds - last
+      if (interval <= 0 || seconds - last !== interval) return
+    }
+    buckets.push([time.toISOString(), value])
+    last = seconds
+  }
+  return { kind: 'occurrences', period, buckets }
+}
+
 function alert(row: Row): ConnectorItem | null {
   const title = asString(row.title)
   const key = asString(row.shortId) ?? asString(row.id)
@@ -131,8 +157,8 @@ function alert(row: Row): ConnectorItem | null {
     kind: 'alert', title: `${key} · ${title}`, href: serviceLink(row.permalink, 'sentry.io', '.sentry.io'),
     metadata: meta({
       status: row.status, level: row.level, project: asRecord(row.project)?.name,
-      count: count(row.count), users: count(row.userCount), updated: date(row.lastSeen),
-    }), excerpt: asString(row.culprit),
+      count: count(row.count), users: count(row.userCount), firstSeen: date(row.firstSeen), lastSeen: date(row.lastSeen),
+    }), excerpt: asString(row.culprit), preview: occurrences(row.stats),
   }
 }
 
@@ -146,7 +172,7 @@ function log(row: Row, envelope: Row | null): ConnectorItem | null {
   const service = asString(attrs.service) ?? asString(attrs.host)
   return {
     kind: 'log', title: service ?? '로그', href: null, metadata: meta({
-      level: attrs.status, service, updated: attrs.timestamp,
+      level: attrs.status, service, host: attrs.host, updated: attrs.timestamp,
     }), excerpt: message,
   }
 }

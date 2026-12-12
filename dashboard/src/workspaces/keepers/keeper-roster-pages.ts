@@ -3,11 +3,17 @@ import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from
 import { apiGet, type ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
+import { keeperOwnershipKey } from './keeper-access'
 import type { KeeperListing } from './keepers-api'
 import type { KeeperRosterItem } from './types'
 
 export function sameKeeperListingScope(a: KeeperListing, b: KeeperListing): boolean {
   return a.observerInstance === b.observerInstance && a.hasCandleProjection === b.hasCandleProjection
+}
+
+export const listingScopeChanged: ApiError = {
+  kind: 'conflict_cas', status: null, code: 'keeper_listing_scope_changed',
+  message: 'Keeper 목록 조회 범위가 변경되었습니다.', retryable: false,
 }
 
 const changed: ApiError = {
@@ -19,6 +25,7 @@ const changed: ApiError = {
 // appending rows from an unconfirmed observer or ownership projection.
 export async function readKeeperRosterPages(
   path: string, signal: AbortSignal, decode: (raw: unknown) => KeeperListing,
+  previous?: KeeperListing,
 ): Promise<Result<KeeperListing, ApiError>> {
   const epoch = currentSessionEpoch()
   const read = (offset: number) => apiGet(offset ? path + '&offset=' + offset : path, {
@@ -43,11 +50,17 @@ export async function readKeeperRosterPages(
   const total = listing.total
   if (!listing.observerInstance || total === undefined || typeof revision !== 'string' || !revision.trim()
     || typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || total <= limit) return err(changed)
+  // Retire the old listing *before* waiting for a second page. Reuse the
+  // named-read recovery path, which also replaces the old turns snapshot.
+  if (previous && (!sameKeeperListingScope(previous, listing) || previous.rosterRevision !== revision
+    || previous.total !== total || previous.truncated !== false)) return err(listingScopeChanged)
+  const active = () => !signal.aborted && isEpochCurrent(epoch) && canAccessAdmin(authSession.peek())
+  const owners = new Map(previous?.rows.map(row => [row.name, keeperOwnershipKey(row.ownership)]))
   const rows: KeeperRosterItem[] = []
   const names = new Set<string>()
   let page = first
   for (let offset = 0; ; offset += limit) {
-    if (signal.aborted || !isEpochCurrent(epoch) || !canAccessAdmin(authSession.peek())) {
+    if (!active()) {
       return err({ kind: 'aborted', status: null, code: null, retryable: false, message: '목록 조회가 취소되었습니다.' })
     }
     const current = page.listing
@@ -57,16 +70,20 @@ export async function readKeeperRosterPages(
       || current.truncated !== (end < total) || page.next !== (end < total ? end : undefined)) return err(changed)
     for (const row of current.rows) {
       if (names.has(row.name)) return err(changed)
+      // Check the actual row too. A named refresh can change ownership
+      // independently of the revision of the last complete listing.
+      const owner = owners.get(row.name)
+      if (owner !== undefined && owner !== keeperOwnershipKey(row.ownership)) return err(listingScopeChanged)
       names.add(row.name)
       rows.push(row)
     }
-    if (end === total) return ok({ ...listing, rows, truncated: false })
+    if (end === total) return ok({ ...listing, rows, truncated: false, rosterRevision: revision })
     // A missing metadata row consumes a name position too. Never derive the
     // next offset from the number of readable rows.
     const next = await read(end)
-    // The first page may already describe a different workspace. A failed
-    // continuation must not retain an older roster through the cache.
-    if (!next.ok) return err({ ...next.error, retryable: false })
+    // Preserve the existing draft on transient failures only while its
+    // complete, same-revision roster remains the verified fallback.
+    if (!next.ok) return previous?.rows.length === total && active() ? next : err({ ...next.error, retryable: false })
     page = next.value
   }
 }

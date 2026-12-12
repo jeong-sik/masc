@@ -118,16 +118,69 @@ describe('Detailed Keeper roster for workspace connectors', () => {
     expect(readKeeperRosterSources().roster).toMatchObject({ kind: 'value', data: { total: 5, truncated: true } })
   })
 
-  it('never retains an earlier workspace when a continuation of the new one fails', async () => {
-    let moved = false
+  it('keeps a confirmed roster after a transient failure only for an identical census', async () => {
+    let outage = false
+    let revision = 'r1'
     serve(({ searchParams }) => {
+      if (outage && searchParams.has('offset')) return new Response(null, { status: 503 })
+      const offset = Number(searchParams.get('offset'))
+      return Response.json(page(offset, offset ? offset === 2 ? ['middle', 'other'] : ['last'] : ['first', 'front'],
+        { roster_revision: revision }))
+    })
+    await loadKeeperRosterSource('listing', 'manual')
+    const { roster } = readKeeperRosterSources()
+    if (roster.kind !== 'value') throw Error('Missing first roster')
+    outage = true
+    await loadKeeperRosterSource('listing', 'manual')
+    const after = readKeeperRosterSources().roster
+    expect(after).toMatchObject({ kind: 'value', stale: true, refreshError: { status: 503 } })
+    if (after.kind === 'value') expect(after.data).toBe(roster.data)
+    revision = 'different'
+    await loadKeeperRosterSource('listing', 'manual')
+    expect(readKeeperRosterSources().roster.kind).toBe('failed')
+  })
+
+  it.each(['different owner', 'refused continuation'])('discards the prior rows on %s', async reason => {
+    let refreshed = false
+    serve(({ searchParams }) => {
+      if (!searchParams.has('offset')) {
+        const first = page(0, ['first', 'front'])
+        if (!refreshed || reason !== 'different owner') return Response.json(first)
+        return Response.json({ ...first, keepers: [
+          { name: 'first', ownership: { kind: 'person', owner_account_id: 'other' } }, first.keepers[1],
+        ] })
+      }
+      if (refreshed) return new Response(null, { status: reason === 'different owner' ? 503 : 403 })
+      return Response.json(searchParams.get('offset') === '2' ? page(2, ['middle', 'other']) : page(4, ['last']))
+    })
+    await loadKeeperRosterSource('listing', 'manual')
+    expect(readKeeperRosterSources().roster.kind).toBe('value')
+    refreshed = true
+    await loadKeeperRosterSource('listing', 'manual')
+    expect(readKeeperRosterSources().roster.kind).toBe('failed')
+  })
+
+  it('hides an earlier workspace while a continuation of the new one is still pending', async () => {
+    let resume!: () => void
+    const pending = new Promise<void>(resolve => { resume = resolve })
+    let moved = false
+    const requests = serve(async ({ searchParams }) => {
       if (!moved) return Response.json({ observer_instance_id: 'previous', keepers: [{ name: 'old' }] })
-      return searchParams.has('offset') ? new Response(null, { status: 503 }) : Response.json(page(0, ['first']))
+      if (!searchParams.has('offset')) return Response.json(page(0, ['first']))
+      await pending
+      return new Response(null, { status: 503 })
     })
     await loadKeeperRosterSource('listing', 'manual')
     expect(readKeeperRosterSources().roster.kind).toBe('value')
     moved = true
-    await loadKeeperRosterSource('listing', 'manual')
+    const loading = loadKeeperRosterSource('listing', 'manual')
+    try {
+      await vi.waitFor(() => expect(requests.some(u => u.searchParams.has('offset'))).toBe(true))
+      expect(readKeeperRosterSources().roster.kind).not.toBe('value')
+    } finally {
+      resume()
+      await loading
+    }
     expect(readKeeperRosterSources().roster.kind).toBe('failed')
   })
 

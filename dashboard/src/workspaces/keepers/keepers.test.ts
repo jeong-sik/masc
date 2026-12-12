@@ -1755,14 +1755,26 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(document.activeElement).toBe(view.getByRole('region', { name: 'Keeper 워크스페이스' }))
   })
 
-  it('retains the mounted Keeper chat and draft on a retryable roster refresh failure', async () => {
+  it.each(['first', 'continuation'])('retains the mounted Keeper chat and draft on a retryable %s page failure', async page => {
     const keeper = makeRosterKeeper()
     let status = 200
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.includes('/api/v1/gate/keepers')) {
+        if (page === 'continuation') {
+          const scope = { observer_instance_id: 'draft', roster_revision: 'same', total: 2, limit: 1 }
+          if (!url.includes('&offset=1')) return Response.json({
+            ...scope, offset: 0, next_offset: 1, truncated: true, keepers: [keeper],
+          })
+          if (status === 200) return Response.json({
+            ...scope, offset: 1, truncated: false, keepers: [makeRosterKeeper({ name: 'studio' })],
+          })
+        }
         return status === 200 ? Response.json({ keepers: [keeper] })
           : Response.json({ error: 'roster unavailable' }, { status })
+      }
+      if (page === 'continuation' && url.includes('/api/v1/keepers/turns')) {
+        return Response.json({ observer_instance_id: 'draft', keepers: [] })
       }
       return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
     }))

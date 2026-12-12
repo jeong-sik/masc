@@ -6861,7 +6861,7 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
       Alcotest.(check bool) "unrelated wake cannot bypass old rest" false
         (Owner.operation_projection owner).has_claimable_queued;
       let next = if reassign then "other.test_model" else "shared_a.test_model" in
-      let refused_at = now () in
+      let refused_at = Float.ceil (now ()) in
       Runtime_candidate_backpressure.note_rate_limit_at ~noted_at:refused_at
         ~candidate:(quota_lane_candidate next) ~retry_after:(Some 7200.);
       if reassign then reload_runtime_config (config next);
@@ -6872,6 +6872,8 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
         (Keeper_checkpoint_ref.equal checkpoint replaced.checkpoint);
       Alcotest.(check (option (float 0.))) "later release survives the first deadline"
         (Some (refused_at +. 7200.)) replaced.not_before;
+      Alcotest.(check (option (float 0.))) "owner wake follows the persisted release"
+        replaced.not_before (Owner.operation_projection owner).next_runtime_retry_wake;
       Owner.wake_operation_drain owner |> ok;
       Alcotest.(check bool) "the same evidence never moves the deadline forward" true
         (Owner.direct_runtime_retry owner ~operation_id |> ok = Some replaced);

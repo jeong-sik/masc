@@ -622,13 +622,31 @@ max_reply_bytes = 4194304
   let report = reconcile () in
   if member "issues" report <> `List [] then fail (Yojson.Safe.to_string report);
   wait clock (fun () -> R.storage_installations ~config <> []);
-  let lane = List.hd (R.storage_installations ~config) in
   let instance = List.hd (R.inventory_live ~config).instances in
-  let grant name permission =
-    let folder = storage (Storage.inspect ~base_path:root ~reads_keeper:(Fun.const false))
-      |> List.find (fun (f : Storage.inspection) -> f.name = name) in
-    storage (Storage.change_lane ~base_path:root ~name ~expected_revision:folder.revision
-      (Allow_lane {lane; permission})) in
+  let graphql query variables =
+    let caller = Masc_test_deps.operator_caller () in
+    let response = Graphql_api.handle_request ~config ~caller ~reads_keeper:(Fun.const true)
+      (Yojson.Safe.to_string (`Assoc ["query", `String query; "variables", `Assoc variables])) in
+    let body = Yojson.Safe.from_string response.body in
+    if member "errors" body <> `Null then fail response.body;
+    member "data" body in
+  let grant name action =
+    let data = graphql {|{ sharedStorage { name revision }
+                          sharedStorageAddons { installationId workerRevision } }|} [] in
+    let folder = member "sharedStorage" data |> Yojson.Safe.Util.to_list
+      |> List.find (fun row -> text "name" row = name) in
+    let lane = member "sharedStorageAddons" data |> Yojson.Safe.Util.to_list
+      |> List.find (fun row -> text "installationId" row = "transfer") in
+    let result = graphql
+      {|mutation Assign($name: String!, $revision: String!, $id: String!, $worker: String!,
+                        $action: SharedStorageGrantAction!) {
+          changeSharedStorageAddonGrant(storage: $name, expectedRevision: $revision,
+            installationId: $id, workerRevision: $worker, action: $action)
+        }|}
+      ["name", `String name; "revision", member "revision" folder;
+       "id", member "installationId" lane; "worker", member "workerRevision" lane;
+       "action", `String action] in
+    check string "saved grant for running installation" "SAVED" (text "changeSharedStorageAddonGrant" result) in
   let copy request_id expected =
     let target = ["instance_id", `String instance.instance_id; "request_id", `String request_id] in
     let action = `Assoc ["kind", `String "copy"; "source", `String "input"; "name", `String (Filename.basename src);
@@ -637,13 +655,14 @@ max_reply_bytes = 4194304
     wait clock (fun () ->
       let rows = dispatch config R.Slice ["run_id", `String "file-exchange"] |> member "rows" |> Yojson.Safe.Util.to_list in
       List.exists (fun row -> member "subject_id" row = `String request_id
+        && member "request_id" (member "fields" row) = `String request_id
         && member "status" (member "fields" row) = `String expected) rows)
   in
-  grant "input" Read;
-  grant "output" Read;
+  grant "input" "ALLOW_READ";
+  grant "output" "ALLOW_READ";
   copy "denied-copy" "not_allowed";
   check bool "no publication" false (Sys.file_exists dst);
-  grant "output" Read_write;
+  grant "output" "ALLOW_READ_WRITE";
   copy "new-copy" "ok";
   check string "copied bytes" bytes (read dst);
   write src "changed";

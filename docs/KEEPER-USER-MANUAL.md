@@ -685,8 +685,8 @@ registered local folder. Check cloud sync progress in the sync app.
    installation. You can also open the installation in **Lanes → Add-ons**
    and select **공유 폴더 → 폴더 연결**. Read is the default. For a destination
    folder select **읽기 · 추가** to allow new files, then **할당 저장**.
-3. For the example's **copy** action, check the observation after the
-   queue receipt. A completed copy shows `storage_add · ok`. There is no
+3. After running **copy**, match the observation's action request ID to the
+   receipt. A completed copy shows `storage_add · ok` for that ID. There is no
    overwrite, delete or automatic execution when files change.
 4. Grants are bound to the installation ID and worker configuration revision.
    Revoke and reassign after a configuration change. You can revoke in

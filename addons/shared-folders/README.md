@@ -45,8 +45,9 @@ For **Copy a file to a new name** use
 {"kind":"copy","source":"studio","name":"take.wav","destination":"review","new_name":"take-01.wav"}
 ```
 
-The action receipt confirms that the request entered the worker's queue.
-Wait for the corresponding `storage/transfers` observation. A successful copy
+Check that the action receipt reports `queued: true`. In `storage/transfers`,
+match the action request ID to the receipt before reading the result. The
+previous result may remain visible until the next observation. A successful copy
 ends with `storage_add · ok`, the byte count and SHA-256. A successful
 inspection ends with `storage_read · ok`. A different file under the same
 name gives `different_file`. Identical bytes can be submitted again. The

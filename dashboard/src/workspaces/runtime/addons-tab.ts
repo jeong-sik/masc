@@ -1393,6 +1393,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
       ${canAdminAddons && selectedModule?.installationId && selectedModule.storageRevision && html`
         <${SharedStoragePanel} key=${JSON.stringify([epoch, selectedModule.id, selectedModule.storageRevision])}
+          workerState=${JSON.stringify([selectedModule.enabled, selectedModule.application,
+            selectedModule.live, selectedModule.instance?.incarnation, isRunning(selectedModule)])}
           addon=${{ installationId: selectedModule.installationId, workerRevision: selectedModule.storageRevision }} />
       `}
 

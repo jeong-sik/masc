@@ -55,16 +55,19 @@ export async function loadSharedStorage(reason: 'mount' | 'manual' | 'sse'): Pro
   )
 }
 
-export function useSharedStorage(): Observed<Inventory> {
+export function useSharedStorage(workerState?: string): Observed<Inventory> {
   const allowed = canAccessAdmin(authSession.value)
   const epoch = sessionEpoch.value
   useEffect(() => {
     if (!allowed) return
+    // Start and stop preserve desired_revision. A request made before the
+    // transition cannot tell us which workers can receive a grant now.
+    if (workerState !== undefined) resourceCache.invalidateKey(key)
     void loadSharedStorage('mount')
     return subscribeObserverReconnect(() => {
       if (isEpochCurrent(epoch)) void loadSharedStorage('sse')
     })
-  }, [allowed, epoch])
+  }, [allowed, epoch, workerState])
   return allowed ? resourceCache.observe<Inventory>(key).value : observedAbsent()
 }
 

@@ -144,8 +144,12 @@ function FolderCard({ folder, controls }: { readonly folder: SharedFolder; reado
   `
 }
 
-export function SharedStoragePanel({ keeper, addon }: { readonly keeper?: string; readonly addon?: StorageAddon }) {
-  const inventory = useSharedStorage()
+export function SharedStoragePanel({ keeper, addon, workerState }: {
+  readonly keeper?: string
+  readonly addon?: StorageAddon
+  readonly workerState?: string
+}) {
+  const inventory = useSharedStorage(workerState)
   const notice = storageNotice(inventory)
   const observed = inventory.kind === 'value' ? inventory.data.sharedStorage : null
   const running = inventory.kind === 'value' ? inventory.data.sharedStorageAddons : []

@@ -80,7 +80,8 @@ class Worker:
             "id": stable_id(request_id, stage, status), "lane_id": "storage/transfers",
             "kind": "event", "title": f"{stage} · {status}", "observed_at": time.time(),
             "subject_id": request_id, "actor": None, "clock": None,
-            "fields": {"stage": stage, "status": status, **fields}, "evidence": [], "related_ids": [],
+            "fields": {"request_id": request_id, "stage": stage, "status": status, **fields},
+            "evidence": [], "related_ids": [],
         }
 
     def queue(self, request):

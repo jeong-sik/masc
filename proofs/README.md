@@ -44,6 +44,7 @@ OCaml via `ExtrOcamlBasic`.
 | `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 21 |
 | `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml` | 19 |
 | `patchbay_join` | `proofs/patchbay_join/PatchbayJoinLaws.v` | `lib/patchbay_join_laws/patchbay_join_laws.{ml,mli}` | `lib/patchbay/patchbay_engine.ml` | 11 |
+| `row_facts` | `proofs/row_facts/RowFactsLaws.v` | `lib/core/fact_cell_laws.{ml,mli}` | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml` | 21 |
 | `runtime_standing` | `proofs/runtime_standing/RuntimeStandingLaws.v` | `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}` | none yet; `test/test_runtime_standing_laws.ml` compares it with `lib/runtime/runtime_candidate_backpressure_state.ml` and `runtime_candidate_standing.ml` | 13 |
 
 ### Dashboard cache claims
@@ -127,6 +128,28 @@ The process that owns the Keeper serializes wait admission and retirement
 for the same journal path. Filesystem durability and that serialization
 are assumptions of the pure decision. Host results confirmed directly by
 a live producer follow the producer's existing delivery frontier.
+
+### Row facts
+
+`RowFactsLaws.quiescent_agreement` is a safety property of every finite
+prefix. It permits an arbitrary number of readers, writers and removers.
+An append can only advance an existing value and its incremental rule must
+agree with a fresh read. A failed step, removal or a cell created during
+the write requires invalidation. Readers that overlap a change may observe
+arbitrary mixtures of files, even a value that never existed. A filled
+cell must agree with the files once all changes have settled. Answers
+already handed to a concurrent reader need not form an atomic snapshot.
+
+Each successful CAS allocates a fresh block. Its logical epoch in the proof
+is unbounded. The integer shown by `Fact_cell.generation` saturates, and
+plays no part in comparing states. The OCaml wrapper also invalidates the
+cell if an incremental step raises after a row reaches disk.
+
+The model assumes a single registry entry for the file, every change
+accounted for by its writers, no late bytes after they settle and faithful
+reads outside a change. `cache_allowed` requires both the process lease and
+a store whose writers follow that protocol. External writers and file alias
+resolution are outside the proof.
 
 ## Regenerating After a Proof Edit
 

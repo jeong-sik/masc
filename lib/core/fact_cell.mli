@@ -43,7 +43,8 @@ type 'a seen
 val slot : 'a seen -> 'a slot
 
 val generation : 'a seen -> int
-(** How many times the cell had changed. *)
+(** How many times the cell had changed, capped at [max_int]. For diagnostics
+    only. The compare-and-set uses the identity of [seen] even at the cap. *)
 
 type 'a t
 
@@ -69,7 +70,8 @@ val settle : 'a t -> 'a seen -> step:('a -> 'a option) -> unit
     both move to a new state, so a fill that read the file before the change
     is not kept. The cell is forgotten instead when [step] gives [None], and
     when the cell is no longer the one seen: the value there may or may not
-    count the change. *)
+    count the change. If [step] raises, forget the cell before propagating
+    the exception with its backtrace. *)
 
 (** How a reader got its value. *)
 type ('a, 'e) filled =

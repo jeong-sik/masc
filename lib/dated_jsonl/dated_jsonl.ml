@@ -3018,11 +3018,10 @@ let newest_parsed_row : Yojson.Safe.t option fact =
    ([Fact_cell.keep_in_this_process]), and who writes a store is a fact about
    the store. A fact is kept where both hold. *)
 let keeps_facts_of t =
-  Fact_cell.kept_in_this_process ()
-  &&
-  match Store.facts (Store.of_location t.location) with
-  | Store.Kept_by_the_lease_holder -> true
-  | Store.Read_from_the_files -> false
+  Fact_cell_laws.cache_allowed (Fact_cell.kept_in_this_process ())
+    (match Store.facts (Store.of_location t.location) with
+     | Store.Kept_by_the_lease_holder -> true
+     | Store.Read_from_the_files -> false)
 
 let fact_read_outcome = function
   | Fact_cell.Held _ -> "held"

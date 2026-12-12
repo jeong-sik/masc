@@ -367,11 +367,13 @@ let next_ask ?after_empty place t ~at store =
    Lapsed growth alone must leave the writer parked. *)
 let after_reply place ~at t =
   match t.state with
-  | Resting store | Refused_at_bottom store ->
-    if Pending_molt_lattice.is_bottom t.pending_molt
+  | Idle { store; seen_turns = _ } | Resting store | Refused_at_bottom store ->
+    (* A cut can remove the head between an input refusal and the
+       immediate probe for that item alone, leaving an idle reader. *)
+    if Option.is_none t.lane || Pending_molt_lattice.is_bottom t.pending_molt
     then t
     else schedule place t ~at store ~fallback:Fun.id
-  | Idle _ | Asking _ | Stopped _ -> t
+  | Asking _ | Stopped _ -> t
 ;;
 
 let stopped_with_pending ~lane ~last_ask ~pending_molt stop =

@@ -15,6 +15,9 @@ type document = private {
       what the file declares without a TOML grammar of its own
       (docs/guides/lane-declaration-editor.md). All three are [None] when the
       loader refuses the text, which is when [desired_revision] is [None]. *)
+  storage_private : bool;
+  (** The current manifest opts in to shared storage. Independent of the
+      declaration text revision and used only by host authorization. *)
   messages : string list;
 }
 type error_code = Invalid_request | Not_found | Revision_conflict | Invalid_declaration | Io_error

@@ -1884,6 +1884,95 @@ let storage_manifest = manifest_with_world "shared_storage=true\n"
 let storage_request id kind fields =
   `Assoc (("kind", `String kind) :: ("request_id", `String id) :: fields)
 
+let test_storage_document () =
+  with_installation ~manifest:storage_manifest ~declaration:("operator_authority=true\n" ^ declaration)
+    (fun _ config _ _ root ->
+      let directory = Filename.concat root ".masc/config/lane-addons" in
+      let read access leaf =
+        Runtime.read_declaration ~access ~config (`Assoc ["source_path", `String (Filename.concat directory leaf)])
+      in
+      check bool "operator can read private declaration" true
+        (Result.is_ok (read Lane_addon_sources.Operator_configuration "quiz.toml"));
+      List.iter (fun access ->
+        let refused = read access "quiz.toml" in
+        check bool "private declaration is indistinguishable from missing" true
+          (Result.is_error refused && refused = read access "missing.toml");
+        let proposed = "id=\"other\"\nrun_id=\"other\"\nmanifest_path=\"../../package.toml\"\n[binding]\nsources=[]\n" in
+        check bool "an unmarked storage installation cannot be created" true
+          (Result.is_error (Runtime.save_declaration ~access ~config
+             (`Assoc ["mode", `String "create"; "file_name", `String "other.toml";
+                      "source_text", `String proposed]))))
+        [Lane_addon_sources.Unauthenticated; Keeper "editor"])
+
+let test_private_state_cannot_become_shared () =
+  let persistent body = body ^ "\n[world.state]\nmode=\"persistent\"\n" in
+  with_installation ~manifest:(persistent storage_manifest)
+    ~declaration:("operator_authority=true\n" ^ declaration) (fun clock config _ _ root ->
+      await clock (fun () -> cycles config >= 1);
+      let directory = Filename.concat root ".masc/config/lane-addons" in
+      let reconcile () = Runtime.reconcile_configuration ~config ~directory |> unwrap in
+      let original = List.hd (Runtime.inventory_live ~config).instances in
+      write (Filename.concat root ".masc/package.toml") (persistent manifest);
+      let check_refused () =
+        check bool "private state cannot be mounted by a shared successor" true
+          (member "issues" (reconcile ()) |> Yojson.Safe.Util.to_list <> []);
+        check bool "old storage authority stops" true (Runtime.storage_installations ~config = []);
+        let public = Runtime.dispatch ~access:Lane_addon_sources.Unauthenticated
+          ~operation:Runtime.Inspect ~config (`Assoc [])
+          |> Result.map_error Runtime.error_to_string |> unwrap in
+        let rows = member "declarations" (member "configuration" public) |> Yojson.Safe.Util.to_list in
+        check bool "no private instance in a public declaration" true
+          (List.for_all (fun row -> member "instance_id" row = `Null && member "applied_revision" row = `Null) rows)
+      in
+      check_refused ();
+      await clock (fun () -> host_requests config = `Null);
+      check_refused ();
+      check bool "a detached worker protects the same state" true
+        (List.for_all (fun (e : Runtime.inventory_instance) -> e.instance_id = original.instance_id)
+          (Runtime.inventory_live ~config).instances))
+
+let test_storage_with_keeper_sources () =
+  with_installation (fun _ config _ _ root ->
+    let directory = Filename.concat root ".masc/config/lane-addons" in
+    List.iter (fun (run_id, keeper) ->
+      Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id ~keeper
+        ~preset:"default" ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple ~started_at:1.)
+      ["storage-a", "editor"; "storage-b", "listener"];
+    let access = Lane_addon_sources.Keeper "editor" in
+    let bytes = {|id="private-transfer"
+run_id="editor-world"
+manifest_path="../../package.toml"
+[binding]
+sources=[{kind="fusion_run",source_id="a",run_id="storage-a"}]
+|} in
+    let save mode extra = Runtime.save_declaration ~access ~config
+      (`Assoc (["mode",`String mode; "file_name",`String "private.toml"; "source_text",`String bytes] @ extra))
+    in
+    let read () = Runtime.read_declaration ~access ~config
+      (`Assoc ["source_path", `String (Filename.concat directory "private.toml")]) in
+    let edit result = result |> Result.map_error (fun e -> e.Lane_addon_declaration.message) |> unwrap in
+    ignore (edit (save "create" []));
+    let before = edit (read ()) in
+    write (Filename.concat root ".masc/package.toml") storage_manifest;
+    let denied = function
+      | Error {Lane_addon_declaration.current=None;_} -> true
+      | Ok _ | Error {current=Some _;_} -> false in
+    check bool "a matching old source revision cannot authorize a different manifest" true (denied (read ()));
+    check bool "old repair authority supplies no declaration text" true
+      (denied (save "save" ["expected_source_revision",member "source_revision" before]));
+    write (Filename.concat directory "private.toml") {|id="private-transfer"
+operator_authority=true
+run_id="editor-world"
+manifest_path="../../package.toml"
+[binding]
+sources=[{kind="fusion_run",source_id="a",run_id="storage-a"},{kind="fusion_run",source_id="b",run_id="storage-b"}]
+|};
+    let report = Runtime.reconcile_configuration ~config ~directory |> unwrap in
+    check bool "combining Keeper inputs does not hide their owners" true
+      (member "issues" report |> Yojson.Safe.Util.to_list |> List.exists (fun issue ->
+        member "message" issue = `String "shared storage conflicts with a Keeper-owned binding"));
+    check bool "no eligible storage worker" true (Runtime.storage_installations ~config = []))
+
 let test_shared_storage_admission () =
   let listing = [storage_request "s" "storage_list" []] in
   with_installation ~listing (fun clock config worker _ _ ->
@@ -1942,6 +2031,7 @@ let test_shared_storage_host_cycle () =
       check bool "no implicit access" true (member "folders" (ask "ls0" "storage_list" []) = `List []);
       status "known name cannot bypass the grant" "not_allowed" (read "r0" "a.bin");
       change (Allow_lane {lane; permission=Read});
+      status "staging names are not readable" "invalid_name" (read "hidden" ".atomic_sample.tmp");
       check bool "only alias and access cross the port" true
         (member "folders" (ask "ls1" "storage_list" []) =
            `List [`Assoc ["storage", `String name; "access", `String "read"]]);
@@ -2172,6 +2262,9 @@ let () =
             test_a_package_without_world_asks_is_not_allowed_to_ask ] )
     ; ( "storage"
       , [ test_case "only opted-in operator installations" `Quick test_shared_storage_admission
+        ; test_case "storage declaration access follows the manifest" `Quick test_storage_document
+        ; test_case "persistent storage cannot become public" `Quick test_private_state_cannot_become_shared
+        ; test_case "manifest replacement and mixed Keeper inputs stay private" `Quick test_storage_with_keeper_sources
         ; test_case "list, read, upgrade, add and revoke on the same worker" `Quick test_shared_storage_host_cycle ] )
     ; ( "web search"
       , [ test_case "the manifest declaration precedes provider execution" `Quick

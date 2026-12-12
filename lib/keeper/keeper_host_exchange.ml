@@ -26,10 +26,11 @@ type listing =
 
 let ( let* ) = Result.bind
 let host_directory t = t.directory
-let valid_leaf name =
+let valid_component name =
   Fs_compat.is_capability_leaf name && String.is_valid_utf_8 name
   && String.for_all (fun c -> Char.code c >= 32 && c <> '\127' && c <> '\\') name
-  && not (Fs_compat.is_unpublished_write_name name)
+
+let valid_leaf name = valid_component name && not (Fs_compat.is_unpublished_write_name name)
 
 let error_message = function
   | Invalid_name -> "Choose one file name. Use directory for a shared subfolder."

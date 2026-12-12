@@ -15,6 +15,9 @@ type error =
       (** Publication cannot be confirmed at the requested location. *)
   | Storage_error of Keeper_storage.error
 
+val valid_component : string -> bool
+(** Single file name syntax. The transfer operations also reject names
+    reserved by the host for unpublished writes. *)
 val valid_leaf : string -> bool
 val prepare : base_path:string -> keeper:string -> (t, error) result
 val host_directory : t -> string

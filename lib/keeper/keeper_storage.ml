@@ -84,13 +84,13 @@ let render {path; device; inode; grants; lane_grants; name = _} =
     | rows -> ["lane", Otoml.TomlTableArray (List.map lane_row rows)]
   in
   let fields : (string * Otoml.t) list =
-       [ "path", TomlString path
-       ; "device", TomlInteger device
-       ; "inode", TomlInteger inode
-       ; "grant", (match grants with
-                   | [] -> TomlArray []
-                   | _ :: _ -> TomlTableArray (List.map grant grants))
-       ]
+    [ "path", TomlString path
+    ; "device", TomlInteger device
+    ; "inode", TomlInteger inode
+    ; "grant", (match grants with
+                | [] -> TomlArray []
+                | _ :: _ -> TomlTableArray (List.map grant grants))
+    ]
   in
   Otoml.Printer.to_string (Otoml.TomlTable (fields @ lanes))
 ;;

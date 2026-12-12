@@ -45,7 +45,7 @@ let parse fields =
     let* () = Storage.validate_name storage |> Result.map_error Storage.error_message in
     let rec components acc = function
       | [] -> Ok (List.rev acc)
-      | `String name :: rest when Exchange.valid_leaf name -> components (name :: acc) rest
+      | `String name :: rest when Exchange.valid_component name -> components (name :: acc) rest
       | _ :: _ -> Error "invalid storage directory component"
     in
     let* directory = match List.assoc_opt "directory" fields with
@@ -57,7 +57,9 @@ let parse fields =
   in
   let filename () =
     let* name = text "name" in
-    if Exchange.valid_leaf name then Ok name else Error "invalid storage file name"
+    (* Reserved staging names are syntactically valid. Exchange responds
+       invalid_name, so a worker can consume that refusal and move on. *)
+    if Exchange.valid_component name then Ok name else Error "invalid storage file name"
   in
   let* id = text "request_id" in
   let* kind = text "kind" in

@@ -1184,4 +1184,46 @@ Theorem skip_must_clear :
   let good := @advance nat unit (Stamp 0 (Failed_at 0)) (Move 1 Reset) in
   ~ current stale /\ current good.
 Proof. cbn. split; [discriminate|exact I]. Qed.
+Section Adoption.
+Context {Tip : Type} (same : Tip -> Tip -> bool).
+Hypothesis correct : forall x y, same x y = true <-> x = y.
+
+Definition retain (stopped predecessor : option Tip) :=
+  match stopped, predecessor with
+  | Some x, Some y => same x y
+  | _, _ => false
+  end.
+
+Theorem retains_exactly stopped predecessor :
+  retain stopped predecessor = true <->
+  exists tip, stopped = Some tip /\ predecessor = Some tip.
+Proof.
+  destruct stopped, predecessor; cbn; try rewrite correct;
+    split; (intros [? [? ?]] || intros); try discriminate; try congruence; subst; eauto.
+Qed.
+
+Context {Cursor : Type} (cursor : Tip -> Cursor).
+Definition adopt (s : @stamp Cursor) stopped predecessor next :=
+  advance (Report := unit) s
+    (if retain stopped predecessor then Keep else Move next Reset).
+
+Theorem adoption_head s stopped predecessor next :
+  current s ->
+  (forall tip, stopped = Some tip -> position s = cursor tip) ->
+  (forall tip, predecessor = Some tip -> next = cursor tip) ->
+  let resumed := adopt s stopped predecessor next in
+  current resumed /\ position resumed = next /\
+    (previous resumed = No_verdict Fresh \/ position s = next).
+Proof.
+  intros H Stop New. unfold adopt.
+  destruct (retain stopped predecessor) eqn:R; cbn.
+  - apply retains_exactly in R as [tip [A B]]. specialize (Stop tip A).
+    specialize (New tip B). intuition congruence.
+  - split; [exact I|]. auto.
+Qed.
+
+Theorem discarded_no_adoption s stopped next :
+  adopt s stopped None next = initial next.
+Proof. destruct stopped; reflexivity. Qed.
+End Adoption.
 End Head.

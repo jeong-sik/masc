@@ -94,6 +94,7 @@ let machine ?(lane = Some (declared ())) ?last_read ?last_room ?(read_alone = fa
   ; last_ask = 1
   ; narrowing = Masc.Librarian_width.empty
   ; bottom = Masc.Librarian_bottom.empty
+  ; stopped_at = None
   ; last_read
   ; last_room
   ; read_alone

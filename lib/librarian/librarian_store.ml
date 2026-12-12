@@ -44,6 +44,11 @@ let log_end t = t.log_end
 let last_promotions t = t.last_promotions
 let same (a : Digest.digest) (b : Digest.digest) = String.equal (a :> string) (b :> string)
 
+type tip = int * Digest.digest
+
+let tip t = t.log_end, t.row_sha
+let equal_tip (a : tip) (b : tip) = Recovery.matches same a b
+
 (* The snapshot a line says is on disk after it. *)
 let named : Log.line -> Digest.digest = function
   | Started { snapshot; _ } -> snapshot
@@ -755,18 +760,24 @@ let adopt ~memory_dir ~turns_dir ~keeper_id ~at ~by ~observed =
                ~cause:(Adopt { by; observed })
                ~effects:Librarian_effects.empty) )
   in
+  let predecessor =
+    match previous, row_sha with
+    | Some _, Some sha -> Some (log_end, sha)
+    | None, _ | Some _, None -> None
+  in
   match append_at ~path:log_path ~at_end:log_end ~previous ~row_sha ~observed line with
   | Ok (new_end, row_sha) ->
     Ok
-      { location = { memory_dir; turns_dir; keeper_id }
-      ; log_path
-      ; snapshot_path
-      ; log_end = new_end
-      ; row_sha
-      ; tail = line
-      ; memory
-      ; digest = observed
-      ; last_promotions = None
-      }
+      ( { location = { memory_dir; turns_dir; keeper_id }
+        ; log_path
+        ; snapshot_path
+        ; log_end = new_end
+        ; row_sha
+        ; tail = line
+        ; memory
+        ; digest = observed
+        ; last_promotions = None
+        }
+      , predecessor )
   | Error _ -> Error (Not_adopted Store_unwritable)
 ;;

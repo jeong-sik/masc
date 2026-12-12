@@ -169,13 +169,16 @@ type t =
   ; bottom : Librarian_bottom.t
   (** The head item's size facts. A boot starts with none; a commit that
       moves reading and a [Resume] empty it. Another lane value and an
-      adoption leave it: a fact is held under one question's id and one
+      adoption at the held tip preserve it. A fact is held under one question's id and one
       slot's key, so a fact about a question or slot not asked now is not
       found, and the item alone is the same question under every Memory. *)
+  ; stopped_at : Librarian_store.tip option
+  (** Tip held before stopping an open store. A failed boot holds none.
+      Adoption can reuse the read history only on that exact predecessor. *)
   ; last_read : Librarian_last.read option
   (** How the last reading ask that set it ended (§12.2). [None]: none has
-      since the boot. A [Resume] of a rest and an adoption leave it, and an
-      accepted [Restart_reading] or [Skip_item] empties it (§9.2). *)
+      since the boot or cursor reset. A [Resume] of a rest preserves it.
+      An accepted [Restart_reading], [Skip_item] or [Skip_line] empties it (§9.2). *)
   ; last_room : Librarian_last.room option
   (** How the last room ask ended. A committed range read empties it: what
       it said is about the Memory before that read. *)
@@ -511,9 +514,10 @@ val resume
 
 (** An operator adopts the snapshot file of a store stopped as
     [Log_diverged] or [Log_unreadable] (§8.7); the narrowing is emptied and
-    the next ask follows. The size facts stay, as {!t}'s [bottom] says. A
-    store
-    stopped for another reason is [Act_unavailable (Store_stopped _)]:
+    the next ask follows. Only a commit on the exact held tip retains
+    size facts, read and room verdicts and the last read's alone flag.
+    Otherwise the writer starts a fresh observation with the held lane,
+    last ask number and pending molt. A store stopped for another reason is [Act_unavailable (Store_stopped _)]:
     booting again is its way out. A store that is not stopped is
     [Not_stopped]. A snapshot mismatch or a decoding refusal leaves the
     value as it was. A store error records the new stop, so an uncertain

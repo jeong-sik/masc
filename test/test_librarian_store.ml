@@ -932,6 +932,7 @@ let adoption_text : (Store.t, Store.adoption_refusal) result -> string = functio
 let adopt ?(at = 400.0) place observed =
   Store.adopt ~memory_dir:place.memory_dir ~turns_dir:place.turns_dir ~keeper_id ~at
     ~by:"operator-1" ~observed
+  |> Result.map fst
 ;;
 
 (* A store with one commit whose snapshot was then replaced from outside by

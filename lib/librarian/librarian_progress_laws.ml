@@ -434,4 +434,14 @@ module Head =
   | Reset -> None
   | Read_or_skip -> Some committed
   | Skipped_large report -> Some (lane report)
+
+  (** val retain :
+      ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool **)
+
+  let retain same stopped predecessor =
+    match stopped with
+    | Some x -> (match predecessor with
+                 | Some y -> same x y
+                 | None -> false)
+    | None -> false
  end

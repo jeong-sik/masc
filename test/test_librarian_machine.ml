@@ -2249,6 +2249,103 @@ let test_idle_pulse_lost_file () =
 
 let restart place value ~observed = Machine.restart_reading place value ~at:400.0 ~observed
 
+(* A valid older tail and an unreadable tail can both replace the
+   writer's last position while the operator is looking at the stop. *)
+let test_adoption_history () =
+  let exercise refused replace =
+    let place, first = asking_place () in
+    Fun.protect ~finally:(fun () ->
+      Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+    @@ fun () ->
+    let path = log_path place in
+    let initial = file_bytes path in
+    let first_question = question place first in
+    close_turn place ~from:64 ~until:128;
+    let second =
+      Machine.decide place first ~at:300.0
+        (ended first 1 (answered ~working_state:(Set "after first") first_question []))
+    in
+    let next = question place second in
+    check bool "two distinct heads" true (next.reach.line > first_question.reach.line);
+    let parked =
+      if refused then (
+        let alone =
+          Machine.decide place second ~at:301.0
+            (ended second 2 (No_answer { question = next; slots = sized Input_too_large }))
+        in
+        Machine.decide place alone ~at:302.0
+          (ended alone 3
+             (No_answer { question = alone_of next; slots = [ fast, Refused Unsized ] })))
+      else Machine.decide place second ~at:301.0 (ended second 2 (Ask_failed Raised))
+    in
+    let prior = if refused then [ "E4"; "W1" ] else [ "E3" ] in
+    check (list string) "alarm on second" prior (alarms_of parked);
+    let snapshot = file_bytes (snapshot_path place) in
+    write_file (snapshot_path place) (other_snapshot ());
+    let stopped, _ = write place parked ~at:310.0 (remember owner) in
+    (match stopped.state with
+     | Stopped (Log_diverged _) -> ()
+     | _ -> fail "the write should stop on the external change");
+    write_file (snapshot_path place) snapshot;
+    let same =
+      match replace with
+      | `Keep -> true
+      | `Same_size ->
+        let before = file_bytes path in
+        let replacement =
+          let row = { (last_commit parked) with working_state = Some "after other" } in
+          initial ^ Yojson.Safe.to_string (Masc.Librarian_log_codec.to_json (Committed row)) ^ "\n"
+        in
+        check bool "replace only the stored working state" true
+          (String.length before = String.length replacement && not (String.equal before replacement));
+        write_file path replacement;
+        false
+      | `Earlier -> write_file path initial; false
+      | `Broken -> write_file path (file_bytes path ^ "broken\n"); false
+      | `Missing -> write_file path ""; false
+    in
+    let recovered, answer =
+      Machine.adopt place stopped ~at:320.0 ~by:"operator-1"
+        ~observed:(Digest.digest_of_bytes snapshot)
+    in
+    check string "adopt the same snapshot" "done" (act_text answer);
+    check int "current journal decides the cursor"
+      (if same || replace = `Same_size then next.reach.line else first_question.reach.line)
+      (question place recovered).reach.line;
+    check (list string) "only the exact predecessor can retain a verdict"
+      (if same then prior else [ "W1" ]) (alarms_of recovered);
+    check int "only current size facts" (if same && refused then 1 else 0)
+      (facts_held recovered With_memory)
+  in
+  List.iter (exercise false) [ `Earlier; `Same_size; `Broken; `Missing; `Keep ];
+  List.iter (exercise true) [ `Earlier; `Same_size; `Broken; `Missing; `Keep ]
+;;
+
+let test_adoption_after_room () =
+  let place, room = making_room () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let shown = room_question room in
+  let last =
+    Machine.decide place room ~at:330.0
+      (room_ended (ticket room 3) (Room_not_answered { question = shown; slots = sized Input_too_large }))
+  in
+  check bool "last read was alone" true last.read_alone;
+  check bool "the old room did not fit" true (List.mem "E5" (alarms_of last));
+  let snapshot = file_bytes (snapshot_path place) in
+  write_file (snapshot_path place) (other_snapshot ());
+  let stopped, _ = write place last ~at:340.0 (remember port) in
+  write_file (snapshot_path place) snapshot;
+  write_file (log_path place) "";
+  let resumed, answer =
+    Machine.adopt place stopped ~at:350.0 ~by:"operator-1"
+      ~observed:(Digest.digest_of_bytes snapshot)
+  in
+  check string "adopted" "done" (act_text answer);
+  check (list string) "a fresh start retains neither W3 nor E5" [ "W1" ] (alarms_of resumed)
+;;
+
 let test_restart_clears_refusal () =
   let place, value = asking_place () in
   let question = question place value in
@@ -3088,6 +3185,8 @@ let () =
         ; test_case "E5 needs all original slots" `Quick test_room_requires_all_original_slots
         ; test_case "slots changing during a walk" `Quick test_changed_slots_during_walk
         ; test_case "only issued slots can speak" `Quick test_only_issued_slots_can_speak
+        ; test_case "adoption after room" `Quick test_adoption_after_room
+        ; test_case "adoption history" `Quick test_adoption_history
         ; test_case "restart clears refusal" `Quick test_restart_clears_refusal
         ; test_case "E4 on the lane judged at completion" `Quick test_e4_reads_the_judged_lane
         ; test_case "E4 ends on an unrelated completion" `Quick test_e4_ends_on_an_unrelated_completion

@@ -439,6 +439,11 @@
   gap: var(--sp-1);
 }
 
+.media-lightbox-zoom [aria-disabled="true"] {
+  cursor: default;
+  opacity: .5;
+}
+
 .media-lightbox-zoom-readout {
   min-width: 3.2em;
   text-align: center;

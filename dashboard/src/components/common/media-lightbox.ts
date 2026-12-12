@@ -203,12 +203,14 @@ function LightboxBody({
           ${gallery && gallery.count > 1 && html`
             <div className="media-lightbox-zoom" role="group" aria-label="갤러리">
               <button type="button" className="btn-ghost btn-compact" aria-label="이전 이미지"
-                disabled=${gallery.index === 0} onClick=${() => gallery.select(gallery.index - 1)}>
+                aria-disabled=${gallery.index === 0}
+                onClick=${() => { if (gallery.index > 0) gallery.select(gallery.index - 1) }}>
                 <${ChevronLeft} size=${16} aria-hidden="true" />
               </button>
               <span className="tnum" role="status">${gallery.index + 1} / ${gallery.count}</span>
               <button type="button" className="btn-ghost btn-compact" aria-label="다음 이미지"
-                disabled=${gallery.index + 1 === gallery.count} onClick=${() => gallery.select(gallery.index + 1)}>
+                aria-disabled=${gallery.index + 1 === gallery.count}
+                onClick=${() => { if (gallery.index + 1 < gallery.count) gallery.select(gallery.index + 1) }}>
                 <${ChevronRight} size=${16} aria-hidden="true" />
               </button>
             </div>

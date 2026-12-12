@@ -223,6 +223,7 @@ describe('computeSevenDayCapacity', () => {
     const early = capacity(both, HOUR)
     expect(early).toMatchObject({ kind: 'ready', safeDailyTurns: 0 })
     expect(early).toEqual(capacity(first, HOUR))
+    expect(capacity([{ ...weekly, model_group: null }, ...first], HOUR)).toEqual(early)
     expect(capacity(both, 2 * HOUR)).toEqual(capacity(first, 2 * HOUR))
     expect(capacity(both, 2 * HOUR)).not.toEqual(early)
   })

@@ -887,6 +887,14 @@ export function isWindowResetElapsed(
   return w.resets_at !== null && w.resets_at <= nowSec && w.observed_at < w.resets_at
 }
 
+/** A spent reading made at or after its stated reset has no known end.
+ * Preserve older observations so callers can distinguish an elapsed window. */
+export function windowResetForDisplay(w: ProviderUsageWindow, nowSec: number): number | null {
+  const t = w.resets_at
+  if (t === null || !Number.isFinite(t) || t <= 0) return null
+  return t <= nowSec && isWindowCurrentlySpent(w, nowSec) ? null : t
+}
+
 /** What a window says once its reset has passed with no report since: the
  *  value it holds was read before the reset and says nothing of the new
  *  window (RFC quotas D5-3). Any unit: a spend or a balance read before the
@@ -927,27 +935,26 @@ export function modelGroupLimits(windows: readonly ProviderUsageWindow[], nowSec
   const plan = windows.filter(w => w.source === 'antigravity.usage' && w.role === 'gates_model_calls')
   if (plan.length === 0) return null
   const grouped = plan.find(w => w.model_group != null)
-  if (!grouped?.model_group) {
-    // An older server has no model groups. Keep the all-windows rule.
-    return { exhausted: plan.every(w => isWindowCurrentlySpent(w, nowSec)), relevant: new Set(windows) }
-  }
-  const { count } = grouped.model_group
+  // In a legacy report every window is a separate alternative, just as
+  // in the server's per_window rule. Never infer membership from labels.
+  const count = grouped?.model_group?.count ?? plan.length
   const covered = new Set<number>()
   const blocking = new Map<number, ProviderUsageWindow>()
   const relevant = new Set(windows.filter(w => w.source !== 'antigravity.usage'))
-  for (const w of plan) {
+  for (const [position, w] of plan.entries()) {
     const group = w.model_group
-    if (!group || group.count !== count || w.observed_at !== grouped.observed_at) {
+    if (grouped && (!group || group.count !== count || w.observed_at !== grouped.observed_at)) {
       return { exhausted: false, relevant }
     }
-    covered.add(group.index)
+    const index = group?.index ?? position
+    covered.add(index)
     if (!isWindowCurrentlySpent(w, nowSec)) continue
     // One group waits for its last spent limit. A missing reset, or one
     // already past when the spent value was read, has no trusted end.
-    const prior = blocking.get(group.index)
+    const prior = blocking.get(index)
     if (!prior || w.resets_at === null || w.resets_at <= nowSec
       || (prior.resets_at !== null && prior.resets_at > nowSec && w.resets_at > prior.resets_at)) {
-      blocking.set(group.index, w)
+      blocking.set(index, w)
     }
   }
   if (covered.size !== count) return { exhausted: false, relevant }
@@ -960,8 +967,8 @@ export function modelGroupLimits(windows: readonly ProviderUsageWindow[], nowSec
     relevant.add(undated ?? limits.reduce((a, b) =>
       a.resets_at !== null && b.resets_at !== null && b.resets_at < a.resets_at ? b : a))
   } else {
-    for (const w of plan) {
-      if (w.model_group && !blocking.has(w.model_group.index)) relevant.add(w)
+    for (const [position, w] of plan.entries()) {
+      if (!blocking.has(w.model_group?.index ?? position)) relevant.add(w)
     }
   }
   return { exhausted, relevant }

@@ -51,6 +51,17 @@ function makeScope(overrides: Partial<ProviderUsageScope> = {}): ProviderUsageSc
 }
 
 describe('quota-scope-view', () => {
+  it('does not count down to a reset that preceded the spent observation', () => {
+    const burn = analyzeWindowBurn(makeWindow({
+      utilization: { unit: 'fraction', value: 1 },
+      resets_at: NOW - 120,
+      observed_at: NOW - 60,
+    }), NOW)
+    expect(burn).toMatchObject({
+      spent: true, resetsAtSec: null, remainingToResetSec: null, windowStartSec: null,
+    })
+  })
+
   it('computes elapsed time from window start to the last observation for a spent 5h window with resets_at', () => {
     // 5h = 18000s. Reset in 3h (10800s) -> window started 2h (7200s) ago.
     // Observed spent 18m (1080s) ago -> elapsed before cutoff = 7200 - 1080 = 6120s (1h 42m).

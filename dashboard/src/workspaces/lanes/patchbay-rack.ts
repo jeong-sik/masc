@@ -58,7 +58,7 @@ import {
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
 import { KeeperChip } from './patchbay-keeper-progress'
 import { ShelfMoreCue } from './patchbay-shelf-cue'
-import { PendingDeliveries } from './patchbay-pending-deliveries'
+import { CableDeliveryStatus, PendingDeliveries, sameDeliveryCable } from './patchbay-pending-deliveries'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-drafts'
 import { usePatchbayLiveReread } from './patchbay-live'
 import { useJackDrag } from './patchbay-jack-drag'
@@ -119,6 +119,7 @@ import {
   type PatchbayInsert,
   type PatchbayOutJack,
   type PatchbayPatch,
+  type PatchbayPendingDelivery,
   type PatchbaySnapshot,
   type PatchbayTemplate,
   type PatchbayToolPort,
@@ -290,6 +291,7 @@ const SILENT_PULSE_NOTE = `${SILENT_JACK_REASON}. 통과 미리보기도 없어�
 /** A step that would replace the edited patch on the rack. It waits until the
  *  reader says what happens to the edits. */
 type PendingMove =
+  | { readonly kind: 'delivery'; readonly deliveryId: string; readonly eventId: string }
   | { readonly kind: 'open'; readonly patchId: string }
   | { readonly kind: 'new'; readonly patch: PatchbayPatch }
   /** The id the template opens under is chosen when it is put on the rack. */
@@ -302,6 +304,7 @@ function pendingMoveQuestion(move: PendingMove, patchName: string): string {
   switch (move.kind) {
     case 'revert':
       return `${patchName} 의 변경을 버리고 저장된 패치로 되돌릴까요?`
+    case 'delivery':
     case 'open':
       return `${patchName} 에 저장하지 않은 변경이 있습니다. 다른 패치를 열기 전에 어떻게 할까요?`
     case 'new':
@@ -798,6 +801,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [pointer, setPointer] = useState<Point2D | null>(null)
   const [hoveredInJack, setHoveredInJack] = useState<string | null>(null)
   const [selectedCableId, setSelectedCableId] = useState<string | null>(null)
+  const cableStrip = useRef<HTMLDivElement>(null)
+  const [focusDelivery, setFocusDelivery] = useState(false)
+  useEffect(() => {
+    if (!focusDelivery) return
+    cableStrip.current?.focus({ preventScroll: true })
+    cableStrip.current?.scrollIntoView?.({ block: 'nearest' })
+    setFocusDelivery(false)
+  }, [focusDelivery])
   const [hoveredCableId, setHoveredCableId] = useState<string | null>(null)
   const [hoveredFlowId, setHoveredFlowId] = useState<string | null>(null)
   const [pinnedFlowId, setPinnedFlowId] = useState<string | null>(null)
@@ -1170,6 +1181,16 @@ export function PatchbayRack(props: PatchbayRackProps) {
         : liveGroups
   const roleByGroupId = presetPreview?.roleByGroupId ?? walkthroughPreview?.roleByGroupId ?? null
   const patches = snapshot?.patches ?? []
+  const deliveries = props.isAdmin ? snapshot?.pendingDeliveries ?? null : null
+  // A save or a private receipt may finish while a move awaits confirmation.
+  const latestDeliveryView = useRef({ deliveries, patches })
+  latestDeliveryView.current = { deliveries, patches }
+  useEffect(() => {
+    if (pendingMove?.kind === 'delivery' && !deliveries?.some((row) =>
+      row.deliveryId === pendingMove.deliveryId && row.eventId === pendingMove.eventId)) {
+      setPendingMove(null)
+    }
+  }, [deliveries, pendingMove])
   // A patch file that could not be read is not among `patches`, and still holds its id.
   const takenPatchIds = useMemo(
     () => [
@@ -1348,10 +1369,15 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // The modules this reader hid from a saved patch's 보기. A preview, a walkthrough or a new patch opens in 편집.
   const savedPatchId = activePresetId === null && activeWalkthroughId === null && !isNewPatch ? draft?.id ?? null : null
   const hiddenRecord = hiddenModulesByPatch.value
-  const hiddenModules = useMemo(
-    () => (savedPatchId === null ? new Set<string>() : hiddenIn(hiddenRecord, savedPatchId)),
-    [hiddenRecord, savedPatchId],
-  )
+  const hiddenModules = useMemo(() => {
+    const hidden = savedPatchId === null ? new Set<string>() : new Set(hiddenIn(hiddenRecord, savedPatchId))
+    // Reveal a selected cable without changing the reader's saved shelf preferences.
+    const selected = draft?.cables.find((c) => c.id === selectedCableId)
+    if (selected) {
+      for (const key of rackScopeOf([selected])) hidden.delete(key)
+    }
+    return hidden
+  }, [hiddenRecord, savedPatchId, draft, selectedCableId])
   // 보기 draws the cables' ends less the hidden ones; 편집 still marks every module the cables do not name.
   const shelfScope = useMemo(
     () => (viewing ? shownScope(wiredModuleKeys, hiddenModules) : wiredModuleKeys),
@@ -2029,8 +2055,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
     openStoredPatch(patchId)
   }
 
-  const openStoredPatch = (patchId: string) => {
-    const found = patches.find((p) => p.id === patchId)
+  const openStoredPatch = (patchId: string, stored = patches) => {
+    const found = stored.find((p) => p.id === patchId)
     if (!found) return
     savedBeforePresetRef.current = null
     savedBeforeWalkthroughRef.current = null
@@ -2046,6 +2072,40 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setHoveredFlowId(null)
     setOpError(null)
     clearBar2Modes()
+  }
+
+  const inspectDelivery = (move: Extract<PendingMove, { kind: 'delivery' }>, keepDraft: boolean) => {
+    const current = latestDeliveryView.current
+    const row = current.deliveries?.find((r) => r.deliveryId === move.deliveryId && r.eventId === move.eventId)
+    const saved = current.patches.find((p) => p.id === row?.patchId)
+    if (!row || !saved || !saved.cables.some((c) => sameDeliveryCable(row, saved.id, c))) {
+      setOpError('전달 대기 목록이나 저장된 배선이 바뀌었습니다. 목록에서 다시 확인해 주세요.')
+      return
+    }
+    if (keepDraft) {
+      if (!draft?.cables.some((c) => sameDeliveryCable(row, draft.id, c))) {
+        setOpError('편집 중인 배선이 달라졌습니다. 변경을 저장하거나 되돌린 후 다시 열어 주세요.')
+        return
+      }
+      clearBar2Modes()
+      setOpError(null)
+    } else openStoredPatch(saved.id, current.patches)
+    setCategory('all')
+    setFocusedGoalId(null)
+    setToolFilter('')
+    setOpenPopover(null)
+    setRackView('shelf')
+    setShowToml(false)
+    setHoveredFlowId(null)
+    setSelectedCableId(row.cableId)
+    setFocusDelivery(true)
+  }
+
+  const handleInspectDelivery = (row: PatchbayPendingDelivery) => {
+    const move = { kind: 'delivery', deliveryId: row.deliveryId, eventId: row.eventId } as const
+    const keepDraft = savedPatchId === row.patchId
+    if (!keepDraft && askBeforeReplacing(move)) return
+    inspectDelivery(move, keepDraft)
   }
 
   /** Opens `patch` as a patch no one has saved yet. */
@@ -2091,6 +2151,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const performMove = (move: PendingMove, alsoTaken: readonly string[]) => {
     setPendingMove(null)
     switch (move.kind) {
+      case 'delivery':
+        inspectDelivery(move, false)
+        return
       case 'open':
         openStoredPatch(move.patchId)
         return
@@ -2619,6 +2682,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const savedSelectedCable = selectedCableId !== null
     ? savedShownCables.find((c) => c.id === selectedCableId)
     : undefined
+  const selectedDeliveries = deliveries !== null && savedPatchId !== null && selectedCable && savedSelectedCable
+    ? deliveries.filter((row) => sameDeliveryCable(row, savedPatchId, selectedCable)
+      && sameDeliveryCable(row, savedPatchId, savedSelectedCable))
+    : []
   const hoveredCable = hoveredCableId !== null
     ? cables.find((c) => c.id === hoveredCableId) ?? null
     : null
@@ -4266,17 +4333,19 @@ export function PatchbayRack(props: PatchbayRackProps) {
     if (selectedCable !== null) {
       const target = parseInJack(selectedCable.toJack)?.target
       const internalSeat = target?.kind === 'utility' && isFusionSeat(utilById.get(target.id))
+      const wakesKeeper = cableCanWakeKeeper(selectedCable)
       const parsedFilter = parseFilterExpr(selectedCable.whenFilter)
       const activityMeta = formatLastActivityKo(selectedCable, nowSec)
       return html`
-        <div className="pb-bar2 pb-bar2--active" data-testid="patchbay-cable-strip" role="region" aria-label="선택한 연결 설정">
+        <div className="pb-bar2 pb-bar2--active pb-cable-strip" data-testid="patchbay-cable-strip"
+          role="region" aria-label="선택한 연결 설정" tabIndex=${-1} ref=${cableStrip}>
           <span className="pb-route-text" title=${`${selectedCable.fromJack} → ${selectedCable.toJack}`}>
             ${describeCableFlow(selectedCable, groupNameById, utilById)}
           </span>
           ${activityMeta && html`
             <span className="pb-activity-meta" data-testid="pb-cable-activity">${activityMeta}</span>
           `}
-          ${!internalSeat && html`<div className="pb-seg-group" role="group" aria-label="전달 시점">
+          ${wakesKeeper && html`<div className="pb-seg-group" role="group" aria-label="전달 시점">
             ${WAKE_OPTIONS.map((opt) => html`
               <button
                 key=${opt.mode}
@@ -4291,8 +4360,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 ${opt.label}
               </button>
             `)}
-          </div>
-          <label className="pb-field">
+          </div>`}
+          ${!internalSeat && html`<label className="pb-field">
             <span>필터 조건</span>
             <select
               className="pb-dsl-select"
@@ -4359,8 +4428,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
               (next) => updateSelectedCable({ gate: next }),
               { idPrefix: 'pb-cable-gate', optional: true, disabled: shapeLocked, compact: true },
             )}
-          </div>
-          <button
+          </div>`}
+          ${wakesKeeper && html`<button
             type="button"
             className="pb-btn pb-btn--sm"
             data-testid="pb-cable-excl"
@@ -4414,6 +4483,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               }}
             >×</button>
           </div>
+          ${selectedDeliveries.length > 0 && html`<${CableDeliveryStatus} rows=${selectedDeliveries} />`}
         </div>
       `
     }
@@ -5305,8 +5375,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
         </div>
       `}
 
-      ${props.isAdmin && snapshot?.pendingDeliveries != null && snapshot.pendingDeliveries.length > 0 && html`
-        <${PendingDeliveries} rows=${snapshot.pendingDeliveries} />
+      ${deliveries !== null && deliveries.length > 0 && html`
+        <${PendingDeliveries} rows=${deliveries} patches=${patches} patchId=${savedPatchId}
+          nowSec=${nowSec} saving=${saving} onInspect=${handleInspectDelivery} />
       `}
 
       ${showToml && draft !== null && html`

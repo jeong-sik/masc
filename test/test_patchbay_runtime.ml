@@ -2436,7 +2436,7 @@ let test_delivery_retry_announcements () =
   let wake keeper_name =
     E.Wake_keeper
       { keeper_name; wake = Patchbay_first_class.Wake_carry; envelope;
-        patch_id = "retry"; cable_id = keeper_name; also_via = []; active_via = [] }
+        patch_id = "retry"; cable_id = keeper_name; endpoints = None; also_via = []; active_via = [] }
   in
   let staged, _ =
     E.stage_deliveries ~now:1. ~due_for:(fun _ -> None) E.empty_state

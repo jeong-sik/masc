@@ -6607,7 +6607,7 @@ let test_patchbay_pending_deliveries () =
       exec_ok ~config ~caller ~allow_mutations:false
         {|{ patchbay {
               state { __typename ... on PatchbayStateMalformed { detail } }
-              pendingDeliveries { deliveryId patchId cableId eventId target status detail }
+              pendingDeliveries { deliveryId patchId cableId fromJack toJack plannedAt eventId target status detail }
            } }|}
       |> gql_member "data" |> gql_member "patchbay"
     in
@@ -6627,6 +6627,8 @@ let test_patchbay_pending_deliveries () =
         move = Submitted; goal_ids = []; revision_digest = "private-revision"; actor = None }) in
   let state, rows = E.stage_deliveries ~now:1. ~due_for:(fun _ -> None) E.empty_state
       [E.Trigger_addon_refresh {patch_id = "triage"; cable_id = "notify";
+         endpoints = (Result.get_ok (Patchbay_first_class.parse_out_jack "domain:tasks.out.task_submitted"),
+                      Result.get_ok (Patchbay_first_class.parse_in_jack "addon:ops/probe.in.refresh"));
          run_id = "ops"; installation_id = "probe"; envelope}] in
   let only = function
     | [row] -> row
@@ -6635,6 +6637,11 @@ let test_patchbay_pending_deliveries () =
   let check_row (expected : E.pending_delivery) status =
     let row = read "PatchbayStateLoaded" |> gql_list |> only in
     let text field = gql_string (gql_member field row) in
+    Alcotest.(check (list string)) "selection survives a state read and refresh fan-out"
+      ["domain:tasks.out.task_submitted"; "addon:ops/probe.in.refresh"]
+      (List.map text ["fromJack";"toJack"]);
+    Alcotest.(check bool) "time belongs to the original selection" true
+      (Yojson.Safe.Util.to_number (gql_member "plannedAt" row) = 1.);
     Alcotest.(check (list string)) "delivery and primary cable identify the receiver"
       [string_of_int expected.id; "triage"; "notify"; "submit-1"; "addon:ops/probe.in.refresh"; status]
       (List.map text ["deliveryId"; "patchId"; "cableId"; "eventId"; "target"; "status"]);

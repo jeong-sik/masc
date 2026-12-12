@@ -17,8 +17,12 @@ type group_roster = {
   members : (string * member_status) list;
 }
 
+type cable_endpoints = Patchbay_first_class.out_jack * Patchbay_first_class.in_jack
+(** The two jacks at selection, independent of later edits to either end. *)
+
 type group_inbox_item = {
   item_id : string;
+  endpoints : cable_endpoints option;
   patch_id : string;
   group_id : Patchbay_first_class.slug;
   envelope : Patchbay_signal.trigger_envelope;
@@ -50,6 +54,7 @@ val wake_cables_of_yojson : ctx:string -> Yojson.Safe.t -> (cable_ref * cable_re
 (** The cable list must be nonempty and each patch/cable pair must be distinct. *)
 
 type keeper_wake = {
+  endpoints : cable_endpoints option;
   keeper_name : string;
   wake : Patchbay_first_class.wake_mode;
   envelope : Patchbay_signal.trigger_envelope;
@@ -83,6 +88,7 @@ type dispatched_effect =
       run_id : string;
       installation_id : string;
       envelope : Patchbay_signal.trigger_envelope;
+      endpoints : cable_endpoints;
       cable_id : string;
     }
   | Trigger_addon_act of {
@@ -95,6 +101,7 @@ type dispatched_effect =
       revision_digest : string;
       request_id : string;
       envelope : Patchbay_signal.trigger_envelope;
+      endpoints : cable_endpoints;
       cable_id : string;
     }
   | Trigger_fusion_deliberate of {
@@ -108,6 +115,7 @@ type dispatched_effect =
       subject_key : string;
       revision_digest : string;
       envelope : Patchbay_signal.trigger_envelope;
+      endpoints : cable_endpoints;
       cable_id : string;
     }
 
@@ -140,6 +148,7 @@ type delivery_status =
 type pending_delivery = private {
   id : int;
   planned_at : float;
+  endpoints : cable_endpoints option;
   primary : cable_ref;
   event : Patchbay_signal.trigger_envelope;
   target : delivery_target;

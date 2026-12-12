@@ -1193,13 +1193,13 @@ describe('PatchbayRack DOM integration', () => {
     // New unsaved cable renders with dashed unsaved marker until saved.
     expect(container.querySelector('[data-testid="patchbay-cable-cable-1"]')?.getAttribute('data-unsaved')).toBe('true')
 
-    // Cable strip opens immediately; switch wake mode to AT_TICK and save.
+    // An Add-on action does not schedule a Keeper wake or exclude an actor.
     await waitFor(() => {
       expect(container.querySelector('[data-testid="patchbay-cable-strip"]')).not.toBeNull()
     })
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-wake-AT_TICK"]') as HTMLButtonElement)
-    })
+    expect(container.querySelector('[data-testid="pb-wake-AT_TICK"]')).toBeNull()
+    expect(container.querySelector('[data-testid="pb-cable-excl"]')).toBeNull()
+    expect(container.querySelector('[data-testid="pb-cable-when-kind"]')).not.toBeNull()
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement)
     })
@@ -1211,7 +1211,6 @@ describe('PatchbayRack DOM integration', () => {
     expect(savedCalls[0]!.toml).toContain('operator_authority = true')
     expect(savedCalls[0]!.toml).toContain('from = "tool:masc_lane_act.out.failed"')
     expect(savedCalls[0]!.toml).toContain('to = "addon:run1/wkbl.in.act:publish_card"')
-    expect(savedCalls[0]!.toml).toContain('wake = "at_tick"')
 
     // Trigger PULSE via Shift+click on group:builders.out.task_submitted -> pulsing classes cascade across cables & sockets.
     const buildersSub = container.querySelector('[data-testid="pb-jack-group:builders.out.task_submitted"]') as HTMLButtonElement
@@ -3351,6 +3350,7 @@ describe('PatchbayRack DOM integration', () => {
     ...storedWithCable(),
     pendingDeliveries: [{
       deliveryId: '12', patchId: 'review', cableId: 'notify', eventId: 'submit-42',
+      fromJack: null, toJack: null, plannedAt: 1_700_000_000,
       target: 'keeper:reader', status: 'RECEIVER_REFUSED', detail: 'Check access',
     }],
   })
@@ -3429,6 +3429,104 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('.pb-deliveries')).toBeNull()
     expect(cableCount()).toBe(1)
     expect(saveButton().disabled).toBe(false)
+  })
+
+  const pendingGroup = (): PatchbaySnapshot => {
+    const first = blankRackSnapshot()
+    const patch = { ...storedWithCable().patches[0]!, id: 'triage', name: '검토 팀' }
+    const delivery = {
+      ...refusedDelivery().pendingDeliveries![0]!,
+      patchId: patch.id, cableId: 'stored-cable', fromJack: OUT_JACK, toJack: IN_JACK,
+    }
+    return { ...first, patches: [first.patches[0]!, patch], pendingDeliveries: [
+      { ...delivery, status: 'AWAITING_RECEIPT', deliveryId: '13', eventId: 'submit-43', detail: null },
+      delivery,
+    ] }
+  }
+
+  async function openDeliveryList() {
+    await act(async () => { fireEvent.click(container.querySelector('.pb-deliveries summary')!) })
+    await waitFor(() => expect(container.querySelector('.pb-deliveries li')).not.toBeNull())
+  }
+
+  const inspectFirst = async () => {
+    await act(async () => { fireEvent.click(container.querySelector('.pb-deliveries li button')!) })
+  }
+
+  it('opens the original group cable for its selected recipient and clears the receipt after ACK', async () => {
+    const input = pendingGroup()
+    const next = { current: input }
+    const { send } = await mountListening(input, next)
+    await openDeliveryList()
+    const list = container.querySelector('.pb-deliveries')!
+    expect(list.querySelector('li')?.textContent).toContain('submit-42')
+    await act(async () => { fireEvent.click(within(list as HTMLElement).getByRole('button', { name: /확인 필요/ })) })
+    expect(list.querySelectorAll('li')).toHaveLength(1)
+    await inspectFirst()
+    expect(patchSelect().value).toBe('triage')
+    expect(document.activeElement).toBe(q('patchbay-cable-strip'))
+    expect(q('patchbay-cable-strip')?.textContent).toContain('Check access')
+    expect(q('pb-wake-AT_TICK')).not.toBeNull()
+    expect(leavePage()).toBe(false)
+    next.current = { ...input, pendingDeliveries: [] }
+    await send(patchbayChanged())
+    await waitFor(() => expect(container.querySelector('.pb-delivery-note')).toBeNull())
+    expect(q('patchbay-cable-strip')).not.toBeNull()
+  })
+
+  it('preserves edits while inspecting another patch and when reselecting a changed wake', async () => {
+    await mountRack(pendingGroup())
+    await connectByDrag()
+    await openDeliveryList()
+    await inspectFirst()
+    expect(q('patchbay-unsaved-ask')).not.toBeNull()
+    await act(async () => { fireEvent.click(q('patchbay-unsaved-cancel')!) })
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(leavePage()).toBe(true)
+    await inspectFirst()
+    await act(async () => { fireEvent.click(q('patchbay-unsaved-discard')!) })
+    expect(patchSelect().value).toBe('triage')
+    await startEditing(container)
+    await inspectFirst()
+    await act(async () => { fireEvent.click(q('pb-wake-AT_TICK')!) })
+    await inspectFirst()
+    expect(q('pb-wake-AT_TICK')?.getAttribute('aria-pressed')).toBe('true')
+    expect(saveButton().disabled).toBe(false)
+    expect(leavePage()).toBe(true)
+  })
+
+  it('does not attach an old receipt to a reused cable ID, a missing patch or an unknown jack pair', async () => {
+    const input = pendingGroup()
+    const row = input.pendingDeliveries![0]!
+    await mountRack({ ...input, pendingDeliveries: [
+      { ...row, fromJack: 'domain:tasks.out.task_created' },
+      { ...row, deliveryId: '15', toJack: 'keeper:reader.in.inbox' },
+      { ...row, deliveryId: '16', patchId: 'removed' },
+      { ...row, deliveryId: '17', fromJack: null, toJack: null },
+    ] })
+    await openDeliveryList()
+    expect(container.querySelectorAll('.pb-deliveries li button')).toHaveLength(0)
+    const originals = Array.from(container.querySelectorAll('.pb-delivery-original .mono'), (node) => node.textContent)
+    expect(originals).toEqual([
+      `domain:tasks.out.task_created → ${IN_JACK}`,
+      `${OUT_JACK} → keeper:reader.in.inbox`,
+      `${OUT_JACK} → ${IN_JACK}`,
+    ])
+  })
+
+  it('keeps edits if a receipt disappears before confirming the move', async () => {
+    const input = pendingGroup()
+    const next = { current: input }
+    const { send } = await mountListening(input, next)
+    await connectByDrag()
+    await openDeliveryList()
+    await inspectFirst()
+    expect(q('patchbay-unsaved-ask')).not.toBeNull()
+    next.current = { ...input, pendingDeliveries: null }
+    await send(patchbayChanged())
+    await waitFor(() => expect(q('patchbay-unsaved-ask')).toBeNull())
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(leavePage()).toBe(true)
   })
 
   it('retires receiver details after an acknowledgement or loss of visibility', async () => {
@@ -6027,6 +6125,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
               state: { __typename: 'PatchbayStateLoaded', loaded: true },
               pendingDeliveries: [{
                 deliveryId: '342', patchId: 'patch-b', cableId: 'shared-c',
+                fromJack: 'domain:tasks.out.task_submitted', toJack: 'keeper:b-1.in.inbox', plannedAt: 1_700_000_090,
                 eventId: 'submit-42', target: 'keeper:b-1', status: 'RECEIVER_REFUSED', detail: 'Check access',
               }],
               configuredKeeperNames: ['b-1', 'b-2', 'stray'],
@@ -6045,6 +6144,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(calls[0]?.url).toContain('operationName=PatchbayRelayQuery')
     expect(res.value.pendingDeliveries).toEqual([{
       deliveryId: '342', patchId: 'patch-b', cableId: 'shared-c',
+      fromJack: 'domain:tasks.out.task_submitted', toJack: 'keeper:b-1.in.inbox', plannedAt: 1_700_000_090,
       eventId: 'submit-42', target: 'keeper:b-1', status: 'RECEIVER_REFUSED', detail: 'Check access',
     }])
     // The editor draws neither yet; it must still read them to write them back on save.

@@ -3102,6 +3102,7 @@ exclude_actor = false
               revision_digest;
               request_id;
               cable_id;
+              endpoints = _;
               envelope = _;
             } ->
             Some
@@ -4575,6 +4576,8 @@ let test_first_class_modules_parse_route_and_persist () =
               patch_id;
               authority = Patchbay_engine.Operator_declared;
               preset;
+              graph = _;
+              endpoints = _;
               subject_key;
               revision_digest;
               envelope = _;

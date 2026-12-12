@@ -119,7 +119,7 @@ describe('Add-ons browser connections', () => {
     const result = panel().getByText(tab.title)
     const slowInventory = deferred()
     getClients = () => slowInventory.pending
-    fireEvent.click(panel().getByRole('button', { name: '연결 새로고침' }))
+    await act(async () => { fireEvent.click(panel().getByRole('button', { name: '연결 새로고침' })) })
     expect(count(clientsPath)).toBe(2)
     expect(result.isConnected).toBe(true)
     await act(async () => slowInventory.release(inventory([blue, green])))
@@ -128,6 +128,20 @@ describe('Add-ons browser connections', () => {
     expect(reads).toHaveLength(1)
     fireEvent.click(panel().getByRole('button', { name: '탭 상세 보기' }))
     expect(inspect.mock.calls[0]?.[0].data).toEqual([tab])
+  })
+
+  it('requests one inventory when a manual refresh discovers a replacement client', async () => {
+    open()
+    await screen.findByRole('button', { name: 'Open Tabs 읽기' })
+    const replacement = { ...blue, clientId: 'reconnected' }
+    rack = browserRack(2, replacement)
+    getClients = () => inventory([replacement, green])
+    await act(async () => { fireEvent.click(panel().getByRole('button', { name: '연결 새로고침' })) })
+    expect(count(clientsPath)).toBe(2)
+    readTabs = () => Response.json({ ok: true, data: tabData(replacement) })
+    fireEvent.click(button())
+    await screen.findByText(tab.title)
+    expect(reads).toEqual([{ lane: 'live', clientId: replacement.clientId }])
   })
 
   it('defers another running worker’s observation until selection, and does not poll hidden browser or music controls', async () => {
@@ -249,6 +263,38 @@ describe('Add-ons browser connections', () => {
     expect(button().hasAttribute('disabled')).toBe(false)
     expect(result.isConnected).toBe(true)
     expect(reads).toHaveLength(1)
+  })
+
+  const retireAddressedWorker = async () => {
+    rack = {
+      ...rack,
+      instances: [browserWorker('first', { runtime_presence: 'retained', phase: { kind: 'detached' } }), rack.instances[1]!],
+      rows: rack.rows.filter((row) => row.lane_id === 'second/browser/connections'),
+    }
+    getClients = () => inventory([green])
+    await act(async () => { await readLaneAddons('manual') })
+  }
+
+  it('keeps the chosen browser and its tabs when the address moves to history', async () => {
+    open('browser')
+    await screen.findByRole('button', { name: 'Open Tabs 읽기' })
+    fireEvent.click(screen.getByRole('button', { name: /Green/ }))
+    readTabs = () => Response.json({ ok: true, data: tabData(green) })
+    fireEvent.click(button())
+    const result = await screen.findByText(tab.title)
+    await retireAddressedWorker()
+    expect(result.isConnected).toBe(true)
+    expect(panel().getByText('Green')).toBeTruthy()
+    expect(reads).toEqual([{ lane: 'live', clientId: green.clientId }])
+  })
+
+  it('still follows the addressed browser to history after selecting its own row', async () => {
+    open('browser')
+    await screen.findByRole('button', { name: 'Open Tabs 읽기' })
+    fireEvent.click(screen.getByRole('button', { name: /Blue/ }))
+    await retireAddressedWorker()
+    expect(screen.getByRole('button', { name: /지난 기록/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByTestId('browser-lane-section')).toBeNull()
   })
 
   it('retains the default worker being read as another group moves ahead of it', async () => {

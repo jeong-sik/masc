@@ -271,7 +271,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // A retained installation named by the address is only listed under past
   // records, so open that list for it; an attached one returns to the live list.
   const addressedRetained = addressedRows.length > 0 ? addressedRows.every((i) => i.runtime_presence !== 'live') : undefined
-  const showPast = pastOverride ?? addressedRetained ?? false
   const setShowPast = (next: boolean) => setPastOverride(next)
   const [bindingText, setBindingText] = useState(EMPTY_BINDING_TEXT)
   const askPromptId = useId()
@@ -478,9 +477,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // The rack holds every declared module and every live worker; a retained
   // record is reached from the past list. An explicit click wins; otherwise
   // the address names the module (#56660), then the first live one.
+  const pickedModule = modules.find((module) => module.id === selectedModuleId)
+  // Moving the addressed worker to history must not close another module
+  // the user has since opened. Picking the addressed row still follows it.
+  const followsAddress = pickedModule === undefined || pickedModule.installationId === props.entityId
+    || pickedModule.instance?.instance_id === addressedInstanceId
+  const showPast = pastOverride ?? (followsAddress && addressedRetained === true)
   const selectedModule = showPast
     ? null
-    : modules.find((module) => module.id === selectedModuleId)
+    : pickedModule
       ?? (createdSelectSourcePath === null ? undefined : modules.find((module) => module.sourcePath === createdSelectSourcePath))
       ?? (attachedSelectId === null ? undefined : modules.find((module) => module.instance?.instance_id === attachedSelectId))
       ?? modules.find((module) => module.installationId === props.entityId)

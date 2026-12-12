@@ -13,7 +13,7 @@ import {
   expectRequiredStringField, expectWireRecord, expectOptionalStringArrayField, isJsonRecord,
 } from '../../lib/wire-decode'
 import { readLaneAddons } from './addon-address'
-import { browserConnection, isRunning, type BrowserConnection, type BrowserWorker, type RackModule } from './addon-rack'
+import { browserConnection, isRunning, modulesOf, rackOf, type BrowserConnection, type BrowserWorker, type RackModule } from './addon-rack'
 import type { BrowserClientRow, BrowserClientsPayload, BrowserTabRow, WorkspaceViewProps } from './types'
 
 const CLIENTS_PATH = '/api/v1/dashboard/browser-lane/clients'
@@ -248,6 +248,14 @@ export function AddonBrowserPanel({ worker, modules, epoch, visible, rackUnavail
     }
   }, [scope, refresh, visible])
 
+  const refreshConnections = async () => {
+    const previous = request.current
+    const rack = await readLaneAddons('manual')
+    if (rack.kind !== 'value' || previous?.signal.aborted || previous !== request.current) return
+    // A change in membership already starts a read in the effect above.
+    if (connectionSet(modulesOf(rackOf(rack.data, []))) === scope) await refresh()
+  }
+
   const { data, error } = inventory
   const issues = data?.inventoryIssues.filter((issue) =>
     issue.instanceId === worker.instanceId || issue.instances?.includes(worker.instanceId)) ?? []
@@ -264,7 +272,7 @@ export function AddonBrowserPanel({ worker, modules, epoch, visible, rackUnavail
     <section className="wka-card addon-browser-list" data-testid="browser-lane-section" aria-label="브라우저 연결">
       <div className="wka-h">
         <strong>브라우저 연결</strong>
-        <${RefreshButton} label="연결 새로고침" onRefresh=${() => Promise.all([readLaneAddons('manual'), refresh()])} />
+        <${RefreshButton} label="연결 새로고침" onRefresh=${refreshConnections} />
       </div>
       ${error?.status === 503 ? html`
         <div className="ap-error sev-warn" data-testid="browser-lane-503" role="status">

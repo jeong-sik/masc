@@ -531,7 +531,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                           ? html`
                               <span>${head.due_at ? `가장 빠른 한도 초기화 예정 ${formatDueAt(head.due_at)}` : '초기화 시각 미확인'}</span>
                               ${canAdminLifecycle && head.next_action === 'assign_a_route_with_open_quota' && html`
-                                <span>Config에서 한도가 남은 경로를 선택할 수 있습니다.</span>
+                                <span>한도가 남은 다른 경로가 있다면 Config에서 변경할 수 있습니다.</span>
                               `}
                             `
                           : head.due_at && html`<span>예정 ${formatDueAt(head.due_at)}</span>`}

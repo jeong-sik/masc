@@ -111,8 +111,15 @@ describe('keeper turn context', () => {
       sources: { runtime_quota_spent: 1 }, waiting_heads: [],
     })!
     expect(waitingCounts(blocked)).toBe('경로 제한 1')
-    expect(waitingRowDetailLines({ candidates: [{ runtime_id: 'route', cause: 'payment_refused', resets_at: null }] }))
-      .toEqual(['route · 결제 거절 · 초기화 시각 미확인'])
+    expect(waitingRowDetailLines({ candidates: [
+      { runtime_id: 'a', cause: 'payment_refused', resets_at: null },
+      { runtime_id: 'b', cause: 'provider_quota_refused', resets_at: null },
+      { runtime_id: 'c', cause: 'usage_read', resets_at: null },
+    ] })).toEqual([
+      'a · 결제 거절 · 초기화 시각 미확인',
+      'b · 한도 소진으로 요청 거절 · 초기화 시각 미확인',
+      'c · 사용량 조회로 한도 소진 확인 · 초기화 시각 미확인',
+    ])
   })
 
   it('keeps an older idle inventory accessible without guessing how many rows are scheduled', () => {

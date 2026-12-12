@@ -269,7 +269,8 @@ export function waitingRowDetailLines(detail: unknown): readonly string[] {
       if (runtime === null) continue
       const cause = nonBlank(candidate.cause)
       const label = cause === 'payment_refused' ? '결제 거절'
-        : cause === 'provider_quota_refused' || cause === 'usage_read' ? '한도 소진' : cause
+        : cause === 'provider_quota_refused' ? '한도 소진으로 요청 거절'
+          : cause === 'usage_read' ? '사용량 조회로 한도 소진 확인' : cause
       const resets = nonBlank(candidate.resets_at)
       const resetAt = resets === null ? NaN : Date.parse(resets)
       lines.push([runtime, label, Number.isFinite(resetAt) ? `초기화 예정 ${new Date(resetAt).toLocaleString()}` : '초기화 시각 미확인']

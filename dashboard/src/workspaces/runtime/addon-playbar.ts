@@ -186,7 +186,7 @@ function Episode({ view, connection, stale, current }: EpisodeProps) {
     ${issue && html`<p role="alert">${issue}</p>`}
     ${connection.mail && view.request && html`
       <${AddonMediaFeedback} request=${view.request} session=${connection.session}
-        current=${current} refreshIfPassive=${connection.refreshIfPassive} page=${view.mail}
+        current=${current} refresh=${connection.refresh} refreshIfPassive=${connection.refreshIfPassive} page=${view.mail}
         live=${view.active && !stopping} disabled=${stale || view.phase === 'receipt_unavailable'} />
     `}
   `

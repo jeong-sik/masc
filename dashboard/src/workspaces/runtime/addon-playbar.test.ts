@@ -274,3 +274,53 @@ it('inspects a particular reply without losing a draft and resets both on an epi
   expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('')
   expect(screen.queryByText(/이 곡은 재즈/)).toBeNull()
 })
+
+it('keeps the second confirmed message visible on manual hosts and can reopen the first', async () => {
+  const messages: Record<string, unknown>[] = []
+  stub(call => {
+    if (call.tool === 'media_playbar') {
+      if (!call.arguments.message_id) return snapshot
+      const mail = call.arguments.message_id === messages[1]?.message_id
+        ? { item: messages[1], older: messages[0]?.message_id, newer: null }
+        : { item: messages[0], newer: messages[1]?.message_id, older: null }
+      return { ...snapshot, mail }
+    }
+    const received = { ...letter, ...call.arguments.message as Record<string, unknown> }
+    messages.push(received)
+    return received
+  }, commands, false)
+  const screen = await openPlayer()
+  const draft = await screen.findByRole('textbox')
+  const send = screen.getByRole('button', { name: '질문 보내기' })
+  for (const text of ['첫 사연', '두 번째 사연']) {
+    fireEvent.change(draft, { target: { value: text } })
+    await act(async () => { fireEvent.click(send) })
+    expect(screen.getByText(text)).toBeTruthy()
+  }
+  expect(messages[1]?.message_id).not.toBe(messages[0]?.message_id)
+  fireEvent.click(screen.getByRole('button', { name: '사연 확인' }))
+  fireEvent.click(await screen.findByRole('button', { name: '이전 사연' }))
+  await screen.findByText('첫 사연')
+})
+
+it('reconciles an ambiguous submission with an authoritative reply without clearing edited text', async () => {
+  let message: Record<string, unknown> | undefined
+  stub(call => {
+    if (call.tool === 'media_message') {
+      message = call.arguments.message as Record<string, unknown>
+      throw new Error('response lost')
+    }
+    return message ? { ...snapshot, mail: { item: { ...letter, ...message, answer: '신청 감사합니다.',
+      delivery: 'screen', state: 'answered' }, older: null, newer: null } } : snapshot
+  }, commands, false)
+  const screen = await openPlayer()
+  const draft = await screen.findByRole('textbox') as HTMLTextAreaElement
+  fireEvent.change(draft, { target: { value: '신청곡' } })
+  fireEvent.click(screen.getByRole('button', { name: '질문 보내기' }))
+  await screen.findByRole('alert')
+  fireEvent.change(draft, { target: { value: '다음 요청' } })
+  fireEvent.click(screen.getByRole('button', { name: '새로고침' }))
+  await screen.findByText(/신청 감사합니다/)
+  expect(draft.value).toBe('다음 요청')
+  expect(screen.queryByRole('alert')).toBeNull()
+})

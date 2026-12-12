@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ChangeEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
 import { VoiceInput } from '../../components/common/voice-input'
 import { html } from '../../lib/html'
 import { randomUuid } from '../../lib/uuid'
@@ -9,6 +9,7 @@ interface Props {
   readonly request: string
   readonly session: MediaSession
   readonly current: () => boolean
+  readonly refresh: () => void
   readonly refreshIfPassive: () => void
   readonly page: ListenerPage | null | undefined
   readonly live: boolean
@@ -36,14 +37,14 @@ function status(item: ListenerReceipt): string {
 }
 
 /** Keyed by the parent episode. History never changes the live transport target. */
-export function AddonMediaFeedback({ request, session, current, refreshIfPassive, page, live, disabled }: Props) {
+export function AddonMediaFeedback({ request, session, current, refresh, refreshIfPassive, page, live, disabled }: Props) {
   const label = useId()
   const [kind, setKind] = useState<ListenerMessage['kind']>('question')
   const [draft, setDraft] = useState('')
   const [recording, setRecording] = useState(false)
   const [sending, setSending] = useState(false)
   const [issue, setIssue] = useState<string | null>(null)
-  const [sent, setSent] = useState<ListenerPage | null>(null)
+  const [sent, setSent] = useState<ListenerReceipt | null>(null)
   const [history, setHistory] = useState<ListenerPage | null>(null)
   const [navigating, setNavigating] = useState(false)
   const [historyError, setHistoryError] = useState(false)
@@ -55,14 +56,28 @@ export function AddonMediaFeedback({ request, session, current, refreshIfPassive
   const canSend = live && !unavailable && !sending && !recording
     && size > 0 && size <= messageBytes && !text.includes('\0')
 
-  // Keep the confirmed receipt visible on manual hosts until refreshed.
-  const latest = sent && (page?.item.message_id ?? null) === sent.older ? sent : page
-  const selected = history ?? latest
+  // An acknowledgement can be a retry of an older letter. Only the worker
+  // knows the inbox order. Never manufacture page links from the last draft.
+  const selected = history && page?.item.message_id !== history.item.message_id ? history : page
+  useLayoutEffect(() => {
+    if (sending) return
+    for (const item of [page?.item, history?.item]) {
+      if (!item) continue
+      if (item.message_id === sent?.message_id) setSent(null)
+      const pending = attempt.current
+      if (!pending || pending.message_id !== item.message_id
+        || pending.kind !== item.kind || pending.text !== item.text) continue
+      attempt.current = null
+      setIssue(null)
+      if (kind === item.kind && text === item.text) setDraft('')
+    }
+  }, [page, history, sending, sent, text, kind])
   const navigate = async (id: string | null) => {
     if (!current() || unavailable || navigating || sending) return
     setHistoryError(false)
-    if (!id || id === latest?.item.message_id) {
+    if (!id || id === page?.item.message_id) {
       setHistory(null)
+      if (!id || history?.item.message_id === id) refresh()
       return
     }
     setNavigating(true)
@@ -89,8 +104,7 @@ export function AddonMediaFeedback({ request, session, current, refreshIfPassive
       const receipt = await session.submit(request, message)
       if (!current()) return
       attempt.current = null
-      setSent(receipt.message_id === latest?.item.message_id ? null
-        : { item: receipt, older: latest?.item.message_id ?? null, newer: null })
+      setSent(receipt)
       setHistory(null)
       setHistoryError(false)
       setDraft('')
@@ -104,13 +118,25 @@ export function AddonMediaFeedback({ request, session, current, refreshIfPassive
       }
     }
   }
-  if (!live && !selected && !draft && page !== undefined) return null
+  if (!live && !sent && !selected && !draft && page !== undefined) return null
   return html`
     <section className="addon-feedback" aria-labelledby=${label}>
       <div className="addon-playbar-row">
         <strong id=${label}>청취자 사연</strong>
         ${page === undefined && html`<span role="alert">사연을 읽지 못했습니다. 새로고침해 주세요.</span>`}
       </div>
+      ${sent && html`
+        <div className="addon-mail">
+          <div className="addon-playbar-row">
+            <strong>보낸 사연</strong>
+            <span role="status">${status(sent)}</span>
+            <button type="button" className="btn-ghost" disabled=${unavailable || sending || navigating}
+              onClick=${() => void navigate(sent.message_id)}>사연 확인</button>
+          </div>
+          <p>${sent.text}</p>
+          ${sent.answer && html`<p className="addon-answer"><strong>DJ</strong> ${sent.answer}</p>`}
+        </div>
+      `}
       ${selected && html`
         <div className="addon-mail">
           <div className="addon-playbar-row">
@@ -128,14 +154,14 @@ export function AddonMediaFeedback({ request, session, current, refreshIfPassive
               ${history && html`
                 <button type="button" className="btn-ghost" disabled=${unavailable || sending || navigating}
                   onClick=${() => void navigate(history.item.message_id)}>답변 확인</button>
-                <button type="button" className="btn-ghost" disabled=${sending || navigating}
+                <button type="button" className="btn-ghost" disabled=${unavailable || sending || navigating}
                   onClick=${() => void navigate(null)}>최근 사연</button>
               `}
             </div>
           `}
-          ${historyError && html`<p role="alert">선택한 사연을 읽지 못했습니다.</p>`}
         </div>
       `}
+      ${historyError && html`<p role="alert">선택한 사연을 읽지 못했습니다.</p>`}
       ${(live || draft) && html`
         <div className="addon-playbar-row" role="group" aria-label="사연 종류">
           ${(['question', 'opinion'] as const).map(value => html`

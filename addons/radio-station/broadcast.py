@@ -73,12 +73,15 @@ class Station:
 
     async def notify(self, page):
         delivery = page["delivery"]
+        started = self.clock()
+        self.room.receipt(delivery, started, None)
         try:
             receipt = await deliver(self.workspace, self.port, INSTALLATION, binding(page["keeper"]),
                                     delivery, "radio_station_" + page["purpose"])
         except (OSError, ValueError, RecursionError):
             receipt = None
-        self.room.receipt(delivery, self.clock(), receipt)
+        if receipt is not None:
+            self.room.receipt(delivery, started, receipt)
 
     async def reconcile(self):
         now = self.clock()
@@ -92,7 +95,9 @@ class Station:
             if page["attempted"] is None or int(page["attempted"] // 60) < int(now // 60):
                 wanted[("page", page["delivery"])] = (self.notify, page)
         for key, job in list(self.jobs.items()):
-            if job.done() or key not in wanted:
+            # Once the signed request is in flight it can already have reached
+            # MASC. Let the bounded delivery record its receipt, even on handoff.
+            if job.done() or (key[0] == "render" and key not in wanted):
                 if not job.done():
                     job.cancel()
                 try:

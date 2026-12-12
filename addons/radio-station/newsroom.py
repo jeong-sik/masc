@@ -159,8 +159,9 @@ class Newsroom:
         if phase == Phase.FAILED:
             self.alert(row, now, Page.FAILURE, minute)
         elif ((not new and minute != self.lineup.prepare_minutes)
-              or (keeper == self.lineup.desks["scheduler"] and minute == self.lineup.reminders[-1])):
-            # Booting in the final window leaves no later reminder before air time.
+              or (phase == Phase.WRITING and minute == self.lineup.reminders[-1])):
+            # A handoff in the final window supersedes the previous alert and
+            # leaves no later reminder before air time.
             self.alert(row, now, Page.ESCALATE, minute, assigned=keeper)
 
     def ensure_edition(self, start, now):
@@ -238,7 +239,7 @@ class Newsroom:
 
     def notices(self, keeper, now):
         events = self.db.execute("""
-            SELECT p.start, p.revision, p.purpose, p.created, e.error
+            SELECT p.start, p.revision, p.purpose, p.created, e.error, e.phase
             FROM pages p JOIN editions e ON e.start=p.start AND e.revision=p.revision
             WHERE p.keeper=? AND (
                 (p.start>? AND e.configuration=? AND e.feed IS NULL AND e.phase<>?
@@ -248,13 +249,15 @@ class Newsroom:
              self.lineup.start(now), Page.SUBSTITUTE))
         latest = {}
         for event in events:
+            notice = dict(event)
+            phase = Phase(notice.pop("phase"))
             purpose = Page(event["purpose"])
             actions = ["station_log"]
-            if purpose == Page.ESCALATE:
+            if purpose == Page.ESCALATE and phase == Phase.WRITING:
                 actions.append("station_remind")
             if purpose != Page.SUBSTITUTE and keeper == self.lineup.desks["director"]:
                 actions.append("station_return")
-            latest[event["start"]] = {**dict(event), "tools": actions}
+            latest[event["start"]] = {**notice, "tools": actions}
         return list(latest.values())
 
     def desk(self, keeper, now):
@@ -308,8 +311,10 @@ class Newsroom:
             row = self.get(args["start"])
             old = self.db.execute("SELECT * FROM history WHERE ticket=?", (ticket,)).fetchone()
             if old:
-                if (old["actor"] != keeper or old["start"] != row["start"]
-                        or (form is not None and form != FORM[old["action"]])
+                # Reminder receipts share this journal but cannot acknowledge a submission.
+                recorded_form = FORM.get(old["action"])
+                if (recorded_form is None or old["actor"] != keeper or old["start"] != row["start"]
+                        or (form is not None and form != recorded_form)
                         or json.loads(old["body"]) != args["content"]):
                     raise Refusal("ticket_conflict", "This ticket already has a different receipt")
                 return {"recorded": old["action"], "duplicate": True, "edition": self.summary(row)}

@@ -9,9 +9,10 @@ from pathlib import Path
 import sqlite3
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_radio_station import StationFixture
+from test_radio_station import StationFixture, submission
 from broadcast import Station
 from editorial import script
 from inputs import Refusal
@@ -175,6 +176,33 @@ class TestOutput(StationFixture):
         station = Station(self.room, self.studio, Monitor(), self.root, 0, clock=lambda: self.now)
         station.air = self.transmitter
         return station
+
+    def test_handoff_while_webhook_acknowledgement_is_in_flight(self):
+        async def send():
+            received, respond = asyncio.Event(), asyncio.Event()
+
+            async def deliver(*args):
+                received.set()
+                await respond.wait()
+                return "webhook:confirmed"
+
+            station = self.station()
+            self.now = self.start
+            self.room.tick(self.now)
+            task = self.room.desk("fm-calendar", self.now)["assignments"][0]
+            start = task["start"]
+            with patch("broadcast.deliver", deliver):
+                await station.reconcile()
+                await received.wait()
+                self.assertIsNotNone(self.room.log(start)["pages"][0]["attempted"])
+                self.room.submit("fm-calendar", submission(task), self.now)
+                await station.reconcile()
+                respond.set()
+                await asyncio.gather(*station.jobs.values())
+            self.assertEqual(self.room.log(start)["pages"][0]["event"], "webhook:confirmed")
+            self.assertFalse(self.room.outbound(self.now))
+
+        asyncio.run(send())
 
     def test_shutdown_while_retiring_a_render_never_starts_more_work(self):
         async def shutdown():

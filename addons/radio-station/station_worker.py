@@ -76,10 +76,17 @@ OPERATOR = closed({"tool": {"type": "string", "enum": list(OPERATOR_TOOLS)}, "ar
                   ("tool", "arguments"))
 
 
+class StructuredPage(dict):
+    """A single archive entry carried in structuredContent without its text duplicate."""
+
+
 def success(value, operator):
+    single_copy = isinstance(value, StructuredPage)
     if operator:
         value = {"status": "confirmed", "result": value,
                  "io.github.jeong-sik/masc.observation-effect": "reads_only"}
+    if single_copy:
+        return {"structuredContent": value, "content": [], "isError": False}
     return tool_result(value)
 
 
@@ -165,7 +172,14 @@ class Worker:
             used += len(item.encode()) + len(encode_output(item).encode()) - len('""')
             if used > self.limit:
                 if position == cursor and "draft" not in result:
-                    raise Refusal("reply_too_large", "A station record exceeds the configured reply envelope")
+                    # A replan wraps an already accepted draft in more metadata.
+                    # Keep the complete row and cursor on both host ports even
+                    # when duplicating it as escaped MCP text would not fit.
+                    position[section] = key
+                    result[section].append(row)
+                    page = StructuredPage(result, next_cursor=position)
+                    self.require_fit(page, operator=operator)
+                    return page
                 result["next_cursor"] = position
                 return result
             position[section] = key

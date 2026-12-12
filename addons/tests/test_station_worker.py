@@ -1,6 +1,7 @@
 """Exercise the packaged worker on MCP stdio and signed loopback Patchbay input."""
 
 from contextlib import closing
+from dataclasses import replace
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -22,7 +23,7 @@ from urllib.request import Request, urlopen
 sys.path.insert(0, str(Path(__file__).parent))
 from test_radio_station import ADDONS, STATION, StationFixture, submission
 from broadcast import Station
-from station_worker import Worker
+from station_worker import MAX_CURSOR, Worker, frame_size
 from transmitter import Transmitter
 from editorial import Step
 from protocol import InvalidInput, stable_id
@@ -52,6 +53,63 @@ class TestDesk(StationFixture):
             worker.dispatch("fm-calendar", "station_schedule", submission(task))
         self.assertEqual(self.room.log(task["start"])["draft"], {})
 
+    def test_reminder_receipt_cannot_approve_or_interrupt_an_edition(self):
+        station = Station(self.room, None, None, None, None, clock=lambda: self.now)
+        station.air = Transmitter(self.room, None, None)
+        worker = Worker(station, 32768)
+
+        def call(tool, args):
+            caller = {"kind": "keeper", "name": "fm-chief"}
+            return worker.call("lane_call", {"tool": tool, "arguments": args, "caller": caller})["structuredContent"]
+
+        reminder = {"start": self.start, "revision": 0, "reason": "reconnected", "request_id": "r1"}
+        receipt = call("station_remind", reminder)
+        self.assertEqual(receipt["keeper"], "fm-calendar")
+        self.advance(Step.REVIEW)
+        _, task = self.task()
+        approval = form(task)
+        wrong = {**approval, "ticket": stable_id("reminder", "fm-chief", "r1")}
+        self.assertEqual(call("station_approve", wrong)["code"], "ticket_conflict")
+        self.assertEqual(call("station_remind", reminder), receipt)
+        self.assertFalse(call("station_approve", approval)["duplicate"])
+        self.assertTrue(call("station_approve", approval)["duplicate"])
+
+    def test_delayed_render_alerts_have_no_keeper_to_remind(self):
+        row = self.advance()
+        self.now = self.start - 60
+        self.room.tick(self.now)
+        for actor in ("fm-chief", "fm-calendar"):
+            notice, = [n for n in self.room.desk(actor, self.now)["notices"] if n["start"] == self.start]
+            self.assertEqual(notice["purpose"], "escalate")
+            self.assertNotIn("station_remind", notice["tools"])
+            self.assertEqual("station_return" in notice["tools"], actor == "fm-chief")
+        self.room.rendered(self.start, row["revision"], self.now, reel="ready")
+        for actor in ("fm-chief", "fm-calendar"):
+            self.assertFalse(any(n["start"] == self.start for n in self.room.desk(actor, self.now)["notices"]))
+
+    def test_final_window_handoff_alerts_follow_the_current_assignment(self):
+        self.start += 86400
+        self.now = self.start - 240
+        self.restart()
+        self.advance(Step.GRID)
+        self.now = self.start - 1
+        self.room.tick(self.now)
+        self.assertEqual(sorted((p["keeper"], p["purpose"]) for p in self.outbound()),
+                         [("fm-calendar", "escalate"), ("fm-chief", "escalate"), ("fm-grid", "assign")])
+        for actor in ("fm-chief", "fm-calendar"):
+            notice, = [n for n in self.room.desk(actor, self.now)["notices"] if n["start"] == self.start]
+            self.assertEqual(notice["revision"], self.room.get(self.start)["revision"])
+            self.assertIn("station_remind", notice["tools"])
+        self.advance(Step.REVIEW)
+        self.assertEqual(sorted((p["keeper"], p["purpose"]) for p in self.outbound()),
+                         [("fm-calendar", "escalate"), ("fm-chief", "assign")])
+        self.advance()
+        self.assertEqual(self.outbound(), [])
+        self.room.take(self.start)
+        for actor in ("fm-chief", "fm-calendar"):
+            notice, = [n for n in self.room.desk(actor, self.start)["notices"] if n["start"] == self.start]
+            self.assertEqual(notice["purpose"], "substitute")
+
     def test_combined_status_does_not_truncate_shared_listener(self):
         topics = {"edition": {"topic": "x" * 9000}, "next": {"topic": "y" * 9000}}
         station = Station(self.room, None, SimpleNamespace(now=topics), None, None, clock=lambda: self.now)
@@ -62,6 +120,47 @@ class TestDesk(StationFixture):
         self.assertTrue(status["on_air"]["next"]["topic_in_log"])
         self.assertIn("topic", station.dial.now["edition"])
         self.assertIn("topic", station.dial.now["next"])
+
+    def test_replan_keeps_every_history_row_when_text_copy_would_overflow(self):
+        self.advance(Step.REVIEW)
+        actor, review = self.task()
+        station = Station(self.room, None, None, None, None, clock=lambda: self.now)
+        station.air = Transmitter(self.room, None, None)
+        worker = Worker(station, 32768)
+        receipt = worker.dispatch(actor, review["tool"], {**form(review), "note": "승인" * 1000})
+        # Scale the transport envelope to the exact pre-air response, then
+        # verify that this same contribution would have passed preflight.
+        header = {**self.room.log_header(self.start), "coverage": station.air.coverage(self.start, self.now),
+                  "history": [], "pages": [], "next_cursor": MAX_CURSOR}
+        worker.limit = frame_size(header, operator=True)
+        worker.preflight(self.start, self.now, receipt)
+        self.room.rendered(self.start, receipt["edition"]["revision"], self.now, reel="f" * 64)
+        self.lineup = replace(self.lineup, name="새 편성")
+        self.restart()
+        station.room = worker.room = self.room
+        station.air = Transmitter(self.room, None, None)
+        actor, schedule = self.task()
+        worker.dispatch(actor, schedule["tool"], form(schedule))
+        expected = self.room.log(self.start)
+        for port in ("lane_operator", "lane_call"):
+            rows, args = [], {"start": self.start}
+            while True:
+                params = {"tool": "station_log", "arguments": args}
+                if port == "lane_call":
+                    params["caller"] = {"kind": "keeper", "name": "fm-chief"}
+                reply = worker.call(port, params)
+                wire = {"jsonrpc": "2.0", "id": -sys.maxsize - 1, "result": reply}
+                self.assertLessEqual(len(json.dumps(wire, ensure_ascii=False).encode()) + 1, worker.limit)
+                page = reply["structuredContent"]
+                if port == "lane_operator":
+                    self.assertEqual(page["status"], "confirmed")
+                    page = page["result"]
+                rows.extend(page["history"])
+                if "next_cursor" not in page:
+                    break
+                self.assertNotEqual(args.get("cursor"), page["next_cursor"])
+                args["cursor"] = page["next_cursor"]
+            self.assertEqual(rows, expected["history"])
 
     def test_shared_desk_and_growing_coverage(self):
         station = Station(self.room, None, None, None, None, clock=lambda: self.now)

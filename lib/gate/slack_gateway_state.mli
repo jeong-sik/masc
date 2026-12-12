@@ -244,6 +244,12 @@ type gateway_effect =
           or a [Reaction_added] from someone other than the bot itself. The
           I/O layer routes it to the caller's [on_ambient]; it must not start
           a turn. *)
+  | Emit_thread_message of delivery
+      (** Under [Mention_or_thread], a person's reply in a channel thread
+          that does not mention the bot. The host decides: a turn when the
+          Keeper has joined that thread, ambient otherwise (RFC
+          a-keeper-has-its-own-slack-app §3.5). The state machine keeps no
+          record of who joined which thread. *)
   | Schedule_backoff of { delay_ms : int }
   | Log of { level : [ `Info | `Warn | `Error ]; message : string }
 
@@ -256,7 +262,11 @@ type gateway_effect =
     messages. *)
 type trigger_policy =
   | Mention_only
-  | Mention_or_thread   (** Mention in channels, auto-respond in Slack threads ([thread_ts] present). *)
+  | Mention_or_thread
+      (** A mention starts a turn in channels. A person's reply in a channel
+          thread without a mention goes to the host as
+          {!Emit_thread_message}: a turn only in a thread the Keeper has
+          joined. *)
   | User_only of string (** Slack user id. *)
   | All
 

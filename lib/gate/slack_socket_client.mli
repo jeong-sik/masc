@@ -20,6 +20,7 @@ val run :
   trigger_policy:(unit -> trigger_policy) ->
   on_event:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
   on_ambient:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
+  on_thread_message:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
   unit ->
   unit
 (** Connect to Slack Socket Mode and dispatch events that pass
@@ -41,6 +42,9 @@ val run :
       [Message_create] events that failed the trigger policy and
       [Reaction_added] events from users other than the bot itself. It must
       not start a turn.
+    - [on_thread_message] receives a person's thread reply that the trigger
+      policy left to the host ({!Slack_gateway_state.Emit_thread_message}).
+      The host decides whether it is a turn or ambient.
 
     Event callbacks must return actual durable host acceptance (or a deliberate
     typed ignore), never an asynchronous handoff receipt. A refusal or callback

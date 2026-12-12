@@ -285,7 +285,11 @@ module `lib/gate/channel_gate_slack_state.{ml,mli}`; env reads live in
 The Slack trigger policy is not an env var either: `[slack].trigger_policy` in
 the resolved `runtime.toml` is the only configured plane. Closed sum:
 `mention_only`, `mention_or_thread`, `user_only:<slack_user_id>`, or `all`.
-The policy decides channel messages. A direct message to the app
+The policy decides channel messages. Under `mention_or_thread` a person's
+thread reply that does not mention the app starts a turn only in a thread the
+Keeper joined: the app's bot opened it, or the Keeper's attention log has a
+`triggered` row in it. Any other thread reply is ambient, which still wakes the
+Keeper. A direct message to the app
 (`channel_type: im`) from a person starts a turn under every policy except
 `user_only:<slack_user_id>`, which still admits only that person. A `message`
 event starts nothing unless a person wrote it: no `subtype`, `file_share`,

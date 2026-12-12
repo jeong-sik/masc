@@ -26,6 +26,7 @@ let effect_summary : S.gateway_effect -> string = function
   | S.Send_ack _ -> "send_ack"
   | S.Emit_event _ -> "emit_event"
   | S.Emit_ambient _ -> "emit_ambient"
+  | S.Emit_thread_message _ -> "emit_thread_message"
   | S.Schedule_backoff _ -> "schedule_backoff"
   | S.Log _ -> "log"
 
@@ -628,7 +629,7 @@ let test_decode_event_message_reads_mentions_and_thread_parent () =
   | Error e -> fail e
 
 let test_decode_event_reaction_ignored_as_turn () =
-  (* decode_event yields the event; passes_policy (not decode) suppresses it. *)
+  (* decode_event yields the event; admission (not decode) suppresses it. *)
   let payload =
     `Assoc
       [ ("type", `String "reaction_added")
@@ -722,6 +723,25 @@ let test_channel_message_still_needs_a_mention () =
   in
   check (list string) "a channel message without a mention is ambient"
     [ "emit_ambient" ] effects
+
+(* RFC a-keeper-has-its-own-slack-app §3.5: under Mention_or_thread a person's
+   channel thread reply without a mention is the host's call; the other
+   policies decide it as before. *)
+let test_a_thread_reply_is_left_to_the_host_only_under_mention_or_thread () =
+  let reply ?bot_id text =
+    wire_message ~channel_type:"channel" ~thread_ts:"1700000000.000100" ?bot_id ~user:"U9"
+      ~text ()
+  in
+  check (list string) "no mention: the host decides" [ "emit_thread_message" ]
+    (step_wire ~policy:S.Mention_or_thread (reply "이어서 볼게요"));
+  check (list string) "a labelled mention is a turn" [ "emit_event" ]
+    (step_wire ~policy:S.Mention_or_thread (reply "<@UBOT|keeper> 이어서"));
+  check (list string) "a bot's reply goes on to the host's loop guard" [ "emit_event" ]
+    (step_wire ~policy:S.Mention_or_thread (reply ~bot_id:"B1" "봇 글"));
+  check (list string) "Mention_only: ambient as before" [ "emit_ambient" ]
+    (step_wire ~policy:S.Mention_only (reply "이어서 볼게요"));
+  check (list string) "All: a turn as before" [ "emit_event" ]
+    (step_wire ~policy:S.All (reply "이어서 볼게요"))
 
 let test_an_edit_is_not_a_message () =
   let json =
@@ -956,6 +976,8 @@ let () =
             test_user_only_still_narrows_a_direct_message
         ; test_case "a channel message still needs a mention" `Quick
             test_channel_message_still_needs_a_mention
+        ; test_case "a thread reply is the host's call under mention_or_thread" `Quick
+            test_a_thread_reply_is_left_to_the_host_only_under_mention_or_thread
         ; test_case "an edit is not a message" `Quick
             test_an_edit_is_not_a_message
         ; test_case "a file share or /me line is a message" `Quick

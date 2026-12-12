@@ -136,6 +136,10 @@ let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
     let scope = Keeper_execution_scope_id.direct_operation operation_id in
     let* frame = Snapshot.restore_scope ~scope ~source ~target
       |> Result.map_error Snapshot.error_to_string in
+    (* Restoring the scope and appending a recovery instruction would change
+       later turns even if this retry can no longer run. Check before reading
+       the old input or installing it in the current conversation. *)
+    let* _ = restore_retry ~keeper_name observed in
     let* messages = match Snapshot.active target with
       | Some active when Keeper_execution_scope_id.equal active scope -> Ok checkpoint.messages
       | Some _ | None ->
@@ -161,8 +165,8 @@ let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
       |> Checkpoint.require_confirmed_installation
       |> Result.map ignore
       |> Result.map_error (fun _ -> "current-history direct runtime admission is not durably confirmed") in
-    (* The checkpoint owns input and effects. A changed assignment owns the
-       next dispatch, including when a restart discarded the live witness. *)
+    (* Reading the input and installing the checkpoint can yield. Resolve
+       from the durable retry again so a new assignment owns the dispatch. *)
     let* dispatch_retry = restore_retry ~keeper_name observed in
     let lane = restored_lane dispatch_retry
       |> Keeper_turn_driver.resumed_runtime_lane ~keeper_name ~now:(Time_compat.now ()) in

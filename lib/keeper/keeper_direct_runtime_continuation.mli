@@ -3,6 +3,8 @@
     Resume preserves newer shared history only when the original input and
     effects remain its exact prefix, restores the original execution scope,
     and durably admits an explicit continuation if another scope intervened.
+    A retry that already has no valid dispatch at admission leaves the
+    current history alone. Dispatch is checked again after the write.
     Missing original bytes never authorize reconstruction or replay. *)
 type admission
 val checkpoint : admission -> Agent_core.Checkpoint.t

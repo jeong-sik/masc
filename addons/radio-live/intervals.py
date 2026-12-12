@@ -30,6 +30,10 @@ LOG = logging.getLogger("intervals")
 NOTICE_LEAD = 25
 
 
+def track_stamp(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 class Intervals:
     def __init__(self, journal, folder, plan, audio, voices):
         self.j = journal
@@ -42,6 +46,7 @@ class Intervals:
         self.upcoming = None
         self.expected = None
         self.too_short = None
+        self.rejected = {}
         self.link.path = self.j.root / "interval.json"
         self.track = None
         self.item = None
@@ -59,27 +64,49 @@ class Intervals:
         return (last and last["item"] == self.item and 0 <= now - last["updated"] < LEASE
                 and packet(self.link.path) == last)
 
-    def pick(self):
-        data = json.loads((self.audio / "catalog.json").read_bytes())
+    def catalogue(self):
         choices = {}
-        for row in data:
+        for row in json.loads((self.audio / "catalog.json").read_bytes()):
             exact(row, ("digest", "key", "title", "seconds", "genre"))
             digest = token(row["digest"])
-            path = self.audio / (digest + ".mp3")
             if not 0 < row["seconds"] <= SLOT:
                 raise ValueError("Invalid interval audio")
             plain(row["title"], 60)
-            try:
-                with audio_file(path, round(16000 * row["seconds"])):
-                    choices[digest] = row
-            except (OSError, ValueError):
-                continue
-        if not choices:
-            raise ValueError("No station IDs are installed")
+            choices[digest] = row
+        self.rejected = {k: v for k, v in self.rejected.items() if k in choices}
+        return choices
+
+    def verify_track(self, track):
+        digest = track["digest"]
+        path = self.audio / (digest + ".mp3")
+        with audio_file(path, round(16000 * track["seconds"])) as source:
+            stamp = track_stamp(os.fstat(source.fileno()))
+            # Only remember a failed digest for these exact file attributes.
+            # A repaired master is eligible immediately, even under the same name.
+            if self.rejected.get(digest) == stamp:
+                raise ValueError("Station track was replaced")
+            if hashlib.file_digest(source, "sha256").hexdigest() != digest:
+                self.rejected[digest] = stamp
+                raise ValueError("Station track was replaced")
+            if track_stamp(path.lstat()) != stamp:
+                raise ValueError("Station track changed while reading")
+        self.rejected.pop(digest, None)
+        return stamp
+
+    def pick(self):
+        choices = self.catalogue()
         used = [r[0] for r in self.db.execute("SELECT track FROM intervals ORDER BY announced DESC LIMIT ?",
-                                              (len(choices)-1,))]
-        pool = [row for key, row in choices.items() if key not in used]
-        return secrets.choice(pool)
+                                              (max(0, len(choices) - 1),))]
+        while choices:
+            # Relax rotation when a corrupt candidate leaves fewer playable songs.
+            recent = set(used[:len(choices) - 1])
+            song = secrets.choice([row for key, row in choices.items() if key not in recent])
+            try:
+                self.verify_track(song)
+                return song
+            except (OSError, ValueError):
+                del choices[song["digest"]]
+        raise ValueError("No playable station originals are installed")
 
     def stop(self, now):
         task, self.upcoming, self.expected = self.upcoming, None, None
@@ -158,6 +185,10 @@ class Intervals:
         registered = False
         try:
             recording.save(self.j.audio, key)
+            try:
+                checked = self.verify_track(song)
+            except (OSError, ValueError):
+                return
             now = time.time()
             if self.gap(now) != gap:
                 return
@@ -169,6 +200,12 @@ class Intervals:
                                  VALUES (?,?,?,?,?,?,?,?,?)""",
                                 (key, gap.start, gap.host, words, song["title"], song["digest"], now,
                                  recording.digest, len(recording.body)))
+                # The DB lock may have taken time. Recheck membership and the
+                # file we just hashed without holding the lock for a full read.
+                path = self.audio / (song["digest"] + ".mp3")
+                if self.catalogue().get(song["digest"]) != song or track_stamp(path.lstat()) != checked:
+                    self.db.rollback()
+                    return
             registered = True
         finally:
             if not registered:
@@ -182,7 +219,7 @@ class Intervals:
             with exclusive(self.j.root):
                 now = time.time()
                 if (self.gap(now) != gap or self.item["until"] + MUSIC_OPENING + SWITCH_MARGIN >= gap.deadline
-                        or not self.publish(now)):
+                        or track_stamp(path.lstat()) != checked or not self.publish(now)):
                     self.stop(time.time())
                     return
         except BlockingIOError:
@@ -199,13 +236,10 @@ class Intervals:
         record, track = self.item, self.track
         key = record["ticket"]
         notice = self.j.audio / (key + ".mp3")
-        path = self.audio / (track["digest"] + ".mp3")
         with audio_file(notice, round(8000 * (record["until"] - record["started"]))) as source:
             if hashlib.file_digest(source, "sha256").hexdigest() != record["digest"]:
                 raise ValueError("Station notice was replaced")
-        with audio_file(path, round(16000 * track["seconds"])) as source:
-            if hashlib.file_digest(source, "sha256").hexdigest() != track["digest"]:
-                raise ValueError("Station track was replaced")
+        self.verify_track(track)
         # The marker is provisional until the same transaction commits. Link.read
         # checks the placement before serving it, including after a failed commit.
         committed = False

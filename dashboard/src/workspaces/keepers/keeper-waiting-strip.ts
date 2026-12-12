@@ -112,15 +112,17 @@ export function KeeperWaitingStrip(props: {
   const unlisted = Math.max(0, total - inventory.rows.length)
   // Read failures describe missing evidence, not additional queued work.
   const failed = inventory.rows.filter(row => row.source === 'read_error').length
+  const unavailable = inventory.rows.filter(row => row.source === 'observation_unavailable').length
   // A schedule gets its "since" timestamp only when it becomes due.
   const scheduled = inventory.rows.filter(row =>
     row.source === 'schedule_waiting' && row.since === null && row.due_at !== null).length
-  const pending = inventory.rows.length - failed - scheduled
+  const pending = inventory.rows.length - failed - unavailable - scheduled
   const parts: string[] = []
   if (pending) parts.push(`대기 ${pending}건`)
   if (scheduled) parts.push(`예약 ${scheduled}건`)
   const summary = unlisted ? `목록 ${total}건` : parts.join(' · ') || '대기 목록'
-  const previewGroups = groups.filter(group => group.source !== 'read_error')
+  const previewGroups = groups.filter(group =>
+    group.source !== 'read_error' && group.source !== 'observation_unavailable')
   const preview = previewGroups
     .slice(0, 3)
     .map((group) => compactWaitingPreviewText(
@@ -132,6 +134,7 @@ export function KeeperWaitingStrip(props: {
       <summary className="kp-activity-group-summary">
         <span className="kp-pill" data-tone=${pending ? 'warn' : 'idle'}>${summary}</span>
         ${failed > 0 && html`<span className="kp-pill" data-tone="bad">조회 오류 ${failed}건</span>`}
+        ${unavailable > 0 && html`<span className="kp-pill" data-tone="bad">관측 불가 ${unavailable}건</span>`}
         ${inventory.oldest_age_seconds !== null && html`
           <span className="kp-pill" title="실제로 기다리는 항목 중 가장 오래된 것의 나이예요. 시각이 안 된 예약은 세지 않아요.">
             가장 오래 ${formatElapsedCompact(inventory.oldest_age_seconds)}

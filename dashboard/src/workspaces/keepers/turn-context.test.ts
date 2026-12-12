@@ -9,6 +9,7 @@ import {
   preparationHaltedLabel,
   preparationPhaseLabel,
   startReasonLabel,
+  waitingCounts,
   waitingRowDetailLines,
 } from './turn-context'
 
@@ -52,7 +53,7 @@ describe('keeper turn context', () => {
 
   it('shows the operator sentence and never an action name as the due time', () => {
     const summary = decodeWaitingSummary({
-      keeper_name: 'wkbl-growth', state: 'busy', waiting_count: 4, sources: { operation_queue: 4 },
+      keeper_name: 'wkbl-growth', state: 'busy', waiting_count: 4, sources: { operation_queue: 3, schedule_waiting: 1 },
       state_holding_count: 3,
       since: 100, due_at: null, waiting_heads: [head()],
     })
@@ -70,6 +71,26 @@ describe('keeper turn context', () => {
     })
     expect(summary?.due_at).toBe(new Date(1_795_700_000_000).toISOString())
     expect(summary?.heads[0]?.due_at).toBe(new Date(1_795_700_000_000).toISOString())
+  })
+
+  it('uses source counts rather than one representative failure per source for the backlog', () => {
+    const raw = {
+      state: 'waiting', waiting_count: 9, state_holding_count: 5,
+      sources: { read_error: 2, observation_unavailable: 1, schedule_waiting: 5, event_queue_pending: 1 },
+      waiting_heads: [head({ source: 'read_error' }), head({ source: 'observation_unavailable' })],
+    }
+    const summary = decodeWaitingSummary(raw)!
+    const labels = waitingCounts(summary)!
+    expect(labels).toContain('대기 2')
+    expect(labels).toContain('예약 4')
+    expect(labels).toContain('조회 오류 2')
+    expect(labels).toContain('관측 불가 1')
+    const legacy = decodeWaitingSummary({ ...raw, sources: undefined })!
+    expect(waitingCounts(legacy)).toContain('조회 오류')
+    expect(waitingCounts(legacy)).not.toMatch(/대기 [0-9]/)
+    const inconsistent = decodeWaitingSummary({ ...raw, sources: { read_error: 6, schedule_waiting: 3 } })!
+    expect(waitingCounts(inconsistent)).toContain('목록 9건')
+    expect(waitingCounts(inconsistent)).not.toMatch(/대기 [0-9]/)
   })
 
   it('keeps an unreadable waiting inventory apart from nothing waiting', () => {

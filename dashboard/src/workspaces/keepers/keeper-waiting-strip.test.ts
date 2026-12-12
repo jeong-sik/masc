@@ -135,6 +135,15 @@ describe('KeeperWaitingStrip', () => {
     expect(list.textContent).toContain('approval lookup failed')
   })
 
+  it('keeps unavailable observations out of the queue and exposes the explanation on demand', () => {
+    const root = mount([row('observation_unavailable', 'operator_pending_confirm_observer', '초기화 중', null)])
+    const preview = root.querySelector('summary')!
+    expect(preview.textContent).toContain('관측 불가')
+    expect(preview.textContent).not.toMatch(/대기 [01]건/)
+    expect(preview.textContent).not.toContain('초기화 중')
+    expect(root.querySelector('[role=region]')!.textContent).toContain('초기화 중')
+  })
+
   it('does not infer a backlog of zero from an unread inventory', () => {
     const root = mount([row('read_error', 'owner', 'owner lookup failed', null)])
     const preview = root.querySelector('summary')!

@@ -1044,7 +1044,7 @@ let test_exact_keeper_recovery_does_not_follow_an_alias () =
 
 (* Write a row that has an authoritative mention and receipt, but predates
    the routing field. Do not use the current message encoder for this input. *)
-let seed_unrecorded_route config ~request_id ~from_agent ~content ~state =
+let seed_unrecorded_route ?sender_origin config ~request_id ~from_agent ~content ~state =
   let seq = Workspace_state.next_seq config in
   let path =
     match state with
@@ -1057,13 +1057,14 @@ let seed_unrecorded_route config ~request_id ~from_agent ~content ~state =
         (Printf.sprintf "%09d_%s_%s%s" seq (Workspace_utils.safe_filename from_agent)
            request_id Workspace_utils.committed_message_suffix)
   in
+  let origin = Option.to_list (Option.map (fun sender -> "sender_origin", `String sender) sender_origin) in
   Workspace_utils.write_json config path
     (`Assoc
-       [ "request_id", `String request_id; "seq", `Int seq; "from", `String from_agent
+       (origin @ [ "request_id", `String request_id; "seq", `Int seq; "from", `String from_agent
        ; "type", `String "broadcast"; "mention", `String "alpha"; "content", `String content
        ; "mention_delivery", Masc_domain.message_mention_delivery_to_yojson state
        ; "timestamp", `String (Masc_domain.now_iso ())
-       ]);
+       ]));
   seq
 ;;
 
@@ -1215,6 +1216,32 @@ let test_pending_route_orders_exact_retries () =
   let rows = Keeper_chat_store.load_all ~base_dir:config.Workspace.base_path ~keeper_name:"alpha" in
   check (list string) "the two exact requests were accepted in order" [ first; second ]
     (List.filter_map (fun (m : Keeper_chat_store.chat_message) -> m.external_message_id) rows)
+;;
+
+let test_recorded_origin_does_not_hold_exact_recipient () =
+  with_workspace @@ fun config ->
+  configure_mention_targets config "alpha" [ "review" ];
+  configure_mention_targets config "beta" [ "alpha" ];
+  configure_mention_targets config "gamma" [ "alpha" ];
+  with_broadcast_handler config [ "alpha"; "beta"; "gamma" ] @@ fun () ->
+  let from_agent = "external-agent" and content = "@alpha request" in
+  let seed digit =
+    let request_id = "wmsg-" ^ String.make 32 digit in
+    ignore (seed_unrecorded_route ~sender_origin:"external_request" config
+              ~request_id ~from_agent ~content ~state:Masc_domain.Mention_pending);
+    request_id
+  in
+  let first = seed '1' in
+  let second = seed '2' in
+  let recipient = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
+  let exact request_id = Workspace_broadcast.broadcast_once_to_keeper ~request_id ~recipient config
+      ~from_agent ~content in
+  let selected = exact ("wmsg-" ^ String.make 32 '3') |> committed in
+  check bool "neither ambiguous address blocks the selected Keeper" true
+    (selected.mention_delivery = Workspace_broadcast.Accepted);
+  List.iter (fun id -> expect_recipient_conflict (exact id)) [ first; second ];
+  let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check int "both text addresses still wait" 2 report.deferred
 ;;
 
 let speaker_of_row ~base_path ~keeper_name ~request_id =
@@ -1760,6 +1787,8 @@ let () =
             (test_unrecorded_pending_recipient ~alias_owner:false ~recover_first:true)
         ; test_case "a pending route preserves exact recipient order after an alias conflict" `Quick
             test_pending_route_orders_exact_retries
+        ; test_case "recorded sender origins keep ambiguous aliases independent" `Quick
+            test_recorded_origin_does_not_hold_exact_recipient
         ; test_case "deferred Keeper identity matches ordinary projection" `Quick
             test_deferred_keeper_identity_matches_ordinary_projection
         ; test_case "a Keeper's broadcast is Keeper speech" `Quick

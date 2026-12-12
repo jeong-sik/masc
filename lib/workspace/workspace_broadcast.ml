@@ -270,6 +270,15 @@ let set_on_broadcast_mention handler =
 
 let write_json_commit = Atomic.make write_json_commit_result
 
+(* The producer-selected Keeper API has no sender-origin argument. A recorded
+   origin therefore identifies a text address even without a stored route.
+   Delivery and predecessor ordering must agree about this distinction. *)
+let routing_for_delivery (message : Masc_domain.message) =
+  match message.routing, message.sender_origin with
+  | Routing_unrecorded, Some _ -> Resolve_mentions []
+  | Routing_unrecorded, None | (Resolve_mentions _ | Exact_keeper), _ -> message.routing
+;;
+
 let delivery_of_message ~audience (message : Masc_domain.message) =
   { request_id = message.request_id
   ; seq = message.seq
@@ -279,7 +288,7 @@ let delivery_of_message ~audience (message : Masc_domain.message) =
   ; sender_origin = message.sender_origin
   ; content = message.content
   ; mention = message.mention
-  ; routing = message.routing
+  ; routing = routing_for_delivery message
   ; msg_type = message.msg_type
   ; mention_delivery =
       (match message.mention with None -> Passive | Some _ -> Pending)
@@ -764,9 +773,9 @@ let reconcile_pending_mentions_unlocked ?before_seq config =
                  still lacks a route. Only the committed route decides order. *)
               | Ok message when message.mention_delivery = Mention_pending
                   && Option.fold ~none:false
-                       ~some:(fun name -> predecessor_blocks ~routing:message.routing name blocked_targets)
+                       ~some:(fun name -> predecessor_blocks ~routing:(routing_for_delivery message) name blocked_targets)
                        target ->
-                let blocked = match message.routing with
+                let blocked = match routing_for_delivery message with
                   | Routing_unrecorded -> block All_routes
                   | Resolve_mentions _ | Exact_keeper -> blocked_targets
                 in
@@ -786,7 +795,7 @@ let reconcile_pending_mentions_unlocked ?before_seq config =
                       ( { report with already_accepted = report.already_accepted + 1 }
                       , blocked_targets )
                     | Deferred _ | Pending ->
-                      let scope = match message.routing with
+                      let scope = match routing_for_delivery message with
                         | Resolve_mentions _ when delivery = Deferred Ambiguous_alias -> Alias_resolution
                         | Routing_unrecorded | Resolve_mentions _ | Exact_keeper -> All_routes in
                       ( { report with deferred = report.deferred + 1 }
@@ -998,10 +1007,7 @@ let matches_recipient recipient (delivery : broadcast_delivery) =
      | Addressed { primary; _ }, Some target when same_target primary target -> Ok ()
      | (Unaddressed | Explicit_all | Addressed _ | Invalid_address | Unsupported_selector), _ ->
        conflict ())
-  | Some keeper, Some actual, Routing_unrecorded
-    when Option.is_none delivery.sender_origin
-         && String.equal actual (Registry_keeper_name.to_string keeper) -> Ok ()
-  | Some keeper, Some actual, Exact_keeper
+  | Some keeper, Some actual, (Routing_unrecorded | Exact_keeper)
     when String.equal actual (Registry_keeper_name.to_string keeper) -> Ok ()
   | None, _, Exact_keeper | Some _, _, _ -> conflict ()
 ;;
@@ -1280,7 +1286,7 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
            delivery or reconcile its own outbox entry twice. *)
         let blocked = match message.mention_delivery with
           | Mention_pending ->
-            deferred_by_predecessor ~before_seq:message.seq config ~routing:message.routing target
+            deferred_by_predecessor ~before_seq:message.seq config ~routing:delivery.routing target
           | Mention_passive | Mention_accepted | Mention_rejected -> None in
         match blocked with
         | None -> run message delivery

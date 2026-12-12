@@ -219,7 +219,7 @@ let resolve_selected_keeper config keeper =
     else unavailable_recipient "Keeper metadata does not match the selected recipient"
 ;;
 
-let resolve_primary_recipient ~config ~sender_origin ~routing target =
+let resolve_primary_recipient ~config ~routing target =
   let address () = resolve_broadcast_mention_target ~config target in
   match routing with
   | Masc_domain.Resolve_mentions _ -> address ()
@@ -228,11 +228,11 @@ let resolve_primary_recipient ~config ~sender_origin ~routing target =
      | Error _ -> Ok None
      | Ok keeper -> resolve_selected_keeper config keeper)
   | Routing_unrecorded ->
-    (* Only an ordinary address has a sender origin or a non-Keeper spelling.
-       Otherwise recovery can proceed when both interpretations agree. *)
-    (match sender_origin, Keeper_id.Keeper_name.of_string target with
-     | Some _, _ | None, Error _ -> address ()
-     | None, Ok keeper ->
+    (* A non-Keeper spelling can only be a text address. Otherwise recovery
+       can proceed when both interpretations agree. *)
+    (match Keeper_id.Keeper_name.of_string target with
+     | Error _ -> address ()
+     | Ok keeper ->
        let open Result.Syntax in
        let* selected = resolve_selected_keeper config keeper in
        let* resolved = address () in
@@ -298,8 +298,7 @@ let deliver_broadcast_mention
       |> Result.map (fun request_id ->
         Keeper_chat_delivery_identity.Workspace_message request_id)
     in
-    (match resolve_primary_recipient ~config ~sender_origin:delivery.sender_origin
-             ~routing:delivery.routing requested_target with
+    (match resolve_primary_recipient ~config ~routing:delivery.routing requested_target with
      | Error (reason, message) ->
        Log.Keeper.error
          "broadcast mention target metadata is unavailable; delivery deferred keeper=%s request_id=%s seq=%d: %s"

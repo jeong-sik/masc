@@ -298,3 +298,438 @@ Proof.
 Qed.
 
 End Requests.
+
+(** A commit cannot spend a queued quiet retry. The tick draws quiet
+    facts into its pool but places are always asked separately. *)
+Definition in_pool w (placed quiet : bool) :=
+  negb placed && match w with Tick => true | Commit => negb quiet end.
+
+Theorem reask_only_on_tick w placed :
+  in_pool w placed true = true <-> w = Tick /\ placed = false.
+Proof. destruct w, placed; cbn; intuition discriminate. Qed.
+
+Theorem no_mixing_places w quiet : in_pool w true quiet = false.
+Proof. reflexivity. Qed.
+
+Definition request_cap {F} (as_is : bool) (kept : option nat) (batch : list F) :=
+  if as_is then Some (length batch) else kept.
+
+Theorem resume_preserves_cap F kept (batch : list F) :
+  request_cap false kept batch = kept /\ request_cap true kept batch = Some (length batch).
+Proof. split; reflexivity. Qed.
+
+From Coq Require Import Sorting.Permutation.
+
+(** A generation over a finite set of distinct fact identities. The first
+    block contains *all* arrivals, including future facts. Waiting fresh
+    facts and later arrivals can mix inside it. Taking out a frame or
+    freezing a place cuts a block; a refusal splits the selected block.
+    Empty remainders need no cut. Parked and finished blocks count as
+    leaves even when the runtime has no work left on them. A change of
+    identity or generation starts a new history for the affected work. *)
+Section Generation.
+Context {F : Type}.
+Variable universe : list F.
+Hypothesis identities : NoDup universe.
+
+Inductive refinement : list (list F) -> list (list F) -> Prop :=
+  | Begin : refinement [universe] []
+  | Reorder blocks blocks' cuts :
+      refinement blocks cuts -> Permutation blocks blocks' ->
+      refinement blocks' cuts
+  | Branch parent rest cuts left right :
+      refinement (parent :: rest) cuts ->
+      Permutation parent (left ++ right) ->
+      left <> [] -> right <> [] ->
+      refinement (left :: right :: rest) (parent :: cuts).
+
+Lemma reorder_concat (blocks changed : list (list F)) :
+  Permutation blocks changed -> Permutation (concat blocks) (concat changed).
+Proof.
+  intros P. induction P; cbn.
+  - constructor.
+  - apply Permutation_app_head; assumption.
+  - rewrite !app_assoc. apply Permutation_app_tail. apply Permutation_app_comm.
+  - eapply Permutation_trans; eauto.
+Qed.
+
+Theorem partition_preserved blocks cuts :
+  refinement blocks cuts ->
+  Permutation universe (concat blocks) /\ length blocks = S (length cuts).
+Proof.
+  intros H. induction H; cbn.
+  - rewrite app_nil_r. auto.
+  - destruct IHrefinement as [E L]. split.
+    + eapply Permutation_trans; [exact E|]. now apply reorder_concat.
+    + rewrite <- (Permutation_length H0). exact L.
+  - destruct IHrefinement as [E L]. cbn in *.
+    split; [|lia]. rewrite app_assoc.
+    eapply Permutation_trans; [exact E|]. now apply Permutation_app_tail.
+Qed.
+
+Theorem no_duplicate_work blocks cuts :
+  refinement blocks cuts -> NoDup (concat blocks).
+Proof.
+  intro H. eapply Permutation_NoDup; [exact (proj1 (partition_preserved H))|exact identities].
+Qed.
+
+Lemma cross_disjoint (l r : list F) :
+  NoDup (l ++ r) -> forall x, In x l -> ~ In x r.
+Proof.
+  induction l as [|a tl IH]; cbn; [tauto|].
+  intros H x [E|I] J; inversion H; subst.
+  - apply H2. apply in_or_app. now right.
+  - eapply IH; eauto.
+Qed.
+
+Lemma cannot_contain (parent left right : list F) :
+  NoDup parent -> Permutation parent (left ++ right) ->
+  left <> [] -> right <> [] ->
+  ~ incl parent left /\ ~ incl parent right.
+Proof.
+  intros N P A B. pose proof (Permutation_length P) as L.
+  rewrite length_app in L. destruct left; [contradiction|].
+  destruct right; [contradiction|].
+  split; intro I; pose proof (NoDup_incl_length N I); cbn in *; lia.
+Qed.
+
+(** Neither an isolated child nor a different block can supply all
+    members of a previously split parent. This also rules out sending
+    a permutation of that parent. *)
+Theorem no_parent_rebuilt blocks cuts :
+  refinement blocks cuts ->
+  forall prior leaf, In prior cuts -> In leaf blocks -> ~ incl prior leaf.
+Proof.
+  intros H. induction H as [|bs bs' cs H IH P|p rest cs l r H IH P L R].
+  - cbn. tauto.
+  - intros a b A B. apply (IH a b A). eapply Permutation_in; [apply Permutation_sym; exact P|exact B].
+  - intros a b [E|A] B S.
+    + subst a. pose proof (no_duplicate_work H) as D. cbn in D.
+      pose proof (NoDup_app_remove_r _ _ D) as N.
+      destruct (cannot_contain N P L R) as [X Y].
+      destruct B as [E|[E|B]]; [subst; contradiction|subst; contradiction|].
+      destruct p as [|x xs].
+      * apply Permutation_nil in P. apply app_eq_nil in P. tauto.
+      * eapply (cross_disjoint _ _ D x); [now left|].
+        apply in_concat. exists b. split; [exact B|apply S; now left].
+    + destruct B as [E|[E|B]].
+      * subst b. eapply (IH a p A (or_introl eq_refl)).
+        intros x I. eapply Permutation_in; [apply Permutation_sym; exact P|].
+        apply in_or_app. left. auto.
+      * subst b. eapply (IH a p A (or_introl eq_refl)).
+        intros x I. eapply Permutation_in; [apply Permutation_sym; exact P|].
+        apply in_or_app. right. auto.
+      * eapply (IH a b A (or_intror B)); exact S.
+Qed.
+
+Theorem no_multi_resend blocks cuts sent leaf :
+  refinement blocks cuts -> In sent cuts -> In leaf blocks ->
+  forall suffix, leaf <> sent ++ suffix.
+Proof.
+  intros H A B suffix E. apply (no_parent_rebuilt H A B).
+  rewrite E. apply incl_appl. apply incl_refl.
+Qed.
+
+Lemma block_count (blocks : list (list F)) :
+  Forall (fun xs => xs <> []) blocks -> length blocks <= length (concat blocks).
+Proof.
+  intros H. induction H; [cbn; lia|].
+  cbn. rewrite length_app. destruct x; [contradiction|cbn; lia].
+Qed.
+
+Lemma live_blocks blocks cuts :
+  universe <> [] -> refinement blocks cuts -> Forall (fun xs => xs <> []) blocks.
+Proof.
+  intros N H. induction H.
+  - constructor; auto.
+  - rewrite Forall_forall in *. intros b I. eapply IHrefinement.
+    eapply Permutation_in; [apply Permutation_sym; exact H0|exact I].
+  - inversion IHrefinement; subst. repeat constructor; auto.
+Qed.
+
+(** Count distinct refused requests, not provider calls. The [cuts]
+    include all multi-fact refusals and can include additional frame cuts.
+    Each distinct singleton refusal contributes at most one, even if
+    different slots refuse that fact on different ticks. *)
+Theorem refusals_within_two_n_minus_one blocks cuts (singles : list F) :
+  universe <> [] -> refinement blocks cuts ->
+  NoDup singles -> incl singles universe ->
+  length cuts + length singles <= 2 * length universe - 1.
+Proof.
+  intros N H U S.
+  pose proof (NoDup_incl_length U S).
+  pose proof (block_count (live_blocks N H)).
+  destruct (partition_preserved H) as [P K].
+  apply Permutation_length in P. lia.
+Qed.
+
+
+Theorem refused_batch_count blocks cuts (multi : list (list F)) singles :
+  universe <> [] -> refinement blocks cuts ->
+  NoDup multi -> incl multi cuts -> NoDup singles -> incl singles universe ->
+  length multi + length singles <= 2 * length universe - 1.
+Proof.
+  intros N H M I U J.
+  pose proof (NoDup_incl_length M I).
+  pose proof (refusals_within_two_n_minus_one N H U J). lia.
+Qed.
+
+Theorem narrowing_refines sent rest cuts :
+  refinement (sent :: rest) cuts -> 2 <= length sent ->
+  refinement (fst (halves sent) :: snd (halves sent) :: rest) (sent :: cuts).
+Proof.
+  intros H N. destruct (proper_split sent N) as [[A _] [B _]].
+  eapply Branch; [exact H|rewrite ordered_split; auto| |].
+  - intros E. rewrite E in A. cbn in A. lia.
+  - intros E. rewrite E in B. cbn in B. lia.
+Qed.
+
+Theorem frame_refines (equal : F -> F -> bool) cap sent facts tail rest cuts :
+  (forall x y, equal x y = true <-> x = y) ->
+  refinement (facts :: rest) cuts ->
+  take_request equal cap sent facts = Some tail ->
+  (tail = [] /\ facts = sent) \/
+    refinement (sent :: tail :: rest) (facts :: cuts).
+Proof.
+  intros Eq H E. apply (sent_exact equal Eq) in E as [N [_ K]].
+  destruct tail as [|x xs].
+  - left. rewrite app_nil_r in K. auto.
+  - right. eapply Branch; [exact H|rewrite K; auto|assumption|discriminate].
+Qed.
+End Generation.
+
+(** A pass assigns each due fact to the ledger, a quiet retry or an
+    isolated place. Persisted reservations for the active queue are
+    recovery metadata, not a second copy of the work. *)
+Section Flight.
+Context {F : Type}.
+Inductive result := Recorded | Waiting_for_tick | Isolated.
+Record flight := Flight
+  { queue : list (list F)
+  ; returned : list (F * result)
+  }.
+
+Definition due s := map fst (returned s) ++ concat (queue s).
+Fixpoint work (q : list (list F)) :=
+  match q with [] => 0 | x :: xs => weight x + work xs end.
+
+Inductive progress : flight -> flight -> Prop :=
+  | CutFrame x y later done :
+      x <> [] -> y <> [] ->
+      progress (Flight ((x ++ y) :: later) done)
+               (Flight (x :: y :: later) done)
+  | SplitBatch batch later done :
+      2 <= length batch ->
+      progress (Flight (batch :: later) done)
+               (Flight (fst (halves batch) :: snd (halves batch) :: later) done)
+  | Finish batch later done outcome :
+      batch <> [] ->
+      progress (Flight (batch :: later) done)
+               (Flight later (done ++ map (fun fact => (fact, outcome)) batch)).
+
+Lemma batch_tags batch (outcome : result) :
+  map fst (map (fun fact : F => (fact, outcome)) batch) = batch.
+Proof. induction batch; cbn; congruence. Qed.
+
+Theorem pass_preserves_due s t :
+  progress s t -> due s = due t.
+Proof.
+  intro H. destruct H; unfold due; cbn [returned queue concat].
+  - f_equal. now rewrite app_assoc.
+  - f_equal. now rewrite app_assoc, ordered_split.
+  - now rewrite map_app, batch_tags, app_assoc.
+Qed.
+
+Theorem pass_work_decreases s t :
+  progress s t -> work (queue t) < work (queue s).
+Proof.
+  intro H. destruct H; cbn [queue work].
+  - unfold weight. rewrite length_app. destruct x; [contradiction|].
+    destruct y; [contradiction|]. cbn. lia.
+  - rewrite (split_work batch H). lia.
+  - unfold weight. destruct batch; [contradiction|]. cbn. lia.
+Qed.
+
+Inductive pass_prefix (initial : flight) : flight -> Prop :=
+  | Open : pass_prefix initial initial
+  | Advance s t : pass_prefix initial s -> progress s t -> pass_prefix initial t.
+
+Theorem pass_settles_its_facts s t :
+  pass_prefix s t -> queue t = [] -> due s = map fst (returned t).
+Proof.
+  intros P E. assert (due s = due t) as D.
+  { clear E. induction P; [reflexivity|]. rewrite IHP. now apply pass_preserves_due. }
+  rewrite D. unfold due. rewrite E. cbn. apply app_nil_r.
+Qed.
+
+(** A scheduler may stutter (other work, I/O, a slot walk). A pass with
+    work left cannot remain at exactly that queue forever. *)
+Theorem fair_pass_ends (run : nat -> flight) :
+  (forall i, run i = run (S i) \/ progress (run i) (run (S i))) ->
+  (forall i, queue (run i) <> [] ->
+     exists j, i <= j /\ progress (run j) (run (S j))) ->
+  forall i, exists j, i <= j /\ queue (run j) = [] /\
+     due (run i) = map fst (returned (run j)).
+Proof.
+  intros Steps Fair.
+  assert (Path : forall i j, i <= j -> pass_prefix (run i) (run j)).
+  { intros i j L. induction L; [constructor|].
+    destruct (Steps m) as [E|P]; [now rewrite <- E|eapply Advance; eauto]. }
+  assert (Bound : forall a b, pass_prefix a b -> work (queue b) <= work (queue a)).
+  { intros a b P. induction P; [lia|].
+    pose proof (pass_work_decreases H). lia. }
+  assert (Ends : forall n i, work (queue (run i)) <= n ->
+         exists j, i <= j /\ queue (run j) = []).
+  { induction n as [|n IH]; intros i W; destruct (queue (run i)) eqn:E.
+    - exists i; auto.
+    - destruct (Fair i ltac:(rewrite E; discriminate)) as [k [L H]].
+      pose proof (Bound _ _ (Path i k L)). pose proof (pass_work_decreases H).
+      rewrite E in *. lia.
+    - exists i; auto.
+    - destruct (Fair i ltac:(rewrite E; discriminate)) as [k [L H]].
+      pose proof (Bound _ _ (Path i k L)). pose proof (pass_work_decreases H).
+      rewrite E in *. destruct (IH (S k) ltac:(lia)) as [j [K T]].
+      exists j. split; auto. lia. }
+  intros i. destruct (Ends _ i (Nat.le_refl _)) as [j [L E]].
+  exists j. repeat split; auto. exact (pass_settles_its_facts (Path i j L) E).
+Qed.
+End Flight.
+
+(** Progress between passes for a particular fact. A walk that is
+    entirely quiet consumes one interruption, as does admitting a new
+    fact into the fresh pool or resetting the generation. This is a ghost
+    bound on an execution, never a runtime retry count. Fair scheduling
+    permits arbitrary finite stretches of other work and waiting. *)
+Section Focus.
+Context {F : Type}.
+Variable focus : F.
+Variable bound : nat.
+
+Inductive situation :=
+  | Classified
+  | At_bottom
+  | Asking (interruptions : nat) (batch : list F).
+
+Definition settled s :=
+  match s with Classified | At_bottom => True | Asking _ _ => False end.
+
+Definition rank s :=
+  match s with
+  | Classified | At_bottom => 0
+  | Asking n batch => S (n * S bound + length batch)
+  end.
+
+Inductive visit : situation -> situation -> Prop :=
+  | Answer n batch : visit (Asking n batch) Classified
+  | Single n fixed previous words :
+      decide_unanswered true fixed previous words = Keep_single ->
+      visit (Asking n [focus]) At_bottom
+  | Descend n batch child previous words origin :
+      In focus child -> 2 <= length batch ->
+      decide_unanswered false false previous words = Divide origin ->
+      (child = fst (halves batch) \/ child = snd (halves batch)) ->
+      visit (Asking n batch) (Asking n child)
+  | Frame n batch part : In focus part -> incl part batch -> length part < length batch ->
+      visit (Asking n batch) (Asking n part)
+  | QuietWalk n batch words : existsb has_word words = false ->
+      visit (Asking (S n) batch) (Asking n batch)
+  | Regroup n before after : In focus after -> length after <= bound ->
+      visit (Asking (S n) before) (Asking n after).
+
+Theorem visits_descend s t : visit s t -> rank t < rank s.
+Proof.
+  intros H. destruct H; cbn [rank].
+  - apply Nat.lt_0_succ.
+  - apply Nat.lt_0_succ.
+  - pose proof (proper_split batch H0). destruct H2; subst; lia.
+  - lia.
+  - rewrite Nat.mul_succ_l. lia.
+  - rewrite Nat.mul_succ_l. lia.
+Qed.
+
+Theorem settles_when_scheduled (run : nat -> situation) :
+  (forall i, run i = run (S i) \/ visit (run i) (run (S i))) ->
+  (forall i, ~ settled (run i) ->
+    exists j, i <= j /\ visit (run j) (run (S j))) ->
+  forall i, exists j, i <= j /\ settled (run j).
+Proof.
+  intros Steps Fair i.
+  assert (Mono : forall a b, a <= b -> rank (run b) <= rank (run a)).
+  { intros a b L. induction L; [lia|]. destruct (Steps m) as [E|V].
+    - now rewrite <- E.
+    - pose proof (visits_descend V). lia. }
+  remember (rank (run i)) as k. revert i Heqk.
+  induction k using lt_wf_ind. intros i E.
+  destruct (run i) eqn:Now.
+  - exists i; rewrite Now; cbn; auto.
+  - exists i; rewrite Now; cbn; auto.
+  - destruct (Fair i ltac:(rewrite Now; cbn; tauto)) as [j [L V]].
+    pose proof (visits_descend V). pose proof (Mono i j L).
+    rewrite <- Now in E. destruct (H (rank (run (S j))) ltac:(lia) (S j) eq_refl)
+      as [later [P D]]. exists later. split; auto. lia.
+Qed.
+
+(** In an entirely mute lane, every tick may run and see only Quiet.
+    Such a trace need not settle even under fair scheduling of ticks. *)
+Definition mute_visit s t :=
+  visit s t \/
+  exists n batch, s = Asking n batch /\ t = s /\
+    decide_unanswered true false Fresh [Quiet] = Wait_for_tick.
+
+Theorem always_silent :
+  exists run : nat -> situation,
+    (forall i, mute_visit (run i) (run (S i))) /\
+    (forall i, ~ settled (run i)).
+Proof.
+  exists (fun _ => Asking 0 [focus]). split.
+  - intros i. right. exists 0, [focus]. auto.
+  - cbn. tauto.
+Qed.
+
+Definition failed_target n (batch : list F) previous fixed words t :=
+  match batch with
+  | [] => False
+  | [_] =>
+    match decide_unanswered true fixed previous words with
+    | Keep_single => t = At_bottom
+    | Wait_for_tick => t = Asking (Nat.pred n) batch
+    | Keep_place | Divide _ => False
+    end
+  | _ :: _ :: _ =>
+    match decide_unanswered false false previous words with
+    | Wait_for_tick | Keep_place => t = Asking (Nat.pred n) batch
+    | Divide _ =>
+        t = Asking n (fst (halves batch)) \/ t = Asking n (snd (halves batch))
+    | Keep_single => False
+    end
+  end.
+
+Theorem every_failed_walk_has_a_visit n batch previous fixed words :
+  In focus batch ->
+  (existsb has_word words = false -> n > 0) ->
+  exists t, failed_target n batch previous fixed words t /\ visit (Asking n batch) t.
+Proof.
+  intros I Silence. destruct batch as [|x [|y rest]].
+  - contradiction.
+  - destruct I as [E|E]; [subst x|contradiction].
+    destruct (no_singleton_split fixed previous words) as [K|Q].
+    + exists At_bottom. split; [unfold failed_target; now rewrite K|eapply Single; eauto].
+    + pose proof (proj1 (tick_only_when_fresh _ _ _ _) Q) as [_ [S _]].
+      specialize (Silence S). destruct n as [|k]; [lia|].
+      exists (Asking k [focus]). split; [unfold failed_target; now rewrite Q|].
+      eapply QuietWalk; exact S.
+  - destruct (existsb has_word words) eqn:E.
+    + assert (D : decide_unanswered false false previous words =
+                  Divide (descend previous words)) by (apply narrow_exact; auto).
+      assert (L : 2 <= length (x :: y :: rest)) by (cbn; lia).
+      rewrite <- (ordered_split (x :: y :: rest)) in I.
+      apply in_app_or in I as [A|B].
+      * exists (Asking n (fst (halves (x :: y :: rest)))).
+        split; [unfold failed_target; rewrite D; auto|]. eapply Descend; eauto.
+      * exists (Asking n (snd (halves (x :: y :: rest)))).
+        split; [unfold failed_target; rewrite D; auto|]. eapply Descend; eauto.
+    + specialize (Silence eq_refl). destruct n as [|k]; [lia|].
+      exists (Asking k (x :: y :: rest)). split; [|eapply QuietWalk; exact E].
+      unfold failed_target, decide_unanswered. rewrite E. now destruct previous.
+Qed.
+End Focus.

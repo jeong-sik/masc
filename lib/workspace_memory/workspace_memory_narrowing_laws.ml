@@ -196,3 +196,15 @@ let take_request equal cap sent facts =
 let halves sent =
   let n = (fun n -> n / 2) (List.length sent) in
   ((List.take n sent), (List.drop n sent))
+
+(** val in_pool : wake -> bool -> bool -> bool **)
+
+let in_pool w placed quiet =
+  (&&) (negb placed) (match w with
+                      | Commit -> negb quiet
+                      | Tick -> true)
+
+(** val request_cap : bool -> int option -> 'a1 list -> int option **)
+
+let request_cap as_is kept batch =
+  if as_is then Some (List.length batch) else kept

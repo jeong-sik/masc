@@ -312,6 +312,21 @@ let test_interrupted_split () =
   Alcotest.check size "keeps the original size evidence" (Request.Up_to 2) (N.size memory)
 ;;
 
+let test_interrupted_newer_half () =
+  let pending = [ 1; 2; 3 ] in
+  let memory, pass = start (fresh ()) pending in
+  let memory, pass =
+    accepted (N.unanswered memory pass ~sent:(facts pending) ~heard:[ "a", N.Sized ])
+  in
+  let memory, pass = accepted (N.answered memory pass ~sent:(facts [ 1 ])) in
+  let _, uninterrupted = run memory pass ~reply:(fun _ _ -> Answered) in
+  let memory, resumed = start ~wake:N.Tick memory [ 2; 3 ] in
+  let _, continued = run memory resumed ~reply:(fun _ _ -> Answered) in
+  check_batches "newer half uses the learned cap" [ [ 2 ]; [ 3 ] ] uninterrupted;
+  Alcotest.(check (list (list string))) "a pause does not widen the unsent half"
+    (batches uninterrupted) (batches continued)
+;;
+
 let test_interrupted_prefix () =
   let pending = [ 1; 2; 3; 4; 5; 6 ] in
   let memory, pass = start (fresh ()) pending in
@@ -327,6 +342,22 @@ let test_interrupted_prefix () =
   let memory, pass = start ~wake:N.Tick memory [ 2; 3; 4; 5; 6 ] in
   let _, sent = run memory pass ~reply:(fun _ _ -> Answered) in
   check_batches "both surviving siblings stay intact" [ [ 2; 3 ]; [ 4; 5; 6 ] ] sent
+;;
+
+let test_unsent_suffix_and_quiet_sibling () =
+  let pending = [ 1; 2; 3; 4; 5; 6 ] in
+  let memory, pass = start (fresh ()) pending in
+  let memory, _ =
+    run memory pass ~reply:(fun sent _ ->
+      if List.length sent = 6 then Heard [ "a", N.Sized ] else Heard [])
+  in
+  let memory, pass = start ~wake:N.Tick memory pending in
+  let memory, _ = accepted (N.answered memory pass ~sent:(facts [ 1 ])) in
+  Alcotest.check size "the frame admitted one row" (Request.Up_to 1) (N.size memory);
+  let memory, resumed = start ~wake:N.Tick memory [ 2; 3; 4; 5; 6 ] in
+  let _, sent = run memory resumed ~reply:(fun _ _ -> Answered) in
+  check_batches "only the unsent suffix is cut, the quiet sibling is retried as is"
+    [ [ 2 ]; [ 3 ]; [ 4; 5; 6 ] ] sent
 ;;
 
 let test_interrupted_quiet_tick () =
@@ -392,7 +423,9 @@ let () =
         ; Alcotest.test_case "the facts sent lead the request" `Quick test_sent_must_lead_the_request
         ; Alcotest.test_case "all pairs of slot outcomes" `Quick test_slot_pairs
         ; Alcotest.test_case "interrupted split" `Quick test_interrupted_split
+        ; Alcotest.test_case "unsent newer half" `Quick test_interrupted_newer_half
         ; Alcotest.test_case "interrupted prefix" `Quick test_interrupted_prefix
+        ; Alcotest.test_case "unsent suffix and quiet sibling" `Quick test_unsent_suffix_and_quiet_sibling
         ; Alcotest.test_case "interrupted quiet tick" `Quick test_interrupted_quiet_tick
         ; Alcotest.test_case "response is single use" `Quick test_response_is_single_use
         ; Alcotest.test_case "sent cannot exceed size" `Quick test_sent_cannot_exceed_size

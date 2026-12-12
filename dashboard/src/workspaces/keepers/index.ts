@@ -62,7 +62,7 @@ import { prepareWardrobeRequest, keeperChatDraftScope, useKeeperChatDraft } from
 import type { KeeperPortraitCandleTabProps } from './keeper-portrait-candle-tab'
 import { KeeperGroupBar, type KeeperGroupFilter } from './keeper-group-bar'
 import { PersonalKeepersWorkspace } from './personal-keepers-workspace'
-import { SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
+import { clampSplitSize, SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
 import { loadSetupInventory } from '../runtime/setup-inventory-read'
 import { useKeeperAddonSubscriptions } from './keeper-addon-subscriptions'
 import { useKeeperChannelBindings } from './keeper-channel-bindings'
@@ -72,6 +72,10 @@ import './keepers.css'
 import { ROUTE, keeperPath } from '../../routes/paths'
 
 export type KeepersScope = 'operator' | 'personal'
+
+const ROSTER_MIN = 200
+const ROSTER_MAX = 440
+const DETAIL_MIN = 260
 
 function parseKeepersScope(raw: string | undefined): KeepersScope | null {
   if (raw === 'operator' || raw === 'personal') return raw
@@ -234,11 +238,30 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const [groupsRevision, setGroupsRevision] = useState(0)
   const [deletionsRevision, setDeletionsRevision] = useState(0)
   const kpRootRef = useRef<HTMLDivElement>(null)
+  // Reserve space for the header controls and editor. The splitter, its
+  // keyboard steps and the grid must all start at the same visible width.
+  const [rosterMax, setRosterMax] = useState(ROSTER_MAX)
+  useLayoutEffect(() => {
+    const root = kpRootRef.current
+    if (!root || !isOperatorScope || mobile) return
+    const handle = root.querySelector<HTMLElement>(':scope > .split-handle')
+    if (!handle) return
+    const measure = () => {
+      if (root.clientWidth === 0) return
+      const available = root.clientWidth - handle.offsetWidth - DETAIL_MIN
+      setRosterMax(clampSplitSize(available, ROSTER_MIN, ROSTER_MAX, ROSTER_MAX))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(root)
+    return () => observer.disconnect()
+  }, [isOperatorScope, mobile])
   const { size: rosterWidth, setSize: setRosterWidth } = useSplitSize({
     id: 'keepers-roster',
     defaultSize: 260,
-    min: 200,
-    max: 440,
+    min: ROSTER_MIN,
+    max: rosterMax,
   })
   const reads = useRef<Record<KeeperRosterSource, Promise<KeeperRosterRead> | null>>({ listing: null, turns: null })
   const activeTab: KeeperEntityTab = parseKeeperEntityTab(props.entityTab)
@@ -581,11 +604,11 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
           orientation="vertical"
           value=${rosterWidth}
           defaultSize=${260}
-          min=${200}
-          max=${440}
+          min=${ROSTER_MIN}
+          max=${rosterMax}
           cssVar="--kp-roster-w"
           targetRef=${kpRootRef}
-          onChange=${setRosterWidth}
+          onChange=${(next: number) => { if (next !== rosterWidth) setRosterWidth(next) }}
           label="Keeper 로스터 너비 조절"
         />
 

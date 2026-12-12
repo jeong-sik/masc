@@ -3,6 +3,7 @@ module Event = Execution_event
 type operation =
   | Encode_events
   | Decode_canonical_event
+  | Decode_wal_window
   | Compare_canonical_payload
 [@@deriving show]
 
@@ -48,18 +49,25 @@ type t =
   { runtime : Execution_runtime.t
   ; encode_events : observation
   ; decode_canonical_event : observation
+  ; decode_wal_window : observation
   ; compare_canonical_payload : observation
   }
 
 type stats =
   { encode_events : operation_stats
   ; decode_canonical_event : operation_stats
+  ; decode_wal_window : operation_stats
   ; compare_canonical_payload : operation_stats
   }
 
 type _ request =
   | Encode_events_request : Event.t list -> string list request
   | Decode_canonical_event_request : string -> (Event.t, decode_failure) result request
+  | Decode_wal_window_request :
+      { first : Execution_wal_replay.pending_event
+      ; following : string
+      }
+      -> (Execution_wal_replay.t, Execution_wal_replay.failure) result request
   | Compare_canonical_payload_request :
       { expected : string
       ; actual : string
@@ -88,6 +96,7 @@ let of_runtime runtime =
   { runtime
   ; encode_events = Atomic.make empty_stats
   ; decode_canonical_event = Atomic.make empty_stats
+  ; decode_wal_window = Atomic.make empty_stats
   ; compare_canonical_payload = Atomic.make empty_stats
   }
 ;;
@@ -95,12 +104,14 @@ let of_runtime runtime =
 let operation : type result. result request -> operation = function
   | Encode_events_request _ -> Encode_events
   | Decode_canonical_event_request _ -> Decode_canonical_event
+  | Decode_wal_window_request _ -> Decode_wal_window
   | Compare_canonical_payload_request _ -> Compare_canonical_payload
 ;;
 
 let observation (t : t) = function
   | Encode_events -> t.encode_events
   | Decode_canonical_event -> t.decode_canonical_event
+  | Decode_wal_window -> t.decode_wal_window
   | Compare_canonical_payload -> t.compare_canonical_payload
 ;;
 
@@ -143,10 +154,22 @@ let compare_canonical_payload t ~expected ~actual =
   identical
 ;;
 
+let decode_failure_to_string = function
+  | Invalid_event { detail } -> "invalid event: " ^ detail
+  | Noncanonical_event -> "event bytes are not canonical"
+;;
+
 let execute : type result. t -> result request -> result =
   fun t -> function
   | Encode_events_request events -> encode_events t events
   | Decode_canonical_event_request payload -> decode_canonical_event t payload
+  | Decode_wal_window_request { first; following } ->
+    Execution_wal_replay.decode_window
+      first
+      ~following
+      ~check:(fun () -> check_worker_cancellation t)
+      ~decode:(fun payload ->
+        decode_canonical_event t payload |> Result.map_error decode_failure_to_string)
   | Compare_canonical_payload_request { expected; actual } ->
     compare_canonical_payload t ~expected ~actual
 ;;
@@ -294,6 +317,10 @@ let submit : type value. t -> value request -> (value, failure) Stdlib.result =
 let encode_events t events = submit t (Encode_events_request events)
 let decode_canonical_event t payload = submit t (Decode_canonical_event_request payload)
 
+let decode_window t first ~following =
+  submit t (Decode_wal_window_request { first; following })
+;;
+
 let compare_canonical_payload t ~expected ~actual =
   submit t (Compare_canonical_payload_request { expected; actual })
 ;;
@@ -339,6 +366,7 @@ let show_failure failure = failure_to_string failure
 let stats (t : t) =
   { encode_events = Atomic.get t.encode_events
   ; decode_canonical_event = Atomic.get t.decode_canonical_event
+  ; decode_wal_window = Atomic.get t.decode_wal_window
   ; compare_canonical_payload = Atomic.get t.compare_canonical_payload
   }
 ;;

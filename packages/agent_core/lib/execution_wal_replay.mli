@@ -25,6 +25,17 @@ val step : t -> Execution_wal_frame.t -> (step, failure) result
 val payload : pending_event -> string
 val accept : pending_event -> Execution_event.t -> (t, failure) result
 
+(** Complete the pending event, then advance over complete frames already
+    present in [following], starting at the end of that event. Stop before
+    the first split frame. The caller resumes file I/O at [offset].
+    Process each footer and begin frame in order, even within a window. *)
+val decode_window
+  :  pending_event
+  -> following:string
+  -> check:(unit -> unit)
+  -> decode:(string -> (Execution_event.t, string) result)
+  -> (t, failure) result
+
 type boundary =
   | End_of_store
   | Incomplete_frame

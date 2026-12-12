@@ -42,6 +42,16 @@ let window_position window offset =
   else window.valid
 ;;
 
+let buffered_suffix t ~offset =
+  match t.window with
+  | None -> ""
+  | Some window ->
+    let pos = window_position window offset in
+    if pos = window.valid
+    then ""
+    else Cstruct.to_string ~off:pos ~len:(window.valid - pos) window.bytes
+;;
+
 let read_window t window ~offset length =
   Eio.Fiber.check ();
   let pos = window_position window offset in

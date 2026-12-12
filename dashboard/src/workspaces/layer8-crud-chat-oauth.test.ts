@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { html } from '../lib/html'
-import { fireEvent, render, within } from '@testing-library/react'
+import { act, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
@@ -1616,6 +1616,67 @@ candidates = ["safe.model"]
     await checkCallbackPrecedence()
   })
 
+  async function startKeeperInputBeforeRoster() {
+    let answer!: (response: Response) => void
+    const pending = new Promise<Response>(resolve => { answer = resolve })
+    const reads: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), window.location.origin)
+      if (url.pathname === '/api/v1/gate/keepers') return pending
+      if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
+        reads.push(url.searchParams.get('keeper')!)
+        return jsonResponse({ providers: [] })
+      }
+      if (url.pathname === '/api/v1/tool-metrics/series') return jsonResponse({ buckets: [], total: {} })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const ui = within(container)
+    fireEvent.click(await ui.findByText('Keeper OAuth'))
+    const target = { name: 'OAuth 대상 Keeper' }
+    const field = await ui.findByRole('textbox', target) as HTMLInputElement
+    field.focus()
+    const deliver = async (names: string[]) => {
+      await act(async () => { answer(jsonResponse({ keepers: names.map(name => ({ name })) })) })
+    }
+    return { ui, field, target, reads, deliver }
+  }
+
+  it.each([
+    { prefix: 'san', keeper: 'sangsu', roster: ['alice', 'sangsu'] },
+    { prefix: 'alice', keeper: 'alice-admin', roster: ['alice'] },
+  ])('does not read an unfinished Keeper name ($prefix) when the list arrives', async ({ prefix, keeper, roster }) => {
+    const { ui, field, target, reads, deliver } = await startKeeperInputBeforeRoster()
+    fireEvent.input(field, { target: { value: prefix } })
+    await deliver(roster)
+    expect(reads).toEqual([])
+    expect(document.activeElement).toBe(field)
+    expect(field.value).toBe(prefix)
+    fireEvent.input(field, { target: { value: ' ' + keeper + ' ' } })
+    fireEvent.submit(field.closest('form')!)
+    const select = await ui.findByRole('combobox', target) as HTMLSelectElement
+    expect(select.value).toBe(keeper)
+    expect(reads).toEqual([keeper])
+    fireEvent.change(select, { target: { value: 'alice' } })
+    expect(Array.from(select.options).filter(option => option.value === keeper)).toHaveLength(1)
+    fireEvent.change(select, { target: { value: keeper } })
+    expect(reads).toEqual([keeper, 'alice', keeper])
+  })
+
+  it('returns from an empty draft to the roster without querying its first name', async () => {
+    const { ui, field, target, reads, deliver } = await startKeeperInputBeforeRoster()
+    fireEvent.input(field, { target: { value: 'sa' } })
+    fireEvent.input(field, { target: { value: '' } })
+    await deliver(['alice', 'sangsu'])
+    fireEvent.click(ui.getByRole('button', { name: '목록에서 선택' }))
+    const select = ui.getByRole('combobox', target) as HTMLSelectElement
+    expect(select.value).toBe('')
+    expect(document.activeElement).toBe(select)
+    expect(reads).toEqual([])
+    fireEvent.change(select, { target: { value: 'sangsu' } })
+    expect(reads).toEqual(['sangsu'])
+  })
+
   it.each([
     { names: ['alice', 'sangsu'] },
     { names: ['alice'] },
@@ -1643,7 +1704,9 @@ candidates = ["safe.model"]
     const field = await ui.findByRole('textbox', { name: 'OAuth 대상 Keeper' })
     fireEvent.input(field, { target: { value: ' sangsu ' } })
     fireEvent.submit(field.closest('form')!)
-    fireEvent.click(await ui.findByRole('button', { name: 'Slack 끄기' }))
+    await ui.findByRole('button', { name: 'Slack 끄기' })
+    fireEvent.input(field, { target: { value: 'sangsu  ' } })
+    fireEvent.click(ui.getByRole('button', { name: 'Slack 끄기' }))
     await vi.waitFor(() => expect(switches).toEqual(['/api/v1/keepers/sangsu/identity-switch']))
     answerRoster(jsonResponse({ keepers: names.map(name => ({ name })) }))
     const select = await ui.findByRole('combobox', { name: 'OAuth 대상 Keeper' }) as HTMLSelectElement

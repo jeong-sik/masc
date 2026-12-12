@@ -493,8 +493,6 @@ let test_read_only_frame_boundaries () =
       let wal = Eio.Path.(dir / "events.v1.wal") in
       let content = Eio.Path.load wal in
       let start = Str.search_forward (Str.regexp_string (String.make 32 'x')) content 0 in
-      let damaged = Bytes.of_string content in
-      Bytes.set damaged (start + (length / 2)) 'y';
       let replace bytes =
         Eio.Path.with_open_out ~create:(`Or_truncate 0o600) wal (fun file ->
           Eio.Flow.copy_string bytes file;
@@ -503,10 +501,17 @@ let test_read_only_frame_boundaries () =
         | Error (Store.Corrupt_store _) -> ()
         | _ -> fail "read-only scan accepted a damaged committed frame"
       in
-      replace (Bytes.to_string damaged);
+      let damage at =
+        let damaged = Bytes.of_string content in
+        Bytes.set damaged at 'y';
+        replace (Bytes.to_string damaged)
+      in
+      damage start;
+      damage (start + (length / 2));
       replace (String.sub content 0 (start + (length / 2))))
   in
-  List.iter run_case [ Sys.io_buffer_size - 1; Sys.io_buffer_size; Sys.io_buffer_size + 1 ]
+  let size = Sys.io_buffer_size in
+  List.iter run_case [ size - 1; size; size + 1; (2 * size) + 1 ]
 ;;
 
 let test_torn_tail_is_explicitly_truncated () =

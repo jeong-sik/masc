@@ -125,7 +125,10 @@ class Microphone:
     def answered(self, ticket):
         return self.db.execute("SELECT * FROM answers WHERE ticket=?", (ticket,)).fetchone()
 
-    def desk(self, actor, now):
+    def panel_intro(self, key):
+        return self.db.execute("SELECT 1 FROM panel_introductions WHERE ticket=?", (key,)).fetchone() is not None
+
+    def desk(self, actor, now, *, panel_offer=None):
         if actor not in self.office.guests:
             raise ValueError("This Keeper has no microphone")
         assignments = self.office.pending(actor)
@@ -151,6 +154,17 @@ class Microphone:
                 result["microphone"] = {
                     "ticket": key, "mode": call["mode"], "seconds_left": call["deadline"] - now,
                     "programme": self.office.plan.brief(start), "focus": focus, "context": call["context"]}
+                allowed = call["context"]["allow"]
+                if panel_offer and call["mode"] == "live" and PLAY in allowed:
+                    offer = panel_offer(start, now)
+                    if offer:
+                        result["microphone"]["panel_offer"] = offer
+                        if TALK in allowed:
+                            # The guest receives the question only when the song starts.
+                            # Preserve that requirement if the offer later expires.
+                            self.db.execute("INSERT OR IGNORE INTO panel_introductions VALUES(?)", (key,))
+                if TALK in allowed and self.panel_intro(key):
+                    result["microphone"]["context"] = dict(call["context"], allow=[PLAY])
         except UNAVAILABLE:
             result["microphone_status"] = "unavailable"
         return result
@@ -171,6 +185,8 @@ class Microphone:
                 if current and current["ticket"] == key:
                     submitted = self.time(now)
                     if self.timely(current, submitted):
+                        if form["kind"] == TALK and self.panel_intro(key):
+                            raise ValueError("A panel invitation needs a play introduction and a song")
                         self.db.execute("INSERT OR IGNORE INTO answers VALUES(?,?,?,?,?,?,?,?)",
                                         (key, actor, call["start"], call["mode"], call["issued"], call["deadline"],
                                          submitted, canonical(form).decode()))

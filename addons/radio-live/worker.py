@@ -177,13 +177,7 @@ class Worker:
                     key = self.peers.propose(actor, args["ticket"], args["to"], args["question"], self.mic.time(now))
                 return self.peers.status(actor, key)
             case "live_radio_desk":
-                result = self.mic.desk(actor, now)
-                mic = result["microphone"]
-                if mic and mic["mode"] == "live" and "play" in mic["context"]["allow"]:
-                    candidate = self.peers.candidate(mic["programme"]["start"], now)
-                    if candidate:
-                        mic["panel_offer"] = candidate
-                return result
+                return self.mic.desk(actor, now, panel_offer=self.peers.candidate)
             case "live_radio_speak":
                 form = dict(args)
                 key = form.pop("ticket")

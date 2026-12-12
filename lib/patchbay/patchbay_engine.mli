@@ -213,6 +213,11 @@ val goal_inputs_for_event : state -> event_id:string -> Patchbay_goal_input.t li
 (** Private custody for the last Goal checkpoint and live Task and Goal references.
     Never serialize these rows through envelope or wake codecs. *)
 val goal_replay : state -> Patchbay_signal.trigger_envelope -> goal_replay
+val schedule_already_routed : state -> schedule_id:string -> occurrence_id:string -> bool
+val note_schedule_routed : state -> schedule_id:string -> occurrence_id:string -> state
+(** The scheduler can only advance a schedule after accepting its current
+    occurrence. Save its last routing decision alongside any deliveries. *)
+
 val stage_deliveries :
   ?goal_event:Patchbay_signal.trigger_envelope -> ?recipient_for:(keeper_wake -> evidence_recipient) -> now:float ->
   due_for:(keeper_wake -> float option) ->

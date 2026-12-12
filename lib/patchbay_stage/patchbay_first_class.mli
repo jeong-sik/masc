@@ -30,6 +30,7 @@ type module_addr =
   | Mod_verifier
   | Mod_fusion of slug
   | Mod_board of board_scope
+  | Mod_schedule of string
   | Mod_addon of { run_id : string; installation_id : string }
   | Mod_tool of string
   | Mod_utility of slug
@@ -37,6 +38,9 @@ type module_addr =
 val module_addr_to_string : module_addr -> string
 val parse_module_addr : string -> (module_addr, string) result
 val equal_module_addr : module_addr -> module_addr -> bool
+
+val schedule_id_of_module_addr : module_addr -> string option
+(** The schedule id of a [Mod_schedule] address; [None] for every other module. *)
 val compare_module_addr : module_addr -> module_addr -> int
 
 type cycle_boundary =
@@ -80,6 +84,7 @@ type out_port =
   | Out_board_post_published
   | Out_board_comment_published
   | Out_board_upvoted
+  | Out_schedule_tick
   | Out_addon_output of string
   | Out_addon_action_completed of string
   | Out_tool_called
@@ -99,6 +104,7 @@ type payload_ref_kind =
   | Addon_output_ref
   | Board_post_ref
   | Fusion_run_ref
+  | Schedule_occurrence_ref
 
 val all_payload_ref_kinds : payload_ref_kind list
 val payload_ref_kind_to_string : payload_ref_kind -> string

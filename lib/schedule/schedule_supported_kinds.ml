@@ -60,10 +60,12 @@ let keeper_wake_urgency_of_string value =
 (* How a due Keeper wake reaches its Keeper. [Keeper_wake_to_queue] puts a new
    message in the Keeper's event queue. [Keeper_wake_to_receipt] writes a
    tool-result receipt the way a background run's result is written, so a turn
-   that ended on [keeper_receipt_wait] for this schedule continues with it. *)
+   that ended on [keeper_receipt_wait] for this schedule continues with it.
+   [Keeper_wake_to_patchbay] hands the due occurrence to Patchbay. *)
 type keeper_wake_delivery =
   | Keeper_wake_to_queue
   | Keeper_wake_to_receipt
+  | Keeper_wake_to_patchbay
 
 let default_keeper_wake_delivery = Keeper_wake_to_queue
 
@@ -75,6 +77,7 @@ type keeper_wake_delivery_spec =
 let keeper_wake_deliveries =
   [ { delivery_label = "queue"; delivery_value = Keeper_wake_to_queue }
   ; { delivery_label = "receipt"; delivery_value = Keeper_wake_to_receipt }
+  ; { delivery_label = "patchbay"; delivery_value = Keeper_wake_to_patchbay }
   ]
 ;;
 

@@ -329,7 +329,7 @@ describe('server jack grammar in the rack', () => {
       expect(canConnectJacks(`domain:tasks.out.${port}`, 'keeper:reader.in.inbox', [], [])).toEqual({ ok: true })
       expect(canConnectJacks(`keeper:writer.out.${port}`, 'keeper:reader.in.inbox', [], []).ok).toBe(false)
     }
-    for (const source of ['schedule:hourly.out.tick', 'connector:slack.out.message_received',
+    for (const source of ['schedule:hourly.out.completed', 'schedule:hourly.out.failed', 'connector:slack.out.message_received',
       'domain:artifacts.out.all', 'domain:candle.out.payout_recorded', 'group:desk.out.artifact_published']) {
       expect(canConnectJacks(source, 'keeper:reader.in.inbox', [], []).ok).toBe(false)
     }
@@ -338,6 +338,15 @@ describe('server jack grammar in the rack', () => {
 
 describe('patchbay-model', () => {
   const utils = makeUtilities()
+
+  it('connects a schedule tick and its occurrence reference to a Keeper inbox', () => {
+    for (const port of ['tick', 'all']) {
+      expect(canConnectJacks(`schedule:radio-clock.out.${port}`, 'keeper:radio-dj.in.inbox', [], [], 'has_ref:schedule_occurrence'))
+        .toEqual({ ok: true })
+    }
+    expect(canConnectJacks('schedule:radio-clock.out.tick', 'schedule:another-clock.in.inbox'))
+      .toEqual({ ok: false, reason: 'output_only_target' })
+  })
 
   it('validates slugs strictly', () => {
     expect(validatePatchSlug('build-review-1')).toBe(true)
@@ -983,6 +992,23 @@ describe('PatchbayRack DOM integration', () => {
     await waitFor(() => expect(saved).toHaveLength(1))
     expect(saved[0]!.toml).toContain(`from = "${from}"\nto = "${to}"`)
     expect(saved[0]!.toml).toContain('operator_authority = true')
+  })
+
+  it('shows a mounted schedule on the shelf with only its live outputs', async () => {
+    const base = makeFixtureSnapshot()
+    const patch = base.patches[0]!
+    const snapshot = { ...base, patches: [{ ...patch, mounted: [...(patch.mounted ?? []), 'schedule:radio-clock'] }] }
+    const transport = { ...makeMockTransport([]), loadSnapshot: vi.fn(async () => ok(snapshot)) }
+    await act(async () => {
+      render(h(PatchbayRack, { isAdmin: false, canWrite: true, initialSnapshot: snapshot, transport }), { container })
+    })
+    await startEditing(container)
+
+    const schedule = within(within(container).getByTestId('pb-mod-schedule:radio-clock'))
+    expect(schedule.getByTestId('pb-jack-schedule:radio-clock.out.tick')).toBeTruthy()
+    expect(schedule.getByTestId('pb-jack-schedule:radio-clock.out.all')).toBeTruthy()
+    expect(schedule.queryByTestId('pb-jack-schedule:radio-clock.out.completed')).toBeNull()
+    expect(schedule.queryByTestId('pb-jack-schedule:radio-clock.out.failed')).toBeNull()
   })
 
   it('renders 2-bar header, unified bidirectional plugin card, A2 IN/OUT sockets, honest 4-state flow, dropdown DSL, click-to-patch, and PULSE', async () => {

@@ -104,6 +104,10 @@ let waitable_schedule ~base_path ~keeper_name schedule_id =
       ( Tool_result.Workflow_rejection
       , "This wake delivers a queue message, not a receipt. Create it with delivery \
          receipt." )
+  | Ok Keeper_receipt_wait_source.Row_delivers_to_patchbay ->
+    Error
+      ( Tool_result.Workflow_rejection
+      , "This occurrence emits a Patchbay tick. Use delivery receipt for a waitable schedule." )
   | Ok
       (Keeper_receipt_wait_source.Row_receipt
          { receipt_key; state = Keeper_receipt_wait_source.Waiting }) ->

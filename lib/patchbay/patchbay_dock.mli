@@ -15,6 +15,7 @@ type catalog =
   ; goals : string list
   ; fusions : Patchbay_first_class.slug list
   ; sub_boards : Patchbay_first_class.slug list
+  ; schedules : string list
   ; tools : string list
   }
 

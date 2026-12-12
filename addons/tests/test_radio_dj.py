@@ -269,6 +269,97 @@ raise SystemExit(1)
                 self.assertNotIn("renderer-secret", log)
                 self.assertNotIn("renderer response body", log)
 
+    def patchbay_act(self, program, *, source=None, attempt="first"):
+        result = self.rpc("tools/call", name="lane_act", arguments={
+            "context": {"instance_id": "radio", "incarnation": "radio"},
+            "request_id": f"patchbay:{program}-{attempt}",
+            "action": {"action_id": "radio_start", "subject_key": program, "refs": [],
+                       "source_event_id": source or f"addon-tool-radio_start-{program}-{attempt}",
+                       "patch_id": "radio-dj", "cable_id": "play"},
+        })
+        self.assertFalse(result["isError"], result)
+        return result["structuredContent"]
+
+    def test_patchbay_starts_the_exact_prepared_program_after_restart(self):
+        self.close()
+        self.launch(("--patchbay",))
+        tools = self.rpc("tools/list")["tools"]
+        action_schema = {tool["name"]: tool["inputSchema"] for tool in tools}["lane_act"]
+        refs = action_schema["properties"]["action"]["properties"]["refs"]
+        self.assertEqual(refs["maxItems"], 0)
+        self.assertIs(refs["items"]["additionalProperties"], False)
+        first = self.plan("occurrence-first")
+        prepared = self.call("radio_start", first)
+        self.assertEqual(prepared["phase"], "prepared")
+        program = prepared["patchbay_subject"]
+        second = self.call("radio_start", self.plan("occurrence-second"))
+        self.assertNotEqual(second["patchbay_subject"], program)
+        self.assertEqual(self.events(), [])
+        self.close()
+        self.launch(("--patchbay",))
+        self.assertEqual(self.call("radio_start", {"request_id": "occurrence-first"})["patchbay_subject"], program)
+        self.assertEqual(self.patchbay_act(program, source="another-event")["result"]["code"], "wrong_signal")
+        act = self.patchbay_act(program)
+        self.assertEqual(act["status"], "confirmed")
+        self.assertEqual(act["result"]["phase"], "accepted")
+        self.assertEqual(act["result"]["request_id"], "occurrence-first")
+        self.assertEqual(act["output"]["rows"][0]["fields"]["phase"], "accepted")
+        deadline = time.monotonic() + 5
+        while self.call("radio_status", {"request_id": "occurrence-first"})["phase"] != "completed":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        self.assertEqual(self.patchbay_act(program)["result"]["phase"], "completed")
+        self.assertEqual(self.call("radio_status", {"request_id": "occurrence-second"})["phase"], "prepared")
+        self.assertEqual([event for event in self.events() if event.startswith("begin ")],
+                         ["begin hello", "begin one", "begin next", "begin two", "begin goodnight"])
+
+    def test_prepared_program_cannot_be_replaced_by_a_panel_draft(self):
+        self.close()
+        voices = self.root / "panel.toml"
+        voices.write_text('keepers = ["guest"]\n')
+        options = ("--patchbay", "--runtime-tts", sys.executable, "--runtime-base-path", str(self.root),
+                   "--panel-voices", str(voices))
+        self.launch(options)
+        plan = self.plan("reserved")
+        program = self.call("radio_start", plan)["patchbay_subject"]
+        self.close()
+        self.launch(options)
+        draft = {**plan, "guests": ["guest"]}
+        request = draft.pop("request_id")
+        self.call("radio_panel_plan", {"request_id": request, "plan": draft}, error="request_conflict")
+        self.assertEqual(self.call("radio_panel_plan", {"request_id": request})["phase"], "not_found")
+        self.assertEqual(self.patchbay_act(program)["result"]["phase"], "accepted")
+        self.wait_for(lambda status: status["phase"] == "completed")
+        self.assertEqual(self.events().count("begin one"), 1)
+
+    def test_patchbay_refuses_cancelled_or_changed_programs(self):
+        self.close()
+        self.launch(("--patchbay",))
+        cancelled = self.call("radio_start", self.plan("cancelled"))["patchbay_subject"]
+        self.assertEqual(self.call("radio_control", {"request_id": "cancelled", "command": "stop"})["phase"], "stopped")
+        self.assertEqual(self.patchbay_act(cancelled)["result"]["code"], "program_cancelled")
+        changed = self.call("radio_start", self.plan("changed"))["patchbay_subject"]
+        self.catalog.write_text(self.catalog.read_text().replace('file = "one.wav"', 'file = "two.wav"'))
+        self.assertEqual(self.patchbay_act(changed)["result"]["code"], "program_changed")
+        self.assertEqual(self.events(), [])
+
+    def test_patchbay_can_retry_a_program_after_the_player_was_busy(self):
+        self.close()
+        self.launch(("--patchbay",))
+        first = self.call("radio_start", self.plan("first"))["patchbay_subject"]
+        second = self.call("radio_start", self.plan("second"))["patchbay_subject"]
+        self.assertEqual(self.patchbay_act(first)["status"], "confirmed")
+        self.assertEqual(self.patchbay_act(second)["result"]["code"], "player_busy")
+        self.wait_for(lambda status: status["request_id"] == "first" and status["phase"] == "completed")
+        retry = self.call("radio_start", {"request_id": "second"})
+        self.assertEqual(retry["patchbay_subject"], second)
+        self.assertTrue(retry["patchbay_retry"])
+        outcome = self.patchbay_act(second, attempt="retry")
+        self.assertEqual(outcome["status"], "confirmed")
+        self.assertEqual(outcome["result"]["request_id"], "second")
+        self.wait_for(lambda status: status["request_id"] == "second" and status["phase"] == "completed")
+        self.assertEqual(self.events().count("begin one"), 2)
+
     def test_panel_voice_plays_in_the_show_order(self):
         self.close()
         key = self.root / "elevenlabs.key"

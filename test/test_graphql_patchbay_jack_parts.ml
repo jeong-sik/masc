@@ -26,6 +26,7 @@ let verifier = { kind = "VERIFIER"; name = None; addon = None }
 let fusion = { kind = "FUSION"; name = Some "joj"; addon = None }
 let sub_board = { kind = "BOARD"; name = Some "ops"; addon = None }
 let every_board = { kind = "BOARD"; name = None; addon = None }
+let schedule = { kind = "SCHEDULE"; name = Some "radio-clock"; addon = None }
 let addon = { kind = "ADDON"; name = None; addon = Some ("run-1", "inst-1") }
 let tool = { kind = "TOOL"; name = Some "masc_transition"; addon = None }
 let pick = { kind = "UTILITY"; name = Some "pick"; addon = None }
@@ -71,6 +72,7 @@ let out_rows =
     out_row "domain:board.out.comment_published" every_board
       "BOARD_COMMENT_PUBLISHED";
     out_row "board:ops.out.upvoted" sub_board "BOARD_UPVOTED";
+    out_row "schedule:radio-clock.out.tick" schedule "SCHEDULE_TICK";
     out_row "addon:run-1/inst-1.out.digest" addon "ADDON_OUTPUT"
       ~argument:"digest";
     out_row "addon:run-1/inst-1.out.action_completed:send" addon

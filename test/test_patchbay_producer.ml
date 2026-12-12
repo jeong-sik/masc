@@ -76,6 +76,12 @@ let producers : P.t list =
       :: List.map (fun phase -> P.Phase_moved phase) S.all_of_goal_phase)
   @ [
       P.Keeper_turn_closed { event_id = "ev-turn"; keeper_name = "k" };
+      P.Schedule_due
+        { schedule_id = "s"; occurrence_id = "occ-1"; keeper_name = "radio-dj";
+          message = "Start the show" };
+      P.Schedule_due
+        { schedule_id = "s"; occurrence_id = "occ-2"; keeper_name = "clock-listener";
+          message = "Start the show" };
       P.Addon_output_committed
         {
           event_id = "ev-out"; parents=None;
@@ -109,8 +115,7 @@ let modules =
     FC.Mod_fusion (slug "f");
     FC.Mod_board FC.All_boards;
     FC.Mod_board (FC.Sub_board (slug "b"));
-
-
+    FC.Mod_schedule "s";
     FC.Mod_addon { run_id = "r"; installation_id = "i" };
     FC.Mod_tool "t";
 
@@ -148,11 +153,7 @@ let ports =
       Out_board_post_published;
       Out_board_comment_published;
       Out_board_upvoted;
-
-
-
-
-
+      Out_schedule_tick;
       Out_addon_output "rows";
       Out_addon_action_completed "compose";
       Out_tool_called;
@@ -178,13 +179,19 @@ let cabled =
   |> List.mapi (fun index jack -> (Printf.sprintf "c%d" index, jack))
 
 let cable (id, from_jack) : S.cable =
+  let keeper_name =
+    match from_jack.FC.owner, from_jack.FC.port with
+    | FC.Mod_schedule _, FC.Out_all -> "clock-listener"
+    | FC.Mod_schedule _, _ -> "radio-dj"
+    | _ -> "listener-" ^ id
+  in
   {
     id;
     from_jack;
     (* Distinct recipient per cable so single-step (keeper, event_id) wake
        merging does not hide parallel heard_at cables from the same event. *)
     to_jack =
-      { target = FC.Mod_keeper ("listener-" ^ id); port = FC.In_keeper_inbox };
+      { target = FC.Mod_keeper keeper_name; port = FC.In_keeper_inbox };
     wake = FC.Wake_now;
     filter = S.Filter_any;
     exclude_actor = false;
@@ -392,6 +399,36 @@ let test_a_goal_row_points_at_its_goal () =
   Alcotest.(check string) "the row's id" "row-1" env.event_id;
   Alcotest.(check string) "the Goal is the subject" "g1" env.subject_key
 
+let test_schedule_occurrence_is_the_causal_source () =
+  let event =
+    P.envelope
+      (P.Schedule_due
+         {
+           schedule_id = "daily-radio";
+           occurrence_id = "occurrence-42";
+           keeper_name = "radio-dj";
+           message = "Start the show";
+         })
+  in
+  Alcotest.(check string) "event id" "schedule-tick-occurrence-42" event.event_id;
+  Alcotest.(check string)
+    "schedule source" "schedule:daily-radio" (FC.module_addr_to_string event.source);
+  Alcotest.(check string) "occurrence subject" "occurrence-42" event.subject_key;
+  let reference (r : FC.payload_ref) =
+    (FC.payload_ref_kind_to_string r.kind, (r.id, r.revision_digest))
+  in
+  Alcotest.(check (list (pair string (pair string string))))
+    "exact reference" [ ("schedule_occurrence", ("occurrence-42", "occurrence-42")) ]
+    (List.map reference event.refs);
+  Alcotest.(check (option string)) "no actor" None event.actor;
+  Alcotest.(check int) "root event has no prior causes" 0 (List.length event.causes);
+  match event.fact with
+  | S.Schedule_tick { keeper_name; message } ->
+      Alcotest.(check (pair string string))
+        "scheduled Keeper and instruction" ("radio-dj", "Start the show")
+        (keeper_name, message)
+  | fact -> Alcotest.failf "unexpected fact %s" (S.trigger_fact_to_string fact)
+
 let () =
   Alcotest.run "Patchbay_producer"
     [
@@ -410,5 +447,7 @@ let () =
             `Quick test_a_submission_and_a_verdict_point_at_the_tasks_goals;
           Alcotest.test_case "a Goal row points at its Goal" `Quick
             test_a_goal_row_points_at_its_goal;
+          Alcotest.test_case "a tick uses the exact schedule occurrence" `Quick
+            test_schedule_occurrence_is_the_causal_source;
         ] );
     ]

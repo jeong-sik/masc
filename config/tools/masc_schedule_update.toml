@@ -80,13 +80,16 @@ description = "Where the wake sits in the Keeper queue. Defaults to normal."
 [[params]]
 name = "delivery"
 type = "string"
-enum = ["queue", "receipt"]
+enum = ["queue", "receipt", "patchbay"]
 description = """
 How the due wake reaches the Keeper. queue, the default, puts a new message in \
 its queue. receipt writes a tool-result receipt instead of a queue message. \
 Wait for it with keeper_receipt_wait schedule_id. An update keeps the wait. An \
 update that omits delivery sets queue, and a wait for the receipt then ends \
-without one. Takes no urgency and needs recurrence_kind one_shot."""
+without one. receipt takes no urgency and needs recurrence_kind one_shot. \
+patchbay emits the due occurrence on schedule:<id>.out.tick so connected \
+cables deliver it."""
+
 
 [[params]]
 name = "until_github_run"

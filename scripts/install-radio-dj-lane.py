@@ -18,7 +18,7 @@ PANEL_VOICES_NAME = "panel-voices.toml"
 
 def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_token_file=None,
             spotify_soloist_dir=None, *, elevenlabs_key_file=None, elevenlabs_voice_id=None,
-            panel_voices_file=None, runtime_tts=None):
+            panel_voices_file=None, runtime_tts=None, patchbay=False):
     if sys.version_info < (3, 11) or sys.platform != "darwin":
         raise ValueError("Radio DJ requires macOS and Python 3.11 or later")
     sys.dont_write_bytecode = True
@@ -62,6 +62,10 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
     command = tomllib.loads(manifest)["command"]
     command[0] = str(Path(sys.executable).resolve())
     command += ["--catalog", str(catalog), "--keeper", keeper]
+    if patchbay:
+        command.append("--patchbay")
+        manifest = manifest.replace('contributions = ["observe"]', 'contributions = ["observe", "act"]', 1)
+        manifest += '\n\n[world.actions]\ntool = "lane_act"\n'
     if voice is not None:
         command += ["--voice", voice]
     if elevenlabs_key_file is not None:
@@ -133,6 +137,7 @@ def main():
     parser.add_argument("--base-path", required=True, type=Path)
     parser.add_argument("--catalog", required=True, type=Path)
     parser.add_argument("--keeper", default="radio-dj")
+    parser.add_argument("--patchbay", action="store_true", help="Let Patchbay start the show after the Keeper prepares it.")
     parser.add_argument("--voice", help="Installed macOS voice. Defaults to the system voice.")
     parser.add_argument("--elevenlabs-key-file", type=Path, help="Private file containing a local ElevenLabs API key.")
     parser.add_argument("--elevenlabs-voice-id", help="Voice ID for ElevenLabs broadcast announcements.")
@@ -154,7 +159,7 @@ def main():
                                     args.catalog.expanduser().resolve(strict=True), args.keeper, args.voice,
                                     args.listener_port, token_file, soloist_dir,
                                     elevenlabs_key_file=elevenlabs_key, elevenlabs_voice_id=args.elevenlabs_voice_id,
-                                    panel_voices_file=voices_file, runtime_tts=runtime_tts)
+                                    panel_voices_file=voices_file, runtime_tts=runtime_tts, patchbay=args.patchbay)
         if args.write:
             install(path, declaration)
             print(f"Saved {path}", file=sys.stderr)

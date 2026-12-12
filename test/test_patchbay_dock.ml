@@ -31,6 +31,7 @@ let catalog : Dock.catalog =
   ; goals = []
   ; fusions = []
   ; sub_boards = []
+  ; schedules = []
   ; tools = [ "masc_transition" ]
   }
 

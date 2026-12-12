@@ -45,7 +45,7 @@ let presets ~utilities =
 let endpoint stages = function
   | FC.Mod_utility id -> Ids.find_opt (FC.slug_to_string id) stages
   | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_keeper _ | FC.Mod_group _
-  | FC.Mod_board _ | FC.Mod_goal _ | FC.Mod_tool _ | FC.Mod_addon _
+  | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_goal _ | FC.Mod_tool _ | FC.Mod_addon _
   | FC.Mod_fusion _ -> None
 
 let endpoints stages (cable : S.cable) =

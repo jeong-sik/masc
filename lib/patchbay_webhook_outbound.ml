@@ -20,7 +20,7 @@ let terminal_of_event (event : S.trigger_envelope) =
   | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed
   | Task_submitted | Task_created | Task_transitioned _ | Goal_phase_changed _
   | Goal_criterion_reviewed | Verification_verdict _ | Addon_output_committed _
-  | Addon_action_completed _ | Group_all_idle | Patch_stalled | Barrier_released -> None
+  | Addon_action_completed _ | Schedule_tick _ | Group_all_idle | Patch_stalled | Barrier_released -> None
 
 type error = Binding of Binding.error | Fusion_evidence of string
 
@@ -33,7 +33,7 @@ let verified_result ~config (req : Patchbay_addon_driver.request) terminal =
   let* preset = match source.source with
     | FC.Mod_fusion preset -> Ok (FC.slug_to_string preset)
     | Mod_keeper _ | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier
-    | Mod_board _ | Mod_tool _ | Mod_addon _ | Mod_utility _ -> Error "the source is not a Fusion module" in
+    | Mod_board _ | Mod_schedule _ | Mod_tool _ | Mod_addon _ | Mod_utility _ -> Error "the source is not a Fusion module" in
   let* pointer = match source.refs with
     | [r] when FC.equal_payload_ref_kind r.kind FC.Fusion_run_ref -> Ok r
     | [] | [_] | _ :: _ :: _ -> Error "the terminal must name exactly its Fusion run" in

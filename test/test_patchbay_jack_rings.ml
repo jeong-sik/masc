@@ -189,6 +189,7 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
   | FC.Out_all ->
       [
         observer "out.all of domain:tasks" FC.Mod_tasks FC.Out_all;
+        observer "out.all of schedule" (FC.Mod_schedule "daily-radio") FC.Out_all;
         ("out.all of an add-on that announces and acts", jack (addon "reports") FC.Out_all, Rings);
         ("out.all of an add-on that only announces", jack (addon "quiet") FC.Out_all, Rings);
         ("out.all of an add-on that does neither", jack (addon "empty") FC.Out_all, Silent);
@@ -258,6 +259,8 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
       ]
   | FC.Out_board_upvoted ->
       [ observer "board upvoted" (FC.Mod_board FC.All_boards) FC.Out_board_upvoted ]
+  | FC.Out_schedule_tick ->
+      [ observer "schedule tick" (FC.Mod_schedule "daily-radio") FC.Out_schedule_tick ]
   | FC.Out_addon_output _ ->
       [
         ("an output the add-on announces", jack (addon "reports") (FC.Out_addon_output "rows"), Rings);
@@ -338,6 +341,7 @@ type kind =
   | K_board_post_published
   | K_board_comment_published
   | K_board_upvoted
+  | K_schedule_tick
   | K_addon_output
   | K_addon_action_completed
   | K_tool_called
@@ -374,6 +378,7 @@ let kind_of_port : FC.out_port -> kind = function
   | FC.Out_board_post_published -> K_board_post_published
   | FC.Out_board_comment_published -> K_board_comment_published
   | FC.Out_board_upvoted -> K_board_upvoted
+  | FC.Out_schedule_tick -> K_schedule_tick
   | FC.Out_addon_output _ -> K_addon_output
   | FC.Out_addon_action_completed _ -> K_addon_action_completed
   | FC.Out_tool_called -> K_tool_called
@@ -409,6 +414,7 @@ let sample_of_kind : kind -> FC.out_port = function
   | K_board_post_published -> FC.Out_board_post_published
   | K_board_comment_published -> FC.Out_board_comment_published
   | K_board_upvoted -> FC.Out_board_upvoted
+  | K_schedule_tick -> FC.Out_schedule_tick
   | K_addon_output -> FC.Out_addon_output "rows"
   | K_addon_action_completed -> FC.Out_addon_action_completed "publish_card"
   | K_tool_called -> FC.Out_tool_called

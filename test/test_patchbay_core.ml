@@ -1260,17 +1260,19 @@ let test_scan_refuses_persisted_unproduced_jacks () =
       Out_channel.with_open_bin (Patchbay_toml.patch_file_path ~config_root ~id)
         (fun file -> output_string file toml) in
     let retired = [
-      "schedule", "schedule:hours.out.tick";
+      "schedule-failed", "schedule:hours.out.failed";
       "connector", "connector:slack.out.message_received";
       "artifacts", "domain:artifacts.out.artifact_published";
       "candle", "domain:candle.out.payout_recorded";
       "keeper-artifact", "keeper:reporter.out.artifact_published";
       "group-artifact", "group:desk.out.artifact_published" ] in
     write "submitted" "domain:tasks.out.task_submitted";
+    write "scheduled" "schedule:hours.out.tick";
     List.iter (fun (id, source) -> write id source) retired;
     let scan = Patchbay_toml.scan_dir ~config_root in
-    Alcotest.(check (list string)) "the valid patch still loads" ["submitted"]
-      (List.map (fun (patch : Patchbay_toml.patch_doc) -> patch.id) scan.active_patches);
+    Alcotest.(check (list string)) "the produced jacks load" ["scheduled"; "submitted"]
+      (List.sort String.compare
+        (List.map (fun (patch : Patchbay_toml.patch_doc) -> patch.id) scan.active_patches));
     Alcotest.(check (list string)) "each refused endpoint identifies its saved patch"
       (List.sort String.compare (List.map fst retired))
       (List.sort String.compare (List.map (fun (row : Patchbay_toml.refused_patch) ->
@@ -5203,9 +5205,8 @@ let test_parse_gate_keeps_shape_and_refuses_malformed () =
       "all(true))"; "not()"; "not(true)x"; "(true)"; "all((true))";
       "true,false"; "not (true)"; "all(true),all(false)" ]
 
-(* One fact of every constructor and every case, and a verdict with and
-   without its producer. *)
-let fact_samples : Patchbay_signal.trigger_fact list =
+(* Each fact a group can hold, including verdicts with and without a producer. *)
+let group_fact_samples : Patchbay_signal.trigger_fact list =
   let open Patchbay_signal in
   [
 
@@ -5249,6 +5250,10 @@ let fact_samples : Patchbay_signal.trigger_fact list =
 
     ]
 
+let fact_samples =
+  group_fact_samples
+  @ [ Patchbay_signal.Schedule_tick { keeper_name = "radio-dj"; message = "Start the show" } ]
+
 (* A new fact constructor stops this match from compiling. Give it the next
    rank, a sample in [fact_samples], and count it in [fact_constructor_count]. *)
 let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
@@ -5268,8 +5273,9 @@ let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
   | Patchbay_signal.Patch_stalled -> 13
   | Patchbay_signal.Barrier_released -> 14
   | Patchbay_signal.Fusion_finished _ -> 15
+  | Patchbay_signal.Schedule_tick _ -> 16
 
-let fact_constructor_count = 16
+let fact_constructor_count = 17
 
 let test_every_fact_constructor_has_a_sample () =
   Alcotest.(check (list int))
@@ -5277,7 +5283,7 @@ let test_every_fact_constructor_has_a_sample () =
     (List.init fact_constructor_count Fun.id)
     (List.sort_uniq Int.compare (List.map fact_constructor_rank fact_samples))
 
-(* Every fact survives the state file: each sample waits in a busy group's
+(* Each queued fact survives the state file: each sample waits in a busy group's
    inbox, and the state written and read back holds the same envelopes. *)
 let test_every_queued_fact_survives_the_state_file () =
   let workers = must_id "workers" in
@@ -5341,7 +5347,7 @@ let test_every_queued_fact_survives_the_state_file () =
         in
         (state, index + 1))
       (Patchbay_engine.empty_state, 0)
-      fact_samples
+      group_fact_samples
   in
   let queued state =
     List.map
@@ -5349,7 +5355,7 @@ let test_every_queued_fact_survives_the_state_file () =
       (Patchbay_engine.group_inbox state ~group_id:workers)
   in
   Alcotest.(check int)
-    "every fact waits in the inbox" (List.length fact_samples)
+    "every group fact waits in the inbox" (List.length group_fact_samples)
     (List.length (queued state));
   let json = Patchbay_engine.state_to_yojson state in
   match Patchbay_engine.state_of_yojson json with
@@ -5357,7 +5363,7 @@ let test_every_queued_fact_survives_the_state_file () =
   | Ok restored ->
       Alcotest.(check bool)
         "the facts read back" true
-        (queued restored = fact_samples);
+        (queued restored = group_fact_samples);
       Alcotest.(check string)
         "the state writes back the same"
         (Yojson.Safe.to_string json)

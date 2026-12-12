@@ -68,6 +68,12 @@ type dispatch_receipt = Schedule_dispatch_receipt.dispatch_receipt =
       }
       (** A [masc.keeper_wake] occurrence whose delivery is [receipt] and whose
           tool-result receipt is in the Keeper's outbox. *)
+  | Patchbay_tick_emitted of
+      { schedule_id : string
+      ; schedule_instance_id : string
+      ; occurrence_id : string
+      }
+      (** An occurrence sent to Patchbay for routing. *)
 
 val dispatch_receipt_of_detail :
   Yojson.Safe.t -> (dispatch_receipt, string) result

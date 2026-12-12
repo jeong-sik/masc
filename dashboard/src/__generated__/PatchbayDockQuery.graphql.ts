@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<dccab7b65e214b90c5f501b8f4a5d55f>>
+ * @generated SignedSource<<ce6c4c41f5850e6ef1e649344e3f4632>>
  * @lightSyntaxTransform
  */
 
@@ -10,7 +10,7 @@
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
 export type PatchbayDockRefusalCode = "CABLE_NOT_FOUND" | "DUPLICATE_CABLE" | "INCOMPATIBLE_PAYLOAD_REFS" | "INVALID_LAYOUT" | "INVALID_PAIR" | "NO_COMPATIBLE_PORTS" | "OPERATOR_AUTHORITY_REQUIRED" | "OUTPUT_ONLY_TARGET" | "OUT_OF_BOUNDS" | "TURNLESS_CYCLE" | "%future added value";
-export type PatchbayModuleTemplate = "ADDON" | "BOARD" | "FUSION" | "GOAL" | "GROUP" | "KEEPER" | "TOOL" | "UTILITY_GATE" | "UTILITY_JOIN" | "UTILITY_SWITCH" | "%future added value";
+export type PatchbayModuleTemplate = "ADDON" | "BOARD" | "FUSION" | "GOAL" | "GROUP" | "KEEPER" | "SCHEDULE" | "TOOL" | "UTILITY_GATE" | "UTILITY_JOIN" | "UTILITY_SWITCH" | "%future added value";
 export type PatchbayDockSubjectInput = {
   cableFromCard?: string | null | undefined;
   cableFromJack?: string | null | undefined;

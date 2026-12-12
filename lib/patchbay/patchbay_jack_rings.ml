@@ -28,7 +28,7 @@ let source ({ owner; port } : FC.out_jack) =
       match owner with
       | FC.Mod_addon _ -> Addon_any
       | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-      | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_tool _
+      | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
       | FC.Mod_utility _ ->
           Observer)
   | FC.Out_turn_closed | FC.Out_task_submitted | FC.Out_task_created
@@ -39,7 +39,7 @@ let source ({ owner; port } : FC.out_jack) =
   | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped
   | FC.Out_goal_criterion_reviewed | FC.Out_fusion_settled
   | FC.Out_fusion_degraded | FC.Out_board_post_published
-  | FC.Out_board_comment_published | FC.Out_board_upvoted
+  | FC.Out_board_comment_published | FC.Out_board_upvoted | FC.Out_schedule_tick
   | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed ->
       Observer
 
@@ -80,7 +80,7 @@ let installed_named ~installed (owner : FC.module_addr) =
           && String.equal addon.installation_id installation_id)
         installed
   | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_tool _
+  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
   | FC.Mod_utility _ ->
       None
 
@@ -165,7 +165,7 @@ let utility_id_of (addr : FC.module_addr) =
   match addr with
   | FC.Mod_utility utility_id -> Some (FC.slug_to_string utility_id)
   | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ ->
+  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ ->
       None
 
 (* The utilities of the patch that pass something on: the least answer,
@@ -244,7 +244,7 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
           List.iter (fun uid -> arrive_utility uid FC.In_utility_trigger)
             (Hashtbl.find_all fusion_inputs (FC.slug_to_string profile))
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-    | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ -> ()
+    | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ -> ()
   in
   while not (Queue.is_empty walk) do
     arrive (Queue.pop walk)

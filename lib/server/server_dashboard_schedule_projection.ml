@@ -188,7 +188,8 @@ let schedule_keeper_receipt_identity (wake : Schedule_domain.wake_record option)
         | Error _
         | Ok
             ( Server_schedule_consumers.Lane_act_handed_over _
-            | Server_schedule_consumers.Keeper_receipt_delivered _ ) -> None
+            | Server_schedule_consumers.Keeper_receipt_delivered _
+            | Server_schedule_consumers.Patchbay_tick_emitted _ ) -> None
         | Ok
             (Server_schedule_consumers.Keeper_wake_enqueued
               { keeper_name; stimulus_id; _ }) ->
@@ -445,7 +446,8 @@ let schedule_keeper_queue_evidence_dashboard_json
            (RFC operator-quiz §4.7). *)
         | Ok
             ( Server_schedule_consumers.Lane_act_handed_over _
-            | Server_schedule_consumers.Keeper_receipt_delivered _ ) -> `Null
+            | Server_schedule_consumers.Keeper_receipt_delivered _
+            | Server_schedule_consumers.Patchbay_tick_emitted _ ) -> `Null
         | Ok
             (Server_schedule_consumers.Keeper_wake_enqueued
               { keeper_name
@@ -642,7 +644,8 @@ let schedule_keeper_reaction_evidence_dashboard_json
            (RFC operator-quiz §4.7). *)
         | Ok
             ( Server_schedule_consumers.Lane_act_handed_over _
-            | Server_schedule_consumers.Keeper_receipt_delivered _ ) -> `Null
+            | Server_schedule_consumers.Keeper_receipt_delivered _
+            | Server_schedule_consumers.Patchbay_tick_emitted _ ) -> `Null
         | Ok
             (Server_schedule_consumers.Keeper_wake_enqueued
               { keeper_name

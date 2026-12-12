@@ -618,6 +618,7 @@ let build_wake_payload_parts ~keeper_name ~receipt ~title ~message =
 type keeper_note =
   | Work_changed of { work : string; change : string }
   | Event_seen of { what : string }
+  | Scheduled_work of { occurrence_id : string; message : string }
 
 let ref_id kind (refs : Patchbay_first_class.payload_ref list) =
   List.find_map
@@ -711,6 +712,8 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject 
       seen (Printf.sprintf "Fusion %s for %s"
         (match result with Fusion_settled -> "settled" | Fusion_degraded -> "finished degraded")
         (named_work ~refs ~subject))
+  | Patchbay_signal.Schedule_tick { message; _ } ->
+      Scheduled_work { occurrence_id = subject; message }
   | Patchbay_signal.Group_all_idle ->
       seen (Printf.sprintf "Every Keeper in group %s is idle" subject)
   | Patchbay_signal.Patch_stalled ->
@@ -723,10 +726,13 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject 
 let keeper_note_title = function
   | Work_changed { work; change = _ } -> work
   | Event_seen { what = _ } -> "Check for work"
+  | Scheduled_work _ -> "Scheduled work"
 
 let keeper_note_sentence = function
   | Work_changed { work; change } -> work ^ " " ^ change ^ "."
   | Event_seen { what } -> what ^ ". Check whether there is work for you."
+  | Scheduled_work { occurrence_id; message } ->
+      Printf.sprintf "Patchbay schedule occurrence %s is due. %s" occurrence_id message
 
 let envelope_note (envelope : Patchbay_signal.trigger_envelope) =
   keeper_note ~event_id:envelope.event_id ~fact:envelope.fact ~refs:envelope.refs
@@ -889,6 +895,9 @@ let persist_carry_receipt ~config_root ~now ~keeper_name ?fusion_result
                 let entry : Yojson.Safe.t =
                   `Assoc
                     (Option.fold ~none:[] ~some:(fun value -> ["fusion_result", value]) fusion_result
+                     @ (match Patchbay_signal.schedule_tick_of_fact envelope.fact with
+                        | Some (_, message) -> [ "schedule_message", `String message ]
+                        | None -> [])
                      @ [ ("cable_id", `String cable_id)
                     ; ("cables", Patchbay_engine.wake_cables_to_yojson receipt)
                     ; ("causes", Patchbay_engine.causal_roots_to_yojson (Patchbay_engine.admitted_causes ~keeper_name ~active:false receipt))
@@ -1131,7 +1140,13 @@ let carry_line ~config ~keeper_name ~selected entry =
           ~actor:(carry_field_string entry "actor")
       in
       (match Json_util.assoc_member_opt "fusion_result" entry with
-       | None -> Some (entry, "- " ^ keeper_note_sentence note)
+       | None ->
+           let line note = entry, "- " ^ keeper_note_sentence note in
+           (match note with
+            | Scheduled_work { occurrence_id; _ } ->
+                carry_field_string entry "schedule_message"
+                |> Option.map (fun message -> line (Scheduled_work { occurrence_id; message }))
+            | Work_changed _ | Event_seen _ -> Some (line note))
        | Some grant ->
            (match Patchbay_keeper_fusion_result.view ~config ~keeper:keeper_name ~selected ~refs grant with
             | Visible lines -> Some (entry, "- " ^ String.concat "\n" lines)
@@ -1579,10 +1594,17 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
         | Some _ | None ->
             if Patchbay_signal.is_native_terminal envelope
             then refused Terminal_routes_unavailable error.detail else error) in
-  (* A queued source or Goal checkpoint commits its routing decision even
+  let schedule =
+    match
+      Patchbay_first_class.schedule_id_of_module_addr envelope.source,
+      Patchbay_signal.schedule_tick_of_fact envelope.fact
+    with
+    | Some schedule_id, Some _ -> Some (schedule_id, envelope.subject_key)
+    | Some _, None | None, (Some _ | None) -> None in
+  (* A queued source or producer checkpoint commits its routing decision even
      when no cable is installed. A later patch cannot receive a replay. *)
   match enabled_patches, queued_source with
-  | [], None when not from_goal_ledger -> Ok []
+  | [], None when not from_goal_ledger && Option.is_none schedule -> Ok []
   | [], _ | _ :: _, _ -> (
       let now = match now with Some t -> t | None -> Time_compat.now () in
       (* Preload all external workspace reads strictly outside the durable
@@ -1621,7 +1643,15 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
             let pending = match queued_source with
               | None -> Some prior
               | Some source -> E.take_source ~deferred prior source.sequence in
-            match pending, (if from_goal_ledger then E.goal_replay prior envelope else E.New_event) with
+            let replay =
+              if from_goal_ledger then E.goal_replay prior envelope
+              else match schedule with
+                | Some (schedule_id, occurrence_id)
+                  when E.schedule_already_routed prior ~schedule_id ~occurrence_id ->
+                    E.Already_routed
+                | Some _ | None -> E.New_event
+            in
+            match pending, replay with
             | _, E.Identity_conflict ->
                 Error (refused State_malformed ("a different Goal event holds ID " ^ envelope.event_id))
             | _, E.Already_routed ->
@@ -1646,6 +1676,10 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
                  | Ok (next, deliveries) ->
                      let next = match queued_source with
                        | Some _ -> E.note_terminal_source_routed next ~event:envelope ~deliveries
+                       | None -> next in
+                     let next = match schedule with
+                       | Some (schedule_id, occurrence_id) ->
+                           E.note_schedule_routed next ~schedule_id ~occurrence_id
                        | None -> next in
                      let json = E.state_to_yojson next in
                      if json = E.state_to_yojson loaded then Ok (effects, deliveries, false)
@@ -1955,6 +1989,13 @@ let emit_goal_row ~config ~now ?goal_input envelope =
 
 let emit_trigger ~config ?now envelope =
   route_trigger ~config ?now ~subject_owner:Owner_in_backlog envelope
+
+let emit_schedule_tick ~config ~now ~schedule_id ~occurrence_id ~keeper_name ~message =
+  let envelope = Patchbay_producer.envelope
+      (Schedule_due { schedule_id; occurrence_id; keeper_name; message }) in
+  emit_trigger ~config ~now envelope
+  |> Result.map (fun _ -> ())
+  |> Result.map_error emit_error_to_string
 
 let emit_best_effort ~label ~config ?now ?(subject_owner = Owner_in_backlog)
     envelope =
@@ -2351,6 +2392,30 @@ let dispatch_tool_envelope ~config (envelope : Patchbay_signal.trigger_envelope)
   | Admit_code_tool_source {turn_ref; event} ->
       emit_ordered ~config ~now ?required_task ?required_measurements ?required_board ~code_turn_ref:turn_ref ~label:"tool_dispatch" ~defer:true event
 
+let observe_lane_tool_success ~config ~keeper_name ~tool_name content =
+  match Json_util.assoc_member_opt "patchbay_subject" content with
+  | Some (`String subject)
+    when String.length subject = 64
+         && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) subject ->
+      let attempt =
+        match Json_util.assoc_member_opt "patchbay_retry" content with
+        | Some (`Bool true) -> next_event_id ~prefix:"act"
+        | _ -> "initial"
+      in
+      let actor = Some keeper_name in
+      let envelope =
+        Patchbay_producer.envelope
+          (Tool_settled
+             { event_id = "addon-tool-" ^ tool_name ^ "-" ^ subject ^ "-" ^ attempt
+             ; tool_name
+             ; outcome = Succeeded
+             ; actor
+             })
+      in
+      dispatch_tool_envelope ~config
+        { envelope with subject_key = subject; causes = actor_roots actor }
+  | _ -> ()
+
 let observe_tool_dispatch outcome result =
   match (outcome, result) with
   | Dispatch_outcome.No_handler, _ | Dispatch_outcome.Handled, None -> ()
@@ -2512,6 +2577,7 @@ let install () =
     Board_dispatch.set_work_resolution_observer note_board_resolution;
     Board_dispatch.set_content_creation_observer observe_board_creation;
     Tool_dispatch.register_dispatch_observer observe_tool_dispatch;
+    Keeper_lane_addon_runtime.install_success_observer observe_lane_tool_success;
     Lane_addon_runtime.install_action_settled_observer on_addon_action_settled;
     Lane_addon_runtime.install_output_request_observer ~committed:on_output_request_committed ~accepted:output_request_accepted;
     Lane_addon_runtime.install_observation_committed_observer

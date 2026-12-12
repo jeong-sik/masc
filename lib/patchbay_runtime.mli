@@ -121,6 +121,12 @@ val emit_goal_row :
 (** The sequential Goal ledger producer's entrypoint. The last routed row and
     its pending deliveries commit together before its separate cursor is acknowledged. *)
 
+val emit_schedule_tick :
+  config:Workspace.config -> now:float -> schedule_id:string ->
+  occurrence_id:string -> keeper_name:string -> message:string -> (unit, string) result
+(** Route a due occurrence only to its scheduled Keeper's inbox. The routing
+    decision and pending deliveries are saved before offering them to the Keeper. *)
+
 val on_group_membership_changed : config:Workspace.config -> unit
 (** Reconsider durable group inputs after an authoritative membership change. *)
 

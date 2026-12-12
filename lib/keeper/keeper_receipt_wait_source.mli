@@ -25,6 +25,7 @@ type schedule_row =
       }
       (** A wake of this Keeper that delivers a receipt. *)
   | Row_delivers_to_queue
+  | Row_delivers_to_patchbay
       (** A wake of this Keeper whose delivery is [queue]. It never writes a
           receipt. *)
   | No_row

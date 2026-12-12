@@ -1170,14 +1170,14 @@ let offered_in_jack target port =
   | Ok () -> Some (Patchbay_first_class.in_jack_to_string jack)
   | Error _ -> None
 
-let load_available_tools ~rings : tool_port_view list =
+let load_available_tools ~rings ~addon_names : tool_port_view list =
   let names =
     List.fold_left
       (fun acc name ->
         if String.equal (String.trim name) "" then acc
         else StringSet.add name acc)
       StringSet.empty
-      (Config.all_tool_names () @ Tool_dispatch.all_registered_names ())
+      (Config.all_tool_names () @ Tool_dispatch.all_registered_names () @ addon_names)
     |> StringSet.elements
   in
   List.filter_map
@@ -1248,6 +1248,12 @@ type visible_declarations =
 
 let visible_declarations ~(access : Lane_addon_sources.access) declarations =
   Visible (Lane_addon_runtime.filter_visible_declarations ~access declarations)
+
+let visible_addon_tools (Visible declarations) =
+  List.concat_map
+    (fun (decl : Lane_addon_config.declaration) ->
+      if decl.enabled then decl.package.exported_tools else [])
+    declarations
 
 (* The add-ons the server runs that the reader may see: an enabled visible
    declaration. A disabled one has no worker and refuses its actions, so its
@@ -1365,6 +1371,7 @@ let add_group_addr ~valid_group_ids acc = function
   | Patchbay_first_class.Mod_verifier
   | Patchbay_first_class.Mod_fusion _
   | Patchbay_first_class.Mod_board _
+  | Patchbay_first_class.Mod_schedule _
   | Patchbay_first_class.Mod_addon _
   | Patchbay_first_class.Mod_tool _
   | Patchbay_first_class.Mod_utility _ ->
@@ -1882,7 +1889,7 @@ let load_snapshot ~(config : Workspace_utils.config)
       linked_goal_ids = StringSet.elements linked_goal_ids;
     }
   in
-  let available_tools = load_available_tools ~rings in
+  let available_tools = load_available_tools ~rings ~addon_names:(visible_addon_tools visible) in
   let available_addons = addon_port_views ~rings visible in
   let fusion_policy = operator_fusion_policy ~base_path access in
   let fusion_templates, fusion_refusals = Patchbay_templates.fusion
@@ -2327,10 +2334,11 @@ let dock_catalog ~(config : Workspace_utils.config) ~access ~visible ~installed 
        | Error _ -> []);
     fusions = fusion_profiles (operator_fusion_policy ~base_path access);
     sub_boards = [];
+    schedules = [];
     tools =
       List.map
         (fun (tool : tool_port_view) -> tool.tool_name)
-        (load_available_tools ~rings);
+        (load_available_tools ~rings ~addon_names:(visible_addon_tools visible));
   }
 
 type dock_ground = {
@@ -2426,16 +2434,51 @@ let reseat_draft ~(config : Workspace_utils.config)
 let enabled_patches (patches : Patchbay_toml.patch_doc list) =
   List.filter (fun (patch : Patchbay_toml.patch_doc) -> patch.enabled) patches
 
+let patchbay_schedules config ~reader =
+  match Schedule_store.read_state_result config with
+  | Error _ -> []
+  | Ok state ->
+      List.filter_map
+        (fun (row : Schedule_domain.schedule_request) ->
+          if Schedule_domain.is_terminal row.status then None
+          else
+            match Schedule_payload_projection.delivery_of_payload
+                    (Schedule_domain.payload_to_yojson row.payload) with
+            | Ok Schedule_supported_kinds.Keeper_wake_to_patchbay ->
+                if Tool_schedule.schedule_readable_by ~config ~caller:reader row then
+                  Some row.schedule_id
+                else None
+            | Ok (Schedule_supported_kinds.Keeper_wake_to_queue
+                 | Schedule_supported_kinds.Keeper_wake_to_receipt)
+            | Error _ -> None)
+        state.schedules
+      |> List.sort String.compare
+
 let dock_patch ~(config : Workspace_utils.config)
-    ~(access : Lane_addon_sources.access) ~(caller : Patchbay_toml.caller)
+    ~(access : Lane_addon_sources.access) ~(caller : Patchbay_toml.caller) ~reader
     (drop : Graphql_patchbay_dock.drop) :
     patch_view Graphql_patchbay_dock.drop_outcome =
   match dock_ground ~config ~access ~caller drop.draft with
   | Error reason -> Graphql_patchbay_dock.Invalid_draft reason
   | Ok ground -> (
+      let catalog =
+        let open Patchbay_sticky_dock in
+        match drop.subject with
+        | Drag_module_template Tpl_schedule ->
+            {
+              ground.dock_catalog with
+              schedules = patchbay_schedules config ~reader;
+            }
+        | Drag_module_template
+            (Tpl_keeper | Tpl_group | Tpl_goal | Tpl_fusion | Tpl_board
+            | Tpl_addon | Tpl_tool | Tpl_utility_join
+            | Tpl_utility_gate | Tpl_utility_switch)
+        | Drag_module_bound _ | Drag_cable_from_jack _ | Drag_cable_from_card _ ->
+            ground.dock_catalog
+      in
       match
         Patchbay_dock.dock ~is_admin:ground.dock_is_admin
-          ~catalog:ground.dock_catalog
+          ~catalog
           ~peers:(enabled_patches ground.dock_others)
           ~subject:drop.subject ~target:drop.target ~answers:drop.answers
           ground.dock_draft
@@ -2782,7 +2825,8 @@ let make_fields (type ctx)
        ctx -> (Workspace_utils.config, string) result)
     ~(authorize_dock :
        ctx ->
-       ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller,
+       ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller
+         * Keeper_access.caller,
          string )
        result)
     ~(authorize_dock_targets :
@@ -3996,10 +4040,10 @@ let make_fields (type ctx)
       ~dock:(fun ctx drop ->
         match authorize_dock ctx with
         | Error msg -> Error msg
-        | Ok (config, access, caller) ->
+        | Ok (config, access, caller, reader) ->
             Ok
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                   dock_patch ~config ~access ~caller drop)))
+                   dock_patch ~config ~access ~caller ~reader drop)))
       ~check_targets:(fun ctx drag ->
         match authorize_dock_targets ctx with
         | Error msg -> Error msg

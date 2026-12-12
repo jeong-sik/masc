@@ -260,6 +260,11 @@ type dispatch_receipt =
       ; schedule_instance_id : string
       ; schedule_id : string
       }
+  | Patchbay_tick_emitted of
+      { schedule_id : string
+      ; schedule_instance_id : string
+      ; occurrence_id : string
+      }
 
 let dispatch_receipt_of_detail = function
   | `Assoc fields ->
@@ -335,6 +340,12 @@ let dispatch_receipt_of_detail = function
       let* schedule_instance_id = string_field "schedule_instance_id" fields in
       let* schedule_id = string_field "schedule_id" fields in
       Ok (Keeper_receipt_delivered { keeper_name; schedule_instance_id; schedule_id })
+    else if String.equal kind "masc.patchbay.tick_emitted"
+    then
+      let* schedule_id = string_field "schedule_id" fields in
+      let* schedule_instance_id = string_field "schedule_instance_id" fields in
+      let* occurrence_id = string_field "occurrence_id" fields in
+      Ok (Patchbay_tick_emitted { schedule_id; schedule_instance_id; occurrence_id })
     else Error ("unsupported schedule dispatch receipt kind: " ^ kind)
   | _ -> Error "schedule dispatch receipt detail must be an object"
 ;;
@@ -392,5 +403,12 @@ let dispatch_receipt_to_yojson = function
       ; "keeper_name", `String keeper_name
       ; "schedule_instance_id", `String schedule_instance_id
       ; "schedule_id", `String schedule_id
+      ]
+  | Patchbay_tick_emitted { schedule_id; schedule_instance_id; occurrence_id } ->
+    `Assoc
+      [ "kind", `String "masc.patchbay.tick_emitted"
+      ; "schedule_id", `String schedule_id
+      ; "schedule_instance_id", `String schedule_instance_id
+      ; "occurrence_id", `String occurrence_id
       ]
 ;;

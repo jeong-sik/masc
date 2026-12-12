@@ -79,7 +79,8 @@ let of_receipt ~read_evidence (wake : Schedule_domain.wake_record) =
      | Error reason -> Unrecognized_receipt reason
      | Ok
          ( Schedule_dispatch_receipt.Lane_act_handed_over _
-         | Schedule_dispatch_receipt.Keeper_receipt_delivered _ ) ->
+         | Schedule_dispatch_receipt.Keeper_receipt_delivered _
+         | Schedule_dispatch_receipt.Patchbay_tick_emitted _ ) ->
        Receipt_is_the_record
      | Ok (Schedule_dispatch_receipt.Keeper_wake_enqueued { keeper_name; stimulus_id; _ })
        ->

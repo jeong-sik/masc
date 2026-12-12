@@ -21,6 +21,7 @@ type module_kind =
   | Module_verifier
   | Module_fusion
   | Module_board
+  | Module_schedule
   | Module_addon
   | Module_tool
   | Module_utility
@@ -31,7 +32,8 @@ val module_kind_of_addr : Patchbay_first_class.module_addr -> module_kind
 
 val module_name : Patchbay_first_class.module_addr -> string option
 (** The part of the address that names one module: a Keeper's name, a
-    group, fusion or utility slug, a Goal id, a board's sub-board or a tool name. [None] for a module the address names alone ([domain:tasks],
+    group, fusion or utility slug, a Goal id, a board's sub-board, a schedule
+    id or a tool name. [None] for a module the address names alone ([domain:tasks],
     [domain:verifier]), for every Goal
     ([domain:goals]), for every board ([domain:board]) and for an add-on, whose
     two ids are {!addon_ids}. The field is [name], not [id]: Relay keys
@@ -67,6 +69,7 @@ type out_port_kind =
   | Out_board_post_published
   | Out_board_comment_published
   | Out_board_upvoted
+  | Out_schedule_tick
   | Out_addon_output
   | Out_addon_action_completed
   | Out_tool_called

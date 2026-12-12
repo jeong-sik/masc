@@ -5683,6 +5683,11 @@
  (modules test_lane_webhook_binding)
  (libraries masc_test_deps))
 
+(test
+ (name test_external_activity)
+ (modules test_external_activity)
+ (libraries masc_test_deps))
+
 (rule
  (alias runtest-test_webhook)
  (deps ../addons/tests/stdio_fixture.py ../addons/protocol.py ../addons/webhook/server.py)

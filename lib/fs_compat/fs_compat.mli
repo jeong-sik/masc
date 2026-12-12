@@ -2190,6 +2190,18 @@ val append_private_jsonl_durable_stable_result :
   string ->
   (Private_jsonl_cursor.t, private_jsonl_transaction_error) result
 
+(** The same single append, waiting for the stable sibling lock in the
+    filesystem worker. Use only when the holder needs no resource held by
+    the caller. [revalidate] runs in that worker after acquisition, before
+    accessing the data file. It must not re-enter the transaction. A false
+    result refuses the append with [Transaction_path_binding_changed].
+    An uncertain append is never attempted again. *)
+val append_private_jsonl_durable_stable_wait_result :
+  revalidate:(unit -> bool) ->
+  string ->
+  string ->
+  (Private_jsonl_cursor.t, private_jsonl_transaction_error) result
+
 type private_jsonl_append_observation =
   { before : Unix.stats; after : Unix.stats; suffix : string }
 

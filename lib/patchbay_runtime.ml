@@ -2677,12 +2677,34 @@ let pending_code_sources ~config =
   Result.map Patchbay_engine.pending_code_sources
     (load_state_unlocked ~config_root:(config_root_of config))
 
+(* A PR can change again while a reader is returning its in-window proof.
+   Keep that proof if the current row differs only by resolving some of
+   its Board witnesses. No other edit, including a new code status, can
+   reuse the read. The current row owns the actual Board decisions. *)
+let code_read_still_applies ~(expected : Patchbay_engine.pending_code_source)
+    (current : Patchbay_engine.pending_code_source) resolution =
+  current = expected ||
+  match resolution with
+  | Code_produced (_ :: _) ->
+      let required_board, settled = List.partition
+          (fun w -> List.mem w current.required_board) expected.required_board in
+      let credited = List.filter (fun (root : Patchbay_signal.causal_root) ->
+        root.visits = [] && List.exists (fun (w : Board_work_ref.t) ->
+          root.root_event_id = Board_work_ref.event_id w && root.revision_digest = w.revision)
+          settled) current.envelope.causes in
+      let envelope = match credited with
+        | [] -> expected.envelope
+        | _ :: _ -> {expected.envelope with causes =
+            List.sort_uniq Stdlib.compare (credited @ expected.envelope.causes)} in
+      settled <> [] && current = {expected with required_board; envelope}
+  | Code_produced [] | Code_proven_empty | Code_waiting _ | Code_unattestable _ -> false
+
 let resolve_code_source ~config ~(expected : Patchbay_engine.pending_code_source) resolution =
   let open Result.Syntax in
   let* admitted = change_delivery ~config_root:(config_root_of config) (fun state ->
     match Patchbay_engine.find_code_source state ~source_event_id:expected.source_event_id with
     | None -> state,None
-    | Some current when current <> expected -> state,None
+    | Some current when not (code_read_still_applies ~expected current resolution) -> state,None
     | Some current ->
       match resolution with
       | Code_waiting reasons ->

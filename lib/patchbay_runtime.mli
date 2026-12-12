@@ -309,8 +309,10 @@ val pending_code_sources :
 val resolve_code_source :
   config:Workspace.config -> expected:Patchbay_engine.pending_code_source ->
   code_source_resolution -> (unit, emit_error) result
-(** Compare the exact pending row, then discharge and enqueue a proven closure
-    in one engine-state write. External observations occur before this call. *)
+(** Compare the pending row, then discharge and enqueue a proven closure
+    in one engine-state write. Only a nonempty proof may cross the settlement
+    of Board witnesses while the external observation was in flight. Any
+    other change invalidates the observation. *)
 val install_code_source_recovery : (config:Workspace.config -> unit) -> unit
 (** The hook schedules recovery outside the engine lock; ordinary FIFO intake
     and receiver handoff continue independently. *)

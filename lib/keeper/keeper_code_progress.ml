@@ -127,6 +127,8 @@ let changed_git ~keeper_name ~read (before : checkout) (after : checkout) =
       let changed_by_keeper = Result.bind commits (fun commits ->
         List.fold_left (fun result (_oid,tree,author,committer,parents) ->
           let* found = result in
+          (* The Keeper Git environment sets both names to the Keeper's exact
+             name. A checkout may also contain a collaborator's commits. *)
           if not (String.equal author keeper_name || String.equal committer keeper_name) then Ok found
           else match parents with
           | [] ->
@@ -443,6 +445,8 @@ let sample_tool_unlocked observation ~observed_at (event:Patchbay_signal.trigger
   match resolution comparison with
   | Patchbay_runtime.Code_proven_empty -> Patchbay_runtime.Admit_code_tool_source {turn_ref=observation.descriptor.turn_ref;event}
   | Code_produced fresh ->
+    (* A later sample or turn close can see the same output after cancellation.
+       Merging by event and revision preserves its visits exactly once. *)
     observation.emitted <- Patchbay_signal.merge_causal_roots (observation.emitted @ fresh);
     Admit_code_tool_source {turn_ref=observation.descriptor.turn_ref;event={event with causes=Patchbay_signal.merge_causal_roots (event.causes @ fresh)}}
   | (Code_waiting reasons | Code_unattestable reasons) as decision ->

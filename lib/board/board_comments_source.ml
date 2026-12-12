@@ -750,11 +750,23 @@ let record_rejection store ~(original : append_receipt) witness =
   | Error why -> not_written (Comments_workspace_refused why) [Comments_workspace_diagnostic why]
   | Ok () ->
       let line = Yojson.Safe.to_string (Board_work_ref.to_yojson witness) ^ "\n" in
-      match Fs_compat.append_private_jsonl_durable_stable_result (rejection_path store) line
+      (* Confirmation has released the comments lock. Other ledger users
+         need neither this store's persistence mutex nor its model lock. *)
+      let refusal = ref None in
+      let still_bound () =
+        match revalidate store original.observation with
+        | Ok () -> true
+        | Error why -> refusal := Some why; false in
+      match Fs_compat.append_private_jsonl_durable_stable_wait_result
+              ~revalidate:still_bound (rejection_path store) line
             |> Fs_compat.private_jsonl_cursor_success_receipt with
       | Ok receipt -> Written {value = (); diagnostics = receipt_diagnostics receipt.settlement_error}
-      | Error error -> Unknown {failure = Comments_transaction_failed error;
-                                diagnostics = [Comments_file_diagnostic error]}
+      | Error error ->
+          match !refusal with
+          | Some why -> not_written (Comments_workspace_refused why)
+              [Comments_workspace_diagnostic why; Comments_file_diagnostic error]
+          | None -> Unknown {failure = Comments_transaction_failed error;
+                             diagnostics = [Comments_file_diagnostic error]}
 
 let read_rejections store =
   let open Result.Syntax in

@@ -575,22 +575,31 @@ let apply_closed_causes state ~close_id causes =
 let first_source st = Option.map snd (Delivery_map.min_binding_opt st.sources)
 
 let board_witnesses st =
-  Delivery_map.fold (fun _ (source:pending_source) acc -> List.rev_append source.required_board acc) st.sources []
+  let pending = Delivery_map.fold (fun _ (source:pending_source) acc ->
+    List.rev_append source.required_board acc) st.sources [] in
+  Code_map.fold (fun _ (row:pending_code_source) acc ->
+    List.rev_append row.required_board acc) st.code_sources pending
   |> List.sort_uniq Stdlib.compare
 
 let resolve_board_witness st (witness : Board_work_ref.t) ~confirmed =
   let root = { Patchbay_signal.root_event_id = Board_work_ref.event_id witness;
                revision_digest = witness.revision; visits = [] } in
   let found = ref false in
-  let sources = Delivery_map.map (fun (source:pending_source) ->
-    if not (List.mem witness source.required_board) then source else begin
+  let resolve row required_board (envelope : Patchbay_signal.trigger_envelope) update =
+    if not (List.mem witness required_board) then row else begin
       found := true;
       let envelope = if confirmed then
-        {source.envelope with causes = List.sort_uniq Stdlib.compare (root :: source.envelope.causes)}
-        else source.envelope in
-      {source with required_board = List.filter ((<>) witness) source.required_board; envelope}
-    end) st.sources in
-  if !found then {st with sources} else st
+        {envelope with causes = List.sort_uniq Stdlib.compare (root :: envelope.causes)}
+        else envelope in
+      update (List.filter ((<>) witness) required_board) envelope
+    end in
+  let sources = Delivery_map.map (fun (row:pending_source) ->
+    resolve row row.required_board row.envelope (fun required_board envelope ->
+      {row with required_board; envelope})) st.sources in
+  let code_sources = Code_map.map (fun (row:pending_code_source) ->
+    resolve row row.required_board row.envelope (fun required_board envelope ->
+      {row with required_board; envelope})) st.code_sources in
+  if !found then {st with sources; code_sources} else st
 
 let measurement_witnesses st =
   Delivery_map.fold (fun _ (source : pending_source) all ->

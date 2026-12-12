@@ -177,6 +177,9 @@ val measurement_witnesses : state -> Patchbay_causes.Measurement.t list
 val settle_measurement : state -> (Patchbay_causes.Measurement.t * Patchbay_causes.Measurement.resolution) -> state
 val board_witnesses : state -> Board_work_ref.t list
 val resolve_board_witness : state -> Board_work_ref.t -> confirmed:bool -> state
+(** Resolve the exact Board reference in pending events and parked code
+    sources. A refusal removes only that reference and adds no work. *)
+
 val enqueue_source : ?required_measurements:Patchbay_causes.Measurement.t list -> ?required_board:Board_work_ref.t list -> ?order:source_order -> ?code_turn_ref:string -> state -> now:float -> owner:source_owner -> Patchbay_signal.trigger_envelope -> state
 (** [code_turn_ref] associates the observed roots of a code-producing invocation
     with its durable receiver reservations. A pending or acknowledged delivery

@@ -224,6 +224,7 @@ val private_jsonl_validate_open_binding :
 val try_lock_whole_file : Unix.file_descr -> bool
 
 val with_private_jsonl_stable_lock :
+  ?wait_and_revalidate:(unit -> bool) ->
   io:private_jsonl_transaction_io_for_testing ->
   success:('a -> private_jsonl_transaction_success) ->
   string ->

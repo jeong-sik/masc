@@ -198,6 +198,37 @@ let test_equality_key_folds_ascii_case_only () =
     cases
 ;;
 
+let test_bare_lookup_matches_a_scan_of_the_rows () =
+  let catalog =
+    Model_catalog_test_support.load_repo_model_catalog
+      ~suite:"model_identifiers bare lookup"
+  in
+  let rows = Model_catalog.model_entries catalog in
+  let module Id = Model_identifiers.Model_id in
+  let check name =
+    let model_id = Id.of_string_exn name in
+    let expected =
+      List.find_opt
+        (fun (entry : Model_catalog.model_entry) ->
+           Option.is_none entry.provider_name && Id.equal entry.model_id model_id)
+        rows
+    in
+    match Model_catalog.lookup catalog model_id, expected with
+    | Some actual, Some row ->
+      Alcotest.(check bool) (name ^ " keeps the original bare row") true (actual == row)
+    | None, None -> ()
+    | None, Some _ | Some _, None -> Alcotest.failf "%s: bare lookup disagrees with scan" name
+  in
+  (* Include names that only have scoped rows, and those declared both ways. *)
+  List.iter
+    (fun (entry : Model_catalog.model_entry) ->
+       let name = Id.to_string entry.model_id in
+       check name;
+       check (String.uppercase_ascii name);
+       check (name ^ "/undeclared"))
+    rows
+;;
+
 (* What the provider-scoped lookup answered before it had an index: the first
    row, in catalog order, whose provider label and id equal the query's once
    ASCII case is folded on both sides and the labels are trimmed. *)
@@ -509,6 +540,8 @@ let () =
         ; Alcotest.test_case "two_modules_share_one_rule" `Quick test_two_modules_share_one_rule ] )
     ; ( "Model_catalog.lookup case properties"
       , [ Alcotest.test_case "query_case_fold_and_padding_rejection" `Quick test_lookup_folds_case_and_rejects_padding
+        ; Alcotest.test_case "bare lookup agrees with declaration order" `Quick
+            test_bare_lookup_matches_a_scan_of_the_rows
         ; Alcotest.test_case "misses_stay_misses" `Quick test_lookup_misses_stay_misses
         ; Alcotest.test_case "ollama_cloud_deepseek_cloud_suffix_resolves" `Quick
             test_ollama_cloud_deepseek_cloud_suffix_resolves ] )

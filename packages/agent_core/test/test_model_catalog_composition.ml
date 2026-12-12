@@ -129,6 +129,12 @@ serving_constraint_rejected_from_tokens = 5000
     declaration "catalog-model" ~extra:["max_context_tokens",`Int 65536];
     declaration "new-model"] ) in
   let before = row original "catalog-model" and after = row composed "CATALOG-MODEL" in
+  List.iter
+    (fun name ->
+       let selected = row composed name in
+       Alcotest.(check bool) "lookup returns the row in the composed catalog" true
+         (List.exists (( == ) selected) (Model_catalog.model_entries composed)))
+    [ "CATALOG-MODEL"; "new-model" ];
   Alcotest.(check bool) "exact row's serving evidence remains distinct from context" true
     (after.serving_constraint=before.serving_constraint && Option.is_some after.serving_constraint);
   Alcotest.(check bool) "task and client suggestions are retained" true

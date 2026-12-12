@@ -119,7 +119,7 @@ describe('Shared folder inventory', () => {
     const view = render(html`<${RoutedSettings} />`)
     await view.findByText(studio.path)
     const nav = within(view.getByRole('navigation', { name: '설정 카테고리' }))
-    fireEvent.click(nav.getByRole('button', { name: /키퍼|Keepers/ }))
+    fireEvent.click(nav.getByRole('button', { name: /Keeper/ }))
     await waitFor(() => expect(currentRoute.value.query).toEqual({ section: 'keepers' }))
     expect(view.queryByText(studio.path)).toBeNull()
     fireEvent.click(nav.getByRole('button', { name: /라우팅|Routing/ }))

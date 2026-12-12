@@ -313,7 +313,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       id: 'action:toggle-rail',
       label: '사이드바 접기·펼치기',
       category: 'Action',
-      keywords: ['navigation', 'sidebar', 'rail', 'collapse', 'expand', '사이드바'],
+      keywords: ['toggle navigation rail', 'sidebar', 'collapse', 'expand', '사이드바'],
       group: 'Action',
       shortcut: 'B',
       run: () => toggleRail(),

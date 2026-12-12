@@ -73,7 +73,11 @@ let feed_string_cooperatively context value =
 ;;
 
 let sha256_raw value =
-  Sha256.(to_raw_string (get (feed_string_cooperatively empty value)))
+  (* A single chunk has no intermediate yield. Keep the cooperative
+     traversal for larger frames so a reader can still be cancelled. *)
+  if String.length value <= Sys.io_buffer_size
+  then Sha256.(to_raw_string (digest_string value))
+  else Sha256.(to_raw_string (get (feed_string_cooperatively empty value)))
 ;;
 
 let encode_header_with_digest kind ~payload_length payload_digest =

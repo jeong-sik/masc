@@ -2664,11 +2664,14 @@ when = "any"
 exclude_actor = false
 |};
   let instance_id = attach_exporting config dir "program" [name] in
-  let exports () = (Keeper_lane_addon_runtime.snapshot ~config ~keeper_name:keeper).exports in
-  await (Eio.Stdenv.clock env) (fun () -> exports () <> []);
-  let descriptor = Keeper_lane_addon_descriptor.create (List.hd (exports ())) in
-  let skill_config = Skill_source_config.parse_text "" |> Result.get_ok in
-  let snapshot = Skill_catalog_snapshot.configured ~config:skill_config [] |> Result.get_ok in
+  let rec await_export () =
+    match (Keeper_lane_addon_runtime.snapshot ~config ~keeper_name:keeper).exports with
+    | [export] -> Keeper_lane_addon_descriptor.create export
+    | [] -> Eio.Time.sleep (Eio.Stdenv.clock env) 0.005; await_export ()
+    | _ -> fail "expected a single prepared program tool"
+  in
+  let descriptor = await_export () in
+  let snapshot = Skill_catalog_snapshot.config_unreadable ~detail:"fixture has no Skill sources" in
   let capability_surface = Keeper_capability_surface.create_with_descriptors
       ~tool_descriptors:[descriptor] ~tool_deny:[] ~sandbox_profile:Keeper_types_profile.Docker
       ~skill_names:None ~global_skill_catalog:Keeper_skill_catalog.empty

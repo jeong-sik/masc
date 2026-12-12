@@ -1664,7 +1664,11 @@ exclude_actor = true
   (match drained_r3 with
   | Some
       (Patchbay_engine.Wake_keeper
-        { keeper_name = "r3"; cable_id = "submit-to-review"; envelope; _ }) ->
+        { keeper_name = "r3"; cable_id = "submit-to-review"; envelope; endpoints; _ }) ->
+      Alcotest.(check (option (pair string string))) "the saved group cable is independent of its chosen Keeper"
+        (Some ("group:builders.out.task_submitted", "group:reviewers.in.dispatch_one"))
+        (Option.map (fun (source,target) ->
+           Patchbay_first_class.out_jack_to_string source, Patchbay_first_class.in_jack_to_string target) endpoints);
       Alcotest.(check string) "stole task-3" "task-3" envelope.subject_key
   | _ -> Alcotest.fail "expected Wake_keeper for r3");
   Alcotest.(check int)

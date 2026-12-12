@@ -19,6 +19,8 @@
 ### Changed
 
 - The voice and Radio DJ guides explain HTTP audio requirements, per-attempt logs and how to recover after a missed schedule or changed program. (#58516)
+- Workspace broadcasts add context only for named Keepers, including single-word Korean aliases like `@리뷰어`. The first address keeps the wake and receipt. Artifact notifications keep their selected Keeper even when another Keeper claims that name as an alias. Unsupported selectors and unusable addresses no longer default to fleet announcements. Use no address or `@@all` for the fleet and backticks for literal handles. Published broadcasts remain visible in the workspace log and stream (#58513).
+- Keeper Config shows only sections with fields, wraps the tabs to fit the editor, and explains individual settings alongside their TOML keys (#58530).
 
 ### Fixed
 
@@ -34,6 +36,10 @@
 - Radio DJ identifies the Spotify and browser tracks that need separate shows and explains how to recover a prepared show after its catalog changes. (#58515)
 - Stop retrying unavailable local voice clips, discard interrupted output and avoid duplicate speech requests. (#58526)
 - Keep a prepared Radio DJ solo show playable after a restart when an older worker saved a late panel draft. (#58527)
+- Stored broadcasts for other recipients no longer crowd a Keeper’s fleet context or recent direct conversation. Pending mentions retain their acknowledgement order (#58512).
+- Keeper actions and status menus stay reachable when the header wraps or the roster leaves little room in the detail pane (#58529).
+- The Keeper editor distinguishes omitted settings from empty lists, protects drafts during saves, and checks required sandbox values when changing the execution environment (#58531).
+- Dashboard requests keep their waiting deadline when a cache entry is replaced. Each replacement gets its own clock for detecting a stuck computation (#58539).
 
 ### Documentation
 
@@ -44,6 +50,14 @@
 
 - Release candidate checks catch missing changelog entries for pull requests merged just before the version cut (#58525).
 - A Keeper turn holds its history as the whole stored history or a tail of it and saves every checkpoint through that shape. The working context carries how many stored messages come before the ones it holds, so the Session message count, the memory status tool and the runtime manifest count them, and post-turn reads the message count from the stored head as it already reads the byte count. Every turn still loads the whole history, so each count is unchanged (#58533).
+- Dashboard cache jobs use Rocq-verified claim and settlement decisions when a request and a pool worker race to compute the same key (#58538).
+- Every place that turns a Keeper turn's message list into atoms and message numbers now opens it at the number of the history's first message instead of 0: the turn driver, each provider attempt, the official client start range for Codex, Claude Code and ACP, and the in-turn next-request forecast. An ACP start numbers a canonical handoff list from 0 and the turn's own list from the turn's first message. Every turn still loads the whole history, so every number is unchanged (#58549).
+
+### Performance
+
+- Repeated histogram observations reuse the existing bucket cells for each set of labels (#58541).
+- Runtime observables copy only their requested metric families under the store lock (#58542).
+- The runtime observables query matches event bus subscription counts by their complete labels without repeated scans (#58543).
 
 ## [0.83.59] - 2026-12-11
 

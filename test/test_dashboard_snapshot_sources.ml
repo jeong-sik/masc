@@ -2,8 +2,41 @@ open Alcotest
 open Masc
 module Sources = Server_dashboard_snapshot_sources
 
+let both_views shell : Server_dashboard_http_core.shell_payloads =
+  { shell; shell_light = shell }
+
 let empty_cost_obs : Server_model_metrics_stream.cost_24h_observation =
   { cost_usd = None; read_failed = false; next_change_at = None; cache_was_absent = false }
+
+let test_shell_inputs_expire_after_one_publication () =
+  Eio_main.run (fun env ->
+    Masc_test_deps.ensure_rng_initialized ();
+    let previous_fs = Fs_compat.get_fs_opt () in
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let base_path = Masc_test_deps.setup_test_workspace () in
+    Fun.protect ~finally:(fun () ->
+      Masc_test_deps.cleanup_test_workspace base_path;
+      match previous_fs with Some fs -> Fs_compat.set_fs fs | None -> Fs_compat.clear_fs ())
+      (fun () ->
+        let config = Workspace.default_config base_path in
+        ignore (Workspace.init config ~agent_name:None);
+        let tasks json = Yojson.Safe.Util.(json |> member "counts" |> member "tasks" |> to_int) in
+        let read () =
+          let views = Server_dashboard_http_core.dashboard_shell_payloads config in
+          let count = tasks views.shell in
+          check int "both views count the same tasks" count (tasks views.shell_light);
+          check bool "light omits full verification totals" true
+            Yojson.Safe.Util.(views.shell_light |> member "scorecard_24h"
+              |> member "verifications_passed_24h" = `Null);
+          count
+        in
+        let before = read () in
+        ignore (Workspace.add_task config ~title:"Refresh" ~priority:1 ~description:"");
+        check int "the next publication reads the new task" (before + 1) (read ());
+        ignore (Workspace.add_task config ~title:"Refresh again" ~priority:1 ~description:"");
+        let light = Server_dashboard_http_core.dashboard_shell_payload_json ~light:true config in
+        check int "a standalone light request reads its own input" (before + 2) (tasks light)))
+;;
 
 let test_actual_writes_keep_independent_and_trailing_read_debt () =
   Eio_main.run (fun env ->
@@ -27,11 +60,11 @@ let test_actual_writes_keep_independent_and_trailing_read_debt () =
         let block = ref true and tool_reads = ref 0 in
         let shell_notices = Eio.Stream.create 2 and tool_notices = Eio.Stream.create 2 in
         let readers : Sources.For_testing.readers = {
-          shell = (fun ~light:_ _ ->
+          shell = (fun _ ->
             let observed = read_agent () in
             if !block then (
               block := false; Eio.Promise.resolve set_started (); Eio.Promise.await release);
-            observed);
+            both_views observed);
           tools = (fun _ -> incr tool_reads;
             Dashboard_snapshot.Tools_ready (`Assoc ["read", `Int !tool_reads]));
           telemetry = (fun ~now:_ _ ->
@@ -110,17 +143,22 @@ let test_host_disk_commit_republishes_shell_before_announcing () =
         ignore (Workspace.init config ~agent_name:None);
         let shell_reads = Atomic.make 0 in
         let readers : Sources.For_testing.readers = {
-          shell = (fun ~light _ ->
-            let read = if light then Atomic.get shell_reads
-              else Atomic.fetch_and_add shell_reads 1 + 1 in
-            `Assoc ["read", `Int read]);
+          shell = (fun _ ->
+            let read = Atomic.fetch_and_add shell_reads 1 + 1 in
+            { shell = `Assoc ["read", `Int read]
+            ; shell_light = `Assoc ["light_read", `Int read] });
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
           telemetry = (fun ~now:_ _ ->
             {Telemetry_unified.json = `Assoc []; next_change_at_unix = None; read_failed = false});
           cost_24h = (fun ~now:_ _ -> empty_cost_obs);
         } in
         let published_read () = match Dashboard_snapshot.shell_for_config config with
-          | Some (shell, _) -> Yojson.Safe.Util.(shell |> member "read" |> to_int)
+          | Some (shell, shell_light) ->
+            let open Yojson.Safe.Util in
+            let read = shell |> member "read" |> to_int in
+            check int "both views come from this read" read
+              (shell_light |> member "light_read" |> to_int);
+            read
           | None -> 0 in
         let announced = Eio.Stream.create 8 in
         Sources.For_testing.with_readers readers (fun () ->
@@ -176,8 +214,8 @@ let test_cost_24h_warms_independently_and_signals_shell_on_change () =
         let cost_reads = ref 0 in
         let shell_notices = Eio.Stream.create 4 in
         let readers : Sources.For_testing.readers = {
-          shell = (fun ~light:_ _ ->
-            `Assoc [ "cost_24h_usd", Json_util.float_opt_to_json !cached_cost ]);
+          shell = (fun _ ->
+            both_views (`Assoc [ "cost_24h_usd", Json_util.float_opt_to_json !cached_cost ]));
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
           telemetry = (fun ~now:_ _ ->
             { Telemetry_unified.json = `Assoc []
@@ -237,8 +275,8 @@ let test_cost_24h_retries_transient_failure_and_recovers_after_cache_eviction ()
         let cost_reads = ref 0 in
         let shell_notices = Eio.Stream.create 4 in
         let readers : Sources.For_testing.readers = {
-          shell = (fun ~light:_ _ ->
-            `Assoc [ "cost_24h_usd", Json_util.float_opt_to_json !cached_cost ]);
+          shell = (fun _ ->
+            both_views (`Assoc [ "cost_24h_usd", Json_util.float_opt_to_json !cached_cost ]));
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
           telemetry = (fun ~now:_ _ ->
             { Telemetry_unified.json = `Assoc []
@@ -337,7 +375,7 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
         let cost_reads = Eio.Stream.create 4 and notices = Eio.Stream.create 4 in
         let last_sample = ref initial_at in
         let readers : Sources.For_testing.readers = {
-          shell = (fun ~light:_ _ -> Eio.Promise.await shell_release; `Assoc []);
+          shell = (fun _ -> Eio.Promise.await shell_release; both_views (`Assoc []));
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
           telemetry = (fun ~now:_ _ ->
             { Telemetry_unified.json = `Assoc []; next_change_at_unix = None; read_failed = false });
@@ -439,6 +477,8 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
 ;;
 
 let () = run "dashboard snapshot sources" ["production input", [
+  test_case "full and light inputs expire after one publication" `Quick
+    test_shell_inputs_expire_after_one_publication;
   test_case "actual writers, independent components and in-flight debt" `Quick
     test_actual_writes_keep_independent_and_trailing_read_debt;
   test_case "host_disk commit republishes the Shell before announcing it" `Quick

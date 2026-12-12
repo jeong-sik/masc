@@ -35,6 +35,7 @@ import {
   type CommandSearchItem,
 } from '../components/primitives/command-search'
 import {
+  KEEPER_TIMELINE,
   ROUTE_MANIFEST,
   WORKSPACE_NAV_BY_ID,
   isRouteLockedForSession,
@@ -118,6 +119,16 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     destination: rack,
     locked: isRouteLockedForSession('member', session),
     run: () => navigate(rack),
+  })
+  cmds.push({
+    id: 'route:keeper-connector-timeline',
+    label: KEEPER_TIMELINE.label,
+    category: WORKSPACE_NAV_BY_ID.keepers.label,
+    keywords: ['connector', 'timeline', '커넥터', '타임라인', '연결', '서비스', '호출', '시간순', KEEPER_TIMELINE.path],
+    group: 'Route',
+    destination: KEEPER_TIMELINE.path,
+    locked: adminLocked,
+    run: () => navigate(KEEPER_TIMELINE.path),
   })
   for (const [section, keywords] of settingShortcuts) {
     const path = `${ROUTE.settings}?section=${section}`

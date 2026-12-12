@@ -82,6 +82,11 @@ type mark
     open file. Call it before [session/prompt] is sent. *)
 val mark : root -> session_id:string -> (mark, error) result
 
+(** Before the next [session/prompt], mark the current end of the same file
+    for the prompt's result. Preserve the offset for uncounted compactions.
+    A [turn.ended] without a new [turn.prompt] cannot settle this prompt. *)
+val mark_next_prompt : mark -> (mark, error) result
+
 (** Only the named, non-retryable quota error on a provider 429 establishes
     that the plan is spent. The host supplies no reset in these fields. *)
 type quota_evidence =
@@ -110,7 +115,10 @@ type turn_end =
   | Turn_failed of turn_failure
 
 type prompt_record =
-  { compactions : int
+  { starts : int
+      (** Complete [turn.prompt] rows in this slice, including those left
+          uncounted by earlier calls. Only a fresh start can supply an ending. *)
+  ; compactions : int
       (** [full_compaction.begin] and [context.apply_compaction] records. One
           compaction can count twice, or once in each of two prompts when its
           apply record lands after the prompt's response. *)
@@ -121,7 +129,8 @@ type prompt_record =
 
 (** [read_prompt mark] reads the records written after [mark] and returns
     what they say about the prompt, with the mark the next read starts from:
-    the end of the last whole record read. A different opened file returns
+    the end of the last whole record read. A prompt still waiting for its
+    ending continues across reads from that mark. A different opened file returns
     {!Record_replaced}. Only records ending in a newline
     count: a record the host is still writing is left out and read from the
     next mark. A record that was half written at [mark] belongs to earlier

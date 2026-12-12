@@ -797,7 +797,8 @@ type error =
           limit, with [end_turn] and no message; the cause is only in its
           record. Kimi Code 2.7.3 writes that record after the answer, so
           {!prompt} reads it again for up to 3 s until it holds the prompt's
-          ending (#55292). *)
+          ending (#55292). If fewer starts than calls arrive before that
+          deadline, an unassignable ending cannot establish a refusal. *)
   | Client_closed
   | Message_over_client_limit of message_over_limit
       (** {!validate_prompt_blocks} refused the message before it was sent:

@@ -59,13 +59,24 @@ let models_metrics_stream_path =
 
 let runtime_metrics_path = Runtime_metrics_graphql_query.get_path
 
-let tool_series_path ~bucket ~since_hours =
+(* The filtered read answers the REST body, and so does the series stream: the
+   summary decoder reads both, and [Query.toolSeries] has no tool filter. *)
+let tool_series_rest_path ~bucket ~since_hours =
   let b = match bucket with `Hour -> "hour" | `Day -> "day" in
   Printf.sprintf "/api/v1/tool-metrics/series?bucket=%s&since_hours=%d" b
     (max 1 since_hours)
 
+let tool_series_path ~bucket ~since_hours =
+  let width =
+    match bucket with
+    | `Hour -> Tool_series_graphql_t.Width_hour
+    | `Day -> Tool_series_graphql_t.Width_day
+  in
+  Tool_series_graphql_query.get_path ~bucket:width
+    ~since_hours:(max 1 since_hours)
+
 let tool_series_filtered_path ~bucket ~since_hours ?tool () =
-  let base = tool_series_path ~bucket ~since_hours in
+  let base = tool_series_rest_path ~bucket ~since_hours in
   match tool with
   | Some t when not (String.equal (String.trim t) "") ->
       base ^ "&tool=" ^ percent_encode (String.trim t)
@@ -2386,6 +2397,27 @@ type tool_series = {
   buckets : tool_series_bucket list;
 }
 
+(* One bucket's counts and p95 as the chart reads them: an idle bucket has no
+   calls, no failures and no p95; an active one has a p95 and no more failed
+   or deferred calls than calls. Both the REST body and the GraphQL answer go
+   through here. *)
+let tool_series_activity_of ~calls ~failures ~deferred ~p95 =
+  match (calls, p95) with
+  | 0, None ->
+      if failures = 0 && deferred = 0 then Ok Series_idle
+      else Error "idle bucket cannot have failures or deferred calls"
+  | 0, Some v when Float.equal v 0.0 ->
+      if failures = 0 && deferred = 0 then Ok Series_idle
+      else Error "idle bucket cannot have failures or deferred calls"
+  | 0, Some _ -> Error "idle bucket cannot carry p95_ms"
+  | _, None -> Error "active bucket requires p95_ms"
+  | _, Some p95_ms ->
+      if (not (Float.is_finite p95_ms)) || p95_ms < 0.0 then
+        Error "p95_ms must be non-negative finite float"
+      else if failures + deferred > calls then
+        Error "failures + deferred exceeds call_count"
+      else Ok (Series_active { calls; failures; deferred; p95_ms })
+
 let decode_tool_series_bucket json =
   let* start_unix = required_finite_float json "start" in
   let* calls = required_nonnegative_int_field json "call_count" in
@@ -2399,24 +2431,63 @@ let decode_tool_series_bucket json =
     if has_field json "p95_ms" then required_nullable_float_field json "p95_ms"
     else Ok None
   in
-  let* activity =
-    match (calls, p95) with
-    | 0, None ->
-        if failures = 0 && deferred = 0 then Ok Series_idle
-        else Error "idle bucket cannot have failures or deferred calls"
-    | 0, Some v when Float.equal v 0.0 ->
-        if failures = 0 && deferred = 0 then Ok Series_idle
-        else Error "idle bucket cannot have failures or deferred calls"
-    | 0, Some _ -> Error "idle bucket cannot carry p95_ms"
-    | _, None -> Error "active bucket requires p95_ms"
-    | _, Some p95_ms ->
-        if (not (Float.is_finite p95_ms)) || p95_ms < 0.0 then
-          Error "p95_ms must be non-negative finite float"
-        else if failures + deferred > calls then
-          Error "failures + deferred exceeds call_count"
-        else Ok (Series_active { calls; failures; deferred; p95_ms })
-  in
+  let* activity = tool_series_activity_of ~calls ~failures ~deferred ~p95 in
   Ok { start_unix; activity }
+
+module Tool_series_gql = Tool_series_graphql_t
+
+let tool_series_bucket_of_graphql (b : Tool_series_gql.bucket) =
+  let* activity =
+    tool_series_activity_of ~calls:b.call_count ~failures:b.failure_count
+      ~deferred:b.deferred_count ~p95:b.p95_ms
+  in
+  Ok { start_unix = b.start; activity }
+
+(* atdgen accepts quoted numbers, so a count of ["3"] or a p95 of ["NaN"] would
+   read as data. Check the JSON scalars and the counts' sign before coercion.
+   The generated reader still owns field presence, nesting and the record. *)
+let validate_tool_series_scalars data =
+  let* series = required_object_field data "toolSeries" in
+  let* _ = required_finite_float series "generatedAt" in
+  let check_bucket bucket =
+    let* _ = required_finite_float bucket "start" in
+    let* _ = required_nonnegative_int_field bucket "callCount" in
+    let* _ = required_nonnegative_int_field bucket "failureCount" in
+    let* _ = required_nonnegative_int_field bucket "deferredCount" in
+    let* _ = optional_finite_float bucket "p95Ms" in
+    Ok ()
+  in
+  let* buckets = required_list_field series "buckets" in
+  let* _ = decode_list "buckets" check_bucket buckets in
+  Ok ()
+
+(* The answer of [Query.toolSeries]. It carries neither the bucket width nor the
+   clock offset: the request named the width and the server reads at offset 0. *)
+let decode_tool_series_chart ~bucket_width json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* () = validate_tool_series_scalars data in
+  let* (root : Tool_series_gql.query_root) =
+    try Ok (Tool_series_graphql_j.query_root_of_string (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("tool series GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("tool series GraphQL JSON error: " ^ msg)
+  in
+  let series = root.tool_series in
+  let* buckets =
+    decode_list "buckets" tool_series_bucket_of_graphql series.buckets
+  in
+  match buckets with
+  | [] -> Error "tool series has no buckets"
+  | _ :: _ ->
+      Ok
+        {
+          generated_at_unix = series.generated_at;
+          bucket_width;
+          utc_offset_min = 0;
+          buckets;
+        }
 
 let decode_tool_series json =
   let* _, body = unwrap_v2_or_raw json in

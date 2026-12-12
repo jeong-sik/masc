@@ -2634,22 +2634,31 @@ let test_artifact_list_respects_invalidation_during_read () =
 let test_tool_series_readers_each_receive_the_latest_reply () =
   let raw = Cmd.Get_tool_series { bucket = `Hour; since_hours = 24 } in
   let summary = Cmd.Get_tool_series_filtered { bucket = `Hour; since_hours = 24; tool = None } in
-  let path = Cmd.get_request_path raw in
-  Alcotest.(check string) "the two decoders read the same URL" path (Cmd.get_request_path summary);
+  let raw_path = Cmd.get_request_path raw and summary_path = Cmd.get_request_path summary in
+  Alcotest.(check bool) "the chart reads GraphQL and the summary reads REST" true
+    (String.starts_with ~prefix:"/graphql?query=" raw_path
+     && String.starts_with ~prefix:"/api/v1/tool-metrics/series?" summary_path);
   let first, first_arrived = Eio.Promise.create () and second, second_arrived = Eio.Promise.create () in
   let release_raw, finish_raw = Eio.Promise.create () and release_summary, finish_summary = Eio.Promise.create () in
   let calls = ref 0 in
   let respond ~meth ~path:received =
     Alcotest.(check string) "GET" "GET" meth;
-    Alcotest.(check string) "shared URL" path received;
     incr calls;
     let generation = !calls in
     (match generation with
      | 1 -> Eio.Promise.resolve first_arrived (); Eio.Promise.await release_raw
      | 2 -> Eio.Promise.resolve second_arrived (); Eio.Promise.await release_summary
      | _ -> ());
-    200, `Assoc [ "generated_at", `Float (Float.of_int generation); "bucket", `String "hour";
-                  "buckets", `List [`Assoc ["start", `Int 0; "call_count", `Int 0; "failure_count", `Int 0]] ] in
+    let generated_at = `Float (Float.of_int generation) in
+    if String.equal received raw_path then
+      (200, `Assoc [ "data", `Assoc [ "toolSeries", `Assoc [
+        "generatedAt", generated_at;
+        "buckets", `List [`Assoc [ "start", `Float 0.; "callCount", `Int 0; "failureCount", `Int 0;
+                                   "deferredCount", `Int 0; "p95Ms", `Null ]] ] ] ])
+    else if String.equal received summary_path then
+      (200, `Assoc [ "generated_at", generated_at; "bucket", `String "hour";
+                     "buckets", `List [`Assoc ["start", `Int 0; "call_count", `Int 0; "failure_count", `Int 0]] ])
+    else Alcotest.failf "unexpected request %s" received in
   with_loopback_executor ~respond @@ fun clock bus exec ->
   let get req = Cmd_executor.execute exec (Cmd.Http_get {epoch = Epoch.initial; req}) in
   let rec wait_for_publications n =

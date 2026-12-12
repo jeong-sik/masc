@@ -3341,8 +3341,8 @@ let test_v25_data_pipeline_and_settings_2pane () =
     (has_path "/api/v1/models/metrics?window=1440&bucket_min=60");
   Alcotest.(check bool) "Pulse fetches runtime/metrics" true
     (has_path Wire_runtime.runtime_metrics_path);
-  Alcotest.(check bool) "Pulse fetches tool-metrics/series" true
-    (has_path "/api/v1/tool-metrics/series?bucket=hour&since_hours=24");
+  Alcotest.(check bool) "Pulse fetches the tool series (GraphQL)" true
+    (has_path (Wire_runtime.tool_series_path ~bucket:`Hour ~since_hours:24));
   Alcotest.(check bool) "Pulse fetches candle/ledger" true
     (has_path "/api/v1/candle/ledger?limit=50");
   (* 3. Sandbox fallback, Candle read failure and runtime metrics denial. *)

@@ -87,6 +87,9 @@ val history : string -> (history, Private_jsonl_scan.error) result
 val memory_id_counts : history -> Memory_id_clset.t
 
 val left_of_history : history -> current:fact list -> t
+
+(** Refuses a checkpoint before either file is replaced when folding a
+    gap or publishing new counts would erase the last evidence of loss. *)
 val write_history : archive_path:string -> history -> (unit, string) result
 
 (** [current] is the Memory the snapshot holds now. Reads the live commit log
@@ -94,3 +97,19 @@ val write_history : archive_path:string -> history -> (unit, string) result
     log on top of cold entries so concurrent log compaction can never drop an
     entry in the gap between archive write and log rewrite. *)
 val read : string -> current:fact list -> (t, Private_jsonl_scan.error) result
+
+type journal =
+  { live : (int * Librarian_log.line) option
+  (** End position and decoded last complete row of the live scan.
+      [None] if missing or undecodable. *)
+  ; continuous : bool
+  (** The merged sequence suffix is complete after a known prefix.
+      A legacy fold with only lower bounds cannot establish absence. *)
+  }
+
+(** The evidence comes from the same scan as the removed facts.
+    Reopening the journal afterwards could hide a file replacement. *)
+val read_with_journal
+  :  string
+  -> current:fact list
+  -> (t * journal, Private_jsonl_scan.error) result

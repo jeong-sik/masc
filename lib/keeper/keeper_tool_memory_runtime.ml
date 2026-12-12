@@ -362,7 +362,7 @@ let emitted_fact (matched : fact_match) =
 let read_left ~keepers_dir ~keeper_id ~current =
   match
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Keeper_memory_left.read ~keepers_dir ~keeper_id ~current)
+      Keeper_memory_left.read_with_journal ~keepers_dir ~keeper_id ~current)
   with
   | Error detail -> Error (Memory_log_read_failed detail)
   | Ok left -> Ok left
@@ -718,10 +718,10 @@ let keeper_memory_search_with_outcome
         ~base_path:config.Workspace.base_path
     in
     let source_label = memory_search_source_to_string source in
-    let durable_answer read ~fact_jsons ~fact_total ~coverage ~read_errors ~read_error_fields
+    let durable_answer ?journal read ~fact_jsons ~fact_total ~coverage ~read_errors ~read_error_fields
         ~matched_memory_ids ~retained_artifacts ~observed_search =
       let match_count = List.length fact_jsons in
-      let writer = Observation.finish read in
+      let writer = Observation.finish ?journal read in
       let read_errors =
         writer.incomplete || read_errors || coverage = Query_match.Index_unavailable
       in
@@ -850,10 +850,10 @@ let keeper_memory_search_with_outcome
                StringSet.empty
                fact_matches
            in
-           let left, unavailable =
+           let left, journal, unavailable =
              match read_left ~keepers_dir ~keeper_id:meta.name ~current:facts with
-             | Ok left -> Some left, None
-             | Error error -> None, Some error
+             | Ok (left, journal) -> Some left, Some journal, None
+             | Error error -> None, None, Some error
            in
            let absorbed, dropped, left_coverage = match left with
              | None -> [], [], Query_match.Complete
@@ -887,7 +887,7 @@ let keeper_memory_search_with_outcome
              || (match left with Some { unreadable; _ } -> unreadable > 0 | None -> false)
              || unavailable <> None
            in
-           durable_answer read ~fact_jsons:facts
+           durable_answer ?journal read ~fact_jsons:facts
              ~fact_total:(fact_total + left_total) ~coverage ~read_errors
              ~read_error_fields:(["left_guidance", `String left_guidance]
                @ left_fields ~left ~unavailable @ history_read_error_fields history
@@ -906,9 +906,9 @@ let keeper_memory_search_with_outcome
         let current = current_facts (Option.map fst (Observation.snapshot read)) in
         (match read_left ~keepers_dir ~keeper_id:meta.name ~current with
          | Error _ as error -> error
-         | Ok left ->
+         | Ok (left, journal) ->
            let fact_jsons, memory_ids, total, coverage = page left in
-           durable_answer read ~fact_jsons ~fact_total:total ~coverage
+           durable_answer ~journal read ~fact_jsons ~fact_total:total ~coverage
              ~read_errors:(left.Keeper_memory_left.unreadable > 0)
              ~read_error_fields:(["left_guidance", `String left_guidance] @ left_fields ~left:(Some left) ~unavailable:None)
              ~matched_memory_ids:memory_ids ~retained_artifacts:[] ~observed_search:None)

@@ -61,5 +61,13 @@ val read
   -> current:Keeper_memory_os_types.fact list
   -> (t, string) result
 
+(** The live row used during this very lookup, together with coverage
+    of the folded and detailed sequences. *)
+val read_with_journal
+  :  keepers_dir:string
+  -> keeper_id:string
+  -> current:Keeper_memory_os_types.fact list
+  -> (t * Librarian_archive.journal, string) result
+
 val absorbed_to_json : absorbed -> Yojson.Safe.t
 val dropped_to_json : dropped -> Yojson.Safe.t

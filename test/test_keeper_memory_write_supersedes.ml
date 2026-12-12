@@ -624,6 +624,54 @@ let test_search_finds_what_a_supersede_took_out () =
     | Ok () -> ()
     | Error detail -> Alcotest.fail detail
   in
+  (* File bytes can be intact while the log used to answer historical
+     queries has lost the supersession. Exercise the real scan. *)
+  let journal = log_path env ~keeper_id:meta.name in
+  let original = In_channel.with_open_bin journal In_channel.input_all in
+  let set_log bytes =
+    match Fs_compat.save_file_atomic journal bytes with
+    | Ok () -> ()
+    | Error detail -> Alcotest.fail detail
+  in
+  let expect_gap () =
+    List.iter (fun scope ->
+      let result = search scope "monday" in
+      Alcotest.(check string) "incomplete history is explicit" "journal_mismatch"
+        (string_field "state" (json_field "memory_writer" result));
+      Alcotest.(check bool) "no conclusive negative" false (has_field "no_match" result))
+      [ "absorbed"; "dropped"; "all" ];
+    Alcotest.(check bool) "current does not consult the archive" false
+      (has_field "memory_writer" (search "current" "harbor"))
+  in
+  let prefix, commit =
+    match Log_store.read_tail journal with
+    | Ok (Written { last_at; last = Committed line; _ }) -> String.sub original 0 last_at, line
+    | _ -> Alcotest.fail "expected a supersession as the last line"
+  in
+  set_log prefix;
+  expect_gap ();
+  Sys.remove journal;
+  expect_gap ();
+  (* A different but decodable tail at the same sequence, revision,
+     snapshot digest and byte position. *)
+  let changed = Log.Committed { commit with effects = { commit.effects with removed = [] } } in
+  let row = Masc.Librarian_log_codec.to_json changed |> Yojson.Safe.to_string in
+  let padding = String.length original - String.length prefix - String.length row - 1 in
+  set_log (prefix ^ row ^ String.make padding ' ' ^ "\n");
+  (match Log_store.read_tail journal with
+   | Ok (Written { rows_end; last = Committed { effects = { removed = []; _ }; _ }; _ }) ->
+     Alcotest.(check int) "valid replacement has the same end" (String.length original) rows_end
+   | _ -> Alcotest.fail "replacement must decode");
+  expect_gap ();
+  let start = String.index original '\n' + 1 in
+  set_log (String.sub original start (String.length original - start));
+  expect_gap ();
+  set_log (original ^ "partial final record");
+  Alcotest.(check bool) "an unfinished append is not a committed row" false
+    (has_field "memory_writer" (search "absorbed" "monday"));
+  set_log original;
+  Alcotest.(check bool) "restoring the journal restores a conclusive search" true
+    (has_field "no_match" (search "dropped" "monday"));
   (* Same revision, facts and decoded snapshot. The line names other bytes. *)
   save (bytes ^ " ");
   List.iter (fun scope ->

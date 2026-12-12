@@ -47,7 +47,7 @@ let identity t =
     memory.revision, Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ digest) t.snapshot
 ;;
 
-let finish t =
+let finish ?journal t =
   let same (left, _) (right, _) = Writer.same_interval left right in
   let matches (_, (line : Librarian_log.line)) =
     let revision =
@@ -56,7 +56,18 @@ let finish t =
     Laws.checked (fun (a : Digest.digest) b -> String.equal (a :> string) (b :> string))
       revision (Librarian_log.snapshot_after line) (identity t)
   in
-  Laws.decide same matches t.before (t.sample ())
+  let verdict = Laws.decide same matches t.before (t.sample ()) in
+  match journal with
+  | None -> verdict
+  | Some (scan : Librarian_archive.journal) ->
+    let valid =
+      scan.continuous &&
+      match t.before with
+      | Unchecked _ -> true
+      | Published (interval, line) ->
+        Laws.exact_tail Librarian_store.same_line (Writer.journal_end interval) line scan.live
+    in
+    Laws.with_history verdict valid
 ;;
 
 type sample =
@@ -93,6 +104,9 @@ let fields ({ warning; _ } : assessment) =
   | Some Retired -> unchecked "retired"
   | Some Busy | Some Changed ->
     report "writer_changed" "Memory or its writer changed during this read. Read again before relying on the result." []
+  | Some Journal_mismatch ->
+    report "journal_mismatch"
+      "The scanned journal is incomplete or differs from the writer. Check history before relying on this result." []
   | Some Mismatch ->
     report "snapshot_mismatch" "The snapshot is missing or differs from the journal. Check the store before relying on it." []
   | Some (Stopped stop) ->

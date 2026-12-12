@@ -17,4 +17,6 @@ Extraction Language OCaml.
 Extraction "librarian_observation_laws.ml"
   decide checked
   reconcile
-  admission.
+  admission
+  covers exact_tail with_history
+  may_fold.

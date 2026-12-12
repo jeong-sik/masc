@@ -57,6 +57,12 @@ val memory : t -> Current.t
 (** The last line. What was read, and what the Keeper was doing, are in it. *)
 val tail : t -> Librarian_log.line
 
+(** Byte position just after the held journal row. *)
+val log_end : t -> int
+
+(** Equality of canonical commit records, including cause and effects. *)
+val same_line : Librarian_log.line -> Librarian_log.line -> bool
+
 (** The most recent non-empty [Promote_to_world] batch and its notification
     sequence. On recovery these can be read from a checkpoint. Each promotion
     receipt continues to name its original commit across {!compact_log}. *)

@@ -37,6 +37,7 @@ type t =
 
 let memory t = t.memory
 let tail t = t.tail
+let log_end t = t.log_end
 let last_promotions t = t.last_promotions
 let same (a : Digest.digest) (b : Digest.digest) = String.equal (a :> string) (b :> string)
 
@@ -47,6 +48,8 @@ let named : Log.line -> Digest.digest = function
 ;;
 
 let encoded line = Yojson.Safe.to_string (Librarian_log_codec.to_json line)
+
+let same_line left right = String.equal (encoded left) (encoded right)
 
 module Snapshot_fault = Librarian_snapshot_fault
 
@@ -132,8 +135,7 @@ let reconcile ~path ~at_end ~previous ~observed candidate =
     | Ok Nothing_written -> Empty
     | Ok (Written { rows_end; last; last_at }) -> Synced_row (last_at, rows_end, last)
   in
-  let equal left right = String.equal (encoded left) (encoded right) in
-  match Journal.reconcile equal at_end previous candidate evidence with
+  match Journal.reconcile same_line at_end previous candidate evidence with
   | Committed past -> Ok past
   | Need_boot -> Error Store_unwritable
   | Broken -> Error Log_unreadable

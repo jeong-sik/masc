@@ -44,7 +44,7 @@
     m.askNo, m.askLane, m.rs          asking.ask, asking.lane, asking.removed_since
     m.seen, FileLen                   Idle's seen_length, the turn log's length
     held                              Librarian_memory_lane.lane_held
-    c.gid                             t.last_ask
+    c.gid                             Session.issued in WriterQuestionLaws.v
     msg.no, msg.res                   Ask_ended's ask and result
     v}
 
@@ -297,6 +297,12 @@ type event =
     Stopped   Declaration_changed                held; Stopped
     any       Ask_ended, not the current ask     as it was: a late answer
     v}
+
+    A current callback must be of the issued kind. Reading callbacks
+    echo the issued width. A proposed answer echoes the question ID and
+    comes from a slot of the issued lane, even if only the slot list has
+    since changed. A room or molt question carries the requested trace.
+    A mismatch fails the outstanding ask before planning or writing.
 
     The current reading ask's result:
 

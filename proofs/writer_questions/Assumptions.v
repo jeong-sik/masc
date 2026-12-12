@@ -13,3 +13,12 @@ Print Assumptions rollover.
 Print Assumptions follows_owner.
 Print Assumptions unchanged_fiber.
 Print Assumptions replacement_only.
+Print Assumptions Envelope.ignore_old.
+Print Assumptions Envelope.delivered.
+Print Assumptions Envelope.rejected.
+Print Assumptions Envelope.exact_answer.
+Print Assumptions Envelope.allowed_answer.
+Print Assumptions Envelope.wrong_shape.
+Print Assumptions Envelope.new_slot_not_authorized.
+Print Assumptions Envelope.original_slot_still_authorized.
+Print Assumptions Envelope.stale_answer_after_commit.

@@ -3,6 +3,14 @@ module Nat =
  struct
  end
 
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
 (** val number : int -> int -> int **)
 
 let number limit last =
@@ -31,3 +39,34 @@ let follow same before after =
   | None -> (match after with
              | Some now -> Start now
              | None -> Keep)
+
+module Envelope =
+ struct
+  type ('q, 's) response =
+  | Invalid
+  | No_answer
+  | Answer of 'q * 'q * 's
+
+  (** val verified :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a2 list -> ('a1, 'a2)
+      response -> bool **)
+
+  let verified question slot issued = function
+  | Invalid -> false
+  | No_answer -> true
+  | Answer (asked, echoed, source) ->
+    (&&) (question asked echoed) (existsb (slot source) issued)
+
+  type verdict =
+  | Late
+  | Reject
+  | Deliver
+
+  (** val route :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> (unit -> bool) -> verdict **)
+
+  let route same held returned check =
+    if current same held returned
+    then if check () then Deliver else Reject
+    else Late
+ end

@@ -340,7 +340,11 @@ export class Receiver {
       }
       if (this.parked && document.hidden) return
       const received=seconds()
-      let deadline=sent+(Math.min(air.valid_until,air.until)-air.now)
+      // A sample was produced no later than its arrival. The strongest
+      // observed lower bound on station time survives a lost connection.
+      // An old reply cannot move the clock back or extend the original song.
+      const offset=Math.max(this.clockFloor ?? -Infinity,air.now-received)
+      let deadline=Math.min(sent-air.now,-offset)+Math.min(air.valid_until,air.until)
       if (same && air.valid_until===this.current.valid_until) deadline=Math.min(deadline,this.deadline)
       if (deadline<=received) {
         if (same && !this.parked) this.clear()
@@ -370,7 +374,8 @@ export class Receiver {
         $('sound').textContent='지금 시점부터 재생할 수 있습니다.'
         this.hint('재생을 누르거나 YouTube에서 열어 주세요. 다음 멘트는 자동으로 이어집니다.')
       }
-      this.end=received+(air.until-air.now)-(received-sent)/2
+      this.clockFloor=offset
+      this.end=Math.min(air.until-offset,received+(air.until-air.now)-(received-sent)/2)
       this.length=air.until-air.started
       this.renew(deadline)
       this.current=air
@@ -398,6 +403,8 @@ export class Receiver {
     } catch {
       if (latest() && !this.current) tell('방송 시각을 다시 확인하고 있습니다.')
     } finally {
+      // A stalled tab can deliver the network failure before the timer fires.
+      if (latest() && this.current && !this.valid()) this.expire()
       if (latest()) this.timer=setTimeout(()=>this.poll(gen),ms)
     }
   }
@@ -594,6 +601,10 @@ export class Receiver {
           },
           onStateChange:e=>{
             if (n!==this.sequence) return
+            // A listener pause is meaningful even if an expiry timer is late.
+            // Ignore pauses requested by the receiver itself.
+            if (e.data===YT.PlayerState.PAUSED && this.visible && !document.hidden
+                && !this.parked && !this.awaitingClock && !this.returning) this.pausedCue=air.id
             if (e.data===YT.PlayerState.PLAYING && !this.active(n)) {
               if (document.hidden && this.valid()) this.hideSong(e.target)
               else e.target.pauseVideo()
@@ -619,7 +630,6 @@ export class Receiver {
               $('sound').textContent='재생이 멈췄습니다.'
               $('direct').hidden=true
               $('hear').hidden=false
-              if (this.visible && !this.awaitingClock && !this.returning) this.pausedCue=air.id
               this.pausedAt=videoId(e.target)===song.video ? playbackTime(e.target) : null
               this.hint('재생을 멈췄습니다. 방송은 계속 진행됩니다.')
             } else if (e.data===YT.PlayerState.ENDED) {

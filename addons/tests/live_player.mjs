@@ -498,6 +498,50 @@ test('a poll sent before expiry cannot resume the frame when the browser delays 
   assert.deepEqual(s.seeks,[[58,false]])
 })
 
+test('a stale clock fetched near the end cannot revive a parked song or move its end',async()=>{
+  const {s,player}=await playingSong()
+  s.receiver.access=async()=>{ throw new Error('offline') }
+  assert.equal(s.receiver.expiry.at,55)
+  s.fire(s.receiver.expiry)
+  await new Promise(setImmediate)
+  assert.equal(player.getPlayerState(),2)
+  s.receiver.access=async()=>({...s.air,now:56,valid_until:66})
+  await s.tick(179)
+  s.intersect(1)
+  assert.deepEqual(s.plays,[[45,false]])
+  assert.deepEqual(s.seeks,[])
+  assert.equal(s.receiver.valid(),false)
+  assert.equal(s.receiver.expiry.at,180)
+  s.receiver.access=()=>new Promise(()=>{})
+  s.fire(s.receiver.expiry)
+  assert.ok(player.destroyed)
+})
+
+test('a failed poll silences the song when its deadline passed before the timer ran',async()=>{
+  const {s,player}=await playingSong()
+  let fail
+  s.receiver.access=()=>new Promise((_,reject)=>{ fail=reject })
+  const pending=s.tick(54)
+  assert.equal(player.getPlayerState(),1)
+  s.advance(57)
+  fail(new Error('offline'))
+  await pending
+  assert.equal(s.receiver.valid(),false)
+  assert.ok(player.destroyed || player.getPlayerState()!==1)
+})
+
+test('a direct pause after expiry but before the timer runs survives same-song renewal',async()=>{
+  const {s,player}=await playingSong()
+  s.advance(55.5)
+  player.userPause()
+  await s.tick(56)
+  assert.equal(s.receiver.valid(),true)
+  s.ready()
+  s.intersect(1)
+  assert.deepEqual(s.plays,[[45,false]])
+  assert.deepEqual(s.seeks,[])
+})
+
 test('the original end destroys a parked frame even if the next clock hangs',async()=>{
   const {s,player}=await playingSong()
   const pending=[]

@@ -21,6 +21,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { isImeComposing, isUnmodifiedKeyDown } from '../../lib/keyboard'
+import { positionPopover } from './position-popover'
 
 export interface PopoverMenuItem {
   readonly id: string
@@ -46,9 +47,13 @@ export interface PopoverMenuProps {
   readonly triggerClassName?: string
   readonly triggerTestId?: string
   readonly triggerTitle?: string
+  readonly triggerData?: Readonly<Record<`data-${string}`, string | undefined>>
+  readonly triggerPressed?: boolean
+  readonly triggerDisabled?: boolean
   readonly popoverClassName?: string
   readonly popoverTestId?: string
   readonly align?: 'left' | 'right'
+  readonly fitViewport?: boolean
   readonly ariaLabel: string
   readonly role?: 'menu' | 'dialog'
   readonly items?: readonly PopoverMenuItem[]
@@ -102,6 +107,11 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
     triggerRef.current?.focus?.()
   }
 
+  useLayoutEffect(() => {
+    if (!isOpen || !props.fitViewport || !triggerRef.current || !popoverRef.current) return
+    return positionPopover(triggerRef.current, popoverRef.current, align)
+  }, [isOpen, props.fitViewport, align])
+
   // React commits the popup after the button's native click (including
   // Enter, Space and assistive activation). Programmatic opens don't take focus.
   useLayoutEffect(() => {
@@ -147,6 +157,7 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
   }, [isOpen])
 
   const onTriggerKeyDown = (event: ReactKeyboardEvent) => {
+    if (props.triggerDisabled) return
     if (event.key === 'Enter' && event.repeat && !isImeComposing(event)) {
       event.preventDefault()
       return
@@ -221,9 +232,9 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
     items[prevIdx]?.focus?.()
   }
 
-  const renderedChildren = typeof props.children === 'function'
+  const renderedChildren = isOpen && (typeof props.children === 'function'
     ? props.children({ close: closeAndRestoreFocus })
-    : props.children
+    : props.children)
 
   return html`
     <div className="pm-wrap" ref=${wrapRef}
@@ -238,10 +249,13 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
       }}
     >
       <button
+        ...${props.triggerData}
         ref=${triggerRef}
         type="button"
         className=${`pm-trigger ${props.triggerClassName ?? 'btn-ghost'}`.trim()}
         aria-haspopup=${menuRole === 'dialog' ? 'dialog' : 'menu'}
+        aria-pressed=${props.triggerPressed}
+        disabled=${props.triggerDisabled}
         aria-expanded=${isOpen ? 'true' : 'false'}
         aria-controls=${isOpen ? popoverId : undefined}
         aria-label=${props.ariaLabel}
@@ -266,8 +280,18 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
           tabIndex=${-1}
           aria-label=${props.ariaLabel}
           data-align=${align}
+          data-viewport=${props.fitViewport}
           data-testid=${props.popoverTestId}
           onKeyDown=${onPopoverKeyDown}
+          onFocus=${(event: FocusEvent<HTMLDivElement>) => {
+            // Give a scrolling menu one keyboard stop. The rest of the items
+            // are reached with the arrow keys, including after a pointer click.
+            const item = event.target
+            if (menuRole !== 'menu' || !item.matches(MENU_ITEM_SELECTOR)) return
+            for (const other of event.currentTarget.querySelectorAll<HTMLElement>(MENU_ITEM_SELECTOR)) {
+              other.tabIndex = other === item ? 0 : -1
+            }
+          }}
         >
           ${props.items?.map((item) => {
             const isRadio = item.active !== undefined

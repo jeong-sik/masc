@@ -927,9 +927,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const workerName = browser?.connections?.length === 1 ? browser.connections[0]?.space?.name : undefined
   const masterPane = html`
-    <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
-      <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
-        <h3>Add-on 랙 · 모듈 ${modules.length}</h3>
+    <div className="rack-list">
+      <div className="wka-h">
+        <h2>모듈 (${modules.length})</h2>
         <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
           ${canAdminAddons && html`
             <button
@@ -958,10 +958,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
           </div>`}
       `}
 
-      <div role="group" aria-label="보기" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-        <button type="button" className="btn-ghost" aria-pressed=${!showPast} onClick=${() => setShowPast(false)}>랙</button>
-        <button type="button" className="btn-ghost" aria-pressed=${showPast} onClick=${() => setShowPast(true)}>지난 기록 (${past.length})</button>
-      </div>
+      ${(showPast || past.length > 0) && html`
+        <div role="group" aria-label="보기" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+          <button type="button" className="btn-ghost" aria-pressed=${!showPast} onClick=${() => setShowPast(false)}>현재</button>
+          <button type="button" className="btn-ghost" aria-pressed=${showPast} onClick=${() => setShowPast(true)}>지난 기록 (${past.length})</button>
+        </div>
+      `}
 
       ${subscriptionsObs.kind === 'failed' && html`
         <div className="dtable-absent" role="status" data-testid="addon-subscriptions-unread">Keeper 구독을 읽지 못했습니다: ${subscriptionsObs.error.message}</div>
@@ -971,7 +973,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         ? html`<div className="ap-error" role="alert">Add-on 조회 실패: ${addonsObs.error.message}</div>`
         : !showPast
           ? rack === null
-            ? html`<div className="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '선언된 Add-on 이 없습니다.'}</div>`
+            ? html`<div className="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '선언된 Add-on이 없습니다.'}</div>`
             : html`<${AddonRackView} rack=${rack} configuration=${configuration} subscriptions=${subscriptions}
                 subscriptionsReadAt=${subscriptionsObs.kind === 'value' ? subscriptionsObs.updatedAt : null}
                 subscriptionEditing=${subscriptionEditing}
@@ -1044,7 +1046,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${canAdminAddons && createDraft !== null && html`
         <div className="wka-card" data-testid="addon-create-declaration-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <div className="wka-h">
-            <h3>새 선언 만들기</h3>
+            <h2>새 선언 만들기</h2>
             <button type="button" className="btn-ghost" disabled=${createBusy} onClick=${closeCreateDeclaration}>취소</button>
           </div>
           <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--sp-2)', fontSize: 'var(--fs-12)' }}>
@@ -1261,7 +1263,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${catalog && html`
         <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <div className="wka-h">
-            <h3>설치된 패키지 (${readyPackages.length})</h3>
+            <h2>설치된 패키지 (${readyPackages.length})</h2>
             <button type="button" className="btn-ghost" onClick=${closeCatalog}>닫기</button>
           </div>
           <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
@@ -1443,7 +1445,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${!rackError && selectedInstance && html`
         <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', background: 'var(--bg-2)' }}>
           <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
-            <h3>${workerName ? `${workerName} 워커 제어` : `${selectedInstance.title} 제어`}</h3>
+            <h2>${workerName ? `${workerName} 워커 제어` : `${selectedInstance.title} 제어`}</h2>
             <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
               ${musicStudioAddress !== undefined && html`
                 <button type="button" className="btn-primary" onClick=${() => props.onNavigate(musicStudioPath(musicStudioAddress))}>Music Studio 열기</button>
@@ -1481,7 +1483,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 onSubmit=${(action: Record<string, unknown>) => void handleInvokeAction(selectedInstance, action)}
                 onInvalid=${(message: string) => setBanner({ kind: 'err', text: `액션 입력 오류: ${message}` })}
               />`
-            : browser === null && html`<div className="dtable-absent">${selectedAttached ? '이 instance 는 action 을 광고하지 않습니다.' : '지난 기록에는 action 을 보낼 수 없습니다.'}</div>`}
+            : browser === null && html`<div className="dtable-absent">${selectedAttached ? '사용할 수 있는 작업이 없습니다.' : '지난 기록에서는 작업을 실행할 수 없습니다.'}</div>`}
 
           ${(selectedInstance.host_requests?.waiting?.length ?? 0) > 0 && html`
             <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>
@@ -1505,7 +1507,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${asksObs.kind === 'value' && scopedAsks.visible.length > 0 && html`
         <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
           <div className="wka-h">
-            <h3>열린 Add-on 질문 (${scopedAsks.visible.length})</h3>
+            <h2>열린 Add-on 질문 (${scopedAsks.visible.length})</h2>
           </div>
           ${scopedAsks.visible.map((ask, askIndex) => html`
             <div key=${ask.ask_id} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
@@ -1570,7 +1572,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${showMachineStreamCard && html`
         <section className="wka-card" aria-label="Machine 스트림" tabIndex=${-1} ref=${spectatorPanel}>
           <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
-            <h3>Machine 스트림</h3>
+            <h2>Machine 스트림</h2>
             <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
               <div role="group" aria-label="출력 소스" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
                 ${scopedMachineSources.map((source) => html`
@@ -1595,12 +1597,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   return html`
     <div className="ov ov--split" data-testid="runtime-addons-tab">
-      <header className="ov-head" style=${{ flexShrink: 0 }}>
-        <div>
-          <span className="ov-eyebrow">1 LANES · ADD-ONS</span>
-          <h1>Lane Add-on 랙</h1>
-        </div>
-      </header>
+      <h1 className="sr-only">Add-ons</h1>
 
       ${rackError && html`
         <div role="alert" className="ap-error wka-h">
@@ -1621,15 +1618,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${!canUseAddons
         ? html`
             <div className="wka-card" data-testid="addons-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-              Add-on 및 Browser Lane 제어는 워크스페이스 접근 권한이 있는 구성원(Admin/Worker) 세션에서만 사용할 수 있습니다.
+              Add-on과 Browser Lane을 제어하려면 Admin 또는 Worker 권한이 필요합니다.
             </div>
           `
         : html`
             <div style=${{ flex: '1 1 0%', minHeight: 0 }}>
               <${MasterDetail}
                 splitId="runtime-addons-rack"
-                masterLabel="Add-on 랙"
-                detailLabel="Add-on 상세"
+                masterLabel="목록"
+                detailLabel="상세"
                 defaultMasterWidth=${560}
                 maxMasterWidth=${1100}
                 selectionKey=${selectedModule?.id ?? selectedInstance?.instance_id ?? WHOLE_RACK_KEY}

@@ -388,7 +388,6 @@ describe('Add-ons browser connections', () => {
   ])('does not probe shared connections for an ineligible worker %j', async (hidden) => {
     rack = { configuration: null, instances: [hidden], rows: [], coverage: [] }
     open('browser-ego')
-    await screen.findByRole('button', { name: /지난 기록/ })
     await vi.waitFor(() => expect(document.querySelector('[data-instance-id="hidden"]')).toBeTruthy())
     expect(count(clientsPath)).toBe(0)
   })

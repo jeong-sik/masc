@@ -46,16 +46,15 @@
 .ln-view-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 10px;
+  gap: var(--sp-2);
+  min-height: var(--btn-h);
+  padding-inline: var(--sp-2);
   border: 1px solid transparent;
   border-radius: var(--radius-xs);
   background: transparent;
   color: var(--fg-3);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font-size: var(--fs-12);
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -70,19 +69,27 @@
   color: var(--brass-fg);
 }
 
-.ln-view-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--brass-1);
-  box-shadow: 0 0 6px color-mix(in oklch, var(--brass-1) 70%, transparent);
+.ln-cable {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 18px;
+  height: 0;
+  border-top: 1px dashed currentColor;
 }
 
-/* The line under the view switch that says what the open view is for. */
-.ln-view-role {
-  margin: 0;
-  font-size: var(--fs-12);
-  color: var(--fg-2);
+.ln-cable::before,
+.ln-cable::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: var(--bg-1);
+}
+
+.ap-shell[data-mobile="true"] .ln-view-btn {
+  min-height: 44px;
 }
 
 .ln-hero-actions {

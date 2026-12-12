@@ -95,15 +95,9 @@
   --lh-pop-fg-soft: var(--fg-2, var(--pb-ink-soft, #c7cbd3));
   --lh-pop-muted: var(--fg-3, var(--pb-muted, #8a8f98));
 
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 45;
-  width: 340px;
-  max-width: min(340px, calc(100vw - 32px));
-  max-height: min(460px, calc(100vh - 120px));
-  overflow-y: auto;
-  padding: 10px 11px;
+  --pm-preferred-width: 340px;
+  --pm-preferred-height: 460px;
+  padding: var(--sp-3);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -125,7 +119,7 @@
   --lh-pop-line-strong: oklch(0 0 0 / 0.16);
   --lh-pop-fg: #18181b;
   --lh-pop-fg-soft: #3f3f46;
-  --lh-pop-muted: #71717a;
+  --lh-pop-muted: #54545d;
   box-shadow: 0 12px 30px oklch(0 0 0 / 0.14);
 }
 

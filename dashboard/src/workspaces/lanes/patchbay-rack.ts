@@ -11,6 +11,9 @@
  * - 1-step Preset Keeper Role Assignment Sheet (`saveKeeperGroup -> setKeeperGroup -> savePatch`).
  */
 
+import { PopoverMenu, type PopoverMenuControls } from '../../components/primitives/popover-menu'
+import { isDismissEscape } from '../../lib/keyboard'
+import { ShellIcon } from '../../shell/icons'
 import { markViewSynced } from '../../core/observer'
 import { html } from '../../lib/html'
 import {
@@ -455,7 +458,7 @@ function mergeUnique(base: readonly string[], extra: readonly string[]): readonl
 }
 
 function defaultPortsForTool(tool: PatchbayToolPort): readonly string[] {
-  const wanted = ['called', 'succeeded', 'failed']
+  const wanted = ['succeeded', 'failed']
   const available = tool.outPorts
     .map(normalizeOutPortSuffix)
     .filter((p) => p.length > 0 && p !== 'all')
@@ -474,7 +477,7 @@ function mergeWiredTools(
       byName.set(out.owner.name, {
         toolName: out.owner.name,
         category: 'wired',
-        outPorts: ['called', 'succeeded', 'failed'],
+        outPorts: ['succeeded', 'failed'],
       })
     }
   }
@@ -781,6 +784,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [pendingMove, setPendingMove] = useState<PendingMove | null>(null)
   const [openPopover, setOpenPopover] = useState<OpenPopover>(null)
+  const popoverProps = (name: NonNullable<OpenPopover>) => ({
+    fitViewport: true,
+    open: openPopover === name,
+    onOpenChange: (open: boolean) =>
+      setOpenPopover((prev) => open ? name : prev === name ? null : prev),
+    triggerIcon: name === 'head' ? undefined : html`<${ShellIcon} name="chevron" size=${12} />`,
+  })
   const [aiGenerating, setAiGenerating] = useState(false)
   const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
   const [aiStatusNote, setAiStatusNote] = useState<string | null>(null)
@@ -1133,11 +1143,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // A key something nearer the reader already handled, such as the module card's Esc, is not the rack's.
-      if (event.defaultPrevented) return
-      if (event.key !== 'Escape') return
-      if (openPopover !== null) {
-        setOpenPopover(null)
-      } else if (presetSheetOpen && !saving) {
+      if (!isDismissEscape(event) || openPopover !== null) return
+      if (presetSheetOpen && !saving) {
         setPresetSheetOpen(false)
         setPresetSheetError(null)
       } else if (armedOutJack !== null) {
@@ -1727,7 +1734,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const handleStartWalkthrough = (track: WalkthroughTrack) => {
     if (keepFormBeforeMove()) return
-    setOpenPopover(null)
     if (activeWalkthroughId === track.id) {
       exitWalkthrough()
       return
@@ -1842,14 +1848,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
    *  about first, as before any other new patch. */
   const handleOpenTemplate = (template: PatchbayTemplate) => {
     if (keepFormBeforeMove()) return
-    setOpenPopover(null)
     if (askBeforeReplacing({ kind: 'template', template })) return
     openTemplate(template, [])
   }
 
   const handleTogglePreset = (preset: PatchbayPreset) => {
     if (keepFormBeforeMove()) return
-    setOpenPopover(null)
     if (activePresetId === preset.id) {
       exitPresetPreview()
       return
@@ -2553,7 +2557,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   const handleAddUtility = (kind: PatchbayControlKind) => {
-    setOpenPopover(null)
     if (shapeLocked || draft === null) return
     const prefix = kind === 'JOIN' ? 'join' : kind === 'GATE' ? 'gate' : 'switch'
     const id = nextUniqueSlug(prefix, draft.utilities.map((u) => u.id))
@@ -3296,7 +3299,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               </button>
             `}
           </div>
-          <h3 className="pb-strip-title">${DOMAIN_CARD_TITLE}</h3>
+          <h2 className="pb-strip-title">${DOMAIN_CARD_TITLE}</h2>
           ${!viewing && goalOptions.length > 1 && html`
             <label>목표 신호원
               <select
@@ -3335,7 +3338,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     return html`
       <article key=${address} className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
         data-unused=${unusedCard([address])} data-dimmed=${stripDimmed([address]) ? 'true' : 'false'}>
-        <div className="pb-strip-body"><span className="pb-kicker">Fusion</span><h3 className="pb-strip-title">${id}</h3></div>
+        <div className="pb-strip-body"><span className="pb-kicker">Fusion</span><h2 className="pb-strip-title">${id}</h2></div>
         ${renderJackBay('top', `Fusion ${id}`, [input], out)}
       </article>`
   }
@@ -3349,7 +3352,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     return html`
       <article key=${address} className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
         data-unused=${unusedCard([address])} data-dimmed=${stripDimmed([address]) ? 'true' : 'false'}>
-        <div className="pb-strip-body"><span className="pb-kicker">예약</span><h3 className="pb-strip-title">${id}</h3></div>
+        <div className="pb-strip-body"><span className="pb-kicker">예약</span><h2 className="pb-strip-title">${id}</h2></div>
         ${renderJackBay('top', `예약 ${id}`, [], outputs)}
       </article>`
   }
@@ -3422,7 +3425,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             </button>
           `}
         </div>
-        <h3 className="pb-strip-title">${addon.installationId}</h3>
+        <h2 className="pb-strip-title">${addon.installationId}</h2>
         <p className="pb-strip-sub">${addon.runId}</p>
         ${inputActions.length > 0 && !props.isAdmin && html`
           <span className="pb-subtle-note">액션 연결은 운영자 전용</span>
@@ -3457,6 +3460,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
       const shortName = formatToolShortName(tool.toolName)
       for (const port of mergeUnique(defaultPortsForTool(tool), wiredOutPortsFor(key, cables))) {
         const jack = `${key}.out.${port}`
+        // A declared "called" port has no producer today. Keep saved cables
+        // inspectable, and accept an explicit server capability in the future.
+        if (port === 'called' && !wiredJacks.has(jack) && producedByJack.get(jack) !== true) continue
         allPorts.push({
           jack,
           owner: shortName,
@@ -3498,7 +3504,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               </button>
             `}
           </div>
-          <h3 className="pb-strip-title">${TOOLS_CARD_TITLE}</h3>
+          <h2 className="pb-strip-title">${TOOLS_CARD_TITLE}</h2>
           <p className="pb-strip-sub" title="출력 전용 탭아웃: Keeper에게 특정 도구 사용을 강제하지 않고 실행 결과 신호만 선택 감지합니다">
             ${wiredToolCount > 0
               ? `이벤트 감지 ${wiredToolCount} / ${allTools.length}개 · 도구 선택은 Keeper 자율`
@@ -3623,7 +3629,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             </div>
           </div>
 
-          <h3 className="pb-strip-title">${title}</h3>
+          <h2 className="pb-strip-title">${title}</h2>
 
           ${util.kind === 'JOIN' && html`
             <div className="pb-join-readout" data-testid=${`pb-join-meter-${util.id}`}>
@@ -3914,7 +3920,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             </div>
           </div>
 
-          <h3 className="pb-strip-title">${titleText}</h3>
+          <h2 className="pb-strip-title">${titleText}</h2>
           ${duty && html`
             <p className="pb-strip-sub pb-role-sub" title=${group.instructions || duty}>${duty}</p>
           `}
@@ -4042,7 +4048,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               </button>
             `}
           </div>
-          <h3 className="pb-strip-title">${KEEPERS_CARD_TITLE}</h3>
+          <h2 className="pb-strip-title">${KEEPERS_CARD_TITLE}</h2>
           <p className="pb-strip-sub">${viewing ? `이 패치가 부르는 ${directKeepers.filter((k) => k.wired).length}명` : `${directKeepers.length}명 등록`}</p>
           ${wiredShelfKeepers.length > 0 && html`
             <div className="pb-member-list" aria-label="이 패치가 부르는 개인 Keeper">
@@ -4814,80 +4820,75 @@ export function PatchbayRack(props: PatchbayRackProps) {
       <header className="pb-header" data-testid="patchbay-efficiency-strip">
         <div className="pb-header-state" role="group" aria-label="상태" data-testid="pb-bar-state">
           <div className="pb-header-line">
-            <span className="pb-tool-label" aria-hidden="true">상태</span>
             ${draft !== null && patchIdentity !== null && html`
               <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
-                <button
-                  type="button"
-                  className="pb-lane-head"
-                  data-testid="pb-lane-head-btn"
-                  data-archetype=${patchIdentity.archetype ?? undefined}
-                  aria-haspopup="dialog"
-                  aria-expanded=${openPopover === 'head'}
-                  aria-label="패치 종류 · 대표 헤드 설정"
-                  title=${`${patchIdentity.archetype !== null ? LANE_ARCHETYPE_META[patchIdentity.archetype].label : '종류 고르지 않음'} (클릭하여 변경)`}
-                  onClick=${() => setOpenPopover((p) => (p === 'head' ? null : 'head'))}
-                >
-                  <${LaneHeadTile}
-                    archetype=${patchIdentity.archetype}
-                    topic=${patchIdentity.topic}
-                    theme=${patchIdentity.autoTheme}
-                    seed=${`${draft.id}::${draft.name}`}
-                    cover=${patchIdentity.cover ?? patchIdentity.autoTheme}
-                    autoMode=${patchIdentity.cover === null ? 'curated' : (isPosterCoverSlug(patchIdentity.cover) ? 'poster' : 'pinned')}
-                    size="pb-flagship"
-                    live=${patchStatus !== null && patchStatus.enabled && patchStatus.flowingCount > 0}
-                    tone=${patchStatus !== null && patchStatus.blockedCount > 0 ? 'warn' : 'idle'}
-                    alt=""
-                  />
-                  ${(patchIdentity.archetype !== null || isHeadManualOverride) && html`
-                    <span className="pb-lane-head-meta">
-                      ${patchIdentity.archetype !== null && html`
-                        <span className="pb-lane-head-arch" data-archetype=${patchIdentity.archetype}>
-                          ${LANE_ARCHETYPE_META[patchIdentity.archetype].label}
-                        </span>
-                      `}
-                      ${isHeadManualOverride && html`<span className="pb-lane-head-manual">수동</span>`}
-                    </span>
+                <${PopoverMenu}
+                  ...${popoverProps('head')}
+                  triggerClassName="pb-lane-head"
+                  triggerTestId="pb-lane-head-btn"
+                  popoverClassName="lh-popover"
+                  popoverTestId="pb-lane-head-popover"
+                  role="dialog"
+                  ariaLabel="패치 종류 · 대표 헤드 설정"
+                  triggerTitle=${patchIdentity.archetype !== null ? LANE_ARCHETYPE_META[patchIdentity.archetype].label : '패치 종류 선택'}
+                  triggerData=${{ 'data-archetype': patchIdentity.archetype ?? undefined }}
+                  triggerLabel=${html`
+                    <${LaneHeadTile}
+                      archetype=${patchIdentity.archetype}
+                      topic=${patchIdentity.topic}
+                      theme=${patchIdentity.autoTheme}
+                      seed=${`${draft.id}::${draft.name}`}
+                      cover=${patchIdentity.cover ?? patchIdentity.autoTheme}
+                      autoMode=${patchIdentity.cover === null ? 'curated' : (isPosterCoverSlug(patchIdentity.cover) ? 'poster' : 'pinned')}
+                      size="pb-flagship"
+                      live=${patchStatus !== null && patchStatus.enabled && patchStatus.flowingCount > 0}
+                      tone=${patchStatus !== null && patchStatus.blockedCount > 0 ? 'warn' : 'idle'}
+                      alt=""
+                    />
+                    ${(patchIdentity.archetype !== null || isHeadManualOverride) && html`
+                      <span className="pb-lane-head-meta">
+                        ${patchIdentity.archetype !== null && html`
+                          <span className="pb-lane-head-arch" data-archetype=${patchIdentity.archetype}>
+                            ${LANE_ARCHETYPE_META[patchIdentity.archetype].label}
+                          </span>
+                        `}
+                        ${isHeadManualOverride && html`<span className="pb-lane-head-manual">수동</span>`}
+                      </span>
+                    `}
                   `}
-                </button>
-                ${openPopover === 'head' && html`
-                  <${LaneHeadPopover}
-                    testId="pb-lane-head-popover"
-                    currentArchetype=${patchIdentity.archetype}
-                    currentCover=${patchIdentity.cover}
-                    autoTheme=${patchIdentity.autoTheme}
-                    topic=${patchIdentity.topic}
-                    seed=${`${draft.id}::${draft.name}`}
-                    hasOverride=${patchIdentity.hasOverride}
-                    disabled=${isReadOnly}
-                    isAdmin=${props.isAdmin}
-                    aiCoverAvailable=${Boolean(snapshot?.aiCoverAvailable)}
-                    aiQuotaExhausted=${aiQuotaExhausted || isAiCoverQuotaExhausted()}
-                    aiGenerating=${aiGenerating}
-                    aiStatusNote=${inWalkthrough ? WALKTHROUGH_AI_COVER_NOTE : aiStatusNote}
-                    onGenerateAiCover=${transport.generateLaneCover !== undefined && !inWalkthrough
-                      ? () => { void handleGeneratePatchAiCover() }
-                      : undefined}
-                    onSelectArchetype=${(nextArch: LaneArchetype | null) =>
-                      mutateDraft((prev) => ({ ...prev, archetype: nextArch }))}
-                    onSelectCover=${(nextCover: string | null) =>
-                      mutateDraft((prev) => ({ ...prev, cover: nextCover }))}
-                    onResetAuto=${() =>
-                      mutateDraft((prev) => ({ ...prev, archetype: null, cover: null }))}
-                    onClose=${() => setOpenPopover(null)}
-                  />
-                `}
+                >
+                  ${({ close }: PopoverMenuControls) => html`
+                    <${LaneHeadPopover}
+                      testId="pb-lane-head-popover"
+                      currentArchetype=${patchIdentity.archetype}
+                      currentCover=${patchIdentity.cover}
+                      autoTheme=${patchIdentity.autoTheme}
+                      topic=${patchIdentity.topic}
+                      seed=${`${draft.id}::${draft.name}`}
+                      hasOverride=${patchIdentity.hasOverride}
+                      disabled=${isReadOnly}
+                      isAdmin=${props.isAdmin}
+                      aiCoverAvailable=${Boolean(snapshot?.aiCoverAvailable)}
+                      aiQuotaExhausted=${aiQuotaExhausted || isAiCoverQuotaExhausted()}
+                      aiGenerating=${aiGenerating}
+                      aiStatusNote=${inWalkthrough ? WALKTHROUGH_AI_COVER_NOTE : aiStatusNote}
+                      onGenerateAiCover=${transport.generateLaneCover !== undefined && !inWalkthrough
+                        ? () => { void handleGeneratePatchAiCover() }
+                        : undefined}
+                      onSelectArchetype=${(nextArch: LaneArchetype | null) =>
+                        mutateDraft((prev) => ({ ...prev, archetype: nextArch }))}
+                      onSelectCover=${(nextCover: string | null) =>
+                        mutateDraft((prev) => ({ ...prev, cover: nextCover }))}
+                      onResetAuto=${() =>
+                        mutateDraft((prev) => ({ ...prev, archetype: null, cover: null }))}
+                      onClose=${close}
+                    />
+                  `}
+                <//>
               </div>
             `}
 
             <div className="pb-select-wrap">
-              <span
-                className="pb-dot"
-                data-state=${draft?.enabled ? 'idle' : 'off'}
-                title=${draft?.enabled ? '켜짐' : '꺼짐'}
-                aria-hidden="true"
-              ></span>
               <select
                 className="pb-select"
                 data-testid="patchbay-patch-select"
@@ -4922,21 +4923,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
             </div>
             ${newPatchControl}
 
-            ${draft !== null && html`
-              <button
-                type="button"
-                className="pb-btn"
-                data-testid="patchbay-toggle-enabled"
-                data-active=${draft.enabled ? 'true' : 'false'}
-                disabled=${isReadOnly || saving}
-                title=${draft.enabled
-                  ? '패치를 끕니다. 저장하면 이 패치의 연결이 신호를 보내지 않습니다.'
-                  : '패치를 켭니다. 저장하면 이 패치의 연결이 신호를 보내기 시작합니다.'}
-                onClick=${() => mutateDraft((p) => ({ ...p, enabled: !p.enabled }))}
-              >
-                ${draft.enabled ? '끄기' : '켜기'}
-              </button>
-            `}
             ${patchStatus !== null && html`
               <p
                 className="pb-status-line"
@@ -4944,9 +4930,22 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 data-blocked=${patchStatus.blockedCount > 0 ? 'true' : 'false'}
                 title=${patchStatusSentence(patchStatus)}
               >
-                <span className="pb-power-state" data-testid="patchbay-power-state" data-on=${patchStatus.enabled ? 'true' : 'false'}>
-                  ${patchStatus.power}
-                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked=${patchStatus.enabled}
+                  aria-label="패치 활성화"
+                  aria-description="저장하면 적용됩니다."
+                  className="pb-btn pb-power-switch"
+                  data-testid="patchbay-toggle-enabled"
+                  data-active=${patchStatus.enabled ? 'true' : 'false'}
+                  disabled=${isReadOnly || saving}
+                  title="활성화 상태는 저장하면 적용됩니다."
+                  onClick=${() => mutateDraft((p) => ({ ...p, enabled: !p.enabled }))}
+                >
+                  <span className="pb-power-track" aria-hidden="true"></span>
+                  <span data-testid="patchbay-power-state">${patchStatus.power}</span>
+                </button>
                 <span className="pb-status-rest">${`${PATCH_STATUS_SEPARATOR}${patchStatusTail(patchStatus)}`}</span>
                 ${deliveries?.length === 0 && html`<span className="pb-status-rest"> · 전달 대기 없음</span>`}
               </p>
@@ -4968,7 +4967,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
         </div>
         <div className="pb-header-tools">
           <div className="pb-tool-group" role="group" aria-label="설정" data-testid="pb-group-settings">
-            <span className="pb-tool-label" aria-hidden="true">설정</span>
             ${draft !== null && html`
               <button
                 type="button"
@@ -4987,42 +4985,42 @@ export function PatchbayRack(props: PatchbayRackProps) {
               </button>
             `}
             <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
-              <button
-                type="button"
-                className="pb-btn"
-                data-testid="pb-preset-menu-btn"
-                disabled=${saving}
-                aria-expanded=${openPopover === 'preset'}
-                aria-pressed=${activePreset !== null}
-                onClick=${() => setOpenPopover((p) => (p === 'preset' ? null : 'preset'))}
+              <${PopoverMenu}
+                ...${popoverProps('preset')}
+                triggerClassName="pb-btn"
+                triggerDisabled=${saving}
+                triggerTestId="pb-preset-menu-btn"
+                popoverClassName="pb-popover pb-popover--presets"
+                popoverTestId="pb-preset-deck"
+                triggerLabel="프리셋"
+                ariaLabel="프리셋"
+                triggerPressed=${activePreset !== null}
               >
-                프리셋 ▾
-              </button>
-              ${openPopover === 'preset' && html`
-                <div className="pb-popover pb-popover--presets" data-testid="pb-preset-deck" role="menu" aria-label="프리셋">
+                ${({ close }: PopoverMenuControls) => html`
                   ${snapshot === null && html`<p role="status">${loadError ?? '서버 템플릿을 불러오는 중입니다.'}</p>`}
                   ${snapshot !== null && serverTemplates.length === 0 && html`<p data-testid="pb-presets-empty">이 서버가 제공하는 템플릿이 없습니다.</p>`}
                   ${snapshot?.refusedTemplates.map((file) => html`<p key=${file.idOrFile} role="alert">${file.idOrFile}: ${file.detail}</p>`)}
                   ${otherTemplates.length > 0 && html`
                     <div className="pb-preset-cat" data-testid="pb-template-list">
-                      <div className="pb-preset-cat-head">서버 템플릿 · 꺼진 초안으로 열려요</div>
+                      <div className="pb-preset-cat-head">서버 템플릿 · 꺼진 초안</div>
                       ${otherTemplates.map((template) => html`
                         <button
                           key=${template.templateId}
                           type="button"
                           role="menuitem"
+                          tabIndex=${-1}
                           className="pb-pop-item pb-pop-item--preset"
                           data-testid=${`pb-template-${template.templateId}`}
                           disabled=${!props.canWrite || saving}
                           title=${props.canWrite ? undefined : '템플릿을 열려면 쓰기 권한이 필요합니다'}
-                          onClick=${() => handleOpenTemplate(template)}
+                          onClick=${() => { close(); handleOpenTemplate(template) }}
                         >
                           <span className="pb-pop-preset-copy">
                             <span className="pb-pop-title-row">
                               <span className="pb-pop-title">${template.patch.name || template.templateId}</span>
                               <span className="pb-pop-badge pb-pop-badge--count">${template.patch.cables.length}선</span>
                             </span>
-                            <span className="pb-pop-desc">${template.patch.description}</span>
+                            <span className="pb-pop-desc" title=${template.patch.description}>${template.patch.description.split(/(?<=[.!?。])\s+/, 1)[0]}</span>
                           </span>
                         </button>
                       `)}
@@ -5041,10 +5039,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
                               key=${preset.id}
                               type="button"
                               role="menuitem"
+                              tabIndex=${-1}
                               className="pb-pop-item pb-pop-item--preset"
                               data-testid=${`pb-preset-${preset.id}`}
                               data-selected=${activePresetId === preset.id ? 'true' : 'false'}
-                              onClick=${() => handleTogglePreset(preset)}
+                              onClick=${() => { close(); handleTogglePreset(preset) }}
                             >
                               <${LaneHeadTile}
                                 archetype=${preset.archetype}
@@ -5070,8 +5069,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       </div>
                     `
                   })}
-                </div>
-              `}
+                `}
+              <//>
             </div>
 
             ${draft !== null && html`
@@ -5086,29 +5085,29 @@ export function PatchbayRack(props: PatchbayRackProps) {
               </button>
             `}
             <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
-              <button
-                type="button"
-                className="pb-btn"
-                data-testid="pb-walkthrough-menu-btn"
-                disabled=${saving}
-                aria-expanded=${openPopover === 'walkthrough'}
-                aria-pressed=${inWalkthrough}
-                onClick=${() => setOpenPopover((p) => (p === 'walkthrough' ? null : 'walkthrough'))}
+              <${PopoverMenu}
+                ...${popoverProps('walkthrough')}
+                triggerClassName="pb-btn"
+                triggerDisabled=${saving}
+                triggerTestId="pb-walkthrough-menu-btn"
+                popoverClassName="pb-popover pb-popover--walkthrough"
+                popoverTestId="pb-walkthrough-deck"
+                triggerLabel="따라해보기"
+                ariaLabel="따라해보기"
+                triggerPressed=${inWalkthrough}
               >
-                따라해보기 ▾
-              </button>
-              ${openPopover === 'walkthrough' && html`
-                <div className="pb-popover pb-popover--walkthrough" data-testid="pb-walkthrough-deck" role="menu" aria-label="패치베이 따라해보기 코스">
-                  <div className="pb-preset-cat-head">저장하지 않는 연습 · 기존 패치에 영향 없음</div>
+                ${({ close }: PopoverMenuControls) => html`
+                  <div className="pb-preset-cat-head">연습 중에는 저장되지 않습니다.</div>
                   ${PATCHBAY_WALKTHROUGH_TRACKS.map((track) => html`
                     <button
                       key=${track.id}
                       type="button"
                       role="menuitem"
+                      tabIndex=${-1}
                       className="pb-pop-item pb-pop-item--preset"
                       data-testid=${`pb-walkthrough-${track.id}`}
                       data-selected=${activeWalkthroughId === track.id ? 'true' : 'false'}
-                      onClick=${() => handleStartWalkthrough(track)}
+                      onClick=${() => { close(); handleStartWalkthrough(track) }}
                     >
                       <${LaneHeadTile}
                         archetype=${track.archetype}
@@ -5127,13 +5126,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       </span>
                     </button>
                   `)}
-                </div>
-              `}
+                `}
+              <//>
             </div>
 
           </div>
           <div className="pb-tool-group" role="group" aria-label="편집" data-testid="pb-group-edit">
-            <span className="pb-tool-label" aria-hidden="true">편집</span>
             ${draft !== null && html`
               <button
                 type="button"
@@ -5153,26 +5151,26 @@ export function PatchbayRack(props: PatchbayRackProps) {
             `}
             ${(props.canWrite || inWalkthrough) && !viewing && html`
               <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
-                <button
-                  type="button"
-                  className="pb-btn"
-                  data-testid="pb-add-menu-btn"
-                  data-walkthrough-target=${walkthroughTargetTestId === 'pb-add-menu-btn' ? 'true' : undefined}
-                  aria-expanded=${openPopover === 'add'}
-                  onClick=${() => setOpenPopover((p) => (p === 'add' ? null : 'add'))}
+                <${PopoverMenu}
+                  ...${popoverProps('add')}
+                  triggerClassName="pb-btn"
+                  triggerTestId="pb-add-menu-btn"
+                  popoverClassName="pb-popover"
+                  popoverTestId="pb-add-menu"
+                  triggerLabel="추가"
+                  ariaLabel="추가"
+                  triggerData=${{ 'data-walkthrough-target': walkthroughTargetTestId === 'pb-add-menu-btn' ? 'true' : undefined }}
                 >
-                  + 추가 ▾
-                </button>
-                ${openPopover === 'add' && html`
-                  <div className="pb-popover" data-testid="pb-add-menu" role="menu" aria-label="모듈 추가">
+                  ${({ close }: PopoverMenuControls) => html`
                     <button
                       type="button"
                       role="menuitem"
+                      tabIndex=${-1}
                       className="pb-pop-item"
                       data-testid="pb-add-join"
                       data-walkthrough-target=${walkthroughTargetTestId === 'pb-add-join' ? 'true' : undefined}
                       disabled=${isReadOnly}
-                      onClick=${() => handleAddUtility('JOIN')}
+                      onClick=${() => { close(); handleAddUtility('JOIN') }}
                     >
                       <span className="pb-pop-title">합류 대기</span>
                       <span className="pb-pop-desc">여러 신호가 모두 모이면 통과</span>
@@ -5180,10 +5178,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     <button
                       type="button"
                       role="menuitem"
+                      tabIndex=${-1}
                       className="pb-pop-item"
                       data-testid="pb-add-gate"
                       disabled=${isReadOnly}
-                      onClick=${() => handleAddUtility('GATE')}
+                      onClick=${() => { close(); handleAddUtility('GATE') }}
                     >
                       <span className="pb-pop-title">통과 조건</span>
                       <span className="pb-pop-desc">그룹 대기·승인·목표 단계 확인</span>
@@ -5191,10 +5190,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     <button
                       type="button"
                       role="menuitem"
+                      tabIndex=${-1}
                       className="pb-pop-item"
                       data-testid="pb-add-switch"
                       disabled=${isReadOnly}
-                      onClick=${() => handleAddUtility('SWITCH')}
+                      onClick=${() => { close(); handleAddUtility('SWITCH') }}
                     >
                       <span className="pb-pop-title">판정 분기</span>
                       <span className="pb-pop-desc">승인·반려에 따라 경로 분리</span>
@@ -5204,10 +5204,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       <button
                         type="button"
                         role="menuitem"
+                        tabIndex=${-1}
                         className="pb-pop-item"
                         data-testid="pb-add-group"
                         onClick=${() => {
-                          setOpenPopover(null)
+                          close()
                           if (keepFormBeforeMove()) return
                           clearBar2Modes()
                           setGroupForm((form) => ({
@@ -5217,11 +5218,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
                         }}
                       >
                         <span className="pb-pop-title">${groupForm?.open === false ? '그룹 초안 계속' : '새 그룹'}</span>
-                        <span className="pb-pop-desc">Keeper 그룹 만들기</span>
                       </button>
                     `}
-                  </div>
-                `}
+                  `}
+                <//>
               </div>
             `}
 
@@ -5262,20 +5262,19 @@ export function PatchbayRack(props: PatchbayRackProps) {
             `}
           </div>
           <div className="pb-tool-group pb-tool-group--view" role="group" aria-label="보기" data-testid="pb-group-view">
-            <span className="pb-tool-label" aria-hidden="true">보기</span>
             <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
-              <button
-                type="button"
-                className="pb-btn pb-btn--quiet"
-                data-testid="pb-filter-menu-btn"
-                aria-expanded=${openPopover === 'filter'}
-                aria-pressed=${activeFilterCount > 0}
-                onClick=${() => setOpenPopover((p) => (p === 'filter' ? null : 'filter'))}
+              <${PopoverMenu}
+                ...${popoverProps('filter')}
+                triggerClassName="pb-btn pb-btn--quiet"
+                triggerTestId="pb-filter-menu-btn"
+                popoverClassName="pb-popover pb-popover--wide"
+                triggerLabel=${activeFilterCount > 0 ? `분류 (${activeFilterCount})` : '분류'}
+                ariaLabel=${activeFilterCount > 0 ? `분류 (${activeFilterCount})` : '분류'}
+                role="dialog"
+                align="right"
+                triggerPressed=${activeFilterCount > 0}
               >
-                분류${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''} ▾
-              </button>
-              ${openPopover === 'filter' && html`
-                <div className="pb-popover pb-popover--wide pb-popover--end" role="menu" aria-label="보기 필터">
+                ${() => html`
                   <div className="pb-pop-section">
                     <span className="pb-bar-label">모듈 분류</span>
                     <div className="pb-pop-chips">
@@ -5321,31 +5320,26 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       </div>
                     </div>
                   `}
-                </div>
-              `}
+                `}
+              <//>
             </div>
 
             ${viewing && rackView === 'shelf' && savedPatchId !== null && moduleItems.length > 0 && html`
               <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
-                <button
-                  type="button"
-                  className="pb-btn pb-btn--quiet"
-                  data-testid="pb-modules-menu-btn"
-                  aria-expanded=${openPopover === 'modules'}
-                  aria-pressed=${hiddenOnShelf > 0}
-                  title="보기에 그릴 모듈을 골라요. 고른 것은 패치마다 이 브라우저에만 남아요"
-                  onClick=${() => setOpenPopover((p) => (p === 'modules' ? null : 'modules'))}
+                <${PopoverMenu}
+                  ...${popoverProps('modules')}
+                  triggerClassName="pb-btn pb-btn--quiet"
+                  triggerTestId="pb-modules-menu-btn"
+                  popoverClassName="pb-popover pb-popover--wide pb-popover--modules"
+                  popoverTestId="pb-modules-menu"
+                  triggerLabel=${hiddenOnShelf > 0 ? `모듈 (숨김 ${hiddenOnShelf})` : '모듈'}
+                  ariaLabel=${hiddenOnShelf > 0 ? `모듈 (숨김 ${hiddenOnShelf})` : '모듈'}
+                  triggerTitle="이 패치에서 표시할 모듈을 선택합니다. 이 브라우저에만 저장됩니다."
+                  align="right"
+                  triggerPressed=${hiddenOnShelf > 0}
                 >
-                  모듈${hiddenOnShelf > 0 ? ` (숨김 ${hiddenOnShelf})` : ''} ▾
-                </button>
-                ${openPopover === 'modules' && html`
-                  <div
-                    className="pb-popover pb-popover--wide pb-popover--end pb-popover--modules"
-                    role="menu"
-                    aria-label="보기에 그릴 모듈"
-                    data-testid="pb-modules-menu"
-                  >
-                    <span className="pb-bar-label">보기에 그릴 모듈</span>
+                  ${({ close }: PopoverMenuControls) => html`
+                    <span className="pb-bar-label">표시할 모듈</span>
                     ${moduleItems.map((item) => {
                       const shown = !hiddenModules.has(item.key)
                       return html`
@@ -5353,6 +5347,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                           key=${item.key}
                           type="button"
                           role="menuitemcheckbox"
+                          tabIndex=${-1}
                           className="pb-pop-item pb-pop-item--check"
                           data-testid=${`pb-module-toggle-${item.key}`}
                           aria-checked=${shown}
@@ -5378,17 +5373,19 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       <button
                         type="button"
                         role="menuitem"
+                        tabIndex=${-1}
                         className="pb-pop-item"
                         data-testid="pb-modules-show-all"
                         onClick=${() => {
+                          close()
                           hiddenModulesByPatch.value = withoutPatch(hiddenModulesByPatch.peek(), savedPatchId)
                         }}
                       >
                         <span className="pb-pop-title">모두 보이기</span>
                       </button>
                     `}
-                  </div>
-                `}
+                  `}
+                <//>
               </div>
             `}
             ${draft !== null && html`
@@ -5887,7 +5884,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     <div className="pb-strip-card pb-strip-card--top pb-strip-card--empty" data-testid="pb-util-blank">
                       <div className="pb-strip-body" data-pb-zone="top-control">
                         <span className="pb-kicker">제어 모듈</span>
-                        <h3 className="pb-strip-title">비어 있음</h3>
+                        <h2 className="pb-strip-title">비어 있음</h2>
                         <p className="pb-strip-sub">상단 + 추가에서 합류·조건·분기 선택</p>
                       </div>
                     </div>
@@ -5906,7 +5903,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 <article className="pb-strip-card pb-strip-card--top pb-strip-card--fault" data-testid="pb-mod-faults">
                   <div className="pb-strip-body" data-pb-zone="top-control">
                     <span className="pb-kicker">설정 오류</span>
-                    <h3 className="pb-strip-title">${faultsCount}건 확인 필요</h3>
+                    <h2 className="pb-strip-title">${faultsCount}건 확인 필요</h2>
                     <div className="pb-fault-list mono">
                       ${snapshot?.stateError && html`<div title=${snapshot.stateError}>${snapshot.stateError}</div>`}
                       ${snapshot?.refusedPatches.map((f) => html`

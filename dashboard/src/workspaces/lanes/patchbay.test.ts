@@ -4382,12 +4382,12 @@ describe('PatchbayRack DOM integration', () => {
     await mountRack(blankRackSnapshot(), { transport })
     // A stored patch that is on: the state reads 켜짐 and the button offers to turn it off.
     expect(powerState()).toBe('켜짐')
-    expect(powerButton().textContent?.trim()).toBe('끄기')
+    expect(powerButton().getAttribute('aria-checked')).toBe('true')
 
     await makeNewPatch()
     expect(patchSelect().value).toBe('patch-1')
     expect(powerState()).toBe('꺼짐')
-    expect(powerButton().textContent?.trim()).toBe('켜기')
+    expect(powerButton().getAttribute('aria-checked')).toBe('false')
 
     let mark = toastMarkNow()
     await act(async () => {
@@ -4405,7 +4405,7 @@ describe('PatchbayRack DOM integration', () => {
       fireEvent.click(powerButton())
     })
     expect(powerState()).toBe('켜짐')
-    expect(powerButton().textContent?.trim()).toBe('끄기')
+    expect(powerButton().getAttribute('aria-checked')).toBe('true')
     mark = toastMarkNow()
     await act(async () => {
       fireEvent.click(saveButton())
@@ -4594,6 +4594,31 @@ describe('PatchbayRack DOM integration', () => {
     expect(names).toContain('받음 builders 쉬는 Keeper 1명')
     expect(names).toContain('받음 reviewers 쉬는 Keeper 1명')
     expect(names.filter((name, i) => names.indexOf(name) !== i)).toEqual([])
+  })
+
+  it('offers tool results without proposing an unproduced call, and honors a server that produces it', async () => {
+    const snap = makeFixtureSnapshot()
+    const live = 'tool:masc_lane_act.out.called'
+    await mountRack({ ...snap, outJacks: [{ jack: live, produced: true }] })
+    await startEditing(container)
+    await act(async () => { fireEvent.click(container.querySelector('[data-testid="pb-expand-tools"]')!) })
+    expect(jackEl('tool:masc_transition.out.called')).toBeNull()
+    expect(jackEl('tool:masc_transition.out.succeeded')).not.toBeNull()
+    expect(jackEl('tool:masc_transition.out.failed')).not.toBeNull()
+    expect(jackEl(live)).not.toBeNull()
+  })
+
+  it('keeps a saved wire to a silent tool call available for inspection and repair', async () => {
+    const snap = makeFixtureSnapshot()
+    const patch = snap.patches[0]!
+    const fromJack = 'tool:masc_transition.out.called'
+    const cable = { ...patch.cables.find((wire) => wire.id === 'tool-to-refresh')!, fromJack, lastDigest: null }
+    await mountRack({
+      ...snap, outJacks: [{ jack: fromJack, produced: false }],
+      patches: [{ ...patch, cables: [cable] }],
+    })
+    expect(jackEl(fromJack)?.getAttribute('data-silent')).toBe('true')
+    expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.getAttribute('data-flow-state')).toBe('silent')
   })
 
   it('marks a jack the server says nothing rings, and draws its cable 울리지 않음 instead of waiting for a first signal', async () => {
@@ -4964,7 +4989,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(options).toEqual(['WKBL 넘겨주기', 'blank-rack · 켜짐 · 마지막 통과 아직 없음'])
 
       expect(onRack('pb-jack-keeper:wkbl-front.in.inbox')).not.toBeNull()
-      expect(onRack('pb-modules-menu-btn')?.textContent?.trim()).toBe('모듈 ▾')
+      expect(onRack('pb-modules-menu-btn')?.getAttribute('aria-pressed')).toBe('false')
       await press('pb-modules-menu-btn')
       expect(titles()).toEqual(['기본 이벤트 · 검증', 'Keeper · wkbl-data', 'Keeper · wkbl-front', 'Keeper · wkbl-web-leader'])
 
@@ -4977,7 +5002,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(drawnCables()).toBe(cablesBefore - 1)
       expect(statusLine()).toBe(statusBefore)
       expect(onRack('pb-module-toggle-keeper:wkbl-front')?.getAttribute('aria-checked')).toBe('false')
-      expect(onRack('pb-modules-menu-btn')?.textContent?.trim()).toBe('모듈 (숨김 1) ▾')
+      expect(onRack('pb-modules-menu-btn')?.getAttribute('aria-pressed')).toBe('true')
       expect(hiddenModulesByPatch.peek()).toEqual(new Map([
         ['blank-rack', ['keeper:wkbl-front']],
         ['wkbl-handoff', ['keeper:wkbl-front']],
@@ -4999,7 +5024,7 @@ describe('PatchbayRack DOM integration', () => {
       await press('pb-modules-show-all')
       expect(onRack('pb-jack-keeper:wkbl-front.in.inbox')).not.toBeNull()
       expect(drawnCables()).toBe(cablesBefore)
-      expect(onRack('pb-modules-menu-btn')?.textContent?.trim()).toBe('모듈 ▾')
+      expect(onRack('pb-modules-menu-btn')?.getAttribute('aria-pressed')).toBe('false')
       expect(hiddenModulesByPatch.peek()).toEqual(new Map([['blank-rack', ['keeper:wkbl-front']]]))
     })
 
@@ -5008,7 +5033,7 @@ describe('PatchbayRack DOM integration', () => {
       await mountRack({ ...snap, patches: [{ ...snap.patches[0]!, id: 'constructor' }] })
       expect(onRack('patchbay-rack-root')).not.toBeNull()
       expect(mode()).toBe('view')
-      expect(onRack('pb-modules-menu-btn')?.textContent?.trim()).toBe('모듈 ▾')
+      expect(onRack('pb-modules-menu-btn')?.getAttribute('aria-pressed')).toBe('false')
     })
 
     it('says the other patches’ state from the server’s groups while a preset is previewed', async () => {
@@ -5284,7 +5309,31 @@ describe('PatchbayRack DOM integration', () => {
     it('opens the 분류 menu from its button\'s right edge, since the 보기 group sits at the right end', async () => {
       await mountRack(handoffSnapshot())
       await press('pb-filter-menu-btn')
-      expect(onRack('pb-group-view')?.querySelector('[role="menu"]')?.classList.contains('pb-popover--end')).toBe(true)
+      const filter = onRack('pb-group-view')?.querySelector('[role="dialog"]')
+      expect(filter?.getAttribute('data-align')).toBe('right')
+      expect(filter).toBe(document.activeElement)
+      expect(onRack('pb-filter-menu-btn')?.getAttribute('aria-controls')).toBe(filter?.id)
+      await act(async () => { fireEvent.keyDown(filter!, { key: 'Escape' }) })
+      expect(onRack('pb-filter-menu-btn')).toBe(document.activeElement)
+      expect(onRack('pb-filter-menu-btn')?.getAttribute('aria-expanded')).toBe('false')
+    })
+
+    it('traverses the module choices and returns to the trigger without dismissing on IME Escape', async () => {
+      await mountRack(handoffSnapshot())
+      const trigger = onRack('pb-modules-menu-btn')!
+      const key = async (target: Element, key: string, isComposing = false) => {
+        await act(async () => { fireEvent.keyDown(target, { key, isComposing }) })
+      }
+      await key(trigger, 'ArrowUp')
+      const choices = onRack('pb-modules-menu')!.querySelectorAll('[role="menuitemcheckbox"]')
+      expect(document.activeElement).toBe(choices[choices.length - 1])
+      await key(document.activeElement!, 'ArrowDown')
+      expect(document.activeElement).toBe(choices[0])
+      await key(document.activeElement!, 'Escape', true)
+      expect(trigger.getAttribute('aria-expanded')).toBe('true')
+      await key(document.activeElement!, 'Escape')
+      expect(document.activeElement).toBe(trigger)
+      expect(onRack('pb-modules-menu')).toBeNull()
     })
 
     it('keeps unsaved edits and the save button in sight after leaving 편집', async () => {
@@ -5700,7 +5749,7 @@ describe('PatchbayRack DOM integration', () => {
     const toggleEl = () => container.querySelector('[data-testid="pb-fullscreen-toggle"]') as HTMLButtonElement
     const pressEscape = async () => {
       await act(async () => {
-        fireEvent.keyDown(window, { key: 'Escape' })
+        fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
       })
     }
 
@@ -8327,12 +8376,12 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
 
     // Mutate initial patch draft so `dirty === true` before entering walkthrough.
     const toggleBtn = container.querySelector('[data-testid="patchbay-toggle-enabled"]') as HTMLButtonElement
-    expect(toggleBtn.textContent?.trim()).toBe('끄기')
+    expect(toggleBtn.getAttribute('aria-checked')).toBe('true')
     expect(container.querySelector('[data-testid="patchbay-power-state"]')?.textContent?.trim()).toBe('켜짐')
     await act(async () => {
       fireEvent.click(toggleBtn)
     })
-    expect(toggleBtn.textContent?.trim()).toBe('켜기')
+    expect(toggleBtn.getAttribute('aria-checked')).toBe('false')
     const saveBtn = container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement
     expect(saveBtn.textContent?.trim()).toBe('저장 *')
 
@@ -8557,7 +8606,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
       expect(coach()?.textContent).toContain(`${step}/3`)
     }
     expect(coach()?.getAttribute('data-done')).toBe('true')
-    expect(enabledToggle().textContent?.trim()).toBe('끄기')
+    expect(enabledToggle().getAttribute('aria-checked')).toBe('true')
 
     // Click `연습 패치 남기기` -> exits coach while preserving disabled unsaved draft.
     await act(async () => {

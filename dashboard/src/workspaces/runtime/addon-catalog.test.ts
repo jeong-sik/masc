@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
@@ -471,7 +471,7 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     await vi.waitFor(() => expect(addonsReads).toBeGreaterThan(0))
 
     // Switch to 지난 기록 first
-    const pastBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.startsWith('지난 기록'))!
+    const pastBtn = await within(container).findByRole('button', { name: /지난 기록/ })
     fireEvent.click(pastBtn)
     expect(pastBtn.getAttribute('aria-pressed')).toBe('true')
 
@@ -492,7 +492,7 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     expect(createBodies[0]?.file_name).toBe('hitl-auto-judge.toml')
 
     await vi.waitFor(() => {
-      const rackBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '랙')!
+      const rackBtn = within(container).getByRole('button', { name: '현재' })
       expect(rackBtn.getAttribute('aria-pressed')).toBe('true')
     })
   })

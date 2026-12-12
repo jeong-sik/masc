@@ -12,7 +12,7 @@
     The source-structure cases are the ones that fail on main. They pin that
     [best_effort] routes through [Cancel_safe.observe] and that every public
     updater still goes through [best_effort]. A behavioural case cannot reach
-    this: nothing under [best_effort] suspends ([metric_key] is string work, the
+    this: nothing under [best_effort] suspends ([Index.make] hashes labels, the
     lock is [Stdlib.Mutex]), so [Cancelled] has no way to originate there, and a
     swallowing [best_effort] passes every runtime case below.
 

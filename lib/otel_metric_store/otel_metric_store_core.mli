@@ -66,7 +66,7 @@ val metric_total : string -> float
 
 (** Copy all current metric rows under the store lock. Returned records are
     detached from the mutable store so renderers can format without holding
-    the lock. *)
+    the lock. Row order is unspecified. *)
 val snapshot : unit -> metric list
 
 (** Copy only the series whose name equals the argument, under the same store

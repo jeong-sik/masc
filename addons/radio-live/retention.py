@@ -10,7 +10,7 @@ import sqlite3
 import stat
 import time
 
-from exchange import directory, sync_folder, token
+from exchange import sync_folder, token
 from radio_plan import DAY, slot
 
 KEEP = 7 * DAY
@@ -26,6 +26,23 @@ SOURCES = {
 LEGACY_TYPES = (".pcm", ".mp3", ".wav")
 
 
+def private_folder(path):
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise ValueError("Unexpected recording directory")
+
+
+def unchanged(path, info, *, renamed=False):
+    present = path.lstat()
+    # Moving within this directory changes ctime, but not the recorded bytes or identity.
+    if (not os.path.samestat(info, present) or present.st_mtime_ns != info.st_mtime_ns
+            or (not renamed and present.st_ctime_ns != info.st_ctime_ns)
+            or present.st_mode != info.st_mode or present.st_uid != info.st_uid
+            or present.st_size != info.st_size or present.st_nlink != info.st_nlink):
+        raise ValueError("Recording changed while being verified")
+    return present
+
+
 def verified(path, digest, size):
     if type(size) is not int or size <= 0:
         raise ValueError("Missing recording size")
@@ -36,10 +53,7 @@ def verified(path, digest, size):
                 or info.st_size != size or info.st_mode & 0o077
                 or hashlib.file_digest(raw, "sha256").hexdigest() != token(digest)):
             raise ValueError("Not an intact, privately owned station recording")
-        present = path.lstat()
-        if (not os.path.samestat(info, present) or present.st_ctime_ns != info.st_ctime_ns
-                or present.st_mtime_ns != info.st_mtime_ns):
-            raise ValueError("Recording changed while being verified")
+        unchanged(path, info)
 
 
 def previous(db):
@@ -48,8 +62,50 @@ def previous(db):
        ended REAL NOT NULL, retired INTEGER)""")
 
 
+def retire(db, table, query, row, audio, now):
+    key, digest, size, suffix = row
+    if suffix not in LEGACY_TYPES:
+        raise ValueError("Unknown recording type")
+    path = audio / (token(key) + suffix)
+    staged = path.with_name("." + path.name + ".retiring")
+    candidate = staged if os.path.lexists(staged) else path
+    # Hash large recordings before taking the station journal's writer lock.
+    info = candidate.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("Expected a recording file")
+    verified(candidate, digest, size)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        current = db.execute(query + " AND ticket=?", (now - KEEP, key)).fetchone()
+        if current != row:
+            return False
+        private_folder(audio)
+        unchanged(candidate, info)
+        if candidate == path:
+            if os.path.lexists(staged):
+                raise ValueError("Conflicting pending recording")
+            path.rename(staged)
+        try:
+            moved = unchanged(staged, info, renamed=candidate == path)
+            sync_folder(audio)
+            if os.path.lexists(path):
+                raise ValueError("A replacement recording is present")
+            unchanged(staged, moved)
+            staged.unlink()
+        except (ValueError, OSError):
+            # A hard link restores the original name only if nobody has reused it.
+            if os.path.lexists(staged) and not os.path.lexists(path):
+                os.link(staged, path, follow_symlinks=False)
+                staged.unlink()
+                sync_folder(audio)
+            raise
+        sync_folder(audio)
+        db.execute(f"UPDATE {table} SET retired=? WHERE ticket=? AND retired IS NULL", (int(now), key))
+    return True
+
+
 def collect(root, mode, now):
-    """Retry safely after a crash between unlink and the journal update."""
+    """Only a verified removal retires a row. Missing files remain retryable."""
     slot(now)
     if mode not in ("rehearsal", "live"):
         raise ValueError("Unknown broadcast archive")
@@ -58,8 +114,8 @@ def collect(root, mode, now):
     database = folder / "programmes.db"
     if not database.exists():
         return result
-    directory(root)
-    directory(folder)
+    private_folder(folder.parent)
+    private_folder(folder)
     if database.is_symlink() or not database.is_file():
         raise ValueError("Unexpected archive")
     with closing(sqlite3.connect(database.as_uri() + "?mode=rw", uri=True, timeout=1)) as db:
@@ -71,28 +127,22 @@ def collect(root, mode, now):
             suffix = "suffix" if legacy else "'.mp3'"
             query = f"""SELECT ticket,recording,size,{suffix} FROM {table}
                  WHERE retired IS NULL AND recording IS NOT NULL AND {eligible}
-                 AND {end} > 0 AND {end} <= ? ORDER BY {end}"""
-            rows = db.execute(query, (now - KEEP,)).fetchall()
+                 AND {end} > 0 AND {end} <= ?"""
+            rows = db.execute(query + f" ORDER BY {end}", (now - KEEP,)).fetchall()
             if not rows:
                 continue
-            audio = directory(folder / ("earlier-audio" if legacy else "speech"))
-            for key, digest, size, ending in rows:
+            audio = folder / ("earlier-audio" if legacy else "speech")
+            try:
+                private_folder(audio)
+            except FileNotFoundError:
+                result["missing"] += len(rows)
+                continue
+            for row in rows:
                 try:
-                    if ending not in LEGACY_TYPES:
-                        raise ValueError("Unknown recording type")
-                    path = audio / (token(key) + ending)
-                    try:
-                        verified(path, digest, size)
-                    except FileNotFoundError:
-                        action = "missing"
-                    else:
-                        path.unlink()
-                        sync_folder(audio)
-                        action = "retired"
-                    with db:
-                        db.execute(f"UPDATE {table} SET retired=? WHERE ticket=? AND retired IS NULL",
-                                   (int(now), key))
-                    result[action] += 1
+                    if retire(db, table, query, row, audio, now):
+                        result["retired"] += 1
+                except FileNotFoundError:
+                    result["missing"] += 1
                 except (OSError, ValueError):
                     result["blocked"] += 1
     return result

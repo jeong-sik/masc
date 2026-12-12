@@ -18,7 +18,8 @@
  * changes.
  */
 import { html } from '../../lib/html'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 
 export interface RefreshButtonProps {
   /** Starts the read. Its promise ends when the read does, whatever the
@@ -32,6 +33,9 @@ export interface RefreshButtonProps {
   /** A read the screen started itself, on mount or after a change, is out.
    *  The button says so as it does for a press, and holds as still. */
   readonly reading?: boolean
+  /** A read that would discard edits asks first. Opening the dialog does
+   *  not start the busy timer. The caller owns the confirmed read. */
+  readonly openConfirmation?: () => void
 }
 
 const DEFAULT_LABEL = '새로고침'
@@ -86,10 +90,16 @@ export function RefreshButton(props: RefreshButtonProps) {
       className="btn-ghost refresh-btn"
       aria-busy=${shownBusy}
       aria-label=${shownBusy && name ? `${name} · ${REFRESH_BUSY_LABEL}` : name}
+      aria-haspopup=${props.openConfirmation ? 'dialog' : undefined}
       title=${shownBusy ? REFRESH_AGAIN_HINT : undefined}
       data-label=${label}
       data-busy-label=${REFRESH_BUSY_LABEL}
-      onClick=${() => void press()}
+      onKeyDown=${props.openConfirmation ? preventRepeatedEnter : undefined}
+      onClick=${(event: MouseEvent<HTMLButtonElement>) => {
+        if (!props.openConfirmation) return void press()
+        event.currentTarget.focus({ preventScroll: true })
+        props.openConfirmation()
+      }}
     >
       ${shownBusy ? REFRESH_BUSY_LABEL : label}
     </button>

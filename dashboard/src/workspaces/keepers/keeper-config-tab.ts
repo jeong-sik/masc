@@ -44,7 +44,8 @@ import { useConfigActionFocus } from '../settings/use-config-action-focus'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
 import { KeeperConfigSections } from './keeper-config-sections'
-import { changedKeeperField, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
+import { changedKeeperField, hasHiddenListEdit, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
+import { KeeperSchemaRefresh } from './keeper-schema-refresh'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
 import {
   fetchKeeperOAuthAttachedToolsApi,
@@ -422,8 +423,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               <span className="kp-pill" data-tone=${editedCount > 0 ? 'brass' : 'default'}>
                 변경 ${editedCount}건
               </span>
-              <${RefreshButton}
-                label="스키마 새로고침"
+              <${KeeperSchemaRefresh}
+                hasEdits=${editedCount > 0 || allFields.some(field => hasHiddenListEdit(field, drafts[field.full_key]))}
                 reading=${reading}
                 onRefresh=${() => loadSchema(activity === 'readback' || (schema === null && patchResult?.applied === true))}
               />

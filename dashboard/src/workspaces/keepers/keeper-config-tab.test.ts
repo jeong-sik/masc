@@ -510,6 +510,60 @@ describe('KeeperConfigTab categories', () => {
     ]))
   })
 
+  it('keeps a TOML edit on Escape or a failed reload, and drops it only after a confirmed read succeeds', async () => {
+    let reads = 0
+    const api = stubConfigApi({ readSchema: () => ++reads === 2
+      ? json({ error: { message: 'offline' } }, 503)
+      : envelope(CONTEXT_AND_RUNTIME_SCHEMA) })
+    const { view, contextInput } = renderAlpha()
+    const input = await contextInput() as HTMLInputElement
+    const refresh = view.getByRole('button', { name: '스키마 새로고침' })
+    fireEvent.input(input, { target: { value: '8192' } })
+    fireEvent.click(refresh)
+    const dialog = view.getByRole('dialog')
+    const cancel = within(dialog).getByRole('button', { name: '계속 편집' })
+    expect(document.activeElement).toBe(cancel)
+    expect(refresh.getAttribute('aria-busy')).toBe('false')
+    fireEvent.click(within(dialog).getByRole('button', { name: '버리고 새로고침' }), { detail: 2 })
+    expect(reads).toBe(1)
+    expect(view.getByRole('dialog')).toBe(dialog)
+    fireEvent.keyDown(cancel, { key: 'Escape' })
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(refresh)
+    expect(reads).toBe(1)
+    expect(input.value).toBe('8192')
+
+    const confirm = () => {
+      fireEvent.click(refresh)
+      fireEvent.click(within(view.getByRole('dialog')).getByRole('button', { name: '버리고 새로고침' }))
+    }
+    confirm()
+    await view.findByText(/offline/)
+    expect(input.value).toBe('8192')
+    expect(input.matches(':disabled')).toBe(false)
+    confirm()
+    await waitFor(() => expect(input.value).toBe('400'))
+    expect(document.activeElement).toBe(refresh)
+    expect(reads).toBe(3)
+    expect(api.patchBodies).toHaveLength(0)
+  })
+
+  it('protects names typed into a list that has since been switched off', async () => {
+    const skills = { ...keeperField('names', 'string_list', [], 'keeper.skills'), provenance: 'default' }
+    stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_RUNTIME_SCHEMA, categories: [category('skills', [skills])],
+    }) })
+    const { view } = renderAlpha()
+    const limit = await view.findByRole('checkbox')
+    fireEvent.click(limit)
+    fireEvent.input(view.getByLabelText(skills.full_key), { target: { value: 'review' } })
+    fireEvent.click(limit)
+    fireEvent.click(view.getByRole('button', { name: '스키마 새로고침' }))
+    fireEvent.click(within(view.getByRole('dialog')).getByRole('button', { name: '계속 편집' }))
+    fireEvent.click(limit)
+    expect((view.getByLabelText(skills.full_key) as HTMLInputElement).value).toBe('review')
+  })
+
   it('locks edits from apply through readback and retires the submitted revision if that read fails', async () => {
     let answer!: (response: Response) => void
     const held = new Promise<Response>((resolve) => { answer = resolve })

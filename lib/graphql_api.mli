@@ -14,7 +14,7 @@
     [harnessHealth(since: String, until: String) : HarnessHealthSnapshot!],
     [tasks : TasksResult!], and [patchbay : PatchbaySnapshot!]) and [Mutation]
     ([savePatch], [deletePatch], [saveKeeperGroup], [deleteKeeperGroup],
-    [setKeeperGroup]), built with closed-sum enums and unions (no
+    [setKeeperGroup], [changeSharedStorageGrant]), built with closed-sum enums and unions (no
     payload-carrying enum types, no flat status strings). Mutations are
     rejected whenever [~allow_mutations:false] (GET requests).
 
@@ -204,8 +204,10 @@ val handle_query :
     [reads_keeper keeper] says whether the
     caller may read that Keeper's private records. When it is omitted, queries
     selecting [Query.keeperToolApprovals], [Query.keeperIdentityConnections],
-    [Query.keeperAddonSubscriptions] or a [KeeperToolApproval] node fail closed
-    with a GraphQL error.
+    [Query.keeperAddonSubscriptions], [Query.sharedStorageCandidates],
+    [Mutation.changeSharedStorageGrant] or a [KeeperToolApproval] node fail
+    closed with a GraphQL error. [Query.sharedStorage] still answers saved
+    grants to an administrator, with every identity unverified.
     [board_reader] is the caller's Board reader;
     when it is omitted, queries selecting [Query.boardHearths] fail closed with
     a GraphQL error.

@@ -512,6 +512,10 @@ masc storage list
 이름과 저장된 ID를 함께 등록합니다. 같은 이름으로 새로 만든 Keeper에게는 권한을
 다시 부여해야 합니다.
 
+권한을 나중에 할당하려면 `masc storage set studio "/path/to/synced/Studio" --unassigned`로
+빈 등록을 만드세요. 이미 등록된 이름에 이 명령을 실행하면 모든 Keeper의 권한을
+회수합니다. `--unassigned`와 `--read` 또는 `--write`는 함께 쓸 수 없습니다.
+
 `set`을 다시 실행하면 해당 이름의 경로와 **권한 목록 전체**가 바뀝니다.
 `masc storage remove studio`는 등록을 해제합니다. 다음 요청부터 바뀐 권한이
 적용되며 두 명령 모두 폴더와 그 안의 파일을 그대로 둡니다. 호스트는 등록 정보를

@@ -186,6 +186,13 @@ settles. `check_wait` separates the caller deadline from the current slot's
 monotonic age. The cache claim, cancellation and lane tests exercise the
 OCaml callers with a real executor pool.
 
+### Turn log, reader and journal together
+
+[Turn log and delivery](turn_delivery/README.md) maps the 24 historical
+configurations to the three extracted modules and their joint theorems.
+The verifier loads earlier checked modules in registry order for a
+suite's optional `Composition.v`. This file has no separate extraction.
+
 ### Turn reader
 
 The object sweep can start at a saved offset only for the same turn

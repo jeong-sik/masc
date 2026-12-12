@@ -130,7 +130,9 @@ let preview_text text =
 (* The admitted user input already has its own message. Only the exact
    Operation/Accepted_user slot is that input. Identical text in an older
    operation, unkeyed rows, and evidence from this operation still belong. *)
-let operation_request_id : Keeper_chat_delivery_identity.delivery_key -> _ = function
+let operation_request_id :
+    Keeper_chat_delivery_identity.delivery_key -> Keeper_chat_delivery_identity.Request_id.t option =
+  function
   | Operation request_id -> Some request_id
   | Operation_checkpoint _
   | Operation_native _
@@ -141,22 +143,12 @@ let operation_request_id : Keeper_chat_delivery_identity.delivery_key -> _ = fun
   | Autonomous_turn _ -> None
 ;;
 
-let is_accepted_user_slot : Keeper_chat_delivery_identity.transcript_slot -> bool = function
-  | Accepted_user -> true
-  | Tool_call _
-  | Tool_delivery _
-  | Terminal_result
-  | Settled_failure
-  | Approval_request
-  | Approval_resolution -> false
-;;
-
 let is_current_user_input current_input (m : Keeper_chat_store.chat_message) =
   match current_input, m.delivery_provenance with
   | Some input, Some { Keeper_chat_delivery_identity.delivery_key; transcript_slot } ->
     (match operation_request_id delivery_key with
      | Some request_id ->
-       is_accepted_user_slot transcript_slot
+       Keeper_chat_delivery_identity.transcript_slot_equal transcript_slot Accepted_user
        && m.role = Keeper_chat_store.Role.User
        && Keeper_invocation_contract.direct_message_supplies_input
             input

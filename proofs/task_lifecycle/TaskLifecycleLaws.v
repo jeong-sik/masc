@@ -118,17 +118,105 @@ Arguments Claim_available {actor timestamp vrf_id text}.
 Arguments Claim_unavailable {actor timestamp vrf_id text} _.
 
 Inductive claim_resolution (actor timestamp vrf_id text : Type) :=
-| Worker_claim (st : status actor timestamp vrf_id text)
+| Worker_claim (claimed final : status actor timestamp vrf_id text)
+| Start_owned (st : status actor timestamp vrf_id text)
 | Self_owned
 | Held_by_other (holder : actor)
 | Held_terminal (st : status actor timestamp vrf_id text)
 | Held_pending_verdict (verification_id : vrf_id).
 
-Arguments Worker_claim {actor timestamp vrf_id text} _.
+Arguments Worker_claim {actor timestamp vrf_id text} _ _.
+Arguments Start_owned {actor timestamp vrf_id text} _.
 Arguments Self_owned {actor timestamp vrf_id text}.
 Arguments Held_by_other {actor timestamp vrf_id text} _.
 Arguments Held_terminal {actor timestamp vrf_id text} _.
 Arguments Held_pending_verdict {actor timestamp vrf_id text} _.
+
+(** * Authoritative target of a multi-task transition.
+
+    The store is a list, not a total function from id to status. An id
+    projected by a first-row index must not authorize replacing every row
+    with that id. [locate] checks the whole identity, including identical
+    duplicates. It stops at the second match and allocates no filtered list. *)
+Inductive selection (A : Type) :=
+| Missing
+| Unique (row : A)
+| Ambiguous.
+Arguments Missing {A}.
+Arguments Unique {A} row.
+Arguments Ambiguous {A}.
+
+Section Backlog.
+  Variable A : Type.
+  Variable target : A -> bool.
+
+  Fixpoint locate (rows : list A) : selection A :=
+    match rows with
+    | [] => Missing
+    | row :: rest =>
+        if target row then
+          if existsb target rest then Ambiguous else Unique row
+        else locate rest
+    end.
+
+  Definition replace_if_selected (updated row : A) : A :=
+    if target row then updated else row.
+
+  Lemma has_target rows :
+    existsb target rows = match filter target rows with [] => false | _ :: _ => true end.
+  Proof.
+    induction rows as [|row rows IH]; simpl; [reflexivity|].
+    destruct (target row); simpl; auto.
+  Qed.
+
+  Theorem locate_exact rows :
+    locate rows =
+    match filter target rows with
+    | [] => Missing
+    | [row] => Unique row
+    | _ :: _ :: _ => Ambiguous
+    end.
+  Proof.
+    induction rows as [|row rows IH]; simpl; [reflexivity|].
+    destruct (target row); [rewrite has_target; destruct (filter target rows)|]; auto.
+  Qed.
+
+  Theorem unique_iff rows row :
+    locate rows = Unique row <-> filter target rows = [row].
+  Proof.
+    rewrite locate_exact. destruct (filter target rows) as [|r [|r' rs]];
+      simpl; split; intros; congruence.
+  Qed.
+
+  Theorem unrelated_rows_unchanged updated rows :
+    target updated = true ->
+    filter (fun r => negb (target r)) (map (replace_if_selected updated) rows) =
+    filter (fun r => negb (target r)) rows.
+  Proof.
+    intro U. induction rows as [|r rows IH]; simpl; [reflexivity|].
+    unfold replace_if_selected in *. destruct (target r) eqn:R;
+      simpl; rewrite ?U, ?R, IH; reflexivity.
+  Qed.
+
+  Theorem commit_exactly_once old updated rows :
+    locate rows = Unique old -> target updated = true ->
+    locate (map (replace_if_selected updated) rows) = Unique updated.
+  Proof.
+    rewrite !unique_iff. intros H U.
+    assert (M : forall rs,
+      filter target (map (replace_if_selected updated) rs) =
+      map (fun _ => updated) (filter target rs)).
+    { induction rs as [|r rs IH]; simpl; [reflexivity|].
+      unfold replace_if_selected in *. destruct (target r) eqn:R;
+        simpl; rewrite ?U, ?R, IH; reflexivity. }
+    rewrite M, H; reflexivity.
+  Qed.
+
+  Theorem duplicate_rows_have_no_winner first second rows :
+    target first = true -> target second = true ->
+    locate (first :: second :: rows) = Ambiguous.
+  Proof. intros H K; simpl; rewrite H, K; reflexivity. Qed.
+End Backlog.
 
 (** * Executable decision core (zero wildcard catch-alls) *)
 
@@ -153,18 +241,23 @@ Definition claim_decision_for_status (st : st_t) :
 
 Definition resolve_claim
     (same_actor : actor -> bool)
+    (auto_start : bool)
     (agent_name : actor)
     (now : timestamp)
     (st : st_t)
     : claim_resolution actor timestamp vrf_id text :=
   match claim_decision_for_status st with
-  | Claim_available => Worker_claim (Claimed agent_name now)
+  | Claim_available =>
+      let claimed := Claimed agent_name now in
+      Worker_claim claimed (if auto_start then InProgress agent_name now else claimed)
   | Claim_unavailable (Claim_block_pending_verdict vid) =>
       Held_pending_verdict vid
   | Claim_unavailable (Claim_block_not_todo inner) =>
       match inner with
       | Claimed assignee _ =>
-          if same_actor assignee then Self_owned else Held_by_other assignee
+          if same_actor assignee then
+            if auto_start then Start_owned (InProgress assignee now) else Self_owned
+          else Held_by_other assignee
       | InProgress assignee _ =>
           if same_actor assignee then Self_owned else Held_by_other assignee
       | Done a c n => Held_terminal (Done a c n)
@@ -388,25 +481,24 @@ Definition is_active_for
   | Cancelled _ _ _ => false
   end.
 
-Fixpoint holds_active
+Definition holds_active
     (actor_eqb : actor -> actor -> bool)
     (task_eqb : task_id -> task_id -> bool)
+    (key : task_id -> task_id)
     (producer : actor)
     (tasks : list (task_id * st_t))
     (target_id : task_id)
     : bool :=
-  match tasks with
-  | [] => false
-  | (tid, st) :: rest =>
-      if task_eqb tid target_id then
-        if is_active_for actor_eqb producer st then true
-        else holds_active actor_eqb task_eqb producer rest target_id
-      else holds_active actor_eqb task_eqb producer rest target_id
+  match locate _ (fun row => task_eqb (key (fst row)) target_id) tasks with
+  | Unique (id, st) =>
+      task_eqb id target_id && is_active_for actor_eqb producer st
+  | Missing | Ambiguous => false
   end.
 
 Definition focus_after_rejection
     (actor_eqb : actor -> actor -> bool)
     (task_eqb : task_id -> task_id -> bool)
+    (key : task_id -> task_id)
     (producer : actor)
     (rejected_task : task_id)
     (current_task : option task_id)
@@ -416,7 +508,7 @@ Definition focus_after_rejection
   | None => rejected_task
   | Some other =>
       if task_eqb other rejected_task then rejected_task
-      else if holds_active actor_eqb task_eqb producer tasks other then other
+      else if holds_active actor_eqb task_eqb key producer tasks other then other
       else rejected_task
   end.
 
@@ -524,8 +616,8 @@ Qed.
 (** 4. An [AwaitingVerification] obligation cannot be claimed by anyone,
        regardless of [same_actor] / [same_agent]. *)
 Theorem awaiting_unclaimable_by_anyone
-    same_actor new_vid same_agent agent_name tid a s sub vid now reason :
-  resolve_claim same_actor agent_name now (AwaitingVerification a s sub vid) =
+    same_actor auto_start new_vid same_agent agent_name tid a s sub vid now reason :
+  resolve_claim same_actor auto_start agent_name now (AwaitingVerification a s sub vid) =
     Held_pending_verdict vid /\
   decide new_vid same_agent agent_name tid (AwaitingVerification a s sub vid) Claim now reason =
     Err_out Verification_pending_verdict.
@@ -775,18 +867,19 @@ Proof.
 Qed.
 
 (** 12. [focus_after_rejection] keeps another task's focus if and only if
-        [current_task] names a distinct task in [tasks] that [producer]
+        [current_task] names one distinct canonical task in [tasks] that [producer]
         actively holds ([Claimed] or [InProgress]); otherwise it returns
         [rejected_task]. *)
 
 Definition actively_held_by
     (actor_eqb : actor -> actor -> bool)
     (task_eqb : task_id -> task_id -> bool)
+    (key : task_id -> task_id)
     (producer : actor)
     (tasks : list (task_id * st_t))
     (target_id : task_id) : Prop :=
   exists tid st,
-    In (tid, st) tasks /\
+    filter (fun row => task_eqb (key (fst row)) target_id) tasks = [(tid, st)] /\
     task_eqb tid target_id = true /\
     exists assignee ts,
       (st = Claimed assignee ts \/ st = InProgress assignee ts) /\
@@ -807,45 +900,31 @@ Proof.
   - intros (a' & ts & [H1 | H2] & Ha); [discriminate | inversion H2; subst; exact Ha].
 Qed.
 
-Lemma holds_active_iff actor_eqb task_eqb producer tasks target_id :
-  holds_active actor_eqb task_eqb producer tasks target_id = true <->
-  actively_held_by actor_eqb task_eqb producer tasks target_id.
+Lemma holds_active_iff actor_eqb task_eqb key producer tasks target_id :
+  holds_active actor_eqb task_eqb key producer tasks target_id = true <->
+  actively_held_by actor_eqb task_eqb key producer tasks target_id.
 Proof.
-  unfold actively_held_by.
-  induction tasks as [|[tid st] rest IH]; simpl.
-  - split; [discriminate | intros (? & ? & [] & _)].
-  - destruct (task_eqb tid target_id) eqn:Htid.
-    + destruct (is_active_for actor_eqb producer st) eqn:Hact.
-      * split; [intros _| intros _; reflexivity].
-        exists tid, st. split; [left; reflexivity|]. split; [exact Htid|].
-        apply is_active_for_iff. exact Hact.
-      * rewrite IH. split.
-        -- intros (tid' & st' & Hin & Ht' & Hheld).
-           exists tid', st'. split; [right; exact Hin | split; assumption].
-        -- intros (tid' & st' & [Heq | Hin] & Ht' & Hheld).
-           ++ inversion Heq; subst tid' st'.
-              apply is_active_for_iff in Hheld. congruence.
-           ++ exists tid', st'. split; [exact Hin | split; assumption].
-    + rewrite IH. split.
-      * intros (tid' & st' & Hin & Ht' & Hheld).
-        exists tid', st'. split; [right; exact Hin | split; assumption].
-      * intros (tid' & st' & [Heq | Hin] & Ht' & Hheld).
-        -- inversion Heq; subst tid' st'. congruence.
-        -- exists tid', st'. split; [exact Hin | split; assumption].
+  unfold actively_held_by, holds_active. rewrite locate_exact.
+  destruct (filter _ tasks) as [|[id st] [|row rows]];
+    simpl; split; try discriminate;
+    try (intros (? & ? & H & _); discriminate H).
+  - rewrite andb_true_iff, is_active_for_iff. intros [E H]. exists id, st; auto.
+  - intros (id' & st' & H & E & A). inversion H; subst.
+    rewrite andb_true_iff, is_active_for_iff. auto.
 Qed.
 
 Theorem focus_after_rejection_exact
-    actor_eqb task_eqb producer rejected_task current_task tasks :
+    actor_eqb task_eqb key producer rejected_task current_task tasks :
   (forall other,
      current_task = Some other ->
      task_eqb other rejected_task = false ->
-     actively_held_by actor_eqb task_eqb producer tasks other ->
-     focus_after_rejection actor_eqb task_eqb producer rejected_task current_task tasks = other) /\
+     actively_held_by actor_eqb task_eqb key producer tasks other ->
+     focus_after_rejection actor_eqb task_eqb key producer rejected_task current_task tasks = other) /\
   ((forall other,
       current_task = Some other ->
       task_eqb other rejected_task = true \/
-      ~ actively_held_by actor_eqb task_eqb producer tasks other) ->
-   focus_after_rejection actor_eqb task_eqb producer rejected_task current_task tasks =
+      ~ actively_held_by actor_eqb task_eqb key producer tasks other) ->
+   focus_after_rejection actor_eqb task_eqb key producer rejected_task current_task tasks =
      rejected_task).
 Proof.
   split.
@@ -856,94 +935,416 @@ Proof.
     destruct (Hnone other eq_refl) as [Heq | Hnheld].
     + rewrite Heq. reflexivity.
     + destruct (task_eqb other rejected_task); [reflexivity|].
-      destruct (holds_active actor_eqb task_eqb producer tasks other) eqn:Hact; [|reflexivity].
+      destruct (holds_active actor_eqb task_eqb key producer tasks other) eqn:Hact; [|reflexivity].
       exfalso. apply Hnheld. apply holds_active_iff. exact Hact.
 Qed.
 
+
+(** * Authorization history
+
+    [audit] is ghost state, newest decision first. It describes which
+    decisions authorized the commits, independently of event delivery.
+    Authentication and request storage are external. Both human operators
+    and system judges use [decide_verdict]. *)
+Section Ownership.
+Variable actor_eqb : actor -> actor -> bool.
+Variable id_eqb : task_id -> task_id -> bool.
+Variable vrf_eqb : vrf_id -> vrf_id -> bool.
+Variable key : task_id -> task_id.
+Hypothesis actors : forall x y, actor_eqb x y = true <-> x = y.
+Hypothesis ids : forall x y, id_eqb x y = true <-> x = y.
+Hypothesis vrfs : forall x y, vrf_eqb x y = true <-> x = y.
+
+Inductive audit :=
+| By_worker (who : actor) (act : action)
+| Submitted (who : actor) (id : vrf_id)
+| Answered (id : vrf_id) (v : verdict_input)
+| Interrupted (id : vrf_id)
+| Stopped (op : actor)
+| Recovered (previous : actor).
+
+Definition record_action who act (allocate : unit -> vrf_id) :=
+  match act with
+  | Submit_for_verification => Submitted who (allocate tt)
+  | Claim | Start | Done_action | Cancel | Release => By_worker who act
+  end.
+
+Inductive accepted (tid : task_id) : st_t -> audit -> st_t -> Prop :=
+| Worker allocate who act now reason s d :
+    decide allocate (actor_eqb who) who tid s act now reason = Ok_out d ->
+    accepted tid s (record_action who act allocate) d.(new_status)
+| Operator op now reason s d :
+    decide_operator_cancel op s now reason = Ok_out d ->
+    accepted tid s (Stopped op) d.(new_status)
+| Authority auth v id now notes s vd :
+    decide_verdict auth vrf_eqb v tid id s now notes = Ok_out vd ->
+    accepted tid s (Answered id v) vd.(vd_decision).(new_status)
+| No_answer a t sub id :
+    accepted tid (AwaitingVerification a t sub id) (Interrupted id)
+                 (AwaitingVerification a t sub id)
+| Recover_claim a t : accepted tid (Claimed a t) (Recovered a) Todo
+| Recover_progress a t : accepted tid (InProgress a t) (Recovered a) Todo.
+
+Definition had_claim a log := In (By_worker a Claim) log.
+
+Definition had_submission a id (log : list audit) :=
+  exists later earlier,
+    log = later ++ Submitted a id :: earlier /\
+    Forall (fun e => e = Interrupted id) later /\ had_claim a earlier.
+
+Definition had_approval a (log : list audit) :=
+  exists later id earlier,
+    log = later ++ Answered id Verdict_approved :: earlier /\
+    had_submission a id earlier.
+
+Definition accounted (s : st_t) (log : list audit) : Prop :=
+  match s with
+  | Todo | Cancelled _ _ _ => True
+  | Claimed a _ | InProgress a _ => had_claim a log
+  | AwaitingVerification a _ _ id => had_submission a id log
+  | Done a _ _ => had_approval a log
+  end.
+
+Lemma earlier_claim a id log :
+  had_submission a id log -> had_claim a log.
+Proof.
+  intros (later & earlier & -> & _ & H). unfold had_claim.
+  apply in_or_app. right. right. exact H.
+Qed.
+
+Lemma keep_approval a log e :
+  had_approval a log -> had_approval a (e :: log).
+Proof. intros (l & id & r & -> & H). exists (e :: l), id, r. auto. Qed.
+
+Lemma worker_accounts allocate who tid s act now reason d log :
+  decide allocate (actor_eqb who) who tid s act now reason = Ok_out d ->
+  accounted s log ->
+  accounted d.(new_status) (record_action who act allocate :: log).
+Proof.
+  intros D H.
+  destruct s as [|a c|a t|a t sub id|a c n|b c r], act;
+    simpl in D; try discriminate;
+    try (destruct (actor_eqb who a) eqn:E; [apply actors in E; subst a|discriminate]);
+    inversion D; subst; simpl; auto;
+    try (right; exact H);
+    try (left; reflexivity);
+    try (exists [], log; split; [reflexivity|split; [constructor|eauto using earlier_claim]]).
+  all: apply keep_approval; exact H.
+Qed.
+
+
+Theorem accepted_accounted tid s e next log :
+  accepted tid s e next -> accounted s log -> accounted next (e :: log).
+Proof.
+  intros E H. destruct E.
+  - eapply worker_accounts; eassumption.
+  - destruct s; simpl in H0; try discriminate; inversion H0; simpl; auto.
+  - destruct s as [|a c|a t|a t sub actual|a c n|b c r];
+      simpl in H0; try discriminate.
+    destruct (vrf_eqb id actual) eqn:V; [apply vrfs in V; subst actual|discriminate].
+    destruct v as [|[]], auth; try discriminate; inversion H0; subst; simpl.
+    + exists [], id, log. auto.
+    + right. eapply earlier_claim. exact H.
+  - destruct H as (l & r & -> & Wait & Held).
+    exists (Interrupted id :: l), r. split; [reflexivity|].
+    split; [constructor; auto|exact Held].
+  - exact I.
+  - exact I.
+Qed.
+
+Definition terminal (s : st_t) :=
+  match s with
+  | Done _ _ _ | Cancelled _ _ _ => True
+  | Todo | Claimed _ _ | InProgress _ _ | AwaitingVerification _ _ _ _ => False
+  end.
+
+Theorem terminal_is_final tid s e next :
+  accepted tid s e next -> terminal s -> next = s.
+Proof.
+  intros E T. destruct E; simpl in T; try contradiction.
+  - destruct s, act; try contradiction; simpl in H; try discriminate;
+      inversion H; reflexivity.
+  - destruct s; try contradiction; simpl in H; try discriminate;
+      inversion H; reflexivity.
+  - destruct s; try contradiction; discriminate.
+Qed.
+
+Theorem cancellation_standing tid s e who now why :
+  accepted tid s e (Cancelled who now why) -> ~ terminal s ->
+  e = Stopped who \/
+  (e = By_worker who Cancel /\ (s = Todo \/ holder_of s = Some who)).
+Proof.
+  intros E T. remember (Cancelled who now why) as next eqn:C.
+  destruct E; try discriminate C.
+  - destruct s as [|a c|a t|a t sub id|a c n|b c r], act;
+      try (exfalso; apply T; exact I); simpl in H; try discriminate;
+      try (destruct (actor_eqb who0 a) eqn:A; [apply actors in A; subst a|discriminate]);
+      inversion H; subst; simpl in C; try discriminate C;
+      inversion C; subst; right; split; simpl; auto.
+  - destruct s; try (exfalso; apply T; exact I);
+      inversion H; subst; simpl in C; inversion C; subst; auto.
+  - destruct s; simpl in H; try discriminate.
+    destruct (vrf_eqb id verification_id); destruct v as [|[]]; destruct auth; try discriminate;
+      inversion H; subst; discriminate.
+Qed.
+
+
+(** The exact list operations used by the locked store. Rows unrelated
+    to the selected key need not themselves be unique. [key] is trim. *)
+Definition hit (tid : task_id) (row : task_id * st_t) :=
+  id_eqb (key (fst row)) (key tid).
+Definition lookup tid := locate _ (hit tid).
+Definition install tid next := map (replace_if_selected _ (hit tid) (tid, next)).
+Definition note (tid : task_id) (e : audit) (logs : task_id -> list audit) other :=
+  if id_eqb (key tid) (key other) then e :: logs other else logs other.
+
+Lemma same_key row tid :
+  hit tid row = true <-> key (fst row) = key tid.
+Proof. apply ids. Qed.
+
+Theorem commit_one tid rows before next :
+  lookup tid rows = Unique (tid, before) ->
+  lookup tid (install tid next rows) = Unique (tid, next).
+Proof.
+  intro H. apply (commit_exactly_once _ _ (tid, before)); [exact H|].
+  apply same_key. reflexivity.
+Qed.
+
+Theorem commit_frame tid other rows next :
+  key tid <> key other ->
+  lookup other (install tid next rows) = lookup other rows.
+Proof.
+  intro Diff. unfold lookup, install. rewrite !locate_exact.
+  assert (F : filter (hit other) (map (replace_if_selected _ (hit tid) (tid, next)) rows) =
+              filter (hit other) rows).
+  { induction rows as [|r rs IH]; simpl; [reflexivity|].
+    unfold replace_if_selected in *. destruct (hit tid r) eqn:R.
+    - apply same_key in R.
+      assert (X : hit other r = false).
+      { destruct (hit other r) eqn:H; [apply same_key in H; congruence|reflexivity]. }
+      assert (Y : hit other (tid, next) = false).
+      { destruct (hit other (tid, next)) eqn:H; [apply same_key in H; contradiction|reflexivity]. }
+      rewrite X, Y, IH. reflexivity.
+    - rewrite IH. reflexivity. }
+  rewrite F. reflexivity.
+Qed.
+
+(** One [Commit] is a decision on the locked primary snapshot. A fresh
+    auto-start has two consecutive decisions at the same key. Absence,
+    ambiguity and refused decisions cannot add an authorization. *)
+Inductive execution : list (task_id * st_t) -> (task_id -> list audit) -> Prop :=
+| Begin rows :
+    (forall tid s, In (tid, s) rows -> s = Todo) ->
+    execution rows (fun _ => [])
+| Commit rows logs tid before e next :
+    execution rows logs ->
+    lookup tid rows = Unique (tid, before) ->
+    accepted tid before e next ->
+    execution (install tid next rows) (note tid e logs).
+
+Theorem every_task_accounted rows logs :
+  execution rows logs ->
+  forall tid s, lookup tid rows = Unique (tid, s) -> accounted s (logs tid).
+Proof.
+  intro Run. induction Run as [rows Init|rows logs t b e n Prior IH Target Accepted];
+    intros tid s Read.
+  - unfold lookup in Read. apply unique_iff in Read.
+    assert (Inside : In (tid, s) (filter (hit tid) rows)) by (rewrite Read; left; reflexivity).
+    apply filter_In in Inside. rewrite (Init tid s (proj1 Inside)). exact I.
+  - unfold note. destruct (id_eqb (key t) (key tid)) eqn:Same.
+    + apply ids in Same.
+      assert (H : hit tid = hit t).
+      { unfold hit. rewrite Same. reflexivity. }
+      unfold lookup in Read. rewrite H in Read.
+      pose proof (commit_one t rows b n Target) as C. unfold lookup in C.
+      rewrite C in Read. inversion Read; subst.
+      eapply accepted_accounted; [eassumption|]. apply IH. exact Target.
+    + assert (Diff : key t <> key tid).
+      { intro Eq. apply ids in Eq. congruence. }
+      rewrite commit_frame in Read by exact Diff. apply IH. exact Read.
+Qed.
+
+Theorem pending_requires_prior_hold rows logs tid a t sub id :
+  execution rows logs ->
+  lookup tid rows = Unique (tid, AwaitingVerification a t sub id) ->
+  exists later earlier,
+    logs tid = later ++ Submitted a id :: earlier /\
+    Forall (fun e => e = Interrupted id) later /\ In (By_worker a Claim) earlier.
+Proof. intros E L. exact (every_task_accounted _ _ E _ _ L). Qed.
+
+Theorem done_requires_live_approval rows logs tid producer now notes :
+  execution rows logs ->
+  lookup tid rows = Unique (tid, Done producer now notes) ->
+  exists id post middle earlier,
+    logs tid = post ++ Answered id Verdict_approved ::
+              (middle ++ Submitted producer id :: earlier) /\
+    Forall (fun e => e = Interrupted id) middle /\ In (By_worker producer Claim) earlier.
+Proof.
+  intros E L.
+  destruct (every_task_accounted _ _ E _ _ L) as (post & id & pre & H & mid & old & R & C).
+  exists id, post, mid, old. rewrite H, R. auto.
+Qed.
+
+
+(** Refinement of the actual claim APIs. The two observations of an
+    auto-start describe one locked write with no intervening reader. *)
+Theorem fresh_claim_steps tid who now auto s claimed final allocate :
+  resolve_claim (actor_eqb who) auto who now s = Worker_claim claimed final ->
+  s = Todo /\ claimed = Claimed who now /\
+  accepted tid s (By_worker who Claim) claimed /\
+  (if auto then accepted tid claimed (By_worker who Start) final
+   else final = claimed) /\
+  decide allocate (actor_eqb who) who tid Todo Claim now None =
+    Ok_out (Build_decision claimed (Some tid)).
+Proof.
+  destruct s; cbn [resolve_claim claim_decision_for_status]; try discriminate;
+    try (destruct (actor_eqb who assignee), auto; discriminate).
+  intro H. inversion H; subst. repeat split.
+  - exact (Worker tid allocate who Claim now None Todo
+                   (Build_decision (Claimed who now) (Some tid)) eq_refl).
+  - destruct auto; [|reflexivity].
+    apply (Worker tid allocate who Start now None (Claimed who now)
+                  (Build_decision (InProgress who now) (Some tid))).
+    simpl. rewrite (proj2 (actors who who) eq_refl). reflexivity.
+Qed.
+
+Theorem start_owned_exact tid who now auto s final (allocate : unit -> vrf_id) :
+  resolve_claim (actor_eqb who) auto who now s = Start_owned final ->
+  auto = true /\ (exists t, s = Claimed who t) /\ final = InProgress who now /\
+  accepted tid s (record_action who Start allocate) final.
+Proof.
+  destruct s; cbn [resolve_claim claim_decision_for_status]; try discriminate;
+    destruct (actor_eqb who assignee) eqn:A; try discriminate.
+  destruct auto; try discriminate. intro H.
+  apply actors in A. subst assignee. inversion H; subst.
+  repeat split; [eauto|].
+  apply (Worker tid allocate who Start now None (Claimed who claimed_at)
+                (Build_decision (InProgress who now) (Some tid))).
+  simpl. rewrite (proj2 (actors who who) eq_refl). reflexivity.
+Qed.
+
+Theorem self_claim_idempotent who now auto s :
+  resolve_claim (actor_eqb who) auto who now s = Self_owned <->
+  (exists t, s = InProgress who t) \/ (auto = false /\ exists t, s = Claimed who t).
+Proof.
+  destruct s; cbn [resolve_claim claim_decision_for_status]; try (split; [discriminate|intros [(? & H)|(_ & ? & H)]; discriminate]).
+  - destruct (actor_eqb who assignee) eqn:E, auto;
+      try (apply actors in E; subst assignee); split; try discriminate; eauto;
+      intros [(? & H)|(B & ? & H)]; try discriminate;
+      inversion H; subst; rewrite (proj2 (actors who who) eq_refl) in E; discriminate.
+  - destruct (actor_eqb who assignee) eqn:E;
+      try (apply actors in E; subst assignee); split; try discriminate; eauto;
+      intros [(? & H)|(B & ? & H)]; try discriminate;
+      inversion H; subst; rewrite (proj2 (actors who who) eq_refl) in E; discriminate.
+Qed.
+
+Theorem pending_has_answer_and_retry tid a t sub id now :
+  let p := AwaitingVerification a t sub id in
+  accepted tid p (Interrupted id) p /\
+  accepted tid p (Answered id Verdict_approved) (Done a now None) /\
+  accepted tid p (Answered id (Verdict_rejected true)) (InProgress a t).
+Proof.
+  simpl. repeat split.
+  - constructor.
+  - apply (Authority tid true Verdict_approved id now None _
+       (Build_verdict_outcome (Build_decision (Done a now None) None) a id)).
+    simpl. rewrite (proj2 (vrfs id id) eq_refl). reflexivity.
+  - apply (Authority tid true (Verdict_rejected true) id now None _
+       (Build_verdict_outcome (Build_decision (InProgress a t) (Some tid)) a id)).
+    simpl. rewrite (proj2 (vrfs id id) eq_refl). reflexivity.
+Qed.
+
+Theorem rejected_can_resubmit tid a t sub id now replacement :
+  accepted tid (AwaitingVerification a t sub id)
+    (Answered id (Verdict_rejected true)) (InProgress a t) /\
+  accepted tid (InProgress a t) (Submitted a replacement)
+    (AwaitingVerification a t now replacement).
+Proof.
+  split.
+  - exact (proj2 (proj2 (pending_has_answer_and_retry tid a t sub id now))).
+  - apply (Worker tid (fun _ => replacement) a Submit_for_verification now None _
+       (Build_decision (AwaitingVerification a t now replacement) None)).
+    simpl. rewrite (proj2 (actors a a) eq_refl). reflexivity.
+Qed.
+
+Theorem pending_and_closed_exclude_active tid a t sub id b c notes :
+  is_active_for actor_eqb b (AwaitingVerification a t sub id) = false /\
+  holder_of (Done a c notes) = None /\ holder_of (Cancelled b t notes) = None /\
+  decide_verdict true vrf_eqb Verdict_approved tid id (Done a c notes) t None =
+    Err_out Not_awaiting_verdict /\
+  decide_verdict true vrf_eqb Verdict_approved tid id (Cancelled b t notes) t None =
+    Err_out Not_awaiting_verdict.
+Proof. repeat split; reflexivity. Qed.
+
+
+(** Reachability, including the intentional product differences from the
+    former bounded model. A producer can start a second Task. Rejection
+    restores its producer immediately, preserving the original start time. *)
+Lemma two_rows_step_left t u s r e next history :
+  key t <> key u ->
+  (exists logs, execution [(t,s); (u,r)] logs /\ logs t = history) ->
+  accepted t s e next ->
+  exists logs, execution [(t,next); (u,r)] logs /\ logs t = e :: history.
+Proof.
+  intros Diff (logs & Run & <-) E.
+  assert (T : hit t (t,s) = true) by (apply same_key; reflexivity).
+  assert (U : hit t (u,r) = false).
+  { destruct (hit t (u,r)) eqn:K; [apply same_key in K; simpl in K; congruence|reflexivity]. }
+  assert (L : lookup t [(t,s); (u,r)] = Unique (t,s)) by (simpl; rewrite T,U; reflexivity).
+  pose proof (Commit _ _ _ _ _ _ Run L E) as C.
+  unfold install in C. simpl in C. unfold replace_if_selected in C.
+  rewrite T, U in C. eexists. split; [exact C|].
+  unfold note. rewrite (proj2 (ids (key t) (key t)) eq_refl). reflexivity.
+Qed.
+
+Theorem simultaneous_work_and_review t u a start (submit revision approved : timestamp) (v w : vrf_id) :
+  key t <> key u ->
+  (exists logs, execution [(t,InProgress a start); (u,Claimed a start)] logs) /\
+  (exists logs, execution [(t,Done a approved None); (u,Claimed a start)] logs /\
+     logs t = [Answered w Verdict_approved; Submitted a w;
+               Answered v (Verdict_rejected true); Interrupted v;
+               Submitted a v; By_worker a Start; By_worker a Claim]) /\
+  (forall allocate, decide allocate (actor_eqb a) a t Todo Cancel start None =
+      Ok_out (Build_decision (Cancelled a start None) None)).
+Proof.
+  intro Diff.
+  assert (Same : actor_eqb a a = true) by (apply actors; reflexivity).
+  assert (T : hit u (t,Todo) = false).
+  { destruct (hit u (t,Todo)) eqn:K; [apply same_key in K; contradiction|reflexivity]. }
+  assert (U : hit u (u,Todo) = true) by (apply same_key; reflexivity).
+  assert (B : execution [(t,Todo); (u,Todo)] (fun _ => [])).
+  { constructor. intros i s [H|[H|[]]]; inversion H; reflexivity. }
+  assert (L : lookup u [(t,Todo); (u,Todo)] = Unique (u,Todo)) by (simpl; rewrite T,U; reflexivity).
+  assert (Take : forall k, accepted k Todo (By_worker a Claim) (Claimed a start)).
+  { intro k. apply (Worker k (fun _ => v) a Claim start None Todo
+                           (Build_decision (Claimed a start) (Some k))). reflexivity. }
+  pose proof (Commit _ _ _ _ _ _ B L (Take u)) as C.
+  unfold install in C. simpl in C. unfold replace_if_selected in C. rewrite T,U in C.
+  assert (Initial : exists logs,
+            execution [(t,Todo); (u,Claimed a start)] logs /\ logs t = []).
+  { eexists. split; [exact C|]. unfold note.
+    destruct (id_eqb (key u) (key t)) eqn:K; [apply ids in K; congruence|reflexivity]. }
+  pose proof (two_rows_step_left _ _ _ _ _ _ _ Diff Initial (Take t)) as D.
+  assert (StartA : accepted t (Claimed a start) (By_worker a Start) (InProgress a start)).
+  { apply (Worker t (fun _ => v) a Start start None _
+                  (Build_decision (InProgress a start) (Some t))).
+    simpl. rewrite Same. reflexivity. }
+  pose proof (two_rows_step_left _ _ _ _ _ _ _ Diff D StartA) as Both.
+  split; [destruct Both as (logs & H & _); eauto|]. split; [|reflexivity].
+  assert (Send : accepted t (InProgress a start) (Submitted a v)
+                            (AwaitingVerification a start submit v)).
+  { apply (Worker t (fun _ => v) a Submit_for_verification submit None _
+                  (Build_decision (AwaitingVerification a start submit v) None)).
+    simpl. rewrite Same. reflexivity. }
+  destruct (pending_has_answer_and_retry t a start submit v approved) as [Wait _].
+  destruct (rejected_can_resubmit t a start submit v revision w) as [Reject Again].
+  destruct (pending_has_answer_and_retry t a start revision w approved) as [_ [Approve _]].
+  pose proof (two_rows_step_left _ _ _ _ _ _ _ Diff Both Send) as Pending.
+  pose proof (two_rows_step_left _ _ _ _ _ _ _ Diff Pending Wait) as Stalled.
+  pose proof (two_rows_step_left _ _ _ _ _ _ _ Diff Stalled Reject) as Resumed.
+  pose proof (two_rows_step_left _ _ _ _ _ _ _ Diff Resumed Again) as Revised.
+  exact (two_rows_step_left _ _ _ _ _ _ _ Diff Revised Approve).
+Qed.
+
+End Ownership.
 End Core.
-
-(** * Authoritative target of a multi-task transition.
-
-    The store is a list, not a total function from id to status. An id
-    projected by a first-row index must not authorize replacing every row
-    with that id. [locate] checks the whole identity, including identical
-    duplicates. It stops at the second match and allocates no filtered list. *)
-Inductive selection (A : Type) :=
-| Missing
-| Unique (row : A)
-| Ambiguous.
-Arguments Missing {A}.
-Arguments Unique {A} row.
-Arguments Ambiguous {A}.
-
-Section Backlog.
-  Variable A : Type.
-  Variable target : A -> bool.
-
-  Fixpoint locate (rows : list A) : selection A :=
-    match rows with
-    | [] => Missing
-    | row :: rest =>
-        if target row then
-          if existsb target rest then Ambiguous else Unique row
-        else locate rest
-    end.
-
-  Definition replace_if_selected (updated row : A) : A :=
-    if target row then updated else row.
-
-  Lemma has_target rows :
-    existsb target rows = match filter target rows with [] => false | _ :: _ => true end.
-  Proof.
-    induction rows as [|row rows IH]; simpl; [reflexivity|].
-    destruct (target row); simpl; auto.
-  Qed.
-
-  Theorem locate_exact rows :
-    locate rows =
-    match filter target rows with
-    | [] => Missing
-    | [row] => Unique row
-    | _ :: _ :: _ => Ambiguous
-    end.
-  Proof.
-    induction rows as [|row rows IH]; simpl; [reflexivity|].
-    destruct (target row); [rewrite has_target; destruct (filter target rows)|]; auto.
-  Qed.
-
-  Theorem unique_iff rows row :
-    locate rows = Unique row <-> filter target rows = [row].
-  Proof.
-    rewrite locate_exact. destruct (filter target rows) as [|r [|r' rs]];
-      simpl; split; intros; congruence.
-  Qed.
-
-  Theorem unrelated_rows_unchanged updated rows :
-    target updated = true ->
-    filter (fun r => negb (target r)) (map (replace_if_selected updated) rows) =
-    filter (fun r => negb (target r)) rows.
-  Proof.
-    intro U. induction rows as [|r rows IH]; simpl; [reflexivity|].
-    unfold replace_if_selected in *. destruct (target r) eqn:R;
-      simpl; rewrite ?U, ?R, IH; reflexivity.
-  Qed.
-
-  Theorem commit_exactly_once old updated rows :
-    locate rows = Unique old -> target updated = true ->
-    locate (map (replace_if_selected updated) rows) = Unique updated.
-  Proof.
-    rewrite !unique_iff. intros H U.
-    assert (M : forall rs,
-      filter target (map (replace_if_selected updated) rs) =
-      map (fun _ => updated) (filter target rs)).
-    { induction rs as [|r rs IH]; simpl; [reflexivity|].
-      unfold replace_if_selected in *. destruct (target r) eqn:R;
-        simpl; rewrite ?U, ?R, IH; reflexivity. }
-    rewrite M, H; reflexivity.
-  Qed.
-
-  Theorem duplicate_rows_have_no_winner first second rows :
-    target first = true -> target second = true ->
-    locate (first :: second :: rows) = Ambiguous.
-  Proof. intros H K; simpl; rewrite H, K; reflexivity. Qed.
-End Backlog.

@@ -191,6 +191,77 @@ let test_one_target_among_unrelated_duplicates () =
     | D.Claim_next_error detail -> Alcotest.fail detail)
 ;;
 
+let test_interleaved_verdict () =
+  with_workspace (fun config ->
+    let task_id = "task-1" and other_id = "task-2" in
+    let read () = read_backlog config in
+    let task id = List.find (fun (t : D.task) -> String.equal t.id id) (read ()).tasks in
+    let status () = (task task_id).task_status in
+    Workspace_backlog.write_backlog config
+      { (read ()) with tasks = List.map (fun id -> make_task ~id ~status:D.Todo) [task_id; other_id] };
+    let initial = read () in
+    (match Workspace_task_schedule.claim_next_r config ~agent_name:"" ~auto_start:true () with
+     | D.Claim_next_error _ -> ()
+     | _ -> Alcotest.fail "an unnamed actor was allowed to take work");
+    Alcotest.(check bool) "invalid actor did not commit" true (read () = initial);
+    let start task_id =
+      ignore (require (Workspace_task_claim.claim_task_r config ~agent_name:owner ~task_id
+                         ~auto_start:true ()))
+    in
+    start task_id;
+    let started = status () in
+    let submit prepare_verification_request =
+      Workspace_task.transition_task_r config ~agent_name:owner ~task_id
+        ~action:D.Submit_for_verification ~prepare_verification_request ~notes:"result" ()
+    in
+    let submitted () =
+      let prepared = ref None in
+      ignore (require (submit (fun ~task:_ ~assignee ~verification_id ~claim:_ ->
+        prepared := Some (assignee, verification_id); Ok ())));
+      match status () with
+      | D.AwaitingVerification {assignee; verification_id; _}
+        when !prepared = Some (assignee, verification_id) && String.equal assignee owner ->
+        verification_id
+      | _ -> Alcotest.fail "pending identity differs from the prepared submission"
+    in
+    let first = submitted () in
+    start other_id;
+    let other = task other_id in
+    let before = read () in
+    let failed = submit (fun ~task:_ ~assignee:_ ~verification_id:_ ~claim:_ -> Error "offline") in
+    Alcotest.(check bool) "preparation failure" true (Result.is_error failed && read () = before);
+    let second = submitted () in
+    let verdict authority verification_id verdict =
+      Workspace_task.commit_verdict_r config ~task_id ~verification_id ~authority ~verdict ()
+    in
+    let judge = D.System_llm_agent { agent_run_id = "judge-run" } in
+    let before = read () in
+    (match verdict judge first D.Verdict_approved with
+     | Error (D.Task (D.Task_error.VerificationSuperseded {requested; current; _}))
+       when String.equal requested first && String.equal current second -> ()
+     | _ -> Alcotest.fail "superseded approval was not refused");
+    Alcotest.(check bool) "stale verdict changed nothing" true (read () = before);
+    ignore (require (verdict judge second (D.Verdict_rejected { reason = "missing evidence" })));
+    Alcotest.(check bool) "producer and original start reinstated" true (status () = started);
+    (match (read ()).pending_completion_rejections with
+     | [r] when String.equal r.producer owner && String.equal r.verification_id second -> ()
+     | _ -> Alcotest.fail "rejection lost its provenance");
+    let third = submitted () in
+    Alcotest.(check bool) "resubmission retired the rejection" true
+      ((read ()).pending_completion_rejections = []);
+    let operator = D.Human_operator {operator_id = "operator"} in
+    ignore (require (verdict operator third D.Verdict_approved));
+    let closed = read () in
+    (match status (), closed.pending_completion_approvals with
+     | D.Done {assignee; _}, [a] when String.equal assignee owner
+          && String.equal a.verification_id third && a.authority = operator -> ()
+     | _ -> Alcotest.fail "approval did not close the current submission");
+    let cancel = Workspace_task.cancel_task_as_operator_r config ~operator_id:"operator"
+        ~task_id ~reason:"stop" () in
+    Alcotest.(check bool) "Done is final" true (Result.is_error cancel && read () = closed);
+    Alcotest.(check bool) "other Task unchanged across verdicts" true (task other_id = other))
+;;
+
 let () =
   Alcotest.run "task identity"
     [ "backlog", [
@@ -199,6 +270,7 @@ let () =
         Alcotest.test_case "aliases cannot authorize claims or reruns" `Quick
           test_alias_and_predecessor;
         Alcotest.test_case "wire identity cannot disappear on decode" `Quick test_wire_identity;
+        Alcotest.test_case "live approval amid other work" `Quick test_interleaved_verdict;
         Alcotest.test_case "an unrelated duplicate cannot move the selected row" `Quick
           test_one_target_among_unrelated_duplicates
       ] ]

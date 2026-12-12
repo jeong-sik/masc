@@ -1,4 +1,11 @@
 
+(** val fst : ('a1 * 'a2) -> 'a1 **)
+
+let fst = function
+| (x, _) -> x
+
+
+
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
 
 let existsb f =
@@ -67,10 +74,33 @@ type ('actor, 'timestamp, 'vrf_id, 'text) claim_decision =
 
 type ('actor, 'timestamp, 'vrf_id, 'text) claim_resolution =
 | Worker_claim of ('actor, 'timestamp, 'vrf_id, 'text) status
+   * ('actor, 'timestamp, 'vrf_id, 'text) status
+| Start_owned of ('actor, 'timestamp, 'vrf_id, 'text) status
 | Self_owned
 | Held_by_other of 'actor
 | Held_terminal of ('actor, 'timestamp, 'vrf_id, 'text) status
 | Held_pending_verdict of 'vrf_id
+
+type 'a selection =
+| Missing
+| Unique of 'a
+| Ambiguous
+
+(** val locate : ('a1 -> bool) -> 'a1 list -> 'a1 selection **)
+
+let locate target =
+  let rec locate0 = function
+  | [] -> Missing
+  | row :: rest ->
+    if target row
+    then if existsb target rest then Ambiguous else Unique row
+    else locate0 rest
+  in locate0
+
+(** val replace_if_selected : ('a1 -> bool) -> 'a1 -> 'a1 -> 'a1 **)
+
+let replace_if_selected target updated row =
+  if target row then updated else row
 
 (** val claim_decision_for_status :
     ('a1, 'a2, 'a3, 'a4) status -> ('a1, 'a2, 'a3, 'a4) claim_decision **)
@@ -87,12 +117,15 @@ let claim_decision_for_status = function
   Claim_unavailable (Claim_block_not_todo (Cancelled (b, c, r)))
 
 (** val resolve_claim :
-    ('a1 -> bool) -> 'a1 -> 'a2 -> ('a1, 'a2, 'a3, 'a4) status -> ('a1, 'a2,
-    'a3, 'a4) claim_resolution **)
+    ('a1 -> bool) -> bool -> 'a1 -> 'a2 -> ('a1, 'a2, 'a3, 'a4) status ->
+    ('a1, 'a2, 'a3, 'a4) claim_resolution **)
 
-let resolve_claim same_actor agent_name now st =
+let resolve_claim same_actor auto_start agent_name now st =
   match claim_decision_for_status st with
-  | Claim_available -> Worker_claim (Claimed (agent_name, now))
+  | Claim_available ->
+    let claimed = Claimed (agent_name, now) in
+    Worker_claim (claimed,
+    (if auto_start then InProgress (agent_name, now) else claimed))
   | Claim_unavailable blk ->
     (match blk with
      | Claim_block_pending_verdict vid -> Held_pending_verdict vid
@@ -100,7 +133,11 @@ let resolve_claim same_actor agent_name now st =
        (match inner with
         | Todo -> Held_terminal Todo
         | Claimed (assignee, _) ->
-          if same_actor assignee then Self_owned else Held_by_other assignee
+          if same_actor assignee
+          then if auto_start
+               then Start_owned (InProgress (assignee, now))
+               else Self_owned
+          else Held_by_other assignee
         | InProgress (assignee, _) ->
           if same_actor assignee then Self_owned else Held_by_other assignee
         | AwaitingVerification (a, s, sub, vid) ->
@@ -303,53 +340,27 @@ let is_active_for actor_eqb producer = function
 | Cancelled (_, _, _) -> false
 
 (** val holds_active :
-    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> ('a2 * ('a1, 'a3,
-    'a4, 'a5) status) list -> 'a2 -> bool **)
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2) -> 'a1 ->
+    ('a2 * ('a1, 'a3, 'a4, 'a5) status) list -> 'a2 -> bool **)
 
-let holds_active actor_eqb =
-  let rec holds_active0 actor_eqb0 task_eqb producer tasks target_id =
-    match tasks with
-    | [] -> false
-    | p :: rest ->
-      let (tid, st) = p in
-      if task_eqb tid target_id
-      then if is_active_for actor_eqb0 producer st
-           then true
-           else holds_active0 actor_eqb0 task_eqb producer rest target_id
-      else holds_active0 actor_eqb0 task_eqb producer rest target_id
-  in holds_active0 actor_eqb
+let holds_active actor_eqb task_eqb key producer tasks target_id =
+  match locate (fun row -> task_eqb (key (fst row)) target_id) tasks with
+  | Missing -> false
+  | Unique row ->
+    let (id, st) = row in
+    (&&) (task_eqb id target_id) (is_active_for actor_eqb producer st)
+  | Ambiguous -> false
 
 (** val focus_after_rejection :
-    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> 'a2 -> 'a2 option
-    -> ('a2 * ('a1, 'a3, 'a4, 'a5) status) list -> 'a2 **)
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2) -> 'a1 ->
+    'a2 -> 'a2 option -> ('a2 * ('a1, 'a3, 'a4, 'a5) status) list -> 'a2 **)
 
-let focus_after_rejection actor_eqb task_eqb producer rejected_task current_task tasks =
+let focus_after_rejection actor_eqb task_eqb key producer rejected_task current_task tasks =
   match current_task with
   | Some other ->
     if task_eqb other rejected_task
     then rejected_task
-    else if holds_active actor_eqb task_eqb producer tasks other
+    else if holds_active actor_eqb task_eqb key producer tasks other
          then other
          else rejected_task
   | None -> rejected_task
-
-type 'a selection =
-| Missing
-| Unique of 'a
-| Ambiguous
-
-(** val locate : ('a1 -> bool) -> 'a1 list -> 'a1 selection **)
-
-let locate target =
-  let rec locate0 = function
-  | [] -> Missing
-  | row :: rest ->
-    if target row
-    then if existsb target rest then Ambiguous else Unique row
-    else locate0 rest
-  in locate0
-
-(** val replace_if_selected : ('a1 -> bool) -> 'a1 -> 'a1 -> 'a1 **)
-
-let replace_if_selected target updated row =
-  if target row then updated else row

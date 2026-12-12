@@ -180,7 +180,7 @@ let claim_task_with_details_r
          in
          match Workspace_task_lifecycle.resolve_claim
                  ~same_actor:(fun a -> Workspace_task_classify.same_task_actor config a agent_name)
-                 ~agent_name ~now task with
+                 ~auto_start ~agent_name ~now task with
          | Held_terminal status ->
            (* Terminal tasks (Done or Cancelled) cannot be claimed — point the
               caller at the linked re-run path instead of AlreadyClaimed. *)
@@ -224,44 +224,34 @@ let claim_task_with_details_r
                       task_id
                       verification_id)))
          | Self_owned ->
-           (match task.task_status with
-            | Claimed _ as from_status when auto_start ->
-              let to_status = Masc_domain.InProgress { assignee = agent_name; started_at = now } in
-              let started_task = { task with task_status = to_status } in
-              let new_tasks = Workspace_task_lifecycle.replace_task started_task backlog.tasks in
-              let observation = plain_move ~action:Masc_domain.Start ~agent_name ~task_id ~from_status ~to_status in
-              let new_backlog, after_primary_commit =
-                Workspace_task_observation.stage_source config {backlog with tasks = new_tasks} observation in
-              write_backlog
-                ?after_primary_commit
-                ~after_commit:(fun () ->
-                  Task_cache_invariant.clear_stale_agent_task config
-                    ~cause:Task_cache_invariant.After_commit
-                    ~agent_name ~task_id ~status:started_task.task_status
-                    ~module_name:"claim_task_r.already_mine_auto_start")
-                config new_backlog;
-              record observation;
-              run_claim_post_commit "agent_state" (fun () ->
-                Workspace_task_classify.update_local_agent_state config ~agent_name (fun agent ->
-                  { agent with status = Busy; current_task = Some task_id }));
-              emit_auto_start_side_effects config ~agent_name ~task_id ~from_status ~to_status;
-              let msg =
-                Printf.sprintf
-                  "Task %s is already claimed by you. Task auto-started — begin work now."
-                  task_id
-              in
-              Ok (started_task, msg)
-            | Claimed _ | InProgress _ ->
-              Ok (task, Printf.sprintf "Task %s is already claimed by you" task_id)
-            | Todo | AwaitingVerification _ | Done _ | Cancelled _ ->
-              Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState
-                "Claim resolution does not match the active Task")))
-         | Worker_claim claimed_status ->
-           let final_status =
-             if auto_start
-             then Masc_domain.InProgress { assignee = agent_name; started_at = now }
-             else claimed_status
+           Ok (task, Printf.sprintf "Task %s is already claimed by you" task_id)
+         | Start_owned to_status ->
+           let from_status = task.task_status in
+           let started_task = { task with task_status = to_status } in
+           let new_tasks = Workspace_task_lifecycle.replace_task started_task backlog.tasks in
+           let observation = plain_move ~action:Masc_domain.Start ~agent_name ~task_id ~from_status ~to_status in
+           let new_backlog, after_primary_commit =
+             Workspace_task_observation.stage_source config {backlog with tasks = new_tasks} observation in
+           write_backlog
+             ?after_primary_commit
+             ~after_commit:(fun () ->
+               Task_cache_invariant.clear_stale_agent_task config
+                 ~cause:Task_cache_invariant.After_commit
+                 ~agent_name ~task_id ~status:started_task.task_status
+                 ~module_name:"claim_task_r.already_mine_auto_start")
+             config new_backlog;
+           record observation;
+           run_claim_post_commit "agent_state" (fun () ->
+             Workspace_task_classify.update_local_agent_state config ~agent_name (fun agent ->
+               { agent with status = Busy; current_task = Some task_id }));
+           emit_auto_start_side_effects config ~agent_name ~task_id ~from_status ~to_status;
+           let msg =
+             Printf.sprintf
+               "Task %s is already claimed by you. Task auto-started — begin work now."
+               task_id
            in
+           Ok (started_task, msg)
+         | Worker_claim { claimed_status; final_status } ->
            let claimed_task = { task with task_status = final_status } in
            let new_tasks = Workspace_task_lifecycle.replace_task claimed_task backlog.tasks in
            (* [write_backlog] stamps version/last_updated at the commit point. *)

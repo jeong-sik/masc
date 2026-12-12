@@ -46,17 +46,22 @@ type decision =
   }
 
 type claim_resolution =
-  | Worker_claim of Masc_domain.task_status
+  | Worker_claim of
+      { claimed_status : Masc_domain.task_status
+      ; final_status : Masc_domain.task_status
+      }
+  | Start_owned of Masc_domain.task_status
   | Self_owned
   | Held_by_other of string
   | Held_terminal of Masc_domain.task_status
   | Held_pending_verdict of { verification_id : string }
 
-(** Project [Masc_domain.task_claim_decision_for_status] into the workspace
-    claim result. An [AwaitingVerification] obligation projects to
-    [Held_pending_verdict], never to [Worker_claim]. *)
+(** A fresh claim carries both the intermediate observation and the state
+    to persist. Auto-starting a prior claim owned by this actor emits only
+    [Start_owned]. [Self_owned] never writes. A pending verdict blocks both. *)
 val resolve_claim
   :  same_actor:(string -> bool)
+  -> auto_start:bool
   -> agent_name:string
   -> now:string
   -> Masc_domain.task
@@ -117,7 +122,7 @@ val decide_verdict
     [current_task] names a different task in [tasks] that [producer] still
     holds as [Claimed] or [InProgress]: a verdict never moves the producer off
     work they started while it was pending. A [current_task] that is missing
-    from [tasks], finished, awaiting a verdict or held by someone else does not
+    from [tasks], ambiguous, aliased, finished, awaiting a verdict or held by someone else does not
     keep the focus. The rejected task is [InProgress] for the producer either
     way and resumes from its rejection handoff. *)
 val focus_after_rejection

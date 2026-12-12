@@ -97,22 +97,18 @@ let claim_next_r
         let now = now_iso () in
         let same_actor a = Workspace_task_classify.same_task_actor config a agent_name in
         let claimable (task : Masc_domain.task) =
-          match Workspace_task_lifecycle.resolve_claim ~same_actor ~agent_name ~now task with
-          | Worker_claim status -> Some (task.id, status)
-          | Self_owned | Held_by_other _ | Held_terminal _ | Held_pending_verdict _ -> None
+          match Workspace_task_lifecycle.resolve_claim ~same_actor ~auto_start ~agent_name ~now task with
+          | Worker_claim { claimed_status; final_status } ->
+            Some (task.id, claimed_status, final_status)
+          | Start_owned _ | Self_owned | Held_by_other _ | Held_terminal _ | Held_pending_verdict _ -> None
         in
         (match List.find_map claimable prepared.claimable_ordered_tasks with
          | None ->
            reconcile ();
            Ok Claim_next_no_unclaimed
-         | Some (task_id, claimed_status) ->
+         | Some (task_id, claimed_status, final_status) ->
            let* task = Workspace_task_lifecycle.require_for_update ~task_id backlog.tasks in
            reconcile ();
-           let final_status =
-             if auto_start
-             then Masc_domain.InProgress { assignee = agent_name; started_at = now }
-             else claimed_status
-           in
            let new_tasks =
              Workspace_task_lifecycle.replace_task { task with task_status = final_status } backlog.tasks
            in
@@ -171,7 +167,12 @@ let claim_next_r
     | Eio.Cancel.Cancelled _ as e -> raise e
     | e -> Ok (Claim_next_error (Printexc.to_string e))
   in
-  match Workspace_task_observation.with_backlog_lock config claim_under_lock with
+  let open Result.Syntax in
+  let result =
+    let* _ = validate_agent_name_r agent_name in
+    Workspace_task_observation.with_backlog_lock config claim_under_lock
+  in
+  match result with
   | Ok result -> result
   | Error err -> Claim_next_error (Masc_domain.masc_error_to_string err)
 ;;

@@ -538,9 +538,11 @@ export function peekWorkspaceMediaObjectUrl(
 export function invalidateWorkspaceMediaObjectUrl(
   path: string,
   epoch: number = currentSessionEpoch(),
+  failedUrl?: string,
 ): void {
   const entry = cacheEntries.get(cacheKey(epoch, path))
-  if (entry) dropEntryFromMap(entry)
+  // A late decode error from another viewer must not evict its replacement.
+  if (entry && (failedUrl === undefined || entry.objectUrl === failedUrl)) dropEntryFromMap(entry)
 }
 
 function stripQueryAndFragment(path: string): string {

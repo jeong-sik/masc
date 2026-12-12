@@ -51,6 +51,7 @@ export type MediaLightboxContent =
       readonly hotspots?: readonly ImageHotspot[]
       /** The displayed pixels are a thumbnail until the original is available. */
       readonly thumbnail?: 'loading' | { readonly retry: () => void }
+      readonly onDecodeError?: () => void
     }
   | {
       readonly kind: 'video'
@@ -346,6 +347,7 @@ function LightboxBody({
                           close.current?.focus()
                         }
                         setFailed(true)
+                        content.onDecodeError?.()
                       }}
                       alt=${content.alt}
                       decoding="async"

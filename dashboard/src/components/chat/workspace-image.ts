@@ -12,10 +12,9 @@ import {
 } from '../../api/attachments'
 import { resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
 import {
-  appendAttachmentQuery,
   extractAttachmentIdFromPath,
-  isWorkspaceAttachmentPath,
   isWorkspaceMediaPath,
+  withDefaultAttachmentThumbnail,
 } from '../../lib/keeper-media'
 import {
   acquireWorkspaceMediaObjectUrl,
@@ -68,13 +67,8 @@ export function WorkspaceChatImage({
   const epoch = sessionEpoch.value
   const currentWorkspace = workspaceEpoch === epoch
 
-  const isCanonicalAttachment = isWorkspaceAttachmentPath(path)
-  const effectiveThumbPx = isCanonicalAttachment
-    ? (thumbnailMaxPx === undefined ? DEFAULT_THUMBNAIL_MAX_PX : thumbnailMaxPx)
-    : null
-  const thumbPath = effectiveThumbPx !== null && effectiveThumbPx > 0
-    ? appendAttachmentQuery(path, { max_px: effectiveThumbPx })
-    : path
+  const maxPx = thumbnailMaxPx === undefined ? DEFAULT_THUMBNAIL_MAX_PX : thumbnailMaxPx
+  const thumbPath = maxPx !== null && maxPx > 0 ? withDefaultAttachmentThumbnail(path, maxPx) : path
 
   const thumbLeaseRef = useRef<WorkspaceMediaObjectUrlLease | null>(null)
   const fullLeaseRef = useRef<WorkspaceMediaObjectUrlLease | null>(null)
@@ -256,8 +250,21 @@ export function WorkspaceChatImage({
     }
   }
 
+  const discardBrokenOriginal = () => {
+    const lease = fullLeaseRef.current
+    if (!lease || lease.path !== path || lease.epoch !== epoch || lease.url !== lightboxSrc
+      || sessionEpoch.peek() !== epoch) return
+    // A valid HTTP image response can still fail in the browser decoder.
+    invalidateWorkspaceMediaObjectUrl(path, epoch, lease.url)
+    releaseFullLease()
+    setFullState({ kind: 'error', path, epoch })
+  }
+
   const lightboxContent: MediaLightboxContent = lightboxSrc
-    ? { kind: 'image', imageKey: `${epoch}:${path}`, src: lightboxSrc, alt: displayName, hotspots, thumbnail }
+    ? {
+        kind: 'image', imageKey: `${epoch}:${path}`, src: lightboxSrc, alt: displayName, hotspots, thumbnail,
+        onDecodeError: original?.kind === 'ready' ? discardBrokenOriginal : undefined,
+      }
     : current?.src === null && (thumbPath === path || original?.kind === 'error')
       ? { kind: 'error' } : { kind: 'loading' }
 
@@ -286,7 +293,7 @@ export function WorkspaceChatImage({
             onError=${() => {
               if (zoomed && !gallery) setZoomed(false)
               releaseThumbLease()
-              invalidateWorkspaceMediaObjectUrl(thumbPath, epoch)
+              invalidateWorkspaceMediaObjectUrl(thumbPath, epoch, current.src ?? undefined)
               setLoaded({ path: thumbPath, epoch, src: null, contentType: null })
             }}
           />
@@ -297,7 +304,6 @@ export function WorkspaceChatImage({
           ${current && html`
             <button type="button" className="btn-ghost" aria-label="이미지 다시 시도" onClick=${() => {
               releaseThumbLease()
-              invalidateWorkspaceMediaObjectUrl(thumbPath, epoch)
               setLoaded(null)
               setAttempt(previous => previous + 1)
             }}>다시 시도</button>

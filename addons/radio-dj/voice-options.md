@@ -23,8 +23,12 @@ Realtime 전용 모델에는 별도 전송 방식이 필요합니다.
 
 Python 3.12 환경에서 아래와 같이 [MLX Audio](https://github.com/Neywa-Labs/mlx-audio)를 실행합니다.
 처음에는 모델을 내려받으므로 네트워크와 디스크 공간이 필요합니다. 서비스는 이 Mac에서만 열어 둡니다.
+MASC는 TTS를 MP3로 요청하고, MLX Audio는 MP3를 `ffmpeg`로 만듭니다.
+서버를 띄우는 셸의 `PATH`에 `ffmpeg`가 없으면 음성이 나오지 않습니다.
 
 ```sh
+brew install ffmpeg
+command -v ffmpeg
 python3.12 -m venv "$HOME/.venvs/masc-radio"
 "$HOME/.venvs/masc-radio/bin/python" -m pip install 'mlx-audio[server]==0.6.10'
 "$HOME/.venvs/masc-radio/bin/mlx_audio.server" --host 127.0.0.1 --port 8051

@@ -1,10 +1,11 @@
 name = "keeper_broadcast"
 description = """
-Publish a workspace-visible announcement. Delegate a named request with masc_keeper_delegate.
+Public workspace notice to all (@name limits context unless @@all is present).
+Use masc_keeper_delegate for requests. The workspace can read every notice.
 
-Only the first @name can trigger a wake and has a delivery receipt.
-Use single-word aliases such as @리뷰어. An unaddressed announcement or @@all
-enters the fleet context. Other @@selectors prevent publication."""
+Only the first @name can trigger a wake and has a receipt. Single-word
+aliases like @리뷰어 work. @@all skips individual wakes. Other @@selectors
+prevent publication."""
 
 
 # Held back from the request until the model asks for it by name.
@@ -17,7 +18,7 @@ defer_loading = true
 name = "content"
 type = "string"
 required = true
-description = "Workspace-visible text. Use @alice @bob to limit Keeper context, or no address for the fleet. Quote literal @text in backticks. Write readable prose with natural word spacing (including Korean) and paragraph breaks. Shorten sentences instead of removing spaces. Preserve quoted text, code, paths, and identifiers exactly."
+description = "Keep results on the Task. Name a group with @alice @bob. Backticks escape literal @text. Write readable prose with natural word spacing (including Korean) and paragraph breaks. Shorten sentences instead of removing spaces. Preserve quoted text, code, paths, and identifiers exactly."
 min_length = 1
 
 [[params]]

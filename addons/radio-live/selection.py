@@ -165,13 +165,17 @@ class Library:
     def exact_match(self, artist, title):
         return self.by_song.get(song_key(artist, title))
 
-    def choices(self, *, previous, requests, blocked, remaining, sound='', randomizer=None):
+    def choices(self, *, previous, requests, blocked, remaining, sound='', randomizer=None, prior_programme=()):
         """Offer current requests and a fresh sample. Only the booked DJ selects a record."""
         previous = list(previous)
         played = set(previous)
         available = [track for track in self.songs.values()
                      if track.video not in played and track.video not in blocked
                      and track.seconds <= remaining]
+        # A request can bring back a song from the previous show. Near the
+        # boundary a short encore is preferable to an empty list of options.
+        earlier = set(prior_programme)
+        available = [t for t in available if requests.get(t.video) or t.video not in earlier] or available
         rng = randomizer or secrets.SystemRandom()
         rng.shuffle(available)
         # Keep the programme's sound represented without reserving a song or preselecting a queue.

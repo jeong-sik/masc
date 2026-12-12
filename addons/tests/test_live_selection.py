@@ -74,6 +74,13 @@ class SelectionTests(Harness, unittest.TestCase):
                 with self.assertRaises(ValueError):
                     asyncio.run(voice.produce("테스트"))
 
+    def test_previous_show_does_not_silence_a_short_remaining_window(self):
+        shortest = min(self.library.songs.values(), key=lambda s: s.seconds)
+        offered = self.library.choices(previous=[], requests={}, blocked=set(), remaining=shortest.seconds,
+                                       prior_programme=self.library.songs)
+        self.assertTrue(offered)
+        self.assertTrue(all(row["seconds"] <= shortest.seconds for row in offered))
+
     def test_request_and_conversation_drive_new_candidates(self):
         song = self.track
         self.assertEqual(video_id("https://youtu.be/" + song.video), song.video)

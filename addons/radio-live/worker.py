@@ -60,7 +60,7 @@ FORMS = {
     "keeper_peer_withdraw": ("Either party can withdraw a pending question or accepted appearance.", {"id": STR}),
     "live_radio_speak": ("Booked presenter only. Speak this break now. For play, supply track id, link story to "
                          "literal {song} and give a specific listening point in listen_for. Use one line each. "
-                         "Aim at 100-160 Korean characters for story and 30-60 for listen_for. No private data. "
+                         "Use the current direction for pace. Limit play story to 370 characters. No private data. "
                          "If panel_offer is given include guest=to and question exactly as spoken in story. consent=true authorizes the indicated use. For talk and close omit track and listen_for.",
                          {"ticket": STR, "kind": {"type": "string", "enum": ["play", "talk", "close"]},
                           "story": {**STR, "maxLength": 520}, "consent": {"type": "boolean"}, "track": STR,

@@ -380,6 +380,21 @@ let test_store_read_errors_rechecks_bytes_and_tail () =
   check_scan "malformed row precedes tail error";
   write_file path (complete ^ complete);
   check_scan "repaired and appended";
+  let prefix = complete ^ complete ^ "\n  \n" in
+  write_file path prefix;
+  check_scan "blank lines also advance the prefix";
+  write_file path (prefix ^ complete ^ "!\n");
+  check_scan "malformed appended row keeps its absolute line number";
+  write_file path prefix;
+  check_scan "shorter repaired file";
+  write_file path (Bytes.to_string damaged ^ complete ^ complete ^ complete);
+  check_scan "growth with a replaced prefix";
+  write_file path prefix;
+  check_scan "restored after replacement";
+  write_file path (Bytes.to_string damaged);
+  check_scan "shorter damaged file";
+  write_file path "";
+  check_scan "truncated";
   Sys.remove path;
   Unix.mkdir path 0o700;
   check_scan "replaced by directory";

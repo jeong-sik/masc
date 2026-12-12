@@ -227,7 +227,8 @@ val store_read_errors :
   base_path:string -> string list -> (string * string option) list
 (** Check stores in input order, preserving duplicate names. Every file is
     read under the same lock as {!store_read_error}. A successful syntax and
-    event validation may be reused only for the same complete row bytes.
+    event validation may be reused only after checking the contents of
+    the previous complete prefix. Appended rows keep their file line numbers.
     Errors, incomplete tails and transaction failures are always checked
     again. Multi-store scans check cancellation between stores and decoded
     rows. Single-store calls use {!store_read_error} directly. *)

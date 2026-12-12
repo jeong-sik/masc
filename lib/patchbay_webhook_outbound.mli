@@ -9,14 +9,11 @@ type error = Binding of Lane_webhook_binding.error | Fusion_evidence of string
 val error_to_string : error -> string
 
 val prepare :
-  config:Workspace.config -> ?terminal:terminal -> Patchbay_addon_driver.request ->
-  (Lane_addon_runtime.patchbay_host_action, error) result
-
-val preflight :
-  config:Workspace.config -> terminal:terminal -> Patchbay_addon_driver.request ->
+  config:Workspace.config -> executor:Patchbay_engine.addon_executor ->
+  ?terminal:terminal -> Patchbay_addon_driver.request ->
   (Lane_addon_runtime.patchbay_host_action option, error) result
-(** Resolves a genuine terminal and its bound destination before first Act
-    custody. A read failure leaves the original engine delivery available to retry. *)
+(** Verify the frozen executor against the applied connection before Act
+    custody. Only a package port can return [Ok None]. *)
 
 module For_testing : sig
   type transport = {

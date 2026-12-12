@@ -8,7 +8,7 @@ type act_error =
   | Act_failed of string
 
 type lane =
-  { inspect : unit -> (Yojson.Safe.t, string) result
+  { ready_instances : unit -> string list
   ; act : Yojson.Safe.t -> (Yojson.Safe.t, act_error) result
   ; action_status :
       instance_id:string ->
@@ -142,17 +142,10 @@ let target_instance ~masc_dir ~lane (req : request) =
   match existing with
   | Some (receipt : AC.chain_receipt) -> Ok (Ok receipt.instance_id)
   | None ->
-    let* snapshot = lane.inspect () in
-    let* live =
-      AC.resolve_live_instances
-        ~run_id:req.run_id
-        ~installation_id:req.installation_id
-        snapshot
-    in
-    (match live with
+    (match lane.ready_instances () with
      | [ instance_id ] -> Ok (Ok instance_id)
      | [] -> Ok (Error No_live_instance)
-     | _ :: _ :: _ -> Ok (Error (Ambiguous_instances live)))
+     | (_ :: _ :: _ as live) -> Ok (Error (Ambiguous_instances live)))
 
 let dispatch ~masc_dir ~lane (req : request) =
   let* target = target_instance ~masc_dir ~lane req in

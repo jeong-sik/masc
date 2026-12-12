@@ -200,14 +200,35 @@ inbound connections. [Standard Webhooks specification](https://github.com/standa
 
 ## Outgoing delivery and recovery
 
+Patchbay records the executor when the cable fires. For a webhook it saves a
+private digest of the run, installation, worker configuration, connection,
+principal and signing credential. A pending request cannot switch between
+the package and a host webhook. The ordinary worker's direct `send` has no
+host-granted transport.
+
+Before Lane accepts an action, the Patchbay delivery can be held for these
+reasons.
+
+| Hold | Operator action |
+| --- | --- |
+| `worker_not_ready` | Wait for the selected worker to finish startup. The maintenance pass rechecks pending deliveries even when no new Goal event arrives. |
+| `authority_unavailable` | Check that the original declaration, owner and credential are readable and active. |
+| `authority_changed` | The executor or approved connection changed. Restoring the original authority resumes this delivery. A fresh operation under the new authority leaves the original delivery pending. |
+| `authority_unverified` | The original delivery has no verified executor. Provisioning a key now cannot release it. Submit a fresh operation after verifying the installation. |
+
+Once Lane owns a receipt, recovery follows the original worker. If that
+worker is lost or the server restarts, a `Queued` request becomes
+`Failed_before_effect`. A `Running` request without a durable result becomes
+`Outcome_unknown`. Neither request is sent to a replacement worker. A
+confirmed receipt can finish publishing its completion without another POST.
+
 The receiver gets the Lane request ID as both its signed delivery ID and
-`Idempotency-Key`. An HTTP 2xx response records `Confirmed`. A known refusal
-before sending records `Failed_before_effect`. A non-2xx response or an
-interrupted HTTP exchange after dispatch records `Outcome_unknown`. Reconcile
-that request ID with the receiver before issuing a fresh operation. The host
-can resume a queued request against its original authority. Changing the
-endpoint, port, identity or key invalidates a pending send bound to the old
-connection. The ordinary worker's direct `send` has no host-granted transport.
+`Idempotency-Key`. The host checks the original authority again after DNS
+resolution and before signing. An HTTP 2xx response records `Confirmed`.
+A known refusal before sending records `Failed_before_effect`. A non-2xx
+response or an interrupted HTTP exchange after dispatch records
+`Outcome_unknown`. Reconcile that request ID with the receiver before
+issuing a fresh operation.
 
 To wake a Keeper after the remote service acknowledges a send, connect
 `addon:webhook-demo/webhook.out.action_completed:send` to that Keeper's

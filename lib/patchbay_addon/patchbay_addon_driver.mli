@@ -17,8 +17,9 @@ type act_error =
 
 (** The Lane add-on runtime as this module uses it. *)
 type lane =
-  { inspect : unit -> (Yojson.Safe.t, string) result
-      (** The [Inspect] snapshot of every instance. *)
+  { ready_instances : unit -> string list
+      (** Selected for the requested port by the Lane owner. An initializing
+          worker cannot accept an Act, even while present in inventory. *)
   ; act : Yojson.Safe.t -> (Yojson.Safe.t, act_error) result
       (** Sends the closed [Act] argument object and returns the worker's
           receipt JSON. *)
@@ -66,6 +67,8 @@ type progress =
 (** Why no receipt was written and no [Act] was sent (RFC rule 3). *)
 type refusal =
   | No_live_instance
+      (** No worker is ready for this executor yet. A starting instance
+          does not acquire a dispatch receipt. *)
   | Ambiguous_instances of string list
 
 type dispatch_result =
@@ -74,13 +77,13 @@ type dispatch_result =
 
 (** Starts the dispatch, or continues the one its [request_id] already names.
 
-    With no receipt, reads [Inspect] and goes ahead only when exactly one live
+    With no receipt, asks [ready_instances] and goes ahead only when exactly one ready
     instance belongs to the add-on: the receipt is written fixed to that
     instance, then [Act] is sent. A refused [Act], or a request body that could
     not be built, closes the receipt as aborted. [Act_failed] is an [Error] and
     leaves the receipt [Preparing_dispatch] for {!advance_request}.
 
-    With a receipt, [Inspect] and [Act] are not called again: the recorded
+    With a receipt, [ready_instances] and [Act] are not called again: the recorded
     instance is asked for its status. *)
 val dispatch :
   masc_dir:string -> lane:lane -> request -> (dispatch_result, string) result

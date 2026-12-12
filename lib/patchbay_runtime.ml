@@ -1360,7 +1360,7 @@ let private_wake (wake:Patchbay_engine.keeper_wake) =
 
 (* These identities come from the native account zone's published in-memory
    snapshot. No storage or receiver call occurs while the engine holds its lock. *)
-let stage_deliveries ?goal_event ~now state effects =
+let stage_deliveries ?goal_event ?addon_executor_for ~now state effects =
   let open Result.Syntax in
   let module E = Patchbay_engine in
   let rec resolve seen = function
@@ -1378,7 +1378,7 @@ let stage_deliveries ?goal_event ~now state effects =
   let recipient_for (wake:E.keeper_wake) =
     if private_wake wake then StringMap.find wake.keeper_name recipients
     else E.Public_input in
-  E.stage_deliveries ?goal_event ~recipient_for ~now ~due_for:(due_for ~now) state effects
+  E.stage_deliveries ?goal_event ?addon_executor_for ~recipient_for ~now ~due_for:(due_for ~now) state effects
 
 let delivery_target_label (target : Patchbay_engine.delivery_target) =
   match target with
@@ -1428,7 +1428,7 @@ let set_delivery ~changed ~config ~config_root id status =
             let next = Patchbay_engine.settle_delivery st ~id status in
             let ready = match status with
               | None -> Patchbay_engine.ready_terminal_sources ~delivery_id:id next
-              | Some (Ready | Receiver_refused _ | Awaiting_receipt _ | Outcome_unknown _) -> [] in
+              | Some (Ready | Addon_act_held _ | Receiver_refused _ | Awaiting_receipt _ | Outcome_unknown _) -> [] in
             next, (Some row,ready))
   in
   acknowledge_terminal_sources ~config ready;
@@ -1438,13 +1438,19 @@ let set_delivery ~changed ~config ~config_root id status =
       row.event.event_id why
   in
   match turned, status with
+  | Some row, Some (Patchbay_engine.Addon_act_held reason) ->
+      warn "held" row (match reason with
+        | Authority_unverified -> "Act authority was not verified at selection"
+        | Authority_unavailable -> "original Act authority cannot be verified now"
+        | Authority_changed -> "Act executor or authority changed"
+        | Worker_not_ready -> "selected Act worker is not ready")
   | Some row, Some (Patchbay_engine.Receiver_refused why) -> warn "refused" row why
   | Some row, Some (Patchbay_engine.Outcome_unknown why) -> warn "outcome unknown" row why
   | Some _, (None | Some (Patchbay_engine.Ready | Patchbay_engine.Awaiting_receipt _))
   | None,
     ( None
     | Some
-        ( Patchbay_engine.Ready | Patchbay_engine.Receiver_refused _
+        ( Patchbay_engine.Ready | Patchbay_engine.Addon_act_held _ | Patchbay_engine.Receiver_refused _
         | Patchbay_engine.Awaiting_receipt _ | Patchbay_engine.Outcome_unknown _ ) ) -> ()
 
 let refresh_instances ~config ~run_id ~installation_id =
@@ -1480,10 +1486,11 @@ let rec offer_delivery ~changed ~ended ~config ~config_root id =
   let accept = function Ok () -> finish None | Error why -> finish (Some (E.Receiver_refused why)) in
   match selected with
   | None -> Ok ()
-  (* A receiver that cannot tell whether it finished will not answer
-     otherwise. The row is the record of that and is not offered again. *)
-  | Some ({ E.status = E.Outcome_unknown _; _ }, _) -> Ok ()
-  | Some (({ E.status = E.Ready | E.Receiver_refused _ | E.Awaiting_receipt _; _ } as item), inputs) ->
+  (* Neither an unknown outcome nor missing proof at initial selection can
+     be repaired by offering a request to the current executor. *)
+  | Some ({ E.status = E.Outcome_unknown _ | E.Addon_act_held Authority_unverified; _ }, _) -> Ok ()
+  | Some (({ E.status = E.Ready | E.Receiver_refused _ | E.Awaiting_receipt _
+                         | E.Addon_act_held (Authority_unavailable | Authority_changed | Worker_not_ready); _ } as item), inputs) ->
       let patch_id = item.primary.ref_patch_id and cable_id = item.primary.ref_cable_id in
       match item.target with
       | E.Keeper { name; wake; also_via; active_via; due_at; evidence_recipient } ->
@@ -1552,14 +1559,17 @@ let rec offer_delivery ~changed ~ended ~config ~config_root id =
                offer_delivery ~changed ~ended:(instance_id :: ended) ~config ~config_root id
            | Ok (O.Terminal { O.phase = O.Queued | O.Calling _; _ }) ->
                finish (Some (E.Awaiting_receipt ("named observation " ^ request_id ^ " has not finished"))))
-      | E.Addon_act { authority = E.Operator_declared; run_id; installation_id; action_id; request_id; revision_digest } ->
-          accept (Patchbay_addon_host.accept_act ~event:item.event ~config
+      | E.Addon_act { authority = E.Operator_declared; executor; run_id; installation_id; action_id; request_id; revision_digest } ->
+          (match Patchbay_addon_host.accept_act ~event:item.event ~executor ~config
              { Patchbay_addon_driver.patch_id; cable_id; run_id; installation_id; action_id; request_id;
                subject_key = item.event.subject_key;
                subject_ref = Patchbay_engine.subject_pointer item.event;
                input_causes = Patchbay_engine.roots_of_event item.event;
                input_revision_digest = revision_digest;
-               source_event_id = item.event.event_id; refs = item.event.refs })
+               source_event_id = item.event.event_id; refs = item.event.refs } with
+           | Ok () -> finish None
+           | Error (Held reason) -> finish (Some (E.Addon_act_held reason))
+           | Error (Refused why) -> accept (Error why))
       | E.Fusion { authority = E.Operator_declared; preset; graph; revision_digest } ->
           (match receive_fusion ~config ~inputs item ~preset ~graph ~revision_digest with
            | Ok status -> finish status | Error reason -> accept (Error reason))
@@ -1588,6 +1598,39 @@ type subject_owner = Patchbay_engine.source_owner =
   | Owner_at_event of string option
       (** The performer the event itself names: a Task move's, as the move
           committed it. [None] when it names none. *)
+
+type routing_step =
+  | Resolve_addon_ports of (string * string * string) list
+  | Committed of Patchbay_engine.dispatched_effect list * Patchbay_engine.pending_delivery list * bool
+
+(* A Join or a derived edge can select a port the incoming envelope does not
+   name. Discover only the ports this step uses. Release the lock before
+   loading any declarations or credentials, then rerun the pure decision on
+   current state. Each extra pass resolves new ports from the fixed patch set. *)
+let with_addon_plans ~config ~config_root step =
+  let open Result.Syntax in
+  let freeze known ((run_id, installation_id, action_id) as port) =
+    let executor = match Lane_webhook_binding.plan_outbound ~config ~run_id ~installation_id ~action_id with
+      | Ok None -> Patchbay_engine.Package_action
+      | Ok (Some digest) -> Patchbay_engine.Webhook_action digest
+      | Error _ -> Patchbay_engine.Unverified_action in
+    (port, executor) :: known in
+  let rec resolve plans =
+    let* result = with_state_lock ~config_root (fun () -> step plans) in
+    match result with
+    | Committed (effects, rows, changed) -> Ok (effects, rows, changed)
+    | Resolve_addon_ports missing -> resolve (List.fold_left freeze plans missing)
+  in
+  resolve []
+
+let missing_addon_ports plans effects =
+  let module E = Patchbay_engine in
+  List.fold_left (fun missing -> function
+    | E.Trigger_addon_act r ->
+        let port = r.run_id, r.installation_id, r.action_id in
+        if List.mem_assoc port plans || List.mem port missing then missing else port :: missing
+    | E.Wake_keeper _ | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _
+    | Trigger_addon_refresh _ | Trigger_fusion_deliberate _ -> missing) [] effects
 
 let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?goal_input ?queued_source ?(deferred=[]) ~subject_owner
     (envelope : Patchbay_signal.trigger_envelope) :
@@ -1643,7 +1686,7 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
       let module E = Patchbay_engine in
       let step_res =
         let open Result.Syntax in
-        with_state_lock ~config_root (fun () ->
+        with_addon_plans ~config ~config_root (fun plans ->
             let* prior = load_state_unlocked ~config_root in
             let loaded = prior in
             let* prior = match goal_input with
@@ -1665,23 +1708,29 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
             | _, E.Identity_conflict ->
                 Error (refused State_malformed ("a different Goal event holds ID " ^ envelope.event_id))
             | _, E.Already_routed ->
-                if prior == loaded then Ok ([], [], false)
-                else let+ () = save_state_unlocked ~config_root (E.state_to_yojson prior) in [],[],true
-            | None, E.New_event -> Ok ([], [], false)
+                if prior == loaded then Ok (Committed ([], [], false))
+                else let+ () = save_state_unlocked ~config_root (E.state_to_yojson prior) in Committed ([], [], true)
+            | None, E.New_event -> Ok (Committed ([], [], false))
             | Some input, E.New_event ->
                 let* routed, effects =
                   try Ok (E.step_trigger ~require_membership ~require_roster ~patches:enabled_patches ~eval_gate ~rosters
                       ~owner_of_subject ~now_unix:now input envelope)
                   with Routing_input_unavailable detail -> Error (refused Routing_inputs_unavailable detail) in
-                (* A Join can close on any producer. Resolve private recipients
-                   before committing its slots and the native delivery obligations. *)
+                let missing = missing_addon_ports plans effects in
+                if missing <> [] then Ok (Resolve_addon_ports missing) else
+                let addon_executor_for ~run_id ~installation_id ~action_id =
+                  match List.assoc_opt (run_id, installation_id, action_id) plans with
+                  | Some executor -> executor
+                  | None -> E.Unverified_action in
+                (* Resolve private recipients before committing the Join slots
+                   and the native delivery obligations. *)
                 (match stage_deliveries ?goal_event:(if from_goal_ledger then Some envelope else None)
-                         ~now routed effects with
+                         ~addon_executor_for ~now routed effects with
                  | Error error when not from_goal_ledger && Option.is_none queued_source
                                     && (equal_emit_refusal error.refusal Webhook_input_unavailable
                                      || equal_emit_refusal error.refusal Keeper_recipient_unavailable) ->
                      let pending = E.enqueue_source loaded ~now ~owner:subject_owner envelope in
-                     let+ () = save_state_unlocked ~config_root (E.state_to_yojson pending) in [],[],true
+                     let+ () = save_state_unlocked ~config_root (E.state_to_yojson pending) in Committed ([], [], true)
                  | Error error -> Error error
                  | Ok (next, deliveries) ->
                      let next = match queued_source with
@@ -1692,8 +1741,8 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
                            E.note_schedule_routed next ~schedule_id ~occurrence_id
                        | None -> next in
                      let json = E.state_to_yojson next in
-                     if json = E.state_to_yojson loaded then Ok (effects, deliveries, false)
-                     else let+ () = save_state_unlocked ~config_root json in effects, deliveries, true))
+                     if json = E.state_to_yojson loaded then Ok (Committed (effects, deliveries, false))
+                     else let+ () = save_state_unlocked ~config_root json in Committed (effects, deliveries, true)))
       in
       let open Result.Syntax in
       let* effects, deliveries, changed = step_res in

@@ -1055,11 +1055,18 @@ let all_roots_returned ~patch_id ~cable_id ~recipient
   in
   not (Root_revision.is_empty all) && Root_revision.subset all reached
 
-let hold_value (env : Patchbay_signal.trigger_envelope) =
-  match env.causes with
-  | [] -> Patchbay_signal.envelope_revision_digest env
-  | causes ->
-      let ids = List.map identity_of_root causes |> List.sort_uniq Stdlib.compare in
+(* The sample, its stall announcement and the next dispatch must address the
+   same input. A new upstream turn can carry an unchanged Add-on or Fusion
+   revision, so only active Keeper and group wakes follow the roots. *)
+type hold_scope =
+  | Subject_revision
+  | Active_roots of Patchbay_first_class.module_addr
+
+let hold_value scope (env : Patchbay_signal.trigger_envelope) =
+  match scope with
+  | Subject_revision -> Patchbay_signal.envelope_revision_digest env
+  | Active_roots _ ->
+      let ids = List.map identity_of_root env.causes |> List.sort_uniq Stdlib.compare in
       let rows = List.map (fun (id, revision) -> `List [`String id; `String revision]) ids in
       Agent_core_sha256.(digest_string (Yojson.Safe.to_string (`List rows)) |> to_hex)
 
@@ -1073,25 +1080,22 @@ let goal_phase_of_input (env : Patchbay_signal.trigger_envelope) =
   | Fusion_finished _ | Addon_action_completed _ | Group_all_idle | Patch_stalled
   | Barrier_released | Schedule_tick _ -> None
 
-let stall_key ~patch_id ~cable_id ~target env =
+let stall_key ~patch_id ~cable_id scope env =
   let channel =
-    match env.Patchbay_signal.causes with
-    | [] ->
+    match scope with
+    | Subject_revision ->
         (match goal_phase_of_input env with
          | None -> `List [`String "subject"; `String env.subject_key]
          | Some phase -> `List [`String "goal_phase"; `String env.subject_key;
                                 `String (Patchbay_signal.goal_phase_to_string phase)])
-    | _ :: _ -> `List [`String "target"; `String
+    | Active_roots target -> `List [`String "target"; `String
         (Patchbay_first_class.module_addr_to_string target)]
   in
   patch_id, cable_id, Yojson.Safe.to_string channel
 
-let announcement_key ~patch_id (cable : Patchbay_signal.cable) env =
-  stall_key ~patch_id ~cable_id:cable.id ~target:cable.to_jack.target env
-
-let announce_stall st ~patch_id ~cable_id ~target ~source env =
-  let value = hold_value env in
-  let key = stall_key ~patch_id ~cable_id ~target env in
+let announce_stall st ~patch_id ~cable_id ~scope ~source env =
+  let value = hold_value scope env in
+  let key = stall_key ~patch_id ~cable_id scope env in
   if Scoped_map.find_opt key st.stall_announcements = Some value then st, None
   else
     let id = Yojson.Safe.to_string (`List [`String patch_id; `String cable_id; `String value]) in
@@ -1123,6 +1127,14 @@ let wake_mode_of_cable (cable : Patchbay_signal.cable) =
   | Patchbay_first_class.Wake_at_tick -> Patchbay_wake_laws.Wake_at_tick
   | Patchbay_first_class.Wake_carry -> Patchbay_wake_laws.Wake_carry
 
+let hold_scope (cable : Patchbay_signal.cable) (env : Patchbay_signal.trigger_envelope) =
+  let target = cable.to_jack.target in
+  match wake_target_kind target, cable.wake, env.causes with
+  | Turn_bearing, (Wake_now | Wake_at_tick), _ :: _ -> Active_roots target
+  | Turn_bearing, (Wake_now | Wake_at_tick), []
+  | Turn_bearing, Wake_carry, _
+  | Turnless, _, _ -> Subject_revision
+
 let check_sample_hold ?(returned = false) st ~patch_id ~(cable : Patchbay_signal.cable)
     ~(env : Patchbay_signal.trigger_envelope) =
   if Option.is_some (Patchbay_signal.schedule_tick_of_fact env.fact) then
@@ -1131,13 +1143,12 @@ let check_sample_hold ?(returned = false) st ~patch_id ~(cable : Patchbay_signal
   else if is_patch_stalled_fact env.fact then
     if returned then `Quiet else `Deliver None
   else
-    let kind = wake_target_kind cable.to_jack.target in
-    let causal_wake = env.causes <> [] && kind = Patchbay_wake_laws.Turn_bearing
-                      && cable.wake <> Patchbay_first_class.Wake_carry in
-    let digest = if causal_wake then hold_value env
-      else Patchbay_signal.envelope_revision_digest env in
-    let repeated = if causal_wake then returned
-      else
+    let scope = hold_scope cable env in
+    let digest = hold_value scope env in
+    let repeated =
+      match scope with
+      | Active_roots _ -> returned
+      | Subject_revision ->
         match Scoped_map.find_opt (patch_id, cable.id, env.subject_key) st.sample_hold_digests with
         | None -> false
         | Some held ->
@@ -1145,7 +1156,7 @@ let check_sample_hold ?(returned = false) st ~patch_id ~(cable : Patchbay_signal
              | None -> String.equal held.latest_revision digest
              | Some phase -> List.assoc_opt phase held.goal_phases = Some digest)
     in
-    let announced = Scoped_map.find_opt (announcement_key ~patch_id cable env)
+    let announced = Scoped_map.find_opt (stall_key ~patch_id ~cable_id:cable.id scope env)
         st.stall_announcements = Some digest in
     let hold = if repeated then Patchbay_wake_laws.Held_same announced
                else Patchbay_wake_laws.No_hold in
@@ -1188,9 +1199,10 @@ let record_cable_activity st ~(patch_id : string) ~(cable_id : string)
 let record_dispatch st ~patch_id ~(cable : Patchbay_signal.cable)
     ~(env : Patchbay_signal.trigger_envelope) ~fired_at digest_opt =
   let cable_id = cable.id in
-  let key = announcement_key ~patch_id cable env in
+  let scope = hold_scope cable env in
+  let key = stall_key ~patch_id ~cable_id scope env in
   let st = match Scoped_map.find_opt key st.stall_announcements with
-    | Some previous when not (String.equal previous (hold_value env)) ->
+    | Some previous when not (String.equal previous (hold_value scope env)) ->
         { st with stall_announcements = Scoped_map.remove key st.stall_announcements }
     | None | Some _ -> st
   in
@@ -1379,7 +1391,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
     let source = match wake_target_kind target with
       | Patchbay_wake_laws.Turn_bearing -> target
       | Patchbay_wake_laws.Turnless -> stall_source in
-    match announce_stall st ~patch_id ~cable_id:cable.id ~target ~source env with
+    match announce_stall st ~patch_id ~cable_id:cable.id ~scope:(hold_scope cable env) ~source env with
     | next, None -> next, []
     | next, Some stalled ->
         Hashtbl.replace derived_subjects stalled.event_id (subject_of_event env);
@@ -1977,7 +1989,7 @@ let reconcile_group_inboxes ~observed ~rosters ~unreadable_members ?idle_group ~
         let source = Patchbay_first_class.Mod_group gid in
         let next = List.fold_left (fun acc (item : group_inbox_item) ->
             match announce_stall acc ~patch_id:item.patch_id ~cable_id:item.cable_id
-                    ~target:source ~source item.envelope with
+                    ~scope:(Active_roots source) ~source item.envelope with
             | updated, None -> updated
             | updated, Some stalled -> enqueue_source updated ~now ~owner:Owner_in_backlog stalled)
           { next with group_inboxes } exhausted in

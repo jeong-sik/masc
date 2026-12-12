@@ -4589,6 +4589,50 @@ let test_wake_decision_table_matches_extraction () =
       "addon is turnless", FC.Mod_addon {run_id="r"; installation_id="i"}, W.Turnless;
       "fusion is turnless", FC.Mod_fusion (must_id "f"), W.Turnless ]
 
+let test_turnless_stall_follows_the_held_revision target () =
+  let module E = Patchbay_engine in
+  let patch = must_parse_patch ~id:"turnless"
+    (Printf.sprintf {|
+[patch]
+name = "Task revisions"
+operator_authority = true
+[[cables]]
+id = "work"
+from = "domain:tasks.out.task_submitted"
+to = "%s"
+|} target) in
+  let submit state task_id revision_digest event_id =
+    let input = Patchbay_producer.envelope (Task_moved
+      { event_id; task_id; move = Submitted; goal_ids = []; revision_digest; actor = Some "maker" }) in
+    let causes = E.roots_of_event (close_event "maker" ("turn-" ^ event_id) []) in
+    E.step_trigger ~patches:[patch] ~rosters:[] ~eval_gate:(fun _ -> true)
+      ~owner_of_subject:(fun ~subject_key:_ -> None) state {input with causes}
+  in
+  let deliver state task_id revision occurrence =
+    match submit state task_id revision occurrence with
+    | next, [E.Trigger_addon_refresh _] | next, [E.Trigger_fusion_deliberate _] -> next
+    | _ -> Alcotest.failf "%s did not receive a new revision" target
+  in
+  let stall state task_id revision occurrence =
+    match submit state task_id revision occurrence with
+    | next, [E.Emit_derived_trigger { fact = Patchbay_signal.Patch_stalled; _ }] -> next
+    | _ -> Alcotest.failf "%s did not announce the first hold" target
+  in
+  let quiet state occurrence =
+    let state, effects = submit state "a" "r1" occurrence in
+    Alcotest.(check bool) (target ^ " keeps the repeated revision quiet") true (effects = []);
+    state
+  in
+  let state = deliver E.empty_state "a" "r1" "a1" in
+  let state = stall state "a" "r1" "a2" in
+  let state = quiet state "a3" in
+  let state = deliver state "b" "r1" "b1" in
+  let state = stall state "b" "r1" "b2" in
+  let state = Result.get_ok (E.state_of_yojson (E.state_to_yojson state)) in
+  let state = quiet state "a4" in
+  let state = deliver state "a" "r2" "a5" in
+  ignore (stall state "a" "r2" "a6")
+
 (* Engine coverage for a repeated carry revision: no new dispatch and no
    Patch_stalled announcement. This complements the extracted decision table. *)
 let test_engine_carry_repeat_is_quiet () =
@@ -5462,6 +5506,12 @@ let () =
           Alcotest.test_case
             "wake decision table is the extraction, not a copy in the engine"
             `Quick test_wake_decision_table_matches_extraction;
+          Alcotest.test_case
+            "Add-on announces one stall per held subject revision"
+            `Quick (test_turnless_stall_follows_the_held_revision "addon:run1/worker.in.refresh");
+          Alcotest.test_case
+            "Fusion announces one stall per held subject revision"
+            `Quick (test_turnless_stall_follows_the_held_revision "fusion:judge.in.deliberate");
           Alcotest.test_case
             "a repeated revision on a carry cable is quiet, not stalled"
             `Quick test_engine_carry_repeat_is_quiet;

@@ -24,6 +24,7 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(PACKAGE), str(SOURCE)]
     from radio import Catalog, MacPlayer, Soloist, panel_voices, speech_voice, text
+    from elevenlabs_player import ElevenLabsVoice
     from runtime_voice_player import RuntimeVoice
     from media import ProviderTrack
 
@@ -68,8 +69,8 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
         manifest += '\n\n[world.actions]\ntool = "lane_act"\n'
     if voice is not None:
         command += ["--voice", voice]
-    if elevenlabs_key_file is not None:
-        command += ["--elevenlabs-key-file", str(elevenlabs_key_file), "--elevenlabs-voice-id", elevenlabs_voice_id]
+    if isinstance(selected, ElevenLabsVoice):
+        command += ["--elevenlabs-key-file", str(selected.key_file), "--elevenlabs-voice-id", selected.voice_id]
     if runtime_voice is not None:
         command += ["--runtime-tts", str(runtime_tts), "--runtime-base-path", str(base_path)]
     if panel_config is not None:

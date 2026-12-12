@@ -63,3 +63,8 @@ Print Assumptions zero_settles_all.
 Print Assumptions keeps_arrivals.
 Print Assumptions system_settles.
 Print Assumptions quiet_then_poison.
+Print Assumptions live_marks.
+Print Assumptions every_next_call.
+Print Assumptions never_retry_a_denied_slot.
+Print Assumptions set_aside_has_all_witnesses.
+Print Assumptions unresolved_has_full_lane.

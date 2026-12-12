@@ -1442,3 +1442,118 @@ Proof.
     + reflexivity.
 Qed.
 End Flight.
+
+(** Projection on one live fact in one generation. A confirmed removal,
+    an answer or a reset ends this projection. A read failure leaves it
+    untouched. Multi-fact failures do not supply singleton vetoes.
+    An unplaced fact may be sent alone after the frame shortens a larger
+    request, whose slots were chosen before that cut. *)
+Section LiveSlots.
+Context {Slot : Type}.
+Variable eqb : Slot -> Slot -> bool.
+Hypothesis eqb_spec : forall x y, eqb x y = true <-> x = y.
+Variable lane : list Slot.
+
+Record at_fact := AtFact
+  { alone : bool
+  ; marked : Slot -> bool
+  ; attempts : list (list (Slot * word))
+  }.
+
+Definition candidates h :=
+  if alone h then free_for_walk (marked h) lane else lane.
+
+Definition reported h (reply : Slot -> word) :=
+  map (fun s => (s, reply s)) (candidates h).
+
+Definition after_attempt h prior reply :=
+  let v := reported h reply in
+  match decide_unanswered true (alone h) prior (map snd v) with
+  | Keep_single =>
+      AtFact true (fun s => marked h s || existsb (eqb s) (refusal_marks v))
+             (v :: attempts h)
+  | Wait_for_tick | Keep_place | Divide _ =>
+      AtFact (alone h) (marked h) (v :: attempts h)
+  end.
+
+Inductive live : at_fact -> Prop :=
+  | First_fact : live (AtFact false (fun _ => false) [])
+  | Child h : live h -> live (AtFact true (marked h) (attempts h))
+  | Attempt h prior reply : live h -> live (after_attempt h prior reply).
+
+Definition denied h s :=
+  exists v, In v (attempts h) /\ (In (s, Sized) v \/ In (s, Unsized) v).
+
+Lemma marks_match v s :
+  existsb (eqb s) (refusal_marks v) = true <->
+  In (s, Sized) v \/ In (s, Unsized) v.
+Proof.
+  rewrite <- mark_provenance, existsb_exists. split.
+  - intros [t [I E]]. apply eqb_spec in E. now subst.
+  - intro I. exists s. split; [exact I|apply eqb_spec; reflexivity].
+Qed.
+
+Lemma mark_means_spoke (v : list (Slot * word)) s :
+  In (s, Sized) v \/ In (s, Unsized) v -> existsb has_word (map snd v) = true.
+Proof.
+  intros [I|I]; apply heard_exact; [exists Sized|exists Unsized];
+    split; try discriminate; apply in_map_iff; [exists (s, Sized)|exists (s, Unsized)]; auto.
+Qed.
+
+Theorem live_marks h : live h ->
+  forall s, (marked h s = true <-> denied h s) /\ (marked h s = true -> alone h = true).
+Proof.
+  intro L. induction L; intros s; unfold denied in *; cbn [marked attempts alone].
+  - split; [split; [discriminate|intros [v [I _]]; inversion I]|discriminate].
+  - specialize (IHL s). tauto.
+  - specialize (IHL s). unfold after_attempt.
+    remember (reported h reply) as v.
+    destruct (no_singleton_split (alone h) prior (map snd v)) as [K|Q].
+    + rewrite K. cbn [marked attempts alone]. rewrite orb_true_iff, marks_match.
+      split; [|auto]. split.
+      * intros [M|M].
+        -- destruct (proj1 (proj1 IHL) M) as [p [I R]]. exists p. split; [now right|auto].
+        -- exists v. split; [now left|auto].
+      * intros [p [[E|I] R]]; [subst; auto|left; apply (proj2 (proj1 IHL)); exists p; auto].
+    + rewrite Q. cbn [marked attempts alone]. split; [|tauto].
+      split.
+      * intro M. destruct (proj1 (proj1 IHL) M) as [p [I R]].
+        exists p. split; [now right|auto].
+      * intros [p [[E|I] R]].
+        -- subst p. apply tick_only_when_fresh in Q as [_ [W _]].
+           pose proof (mark_means_spoke v s R). congruence.
+        -- apply (proj2 (proj1 IHL)). exists p. auto.
+Qed.
+
+Theorem every_next_call h s :
+  live h -> (In s (candidates h) <-> In s lane /\ ~ denied h s).
+Proof.
+  intro L. destruct (live_marks L s) as [K A].
+  unfold candidates. destruct (alone h).
+  - rewrite eligible_exact. destruct (marked h s); intuition discriminate.
+  - destruct (marked h s); intuition discriminate.
+Qed.
+
+Theorem never_retry_a_denied_slot h s :
+  live h -> denied h s -> alone h = true /\ ~ In s (candidates h).
+Proof.
+  intros H D. split.
+  - destruct (live_marks H s) as [R A]. tauto.
+  - rewrite every_next_call; [tauto|assumption].
+Qed.
+
+Theorem set_aside_has_all_witnesses h :
+  live h -> (all_refused (marked h) lane = true <->
+            lane <> [] /\ forall s, In s lane -> denied h s).
+Proof.
+  intro H. rewrite set_aside_exact. split; intros [N K]; split; auto; intros s I;
+    apply (proj1 (live_marks H s)); auto.
+Qed.
+
+Theorem unresolved_has_full_lane h :
+  live h -> alone h = false -> candidates h = lane /\ forall s, ~ denied h s.
+Proof.
+  intros L A. split; [unfold candidates; now rewrite A|].
+  intros s D. pose proof (never_retry_a_denied_slot L D) as [K _]. congruence.
+Qed.
+End LiveSlots.

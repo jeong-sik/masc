@@ -18,6 +18,7 @@ import { isSseResponse, readSse } from '../../lib/sse-reader'
 import { type ChatFramePosition, observerFramePosition } from '../../lib/keeper-chat-frame-position'
 import { decodeDiscordReplyOrigin } from './discord-reply'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
+import { listingScopeChanged, readKeeperRosterPages, sameKeeperListingScope } from './keeper-roster-pages'
 import {
   decodeKeeperReplyEvidence,
   decodeKeeperReplyEvidencePart,
@@ -576,6 +577,7 @@ export interface KeeperListing {
   readonly rows: readonly KeeperRosterItem[]
   readonly total?: number
   readonly truncated?: boolean
+  readonly rosterRevision?: string
   readonly observerInstance: string | null
   readonly hasCandleProjection: boolean
   readonly readOrder: number
@@ -595,9 +597,7 @@ function decodeKeeperListing(raw: unknown, readOrder: number): KeeperListing {
   }
 }
 
-export function sameKeeperListingScope(a: KeeperListing, b: KeeperListing): boolean {
-  return a.observerInstance === b.observerInstance && a.hasCandleProjection === b.hasCandleProjection
-}
+export { sameKeeperListingScope }
 
 const rosterPath = '/api/v1/gate/keepers?detailed=true'
 
@@ -685,11 +685,6 @@ export function keeperMemoryEvidenceChanged(event: string, data: unknown, keeper
 
 export type KeeperRosterRead = 'settled' | 'scope_changed'
 
-const listingScopeChanged: ApiError = {
-  kind: 'conflict_cas', status: null, code: 'keeper_listing_scope_changed',
-  message: 'Keeper 목록 조회 범위가 변경되었습니다.', retryable: false,
-}
-
 function preserveRowOwnership(
   prevRow: KeeperRosterItem | undefined,
   nextRow: KeeperRosterItem,
@@ -742,7 +737,9 @@ function fetchKeeperListing(
     // The complete endpoint owns membership, order and truncation. A
     // disappeared or previously unlisted name must reconcile there.
     const path = reason === 'sse' || reason === 'manual' ? rosterPath + '&fresh=true' : rosterPath
-    const rawFull = await readListing(path)
+    const readOrder = ++keeperReadOrder
+    const rawFull = await readKeeperRosterPages(path, signal, raw => decodeKeeperListing(raw, readOrder),
+      previous?.kind === 'value' ? previous.data : undefined)
     const full = rawFull.ok && previous?.kind === 'value'
       ? (() => {
           const prevByName = new Map(previous.data.rows.map((row) => [row.name, row]))

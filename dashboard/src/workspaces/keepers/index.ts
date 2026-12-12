@@ -60,7 +60,7 @@ import { keeperTurnsObservation } from './turn-elapsed'
 import { KeeperDeletionRecords } from './keeper-deletion-records'
 import { KeeperHeader, type KeeperHeaderProps } from './keeper-header'
 import { KeeperChatTab } from './keeper-chat-tab'
-import { prepareWardrobeRequest, keeperChatDraftScope, useKeeperChatDraft } from './keeper-chat-draft'
+import { prepareWardrobeRequest, keeperChatDraftScope, useWorkspaceChatDraft } from './keeper-chat-draft'
 import type { KeeperPortraitCandleTabProps } from './keeper-portrait-candle-tab'
 import { KeeperGroupBar, type KeeperGroupFilter } from './keeper-group-bar'
 import { PersonalKeepersWorkspace } from './personal-keepers-workspace'
@@ -468,9 +468,11 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     return rosterItems[0] ?? null
   }, [rosterItems, props.entityId, localSelectedName])
 
-  const draftScope = isOperatorScope && (activeTab === 'chat' || activeTab === 'portrait-candle')
-    ? keeperChatDraftScope(activeKeeper, session, epoch) : null
-  const composerDraft = useKeeperChatDraft(draftScope)
+  const draftSelection = isOperatorScope && session.kind === 'signed_in'
+    && (activeTab === 'chat' || activeTab === 'portrait-candle')
+    ? JSON.stringify([epoch, session.workspaceId, session.accountId, props.entityId ?? localSelectedName]) : null
+  const draftScope = draftSelection === null ? null : keeperChatDraftScope(activeKeeper, session, epoch)
+  const composerDraft = useWorkspaceChatDraft(listing, draftSelection, draftScope)
 
   const rosterReadError = keeperReadError(roster)
 

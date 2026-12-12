@@ -151,8 +151,10 @@ whose private tool history you may read. A switched-off service is marked
 **현재 꺼짐**. Detaching it removes its calls from this view once the list of
 connections refreshes.
 Switching a service on or off keeps the current filters and history window.
-**Keeper 목록 일부** means the server returned only part of the roster. The
-timeline covers the returned Keepers.
+The admin Dashboard reads the roster in pages of up to 200 names. If the
+workspace or membership changes between pages, use **다시 불러오기** to start
+again. **Keeper 목록 일부** means the server cannot provide the next page
+or some rows were unreadable. The timeline then covers the returned Keepers.
 
 - Select one or more **Keepers** and **services** together. Click a Keeper
   or service name on a result to narrow to that single choice. After picking

@@ -1,5 +1,50 @@
 ## [Unreleased]
 
+## [0.83.60] - 2026-12-12
+
+### Added
+
+- Radio DJ can play individual Spotify tracks on a Mac using a paired Spotify Soloist profile and continue speaking after each track ends. (#58461)
+- Radio DJ supports ElevenLabs voices for broadcast announcements through an operator-configured voice ID and private API key file. (#58464)
+- Radio DJ can prepare episodes with other Keepers as panels, play their replies in distinct configurable voices, and recover pending panel plans after a restart. (#58472)
+- Radio DJ can render DJ and guest announcements with the workspace's HTTP TTS configuration and per-Keeper voices. (#58476)
+- Route Keeper Radio DJ from scheduled Patchbay ticks to the exact saved program, then start playback through an add-on action. (#58478)
+- GraphQL `Query.keeperCosts(windowMinutes)` returns each Keeper's token and cost sums over the window, with how many samples reported, left a value null, or could not be read. A sum no sample reported is null, never 0. A window outside 1 to 1440 minutes is refused with the same message as `GET /api/v1/dashboard/keeper-costs`. It needs `CanReadState` (#58501).
+- Operators can inspect pending Patchbay deliveries by patch, cable, receiver and event. The list updates after a refusal or receipt and keeps provider details private. (#58507)
+- Operators can register a local folder with `masc storage set`, grant read or write access to specific Keepers, and use `list` or `remove` to manage the registration without deleting the original files (#58522).
+- Keepers can use `keeper_artifact_transfer` to browse registered host folders, receive files and publish new files without sandbox mounts. Existing shared files with different contents are preserved (#58523).
+- Dashboard admins can open Settings → Storage to check shared folder paths and registered Keeper permissions. Each Keeper's Files tab links to its folders. The Dashboard flags replaced directories and Keeper identities that no longer match (#58535).
+- GraphQL `Query.keeperToolCalls(keeper, limit)` returns a Keeper's most recent tool calls (1 to 200, default 50) with the same source `health` and `staleReason` as `GET /api/v1/keepers/:name/tool-calls`. `Query.keeperToolCallsByExecutionIds(keeper, executionIds)` returns the calls of up to 200 distinct execution ids across the whole ledger. Each call carries its result as one `outcome` enum (SUCCEEDED, DEFERRED, FAILED, UNSETTLED, MALFORMED) and its `failureClass` and `executionMode` as enums; the tool's arguments are the JSON text `inputJson`. A stored row with a key of the wrong type, or a `failure_class` or `execution_mode` no variant spells, fails the whole read with the key's name instead of being skipped. Both fields need `CanAdmin`, like `GET /api/v1/keepers/:name/tool-calls`, because the rows carry the tool's raw arguments and result, and the caller must be allowed to read that Keeper (#58537).
+
+### Changed
+
+- The voice and Radio DJ guides explain HTTP audio requirements, per-attempt logs and how to recover after a missed schedule or changed program. (#58516)
+
+### Fixed
+
+- A release note bullet that cites its own PR inside the sentence or ends with a bare `#N` is folded with one citation, at its end (#58496).
+- When the Add-on subscription file does not read, `Query.keeperAddonSubscriptions` still answers only that the subscriptions cannot be read, and the server log now says why (#58499).
+- On Docker Desktop for Mac, `scripts/remote-ssh/build-shim.sh` no longer ends now and then with `install: setting permissions for ...: Operation not permitted` after the shim has built, which made `install-local-build` install nothing: the container only writes the shim, and the host sets its mode (#58500).
+- A Keeper calling `keeper_artifact_draft` with a key the action does not take now hears which key it was and in which object, and a malformed artifact id is refused with the form a valid one takes (`"artifact-"` followed by 32 lowercase hex digits). Before, those refusals said only "unknown field" or "invalid artifact id" (#58503).
+- Patchbay announces a stalled Add-on or Fusion input once per held revision, even when another Keeper turn carries the same work. (#58504)
+- The Patchbay walkthrough shows how to repair a refused cable or filter, and the preset tests now check which cables actually fire. (#58505)
+- Allow a failed Board comment to release its waiting Keeper turn after a confirmed rejection, including across restarts. (#58506)
+- Patchbay applies Board decisions to events waiting for Git or PR evidence. A concurrent decision no longer discards a valid PR observation. (#58509)
+- When another process holds the Board rejection ledger, a refused comment waits for the ledger before recording its decision. This lets the original turn finish after a restart. (#58509)
+- Radio DJ identifies the Spotify and browser tracks that need separate shows and explains how to recover a prepared show after its catalog changes. (#58515)
+- Stop retrying unavailable local voice clips, discard interrupted output and avoid duplicate speech requests. (#58526)
+- Keep a prepared Radio DJ solo show playable after a restart when an older worker saved a late panel draft. (#58527)
+
+### Documentation
+
+- The dashboard copy rule (`dashboard/design-system/SPEC.md` §7.5) says how button and menu action labels end (#58499).
+- RFC a-keeper-has-its-own-slack-app designs one Slack app per Keeper next to the shared app: Keeper app tokens in a server-only file, one Socket Mode gateway per app with the app id checked at `hello`, Keeper app events and replies that bypass the binding rows, a fall back to the shared app for apps that do not start, and channel thread replies that start a turn only in threads the Keeper has joined (#58534).
+
+### Internal
+
+- Release candidate checks catch missing changelog entries for pull requests merged just before the version cut (#58525).
+- A Keeper turn holds its history as the whole stored history or a tail of it and saves every checkpoint through that shape. The working context carries how many stored messages come before the ones it holds, so the Session message count, the memory status tool and the runtime manifest count them, and post-turn reads the message count from the stored head as it already reads the byte count. Every turn still loads the whole history, so each count is unchanged (#58533).
+
 ## [0.83.59] - 2026-12-11
 
 ### Upgrade notes

@@ -73,6 +73,21 @@ describe('Service data and operations', () => {
     }
   })
 
+  it('distinguishes event and user counts on cards without changing the table data', () => {
+    const view = preview('sentry_search_issues', { issues: [
+      { shortId: 'APP-1', title: 'Timeout', count: '32', userCount: 0 },
+      { shortId: 'APP-2', title: 'Disconnected', count: '3' },
+    ] })
+    expect(view.getByText('건수 32')).toBeTruthy()
+    expect(view.getByText('사용자 수 0')).toBeTruthy()
+    fireEvent.click(view.getByRole('radio', { name: '표' }))
+    const table = within(view.getByRole('table'))
+    expect(table.getByText('건수')).toBeTruthy()
+    expect(table.getByText('사용자 수')).toBeTruthy()
+    expect(table.getByText('32')).toBeTruthy()
+    expect(table.getByText('0')).toBeTruthy()
+  })
+
   it('keeps distinct log messages from the same service visible in the table', () => {
     const view = preview('datadog_search_logs', { data: ['timeout', 'retry'].map(message =>
       ({ attributes: { service: 'api', status: 'error', message } })) })

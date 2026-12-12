@@ -90,7 +90,9 @@ describe('Studio and developer tools', () => {
   const examples: Array<[string, unknown, string]> = [
     ['spotify_search_tracks', { tracks: { items: [{ name: 'Origin', artists: [{ name: 'Duo' }], duration_ms: 185000 }] } }, '3:05'],
     ['applemusic_search', { results: { songs: { data: [{ attributes: { name: 'Lumen', artistName: 'Band' } }] } } }, 'Band'],
-    ['ide_getDiagnostics', { diagnostics: [{ message: 'Oops', file: 'a.ts', code: 0 }] }, '0'],
+    ['ide_getDiagnostics', { diagnostics: [{ message: 'Oops', file: 'a.ts', code: 0 }] }, '코드 0'],
+    ['vscode_get_diagnostics', { diagnostics: [{ message: 'Oops', file: 'a.ts', severity: 1 }] }, '등급 1'],
+    ['daw_list_tracks', { tracks: [{ name: 'Vocal', clips: [] }] }, '클립 0'],
     ['xcode_XcodeListNavigatorIssues', { issues: [{ filePath: 'View.swift', message: 'Build', line: 8 }] }, 'View.swift:8'],
     ['adb_devices', { devices: [{ serial: 'local-5554', state: 'offline' }] }, 'offline'],
     ['ego-lite_list_tabs', { tabs: [{ title: 'App', url: 'https://docs.example.test/dashboard' }] }, 'docs.example.test'],

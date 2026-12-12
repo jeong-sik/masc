@@ -93,6 +93,15 @@ val save_atomic : config_root:string -> t -> (unit, string) result
 (** Validate non-blank [name] and unique non-blank [goals], ensure
     [<config_root>/groups] exists, and write via [Fs_compat.save_file_atomic]. *)
 
+type create_error =
+  | Write_refused of string
+  | Created_sync_failed of string
+
+val create_atomic : config_root:string -> t -> (unit, create_error) result
+(** Apply the same validation as {!save_atomic}, and publish only if the
+    destination is still absent at rename time. [Created_sync_failed] means
+    the new group is visible but the directory sync did not complete. *)
+
 type delete_error =
   | Group_not_found of Patchbay_first_class.slug
   | Group_has_members of { id : Patchbay_first_class.slug; members : string list }

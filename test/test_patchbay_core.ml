@@ -251,6 +251,37 @@ let test_stored_group_resolves_only_to_a_group_file () =
               (_, Keeper_group_config.Invalid_toml _) ) -> ()
       | _ -> Alcotest.fail "expected Unreadable_group_file")
 
+let test_group_create_preserves_existing_file () =
+  with_temp_dir (fun config_root ->
+      let id = must_id "builders" in
+      let group : Keeper_group_config.t =
+        { id; name = "Builders"; description = ""; instructions = "Keep this.";
+          goals = [ "goal-1" ] }
+      in
+      let path = Keeper_group_config.group_file_path ~config_root ~id in
+      let create = Keeper_group_config.create_atomic ~config_root in
+      let proposed = { group with instructions = ""; goals = [] } in
+      let refuse () =
+        let before = Fs_compat.load_file path in
+        (match create proposed with
+         | Ok () -> Alcotest.fail "creation replaced an existing group"
+         | Error (Keeper_group_config.Created_sync_failed msg) -> Alcotest.fail msg
+         | Error (Keeper_group_config.Write_refused _) -> ());
+        Alcotest.(check string) "existing bytes preserved" before (Fs_compat.load_file path)
+      in
+      (match create group with
+       | Ok () -> ()
+       | Error (Keeper_group_config.Created_sync_failed msg | Write_refused msg) ->
+           Alcotest.fail msg);
+      refuse ();
+      Fs_compat.save_file path "[group\n";
+      refuse ();
+      (match Keeper_group_config.save_atomic ~config_root proposed with
+       | Ok () -> ()
+       | Error msg -> Alcotest.fail msg);
+      Alcotest.(check string) "explicit edits still replace an existing group"
+        (Keeper_group_config.to_toml_string proposed) (Fs_compat.load_file path))
+
 let test_group_store_and_delete_guard () =
   with_temp_dir (fun config_root ->
       let id = must_id "reviewers" in
@@ -5628,6 +5659,8 @@ let () =
             test_group_membership_loaded_for_one_keeper;
           Alcotest.test_case "stored group resolves to a group file" `Quick
             test_stored_group_resolves_only_to_a_group_file;
+          Alcotest.test_case "group creation preserves readable and malformed files" `Quick
+            test_group_create_preserves_existing_file;
           Alcotest.test_case "store and delete guard" `Quick
             test_group_store_and_delete_guard;
         ] );

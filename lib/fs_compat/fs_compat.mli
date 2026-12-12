@@ -630,6 +630,11 @@ val save_file_atomic_staged : string -> string -> (unit, atomic_replace_failure)
     The caller can inspect the original exception and its backtrace before
     converting an ordinary failure to a message. *)
 
+val create_file_atomic_staged : string -> string -> (unit, atomic_replace_failure) result
+(** Sync the staged file, publish only to a free name with {!rename_noreplace},
+    then sync the parent. An existing entry gives [Before_rename] with
+    [Unix.EEXIST]. An [After_rename] error leaves the published file in place. *)
+
 val save_file_atomic_rename_only_staged
   :  string
   -> string

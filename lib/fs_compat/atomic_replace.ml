@@ -142,6 +142,7 @@ let atomic_replace_failure_to_string failure =
 
 let write_file_atomic_with_parent_sync
   ?(run = blocking_syscalls)
+  ?(publish = Stdlib.Sys.rename)
   ~sync_file
   ~sync_parent
   ~(write_temp : string -> unit)
@@ -192,7 +193,7 @@ let write_file_atomic_with_parent_sync
       (try
          write_temp tmp;
          sync_file tmp;
-         Stdlib.Sys.rename tmp path;
+         publish tmp path;
          stage := After_rename;
          close_lock_fd ();
          sync_parent dir;
@@ -296,8 +297,9 @@ let write_temp_channel ~write path =
        Stdlib.close_out channel)
 ;;
 
-let write_file_atomic_strict_staged path ~write =
+let write_file_atomic_strict_staged ?publish path ~write =
   write_file_atomic_with_parent_sync
+    ?publish
     ~sync_file:fsync_path_strict
     ~sync_parent:fsync_path_strict
     ~write_temp:(write_temp_channel ~write)

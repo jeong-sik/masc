@@ -94,10 +94,13 @@ val write_file_atomic_strict_staged_blocking
     same staged publication contract as {!write_file_atomic_strict_staged}. *)
 
 val write_file_atomic_strict_staged
-  :  string
+  :  ?publish:(string -> string -> unit)
+  -> string
   -> write:(out_channel -> unit)
   -> (unit, atomic_replace_failure) Result.t
 (** Stream bytes into the replacement using the same strict staged protocol.
+    [publish] defaults to [Sys.rename]. A supplied publisher must either
+    move the file atomically or raise before changing the destination.
     [write] runs synchronously in the blocking replacement job and must not
     perform Eio effects, close the channel, or retain it after returning.
     The writer closes the channel before syncing and publishing the file.

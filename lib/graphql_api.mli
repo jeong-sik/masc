@@ -184,6 +184,10 @@ val handle_query :
   ?read_cache_stats:(unit -> cache_stats_snapshot) ->
   ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
   ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
+  ?tool_series:
+    (since_hours:float ->
+     width:Tool_metrics_series.width ->
+     (Tool_metrics_series.t, string) result) ->
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?authz_state:Authz_state.t ->
@@ -206,6 +210,10 @@ val handle_query :
     last found; [~force:true] asks the loop for a new probe and still answers
     the value it has. When it is omitted, queries selecting [Query.runtimeProbe]
     fail closed with a GraphQL error.
+    [tool_series] reads the tool-call series for the last [since_hours] hours
+    in buckets of [width], every tool and the clock at offset 0, and refuses a
+    window it cannot build; when it is omitted, queries selecting
+    [Query.toolSeries] fail closed with a GraphQL error.
     [reads_keeper keeper] says whether the
     caller may read that Keeper's private records. When it is omitted, queries
     selecting [Query.keeperToolApprovals], [Query.keeperIdentityConnections],
@@ -228,6 +236,10 @@ val handle_request :
   ?read_cache_stats:(unit -> cache_stats_snapshot) ->
   ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
   ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
+  ?tool_series:
+    (since_hours:float ->
+     width:Tool_metrics_series.width ->
+     (Tool_metrics_series.t, string) result) ->
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?authz_state:Authz_state.t ->

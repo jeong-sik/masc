@@ -2524,6 +2524,7 @@ type Query {
   keeperEfficiency: KeeperEfficiencyMonth!
   keeperCosts(windowMinutes: Int!): KeeperCostWindow!
   runtimeProbe(force: Boolean): RuntimeProbe!
+  toolSeries(bucket: ToolSeriesWidth!, sinceHours: Int): ToolSeries!
   tasks: TasksResult!
   repositoryPulls: RepositoryPulls!
   wikiIndex: WikiIndex!
@@ -3411,6 +3412,24 @@ type ToolQualityTool {
   avgMs: Float!
   outputTruncatedCount: Int!
   avgOutputChars: Float!
+}
+
+type ToolSeries {
+  generatedAt: Float!
+  buckets: [ToolSeriesBucket!]!
+}
+
+type ToolSeriesBucket {
+  start: Float!
+  callCount: Int!
+  failureCount: Int!
+  deferredCount: Int!
+  p95Ms: Float
+}
+
+enum ToolSeriesWidth {
+  HOUR
+  DAY
 }
 
 type TuiPreferences {

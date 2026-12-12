@@ -630,6 +630,11 @@ let read_keeper_costs ~config ~window_minutes =
 let read_runtime_probe ~force =
   Server_dashboard_http_runtime_info.dashboard_runtime_probe_view ~force ()
 
+(* The series [Query.toolSeries] reads: the value behind
+   GET /api/v1/tool-metrics/series without a tool filter. *)
+let read_tool_series ~config ~since_hours ~width =
+  Server_dashboard_http_agent_api.tool_series_view ~config ~since_hours ~width
+
 let graphql_content_type ~prefers_graphql_response =
   if prefers_graphql_response then graphql_response_content_type
   else graphql_json_content_type
@@ -796,6 +801,8 @@ let handle_get_graphql state request reqd =
                ~keeper_costs:
                  (read_keeper_costs ~config:(Mcp_server.workspace_config state))
                ~runtime_probe:read_runtime_probe
+               ~tool_series:
+                 (read_tool_series ~config:(Mcp_server.workspace_config state))
                ~reads_keeper
                ~board_reader
                ~authz_state
@@ -837,7 +844,8 @@ let handle_post_graphql state request reqd =
       Graphql_api.handle_request ~config ~caller
         ~read_cache_stats:Dashboard_cache.stats_snapshot
         ~keeper_costs:(read_keeper_costs ~config)
-        ~runtime_probe:read_runtime_probe ~reads_keeper
+        ~runtime_probe:read_runtime_probe
+        ~tool_series:(read_tool_series ~config) ~reads_keeper
         ~board_reader ~authz_state body_str
     in
     let status =

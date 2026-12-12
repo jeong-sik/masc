@@ -70,11 +70,12 @@ let read_schema_file () =
 (* A case that tests who calls names its caller; the rest run as the
    operator. *)
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
-    ?read_cache_stats ?keeper_costs ?runtime_probe ?allow_mutations
-    ?variables_json ?operation_name query =
+    ?read_cache_stats ?keeper_costs ?runtime_probe ?tool_series
+    ?allow_mutations ?variables_json ?operation_name query =
   let response =
     Graphql_api.handle_query ~config ~caller ?read_cache_stats ?keeper_costs
-      ?runtime_probe ?allow_mutations ?variables_json ?operation_name ~query ()
+      ?runtime_probe ?tool_series ?allow_mutations ?variables_json
+      ?operation_name ~query ()
   in
   (match response.status with
    | `OK -> ()
@@ -2661,6 +2662,167 @@ let test_runtime_probe_query () =
         (List.length (errors denied) >= 1);
       Alcotest.(check (list bool)) (label ^ " never reaches the reader") []
         !asked)
+    [ ("a player", player); ("a worker narrowed away from CanReadState", narrowed) ]
+
+(* Query.toolSeries hands the chart the buckets of Tool_metrics_series: each
+   bucket's start, its call, failure and deferred counts, and a p95 that is null
+   in a bucket where nothing ran. The width is an enum, [sinceHours] left out is
+   24, and both reach the reader as the caller wrote them (inline or as
+   variables). An entry point that supplied no reader, a reader's refusal, an
+   unknown width, and a caller without CanReadState each end in an error, and
+   the last two never reach the reader. *)
+let test_tool_series_query () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let ok = function
+    | Ok v -> v
+    | Error e -> Alcotest.failf "series setup: %s" e
+  in
+  let hour = 3600.0 in
+  let until = 1_790_002_800.0 in
+  let since = until -. (3.0 *. hour) in
+  let series =
+    let builder =
+      Tool_metrics_series.builder
+        (ok
+           (Tool_metrics_series.window ~since ~until
+              ~width:Tool_metrics_series.Hour ~utc_offset_min:0))
+    in
+    let sample ts disposition duration_ms : Tool_metrics_series.sample =
+      { ts
+      ; tool_name = "tool_execute"
+      ; disposition
+      ; duration_ms
+      ; result_bytes = None
+      ; failure_class = None
+      ; caller = None
+      }
+    in
+    List.iter
+      (fun s -> ok (Tool_metrics_series.add builder s))
+      [ sample (since +. 10.0) Tool_metrics_series.Completed 100.0
+      ; sample (since +. 20.0) Tool_metrics_series.Failed 300.0
+      ; sample (since +. 30.0) Tool_metrics_series.Completed 200.0
+      ; sample (since +. hour +. 5.0) Tool_metrics_series.Deferred 50.0
+      ];
+    Tool_metrics_series.finish builder
+  in
+  let asked = ref [] in
+  let reader ~since_hours ~width =
+    asked := (since_hours, width) :: !asked;
+    Ok series
+  in
+  let selection =
+    "generatedAt buckets { start callCount failureCount deferredCount p95Ms }"
+  in
+  let errors json =
+    match json |> member "errors" with `Null -> [] | e -> to_list e
+  in
+  let messages json =
+    List.filter_map (fun e -> to_string_option (member "message" e)) (errors json)
+  in
+  let width_pp fmt = function
+    | Tool_metrics_series.Hour -> Format.pp_print_string fmt "Hour"
+    | Tool_metrics_series.Day -> Format.pp_print_string fmt "Day"
+  in
+  let asked_t = Alcotest.(list (pair (float 0.0) (testable width_pp ( = )))) in
+  let answered =
+    exec_ok ~config ~tool_series:reader
+      (Printf.sprintf "{ toolSeries(bucket: HOUR) { %s } }" selection)
+  in
+  Alcotest.(check int) "an answered read has no errors" 0
+    (List.length (errors answered));
+  Alcotest.check asked_t "a span left out is 24 hours"
+    [ (24.0, Tool_metrics_series.Hour) ] !asked;
+  let read = answered |> member "data" |> member "toolSeries" in
+  Alcotest.(check (float 0.0)) "generatedAt is the end of the window" until
+    (read |> member "generatedAt" |> to_float);
+  let buckets = read |> member "buckets" |> to_list in
+  Alcotest.(check (list (float 0.0))) "one bucket per hour, oldest first"
+    [ since; since +. hour; since +. (2.0 *. hour) ]
+    (List.map (fun b -> b |> member "start" |> to_float) buckets);
+  let counts b =
+    List.map
+      (fun k -> b |> member k |> to_int)
+      [ "callCount"; "failureCount"; "deferredCount" ]
+  in
+  Alcotest.(check (list (list int))) "the counts of each bucket"
+    [ [ 3; 1; 0 ]; [ 1; 0; 1 ]; [ 0; 0; 0 ] ]
+    (List.map counts buckets);
+  (* The three durations 100, 200 and 300 ms give a p50 of 200 and a p95 of
+     300, so a field read from the wrong percentile shows. *)
+  Alcotest.(check (list (option (float 0.0)))) "a bucket where nothing ran has no p95"
+    [ Some 300.0; Some 50.0; None ]
+    (List.map (fun b -> to_float_option (b |> member "p95Ms")) buckets);
+  asked := [];
+  ignore
+    (exec_ok ~config ~tool_series:reader
+       "{ toolSeries(bucket: DAY, sinceHours: 48) { generatedAt } }");
+  Alcotest.check asked_t "an inline span and width reach the reader"
+    [ (48.0, Tool_metrics_series.Day) ] !asked;
+  asked := [];
+  let by_variable =
+    exec_ok ~config ~tool_series:reader
+      ~variables_json:(`Assoc [ ("b", `String "DAY"); ("h", `Int 6) ])
+      "query Q($b: ToolSeriesWidth!, $h: Int) { toolSeries(bucket: $b, \
+       sinceHours: $h) { generatedAt } }"
+  in
+  Alcotest.(check int) "variables answer" 0 (List.length (errors by_variable));
+  Alcotest.check asked_t "variables reach the reader"
+    [ (6.0, Tool_metrics_series.Day) ] !asked;
+  Alcotest.(check (list string))
+    "an entry point that supplied no reader fails closed"
+    [ "Tool series reader is not configured" ]
+    (messages
+       (exec_ok ~config "{ toolSeries(bucket: HOUR) { generatedAt } }"));
+  let refusal = "window is longer than 31 days" in
+  Alcotest.(check (list string)) "the reader's refusal is the field's error"
+    [ refusal ]
+    (messages
+       (exec_ok ~config
+          ~tool_series:(fun ~since_hours:_ ~width:_ -> Error refusal)
+          "{ toolSeries(bucket: HOUR, sinceHours: 99999) { generatedAt } }"));
+  (* The width is an enum, so a value outside it is refused before or during
+     execution, whichever stage the schema checks enum literals at. *)
+  asked := [];
+  let unknown_width =
+    Graphql_api.handle_query ~config
+      ~caller:(Masc_test_deps.operator_caller ()) ~tool_series:reader
+      ~query:"{ toolSeries(bucket: WEEK) { generatedAt } }" ()
+  in
+  Alcotest.(check bool) "a width that is not an enum value is refused" true
+    (match unknown_width.status with
+     | `Bad_request -> true
+     | `OK ->
+         List.length (errors (Yojson.Safe.from_string unknown_width.body)) >= 1);
+  Alcotest.check asked_t "and never reaches the reader" [] !asked;
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let player = { worker with Auth_gate.role = Masc_domain.Player } in
+  let ps_id =
+    id_or_fail "ps_id" (Authz_types.Permission_set_id.of_string "ps-no-read-state")
+  in
+  let narrowed =
+    make_worker_caller
+      ~narrowing:
+        (Auth.Narrowed_by
+           { permission_set_id = ps_id
+           ; name = "tasks-write-only"
+           ; permissions =
+               Authz_permission_set_event.Permissions.of_list
+                 [ Masc_domain.CanAddTask ]
+           })
+      ()
+  in
+  asked := [];
+  List.iter
+    (fun (label, caller) ->
+      let denied =
+        exec_ok ~config ~caller ~tool_series:reader
+          "{ toolSeries(bucket: HOUR) { generatedAt } }"
+      in
+      Alcotest.(check bool) (label ^ " is refused") true
+        (List.length (errors denied) >= 1);
+      Alcotest.check asked_t (label ^ " never reaches the reader") [] !asked)
     [ ("a player", player); ("a worker narrowed away from CanReadState", narrowed) ]
 
 (* Query.runtimeAccounts renders the operator's accounts typed: the accounts
@@ -8606,6 +8768,10 @@ let () =
     ; ( "runtimeProbe"
       , [ test_case "hands the loop's probe over typed, passes force through and fails closed without a reader"
             `Quick test_runtime_probe_query
+        ] )
+    ; ( "toolSeries"
+      , [ test_case "hands the chart's buckets over typed, passes width and span through and fails closed without a reader"
+            `Quick test_tool_series_query
         ] )
     ; ( "personIntegrations"
       , [ test_case "answers a member and refuses a Player and a service"

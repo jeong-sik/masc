@@ -12,7 +12,7 @@ Extraction "runtime_concurrency_laws.ml"
   all_claim_actors
   holder_of_actor
   try_claim_holder
-  claim_at claim_raised settle_slot
+  claim_at claim_raised settle_slot check_wait
   all_abandon_decisions
   decide_owner_abandon
   all_stale_origins

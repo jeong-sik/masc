@@ -5,7 +5,7 @@ Edit the generator, not this file. Re-run: scripts/gen-tla-index.sh > specs/INDE
 
 # TLA+ Spec Index
 
-Generated: 2026-12-06T18:19:42Z (HEAD: e5a069ff58)
+Generated: 2026-12-12T05:58:16Z (HEAD: a97dae5cc90)
 
 Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to refresh.
 
@@ -13,23 +13,22 @@ Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to re
 
 | Metric | Value |
 |--------|-------|
-| Total .tla files | 9 |
-| Manual specs | 9 |
+| Total .tla files | 8 |
+| Manual specs | 8 |
 | TTrace (auto-generated) | 0 |
 | Directories | 2 |
-| Total .cfg files | 150 |
-| Buggy .cfg (bug-model pair) | 120 |
+| Total .cfg files | 144 |
+| Buggy .cfg (bug-model pair) | 116 |
 
 `kind` column: **manual** = hand-authored spec; **ttrace** = TLC counterexample export (`*TTrace*` or trace marker in header). `cfg`/`buggy` columns count companion `.cfg` files. `invariants/properties` lists names per cfg label (`clean=...`, `buggy=...`). `source hash` is the tracked `.tla` blob fingerprint.
 
 ## Specs by Directory
 
-### specs/bug-models (8 specs)
+### specs/bug-models (7 specs)
 
 | File | Module | Kind | cfg | buggy | Invariants / Properties | Source Hash |
 |------|--------|------|-----|-------|-------------------------|---------------|
 | CuratorNarrow.tla | CuratorNarrow | manual | 19 | 15 | clean={inv:TypeOK, inv:Shape, inv:NoResendOfRefused, inv:SetAsideOnlyWhenAllRefused, inv:MemoryIsOfThisGeneration, inv:ReaskOnlyOnTick, inv:RefusalsWithinTwoNMinusOne} aside-on-unusable-buggy={inv:SetAsideOnlyWhenAllRefused} four={inv:TypeOK, inv:Shape, inv:NoResendOfRefused, inv:SetAsideOnlyWhenAllRefused, inv:MemoryIsOfThisGeneration, inv:ReaskOnlyOnTick, inv:RefusalsWithinTwoNMinusOne} late-write-buggy={inv:MemoryIsOfThisGeneration} mute={inv:TypeOK, inv:Shape, inv:NoResendOfRefused, inv:SetAsideOnlyWhenAllRefused, inv:MemoryIsOfThisGeneration, inv:ReaskOnlyOnTick, inv:RefusalsWithinTwoNMinusOne} no-quiet-memory-buggy={inv:ReaskOnlyOnTick} poison-fact-reachable-buggy={inv:NeverPassesAPoisonFact} quiet-half-reachable-buggy={inv:NeverKeepsAQuietHalf} rebuild-from-all-buggy={inv:RefusalsWithinTwoNMinusOne} resend-buggy={inv:NoResendOfRefused} set-aside-reachable-buggy={inv:NeverSetAside} settles={inv:TypeOK, inv:Shape, inv:NoResendOfRefused, inv:SetAsideOnlyWhenAllRefused, inv:MemoryIsOfThisGeneration, inv:ReaskOnlyOnTick, inv:RefusalsWithinTwoNMinusOne} size-reachable-buggy={inv:NeverKeepsASize} waits-on-one-slot-reachable-buggy={inv:NeverWaitsOnOneSlot} | a0bd36e7724a |
-| DashboardCacheClaim.tla | DashboardCacheClaim | manual | 6 | 4 | clean={inv:TypeOK, inv:NoInversion, inv:AtMostOneRunner, inv:ClaimHasRunner, inv:ClaimantKeepsSlot} buggy={inv:TypeOK, inv:NoInversion} ignore-claim-buggy={inv:TypeOK, inv:AtMostOneRunner} one-worker={inv:TypeOK, inv:NoInversion, inv:AtMostOneRunner, inv:ClaimHasRunner, inv:ClaimantKeepsSlot} orphan-buggy={inv:TypeOK, inv:ClaimHasRunner} owner-clears-buggy={inv:TypeOK, inv:ClaimantKeepsSlot} | cf37a117ffc4 |
 | KeeperReceiptWait.tla | KeeperReceiptWait | manual | 14 | 13 | clean={inv:Safety, prop:WaiterResolves} buggy={inv:Safety} cancel-keeps-owner-buggy={inv:OwnerIsLive} claim-while-waiting-buggy={inv:ClaimedHasReceipt} duplicate-resolve-buggy={inv:SlotMatchesTask} duplicate-wait-buggy={inv:OneOwner} late-receipt-reachable-buggy={inv:LateReceiptAfterCancelUnreachable} orphan-wait-reachable-buggy={inv:WaitOnOrphanUnreachable} restart-loses-request-buggy={inv:WaitingHasSource} restart-requeue-reachable-buggy={inv:RestartRequeueThenSucceedUnreachable} resume-reachable-buggy={inv:WaitThenSucceedUnreachable} revive-cancelled-buggy={inv:TerminalIsFinal} unfiltered-load-buggy={inv:ReadyHasReceipt} wake-never-delivered-buggy={prop:WaiterResolves} | b9239696a4e5 |
 | KeeperRowFacts.tla | KeeperRowFacts | manual | 16 | 14 | clean={inv:TypeOK, inv:Agree} another-process-writes-buggy={inv:TypeOK, inv:Agree} cell-made-during-a-write-kept-buggy={inv:TypeOK, inv:Agree} failed-read-kept-buggy={inv:TypeOK, inv:Agree} failed-remover-keeps-buggy={inv:TypeOK, inv:Agree} failed-write-keeps-buggy={inv:TypeOK, inv:Agree} fill-overwrites-buggy={inv:TypeOK, inv:Agree} late-bytes-buggy={inv:TypeOK, inv:Agree} list-drops-broken-buggy={inv:TypeOK, inv:Agree} lost-settle-overwrites-buggy={inv:TypeOK, inv:Agree} no-mutex={inv:TypeOK, inv:Agree} no-newline-after-fragment-buggy={inv:TypeOK, inv:Agree} remover-keeps-buggy={inv:TypeOK, inv:Agree} seen-after-the-row-buggy={inv:TypeOK, inv:Agree} unchanged-value-keeps-generation-buggy={inv:TypeOK, inv:Agree} writer-fills-buggy={inv:TypeOK, inv:Agree} | a2d99ceb8458 |
 | LibrarianBottom.tla | LibrarianBottom | manual | 13 | 11 | clean={inv:TypeOK, inv:BottomOnlyWhenAllSized, inv:NoCallOnFact, inv:E4Exact} e4-asked-lane-buggy={inv:E4Exact} e4-reachable-buggy={inv:NeverE4} item-alone-reachable-buggy={inv:NeverItemAlone} one-item-w1-reachable-buggy={inv:NeverOneItemSilentRest} recall-on-fact-buggy={inv:NoCallOnFact} refused-at-bottom-reachable-buggy={inv:NeverRefusedAtBottom} remember-unsized-buggy={inv:BottomOnlyWhenAllSized} silent={inv:TypeOK, inv:BottomOnlyWhenAllSized, inv:NoCallOnFact, inv:E4Exact} size-skip-reachable-buggy={inv:NeverSizeSkip} | 57c325e67961 |

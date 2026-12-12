@@ -10,7 +10,7 @@
       [try_claim_holder], [abandon_decision], [decide_owner_abandon],
       [stale_origin], polymorphic [unfinished_kind], polymorphic
       [stale_restore_action], [decide_stale_restore], [claim_at], [claim_raised],
-      and [settle_slot]
+      [settle_slot], and [check_wait]
 
     Proof-only unbounded models (not extracted):
     1. Global switch-swap hierarchy and concurrent server-fork race refutation
@@ -1779,3 +1779,27 @@ Theorem owner_cannot_evict_claimant :
   ~ safe 1 (State (status won) Absent (runners won) 0 0 false).
 Proof. split; [apply waiter_can_win; lia|]. unfold safe, won; simpl; intuition congruence. Qed.
 End CacheClaim.
+
+(** On every lookup the request supplies the same deadline. Only the
+    currently observed slot supplies age, even when the request has already
+    waited through other epochs. A closed waiter never evicts the slot. *)
+Inductive wait_action (A : Type) :=
+| Wait_expired (closed : A)
+| Evict_stuck
+| Wait_current.
+Arguments Wait_expired {A} closed.
+Arguments Evict_stuck {A}.
+Arguments Wait_current {A}.
+
+Definition check_wait {A : Type} (expired : option A) (slot_overdue : bool) :=
+  match expired with
+  | Some reason => Wait_expired reason
+  | None => if slot_overdue then Evict_stuck else Wait_current
+  end.
+
+Theorem waiter_and_slot_are_independent :
+  forall A (expired : option A) (reason : A) overdue,
+    check_wait (Some reason) overdue = Wait_expired reason /\
+    (check_wait expired overdue = Evict_stuck <-> expired = None /\ overdue = true) /\
+    (check_wait expired overdue = Wait_current <-> expired = None /\ overdue = false).
+Proof. intros A [e|] reason []; simpl; intuition congruence. Qed.

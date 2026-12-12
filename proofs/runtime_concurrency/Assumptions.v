@@ -35,3 +35,4 @@ Print Assumptions CacheClaim.ignoring_claim_doubles_runners.
 Print Assumptions CacheClaim.failed_runner_must_settle.
 Print Assumptions CacheClaim.owner_cannot_evict_claimant.
 Print Assumptions CacheClaim.late_poll_after_abandon.
+Print Assumptions waiter_and_slot_are_independent.

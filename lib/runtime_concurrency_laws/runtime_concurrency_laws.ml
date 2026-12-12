@@ -158,3 +158,15 @@ let settle_slot current outcome =
         | Failed _ -> Evict
         | Released -> Evict)
   else Preserve
+
+type 'a wait_action =
+| Wait_expired of 'a
+| Evict_stuck
+| Wait_current
+
+(** val check_wait : 'a1 option -> bool -> 'a1 wait_action **)
+
+let check_wait expired slot_overdue =
+  match expired with
+  | Some reason -> Wait_expired reason
+  | None -> if slot_overdue then Evict_stuck else Wait_current

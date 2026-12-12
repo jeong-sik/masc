@@ -1442,7 +1442,8 @@ let test_corrupt_external_attention_is_read_error () =
   with_workspace
   @@ fun config ->
   let keeper_name = "external-attention-corrupt-keeper" in
-  ensure_keeper config keeper_name;
+  let unaffected = [ "alpha"; "zulu" ] in
+  List.iter (ensure_keeper config) (keeper_name :: unaffected);
   save_text
     (Keeper_external_attention.attention_path
        ~base_path:config.Workspace_utils_backend_setup.base_path
@@ -1459,6 +1460,14 @@ let test_corrupt_external_attention_is_read_error () =
     1.0;
   check int "one waiting keeper" 1 (json_int_member "waiting_keeper_count" json);
   check int "one keeper read error row" 1 (json_int_member "row_count" json);
+  List.iter
+    (fun name ->
+      match find_keeper json name with
+      | None -> fail ("keeper row missing: " ^ name)
+      | Some keeper ->
+        check int "error belongs only to the corrupt store" 0
+          (json_int_member "waiting_count" keeper))
+    unaffected;
   match find_keeper json keeper_name with
   | None -> fail "keeper row missing"
   | Some keeper ->

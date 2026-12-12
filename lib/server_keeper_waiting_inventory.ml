@@ -1606,10 +1606,24 @@ let runtime_quota_spent_rows ~now ~base_path keeper_name =
          ])
 ;;
 
+(* Keep each file's locked read and validation together, but cross the
+   system-thread boundary only once per inventory. Owner operations and
+   their Eio locks stay on the caller. *)
+let read_attention_rows ~base_path names =
+  let read keeper_name =
+    keeper_name, external_attention_store_error_rows ~base_path ~keeper_name
+  in
+  match names with
+  | [] | [ _ ] -> List.map read names
+  | _ :: _ :: _ ->
+    Eio_guard.run_in_systhread_with_cancel_check ~label:__FUNCTION__ (fun ~check ->
+      List.map (fun name -> check (); read name) names)
+;;
+
 let keeper_rows ~now ~config ~pending_approvals ~fusion_runs ~pending_confirms keeper_names =
   let base_path = config.Workspace.base_path in
-  keeper_names
-  |> List.map (fun keeper_name ->
+  read_attention_rows ~base_path keeper_names
+  |> List.map (fun (keeper_name, attention_rows) ->
     let owner = Keeper_owner_registry.get ~base_path ~keeper_name in
     let queue_rows, queue_residence =
       event_queue_observation ~now ~config ~keeper_name ~owner
@@ -1619,7 +1633,7 @@ let keeper_rows ~now ~config ~pending_approvals ~fusion_runs ~pending_confirms k
       @ chat_operation_rows ~base_path keeper_name
       @ owner_shutdown_rows ~config keeper_name owner
       @ hitl_rows keeper_name pending_approvals
-      @ external_attention_store_error_rows ~base_path ~keeper_name
+      @ attention_rows
       @ fusion_rows keeper_name fusion_runs
       @ pending_confirm_rows [ keeper_name ] pending_confirms
       @ runtime_quota_spent_rows ~now ~base_path keeper_name

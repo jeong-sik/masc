@@ -3407,6 +3407,11 @@
  (libraries masc_test_deps masc_tui_core masc_tui_protocol yojson))
 
 (test
+ (name test_tui_graphql_keeper_costs)
+ (modules test_tui_graphql_keeper_costs)
+ (libraries masc_test_deps masc_tui_core masc_tui_protocol yojson))
+
+(test
  (name test_tui_graphql_harness_health)
  (modules test_tui_graphql_harness_health)
  (libraries masc_test_deps masc_tui_protocol yojson))

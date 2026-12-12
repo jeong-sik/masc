@@ -262,6 +262,9 @@ type keeper_costs_window = {
 
 val decode_keeper_costs_window :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (keeper_costs_window, string) result
+(** Decode the answer of {!keeper_costs_path}. A sum the server left null is
+    [Observed.absent], never 0. An answer with GraphQL errors, with no
+    [keeperCosts], or with a field of another shape is an error. *)
 
 (** {1 Efficiency, Prompt Cache % & Dual Token Velocity} *)
 

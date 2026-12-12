@@ -42,7 +42,7 @@ let runtime_probe_path ?(force = false) () =
   Printf.sprintf "/api/v1/dashboard/runtime-probe?force=%b" force
 
 let keeper_costs_path ~window_minutes =
-  Printf.sprintf "/api/v1/dashboard/keeper-costs?window=%d" (max 1 window_minutes)
+  Keeper_costs_graphql_query.get_path ~window_minutes:(max 1 window_minutes)
 
 let keeper_efficiency_path = Keeper_efficiency_graphql_query.get_path
 
@@ -692,48 +692,44 @@ type keeper_costs_window = {
   rows : keeper_cost_row list;
 }
 
-let decode_keeper_cost_row ~observed_at json =
-  let* keeper_name = required_nonblank_string json "keeper_name" in
-  let* sample_count = required_nonnegative_int_field json "sample_count" in
-  let* total_tokens = observed_int ~observed_at json "total_tokens" in
-  let* total_cost_usd = observed_float ~observed_at json "total_cost_usd" in
-  let* tokens_reported_samples =
-    required_nonnegative_int_field json "tokens_reported_samples"
-  in
-  let* tokens_unreported =
-    required_nonnegative_int_field json "tokens_unreported_samples"
-  in
-  let* tokens_unread =
-    required_nonnegative_int_field json "tokens_unread_samples"
-  in
-  let* cost_reported_samples =
-    required_nonnegative_int_field json "cost_reported_samples"
-  in
-  let* cost_unreported =
-    required_nonnegative_int_field json "cost_unreported_samples"
-  in
-  let* cost_unread =
-    required_nonnegative_int_field json "cost_unread_samples"
-  in
-  Ok
-    {
-      keeper_name;
-      sample_count;
-      total_tokens;
-      total_cost_usd;
-      tokens_reported_samples;
-      tokens_missing_samples = tokens_unreported + tokens_unread;
-      cost_reported_samples;
-      cost_missing_samples = cost_unreported + cost_unread;
-    }
+module Costs_gql = Keeper_costs_graphql_t
+
+(* A value the server left null is [absent]: nothing reported it. It never
+   reads as 0. *)
+let observed_of_nullable ~observed_at = function
+  | None -> Observed.absent
+  | Some value -> Observed.known ~observed_at value
+
+let keeper_cost_row_of_costs_graphql ~observed_at (r : Costs_gql.row) :
+    keeper_cost_row =
+  {
+    keeper_name = r.keeper_name;
+    sample_count = r.sample_count;
+    total_tokens = observed_of_nullable ~observed_at r.total_tokens;
+    total_cost_usd = observed_of_nullable ~observed_at r.total_cost_usd;
+    tokens_reported_samples = r.tokens_samples.reported;
+    tokens_missing_samples = r.tokens_samples.unreported + r.tokens_samples.unread;
+    cost_reported_samples = r.cost_samples.reported;
+    cost_missing_samples = r.cost_samples.unreported + r.cost_samples.unread;
+  }
 
 let decode_keeper_costs_window ~observed_at json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* generated_at_unix = required_finite_float body "generated_at" in
-  let* window_minutes = required_nonnegative_int_field body "window_minutes" in
-  let* items = required_list_field body "keepers" in
-  let* rows = decode_list "keepers" (decode_keeper_cost_row ~observed_at) items in
-  Ok { generated_at_unix; window_minutes; rows }
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Costs_gql.query_root) =
+    try Ok (Keeper_costs_graphql_j.query_root_of_string (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeper costs GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeper costs GraphQL JSON error: " ^ msg)
+  in
+  let w = root.keeper_costs in
+  Ok
+    {
+      generated_at_unix = w.generated_at;
+      window_minutes = w.window_minutes;
+      rows = List.map (keeper_cost_row_of_costs_graphql ~observed_at) w.keepers;
+    }
 
 type keeper_efficiency_row = {
   keeper : string;
@@ -3394,10 +3390,6 @@ let observed_nonnegative ~observed_at ~what = function
       let* n = nonnegative ~what n in
       Ok (Observed.known ~observed_at n)
 
-let observed_percent ~observed_at = function
-  | None -> Observed.absent
-  | Some pct -> Observed.known ~observed_at pct
-
 let efficiency_window_kind_of_wire :
     Keeper_efficiency_graphql_t.window_kind -> efficiency_window_kind =
   function
@@ -3445,7 +3437,7 @@ let decode_keeper_efficiency_row ~observed_at
        cache_paired_input_tokens = Some cache_paired_input_tokens;
        cache_creation_tokens;
        output_tokens;
-       cache_hit_pct = observed_percent ~observed_at r.cache_hit_pct;
+       cache_hit_pct = observed_of_nullable ~observed_at r.cache_hit_pct;
        cost_usd;
        cost_complete = r.cost_complete;
        calls;
@@ -3489,7 +3481,7 @@ let decode_fleet_efficiency ~observed_at (f : Keeper_efficiency_graphql_t.fleet)
        input_tokens_per_turn;
        cost_usd_per_turn;
        cost_complete = f.cost_complete;
-       fleet_cache_hit_pct = observed_percent ~observed_at f.cache_hit_pct;
+       fleet_cache_hit_pct = observed_of_nullable ~observed_at f.cache_hit_pct;
      }
       : fleet_efficiency)
 

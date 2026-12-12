@@ -291,9 +291,9 @@ let candle_account_fetches = visible_wardrobe_fetches (fun ~name m requests ->
 
 let shop_receipt_fetches = visible_wardrobe_fetches (shop_receipt_reqs ~force:false)
 
-(* The keeper-costs window every view asks for: the server's default and
-   maximum (Dashboard_http_keeper_feeds.keeper_costs_max_window_minutes), so
-   one response serves the Keepers table, the keeper dive and Runtime. *)
+(* The keeper-costs window every view asks for: the server's maximum
+   (Dashboard_http_keeper_feeds.keeper_costs_max_window_minutes), so one
+   response serves the Keepers table, the keeper dive and Runtime. *)
 let keeper_costs_window_minutes = 1440
 
 let add_keeper_costs ~force (m : Model.t) acc =

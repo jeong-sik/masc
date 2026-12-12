@@ -12,7 +12,7 @@
  */
 
 import { PopoverMenu, type PopoverMenuControls } from '../../components/primitives/popover-menu'
-import { isDismissEscape } from '../../lib/keyboard'
+import { isDismissEscape, isSubmitEnter } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { markViewSynced } from '../../core/observer'
 import { html } from '../../lib/html'
@@ -23,6 +23,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type SetStateAction,
@@ -299,6 +300,12 @@ const VIEW_MODE_EDIT_NOTE = '보기 중입니다. 연결을 바꾸려면 「편�
 
 /** Why a jack nothing rings shows no 통과 미리보기: a signal from it cannot happen. */
 const SILENT_PULSE_NOTE = `${SILENT_JACK_REASON}. 통과 미리보기도 없어요.`
+
+// A menu can return focus to a draft before the user releases Enter.
+// The browser would submit the newly focused form on the next key repeat.
+function preventRepeatedSubmit(event: ReactKeyboardEvent<HTMLFormElement>): void {
+  if (event.repeat && isSubmitEnter(event)) event.preventDefault()
+}
 
 // A group belongs to the workspace. Closing the patch editor may hide its
 // form, but only a cancel, a matching save or lost authority clears the input.
@@ -1145,7 +1152,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // A key something nearer the reader already handled, such as the module card's Esc, is not the rack's.
-      if (!isDismissEscape(event) || openPopover !== null) return
+      if (event.repeat || !isDismissEscape(event) || openPopover !== null) return
       if (presetSheetOpen && !saving) {
         setPresetSheetOpen(false)
         setPresetSheetError(null)
@@ -4252,7 +4259,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const renderBar2 = () => {
     if (renaming !== null) {
       return html`
-        <form className="pb-bar2 pb-bar2--active" data-testid="patchbay-rename-form" onSubmit=${handleRename}>
+        <form className="pb-bar2 pb-bar2--active" data-testid="patchbay-rename-form" onKeyDown=${preventRepeatedSubmit} onSubmit=${handleRename}>
           <span className="pb-bar-label">패치 이름</span>
           <input
             type="text"
@@ -4280,7 +4287,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }
     if (creatingPatch) {
       return html`
-        <form className="pb-bar2 pb-bar2--active" onSubmit=${handleCreatePatch}>
+        <form className="pb-bar2 pb-bar2--active" onKeyDown=${preventRepeatedSubmit} onSubmit=${handleCreatePatch}>
           <span className="pb-bar-label">새 패치</span>
           <input
             type="text"
@@ -4300,7 +4307,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
     if (newGroup !== null && props.isAdmin) {
       return html`
-        <form className="pb-bar2 pb-bar2--active" data-testid="pb-group-form" onSubmit=${(e: SyntheticEvent) => void handleCreateGroup(e)}>
+        <form className="pb-bar2 pb-bar2--active" data-testid="pb-group-form" onKeyDown=${preventRepeatedSubmit} onSubmit=${(e: SyntheticEvent) => void handleCreateGroup(e)}>
           <span className="pb-bar-label">새 그룹</span>
           <input
             type="text"

@@ -3600,6 +3600,45 @@ describe('PatchbayRack DOM integration', () => {
     expect(q('patchbay-unsaved-ask')).not.toBeNull()
   })
 
+  it('keeps a held menu Enter from submitting the group it refocused', async () => {
+    const transport = makeMockTransport([])
+    await mountRack(pendingGroup(), { transport })
+    const openGroup = async () => {
+      await act(async () => { fireEvent.click(q('pb-add-menu-btn')!) })
+      await act(async () => { fireEvent.click(q('pb-add-group')!) })
+    }
+    await openGroup()
+    const field = within(q('pb-group-form')!).getByLabelText('그룹 ID')
+    await act(async () => { fireEvent.input(field, { target: { value: 'release-team' } }) })
+    await openGroup()
+    expect(document.activeElement).toBe(field)
+    // A browser submits the form by default on Enter. The DOM fixture only
+    // dispatches the keydown, so check which events retain their default.
+    expect(fireEvent.keyDown(field, { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(field, { key: 'Enter', repeat: true, isComposing: true })).toBe(true)
+    expect(transport.saveGroup).not.toHaveBeenCalled()
+    expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(true)
+    await act(async () => { fireEvent.submit(q('pb-group-form')!) })
+    expect(vi.mocked(transport.saveGroup).mock.calls.map(([row]) => row.id)).toEqual(['release-team'])
+  })
+
+  it('dismisses only the menu while Escape is held over a group draft', async () => {
+    await mountRack(pendingGroup())
+    const add = q('pb-add-menu-btn')!
+    await act(async () => { fireEvent.click(add) })
+    await act(async () => { fireEvent.click(q('pb-add-group')!) })
+    const field = within(q('pb-group-form')!).getByLabelText('그룹 이름')
+    await act(async () => { fireEvent.input(field, { target: { value: 'release team' } }) })
+    await act(async () => { fireEvent.click(add) })
+    await act(async () => { fireEvent.keyDown(q('pb-add-group')!, { key: 'Escape' }) })
+    expect(q('pb-add-group')).toBeNull()
+    await act(async () => { fireEvent.keyDown(add, { key: 'Escape', repeat: true }) })
+    expect(q('pb-group-form')?.contains(field)).toBe(true)
+    expect((field as HTMLInputElement).value).toBe('release team')
+    await act(async () => { fireEvent.keyDown(add, { key: 'Escape' }) })
+    expect(q('pb-group-form')).toBeNull()
+  })
+
   it('protects typed group fields and releases that form on loss of admin access', async () => {
     const input = pendingGroup()
     const transport = makeMockTransport([])

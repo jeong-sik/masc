@@ -322,6 +322,7 @@ Keeper_turn_history.t =
 
 - `first_message` 는 Full 이면 0, Tail 이면 `base_messages` 다. working context 도 이 값을 든다. 그래서 그 `message_count` 는 `first_message + 꼬리 길이` 다.
 - 저장은 한 함수(`Keeper_turn_history.save`)다. Full 은 지금 저장, Tail 은 `save_agent_core_tail_for_keeper` 로 간다. `Turn_closes_before` 의 `open_from` 은 둘 다 메모리 목록 안 번호다(`plan_after_base` 도 꼬리 목록 안에서 자른다).
+- writer 의 `sink` 는 Agent Core 의 메시지 목록을 그대로 넘긴다. Agent Core 는 `initial_messages` 뒤에 붙이기만 하므로, Tail 이면 그 목록은 꼬리와 이번 턴 메시지다. base 앞 메시지는 메모리에 없어 다시 쓰이지 않는다. S3f 는 `initial_messages` 가 꼬리이고 `sink` 값이 그 꼬리로 시작하는지 시험으로 고정한다(#58533 리뷰).
 - 앞 판은 Full 에 출처(`Loaded_for_save`, `Rewritten`, `Fresh`), Tail 에 증명과 head 를 더 붙였다. 읽는 곳이 생기는 단계에서 붙인다. 증명은 S3d3 의 턴 자기 증명, 출처는 S3d5 에서 `Full_required` 이유를 셀 때다.
 - `exact_reference` 는 Tail 이면 턴 자기 증명으로 만든다. 전역 증명 표에 기대지 않는다. 기대면 증명이 없을 때 꼬리만의 digest 가 조용히 나온다(`keeper_checkpoint_store_exact_snapshot.ml:53`).
 - `full_view` 는 필요한 곳에서만 전체를 읽는다.

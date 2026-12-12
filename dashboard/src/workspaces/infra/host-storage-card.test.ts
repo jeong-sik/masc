@@ -175,16 +175,39 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     const toggle = view.getByTestId('host-storage-stores-toggle')
     await waitFor(() => expect(toggle.textContent).toContain('10.0 MiB'))
     expect(view.getByText('100%')).toBeTruthy()
+    expect(view.getByRole('columnheader', { name: /비중/ })).toBeTruthy()
 
-    fireEvent.click(view.getByRole('button', { name: '저장소 새로고침' }))
-    await waitFor(() => expect(toggle.textContent).toContain('전체 크기 미확인'))
+    fireEvent.click(view.getByRole('button', { name: '런타임 저장소 새로고침' }))
+    await waitFor(() => expect(toggle.textContent).toContain('4개 중 2개 집계 미완료'))
     expect(view.getByText('부분 집계 · 128 B')).toBeTruthy()
     expect(view.getByText('탐색 깊이 제한')).toBeTruthy()
     expect(view.getByText('경로 없음')).toBeTruthy()
     expect(view.getByText('저장소 경로 읽기 실패')).toBeTruthy()
     expect(view.getByText('0 B')).toBeTruthy()
     expect(view.queryByText('100%')).toBeNull()
+    expect(view.queryByRole('columnheader', { name: /비중/ })).toBeNull()
+    expect(view.getByRole('rowheader', { name: 'telemetry' })).toBeTruthy()
     expect(view.queryByText('store-1')).toBeNull()
+  })
+
+  it('omits unavailable usage and raw data, but reports an observed zero as a meter', () => {
+    const inspect = vi.fn()
+    const card = (hostStorage: Record<string, unknown> | null) => html`
+      <${HostStorageCard} hostStorage=${hostStorage} fetchObservables=${false} onInspect=${inspect} />
+    `
+    const view = render(card(null))
+    expect(view.queryByTestId('sandbox-host-storage-toggle')).toBeNull()
+    view.rerender(card({ status: 'ok', filesystem: { available_bytes: 4 * GIB } }))
+    expect(view.queryByRole('meter')).toBeNull()
+    const disk = { status: 'ok', filesystem: { capacity_percent: 0 } }
+    view.rerender(card(disk))
+    expect(view.getByRole('meter').getAttribute('aria-valuenow')).toBe('0')
+    expect(view.queryByTestId('sandbox-host-storage-body')).toBeNull()
+    fireEvent.click(view.getByTestId('sandbox-host-storage-toggle'))
+    const body = view.getByTestId('sandbox-host-storage-body')
+    expect(body.textContent).toContain('capacity_percent')
+    fireEvent.click(view.getByRole('button', { name: '패널에서 열기' }))
+    expect(inspect).toHaveBeenCalledWith(expect.objectContaining({ data: disk, kind: 'host_storage' }))
   })
 
   it('renders ENOSPC alert banner when the server judges the exhaustion recent and collapses >5 store rows by default', async () => {
@@ -220,7 +243,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     expect(view.getByTestId('host-storage-reasons').textContent).toContain('enospc observed')
 
     await waitFor(() => {
-      expect(view.getByTestId('host-storage-stores-toggle').textContent).toContain('7개 스토어')
+      expect(view.getByTestId('host-storage-stores-toggle').textContent).toContain('7개 · 280.0 MiB')
     })
     expect(view.getByTestId('host-storage-stores-toggle').getAttribute('aria-expanded')).toBe('false')
     expect(view.queryByTestId('host-storage-stores-body')).toBeNull()
@@ -697,7 +720,8 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     const tableBeforeRefresh = view.container.querySelector('.hst-store-table')
     expect(tableBeforeRefresh).not.toBeNull()
 
-    const refreshBtn = view.getByRole('button', { name: '저장소 새로고침' })
+    const refreshBtn = view.getByRole('button', { name: '런타임 저장소 새로고침' })
+    refreshBtn.focus()
     fireEvent.click(refreshBtn)
 
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
@@ -705,7 +729,10 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     expect(view.container.querySelector('.hst-store-table')).toBe(tableBeforeRefresh)
     expect(view.getByTestId('host-storage-stores-body').textContent).toContain('store-2')
     expect(view.container.textContent).not.toContain('런타임 스토어 통계 수집 중…')
-    expect((refreshBtn as HTMLButtonElement).disabled).toBe(true)
+    expect(refreshBtn.getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(refreshBtn)
+    fireEvent.click(refreshBtn)
+    expect(fetcher).toHaveBeenCalledTimes(2)
 
     resolveSecond(Response.json(secondPayload))
 
@@ -713,7 +740,64 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
       expect(view.getByTestId('host-storage-stores-body').textContent).toContain('store-refreshed')
     })
     expect(view.getByTestId('host-storage-stores-body').textContent).toContain('42.0 MiB')
-    expect((refreshBtn as HTMLButtonElement).disabled).toBe(false)
+    expect(refreshBtn.getAttribute('aria-disabled')).toBe('false')
+  })
+
+  it('keeps measured zero distinct from small shares and reserves 100% for all the measured bytes', async () => {
+    const payload = makeObservablesPayload(3)
+    for (const [i, row] of payload.data.runtimeObservables.stores.entries()) {
+      row.read.bytes = ['0', '1', '9999'][i]!
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(payload)))
+    const view = render(html`<${HostStorageCard} hostStorage=${null} />`)
+    await view.findByText('>99%')
+    expect(view.getByText('<1%')).toBeTruthy()
+    expect(view.getAllByText('0%')).toHaveLength(1)
+    expect(view.queryByText('100%')).toBeNull()
+  })
+
+  it('bounds the first store read, retry and refresh and accepts another press after a timeout', async () => {
+    const clock = holdRetries()
+    const silent = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const stalled = () => new Response(new ReadableStream(), { headers: { 'Content-Type': 'application/json' } })
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(stalled())
+      .mockResolvedValueOnce(stalled())
+      .mockResolvedValueOnce(Response.json(makeObservablesPayload(2)))
+      .mockResolvedValueOnce(stalled())
+      .mockResolvedValueOnce(Response.json(makeObservablesPayload(1)))
+    vi.stubGlobal('fetch', fetcher)
+    try {
+      const view = render(html`<${HostStorageCard} hostStorage=${null} />`)
+      const button = view.getByRole('button', { name: '런타임 저장소 새로고침' })
+      const timeOut = async () => {
+        expect(button.getAttribute('aria-busy')).toBe('true')
+        expect(button.getAttribute('aria-disabled')).toBe('true')
+        const before = fetcher.mock.calls.length
+        fireEvent.click(button)
+        expect(fetcher).toHaveBeenCalledTimes(before)
+        const pending = clock.deadlines.filter(timer => !timer.cancelled)
+        expect(pending).toHaveLength(1)
+        await act(async () => { pending[0]!.run() })
+        await waitFor(() => expect(button.getAttribute('aria-busy')).toBe('false'))
+      }
+      await timeOut()
+      fireEvent.click(button)
+      await timeOut()
+      fireEvent.click(button)
+      await view.findByText('store-2')
+      fireEvent.click(button)
+      await timeOut()
+      expect(view.getByTestId('host-storage-refresh-error')).toBeTruthy()
+      fireEvent.click(button)
+      await waitFor(() => expect(view.queryByText('store-2')).toBeNull())
+      expect(view.getByText('store-1')).toBeTruthy()
+      expect(view.queryByTestId('host-storage-refresh-error')).toBeNull()
+      expect(fetcher).toHaveBeenCalledTimes(5)
+    } finally {
+      silent.mockRestore()
+      clock.restore()
+    }
   })
 
   it('recovers StoresErrorBoundary and resets mid-refresh state when sessionEpoch advances', async () => {
@@ -770,9 +854,9 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
       })
 
       // Start an in-flight refresh in epoch 2, then switch epoch mid-refresh.
-      const refreshBtn = view.getByRole('button', { name: '저장소 새로고침' }) as HTMLButtonElement
+      const refreshBtn = view.getByRole('button', { name: '런타임 저장소 새로고침' }) as HTMLButtonElement
       fireEvent.click(refreshBtn)
-      await waitFor(() => expect(refreshBtn.disabled).toBe(true))
+      await waitFor(() => expect(refreshBtn.getAttribute('aria-disabled')).toBe('true'))
 
       act(() => {
         bumpSessionEpoch()
@@ -780,7 +864,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
       await waitFor(() => {
         expect(view.getByTestId('host-storage-stores-body').textContent).toContain('store-epoch-3')
       })
-      expect(refreshBtn.disabled).toBe(false)
+      expect(refreshBtn.getAttribute('aria-disabled')).toBe('false')
     } finally {
       consoleErrorSpy.mockRestore()
     }

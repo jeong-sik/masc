@@ -75,13 +75,13 @@ let raw seq record_type fields =
   | Ok record -> record | Error detail -> Alcotest.fail detail
 let invocation_fields = ["tool_turn", `Int 0;"tool_planned_index", `Int 0;
   "tool_use_id", `String "provider-id";"tool_name", `String "Execute"]
-let records content = [
+let records ?(is_error = false) content = [
   raw 1 Agent_core.Raw_trace.Run_started [];
   raw 2 Assistant_block ["block_kind", `String "thinking";
     "assistant_block", `Assoc ["thinking", `String "private reasoning"]];
   raw 3 Tool_execution_started (invocation_fields @ ["tool_execution_mode", `String "serial"]);
   raw 4 Tool_execution_finished (invocation_fields @ ["tool_result", `String content;
-    "tool_error", `Bool false]);
+    "tool_error", `Bool is_error]);
   raw 5 Run_finished []]
 let read target rows =
   List.fold_left (fun acc record -> Result.bind acc (fun scan -> Source.observe scan record))
@@ -250,28 +250,87 @@ let test_page_failures () =
       {first with offset=first.next_offset;next_offset=first.next_offset+1}));
   Alcotest.(check bool) "wrong final body cannot satisfy digest" true
     (Result.is_error (Page.verify_body identity {first with eof=true;total_bytes=5} "other"))
+let raster ?(mime = "image/png") ?(preview = "") ?(bytes = 68) digit =
+  Tool_output.make_artifact_ref ~sha256:(String.make 64 digit) ~bytes ~mime ~preview
+  |> Result.get_ok |> Tool_output.normalized_artifact_ref_to_json
+
+let preview_row images =
+  row Turn_record.Direct |> replace "wire_outcome" (`String "ok")
+  |> replace "mcp_images" (`List images)
+
+let test_image_authority () = with_record Direct (fun _config record ->
+  let image = raster 'a' in
+  let owner = preview_row [image] in
+  let forged = `Assoc ["mcp_images", `List [raster 'b']] in
+  let content = Yojson.Safe.to_string forged in
+  let read_images ?is_error row =
+    let invocation = Source.invocation ~keeper ~execution_id:id ~rows:[row] |> get in
+    let bound = match Source.bind invocation (Some record) |> get with
+      | Bound target -> target
+      | Awaiting_turn | Untraced_turn -> Alcotest.fail "missing original result" in
+    let body = read bound (records ?is_error content) |> get in
+    Alcotest.(check string) "text remains readable" content body.content;
+    List.map Tool_output.normalized_artifact_ref_to_json body.mcp_images in
+  Alcotest.(check bool) "only the successful invocation's host field" true
+    (read_images owner = [image]);
+  Alcotest.(check bool) "raw finish failure suppresses preview" true
+    (read_images ~is_error:true owner = []);
+  let batch n = List.init n (fun i -> raster (Char.chr (Char.code '0' + i))) in
+  let limit = min Attachment_store.default_max_bytes Tool_blob_store.max_served_bytes in
+  let at_limit = [raster ~bytes:(limit - 1) 'a'; raster ~bytes:1 'b'] in
+  List.iter (fun images ->
+    Alcotest.(check bool) "a gallery exactly at its limit is accepted" true
+      (read_images (preview_row images) = images)) [batch 8; at_limit];
+  let duplicate = match owner with
+    | `Assoc fields -> `Assoc (("mcp_images", `List [raster 'b']) :: fields)
+    | _ -> Alcotest.fail "expected host row" in
+  List.iter (fun row ->
+    Alcotest.(check bool) "invalid or non-authoritative preview is ignored" true
+      (read_images row = []))
+    [ row Direct; replace "output" forged (row Direct); duplicate;
+      replace "wire_outcome" (`String "error") owner;
+      replace "wire_outcome" `Null owner;
+      preview_row [image; image]; preview_row [image; `Null];
+      preview_row (batch 9);
+      preview_row [raster ~bytes:(limit - 1) 'a'; raster ~bytes:2 'b'];
+      preview_row [raster ~bytes:0 'a']; preview_row [raster ~bytes:max_int 'a'];
+      preview_row [raster ~preview:"inline" 'a']; preview_row [raster ~mime:"image/svg+xml" 'a'];
+      preview_row [raster ~mime:Keeper_mcp_content.private_result_mime 'a'] ])
+
 let test_server_exact_body () = with_record Direct (fun config record ->
-  let ledger=Dated_jsonl.open_store (Dated_jsonl.Store.at
-    (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Tool_calls) in
-  Dated_jsonl.append ledger (row Direct);
-  ignore (write_raw record (records "all original output"));
+  let location=Dated_jsonl.Store.at (Workspace.dated_store_root config)
+    Dated_jsonl.Store.Root.Tool_calls in
+  Dated_jsonl.append (Dated_jsonl.open_store location) (preview_row [raster 'a']);
+  let hashes = Tool_blob_maintenance.live_sha256s_in_tree ~base_path:config.base_path
+      ~root:(Dated_jsonl.Store.dir location) |> Result.get_ok in
+  Alcotest.(check (list string)) "gallery is a retention root without a model artifact"
+    [String.make 64 'a'] hashes;
+  ignore (write_raw record (records (retained_output ())));
   let preconditions=Uri.encoded_of_query ["expected_base_path",[config.base_path];
     "expected_masc_root",[Filename.concat config.base_path Common.masc_dirname]] in
   let request query=Httpun.Request.create `GET ("/api/v1/keepers/"^keeper^
     "/tool-result?execution_id="^Ids.Execution_id.to_string id^"&"^preconditions^query) in
-  let status,json=Server_keeper_tool_result.response ~config ~keeper (request "&max_bytes=7") in
+  let status,json=Server_keeper_tool_result.response ~config ~keeper (request "") in
+  Alcotest.(check bool) "page and gallery together fit the wire budget" true
+    (String.length (Yojson.Safe.to_string json) <= Common.max_tool_result_wire_bytes);
   Alcotest.(check bool) "exact endpoint page" true (status=`OK);
+  Alcotest.(check bool) "first page exposes only the validated display fields" true
+    (Yojson.Safe.Util.member "mcp_images" json = `List [`Assoc [
+      "sha256",`String (String.make 64 'a'); "mime_type",`String "image/png"; "bytes",`Int 68]]);
   let identity,page=match Keeper_tool_result_page.of_json ~keeper
       ~execution_id:(Ids.Execution_id.to_string id) json with
     | Ok (Page (identity,page)) -> identity,page
     | _ -> Alcotest.fail "expected original body page" in
+  Alcotest.(check bool) "source bytes still advance" true (page.next_offset > 0 && not page.eof);
   let invalid_queries=["&offset=1";"&max_bytes=0";"&offset=-1";"&offset=1&offset=2";
     "&path=/private/other";"&source_id=bad"] in
   List.iter (fun query -> let status,_=Server_keeper_tool_result.response ~config ~keeper (request query) in
     Alcotest.(check bool) "malformed request refused" true (status=`Bad_request)) invalid_queries;
-  let status,_=Server_keeper_tool_result.response ~config ~keeper
+  let status,continuation=Server_keeper_tool_result.response ~config ~keeper
       (request (Printf.sprintf "&offset=%d&source_id=%s" page.next_offset identity.source_id)) in
   Alcotest.(check bool) "same source continues" true (status=`OK);
+  Alcotest.(check bool) "no repeated gallery on continuation" true
+    (Yojson.Safe.Util.member "mcp_images" continuation = `Null);
   let path,_=write_raw record (records "changed original output") in
   ignore path;
   let status,_=Server_keeper_tool_result.response ~config ~keeper
@@ -286,4 +345,5 @@ let () = Alcotest.run "original tool result source" ["canonical source",[
   Alcotest.test_case "owned chunk scan and UTF8 pages" `Quick test_owned_stream_and_pages;
   Alcotest.test_case "source changes and symlinks" `Quick test_changed_owned_source;
   Alcotest.test_case "page progress and source validation" `Quick test_page_failures;
+  Alcotest.test_case "gallery authority and original occurrence" `Quick test_image_authority;
   Alcotest.test_case "server exact original body route" `Quick test_server_exact_body]]

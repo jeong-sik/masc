@@ -6,11 +6,17 @@ type identity = {
 }
 type response = Pending | Unavailable of string | Page of identity * Keeper_artifact_read.page
 open Result.Syntax
-let page_envelope ~keeper ~execution_id identity page =
-  `Assoc ["keeper",`String keeper;"execution_id",`String execution_id;
+let page_envelope ?(mcp_images=[]) ~keeper ~execution_id identity page =
+  let preview (ref_ : Tool_output.artifact_ref) =
+    `Assoc ["sha256",`String ref_.sha256; "mime_type",`String ref_.mime; "bytes",`Int ref_.bytes] in
+  let gallery = match mcp_images with
+    | [] -> []
+    | _ :: _ when identity.is_error -> []
+    | images -> ["mcp_images",`List (List.map preview images)] in
+  `Assoc (["keeper",`String keeper;"execution_id",`String execution_id;
     "state",`String "page";"source_id",`String identity.source_id;
     "body_sha256",`String identity.sha256;"recorded_bytes",`Int identity.recorded_bytes;
-    "is_error",`Bool identity.is_error;"page",page]
+    "is_error",`Bool identity.is_error;"page",page] @ gallery)
 let to_json ~keeper ~execution_id = function
   | Page (identity,page) ->
       page_envelope ~keeper ~execution_id identity (Keeper_artifact_read.page_to_json page)

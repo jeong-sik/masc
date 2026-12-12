@@ -48,6 +48,9 @@ type body =
   ; recorded_bytes : int
   ; content : string
   ; is_error : bool
+  ; mcp_images : Tool_output.artifact_ref list
+      (** Host-recorded gallery for a successful occurrence only. Always empty
+          for a failed result, absent evidence or invalid preview metadata. *)
   }
 val finish : scan -> (body, error) result
 (** Only the unique start/finish pair at the original invocation coordinates

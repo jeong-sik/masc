@@ -31,3 +31,8 @@ let used_pct (w : Wire_runtime.usage_window) =
   | Wire_runtime.Util_credit_balance _
   | Wire_runtime.Util_credit_retracted ->
       None
+
+let format_used_pct pct =
+  if pct > 99.0 && pct < 100.0 then ">99%"
+  else if pct > 0.0 && pct < 1.0 then "<1%"
+  else Printf.sprintf "%.0f%%" pct

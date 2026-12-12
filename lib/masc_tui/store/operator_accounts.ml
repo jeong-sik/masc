@@ -186,7 +186,7 @@ let credential_is_broken = function
 let window_short (w : Wire_runtime.usage_window) =
   let label = Usage_window_text.compact_label w.kind in
   match Usage_window_text.used_pct w with
-  | Some pct -> Printf.sprintf "%s %.0f%%" label pct
+  | Some pct -> label ^ " " ^ Usage_window_text.format_used_pct pct
   | None -> label
 
 let usage_summary m (acct : Wire_runtime.account_usage) =

@@ -211,6 +211,7 @@ type usage_window_role =
 
 type usage_window_source =
   | Antigravity_usage
+  | Antigravity_model_group of { index : int; count : int }
   | Other_usage
 
 type usage_utilization =
@@ -307,6 +308,35 @@ let has_active_plan_window windows =
               false))
     windows
 
+module Group_indices = Set.Make (Int)
+
+let spent_model_groups ~is_spent (windows : usage_window list) =
+  match windows with
+  | [] -> []
+  | { source = Some (Antigravity_model_group { count; _ }); observed_at_unix; _ } :: _ ->
+      (* Indices belong to one snapshot. A missing or mixed group cannot
+         establish that every group is blocked. Return only spent rows. *)
+      let rec collect groups spent = function
+        | [] ->
+            if Group_indices.cardinal groups = count then List.rev spent else []
+        | (w : usage_window) :: rest ->
+            (match w.source with
+             | Some (Antigravity_model_group g)
+               when g.count = count && g.index >= 0 && g.index < count
+                    && Float.equal w.observed_at_unix observed_at_unix ->
+                 if is_spent w then
+                   collect (Group_indices.add g.index groups) (w :: spent) rest
+                 else collect groups spent rest
+             | Some (Antigravity_model_group _ | Antigravity_usage | Other_usage)
+             | None -> [])
+      in
+      collect Group_indices.empty [] windows
+  | { source = (Some (Antigravity_usage | Other_usage) | None); _ } :: _ ->
+      if List.for_all
+           (fun (w : usage_window) -> w.source = Some Antigravity_usage && is_spent w)
+           windows
+      then windows else []
+
 let spent_gating_windows ~is_spent windows =
   let gating =
     List.filter
@@ -320,12 +350,12 @@ let spent_gating_windows ~is_spent windows =
     List.partition
       (fun (w : usage_window) ->
         match w.source with
-        | Some Antigravity_usage -> true
+        | Some (Antigravity_usage | Antigravity_model_group _) -> true
         | Some Other_usage | None -> false)
       gating
   in
   let spent = List.filter is_spent other in
-  if List.for_all is_spent antigravity then antigravity @ spent else spent
+  spent_model_groups ~is_spent antigravity @ spent
 
 let has_spent_gating_plan_window windows =
   let is_spent (w : usage_window) =
@@ -535,9 +565,12 @@ let credential_state_of_accounts_graphql :
 
 (* Only an Antigravity report lists alternatives that gate together
    ([spent_gating_windows]); every other source gates by itself. *)
-let usage_source_of_accounts_graphql :
+let usage_source_of_accounts_graphql ?(model_group : Accounts_gql.model_group option) :
     Accounts_gql.usage_source -> usage_window_source = function
-  | Accounts_gql.Antigravity_usage_read -> Antigravity_usage
+  | Accounts_gql.Antigravity_usage_read ->
+      (match model_group with
+       | Some { index; count } -> Antigravity_model_group { index; count }
+       | None -> Antigravity_usage)
   | Accounts_gql.Claude_code_rate_limit_event
   | Accounts_gql.Codex_account_rate_limits_updated
   | Accounts_gql.Codex_account_rate_limits_read
@@ -585,7 +618,7 @@ let usage_window_of_accounts_graphql (w : Accounts_gql.window) : usage_window =
     limit_id = w.limit_id;
     kind = usage_window_kind_of_accounts_graphql w.window;
     role = usage_role_of_accounts_graphql w.role;
-    source = Some (usage_source_of_accounts_graphql w.source);
+    source = Some (usage_source_of_accounts_graphql ?model_group:w.model_group w.source);
     utilization = usage_utilization_of_accounts_graphql w.utilization;
     resets_at_unix = w.resets_at;
     observed_at_unix = w.observed_at;

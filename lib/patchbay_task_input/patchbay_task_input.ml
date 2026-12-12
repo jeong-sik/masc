@@ -86,17 +86,39 @@ let check_evidence ?input (row : evidence) =
   match Yojson.Safe.from_string row.details with
   | `Assoc fields as details ->
       let names = List.map fst fields in
-      let status name = match List.assoc_opt name fields with Some (`String s) -> text s | _ -> false in
-      let field name value = List.assoc_opt name fields = Some (`String value) in
-      let decision producer verdict =
+      let get name = List.assoc_opt name fields in
+      let status name = match get name with Some (`String s) -> text s | _ -> false in
+      let field name value = get name = Some (`String value) in
+      let string_field name = match get name with Some (`String _) -> true | _ -> false in
+      let trimmed name = match get name with
+        | Some (`String s) -> s <> "" && String.equal s (String.trim s)
+        | _ -> false in
+      let only keys = List.for_all (fun name -> List.mem name keys) names in
+      (* Creation writes nullable identities explicitly. The verdict writer
+         omits optional fields and keeps the evaluator's JSON evidence opaque. *)
+      let creation () =
+        only ["task_id"; "title"; "priority"; "created_by"; "goal_id"; "predecessor_task_id"]
+        && field "task_id" row.task && string_field "title"
+        && (match get "priority" with Some (`Int _) -> true | _ -> false)
+        && (get "created_by" = Some `Null || string_field "created_by")
+        && List.for_all (fun key -> get key = Some `Null || trimmed key)
+             ["goal_id"; "predecessor_task_id"]
+        && Revision.task_created_revision_digest ~task_id:row.task = row.revision in
+      let decision producer verdict extra =
+        only [ "task_id"; "producer"; "authority_kind"; "authority_actor"; "verification_id";
+               "verdict"; "evaluator_runtime"; "evidence_reads"; extra ] &&
         text producer && field "task_id" row.task && field "producer" producer
         && field "verification_id" row.occurrence && field "verdict" verdict
-        && row.revision = row.occurrence && status "authority_actor" in
+        && row.revision = row.occurrence && status "authority_actor"
+        && (match get "authority_kind" with
+            | Some (`String kind) -> Option.is_some (Shared_types.Completion_authority_kind.of_string kind)
+            | _ -> false)
+        && (get "evaluator_runtime" = None || string_field "evaluator_runtime") in
       let matches = match row.work with
-        | Created -> field "task_id" row.task
-            && Revision.task_created_revision_digest ~task_id:row.task = row.revision
-        | Approved producer -> decision producer "approved"
-        | Rejected producer -> decision producer "rejected" && status "reason"
+        | Created -> creation ()
+        | Approved producer -> decision producer "approved" "notes" &&
+            (get "notes" = None || trimmed "notes")
+        | Rejected producer -> decision producer "rejected" "reason" && status "reason"
         | Submitted | Completed | Claimed | Started | Cancelled | Released ->
             status "from_status" && status "to_status"
             && Yojson.Safe.to_string (Revision.canonicalize_json_for_digest details) = row.details

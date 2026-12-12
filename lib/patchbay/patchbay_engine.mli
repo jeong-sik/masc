@@ -221,8 +221,9 @@ val first_ready_source : ?deferred:int list -> state -> pending_source option
 val take_source : ?deferred:int list -> state -> int -> state option
 (** Sources held for routing inputs or signed occurrence authority remain durable.
     Creation, moves and decisions keep their order per Task. Moves also
-    keep their order within a turn. A dependent source waits for its own
-    revision even when another turn has already routed a later one.
+    keep their order within a turn. A move without a turn reference may
+    belong to any turn by its actor. A dependent source waits for its own
+    revision and earlier unscoped moves that may belong to that turn.
     Selection and removal use the same deferred set for this drain pass. *)
 
 type goal_replay = New_event | Already_routed | Identity_conflict

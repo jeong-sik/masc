@@ -670,17 +670,49 @@ let settle_measurement st ((w : Patchbay_causes.Measurement.t),resolution) =
 module Source_ids = Set.Make (String)
 module Source_numbers = Set.Make (Int)
 
+module Pending_tasks = struct
+  module By_actor = Map.Make (struct
+    type t = string option
+    let compare = Option.compare String.compare
+  end)
+
+  type t = {
+    revisions : Source_numbers.t;
+    earliest : int By_actor.t;
+    unscoped : int By_actor.t;
+  }
+
+  let of_sources sources =
+    let remember actor revision =
+      By_actor.update actor (function None -> Some revision | Some old -> Some (min old revision)) in
+    Delivery_map.fold (fun _ (row:pending_source) acc ->
+      let add revision unscoped =
+        { revisions = Source_numbers.add revision acc.revisions;
+          earliest = remember row.envelope.actor revision acc.earliest;
+          unscoped } in
+      match row.order with
+      | Commits_task revision -> add revision (remember row.envelope.actor revision acc.unscoped)
+      | Commits_turn_task {revision;_} -> add revision acc.unscoped
+      | Independent_source | Requested_addon_output | Follows_task _ -> acc)
+      sources { revisions=Source_numbers.empty; earliest=By_actor.empty; unscoped=By_actor.empty }
+
+  (* A v3 commit without a turn reference may belong to any turn of
+     that actor. Absence of an actor cannot establish independence. *)
+  let precedes index actor revision =
+    let before n = n < revision in
+    let earlier key = Option.fold ~none:false ~some:before (By_actor.find_opt key index) in
+    match actor with
+    | Some _ -> earlier actor || earlier None
+    | None -> By_actor.exists (fun _ n -> before n) index
+end
+
 let first_ready_source ?(deferred=[]) st =
   (* Moves enter the engine in backlog order. A later move can route first
      only for another Task and another turn. Thus each turn's last observed
      sequence still covers every earlier move in that turn. The persisted
      maximum alone cannot release a follower while its exact row is held.
      The dependency indexes exist only for this pass over pending rows. *)
-  let pending = lazy (Delivery_map.fold (fun _ (row:pending_source) acc ->
-    match row.order with
-    | Commits_task revision | Commits_turn_task {revision;_} -> Source_numbers.add revision acc
-    | Independent_source | Requested_addon_output | Follows_task _ -> acc)
-    st.sources Source_numbers.empty) in
+  let pending = lazy (Pending_tasks.of_sources st.sources) in
   let deferred = Source_numbers.of_list deferred in
   let rec select tasks turns rows =
     match rows () with
@@ -689,23 +721,29 @@ let first_ready_source ?(deferred=[]) st =
       let ready = not (Source_numbers.mem source.sequence deferred)
         && Option.is_none source.idle_check && source.required_board = []
         && source.required_measurements = [] in
-      let move turn =
+      let move ?revision turn =
         let task = source.envelope.subject_key in
+        let ambiguous revision =
+          let index = Lazy.force pending in
+          let earlier = if Option.is_none turn then index.earliest else index.unscoped in
+          Pending_tasks.precedes earlier source.envelope.actor revision in
         if ready && not (Source_ids.mem task tasks)
            && not (Option.fold ~none:false ~some:(fun id -> Source_ids.mem id turns) turn)
+           && (Source_ids.is_empty tasks || not (Option.fold ~none:false ~some:ambiguous revision))
         then Some source
         else select (Source_ids.add task tasks)
           (Option.fold ~none:turns ~some:(fun id -> Source_ids.add id turns) turn) rest in
       match source.order with
       | Independent_source when Patchbay_signal.out_port_matches_fact
           Patchbay_first_class.Out_task_created source.envelope.fact -> move None
-      | Commits_task _ -> move None
-      | Commits_turn_task {turn_ref;_} -> move (Some turn_ref)
+      | Commits_task revision -> move ~revision None
+      | Commits_turn_task {turn_ref;revision} -> move ~revision (Some turn_ref)
       | Independent_source | Requested_addon_output ->
           if ready then Some source else select tasks turns rest
       | Follows_task required ->
           if ready && required <= st.routed_task_sequence
-             && not (Source_numbers.mem required (Lazy.force pending))
+             && not (Source_numbers.mem required (Lazy.force pending).revisions)
+             && not (Pending_tasks.precedes (Lazy.force pending).unscoped source.envelope.actor required)
           then Some source else select tasks turns rest in
   select Source_ids.empty Source_ids.empty (Delivery_map.to_seq st.sources)
 

@@ -1894,13 +1894,11 @@ let drain_ready_sources ~config =
         | Ok _ -> drain deferred held
         | Error error when equal_emit_refusal error.refusal Routing_inputs_unavailable ->
             drain (source.sequence :: deferred) ((source.envelope.event_id, error) :: held)
+        (* A Task can close a Join whose earlier slot supplied the private
+           result. Staging has already inspected the resulting wake. Keep
+           the same source and slots until its recipient can be resolved. *)
         | Error error when equal_emit_refusal error.refusal Webhook_input_unavailable
-               && source.order = Patchbay_engine.Independent_source
-               && Lane_webhook_ingress_store.is_event_id source.envelope.event_id ->
-            drain (source.sequence :: deferred) held
-        | Error error when equal_emit_refusal error.refusal Keeper_recipient_unavailable
-               && source.order = Patchbay_engine.Independent_source
-               && Patchbay_keeper_fusion_result.has_result source.envelope ->
+                        || equal_emit_refusal error.refusal Keeper_recipient_unavailable ->
             drain (source.sequence :: deferred) held
         | Error error when equal_emit_refusal error.refusal Terminal_routes_unavailable
                && source.order = Patchbay_engine.Independent_source

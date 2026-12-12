@@ -288,9 +288,8 @@ let pollable ~bot_user_id (m : Rest.history_message) : bool =
   &&
   (match bot_user_id with
    | Some bot ->
-     (* No trailing ">": the legacy rendered form [<@id|label>] shares the
-        [<@id] prefix and must be excluded the same as [<@id>]. *)
-     not (String_util.contains_substring m.Rest.text ("<@" ^ bot))
+     (* Both [<@id>] and the labelled [<@id|label>] name the bot. *)
+     not (List.mem bot (Slack_mention.user_ids m.Rest.text))
    | None -> true)
 ;;
 

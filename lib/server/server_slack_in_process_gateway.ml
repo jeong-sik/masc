@@ -20,13 +20,13 @@ module Gw = Slack_gateway_state
 open Result.Syntax
 let ingress_refusal detail = Error (Gw.Retryable_refusal detail)
 
-type original_route = Triggered_route | Ambient_route
+type original_route = Server_slack_joined_threads.admission_route =
+  | Triggered_route
+  | Ambient_route
 
-let original_route (original : Keeper_external_attention.item) =
-  match List.filter (fun (name, _) -> String.equal name "route") original.metadata with
-  | [(_, "triggered")] -> Ok Triggered_route
-  | [(_, "ambient")] -> Ok Ambient_route
-  | [] | _ :: _ -> ingress_refusal "original Slack attention has no unique known admission route"
+let original_route original =
+  Server_slack_joined_threads.admission_route original
+  |> Result.map_error (fun detail -> Gw.Retryable_refusal detail)
 
 
 (* ---------------------------------------------------------------- *)
@@ -519,7 +519,8 @@ let accept_event ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
   match ev with
   | Gw.Message_create
       { channel_id; thread_ts; user_id; user_name; text; ts; mentions_bot
-      ; bot_id; files; conversation; team_id = _ } -> (
+      ; bot_id; files; conversation; team_id = _; parent_user_id = _
+      ; mentioned_user_ids = _ } -> (
     (* Files posted with no message arrive with [text] empty; the files are
        then the whole message. Both lanes compose the same body. *)
     let text = Gw.text_with_files ~text ~files in
@@ -702,7 +703,16 @@ let stop_agent_session ~base_dir ~channel_id ~thread_ts ~pressed_at ~event_team_
          resolution.State.keeper_name channel_id thread_ts interrupted cancelled;
        Ok Gw.Durable_accepted)
 
-let submit_event ?deliver ?team_id ?user_directory ?bot_user_id ingress
+(* A triggered row in a thread makes the Keeper a member of it (RFC
+   a-keeper-has-its-own-slack-app §3.5): later replies there are turns too. *)
+let remember_joined_thread ~base_dir ~keeper_name (ev : Gw.slack_event) =
+  match ev with
+  | Gw.Message_create { channel_id; thread_ts; ts; _ } | Gw.App_mention { channel_id; thread_ts; ts; _ } ->
+    Server_slack_joined_threads.remember_turn ~base_dir ~keeper_name
+      { channel_id; root_ts = Option.value thread_ts ~default:ts }
+  | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _ | Gw.Ignored_event _ -> ()
+
+let submit_event ?deliver ?binding ?team_id ?user_directory ?bot_user_id ingress
     ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
   let ev = resolve_event_identity ?user_directory ev in
   let ev = remember_resolved_names ~base_dir ev in
@@ -710,9 +720,14 @@ let submit_event ?deliver ?team_id ?user_directory ?bot_user_id ingress
      names, not by [team_id] from [auth.test]: that call may have failed at
      startup, and a direct message must still reach its Keeper. *)
   let submit ~channel_id ~conversation ~event_team_id ~event_id =
-    match
-      State.resolve_keeper_result ~channel_id ~conversation ~team_id:event_team_id
-    with
+    (* A thread reply arrives with its binding already resolved, so the
+       Keeper that joined the thread is the Keeper that gets the turn. *)
+    let resolved =
+      match binding with
+      | Some resolved -> Ok resolved
+      | None -> State.resolve_keeper_result ~channel_id ~conversation ~team_id:event_team_id
+    in
+    match resolved with
     | Error reason ->
       Slack_observability.record_inbound_dispatch Slack_observability.Gate_error;
       let detail = Channel_gate_binding_store.binding_store_error_to_string reason in
@@ -734,7 +749,11 @@ let submit_event ?deliver ?team_id ?user_directory ?bot_user_id ingress
           | Ok original ->
             let* route = original_route original in
             match route with
-            | Triggered_route -> accepted_receipt accepted
+            | Triggered_route ->
+              (* The triggered row is in the log now, whatever the receipt
+                 below says, so the joined-thread table takes it now too. *)
+              remember_joined_thread ~base_dir ~keeper_name:accepted.keeper_name ev;
+              accepted_receipt accepted
             | Ambient_route ->
               (match ev with
                | Gw.Message_create {user_id;thread_ts;_} | Gw.App_mention {user_id;thread_ts;_} ->
@@ -816,12 +835,15 @@ let submit_event ?deliver ?team_id ?user_directory ?bot_user_id ingress
    plus a single user line, commit the exact event as a durable
    [Connector_attention] stimulus, then offer a best-effort wake hint — no
    dispatch, no turn. Unbound channels drop, as on the dispatch path. *)
-let handle_ambient ~recover_triggered ?user_directory ?bot_user_id ~base_dir
+let handle_ambient ~recover_triggered ?binding ?user_directory ?bot_user_id ~base_dir
     ~team_id ~channel_id ~thread_ts ~user_id ~user_name ~text ~files ~ts
-    ~mentions_bot ~conversation ~event_team_id () =
-  match
-    State.resolve_keeper_result ~channel_id ~conversation ~team_id:event_team_id
-  with
+    ~parent_user_id ~mentioned_user_ids ~mentions_bot ~conversation ~event_team_id () =
+  let resolved =
+    match binding with
+    | Some resolved -> Ok resolved
+    | None -> State.resolve_keeper_result ~channel_id ~conversation ~team_id:event_team_id
+  in
+  match resolved with
   | Error reason ->
     Slack_observability.record_ambient Slack_observability.Ambient_binding_store_error;
     ingress_refusal (Channel_gate_binding_store.binding_store_error_to_string reason)
@@ -854,17 +876,19 @@ let handle_ambient ~recover_triggered ?user_directory ?bot_user_id ~base_dir
       | Ambient_route ->
         finish_ambient_original ~base_dir ~keeper_name ~matched:resolution.State.matched
           ~team_id ~channel_id ~thread_ts ~ts ~user_id original
-      | Triggered_route -> recover_triggered ~conversation ~event_team_id original
+      | Triggered_route ->
+        recover_triggered ~conversation ~event_team_id ~parent_user_id ~mentioned_user_ids
+          original
 
-let on_ambient ~recover_triggered ?team_id ?user_directory ?bot_user_id ~base_dir
+let on_ambient ~recover_triggered ?binding ?team_id ?user_directory ?bot_user_id ~base_dir
     (ev : Gw.slack_event) =
   Option.iter State.record_workspace_id team_id;
   match ev with
-  | Gw.Message_create {channel_id; thread_ts; user_id; user_name; text; ts; mentions_bot;
-      bot_id=None; files; conversation; team_id=event_team_id} ->
-    handle_ambient ~recover_triggered ?user_directory ?bot_user_id ~base_dir ~team_id
-      ~channel_id ~thread_ts ~user_id ~user_name ~text ~files ~ts ~mentions_bot
-      ~conversation ~event_team_id ()
+  | Gw.Message_create {channel_id; thread_ts; user_id; user_name; text; ts; parent_user_id;
+      mentioned_user_ids; mentions_bot; bot_id=None; files; conversation; team_id=event_team_id} ->
+    handle_ambient ~recover_triggered ?binding ?user_directory ?bot_user_id ~base_dir ~team_id
+      ~channel_id ~thread_ts ~user_id ~user_name ~text ~files ~ts ~parent_user_id
+      ~mentioned_user_ids ~mentions_bot ~conversation ~event_team_id ()
   | Gw.Message_create {bot_id=Some _;_} | Gw.App_mention _ ->
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
   | Gw.Agent_session_stopped _ | Gw.Feedback_given _ ->
@@ -877,7 +901,7 @@ let on_ambient ~recover_triggered ?team_id ?user_directory ?bot_user_id ~base_di
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
   | Gw.Ignored_event _ -> Ok (Gw.Intentionally_ignored Gw.Observational_event)
 
-let submit_ambient_event ?team_id ?user_directory ?bot_user_id ingress
+let submit_ambient_event ?binding ?team_id ?user_directory ?bot_user_id ingress
     ~dispatch_for_delivery ~clock ~base_dir ev =
   let ev = resolve_event_identity ?user_directory ev in
   let ev = remember_resolved_names ~base_dir ev in
@@ -886,7 +910,7 @@ let submit_ambient_event ?team_id ?user_directory ?bot_user_id ingress
      back is the same Slack message (same channel and ts, checked by
      [restore_original_source]), so it answers both: a DM stays a DM, keeps its
      [Direct_message] urgency, and is found again by the row that admitted it. *)
-  let recover_triggered ~conversation ~event_team_id
+  let recover_triggered ~conversation ~event_team_id ~parent_user_id ~mentioned_user_ids
       (original : Keeper_external_attention.item) =
     match original.conversation.surface, original.actor.actor_id, original.external_message with
     | Surface_ref.Slack surface, Some user_id, Some message ->
@@ -895,19 +919,71 @@ let submit_ambient_event ?team_id ?user_directory ?bot_user_id ingress
         ~ts:message.message_id ~user_id original in
       let original_event = Gw.Message_create {channel_id=surface.channel_id;
         thread_ts=surface.thread_ts; user_id; user_name=original.actor.display_name;
-        text=original.content_preview; ts=message.message_id; mentions_bot; bot_id=None; files=[];
-        conversation; team_id=event_team_id} in
-      submit_event ?team_id:surface.team_id ingress ~dispatch_for_delivery ~clock ~base_dir original_event
+        text=original.content_preview; ts=message.message_id; parent_user_id;
+        mentioned_user_ids; mentions_bot; bot_id=None; files=[]; conversation;
+        team_id=event_team_id} in
+      submit_event ?binding ?team_id:surface.team_id ingress ~dispatch_for_delivery ~clock ~base_dir
+        original_event
     | (Surface_ref.Slack _ | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
       | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _), (Some _ | None), (Some _ | None) ->
       ingress_refusal "original triggered source has no complete Slack route"
   in
-  on_ambient ~recover_triggered ?team_id ?user_directory ?bot_user_id ~base_dir ev
+  on_ambient ~recover_triggered ?binding ?team_id ?user_directory ?bot_user_id ~base_dir ev
+;;
+
+(* A person's reply in a channel thread that mentions no bot (RFC
+   a-keeper-has-its-own-slack-app §3.5). It is a turn when the channel's
+   Keeper has joined the thread: this app's bot opened it, or the Keeper
+   received a turn in it. Otherwise it is ambient, which still wakes the
+   Keeper. The binding is resolved once and both paths use it. *)
+let submit_thread_message ?deliver ?team_id ?user_directory ?bot_user_id ingress
+    ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
+  match ev with
+  | Gw.Message_create
+      { channel_id; thread_ts = Some root_ts; parent_user_id; conversation
+      ; team_id = event_team_id; bot_id = None; ts; _ } -> (
+    match State.resolve_keeper_result ~channel_id ~conversation ~team_id:event_team_id with
+    | Error reason ->
+      Slack_observability.record_inbound_dispatch Slack_observability.Gate_error;
+      let detail = Channel_gate_binding_store.binding_store_error_to_string reason in
+      Log.Server.error "Slack ingress binding unavailable channel=%s event=%s: %s" channel_id ts detail;
+      ingress_refusal detail
+    | Ok None ->
+      submit_event ?deliver ~binding:None ?team_id ?user_directory ?bot_user_id ingress
+        ~dispatch_for_delivery ~clock ~base_dir ev
+    | Ok (Some resolution as binding) ->
+      let opened_by_this_bot =
+        match bot_user_id, parent_user_id with
+        | Some bot, Some parent -> String.equal bot parent
+        | Some _, None | None, (Some _ | None) -> false
+      in
+      let* joined =
+        if opened_by_this_bot then Ok true
+        else
+          Server_slack_joined_threads.joined ~base_dir ~keeper_name:resolution.State.keeper_name
+            { channel_id; root_ts }
+          |> Result.map_error (fun detail -> Gw.Retryable_refusal detail)
+      in
+      if joined then
+        submit_event ?deliver ~binding ?team_id ?user_directory ?bot_user_id ingress
+          ~dispatch_for_delivery ~clock ~base_dir ev
+      else
+        submit_ambient_event ~binding ?team_id ?user_directory ?bot_user_id ingress
+          ~dispatch_for_delivery ~clock ~base_dir ev)
+  | Gw.Message_create { thread_ts = None; _ }
+  | Gw.Message_create { bot_id = Some _; _ }
+  | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
+  | Gw.Feedback_given _ | Gw.Ignored_event _ ->
+    (* Unreachable: the FSM hands over only a person's channel thread reply
+       ([Slack_gateway_state.Emit_thread_message]). *)
+    Log.Server.error "Slack thread lane got an event that is not a person's thread reply";
+    Ok (Gw.Intentionally_ignored Gw.Observational_event)
 ;;
 
 module For_testing = struct
   let submit_event = submit_event
   let submit_ambient_event = submit_ambient_event
+  let submit_thread_message = submit_thread_message
   let record_external_attention = record_external_attention
   let resolve_event_identity = resolve_event_identity
 end
@@ -1037,6 +1113,13 @@ let start ~sw ~env ~state =
                if not (String.equal config.Workspace.base_path gateway_base_path) then
                  ingress_refusal "Slack gateway workspace changed; reconnect its owner before accepting events"
                else submit_ambient_event ?team_id ?user_directory ?bot_user_id ingress
+                 ~dispatch_for_delivery:(dispatch_for_config config) ~clock
+                 ~base_dir:config.base_path ev)
+             ~on_thread_message:(fun ev ->
+               let config = Mcp_server.workspace_config state in
+               if not (String.equal config.Workspace.base_path gateway_base_path) then
+                 ingress_refusal "Slack gateway workspace changed; reconnect its owner before accepting events"
+               else submit_thread_message ?team_id ?user_directory ?bot_user_id ingress
                  ~dispatch_for_delivery:(dispatch_for_config config) ~clock
                  ~base_dir:config.base_path ev)
              ()

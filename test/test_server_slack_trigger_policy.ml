@@ -287,6 +287,8 @@ let slack_message ?(user_name = Some "operator") ~ts () =
     ; user_name
     ; text = "wake the keeper"
     ; ts
+    ; parent_user_id = None
+    ; mentioned_user_ids = []
     ; mentions_bot = true
     ; bot_id = None
     ; files = []; conversation = None; team_id = None
@@ -930,6 +932,115 @@ let test_unreadable_original_history_is_not_absence () =
   check (list string) "strict original read failure adds no ACK" [] !acks;
   check int "no admission from malformed original history" 0 (List.length (pending_queue base))
 
+(* RFC a-keeper-has-its-own-slack-app §3.5. A person's channel thread reply
+   without a mention is a turn only in a thread the Keeper joined: one this
+   bot opened, or one where the Keeper took a turn. Elsewhere it is ambient,
+   which still reaches the Keeper's queue. *)
+let thread_reply ?parent_user_id ~thread_ts ts : Gw.slack_event =
+  Gw.Message_create { channel_id = "C123"; thread_ts = Some thread_ts; user_id = "U123"
+    ; user_name = Some "operator"; text = "이어서 볼게요"; ts; parent_user_id
+    ; mentioned_user_ids = []; mentions_bot = false; bot_id = None
+    ; files = []; conversation = None; team_id = None }
+
+let thread_lanes env sw base ~dispatched =
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
+      ~keeper_name ~idempotency_key ~metadata:_ ~content:_ =
+    incr dispatched;
+    queued_receipt ~channel ~keeper_name ~idempotency_key in
+  let clock = Eio.Stdenv.clock env in
+  let reply event =
+    G.For_testing.submit_thread_message ~deliver:(fun () -> ()) ~team_id:"T123"
+      ~bot_user_id:"UBOT" ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock
+      ~base_dir:base event in
+  let mention event =
+    G.For_testing.submit_event ~deliver:(fun () -> ()) ~team_id:"T123" ~bot_user_id:"UBOT"
+      ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base event in
+  reply, mention
+
+let test_a_thread_reply_is_a_turn_only_in_a_joined_thread () =
+  with_bound_slack @@ fun env sw base ->
+  let dispatched = ref 0 in
+  let reply, mention = thread_lanes env sw base ~dispatched in
+  expect_ingress (reply (thread_reply ~thread_ts:"1710000300.000001" "1710000300.000002"));
+  check int "a thread the Keeper never joined is ambient" 0 !dispatched;
+  check int "the ambient reply reaches the queue" 1 (List.length (pending_queue base));
+  expect_ingress
+    (reply (thread_reply ~parent_user_id:"UBOT" ~thread_ts:"1710000301.000001" "1710000301.000002"));
+  check int "a thread this bot opened is a turn" 1 !dispatched;
+  expect_ingress (mention (slack_message ~ts:"1710000302.000001" ()));
+  check int "a mention starts a turn" 2 !dispatched;
+  expect_ingress (reply (thread_reply ~thread_ts:"1710000302.000001" "1710000302.000002"));
+  check int "the thread under that turn is joined" 3 !dispatched
+
+(* A mention the gate drops as too long still leaves its triggered row, so the
+   thread is joined in this process as it would be after a restart. *)
+let test_a_dropped_mention_still_joins_its_thread () =
+  with_bound_slack @@ fun env sw base ->
+  let dispatched = ref 0 in
+  let reply, mention = thread_lanes env sw base ~dispatched in
+  (* Loads the table, so the last answer comes from it and not the log. *)
+  expect_ingress (reply (thread_reply ~thread_ts:"1710000600.000001" "1710000600.000002"));
+  let long_mention : Gw.slack_event =
+    Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
+      ; user_name = Some "operator"; text = String.make 64 'x'; ts = "1710000601.000001"
+      ; parent_user_id = None; mentioned_user_ids = [ "UBOT" ]; mentions_bot = true
+      ; bot_id = None; files = []; conversation = None; team_id = None } in
+  (match with_env "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH" "32" (fun () -> mention long_mention) with
+   | Ok (Gw.Intentionally_ignored Gw.Oversized_message) -> ()
+   | Ok _ | Error _ -> fail "a mention over the limit is dropped");
+  check int "the dropped mention started no turn" 0 !dispatched;
+  expect_ingress (reply (thread_reply ~thread_ts:"1710000601.000001" "1710000601.000002"));
+  check int "its thread is joined all the same" 1 !dispatched
+
+let test_a_joined_thread_is_read_back_from_the_attention_log () =
+  with_bound_slack @@ fun env sw base ->
+  let record ?thread_ts ~route ~urgency ts =
+    G.For_testing.record_external_attention ~base_dir:base ~keeper_name:"luna"
+      ~team_id:(Some "T123") ~channel_id:"C123" ~channel_name:None ~thread_ts ~ts
+      ~user_id:"U123" ~user_name:(Some "operator") ~content:"wake the keeper"
+      ~mentions_bot:true ~route ~urgency
+    |> expect_value |> ignore in
+  (* Rows a previous process wrote; this process has seen no turn. *)
+  record ~route:"triggered" ~urgency:Keeper_external_attention.Mention "1710000400.000001";
+  record ~route:"ambient" ~urgency:Keeper_external_attention.Ambient "1710000401.000001";
+  (* A mention made inside a thread: its root is the thread, not itself. *)
+  record ~thread_ts:"1710000402.000001" ~route:"triggered" ~urgency:Keeper_external_attention.Mention
+    "1710000402.000005";
+  let dispatched = ref 0 in
+  let reply, _ = thread_lanes env sw base ~dispatched in
+  expect_ingress (reply (thread_reply ~thread_ts:"1710000400.000001" "1710000400.000002"));
+  check int "a thread with a recorded turn is a turn" 1 !dispatched;
+  expect_ingress (reply (thread_reply ~thread_ts:"1710000401.000001" "1710000401.000002"));
+  check int "a thread with only ambient rows is not joined" 1 !dispatched;
+  expect_ingress (reply (thread_reply ~thread_ts:"1710000402.000001" "1710000402.000006"));
+  check int "a mention inside a thread joins that thread" 2 !dispatched
+
+let test_an_unreadable_attention_log_withholds_the_thread_ack () =
+  with_bound_slack @@ fun env sw base ->
+  let _ = G.For_testing.record_external_attention ~base_dir:base ~keeper_name:"luna"
+    ~team_id:(Some "T123") ~channel_id:"C123" ~channel_name:None ~thread_ts:None
+    ~ts:"1710000500.000001" ~user_id:"U123" ~user_name:(Some "operator") ~content:"wake the keeper"
+    ~mentions_bot:true ~route:"triggered" ~urgency:Keeper_external_attention.Mention |> expect_value in
+  let path = Keeper_external_attention.attention_path ~base_path:base ~keeper_name:"luna" in
+  Fs_compat.save_file path (Fs_compat.load_file path ^ "{invalid-complete-row}\n");
+  let log_before = Fs_compat.load_file path in
+  let dispatched = ref 0 in
+  let reply, _ = thread_lanes env sw base ~dispatched in
+  let acks = ref [] in
+  (match Slack_socket_client.For_testing.deliver ~admit:reply
+    ~send_ack:(fun id -> acks := id :: !acks)
+    { envelope_id = Some "envelope-thread"
+    ; event = thread_reply ~thread_ts:"1710000500.000001" "1710000500.000002" } with
+   | Error (Gw.Retryable_refusal _) -> ()
+   | Ok _ -> fail "an unreadable attention log decided the thread");
+  check (list string) "no ACK" [] !acks;
+  check int "no turn" 0 !dispatched;
+  (* Either lane would append its own row before refusing; the refusal comes
+     before both. *)
+  check string "the log is left as it was" log_before (Fs_compat.load_file path);
+  check int "no ambient admission" 0 (List.length (pending_queue base))
+
 (* #28401: the workspace calls the bot "KinoBot", the channel is bound to
    "luna". A Keeper that read "@KinoBot 듄" took it for another bot and
    refused the turn. The bot's own mention -- bare or with Slack's label --
@@ -964,7 +1075,8 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
   let text = "<@UBOT> 듄 <@UBOT|KinoBot> <@U999>" in
   let message ts : Gw.slack_event =
     Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
-      ; user_name = Some "operator"; text; ts; mentions_bot = true; bot_id = None
+      ; user_name = Some "operator"; text; ts; parent_user_id = None
+      ; mentioned_user_ids = [ "UBOT"; "U999" ]; mentions_bot = true; bot_id = None
       ; files = []; conversation = None; team_id = None } in
   triggered ~bot_user_id:"UBOT" (message "1710000010.000001");
   triggered ~bot_user_id:"UBOT"
@@ -1002,6 +1114,7 @@ let direct_message ?(conversation = Gw.Direct_message) ~team_id ~channel_id ~ts 
   : Gw.slack_event =
   Gw.Message_create { channel_id; thread_ts = None; user_id = "U123"
     ; user_name = Some "operator"; text = "오늘 일정 알려줘"; ts
+    ; parent_user_id = None; mentioned_user_ids = []
     ; mentions_bot = false; bot_id = None; files = []
     ; conversation = Some conversation
     ; team_id = Some team_id }
@@ -1378,6 +1491,14 @@ let () =
         ; test_case "policy change beyond tail window keeps original ambient admission" `Quick test_policy_changed_retry_preserves_original_ambient
         ; test_case "policy change keeps original durable operation" `Quick test_policy_changed_retry_preserves_original_operation
         ; test_case "unknown original route refuses ACK" `Quick test_unknown_original_route_refuses_ack
+        ; test_case "a thread reply is a turn only in a joined thread" `Quick
+            test_a_thread_reply_is_a_turn_only_in_a_joined_thread
+        ; test_case "a dropped mention still joins its thread" `Quick
+            test_a_dropped_mention_still_joins_its_thread
+        ; test_case "a joined thread is read back from the attention log" `Quick
+            test_a_joined_thread_is_read_back_from_the_attention_log
+        ; test_case "an unreadable attention log withholds the thread ACK" `Quick
+            test_an_unreadable_attention_log_withholds_the_thread_ack
         ; test_case "transport refusal and exception withhold ACK" `Quick test_transport_refusal_and_exception_withhold_ack
         ; test_case "ambient original survives lost ACK and consumption" `Quick test_ambient_original_survives_lost_ack_and_consumption
         ; test_case "partial ambient failure keeps original without ACK" `Quick test_partial_ambient_failure_retains_original_without_ack

@@ -71,10 +71,13 @@ let set_slack_configured policy =
    operator types that form. *)
 let trigger_policy_choices = [ "mention_only"; "mention_or_thread"; "all" ]
 
-let trigger_policy_description =
-  "봇이 언제 응답하는가 — mention_only: 멘션된 글만. mention_or_thread: \
-   멘션 또는 스레드 안의 모든 글. all: 사람이 쓴 모든 글. \
-   user_only:<id> 로 한 사람만 받을 수도 있다"
+(* The two connectors share the values but not what [mention_or_thread]
+   admits: a Slack thread reply needs a thread the Keeper joined (RFC
+   a-keeper-has-its-own-slack-app §3.5). *)
+let trigger_policy_description ~mention_or_thread =
+  "봇이 언제 응답하는가 — mention_only: 멘션된 글만. mention_or_thread: "
+  ^ mention_or_thread
+  ^ ". all: 사람이 쓴 모든 글. user_only:<id> 로 한 사람만 받을 수도 있다"
 
 (** Which Discord messages start a turn. *)
 let discord =
@@ -84,7 +87,7 @@ let discord =
     ~to_string:Discord_gateway_state.trigger_policy_to_string
     ~of_string:Discord_gateway_state.parse_trigger_policy
     ~choices:trigger_policy_choices
-    ~description:trigger_policy_description
+    ~description:(trigger_policy_description ~mention_or_thread:"멘션 또는 스레드 안의 모든 글")
     ()
 
 (** Which Slack messages start a turn. *)
@@ -95,7 +98,9 @@ let slack =
     ~to_string:Slack_gateway_state.trigger_policy_to_string
     ~of_string:Slack_gateway_state.parse_trigger_policy
     ~choices:trigger_policy_choices
-    ~description:trigger_policy_description
+    ~description:
+      (trigger_policy_description
+         ~mention_or_thread:"멘션, 또는 Keeper 가 들어간 스레드의 글. 나머지 스레드 글은 주변 메시지로 받는다")
     ()
 
 let announce_param_change ~key =

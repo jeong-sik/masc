@@ -153,7 +153,7 @@ let deliver ~admit ~send_ack (delivery : Slack_gateway_state.delivery) =
 ;;
 
 let run ~sw ~env ~app ~bot_user_id ~app_token ~trigger_policy ~on_event ~on_ambient
-    () =
+    ~on_thread_message () =
   if String.equal app_token "" then
     (* No-op: a server without Slack configured must be unaffected. *)
     Log.Slack.info "slack socket mode disabled (empty app token)"
@@ -295,6 +295,8 @@ let run ~sw ~env ~app ~bot_user_id ~app_token ~trigger_policy ~on_event ~on_ambi
           Discord_wss_connection.send_text conn (ack_payload envelope_id))
       | Slack_gateway_state.Emit_event delivery -> deliver_to_host on_event delivery
       | Slack_gateway_state.Emit_ambient delivery -> deliver_to_host on_ambient delivery
+      | Slack_gateway_state.Emit_thread_message delivery ->
+        deliver_to_host on_thread_message delivery
       | Slack_gateway_state.Schedule_backoff { delay_ms } ->
         Eio.Fiber.fork ~sw (fun () ->
             (* ±25% jitter, same shape as Discord_gateway_client. The FSM's

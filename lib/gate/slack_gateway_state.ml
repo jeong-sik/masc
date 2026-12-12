@@ -53,6 +53,8 @@ type slack_event =
       ; user_name : string option
       ; text : string
       ; ts : string
+      ; parent_user_id : string option
+      ; mentioned_user_ids : string list
       ; mentions_bot : bool
       ; bot_id : string option
       ; files : inbound_file list
@@ -139,6 +141,7 @@ type gateway_effect =
   | Send_ack of { envelope_id : string }
   | Emit_event of delivery
   | Emit_ambient of delivery
+  | Emit_thread_message of delivery
   | Schedule_backoff of { delay_ms : int }
   | Log of { level : [ `Info | `Warn | `Error ]; message : string }
 
@@ -179,7 +182,6 @@ let create ~config = { state = Disconnected; config; reconnect_attempts = 0 }
 let state t = t.state
 let config t = t.config
 
-(* Does an event pass the trigger policy and earn an [Emit_event]? *)
 (* The trigger policy is the one field of [config] an operator changes while
    the gateway runs. The state machine stays pure: the I/O layer hands in the
    current policy on each step rather than this module reading a setting.
@@ -193,32 +195,49 @@ let with_trigger_policy t trigger_policy =
 (* A direct message is written to the app itself, so only [User_only] still
    narrows it; the other policies are about which channel messages the app
    should answer. *)
-let passes_policy (cfg : config) = function
+(* What the policy makes of one event. [Thread_reply] is the case the state
+   machine cannot settle: whether a person's reply in a channel thread starts a
+   turn depends on whether the Keeper joined that thread, which only the host's
+   records know (RFC a-keeper-has-its-own-slack-app §3.5). *)
+type admission =
+  | Turn
+  | Thread_reply
+  | Not_a_turn
+
+let turn_if condition = if condition then Turn else Not_a_turn
+
+let admission (cfg : config) = function
   | Message_create m -> (
       match cfg.trigger_policy, m.conversation with
-      | User_only id, _ -> String.equal m.user_id id
+      | User_only id, _ -> turn_if (String.equal m.user_id id)
       | (All | Mention_only | Mention_or_thread), Some Direct_message ->
         (* The app's own replies in the DM arrive here too; they are not a
            person talking to it. *)
-        Option.is_none m.bot_id
+        turn_if (Option.is_none m.bot_id)
       | All, (None | Some (Public_channel | Private_channel | Group_direct_message
-                          | App_home_messages)) -> true
+                          | App_home_messages)) -> Turn
       | Mention_only, (None | Some (Public_channel | Private_channel
                                    | Group_direct_message | App_home_messages)) ->
-        m.mentions_bot
+        turn_if m.mentions_bot
       | Mention_or_thread, (None | Some (Public_channel | Private_channel
-                                        | Group_direct_message | App_home_messages)) ->
-        m.mentions_bot || Option.is_some m.thread_ts)
-  | App_mention _ -> true  (* An app_mention is, by definition, a mention. *)
-  | Reaction_added _ -> false  (* Reactions are ambient; not turn-starters yet. *)
+                                        | Group_direct_message | App_home_messages)) -> (
+        match m.mentions_bot, m.thread_ts, m.bot_id with
+        | true, (Some _ | None), (Some _ | None) -> Turn
+        | false, Some _, None -> Thread_reply
+        | false, Some _, Some _ ->
+          (* A bot's thread post: the host's loop guard drops it, as before. *)
+          Turn
+        | false, None, (Some _ | None) -> Not_a_turn))
+  | App_mention _ -> Turn  (* An app_mention is, by definition, a mention. *)
+  | Reaction_added _ -> Not_a_turn  (* Reactions are ambient; not turn-starters yet. *)
   | Agent_session_stopped _ ->
     (* The policy chooses which messages start turns. The stop button is not
        a message: it reaches only work that answers its own thread. *)
-    true
+    Turn
   | Feedback_given _ ->
     (* A rating starts no turn; whoever pressed it, it is counted. *)
-    true
-  | Ignored_event _ -> false
+    Turn
+  | Ignored_event _ -> Not_a_turn
 ;;
 
 let is_self bot_user_id user_id =
@@ -260,25 +279,30 @@ let step t ~now_mono input =
     let ack = ack_effect env in
     let emit =
       match event with
-      | Some e when passes_policy t.config e -> [ Emit_event { envelope_id; event = e } ]
-      (* Parity with the Discord FSM: a policy-failing message from a
-         human is still conversation in a channel the bot sits in — surface it
-         for record-only ambient handling. Bot/app authors are dropped here
-         (loop guard; the gateway keeps its own defense on the turn path). *)
-      | Some (Message_create { bot_id = None; _ } as e) -> [ Emit_ambient { envelope_id; event = e } ]
-      (* Reactions are never turn-starters (see [passes_policy]); a human
-         reaction is ambient signal, the bot's own reaction is echo. *)
-      | Some (Reaction_added { user_id; _ } as e)
-        when not (is_self t.config.bot_user_id user_id) ->
-        [ Emit_ambient { envelope_id; event = e } ]
-      | Some (Message_create { bot_id = Some _; _ })
-      | Some (Reaction_added _)
-      | Some (App_mention _)
-      | Some (Agent_session_stopped _)
-      | Some (Feedback_given _)
-      | Some (Ignored_event _)
-      | None ->
-        []
+      | None -> []
+      | Some e -> (
+        match admission t.config e with
+        | Turn -> [ Emit_event { envelope_id; event = e } ]
+        | Thread_reply -> [ Emit_thread_message { envelope_id; event = e } ]
+        | Not_a_turn -> (
+          match e with
+          (* Parity with the Discord FSM: a policy-failing message from a
+             human is still conversation in a channel the bot sits in —
+             surface it for record-only ambient handling. Bot/app authors are
+             dropped here (loop guard; the gateway keeps its own defense on
+             the turn path). *)
+          | Message_create { bot_id = None; _ } -> [ Emit_ambient { envelope_id; event = e } ]
+          (* Reactions are never turn-starters (see [admission]); a human
+             reaction is ambient signal, the bot's own reaction is echo. *)
+          | Reaction_added { user_id; _ } when not (is_self t.config.bot_user_id user_id) ->
+            [ Emit_ambient { envelope_id; event = e } ]
+          | Message_create { bot_id = Some _; _ }
+          | Reaction_added _
+          | App_mention _
+          | Agent_session_stopped _
+          | Feedback_given _
+          | Ignored_event _ ->
+            []))
     in
     (* Emitted events carry their original envelope into host admission. Only
        its durable receipt authorizes ACK; ignored/control events need no host
@@ -425,12 +449,6 @@ let text_with_files ~text ~files =
     String.concat "\n" (if String.trim text = "" then lines else text :: lines)
 ;;
 
-let text_mentions_bot ~bot_user_id text =
-  match bot_user_id with
-  | None -> false
-  | Some id -> String_util.contains_substring text ("<@" ^ id ^ ">")
-;;
-
 (* Slack's documented [channel_type] values for message events. A value this
    list does not name is [None], the same as an absent field: neither says the
    message is a direct one. *)
@@ -471,7 +489,13 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
       let bot_id = string_field_opt "bot_id" payload in
       let user_name = string_field_opt "username" payload in
       let files = decode_inbound_files payload in
-      let mentions_bot = text_mentions_bot ~bot_user_id text in
+      let parent_user_id = string_field_opt "parent_user_id" payload in
+      let mentioned_user_ids = Slack_mention.user_ids text in
+      let mentions_bot =
+        match bot_user_id with
+        | Some id -> List.mem id mentioned_user_ids
+        | None -> false
+      in
       let conversation =
         Option.bind (string_field_opt "channel_type" payload)
           conversation_kind_of_channel_type
@@ -487,6 +511,8 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
              ; user_name
              ; text
              ; ts
+             ; parent_user_id
+             ; mentioned_user_ids
              ; mentions_bot
              ; bot_id
              ; files

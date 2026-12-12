@@ -61,6 +61,7 @@ val resolved_trigger_policy :
 module For_testing : sig
   val submit_event :
     ?deliver:(unit -> unit) ->
+    ?binding:Channel_gate_slack_state.keeper_binding_resolution option ->
     ?team_id:string ->
     ?user_directory:Slack_user_directory.t ->
     ?bot_user_id:string ->
@@ -73,13 +74,26 @@ module For_testing : sig
     (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
 
   val submit_ambient_event :
+    ?binding:Channel_gate_slack_state.keeper_binding_resolution option ->
     ?team_id:string -> ?user_directory:Slack_user_directory.t ->
     ?bot_user_id:string ->
     Connector_ingress_lane.t ->
     dispatch_for_delivery:(Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
     clock:_ Eio.Time.clock -> base_dir:string -> Slack_gateway_state.slack_event ->
     (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
-  (** Same synchronous durable ambient boundary as production. *)
+  (** Same synchronous durable ambient boundary as production. [binding] is
+      the Keeper a caller already resolved; without it the rows decide. *)
+
+  val submit_thread_message :
+    ?deliver:(unit -> unit) ->
+    ?team_id:string -> ?user_directory:Slack_user_directory.t ->
+    ?bot_user_id:string ->
+    Connector_ingress_lane.t ->
+    dispatch_for_delivery:(Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
+    clock:_ Eio.Time.clock -> base_dir:string -> Slack_gateway_state.slack_event ->
+    (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
+  (** A person's channel thread reply the trigger policy left to the host:
+      a turn in a thread the Keeper joined, ambient otherwise. *)
 
   val resolve_event_identity :
     ?user_directory:Slack_user_directory.t ->

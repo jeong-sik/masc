@@ -20,12 +20,10 @@ def listener_patch(base: Path, declaration, options, manifest, standard):
             or keeper in {".", "..", "tool_usage", ".shutdown-operations", ".configuration-removals"}):
         raise ValueError("The installed Keeper name cannot be addressed by Patchbay")
     hooks = declaration.get("webhooks", [])
-    if not isinstance(hooks, list) or not all(isinstance(h, dict) for h in hooks):
-        raise ValueError("Review the installed webhook declarations")
     listener = [h for h in hooks if h.get("id") == "listener"]
     world = manifest.get("world")
     outputs = world.get("outputs") if isinstance(world, dict) else None
-    if (listener != standard["webhooks"] or not 1 <= options.get("--listener-wake-port", 0) <= 65535
+    if (listener != standard["webhooks"] or "--listener-wake-port" not in options
             or not isinstance(outputs, dict) or "mail" not in outputs):
         raise ValueError("Apply the Radio DJ update with --listener-wake-port before connecting listener mail")
     try:

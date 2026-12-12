@@ -203,6 +203,31 @@ secret_name = "signing"
         self.assertNotIn("--listener-wake-port", manifest["command"])
         self.assertFalse(signing.exists())
 
+    def test_connect_rejects_mixed_webhook_owners(self):
+        installed = self.cli(*self.source, "--listener-wake-port", "8935", "--write")
+        second = """
+[[webhooks]]
+id = "alerts"
+direction = "inbound"
+output_id = "playback"
+protocol = "masc_v1"
+identity = { kind = "keeper", keeper = "other" }
+secret_name = "signing"
+"""
+        self.path.write_text(installed + second)
+        self.assertIn("identity", self.cli("--connect", "listener", "--write", failed=True))
+        self.assertFalse((self.config / "patches").exists())
+        self.path.write_text(installed + second.replace('kind = "keeper", keeper = "other"', 'kind = "installation"'))
+        self.assertIn("mail-to-host", self.cli("--connect", "listener"))
+
+    def test_connect_rejects_incompatible_saved_ports(self):
+        source = self.cli(*self.source, "--listener-wake-port", "8935", "--listener-port", "8001", "--write")
+        manifest = self.manifest(source)
+        original = manifest.read_text()
+        for port in ("8935", "80000"):
+            manifest.write_text(original.replace('"8001"', json.dumps(port)))
+            self.assertIn("port", self.cli("--connect", "listener", "--write", failed=True))
+        self.assertFalse((self.config / "patches").exists())
 
     def test_connect_listener_uses_the_installed_run_and_keeper_only(self):
         original = self.cli(*self.source, "--listener-wake-port", "8935", "--write")

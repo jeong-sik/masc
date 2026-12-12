@@ -97,6 +97,11 @@ def read_installed(path, base_path):
         raise ValueError("Use --catalog to prepare a custom declaration")
     source = path.read_text(encoding="utf-8")
     declaration = tomllib.loads(source)
+    hooks = declaration.get("webhooks", [])
+    if not isinstance(hooks, list) or not all(isinstance(hook, dict) for hook in hooks):
+        raise ValueError("Check the installed webhook declarations")
+    if any(hook.get("identity") != hooks[0].get("identity") for hook in hooks[1:]):
+        raise ValueError("All webhooks on this installation must share one identity")
     options, manifest = installed_options(base_path, declaration)
     return source, declaration, options, manifest
 
@@ -106,8 +111,6 @@ def reuse_installed(args):
     args.catalog = previous["--catalog"]
     args.patchbay = args.patchbay or previous.get("--patchbay", False)
     hooks = declaration.get("webhooks", [])
-    if not isinstance(hooks, list) or not all(isinstance(hook, dict) for hook in hooks):
-        raise ValueError("Check the installed webhook declarations")
     listener = [hook for hook in hooks if hook.get("id") == "listener"]
     standard = tomllib.loads(LISTENER_WEBHOOK)["webhooks"]
     # A removed hook is an operator decision. The old command by itself
@@ -158,6 +161,16 @@ def update_declaration(source, prepared):
     return updated
 
 
+def validate_ports(listener_port, wake_port):
+    if not 0 <= listener_port <= 65535:
+        raise ValueError("Listener port must be between 0 and 65535")
+    if wake_port is not None:
+        if not 1 <= wake_port <= 65535:
+            raise ValueError("Use the local MASC HTTP port for listener notifications")
+        if wake_port == listener_port:
+            raise ValueError("The listening page and MASC must use different ports")
+
+
 def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_token_file=None,
             spotify_soloist_dir=None, *, elevenlabs_key_file=None, elevenlabs_voice_id=None,
             panel_voices_file=None, runtime_tts=None, patchbay=False, listener_wake_port=None, runtime_guests=None,
@@ -195,8 +208,7 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
     for track in library.read().values():
         if not isinstance(track.source, ProviderTrack):
             library.audio_path(track)
-    if not 0 <= listener_port <= 65535:
-        raise ValueError("Listener port must be between 0 and 65535")
+    validate_ports(listener_port, listener_wake_port)
     if apple_music_token_file is not None and not apple_music_token_file.is_file():
         raise ValueError("The MusicKit developer token file must exist")
     if spotify_soloist_dir is not None:
@@ -214,10 +226,6 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
         manifest = manifest.replace('contributions = ["observe"]', 'contributions = ["observe", "act"]', 1)
         manifest += '\n\n[world.actions]\ntool = "lane_act"\n'
     if listener_wake_port is not None:
-        if not 1 <= listener_wake_port <= 65535:
-            raise ValueError("Use the local MASC HTTP port for listener notifications")
-        if listener_wake_port == listener_port:
-            raise ValueError("The listening page and MASC must use different ports")
         if create_listener_key:
             # An external MASC_CONFIG_DIR can exist before the state directory.
             workspace.mkdir(mode=0o700, exist_ok=True)
@@ -301,6 +309,7 @@ def connect(args):
     """Connect the saved installation without preparing or running a new worker."""
     path = declaration_path(args.base_path)
     source, declaration, options, manifest = read_installed(path, args.base_path)
+    validate_ports(options.get("--listener-port", 0), options.get("--listener-wake-port"))
     sys.path[:0] = [str(PACKAGE), str(SOURCE)]
     from install_patch import listener_patch, check_conflicts
 

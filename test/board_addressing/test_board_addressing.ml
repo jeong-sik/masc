@@ -61,6 +61,10 @@ let test_workspace_address () =
   check_address "fleet selector takes precedence" Announcement "@@ALL via @review";
   check_address "unsupported selector cannot silently broaden the audience"
     Unsupported_selector "@@code-reviewer";
+  check_address "unsupported selector cannot be trimmed to a diff marker"
+    Unsupported_selector "@@리뷰어 확인 부탁해요";
+  check_address "unsupported selector still rejects an explicit fleet request"
+    Unsupported_selector "@@all @@리뷰어";
   check_address "invalid candidate stays explicit" Invalid_address "@alpha,@beta";
   check_address "unsupported name cannot become a fleet announcement"
     Invalid_address "@리뷰어 확인 부탁해요";

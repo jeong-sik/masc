@@ -828,7 +828,8 @@ let test_bad_address_is_not_a_fleet_announcement () =
     | Error (Workspace_broadcast.Broadcast_policy_rejected _) -> ()
     | Error error -> fail (Workspace.broadcast_error_to_string error)
     | Ok _ -> fail "an unusable address was published")
-    [ "@@code-reviewer"; "@alpha,@beta"; "@@all @@unknown"; "@리뷰어 확인 부탁해요" ];
+    [ "@@code-reviewer"; "@alpha,@beta"; "@@all @@unknown"; "@리뷰어 확인 부탁해요"
+    ; "@@리뷰어 확인 부탁해요" ];
   List.iter (fun keeper_name ->
     check int "rejected before projection" 0
       (List.length (Keeper_chat_store.load_all ~base_dir:config.base_path ~keeper_name)))

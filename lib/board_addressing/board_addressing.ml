@@ -86,16 +86,24 @@ let blank_code_regions text =
   Bytes.to_string buffer
 ;;
 
-let tokens_of_text text =
+let tokenize ~skip_diff_markers text =
   let text = blank_code_regions text in
   text
   |> String.map (function
     | '\t' | '\n' | '\r' -> ' '
     | character -> character)
   |> String.split_on_char ' '
-  |> List.map trim_token_edges
-  |> List.filter (fun token -> not (String.equal token ""))
+  |> List.filter_map (fun word ->
+    (* Only a literal [@@] can be a bare hunk marker. After trimming,
+       an unsupported selector such as [@@리뷰어] would look identical. *)
+    if skip_diff_markers && String.equal word broadcast_selector_prefix then None
+    else
+      match trim_token_edges word with
+      | "" -> None
+      | token -> Some token)
 ;;
+
+let tokens_of_text = tokenize ~skip_diff_markers:false
 
 type raw_address =
   | No_explicit_address
@@ -137,9 +145,9 @@ let target_of_token token =
   else None
 ;;
 
-let parse_tokens ~selector tokens =
+let parse_tokens tokens =
   let selectors =
-    tokens |> List.filter_map selector |> List.sort_uniq String.compare
+    tokens |> List.filter_map selector_of_token |> List.sort_uniq String.compare
   in
   if selectors <> [] && List.for_all (String.equal broadcast_all_selector) selectors
   then Broadcast_all
@@ -151,7 +159,7 @@ let parse_tokens ~selector tokens =
     | targets -> Raw_targets targets)
 ;;
 
-let parse text = parse_tokens ~selector:selector_of_token (tokens_of_text text)
+let parse text = parse_tokens (tokens_of_text text)
 
 (* The sinks of a routed name build file names from it unchanged: a Keeper's
    metadata path is the name plus a suffix. Only the characters the removed
@@ -178,13 +186,8 @@ type workspace_address =
   | Unsupported_selector
 
 let workspace_address text =
-  let tokens = tokens_of_text text in
-  let selector token =
-    match selector_of_token token with
-    | None | Some "" -> None
-    | Some _ as named -> named
-  in
-  match parse_tokens ~selector tokens with
+  let tokens = tokenize ~skip_diff_markers:true text in
+  match parse_tokens tokens with
   | Broadcast_all -> Announcement
   | Unsupported_broadcast _ -> Unsupported_selector
   | No_explicit_address ->

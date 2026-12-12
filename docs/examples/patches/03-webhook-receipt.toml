@@ -1,0 +1,15 @@
+[patch]
+name = "웹훅 알림 모아 읽기"
+description = "Keep signed build events for the reporter's next turn"
+enabled = false
+operator_authority = false
+archetype = "watch"
+cover = "data-prism"
+
+[[cables]]
+id = "incoming-build"
+from = "addon:webhook-demo/webhook.out.received"
+to = "keeper:reporter.in.inbox"
+wake = "carry"
+when = "any"
+exclude_actor = false

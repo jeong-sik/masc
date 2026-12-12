@@ -8743,7 +8743,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(files).toEqual([
       '01-starter-group-handoff.toml',
       '02-tool-failure-tapout-and-carry.toml',
-      '03-operator-before-tool-hook.toml',
+      '03-webhook-receipt.toml',
       '04-addon-bidirectional-loop.toml',
       '05-goal-campaign-join-and-gate.toml',
       '06-watch-radar-idle-and-stall.toml',
@@ -8756,16 +8756,11 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
 
       const header = raw.split('[[')[0] ?? ''
       expect(header).not.toMatch(/^id = /m)
-      // A fresh workspace has none of the groups an example names, so every example ships switched off.
+      // The reader chooses the installed recipients before enabling an example.
       expect(parsed.enabled).toBe(false)
       expect(parsed.operatorAuthority).toBe(patchRequiresOperatorAuthority(parsed))
-      if (file === '03-operator-before-tool-hook.toml') {
-        expect(parsed.operatorAuthority).toBe(true)
-        expect(parsed.inserts.length).toBeGreaterThanOrEqual(2)
-      } else {
-        expect(parsed.operatorAuthority).toBe(false)
-        expect(parsed.inserts).toHaveLength(0)
-      }
+      // The server refuses to save intermediate hooks.
+      expect(parsed.inserts).toHaveLength(0)
 
       const prior: PatchbayCable[] = []
       for (const cable of parsed.cables) {

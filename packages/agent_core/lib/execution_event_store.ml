@@ -1530,7 +1530,11 @@ let scan_committed_batches
 ;;
 
 let scan_store codec file ~file_size ~mode =
-  let input = Wal_input.create file ~limit:file_size in
+  let input =
+    match mode with
+    | Read_only_events -> Wal_input.for_scan file ~limit:file_size
+    | Rebuild_durable_index -> Wal_input.create file ~limit:file_size
+  in
   let* metadata_frame = decode_frame input 0L in
   let* scope_id, correlation_id, first_batch_offset =
     match metadata_frame with
@@ -1668,7 +1672,7 @@ let read_only_snapshot ~codec ~dir ?previous () =
       let* committed_offset, last_seq, _locations, appended_events =
         scan_committed_batches
           codec
-          (Wal_input.create file ~limit:authority.committed_offset)
+          (Wal_input.for_scan file ~limit:authority.committed_offset)
           ~correlation_id:previous.correlation_id
           ~first_offset:previous.committed_offset
           ~committed_seq:previous.last_seq

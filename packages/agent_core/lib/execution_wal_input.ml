@@ -1,11 +1,27 @@
 module Sha256 = Agent_core_sha256
 
+type window =
+  { bytes : Cstruct.t
+  ; mutable start : int64
+  ; mutable valid : int
+  }
+
 type t =
   { file : Eio.File.ro_ty Eio.Resource.t
   ; limit : int64
+  ; window : window option
   }
 
-let create file ~limit = { file = (file :> Eio.File.ro_ty Eio.Resource.t); limit }
+let create file ~limit =
+  { file = (file :> Eio.File.ro_ty Eio.Resource.t); limit; window = None }
+;;
+
+let for_scan file ~limit =
+  let capacity = Int64.to_int (Int64.min (Int64.of_int Sys.io_buffer_size) limit) in
+  let window = { bytes = Cstruct.create capacity; start = 0L; valid = 0 } in
+  { (create file ~limit) with window = Some window }
+;;
+
 let limit t = t.limit
 
 let check_range t ~offset ~length =
@@ -13,13 +29,50 @@ let check_range t ~offset ~length =
   then invalid_arg "Execution_wal_input: read outside the journal prefix"
 ;;
 
-let read t ~offset length =
-  check_range t ~offset ~length:(Int64.of_int length);
+let direct t ~offset length =
   let buffer = Cstruct.create length in
   Eio.File.pread_exact t.file ~file_offset:(Optint.Int63.of_int64 offset) [ buffer ];
   Cstruct.to_string buffer
 ;;
 
+let read_window t window ~offset length =
+  Eio.Fiber.check ();
+  let delta = Int64.sub offset window.start in
+  let pos =
+    if delta >= 0L && delta < Int64.of_int window.valid
+    then Int64.to_int delta
+    else window.valid
+  in
+  let available = window.valid - pos in
+  if length <= available
+  then Cstruct.to_string ~off:pos ~len:length window.bytes
+  else (
+    (* A header or body can straddle windows. Keep its prefix and fetch
+       just the missing bytes. A failed refill must leave no valid range. *)
+    let capacity = Int64.of_int (Cstruct.length window.bytes) in
+    let span = Int64.to_int (Int64.min capacity (Int64.sub t.limit offset)) in
+    window.valid <- 0;
+    if available > 0 then Cstruct.blit window.bytes pos window.bytes 0 available;
+    let next = Int64.add offset (Int64.of_int available) in
+    Eio.File.pread_exact
+      t.file
+      ~file_offset:(Optint.Int63.of_int64 next)
+      [ Cstruct.sub window.bytes available (span - available) ];
+    window.start <- offset;
+    window.valid <- span;
+    Cstruct.to_string ~off:0 ~len:length window.bytes)
+;;
+
+let read t ~offset length =
+  check_range t ~offset ~length:(Int64.of_int length);
+  match t.window with
+  | Some window when length <= Cstruct.length window.bytes ->
+    read_window t window ~offset length
+  | None | Some _ -> direct t ~offset length
+;;
+
+(* Large payloads require independent file reads for the streaming checksum
+   and the bytes returned to the decoder. Neither pass uses read-ahead. *)
 let sha256 t ~offset ~length =
   check_range t ~offset ~length;
   if Int64.equal length 0L

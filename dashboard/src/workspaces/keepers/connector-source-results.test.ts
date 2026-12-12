@@ -99,6 +99,42 @@ describe('Provider response shapes', () => {
     expect(body.textContent).not.toContain('opaque-123')
   })
 
+  it.each(['<someone@example.org>', 'someone@example.org', '<@U123>'])('leaves an absent sender unnamed in %s', from => {
+    const results = slack.replace('Mira <example@example.org>', from)
+    const view = show('slack_slack_search_public', { results })
+    expect(view.getByRole('link', { name: '메시지' })).toBeTruthy()
+    expect(view.getByRole('region').textContent).not.toContain(from)
+  })
+
+  it.each([
+    ['https://studio.atlassian.net/wiki', 'https://other.atlassian.net/wiki', '/pages/501'],
+    ['https://studio.atlassian.net//', undefined, '/'],
+  ])('keeps a document readable when its link base conflicts or is malformed', (base, inner, webui) => {
+    const view = show('atlassian_searchConfluence', { results: [{
+      ...hit, content: { ...hit.content, _links: { base: inner, webui } },
+    }], _links: { base } })
+    expect(view.getByText(hit.content.title)).toBeTruthy()
+    expect(view.queryByRole('link')).toBeNull()
+  })
+
+  it('uses a verified absolute URL when a Confluence page lacks a site base', () => {
+    const webUrl = 'https://studio.atlassian.net/wiki/pages/2'
+    const view = show('atlassian_searchConfluence', { data: { results: [
+      { title: 'Session', webUrl }, { ...hit, url: webUrl },
+    ] } })
+    expect(view.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([webUrl, webUrl])
+  })
+
+  it('distinguishes merged and closed pull requests in GitHub issue results', () => {
+    const row = { title: 'Song', state: 'closed' }
+    const view = show('github_search_issues', { items: [
+      { ...row, number: 3, pull_request: { merged_at: '2026-01-03T09:00:00Z' } },
+      { ...row, number: 4, pull_request: { merged_at: null } },
+    ] })
+    expect(view.getByText('merged')).toBeTruthy()
+    expect(view.getByText('closed')).toBeTruthy()
+  })
+
   it('does not treat a summary, error, ambiguous data or invalid scope as cards', () => {
     for (const input of [{ isError: true, data: { results: [hit] } }, { data: { ok: false, results: [hit] } },
       { results: [], data: { results: [hit] } }]) {

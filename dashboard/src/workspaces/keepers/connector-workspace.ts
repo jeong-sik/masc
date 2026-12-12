@@ -44,9 +44,10 @@ function slackTranscript(text: string) {
     if (lines.at(-1) === '---') lines.pop()
     while (lines.at(-1) === '') lines.pop()
     if (!lines.every(line => line === '>' || line.startsWith('> '))) return null
+    const sender = from.slice('From: '.length).split(/\(ID:|</, 1)[0]?.trim()
     const message = slackMessage({
       channel: room.slice('Channel: '.length).split(' (ID:', 1)[0],
-      username: from.slice('From: '.length).split(' (ID:', 1)[0]?.split(' <', 1)[0],
+      username: sender && !/[@>]/.test(sender) ? sender : undefined,
       ts: stamp.slice('Message_ts: '.length), permalink: target,
       text: lines.map(line => line.slice(2)).join('\n'),
     }, null)

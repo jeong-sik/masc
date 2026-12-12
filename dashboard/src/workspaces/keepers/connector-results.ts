@@ -1,5 +1,6 @@
 import { redactJsonValue } from '../../components/primitives/structured-payload'
 import { asRecord, asString } from '../../lib/json-coerce'
+import { parseUrl } from '../../lib/parse-url'
 import {
   collection, date, hasError, isSheetCell, list, meta, nonnegativeInt, operations, serviceLink, single,
   type ConnectorItem, type ConnectorResult, type Row, type SheetResult, type Template,
@@ -57,26 +58,40 @@ function atlassian(raw: unknown) {
   return serviceLink(raw, '.atlassian.net', 'www.atlassian.com')
 }
 
-function pageLink(target: string | undefined, base: string | null) {
-  if (!target) return null
-  if (!target.startsWith('/')) {
-    const web = atlassian(target)
-    return web && (!base || new URL(web).origin === new URL(base).origin) ? web : null
+function pageLink(targets: unknown[], bases: unknown[]): string | null {
+  let root: URL | undefined
+  for (const input of bases) {
+    if (input == null) continue
+    const site = atlassian(input)
+    if (!site) return null
+    const base = new URL(site)
+    if (base.pathname.startsWith('//') || (root && root.origin !== base.origin)) return null
+    root ??= base
   }
-  if (!base || target.startsWith('//') || target.includes('\\')) return null
-  const root = new URL(base)
-  const path = target.startsWith('/wiki/') ? target : root.pathname.replace(/\/$/, '') + target
-  const url = new URL(path, root)
-  return url.origin === root.origin ? atlassian(url.href) : null
+  for (const input of targets) {
+    const target = asString(input)
+    if (!target) continue
+    if (!target.startsWith('/')) {
+      const web = atlassian(target)
+      return web && (!root || new URL(web).origin === root.origin) ? web : null
+    }
+    if (!root) continue
+    if (target.startsWith('//') || target.includes('\\')) return null
+    const path = target.startsWith('/wiki/') ? target : root.pathname.replace(/\/$/, '') + target
+    const url = parseUrl(path, root.href)
+    return url?.origin === root.origin ? atlassian(url.href) : null
+  }
+  return null
 }
 
 function page(row: Row, envelope: Row | null): ConnectorItem | null {
   const doc = asRecord(row.content) ?? row
   const title = asString(doc.title) ?? asString(row.title)
   const links = asRecord(doc._links)
-  if (!title || !(asString(doc.id) || asString(row.url) || asString(links?.webui))) return null
-  const base = atlassian(links?.base ?? asRecord(envelope?._links)?.base)
-  const target = asString(links?.webui) ?? asString(row.url) ?? asString(row.webUrl)
+  const parent = asRecord(row._links)
+  const href = pageLink([links?.webui, parent?.webui, row.webUrl, row.url],
+    [links?.base, parent?.base, asRecord(envelope?._links)?.base])
+  if (!title || !(asString(doc.id) || asString(row.url) || asString(links?.webui) || href)) return null
   const body = asRecord(doc.body)
   if (hasError(doc) || hasError(body)) return null
   const metadata = asRecord(doc.metadata)
@@ -84,7 +99,7 @@ function page(row: Row, envelope: Row | null): ConnectorItem | null {
   const space = asRecord(doc.space)
   const author = asRecord(version?.by) ?? asRecord(version?.author) ?? asRecord(doc.author) ?? asRecord(asRecord(doc.history)?.createdBy)
   return {
-    kind: 'page', title, href: pageLink(target, base),
+    kind: 'page', title, href,
     metadata: meta({
       space: space?.name ?? asRecord(row.resultGlobalContainer)?.title ?? space?.key,
       author: author?.displayName ?? asString(doc.author),
@@ -164,7 +179,8 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request'): ConnectorItem | n
   const labels = Array.isArray(row.labels)
     ? row.labels.map(v => asString(asRecord(v)?.name ?? v)).filter(Boolean).join(', ') : undefined
   const pull = kind === 'pull_request'
-  const status = pull && (row.merged === true || asString(row.merged_at)) ? 'merged'
+  const merged = row.merged === true || date(row.merged_at) || date(asRecord(row.pull_request)?.merged_at)
+  const status = pull && merged ? 'merged'
     : pull && row.draft === true && row.state === 'open' ? 'draft' : row.state
   return {
     kind, title: '#' + number + ' · ' + title,
@@ -285,7 +301,9 @@ export function connectorResult(name: string, content: string): ConnectorResult 
   // Rovo can wrap the text response in data. Other providers own that key.
   if (template.service === 'atlassian' && outer && Object.hasOwn(outer, 'data')) {
     if (['results', 'issues', 'id', 'key', 'content'].some(key => Object.hasOwn(outer, key))) return null
-    value = outer.data
+    const data = asRecord(outer.data)
+    if (data && outer._links != null && data._links != null) return null
+    value = data && outer._links != null ? { ...data, _links: outer._links } : outer.data
   }
   const envelope = asRecord(value)
   if (hasError(envelope)) return null

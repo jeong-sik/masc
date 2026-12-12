@@ -4623,7 +4623,11 @@ describe('PatchbayRack DOM integration', () => {
     expect(jackEl('domain:board.out.all')).toBeNull()
   })
 
-  it.each(['tool:masc_transition.out.called', 'domain:board.out.all'])(
+  it.each([
+    'tool:masc_transition.out.called',
+    ...['domain:board', 'board:rfc'].flatMap(address =>
+      ['all', 'post_published', 'comment_published', 'upvoted'].map(event => `${address}.out.${event}`)),
+  ])(
     'preserves %s without offering a second silent wire', async (fromJack) => {
       const snap = makeFixtureSnapshot()
       const patch = snap.patches[0]!
@@ -4633,6 +4637,11 @@ describe('PatchbayRack DOM integration', () => {
         patches: [{ ...patch, cables: [cable] }],
       })
       expect(jackEl(fromJack)?.getAttribute('data-silent')).toBe('true')
+      expect(moduleAddrKey(parseOutJack(fromJack)!.owner)).toBe(fromJack.split('.out.')[0])
+      if (fromJack.startsWith('board:rfc.')) {
+        expect(jackEl(fromJack)?.getAttribute('aria-label')).toContain('rfc')
+        expect(jackEl('domain:board.out.all')).toBeNull()
+      }
       expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.getAttribute('data-flow-state')).toBe('silent')
       await startEditing(container)
       const jack = jackEl(fromJack)!

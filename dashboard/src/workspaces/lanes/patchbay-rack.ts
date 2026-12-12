@@ -2837,7 +2837,20 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   // The modules each shelf draws: every one in 편집, the cables' ends in 보기.
   const addonKey = (a: PatchbayAddonPort) => moduleAddrKey({ kind: 'addon', runId: a.runId, installationId: a.installationId })
-  const shelfSources = onShelf(rackMode, shelfScope, DOMAIN_SOURCES, (d) => moduleAddrKey({ kind: 'domain', source: d.source }))
+  const domainSources = useMemo(() => {
+    const sources = DOMAIN_SOURCES.map(({ source, ports }) => ({
+      address: moduleAddrKey({ kind: 'domain', source }), ports,
+    }))
+    // A saved sub-board is a separate cable endpoint. It has no new outputs.
+    for (const address of wiredModuleKeys) {
+      const owner = parseModuleAddr(address)
+      if (owner?.kind === 'domain' && owner.source === 'board' && owner.subBoard !== undefined) {
+        sources.push({ address, ports: [] })
+      }
+    }
+    return sources
+  }, [wiredModuleKeys])
+  const shelfSources = onShelf(rackMode, shelfScope, domainSources, d => d.address)
   const shelfGoalSources = onShelf(rackMode, shelfScope, goalSources, (goal) => goal.address)
   const fusionPorts = useMemo(() => {
     const profiles = new Map<string, Set<string>>()
@@ -3251,16 +3264,16 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const isExpanded = expandedStrips.has(stripKey)
     const goalOptions = shelfGoalSources.filter((source) => source.offered)
     const selected = goalOptions.find((source) => source.address === selectedGoalSource) ?? goalOptions[0]
-    const domainKeys = [...shelfSources.map((d) => `domain:${d.source}`), ...shelfGoalSources.map((s) => s.address)]
+    const domainKeys = [...shelfSources.map((d) => d.address), ...shelfGoalSources.map((s) => s.address)]
     const allPorts: BayPort[] = []
     for (const dom of shelfSources) {
-      const key = `domain:${dom.source}`
+      const key = dom.address
       for (const port of mergeUnique(dom.ports, wiredOutPortsFor(key, cables))) {
         const jack = `${key}.out.${port}`
-        if (dom.source === 'board' && !wiredJacks.has(jack) && inactiveOutput(jack, producedByJack)) continue
+        if (!wiredJacks.has(jack) && inactiveOutput(jack, producedByJack)) continue
         allPorts.push({
           jack,
-          label: port === 'all' ? `${dom.label} 전체` : shortPortLabel(port),
+          label: shortJackLabel(jack),
           tone: 'orange',
           wired: wiredJacks.has(jack),
           dir: 'out',

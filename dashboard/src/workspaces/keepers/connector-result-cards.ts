@@ -39,8 +39,9 @@ function resultRow(item: ConnectorItem, index: number) {
             <${ExternalLink} size=${14} aria-hidden="true" />
           </a>
         ` : html`<strong><bdi>${item.title}</bdi></strong>`}
-        ${metadata.length > 0 && html`
+        ${(metadata.length > 0 || item.timestamp) && html`
           <div className="connector-meta">
+            ${item.timestamp && html`<time dateTime=${item.timestamp}>${item.timestamp}</time>`}
             ${metadata.map(field => html`
               <bdi key=${field} data-field=${field} title=${columnNames[field]}>${item.metadata[field]}</bdi>
             `)}

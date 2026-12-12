@@ -4,6 +4,15 @@ import {
   type ConnectorItem, type Registration, type Row, type Template,
 } from './connector-model'
 
+function sentAt(value: unknown): string | undefined {
+  const text = asString(value)
+  if (!text || !/^\d+(?:\.\d+)?$/.test(text)) return undefined
+  const [seconds, fraction] = text.split('.')
+  const time = new Date(Number(seconds) * 1000)
+  if (!Number.isFinite(time.getTime())) return undefined
+  return time.toISOString().replace('.000Z', fraction ? `.${fraction}Z` : 'Z')
+}
+
 function slackMessage(row: Row, envelope: Row | null): ConnectorItem | null {
   const text = asString(row.text)
   const author = asString(row.username) ?? asString(asRecord(row.user_profile)?.display_name) ?? asString(row.user)
@@ -13,7 +22,7 @@ function slackMessage(row: Row, envelope: Row | null): ConnectorItem | null {
   return {
     kind: 'message', title: author ?? '메시지', href: serviceLink(row.permalink, '.slack.com'),
     metadata: meta({ channel: channel && '#' + channel.replace(/^#/, ''), updated: date(row.timestamp) }),
-    excerpt: text,
+    excerpt: text, timestamp: sentAt(row.ts),
   }
 }
 

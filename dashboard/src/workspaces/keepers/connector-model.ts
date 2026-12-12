@@ -26,6 +26,7 @@ export interface ConnectorItem {
   readonly href: string | null
   readonly metadata: Readonly<Partial<Record<Dimension, string>>>
   readonly excerpt?: string
+  readonly timestamp?: string
 }
 
 export type SheetCell = string | number | boolean | null

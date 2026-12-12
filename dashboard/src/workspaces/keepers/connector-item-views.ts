@@ -28,7 +28,7 @@ function counts(items: readonly ConnectorItem[], field: Dimension) {
   return [...totals].sort((a, b) => b[1] - a[1])
 }
 
-function columns(fields: readonly Dimension[]): DataTableColumn<ConnectorItem>[] {
+function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]): DataTableColumn<ConnectorItem>[] {
   return [
     {
       id: 'title', header: '제목', width: '16rem', sortable: true, accessor: item => item.title,
@@ -36,6 +36,12 @@ function columns(fields: readonly Dimension[]): DataTableColumn<ConnectorItem>[]
         ? html`<a href=${item.href} target="_blank" rel="noopener noreferrer"><bdi>${item.title}</bdi></a>`
         : html`<bdi>${item.title}</bdi>`,
     },
+    ...(items.some(item => item.excerpt) ? [{
+      id: 'excerpt', header: '내용', width: '20rem', sortable: true, accessor: (item: ConnectorItem) => item.excerpt,
+    }] : []),
+    ...(items.some(item => item.timestamp) ? [{
+      id: 'timestamp', header: '시각 (UTC)', width: '12rem', sortable: true, accessor: (item: ConnectorItem) => item.timestamp,
+    }] : []),
     ...fields.map(field => ({
       id: field, header: columnNames[field], width: '8rem', sortable: true,
       accessor: (item: ConnectorItem) => item.metadata[field],
@@ -50,7 +56,7 @@ function ResultTable({ items, fields, filter, clear }: {
   readonly clear: () => void
 }) {
   const data = filter ? items.filter(item => item.metadata[filter.field] === filter.value) : items
-  const cols = useMemo(() => columns(fields), [fields])
+  const cols = useMemo(() => columns(fields, items), [fields, items])
   return html`
     ${filter && html`
       <div className="connector-controls">

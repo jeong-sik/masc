@@ -31,6 +31,19 @@ describe('Workspace connector projections', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('keeps Slack text and exact send times in channel drilldown for the same author', () => {
+    const messages = [{ text: 'First', ts: '1704067200.000123' }, { text: 'Second', ts: '1704067201.000456' }]
+      .map(message => ({ ...message, channel: 'builds', user: 'Teo' }))
+    const view = preview('slack_conversations_history', { messages })
+    fireEvent.click(view.getByRole('radio', { name: '차트' }))
+    fireEvent.click(view.getByRole('button', { name: '“#builds” 2건 표로 보기' }))
+    const table = within(view.getByRole('table'))
+    expect(table.getByText('First')).toBeTruthy()
+    expect(table.getByText('Second')).toBeTruthy()
+    expect(table.getByText('2024-01-01T00:00:00.000123Z')).toBeTruthy()
+    expect(table.getByText('2024-01-01T00:00:01.000456Z')).toBeTruthy()
+  })
+
   it('separates completed, outstanding, and unspecified tasks in the chart', () => {
     const data = [false, true, undefined].map((completed, i) => ({ gid: String(i), name: 'Review ' + i, completed }))
     const view = preview('asana_get_tasks', { data })
@@ -66,6 +79,30 @@ describe('Workspace connector projections', () => {
     expect(view.getByText('Design notes')).toBeTruthy()
   })
 
+  it('walks Docs tables, child tabs and siblings in reading order', () => {
+    const line = (content: string) => ({ paragraph: { elements: [{ textRun: { content } }] } })
+    const table = { table: { tableRows: [{ tableCells: [{ content: [line('B')] }] }] } }
+    const view = preview('googledocs_read_doc', { title: 'Guide', tabs: [
+      { title: 'Top', documentTab: { body: { content: [line('A'), table, line('C')] } },
+        childTabs: [{ title: 'Nested', documentTab: { body: { content: [line('D')] } } }] },
+      { title: 'End', text: 'E' },
+    ] })
+    expect(view.getByText('A B C')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '다음 페이지' }))
+    expect(view.getByText('D')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '다음 페이지' }))
+    expect(view.getByText('E')).toBeTruthy()
+  })
+
+  it('reads grouped shapes and table cells on a slide', () => {
+    const text = (content: string) => ({ text: { textElements: [{ textRun: { content } }] } })
+    const view = preview('googleslides_read_presentation', { title: 'Presentation', slides: [{ pageElements: [
+      { elementGroup: { children: [{ shape: text('Title') }] } },
+      { table: { tableRows: [{ tableCells: [text('Cell')] }] } },
+    ] }] })
+    expect(view.getByText('Title Cell')).toBeTruthy()
+  })
+
   const examples: Array<[string, unknown, string]> = [
     ['microsoft_list_messages', { value: [{ id: '1', subject: 'Draft', from: { emailAddress: { name: 'Alex' } } }] }, 'Alex'],
     ['resend_list_emails', { data: [{ id: '2', subject: 'Report', last_event: 'delivered' }] }, 'delivered'],
@@ -96,6 +133,8 @@ describe('Workspace connector projections', () => {
       ['gmail_search_threads', { threads: [{ messages: [{ id: '1', subject: 'Title' }, null] }] }],
       ['resend_list_emails', { data: [{ subject: 'Draft', error: 'invalid' }] }],
       ['googledocs_read_doc', { content: { title: 'Doc', error: 'denied', text: 'secret' } }],
+      ['googledocs_read_doc', { title: 'Doc', tabs: [{ title: 'Top', childTabs: [null] }] }],
+      ['googleslides_read_presentation', { title: 'Data', slides: [{ pageElements: [{ elementGroup: {} }] }] }],
       ['hwp_read_document', { title: 'Data', path: '/private/data.hwp' }],
       ['ppt_read_slides', { title: 'Deck', slides: [{ text: 'Title' }, null] }],
     ] as const) expect(connectorResult(name, JSON.stringify(data))).toBeNull()

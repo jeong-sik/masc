@@ -25,23 +25,49 @@ function storedFile(service: 'dropbox' | 'microsoft' | 'icloud') {
   }
 }
 
-function textRuns(raw: unknown) {
-  if (!Array.isArray(raw)) return ''
-  return raw.map(element => asString(asRecord(asRecord(element)?.textRun)?.content, '')).join('')
+// Follow only the text-bearing fields of Docs and Slides. Use a stack so
+// nested groups, tabs and tables do not consume the JavaScript call stack.
+function pushAll(stack: unknown[], children: unknown) {
+  if (!Array.isArray(children)) return false
+  for (let i = children.length - 1; i >= 0; i--) stack.push(children[i])
+  return true
 }
 
-function documentText(body: unknown): string | undefined {
-  const content = asRecord(body)?.content
-  if (!Array.isArray(content)) return undefined
-  return asString(content.map(item => textRuns(asRecord(asRecord(item)?.paragraph)?.elements)).join(''))
-}
-
-function slideText(page: Row): string | undefined {
-  if (!Array.isArray(page.pageElements)) return undefined
-  return asString(page.pageElements.map(raw => {
-    const shape = asRecord(asRecord(raw)?.shape)
-    return textRuns(asRecord(shape?.text)?.textElements).trim()
-  }).filter(Boolean).join('\n'))
+function pageText(elements: unknown, slides: boolean): string | null {
+  const pending: unknown[] = []
+  if (!pushAll(pending, elements)) return null
+  const lines: string[] = []
+  while (pending.length) {
+    const node = asRecord(pending.pop())
+    if (!node || hasError(node)) return null
+    const table = asRecord(node.table)
+    if (table) {
+      if (!pushAll(pending, table.tableRows)) return null
+    } else if (node.tableCells !== undefined) {
+      if (!pushAll(pending, node.tableCells)) return null
+    } else if (slides && node.elementGroup !== undefined) {
+      if (!pushAll(pending, asRecord(node.elementGroup)?.children)) return null
+    } else if (!slides && (node.content !== undefined || node.tableOfContents !== undefined)) {
+      if (!pushAll(pending, node.content ?? asRecord(node.tableOfContents)?.content)) return null
+    } else {
+      const block = slides ? asRecord(asRecord(node.shape)?.text ?? node.text) : asRecord(node.paragraph)
+      if (!block) continue
+      const elements = slides ? block.textElements : block.elements
+      if (!Array.isArray(elements)) return null
+      const parts: string[] = []
+      for (const element of elements) {
+        const run = asRecord(element)
+        if (!run || hasError(run)) return null
+        if (run.textRun !== undefined) {
+          const content = asRecord(run.textRun)?.content
+          if (typeof content !== 'string') return null
+          parts.push(content)
+        }
+      }
+      if (parts.length) lines.push(parts.join('').trimEnd())
+    }
+  }
+  return lines.join('\n').trim()
 }
 
 function documentLink(service: Service, doc: Row) {
@@ -66,17 +92,22 @@ function readDocument(service: Service, envelope: Row | null): DocumentResult | 
   const entries = slides ? doc.slides : doc.tabs ?? doc.pages
   const pages: DocumentPage[] = []
   if (Array.isArray(entries)) {
-    for (const raw of entries) {
-      const page = asRecord(raw)
+    const pending: unknown[] = []
+    pushAll(pending, entries)
+    while (pending.length) {
+      const page = asRecord(pending.pop())
       if (!page || hasError(page)) return null
-      const text = asString(page.text) ?? (slides ? slideText(page)
-        : documentText(asRecord(page.documentTab)?.body ?? page.body))
+      if (!slides && page.childTabs !== undefined && !pushAll(pending, page.childTabs)) return null
+      const body = asRecord(asRecord(page.documentTab)?.body ?? page.body)
+      const elements = slides ? page.pageElements : body?.content
+      const text = elements === undefined ? asString(page.text) : pageText(elements, slides)
+      if (text === null) return null
       const heading = asString(page.title) ?? asString(page.heading)
       if (!text && !heading && !Array.isArray(page.pageElements)) return null
       pages.push({ title: heading ?? `${slides ? '슬라이드' : '페이지'} ${pages.length + 1}`, text: text ?? '' })
     }
   } else if (!slides && entries === undefined) {
-    const text = asString(doc.text) ?? documentText(doc.body)
+    const text = asString(doc.text) ?? pageText(asRecord(doc.body)?.content, false)
     if (text) pages.push({ title, text })
   }
   if (!pages.length) return null

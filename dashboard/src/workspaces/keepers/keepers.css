@@ -3,6 +3,7 @@
  */
 
 .kp-root {
+  container: keeper-panes / size;
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);
   height: 100%;
@@ -23,18 +24,6 @@
   [data-keeper-pane="detail"] .kp-roster,
   [data-keeper-pane="detail"] > .kgb-bar {
     display: none;
-  }
-
-  [data-keeper-pane="detail"] .kp-stage {
-    overflow-y: auto;
-  }
-
-  [data-keeper-pane="detail"] .kp-hero {
-    flex: none;
-  }
-
-  [data-keeper-pane="detail"] .kp-body {
-    min-height: min(100%, clamp(14rem, 38dvh, 22rem));
   }
 
   [data-keeper-pane="detail"] .kp-composer {
@@ -768,13 +757,33 @@
   gap: var(--sp-2);
 }
 
-/* A short stage cannot always fit a menu below the last header row. */
-@media (max-width: 767px), (max-height: 600px) {
+/* Keep the scrollable area below the header in the room the stage has
+   left. The header is the menu's containing block; the panes own its height. */
+.kp-hero-top .pm-popover {
+  max-height: min(360px, calc(100cqh - 100% - var(--sp-5)));
+}
+
+/* The rail and expanded groups can leave little room below the trigger
+   even on a desktop. Measure the panes after both have taken their space. */
+@container keeper-panes (max-width: 767px) or (max-height: 360px) {
+  .kp-stage {
+    overflow-y: auto;
+  }
+
+  .kp-stage > .kp-hero {
+    flex: none;
+  }
+
+  .kp-stage > .kp-body {
+    min-height: min(100%, clamp(14rem, 38dvh, 22rem));
+  }
+
   .kp-hero-top .pm-popover[data-align] {
     position: fixed;
     inset: auto var(--sp-3) max(var(--sp-3), env(safe-area-inset-bottom));
     width: auto;
     max-width: 26rem;
+    max-height: min(60dvh, 360px);
     margin-inline: auto;
   }
 }

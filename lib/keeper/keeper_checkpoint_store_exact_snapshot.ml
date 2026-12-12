@@ -125,9 +125,10 @@ let with_agent_core_exact_snapshot ~session_dir ~session_id f =
 let load_agent_core_exact_snapshot ~session_dir ~session_id =
   with_agent_core_exact_snapshot ~session_dir ~session_id Fun.id
 
-(* Only the head is parsed: no object is read and no message is decoded, so
-   the read costs the head's size whatever the history's. *)
-let load_agent_core_content_digest ~session_dir ~session_id =
+(* A closed turn's stored chain can survive a change to its bundle reference
+   or message count. Trust the chain only for the exact bytes we wrote.
+   A legitimate repacking can still have the same verified content. *)
+let load_agent_core_content_digest ~session_dir ~session_id ~(saved_head_digest : Objects.digest) =
   match Keeper_id.Trace_id.of_string session_id with
   | Error reason -> Error (Ref_identity_invalid (Session_id_invalid reason))
   | Ok expected_session_id ->
@@ -141,7 +142,12 @@ let load_agent_core_content_digest ~session_dir ~session_id =
       | Error error -> Error (Ref_read_failed error)
       | Ok None -> Error Ref_not_found
       | Ok (Some ((_ : canonical_identity), head_bytes)) ->
-        (match head_of_bytes_off_scheduler head_bytes with
+        let checked_head =
+          if String.equal (Objects.digest_of_bytes head_bytes :> string) (saved_head_digest :> string)
+          then head_of_bytes_off_scheduler head_bytes
+          else Result.map fst (decode_head_read_only_off_scheduler ~session_dir head_bytes)
+        in
+        (match checked_head with
          | Error error -> Error (Ref_read_failed (classify_objects_error error))
          | Ok (head : Objects.head) ->
            (match Keeper_id.Trace_id.of_string head.header.session_id with

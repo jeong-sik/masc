@@ -53,6 +53,7 @@ let save_outcome_after_write
        ; plan_route
        ; checkpoint = ckpt
        ; content_digest = plan.content
+       ; head_digest = Objects.digest_of_bytes plan.head_bytes
        })
 
 let write_canonical_durably ~ownership_root path head_bytes =

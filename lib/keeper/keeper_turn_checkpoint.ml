@@ -8,13 +8,13 @@ type input_owner =
   | Native_owner
   | Keeper_owner of (Producer.t, Producer.error) result
 
-(* The last save this writer made: the stage it saved, the checkpoint the
-   save returned (the tail only, for a tail save), and the content digest of
-   the head it wrote, which is the whole stored history's. *)
+(* A tail save returns just the tail in [stored]. Its content digest
+   covers the whole history and its head digest identifies the layout. *)
 type persisted =
   { stage : Agent_core.Agent.checkpoint_stage
   ; stored : Agent_core.Checkpoint.t
   ; content_digest : Agent_core.Checkpoint_objects.digest
+  ; head_digest : Agent_core.Checkpoint_objects.digest
   }
 
 type t =
@@ -52,16 +52,13 @@ let create ~base_path ~keeper_name ~session_dir ~trace_id ~turn_id ~turn_log
 let progress t = t.progress
 let last_persisted t = Option.map (fun persisted -> persisted.stored) t.last_persisted
 
-(* The head's content digest covers the session, the turn count and every
-   message, so an equal digest means the canonical head is the one this
-   writer's save wrote. Reading it parses the head alone, so objects the head
-   names are not checked again: this save wrote them before the head. *)
 let saved_tool_boundary_is_current t ~turn =
   match t.last_persisted with
-  | Some { stage = After_tool_results_appended | After_context_injection; stored; content_digest }
+  | Some { stage = After_tool_results_appended | After_context_injection; stored; content_digest; head_digest }
     when stored.turn_count = turn ->
     (match
        Keeper_checkpoint_store.load_agent_core_content_digest ~session_dir:t.session_dir
+         ~saved_head_digest:head_digest
          ~session_id:(Keeper_id.Trace_id.to_string t.trace_id)
      with
      | Error _ -> false
@@ -143,10 +140,10 @@ let save_closing t closing (checkpoint : Agent_core.Checkpoint.t) =
 
 let persist t ~stage ~stage_label checkpoint =
   match write t ~boundary:Agent_core.Checkpoint_objects.Turn_continues ~stage_label checkpoint with
-  | Ok (Keeper_checkpoint_store.Saved { checkpoint = stored; content_digest; _ }) ->
+  | Ok (Keeper_checkpoint_store.Saved { checkpoint = stored; content_digest; head_digest; _ }) ->
       Keeper_turn_log_turn.note_open_save t.turn_log;
       Keeper_checkpoint_cadence.record_persisted t.cadence ~stage ~checkpoint ~now_s:(elapsed_s t);
-      t.last_persisted <- Some { stage; stored; content_digest };
+      t.last_persisted <- Some { stage; stored; content_digest; head_digest };
       Keeper_checkpoint_progress.record_saved t.progress stage;
       Ok ()
   | Ok (Keeper_checkpoint_store.Stale_noop _) ->

@@ -170,10 +170,13 @@ let check_saved label expected_route outcome =
    proof covers, and the digest of the stored head. *)
 let check_names_the_stored_content ~session_dir label outcome =
   match outcome with
-  | Ok (Store.Saved { content_digest; _ }) ->
+  | Ok (Store.Saved { content_digest; head_digest; _ }) ->
+    let bytes, _ = read_head session_dir in
+    check string (label ^ ": exact head bytes")
+      (Objects.digest_of_bytes bytes :> string) (head_digest :> string);
     (match
        ( Store.load_agent_core_exact_snapshot ~session_dir ~session_id
-       , Store.load_agent_core_content_digest ~session_dir ~session_id )
+       , Store.load_agent_core_content_digest ~session_dir ~session_id ~saved_head_digest:head_digest )
      with
      | Ok whole, Ok head ->
        (match
@@ -433,14 +436,37 @@ let test_model_retry_checks_canonical_tool_boundary () =
         save After_tool_results_appended (round @ [tool_result]);
         check bool "after the matching tool result save" true (allowed ~turn:1);
         check bool "wrong model turn" false (allowed ~turn:2);
-        let path = canonical_path session_dir in
-        let original = In_channel.with_open_bin path In_channel.input_all in
+        let original, open_head = read_head session_dir in
         let write contents =
-          Out_channel.with_open_bin path (fun channel -> output_string channel contents)
+          match Fs_compat.save_file_atomic (canonical_path session_dir) contents with
+          | Ok () -> ()
+          | Error detail -> fail detail
         in
         Fun.protect ~finally:(fun () -> write original) (fun () ->
           write "{";
           check bool "head unreadable" false (allowed ~turn:1));
+        (* Closing this turn preserves its content. The same chain, however,
+           must not vouch for a different bundle of the same length. *)
+        let bundle (head : Objects.head) =
+          match head.history.turns with
+          | [ turn ] -> (turn.bundle :> string)
+          | _ -> fail "expected one closed turn"
+        in
+        save_other ~session_dir ~turn_count:1 (round @ [ tool_result ]);
+        let closed, closed_head = read_head session_dir in
+        check bool "closing changed the head bytes" true (not (String.equal original closed));
+        check bool "the same content repacked into a bundle" true (allowed ~turn:1);
+        save_other ~session_dir ~turn_count:1 [ message User "another request"; call; tool_result ];
+        let other = bundle (snd (read_head session_dir)) in
+        let changed = Str.replace_first (Str.regexp_string (bundle closed_head)) other closed in
+        Fun.protect ~finally:(fun () -> write closed) (fun () ->
+          check bool "only the bundle reference changed" true (not (String.equal changed closed));
+          write changed;
+          let _, head = read_head session_dir in
+          check string "the unchecked content digest still matches"
+            (Objects.head_content_digest open_head :> string)
+            (Objects.head_content_digest head :> string);
+          check bool "a substituted bundle refuses retry" false (allowed ~turn:1));
         save_other ~session_dir ~turn_count:2 (round @ turn_messages "another writer");
         check bool "head advanced" false (allowed ~turn:1)))
 

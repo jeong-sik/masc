@@ -7,8 +7,8 @@
     under the session lock, and [with_agent_core_exact_snapshot] runs a
     function on it before the lock is released.
     [load_agent_core_exact_snapshot_with_boundary] also counts the closed and
-    open messages of the head. [load_agent_core_content_digest] reads only
-    the head's content digest. [exact_snapshot_of_value] and
+    open messages of the head. [load_agent_core_content_digest] verifies
+    a changed head before returning its digest. [exact_snapshot_of_value] and
     [exact_snapshot_of_head_bytes] build a snapshot from a checkpoint value or
     from head bytes already read. [Keeper_checkpoint_store] includes this
     module. *)
@@ -70,16 +70,15 @@ type canonical_history_boundary =
   ; open_messages : int
   }
 
-(** The canonical head's content digest
-    ({!Agent_core.Checkpoint_objects.head_content_digest}), read under the
-    session lock. Only the head is parsed: no object is read and no message
-    is decoded, so a missing or damaged object the head names goes unseen.
-    A head of another session is refused as {!load_agent_core_exact_snapshot}
-    refuses it. A save's [content_digest] equal to it means the canonical
-    head is the one that save wrote. *)
+(** Read the canonical content digest under the session lock. Pass the
+    [head_digest] from [Saved] as [saved_head_digest]. An unchanged head
+    skips object reads, so damage to the objects alone goes unseen. If the
+    head bytes changed, verify the referenced history before returning its
+    content digest. Both paths check the session identity. *)
 val load_agent_core_content_digest :
   session_dir:string ->
   session_id:string ->
+  saved_head_digest:Agent_core.Checkpoint_objects.digest ->
   (Agent_core.Checkpoint_objects.digest, checkpoint_ref_load_error) result
 
 val load_agent_core_exact_snapshot_with_boundary :

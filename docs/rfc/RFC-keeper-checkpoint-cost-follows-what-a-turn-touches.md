@@ -341,7 +341,7 @@ Keeper_turn_history.t =
 | 요청의 `openings` (driver, try_provider, official host, ACP) | 요청마다 | history 의 `first_message` 를 넘긴다. ACP `prefer_handoff` 목록은 체크포인트 번호가 아니라 0 이다 | — |
 | `provider_transcript_admission` `keeper_agent_run.ml:169-248` | 매 턴 | 꼬리를 검사하고 꼬리 안의 열린 묶음을 닫는다. tool_use id 는 한 assistant 메시지 안에서, 결과 id 는 한 도구 묶음 안에서만 겹침을 거절한다(`keeper_transcript_unit.ml:207, 267`, `tool_result_projection.mli:34-36`). 그래서 base 앞뒤의 id 겹침은 거절되지 않는다. base 앞의 열린 묶음은 꼬리 턴이 보지 못한다(아래) | 지금처럼 고칠 수 없는 구조는 거절 |
 | 턴 저장·finalize `keeper_turn_checkpoint.ml:79-128` | 단계마다 | 위 저장 함수 | — |
-| `saved_tool_boundary_is_current` `keeper_turn_checkpoint.ml:45-61` | 도구 결과 저장 뒤 모델 재시도 | 저장이 돌려준 content digest 를 들고 잠금 아래 디스크 head digest 와 견준다. 메시지를 읽지 않는다 | — |
+| `saved_tool_boundary_is_current` `keeper_turn_checkpoint.ml:45-61` | 도구 결과 저장 뒤 모델 재시도 | 잠금 아래 head 바이트의 digest 를 견준다. 달라졌을 때만 전체 이력을 검증해 저장한 content digest 와 견준다 | — |
 | 입력 checkpoint producer `keeper_input_checkpoint_producer.ml:37-101` | 입력 참조가 있는 trace 의 매 턴 | retained head 만 읽고 chain 으로 앞부분을 견준다. retain 은 `plan_after_base` | base 가 head 에 없으면 `Base_moved` |
 | manifest 개수 `keeper_agent_run.ml:1274-1307` | 매 턴 | `base_messages + 꼬리 길이` | — |
 | wire capture 개수 `keeper_wire_capture.ml:251` | 요청마다 | 바꾸지 않는다. 요청이 받은 목록을 세고, 옆 digest 도 같은 목록을 해시한다. 저장된 이력이 아니라 그 요청을 적는다 | — |
@@ -392,7 +392,7 @@ S3d 는 여덟 PR 로 나눈다. 턴이 전체를 읽는 동안 S3d4 와 S3d8 �
 |---|---|
 | S3d1 | `Keeper_turn_history` 와 저장 함수. 턴 writer 가 history 로 저장한다. working context 가 `first_message` 를 들고, manifest·Session·memory 상태는 `first_message + 길이`, post-turn 은 디스크 head 에서 센다 |
 | S3d2 | `first_message` 를 forecast `read_range` 와 요청 `openings` 로 넘긴다. driver, try_provider, official host(Codex, Claude Code), ACP 가 받는다. ACP 는 Start 목록이 canonical handoff 이면 0, 턴 자기 목록(handoff 가 비었거나 못 읽은 경우 포함)이면 턴의 번호다. 단독 forecast 는 전체를 읽으니 0 이다 |
-| S3d3 | 두 PR 이다. S3d3a: 저장 결과가 쓴 head 의 content digest 를 든다(꼬리 저장도 전체 이력의 것). `saved_tool_boundary_is_current` 는 그 digest 와 잠금 아래 읽은 head 의 digest 만 견준다. 메시지를 디코드하지 않는다. S3d3b: `exact_reference` 와 꼬리 retain 은 턴 자기 증명으로만 만든다 |
+| S3d3 | 두 PR 이다. S3d3a: 저장 결과가 head 바이트와 전체 이력의 digest 를 각각 든다(꼬리 저장도 같다). `saved_tool_boundary_is_current` 는 잠금 아래 head 바이트가 그대로면 메시지 디코드를 건너뛴다. 배치가 바뀌면 이력을 검증한 뒤 content digest 가 같을 때만 허용한다. S3d3b: `exact_reference` 와 꼬리 retain 은 턴 자기 증명으로만 만든다 |
 | S3d4 | agent_core `chain_at`·`head_chain`. 입력 producer 와 direct continuation 의 앞부분 검사를 chain 으로. 지금 걸리는 매 턴 전체 decode 가 여기서 사라진다 |
 | S3d5 | `Full_required` 처리(턴 시작 전체 로드). bridge, hydrate, admission 을 꼬리로. base 앞 열린 묶음을 막는 방법을 정한다 |
 | S3d6 | `full_view`. compaction 생산자가 그것과 메시지 번호 eviction 을 받는다 |

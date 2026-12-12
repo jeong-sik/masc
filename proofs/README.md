@@ -30,7 +30,7 @@ OCaml via `ExtrOcamlBasic`.
 | `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 19 |
 | `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml` | 36 |
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 15 |
-| `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 27 |
+| `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 37 |
 | `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml` | 13 |
 | `turn_phase` | `proofs/turn_phase/TurnPhaseLaws.v` | `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` | 15 |
 | `chat_operation_reducer` | `proofs/chat_operation_reducer/ChatOperationReducerLaws.v` | `lib/keeper_chat_operations/keeper_chat_operation_reducer_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` | 17 |
@@ -98,6 +98,25 @@ batch size and OCaml's `max_int`. The natural-number extraction maps
 comparisons and bounded arithmetic to machine integers. The maximum over
 history, live and archived rows and receipts is computed by OCaml. The
 bound covers every offset in a batch, including the last representable ID.
+
+### Keeper receipt waits
+
+`ReceiptWaitStateLaws` combines the operation table with the checked owner
+index from the journal. `first_conflict` rejects a whole batch if a different
+scope owns any request. Repeating a wait retains the first entry and
+resolution. `dispatch` applies the receipt and gate checks before retry and
+input timing. Recovery reads the checkpoint, runtime retry, gate or pending
+input restart still stored on the running row. Consuming a checkpoint ends
+its protection against interruption.
+
+`Episode.waiter_resolves` covers arbitrary finite sets of requests across
+unbounded traces of one suspended execution. It assumes weak fairness for
+each worker's retention, recovery of an orphan and delivery of the notice
+to the Owner. A schedule that ends without a receipt enters the same
+recovery path. Without notification fairness a durable receipt can remain
+pending forever. The conclusion releases the receipt wait or observes
+cancellation. It gives no time bound or guarantee about the next provider
+call, other gates, successful I/O, queue order or execution on a remote host.
 
 ## Regenerating After a Proof Edit
 

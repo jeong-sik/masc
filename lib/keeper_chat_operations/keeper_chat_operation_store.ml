@@ -1426,13 +1426,14 @@ let gate_state = function
 type readiness = Blocked | Claimable
 
 let queued_readiness ~now (execution : Semantic.t) =
-  match Receipt_wait_state.awaiting execution.receipt_obligations, gate_state (Some execution) with
-  (* The task ended its turn to wait for a background receipt that has not
-     been written. The receipt's arrival, not time, makes it claimable. *)
-  | Receipt_wait_state.Receipt_pending, (Some _ | None) -> Blocked
-  | (Receipt_wait_state.No_receipts | Receipt_wait_state.Receipts_arrived), Some {resolution=None; _} -> Blocked
-  | (Receipt_wait_state.No_receipts | Receipt_wait_state.Receipts_arrived), Some {resolution=Some _; _} -> Claimable
-  | (Receipt_wait_state.No_receipts | Receipt_wait_state.Receipts_arrived), None ->
+  let gate_resolved = match gate_state (Some execution) with
+    | None -> None
+    | Some {resolution; _} -> Some (Option.is_some resolution) in
+  match Receipt_wait_state.dispatch (Receipt_wait_state.awaiting execution.receipt_obligations)
+          ~gate_resolved with
+  | Block -> Blocked
+  | Admit -> Claimable
+  | Check_phase ->
     (match execution.phase with
      | Semantic.Preparation_wait _
      | Semantic.Recovering {origin=(Semantic.Gate_binding _ | Semantic.Input_wait _); _} -> Blocked
@@ -3424,11 +3425,13 @@ let settle_running_without_executor_with_journal_terminal
               [Recovering Input_restart], so a process that died between the
               claim and [begin_direct_input_restart] puts it back in the queue
               instead of failing the operation under a live restart row. *)
-           match pending_checkpoint execution, pending_retry execution, gate_state execution,
-                 pending_input_restart execution with
-           | None, None, None, None -> Ok (operation :: interrupted)
-           | Some _, _, _, _ | None, Some _, _, _ | None, None, Some _, _ | None, None, None, Some _ ->
-             requeue_continuation_with_db store.db operation |> Result.map (fun _ -> interrupted))) (Ok []) running in
+           if Receipt_wait_state.requeue_on_restart
+                ~checkpoint:(Option.is_some (pending_checkpoint execution))
+                ~retry:(Option.is_some (pending_retry execution))
+                ~gate:(Option.is_some (gate_state execution))
+                ~input_restart:(Option.is_some (pending_input_restart execution))
+           then requeue_continuation_with_db store.db operation |> Result.map (fun _ -> interrupted)
+           else Ok (operation :: interrupted))) (Ok []) running in
     let interrupted = List.rev interrupted in
     let* _reconciled = reconcile_semantic_running store ~now in
     let* count = List.fold_left (fun result (operation : Operation.t) ->

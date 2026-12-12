@@ -71,3 +71,12 @@ val register_once : ('a1 -> bool) -> 'a1 -> 'a1 list -> 'a1 list
 
 val resolve_matching :
   ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a1) -> 'a1 -> 'a1
+
+type dispatch_decision =
+| Dispatch_block
+| Dispatch_admit
+| Dispatch_phase
+
+val dispatch : awaiting -> bool option -> dispatch_decision
+
+val requeue_on_restart : bool -> bool -> bool -> bool -> bool

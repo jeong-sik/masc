@@ -1,8 +1,9 @@
 (** Mechanized laws for MASC's Keeper chat-task receipt-wait state machine
     ([Keeper_receipt_wait_state]).
 
-    Formal contract: [specs/bug-models/KeeperReceiptWait.tla] and
-    [lib/keeper_chat_operations/keeper_receipt_wait_state.mli].
+    The store uses this decision core for receipt admission, collision
+    detection, wake eligibility and recovery of interrupted continuations.
+    See [lib/keeper_chat_operations/keeper_receipt_wait_state.mli].
 
     Design principles:
     - All constructors and record fields are pairwise disjoint so OCaml
@@ -13,19 +14,17 @@
       cleanly under MASC's [-w +4+32+69 -w +33+37 -warn-error +a] policy.
     - Every cell of [derive_awaiting] (arbitrary obligation lists),
       [derive_task] (15 cells), and [step] (56 cells), together with
-      store-projection commutation, action-driven TLA+ composite slot /
+      store-projection commutation, action-driven composite slot /
       ownership safety, composite reachability guards ([WaitThenSucceed],
       [WaitOnOrphan], [LateReceiptAfterCancel]), and 6 reachable relational
       bug-model refutations (B1, B3, B4, B5, B6, B7), is proved constructively
       with zero axioms.
-    - Scope boundary vs [specs/bug-models/KeeperReceiptWait.tla]: cross-task
-      [OneOwner] / B2 ([DuplicateWait], 2 tasks + 2 requests), weak-fairness
-      temporal liveness [WaiterResolves] / B8 ([SpecWakeNeverDelivered]), and
-      [Restart]'s continuation-requeue ([Resumed]) branch
-      ([RestartRequeueThenSucceedUnreachable]) remain checked by TLC and the
-      SQLite store tests in [test_keeper_receipt_wait_matrix.ml]. *)
+    - [Owners] treats arbitrary batches and scopes. [Episode] proves
+      conditional progress over unbounded traces of a fixed finite wait.
+      [restart_projection] separates the checkpoint still held at claim
+      from a checkpoint already consumed by resume. *)
 
-From Coq Require Import List.
+From Coq Require Import List Bool PeanoNat Lia.
 Import ListNotations.
 
 Inductive obligation_state : Type :=
@@ -250,7 +249,7 @@ Definition step (t : task_state) (ev : wait_event) : step_outcome :=
       end
   end.
 
-(* ── Proof-only helpers & TLA+ composite model ─────────────────────── *)
+(* ── Proof-only helpers & composite model ─────────────────────── *)
 
 Definition apply_step (t : task_state) (ev : wait_event) : task_state :=
   match step t ev with
@@ -292,16 +291,9 @@ Inductive req_state : Type :=
 | Rq_acked
 | Rq_lost.
 
-(* Single-task + single-request + patrol projection of [KeeperReceiptWait.tla].
-   Scope boundary: [KeeperReceiptWait.tla] models two tasks (T1, T2) and two
-   requests (R1, R2) for cross-task [OneOwner] / Bug B2 ([DuplicateWait]),
-   weak-fairness temporal liveness [WaiterResolves] / Bug B8
-   ([SpecWakeNeverDelivered]), and [Restart]'s [Resumed(t)] continuation-requeue
-   branch ([RestartRequeueThenSucceedUnreachable]). Those remain checked by TLC
-   and [test_keeper_receipt_wait_matrix.ml]; this single-task + patrol
-   projection models the per-task slot/ownership/request safety invariants,
-   composite reachability guards, and bug models B1, B3, B4, B5, B6, and B7
-   directly on top of [step]. *)
+(* The one-request projection covers slot ownership, worker recovery,
+   cancellation and patrol interference. Additional scope and request
+   identities are handled by [Owners] and [Episode] below. *)
 Record rw_composite : Type := mk_rw_composite {
   rw_task : task_state;
   rw_awaiting_any : bool;
@@ -364,7 +356,7 @@ Definition inv_patrol_loaded_unowned (s : rw_composite) : Prop :=
 Definition inv_queued_owns_none (s : rw_composite) : Prop :=
   rw_task s = Tk_queued -> rw_owns_req s = false.
 
-Definition tla_rw_safety_inv (s : rw_composite) : Prop :=
+Definition rw_safety_inv (s : rw_composite) : Prop :=
   inv_slot_matches_task s /\
   inv_owner_is_live s /\
   inv_waiting_has_request s /\
@@ -376,35 +368,35 @@ Definition tla_rw_safety_inv (s : rw_composite) : Prop :=
   inv_queued_owns_none s.
 
 (* Action-driven composite step relation driven by [step] for all task-level
-   events and matching [KeeperReceiptWait.tla] actions (no-continuation
+   events and matching the base operation table (no-continuation
    restart row). *)
-Inductive tla_rw_step : rw_composite -> rw_composite -> Prop :=
+Inductive rw_step : rw_composite -> rw_composite -> Prop :=
 | Rw_claim : forall s t',
     rw_slot s = Sl_free ->
     step (rw_task s) Ev_claim = Out_moves_to t' ->
-    tla_rw_step s
+    rw_step s
       (mk_rw_composite t' false (rw_owns_req s) (rw_req s) Sl_task
          (match rw_req s with Rq_written => true | _ => false end)
          (rw_finished s))
 | Rw_start_run : forall s,
     rw_slot s <> Sl_free ->
     rw_req s = Rq_idle ->
-    tla_rw_step s
+    rw_step s
       (mk_rw_composite (rw_task s) (rw_awaiting_any s) (rw_owns_req s)
          Rq_running (rw_slot s) (rw_loaded_req s) (rw_finished s))
 | Rw_retain : forall s,
     rw_req s = Rq_running ->
-    tla_rw_step s
+    rw_step s
       (mk_rw_composite (rw_task s) (rw_awaiting_any s) (rw_owns_req s)
          Rq_written (rw_slot s) (rw_loaded_req s) (rw_finished s))
 | Rw_end_without_receipt : forall s,
     rw_req s = Rq_running ->
-    tla_rw_step s
+    rw_step s
       (mk_rw_composite (rw_task s) (rw_awaiting_any s) (rw_owns_req s)
          Rq_orphaned (rw_slot s) (rw_loaded_req s) (rw_finished s))
 | Rw_recover_unfinished : forall s,
     rw_req s = Rq_orphaned ->
-    tla_rw_step s
+    rw_step s
       (mk_rw_composite (rw_task s) (rw_awaiting_any s) (rw_owns_req s)
          Rq_written (rw_slot s) (rw_loaded_req s) (rw_finished s))
 | Rw_wait_written : forall s t',
@@ -412,42 +404,42 @@ Inductive tla_rw_step : rw_composite -> rw_composite -> Prop :=
     rw_req s = Rq_written ->
     rw_owns_req s = false ->
     step (rw_task s) (Ev_wait Rp_written) = Out_moves_to t' ->
-    tla_rw_step s
+    rw_step s
       (mk_rw_composite t' true true (rw_req s) Sl_free false (rw_finished s))
 | Rw_wait_not_written : forall s t',
     rw_slot s = Sl_task ->
     rw_req s = Rq_running ->
     rw_owns_req s = false ->
     step (rw_task s) (Ev_wait Rp_not_written) = Out_moves_to t' ->
-    tla_rw_step s
+    rw_step s
       (mk_rw_composite t' true true (rw_req s) Sl_free false (rw_finished s))
 | Rw_resolve : forall s t',
     rw_req s = Rq_written ->
     step (rw_task s) Ev_resolve = Out_moves_to t' ->
-    tla_rw_step s
+    rw_step s
       (mk_rw_composite t' (rw_awaiting_any s) (rw_owns_req s) (rw_req s)
          (rw_slot s) (rw_loaded_req s) (rw_finished s))
 | Rw_complete : forall s t',
     rw_slot s = Sl_task ->
     step (rw_task s) Ev_complete = Out_moves_to t' ->
-    tla_rw_step s
+    rw_step s
       (mk_rw_composite t' (rw_awaiting_any s) false
          (ack_if_loaded (rw_loaded_req s) (rw_req s))
          Sl_free false (Some t'))
 | Rw_fail : forall s t',
     rw_slot s = Sl_task ->
     step (rw_task s) Ev_fail = Out_moves_to t' ->
-    tla_rw_step s
+    rw_step s
       (mk_rw_composite t' (rw_awaiting_any s) false (rw_req s)
          Sl_free false (Some t'))
 | Rw_cancel : forall s t',
     step (rw_task s) Ev_cancel = Out_moves_to t' ->
-    tla_rw_step s
+    rw_step s
       (mk_rw_composite t' false false (rw_req s)
          (rw_slot s) (rw_loaded_req s) (Some t'))
 | Rw_patrol_start : forall s,
     rw_slot s = Sl_free ->
-    tla_rw_step s
+    rw_step s
       (mk_rw_composite (rw_task s) (rw_awaiting_any s) (rw_owns_req s) (rw_req s)
          Sl_patrol
          (if rw_owns_req s then false
@@ -455,31 +447,31 @@ Inductive tla_rw_step : rw_composite -> rw_composite -> Prop :=
          (rw_finished s))
 | Rw_patrol_end : forall s,
     rw_slot s = Sl_patrol ->
-    tla_rw_step s
+    rw_step s
       (mk_rw_composite (rw_task s) (rw_awaiting_any s) (rw_owns_req s)
          (ack_if_loaded (rw_loaded_req s) (rw_req s))
          Sl_free false (rw_finished s))
 | Rw_restart_running : forall s t',
     step (rw_task s) Ev_restart = Out_moves_to t' ->
-    tla_rw_step s
+    rw_step s
       (mk_rw_composite t' (rw_awaiting_any s) false
          (req_after_restart Rq_orphaned (rw_req s))
          Sl_free false (Some t'))
 | Rw_restart_nonrunning : forall s,
     step (rw_task s) Ev_restart = Out_stays ->
-    tla_rw_step s
+    rw_step s
       (mk_rw_composite (rw_task s) (rw_awaiting_any s) (rw_owns_req s)
          (req_after_restart Rq_orphaned (rw_req s))
          Sl_free false (rw_finished s)).
 
-Inductive tla_rw_reachable : rw_composite -> rw_composite -> Prop :=
-| Rw_reach_refl : forall s, tla_rw_reachable s s
+Inductive rw_reachable : rw_composite -> rw_composite -> Prop :=
+| Rw_reach_refl : forall s, rw_reachable s s
 | Rw_reach_step : forall s1 s2 s3,
-    tla_rw_step s1 s2 ->
-    tla_rw_reachable s2 s3 ->
-    tla_rw_reachable s1 s3.
+    rw_step s1 s2 ->
+    rw_reachable s2 s3 ->
+    rw_reachable s1 s3.
 
-(* Relational bug-model steps from [specs/bug-models/KeeperReceiptWait.tla:411-504]. *)
+(* Fault injections for the one-request projection. *)
 Definition bug_b1_claim_while_waiting (s s' : rw_composite) : Prop :=
   rw_slot s = Sl_free /\
   rw_task s = Tk_waiting /\
@@ -1002,7 +994,7 @@ Proof.
     destruct (derive_awaiting obs); reflexivity.
 Qed.
 
-(* ── Theorem 14: Action-driven TLA+ composite safety + 6 bug models ── *)
+(* ── Theorem 14: Action-driven composite safety + 6 bug models ── *)
 
 Ltac split9 :=
   split; [| split; [| split; [| split; [| split; [| split; [| split; [| split]]]]]]].
@@ -1028,73 +1020,73 @@ Ltac close_rw_inv :=
                  | right; right; reflexivity ]
        end).
 
-Theorem tla_composite_slot_ownership_safety_and_bug_models :
-  tla_rw_safety_inv init_rw_composite /\
+Theorem composite_slot_ownership_safety_and_bug_models :
+  rw_safety_inv init_rw_composite /\
   (forall s s',
-     tla_rw_safety_inv s ->
-     tla_rw_step s s' ->
-     tla_rw_safety_inv s') /\
-  (* Bug B1: ClaimWhileWaiting from a reachable pre-state violates ClaimedHasReceipt and is rejected by tla_rw_step *)
+     rw_safety_inv s ->
+     rw_step s s' ->
+     rw_safety_inv s') /\
+  (* Bug B1: ClaimWhileWaiting from a reachable pre-state violates ClaimedHasReceipt and is rejected by rw_step *)
   (let s := mk_rw_composite Tk_waiting true true Rq_running Sl_free false None in
    let s' := mk_rw_composite Tk_running false true Rq_running Sl_task false None in
-   tla_rw_reachable init_rw_composite s /\
-   tla_rw_safety_inv s /\
+   rw_reachable init_rw_composite s /\
+   rw_safety_inv s /\
    bug_b1_claim_while_waiting s s' /\
-   ~ tla_rw_step s s' /\
+   ~ rw_step s s' /\
    ~ inv_claimed_has_receipt s') /\
   (* Bug B3: PatrolStartLoadsAll from a reachable pre-state breaks patrol unowned-load
-     invariant (rejected by tla_rw_step) and subsequent PatrolEnd violates ReadyHasReceipt *)
+     invariant (rejected by rw_step) and subsequent PatrolEnd violates ReadyHasReceipt *)
   (let s0 := mk_rw_composite Tk_ready true true Rq_written Sl_free false None in
    let s1 := mk_rw_composite Tk_ready true true Rq_written Sl_patrol true None in
    let s2 := mk_rw_composite Tk_ready true true Rq_acked Sl_free false None in
-   tla_rw_reachable init_rw_composite s0 /\
-   tla_rw_safety_inv s0 /\
+   rw_reachable init_rw_composite s0 /\
+   rw_safety_inv s0 /\
    bug_b3_patrol_unfiltered_load s0 s1 /\
-   ~ tla_rw_step s0 s1 /\
+   ~ rw_step s0 s1 /\
    ~ inv_patrol_loaded_unowned s1 /\
-   tla_rw_step s1 s2 /\
+   rw_step s1 s2 /\
    ~ inv_ready_has_receipt s2) /\
   (* Bug B4: ReviveFromStaleIndex from a reachable pre-state violates TerminalIsFinal and is rejected *)
   (let s := mk_rw_composite Tk_cancelled false false Rq_written Sl_free false (Some Tk_cancelled) in
    let s' := mk_rw_composite Tk_ready true true Rq_written Sl_free false (Some Tk_cancelled) in
-   tla_rw_reachable init_rw_composite s /\
-   tla_rw_safety_inv s /\
+   rw_reachable init_rw_composite s /\
+   rw_safety_inv s /\
    bug_b4_revive_cancelled s s' /\
-   ~ tla_rw_step s s' /\
+   ~ rw_step s s' /\
    ~ inv_terminal_is_final s') /\
   (* Bug B5: CancelKeepsOwner from a reachable pre-state violates OwnerIsLive and is rejected *)
   (let s := mk_rw_composite Tk_waiting true true Rq_running Sl_free false None in
    let s' := mk_rw_composite Tk_cancelled false true Rq_running Sl_free false (Some Tk_cancelled) in
-   tla_rw_reachable init_rw_composite s /\
-   tla_rw_safety_inv s /\
+   rw_reachable init_rw_composite s /\
+   rw_safety_inv s /\
    bug_b5_cancel_keeps_owner s s' /\
-   ~ tla_rw_step s s' /\
+   ~ rw_step s s' /\
    ~ inv_owner_is_live s') /\
   (* Bug B6: RestartLosesRequest from a reachable pre-state violates WaitingHasSource and is rejected *)
   (let s := mk_rw_composite Tk_waiting true true Rq_running Sl_free false None in
    let s' := mk_rw_composite Tk_waiting true true Rq_lost Sl_free false None in
-   tla_rw_reachable init_rw_composite s /\
-   tla_rw_safety_inv s /\
+   rw_reachable init_rw_composite s /\
+   rw_safety_inv s /\
    bug_b6_restart_loses_request s s' /\
-   ~ tla_rw_step s s' /\
+   ~ rw_step s s' /\
    ~ inv_waiting_has_source s') /\
   (* Bug B7: DuplicateResolveRequeues from a reachable pre-state violates SlotMatchesTask and is rejected *)
   (let s := mk_rw_composite Tk_running false true Rq_written Sl_task true None in
    let s' := mk_rw_composite Tk_ready true true Rq_written Sl_task true None in
-   tla_rw_reachable init_rw_composite s /\
-   tla_rw_safety_inv s /\
+   rw_reachable init_rw_composite s /\
+   rw_safety_inv s /\
    bug_b7_duplicate_resolve_requeues s s' /\
-   ~ tla_rw_step s s' /\
+   ~ rw_step s s' /\
    ~ inv_slot_matches_task s').
 Proof.
   split; [| split; [| split; [| split; [| split; [| split; [| split]]]]]].
-  - (* init_rw_composite satisfies tla_rw_safety_inv *)
-    unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+  - (* init_rw_composite satisfies rw_safety_inv *)
+    unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
       inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
       inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
       inv_queued_owns_none, init_rw_composite; simpl.
     close_rw_inv; try (intros ft Hfin; discriminate).
-  - (* Inductive step over all 15 action rules of tla_rw_step *)
+  - (* Inductive step over all 15 action rules of rw_step *)
     intros s s' Hinv Hstep.
     destruct Hinv as [Hslot [Hown [Hwait_req [Hwait_src [Hready [Hclaim [Hterm [Hpat Hqown]]]]]]]].
     inversion Hstep; subst;
@@ -1106,7 +1098,7 @@ Proof.
     + (* Rw_claim *)
       destruct Hterm as [Hterm_fin _].
       destruct tk; simpl in H0; try discriminate; inversion H0; subst t';
-        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
           inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
           inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
           inv_queued_owns_none; simpl.
@@ -1121,7 +1113,7 @@ Proof.
         intros [_ _]. apply Hready. reflexivity.
     + (* Rw_start_run *)
       subst rq;
-      unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+      unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
         inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
         inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
         inv_queued_owns_none; simpl.
@@ -1130,7 +1122,7 @@ Proof.
       * intro Htk; specialize (Hready Htk); discriminate.
       * intros [Htk How]; specialize (Hclaim (conj Htk How)); discriminate.
     + (* Rw_retain *)
-      unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+      unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
         inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
         inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
         inv_queued_owns_none; simpl.
@@ -1140,7 +1132,7 @@ Proof.
       * intros _; reflexivity.
     + (* Rw_end_without_receipt *)
       subst rq;
-      unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+      unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
         inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
         inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
         inv_queued_owns_none; simpl.
@@ -1149,7 +1141,7 @@ Proof.
       * intro Htk; specialize (Hready Htk); discriminate.
       * intros [Htk How]; specialize (Hclaim (conj Htk How)); discriminate.
     + (* Rw_recover_unfinished *)
-      unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+      unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
         inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
         inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
         inv_queued_owns_none; simpl.
@@ -1160,7 +1152,7 @@ Proof.
     + (* Rw_wait_written *)
       destruct Hterm as [Hterm_fin _].
       destruct tk; simpl in H2; try discriminate; inversion H2; subst t';
-        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
           inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
           inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
           inv_queued_owns_none; simpl.
@@ -1171,7 +1163,7 @@ Proof.
     + (* Rw_wait_not_written *)
       destruct Hterm as [Hterm_fin _].
       destruct tk; simpl in H2; try discriminate; inversion H2; subst t';
-        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
           inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
           inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
           inv_queued_owns_none; simpl.
@@ -1185,7 +1177,7 @@ Proof.
       destruct Hwait_req as [[Hwr_lr _] Hwr_own].
       destruct Hterm as [Hterm_fin _].
       destruct tk; simpl in H0; try discriminate; inversion H0; subst t';
-        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
           inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
           inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
           inv_queued_owns_none; simpl.
@@ -1197,7 +1189,7 @@ Proof.
     + (* Rw_complete *)
       destruct Hwait_req as [[_ Hwr_rl] _].
       destruct tk; simpl in H0; try discriminate; inversion H0; subst t';
-        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
           inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
           inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
           inv_queued_owns_none; simpl.
@@ -1206,7 +1198,7 @@ Proof.
     + (* Rw_fail *)
       destruct Hwait_req as [[_ Hwr_rl] _].
       destruct tk; simpl in H0; try discriminate; inversion H0; subst t';
-        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
           inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
           inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
           inv_queued_owns_none; simpl.
@@ -1215,14 +1207,14 @@ Proof.
     + (* Rw_cancel *)
       destruct Hslot as [Hslot_lr _].
       destruct tk; simpl in H; try discriminate; inversion H; subst t';
-        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
           inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
           inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
           inv_queued_owns_none; simpl;
         close_rw_inv;
         try (intro Hsl; apply Hslot_lr in Hsl; discriminate).
     + (* Rw_patrol_start *)
-      unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+      unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
         inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
         inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
         inv_queued_owns_none; simpl.
@@ -1233,7 +1225,7 @@ Proof.
       destruct Hslot as [_ Hslot_rl].
       assert (Hnot_run : tk <> Tk_running).
       { intro Htk. apply Hslot_rl in Htk. rewrite H in Htk. discriminate. }
-      unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+      unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
         inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
         inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
         inv_queued_owns_none; simpl.
@@ -1258,7 +1250,7 @@ Proof.
     + (* Rw_restart_running *)
       destruct Hwait_req as [[_ Hwr_rl] _].
       destruct tk; simpl in H; try discriminate; inversion H; subst t';
-        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
           inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
           inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
           inv_queued_owns_none; simpl.
@@ -1266,7 +1258,7 @@ Proof.
         try (intro Haw; destruct (Hwr_rl Haw) as [Htk | Htk]; discriminate).
     + (* Rw_restart_nonrunning *)
       destruct tk; simpl in H; try discriminate;
-        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
           inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
           inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
           inv_queued_owns_none; simpl;
@@ -1285,7 +1277,7 @@ Proof.
       rw_step_tac Rw_start_run.
       rw_step_tac Rw_wait_not_written.
       apply Rw_reach_refl.
-    + unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+    + unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
         inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
         inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
         inv_queued_owns_none; simpl.
@@ -1302,7 +1294,7 @@ Proof.
       rw_step_tac Rw_retain.
       rw_step_tac Rw_wait_written.
       apply Rw_reach_refl.
-    + unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+    + unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
         inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
         inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
         inv_queued_owns_none; simpl.
@@ -1322,7 +1314,7 @@ Proof.
       rw_step_tac Rw_cancel.
       rw_step_tac Rw_retain.
       apply Rw_reach_refl.
-    + unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+    + unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
         inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
         inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
         inv_queued_owns_none; simpl.
@@ -1339,7 +1331,7 @@ Proof.
       rw_step_tac Rw_start_run.
       rw_step_tac Rw_wait_not_written.
       apply Rw_reach_refl.
-    + unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+    + unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
         inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
         inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
         inv_queued_owns_none; simpl.
@@ -1358,7 +1350,7 @@ Proof.
       rw_step_tac Rw_start_run.
       rw_step_tac Rw_wait_not_written.
       apply Rw_reach_refl.
-    + unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+    + unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
         inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
         inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
         inv_queued_owns_none; simpl.
@@ -1377,7 +1369,7 @@ Proof.
       rw_step_tac Rw_wait_written.
       rw_step_tac Rw_claim.
       apply Rw_reach_refl.
-    + unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+    + unfold rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
         inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
         inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
         inv_queued_owns_none; simpl.
@@ -1388,21 +1380,21 @@ Proof.
     + intros [Hsl _]. specialize (Hsl eq_refl). simpl in Hsl. discriminate.
 Qed.
 
-(* ── Theorem 15: Composite TLA+ reachability guards & bounded completion ─ *)
+(* ── Theorem 15: Composite reachability guards & bounded completion ─ *)
 
 Theorem universal_bounded_completion_and_wait_resume_reachability :
   (* Explicit 5-step task-level WaitThenSucceed trace *)
   valid_moves_trace Tk_queued
     [ Ev_claim; Ev_wait Rp_not_written; Ev_resolve; Ev_claim; Ev_complete ]
     Tk_succeeded /\
-  (* Composite TLA+ reachability guard WaitThenSucceed (KeeperReceiptWait.tla:391) *)
-  tla_rw_reachable init_rw_composite
+  (* Composite reachability guard WaitThenSucceed *)
+  rw_reachable init_rw_composite
     (mk_rw_composite Tk_succeeded false false Rq_acked Sl_free false (Some Tk_succeeded)) /\
-  (* Composite TLA+ reachability guard WaitOnOrphan (KeeperReceiptWait.tla:395) *)
-  tla_rw_reachable init_rw_composite
+  (* Composite reachability guard WaitOnOrphan *)
+  rw_reachable init_rw_composite
     (mk_rw_composite Tk_waiting true true Rq_orphaned Sl_free false None) /\
-  (* Composite TLA+ reachability guard LateReceiptAfterCancel (KeeperReceiptWait.tla:399) *)
-  tla_rw_reachable init_rw_composite
+  (* Composite reachability guard LateReceiptAfterCancel *)
+  rw_reachable init_rw_composite
     (mk_rw_composite Tk_cancelled false false Rq_written Sl_free false (Some Tk_cancelled)) /\
   (* Universal <= 3-step reachability to Tk_succeeded from every non-terminal state *)
   (forall t,
@@ -1517,7 +1509,7 @@ Proof.
   rewrite scopes. intuition congruence.
 Qed.
 
-Theorem patrol_cannot_ack_owned holder :
+Theorem patrol_cannot_see_owned holder :
   visible_to None (Some holder) = false.
 Proof. reflexivity. Qed.
 
@@ -1668,3 +1660,294 @@ Proof.
   - rewrite E, IH. reflexivity.
 Qed.
 End Obligations.
+
+(** * Queue admission and recovery at the continuation boundary *)
+Inductive dispatch_decision := Dispatch_block | Dispatch_admit | Dispatch_phase.
+
+Definition dispatch (aw : awaiting) (gate_resolved : option bool) :=
+  match aw with
+  | Aw_receipt_pending => Dispatch_block
+  | Aw_receipts_arrived | Aw_no_receipts =>
+    match gate_resolved with
+    | Some false => Dispatch_block
+    | Some true => Dispatch_admit
+    | None => Dispatch_phase
+    end
+  end.
+
+Definition requeue_on_restart (checkpoint retry gate input_restart : bool) :=
+  checkpoint || retry || gate || input_restart.
+
+Definition restart_projection checkpoint retry gate input_restart obligations :=
+  if requeue_on_restart checkpoint retry gate input_restart
+  then (derive_task Op_queued (derive_awaiting obligations), obligations)
+  else (Tk_failed, []).
+
+Theorem dispatch_blocked_exact obs gate :
+  dispatch (derive_awaiting obs) gate = Dispatch_block <->
+  In Obs_pending obs \/ gate = Some false.
+Proof.
+  destruct derive_awaiting_characterization_iff as [_ [P _]].
+  rewrite <- P. destruct (derive_awaiting obs), gate as [[]|]; simpl; intuition congruence.
+Qed.
+
+Theorem receipt_is_only_one_gate obs :
+  ~ In Obs_pending obs ->
+  dispatch (derive_awaiting obs) None = Dispatch_phase /\
+  dispatch (derive_awaiting obs) (Some true) = Dispatch_admit.
+Proof.
+  destruct derive_awaiting_characterization_iff as [_ [P _]].
+  rewrite <- P. destruct (derive_awaiting obs); intuition congruence.
+Qed.
+
+Theorem requeue_exact checkpoint retry gate input_restart :
+  requeue_on_restart checkpoint retry gate input_restart = true <->
+  checkpoint = true \/ retry = true \/ gate = true \/ input_restart = true.
+Proof.
+  destruct checkpoint, retry, gate, input_restart; simpl; intuition congruence.
+Qed.
+
+Theorem restart_preserves_owned_set checkpoint retry gate input_restart obs :
+  requeue_on_restart checkpoint retry gate input_restart = true ->
+  restart_projection checkpoint retry gate input_restart obs =
+    (derive_task Op_queued (derive_awaiting obs), obs).
+Proof. unfold restart_projection. intro R; rewrite R. reflexivity. Qed.
+
+Theorem reclaim_and_finish_after_restart obs :
+  obs <> [] -> ~ In Obs_pending obs ->
+  step (derive_task Op_queued (derive_awaiting obs)) Ev_claim = Out_moves_to Tk_running /\
+  restart_projection true false false false obs = (Tk_ready, obs) /\
+  valid_moves_trace (fst (restart_projection true false false false obs))
+    [Ev_claim; Ev_complete] Tk_succeeded /\
+  restart_projection false false false false obs = (Tk_failed, []).
+Proof.
+  intros N P. destruct derive_awaiting_characterization_iff as [_ [_ [A _]]].
+  unfold restart_projection. rewrite (proj2 (A obs) (conj N P)).
+  simpl. repeat split. exists Tk_running. split; [reflexivity|].
+  exists Tk_succeeded. split; reflexivity.
+Qed.
+
+(** The checkpoint is held between claim and successful resume. A crash
+    before resume can requeue it. A crash after the checkpoint has been
+    consumed and without a replacement cannot replay it. *)
+Theorem restart_requeue_witness :
+  step Tk_queued Ev_claim = Out_moves_to Tk_running /\
+  step Tk_running (Ev_wait Rp_not_written) = Out_moves_to Tk_waiting /\
+  step Tk_waiting Ev_resolve = Out_moves_to Tk_ready /\
+  step Tk_ready Ev_claim = Out_moves_to Tk_running /\
+  restart_projection true false false false [Obs_source_lost; Obs_in_outbox] =
+    (Tk_ready, [Obs_source_lost; Obs_in_outbox]) /\
+  step Tk_running Ev_complete = Out_moves_to Tk_succeeded.
+Proof. repeat split; reflexivity. Qed.
+
+
+(** * A wait episode at a fixed execution scope
+
+    [batch] contains all obligations carried by the suspended execution,
+    including earlier arrivals. Each entry has a running source, an
+    unfinished source which recovery can settle, or a durable result.
+    A written receipt and the Owner's acceptance of its notification are
+    two distinct steps. A source lost by the worker or the scheduler is
+    reported only after the unfinished receipt is retained. Cancellation
+    ends the episode. The next wait after a new claim is a new episode.
+
+    Actions of other scopes stutter at this projection: a different turn
+    cannot consume an owned receipt. Store admission and viewer decisions
+    are proved separately above. Fairness below is conditional on readable
+    durable records, eventual receiver service and successful persistence.
+    It does not assume that a failed sweep succeeds on its first attempt. *)
+Module Episode.
+Inductive delivery := Result_written | Unfinished_written.
+Inductive stage :=
+| Working
+| Needs_recovery
+| Buffered (how : delivery)
+| Notified (how : delivery).
+
+Definition stage_obligation s :=
+  match s with
+  | Working | Needs_recovery | Buffered _ => Obs_pending
+  | Notified Result_written => Obs_in_outbox
+  | Notified Unfinished_written => Obs_source_lost
+  end.
+
+Definition order s :=
+  match s with
+  | Working => 0
+  | Needs_recovery => 1
+  | Buffered _ => 2
+  | Notified _ => 3
+  end.
+
+Definition after_crash s :=
+  match s with
+  | Working => Needs_recovery
+  | Needs_recovery | Buffered _ | Notified _ => s
+  end.
+
+Section Many.
+Variable request : Type.
+Variable eqb : request -> request -> bool.
+Hypothesis equal : forall x y, eqb x y = true <-> x = y.
+
+Definition snapshot := option (request -> stage).
+Definition replace (current : request -> stage) (r : request) v q :=
+  if eqb q r then v else current q.
+Definition position (x : snapshot) r :=
+  match x with Some f => order (f r) | None => 3 end.
+Definition state (batch : list request) (x : snapshot) :=
+  match x with
+  | Some f => derive_task Op_queued (derive_awaiting (map (fun r => stage_obligation (f r)) batch))
+  | None => Tk_cancelled
+  end.
+
+Inductive action :=
+| Retain (r : request)
+| End_without_receipt (r : request)
+| Recover (r : request)
+| Notify (r : request)
+| Restart | Cancel | Other.
+
+Inductive tick : snapshot -> action -> snapshot -> Prop :=
+| Retained f r :
+    f r = Working ->
+    tick (Some f) (Retain r) (Some (replace f r (Buffered Result_written)))
+| Ended f r :
+    f r = Working ->
+    tick (Some f) (End_without_receipt r) (Some (replace f r Needs_recovery))
+| Recovered f r :
+    f r = Needs_recovery ->
+    tick (Some f) (Recover r) (Some (replace f r (Buffered Unfinished_written)))
+| Delivered f r how :
+    f r = Buffered how ->
+    tick (Some f) (Notify r) (Some (replace f r (Notified how)))
+| Restarted f :
+    tick (Some f) Restart (Some (fun r => after_crash (f r)))
+| Cancelled f : tick (Some f) Cancel None
+| Stutter s : tick s Other s.
+
+Theorem progress_monotone s a t :
+  tick s a t -> forall q, position s q <= position t q.
+Proof.
+  intros T q. destruct T; cbn [position]; unfold replace;
+    try (destruct (eqb q r) eqn:E;
+         [apply equal in E; subst q; rewrite H; simpl; lia|lia]);
+    try (destruct (f q); simpl; lia); lia.
+Qed.
+
+Definition enabled s a := exists t, tick s a t.
+
+(** Weak fairness in action form: beyond each index an action must be
+    disabled at some index or taken. Other tasks and failed attempts can
+    interleave without a bound. *)
+Definition fair (series : nat -> snapshot) (events : nat -> action) a :=
+  forall i, exists k, i <= k /\ (~ enabled (series k) a \/ events k = a).
+
+Section Eventually.
+Variable x : nat -> snapshot.
+Variable event : nat -> action.
+Hypothesis valid : forall k, tick (x k) (event k) (x (S k)).
+Variable tracked : list request.
+Hypothesis worker : forall r, In r tracked -> fair x event (Retain r).
+Hypothesis recovery : forall r, In r tracked -> fair x event (Recover r).
+Hypothesis notices : forall r, In r tracked -> fair x event (Notify r).
+
+Lemma later r i k : i <= k -> position (x i) r <= position (x k) r.
+Proof.
+  intro L. induction L; [lia|].
+  eapply Nat.le_trans; [eassumption|apply (progress_monotone _ _ _ (valid m) r)].
+Qed.
+
+Lemma leave_level r n a i :
+  fair x event a ->
+  (forall s, position s r = n -> enabled s a) ->
+  (forall s t, tick s a t -> n < position t r) ->
+  n <= position (x i) r -> exists k, i <= k /\ n < position (x k) r.
+Proof.
+  intros F A D N. destruct (F i) as (k & L & [Off | Do]).
+  - exists k. split; [exact L|].
+    pose proof (later r i k L).
+    assert (position (x k) r <> n) by (intro B; apply Off, A, B). lia.
+  - exists (S k). split; [lia|]. eapply D. rewrite <- Do. apply valid.
+Qed.
+
+Theorem each_request_resolves_or_is_cancelled r i (tracked_request : In r tracked) :
+  exists k, i <= k /\ position (x k) r = 3.
+Proof.
+  assert (R : eqb r r = true) by (apply equal; reflexivity).
+  assert (P : exists j, i <= j /\ 0 < position (x j) r).
+  { apply (leave_level r 0 (Retain r) i (worker r tracked_request)).
+    - intros [f|] H; [|discriminate]. simpl in H.
+      destruct (f r) eqn:E; try discriminate. eexists; apply Retained; exact E.
+    - intros s t T. inversion T; subst; simpl; unfold replace; rewrite R; simpl; lia.
+    - lia. }
+  destruct P as (j & J & A).
+  assert (Q : exists k, j <= k /\ 1 < position (x k) r).
+  { apply (leave_level r 1 (Recover r) j (recovery r tracked_request)).
+    - intros [f|] H; [|discriminate]. simpl in H.
+      destruct (f r) eqn:E; try discriminate. eexists; apply Recovered; exact E.
+    - intros s t T. inversion T; subst; simpl; unfold replace; rewrite R; simpl; lia.
+    - lia. }
+  destruct Q as (k & K & B).
+  assert (S : exists l, k <= l /\ 2 < position (x l) r).
+  { apply (leave_level r 2 (Notify r) k (notices r tracked_request)).
+    - intros [f|] H; [|discriminate]. simpl in H.
+      destruct (f r) eqn:E; try discriminate. eexists; eapply Delivered; exact E.
+    - intros s t T. inversion T; subst; simpl; unfold replace; rewrite R; simpl; lia.
+    - lia. }
+  destruct S as (l & L & C). exists l. split; [lia|].
+  destruct (x l) as [f|]; simpl in *; [destruct (f r); simpl in *|]; lia.
+Qed.
+
+Lemma common_arrival batch i :
+  incl batch tracked ->
+  exists k, i <= k /\ forall r, In r batch -> 3 <= position (x k) r.
+Proof.
+  revert i. induction batch as [|r rest IH]; intros i Sub.
+  - exists i. split; [lia|intros q H; contradiction].
+  - destruct (each_request_resolves_or_is_cancelled r i (Sub r (or_introl eq_refl))) as (j & J & R).
+    destruct (IH j (fun v I => Sub v (or_intror I))) as (k & K & Q).
+    exists k. split; [lia|]. intros q [<- | I].
+    + pose proof (later r j k K). lia.
+    + apply Q; exact I.
+Qed.
+
+Theorem waiter_resolves i :
+  state tracked (x i) = Tk_waiting ->
+  exists k, i <= k /\ (state tracked (x k) = Tk_ready \/ state tracked (x k) = Tk_cancelled).
+Proof.
+  intro H. assert (N : tracked <> []) by
+    (intro B; subst tracked; destruct (x i); discriminate).
+  destruct (common_arrival tracked i (incl_refl tracked)) as (k & K & A). exists k. split; [exact K|].
+  destruct (x k) as [f|]; [left|right; reflexivity].
+  cbn [state]. destruct derive_awaiting_characterization_iff as [_ [_ [Arrived _]]].
+  assert (All : derive_awaiting (map (fun r => stage_obligation (f r)) tracked) =
+                Aw_receipts_arrived).
+  { apply Arrived. split.
+    - destruct tracked; [contradiction|discriminate].
+    - intro I. apply in_map_iff in I. destruct I as (r & P & I).
+      specialize (A r I). simpl in A. destruct (f r) as [| |how|[]]; simpl in *; try lia; discriminate. }
+  rewrite All. reflexivity.
+Qed.
+End Eventually.
+
+(** Dropping just notification fairness allows the same safe, durable
+    receipt to remain pending forever. *)
+Theorem undelivered_notice_counterexample r :
+  let x := fun _ : nat => Some (fun _ : request => Buffered Result_written) in
+  let event := fun _ : nat => Other in
+  (forall k, tick (x k) (event k) (x (S k))) /\
+  (forall q, fair x event (Retain q)) /\
+  (forall q, fair x event (Recover q)) /\
+  ~ fair x event (Notify r) /\
+  (forall k, state [r] (x k) = Tk_waiting).
+Proof.
+  intros x event. repeat split.
+  - intro k. constructor.
+  - intros q i. exists i. split; [lia|]. left. intros [t T]. inversion T; subst; discriminate.
+  - intros q i. exists i. split; [lia|]. left. intros [t T]. inversion T; subst; discriminate.
+  - intro F. destruct (F 0) as (k & _ & [Off | Do]); [|discriminate].
+    apply Off. eexists. eapply Delivered. reflexivity.
+Qed.
+End Many.
+End Episode.

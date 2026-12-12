@@ -34,6 +34,19 @@ let awaiting_to_laws = function
   | Receipts_arrived -> Laws.Aw_receipts_arrived
 ;;
 
+type dispatch = Block | Admit | Check_phase
+
+let dispatch awaiting ~gate_resolved =
+  match Laws.dispatch (awaiting_to_laws awaiting) gate_resolved with
+  | Laws.Dispatch_block -> Block
+  | Laws.Dispatch_admit -> Admit
+  | Laws.Dispatch_phase -> Check_phase
+;;
+
+let requeue_on_restart ~checkpoint ~retry ~gate ~input_restart =
+  Laws.requeue_on_restart checkpoint retry gate input_restart
+;;
+
 let awaiting (obligations : Keeper_semantic_execution.receipt_obligation list) =
   List.map obligation_to_laws obligations |> Laws.derive_awaiting |> awaiting_of_laws
 ;;

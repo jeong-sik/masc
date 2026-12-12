@@ -442,6 +442,48 @@ let test_a_restart_queues_a_running_task_that_holds_a_continuation () =
       (Chat.Operation_id.to_string (claim store ~now:7.).operation_id))
 ;;
 
+let test_restart_during_a_two_receipt_turn () =
+  with_store (fun store ->
+    submit store ~now:1. "waiter";
+    let waiter = claim store ~now:2. in
+    let operation_id = waiter.operation_id in
+    let scope = Scope.direct_operation operation_id in
+    let restart now =
+      ignore (Store.settle_running_without_executor store ~cause:Store.After_process_restart ~now
+              |> store_ok)
+    in
+    let check_owners expected =
+      List.iter (fun request_id ->
+        check bool "both entries retain the same owner" true
+          (Option.equal Scope.equal expected (owner_of store request_id))) [awaited; other_request]
+    in
+    ignore (defer_batch store ~now:3. waiter
+              [obligation awaited Execution.Pending; obligation other_request Execution.Pending]
+            |> store_ok);
+    ignore (Store.resolve_receipt store ~now:4. ~request_id:awaited ~resolution:Execution.Source_lost
+            |> store_ok);
+    restart 5.;
+    check_owners (Some scope);
+    check bool "one outstanding receipt still blocks" true
+      ((Store.claim_next store ~now:6. |> store_ok) = None);
+    ignore (Store.resolve_receipt store ~now:7. ~request_id:other_request
+              ~resolution:Execution.Receipt_in_outbox |> store_ok);
+    ignore (claim store ~now:8.);
+    restart 9.;
+    check bool "claimed checkpoint is still available" true (current_task store waiter = Wait.Ready);
+    check_owners (Some scope);
+    ignore (claim store ~now:10.);
+    ignore (Store.resume_direct_checkpoint store ~now:11. ~operation_id
+              ~observed:(Execution.Agent_core (checkpoint ())) |> store_ok);
+    restart 12.;
+    check bool "no replay of the consumed checkpoint" true (current_task store waiter = Wait.Failed);
+    check_owners None;
+    check bool "late delivery cannot restart the task" true
+      ((Store.resolve_receipt store ~now:13. ~request_id:awaited
+          ~resolution:Execution.Receipt_in_outbox |> store_ok) = Store.Receipt_without_owner);
+    check bool "not offered again" true ((Store.claim_next store ~now:14. |> store_ok) = None))
+;;
+
 let test_last_receipt_releases_behind_waiting_input () = with_store (fun store ->
   submit store ~now:1. "waiter";
   let waiter=claim store ~now:2. in
@@ -729,6 +771,8 @@ let () =
             "a restart queues a running task that holds a continuation"
             `Quick
             test_a_restart_queues_a_running_task_that_holds_a_continuation
+        ; test_case "restart before and after consuming a checkpoint" `Quick
+            test_restart_during_a_two_receipt_turn
         ] )
     ; ( "laws"
       , [ test_case

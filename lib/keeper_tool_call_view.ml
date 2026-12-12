@@ -2,7 +2,7 @@
 
 let ( let* ) = Result.bind
 
-type line_range = { start_line : int; end_line : int }
+type line_range = Keeper_file_change_evidence.line_range
 
 type file_target =
   { path : string
@@ -114,7 +114,7 @@ let line_range_of_json json =
   let* end_line = int_opt "end_line" json in
   let* start_line = required "start_line" start_line in
   let* end_line = required "end_line" end_line in
-  Ok { start_line; end_line }
+  Keeper_file_change_evidence.line_range ~start_line ~end_line
 ;;
 
 let file_target_of_json json =
@@ -129,13 +129,13 @@ let file_target_of_json json =
 ;;
 
 let failure_class_of_json json =
-  let* name = string_opt "failure_class" json in
-  match name with
+  match member "failure_class" json with
   | None -> Ok None
-  | Some name ->
+  | Some (`String name) ->
     (match Tool_result.tool_failure_class_of_string name with
      | Some class_ -> Ok (Some (failure_class_of_tool_result class_))
      | None -> Error (Printf.sprintf "failure_class %S is not a failure class" name))
+  | Some _ -> wrong_type "failure_class" "a string"
 ;;
 
 let execution_mode_of_json json =
@@ -301,6 +301,7 @@ let read_page ~config ~keeper_name ~limit =
   | Error (Keeper_tool_call_log.Index_unavailable detail) -> Error (Store_unavailable detail)
   | Ok raw ->
     let entries = List.map Keeper_tool_definition_source.annotate_row raw in
+    let* rows = rows_of_entries entries in
     let status =
       source_status
         ~masc_root:(Workspace.masc_dir config)
@@ -308,7 +309,6 @@ let read_page ~config ~keeper_name ~limit =
         ~now:(Time_compat.now ())
         entries
     in
-    let* rows = rows_of_entries entries in
     Ok { keeper = keeper_name; count = List.length rows; status; rows }
 ;;
 

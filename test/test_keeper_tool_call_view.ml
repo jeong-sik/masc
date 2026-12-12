@@ -144,7 +144,7 @@ let test_the_outcome_follows_disposition_then_wire_outcome () =
     (outcome [ "disposition", `String "halfway" ])
 ;;
 
-let test_an_absent_null_or_blank_optional_key_is_none () =
+let test_optional_fields () =
   let row =
     read
       (`Assoc
@@ -183,6 +183,89 @@ let test_a_row_it_cannot_read_is_refused_naming_the_key () =
   check bool "not an object" true (contains ~sub:"object" (refusal (`String "x")))
 ;;
 
+let test_invalid_failure_class () =
+  List.iter
+    (fun value ->
+      let detail = refusal (`Assoc (base @ [ "failure_class", value ])) in
+      check bool "invalid failure_class" true (contains ~sub:"failure_class" detail))
+    [ `String ""; `String " \t"; `Int 1 ]
+;;
+
+let test_file_range () =
+  let entry start_line end_line =
+    let lines = `Assoc [ "start_line", `Int start_line; "end_line", `Int end_line ] in
+    `Assoc (base @ [ "file_target", `Assoc [ "path", `String "a.ml"; "lines", lines ] ])
+  in
+  check bool "zero line" true (contains ~sub:"start_line" (refusal (entry 0 1)));
+  check bool "reversed range" true (contains ~sub:"end_line" (refusal (entry 9 3)));
+  match (read (entry 1 1)).file_target with
+  | Some { lines = Some { start_line = 1; end_line = 1 }; _ } -> ()
+  | Some _ | None -> fail "the first line is a valid inclusive range"
+;;
+
+let test_indexed_reads () =
+  let module Log = Masc.Keeper_tool_call_log in
+  Eio_main.run @@ fun env ->
+  let previous_fs = Fs_compat.get_fs_opt () in
+  let base_path = Masc_test_deps.setup_test_workspace () in
+  Fun.protect
+    ~finally:(fun () ->
+      Option.iter
+        (fun ledger_dir -> Keeper_tool_call_index.forget_for_ledger ~ledger_dir)
+        (Log.store_dir ());
+      Log.reset_for_testing ();
+      (match previous_fs with
+       | Some fs -> Fs_compat.set_fs fs
+       | None -> Fs_compat.clear_fs ());
+      Masc_test_deps.cleanup_test_workspace base_path)
+    (fun () ->
+      Fs_compat.set_fs (Eio.Stdenv.fs env);
+      let config = Masc.Workspace.default_config base_path in
+      let keeper_name = "alpha" in
+      Log.init ~base_path ();
+      let path =
+        match Log.current_log_path () with
+        | Some path -> path
+        | None -> fail "no tool call ledger"
+      in
+      Fs_compat.mkdir_p (Filename.dirname path);
+      let append id fields =
+        let row = ("keeper", `String keeper_name) :: ("execution_id", `String id) :: base in
+        let line = Yojson.Safe.to_string (`Assoc (row @ fields)) in
+        Test_file_fixture.append_bytes path (line ^ "\n")
+      in
+      append "199" [];
+      append "bad" [ "failure_class", `String " " ];
+      let lookup execution_ids =
+        View.read_by_execution_ids ~config ~keeper_name ~execution_ids
+      in
+      (match lookup [] with
+       | Ok [] -> ()
+       | Ok _ -> fail "an empty lookup returned calls"
+       | Error error -> fail (View.error_message error));
+      let ids = List.init 200 string_of_int in
+      (match lookup ids with
+       | Ok [ row ] -> check (option string) "last requested ID" (Some "199") row.execution_id
+       | Ok _ -> fail "expected just the matching call"
+       | Error error -> fail (View.error_message error));
+      List.iter
+        (fun ids ->
+          match lookup ids with
+          | Error (View.Invalid_request _) -> ()
+          | Error (View.Store_unavailable detail | View.Row_unreadable detail) -> fail detail
+          | Ok _ -> fail "invalid execution IDs were accepted")
+        [ "200" :: ids; [ "199"; "199" ]; [ " " ] ];
+      let expect_bad_row = function
+        | Error (View.Row_unreadable detail) ->
+          check bool "identifies the row" true (contains ~sub:"execution_id bad" detail);
+          check bool "identifies the field" true (contains ~sub:"failure_class" detail)
+        | Error (View.Store_unavailable detail | View.Invalid_request detail) -> fail detail
+        | Ok _ -> fail "invalid call was accepted or skipped"
+      in
+      expect_bad_row (lookup [ "199"; "bad" ]);
+      expect_bad_row (View.read_page ~config ~keeper_name ~limit:2))
+;;
+
 let () =
   run
     "keeper_tool_call_view"
@@ -193,10 +276,15 @@ let () =
             test_a_failed_row_carries_its_class
         ; test_case "the outcome follows the disposition, then the wire outcome" `Quick
             test_the_outcome_follows_disposition_then_wire_outcome
-        ; test_case "an absent, null or blank optional key is none" `Quick
-            test_an_absent_null_or_blank_optional_key_is_none
+        ; test_case "absent or null fields and blank optional text" `Quick
+            test_optional_fields
         ; test_case "refuses a row it cannot read, naming the key" `Quick
             test_a_row_it_cannot_read_is_refused_naming_the_key
+        ; test_case "refuses blank or non-string failure classes" `Quick
+            test_invalid_failure_class
+        ; test_case "file ranges are one-based and inclusive" `Quick test_file_range
         ] )
+    ; ( "indexed reads"
+      , [ test_case "enforces ID limits and rejects unreadable rows" `Quick test_indexed_reads ] )
     ]
 ;;

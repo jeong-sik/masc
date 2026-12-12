@@ -3724,6 +3724,25 @@ let test_pillar1_keeper_config_and_settings_lr () =
     let m_leak_cancel, _ = step m_leak_guarded (mk_key Keymap.Input.Escape) in
     Alcotest.(check bool) (label ^ ": Esc cancels active editing_field_key")
       false (Config_store.is_editing_field m_leak_cancel.config);
+    (* Remove any cached schema so an unnecessary refetch cannot be hidden
+       by a cache hit when Settings already targets the selected Keeper. *)
+    let close_settings (m : Model.t) =
+      let m = { m with config = { m.config with schema = Observed.absent } } in
+      let closed, cmds = step m (mk_key Keymap.Input.Escape) in
+      let target = Wire_config.Target_keeper "alpha" in
+      Alcotest.(check bool) (label ^ " returns to the selected Keeper") true
+        (Option.is_none closed.nav.overlay && Option.is_none closed.nav.return_overlay
+         && Config_store.equal_config_target closed.config.target target);
+      Cmd.flatten cmds
+      |> List.filter_map (function
+        | Cmd.Http_get { epoch; req = Cmd.Get_config_schema requested } ->
+            Some (Epoch.equal epoch closed.epoch && Config_store.equal_config_target requested target)
+        | _ -> None)
+    in
+    Alcotest.(check (list bool)) (label ^ " keeps the current schema request unchanged")
+      [] (close_settings m_set);
+    Alcotest.(check (list bool)) (label ^ " requests the restored Keeper schema in this epoch")
+      [true] (close_settings m_leak_cancel);
     let m_leak_pal, _ = step m_leak_cancel (char_key ~ctrl:true "k") in
     Alcotest.(check bool) (label ^ ": Ctrl+K after Esc opens Palette cleanly")
       true (Option.equal Nav.equal_overlay m_leak_pal.nav.overlay (Some Nav.Palette));

@@ -348,6 +348,45 @@ let test_strict_reader_rejects_torn_tail () =
   | Error error ->
     Alcotest.failf "completed fixture stayed unreadable: %s" (A.read_error_to_string error)
 
+let test_store_read_errors_rechecks_bytes_and_tail () =
+  with_temp_base "keeper-attention-validation" @@ fun base_path ->
+  let keeper_name = "present" in
+  let names = [ "missing"; keeper_name; "another"; keeper_name ] in
+  let line =
+    A.event_to_json (A.Recorded (item ~keeper_name ())) |> Yojson.Safe.to_string
+  in
+  let path = A.attention_path ~base_path ~keeper_name in
+  let check_scan label =
+    let expected =
+      List.map (fun name -> name, A.store_read_error ~base_path ~keeper_name:name) names
+    in
+    Alcotest.(check (list (pair string (option string)))) label expected
+      (A.store_read_errors ~base_path names)
+  in
+  let complete = line ^ "\n" in
+  write_file path complete;
+  check_scan "first read";
+  check_scan "same contents";
+  write_file path (complete ^ line);
+  check_scan "valid prefix followed by an incomplete tail";
+  write_file path complete;
+  check_scan "restored";
+  let damaged = Bytes.of_string complete in
+  Bytes.set damaged 0 '!';
+  write_file path (Bytes.to_string damaged);
+  check_scan "same length with a malformed row";
+  check_scan "failure remains visible";
+  write_file path (Bytes.to_string damaged ^ line);
+  check_scan "malformed row precedes tail error";
+  write_file path (complete ^ complete);
+  check_scan "repaired and appended";
+  Sys.remove path;
+  Unix.mkdir path 0o700;
+  check_scan "replaced by directory";
+  Unix.rmdir path;
+  check_scan "removed"
+;;
+
 let test_discord_channel_and_thread_conversation_ids_stay_distinct () =
   let channel =
     conversation ~surface:(discord_surface "chan-1") "discord:guild-1:chan-1"
@@ -491,6 +530,8 @@ let () =
             test_record_dedup_window_bounded;
           Alcotest.test_case "large row dedupes and is recent" `Quick
             test_large_row_dedupes_and_is_recent;
+          Alcotest.test_case "inventory rechecks store contents and incomplete tails" `Quick
+            test_store_read_errors_rechecks_bytes_and_tail;
           Alcotest.test_case "strict reader rejects torn final row" `Quick
             test_strict_reader_rejects_torn_tail;
           Alcotest.test_case "Discord channel/thread lanes are distinct" `Quick

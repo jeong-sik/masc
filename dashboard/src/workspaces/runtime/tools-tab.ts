@@ -12,6 +12,8 @@
  */
 
 import { html } from '../../lib/html'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
+import { readFailureMessage } from '../../lib/read-failure'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
   Suspense,
@@ -612,6 +614,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const [oauthProviders, setOauthProviders] = useState<readonly KeeperOAuthProviderRow[] | null>(null)
   const [oauthCallbackUrl, setOauthCallbackUrl] = useState<string | null>(null)
   const [oauthLoading, setOauthLoading] = useState(false)
+  const [oauthReadError, setOauthReadError] = useState<string | null>(null)
   const [activeOAuthFlow, setActiveOAuthFlow] = useState<ActiveKeeperOAuthFlow | null>(null)
   const [clientDrawer, setClientDrawer] = useState<OAuthClientDraft | null>(null)
   const [clientBusy, setClientBusy] = useState(false)
@@ -659,6 +662,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       setOauthCallbackUrl(null)
       // Clear the cancelled read before loadKeeperOAuth starts the next one.
       setOauthLoading(false)
+      setOauthReadError(null)
       setBanner(null)
     }
     setOauthKeeperInput({ value: name, editing: editing && !sameSelection })
@@ -878,7 +882,9 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
           // Primary canonical roster endpoint: GET /api/v1/gate/keepers
           if (canReadMember) {
-            const gateRes = await apiGet<{ readonly keepers?: readonly { readonly name?: string }[] }>('/api/v1/gate/keepers')
+            const gateRes = await apiGet<{ readonly keepers?: readonly { readonly name?: string }[] }>(
+              '/api/v1/gate/keepers', { timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+            )
             if (cancelled) return
             if (gateRes.ok && Array.isArray(gateRes.value.keepers)) {
               for (const k of gateRes.value.keepers) addName(k?.name)
@@ -930,17 +936,18 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       readonly callback?: { readonly url?: string }
     }>(
       `/api/v1/keepers/oauth/attached-tools?keeper=${encodeURIComponent(target.keeper)}`,
-      { signal: request.signal },
+      { signal: request.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
     )
     if (request.signal.aborted || !isCurrentOAuthTarget(target)) return
     setOauthLoading(false)
     oauthFocus.capture()
     if (res.ok) {
+      setOauthReadError(null)
       setOauthProviders(res.value.providers ?? [])
       setOauthCallbackUrl(typeof res.value.callback?.url === 'string' ? res.value.callback.url : null)
     } else {
       setOauthProviders(null)
-      setBanner({ kind: 'err', text: `OAuth 도구 조회 실패: ${res.error.message}` })
+      setOauthReadError(readFailureMessage(res.error))
     }
   }
 
@@ -949,7 +956,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     : !oauthKeeper || oauthKeeperInput.editing
       ? 'Keeper를 선택하거나 이름을 입력한 뒤 조회하세요.'
       : oauthProviders === null
-        ? 'OAuth 제공자를 불러오지 못했습니다. 다시 조회하세요.'
+        ? oauthReadError ?? 'OAuth 제공자를 불러오지 못했습니다. 다시 조회하세요.'
         : '연결 가능한 OAuth 제공자가 없습니다.'
 
   const activeSeries = !canReadMember
@@ -1577,7 +1584,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
           <form
             onSubmit=${(e: SyntheticEvent) => {
               e.preventDefault()
-              if (!oauthKeeper || clientBusy) return
+              if (!oauthKeeper || clientBusy || oauthLoading) return
               focusPickerOnMount.current = oauthKeeperInput.editing && keeperOptions.length > 0
               setOAuthKeeper(oauthKeeper)
               setKeeperRoster(current => current.epoch === epoch
@@ -1621,7 +1628,8 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                     style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                   />
                 `}
-            <button type="submit" className="btn-primary" disabled=${clientBusy || oauthLoading || !oauthKeeper}>조회</button>
+            <button type="submit" className="btn-primary" disabled=${clientBusy || !oauthKeeper}
+              aria-disabled=${oauthLoading || undefined} aria-busy=${oauthLoading}>조회</button>
             ${oauthKeeperInput.editing && keeperOptions.length > 0 && html`
               <button type="button" className="btn-ghost" disabled=${clientBusy} onClick=${() => {
                 focusPickerOnMount.current = true
@@ -1695,7 +1703,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
           `}
 
           ${!oauthProviders?.length
-            ? html`<div className="dtable-absent">${oauthListMessage}</div>`
+            ? html`<div className="dtable-absent" role=${oauthReadError && !oauthLoading ? 'alert' : 'status'}>${oauthListMessage}</div>`
             : html`
               <${OAuthServiceList}
                 key=${oauthKeeper}

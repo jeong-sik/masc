@@ -3670,6 +3670,7 @@ export function fetchKeeperOAuthAttachedToolsApi(
     `/api/v1/keepers/oauth/attached-tools?keeper=${encodeURIComponent(keeper)}`,
     {
       signal,
+      timeoutMs: DEFAULT_GET_TIMEOUT_MS,
       decode: (raw) => {
         const callback = isRecord(raw) && isRecord(raw.callback) ? raw.callback : null
         return {

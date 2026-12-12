@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { html } from '../../lib/html'
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -201,12 +202,15 @@ function keeperField(key: string, type: string, value: unknown, table = 'keeper'
 
 describe('Keeper connections', () => {
   beforeEach(() => {
+    resourceCache.clearAll()
     resetAuthStateForTests()
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-keeper-admin' })
   })
 
   afterEach(() => {
     cleanup()
+    resourceCache.clearAll()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
     resetAuthStateForTests()
   })
@@ -222,6 +226,54 @@ describe('Keeper connections', () => {
     })
     return renderAlpha().view
   }
+
+  it('retries each stalled Config read independently without replacing a draft or moving focus outside the card', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const hits: string[] = []
+    const writes: string[] = []
+    const stalled = new Set<string>()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), 'http://localhost').pathname
+      if (init?.method !== 'GET') writes.push(path)
+      const source = path.split('/').at(-1)!
+      if (!['schema', 'scheduled-automation', 'attached-tools'].includes(source)) return json({})
+      hits.push(source)
+      if (!stalled.has(source)) {
+        stalled.add(source)
+        return new Response(new ReadableStream({
+          start(controller) {
+            init!.signal!.addEventListener('abort', () => controller.error(new DOMException('Aborted', 'AbortError')))
+          },
+        }), { headers: { 'content-type': 'application/json' } })
+      }
+      if (source === 'schema') return envelope(CONTEXT_AND_RUNTIME_SCHEMA)
+      if (source === 'attached-tools') return json({ providers: [github] })
+      return json({ status: 'ok', requests: [], request_count: 0 })
+    })
+    const { view } = renderAlpha()
+    await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS) })
+    for (const name of ['Keeper 설정 (TOML)', '이 Keeper의 예약', 'OAuth 연결 계정 및 도구']) {
+      const card = within(view.getByRole('region', { name }))
+      expect(card.getByRole('alert').textContent).toContain('응답 시간')
+    }
+    const retry = async (name: string) => {
+      const button = view.getByRole('button', { name })
+      button.focus()
+      fireEvent.click(button)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    }
+    await retry('스키마 새로고침')
+    const editor = view.getByLabelText('keeper.max_context_override') as HTMLInputElement
+    fireEvent.input(editor, { target: { value: '8192' } })
+    await retry('예약 새로고침')
+    await retry('연결 다시 읽기')
+    expect(hits.slice(3)).toEqual(['schema', 'scheduled-automation', 'attached-tools'])
+    expect(document.activeElement).toBe(view.getByRole('heading', { name: 'OAuth 연결' }))
+    expect(view.queryByRole('button', { name: '연결 다시 읽기' })).toBeNull()
+    expect(view.getByLabelText('keeper.max_context_override')).toBe(editor)
+    expect(editor.value).toBe('8192')
+    expect(writes).toEqual([])
+  })
 
   it('locks secret edits and duplicate actions while saving, keeping the draft after rejection', async () => {
     const writes: string[] = []

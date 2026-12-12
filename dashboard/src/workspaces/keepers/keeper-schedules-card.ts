@@ -11,6 +11,7 @@
  */
 
 import { html } from '../../lib/html'
+import { readFailureMessage } from '../../lib/read-failure'
 import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { useEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
@@ -178,9 +179,9 @@ function ScheduleList({ page, canWrite, onOpen }: {
       return html`<div className="kp-empty" role="status">예약을 읽는 중…</div>`
     case 'absent':
     case 'unreported':
-      return html`<div className="kp-empty" role="status">${page.reason ?? '예약을 읽는 중…'}</div>`
+      return html`<div className="kp-empty" role="status">${page.reason || '예약 정보를 받지 못했습니다.'}</div>`
     case 'failed':
-      return html`<div className="ap-error" role="alert">예약 조회 실패: ${page.error.message}</div>`
+      return html`<div className="ap-error" role="alert">예약 조회 실패: ${readFailureMessage(page.error)}</div>`
     case 'value': {
       const projection = page.data
       if (projection.state === 'unavailable') {
@@ -188,7 +189,7 @@ function ScheduleList({ page, canWrite, onOpen }: {
       }
       const kept = page.refreshError && html`
         <div className="kp-notice" role="status" data-testid="keeper-schedules-kept">
-          ${RETAINED_VALUE_NOTE}: ${page.refreshError.message}
+          ${RETAINED_VALUE_NOTE}: ${readFailureMessage(page.refreshError)}
         </div>
       `
       if (projection.rows.length === 0) {

@@ -22,6 +22,10 @@ import {
   viewProvenance,
 } from '../core/observer'
 import { resourceCache } from '../core/resource-cache'
+import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
+import { schedulePagePath } from '../workspaces/work/schedule-observation'
+import { loadSchedulePage } from '../workspaces/work/schedule-read'
+import { readSchedulesFeed } from './notifications/feed'
 import { resetTimeWindowForTests, timeWindow } from '../core/time-window'
 import { apiGet, apiMutate } from '../core/transport'
 import { initUserPrefs, resetUserPrefs } from '../lib/user-prefs'
@@ -976,6 +980,35 @@ describe('Proposal A+ Shell components', () => {
     })
 
     afterEach(() => vi.unstubAllGlobals())
+
+    it('releases the shared active page across quick peek, notifications and Work before a retry', async () => {
+      vi.useFakeTimers()
+      try {
+        const page = schedulePagePath(true, '')
+        const calls: AbortSignal[] = []
+        vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input)
+          if (!url.includes(page)) return hitlJson(Object.entries(EMPTY_HITL).find(([path]) => url.includes(path))?.[1] ?? {})
+          calls.push(init!.signal!)
+          if (calls.length > 1) return hitlJson(EMPTY_ACTIVE_SCHEDULES)
+          return new Promise<Response>((_, reject) => {
+            init!.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+          })
+        })
+        await act(async () => { render(h(QueueContextOverlayBody, {}), { container }) })
+        const feed = readSchedulesFeed('manual')
+        const work = loadSchedulePage(page, 'manual')
+        await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS) })
+        expect(calls).toHaveLength(1)
+        expect(calls[0]?.aborted).toBe(true)
+        expect(await feed).toBeNull()
+        expect(await work).toMatchObject({ kind: 'failed', error: { kind: 'timeout' } })
+        expect(await loadSchedulePage(page, 'manual')).toMatchObject({ kind: 'value', data: { state: 'available' } })
+        expect(calls).toHaveLength(2)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
 
     it('reports a missing schedule array as unavailable', async () => {
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {

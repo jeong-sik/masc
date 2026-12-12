@@ -13,6 +13,8 @@ import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } f
 import { extractObserverTopics, subscribeObserverFrames } from '../core/observer'
 import { formatObserved, resourceCache } from '../core/resource-cache'
 import { apiGet } from '../core/transport'
+import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
+import { readFailureMessage } from '../lib/read-failure'
 import { formatTimestampKo } from '../lib/format-time'
 import { navigate } from '../routes/router'
 import {
@@ -221,7 +223,7 @@ export function QueueContextOverlayBody(): ReactElement {
     }))
     const res = await apiGet<QuickPeekSchedulesResult>(
       '/api/v1/dashboard/scheduled-automation?active_only=true',
-      { signal: ctrl.signal, decode: decodeQuickPeekSchedules },
+      { signal: ctrl.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, decode: decodeQuickPeekSchedules },
     )
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(targetEpoch)) return
     if (!res.ok) {
@@ -230,7 +232,7 @@ export function QueueContextOverlayBody(): ReactElement {
         epoch: targetEpoch,
         sample: cur.epoch === targetEpoch ? cur.sample : null,
         loading: false,
-        error: res.error.message,
+        error: readFailureMessage(res.error),
       }))
       return
     }

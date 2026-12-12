@@ -13,4 +13,5 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "keeper_turn_log_laws.ml"
-  replacement named_below split_at.
+  replacement named_below split_at
+  advance schedule empty_file.

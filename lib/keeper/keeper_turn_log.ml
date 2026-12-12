@@ -192,25 +192,32 @@ type order_error =
       }
   | Own_after_reset of { opened : int }
 
+module Laws = Keeper_turn_log_laws
+
 let step position ~offset line =
-  match position, line with
-  | Nothing_written, Log_started _ -> Ok Between_turns
-  | Nothing_written, (Opened _ | Closed _ | Reset _) -> Error Not_started
-  | (Between_turns | Turn_open _), Log_started _ -> Error Started_twice
-  | Between_turns, Opened _ -> Ok (Turn_open { opened = offset; reset_since = false })
-  | Turn_open { opened; reset_since = (_ : bool) }, Opened _ ->
-    Error (Opened_while_open { opened })
-  | Between_turns, Closed _ -> Error Closed_without_open
-  | Turn_open { opened; reset_since }, Closed { turn; own; _ } ->
-    if not (Int.equal turn opened)
-    then Error (Closed_another_turn { opened; closed = turn })
-    else (
-      match reset_since, own with
-      | true, _ :: _ -> Error (Own_after_reset { opened })
-      | true, [] | false, ([] | _ :: _) -> Ok Between_turns)
-  | Between_turns, Reset _ -> Ok Between_turns
-  | Turn_open { opened; reset_since = (_ : bool) }, Reset _ ->
-    Ok (Turn_open { opened; reset_since = true })
+  let phase =
+    match position with
+    | Nothing_written -> Laws.Blank
+    | Between_turns -> Between
+    | Turn_open { opened; reset_since } -> In_turn (opened, reset_since)
+  in
+  let row =
+    match line with
+    | Log_started _ -> Laws.Start
+    | Opened _ -> Admission offset
+    | Closed { turn; own; _ } -> End_turn (turn, not (List.is_empty own))
+    | Reset _ -> Reset
+  in
+  match Laws.advance phase row with
+  | Inl Blank -> Ok Nothing_written
+  | Inl Between -> Ok Between_turns
+  | Inl (In_turn (opened, reset_since)) -> Ok (Turn_open { opened; reset_since })
+  | Inr Missing_start -> Error Not_started
+  | Inr Duplicate_start -> Error Started_twice
+  | Inr (Duplicate_open opened) -> Error (Opened_while_open { opened })
+  | Inr Missing_open -> Error Closed_without_open
+  | Inr (Wrong_turn (opened, closed)) -> Error (Closed_another_turn { opened; closed })
+  | Inr (Claim_after_reset opened) -> Error (Own_after_reset { opened })
 ;;
 
 let order_error_to_string = function

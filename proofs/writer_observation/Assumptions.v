@@ -29,3 +29,5 @@ Print Assumptions same_line_and_end.
 Print Assumptions history_requires_both.
 Print Assumptions history_coverage.
 Print Assumptions journal_witnesses.
+Print Assumptions folding_cannot_hide_loss.
+Print Assumptions fold_over_hole.

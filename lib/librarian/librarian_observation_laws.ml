@@ -253,3 +253,10 @@ let exact_tail equal end_pos expected = function
 
 let with_history a valid =
   if a.incomplete then a else if valid then a else warn Journal_mismatch
+
+(** val may_fold :
+    ('a1 -> int) -> int -> int -> 'a1 list -> bool -> bool -> bool **)
+
+let may_fold number through frontier prefix counts_ok retained_damage =
+  (||) retained_damage
+    ((&&) counts_ok (covers number through frontier prefix))

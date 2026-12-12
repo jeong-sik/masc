@@ -252,6 +252,34 @@ let test_memory_diff_through_compaction () =
     (complete compacted);
   Out_channel.with_open_bin archive_path (fun oc -> output_string oc archived);
   let c = List.find (fun (c : Masc.Librarian_memory_change.t) -> c.at = 205.) (read ()).changes in
+  let cannot_rewrite archive_path observed =
+    let bytes () = In_channel.with_open_bin archive_path In_channel.input_all in
+    let original = bytes () in
+    (match Archive.write_history ~archive_path observed with
+     | Ok () -> fail "checkpoint would erase evidence of a gap"
+     | Error _ -> ());
+    check bool "no archive replacement" true (String.equal original (bytes ()))
+  in
+  let lose_first_evidence extra =
+    Out_channel.with_open_bin archive_path (fun oc ->
+      output_string oc archived; output_string oc extra; output_char oc '\n');
+    let damaged = read () in
+    check int "an unresolved row" 1 damaged.unreadable;
+    (match Archive.write_history ~archive_path damaged with
+     | Ok () -> ()
+     | Error detail -> fail detail);
+    let bytes = In_channel.with_open_bin archive_path In_channel.input_all in
+    let next = String.index bytes '\n' + 1 in
+    Out_channel.with_open_bin archive_path (fun oc ->
+      output_substring oc bytes next (String.length bytes - next));
+    check int "last visible damage was removed" 0 (read ()).unreadable;
+    check bool "footer still records damage" false (complete compacted);
+    cannot_rewrite archive_path (read ());
+    Out_channel.with_open_bin archive_path (fun oc -> output_string oc archived)
+  in
+  lose_first_evidence "malformed";
+  lose_first_evidence (Yojson.Safe.to_string
+    (Masc.Librarian_memory_change.to_json { c with revision = c.revision + 1 }));
   let old, removal = List.hd c.removed in
   let c2 = { c with seq = c.seq + 1; revision = c.revision + 1; at = c.at } in
   let repeated = { (read ()) with unsequenced = []; changes = [c; c2] } in
@@ -357,6 +385,10 @@ let test_memory_diff_through_compaction () =
   Out_channel.with_open_bin large_archive (fun channel ->
     output_substring channel saved first_break (String.length saved - first_break));
   check bool "a missing folded removal cannot be certified" false (latest large).continuous;
+  cannot_rewrite large_archive (again ());
+  check bool "a new scan still reports missing evidence" false (latest large).continuous;
+  let gap = List.filter (fun (c : Masc.Librarian_memory_change.t) -> c.seq <> 2) trace in
+  cannot_rewrite large_archive { clean_history with changes = gap; unsequenced = [] };
   Sys.remove large;
   save kept;
   check bool "checkpointing an already folded history is idempotent" true

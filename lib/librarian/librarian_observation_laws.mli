@@ -42,3 +42,5 @@ val exact_tail :
   ('a1 -> 'a1 -> bool) -> int -> 'a1 -> (int * 'a1) option -> bool
 
 val with_history : 'a1 assessment -> bool -> 'a1 assessment
+
+val may_fold : ('a1 -> int) -> int -> int -> 'a1 list -> bool -> bool -> bool

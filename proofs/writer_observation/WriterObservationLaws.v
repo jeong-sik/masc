@@ -405,3 +405,38 @@ Theorem journal_witnesses :
   exact_tail Nat.eqb 70 5 (Some (69,5)) = false /\
   exact_tail Nat.eqb 70 5 None = false.
 Proof. repeat split. Qed.
+
+(** Publishing a new footer must not repair a gap by summarizing
+    across it. If corruption is already durably retained, an absence
+    claim is still impossible after checkpointing. *)
+Definition may_fold {A} (number : A -> nat) (through frontier : nat)
+    (prefix : list A) (counts_ok retained_damage : bool) :=
+  retained_damage || (counts_ok && covers number through frontier prefix).
+
+Lemma covers_parts {A} (number : A -> nat) front back through frontier last :
+  covers number through frontier front = true ->
+  covers number through last (front ++ back) = covers number frontier last back.
+Proof.
+  revert through. induction front as [|r rest IH]; intro t; cbn.
+  - rewrite Nat.eqb_eq. now intros ->.
+  - destruct (number r); [discriminate|]. destruct (Nat.eqb t n); [apply IH|discriminate].
+Qed.
+
+Theorem folding_cannot_hide_loss {A} (number : A -> nat) front back through
+    frontier last counts_ok retained :
+  may_fold number through frontier front counts_ok retained = true ->
+  retained = false ->
+  covers number frontier last back = true ->
+  counts_ok = true /\ covers number through last (front ++ back) = true.
+Proof.
+  intros F R B. unfold may_fold in F. rewrite R in F. cbn in F.
+  apply andb_true_iff in F as [C F]. split; [auto|].
+  now rewrite (covers_parts number front back through frontier last F).
+Qed.
+
+Theorem fold_over_hole :
+  may_fold (fun n => n) 0 3 [1;3] true false = false /\
+  may_fold (fun n => n) 0 3 [1;2;3] false false = false /\
+  may_fold (fun n => n) 0 3 [1;2;3] true false = true /\
+  may_fold (fun n => n) 0 3 [1;3] true true = true.
+Proof. repeat split. Qed.

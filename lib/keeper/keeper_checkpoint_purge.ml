@@ -3,6 +3,8 @@
    [Keeper_transcript_unit.partition] so a tool cycle is one indivisible item
    from the first line to the last. *)
 
+module Laws = Keeper_turn_log_laws
+
 type config =
   { keep_recent_messages : int
   ; strip_thinking : bool
@@ -151,7 +153,7 @@ let strip_reasoning_keeping_the_message message =
    things hang on that one answer and have to agree: [purge_messages] lifts
    the turn-log rule, and [turn_log_line] asks for the [Reset] line that names
    all the head holds before the change. *)
-let shrinks_the_head ~dropped_at_break = dropped_at_break > 0
+let shrinks_the_head ~dropped_at_break = Laws.recovering dropped_at_break
 ;;
 
 let purge_messages ~config ~named messages =
@@ -207,20 +209,17 @@ let purge_messages ~config ~named messages =
                 | Some _ -> ())
              | Runtime_model_input_tail_window.Pinned -> ())
           labelled;
-        let kept_message = Array.make (List.length retained) false in
-        (* A message the turn log has not named is read from this head by the
-           next unit, so it goes out as it is. A purge that shrinks the head
-           gets the [Reset] line that names all the head holds, before the
-           change ([turn_log_line], [Keeper_turn_log_reset.run]). The rule is
-           lifted on that same answer, so a purge with no such line never
-           rewrites what no line has named. *)
-        (match named with
-         | Keeper_turn_log_writer.Named_below below
-           when not (shrinks_the_head ~dropped_at_break) ->
-           for index = below to List.length retained - 1 do
-             kept_message.(index) <- true
-           done
-         | Keeper_turn_log_writer.Named_below _ | Keeper_turn_log_writer.No_log -> ());
+        (* A turn-log boundary protects the suffix byte for byte.
+           A structural recovery instead requires the reset line that
+           covers the whole previous head before installation. *)
+        let rewrite_below =
+          let mark =
+            match named with
+            | Keeper_turn_log_writer.Named_below n -> Some n
+            | No_log -> None
+          in
+          Laws.rewrite_below (List.length retained) dropped_at_break mark
+        in
         let items =
           let flat_index = ref (-1) in
           List.map
@@ -245,7 +244,7 @@ let purge_messages ~config ~named messages =
         let reasoning_blocks_stripped = ref 0 in
         let tool_results_cleared = ref 0 in
         let rewrite ~in_cycle index message =
-          if kept_message.(index)
+          if index >= rewrite_below
           then message
           else (
             let message =
@@ -315,7 +314,7 @@ let purge
   match purge_messages ~config ~named ckpt.messages with
   | Error error -> Error error
   | Ok (messages, report) ->
-    if report.messages_dropped_at_structural_break = 0 then
+    if not (shrinks_the_head ~dropped_at_break:report.messages_dropped_at_structural_break) then
       Ok ({ ckpt with Agent_core.Checkpoint.messages }, report)
     else
       Result.map_error

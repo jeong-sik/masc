@@ -119,6 +119,7 @@ val purge_messages
 (** Pure message-list transform behind {!purge}. [named] is how far the
     keeper's turn log has named the head when the result is installed:
     messages past that mark stay byte-exact when no break is dropped.
+    A boundary outside the history protects the entire history in that case.
     Exposed for tests. *)
 
 val purge

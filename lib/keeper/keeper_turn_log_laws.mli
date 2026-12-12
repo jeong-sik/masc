@@ -76,3 +76,22 @@ val collect :
 val slices :
   ('a1 -> int) -> ('a1 -> int -> int -> 'a2) -> 'a1 list -> int -> int -> 'a2
   list
+
+type 'job requirement =
+| Unchanged
+| Remove of 'job
+| Shrink of 'job
+
+type ('plan, 'job) directive =
+| Recheck
+| Seal of 'plan * 'job
+| Write_line of 'plan * 'job
+| Install of 'plan
+
+val prepare_change : bool -> 'a1 -> 'a2 requirement -> ('a1, 'a2) directive
+
+val sealed : 'a1 -> 'a2 -> bool -> ('a1, 'a2) directive
+
+val recovering : int -> bool
+
+val rewrite_below : int -> int -> int option -> int

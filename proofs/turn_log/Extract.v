@@ -19,4 +19,5 @@ Extraction Language OCaml.
 Extraction "keeper_turn_log_laws.ml"
   replacement named_below split_at
   advance schedule empty_file
-  count predecessor slices.
+  count predecessor slices
+  prepare_change sealed recovering rewrite_below.

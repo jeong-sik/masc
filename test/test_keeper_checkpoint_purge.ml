@@ -805,6 +805,12 @@ let test_a_purge_rewrites_only_what_the_turn_log_named () =
   let at_the_start, _ = purge (Writer.Named_below 0) in
   Alcotest.(check (list string)) "a mark at the head's start keeps every message"
     (shown messages) (shown at_the_start);
+  List.iter
+    (fun below ->
+       let unchanged, _ = purge (Writer.Named_below below) in
+       Alcotest.(check (list string)) "an impossible boundary authorizes no rewrite"
+         (shown messages) (shown unchanged))
+    [ List.length messages + 1; -1 ];
   let _, without_a_log = purge Writer.No_log in
   Alcotest.(check (pair int int)) "with no turn log both turns are purged" (2, 2)
     (without_a_log.reasoning_blocks_stripped, without_a_log.tool_results_cleared)

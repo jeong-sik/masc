@@ -468,7 +468,9 @@ val execution_store
 module Advanced : sig
   (** Run-local failover. [next_provider] must authorize the fixed messages
       and tool catalog for the alternate binding, including replay and data
-      policy. [select_provider] retains the successful binding for
+      policy. [on_model_retry_attempt] runs once after the alternate attempt
+      opens and before provider I/O, even if the request later fails.
+      [select_provider] retains the successful binding for
       [active_provider] to return for subsequent rounds of this execution. *)
   type model_retry_failover =
     { active_provider : unit -> Llm_provider.Provider_config.t option
@@ -551,6 +553,7 @@ module Advanced : sig
     -> ?input_metadata:Types.metadata
     -> ?allow_model_retry:(turn:int -> bool)
     -> ?model_retry_failover:model_retry_failover
+    -> ?on_model_retry_attempt:(unit -> unit)
     -> api_strategy:api_strategy
     -> on_tool_boundary:(tool_boundary -> boundary_decision)
     -> t
@@ -567,6 +570,7 @@ module Advanced : sig
     -> ?input_metadata:Types.metadata
     -> ?allow_model_retry:(turn:int -> bool)
     -> ?model_retry_failover:model_retry_failover
+    -> ?on_model_retry_attempt:(unit -> unit)
     -> api_strategy:api_strategy
     -> on_tool_boundary:(tool_boundary -> boundary_decision)
     -> t

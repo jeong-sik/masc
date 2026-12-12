@@ -84,6 +84,7 @@ val run_turn
        (** Called after an eligible stream failure. The host must verify the
            saved tool boundary, live ownership and provider retry policy. *)
   -> ?model_retry_failover:model_retry_failover
+  -> ?on_model_retry_attempt:(unit -> unit)
   -> ?before_tool_execution:(unit -> unit)
   -> frontier:turn_frontier
   -> Agent_types.t

@@ -4,6 +4,8 @@ from contextlib import closing
 import json
 from pathlib import Path
 import runpy
+import subprocess
+import sys
 import unittest
 
 from addons.tests.test_live_selection import Harness, HOST, START
@@ -97,3 +99,20 @@ class ListenerTests(Harness, unittest.IsolatedAsyncioTestCase):
         (release.parent / "radio_plan.py").write_text("changed")
         with self.assertRaises(ValueError):
             stage(self.root)
+
+
+@unittest.skipIf(TestClient is None, "the listener requires aiohttp")
+class ReleaseTests(unittest.TestCase):
+    def test_packaged_programs_can_start_without_the_desk_or_source_tree(self):
+        import tempfile
+        scripts = Path(__file__).resolve().parents[2] / "scripts"
+        stage = runpy.run_path(str(scripts / "stage-live-listener.py"))["stage"]
+        with tempfile.TemporaryDirectory() as scratch:
+            release = stage(Path(scratch)).parent
+            for name in ("station", "intervals", "studio", "handover"):
+                with self.subTest(name=name):
+                    # Each process starts with no test runner modules or PYTHONPATH.
+                    mode = "-E" if name == "handover" else "-I"
+                    result = subprocess.run([sys.executable, mode, "-B", release / (name + ".py"), "--help"],
+                                            cwd=scratch, capture_output=True, text=True, timeout=15)
+                    self.assertEqual(result.returncode, 0, result.stderr)

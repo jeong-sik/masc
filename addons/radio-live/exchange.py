@@ -1,5 +1,6 @@
 """Versioned, private directory shared by a booking desk and an independent station."""
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,16 @@ def directory(root):
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
         raise ValueError("The exchange must be an owner-only directory")
     return root
+
+
+@contextmanager
+def publishing_committed_change():
+    """A rejected exchange file does not undo the committed desk record."""
+    try:
+        yield
+    except ValueError as exc:
+        # The adapter reserves ValueError for requests refused before a write.
+        raise OSError("Recorded at the desk, publication unconfirmed") from exc
 
 
 def publish(path, data, *, before_replace=None):

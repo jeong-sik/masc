@@ -6,7 +6,8 @@ import json
 import sqlite3
 import time
 
-from exchange import APPROVAL, BOOKINGS, assignment, directory, handle, packet, publish, slots, suspend, token
+from exchange import (APPROVAL, BOOKINGS, assignment, directory, handle, packet, publish,
+                      publishing_committed_change, slots, suspend, token)
 from radio_plan import Plan, identity, plain, slot
 
 CALENDAR = "fm-calendar"
@@ -50,16 +51,6 @@ def connect(path):
 def bookable(actor):
     if actor is not None and actor not in (CALENDAR, DIRECTOR):
         raise ValueError("Only the station director, calendar desk or operator can book a host")
-
-
-@contextmanager
-def publishing_committed_change():
-    """A rejected exchange file does not undo the committed desk record."""
-    try:
-        yield
-    except ValueError as exc:
-        # The adapter reserves ValueError for requests refused before a write.
-        raise OSError("Recorded at the desk, publication unconfirmed") from exc
 
 
 class Office:

@@ -15,6 +15,12 @@ val load_jsonl : string -> Yojson.Safe.t list
 
 val read_slice : path:string -> from:int -> len:int -> string
 
+(** A slice under the same append mutex, only when the opened descriptor
+    is a regular file with the observed device and inode. Missing or replaced
+    entries return [None] without reading them. *)
+val read_slice_for_file :
+  file:Unix.stats -> path:string -> from:int -> len:int -> string option
+
 val fold_appended_lines :
   path:string -> from:int -> init:'a -> f:('a -> string -> 'a) -> 'a * int
 

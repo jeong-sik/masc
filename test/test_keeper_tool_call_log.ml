@@ -3062,7 +3062,7 @@ let test_index_includes_a_segment_rotated_during_enumeration () =
       (List.length (execution_rows store ~keeper_name:"alice" ["same-execution"])))
 ;;
 
-let test_index_keeps_its_database_when_the_current_file_rotates_during_its_scan () =
+let with_marked_index check =
   with_tmp_log (fun () ->
     let store = log_store () in
     (* One time for every row, so all of them land in one day's file even
@@ -3080,29 +3080,11 @@ let test_index_keeps_its_database_when_the_current_file_rotates_during_its_scan 
       Alcotest.(check bool) "mark the index the read starts with" true
         (Sqlite3.Rc.is_success
            (Sqlite3.exec db "CREATE TABLE rotation_marker (kept INTEGER)")));
-    Dated_jsonl.append_at store ~ts (row "rotated-out");
     let day = Jsonl_writer.day_key ~ts in
     let current = match Dated_jsonl.range_day_file_paths store ~since:day ~until:day with
       | [ path ] -> path
       | paths -> Alcotest.failf "one day file expected, found %d" (List.length paths) in
-    let rotated = ref false in
-    let before_scan ~path =
-      if String.equal path current && not !rotated then begin
-        rotated := true;
-        (* The writer's rotation, landing while this file is read: the file
-           leaves under the next segment name and the next row starts a
-           fresh file at its path. *)
-        Fs_compat.invalidate_cached_writer current;
-        Sys.rename current (Filename.remove_extension current ^ ".001.jsonl");
-        Fs_compat.append_jsonl current (row "after-rotation")
-      end in
-    let rows = match Keeper_tool_call_index.For_testing.recent_rows
-        ~before_scan ~store ~keeper_name:"alice" ~n:50 () with
-      | Ok rows -> rows | Error detail -> Alcotest.fail detail in
-    Alcotest.(check bool) "the rotation landed inside the scan" true !rotated;
-    Alcotest.(check (list string)) "rows of the rotated-out file and of the fresh one"
-      [ "after-rotation"; "before-rotation"; "rotated-out" ]
-      (List.sort String.compare (tool_names rows));
+    check ~store ~current ~row;
     with_database (fun db ->
       let stmt = Sqlite3.prepare db
           "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'rotation_marker'" in
@@ -3113,6 +3095,105 @@ let test_index_keeps_its_database_when_the_current_file_rotates_during_its_scan 
             Alcotest.(check int) "the index was kept, not deleted and rebuilt" 1
               (Sqlite3.column_int stmt 0)
           | rc -> Alcotest.fail (Sqlite3.Rc.to_string rc))))
+;;
+
+let test_index_keeps_its_database_when_the_current_file_rotates_during_its_scan () =
+  with_marked_index @@ fun ~store ~current ~row ->
+  Fs_compat.append_jsonl current (row "rotated-out");
+  let rotated = ref false in
+  let before_scan ~path =
+    if String.equal path current && not !rotated then begin
+      rotated := true;
+      (* The writer's rotation, landing while this file is read: the file
+         leaves under the next segment name and the next row starts a
+         fresh file at its path. *)
+      Fs_compat.invalidate_cached_writer current;
+      Sys.rename current (Filename.remove_extension current ^ ".001.jsonl");
+      Fs_compat.append_jsonl current (row "after-rotation")
+    end in
+  let rows = match Keeper_tool_call_index.For_testing.recent_rows
+      ~before_scan ~store ~keeper_name:"alice" ~n:50 () with
+    | Ok rows -> rows | Error detail -> Alcotest.fail detail in
+  Alcotest.(check bool) "the rotation landed inside the scan" true !rotated;
+  Alcotest.(check (list string)) "rows of the rotated-out file and of the fresh one"
+    [ "after-rotation"; "before-rotation"; "rotated-out" ]
+    (List.sort String.compare (tool_names rows))
+;;
+
+let test_index_rechecks_a_selected_segment () =
+  with_marked_index @@ fun ~store ~current ~row ->
+  let segment = Filename.remove_extension current ^ ".001.jsonl" in
+  Fs_compat.append_jsonl segment (row "kept");
+  Fs_compat.invalidate_cached_writer segment;
+  let changed = ref false in
+  let before_scan ~path =
+    if String.equal path current && not !changed then begin
+      changed := true;
+      (* The segment was already scanned. Its pathname stays in both
+         directory listings, but the selected offset is no longer valid. *)
+      let replacement = segment ^ ".new" in
+      (* The same first row still matches every field in the old index.
+         The second becomes visible only if the reader catches replacement. *)
+      Fs_compat.append_jsonl replacement (row "kept");
+      Fs_compat.append_jsonl replacement (row "new-generation");
+      Fs_compat.invalidate_cached_writer replacement;
+      Sys.rename replacement segment
+    end
+  in
+  match Keeper_tool_call_index.For_testing.recent_rows
+      ~before_scan ~store ~keeper_name:"alice" ~n:50 () with
+  | Error detail -> Alcotest.fail detail
+  | Ok rows ->
+    Alcotest.(check (list string)) "only the current rows, without rebuilding"
+      [ "before-rotation"; "kept"; "new-generation" ] (List.sort String.compare (tool_names rows))
+;;
+
+let test_index_reads_the_first_row_after_a_rotation_gap () =
+  with_marked_index @@ fun ~store ~current ~row ->
+  let segment = Filename.remove_extension current ^ ".001.jsonl" in
+  Fs_compat.invalidate_cached_writer current;
+  Sys.rename current segment;
+  (* One reader finishes while the old file has its new name and the
+     writer has not yet created the current file. *)
+  Alcotest.(check (list string)) "the segment stays readable between writes"
+    [ "before-rotation" ] (tool_names (index_rows store ()));
+  Fs_compat.append_jsonl current (row "after-rotation");
+  Alcotest.(check (list string)) "the next read sees the new current file"
+    [ "after-rotation"; "before-rotation" ]
+    (List.sort String.compare (tool_names (index_rows store ())))
+;;
+
+let test_index_handles_retention_during_a_scan () =
+  with_marked_index @@ fun ~store ~current ~row:_ ->
+  let before_scan ~path =
+    if String.equal path current then (
+      Fs_compat.invalidate_cached_writer current;
+      Unix.unlink current)
+  in
+  match Keeper_tool_call_index.For_testing.recent_rows ~before_scan ~store ~n:50 () with
+  | Ok rows -> Alcotest.(check int) "the removed rows are gone" 0 (List.length rows)
+  | Error detail -> Alcotest.fail detail
+;;
+
+let test_index_yields_a_moving_snapshot () =
+  with_marked_index @@ fun ~store ~current ~row ->
+  let rotate = ref [ "first"; "second" ] in
+  let before_scan ~path =
+    match !rotate with
+    | tool :: rest when String.equal path current ->
+      rotate := rest;
+      let next = current ^ ".new" in
+      Fs_compat.append_jsonl next (row tool);
+      Fs_compat.invalidate_cached_writer next;
+      Fs_compat.invalidate_cached_writer current;
+      Sys.rename next current
+    | _ :: _ | [] -> ()
+  in
+  (match Keeper_tool_call_index.For_testing.recent_rows ~before_scan ~store ~n:50 () with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "a second moving snapshot must release the read lock");
+  Alcotest.(check (list string)) "a new reader sees the settled file"
+    [ "second" ] (tool_names (index_rows store ()))
 ;;
 
 let test_execution_lookup_covers_complete_ledger () =
@@ -4023,6 +4104,10 @@ let () =
             test_index_includes_a_segment_rotated_during_enumeration
         ; eio_test "index keeps its database when the current file rotates during its scan"
             test_index_keeps_its_database_when_the_current_file_rotates_during_its_scan
+        ; eio_test "selected segment replacement keeps the index" test_index_rechecks_a_selected_segment
+        ; eio_test "new current file after a rotation gap" test_index_reads_the_first_row_after_a_rotation_gap
+        ; eio_test "retention keeps the index" test_index_handles_retention_during_a_scan
+        ; eio_test "a moving snapshot yields to the next reader" test_index_yields_a_moving_snapshot
         ; eio_test "execution lookup preserves unordered duplicate evidence ordering"
             test_execution_lookup_orders_only_matches
         ; eio_test "execution lookup uses both composite index keys"

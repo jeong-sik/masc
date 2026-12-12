@@ -25,8 +25,8 @@
     schema version differs, is deleted and rebuilt rather than fallen back
     from, so there is one read path rather than two. A day file that leaves
     its path while a read is under way, rotated out by the writer or removed
-    by retention, makes that read list the day files again; the index is
-    kept. *)
+    by retention, makes that read list the day files again. A second
+    change during the fresh pass returns [Error]. Both paths keep the index. *)
 
 val database_path : ledger_dir:string -> string
 (** Where the index for the ledger rooted at [ledger_dir] lives. *)
@@ -89,8 +89,10 @@ val recent_rows :
 
     Reads take turns. An Eio caller waits for its turn as a suspended fiber:
     the wait takes no system thread, and no pool worker beyond the caller's
-    own pool job. The turn's work then runs in a system thread. A read
-    failure returns [Error] and leaves no index behind. *)
+    own pool job. The turn's work then runs in a system thread. An invalid
+    index can be discarded and rebuilt. If day files move, a reader retries
+    with a fresh listing. A second move or an unavailable continuity proof
+    returns [Error] without deleting the index. *)
 
 val by_execution_ids :
   store:Dated_jsonl.t ->

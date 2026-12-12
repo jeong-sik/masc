@@ -58,6 +58,8 @@ class Voice:
             wav = await pipe(self.speak, words.encode())
             audio = await pipe(self.encode, wav)
         # 64 kbit/s CBR at 24 kHz. MPEG-2 Layer III frames span 24 ms.
-        if len(audio) % 192 or any(x != 255 for x in audio[::192]):
+        if (not audio or len(audio) % 192
+                or any(audio[i:i+2] != b"\xff\xf3" or audio[i+2] & 0xfe != 0x84
+                       or audio[i+3] & 0xc0 != 0xc0 for i in range(0, len(audio), 192))):
             raise ValueError("Incomplete voice audio")
         return Recording(audio, len(audio) / 8000)

@@ -57,10 +57,15 @@ class Stage:
                 "mode": self.mode, "issued": now, "deadline": deadline, "start": start,
                 "context": {**context, "nonce": secrets.token_hex(16)}}
         data["ticket"] = identity("live-mic-v1", data)
-        self.end = self.monotonic() + (deadline - self.clock())
-        self.latest = now
-        self.call = data
-        publish(self.mic, data)
+        end = self.monotonic() + (deadline - self.clock())
+        try:
+            publish(self.mic, data)
+        except OSError:
+            # The rename may have succeeded before a directory sync failed.
+            with contextlib.suppress(OSError):
+                publish(self.mic, None)
+            raise
+        self.end, self.latest, self.call = end, now, data
         return data
 
     def authorized(self):
@@ -93,8 +98,9 @@ class Stage:
                 or not call["issued"] <= result["submitted"] <= self.clock() < call["deadline"]):
             raise ValueError("Late or future response")
         words, song = as_heard(call, result["content"])
-        return {"words": words, "next": song, "kind": result["content"]["kind"],
-                "submitted": result["submitted"], "ticket": call["ticket"]}
+        answer = {k: v for k, v in call.items() if k != "context"}
+        answer.update(words=words, next=song, kind=result["content"]["kind"], submitted=result["submitted"])
+        return answer if self.authorized() else None
 
     def close(self):
         self.call = None

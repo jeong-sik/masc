@@ -48,6 +48,8 @@ class Song:
     title: str
     seconds: int
     tags: tuple[str, ...]
+    source: str
+    channel: str
 
     @classmethod
     def read(cls, row):
@@ -59,7 +61,11 @@ class Song:
         artist, title = spoken(row["artist"], 86), spoken(row["title"], 96)
         if not normalize(artist) or not normalize(title) or any(c in artist + title for c in "{}"):
             raise ValueError("Use a public artist and song title")
-        return cls(row["video"], artist, title, row["seconds"], tuple(spoken(t, 24) for t in row["tags"]))
+        channel = plain(row["channel"], 100)
+        if row["source"] != "external-youtube" or not normalize(channel):
+            raise ValueError("Only curated external music is enabled")
+        return cls(row["video"], artist, title, row["seconds"], tuple(spoken(t, 24) for t in row["tags"]),
+                   row["source"], channel)
 
     def public(self):
         return {**asdict(self), "url": "https://www.youtube.com/watch?v=" + self.video}

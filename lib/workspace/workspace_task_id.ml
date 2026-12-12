@@ -123,13 +123,18 @@ let read_archived_task_status_r config ~task_id =
    siblings. A padded spelling also reserves its canonical key. *)
 let track_id (seen, blocked) id =
   let key = String.trim id in
-  if key = "" || key <> id || Archive_id_set.mem key seen then
+  if key <> id || Archive_id_set.mem key seen || Result.is_error (validate_task_id_r id) then
     seen, Archive_id_set.add key blocked
   else Archive_id_set.add key seen, blocked
 
 let task_ids tasks =
   List.fold_left (fun index (task : task) -> track_id index task.id)
     (Archive_id_set.empty, Archive_id_set.empty) tasks
+
+let add_id_fields ids fields =
+  List.fold_left (fun ids -> function
+    | "id", `String id when String.trim id <> "" -> Archive_id_set.add (String.trim id) ids
+    | _ -> ids) ids fields
 
 let archive_conflicts entries =
   let track ((seen, blocked) as index) (row : Yojson.Safe.t) =
@@ -139,9 +144,7 @@ let archive_conflicts entries =
        | Unique (_, `String id) -> track_id index id
        | Ambiguous ->
          (* A repeated field cannot authorize a write under either name. *)
-         seen, List.fold_left (fun blocked -> function
-           | "id", `String id -> Archive_id_set.add (String.trim id) blocked
-           | _ -> blocked) blocked fields
+         seen, add_id_fields blocked fields
        | Missing | Unique _ -> index)
     | _ -> index
   in
@@ -193,29 +196,53 @@ let append_archive_tasks config (tasks : task list) =
     both stores (recovered by dedup on the next pass) rather than losing it.
     Entries that fail to parse are skipped here and preserved by
     {!drop_archive_tasks}. *)
-let nonterminal_tasks entries =
-  List.filter_map (fun entry ->
-    match task_of_yojson entry with
-    | Ok task when not (task_status_is_terminal task.task_status) -> Some task
-    | Ok _ | Error _ -> None
-  ) entries
+let nonterminal_task entry =
+  match task_of_yojson entry with
+  | Ok task when not (task_status_is_terminal task.task_status) -> Some task
+  | Ok _ | Error _ -> None
 
 let read_orphaned_nonterminal_tasks config =
-  nonterminal_tasks (read_archive_entries config)
+  List.filter_map nonterminal_task (read_archive_entries config)
 
 type archive_gc_inputs =
   { orphan_candidates : task list
   ; live_task_ids : Workspace_backlog.Task_id_set.t
   ; blocked_task_ids : Workspace_backlog.Task_id_set.t
+  ; withheld_open_ids : Workspace_backlog.Task_id_set.t
   }
 
-let read_archive_for_gc config ~live =
+let read_archive_for_gc config ~backlog =
   let open Result.Syntax in
   let+ entries = read_archive_entries_r config in
-  let live_task_ids, blocked = task_ids live in
-  { orphan_candidates = nonterminal_tasks entries
+  let live_task_ids, blocked = task_ids backlog.tasks in
+  let blocked_task_ids = Archive_id_set.union blocked (archive_conflicts entries) in
+  let closed = List.fold_left (fun ids receipt ->
+    Archive_id_set.add (task_deletion_task_id_to_string receipt.deleted_task_id) ids)
+      Archive_id_set.empty backlog.task_deletion_receipts in
+  let closed = List.fold_left (fun ids (approval : pending_completion_approval) ->
+    Archive_id_set.add (String.trim approval.task_id) ids)
+      closed backlog.pending_completion_approvals in
+  let collect (candidates, references) entry =
+    match nonterminal_task entry with
+    | None -> candidates, references
+    | Some task ->
+      let id = String.trim task.id in
+      if id = "" || Archive_id_set.mem id blocked_task_ids then
+        let fields = match entry with `Assoc fields -> fields | _ -> [] in
+        candidates, add_id_fields references fields
+      else if not (Archive_id_set.mem id live_task_ids) && Archive_id_set.mem id closed then
+        (* Recovery may have committed a restore, then crashed before
+           dropping its copy. A later deletion or approval wins. *)
+        candidates, Archive_id_set.add id references
+      else task :: candidates, references
+  in
+  let reversed, withheld_open_ids = List.fold_left collect ([], Archive_id_set.empty) entries in
+  let blocked_task_ids =
+    Archive_id_set.union blocked_task_ids (Archive_id_set.inter closed withheld_open_ids) in
+  { orphan_candidates = List.rev reversed
   ; live_task_ids
-  ; blocked_task_ids = Archive_id_set.union blocked (archive_conflicts entries)
+  ; blocked_task_ids
+  ; withheld_open_ids = Archive_id_set.diff withheld_open_ids closed
   }
 
 (** Remove archive entries whose task id is in [ids], under the archive lock.
@@ -479,6 +506,11 @@ let next_task_number_r config (backlog : backlog) ~count =
         highest backlog.task_deletion_receipts in
     let highest = List.fold_left (fun acc receipt -> observe_id acc receipt.created_task_id)
         highest backlog.task_creation_receipts in
+    let highest = List.fold_left (fun acc (item : pending_completion_approval) ->
+        observe_id acc item.task_id) highest backlog.pending_completion_approvals in
+    let observe_rejection acc (item : pending_completion_rejection) = observe_id acc item.task_id in
+    let highest = List.fold_left observe_rejection highest backlog.pending_completion_rejections in
+    let highest = List.fold_left observe_rejection highest backlog.delivered_completion_rejections in
     (* History outlives a restored backlog. Check the last number before
        adding even one, so a batch cannot cross the signed integer limit. *)
     let highest = max highest (event_history_max_task_id config) in

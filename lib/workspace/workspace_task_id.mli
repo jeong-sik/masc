@@ -65,16 +65,19 @@ type archive_gc_inputs =
   { orphan_candidates : task list
   ; live_task_ids : Workspace_backlog.Task_id_set.t
   ; blocked_task_ids : Workspace_backlog.Task_id_set.t
+  ; withheld_open_ids : Workspace_backlog.Task_id_set.t
   }
 
 (** Read non-terminal candidates and the set of identities GC must leave
     untouched, under the caller's backlog lock. [live_task_ids] contains
     the canonical ids in the backlog. [blocked_task_ids] uses trimmed keys.
-    Repeated or noncanonical ids in either store block a move, including
-    archive rows that cannot be decoded as Tasks. A single canonical copy
-    in each store is normal during crash recovery. *)
+    Repeated or invalid ids, deletion receipts and approvals awaiting
+    delivery prevent a stale obligation from becoming active again.
+    [withheld_open_ids] keeps every possible message reference on disputed
+    open rows. A single canonical copy in each store is normal during
+    crash recovery. *)
 val read_archive_for_gc :
-  Workspace_utils_backend_setup.config -> live:task list ->
+  Workspace_utils_backend_setup.config -> backlog:backlog ->
   (archive_gc_inputs, string) result
 
 (** Remove archive entries whose task id is in [ids], under the archive lock.
@@ -89,7 +92,7 @@ val drop_archive_tasks :
 
 (** Check the number range for [count] consecutive Tasks against a locked
     snapshot. Returns the first number without writing. Live and archived
-    rows, creation and deletion receipts, and durable events all reserve
+    rows, creation, deletion and verdict records, and durable events all reserve
     their sequence numbers. Missing archive storage means no archived Tasks.
     An unreadable document, an unidentified archive row, a non-positive count
     or a range beyond [max_int] is an [Error]. *)

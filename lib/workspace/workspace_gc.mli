@@ -49,9 +49,10 @@ exception Task_archive_failed of string
 
     Non-terminal tasks — including [AwaitingVerification] obligations — are
     never archived; a completion authority must still be able to commit a
-    verdict against the live task. A repeated, blank or space-padded
-    identity in either store keeps its rows in place. Other identities
-    still move, and the summary reports any withheld moves.
+    verdict against the live task. A repeated or invalid identity in either
+    store keeps its rows in place. A stale open copy cannot reactivate
+    deleted or approved work. Other identities still move, and the summary
+    reports withheld moves.
 
     Returns the live task rows after the pass plus a multi-line summary
     string. Write order and locking are {!gc}'s task phase unchanged:

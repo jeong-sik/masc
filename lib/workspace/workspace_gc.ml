@@ -92,8 +92,8 @@ let archive_task_phase config ~days () =
         | Ok backlog -> backlog
         | Error message -> raise (Backlog_read_failed message)
       in
-      let { orphan_candidates; live_task_ids; blocked_task_ids } =
-        match read_archive_for_gc config ~live:backlog.tasks with
+      let { orphan_candidates = orphaned; live_task_ids; blocked_task_ids; withheld_open_ids } =
+        match read_archive_for_gc config ~backlog with
         | Ok inputs -> inputs
         | Error detail -> raise (Task_archive_failed ("tasks-archive.json: " ^ detail))
       in
@@ -101,9 +101,6 @@ let archive_task_phase config ~days () =
         let key = String.trim task.id in
         key = "" || Task_id_set.mem key blocked_task_ids
       in
-      (* Exclude both halves of an ambiguous move, including the cleanup
-         that would otherwise discard an archive copy by id alone. *)
-      let withheld, orphaned = List.partition cannot_move orphan_candidates in
       let kept_tasks, archived_tasks =
         List.partition
           (fun task ->
@@ -177,7 +174,7 @@ let archive_task_phase config ~days () =
           orphaned
       in
       let archive_drop = drop_archive_tasks config ~ids:stale_orphan_ids in
-      live_tasks_after_gc, archived_tasks, restored, withheld, blocked_task_ids, archive_drop)
+      live_tasks_after_gc, archived_tasks, restored, withheld_open_ids, blocked_task_ids, archive_drop)
   in
   let stale_count = List.length archived_tasks in
   let restore_count = List.length restored in
@@ -220,8 +217,8 @@ let archive_task_phase config ~days () =
     task_results :=
       Printf.sprintf "Restored %d non-terminal task(s) from archive" restore_count
       :: !task_results;
-  if not (Task_id_set.is_empty blocked) || withheld <> [] then
-    task_results := "Ambiguous or noncanonical Task identities were left in place" :: !task_results;
+  if not (Task_id_set.is_empty blocked && Task_id_set.is_empty withheld) then
+    task_results := "Disputed Task identities were left in place" :: !task_results;
   live_tasks_after_gc, withheld, String.concat "\n" (List.rev !task_results)
 
 let archive_terminal_tasks config ~days () =
@@ -257,7 +254,7 @@ let gc config ~days () =
         let id = String.trim task.id in
         if id = "" then ids else id :: ids
     in
-    List.fold_left collect (List.fold_left collect [] withheld) live_tasks_after_gc
+    List.fold_left collect (Task_id_set.elements withheld) live_tasks_after_gc
   in
 
   (* Substring check against any open task ID.

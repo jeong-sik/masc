@@ -362,6 +362,46 @@ let test_rejection_reconciles_agent_file () =
       ; "task-2", [active "task-2"], "task-2" ])
 ;;
 
+let test_restart_after_delete () =
+  with_workspace (fun config ->
+    let task_id = "task-971" in
+    let stale = make_task ~id:task_id ~status:D.Todo in
+    (* A restore has committed the live row, but the process stopped
+       before dropping the nonterminal archive copy. *)
+    Workspace_backlog.write_backlog config { (read_backlog config) with tasks = [stale] };
+    (match Workspace_task_id.append_archive_tasks config [stale] with
+     | Ok () -> ()
+     | Error detail -> Alcotest.fail detail);
+    ignore (require (Workspace_task.delete_task_r config ~task_id));
+    let deleted = read_backlog config in
+    Alcotest.(check bool) "deletion recorded" true
+      (deleted.tasks = [] && deleted.task_deletion_receipts <> []);
+    for _pass = 1 to 2 do
+      ignore (Workspace_gc.archive_terminal_tasks config ~days:1 ());
+      Alcotest.(check bool) "no resurrection" true (read_backlog config = deleted)
+    done)
+;;
+
+let test_verdict_numbers_survive_restore () =
+  with_workspace (fun config ->
+    let empty = read_backlog config in
+    let approval : D.pending_completion_approval =
+      { task_id = "task-991"; producer = owner; verification_id = "old";
+        authority; committed_at = now } in
+    let rejected : D.pending_completion_rejection =
+      { task_id = "task-992"; producer = owner; verification_id = "old";
+        authority; committed_at = now; reason = "retry" } in
+    List.iter (fun (backlog, next) ->
+      Workspace_backlog.write_backlog config backlog;
+      match Workspace_task_create.add_task_with_result config ~title:"new" ~priority:1
+              ~description:"" with
+      | Ok created -> Alcotest.(check string) "previously used identity is reserved" next created.task_id
+      | Error e -> Alcotest.fail (Workspace_task_create.add_task_error_to_string e))
+      [{empty with pending_completion_approvals = [approval]}, "task-992";
+       {empty with pending_completion_rejections = [rejected]}, "task-993";
+       {empty with delivered_completion_rejections = [{rejected with task_id = "task-993"}]}, "task-994"])
+;;
+
 let () =
   Alcotest.run "task identity"
     [ "backlog", [
@@ -377,6 +417,10 @@ let () =
           test_verdict_preserves_readable_copies;
         Alcotest.test_case "rejection updates a real agent file" `Quick
           test_rejection_reconciles_agent_file;
+        Alcotest.test_case "GC after interrupted restore and deletion" `Quick
+          test_restart_after_delete;
+        Alcotest.test_case "verdict deliveries reserve their original ids" `Quick
+          test_verdict_numbers_survive_restore;
         Alcotest.test_case "an unrelated duplicate cannot move the selected row" `Quick
           test_one_target_among_unrelated_duplicates
       ] ]

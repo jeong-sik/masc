@@ -2825,6 +2825,44 @@ let test_gc_moves_only_unambiguous_rows () =
       (Fs_compat.load_file (archive_file config)))
 ;;
 
+let test_gc_retains_every_disputed_message () =
+  with_test_env (fun config ->
+    let raw = {|{"tasks":[{"id":"task-960","id":"task-961","status":"todo"},{"id":null,"id":"task-962","status":"todo"}]}|} in
+    Fs_compat.save_file (archive_file config) raw;
+    let old_message id =
+      let content = "evidence for " ^ id in
+      ignore (Workspace.broadcast ~audience:Workspace_broadcast.System_record
+                config ~from_agent:"claude" ~content);
+      gc_backdate_message config ~content
+    in
+    let messages = List.map old_message ["task-960"; "task-961"; "task-962"] in
+    let unrelated = old_message "task-963" in
+    ignore (Workspace.gc config ~days:1 ());
+    Alcotest.(check bool) "messages for all disputed identities" true
+      (List.for_all Sys.file_exists messages);
+    Alcotest.(check bool) "other messages expired" false (Sys.file_exists unrelated);
+    Alcotest.(check string) "original archive" raw (Fs_compat.load_file (archive_file config)))
+;;
+
+let test_gc_cannot_restore_invalid_or_deleted_work () =
+  with_test_env (fun config ->
+    let deleted_task_id = match Masc_domain.task_deletion_task_id_of_string "task-970" with
+      | Ok id -> id
+      | Error detail -> Alcotest.fail detail in
+    let tombstone : Masc_domain.task_deletion_receipt =
+      { deletion_id = "delete-970"; deleted_task_id; requested_at = gc_ancient_ts
+      ; phase = Cleanup_verified } in
+    let backlog = Workspace.read_backlog config in
+    Workspace.write_backlog config { backlog with task_deletion_receipts = [tombstone] };
+    let snapshot = Workspace.read_backlog config in
+    let raw = {|{"tasks":[{"id":"bad/id","status":"todo"},{"id":"task-970","status":"todo"}]}|} in
+    Fs_compat.save_file (archive_file config) raw;
+    ignore (Workspace.archive_terminal_tasks config ~days:1 ());
+    Alcotest.(check bool) "no resurrection or invalid scheduler candidate" true
+      (Workspace.read_backlog config = snapshot);
+    Alcotest.(check string) "copies preserved for repair" raw (Fs_compat.load_file (archive_file config)))
+;;
+
 let test_gc_rechecks_rows_before_dropping_a_restored_task () =
   with_test_env (fun config ->
     let id = "task-958" in
@@ -3693,6 +3731,10 @@ let () =
             test_gc_archives_terminal_tasks
         ; Alcotest.test_case "moves only unambiguous identities" `Quick
             test_gc_moves_only_unambiguous_rows
+        ; Alcotest.test_case "GC retains every disputed reference" `Quick
+            test_gc_retains_every_disputed_message
+        ; Alcotest.test_case "GC cannot restore invalid or deleted work" `Quick
+            test_gc_cannot_restore_invalid_or_deleted_work
         ; Alcotest.test_case "rechecks archive after restoring before cleanup" `Quick
             test_gc_rechecks_rows_before_dropping_a_restored_task
         ; Alcotest.test_case

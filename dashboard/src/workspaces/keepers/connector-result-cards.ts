@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import {
   Activity, BookOpen, CalendarDays, ChevronUp, CircleDot, CodeXml, Database, ExternalLink, File, FileText, Folder,
-  GitPullRequest, Link2, ListTodo, Mail, MessageSquare, Monitor, Music, Palette,
+  GitPullRequest, Link2, ListTodo, Mail, MessageSquare, Monitor, Music, Palette, Hash,
+  CircleCheck, Circle, FileSpreadsheet, FileImage, FileAudio, FileVideo, Presentation, UserRound, GitBranch,
+  CalendarClock, PanelsTopLeft, Paperclip, ArrowLeft, MessagesSquare,
   Rocket, Server, Smartphone, TestTube2, TriangleAlert, Video,
 } from 'lucide-react'
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
@@ -100,21 +102,75 @@ function cardMetadata(field: Dimension, value: string | undefined) {
   // Numeric diagnostic levels can use different scales across editors.
   // Keep the source value and label the field only in the card view.
   const label = field === 'endExclusive' || field === 'count' || field === 'users' || field === 'clips'
+    || field === 'replies' || field === 'files' || field === 'comments' || field === 'version'
+    || field === 'words' || field === 'sections' || field === 'views' || field === 'messages' || field === 'attachments'
     || ((field === 'level' || field === 'code') && /^\d+$/.test(value))
   return label ? columnNames[field] + ' ' + value : value
 }
 
-function ResultRow({ item, service }: { readonly item: ConnectorItem; readonly service: Service }) {
+function itemMark(item: ConnectorItem, index: number) {
+  const { kind, metadata } = item
+  if (kind === 'message') return html`<span className="connector-avatar" aria-hidden="true">${Array.from(item.title)[0]}</span>`
+  if (kind === 'track' && item.preview?.kind !== 'timeline') {
+    return html`<span className="connector-index tnum" aria-hidden="true">${index + 1}</span>`
+  }
+  if (kind === 'event' && metadata.start) {
+    const parts = /^(\d{4})-(\d{2})-(\d{2})(?:T|$)/.exec(metadata.start)
+    if (parts) return html`<span className="connector-date" aria-hidden="true">
+      <small>${Number(parts[2])}월</small><b>${parts[3]}</b>
+    </span>`
+  }
+  let Icon = iconFor[kind]
+  if (kind === 'task' && metadata.status) Icon = metadata.status === '완료' ? CircleCheck : Circle
+  if (kind === 'file') {
+    const mime = metadata.type
+    if (mime?.startsWith('audio/')) Icon = FileAudio
+    else if (mime?.startsWith('image/')) Icon = FileImage
+    else if (mime?.startsWith('video/')) Icon = FileVideo
+    else if (mime === 'application/vnd.google-apps.document') Icon = FileText
+    else if (mime === 'application/vnd.google-apps.spreadsheet') Icon = FileSpreadsheet
+    else if (mime === 'application/vnd.google-apps.presentation') Icon = Presentation
+  }
+  return html`<span className="connector-icon"><${Icon} size=${18} aria-hidden="true" /></span>`
+}
+
+const fieldIcons: Partial<Record<Dimension, typeof UserRound>> = {
+  assignee: UserRound, author: UserRound, owner: UserRound, sender: UserRound, channel: Hash,
+  updated: CalendarClock, branch: GitBranch, head: GitBranch, space: PanelsTopLeft,
+  attachments: Paperclip, replies: MessagesSquare, base: ArrowLeft,
+}
+
+function Metadata({ item, fields }: { readonly item: ConnectorItem; readonly fields: readonly Dimension[] }) {
+  return html`
+    <div className="connector-meta">
+      ${item.timestamp && html`<time dateTime=${item.timestamp} title=${item.timestamp}>${item.timestamp.slice(0, 16).replace('T', ' ')} UTC</time>`}
+      ${fields.map(field => {
+        const Symbol = field === 'channel' && item.kind === 'message' ? undefined : fieldIcons[field]
+        const value = item.metadata[field]
+        return html`<span key=${field} data-field=${field} title=${columnNames[field]}
+          data-value=${field === 'status' || field === 'level' ? value : undefined}>
+          ${Symbol && html`<${Symbol} size=${13} aria-hidden="true" />`}
+          <bdi>${cardMetadata(field, value)}</bdi>
+        </span>`
+      })}
+    </div>
+  `
+}
+
+function ResultRow({ item, service, index }: {
+  readonly item: ConnectorItem
+  readonly service: Service
+  readonly index: number
+}) {
   const [open, setOpen] = useState(false)
   const destination = service === 'atlassian'
     ? (item.kind === 'page' ? 'Confluence' : item.kind === 'issue' ? 'Jira' : 'Atlassian')
     : serviceName[service]
-  const Icon = iconFor[item.kind]
   const metadata = (Object.keys(item.metadata) as Dimension[]).filter(field =>
     !((field === 'host' || field === 'service') && item.metadata[field] === item.title))
   return html`
     <li className="connector-row" data-kind=${item.kind} data-open=${open}>
-      <span className="connector-icon"><${Icon} size=${17} aria-hidden="true" /></span>
+      ${itemMark(item, index)}
       <div className="connector-entry">
         ${item.preview?.kind === 'video' ? visual(item) : item.href ? html`
           <a href=${item.href} target="_blank" rel="noopener noreferrer" title=${item.href}
@@ -123,18 +179,13 @@ function ResultRow({ item, service }: { readonly item: ConnectorItem; readonly s
             <span className="connector-source">${destination}에서 열기 <${ExternalLink} size=${14} aria-hidden="true" /></span>
           </a>
         ` : html`<strong><bdi>${item.title}</bdi></strong>`}
-        ${(metadata.length > 0 || item.timestamp) && html`
-          <div className="connector-meta">
-            ${item.timestamp && html`<time dateTime=${item.timestamp}>${item.timestamp}</time>`}
-            ${metadata.map(field => html`
-              <bdi key=${field} data-field=${field} title=${columnNames[field]}>${cardMetadata(field, item.metadata[field])}</bdi>
-            `)}
-          </div>
+        ${!open && (metadata.length > 0 || item.timestamp) && html`
+          <${Metadata} item=${item} fields=${metadata} />
         `}
       </div>
       ${item.preview && item.preview.kind !== 'video' && visual(item)}
       ${item.excerpt && !open && html`<p dir="auto">${item.excerpt}</p>`}
-      ${(item.excerpt || metadata.length > 0 || item.timestamp) && item.kind !== 'video' && html`
+      ${(item.excerpt || item.bodyText || metadata.length > 0 || item.timestamp) && item.kind !== 'video' && html`
         <button type="button" className="connector-local" aria-expanded=${open}
           aria-label=${item.title + (open ? ' 접기' : ' 여기서 보기')} onClick=${() => setOpen(!open)}>
           <${open ? ChevronUp : BookOpen} size=${14} aria-hidden="true" />
@@ -142,7 +193,7 @@ function ResultRow({ item, service }: { readonly item: ConnectorItem; readonly s
         </button>
         ${open && html`
           <div className="connector-detail">
-            ${item.excerpt && html`<p dir="auto">${item.excerpt}</p>`}
+            ${(item.bodyText || item.excerpt) && html`<p dir="auto">${item.bodyText ?? item.excerpt}</p>`}
             <dl>
               ${item.timestamp && html`<div><dt>시각 (UTC)</dt><dd>${item.timestamp}</dd></div>`}
               ${metadata.map(field => html`<div key=${field}><dt>${columnNames[field]}</dt>
@@ -159,7 +210,7 @@ function Cards({ items, service }: { readonly items: readonly ConnectorItem[]; r
   const [visible, setVisible] = useState(PREVIEW_ROWS)
   return html`
     <ul>${items.slice(0, visible).map((item, index) => html`
-      <${ResultRow} item=${item} service=${service} key=${index} />
+      <${ResultRow} item=${item} service=${service} index=${index} key=${index} />
     `)}</ul>
     ${items.length > PREVIEW_ROWS && html`
       <div className="connector-controls">

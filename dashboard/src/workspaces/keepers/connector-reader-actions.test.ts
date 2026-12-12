@@ -36,6 +36,33 @@ describe('Local and external reading', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('uses Drive MCP title, owner, fileSize and viewUrl, keeping a full snippet available', () => {
+    const drive = open('googledrive_search_files', { files: [
+      { id: 'drive-1', title: 'Brief', viewUrl: 'https://docs.google.com/document/d/doc',
+        mimeType: 'application/vnd.google-apps.document', fileSize: '0', ownerName: 'Lee',
+        readOnly: true, contentSnippet: 'Marketing outline', description: 'Campaign plan' },
+    ] })
+    expect(drive.getByRole('link', { name: 'Brief' }).getAttribute('href')).toBe('https://docs.google.com/document/d/doc')
+    for (const text of ['0 B', 'Lee', '읽기 전용', 'Marketing outline']) expect(drive.getByText(text)).toBeTruthy()
+    fireEvent.click(drive.getByRole('button', { name: /여기서 보기/ }))
+    expect(drive.getByText('Campaign plan Marketing outline')).toBeTruthy()
+  })
+
+  it('displays a short mail snippet first and expands the received plaintext without rendering HTML', () => {
+    const view = open('gmail_search_threads', { threads: [{
+      id: 't1', messageCount: 3, messages: [{ id: 'm', sender: 'Anna', subject: 'Dates',
+        snippet: 'The dates…', toRecipients: ['Lee'], plaintextBody: 'The dates are confirmed.',
+        htmlBody: '<img src="https://example.org/pixel">' }],
+    }] })
+    expect(view.getByText('The dates…')).toBeTruthy()
+    expect(view.getByText('대화 메일 수 3')).toBeTruthy()
+    expect(view.queryByText('The dates are confirmed.')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: /여기서 보기/ }))
+    expect(view.getByText('The dates are confirmed.')).toBeTruthy()
+    expect(view.getByText('Lee')).toBeTruthy()
+    expect(view.container.querySelector('img')).toBeNull()
+  })
+
   it('preserves a chosen page through wide mode, Escape and unmount', () => {
     const view = open('hwp_read_document', { title: 'Workshop', pages: [{ text: 'Intro' }, { text: 'Notes' }] })
     fireEvent.click(view.getByRole('button', { name: '다음 페이지' }))

@@ -74,9 +74,11 @@
   font-size: var(--fs-12);
 }
 
-.connector-meta bdi + bdi::before {
-  content: '·';
-  margin-inline-end: var(--sp-2);
+.connector-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
 }
 
 .connector-row p {
@@ -484,7 +486,7 @@
   border-radius: var(--radius-md);
   margin: var(--sp-2) 0 0;
 }
-.connector-detail dl:empty, .connector-row[data-open="true"] .connector-meta { display: none; }
+.connector-detail dl:empty { display: none; }
 .connector-detail dt { font-size: var(--fs-12); color: var(--fg-2); }
 .connector-detail dd { margin: 0; font-weight: 500; }
 .connector-results[data-view="list"] { container: connector-list / inline-size; }
@@ -498,4 +500,148 @@
   .connector-entry > a { gap: var(--sp-1); }
   .connector-row p, .connector-detail { grid-column: 1 / -1; }
   .connector-icon { padding: var(--sp-1); }
+}
+
+/* The visible fields depend on the service. Preserve the same unformatted
+   metadata for grouping and sorting, including zeroes and missing cells. */
+.connector-results[data-view="list"] {
+  --source-color: var(--info-fg);
+  --source-soft: color-mix(in srgb, var(--source-color) 9%, var(--bg-1));
+}
+.connector-results[data-service="slack"] { --source-color: light-dark(#7b305f, #e3a4d4); }
+.connector-results[data-service="github"] { --source-color: light-dark(#6441a8, #cbb2ff); }
+.connector-results[data-service="gmail"] { --source-color: light-dark(#af3e2c, #ffad9f); }
+.connector-results[data-service="googledrive"] { --source-color: light-dark(#187c58, #8ce0b3); }
+.connector-results[data-service="asana"] { --source-color: light-dark(#bc3c53, #fd9dab); }
+
+.connector-results ul:has(> .connector-row) {
+  border-radius: var(--radius-lg);
+  background: var(--bg-1);
+}
+.connector-row {
+  padding: clamp(12px, 1.6cqi, 24px);
+  column-gap: clamp(10px, 1.25cqi, 20px);
+  align-items: start;
+}
+.connector-row[data-open="true"] { background: var(--bg-2); }
+.connector-row .connector-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-1);
+  font-size: clamp(14px, 1.3cqi, 16px);
+  line-height: 1.5;
+}
+.connector-row[data-kind="page"] .connector-entry,
+.connector-row[data-kind="reference"] .connector-entry { font-size: clamp(16px, 1.45cqi, 19px); }
+.connector-row > p {
+  font-size: clamp(13px, 1.25cqi, 15px);
+  line-height: 1.65;
+  -webkit-line-clamp: 3;
+}
+.connector-row .connector-icon {
+  background: var(--source-soft);
+  color: var(--source-color);
+  border: none;
+}
+.connector-row .connector-meta {
+  column-gap: var(--sp-3);
+  font-size: clamp(12px, 1cqi, 14px);
+}
+.connector-meta [data-field="status"],
+.connector-meta [data-field="level"],
+.connector-meta [data-field="channel"] {
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--source-soft);
+  color: var(--source-color);
+}
+.connector-meta [data-field="head"], .connector-meta [data-field="base"],
+.connector-meta [data-field="branch"], .connector-meta [data-field="path"] {
+  font-family: var(--font-mono);
+}
+.connector-meta [data-field="added"],
+.connector-meta :is([data-value="success" i], [data-value="passed" i], [data-value="완료"], [data-value="resolved" i]) {
+  color: var(--ok-fg);
+  background: var(--ok-soft);
+}
+.connector-meta [data-field="deleted"],
+.connector-meta :is([data-value="error" i], [data-value="failed" i], [data-value="failure" i], [data-value="unresolved" i]) {
+  color: var(--err-fg);
+  background: var(--err-soft);
+}
+.connector-meta :is([data-value="warning" i], [data-value="queued" i], [data-value="in_progress" i]) {
+  color: var(--warn-fg);
+  background: var(--warn-soft);
+}
+.connector-meta :is([data-field="added"], [data-field="deleted"]) {
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+}
+.connector-avatar, .connector-date {
+  width: 2.7rem;
+  height: 2.7rem;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  color: var(--source-color);
+  background: var(--source-soft);
+  font-size: var(--fs-16);
+  font-weight: 650;
+}
+.connector-avatar { border-radius: 35%; }
+.connector-date { line-height: 1.1; padding: 3px; }
+.connector-date small { font-size: var(--fs-11); }
+.connector-row[data-kind="message"] .connector-entry {
+  flex-direction: row;
+  column-gap: var(--sp-3);
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+.connector-row[data-kind="message"] .connector-meta [data-field="channel"] { order: -1; }
+.connector-row[data-kind="message"] > p {
+  color: var(--fg-1);
+  grid-column: 2 / -1;
+  -webkit-line-clamp: 5;
+}
+.connector-row[data-kind="mail"] .connector-meta [data-field="sender"] {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+.connector-row[data-kind="mail"] > p { -webkit-line-clamp: 1; }
+.connector-row[data-kind="task"] .connector-icon { border-radius: 50%; }
+.connector-row[data-kind="task"]:has([data-value="완료"]) .connector-icon {
+  color: var(--ok-fg);
+  background: var(--ok-soft);
+}
+.connector-row[data-kind="task"]:has([data-value="완료"]) .connector-entry > :first-child bdi {
+  text-decoration: line-through;
+}
+.connector-row[data-kind="issue"] .connector-meta [data-field="status"] { order: -1; }
+.connector-row[data-kind="event"] [data-field="start"] { font-weight: 600; color: var(--fg-1); }
+.connector-row[data-kind="event"] [data-field="end"]::before { content: '–'; }
+.connector-row[data-kind="file"] [data-field="size"] { font-variant-numeric: tabular-nums; }
+@container connector-list (min-width: 52rem) {
+  .connector-row:is([data-kind="file"], [data-kind="folder"], [data-kind="task"], [data-kind="mail"]) {
+    padding-block: var(--sp-3);
+    align-items: center;
+  }
+  .connector-row:is([data-kind="file"], [data-kind="folder"], [data-kind="task"], [data-kind="mail"]) .connector-entry {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    align-items: center;
+    gap: var(--sp-3);
+  }
+  .connector-row:is([data-kind="file"], [data-kind="folder"], [data-kind="task"], [data-kind="mail"])[data-open="true"] .connector-entry {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .connector-row[data-kind="mail"] .connector-entry { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+}
+@container connector-list (max-width: 31rem) {
+  .connector-row[data-kind="message"] > p { grid-column: 1 / -1; }
+  .connector-row > .connector-local, .connector-entry .connector-source { min-height: 2.35rem; }
+  .connector-entry > a { align-items: flex-start; }
+  .connector-date, .connector-avatar { width: 2.3rem; height: 2.3rem; }
 }

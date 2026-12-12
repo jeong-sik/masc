@@ -28,6 +28,8 @@ export const columnNames = {
   branch: '브랜치', level: '등급', count: '건수', users: '사용자 수',
   artist: '아티스트', album: '앨범', duration: '길이', instrument: '악기', clips: '클립',
   path: '파일', code: '코드', model: '모델', host: '호스트', screen: '크기 (px)',
+  words: '단어 수', views: '조회 수', sections: '섹션', messages: '대화 메일 수', attachments: '첨부 파일',
+  editor: '마지막 편집자', access: '접근', organizer: '주최자', guests: '참석 대상',
   priority: '우선순위', version: '버전', comments: '댓글', replies: '답글', files: '파일 수',
   head: '변경 브랜치', base: '대상 브랜치', added: '추가', deleted: '삭제', labels: '라벨',
   sender: '보낸 사람', recipient: '받는 사람', size: '크기', start: '시작', end: '종료', endExclusive: '종료일(미포함)', location: '위치',
@@ -51,6 +53,7 @@ export interface ConnectorItem {
   readonly href: string | null
   readonly metadata: Readonly<Partial<Record<Dimension, string>>>
   readonly excerpt?: string
+  readonly bodyText?: string
   readonly timestamp?: string
   readonly preview?: ItemPreview
 }

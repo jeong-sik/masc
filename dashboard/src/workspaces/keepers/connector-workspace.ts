@@ -101,11 +101,20 @@ function messageHeader(row: Row, name: string) {
   return asString(asRecord(match)?.value)
 }
 
+function recipients(values: unknown) {
+  if (!Array.isArray(values)) return asString(values)
+  return values.map(value => {
+    const contact = asRecord(asRecord(value)?.emailAddress)
+    return asString(value) ?? asString(contact?.name) ?? asString(contact?.address)
+  }).filter(Boolean).join(', ')
+}
+
 function email(service: 'gmail' | 'resend' | 'microsoft') {
   return (row: Row, envelope: Row | null): ConnectorItem | null => {
     const from = asRecord(asRecord(row.from)?.emailAddress)
     const subject = asString(row.subject) ?? messageHeader(row, 'subject')
-    const excerpt = asString(row.snippet) ?? asString(row.plaintextBody) ?? asString(row.bodyPreview) ?? asString(row.text)
+    const plain = asString(row.plaintextBody) ?? asString(row.text)
+    const excerpt = asString(row.snippet) ?? asString(row.bodyPreview) ?? plain
     const sender = asString(row.sender) ?? asString(row.from) ?? asString(from?.name)
       ?? asString(from?.address) ?? messageHeader(row, 'from')
     if (!asString(row.id) || !(subject || sender || excerpt)) return null
@@ -113,9 +122,12 @@ function email(service: 'gmail' | 'resend' | 'microsoft') {
       : service === 'microsoft' ? serviceLink(row.webLink, 'outlook.office.com', 'outlook.office365.com', 'outlook.live.com')
         : serviceLink(row.url, 'resend.com')
     return {
-      kind: 'mail', title: subject ?? '제목 없음', href, excerpt,
+      kind: 'mail', title: subject ?? '제목 없음', href, excerpt, bodyText: plain,
       metadata: meta({
-        sender, recipient: Array.isArray(row.to) ? row.to.map(to => asString(to)).filter(Boolean).join(', ') : row.to,
+        sender, recipient: recipients(row.toRecipients ?? row.to),
+        messages: nonnegativeInt(envelope?.messageCount),
+        attachments: Array.isArray(row.attachments) && row.attachments.length
+          ? String(row.attachments.length) : undefined,
         status: row.last_event ?? (typeof row.isRead === 'boolean' ? row.isRead ? '읽음' : '읽지 않음' : undefined),
         updated: date(row.date ?? row.created_at ?? row.receivedDateTime) ?? messageHeader(row, 'date'),
       }),
@@ -146,6 +158,9 @@ function event(row: Row): ConnectorItem | null {
     kind: 'event', title, href: serviceLink(row.htmlLink, 'calendar.google.com', 'www.google.com'),
     metadata: meta({
       start: start?.date ?? start?.dateTime, end: end?.dateTime, endExclusive: end?.date, location: row.location,
+      organizer: asRecord(row.organizer)?.displayName, status: row.status,
+      guests: Array.isArray(row.attendees) ? row.attendees.map(entry =>
+        asString(asRecord(entry)?.displayName)).filter(Boolean).join(', ') : undefined,
     }),
     excerpt: asString(row.description),
   }

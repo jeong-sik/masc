@@ -103,6 +103,8 @@ function page(row: Row, envelope: Row | null): ConnectorItem | null {
     metadata: meta({
       space: space?.name ?? asRecord(row.resultGlobalContainer)?.title ?? space?.key,
       author: author?.displayName ?? asString(doc.author),
+      words: nonnegativeInt(asRecord(doc.summary)?.wordCount), sections: nonnegativeInt(asRecord(doc.summary)?.sectionCount),
+      views: nonnegativeInt(metadata?.totalViews),
       updated: date(row.lastModified ?? version?.when ?? version?.createdAt ?? doc.createdAt),
       version: nonnegativeInt(version?.number),
     }),
@@ -204,13 +206,25 @@ function githubPull(row: Row) {
 }
 
 function driveFile(row: Row): ConnectorItem | null {
-  const title = asString(row.name)
+  // Drive MCP uses title, viewUrl and fileSize. The REST projection uses
+  // name, webViewLink and size. A file reference alone is not a download.
+  const title = asString(row.title) ?? asString(row.name)
   if (!title || !asString(row.id)) return null
-  const owner = Array.isArray(row.owners) ? asRecord(row.owners[0]) : null
+  const owners = Array.isArray(row.owners) ? asRecord(row.owners[0]) : null
+  const folder = row.mimeType === 'application/vnd.google-apps.folder'
+  const bytes = row.fileSize ?? row.size
+  const size = typeof bytes === 'string' && /^\d+$/.test(bytes) ? bytes : nonnegativeInt(bytes)
   return {
-    kind: 'file', title, href: serviceLink(row.webViewLink, 'drive.google.com', 'docs.google.com'),
-    metadata: meta({ owner: owner?.displayName, updated: date(row.modifiedTime), type: row.mimeType }),
-    excerpt: asString(row.description),
+    kind: folder ? 'folder' : 'file', title,
+    href: serviceLink(row.viewUrl ?? row.webViewLink, 'drive.google.com', 'docs.google.com'),
+    metadata: meta({
+      owner: row.ownerName ?? owners?.displayName ?? row.owner,
+      updated: date(row.modifiedTime), type: folder ? '폴더' : row.mimeType,
+      size: size && size + ' B', access: row.readOnly === true ? '읽기 전용' : undefined,
+      editor: row.lastModifyingUserName,
+    }),
+    excerpt: asString(row.contentSnippet) ?? asString(row.description),
+    bodyText: [asString(row.description), asString(row.contentSnippet)].filter(Boolean).join('\n\n') || undefined,
   }
 }
 

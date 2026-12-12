@@ -3062,6 +3062,59 @@ let test_index_includes_a_segment_rotated_during_enumeration () =
       (List.length (execution_rows store ~keeper_name:"alice" ["same-execution"])))
 ;;
 
+let test_index_keeps_its_database_when_the_current_file_rotates_during_its_scan () =
+  with_tmp_log (fun () ->
+    let store = log_store () in
+    (* One time for every row, so all of them land in one day's file even
+       when the test runs across midnight. *)
+    let ts = Unix.gettimeofday () in
+    let row tool = execution_row ~keeper:"alice" ~execution_id:tool ~tool ~ts in
+    Dated_jsonl.append_at store ~ts (row "before-rotation");
+    ignore (index_rows store ~keeper_name:"alice" () : Yojson.Safe.t list);
+    let ledger_dir = Dated_jsonl.base_dir store in
+    let with_database f =
+      Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
+      let db = Sqlite3.db_open (Keeper_tool_call_index.database_path ~ledger_dir) in
+      Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () -> f db) in
+    with_database (fun db ->
+      Alcotest.(check bool) "mark the index the read starts with" true
+        (Sqlite3.Rc.is_success
+           (Sqlite3.exec db "CREATE TABLE rotation_marker (kept INTEGER)")));
+    Dated_jsonl.append_at store ~ts (row "rotated-out");
+    let day = Jsonl_writer.day_key ~ts in
+    let current = match Dated_jsonl.range_day_file_paths store ~since:day ~until:day with
+      | [ path ] -> path
+      | paths -> Alcotest.failf "one day file expected, found %d" (List.length paths) in
+    let rotated = ref false in
+    let before_scan ~path =
+      if String.equal path current && not !rotated then begin
+        rotated := true;
+        (* The writer's rotation, landing while this file is read: the file
+           leaves under the next segment name and the next row starts a
+           fresh file at its path. *)
+        Fs_compat.invalidate_cached_writer current;
+        Sys.rename current (Filename.remove_extension current ^ ".001.jsonl");
+        Fs_compat.append_jsonl current (row "after-rotation")
+      end in
+    let rows = match Keeper_tool_call_index.For_testing.recent_rows
+        ~before_scan ~store ~keeper_name:"alice" ~n:50 () with
+      | Ok rows -> rows | Error detail -> Alcotest.fail detail in
+    Alcotest.(check bool) "the rotation landed inside the scan" true !rotated;
+    Alcotest.(check (list string)) "rows of the rotated-out file and of the fresh one"
+      [ "after-rotation"; "before-rotation"; "rotated-out" ]
+      (List.sort String.compare (tool_names rows));
+    with_database (fun db ->
+      let stmt = Sqlite3.prepare db
+          "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'rotation_marker'" in
+      Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t))
+        (fun () ->
+          match Sqlite3.step stmt with
+          | Sqlite3.Rc.ROW ->
+            Alcotest.(check int) "the index was kept, not deleted and rebuilt" 1
+              (Sqlite3.column_int stmt 0)
+          | rc -> Alcotest.fail (Sqlite3.Rc.to_string rc))))
+;;
+
 let test_execution_lookup_covers_complete_ledger () =
   with_tmp_log (fun () ->
     let store = log_store () in
@@ -3968,6 +4021,8 @@ let () =
             test_execution_lookup_covers_complete_ledger
         ; eio_test "index includes a segment rotated during enumeration"
             test_index_includes_a_segment_rotated_during_enumeration
+        ; eio_test "index keeps its database when the current file rotates during its scan"
+            test_index_keeps_its_database_when_the_current_file_rotates_during_its_scan
         ; eio_test "execution lookup preserves unordered duplicate evidence ordering"
             test_execution_lookup_orders_only_matches
         ; eio_test "execution lookup uses both composite index keys"

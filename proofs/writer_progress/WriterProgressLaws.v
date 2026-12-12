@@ -455,3 +455,115 @@ Qed.
 End Fair.
 End One.
 End Completion.
+
+(** A worker can observe no head just before another turn closes.
+    Recheck it immediately. If the new ask also reports nothing and
+    a fresh authoritative scan still sees work, yield to the pulse. *)
+Module Advance.
+Inductive action := Caught_up | Ask (checking_empty : bool) | Rest.
+Definition probe (after_empty : option bool) (pending : bool) :=
+  if pending then
+    match after_empty with
+    | None => Ask false
+    | Some false => Ask true
+    | Some true => Rest
+    end
+  else Caught_up.
+
+Theorem idle_exact after pending :
+  probe after pending = Caught_up <-> pending = false.
+Proof. destruct after as [[]|], pending; cbn; intuition discriminate. Qed.
+
+Theorem first_retry : probe (Some false) true = Ask true.
+Proof. reflexivity. Qed.
+
+Theorem pulse_retries : probe None true = Ask false.
+Proof. reflexivity. Qed.
+
+Theorem no_empty_loop previous u check v :
+  probe (Some previous) u = Ask check ->
+  probe (Some check) v = Caught_up \/ probe (Some check) v = Rest.
+Proof. destruct previous, u, check, v; cbn; intuition discriminate. Qed.
+
+Theorem no_callback_skip prev u :
+  probe prev u = Rest <-> prev = Some true /\ u = true.
+Proof. destruct prev as [[]|], u; cbn; intuition discriminate. Qed.
+
+(** A pass works through the remaining categories. A previous step may
+    have emptied some. No arrival occurs inside the same pass. *)
+Section Chunks.
+Context {Category : Type} (nonempty : Category -> bool).
+Fixpoint take (pending : list Category) :=
+  match pending with
+  | [] => None
+  | x :: rest => if nonempty x then Some (x,rest) else take rest
+  end.
+
+Theorem take_first pending x tail :
+  take pending = Some (x,tail) <->
+  exists prefix,
+    pending = prefix ++ x :: tail /\
+    Forall (fun c => nonempty c = false) prefix /\ nonempty x = true.
+Proof.
+  split.
+  - induction pending as [|y rest IH]; cbn; [discriminate|].
+    destruct (nonempty y) eqn:E.
+    + intro I. injection I as -> ->. exists []. cbn. auto.
+    + intro I. destruct (IH I) as [prefix [R [F H]]].
+      exists (y :: prefix). cbn. rewrite R. auto.
+  - intros [prefix [-> [F H]]]. induction F as [|c rest E _ IH]; cbn; [now rewrite H|now rewrite E].
+Qed.
+
+Theorem empty_pass pending :
+  take pending = None <-> Forall (fun c => nonempty c = false) pending.
+Proof.
+  induction pending as [|c tail IH]; cbn; [split; auto|].
+  destruct (nonempty c) eqn:E.
+  - split; [discriminate|intro F; inversion F; congruence].
+  - rewrite IH. split; [auto|intro F; now inversion F].
+Qed.
+
+Theorem strictly_fewer pending x tail :
+  take pending = Some (x,tail) -> length tail < length pending.
+Proof.
+  rewrite take_first. intros [prefix [-> _]]. rewrite length_app. cbn. lia.
+Qed.
+
+Theorem no_second_turn pending x tail :
+  NoDup pending -> take pending = Some (x,tail) -> ~ In x tail /\ NoDup tail.
+Proof.
+  intros N T. apply take_first in T as [pre [E _]]. rewrite E in N. clear E.
+  induction pre as [|c rest IH]; cbn in N; inversion N; subst; auto.
+Qed.
+End Chunks.
+
+(** Recompute nonemptiness from the current store before each chunk. *)
+Section Drain.
+Context {C : Type}.
+Inductive pass : list C -> list C -> list C -> Prop :=
+| Start pending : pass pending [] pending
+| More pending c tail seen final ready :
+    take ready pending = Some (c, tail) ->
+    pass tail seen final -> pass pending (c :: seen) final.
+
+Theorem finite_pass pending seen final :
+  pass pending seen final -> length seen + length final <= length pending.
+Proof.
+  induction 1; cbn; [lia|].
+  pose proof (strictly_fewer _ _ H). lia.
+Qed.
+
+Theorem nonduplicating pending seen final :
+  pass pending seen final -> NoDup pending -> NoDup (seen ++ final).
+Proof.
+  intro P.
+  assert (F : forall a b d, pass a b d -> incl (b ++ d) a).
+  { intros a b d T. induction T; [apply incl_refl|].
+    apply take_first in H as [pre [-> _]]. cbn. intros k [E|I];
+      apply in_or_app; right; cbn; auto. }
+  induction P as [|rows c rest acc ending ready T P IH]; cbn; auto. intro N.
+  destruct (@no_second_turn C ready rows c rest N T) as [A B].
+  constructor; [intro I; apply A; eapply F; eauto|now apply IH].
+Qed.
+End Drain.
+End Advance.

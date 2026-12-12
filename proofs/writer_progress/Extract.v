@@ -17,4 +17,5 @@ Extraction Language OCaml.
 Extraction "librarian_progress_laws.ml"
   alarms level
   Pulse.changed
-  Completion.resolve.
+  Completion.resolve
+  Advance.probe Advance.take.

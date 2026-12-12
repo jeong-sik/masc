@@ -511,7 +511,7 @@ let test_worker_interrupt_propagates () =
   match Eio.Time.with_timeout_exn fixture.clock wait_s (fun () -> Writer.run owner) with
   | () -> fail "a reserved exception was swallowed"
   | exception Sys.Break ->
-    check bool "the cancelled owner released the store" true (Writer.status owner = Retired);
+    check bool "the interrupted owner retired" true (Writer.status owner = Retired);
     check (list string) "the interrupted read did not commit" [] (causes fixture)
 ;;
 

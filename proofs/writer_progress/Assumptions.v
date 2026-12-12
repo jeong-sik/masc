@@ -37,3 +37,14 @@ Print Assumptions Completion.final.
 Print Assumptions Completion.every_ask_ends.
 Print Assumptions Completion.finished_stays.
 Print Assumptions Completion.callback_once.
+Print Assumptions Advance.idle_exact.
+Print Assumptions Advance.first_retry.
+Print Assumptions Advance.pulse_retries.
+Print Assumptions Advance.no_empty_loop.
+Print Assumptions Advance.no_callback_skip.
+Print Assumptions Advance.take_first.
+Print Assumptions Advance.empty_pass.
+Print Assumptions Advance.strictly_fewer.
+Print Assumptions Advance.no_second_turn.
+Print Assumptions Advance.finite_pass.
+Print Assumptions Advance.nonduplicating.

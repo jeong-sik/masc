@@ -120,6 +120,9 @@ type asking =
       the commit that removed it, newest first. The read plan
       receives the chronological list. *)
   ; asked : asked
+  ; checking_empty : bool
+  (** This read follows a [Nothing_to_ask] that disagreed with a fresh
+      scan. A second empty reply with unread work yields to the pulse. *)
   ; bottom : Librarian_bottom.t
   (** The head item's size facts when it started. The ask calls no slot
       that has one under its question's id. *)
@@ -316,7 +319,9 @@ type event =
                       question that makes room at once, when no fact was removed and
                       the lane value is the one the item was asked with; otherwise
                       the next ask
-    Nothing_to_ask    the next ask
+    Nothing_to_ask    the next ask. When the immediate retry also reports
+                      nothing and a new scan still has work, rest with
+                      [Ask_failed Read_failed] until a pulse.
     No_answer         Mismatched requests, unreadable offers and ranges
                       beyond the issued limit are read failures. Only outcomes from the
                       original walk count. Judge them over the lane declared now.

@@ -193,3 +193,28 @@ module Completion =
   | Returned answer -> Send answer
   | Threw x -> if reserved x then Interrupt x else Send (failed ())
  end
+
+module Advance =
+ struct
+  type action =
+  | Caught_up
+  | Ask of bool
+  | Rest
+
+  (** val probe : bool option -> bool -> action **)
+
+  let probe after_empty = function
+  | true ->
+    (match after_empty with
+     | Some b -> if b then Rest else Ask true
+     | None -> Ask false)
+  | false -> Caught_up
+
+  (** val take : ('a1 -> bool) -> 'a1 list -> ('a1 * 'a1 list) option **)
+
+  let take nonempty =
+    let rec take0 = function
+    | [] -> None
+    | x :: rest -> if nonempty x then Some (x, rest) else take0 rest
+    in take0
+ end

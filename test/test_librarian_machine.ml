@@ -770,6 +770,26 @@ let test_nothing_to_ask () =
   ()
 ;;
 
+let test_repeated_empty_while_unread () =
+  let place, first = asking_place () in
+  let second = Machine.decide place first ~at:300.0 (ended first 1 Nothing_to_ask) in
+  let resting =
+    step "a repeated empty response cannot spin on the same unread head"
+      place second (ended second 2 Nothing_to_ask) ~state:"resting, holding: " ~fiber:"cancel"
+  in
+  check bool "a repeated contradiction is visible as a read failure" true
+    (Level.alarms (Running { machine = resting; unread = true; request_behind = false })
+     = [ Level.E3 ]);
+  let third =
+    step "a pulse retries without spending an extra ticket"
+      place resting Pulse ~state:"asking #3, holding: " ~fiber:"start #3"
+  in
+  let value =
+    Machine.decide place third ~at:400.0 (ended third 3 (answered (question place third) []))
+  in
+  check int "one commit, no skipped head" 1 (last_commit value).seq
+;;
+
 let test_refused_snapshot_after_commit () =
   let place = started_place () in
   let empty = Envelope.empty ~at:50.0 ~turn_log in
@@ -2867,6 +2887,7 @@ let () =
       , [ test_case "an answer" `Quick test_an_answer
         ; test_case "snapshot refusal after a read" `Quick test_refused_snapshot_after_commit
         ; test_case "nothing to ask" `Quick test_nothing_to_ask
+        ; test_case "repeated empty while unread" `Quick test_repeated_empty_while_unread
         ; test_case "no answer" `Quick test_no_answer
         ; test_case "a refusal narrows" `Quick test_a_refusal_narrows
         ; test_case "nothing readable" `Quick test_nothing_readable

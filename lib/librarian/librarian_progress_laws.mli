@@ -76,3 +76,15 @@ module Completion :
     ('a2 -> bool) -> (unit -> 'a1) -> ('a1, 'a2) outcome -> ('a1, 'a2)
     decision
  end
+
+module Advance :
+ sig
+  type action =
+  | Caught_up
+  | Ask of bool
+  | Rest
+
+  val probe : bool option -> bool -> action
+
+  val take : ('a1 -> bool) -> 'a1 list -> ('a1 * 'a1 list) option
+ end

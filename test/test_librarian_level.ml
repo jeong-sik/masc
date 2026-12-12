@@ -116,6 +116,7 @@ let asking ?(asked = Masc.Librarian_read_result.Read_range Masc.Librarian_width.
         ; lane = declared ()
         ; removed_rev = []
         ; asked = Machine.Read asked
+        ; checking_empty = false
         ; bottom = Masc.Librarian_bottom.empty
         }
     }

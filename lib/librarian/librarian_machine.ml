@@ -6,6 +6,7 @@ module Room_result = Librarian_room_result
 module Last = Librarian_last
 module Bottom = Librarian_bottom
 module Bottom_laws = Librarian_bottom_laws
+module Advance = Librarian_progress_laws.Advance
 
 type place =
   { memory_dir : string
@@ -41,6 +42,7 @@ type asking =
   ; lane : declared
   ; removed_rev : (string * int) list
   ; asked : asked
+  ; checking_empty : bool
   ; bottom : Librarian_bottom.t
   }
 
@@ -192,6 +194,7 @@ let start_molt t ~at store ~(declared : declared) trigger =
           ; molt_trigger = Some trigger
           ; category_filter = None
           }
+    ; checking_empty = false
     ; bottom = t.bottom
     }
   in
@@ -217,6 +220,7 @@ let start_chunked_room t ~at store ~(declared : declared) ~molt_trigger ~trace ~
     ; lane = declared
     ; removed_rev = []
     ; asked = Room { trace = chunk_trace; molt_trigger; category_filter = Some category }
+    ; checking_empty = false
     ; bottom = t.bottom
     }
   in
@@ -280,7 +284,7 @@ let pending_molt_still_needed place store = function
 (* §9.2 "the next ask". Sample the file version before reading the turn log: read after,
    a turn appended in between would count as seen, and with its hint missed
    no pulse would find it. *)
-let ask place t ~at store ~asked =
+let ask ?after_empty place t ~at store ~asked =
   let seen_turns = turn_version place in
   let idle = { t with state = Idle { store; seen_turns } } in
   match t.lane with
@@ -290,8 +294,10 @@ let ask place t ~at store ~asked =
       Librarian_unread.read ~turns_path:(turns_path place) ~until:(First_with_items 1)
         (Store.tail store)
     in
-    if Librarian_unread.has_unread reading
-    then (
+    match Advance.probe after_empty (Librarian_unread.has_unread reading) with
+    | Caught_up -> idle
+    | Rest -> { t with state = Resting store; last_read = Some (Last.Ask_failed Read_failed) }
+    | Ask checking_empty ->
       let ask = Ticket.issue ~after:t.last_ask in
       { t with
         state =
@@ -303,12 +309,12 @@ let ask place t ~at store ~asked =
                 ; lane = declared
                 ; removed_rev = []
                 ; asked = Read asked
+                ; checking_empty
                 ; bottom = t.bottom
                 }
             }
       ; last_ask = Ticket.number ask
-      })
-    else idle
+      }
 ;;
 
 (* §7.4 「자리 내기」: asked once, right after an item read alone was
@@ -326,6 +332,7 @@ let ask_room t ~at store ~(declared : declared) ~trace =
             ; lane = declared
             ; removed_rev = []
             ; asked = Room { trace; molt_trigger = None; category_filter = None }
+            ; checking_empty = false
             ; bottom = t.bottom
             }
         }
@@ -337,7 +344,7 @@ let ask_room t ~at store ~(declared : declared) ~trace =
    the bottom's verdict. If a chunked per-category molt pass is in progress,
    drain its remaining non-empty categories first; otherwise dispatch any
    latched structural molt request before resuming normal turn reading. *)
-let next_ask_after_chunks place t ~at store =
+let next_ask_after_chunks ~after_empty place t ~at store =
   (* A structural reason is always still needed; only a held growth request
      can lapse, when Memory shrank below its threshold. Dropping it keeps any
      structural reason held with it. *)
@@ -356,26 +363,20 @@ let next_ask_after_chunks place t ~at store =
   match Pending_molt_lattice.primary held, t.lane with
   | Some trigger, Some declared -> start_molt t ~at store ~declared trigger
   | (Some _ | None), None | None, Some _ ->
-    ask place { t with pending_molt = held } ~at store
+    ask ?after_empty place { t with pending_molt = held } ~at store
       ~asked:(Read_range (Librarian_width.next t.narrowing))
 ;;
 
-let rec drain_chunked_categories place t ~at store ~declared ~molt_trigger = function
-  | [] -> next_ask_after_chunks place { t with pending_molt_categories = None } ~at store
-  | cat :: rest ->
-    if category_has_facts store cat
-    then
-      start_chunked_room t ~at store ~declared ~molt_trigger ~trace:"chunked-room"
-        ~category:cat ~rest
-    else drain_chunked_categories place t ~at store ~declared ~molt_trigger rest
-;;
-
-let next_ask place t ~at store =
+let next_ask ?after_empty place t ~at store =
   match t.pending_molt_categories, t.lane with
   | Some (molt_trigger, cats), Some declared ->
-    drain_chunked_categories place t ~at store ~declared ~molt_trigger cats
+    (match Advance.take (category_has_facts store) cats with
+     | Some (category, rest) ->
+       start_chunked_room t ~at store ~declared ~molt_trigger ~trace:"chunked-room" ~category ~rest
+     | None ->
+       next_ask_after_chunks ~after_empty place { t with pending_molt_categories = None } ~at store)
   | (Some _ | None), None | None, Some _ ->
-    next_ask_after_chunks place t ~at store
+    next_ask_after_chunks ~after_empty place t ~at store
 ;;
 
 let stopped_with_pending ~lane ~last_ask ~pending_molt stop =
@@ -718,7 +719,7 @@ let ended_read place t ~at store (asking : asking) ~(asked : Read_result.asked)
            (with_growth_molt store
               { (moved t ~narrowing) with last_read = Some Last.Committed; read_alone = true })
            ~at store asking ~trace:question.trace))
-  | Nothing_to_ask -> next_ask place t ~at store
+  | Nothing_to_ask -> next_ask ~after_empty:asking.checking_empty place t ~at store
   | No_answer { question; slots } -> no_answer place t ~at store asking ~asked question slots
   | Nothing_readable { reach; missing; offered } ->
     (* A skip counts as a commit of what it passed (§7.6). *)

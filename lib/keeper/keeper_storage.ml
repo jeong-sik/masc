@@ -6,12 +6,15 @@ type access = Read | Read_write
 let access_name = function Read -> "read" | Read_write -> "read_write"
 
 type grant = { keeper : Name.t; uid : Uid.t; access : access }
+type lane = { installation_id : string; worker_revision : string }
+type lane_grant = { lane : lane; permission : access }
 type folder =
   { name : string
   ; path : string
   ; device : int
   ; inode : int
   ; grants : grant list
+  ; lane_grants : lane_grant list
   }
 type error =
   | Invalid_name
@@ -26,14 +29,14 @@ type error =
 
 let error_message = function
   | Invalid_name -> "Use a lowercase storage name with letters, digits, dots, underscores or hyphens."
-  | Invalid_grants -> "Specify each Keeper and identity once."
-  | Invalid_config -> "Invalid storage declaration. Check the folder and Keeper grants on the host."
+  | Invalid_grants -> "Specify each Keeper identity and Lane installation once."
+  | Invalid_config -> "Invalid storage declaration. Check the folder and grants on the host."
   | Registry_unavailable -> "Cannot access the private storage registry. Check the workspace owner and permissions."
   | Change_unconfirmed -> "Storage may have changed. Check 'masc storage list' in this workspace before retrying."
   | Registration_changed -> "The registration changed. Refresh the folder before editing it."
   | Keeper_changed -> "Check the current Keeper identity. Revoke a previous Keeper's grant before assigning a replacement."
   | Folder_unavailable -> "Use a service-owned directory outside MASC state and configuration, without group or other write access. Register it again if it was replaced or remounted."
-  | Denied -> "This Keeper does not have the requested storage access."
+  | Denied -> "The requested folder access has not been granted."
 ;;
 
 let validate_name name =
@@ -44,15 +47,24 @@ let validate_name name =
   else Error Invalid_name
 ;;
 
-let validate_grants grants =
+let validate_grants grants lane_grants =
   let distinct compare = List.length (List.sort_uniq compare grants) = List.length grants in
+  let installations = List.map (fun g -> g.lane.installation_id) lane_grants in
+  let valid {lane; _} =
+    String.trim lane.installation_id <> ""
+    && String.is_valid_utf_8 lane.installation_id
+    && String.for_all (fun c -> Char.code c >= 32 && c <> '\127') lane.installation_id
+    && Result.is_ok (Tool_output.validate_sha256 lane.worker_revision)
+  in
   if distinct (fun a b -> Name.compare a.keeper b.keeper)
      && distinct (fun a b -> Uid.compare a.uid b.uid)
+     && List.for_all valid lane_grants
+     && List.length (List.sort_uniq String.compare installations) = List.length installations
   then Ok ()
   else Error Invalid_grants
 ;;
 
-let render {path; device; inode; grants; name = _} =
+let render {path; device; inode; grants; lane_grants; name = _} =
   let grant {keeper; uid; access} =
     Otoml.TomlTable
       [ "keeper", TomlString (Name.to_string keeper)
@@ -60,15 +72,27 @@ let render {path; device; inode; grants; name = _} =
       ; "access", TomlString (access_name access)
       ]
   in
-  Otoml.Printer.to_string
-    (Otoml.TomlTable
+  let lane_row {lane; permission} =
+    Otoml.TomlTable
+      [ "installation", TomlString lane.installation_id
+      ; "revision", TomlString lane.worker_revision
+      ; "access", TomlString (access_name permission)
+      ]
+  in
+  let lanes = match lane_grants with
+    | [] -> []
+    | rows -> ["lane", Otoml.TomlTableArray (List.map lane_row rows)]
+  in
+  let fields : (string * Otoml.t) list =
        [ "path", TomlString path
        ; "device", TomlInteger device
        ; "inode", TomlInteger inode
        ; "grant", (match grants with
                    | [] -> TomlArray []
                    | _ :: _ -> TomlTableArray (List.map grant grants))
-       ])
+       ]
+  in
+  Otoml.Printer.to_string (Otoml.TomlTable (fields @ lanes))
 ;;
 
 let revision name contents =
@@ -84,32 +108,48 @@ let parse ~name content =
     if List.sort String.compare keys = expected then Ok () else Error Invalid_config
   in
   let text t key = checked (Otoml.find_result t Otoml.get_string [key]) in
-  let rec collect acc = function
+  let read_grant row access =
+    let* () = fields row ["access"; "keeper"; "uid"] in
+    let* raw = text row "keeper" in
+    let* keeper = checked (Name.of_string raw) in
+    let* raw = text row "uid" in
+    let* uid = checked (Uid.of_string raw) in
+    Ok {keeper; uid; access}
+  in
+  let read_lane row permission =
+    let* () = fields row ["access"; "installation"; "revision"] in
+    let* installation_id = text row "installation" in
+    let* worker_revision = text row "revision" in
+    Ok {lane = {installation_id; worker_revision}; permission}
+  in
+  let rec collect read acc = function
     | [] -> Ok (List.rev acc)
     | row :: rest ->
-        let* () = fields row ["access"; "keeper"; "uid"] in
-        let* raw = text row "keeper" in
-        let* keeper = checked (Name.of_string raw) in
-        let* raw = text row "uid" in
-        let* uid = checked (Uid.of_string raw) in
         let* mode = text row "access" in
         let* access = match mode with
           | "read" -> Ok Read
           | "read_write" -> Ok Read_write
           | _ -> Error Invalid_config
         in
-        collect ({keeper; uid; access} :: acc) rest
+        let* grant = read row access in
+        collect read (grant :: acc) rest
   in
   let* t = checked (Otoml_strings.parse content) in
-  let* () = fields t ["device"; "grant"; "inode"; "path"] in
+  let* keys = checked (Otoml.list_table_keys_result t) in
+  let has_lanes = List.mem "lane" keys in
+  let* () = fields t (if has_lanes then ["device"; "grant"; "inode"; "lane"; "path"]
+                     else ["device"; "grant"; "inode"; "path"]) in
   let* path = text t "path" in
   if Filename.is_relative path || String.contains path '\000' then Error Invalid_config else
   let* device = checked (Otoml.find_result t Otoml.get_integer ["device"]) in
   let* inode = checked (Otoml.find_result t Otoml.get_integer ["inode"]) in
-  let* rows = checked (Otoml.find_result t (Otoml.get_array Otoml.get_value) ["grant"]) in
-  let* grants = collect [] rows in
-  let* () = validate_grants grants in
-  Ok {name; path; device; inode; grants}
+  let rows key = checked (Otoml.find_result t (Otoml.get_array Otoml.get_value) [key]) in
+  let* grants = Result.bind (rows "grant") (collect read_grant []) in
+  let* lane_grants =
+    if has_lanes then Result.bind (rows "lane") (collect read_lane []) else Ok []
+  in
+  let* () = validate_grants grants lane_grants in
+  Ok {name; path; device; inode; grants; lane_grants}
 ;;
 
 let file registry name = Filename.concat registry (name ^ ".toml")
@@ -209,7 +249,7 @@ let with_writer registry f =
 
 let save ~root ~registry (folder : folder) =
   let name = folder.name in
-  let* () = validate_grants folder.grants in
+  let* () = validate_grants folder.grants folder.lane_grants in
   (* The revision hashes the exact bytes read under the registry lock.
      Stamp each publication, including a re-registration of the same path
      or a return to the old grants. The stamp is not a permission field. *)
@@ -237,7 +277,7 @@ let set ~base_path ~name ~path ~grants =
     with Unix.Unix_error _ -> Error Folder_unavailable
   in
   let* _ = check_directory ~root ~config ~device ~inode path in
-  save ~root ~registry { name; path; device; inode; grants }
+  save ~root ~registry { name; path; device; inode; grants; lane_grants = [] }
 ;;
 
 let remove ~base_path ~name =
@@ -273,22 +313,33 @@ let access_for ~keeper ~uid folder =
     then Some grant.access else None) folder.grants
 ;;
 
-let visible ~base_path ~keeper ~uid =
+let lane_access (lane : lane) folder =
+  List.find_map (fun grant ->
+    if grant.lane = lane then Some grant.permission else None) folder.lane_grants
+;;
+
+let visible_with ~base_path permission =
   let* folders = list ~base_path in
   Ok (List.filter_map (fun folder ->
-    Option.map (fun access -> folder.name, access) (access_for ~keeper ~uid folder)) folders)
+    Option.map (fun access -> folder.name, access) (permission folder)) folders)
 ;;
+
+let visible ~base_path ~keeper ~uid = visible_with ~base_path (access_for ~keeper ~uid)
+let visible_to_lane ~base_path ~lane = visible_with ~base_path (lane_access lane)
 
 type binding = { directory : string; registry : string; stat : Unix.stats; access : access }
 
-let resolve ~base_path ~keeper ~uid ~name =
+let resolve_with ~base_path ~name permission =
   let* () = validate_name name in
   with_registry ~base_path ~create:false ~absent:(Error Denied) @@ fun ~root ~registry ~config ->
   let* folder, _ = load ~root ~registry name in
-  let* access = access_for ~keeper ~uid folder |> Option.to_result ~none:Denied in
+  let* access = permission folder |> Option.to_result ~none:Denied in
   let* stat = check_directory ~root ~config ~device:folder.device ~inode:folder.inode folder.path in
   Ok {directory = folder.path; registry; stat; access}
 ;;
+
+let resolve ~base_path ~keeper ~uid ~name = resolve_with ~base_path ~name (access_for ~keeper ~uid)
+let resolve_lane ~base_path ~lane ~name = resolve_with ~base_path ~name (lane_access lane)
 
 let read_uid ~base_path ~eligible keeper =
   let keeper_name = Name.to_string keeper in
@@ -337,7 +388,7 @@ type change =
   | Grant of { access : access; keeper_revision : string }
   | Revoke
 
-let change_grant ~base_path ~name ~expected_revision ~reads_keeper ~keeper change =
+let edit ~base_path ~name ~expected_revision update =
   let* () = validate_name name in
   with_registry ~base_path ~create:false ~absent:(Error Registration_changed)
   @@ fun ~root ~registry ~config ->
@@ -346,6 +397,15 @@ let change_grant ~base_path ~name ~expected_revision ~reads_keeper ~keeper chang
   if not (String.equal (revision name data) expected_revision)
   then Error Registration_changed
   else
+    let verify () =
+      check_directory ~root ~config ~device:folder.device ~inode:folder.inode folder.path
+    in
+    let* next = update ~verify folder in
+    save ~root ~registry next
+;;
+
+let change_grant ~base_path ~name ~expected_revision ~reads_keeper ~keeper change =
+  edit ~base_path ~name ~expected_revision @@ fun ~verify folder ->
     let target g = Name.equal g.keeper keeper in
     let previous = List.find_opt target folder.grants in
     let* grants = match change with
@@ -359,13 +419,37 @@ let change_grant ~base_path ~name ~expected_revision ~reads_keeper ~keeper chang
              || Option.exists (fun g -> not (Uid.equal g.uid uid)) previous
           then Error Keeper_changed
           else
-            let* _ = check_directory ~root ~config ~device:folder.device ~inode:folder.inode folder.path in
+            let* _ = verify () in
             let next = {keeper; uid; access} in
             Ok (match previous with
               | None -> folder.grants @ [next]
               | Some _ -> List.map (fun g -> if target g then next else g) folder.grants)
     in
-    save ~root ~registry {folder with grants}
+    Ok {folder with grants}
+;;
+
+type lane_change = Allow_lane of lane_grant | Revoke_lane of string
+
+let change_lane ~base_path ~name ~expected_revision change =
+  edit ~base_path ~name ~expected_revision @@ fun ~verify folder ->
+  let installation_id = match change with
+    | Allow_lane grant -> grant.lane.installation_id
+    | Revoke_lane id -> id
+  in
+  let target grant = String.equal grant.lane.installation_id installation_id in
+  let saved = folder.lane_grants in
+  let* lane_grants = match change, List.find_opt target saved with
+    | Revoke_lane _, None -> Error Registration_changed
+    | Revoke_lane _, Some _ -> Ok (List.filter (fun g -> not (target g)) saved)
+    | Allow_lane grant, Some previous when previous.lane <> grant.lane ->
+        Error Registration_changed
+    | Allow_lane grant, previous ->
+        let* _ = verify () in
+        Ok (match previous with
+          | None -> saved @ [grant]
+          | Some _ -> List.map (fun g -> if target g then grant else g) saved)
+  in
+  Ok {folder with lane_grants}
 ;;
 
 type identity = Current | Replaced | Unverified
@@ -376,6 +460,7 @@ type inspection =
   ; revision : string
   ; directory_verified : bool
   ; checked_grants : (grant * identity) list
+  ; lane_grants : lane_grant list
   }
 
 let inspect ~base_path ~reads_keeper =
@@ -402,5 +487,5 @@ let inspect ~base_path ~reads_keeper =
     Result.is_ok (check_directory ~root ~config ~device:folder.device ~inode:folder.inode folder.path)
   in
   { name = folder.name; path = folder.path; revision = revision folder.name data; directory_verified
-  ; checked_grants = List.map check folder.grants }
+  ; checked_grants = List.map check folder.grants; lane_grants = folder.lane_grants }
 ;;

@@ -1,4 +1,4 @@
-(** Host-managed folders shared by selected Keeper lifetimes. The registry
+(** Host-managed folders shared by selected Keepers and Lane installations. The registry
     lives outside the configuration tree Docker exposes to the guest.
     Changes apply on the next request. The folders belong to the operator. *)
 
@@ -11,12 +11,22 @@ type grant =
   ; access : access
   }
 
+(** An operator-owned installation and the digest of its effective worker
+    inputs. The host supplies both from the applied declaration. *)
+type lane =
+  { installation_id : string
+  ; worker_revision : string
+  }
+
+type lane_grant = { lane : lane; permission : access }
+
 type folder = private
   { name : string
   ; path : string
   ; device : int
   ; inode : int
   ; grants : grant list
+  ; lane_grants : lane_grant list
   }
 
 type error =
@@ -32,12 +42,13 @@ type error =
   | Denied
 
 val error_message : error -> string
+val validate_name : string -> (unit, error) result
 
 (** Operator operations. [set] binds the directory's physical identity and
     replaces the entire grant list of one name. A replacement directory needs
     a fresh registration. [remove] unlinks only its declaration. Neither
     creates a shared folder. An empty grant list keeps a registered folder
-    private until the operator assigns a Keeper. *)
+    private until the operator assigns a Keeper or Lane. *)
 val set :
   base_path:string -> name:string -> path:string -> grants:grant list ->
   (unit, error) result
@@ -67,6 +78,14 @@ val change_grant :
   reads_keeper:(string -> bool) -> keeper:Keeper_id.Keeper_name.t ->
   change -> (unit, error) result
 
+type lane_change = Allow_lane of lane_grant | Revoke_lane of string
+
+(** Assign an applied installation, or revoke by declaration id even
+    after uninstall. A different revision requires a fresh assignment. *)
+val change_lane :
+  base_path:string -> name:string -> expected_revision:string ->
+  lane_change -> (unit, error) result
+
 type identity = Current | Replaced | Unverified
 
 type inspection = private
@@ -75,6 +94,7 @@ type inspection = private
   ; revision : string
   ; directory_verified : bool
   ; checked_grants : (grant * identity) list
+  ; lane_grants : lane_grant list
   }
 
 (** Operator inventory. Verify the registered directory without reading its
@@ -90,6 +110,8 @@ val visible :
   base_path:string -> keeper:string -> uid:Keeper_id.Uid.t option ->
   ((string * access) list, error) result
 
+val visible_to_lane : base_path:string -> lane:lane -> ((string * access) list, error) result
+
 type binding = private
   { directory : string
   ; registry : string
@@ -102,3 +124,5 @@ type binding = private
 val resolve :
   base_path:string -> keeper:string -> uid:Keeper_id.Uid.t option -> name:string ->
   (binding, error) result
+
+val resolve_lane : base_path:string -> lane:lane -> name:string -> (binding, error) result

@@ -132,6 +132,9 @@ type package = {
   (** [[world.web_search] = true]: the package may list secret-free
       web-search requests through its host requests; the host runs its
       existing provider chain and delivers the search envelope. *)
+  shared_storage : bool;
+  (** [[world] shared_storage = true] enables the storage request protocol
+      on an operator installation. Folder access needs a separate grant. *)
   host_request_listing : host_request_listing;
   (** How the worker answers [lane_host_requests]. *)
 }
@@ -146,7 +149,7 @@ val host_result_tool : string
 
 val uses_host_requests : package -> bool
 (** A package that declares an exact output, may ask the operator, or
-    declares [world.web_search] waits on the host, so its worker must
+    declares [world.web_search] or [world.shared_storage] waits on the host, so its worker must
     advertise both host request tools. *)
 
 val exact_protocol : int

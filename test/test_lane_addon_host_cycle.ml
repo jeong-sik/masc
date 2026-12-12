@@ -1879,6 +1879,97 @@ let web_search id =
   Lane_addon_host_request.to_json (Web_search {
     request_id=id; query="original evidence"; limit=Some 3})
 
+let storage_manifest = manifest_with_world "shared_storage=true\n"
+
+let storage_request id kind fields =
+  `Assoc (("kind", `String kind) :: ("request_id", `String id) :: fields)
+
+let test_shared_storage_admission () =
+  let listing = [storage_request "s" "storage_list" []] in
+  with_installation ~listing (fun clock config worker _ _ ->
+    await clock (fun () -> delivered "s" worker);
+    check string "another host port does not grant storage" "not_allowed"
+      (text "status" (result_of "s" worker));
+    check bool "not assignable" true (Runtime.storage_installations ~config = []));
+  with_installation ~manifest:storage_manifest (fun _ config _ _ root ->
+    check bool "operator marker required before starting" true
+      ((Runtime.inventory_live ~config).instances = []);
+    match Runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config
+      ~operation:Runtime.Attach
+      (`Assoc ["manifest_path", `String (Filename.concat root ".masc/package.toml");
+               "run_id", `String "manual"; "binding", `Assoc ["sources", `List []]]) with
+    | Error _ -> ()
+    | Ok _ -> fail "manual Attach is not an operator declaration")
+
+let test_shared_storage_host_cycle () =
+  let module Storage = Keeper_storage in
+  with_installation ~manifest:storage_manifest ~declaration:("operator_authority=true\n" ^ declaration)
+    (fun clock config worker _ base_path ->
+      await clock (fun () -> cycles config >= 1);
+      let lane = match Runtime.storage_installations ~config with
+        | [lane] -> lane
+        | _ -> fail "expected one applied storage worker"
+      in
+      let instance_id = match (Runtime.inventory_live ~config).instances with
+        | [instance] -> instance.instance_id
+        | _ -> fail "expected one running instance"
+      in
+      let private_read = Runtime.dispatch ~access:Lane_addon_sources.Unauthenticated ~config
+        ~operation:Runtime.Inspect (`Assoc []) in
+      check bool "storage observations are private from the first turn" true
+        (match private_read with Error _ -> true | Ok json -> member "instances" json = `List []);
+      let ok result = unwrap (Result.map_error Storage.error_message result) in
+      let name = "team" and path = Filename.concat base_path "shared" in
+      let file = Filename.concat path "drafts/a.bin" in
+      let input = "\000\255\007" in
+      write file input;
+      ok (Storage.set ~base_path ~name ~path ~grants:[]);
+      let change update =
+        let current = List.hd (ok (Storage.inspect ~base_path ~reads_keeper:(Fun.const false))) in
+        ok (Storage.change_lane ~base_path ~name ~expected_revision:current.revision update)
+      in
+      let ask id kind fields =
+        worker.listing := [storage_request id kind fields];
+        publish_lane_change ();
+        await clock (fun () -> delivered id worker);
+        result_of id worker
+      in
+      let location = ["storage", `String name; "directory", `List [`String "drafts"]] in
+      let read id name = ask id "storage_read" (("name", `String name) :: location) in
+      let add id bytes = ask id "storage_add"
+        (("content_base64", `String (Base64.encode_string bytes)) :: ("name", `String "b.bin") :: location) in
+      let status label expected body = check string label expected (text "status" body) in
+      check bool "no implicit access" true (member "folders" (ask "ls0" "storage_list" []) = `List []);
+      status "known name cannot bypass the grant" "not_allowed" (read "r0" "a.bin");
+      change (Allow_lane {lane; permission=Read});
+      check bool "only alias and access cross the port" true
+        (member "folders" (ask "ls1" "storage_list" []) =
+           `List [`Assoc ["storage", `String name; "access", `String "read"]]);
+      check bool "list regular files" true
+        (member "files" (ask "files" "storage_files" location) =
+           `List [`Assoc ["name", `String "a.bin"; "bytes", `Int (String.length input)]]);
+      let received = read "r1" "a.bin" in
+      check string "binary content" (Base64.encode_string input) (text "content_base64" received);
+      check string "digest" (Lane_addon_store.digest input) (text "sha256" received);
+      status "read only" "not_allowed" (add "w0" input);
+      let output = Filename.concat path "drafts/b.bin" in
+      check bool "no file created" false (Sys.file_exists output);
+      change (Allow_lane {lane; permission=Read_write});
+      status "create" "ok" (add "w1" input);
+      status "identical retry" "ok" (add "w2" input);
+      status "no overwrite" "different_file" (add "w3" "changed");
+      check string "new file preserves exact bytes" input (Fs_compat.load_file output);
+      write file (String.make fixture_frame 'x');
+      status "does not retain oversized contents" "too_large" (read "large" "a.bin");
+      let store = Lane_addon_store.create ~root:(Filename.concat base_path ".masc/lane-addons") in
+      List.iter (fun request_id ->
+        check bool "no retained link for storage" true
+          (Lane_addon_store.load_host_result store ~instance_id ~request_id = Ok None))
+        ["large"; "r1"; "w1"];
+      change (Revoke_lane lane.installation_id);
+      status "revoke before the next request" "not_allowed" (read "after" "b.bin");
+      check string "revocation leaves files" input (Fs_compat.load_file output))
+
 let search_manifest = manifest_with_world "web_search=true\n"
 
 let search_result search : Lane_addon_search_result.result = {
@@ -2079,6 +2170,9 @@ let () =
         ; test_case "only the package withdraws its question" `Quick test_only_the_package_withdraws_its_question
         ; test_case "a package without world.asks is not allowed to ask" `Quick
             test_a_package_without_world_asks_is_not_allowed_to_ask ] )
+    ; ( "storage"
+      , [ test_case "only opted-in operator installations" `Quick test_shared_storage_admission
+        ; test_case "list, read, upgrade, add and revoke on the same worker" `Quick test_shared_storage_host_cycle ] )
     ; ( "web search"
       , [ test_case "the manifest declaration precedes provider execution" `Quick
             test_web_search_requires_the_package_declaration

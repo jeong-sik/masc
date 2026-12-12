@@ -62,15 +62,24 @@ let prepare ~base_path ~keeper =
     then Ok {root; keeper; directory} else Error Unavailable
   with Unix.Unix_error _ -> Error Unavailable
 
+let select_shared ~directory ~access resolve =
+  if not (List.for_all valid_leaf directory) then Error Invalid_name else
+  let* (binding : Keeper_storage.binding) =
+    resolve () |> Result.map_error (fun reason -> Storage_error reason)
+  in
+  match access, binding.access with
+  | Keeper_storage.Read_write, Read -> Error (Storage_error Denied)
+  | Read, (Read | Read_write) | Read_write, Read_write -> Ok (Storage {binding; directory})
+
 let select ~base_path ~keeper ~uid ~access = function
   | Private -> prepare ~base_path ~keeper |> Result.map (fun t -> Exchange t)
   | Shared {storage; directory} ->
-      if not (List.for_all valid_leaf directory) then Error Invalid_name else
-      let* binding = Keeper_storage.resolve ~base_path ~keeper ~uid ~name:storage
-                     |> Result.map_error (fun reason -> Storage_error reason) in
-      (match access, binding.access with
-       | Keeper_storage.Read_write, Read -> Error (Storage_error Denied)
-       | Read, (Read | Read_write) | Read_write, Read_write -> Ok (Storage {binding; directory}))
+      select_shared ~directory ~access (fun () ->
+        Keeper_storage.resolve ~base_path ~keeper ~uid ~name:storage)
+
+let select_lane ~base_path ~lane ~storage ~directory ~access =
+  select_shared ~directory ~access (fun () ->
+    Keeper_storage.resolve_lane ~base_path ~lane ~name:storage)
 
 let entry name content =
   { name; bytes = String.length content; sha256 = Agent_core_sha256.(to_hex (digest_string content)) }

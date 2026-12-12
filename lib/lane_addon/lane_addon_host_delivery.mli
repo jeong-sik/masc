@@ -9,14 +9,16 @@ val restore :
   store:Lane_addon_store.t -> owner:owner -> request:Lane_addon_host_request.t ->
   max_bytes:int -> (Yojson.Safe.t option, error) result
 (** Recover retained original-result arguments before trying its source again.
-    A continuation itself has no retained original-result link. *)
+    Continuations and shared storage requests have no retained result link. *)
 val arguments :
   store:Lane_addon_store.t -> owner:owner -> request:Lane_addon_host_request.t ->
   max_bytes:int -> result:Yojson.Safe.t -> (Yojson.Safe.t, error) result
 (** Small results are delivered inline. Larger results are retained before any
     reference is advertised, together with exact request and current authority.
     A repeated original request reuses its first retained result; another request
-    with the same ID cannot replace that link. Record cursors remain available. *)
+    with the same ID cannot replace that link. Record cursors remain available.
+    Shared storage always replies inline to avoid retaining private bytes
+    or restoring an earlier grant's result. *)
 val read :
   store:Lane_addon_store.t -> owner:owner -> request_id:string ->
   original_request_id:string -> source_id:string option -> sha256:string ->

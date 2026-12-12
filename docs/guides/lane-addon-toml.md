@@ -445,7 +445,7 @@ max_output_tokens = 8192
 
 ### host 에게 요청하기
 
-유효한 exact output이 있는 패키지 worker는 비공개 도구 둘을 한 번씩 광고해야 한다.
+유효한 exact output이나 운영자 질문, 웹 검색, 공유 폴더를 사용하는 패키지 worker는 비공개 도구 둘을 한 번씩 광고해야 한다.
 선택한 상태에서 도구가 없거나 중복이면 Ready가 되지 않는다. native와 container가 같은
 프로토콜을 쓰며, 두 도구는 export할 수 없다. 선택이 꺼진 상태에서는 도구를 광고해도
 host가 호출하지 않는다.
@@ -475,7 +475,7 @@ host가 호출하지 않는다.
   digest에 포함되므로 같은 ID로 schema를 바꿀 수 없다. 권한 철회는 보관한 답을 지우지
   않고 전달만 거절한다. 권한 복구 후에는 원래 답을 현재 baseline과 원래 부분 구조로
   다시 검사하며, 결과가 불확실했던 호출은 재전송하지 않는다.
-- 지금 host 가 아는 종류는 `exact_output`, `read_records`, `read_file`, `read_result`, `ask`, `withdraw_ask`, `web_search` 다. 모르는 종류가 하나라도 있거나, 같은 `request_id` 가 두 번 나오면 그 목록 전체를 읽지 않고 instance 에 `listing_refused` 를 보인다.
+- 지금 host 가 아는 종류는 `exact_output`, `read_records`, `read_file`, `read_result`, `ask`, `withdraw_ask`, `web_search`, `storage_list`, `storage_files`, `storage_read`, `storage_add` 다. 모르는 종류가 하나라도 있거나, 같은 `request_id` 가 두 번 나오면 그 목록 전체를 읽지 않고 instance 에 `listing_refused` 를 보인다.
 - host 는 다섯 사건에만 묻고 시계로 묻지 않는다. 지금 걸린 사건은 넷이다: worker 초기화가 끝났을 때, 그 instance 의 action 이 끝난 receipt 를 남겼을 때, 그 설치의 add-on lane 표가 바뀌어 게시됐을 때, 설치 질문에 운영자가 답했을 때. 선언이 바뀌면 worker 가 다시 떠서 첫 사건이 된다.
 - 한 주기는 목록을 받아 순서대로 처리한다. host 가 이미 최종 결과를 가진 요청은 모델을 부르지 않고 그 결과를 준다. 없으면 한 번 시도하고, 결과가 최종이면 준다. 최종이 아니면 다음 사건까지 기다린다. 목록의 요청이 모두 끝난 뒤, 결과를 준 목록이면 다시 목록을 받고 아무것도 주지 않은 목록이면 끝난다. 끝나면 관측을 한 번 한다.
 - `exact_output` 요청은 걷는 자리 옆에서 실행한다. 실행 중인 exact 요청이 설치 선언의 `max_exact_in_flight` 개면 하나가 끝날 때까지 다음 요청으로 가지 않는다. 1이면 요청마다 끝나기를 기다린다. 그 밖의 요청은 걷는 자리에서 처리한다.
@@ -512,6 +512,38 @@ manifest 에 `[world.asks] operator = true` 가 있는 패키지는 운영자에
 - 답은 `POST /api/v1/lane-addons/ask-answer` 에 `{"declaration_id", "ask_id", "answers", "session_id"}` 로 보낸다. `answers` 는 Keeper 질문에 답할 때와 같다. 운영자(admin) 토큰만 답할 수 있고, Keeper 토큰은 403 이다. 없는 질문은 404, 이미 답했거나 철회된 질문은 409, 질문에 맞지 않는 답은 400 이다.
 - `[world.asks]` 가 없는 패키지나 수동 Attach 의 질문은 `not_allowed` 다.
 - 기한은 없다. 열린 질문은 답하거나 철회할 때까지 열려 있다.
+
+### 공유 폴더
+
+서버에 있는 동기화 폴더를 `masc storage set studio "/path/to/Studio" --unassigned`로
+등록한다. **기존 이름에 `storage set`을 실행하면 Keeper와 Lane 권한을 모두 교체한다.**
+패키지 manifest의 `[world]`에 `shared_storage = true`를 넣고 설치 선언 최상위에
+`operator_authority = true`를 둔다. 설치한 뒤 운영자가 폴더별로 읽기 또는 읽기·추가를
+할당한다. 이 패키지는 처음부터 운영자만 볼 수 있다. 수동 Attach나 Keeper 전용
+입력과는 결합할 수 없다. 선언만으로는 접근 가능한 폴더가 없다.
+
+권한은 설치 ID와 적용된 워커 설정의 버전에 연결된다. 같은 설정으로 다시 시작해도
+유지된다. 실행 패키지, 실행 ID, 바인딩 등 버전 입력을 바꾸면 기존 권한을 회수한 뒤
+다시 할당한다. 같은 이름의 Keeper 권한과는 독립적이다. 폴더를 마운트하거나
+동기화 서비스에 로그인하지 않는다. 파일 변경을 감시해 워커를 깨우지도 않는다.
+
+다음은 각각 별도 요청이다. 워커가 `lane_host_requests`의 `requests` 배열에 넣으면
+host가 같은 `request_id`의 `lane_host_result`로 답한다.
+
+```json
+[
+  {"kind":"storage_list","request_id":"a"},
+  {"kind":"storage_files","request_id":"b","storage":"studio"},
+  {"kind":"storage_read","request_id":"c","storage":"studio","directory":["drafts"],"name":"take.bin"},
+  {"kind":"storage_add","request_id":"d","storage":"studio","name":"note.txt","content_base64":"aGkK"}
+]
+```
+
+- `storage_list`는 허용된 이름과 권한만 `folders`에 담는다. 항목은 `{"storage":"studio","access":"read_write"}` 모양이고 읽기 전용이면 `read`다. 서버 경로와 다른 사용자의 권한은 제공하지 않는다.
+- `storage_files`는 `files`의 각 `name`과 `bytes`, `directories`와 `unavailable` 목록을 돌려준다. `directory`는 기존 하위 폴더 이름의 배열이다. 생략하면 등록한 폴더에서 시작한다.
+- `storage_read`와 `storage_add`는 한 파일을 다룬다. 성공하면 `status`가 `ok`이고 `bytes`, `sha256`을 받는다. 읽기 결과와 추가 요청의 `content_base64`는 표준 패딩이 있는 Base64다. 같은 이름에 같은 바이트를 다시 보내도 성공한다. 다른 바이트는 `different_file`로 거절한다. 덮어쓰기, 삭제, 디렉터리 생성은 지원하지 않는다.
+- 접근 권한은 요청마다 검사한다. `not_allowed`, `unavailable`, `invalid_name`은 권한, 폴더 또는 파일 이름을 확인한다. `publication_incomplete`나 `publication_uncertain`이면 재시도 전에 대상 파일을 확인한다. 회수해도 이미 받은 복사본은 남는다.
+- Keeper의 파일 전송 크기 제한과 패키지의 `max_reply_bytes`가 함께 적용된다. 공유 폴더의 응답은 한 프레임에서만 전달한다. 큰 결과는 `too_large`로 답하고 오류 응답조차 안 들어가면 전달 실패로 기록한다. `read_result`용 복사본을 저장하지 않는다. 워커가 관측이나 출력에 포함한 내용은 해당 설치에 남을 수 있다.
 
 ### 웹 검색
 

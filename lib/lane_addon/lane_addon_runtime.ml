@@ -1458,6 +1458,13 @@ let operator_owned ~configuration ~source_access = match configuration, source_a
   | Some _, Lane_addon_sources.Operator_configuration -> true
   | Some _, (Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated) | None, _ -> false
 
+let storage_identity (e : entry) =
+  match e.configuration with
+  | Some owner when e.package.shared_storage && e.running && e.started && not e.stopping
+      && e.visibility = Operator_only && e.source_access = Lane_addon_sources.Operator_configuration ->
+      Some Keeper_storage.{installation_id=owner.id; worker_revision=owner.revision}
+  | Some _ | None -> None
+
 let host_issue_to_json = function
   | Listing_failed detail -> `Assoc ["kind", `String "listing_failed"; "detail", `String detail]
   | Listing_refused detail -> `Assoc ["kind", `String "listing_refused"; "detail", `String detail]
@@ -1673,6 +1680,16 @@ let run_host_cycle m e (port : host_port) =
          | Ok grants ->
              read_answer (Lane_addon_records.read_file ~base_path:m.base_path ~store:m.store ~grants
                ~source_id ~commit ~path))
+    | Lane_addon_host_request.Storage request ->
+        (match storage_identity e with
+         | None -> Ok (not_allowed "shared storage requires an operator installation with world.shared_storage")
+         | Some lane ->
+             let request_id = Lane_addon_storage.request_id request in
+             let fits result =
+               let arguments = Lane_addon_host_request.result_arguments ~request_id ~result in
+               Lane_addon_host_delivery.arguments_bytes arguments <= Lane_addon_types.max_reply_bytes e.package
+             in
+             Ok (Deliver (Lane_addon_storage.perform ~base_path:m.base_path ~lane ~fits request)))
     | Lane_addon_host_request.Read_result {request_id; original_request_id; source_id; sha256; offset} ->
         (match offload (fun () -> Lane_addon_host_delivery.read ~store:m.store ~owner ~request_id
             ~original_request_id ~source_id ~sha256 ~offset ~max_bytes:(Lane_addon_types.max_reply_bytes e.package)) with
@@ -1712,7 +1729,7 @@ let run_host_cycle m e (port : host_port) =
         publish_owner_event ~root:(Lane_addon_store.root m.store) ~package_id:e.package.id
           (Exact_result_delivered {installation_id=installation_id e;instance_id=e.instance_id;request_id})
       | Lane_addon_host_request.Read_records _ | Read_file _ | Read_result _ | Ask _
-      | Lane_addon_host_request.Withdraw_ask _ | Lane_addon_host_request.Web_search _ -> ());
+      | Lane_addon_host_request.Withdraw_ask _ | Lane_addon_host_request.Web_search _ | Storage _ -> ());
     Ok () in
   (* The package's [max_reply_bytes] bounds the arguments object sent to the
      worker. Its JSON-RPC envelope is outside that bound. *)
@@ -1762,7 +1779,7 @@ let run_host_cycle m e (port : host_port) =
       | Lane_addon_host_request.Exact_output _ ->
           Lane_addon_host_walk.Beside (run_request ~position request)
       | Lane_addon_host_request.Read_records _ | Read_file _ | Read_result _ | Ask _
-      | Lane_addon_host_request.Withdraw_ask _ | Lane_addon_host_request.Web_search _ ->
+      | Lane_addon_host_request.Withdraw_ask _ | Lane_addon_host_request.Web_search _ | Storage _ ->
           Lane_addon_host_walk.Here (run_request ~position request) in
   let rec pass () =
     check_live ();
@@ -3387,6 +3404,11 @@ let inventory ~config = Eio_context.run_on_owner_domain (fun () ->
           reading.snapshot.declarations in
   {inventory with applications})
 
+let storage_installations ~config = Eio_context.run_on_owner_domain (fun () ->
+  match Hashtbl.find_opt managers (store_directory config) with
+  | None -> []
+  | Some m -> entries m |> List.filter_map storage_identity |> List.sort_uniq Stdlib.compare)
+
 let inventory_live ~config = Eio_context.run_on_owner_domain (fun () ->
   let root = store_directory config in
   match Hashtbl.find_opt managers root with
@@ -3924,7 +3946,14 @@ let binding_visibility m ~access ?resolve_visibility binding =
           | _ -> Error "upstream installation identity is ambiguous") in
   binding_visibility_with ~access ~resolve_visibility binding
 
-let webhook_visibility (d:Lane_addon_config.declaration) inherited =
+let installation_visibility (d:Lane_addon_config.declaration) inherited =
+  (* A worker may include what it reads in its observation, state or output.
+     Keep the entire installation private even before the first grant. *)
+  let* inherited = match d.package.shared_storage, inherited with
+    | false, any -> Ok any
+    | true, (Shared | Operator_only) -> Ok Operator_only
+    | true, Keeper_only _ -> Error "shared storage conflicts with a Keeper-owned binding"
+  in
   let* owner = Lane_webhook_config.keeper_owner d.webhooks in
   match owner,inherited with
   | None,visibility -> Ok visibility
@@ -3946,7 +3975,7 @@ let rec declaration_desired_visibility declarations visiting (d : Lane_addon_con
          missing one through another that is off and reports nothing. *)
       | [] -> Error (Printf.sprintf "upstream installation %s is unavailable" id)
       | _ -> Error "upstream installation identity is ambiguous") d.binding in
-  webhook_visibility d inherited
+  installation_visibility d inherited
 
 let declaration_visibilities declarations =
   List.filter_map (fun (d : Lane_addon_config.declaration) ->
@@ -4297,6 +4326,11 @@ let log_observe_requested (e : entry) =
     (Printf.sprintf "observe requested for %s instance %s" e.package.id e.instance_id)
 
 let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_actions ~webhook_outputs ~source_access ~visibility ~max_exact_in_flight ~caller_opened =
+  let* () =
+    if package.shared_storage && not (visibility = Operator_only && operator_owned ~configuration ~source_access)
+    then Error "shared storage requires an operator-only declaration with operator_authority = true"
+    else Ok ()
+  in
   (* An image that is not on the host is not a worker that failed. Creating one
      would fail the same way on every attempt and leave an instance behind each
      time (#37897). Every caller looks first, so a declaration and a direct
@@ -6331,7 +6365,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
              | _ -> Error (Records_unsettled "declaration has ambiguous retained ownership") in
            let document_owner =
              let* visibility = retained_visibility in
-             let* visibility = webhook_visibility d visibility
+             let* visibility = installation_visibility d visibility
                  |> Result.map_error (fun message -> Connection_unresolved message) in
              let* () = retain_configured_document_owner m d visibility
                |> Result.map_error (fun message -> Owner_write_failed message) in

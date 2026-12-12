@@ -12,7 +12,7 @@ type retained = {
 let source_id = function
   | Lane_addon_host_request.Read_records {source_id; _}
   | Read_file {source_id; _} -> Some source_id
-  | Exact_output _ | Ask _ | Withdraw_ask _ | Read_result _ | Web_search _ -> None
+  | Exact_output _ | Ask _ | Withdraw_ask _ | Read_result _ | Web_search _ | Storage _ -> None
 let nullable value = Option.fold ~none:`Null ~some:(fun text -> `String text) value
 let storage result = Result.map_error (fun detail -> Storage_failed detail) result
 let wrap request_id result = Lane_addon_host_request.result_arguments ~request_id ~result
@@ -63,7 +63,7 @@ let load ~store ~(owner : owner) ~original_request_id =
              | [((Lane_addon_host_request.Exact_output _ | Read_records _ | Read_file _ | Ask _ | Withdraw_ask _ | Web_search _) as request)]
                  when Lane_addon_host_request.request_id request = original_request_id -> Ok request
              | [(Lane_addon_host_request.Exact_output _ | Read_records _ | Read_file _ | Ask _ | Withdraw_ask _
-                | Read_result _ | Web_search _)]
+                | Read_result _ | Web_search _ | Storage _)]
              | [] | _ :: _ :: _ -> Error (Storage_failed "retained result original request mismatch")) in
       let* reference = match get "reference" with
         | Some value -> Lane_addon_types.evidence_of_json value |> storage
@@ -117,7 +117,7 @@ let marker ~max_bytes ~request_id retained =
 
 let restore ~store ~owner ~request ~max_bytes =
   match request with
-  | Lane_addon_host_request.Read_result _ -> Ok None
+  | Lane_addon_host_request.Read_result _ | Storage _ -> Ok None
   | Exact_output _ | Read_records _ | Read_file _ | Ask _ | Withdraw_ask _ | Web_search _ ->
       let request_id = Lane_addon_host_request.request_id request in
       let* retained = load ~store ~owner ~original_request_id:request_id in
@@ -134,6 +134,9 @@ let arguments ~store ~owner ~request ~max_bytes ~result =
   let request_id = Lane_addon_host_request.request_id request in
   let inline = wrap request_id result in
   match request with
+  | Lane_addon_host_request.Storage _ ->
+      if fits ~max_bytes inline then Ok inline
+      else Error (Refused "storage response cannot fit the package frame")
   | Lane_addon_host_request.Read_result _ ->
       if fits ~max_bytes inline then Ok inline
       else Error (Refused "result continuation does not fit the package frame")

@@ -132,7 +132,7 @@ let initialize t client =
           let* () = if not t.contract.host_requests then Ok () else
             let advertised_once name=List.length (List.filter (fun (tool:Mcp_protocol.Mcp_types.tool) -> tool.name=name) tools)=1 in
             if advertised_once host_requests_tool && advertised_once host_result_tool then Ok ()
-            else Error (Protocol_failed "a package that declares exact outputs must advertise lane_host_requests and lane_host_result once each") in
+            else Error (Protocol_failed "a package using host requests must advertise lane_host_requests and lane_host_result once each") in
           let* operator_schema = match List.filter (fun (tool : Mcp_protocol.Mcp_types.tool) ->
               tool.name = operator_tool) tools with
             | [] -> Ok None

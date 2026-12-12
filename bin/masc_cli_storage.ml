@@ -41,11 +41,15 @@ let list base_path =
     Printf.sprintf "%s (%s)=%s" (Name.to_string grant.keeper)
       (Keeper_id.Uid.to_string grant.uid) (Storage.access_name grant.access)
   in
+  let describe_lane (grant : Storage.lane_grant) =
+    Printf.sprintf "Lane %s (%s)=%s" grant.lane.installation_id
+      grant.lane.worker_revision (Storage.access_name grant.permission)
+  in
   List.iter (fun (folder : Storage.folder) ->
     Printf.printf "%s\t%s\t%s\n" folder.name (Yojson.Safe.to_string (`String folder.path))
-      (match folder.grants with
+      (match List.map describe folder.grants @ List.map describe_lane folder.lane_grants with
        | [] -> "(unassigned)"
-       | grants -> String.concat ", " (List.map describe grants))) folders;
+       | grants -> String.concat ", " grants)) folders;
   Ok ()
 ;;
 
@@ -62,15 +66,15 @@ let cmd ~base_path =
   let readers = keepers "read" "Allow this Keeper to list and copy in files. May be repeated." in
   let writers = keepers "write" "Allow this Keeper to read and add files. May be repeated." in
   let unassigned = Arg.(value & flag & info ["unassigned"]
-    ~doc:"Register with no Keeper access. Replaces all previous grants for this name.") in
+    ~doc:"Register with no access. Clears all Keeper and Lane grants for this name.") in
   let subcommand name doc action =
     let finish = function Ok () -> 0 | Error detail -> prerr_endline detail; 1 in
     Cmd.v (Cmd.info name ~doc) Term.(const finish $ action)
   in
-  Cmd.group (Cmd.info "storage" ~doc:"Share host folders with selected Keepers without mounting them in sandboxes.")
-    [ subcommand "set" "Register a folder or replace its path and all Keeper permissions."
+  Cmd.group (Cmd.info "storage" ~doc:"Share host folders with selected Keepers and Lane add-ons without sandbox mounts.")
+    [ subcommand "set" "Register a folder or replace its path and all Keeper and Lane permissions."
         Term.(const set $ base_path $ name $ path $ readers $ writers $ unassigned)
-    ; subcommand "list" "Print registered folders and stored Keeper names, IDs and permissions."
+    ; subcommand "list" "Print registered folders and stored Keeper and Lane permissions."
         Term.(const list $ base_path)
     ; subcommand "remove" "Revoke a registration and leave the directory and its files in place."
         Term.(const remove $ base_path $ name)

@@ -42,6 +42,25 @@ val set :
 val remove : base_path:string -> name:string -> (unit, error) result
 val list : base_path:string -> (folder list, error) result
 
+(** Read the persisted Keeper identity without creating or repairing it. *)
+val current_uid : base_path:string -> Keeper_id.Keeper_name.t -> Keeper_id.Uid.t option
+
+type identity = Current | Replaced | Unverified
+
+type inspection = private
+  { name : string
+  ; path : string
+  ; directory_verified : bool
+  ; checked_grants : (grant * identity) list
+  }
+
+(** Operator inventory. Verify the registered directory without reading its
+    contents. Saved grants describe the host configuration. Checking one
+    against private Keeper metadata additionally requires [reads_keeper].
+    A refused or inconclusive identity check is [Unverified]. *)
+val inspect :
+  base_path:string -> reads_keeper:(string -> bool) -> (inspection list, error) result
+
 (** A Keeper sees only the names and permissions it holds. A missing UID
     grants nothing, including when a name matches. *)
 val visible :

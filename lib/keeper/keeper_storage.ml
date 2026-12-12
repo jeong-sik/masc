@@ -211,8 +211,8 @@ let remove ~base_path ~name =
   with Unix.Unix_error _ -> Error Change_unconfirmed
 ;;
 
-let list ~base_path =
-  with_registry ~base_path ~create:false ~absent:(Ok []) @@ fun ~root ~registry ~config:_ ->
+let map_folders ~base_path project =
+  with_registry ~base_path ~create:false ~absent:(Ok []) @@ fun ~root ~registry ~config ->
   let rec collect acc = function
     | [] -> Ok (List.rev acc)
     | leaf :: rest ->
@@ -220,12 +220,14 @@ let list ~base_path =
          | None -> collect acc rest
          | Some name ->
              let* folder = load ~root ~registry name in
-             collect (folder :: acc) rest)
+             collect (project ~root ~config folder :: acc) rest)
   in
   let* names = Fs_compat.read_owned_directory ~owner_uid:(Unix.geteuid ()) ~ownership_root:root registry
                |> Result.map_error (fun _ -> Registry_unavailable) in
   collect [] (List.sort String.compare names)
 ;;
+
+let list ~base_path = map_folders ~base_path (fun ~root:_ ~config:_ folder -> folder)
 
 let access_for ~keeper ~uid folder =
   List.find_map (fun (grant : grant) ->
@@ -248,4 +250,52 @@ let resolve ~base_path ~keeper ~uid ~name =
   let* access = access_for ~keeper ~uid folder |> Option.to_result ~none:Denied in
   let* stat = check_directory ~root ~config ~device:folder.device ~inode:folder.inode folder.path in
   Ok {directory = folder.path; registry; stat; access}
+;;
+
+let current_uid ~base_path keeper =
+  let keeper_name = Name.to_string keeper in
+  let ownership_root = Common.masc_dir_from_base_path ~base_path in
+  let metadata =
+    Filename.concat (Common.keepers_runtime_dir_of_base ~base_path)
+      (Keeper_runtime_root_entry.keeper_basename ~keeper_name Keeper_runtime_root_entry.Metadata)
+  in
+  match Keeper_meta_store.read_meta_file_path_read_only ~ownership_root metadata with
+  | Ok (Some { name; keeper_id; _ }) when String.equal name keeper_name -> keeper_id
+  | Ok (Some _ | None) | Error _ -> None
+;;
+
+type identity = Current | Replaced | Unverified
+
+type inspection =
+  { name : string
+  ; path : string
+  ; directory_verified : bool
+  ; checked_grants : (grant * identity) list
+  }
+
+let inspect ~base_path ~reads_keeper =
+  (* One metadata read per Keeper, even when several folders name it. *)
+  let identities = Hashtbl.create 8 in
+  let lookup keeper =
+    let name = Name.to_string keeper in
+    match Hashtbl.find_opt identities name with
+    | Some cached -> cached
+    | None ->
+        let uid = if reads_keeper name then current_uid ~base_path keeper else None in
+        Hashtbl.add identities name uid;
+        uid
+  in
+  let check grant =
+    let identity = match lookup grant.keeper with
+      | Some uid -> if Uid.equal grant.uid uid then Current else Replaced
+      | None -> Unverified
+    in
+    grant, identity
+  in
+  map_folders ~base_path @@ fun ~root ~config folder ->
+  let directory_verified =
+    Result.is_ok (check_directory ~root ~config ~device:folder.device ~inode:folder.inode folder.path)
+  in
+  { name = folder.name; path = folder.path; directory_verified
+  ; checked_grants = List.map check folder.grants }
 ;;

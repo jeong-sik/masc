@@ -456,6 +456,50 @@ let test_nested_result_roundtrip () =
   | _ -> fail "nested results changed during event decoding"
 ;;
 
+let test_event_payload_validation () =
+  let node_id = "execution-node-invalid" in
+  let valid =
+    make_manual_event
+      ~event_id:(id Event.Event_id.of_string "execution-event-invalid")
+      ~run_id:(id Event.Run_id.of_string "execution-run-invalid")
+      ~seq:1
+      (Event.Node_closed
+         { node_id = id Event.Node_id.of_string node_id; terminal = Event.Succeeded })
+  in
+  let event_fields =
+    match Event.to_yojson valid with
+    | `Assoc fields -> List.remove_assoc "payload" fields
+    | _ -> fail "event must encode as an object"
+  in
+  let rejects label standalone kind field value =
+    let payload =
+      `Assoc [ "type", `String kind; "node_id", `String node_id; field, value ]
+    in
+    let event = `Assoc (("payload", payload) :: event_fields) in
+    match standalone value, Event.of_yojson event with
+    | Error expected, Error actual -> check string label expected actual
+    | Ok _, _ -> fail (label ^ " accepted by standalone decoder")
+    | _, Ok _ -> fail (label ^ " accepted in event")
+  in
+  let update label kind value =
+    rejects label Event.node_update_of_yojson "node_updated" "update"
+      (`Assoc [ "type", `String kind; "value", value ])
+  in
+  let cancelled label reason data =
+    rejects label Event.terminal_of_yojson "node_closed" "terminal"
+      (`Assoc [ "type", `String "cancelled"; "reason", reason; "data", data ])
+  in
+  let duplicate = `Assoc [ "nested", `Assoc [ "a", `Null; "a", `Bool false ] ] in
+  update "blank prepared name" "turn_ready" (`List [ `String "valid"; `String " " ]);
+  update "non-finite progress" "tool_progress" (`Float nan);
+  update "duplicate output field" "output_delta" duplicate;
+  update "invalid tool input" "tool_input_snapshot"
+    (Llm_provider.Api_common.content_block_to_json (tool_use "invalid" duplicate));
+  cancelled "no cancellation reason or data" `Null `Null;
+  cancelled "blank reason" (`String " ") duplicate;
+  cancelled "invalid cancellation data" `Null duplicate
+;;
+
 let test_reducer_rejects_sequence_and_unknown_parent_event () =
   let run_id = id Event.Run_id.of_string "execution-run-manual" in
   let root_id = id Event.Node_id.of_string "execution-node-manual" in
@@ -2342,6 +2386,10 @@ let () =
             `Quick
             test_codec_roundtrip_and_exactness
         ; test_case "nested tool results retain durable fields" `Quick test_nested_result_roundtrip
+        ; test_case
+            "standalone and complete event readers reject invalid payloads"
+            `Quick
+            test_event_payload_validation
         ; test_case
             "reducer rejects gaps and dangling causality"
             `Quick

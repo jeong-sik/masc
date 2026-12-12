@@ -1,3 +1,4 @@
+module Laws = Workspace_memory_narrowing_laws
 module Ledger = Workspace_memory_ledger
 module Request = Workspace_memory_request
 module Fact_map = Ledger.Fact_map
@@ -18,44 +19,23 @@ type generation =
   ; requests : int
   }
 
-type wake =
+type wake = Laws.wake =
   | Commit
   | Tick
 
-let combine_wake left right =
-  match left, right with
-  | Commit, Commit -> Commit
-  | Tick, (Commit | Tick) | Commit, Tick -> Tick
-;;
+let combine_wake = Laws.combine_wake
 
-type chain =
+type chain = Laws.chain =
   | Fresh
   | Sized_only
   | Other
 
-type word =
+type word = Laws.word =
   | Sized
   | Unsized
   | Unusable
   | Overdue
   | Quiet
-
-let is_refusal = function
-  | Sized | Unsized -> true
-  | Unusable | Overdue | Quiet -> false
-;;
-
-let has_word = function
-  | Sized | Unsized | Unusable | Overdue -> true
-  | Quiet -> false
-;;
-
-(* A narrowing that saw only these words leaves the batch's size a fact the
-   provider gave. *)
-let keeps_size_fact = function
-  | Sized | Quiet -> true
-  | Unsized | Unusable | Overdue -> false
-;;
 
 (* Facts in pending order, oldest first, never empty: a batch in the list, a
    narrowed place, or one fact at the bottom. *)
@@ -124,7 +104,11 @@ let refused_by memory fact slot =
 ;;
 
 let unrefused memory fact =
-  List.filter (fun slot -> not (refused_by memory fact slot)) memory.lane_slots
+  Laws.free_for_walk (refused_by memory fact) memory.lane_slots
+;;
+
+let all_refused memory fact =
+  Laws.all_refused (refused_by memory fact) memory.lane_slots
 ;;
 
 (* Model [Walked]: a one-fact request walks the slots that have not refused
@@ -138,7 +122,7 @@ let walked memory = function
    every slot refused. *)
 let waits memory group =
   match group.members with
-  | [ fact ] -> not (List.is_empty (unrefused memory fact))
+  | [ fact ] -> not (all_refused memory fact)
   | _ :: _ :: _ -> true
   | [] -> false
 ;;
@@ -147,7 +131,7 @@ let set_aside memory =
   List.filter_map
     (fun group ->
        match group.members with
-       | [ fact ] when List.is_empty (unrefused memory fact) -> Some fact
+       | [ fact ] when all_refused memory fact -> Some fact
        | [ _ ] | [] | _ :: _ :: _ -> None)
     memory.places
 ;;
@@ -280,9 +264,9 @@ let answered memory pass ~sent =
       (fun (asked, later) ->
          let gone = Fact_set.of_list asked.members in
          let kept_size =
-           match asked.chain with
-           | Sized_only -> Request.Up_to (List.length asked.members)
-           | Fresh | Other -> memory.kept_size
+           if Laws.remember_size asked.chain
+           then Request.Up_to (List.length asked.members)
+           else memory.kept_size
          in
          ( { memory with
              places = without gone memory.places
@@ -302,13 +286,7 @@ let word_of heard slot =
 
 (* Model [Narrow]: the older half next as it is, then the newer half made
    again on its own. *)
-let narrow memory pass ~asked ~later ~words =
-  let chain =
-    match asked.chain with
-    | Other -> Other
-    | Fresh | Sized_only ->
-      if List.for_all (fun (_, word) -> keeps_size_fact word) words then Sized_only else Other
-  in
+let narrow memory pass ~asked ~later ~chain =
   let half = List.length asked.members / 2 in
   let older = { members = List.take half asked.members; chain } in
   let newer = { members = List.drop half asked.members; chain } in
@@ -317,53 +295,32 @@ let narrow memory pass ~asked ~later ~words =
   )
 ;;
 
-(* Model [AllQuiet]: nothing is narrowed. A fresh batch leaves its facts
-   waiting; a narrowed one is kept as it is. *)
-let all_quiet memory pass ~asked ~later =
-  let gone = Fact_set.of_list asked.members in
-  match asked.chain with
-  | Fresh -> { memory with quiet = Fact_set.union memory.quiet gone }, { pass with todo = later }
-  | Sized_only | Other ->
-    { memory with places = asked :: without gone memory.places }, { pass with todo = later }
+let fixed_single memory fact =
+  List.exists
+    (fun group ->
+       match group.members with
+       | [ member ] -> Ledger.compare_fact_ref member fact = 0
+       | [] | _ :: _ :: _ -> false)
+    memory.places
 ;;
 
-(* Model [Bottom]: the slots that refused the fact alone are kept, and it
-   stays a place. A fresh fact that met only quiet slots leaves no mark. *)
-let bottom memory pass ~fact ~asked ~later ~words =
-  let spoke = List.exists (fun (_, word) -> has_word word) words in
-  let alone =
-    List.exists
-      (fun group ->
-         match group.members with
-         | [ member ] -> Ledger.compare_fact_ref member fact = 0
-         | [] | _ :: _ :: _ -> false)
-      memory.places
-  in
-  let waits_unmarked =
-    match asked.chain with
-    | Fresh -> (not spoke) && not alone
-    | Sized_only | Other -> false
-  in
-  if waits_unmarked
-  then { memory with quiet = Fact_set.add fact memory.quiet }, { pass with todo = later }
-  else (
-    let marks =
-      Slot_set.of_list
-        (List.filter_map (fun (slot, word) -> if is_refusal word then Some slot else None) words)
-    in
-    let refused =
-      if Slot_set.is_empty marks
-      then memory.refused
-      else
-        Fact_map.update
-          fact
-          (function
-            | None -> Some marks
-            | Some known -> Some (Slot_set.union known marks))
-          memory.refused
-    in
-    ( { memory with places = asked :: without (Fact_set.singleton fact) memory.places; refused }
-    , { pass with todo = later } ))
+let place memory pass ~asked ~later ~refused =
+  let gone = Fact_set.of_list asked.members in
+  ( { memory with places = asked :: without gone memory.places; refused }
+  , { pass with todo = later } )
+;;
+
+let mark_refusals memory fact words =
+  let marks = Slot_set.of_list (Laws.refusal_marks words) in
+  if Slot_set.is_empty marks
+  then memory.refused
+  else
+    Fact_map.update
+      fact
+      (function
+        | None -> Some marks
+        | Some known -> Some (Slot_set.union known marks))
+      memory.refused
 ;;
 
 let unanswered memory pass ~sent ~heard =
@@ -373,12 +330,23 @@ let unanswered memory pass ~sent ~heard =
     Result.map
       (fun (asked, later) ->
          let words = List.map (fun slot -> slot, word_of heard slot) (walked memory asked.members) in
-         match asked.members with
-         | [] -> memory, { pass with todo = later }
-         | [ fact ] -> bottom memory pass ~fact ~asked ~later ~words
-         | _ :: _ :: _ ->
-           if List.exists (fun (_, word) -> has_word word) words
-           then narrow memory pass ~asked ~later ~words
-           else all_quiet memory pass ~asked ~later)
+         let single =
+           match asked.members with
+           | [ fact ] -> Some fact
+           | [] | _ :: _ :: _ -> None
+         in
+         let fixed = Option.fold ~none:false ~some:(fixed_single memory) single in
+         match
+           Laws.decide_unanswered (Option.is_some single) fixed asked.chain (List.map snd words)
+         with
+         | Laws.Divide chain -> narrow memory pass ~asked ~later ~chain
+         | Laws.Wait_for_tick ->
+           let quiet = Fact_set.union memory.quiet (Fact_set.of_list asked.members) in
+           { memory with quiet }, { pass with todo = later }
+         | Laws.Keep_place -> place memory pass ~asked ~later ~refused:memory.refused
+         | Laws.Keep_single ->
+           let refused = Option.fold ~none:memory.refused
+               ~some:(fun fact -> mark_refusals memory fact words) single in
+           place memory pass ~asked ~later ~refused)
       (take pass ~sent)
 ;;

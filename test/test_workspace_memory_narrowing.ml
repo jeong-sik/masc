@@ -268,6 +268,34 @@ let test_sent_must_lead_the_request () =
     (refused (N.answered memory empty_pass ~sent:(facts [ 1 ])))
 ;;
 
+let test_slot_pairs () =
+  let words =
+    [ N.Sized, true; N.Unsized, true; N.Unusable, false; N.Overdue, false; N.Quiet, false ]
+  in
+  let slots = [ "a"; "b" ] in
+  List.iter
+    (fun (a, refused_a) ->
+       List.iter
+         (fun (b, refused_b) ->
+            let initial = start ~slots (fresh ~slots ()) [ 1 ] in
+            let memory, _ =
+              run (fst initial) (snd initial)
+                ~reply:(fun _ _ -> Heard [ "outside", N.Sized; "b", b; "a", a ])
+            in
+            let all = refused_a && refused_b in
+            Alcotest.(check (list string)) "only actual refusals set aside"
+              (if all then label [ 1 ] else []) (names (N.set_aside memory));
+            let memory, pass = start ~slots ~wake:N.Tick memory [ 1 ] in
+            let _, sent = run memory pass ~reply:(fun _ _ -> Answered) in
+            let eligible =
+              (if refused_a then [] else [ "a" ]) @ (if refused_b then [] else [ "b" ])
+            in
+            Alcotest.(check (list (list string))) "next tick preserves eligible lane order"
+              (if all then [] else [ eligible ]) (List.map snd sent))
+         words)
+    words
+;;
+
 let test_tick_wins () =
   Alcotest.(check bool) "tick with commit" true (N.combine_wake N.Commit N.Tick = N.Tick);
   Alcotest.(check bool) "commit with commit" true (N.combine_wake N.Commit N.Commit = N.Commit)
@@ -289,6 +317,7 @@ let () =
         ; Alcotest.test_case "a tick asks places as they are" `Quick test_tick_asks_places_as_they_are
         ; Alcotest.test_case "a fact change forgets" `Quick test_fact_change_forgets
         ; Alcotest.test_case "the facts sent lead the request" `Quick test_sent_must_lead_the_request
+        ; Alcotest.test_case "all pairs of slot outcomes" `Quick test_slot_pairs
         ; Alcotest.test_case "tick wins" `Quick test_tick_wins
         ] )
     ]

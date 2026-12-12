@@ -435,6 +435,43 @@ let test_source_mixed_failures () =
   exercise true
 ;;
 
+let check_pinned_tools ~config ~(meta : Masc.Keeper_meta_contract.keeper_meta) ~source_path ~a ~b =
+  let module Runtime = Masc.Keeper_tool_memory_runtime in
+  let module Health = Masc.Keeper_memory_writer_health in
+  let open Yojson.Safe.Util in
+  let keeper_id = meta.name in
+  let write fields =
+    let result = Runtime.keeper_memory_write_with_outcome ~config ~meta ~args:(`Assoc fields) in
+    Yojson.Safe.from_string result.raw_output
+  in
+  let check_history expected output =
+    let history = member "memory_id_history" output in
+    check (pair int int) "history belongs to the writer" expected
+      (member "inserted" history |> to_int, member "retracted" history |> to_int)
+  in
+  let result = write [ "content", `String "activity belongs in the first journal" ] in
+  check_history (1, 0) result;
+  let memory_id = member "memory_id" result |> to_string in
+  let args = `Assoc [ "memory_id", `String memory_id; "reason", `String "retired" ] in
+  let retracted = Runtime.keeper_memory_retract_with_outcome ~config ~meta ~args in
+  check_history (1, 1) (Yojson.Safe.from_string retracted.raw_output);
+  let source = write [ "content", `String "verified text"; "source_path", `String source_path ] in
+  check int "source follows the same table" 2 (member "revision" source |> to_int);
+  let exists keepers_dir = Sys.file_exists (Source.path_for_keepers_dir ~keepers_dir ~keeper_id) in
+  check bool "new target untouched" false (exists b);
+  let path = Current.path_for_keepers_dir ~keepers_dir:a ~keeper_id in
+  let external_bytes = Fs_compat.load_file path ^ " " in
+  Fs_compat.save_file path external_bytes;
+  ignore (write [ "content", `String "stop on diverged snapshot" ]);
+  match Health.section ~config ~visible:(fun _ -> true) with
+  | Section_running { keepers = [ _, { state = State_stopped _;
+      snapshot_file = Some (Snapshot_present { sha; bytes }); _ } ]; _ } ->
+    let digest = Agent_core.Checkpoint_objects.digest_of_bytes external_bytes in
+    check string "adoption digest from the stopped writer" (digest :> string) sha;
+    check int "exact stopped snapshot" (String.length external_bytes) bytes
+  | _ -> fail "the operator needs the snapshot of the stopped writer"
+;;
+
 type change = New | Same | Link_only
 
 let test_retargeted_directory () =
@@ -501,7 +538,8 @@ let test_retargeted_directory () =
       let _ = Writers.resume current keeper_id in
       let has_log keepers_dir = Sys.file_exists (Log_store.path_for_keepers_dir ~keepers_dir ~keeper_id) in
       check bool "writer opened the recorded target" true (has_log a);
-      check bool "no other journal was created" false (has_log b)
+      check bool "no other journal was created" false (has_log b);
+      if replace = Link_only then check_pinned_tools ~config ~meta ~source_path ~a ~b
   in
   List.iter exercise [ New; Same; Link_only ]
 ;;

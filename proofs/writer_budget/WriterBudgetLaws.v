@@ -321,3 +321,72 @@ Theorem combined {A : Type} x y :
 Proof. reflexivity. Qed.
 End Errors.
 End Notices.
+
+(** The config directory is a fallback for offline tools only. A request
+    obtains its directory and optional writer together, even when the
+    configured alias moves after the table started. *)
+Module Binding.
+Section Tables.
+Context {Directory Table : Type}.
+Definition pick (entry : option (Directory * Table)) (offline : unit -> Directory) :=
+  match entry with
+  | Some (directory, owner) => (directory, Some owner)
+  | None => (offline tt, None)
+  end.
+
+Theorem paired entry fallback dir owner :
+  pick entry fallback = (dir, Some owner) <-> entry = Some (dir, owner).
+Proof. destruct entry as [[d t]|]; cbn; intuition congruence. Qed.
+
+Theorem offline_only entry fallback dir :
+  pick entry fallback = (dir, None) <-> entry = None /\ dir = fallback tt.
+Proof. destruct entry as [[d t]|]; cbn; intuition congruence. Qed.
+
+Theorem pinned dir owner old fresh :
+  pick (Some (dir, owner)) old = pick (Some (dir, owner)) fresh.
+Proof. reflexivity. Qed.
+
+Variable same_dir : Directory -> Directory -> bool.
+Variable same_owner : Table -> Table -> bool.
+Hypothesis equal_dir : forall a b, same_dir a b = true <-> a = b.
+Hypothesis equal_owner : forall a b, same_owner a b = true <-> a = b.
+
+Definition stable (first last : Directory * option Table) :=
+  same_dir (fst first) (fst last) &&
+  match snd first, snd last with
+  | None, None => true
+  | Some a, Some b => same_owner a b
+  | _, _ => false
+  end.
+
+Theorem stable_exact first last : stable first last = true <-> first = last.
+Proof.
+  destruct first as [p [x|]], last as [q [y|]];
+    unfold stable; cbn; rewrite andb_true_iff, equal_dir; try rewrite equal_owner;
+    intuition congruence.
+Qed.
+
+Theorem checked_path first last :
+  stable first last = true -> fst first = fst last.
+Proof. rewrite stable_exact. now intros ->. Qed.
+
+Theorem mandate_persists first last t :
+  stable first last = true -> snd first = Some t -> snd last = Some t.
+Proof. rewrite stable_exact. now intros ->. Qed.
+
+Theorem installed_after_read offline dir t :
+  stable (pick None offline) (dir, Some t) = false.
+Proof. unfold stable. now rewrite andb_false_r. Qed.
+
+Theorem changed_directory first last :
+  fst first <> fst last -> stable first last = false.
+Proof. intros N. destruct (stable first last) eqn:H; [|reflexivity].
+  apply checked_path in H. contradiction.
+Qed.
+End Tables.
+
+Theorem replacement_unchanged_path :
+  stable Nat.eqb Nat.eqb (8, Some 1) (8, Some 2) = false /\
+  stable Nat.eqb Nat.eqb (8, Some 1) (8, Some 1) = true.
+Proof. split; reflexivity. Qed.
+End Binding.

@@ -26,15 +26,36 @@ let rec canonicalize_path path =
     else Filename.concat (canonicalize_path parent) (Filename.basename path)
 ;;
 
+type binding =
+  { keepers_dir : string
+  ; table : Librarian_writers.t option
+  }
+
+let lookup key =
+  Option.map (fun entry -> entry.memory_dir, entry.writers)
+    (By_workspace.find_opt key (Atomic.get tables))
+;;
+
+module Binding = Keeper_memory_budget_laws.Binding
+
+let binding ~base_path =
+  let keepers_dir, table =
+    Binding.pick (lookup (workspace_key ~base_path)) (fun () ->
+      canonicalize_path (Config_dir_resolver.keepers_dir_for_base_path ~base_path))
+  in
+  { keepers_dir; table }
+;;
+
+let current ~base_path held =
+  let now = binding ~base_path in
+  Binding.stable String.equal ( == ) (held.keepers_dir, held.table) (now.keepers_dir, now.table)
+;;
+
 module Render = Keeper_memory_os_render
 
 let molt_table (location : Render.location) keeper_id =
   let workspace = workspace_key ~base_path:location.base_path in
   let directory = location.keepers_dir in
-  let lookup key =
-    Option.map (fun entry -> entry.memory_dir, entry.writers)
-      (By_workspace.find_opt key (Atomic.get tables))
-  in
   Keeper_memory_budget_laws.Routing.select String.equal lookup
     Librarian_writers.accepts_molt workspace directory keeper_id
 ;;

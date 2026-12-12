@@ -1199,12 +1199,12 @@ include (Keeper_tool_memory_validation :
 
    [None]: this process started no Memory writers for the workspace. *)
 let write_through_writer
-      ~(config : Workspace.config)
+      ~(binding : Keeper_memory_writers.binding)
       ~(meta : keeper_meta)
       (write : Librarian_direct.write)
   : Librarian_machine.write_answer option
   =
-  Keeper_memory_writers.find ~base_path:config.base_path
+  binding.table
   |> Option.map (fun writers ->
     Librarian_writers.write
       writers
@@ -1375,10 +1375,8 @@ let keeper_memory_write_with_outcome
   | Memory_write_invalid { error_kind; extras } ->
     respond ~ok:false ~error_kind extras
   | Memory_write_ok { body; source; basis; supersedes } ->
-    let keepers_dir =
-      Config_dir_resolver.keepers_dir_for_base_path
-        ~base_path:config.Workspace.base_path
-    in
+    let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
+    let keepers_dir = binding.keepers_dir in
     (match source, basis, supersedes with
      | Some { path = source_path; expected_sha256 }, _, _ ->
        (match
@@ -1496,7 +1494,7 @@ let keeper_memory_write_with_outcome
             ]
             @ named_supersedes)
        in
-       (match write_through_writer ~config ~meta write with
+       (match write_through_writer ~binding ~meta write with
         | None -> unwritable No_writer_in_process
         | Some (Written commit) ->
           (match memory_write_identity_disposition ~memory_id commit.effects with
@@ -1644,13 +1642,14 @@ let keeper_memory_retract_with_outcome
   match validate_memory_retract_args args with
   | Memory_retract_invalid error_kind -> respond ~ok:false ~error_kind []
   | Memory_retract_ok { memory_id; reason } ->
+    let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
     let unwritable why =
       respond
         ~ok:false
         ~error_kind:(Retract_unwritable why)
         [ "unwritable", `String (memory_unwritable_to_string why) ]
     in
-    (match write_through_writer ~config ~meta (Retract { id = memory_id; reason }) with
+    (match write_through_writer ~binding ~meta (Retract { id = memory_id; reason }) with
      | None -> unwritable No_writer_in_process
      | Some (Written commit) ->
        (* The fact is gone from the snapshot. The commit line keeps it with
@@ -1673,9 +1672,7 @@ let keeper_memory_retract_with_outcome
           ; "reason", `String reason
           ; Keeper_memory_id_history.receipt_field
               (Keeper_memory_id_history.read
-                 ~keepers_dir:
-                   (Config_dir_resolver.keepers_dir_for_base_path
-                      ~base_path:config.Workspace.base_path)
+                 ~keepers_dir:binding.keepers_dir
                  ~keeper_id:meta.Keeper_meta_contract.name
                  ~memory_id)
           ]

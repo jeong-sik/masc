@@ -1,4 +1,16 @@
 
+(** val fst : ('a1 * 'a2) -> 'a1 **)
+
+let fst = function
+| (x, _) -> x
+
+(** val snd : ('a1 * 'a2) -> 'a2 **)
+
+let snd = function
+| (_, y) -> y
+
+
+
 module Nat =
  struct
  end
@@ -115,4 +127,29 @@ module Notices =
       (match l with
        | [] -> Single x
        | y :: more -> Multiple (x :: (y :: more)))
+ end
+
+module Binding =
+ struct
+  (** val pick : ('a1 * 'a2) option -> (unit -> 'a1) -> 'a1 * 'a2 option **)
+
+  let pick entry offline =
+    match entry with
+    | Some p -> let (directory, owner) = p in (directory, (Some owner))
+    | None -> ((offline ()), None)
+
+  (** val stable :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1 * 'a2 option) ->
+      ('a1 * 'a2 option) -> bool **)
+
+  let stable same_dir same_owner first last =
+    (&&) (same_dir (fst first) (fst last))
+      (match snd first with
+       | Some a ->
+         (match snd last with
+          | Some b -> same_owner a b
+          | None -> false)
+       | None -> (match snd last with
+                  | Some _ -> false
+                  | None -> true))
  end

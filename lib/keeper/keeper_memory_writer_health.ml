@@ -221,10 +221,10 @@ let snapshot_file_json = function
 
 (* The stop in the words the Memory tools use, and the snapshot file as it is
    on disk. *)
-let stopped_view ~config ~keeper (stop : Store.stop) =
+let stopped_view ~keepers_dir ~keeper (stop : Store.stop) =
   let path =
     Keeper_memory_os_current_layout.path_for_keepers_dir
-      ~keepers_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path)
+      ~keepers_dir
       ~keeper_id:keeper
   in
   let reason =
@@ -399,7 +399,7 @@ let open_fields store =
     ]
 ;;
 
-let row_with_level ~config ~keeper
+let row_with_level ~config ~keepers_dir ~keeper
   : Librarian_writer.held -> Level.level * Yojson.Safe.t * row
   = function
   | Held_booting ->
@@ -427,7 +427,7 @@ let row_with_level ~config ~keeper
     let store, place, state, snapshot_file =
       match machine.state with
       | Stopped stop ->
-        let ((reason, snapshot_file) as view) = stopped_view ~config ~keeper stop in
+        let ((reason, snapshot_file) as view) = stopped_view ~keepers_dir ~keeper stop in
         None, stopped_fields view, State_stopped reason, Some snapshot_file
       | Idle { store; seen_length = (_ : int option) } ->
         Some store, open_fields store, State_idle, None
@@ -488,15 +488,18 @@ let held_by_keeper ~config writers =
 (* The rows of the table sorted by Keeper name, each with its level, its
    JSON and its typed row, or [None] when this process runs no table. *)
 let read_rows ~config =
+  let { Keeper_memory_writers.keepers_dir; table } =
+    Keeper_memory_writers.binding ~base_path:config.Workspace.base_path
+  in
   Option.map
     (fun writers ->
        List.map
-         (fun (keeper, held) -> keeper, row_with_level ~config ~keeper held)
+         (fun (keeper, held) -> keeper, row_with_level ~config ~keepers_dir ~keeper held)
          (List.sort
             (fun ((a : string), (_ : Librarian_writer.held)) (b, (_ : Librarian_writer.held)) ->
                String.compare a b)
             (held_by_keeper ~config writers)))
-    (Keeper_memory_writers.find ~base_path:config.Workspace.base_path)
+    table
 ;;
 
 let count_at wanted rows =
@@ -540,14 +543,17 @@ let section ~visible ~config =
 ;;
 
 let keeper_rows ~config =
-  match Keeper_memory_writers.find ~base_path:config.Workspace.base_path with
+  let { Keeper_memory_writers.keepers_dir; table } =
+    Keeper_memory_writers.binding ~base_path:config.Workspace.base_path
+  in
+  match table with
   | None -> fun (_ : string) -> `Assoc [ "kind", `String "none_in_process" ]
   | Some writers ->
     let held = held_by_keeper ~config writers in
     fun keeper ->
       (match List.assoc_opt keeper held with
        | Some held ->
-         let (_ : Level.level), row, (_ : row) = row_with_level ~config ~keeper held in
+         let (_ : Level.level), row, (_ : row) = row_with_level ~config ~keepers_dir ~keeper held in
          `Assoc [ "kind", `String "writer"; "row", row ]
        | None -> `Assoc [ "kind", `String "no_writer" ])
 ;;

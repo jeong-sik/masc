@@ -36,6 +36,21 @@ val find : base_path:string -> Librarian_writers.t option
 (** The table {!start} made for the workspace. [None]: this process started
     none for it. Can be called from any domain. *)
 
+type binding = private
+  { keepers_dir : string
+  ; table : Librarian_writers.t option
+  }
+
+val binding : base_path:string -> binding
+(** Capture the directory and writer table together. A caller must use
+    these for the whole operation, including any derived receipt.
+    [None] leaves standalone reads and source writes at the configured
+    directory. It cannot grant an ordinary write. *)
+
+val current : base_path:string -> binding -> bool
+(** Sample both parts again after a potentially suspending read. This
+    compares endpoints and does not lock the registry. *)
+
 val registered : base_path:string -> string list
 (** The Keepers the workspace's registry holds: the ones a pulse gives a
     writer (RFC librarian-call-only-proposes §8.6). *)

@@ -1,4 +1,10 @@
 
+val fst : ('a1 * 'a2) -> 'a1
+
+val snd : ('a1 * 'a2) -> 'a2
+
+
+
 module Nat :
  sig
  end
@@ -58,4 +64,13 @@ module Notices :
   | Multiple of 'failure list
 
   val deliver : 'a1 list -> 'a1 delivery
+ end
+
+module Binding :
+ sig
+  val pick : ('a1 * 'a2) option -> (unit -> 'a1) -> 'a1 * 'a2 option
+
+  val stable :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1 * 'a2 option) ->
+    ('a1 * 'a2 option) -> bool
  end

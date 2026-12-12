@@ -216,9 +216,21 @@ let subject_pointer (env : Patchbay_signal.trigger_envelope) =
       named ~kind:(Some Patchbay_first_class.Task_ref)
   | Goal_phase_changed _ | Goal_criterion_reviewed -> named ~kind:(Some Patchbay_first_class.Goal_ref)
   | Turn_closed | Group_all_idle | Tool_called _ | Tool_succeeded _ | Tool_failed _
-  | Addon_output_committed _ | Addon_action_completed _
-  | Schedule_tick _ -> named ~kind:None
-  | Patch_stalled subject | Barrier_released subject -> subject
+  | Addon_output_committed _ | Schedule_tick _ -> named ~kind:None
+  | Addon_action_completed _ ->
+      (* The producer prepends its own output. Even an identical textual
+         ID cannot turn that new output into the original business input. *)
+      (match env.refs with
+       | [_output; input] when String.equal input.id env.subject_key -> Some input
+       | _ -> None)
+  | Patch_stalled (Some subject) | Barrier_released (Some subject) -> Some subject
+  | Patch_stalled None | Barrier_released None ->
+      (* A derived signal can also name a public ref. Only an unambiguous
+         pointer can identify its subject without separate correlation. *)
+      (match List.filter (fun (p : Patchbay_first_class.payload_ref) ->
+               String.equal p.id env.subject_key) env.refs with
+       | [subject] -> Some subject
+       | _ -> None)
 
 let join_subject (env : Patchbay_signal.trigger_envelope) =
   let open Patchbay_signal in

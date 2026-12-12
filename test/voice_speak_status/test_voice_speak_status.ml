@@ -177,6 +177,62 @@ let test_the_status_words_read_back () =
   Alcotest.(check bool) "a word nobody writes is not read" true
     (Voice_bridge.agent_speak_completion_of_string "played" = None)
 
+let test_runtime_voice_failures () =
+  let module Failure = Masc.Voice_render_error in
+  let render message =
+    Voice_bridge.render_audio ~account_request:Runtime_account_access.Operator_call
+      ~agent_id:"speaker" ~message
+  in
+  let expect ~status expected message =
+    match render message with
+    | Ok path -> Sys.remove path; Alcotest.fail "a refused clip reached playback"
+    | Error reason ->
+      let json = Failure.to_json reason in
+      Alcotest.(check (option string)) "diagnosis received by the CLI"
+        (Some expected) (Option.map Failure.code (Failure.of_json ~status json));
+      Alcotest.(check bool) "provider text is private" false
+        (String.contains (Yojson.Safe.to_string json) '#')
+  in
+  write runtime_toml (voice_section ~local_playback:false);
+  Config_dir_resolver.reset ();
+  expect ~status:400 "empty_message" " ";
+  expect ~status:503 "no_tts_configured" "hello";
+  write runtime_toml {|[voice.tts]
+default_voice = "speaker"
+[[voice.tts.endpoints]]
+id = "fixture"
+kind = "openai_compat"
+model = "speech"
+base_url = "https://voice.invalid"
+enabled = true
+|};
+  Config_dir_resolver.reset ();
+  let reply metadata =
+    write ~perm:0o755 (Filename.concat bin "curl")
+      (Printf.sprintf {|#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-o" ]; then shift; output="$1"; fi
+  shift
+done
+printf '%%s' '%s' > "$output"
+printf '%%s' '%s'
+|} (String.make 256 '#') metadata)
+  in
+  Eio_main.run @@ fun env ->
+  Process_eio.init ~cwd_default:(Eio.Stdenv.cwd env)
+    ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
+  reply "429\napplication/json";
+  expect ~status:503 "provider_http_429" "hello";
+  reply "200\napplication/json";
+  expect ~status:503 "invalid_audio" "hello";
+  reply "200\naudio/mpeg";
+  match render "hello" with
+  | Error reason -> Alcotest.fail (Failure.code reason)
+  | Ok path ->
+    Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
+      Alcotest.(check string) "only successful audio is returned" (String.make 256 '#')
+        (In_channel.with_open_bin path In_channel.input_all))
+
 let () =
   Alcotest.run
     "voice speak status"
@@ -187,5 +243,7 @@ let () =
             test_a_clip_this_host_played_is_spoken
         ; Alcotest.test_case "the status words read back" `Quick
             test_the_status_words_read_back
+        ; Alcotest.test_case "runtime voice distinguishes private provider failures" `Quick
+            test_runtime_voice_failures
         ] )
     ]

@@ -25,15 +25,25 @@ val find :
     and a local-operator session is available. Every other answer is an
     [Error] that says what holds the workspace and that nothing was saved. *)
 
+type voice_error =
+  | Server_not_running
+  | Server_unavailable of string
+  | Session_unavailable
+  | Request_failed of string
+  | Render_failed of Masc.Voice_render_error.t
+  | Http_status of int
+  | Invalid_audio
+  | Empty_audio
+
 val find_voice_server :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  base_path:string -> port:int -> (target, string) result
+  base_path:string -> port:int -> (server, voice_error) result
 (** Like [find], following the workspace lease owner's announced port. *)
 
 val render_voice :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server ->
-  agent_id:string -> message:string -> (string, string) result
-(** Authorized synthesis on the running workspace server. Returns encoded audio bytes. *)
+  agent_id:string -> message:string -> (string, voice_error) result
+(** Return encoded audio. Failures never carry a server response body. *)
 
 (** The runtime.toml text the server reads, with the revision and path it
     read it at. *)

@@ -200,7 +200,7 @@ val render_audio :
   account_request:Runtime_account_access.request ->
   agent_id:string ->
   message:string ->
-  (string, string) result
+  (string, Voice_render_error.t) result
 (** Render an audio file using the configured HTTP TTS endpoints in order.
     The caller owns the file and its cleanup. *)
 

@@ -214,9 +214,15 @@ time.sleep(30)
         self.close()
         renderer = self.root / "masc"
         renderer.write_text(f"#!{sys.executable}\n" + """
-import sys
+import os, sys
 
 text = sys.stdin.read()
+if text.startswith("report "):
+    status_fd = int(sys.argv[sys.argv.index("--status-fd") + 1])
+    os.write(status_fd, text.removeprefix("report ").encode())
+    print("renderer response body")
+    print("renderer-secret", file=sys.stderr)
+    raise SystemExit(1)
 if text == "render failed":
     print("renderer response body")
     print("renderer-secret", file=sys.stderr)
@@ -237,15 +243,26 @@ raise SystemExit(1)
         player.chmod(0o700)
         self.launch(("--runtime-tts", str(renderer), "--runtime-base-path", str(self.root)),
                     wrapper=MAC_PLAYER_WRAPPER)
-        for intro, error, diagnostic in (
+        for index, (intro, error, diagnostic) in enumerate((
             ("render failed", "runtime_tts_render_failed", "MASC voice-render failed (exit 1)"),
+            ("report server_not_running", "runtime_tts_server_not_running", "server_not_running"),
+            ("report no_tts_configured", "runtime_tts_no_tts_configured", "no_tts_configured"),
+            ("report empty_message", "runtime_tts_empty_message", "empty_message"),
+            ("report session_unavailable", "runtime_tts_session_unavailable", "session_unavailable"),
+            ("report http_403", "runtime_tts_http_403", "http_403"),
+            ("report http_503", "runtime_tts_http_503", "http_503"),
+            ("report provider_http_429", "runtime_tts_provider_http_429", "provider_http_429"),
+            ("report provider_timeout", "runtime_tts_provider_timeout", "provider_timeout"),
+            ("report http_503 renderer-secret", "runtime_tts_render_failed", "MASC voice-render failed (exit 1)"),
+            ("report renderer-secret", "runtime_tts_render_failed", "MASC voice-render failed (exit 1)"),
             ("empty render", "runtime_tts_empty_audio", "empty audio clip (0 bytes)"),
             ("playback failed", "audio_exit_1", "local player rejected clip"),
-        ):
-            with self.subTest(error=error):
-                self.call("radio_start", {"request_id": error, "title": "Failure test",
+        )):
+            with self.subTest(intro=intro):
+                request_id = f"failure-{index}"
+                self.call("radio_start", {"request_id": request_id, "title": "Failure test",
                                          "tracks": [{"intro": intro, "track_id": "one"}]})
-                failed = self.wait_for(lambda row: row["request_id"] == error and row["phase"] == "failed")
+                failed = self.wait_for(lambda row: row["request_id"] == request_id and row["phase"] == "failed")
                 self.assertEqual((failed["played"], failed["error"]), (0, error))
                 log = (self.root / "speech.log").read_text()
                 self.assertIn(diagnostic, log)
@@ -607,7 +624,7 @@ class RuntimeVoiceTest(unittest.TestCase):
 import sys
 assert sys.argv[1] == "voice-render"
 assert sys.argv[2] == "--base-path"
-assert sys.argv[4:] == ["--agent", "guest-keeper"]
+assert sys.argv[4:6] == ["--agent", "guest-keeper"]
 assert sys.stdin.buffer.read() == "안녕하세요".encode("utf-8")
 sys.stdout.buffer.write(b"rendered clip")
 """)

@@ -10,7 +10,7 @@ include Voice_bridge_core
 open Result.Syntax
 
 let make_audio_file = Voice_bridge_transport.make_audio_file
-let speak_via_http_tts_to_file
+let synthesize_http
       endpoint
       ~account_request
       ~agent_id
@@ -19,7 +19,10 @@ let speak_via_http_tts_to_file
       ~model
       ~output_file
   =
-  let* api_key = Voice_endpoint_key.resolve ~account_request endpoint in
+  let* api_key =
+    Voice_endpoint_key.resolve ~account_request endpoint
+    |> Result.map_error (fun message -> Voice_bridge_transport.Request_failed, message)
+  in
   Voice_bridge_transport.speak_via_http_tts_to_file
     endpoint
     ~api_key
@@ -29,6 +32,12 @@ let speak_via_http_tts_to_file
     ~model
     ~output_file
 ;;
+
+let speak_via_http_tts_to_file endpoint ~account_request ~agent_id ~message ~voice ~model ~output_file =
+  synthesize_http endpoint ~account_request ~agent_id ~message ~voice ~model ~output_file
+  |> Result.map_error snd
+;;
+
 let cleanup_old_audio_files = Voice_player.cleanup_old_audio_files
 
 let clip_format_for_kind (kind : Voice_config.endpoint_kind) =
@@ -297,7 +306,8 @@ let mcp_spoke_detail ~voice =
 (** Try HTTP TTS endpoints to synthesize a browser-playable MP3 clip.
     Used when the winning endpoint is [Voice_mcp] so the dashboard still
     has an audio clip even though the MCP server owns local playback.
-    Returns [None] when no HTTP endpoint is configured or all fail. *)
+    Preserve the last attempted failure across endpoints without a model.
+    Only the typed category reaches the render route. *)
 let try_http_tts_for_browser_audio
       ~account_request
       ~(tts : Voice_config.tts_config)
@@ -312,21 +322,21 @@ let try_http_tts_for_browser_audio
         = Voice_runtime_overlay.Over_http)
       endpoints
   in
-  let rec try_endpoints = function
-    | [] -> None
+  let rec try_endpoints failure = function
+    | [] -> Error failure
     | endpoint :: rest ->
       (* Same as the dashboard chain above: each HTTP endpoint is asked for its
          own model, and one that has none is passed over. *)
       match
         Voice_config.model_at_endpoint ~default_model:tts.Voice_config.default_model endpoint
       with
-      | None -> try_endpoints rest
+      | None -> try_endpoints failure rest
       | Some model ->
       let audio_file =
         make_audio_file ~format:(clip_format_for_kind endpoint.Voice_config.kind)
       in
       (match
-         speak_via_http_tts_to_file
+         synthesize_http
            endpoint
            ~account_request
            ~message
@@ -336,26 +346,26 @@ let try_http_tts_for_browser_audio
            ~agent_id
            ~output_file:audio_file
        with
-       | Ok file_size -> Some (audio_file, file_size)
-       | Error _ ->
+       | Ok file_size -> Ok (audio_file, file_size)
+       | Error (reason, _) ->
          (try Sys.remove audio_file with
           | Sys_error _ -> ());
-         try_endpoints rest)
+         try_endpoints (Voice_render_error.Provider reason) rest)
   in
-  try_endpoints http_endpoints
+  try_endpoints Voice_render_error.No_tts_configured http_endpoints
 ;;
 
 let render_audio ~account_request ~agent_id ~message =
-  if String.trim message = "" then Error "Voice rendering needs a message"
+  if String.trim message = "" then Error Voice_render_error.Empty_message
   else
     match Voice_config.load_detailed () with
-    | Error error -> Error (Voice_config.load_error_to_string error)
-    | Ok { Voice_config.tts = None; _ } -> Error "No runtime TTS is configured"
+    | Error Voice_config.Not_configured | Ok { Voice_config.tts = None; _ } ->
+      Error Voice_render_error.No_tts_configured
+    | Error (Voice_config.Invalid _) -> Error Voice_render_error.Invalid_configuration
     | Ok { Voice_config.tts = Some tts; _ } ->
-      (match try_http_tts_for_browser_audio ~account_request ~tts ~agent_id ~message
-               (available_tts_endpoints tts) with
-       | Some (path, _) -> Ok path
-       | None -> Error "No configured HTTP TTS endpoint produced audio")
+      try_http_tts_for_browser_audio ~account_request ~tts ~agent_id ~message
+        (available_tts_endpoints tts)
+      |> Result.map fst
 ;;
 
 let result_has_audio_file = function
@@ -810,18 +820,18 @@ let agent_speak_json
                ~message
                endpoints
            with
-           | Some (audio_file, file_size) ->
+           | Ok (audio_file, file_size) ->
              log_info
                (Printf.sprintf
                   "Voice MCP: synthesized parallel browser audio clip for agent=%s file=%s"
                   agent_id
                   audio_file);
              Ok (merge_browser_audio_fields ~audio_file ~file_size ?audio_device result)
-           | None ->
+           | Error reason ->
              log_info
                (Printf.sprintf
-                  "Voice MCP path used for agent=%s; no browser audio clip available (no HTTP TTS endpoint)."
-                  agent_id);
+                  "Voice MCP path used for agent=%s; no browser audio clip available (%s)."
+                  agent_id (Voice_render_error.code reason));
              Ok result)
         | (Ok _ | Error _) as other -> other)
 ;;

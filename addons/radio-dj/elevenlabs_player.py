@@ -96,6 +96,7 @@ class ElevenLabsVoice:
 
 
 def synthesis_failed(fd, code, detail):
+    # Detail goes straight to speech.log. Never include provider bodies, keys or child stderr.
     print(detail, file=sys.stderr, flush=True)
     os.write(fd, code.encode("ascii"))
     return 1

@@ -215,10 +215,16 @@ let handle_render request reqd body =
   | `Assoc fields -> (
       match List.assoc_opt "agent" fields, List.assoc_opt "message" fields with
       | Some (`String agent_id), Some (`String message)
-        when String.trim agent_id <> "" && String.trim message <> "" -> (
+        when String.trim agent_id <> "" -> (
           match Voice_bridge.render_audio ~account_request:Runtime_account_access.Operator_call
                   ~agent_id ~message with
-          | Error message -> respond_error ~status:`Service_unavailable message
+          | Error reason ->
+              let status =
+                match reason with
+                | Voice_render_error.Empty_message -> `Bad_request
+                | No_tts_configured | Invalid_configuration | Provider _ -> `Service_unavailable
+              in
+              respond_json ~status ~request reqd (Voice_render_error.to_json reason)
           | Ok path ->
               let clip = Fun.protect ~finally:(fun () -> try Sys.remove path with Sys_error _ -> ())
                 (fun () -> Fs_compat.load_file_opt path) in

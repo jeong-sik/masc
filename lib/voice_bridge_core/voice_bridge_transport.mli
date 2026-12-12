@@ -25,6 +25,14 @@ val run_voice_status
   -> string list
   -> Unix.process_status * string
 
+(** Only this classification may cross the renderer boundary. The diagnostic
+    paired with it can contain a provider response and stays local. *)
+type tts_failure =
+  | Http_rejected of int
+  | Timed_out
+  | Invalid_audio
+  | Request_failed
+
 (** The HTTP calls below send [api_key], the key the endpoint names, which
     the caller resolves: this transport reads no credential of the host. An
     endpoint that names no key takes the empty key. *)
@@ -36,7 +44,7 @@ val speak_via_http_tts_to_file
   -> voice:string
   -> model:string
   -> output_file:string
-  -> (int, string) result
+  -> (int, tts_failure * string) result
 
 val transcribe_via_http_stt
   :  Voice_config.endpoint

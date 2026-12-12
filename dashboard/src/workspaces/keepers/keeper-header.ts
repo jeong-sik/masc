@@ -58,7 +58,7 @@ import type { KeeperEntityTab } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import { formatTurnLaneLabel } from './chat-blocks'
 import { turnDoing } from './turn-doing'
-import type { KeeperRosterItem, KeeperToolApprovalModesData } from './types'
+import type { KeeperLaneFailure, KeeperRosterItem, KeeperToolApprovalModesData } from './types'
 import { readSetupInventory, runtimeWithAccount } from '../runtime/setup-inventory-read'
 import { KeeperAddonChips } from './keeper-addon-chips'
 import { addonMarksOf, readKeeperAddonSubscriptions, readLaneAddonDeclarations } from './keeper-addon-subscriptions'
@@ -83,6 +83,58 @@ export interface KeeperHeaderProps {
   readonly onSelectTab: (tab: KeeperEntityTab) => void
   readonly onLifecycleMutated: () => void
   readonly onDeleted: () => void
+}
+
+// A previous provider request and the current Keeper verdict are separate.
+// Include the time and the runtime of that request, even after reassignment.
+function LastProviderRequest({ keeper }: { readonly keeper: KeeperRosterItem }) {
+  const last = keeper.last_terminal_failure
+  if (!last || (keeper.operator_disposition !== 'retry_later' && keeper.operator_disposition !== 'fail_open_next_runtime')) return null
+  const reason = providerFailureLabel(last.kind)
+  if (reason === null) return null
+  return html`
+    <div className="kp-meta-row" data-testid="keeper-last-provider-request">
+      <span className="kp-meta-key">직전 턴</span>
+      <span className="kp-meta-val">
+        ${reason} · ${last.runtime}
+        <br />
+        <time dateTime=${last.endedAt}>${formatDueAt(last.endedAt)}</time>
+      </span>
+    </div>
+  `
+}
+
+function providerFailureLabel(kind: string): string | null {
+  switch (kind) {
+    case 'provider_quota_exhausted': return '제공자 사용 한도 초과'
+    case 'provider_rate_limited': return '제공자 요청 빈도 제한'
+    case 'provider_timeout': return '제공자 응답 시간 초과'
+    case 'provider_connect_failed': return '제공자 연결 실패'
+    case 'provider_network': return '제공자 네트워크 오류'
+    default: return null
+  }
+}
+
+function AttemptDiagnostic({ failure }: { readonly failure: KeeperLaneFailure }) {
+  const title = [
+    failure.runtime_id ?? 'lane',
+    failure.dispatch,
+    failure.attempt != null && failure.attempt >= 0 ? `후보 ${failure.attempt + 1}` : null,
+    failure.fault_kind,
+  ].filter(Boolean).join(' · ')
+  const details = [
+    failure.failure_kind && failure.failure_kind !== failure.fault_kind ? failure.failure_kind : null,
+    failure.provider,
+    failure.network_kind,
+    failure.failure_detail !== failure.summary ? failure.failure_detail : null,
+  ].filter(Boolean)
+  return html`
+    <div className="kp-diag-lane" data-candidate-index=${failure.attempt ?? undefined}>
+      <span>${title}</span>
+      <div>${failure.summary}</div>
+      ${details.length > 0 && html`<div className="kp-diag-lane-meta">${details.join(' · ')}</div>`}
+    </div>
+  `
 }
 
 const PURGE_ARTIFACTS: readonly string[] = [
@@ -243,6 +295,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const healthLabel = failing ? '막힘' : retrying ? KEEPER_RETRYING_LABEL : keeper.health
   // The turn in the Chat progress line's words. The server's own sentence stays behind the pill.
   const turnPreview = keeper.active_turn?.preview ?? null
+  const turnCandidate = turnPreview?.runtime_id
   const turnIsDoing = turnPreview ? turnDoing(turnPreview) : null
   const waitingUnavailable = isWaitingUnavailable(keeper.waiting_summary) ? keeper.waiting_summary : null
   const waitingSummary = keeper.waiting_summary && !isWaitingUnavailable(keeper.waiting_summary)
@@ -439,10 +492,17 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 ${status.next !== null && html`
                   <p className="kp-status-next" data-testid="keeper-status-next">${status.next}</p>
                 `}
-                <div className="kp-meta-row">
-                  <span className="kp-meta-key">Runtime</span>
+                <div className="kp-meta-row" data-testid="keeper-runtime-route">
+                  <span className="kp-meta-key">${turnCandidate === keeper.runtime_id ? '배정 경로 · 이번 턴 후보' : '배정 경로'}</span>
                   <span className="kp-meta-val">${runtimeWithAccount(setupInventory, keeper.runtime_id)}</span>
                 </div>
+                ${turnCandidate && turnCandidate !== keeper.runtime_id && html`
+                  <div className="kp-meta-row">
+                    <span className="kp-meta-key">이번 턴 후보</span>
+                    <span className="kp-meta-val">${turnCandidate}</span>
+                  </div>
+                `}
+                <${LastProviderRequest} keeper=${keeper} />
                 ${approvalMode !== null && html`
                   <div className="kp-meta-row">
                     <span className="kp-meta-key">도구 승인</span>
@@ -511,16 +571,10 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     `}
                     ${laneFailures.length > 0 && html`
                       <div className="kp-diag-row">
-                        <strong>폴백 시도</strong>: ${laneFailures.map((f) => `${f.runtime_id ?? 'lane'}${f.fault_kind ? `[${f.fault_kind}]` : ''}: ${f.summary}`).join(' → ')}
+                        <strong>후보별 오류</strong>
                         <div className="kp-diag-lane-detail">
-                          ${laneFailures.map((f, idx) => html`
-                            <div className="kp-diag-lane" key=${`${f.runtime_id ?? 'lane'}:${f.attempt ?? idx}:${f.summary}`}>
-                              <span>${f.runtime_id ?? 'lane'}${f.dispatch ? ` · ${f.dispatch}` : ''}${f.attempt != null ? ` · attempt ${f.attempt}` : ''}${f.fault_kind ? ` · ${f.fault_kind}` : ''}</span>
-                              ${f.summary ? html`<div>${f.summary}</div>` : null}
-                              ${(f.failure_kind || f.failure_detail || f.provider || f.network_kind)
-                                ? html`<div className="kp-diag-lane-meta">${f.failure_kind ? html`<span>kind:${f.failure_kind}</span>` : null}${f.provider ? html`<span>provider:${f.provider}</span>` : null}${f.network_kind ? html`<span>network:${f.network_kind}</span>` : null}${f.failure_detail ? html`<span>${f.failure_detail}</span>` : null}</div>`
-                                : null}
-                            </div>
+                          ${laneFailures.map((failure, idx) => html`
+                            <${AttemptDiagnostic} key=${idx} failure=${failure} />
                           `)}
                         </div>
                       </div>

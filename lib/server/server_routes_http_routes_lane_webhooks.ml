@@ -57,7 +57,32 @@ let read state _caller request reqd =
   | [event_id] when event_id<>"" -> read_event event_id false
   | _ -> failure request reqd `Not_found "unknown receipt route"
 
+let activity state _actor request reqd =
+  let module A = External_activity in
+  let module Access = Server_auth_context in
+  let bad_cursor () = failure request reqd `Bad_request "invalid activity cursor" in
+  match Access.current () with
+  | Some { caller; state = authz } when Access.is_admin_session caller ->
+      let read before =
+        let readers = Access.visible_keeper_names ~state:authz caller
+          |> List.filter (fun keeper -> Access.can_read_keeper_private ~state:authz caller ~keeper)
+          |> List.filter_map (fun name ->
+            Lane_webhook_grant.subject_in ~state:authz name
+            |> Option.map (fun principal -> A.Keeper { name; principal })) in
+        let base_path = (Mcp_server.workspace_config state).base_path in
+        match A.page ~base_path ~readers:(A.Installation :: readers) ~before with
+        | Ok json -> reply request reqd `OK json
+        | Error Invalid_cursor -> bad_cursor ()
+        | Error Unavailable -> failure request reqd `Service_unavailable "external activity unavailable" in
+      (match Uri.query (Uri.of_string request.Httpun.Request.target) with
+       | [] -> read None
+       | ["before", [id]] when id <> "" -> read (Some id)
+       | _ -> bad_cursor ())
+  | Some _ | None -> failure request reqd `Forbidden "administrator session required"
+
 let add_routes router =
   router
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
+       "/api/v1/external-activity" activity
   |> Server_route.prefix_post (Server_route.Self_authenticated Route_access.Signed_addon_webhook) prefix receive
   |> Server_route.prefix_get (Server_route.Tool_actor {tool_name="masc_lane_evidence"}) evidence_path read

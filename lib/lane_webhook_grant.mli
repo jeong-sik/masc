@@ -9,6 +9,9 @@ val keeper_recipient_at_selection : string -> [ `Principal of string | `Unregist
     A disabled owner's subject can remain bound while publication waits for
     the separate active [keeper_subject] check. *)
 val keeper_subject : string -> (string, string) result
+val subject_in : state:Authz_state.t -> string -> string option
+(** Resolve a Keeper already authorized by a reader, using the very same
+    snapshot for its identity. [None] if the name has no registered owner. *)
 val decode_key : Lane_webhook_config.protocol -> string -> (string, string) result
 val approval_revision : Lane_addon_config.declaration -> Lane_webhook_config.t -> string
 val provision : config:Workspace.config -> caller:Keeper_access.caller -> keeper:string ->

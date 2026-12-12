@@ -19,6 +19,12 @@ let principal_json keeper = match Runtime_account_access.engine_keeper_admission
   | Owner_disabled _ | Unregistered_keeper | Authz_uncertain -> Error "webhook Keeper principal unavailable"
 let keeper_subject keeper = Result.map digest (principal_json keeper)
 
+let subject_in ~state keeper =
+  match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
+  | None -> None
+  | Some Operator -> Some (digest (operator_json keeper))
+  | Some (Person (owner, id)) -> Some (digest (person_json keeper owner id))
+
 let keeper_recipient_at_selection keeper =
   match Runtime_account_access.keeper_access_environment () with
   | No_keeper_access -> `Uncertain
@@ -42,10 +48,7 @@ let authorized_subject ~caller ~keeper =
            let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
            if not (Keeper_access.check ~state ~caller ~scope:Private_mutate ~keeper)
            then Error Permission_denied else
-           match Authz_keeper_state.engine_owner state.keepers keeper with
-           | None -> Error Permission_denied
-           | Some Operator -> Ok (digest (operator_json keeper))
-           | Some (Person (owner,keeper_id)) -> Ok (digest (person_json keeper owner keeper_id)))
+           subject_in ~state keeper |> Option.to_result ~none:Permission_denied)
 (* Standard Webhooks 1.0 symmetric keys: 192–512 bits. *)
 let decode_key protocol key = match protocol with
   | C.Masc_v1 -> if key="" then Error "empty webhook key" else Ok key

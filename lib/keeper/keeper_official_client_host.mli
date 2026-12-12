@@ -721,8 +721,8 @@ val start_range_projection :
     ({!Runtime_model_input_tail_window.sends_from}).
     Without [librarian_front] the turn has no read end.
 
-    [first_message] is the message number of the list's first message: 0
-    for a whole history, the base for a checkpoint tail
+    [first_message] is the message number of the list's first unpinned
+    message: 0 for a whole history, the base for a checkpoint tail
     ({!Runtime_model_input_tail_window.openings_from}).
 
     [finish] is the rest of the lane's input: its rollover anchor, its

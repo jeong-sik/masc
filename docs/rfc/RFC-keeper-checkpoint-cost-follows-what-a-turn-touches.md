@@ -301,7 +301,7 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
 - 요청마다 앞에 붙는 pinned 행은 `openings` 와 용량 격자가 다르게 센다(S3d2 에서 찾음, S3d 전부터 그렇다).
   - Codex 와 Claude Code 는 task reference 를 이력 앞에 붙인다(`keeper_codex_runtime.ml:1271`, `keeper_claude_code_runtime.ml:1194`).
   - 격자는 고정되지 않은 메시지만 센다(`grid_cuts`). `openings` 는 모든 자리를 센다.
-  - 그래서 그 목록에서 `openings` 가 주는 메시지 번호는 저장된 번호보다 하나 크다. 저장된 개수(Librarian 지점, seed)를 atom 으로 바꾸면 한 atom 앞에서 열 수 있다. `sends_from` 은 하나 크게 적힌다.
+  - 그래서 그 목록에서 `openings` 가 주는 메시지 번호는 저장된 번호보다 하나 크다. digest 없이 저장된 개수(Librarian 닫힌 메시지, 턴 로그)를 atom 으로 바꾸면 한 atom 앞에서 열 수 있다. seed 와 ledger 는 여는 메시지 digest 를 보므로 어긋나면 버려진다. `sends_from` 은 0번 atom 에서 시작하지 않을 때 하나 크게 적힌다.
   - S3e 에서 `openings` 의 번호도 고정되지 않은 메시지만 세게 할지 정한다.
 
 #### 턴 경로 밖의 소비자 (S3d)
@@ -390,7 +390,7 @@ S3d 는 여덟 PR 로 나눈다. 턴이 전체를 읽는 동안 S3d4 와 S3d8 �
 | 단계 | 하는 일 |
 |---|---|
 | S3d1 | `Keeper_turn_history` 와 저장 함수. 턴 writer 가 history 로 저장한다. working context 가 `first_message` 를 들고, manifest·Session·memory 상태는 `first_message + 길이`, post-turn 은 디스크 head 에서 센다 |
-| S3d2 | `first_message` 를 forecast `read_range` 와 요청 `openings` 로 넘긴다. driver, try_provider, official host(Codex, Claude Code), ACP 가 받는다. ACP 의 handoff 목록은 canonical turn store 에서 오므로 0 이다. 단독 forecast 는 전체를 읽으니 0 이다 |
+| S3d2 | `first_message` 를 forecast `read_range` 와 요청 `openings` 로 넘긴다. driver, try_provider, official host(Codex, Claude Code), ACP 가 받는다. ACP 는 Start 목록이 canonical handoff 이면 0, 턴 자기 목록(handoff 가 비었거나 못 읽은 경우 포함)이면 턴의 번호다. 단독 forecast 는 전체를 읽으니 0 이다 |
 | S3d3 | 저장 결과가 content digest 를 든다. `saved_tool_boundary_is_current` 는 head 만 견준다. `exact_reference` 와 꼬리 retain 은 턴 자기 증명으로만 만든다 |
 | S3d4 | agent_core `chain_at`·`head_chain`. 입력 producer 와 direct continuation 의 앞부분 검사를 chain 으로. 지금 걸리는 매 턴 전체 decode 가 여기서 사라진다 |
 | S3d5 | `Full_required` 처리(턴 시작 전체 로드). bridge, hydrate, admission 을 꼬리로. base 앞 열린 묶음을 막는 방법을 정한다 |

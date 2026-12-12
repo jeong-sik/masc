@@ -232,6 +232,24 @@ guest-keeper = "your-elevenlabs-voice-id"
 
 “`guest-keeper`도 패널로 불러서 오늘의 시사 주제를 한 문장으로 짚고 두 곡 틀어 줘”라고 요청할 수 있습니다. DJ가 해당 Keeper에 의견을 요청하고, 답변을 받은 뒤 지정한 목소리로 방송에 넣습니다. `radio_panel`은 설정된 이름을 보여 줍니다. 초대와 방송표는 재시작 뒤에도 이어지며, 기다리는 중에 “이번 방송 취소해 줘”라고 요청할 수 있습니다.
 
+### 목소리로 대담하기
+
+DJ에게 “첫 곡 전에 `guest-keeper`랑 베이스가 곡의 분위기를 얼마나 바꾸는지 얘기해 줘. 답을 듣고 한 번 더 파고들어 봐”라고 해 보세요. `guest-keeper`는 `radio_panel`에 나오는 이름으로 바꿉니다. 패널의 말투는 해당 Keeper의 개별 지시문에서 정합니다. DJ와 패널은 각자 설정한 음성으로 말합니다.
+
+DJ가 곡을 소개하고 질문하면 실제 패널 Keeper가 답합니다. DJ는 그 답에서 한 대목을 받아 같은 패널에게 되묻거나 다른 패널을 부를 수 있습니다. 마지막에 DJ가 이야기를 정리하고 곡을 틉니다. 첫 대담은 곡을 틀기 전에 준비하므로 패널이 답하는 동안 재생이 늦어질 수 있습니다.
+
+방송 중에는 **DJ에게 보내기**로 들어온 질문에서도 대담을 이어갈 수 있습니다. 개인 정보를 뺀 음악 주제만 DJ의 말로 새로 묻습니다. 곡이 남아 있으면 한 곡이 끝난 뒤 질문부터 DJ의 마무리까지 이어서 읽습니다. **내 사연**에는 DJ가 쓴 답변이 표시됩니다. 개인적인 사연과 늦은 답은 화면으로만 보냅니다.
+
+| 진행 단계 | 도구와 확인할 내용 |
+| --- | --- |
+| 자리 정하기 | 방송 전에는 `radio_panel_plan`으로 저장한 `request_id`와 0부터 세는 `track_index`를 씁니다. 방송 중 사연에는 해당 회차의 `request_id`와 `message_id`를 씁니다. |
+| 질문과 답변 | `radio_dialogue`에 위 두 값을 넣어 최근 차례를 확인합니다. `ask`에 `speaker`, 실제 위임의 `operation_id`, DJ의 `question`을 기록합니다. 후속 질문에는 직전 `after_operation_id`도 넣습니다. |
+| 위임 확인 | DJ가 `masc_keeper_delegate_status`에서 대상과 완료 결과를 확인합니다. `radio_dialogue`에 `operation_id`와 `reply`의 원본 `message_id`, `text`를 보냅니다. 답변 없이 끝났으면 `unavailable: true`로 닫습니다. |
+| 곡 앞에 편성 | `radio_start`의 해당 트랙에 `"dialogue": {"last_operation_id": "마지막 위임 ID", "host_reply": "DJ의 마무리 멘트"}`를 넣습니다. |
+| 사연에 답하기 | `radio_reply`에 사연의 두 ID, `delivery: "on_air"`, `last_operation_id`, DJ의 `answer`를 보냅니다. 마지막 멘트가 끝나야 `spoken`이 됩니다. |
+
+한 번의 위임은 대담이나 단독 패널 코멘트 중 한 곳에만 등록합니다. 중단 뒤 `radio_dialogue`에 `operation_id`만 넣으면 해당 차례와 다음 위임 ID를 다시 읽습니다. 워커는 DJ가 제출한 질문과 답변의 연결을 저장하고 일치 여부를 검사합니다. 게스트 원문 대조는 DJ가 맡습니다. 질문과 답변은 이 Mac의 애드온 저장소에 남고 공개 재생 상태에는 실리지 않습니다. 개인 DJ 대담은 인터넷으로 송출하지 않습니다.
+
 ### 요일별 편성
 
 “매주 월·수·금 밤 9시(한국 시간)에 하루를 마무리하는 주제로 가장 최근에 나온 곡을 골라 방송해 줘”라고 요청하거나 **Work → Tasks → Schedules**에서 `radio-dj`를 깨우는 일정을 만듭니다. 다음은 `masc_schedule_create`에 넣는 예입니다.

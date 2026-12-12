@@ -87,7 +87,7 @@ with patch("radio.shutil.which", return_value=str(afplay)):
 """
 
 
-class RadioDJTest(unittest.TestCase):
+class RadioWorkerCase(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -195,6 +195,19 @@ released_on = 2026-12-11
             self.assertEqual(reply["status"], "confirmed", reply)
         return reply["result"]
 
+    def patchbay_act(self, program, *, source=None, attempt="first"):
+        result = self.rpc("tools/call", name="lane_act", arguments={
+            "context": {"instance_id": "radio", "incarnation": "radio"},
+            "request_id": f"patchbay:{program}-{attempt}",
+            "action": {"action_id": "radio_start", "subject_key": program, "refs": [],
+                       "source_event_id": source or f"addon-tool-radio_start-{program}-{attempt}",
+                       "patch_id": "radio-dj", "cable_id": "play"},
+        })
+        self.assertFalse(result["isError"], result)
+        return result["structuredContent"]
+
+
+class RadioDJTest(RadioWorkerCase):
     def test_listener_answers_wait_for_the_song_and_settle_once(self):
         self.one.write_text("30 0")
         plan = self.plan()
@@ -651,17 +664,6 @@ raise SystemExit(1)
                 self.assertIn(diagnostic, log)
                 self.assertNotIn("renderer-secret", log)
                 self.assertNotIn("renderer response body", log)
-
-    def patchbay_act(self, program, *, source=None, attempt="first"):
-        result = self.rpc("tools/call", name="lane_act", arguments={
-            "context": {"instance_id": "radio", "incarnation": "radio"},
-            "request_id": f"patchbay:{program}-{attempt}",
-            "action": {"action_id": "radio_start", "subject_key": program, "refs": [],
-                       "source_event_id": source or f"addon-tool-radio_start-{program}-{attempt}",
-                       "patch_id": "radio-dj", "cable_id": "play"},
-        })
-        self.assertFalse(result["isError"], result)
-        return result["structuredContent"]
 
     def test_patchbay_starts_the_exact_prepared_program_after_restart(self):
         self.close()

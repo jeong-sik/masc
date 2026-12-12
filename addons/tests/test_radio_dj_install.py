@@ -84,7 +84,10 @@ class RadioUpgrade(unittest.TestCase):
         self.assertNotEqual(new, old)
         self.assertEqual((old.parent / "panel-voices.toml").read_bytes(),
                          (new.parent / "panel-voices.toml").read_bytes())
-        updated = tomllib.loads(new.read_text())["command"]
+        manifest = tomllib.loads(new.read_text())
+        self.assertIn("radio_dialogue", manifest["world"]["tools"]["export"])
+        self.assertTrue(new.with_name("dialogue.py").is_file())
+        updated = manifest["command"]
         for flag, value in (("--keeper", "evening"), ("--elevenlabs-key-file", key),
                             ("--elevenlabs-voice-id", "host"), ("--spotify-soloist-dir", soloist),
                             ("--catalog", self.catalog), ("--apple-music-token-file", token),

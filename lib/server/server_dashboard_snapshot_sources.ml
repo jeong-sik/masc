@@ -26,9 +26,12 @@ let components_of_input input =
     | Keeper {change = Phase _ | Composite | Row; _} -> [Telemetry]
     | Every_keeper_row -> [Shell; Telemetry]
     | Store Runtime_config | Dataset Runtime_config -> [Telemetry]
+    (* Both Shell views consume task counts and unanswered rejections.
+       Announce Runtime_resolved only after publishing their replacement. *)
+    | Dataset Backlog -> [Shell]
     | Keeper {change = Turn | Turn_preview | Chat
         | Native_tasks | Child_content | Memory_journal | Async_requests; _}
-    | Dataset (Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals
+    | Dataset (Repositories | Candle_ledger | Candle_shop_receipts | Verification_requests | Harness_verdicts | Goals
         | Keeper_metrics _
         | Clients | Account_emails | Provider_usage | Provider_standing
         | Keeper_costs | Runtime_probe | Runtime_metrics

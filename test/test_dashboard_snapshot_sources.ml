@@ -123,11 +123,9 @@ let test_actual_writes_keep_independent_and_trailing_read_debt () =
             (Option.is_none (Dashboard_snapshot.current ()))))))
 ;;
 
-(* Free space has no writer to observe, so the disk observer commits
-   [host_disk] when a reading changes. The Shell carries that reading: the
-   commit must rebuild it and announce [runtime_resolved] only after the new
-   Shell is published, because readers read the Shell on that announcement. *)
-let test_host_disk_commit_republishes_shell_before_announcing () =
+(* A shell consumer reads the installed pair when Runtime_resolved arrives.
+   Trigger each source in isolation, after the initial publication. *)
+let check_shell_republication trigger () =
   Eio_main.run (fun env ->
     Masc_test_deps.ensure_rng_initialized ();
     let previous_fs = Fs_compat.get_fs_opt () in
@@ -163,7 +161,7 @@ let test_host_disk_commit_republishes_shell_before_announcing () =
         let announced = Eio.Stream.create 8 in
         Sources.For_testing.with_readers readers (fun () ->
           Eio.Switch.run (fun sw ->
-            let id = "snapshot-sources-host-disk:" ^ Random_id.uuid_v7 () in
+            let id = "snapshot-sources-republication:" ^ Random_id.uuid_v7 () in
             Sse.subscribe_external ~may_read:(fun _ -> true)
               ~id ~callback:(fun event -> match event.Sse.ext_payload with
                 | `Assoc fields -> (match Workspace_dataset_event.of_fields fields with
@@ -184,12 +182,12 @@ let test_host_disk_commit_republishes_shell_before_announcing () =
             let first = Eio.Stream.take announced in
             check bool "the first Shell is published before its announcement" true (first > 0);
             let before = Atomic.get shell_reads in
-            Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Host_disk;
+            trigger ~base_path;
             (* Nothing else rebuilds the Shell here, so the next announcement
                is the one the commit caused. Without the Shell mapping it never
                comes and the timeout fails the test. *)
             let next = Eio.Stream.take announced in
-            check bool "a host_disk commit rebuilds the Shell before announcing it" true
+            check bool "the change rebuilds the Shell before announcing it" true
               (next > before))))))
 ;;
 
@@ -482,7 +480,11 @@ let () = run "dashboard snapshot sources" ["production input", [
   test_case "actual writers, independent components and in-flight debt" `Quick
     test_actual_writes_keep_independent_and_trailing_read_debt;
   test_case "host_disk commit republishes the Shell before announcing it" `Quick
-    test_host_disk_commit_republishes_shell_before_announcing;
+    (check_shell_republication (fun ~base_path ->
+       Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Host_disk));
+  test_case "backlog commit republishes the Shell before announcing it" `Quick
+    (check_shell_republication (fun ~base_path:_ ->
+       Workspace_dataset_event.announce Workspace_dataset_event.Backlog));
   test_case "cost_24h warms independently and signals Shell on change" `Quick
     test_cost_24h_warms_independently_and_signals_shell_on_change;
   test_case "cost_24h retries transient failure and recovers after cache eviction" `Quick

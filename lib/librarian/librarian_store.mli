@@ -21,7 +21,9 @@ type stop =
       ; observed : Digest.digest (** The snapshot the file holds. *)
       }
   | Memory_unreadable (** The snapshot is absent, or is not one. *)
-  | Log_unreadable (** The last line of the commit log does not decode. *)
+  | Log_unreadable
+  (** The last line fails to decode or its revision contradicts the
+      snapshot bytes it names. *)
   | Store_unwritable
   (** A read or a write failed, there is no turn log to name, or no
       valid next line can be written. An exhausted sequence or a rejected
@@ -79,10 +81,13 @@ val last_promotions : t -> (int * Librarian_lifecycle.world_promotion list) opti
       [Log_started]: [Store_unwritable]. [Started] has to name the turn log.
     - The last line does not decode: [Log_unreadable].
     - The snapshot is absent or is not one: [Memory_unreadable].
-    - The snapshot is the one the last line names: the store.
+    - The snapshot matches both the revision and the digest of the
+      last line. Open it without rewriting either file.
     - The snapshot is the one the last line was committed on: it is written
       again from that line. Bytes that are not the ones the line names are
       not written: [Log_diverged].
+    - If the digest matches the snapshot but the named revision
+      contradicts those same bytes, the tail is [Log_unreadable].
     - Any other snapshot: [Log_diverged].
     - A read that fails for the snapshot, the commit log or the turn log, and
       a write that fails: [Store_unwritable]. A snapshot that was not read is

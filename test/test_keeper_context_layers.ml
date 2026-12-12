@@ -310,6 +310,72 @@ let test_private_connector_section_can_be_removed_from_capture () =
     capture.extra_system_context
 ;;
 
+let fleet_fixture ?(pending = "") row =
+  let partition =
+    L.assemble_prepared ~content_of:(function
+      | L.Fleet_messages -> Some (L.prepare_rows ~head:"fleet\n" ~rows:[ row ] ~tail:"\n")
+      | Pending_mentions when pending <> "" -> Some (L.prepare_content pending)
+      | _ -> None)
+  in
+  let text = L.text partition in
+  let assembly =
+    Masc.Keeper_context_assembly.assemble ~dynamic_context_partition:(Some partition)
+      ~existing_extra_system_context:None ~blocks:[ Dynamic_context, text ]
+  in
+  let outside : Agent_core.Types.message =
+    { (Agent_core.Types.user_msg text) with origin = Outside_context }
+  in
+  assembly, outside
+;;
+
+let test_fleet_context_in_selected_window () =
+  let module Fleet = Masc.Keeper_fleet_context in
+  let pending = "[message p] mention: same\n" in
+  let assembly, fresh = fleet_fixture ~pending "[message a] fleet: same\n" in
+  let issued = Option.get (snd (Masc.Keeper_context_assembly.split_outside_context assembly)) in
+  let first, stamp = Fleet.project ~assembly [ fresh ] in
+  let marked = List.hd first in
+  check bool "new list sent verbatim" true (marked.content = fresh.content);
+  check bool "proof belongs to this carrier" true
+    (Fleet.matches_outside (Option.get stamp) ~issued marked);
+  let historical =
+    { marked with origin = Historical_system_context
+    ; metadata =
+        Llm_provider.Message_origin_lowering.mark_historical_outside_context marked.metadata }
+  in
+  let host = Agent_core.Agent_turn.make_system_context_message "host" in
+  let recovery = { fresh with origin = Recovery_instruction } in
+  let input = [ historical; fresh; host; recovery ] in
+  let projected, proof = Fleet.project ~assembly input in
+  let remaining = { fresh with content = [ Text pending ] } in
+  check bool "only the fresh fleet list is omitted" true
+    (projected = [ historical; remaining; host; recovery ]);
+  check bool "current pending rows remain attributable" true
+    (Fleet.matches_outside (Option.get proof) ~issued remaining);
+  check bool "a narrower retry restores the list" true
+    (fst (Fleet.project ~assembly [ fresh; host ]) = [ marked; host ]);
+  let alone, only_fleet = fleet_fixture "[message a] fleet: same\n" in
+  let projected, proof = Fleet.project ~assembly:alone [ historical; only_fleet; host ] in
+  check bool "no empty outside message when the whole list is held" true
+    (projected = [ historical; host ] && not (Fleet.outside_present (Option.get proof)));
+  let next, changed = fleet_fixture "[message b] fleet: same\n" in
+  let next_messages, _ = Fleet.project ~assembly:next [ historical; changed ] in
+  check bool "a different id with the same words is new" true
+    ((List.nth next_messages 1).content = changed.content);
+  let require_fresh label prior =
+    check bool label true (fst (Fleet.project ~assembly [ prior; fresh ]) = [ prior; marked ])
+  in
+  require_fresh "no trust in a quoted list" { historical with origin = Conversation };
+  require_fresh "no trust in unmarked history" { historical with metadata =
+    Llm_provider.Message_origin_lowering.mark_historical_outside_context [] };
+  require_fresh "edited carrier cannot reuse a stamp" { historical with content = [ Text "cut" ] };
+  require_fresh "duplicated proof is ambiguous"
+    { historical with metadata = historical.metadata @ marked.metadata };
+  let unchanged xs = Fleet.project ~assembly xs = (xs, None) in
+  check bool "ambiguous or altered fresh carrier is untouched" true
+    (unchanged [ fresh; fresh ] && unchanged [ changed ] && unchanged [ fresh; historical ])
+;;
+
 let test_private_connector_requires_request_only_runtime () =
   let api ?previous_response_id kind =
     Llm_provider.Provider_config.make ~kind ~provider_id:"fixture" ~model_id:"fixture"
@@ -353,6 +419,8 @@ let () =
             test_author_of_layer_partition;
           test_case "pending mentions and fleet messages resend when changed" `Quick
             test_pending_mentions_and_fleet_messages_resend_on_resume;
+          test_case "only a retained fleet list in this request avoids a fresh copy" `Quick
+            test_fleet_context_in_selected_window;
           test_case "patchbay carry resends on every resume" `Quick
             test_patchbay_carry_resends_every_resume;
         ] );

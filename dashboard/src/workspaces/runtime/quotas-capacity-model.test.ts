@@ -203,6 +203,29 @@ describe('computeTurnEconomics', () => {
 })
 
 describe('computeSevenDayCapacity', () => {
+  it('excludes an unused weekly allowance in a group with a spent five-hour bucket', () => {
+    const limit = (index: number, value: number, short = false) => win({
+      model_group: { index, count: 2 },
+      source: 'antigravity.usage',
+      utilization: { unit: 'percent', value },
+      window: { kind: short ? 'five_hour' : 'seven_day' },
+      observed_at: NOW,
+      resets_at: NOW + (short ? HOUR : 5 * DAY),
+    })
+    const scopes = [scope('ag_1', {
+      standing: standingOf('verified'),
+      windows: [limit(0, 90), limit(0, 100, true), limit(1, 20)],
+    })]
+    const pools = makePools(scopes, [runtime('ag_1.opus', 'ag_1')])
+    const metrics = readyMetrics({
+      runtimes: [{ runtime_id: 'ag_1.opus', entry_count: 100, reading_count: 100, total_input_tokens: 1_000_000 }],
+    })
+    const economics = computeTurnEconomics(metrics, keeperCosts(2))
+    const cap = computeSevenDayCapacity({ pools, metrics, history: null, economics, nowUnix: NOW })
+    expect(cap.kind).toBe('ready')
+    if (cap.kind === 'ready') expect(cap.safeDailyTurns).toBeCloseTo((100 / 7) * 10, 1)
+  })
+
   it('calibrates via Tier 1 hourly bucket overlap and applies staggered 7d reset lower-envelope bottleneck', () => {
     const baseHour = Math.floor(NOW / HOUR) * HOUR
     // 2 fresh Claude Code accounts started 12h ago (used 10% and 10%) + 4 exhausted accounts resetting on day 6

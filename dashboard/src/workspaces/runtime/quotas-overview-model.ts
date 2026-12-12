@@ -19,6 +19,7 @@ import {
   formatCreditBalance,
   formatUsd,
   isWindowResetElapsed,
+  modelGroupLimits,
   RESET_WITHOUT_OBSERVATION,
   type ProviderCredentialSource,
   type ProviderUsageScope,
@@ -531,15 +532,16 @@ function buildAccountRow(
     return noteChip(window, chipLabel, nowUnix)
   })
 
+  const groups = modelGroupLimits(scope.windows, nowUnix)
   const gatingChips = rawChips.filter(
-    (chip): chip is Extract<AccountWindowChip, { kind: 'gating_pct' }> => chip.kind === 'gating_pct',
+    (chip, index): chip is Extract<AccountWindowChip, { kind: 'gating_pct' }> =>
+      chip.kind === 'gating_pct' && (!groups || groups.relevant.has(scope.windows[index]!)),
   )
-  // Trust authoritative `item.isUsable` from `computeScopeUsability` + `classifyQuotaScope`
-  // so hybrid credits, overage, unlimited credits, and per-model sources (`antigravity.usage`)
-  // stay aligned with the backend and account detail drawer.
+  // Standing determines usability. Group limits determine which of the
+  // individual readings can represent the account's remaining allowance.
   const isUsable = item.isUsable
 
-  const bottleneckCandidates = isUsable
+  const bottleneckCandidates = isUsable && !groups?.exhausted
     ? gatingChips.filter((chip) => !chip.spent)
     : gatingChips
 

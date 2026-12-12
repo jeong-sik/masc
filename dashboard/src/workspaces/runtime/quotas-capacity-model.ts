@@ -24,6 +24,7 @@ import { inputParts, tokenTotals } from './quotas-tokens-model'
 import {
   canonicalizeCurrency,
   isWindowResetElapsed,
+  modelGroupLimits,
   type KeeperCostsPayload,
   type ProviderUsageHistoryPoint,
   type ProviderUsageHistoryResponse,
@@ -244,12 +245,16 @@ function selectPrimaryGatingWindow(
     resetElapsed: boolean
   }> = []
 
-  for (const w of account.enriched.scope.windows) {
+  const windows = account.enriched.scope.windows
+  const groups = modelGroupLimits(windows, nowUnix)
+  for (const w of windows) {
+    if (groups && !groups.relevant.has(w)) continue
     if (w.role !== 'gates_model_calls') continue
     if (w.utilization.unit !== 'percent' && w.utilization.unit !== 'fraction') continue
     const durationSec = windowDurationSec(w.window)
     if (durationSec === null || durationSec <= 0) continue
     const elapsed = isWindowResetElapsed(w, nowUnix)
+    if (groups && elapsed) continue
     const rawUsed = utilizationToPct(w.utilization)
     if (rawUsed === null && !elapsed) continue
     const usedPct = elapsed ? 0 : Math.max(0, Math.min(100, rawUsed ?? 0))

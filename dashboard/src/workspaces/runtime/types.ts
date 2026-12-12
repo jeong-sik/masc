@@ -100,6 +100,8 @@ export type ProviderUsageUtilization =
 
 export interface ProviderUsageWindow {
   readonly limit_id: string | null
+  /** Local to one provider report. Absent on older servers and null for ungrouped limits. */
+  readonly model_group?: { readonly index: number; readonly count: number } | null
   readonly window: ProviderUsageWindowKind
   readonly utilization: ProviderUsageUtilization
   readonly resets_at: number | null
@@ -918,6 +920,39 @@ function isDisplayOnlyBoosterCredit(w: ProviderUsageWindow): boolean {
   )
 }
 
+/** Only limits in an open group can describe remaining capacity. If all
+ * groups are spent, keep their spent limits for display. The server's
+ * standing independently decides whether the account may take work. */
+export function modelGroupLimits(windows: readonly ProviderUsageWindow[], nowSec: number) {
+  const plan = windows.filter(w => w.source === 'antigravity.usage' && w.role === 'gates_model_calls')
+  if (plan.length === 0) return null
+  const grouped = plan.find(w => w.model_group != null)
+  if (!grouped?.model_group) {
+    // An older server has no model groups. Keep the all-windows rule.
+    return { exhausted: plan.every(w => isWindowCurrentlySpent(w, nowSec)), relevant: new Set(windows) }
+  }
+  const { count } = grouped.model_group
+  const covered = new Set<number>()
+  const spent = new Set<number>()
+  const relevant = new Set(windows.filter(w => w.source !== 'antigravity.usage'))
+  for (const w of plan) {
+    const group = w.model_group
+    if (!group || group.count !== count || w.observed_at !== grouped.observed_at) {
+      return { exhausted: false, relevant }
+    }
+    covered.add(group.index)
+    if (isWindowCurrentlySpent(w, nowSec)) spent.add(group.index)
+  }
+  if (covered.size !== count) return { exhausted: false, relevant }
+  const exhausted = spent.size === count
+  for (const w of plan) {
+    if (w.model_group && (exhausted ? isWindowCurrentlySpent(w, nowSec) : !spent.has(w.model_group.index))) {
+      relevant.add(w)
+    }
+  }
+  return { exhausted, relevant }
+}
+
 export function classifyQuotaScope(
   scope: ProviderUsageScope,
   nowSec: number = Date.now() / 1000,
@@ -942,8 +977,7 @@ export function classifyQuotaScope(
   let hasSpentGatingUsdCap = false
   let bestUsdUsage: { value: number; limit: number | null } | null = null
   let hasSpentGatingPlanWindow = false
-  let hasOpenGatingPlanWindow = false
-  let hasEveryWindowMustBeSpentSource = false
+  const groups = modelGroupLimits(scope.windows, nowSec)
 
   for (const w of scope.windows) {
     const u = w.utilization
@@ -952,16 +986,14 @@ export function classifyQuotaScope(
     // of the old window (RFC quotas D5-3).
     const resetElapsed = isWindowResetElapsed(w, nowSec)
     const gatesCalls = w.role === 'gates_model_calls'
-    if (w.source === 'antigravity.usage' || w.source === 'deepseek.balance') {
-      hasEveryWindowMustBeSpentSource = true
-    }
     switch (u.unit) {
       case 'fraction':
       case 'percent':
         if (gatesCalls) {
           hasSub = true
-          if (currentlySpent) hasSpentGatingPlanWindow = true
-          else hasOpenGatingPlanWindow = true
+          if (w.source !== 'antigravity.usage' && currentlySpent) {
+            hasSpentGatingPlanWindow = true
+          }
         }
         break
       case 'credit_unlimited':
@@ -1006,9 +1038,7 @@ export function classifyQuotaScope(
     return { kind: 'exhausted_zero', badge: '$0 Exhausted' }
   }
 
-  const planExhausted = hasEveryWindowMustBeSpentSource
-    ? hasSpentGatingPlanWindow && !hasOpenGatingPlanWindow
-    : hasSpentGatingPlanWindow
+  const planExhausted = hasSpentGatingPlanWindow || groups?.exhausted === true
 
   const bypassingCredits = positiveCredits.filter((c) => !c.displayOnlyBooster)
   const effectiveCredits = planExhausted ? bypassingCredits : positiveCredits

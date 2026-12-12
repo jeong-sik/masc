@@ -66,6 +66,17 @@ describe('runtime-accounts schema', () => {
     expect(parsed.provider_usage_windows[1]?.windows).toEqual([])
   })
 
+  it('keeps a model group on its own window and rejects an invalid index', () => {
+    const read = (model_group: unknown) => parseRuntimeAccountsResponse(accountsWith([{
+      ...claudeAccount,
+      windows: [{ ...window5h, source: 'antigravity.usage', model_group }],
+    }])).provider_usage_windows[0]?.windows[0]?.model_group
+    expect(read({ index: 1, count: 2 })).toEqual({ index: 1, count: 2 })
+    expect(read(null)).toBeNull()
+    expect(() => read({ index: 2, count: 2 })).toThrow(WireParseError)
+    expect(() => read({ index: 0, count: 0 })).toThrow(WireParseError)
+  })
+
   it.each([
     { kind: 'env', name: 'ZAI_API_KEY' },
     { kind: 'file', path: '/srv/keys/openrouter' },

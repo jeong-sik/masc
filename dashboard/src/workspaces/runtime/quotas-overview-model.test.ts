@@ -16,7 +16,7 @@ import type {
   SetupAccountEmail,
 } from './types'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
-import { RESET_WITHOUT_OBSERVATION } from './types'
+import { classifyQuotaScope, RESET_WITHOUT_OBSERVATION } from './types'
 
 const NOW = 1_794_500_000
 const HOUR = 3600
@@ -89,6 +89,45 @@ function enrich(
 }
 
 describe('provider pool grouping and human naming', () => {
+  it('keeps account standing separate from the limits each model group has spent', () => {
+    const limit = (index: number, value: number, short = false) => window({
+      source: 'antigravity.usage',
+      model_group: { index, count: 2 },
+      window: { kind: short ? 'five_hour' : 'seven_day' },
+      utilization: { unit: 'percent', value },
+      resets_at: NOW + (short ? HOUR : DAY),
+    })
+    const weekly = limit(0, 100)
+    const spare = limit(1, 50)
+    const short = limit(1, 100, true)
+    const blocked = scope('sample', {
+      standing: standingOf('deferred', 'window', NOW + HOUR),
+      windows: [spare, weekly, short],
+    })
+    const row = (item: ProviderUsageScope) =>
+      buildProviderPoolView(enrich([item]), new Map(), NOW).pools[0]!.accounts[0]!
+    expect(classifyQuotaScope(blocked, NOW).kind).toBe('exhausted_zero')
+    expect(row(blocked)).toMatchObject({ isUsable: false, effectiveRemainingPct: 0, soonestRecoveryAt: NOW + HOUR })
+    expect(row({ ...blocked, standing: standingOf('verified') }))
+      .toMatchObject({ isUsable: true, effectiveRemainingPct: 0 })
+    expect(classifyQuotaScope(blocked, NOW + HOUR).kind).toBe('subscription_zero')
+    const open = scope('sample', { standing: standingOf('verified'), windows: [
+      limit(0, 99), limit(0, 100, true), spare,
+    ] })
+    expect(classifyQuotaScope(open, NOW).kind).toBe('subscription_zero')
+    expect(row(open).effectiveRemainingPct).toBe(50)
+    expect(row({ ...open, windows: [weekly] }).effectiveRemainingPct).toBeNull()
+    expect(classifyQuotaScope({ ...open, windows: [weekly, { ...short, model_group: null }] }, NOW).kind)
+      .toBe('subscription_zero')
+    expect(classifyQuotaScope({ ...open, windows: [weekly, { ...short, observed_at: NOW - 1 }] }, NOW).kind)
+      .toBe('subscription_zero')
+    const legacy = (w: ProviderUsageWindow) => ({ ...w, model_group: null })
+    expect(classifyQuotaScope({ ...open, windows: [legacy(weekly), legacy(short)] }, NOW).kind)
+      .toBe('exhausted_zero')
+    expect(classifyQuotaScope({ ...open, windows: [legacy(weekly), legacy(spare)] }, NOW).kind)
+      .toBe('subscription_zero')
+  })
+
   it('says a window length in words', () => {
     expect(windowLengthLabel({ kind: 'five_hour' })).toBe('5시간')
     expect(windowLengthLabel({ kind: 'seven_day' })).toBe('7일')

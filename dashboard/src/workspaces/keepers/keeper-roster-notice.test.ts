@@ -114,6 +114,31 @@ describe('Keeper roster recovery in the visible pane', () => {
     expect(document.activeElement).toBe(retry)
   })
 
+  it.each([
+    { ownership: { kind: 'operator' }, status: 'omitted', retryable: true },
+    { ownership: { kind: 'person', owner_account_id: 'member' }, status: 'omitted', retryable: true },
+    { ownership: { kind: 'person', owner_account_id: 'other' }, status: 'omitted', retryable: false },
+    { ownership: { kind: 'person', owner_account_id: 'other' }, status: 'unavailable', retryable: true },
+  ])('keeps an unread turn distinct from idle ($status, $ownership)', async ({ ownership, status, retryable }) => {
+    authSession.value = makeSignedInSession({ role: 'admin', accountId: 'member' })
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (String(input).includes('/gate/keepers')) return Response.json({
+        observer_instance_id: 'room',
+        keepers: [{ name: 'studio', ownership, phase: 'running', health: 'healthy', keepalive_running: true }],
+      })
+      if (String(input).includes('/keepers/turns')) return Response.json({
+        observer_instance_id: 'room',
+        keepers: status === 'unavailable' ? [{ keeper_name: 'studio', status, turn: null }] : [],
+      })
+      return Response.json({ rows: [], messages: [] })
+    })
+    const view = workspace('studio')
+    await advance(READ_LATE_AFTER_MS)
+    expect(view.getByTestId('keeper-meta-menu').title).toContain('읽지 못했어요')
+    const retry = view.queryByRole('button', { name: '턴 상태 다시 불러오기' })
+    expect(Boolean(retry)).toBe(retryable)
+  })
+
   it('checks the turn census once after recovering a list with a new running Keeper', async () => {
     let listings = 0
     let turns = 0

@@ -36,7 +36,6 @@
    machine module directly. Matches the {!mli}. *)
 type slack_event = Slack_gateway_state.slack_event
 type trigger_policy = Slack_gateway_state.trigger_policy
-type connection_state = Slack_gateway_state.connection_state
 
 (* now_mono as float seconds. The state machine treats it as opaque; we only
    need it monotone-increasing. Identical to Discord_gateway_client. *)
@@ -49,17 +48,6 @@ let log_effect level message =
   | `Info -> Log.Slack.info "%s" message
   | `Warn -> Log.Slack.warn "%s" message
   | `Error -> Log.Slack.error "%s" message
-
-(* The run loop's connection state, published so connector presence
-   ([Channel_gate_slack_state]) can read it without a file indirection.
-   One gateway per process (single app token); written only by [run]'s
-   state-machine step, everyone else reads. Same shape as
-   Discord_gateway_client.published_connection_state. *)
-let published_connection_state : Slack_gateway_state.connection_state Atomic.t
-  =
-  Atomic.make Slack_gateway_state.Disconnected
-
-let connection_state () = Atomic.get published_connection_state
 
 (* Translate a ws-direct [inbound] event into a state-machine [input]. Slack
    envelopes are JSON text; the peer Close surfaces as [Wss_closed]. The
@@ -164,8 +152,8 @@ let deliver ~admit ~send_ack (delivery : Slack_gateway_state.delivery) =
     Ok receipt
 ;;
 
-let run ~sw ~env ~bot_user_id ~app_token ~trigger_policy ~on_event ~on_ambient
-    ~on_phase_change () =
+let run ~sw ~env ~app ~bot_user_id ~app_token ~trigger_policy ~on_event ~on_ambient
+    () =
   if String.equal app_token "" then
     (* No-op: a server without Slack configured must be unaffected. *)
     Log.Slack.info "slack socket mode disabled (empty app token)"
@@ -331,9 +319,7 @@ let run ~sw ~env ~bot_user_id ~app_token ~trigger_policy ~on_event ~on_ambient
         step_with_current_policy !state ~trigger_policy ~now_mono:now input
       in
       state := s';
-      let next = Slack_gateway_state.state s' in
-      let previous = Atomic.exchange published_connection_state next in
-      if not (Slack_gateway_state.same_phase previous next) then on_phase_change ();
+      Slack_apps.set_connection app (Slack_gateway_state.state s');
       List.iter run_effect effects
     in
 

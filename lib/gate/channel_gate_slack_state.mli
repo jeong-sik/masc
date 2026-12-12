@@ -74,8 +74,9 @@ val read_bindings_result :
     slack-lane poll fiber iterates the whole list to know what to collect. *)
 
 val record_ready : bot_user_id:string -> unit
-(** Called by the in-process gateway's hello handler. Stores the bot identity
-    that {!status_json} reports as [bot_user_id] / [last_ready_at]. *)
+(** Called by the in-process gateway once [auth.test] returns the bot user id.
+    Stores the bot identity that {!status_json} reports as [bot_user_id] /
+    [last_ready_at]. *)
 
 val record_workspace_id : string -> unit
 (** Record the Slack team/workspace ID returned by [auth.test]. *)

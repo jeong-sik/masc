@@ -3,7 +3,7 @@
 let escapes =
   Array.init 256 (fun code ->
     let quoted = Yojson.Safe.to_string (`String (String.make 1 (Char.chr code))) in
-    if String.length quoted = 3 then ""
+    if String.length quoted = 3 && Char.code quoted.[1] = code then ""
     else String.sub quoted 1 (String.length quoted - 2))
 ;;
 
@@ -92,8 +92,23 @@ and write_items buffer = function
        write_items buffer rest)
 ;;
 
-let to_string json =
+let encode json =
   let buffer = Buffer.create 256 in
   write buffer json;
   Buffer.contents buffer
+;;
+
+(* If an installed Yojson changes which bytes need escaping, let that
+   version write the entire tree. Only the low byte can give a hit at 0. *)
+let supports_escapes =
+  let rec check code =
+    code = Array.length escapes
+    || (Bool.equal (first_escape (Int64.of_int code) = 0) (escapes.(code) <> "")
+        && check (code + 1))
+  in
+  check 0
+;;
+
+let to_string =
+  if supports_escapes then encode else fun json -> Yojson.Safe.to_string json
 ;;

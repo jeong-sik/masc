@@ -22,11 +22,12 @@ let default_lane =
 
 (* HITL and board attention are declared because bootstrap refuses a
    runtime.toml without both mandatory lanes. The official client never runs:
-   no test here walks the lane. [cli_binding] is the whole official-client
+   the walk uses an injected runner. [cli_binding] is the whole official-client
    binding table, so a test can leave that runtime out. *)
 let runtime_toml
       ?(lane = default_lane)
       ?(wide_context = 400000)
+      ?(command = "/usr/bin/true")
       ?(fast_binding = "")
       ?(cli_binding = "[claude_code.\"claude-sonnet-5\"]\nmax-concurrent = 1")
       ()
@@ -47,7 +48,7 @@ type = "env"
 key = "OPENROUTER_API_KEY"
 [providers.claude_code]
 protocol = "claude-code"
-command = "/usr/bin/true"
+command = "%s"
 [models.fast]
 api-name = "z-ai/glm-5.3-flash"
 tools-support = true
@@ -65,7 +66,7 @@ streaming = true
 %s
 [openrouter.wide]
 %s
-|} lane wide_context fast_binding cli_binding
+|} lane command wide_context fast_binding cli_binding
 
 let init_runtime path =
   match Runtime.init_default ~config_path:path with
@@ -101,6 +102,51 @@ let resolve registry =
   Result.map fst (Lane.resolve ~prompt:"memory prompt" ~answer_schemas:schemas registry)
 ;;
 let value text = with_registry text (fun ~root:_ registry -> resolve registry)
+
+let mixed_lane =
+  "[runtime.exact_output_lanes.librarian_memory]\n\
+   slots = [\"openrouter.fast\"]\n\
+   cli_slots = [\"claude_code.claude-sonnet-5\"]\n\
+   max_output_tokens = 8192\n"
+
+let replace_cli root command =
+  let path = Filename.concat root "replacement.toml" in
+  Fs_compat.save_file path (runtime_toml ~lane:mixed_lane ~command ());
+  init_runtime path
+
+let test_the_cli_visit_uses_its_seat_runtime () =
+  let module Slots = Exact_lane_slots in
+  let module Exact = Agent_core.Exact_output in
+  Eio_main.run @@ fun env ->
+  with_registry (runtime_toml ~lane:mixed_lane ()) (fun ~root _ ->
+    let slots = Slots.of_resolved_lane { selected_slots = []; cli_slots = [ cli ] } in
+    let original = Option.get (Runtime.get_runtime_by_id cli) in
+    let seen = ref None in
+    let runner ~runtime ~system_prompt:_ ~output_schema:_ ~prompt:_ =
+      seen := Some runtime;
+      Ok "{}"
+    in
+    let proceed _ = Ok () in
+    let requirement = Exact.make_output_requirement ~schema ~minimum_guarantee:Json_syntax in
+    let result =
+      Slots.walk ~runner ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
+        ~base_dir:root ~admission_class:Llm_provider.Admission_class.Standard ~messages:[]
+        ~requirement ~cli_request:(Some { system_prompt = ""; prompt = "say {}" })
+        ~before_measurement_dispatch:proceed ~on_measurement_terminal:proceed
+        ~before_dispatch:proceed
+        ~validate_http:(fun (_ : Exact.flow_success) -> Exact.Reject_and_advance "unused")
+        ~validate_cli:(fun (_ : Yojson.Safe.t) -> Ok ())
+        ~before_cli_visit:(fun ~runtime_id:_ -> replace_cli root "/usr/bin/false"; Ok ())
+        ~on_advance:(fun ~failed:_ ~next:_ -> Ok ()) slots
+    in
+    (match result with
+     | Exact_lane_walk.Answered _ -> ()
+     | Exhausted _ | Stopped _ -> fail "the admitted slot did not answer");
+    check bool "the catalog actually changed" false
+      (original.candidate_backpressure
+       == (Option.get (Runtime.get_runtime_by_id cli)).candidate_backpressure);
+    check bool "admission and dispatch use the very same runtime" true
+      (Option.get !seen == original))
 
 let lane_value = testable Lane.pp Lane.equal
 let unavailable = testable Lane.pp_unavailable Lane.equal_unavailable
@@ -286,6 +332,7 @@ let () =
             test_the_first_slot_without_a_window_names_the_lane_unknown
         ; test_case "a CLI slot without a runtime leaves no value" `Quick
             test_a_cli_slot_without_a_runtime_leaves_no_value
+        ; test_case "the CLI visit uses its seat runtime" `Quick test_the_cli_visit_uses_its_seat_runtime
         ; test_case "a lane with no admitted slot" `Quick test_a_lane_with_no_admitted_slot
         ; test_case "a table without a reserve" `Quick test_a_table_without_a_reserve
         ; test_case "the question side comes from the declaration" `Quick

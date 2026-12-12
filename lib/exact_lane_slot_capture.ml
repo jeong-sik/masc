@@ -75,11 +75,20 @@ let walk_cli_gated ?runner ?observe ~before_dispatch ~base_dir ~cli_slots ~syste
   captured_walk ?observe ~on_failure (fun ~observe ~on_failure ->
     Cli.walk_gated ?runner ~observe ~before_dispatch ~base_dir ~cli_slots ~system_prompt ~requirement
       ~prompt ~validate ~on_failure ())
-let run_cli ?runner ?observe ~base_dir ~runtime_id ~system_prompt ~requirement ~prompt () =
+let captured_cli ?observe ~runtime_id run =
   let observe,finish,failed,interrupted=cli_capture ?observe () in
-  match Cli.run ?runner ~observe ~base_dir ~runtime_id ~system_prompt ~requirement ~prompt () with
+  match run ~observe with
   | Ok value -> finish ~slot_id:runtime_id ~outcome:Unresolved; Ok value
   | Error failure -> failed failure; Error failure
   | exception exn ->
     let backtrace=Printexc.get_raw_backtrace () in
     interrupted (); Printexc.raise_with_backtrace exn backtrace
+
+let run_cli ?runner ?observe ~base_dir ~runtime_id ~system_prompt ~requirement ~prompt () =
+  captured_cli ?observe ~runtime_id (fun ~observe ->
+    Cli.run ?runner ~observe ~base_dir ~runtime_id ~system_prompt ~requirement ~prompt ())
+
+let run_selected_cli ?runner ~base_dir ~(runtime : Runtime_instance.t) ~system_prompt
+      ~requirement ~prompt () =
+  captured_cli ~runtime_id:runtime.id (fun ~observe ->
+    Cli.run_selected ?runner ~observe ~base_dir ~runtime ~system_prompt ~requirement ~prompt ())

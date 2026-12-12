@@ -132,6 +132,20 @@ val run
 (** Execute [prompt] (suffixed with the lane schema instruction) once on
     [runtime_id] and parse the answer as a single JSON value. *)
 
+val run_selected
+  :  ?runner:runner
+  -> ?observe:(attempt_observation -> unit)
+  -> base_dir:string
+  -> runtime:Runtime_instance.t
+  -> system_prompt:string
+  -> requirement:Agent_core.Exact_output.output_requirement
+  -> prompt:string
+  -> unit
+  -> (Yojson.Safe.t, failure) result
+(** Use the runtime the exact walk admitted against its account seat.
+    The runner still checks official-client ownership and authorization.
+    A catalog reload during the walk cannot substitute another client. *)
+
 val order_slots : string list -> string Runtime_candidate_standing.exact_order
 
 val order_slots_at :

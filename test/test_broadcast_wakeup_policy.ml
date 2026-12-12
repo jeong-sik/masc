@@ -34,6 +34,7 @@ let delivery ~target ~request_id ~seq ~content : Workspace_broadcast.broadcast_d
   ; content
   ; mention = Some target
   ; routing = Masc_domain.Resolve_mentions []
+  ; workspace_only = false
   ; msg_type = "broadcast"
   ; mention_delivery = Workspace_broadcast.Pending
   ; fanout_state = Workspace_broadcast.Fanout_active
@@ -503,6 +504,7 @@ let fleet_delivery ~request_id ~from_agent ~content
   ; content
   ; mention = None
   ; routing = Masc_domain.Resolve_mentions []
+  ; workspace_only = false
   ; msg_type = "broadcast"
   ; mention_delivery = Workspace_broadcast.Passive
   ; fanout_state = Workspace_broadcast.Fanout_active
@@ -1296,7 +1298,7 @@ let test_sender_origin_with_keeper_name ~origin ~authority ~urgency ~expected_wa
   with_workspace @@ fun config ->
   List.iter (persist_meta config) [ "beta"; "alpha" ];
   let from_agent = "beta" in
-  let content = "status from an external session" in
+  let content = "@@all status from a credential holder" in
   let receipt =
     match
       Workspace.broadcast config ~from_agent ~content
@@ -1394,7 +1396,7 @@ let test_http_broadcast_records_external_sender () =
   Masc_test_rbac_fixture.with_fixture ~base_path:config.base_path @@ fun fx ->
   let from_agent = Masc_test_rbac_fixture.worker_actor fx in
   List.iter (persist_meta config) [from_agent; "alpha"];
-  let content = "status sent over HTTP" in
+  let content = "@@all status sent over HTTP" in
   let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
   let state = Mcp_server.For_testing.create_state ~base_path:config.base_path in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
@@ -1402,8 +1404,12 @@ let test_http_broadcast_records_external_sender () =
   Server_auth.publish_server_state state;
   let router = Server_routes_http_routes_dashboard.add_routes
     ~sw ~clock:(Eio.Stdenv.clock env) (Http_server_eio.Router.create ()) in
-  let receipt = post_http_broadcast ~router ~headers content in
   let open Yojson.Safe.Util in
+  let public = post_http_broadcast ~router ~headers "status sent over HTTP" in
+  check bool "a plain status is recorded" true (public |> member "ok" |> to_bool);
+  check bool "no automatic copies" true (public |> member "workspace_only" |> to_bool);
+  let receipt = post_http_broadcast ~router ~headers content in
+  check bool "explicit announcement" false (receipt |> member "workspace_only" |> to_bool);
   check bool "the real route admitted this broadcast" true (receipt |> member "ok" |> to_bool);
   check string "the authenticated sender is retained" from_agent
     (receipt |> member "from_agent" |> to_string);
@@ -1537,12 +1543,43 @@ let test_unknown_mention_does_not_widen () =
     (count_delivery_rows ~base_path:config.base_path ~keeper_name:"alpha" ~request_id:mixed.request_id)
 ;;
 
+let test_external_public_notice_and_replay () =
+  with_workspace @@ fun config ->
+  let listeners = [ "alpha"; "beta"; "external-agent" ] in
+  let base_path = config.Workspace.base_path in
+  with_broadcast_handler config listeners @@ fun () ->
+  List.iter (fun content ->
+    let receipt = broadcast config content in
+    let request_id = receipt.request_id in
+    check bool "the public log is the only destination" true receipt.workspace_only;
+    check bool "no mention receipt" true (receipt.mention_delivery = Workspace_broadcast.Passive);
+    let retry = Workspace_broadcast.broadcast_once ~request_id config
+        ~from_agent:receipt.from_agent ~content |> committed in
+    check int "the retry reuses the public row" receipt.seq retry.seq;
+    check bool "a retry cannot turn the record into an announcement" true retry.workspace_only;
+    let registered_keepers () = fail "no registry traversal for a public record" in
+    Broadcast_wakeup.project_workspace_message_to_fleet ~config ~registered_keepers retry;
+    check bool "a deferred copy cannot expand the audience" true
+      (Result.is_error (Broadcast_wakeup.append_workspace_message_to_recipient
+        ~base_path ~sender_authority:Lane_addon_broadcast_delivery.External_sender
+        retry ~keeper_name:"beta"));
+    let rows = Workspace.get_all_messages_raw config ~since_seq:(receipt.seq - 1) in
+    check (list (triple string string bool)) "one persisted public notice"
+      [ request_id, content, true ]
+      (List.map (fun (m : Masc_domain.message) -> m.request_id, m.content, m.workspace_only) rows);
+    List.iter (fun keeper_name ->
+      check int "no transcript copy" 0 (count_delivery_rows ~base_path ~keeper_name ~request_id);
+      check int "no pending work" 0
+        (List.length (queued_workspace_messages ~base_path ~keeper_name))) listeners)
+    [ "maintenance window"; "try `@beta`"; "example `@@all`"; "owner@example.org" ]
+;;
+
 let test_explicit_fleet_and_plain_announcement () =
   with_workspace @@ fun config ->
   let listeners = [ "alpha"; "beta"; "all" ] in
   with_broadcast_handler config listeners @@ fun () ->
-  List.iter (fun content ->
-    let receipt = broadcast config content in
+  let check_announcement receipt =
+    check bool "announcement permits context" false receipt.Workspace_broadcast.workspace_only;
     check (option string) "no directed wake" None receipt.mention;
     List.iter (fun keeper_name ->
       let base_path = config.Workspace.base_path in
@@ -1554,8 +1591,15 @@ let test_explicit_fleet_and_plain_announcement () =
            m.mentions = []) row);
       check int "announcement has no pending queue entry" 0
         (List.length (queued_workspace_messages ~base_path ~keeper_name)))
-      listeners)
-    [ "maintenance window"; "@@ALL announcement from @alpha"; "try `@beta`" ];
+      listeners
+  in
+  check_announcement (broadcast config "@@all maintenance window");
+  check_announcement (broadcast config "@@ALL announcement from @alpha");
+  List.iter (fun sender_origin ->
+    Workspace.broadcast ~audience:Workspace_broadcast.Fleet_conversation
+      ~sender_origin config ~from_agent:"publisher" ~content:"maintenance window"
+    |> committed |> check_announcement)
+    [ Masc_domain.Keeper_runtime; Masc_domain.Authenticated_operator ];
   let receipt = broadcast config "@all specifically you" in
   check int "single @all names the Keeper only" 0
     (count_delivery_rows ~base_path:config.base_path ~keeper_name:"beta" ~request_id:receipt.request_id);
@@ -1815,7 +1859,9 @@ let () =
             test_hyphenated_names_do_not_collide_on_the_author
         ; test_case "unknown mention never widens the audience" `Quick
             test_unknown_mention_does_not_widen
-        ; test_case "explicit fleet and plain announcements stay ambient" `Quick
+        ; test_case "a public external notice stays out of transcripts on retry" `Quick
+            test_external_public_notice_and_replay
+        ; test_case "explicit fleet, Keeper and operator announcements stay ambient" `Quick
             test_explicit_fleet_and_plain_announcement
         ; test_case "message mutation invalidates workspace and health" `Quick
             test_workspace_message_mutation_invalidates_workspace_and_health

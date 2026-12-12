@@ -290,6 +290,7 @@ let broadcast_receivers config ~keepers name =
     ; content
     ; mention = Some name
     ; routing = Masc_domain.Resolve_mentions []
+    ; workspace_only = false
     ; msg_type = "broadcast"
     ; mention_delivery = Workspace_broadcast.Pending
     ; fanout_state = Workspace_broadcast.Fanout_active

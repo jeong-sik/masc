@@ -98,20 +98,22 @@ let handle_broadcast ~tool_name ~start_time ~sender_origin (ctx : context) : too
             delivery.request_id
             (Printexc.to_string exn)
       in
-      project_auxiliary "session" (fun () ->
-        let recipients =
-          Session.push_message registry ~from_agent ~content:message ~mention
-        in
-        Log.Mcp.debug
-          "broadcast session push delivered to %d recipient(s) request_id=%s"
-          (List.length recipients)
-          delivery.request_id);
+      if not delivery.workspace_only then
+        project_auxiliary "session" (fun () ->
+          let recipients =
+            Session.push_message registry ~from_agent ~content:message ~mention
+          in
+          Log.Mcp.debug
+            "broadcast session push delivered to %d recipient(s) request_id=%s"
+            (List.length recipients)
+            delivery.request_id);
       let notification_fields =
         [ ("type", `String "masc/broadcast")
         ; ("request_id", `String delivery.request_id)
         ; ("from", `String from_agent)
         ; ("content", `String message)
         ; ("mention", Json_util.string_opt_to_json mention)
+        ; ("workspace_only", `Bool delivery.workspace_only)
         ; ( "mention_delivery"
           , Workspace_broadcast.mention_delivery_to_yojson
               delivery.mention_delivery )
@@ -124,8 +126,9 @@ let handle_broadcast ~tool_name ~start_time ~sender_origin (ctx : context) : too
       project_auxiliary "sse" (fun () ->
         (* masc/broadcast is a message to the workspace. *)
         Mcp_server.sse_broadcast state ~about:Sse_about.Workspace notification);
-      project_auxiliary "subscriptions" (fun () ->
-        Subscriptions.push_event_to_sessions notification);
+      if not delivery.workspace_only then
+        project_auxiliary "subscriptions" (fun () ->
+          Subscriptions.push_event_to_sessions notification);
       project_auxiliary "notification" (fun () ->
         match mention with
         | Some target ->

@@ -35,9 +35,10 @@ type mention_delivery =
   | Deferred of mention_delivery_deferred
   | Rejected of mention_delivery_rejected
 
-(** The producer declares conversation or a system record. Only unaddressed
-    conversation and explicit [@@all] announcements enter every Keeper window.
-    The workspace log and its subscribers still see addressed broadcasts. *)
+(** The producer declares conversation or a system record. An external
+    request needs [@@all] to address all Keepers. With no address it stays
+    on the public workspace log and stream. Keeper and operator conversation
+    retain their announcement default. *)
 type audience =
   | Fleet_conversation
   | System_record
@@ -76,6 +77,9 @@ type broadcast_delivery =
   ; routing : Masc_domain.broadcast_routing
       (** The stored recipient policy. [mention_delivery] always describes the
           single [mention], never the additional context recipients. *)
+  ; workspace_only : bool
+      (** Publish to the workspace without copying to session inboxes or
+          Keeper conversations. Preserved on a read or retry. *)
   ; msg_type : string
   ; mention_delivery : mention_delivery
   ; fanout_state : fanout_state

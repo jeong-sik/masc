@@ -627,9 +627,11 @@ describe('Private native images in the original tool result', () => {
   })
 
   it('does not treat matching text or another execution’s metadata as an image', async () => {
-    const calls = server({ ...page, execution_id: 'another' })
+    const calls = server({ ...page, execution_id: 'another', page: { ...page.page, content: 'wrong response' } })
     const view = inspector()
-    await waitFor(() => expect(view.getByTestId('tool-call-inspector-output').textContent).toContain(content))
+    await view.findByText(/원본 결과 조회 실패/)
+    expect(view.getByTestId('tool-call-inspector-output').textContent).toContain(content)
+    expect(view.queryByText('wrong response')).toBeNull()
     expect(calls).toEqual(['original'])
     expect(view.queryByRole('group', { name: '도구 이미지' })).toBeNull()
   })

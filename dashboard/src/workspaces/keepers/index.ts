@@ -600,6 +600,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         <section className="kp-scroll-pane" aria-label="워크스페이스 커넥터">
           <${Suspense} fallback=${html`<p role="status">커넥터 타임라인 여는 중…</p>`}>
             <${connectorTimeline.Component}
+              key=${listing.kind === 'value' ? JSON.stringify(listing.data.observerInstance ?? null) : 'pending'}
               roster=${rosterItems} loading=${roster.kind === 'loading'} error=${rosterReadError}
               retryRoster=${() => void refreshRoster('manual')}
               back=${() => props.onNavigate(ROUTE.keepers)}

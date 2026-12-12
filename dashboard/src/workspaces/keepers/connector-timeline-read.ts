@@ -28,7 +28,7 @@ export async function readConnectorCalls(
       const name = source.name
       let page: KeeperCalls = { name, rows: [], failed: true }
       try {
-        const response = await read(name, limit, signal)
+        const response = await read(name, limit, signal, 'workspace')
         if (!active()) return
         if (response.ok && response.value.keeper === name && response.value.entries.every(r => r.keeper === name)) {
           const { entries, health, retained } = response.value

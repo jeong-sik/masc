@@ -19,7 +19,7 @@
  * refresh failed and offers to read again.
  */
 
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { graphql } from 'relay-runtime'
 import type {
   KeeperIdentityConnectionsQuery,
@@ -58,8 +58,8 @@ const CONNECTIONS_KEY_PREFIX = 'keepers:identity-connections:'
  * own entry, so an answer about one roster is never drawn for another and a read that is still out when
  * the roster changes is not joined by the read for the new names.
  */
-export function keeperIdentityConnectionsKey(keepers: readonly string[]): string {
-  return CONNECTIONS_KEY_PREFIX + [...keepers].sort().join('\n')
+export function keeperIdentityConnectionsKey(keepers: readonly string[], observerInstance: string | null = null): string {
+  return CONNECTIONS_KEY_PREFIX + JSON.stringify([observerInstance, [...keepers].sort()])
 }
 
 const SIGNED_OUT = 'signed_out'
@@ -129,9 +129,12 @@ function decodeFailed(message: string): ApiError {
   return { kind: 'decode', status: 200, code: 'decode_failed', message, retryable: false }
 }
 
-function listedKeeperNames(): readonly string[] | null {
+function listedConnections() {
   const { roster } = readKeeperRosterSources()
-  return roster.kind === 'value' ? roster.data.rows.map((keeper) => keeper.name) : null
+  if (roster.kind !== 'value') return null
+  const keepers = roster.data.rows.map(keeper => keeper.name)
+  const instance = roster.data.observerInstance ?? null
+  return { keepers, instance, key: keeperIdentityConnectionsKey(keepers, instance) }
 }
 
 /**
@@ -140,14 +143,14 @@ function listedKeeperNames(): readonly string[] | null {
  */
 export function loadKeeperIdentityConnections(reason: FetchReason): Promise<Observed<KeeperIdentityConnections>> {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(observedAbsent(SIGNED_OUT))
-  const keepers = listedKeeperNames()
-  if (keepers === null || keepers.length === 0) return Promise.resolve(observedAbsent(ROSTER_NOT_READ))
+  const listed = listedConnections()
+  if (!listed?.keepers.length) return Promise.resolve(observedAbsent(ROSTER_NOT_READ))
   return resourceCache.fetch<KeeperIdentityConnections>(
-    keeperIdentityConnectionsKey(keepers),
+    listed.key,
     async (signal) => {
       const res = await fetchRelayQuery<KeeperIdentityConnectionsQuery>(
         keeperIdentityConnectionsQuery,
-        { keepers: [...keepers] },
+        { keepers: listed.keepers },
         { signal },
       )
       if (!res.ok) return res
@@ -165,9 +168,9 @@ export function loadKeeperIdentityConnections(reason: FetchReason): Promise<Obse
  */
 export function readKeeperIdentityConnections(): Observed<KeeperIdentityConnections> {
   if (!canAccessMemberWorkspace(authSession.value)) return observedAbsent(SIGNED_OUT)
-  const keepers = listedKeeperNames()
-  if (keepers === null || keepers.length === 0) return observedAbsent(ROSTER_NOT_READ)
-  return resourceCache.observeKeepingLastValue<KeeperIdentityConnections>(keeperIdentityConnectionsKey(keepers)).value
+  const listed = listedConnections()
+  if (!listed?.keepers.length) return observedAbsent(ROSTER_NOT_READ)
+  return resourceCache.observeKeepingLastValue<KeeperIdentityConnections>(listed.key).value
 }
 
 /** The failure of the last read, when it failed or when its refresh failed and the last value is kept. */
@@ -189,14 +192,20 @@ export function identityConnectionsFailure(read: Observed<KeeperIdentityConnecti
 export function useKeeperIdentityConnections(enabled: boolean): void {
   const epoch = sessionEpoch.value
   const changes = keeperIdentityChanges.value
-  const names = listedKeeperNames()
-  const key = names === null ? null : keeperIdentityConnectionsKey(names)
+  const previous = useRef<{ key: string; instance: string | null } | null>(null)
+  const listed = listedConnections()
+  const key = listed?.key ?? null
+  const instance = listed?.instance ?? null
   const read = readKeeperIdentityConnections()
   const staleRead = read.kind === 'value' && read.stale && read.refreshError === undefined ? read : null
   useEffect(() => {
     if (!enabled || key === null) return
+    // Identical names produce identical Relay variables. Cancel the old
+    // instance's subscription before asking the replacement for its marks.
+    if (previous.current && previous.current.instance !== instance) resourceCache.clearKey(previous.current.key)
+    previous.current = { key, instance }
     void loadKeeperIdentityConnections('mount')
-  }, [enabled, epoch, key, changes])
+  }, [enabled, epoch, key, changes, instance])
   useEffect(() => {
     if (!enabled || staleRead === null) return
     void loadKeeperIdentityConnections('mount')

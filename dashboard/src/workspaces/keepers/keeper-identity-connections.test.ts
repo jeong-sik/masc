@@ -24,6 +24,7 @@ import {
   decodeKeeperIdentityConnections,
   keeperIdentityConnectionsKey,
   loadKeeperIdentityConnections,
+  readKeeperIdentityConnections,
   useKeeperIdentityConnections,
   type IdentityConnection,
   type KeeperIdentityConnections,
@@ -113,9 +114,9 @@ function chipsOf(root: Element | null): readonly (readonly [string | null, strin
 }
 
 /** The roster the loader reads its Keeper names from. */
-function listKeepers(names: readonly string[]): void {
+function listKeepers(names: readonly string[], observerInstance: string | null = null): void {
   vi.mocked(readKeeperRosterSources).mockReturnValue({
-    roster: observedValue({ rows: names.map(keeper) }),
+    roster: observedValue({ rows: names.map(keeper), observerInstance }),
     turns: observedValue(new Map()),
   } as unknown as ReturnType<typeof readKeeperRosterSources>)
 }
@@ -139,6 +140,19 @@ describe('Keeper identity connections', () => {
   afterEach(() => {
     cleanup()
     resourceCache.clearAll()
+  })
+
+  it('does not reuse connections from a previous observer with identical Keeper names', async () => {
+    listKeepers(['alpha'], 'first')
+    answerWith([{ keeper: 'alpha', connections: [{ providerId: 'github', providerLabel: 'GitHub', state: 'ON', detail: null }] }])
+    const first = await loadKeeperIdentityConnections('mount')
+    expect(first.kind).toBe('value')
+    listKeepers(['alpha'], 'second')
+    expect(readKeeperIdentityConnections().kind).not.toBe('value')
+    answerWith([{ keeper: 'alpha', connections: [] }])
+    const second = await loadKeeperIdentityConnections('mount')
+    expect(second.kind === 'value' && second.data.byKeeper.get('alpha')).toEqual([])
+    expect(fetchRelayQuery).toHaveBeenCalledTimes(2)
   })
 
   it('reads on, off and unreadable, and refuses a row it cannot read', () => {

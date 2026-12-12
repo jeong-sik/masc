@@ -8,6 +8,7 @@ import { releaseAllViewStreams } from '../../core/view-stream-slot'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { KeepersWorkspace } from './index'
+import { loadKeeperRosterSource } from './keepers-api'
 import { readKeeperIdentityConnections, type IdentityConnection } from './keeper-identity-connections'
 
 vi.mock(import('./keeper-identity-connections'), async original => ({
@@ -37,10 +38,12 @@ function route() {
 function network() {
   const calls: string[] = []
   const originals: string[] = []
+  const instance = { id: 'one' }
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
     const { pathname } = url
-    if (pathname === '/api/v1/gate/keepers') return Response.json({ keepers })
+    if (pathname === '/api/v1/gate/keepers') return Response.json({ keepers, observer_instance_id: instance.id })
+    if (pathname === '/api/v1/keepers/turns') return Response.json({ rows: [], observer_instance_id: instance.id })
     const keeper = pathname.split('/').at(-2)
     if (pathname.endsWith('/tool-calls')) {
       calls.push(keeper ?? '')
@@ -56,7 +59,7 @@ function network() {
     }
     if (pathname.endsWith('/tool-result')) {
       originals.push(keeper ?? '')
-      const content = JSON.stringify({ number: 1, title: keeper + ' revision', state: 'open' })
+      const content = JSON.stringify({ number: 1, title: keeper + ' revision' + (instance.id === 'one' ? '' : ' v2'), state: 'open' })
       return Response.json({
         state: 'page', keeper, execution_id: 'shared', recorded_bytes: content.length,
         page: { ok: true, encoding: 'utf-8', content, offset: 0, next_offset: content.length, total_bytes: content.length, eof: true },
@@ -64,7 +67,7 @@ function network() {
     }
     return Response.json({ keepers: [], rows: [], messages: [], has_more: false })
   }))
-  return { calls, originals }
+  return { calls, originals, instance }
 }
 
 describe('Keeper workspace connector timeline', () => {
@@ -116,6 +119,21 @@ describe('Keeper workspace connector timeline', () => {
     expect(view.queryByText('clipped preview')).toBeNull()
     fireEvent.click(view.getAllByRole('button', { name: '대화 열기' })[0]!)
     expect(currentRoute.peek().path).toBe('/keepers/art/chat')
+  })
+
+  it('drops the previous observer’s results even when names, services, account and execution ids are the same', async () => {
+    const { instance, calls } = network()
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · art revision')
+    instance.id = 'two'
+    await act(async () => {
+      await loadKeeperRosterSource('listing', 'manual')
+      await loadKeeperRosterSource('turns', 'manual')
+    })
+    await view.findByText('#1 · art revision v2')
+    expect(view.queryByText('#1 · art revision')).toBeNull()
+    expect(calls.filter(name => name === 'art')).toHaveLength(2)
   })
 
   it('does not retain calls on a different account or open a private trail for a worker', async () => {

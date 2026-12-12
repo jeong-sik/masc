@@ -1,4 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { fetchKeeperToolCallsApi, fetchKeeperToolResultApi } from './keepers-api'
+import { applyToolResultPage } from './tool-result-state'
 import { ok } from '../../lib/result'
 import type { TimelineSource } from './connector-timeline-model'
 import type { KeeperToolCallsData, KeeperToolResultResponse } from './types'
@@ -80,5 +84,51 @@ describe('Progressive connector reads', () => {
     expect((await fetch('art', 'a', 16384, ctrl.signal)).ok).toBe(false)
     for (const _ of [1, 2]) expect((await fetch('art', 'b', 16384, ctrl.signal)).ok).toBe(true)
     expect(read).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('Timeline original identity', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    resetAuthStateForTests()
+  })
+  it.each([
+    ['wrong Keeper', 'other', 'shared', 0],
+    ['missing Keeper', undefined, 'shared', 0],
+    ['wrong execution', 'studio', 'different', 0],
+    ['missing execution', 'studio', undefined, 0],
+    ['noninitial offset', 'studio', 'shared', 7],
+  ])('rejects %s before rendering or caching a service response', async (_, keeper, execution, offset) => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    vi.stubGlobal('fetch', async () => Response.json({
+      keeper, state: 'page', execution_id: execution, page: { content: 'unrelated', eof: true, offset },
+    }))
+    const response = await fetchKeeperToolResultApi('studio', 'shared')
+    expect(response.ok).toBe(false)
+  })
+
+  it('refuses a tail with a missing owner or unknown record kind in a combined history', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const row = { keeper: 'art', tool: 'notion_notion-search', record_kind: 'tool_call' }
+    for (const reply of [
+      { entries: [row] },
+      { keeper: 'art', entries: [{ ...row, keeper: undefined }] },
+      { keeper: 'art', entries: [{ ...row, record_kind: 'unknown' }] },
+      { keeper: 'art', entries: [{ ...row, keeper: 'studio' }] },
+    ]) {
+      vi.stubGlobal('fetch', async () => Response.json(reply))
+      expect((await fetchKeeperToolCallsApi('art', 50, undefined, 'workspace')).ok).toBe(false)
+    }
+  })
+
+  it('does not append a continuation that lost the original source', () => {
+    const page = applyToolResultPage({
+      status: 'loaded', rawContent: 'abc', displayContent: 'abc', nextOffset: 3, sourceId: 'stored', eof: false,
+    }, {
+      state: 'page', executionId: 'shared', content: 'unexpected', recordedBytes: 13, totalBytes: 13,
+      offset: 3, nextOffset: 13, encoding: 'utf-8', isError: false, eof: true,
+    }, { append: true })
+    expect(page.loadMoreConflict).toBe(true)
+    expect(page.rawContent).toBe('abc')
   })
 })

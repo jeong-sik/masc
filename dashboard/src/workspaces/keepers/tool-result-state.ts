@@ -112,7 +112,7 @@ export function applyToolResultPage(
   const isBinary = response.encoding === 'base64'
 
   if (append && prev?.status === 'loaded' && !prev.isBinary) {
-    if (prev.sourceId && response.sourceId && prev.sourceId !== response.sourceId) {
+    if (prev.sourceId && prev.sourceId !== response.sourceId) {
       return {
         ...prev,
         loadingMore: false,
@@ -220,7 +220,7 @@ export function applyToolResultError(
   error: ApiError,
   opts?: { readonly append?: boolean },
 ): ToolResultState {
-  const isConflict = error.status === 409 || error.kind === 'conflict_cas'
+  const isConflict = error.status === 409 || error.kind === 'conflict_cas' || (opts?.append && error.kind === 'decode')
   if (opts?.append && prev?.status === 'loaded') {
     return {
       ...prev,

@@ -15,6 +15,7 @@ import sys
 
 
 INSTALLATION = "radio-station"
+OPERATOR_TIMEOUT = 10
 
 
 class StationUnavailable(ValueError):
@@ -118,11 +119,17 @@ def skill_reference(catalog):
 class Operator:
     def __init__(self, base, port):
         args = ["masc", "setup-server", "--base-path", str(base), "--port", str(port)]
-        owner = json.loads(subprocess.check_output(args, stderr=subprocess.DEVNULL))
+        try:
+            owner = json.loads(subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=OPERATOR_TIMEOUT))
+        except subprocess.TimeoutExpired:
+            raise StationUnavailable("Workspace check timed out. Check the MASC server and port") from None
         if owner.get("status") != "same_workspace" or owner.get("server_answers") is not True:
             raise StationUnavailable("Select the port of the running workspace")
         self.port = port
-        self.headers = {"Cookie": "__Host-masc_session=" + session_cookie(base)}
+        try:
+            self.headers = {"Cookie": "__Host-masc_session=" + session_cookie(base)}
+        except FileNotFoundError:
+            raise StationUnavailable("Use masc login to refresh the local operator session") from None
         if self.http("/health?full=1")["paths"]["effective_base_path"] != str(base):
             raise StationUnavailable("Server workspace changed")
         csrf = self.http("/auth/session")["csrf_token"]
@@ -133,7 +140,7 @@ class Operator:
         self.instance = applied_instance(self.http("/api/v1/lane-addons"))
 
     def http(self, path, data=None):
-        with closing(HTTPConnection("127.0.0.1", self.port, timeout=10)) as conn:
+        with closing(HTTPConnection("127.0.0.1", self.port, timeout=OPERATOR_TIMEOUT)) as conn:
             conn.request("GET" if data is None else "POST", path, headers=self.headers,
                          body=None if data is None else json.dumps(data))
             with conn.getresponse() as response:
@@ -254,6 +261,43 @@ class Operator:
                 "station": station}
 
 
+def play(operator, base, port, *, print_url):
+    """Keep audio available in the foreground while the MASC host restarts."""
+    addons = Path(__file__).resolve().parents[1] / "addons"
+    sys.path[:0] = [str(addons / "radio-station"), str(addons / "radio-dj"), str(addons)]
+    from receiver import Endpoint, ListenerNotice, Receiver
+
+    def source(current):
+        url = current.call("station_listen")["listener_url"]
+        directory = Path(current.instance["package"]["directory"]).resolve(strict=True)
+        if not directory.is_relative_to((base / ".masc" / "packages" / INSTALLATION).resolve(strict=True)):
+            raise StationUnavailable("Use the installed local station package for buffered listening")
+        return Endpoint.local(url), directory
+
+    def reconnect():
+        try:
+            return source(Operator(base, port))
+        except StationUnavailable as error:
+            raise ListenerNotice(str(error)) from None
+        except subprocess.CalledProcessError:
+            raise ListenerNotice("Check that MASC is running on the selected port") from None
+
+    def launch(url):
+        if print_url:
+            print(url, flush=True)
+        else:
+            import webbrowser
+            if not webbrowser.open(url):
+                raise StationUnavailable("Cannot open the browser. Use play --print-url")
+        print("Receiver running. Press Ctrl+C to close the local player.", file=sys.stderr, flush=True)
+
+    endpoint, directory = source(operator)
+    try:
+        Receiver(reconnect, directory).play(endpoint, launch)
+    except ListenerNotice as error:
+        raise StationUnavailable(str(error)) from None
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--base-path", type=Path, required=True)
@@ -266,9 +310,12 @@ def main():
     commands.add_parser("log", help="Private script, provenance, decisions and playout").add_argument(
         "start", type=int, help="Exact start from grid")
     commands.add_parser("listen", help="Print a private URL for this computer. Do not share it")
+    commands.add_parser("play", help="Open a foreground player with local backup during MASC restarts").add_argument(
+        "--print-url", action="store_true", help="Print the private link instead of opening the browser")
     args = p.parse_args()
     try:
-        operator = Operator(args.base_path.expanduser().resolve(strict=True), args.port)
+        base = args.base_path.expanduser().resolve(strict=True)
+        operator = Operator(base, args.port)
         match args.operation:
             case "check":
                 result = operator.check()
@@ -278,12 +325,17 @@ def main():
                 result = operator.log(args.start)
             case "status":
                 result = operator.call("station_status")
+            case "play":
+                play(operator, base, args.port, print_url=args.print_url)
+                return
             case "listen":
                 print(operator.call("station_listen")["listener_url"])
                 return
         print(json.dumps(result, ensure_ascii=False, indent=2))
         if args.operation == "check" and result["problems"]:
             return 1
+    except KeyboardInterrupt:
+        return 130
     except StationUnavailable as error:
         print(f"Station unavailable ({error})", file=sys.stderr)
         return 1

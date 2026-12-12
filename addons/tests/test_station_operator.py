@@ -94,6 +94,56 @@ class TestLocalOperator(unittest.TestCase):
         with self.assertRaises(OSError):
             cli.session_cookie(self.base)
 
+    def test_play_reports_changed_rejections_once_per_outage(self):
+        # Exercise play's rediscovery callback and receive loop, with a
+        # private test package and a single recovered frame between outages.
+        addons = PATH.parent.parent / "addons"
+        with patch.object(cli.sys, "path", [str(addons / "radio-station"), str(addons / "radio-dj"),
+                                             str(addons), *cli.sys.path]):
+            import receiver
+        folder = self.base / ".masc/packages/radio-station/installed"
+        folder.mkdir(parents=True)
+        station = Mock(instance={"package": {"directory": str(folder)}})
+        station.call.return_value = {"listener_url": "http://127.0.0.1:3101/#fixture"}
+        login = cli.StationUnavailable("Use masc login to refresh the local operator session")
+        port = cli.StationUnavailable("Select the port of the running workspace")
+        attempts = [login, login, cli.HTTPException(self.cookie), ValueError(self.cookie),
+                    login, port, station, port, station, port]
+
+        def drain(listener, endpoint, launch):
+            def next_attempt(seconds):
+                if discover.call_count >= len(attempts):
+                    listener.stop.set()
+
+            with patch.object(listener.stop, "wait", side_effect=next_attempt):
+                listener.receive(None)
+            self.assertEqual(len(listener.frames), 1)
+
+        output = io.StringIO()
+        # Rediscovering the endpoint is not enough to clear a notice. The
+        # listener must receive a frame before a fresh failure is reported.
+        streams = [OSError(self.cookie), ((1, {}) for _ in range(1))]
+        with (patch.object(cli.sys, "path", list(cli.sys.path)),
+              patch.object(cli, "Operator", side_effect=attempts) as discover,
+              patch.object(receiver, "reserve", return_value=(None, None)),
+              patch.object(receiver, "Dial"),
+              patch.object(receiver.Endpoint, "frames", side_effect=streams),
+              patch.object(receiver.Receiver, "play", drain), redirect_stderr(output)):
+            cli.play(station, self.base, 1234, print_url=True)
+        self.assertEqual(output.getvalue().splitlines(), [str(login), str(port), str(port)])
+        self.assertNotIn(self.cookie, output.getvalue())
+
+    def test_missing_operator_session_suggests_login(self):
+        self.session.unlink()
+        with self.assertRaisesRegex(cli.StationUnavailable, "masc login"):
+            cli.Operator(self.base, 1234)
+
+    def test_workspace_probe_timeout_has_an_operator_message(self):
+        self.owner.side_effect = cli.subprocess.TimeoutExpired("masc", 10)
+        with self.assertRaisesRegex(cli.StationUnavailable, "timed out"):
+            cli.Operator(self.base, 1234)
+        self.assertGreater(self.owner.call_args.kwargs["timeout"], 0)
+
     def test_no_secret_reaches_stderr_or_an_unconfirmed_server(self):
         def run():
             errors = io.StringIO()

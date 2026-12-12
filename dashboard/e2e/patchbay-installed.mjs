@@ -131,13 +131,50 @@ try {
     Object.assign(receipt, { catalogCount, savedId: stored.id, enabled: stored.enabled,
       cableCount: stored.cables.length, reopened: true,
       domCableIds: await page.locator('[data-cable-id]').evaluateAll(nodes => nodes.map(n => n.dataset.cableId)) })
+    // An open menu can still put the first or last action off screen. Measure
+    // before Playwright has a chance to scroll any of its items into view.
+    stage = 'narrow-patchbay-menus'
+    await page.setViewportSize({ width: 320, height: 784 })
+    for (const item of ['preset', 'walkthrough', 'filter', 'modules', 'add']) {
+      check = `narrow-${item}-menu`
+      if (item === 'add') await page.getByTestId('pb-mode-toggle').click()
+      const trigger = page.getByTestId(`pb-${item}-menu-btn`)
+      await trigger.click()
+      const menu = page.getByTestId('patchbay-efficiency-strip').getByRole(item === 'filter' ? 'dialog' : 'menu')
+      const fits = await menu.evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        return box.width > 0 && box.height > 0
+          && box.left >= 0 && box.right <= document.documentElement.clientWidth
+          && box.top >= 0 && box.bottom <= document.documentElement.clientHeight
+          && el.scrollWidth <= el.clientWidth
+      })
+      verify(check, () => assert.ok(fits))
+      await page.keyboard.press(item === 'filter' ? 'Tab' : 'End')
+      const reachable = await menu.evaluate((el) => {
+        const target = document.activeElement
+        const actions = el.querySelectorAll('button:enabled:not([aria-disabled="true"])')
+        const expected = el.getAttribute('role') === 'dialog' ? actions[0] : actions[actions.length - 1]
+        if (!target || target !== expected) return false
+        const { x, y, width, height } = target.getBoundingClientRect()
+        return target.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+      })
+      verify(`narrow-${item}-focus`, () => assert.ok(reachable))
+      await page.keyboard.press('Escape')
+      const returned = await trigger.evaluate((el) => el === document.activeElement)
+      verify(`narrow-${item}-return`, () => assert.ok(returned))
+    }
   } else {
     stage = 'refusal-readback'
     const result = await readback()
     verify('v2-state-malformed', () => assert.equal(result.state.__typename, 'PatchbayStateMalformed'))
     verify('v2-version-refused', () => assert.equal(
       result.state.detail, 'unsupported patchbay state version 2 (this build reads 3)'))
-    const expected = ["unknown module address prefix 'schedule'", "unknown module address prefix 'connector'",
+    const scheduled = result.patches.find(patch => patch.id === 'schedule-tick')
+    verify('schedule-tick-accepted', () => assert.deepEqual(scheduled?.cables, [{
+      id: 'probe', fromJack: 'schedule:probe.out.tick', toJack: 'keeper:fixture.in.inbox',
+    }]))
+    verify('schedule-probe-disabled', () => assert.equal(scheduled.enabled, false))
+    const expected = ['schedule does not expose out.failed', "unknown module address prefix 'connector'",
       "unknown domain source 'candle'", "unknown domain source 'artifacts'"]
     expected.forEach((detail, index) => {
       const refusal = result.refusedPatches.find(item => item.idOrFile === `removed-${index}`)

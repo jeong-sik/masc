@@ -196,11 +196,18 @@ try:
                 state.write_bytes(obsolete)
                 patch_dir = config / 'patches'
                 patch_dir.mkdir(exist_ok=True)
-                for index, source in enumerate(('schedule:probe.out.tick', 'connector:probe.out.received',
-                                                'domain:candle.out.paid', 'domain:artifacts.out.published')):
-                    (patch_dir / f'removed-{index}.toml').write_text(
-                        '[patch]\nname = "Removed grammar fixture"\nenabled = false\n'
-                        'operator_authority = false\n\n[[cables]]\nid = "removed"\n'
+                # A tick has a real producer. A failed port on the same schedule does not.
+                sources = {
+                    'schedule-tick': 'schedule:probe.out.tick',
+                    'removed-0': 'schedule:probe.out.failed',
+                    'removed-1': 'connector:probe.out.received',
+                    'removed-2': 'domain:candle.out.paid',
+                    'removed-3': 'domain:artifacts.out.published',
+                }
+                for patch_id, source in sources.items():
+                    (patch_dir / f'{patch_id}.toml').write_text(
+                        '[patch]\nname = "Jack grammar fixture"\nenabled = false\n'
+                        'operator_authority = false\n\n[[cables]]\nid = "probe"\n'
                         f'from = "{source}"\nto = "keeper:fixture.in.inbox"\n'
                         'wake = "now"\nwhen = "any"\nexclude_actor = false\n')
             with socket.socket() as reservation:

@@ -3584,6 +3584,30 @@ describe('PatchbayRack DOM integration', () => {
     expect(transport.savePatch).not.toHaveBeenCalled()
   })
 
+  it.each(['create', 'cancel'] as const)(
+    'keeps a typed new patch ID after the server withdraws a preset until %s',
+    async (choice) => {
+      const initial = { ...pendingGroup(), templates: [...shippedPresetTemplates] }
+      const { send, transport } = await mountListening(initial, { current: { ...initial, templates: [] } })
+      await previewPreset()
+      await act(async () => { fireEvent.click(q('patchbay-new-patch-btn')!) })
+      const id = () => q('patchbay-new-patch-input') as HTMLInputElement | null
+      await act(async () => { fireEvent.input(id()!, { target: { value: 'review-ideas' } }) })
+      await send(patchbayChanged())
+      await waitFor(() => expect(q('patchbay-error')?.textContent).toContain('프리셋'))
+      expect(patchSelect().value).toBe('blank-rack')
+      expect(id()?.value).toBe('review-ideas')
+      const form = id()!.closest('form')!
+      await act(async () => {
+        if (choice === 'create') fireEvent.submit(form)
+        else fireEvent.click(within(form).getByText('취소'))
+      })
+      expect(id()).toBeNull()
+      expect(patchSelect().value).toBe(choice === 'create' ? 'review-ideas' : 'blank-rack')
+      expect(transport.savePatch).not.toHaveBeenCalled()
+    },
+  )
+
   it('keeps a typed new patch ID until its form is submitted or cancelled', async () => {
     await mountRack(pendingGroup())
     await act(async () => { fireEvent.click(q('patchbay-new-patch-btn')!) })

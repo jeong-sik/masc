@@ -9,7 +9,7 @@ import {
   keeperCardFacts,
   keeperNowIndex,
   turnReadNames,
-  turnText,
+  patchbayMemberLabel,
   wakeModeText,
 } from './patchbay-keeper-card'
 
@@ -197,7 +197,9 @@ describe('KeeperNowCard', () => {
   it('shows the patchbay’s read of a member’s model turn when the list is not read or does not hold the Keeper', () => {
     for (const facts of [{ kind: 'untold' }, { kind: 'unread' }] as const) {
       const { container, unmount } = renderCard({ facts, turn: 'BUSY' })
-      expect(container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')?.textContent).toContain(turnText('BUSY'))
+      const prior = container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')!
+      expect(prior.textContent).toContain(patchbayMemberLabel('BUSY'))
+      expect(container.textContent).toContain(KEEPER_CARD_TEXT[facts.kind])
       unmount()
       // A Keeper in no group has no such read.
       const direct = renderCard({ facts, turn: null })
@@ -207,7 +209,7 @@ describe('KeeperNowCard', () => {
   })
 
   it('has a word for every member status', () => {
-    expect([turnText('BUSY'), turnText('IDLE')]).toEqual(['턴이 진행 중이에요', '진행 중인 턴이 없어요'])
+    expect([patchbayMemberLabel('BUSY'), patchbayMemberLabel('IDLE')]).toEqual(['패치베이 표시 · 처리 중', '패치베이 표시 · 유휴'])
   })
 
   it('has a word for every wake mode', () => {

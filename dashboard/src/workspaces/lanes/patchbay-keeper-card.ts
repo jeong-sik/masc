@@ -111,16 +111,13 @@ export function wakeModeText(mode: PatchbayWakeMode): string {
   }
 }
 
-/**
- * The words for the patchbay's read of a member's model turn. The server calls a member BUSY while the Keeper
- * registry holds a running turn for it. A status added to the type is a compile error here.
- */
-export function turnText(status: PatchbayMemberStatus): string {
+// The rack can retain an older status. BUSY also covers a wait for inference.
+export function patchbayMemberLabel(status: PatchbayMemberStatus): string {
   switch (status) {
     case 'BUSY':
-      return '턴이 진행 중이에요'
+      return '패치베이 표시 · 처리 중'
     case 'IDLE':
-      return '진행 중인 턴이 없어요'
+      return '패치베이 표시 · 유휴'
   }
 }
 
@@ -153,7 +150,7 @@ export interface KeeperNowCardProps {
 
 export const KEEPER_CARD_TEXT = {
   unread: 'Lanes 목록을 다 읽지 못했습니다.',
-  untold: 'Keeper의 턴 상태를 읽지 못했습니다.',
+  untold: 'Lanes에서 현재 턴을 확인할 수 없습니다.',
   quiet: '진행 중인 턴이나 작업이 없습니다.',
   noContext: '기록 없음',
   noPatch: '열린 패치가 없습니다.',
@@ -222,10 +219,9 @@ export function KeeperNowCard(props: KeeperNowCardProps) {
       </div>
 
       ${!listTellsTurn(facts) && props.turn !== null && html`
-        <dl className="pb-keeper-card-row" data-testid=${`pb-keeper-card-turn-${name}`}>
-          <dt>모델 턴</dt>
-          <dd>${turnText(props.turn)}</dd>
-        </dl>
+        <p className="pb-keeper-card-note" data-testid=${`pb-keeper-card-turn-${name}`}>
+          ${patchbayMemberLabel(props.turn)}
+        </p>
       `}
       ${facts.kind === 'unread' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.unread}</p>`}
       ${facts.kind === 'untold' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.untold}</p>`}

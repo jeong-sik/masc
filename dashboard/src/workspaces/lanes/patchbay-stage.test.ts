@@ -1216,7 +1216,7 @@ describe('PatchbayStageView', () => {
     expect(q('pb-stage-member-builders:b-2')?.getAttribute('aria-expanded')).toBe('true')
     expect(q('pb-stage-member-builders:b-1')?.getAttribute('aria-expanded')).toBe('false')
     expect(card.textContent).toContain('결제 버튼을 고치는 중')
-    expect(card.textContent).not.toContain('진행 중인 턴이 없어요')
+    expect(card.textContent).not.toContain('패치베이 표시')
     // The cables are the ones that end at the member's group.
     expect(card.textContent).toContain('작업 제출 → group:builders')
 
@@ -1241,7 +1241,7 @@ describe('PatchbayStageView', () => {
     const ownCard = q('pb-stage-card-keeper:b-1')!.querySelector('[data-testid="pb-keeper-card-b-1"]')
     // The cables it lists end at the Keeper's group, as on the group card.
     expect(ownCard?.textContent).toContain('작업 제출 → group:builders')
-    expect(ownCard?.textContent).toContain('턴이 진행 중이에요')
+    expect(ownCard?.textContent).toContain('패치베이 표시 · 처리 중')
     // The status card is in one place: the group's card marks the member and does not repeat it.
     expect(container.querySelectorAll('[data-testid="pb-keeper-card-b-1"]')).toHaveLength(1)
     expect(q('pb-stage-member-builders:b-1')?.getAttribute('aria-expanded')).toBe('true')

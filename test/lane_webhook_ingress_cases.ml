@@ -312,7 +312,7 @@ sources=[]
       Runtime_account_access.For_testing.with_published (Runtime_account_access.Host_tool {base_path}) (fun () ->
         restore_engine ();
         let child = Unix.create_process exe [|exe;"--cut-webhook-after-engine";base_path|] Unix.stdin Unix.stdout Unix.stderr in
-        (match snd (Unix.waitpid [] child) with Unix.WEXITED 43 -> () | _ -> fail "webhook ended outside the engine/ack boundary");
+        (match snd (Masc_test_deps.waitpid_nointr child) with Unix.WEXITED 43 -> () | _ -> fail "webhook ended outside the engine/ack boundary");
         check_source_ack config event_id false;
         grant_sql config "DROP TRIGGER refuse_test_source_ack";
         recover ();
@@ -378,7 +378,7 @@ sources=[]
      | Standard_v1 ->
          let args = [|exe;"--cut-webhook-on-schedule";base_path;fx.store_path|] in
          let child = Unix.create_process exe args Unix.stdin Unix.stdout Unix.stderr in
-         (match snd (Unix.waitpid [] child) with Unix.WEXITED 44 -> () | _ -> fail "original wake did not reach the schedule store");
+         (match snd (Masc_test_deps.waitpid_nointr child) with Unix.WEXITED 44 -> () | _ -> fail "original wake did not reach the schedule store");
          check int "schedule was committed at the child cut" 1 (List.length (active_receipts ()));
          let current = Store.owned_body ~config ~access:(Keeper "active-target") ~event_id |> disk |> Option.get in
          check string "signed body is already readable at the instant the active wake becomes visible" body (snd current));

@@ -1358,13 +1358,16 @@ let check_posted ~key ~request_id (envelope : Patchbay_signal.trigger_envelope) 
       (Yojson.Safe.sort (`List (List.map Patchbay_addon_chain.payload_ref_to_yojson envelope.refs))));
   payload
 
-let check_webhook_activity config expected code =
+let webhook_activity config owner =
   let page = match External_activity.page ~base_path:config.Workspace.base_path
-      ~readers:[Installation] ~before:None with
+      ~readers:[owner] ~before:None with
     | Ok page -> page
     | Error _ -> fail "could not read webhook activity" in
-  let rows = member "entries" page |> Yojson.Safe.Util.to_list
-    |> List.filter (fun row -> text "kind" row = "webhook_out") in
+  member "entries" page |> Yojson.Safe.Util.to_list
+  |> List.filter (fun row -> text "kind" row = "webhook_out")
+
+let check_webhook_activity ?(owner = External_activity.Installation) config expected code =
+  let rows = webhook_activity config owner in
   check int "one user-visible dispatch" 1 (List.length rows);
   let row = List.hd rows in
   check string "transport outcome" expected (text "state" row);
@@ -2392,6 +2395,12 @@ let test_tls_receiver_commits_before_lane_acceptance () =
       | Some receipt -> receipt | None -> fail "the externally observed Task ID lacked its native cable receipt" in
     check string "the committed Task's cable owns that receipt" "submitted-acts" chain.cable_id;
     check_received task_delivery_id task;
+    let owner = match External_activity.keeper tls_webhook_keeper with
+      | Some owner -> owner
+      | None -> fail "the verified TLS sender has no activity scope" in
+    check_webhook_activity ~owner config "confirmed" (Some 202);
+    check int "a personal POST stays out of installation activity" 0
+      (List.length (webhook_activity config Installation));
     let goal_delivery_id,goal = deliver_committed_goal ~config ~config_root in
     check_received goal_delivery_id goal;
     check bool "distinct cable requests have distinct retained identities" true
@@ -2641,6 +2650,7 @@ let test_webhook_revoked_after_dns () =
         (Some (Lane_webhook_binding.error_to_string Authority_changed)) receipt.detail;
       Patchbay_runtime.recover_addon_acts ~config;
       check int "neither credential was sent" 0 (List.length !posts);
+      check_webhook_activity config "not_sent" None;
       check int "no ordinary fallback" 0 (List.length !(worker.calls))))
 
 let check_act_hold ~config ~config_root ~request_id reason =

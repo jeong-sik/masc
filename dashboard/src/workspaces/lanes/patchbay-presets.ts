@@ -232,7 +232,7 @@ const IT_DEV_PRESET: PatchbayPresetMetadata = {
   category: 'pipeline',
   shortLabel: 'IT 개발·배포',
   name: 'IT 제품 개발·리뷰·배포',
-  summary: '작업 제출을 리뷰 그룹에 전달하고, 같은 작업의 검증 통과와 완료가 합류하면 배포 그룹에 알립니다.',
+  summary: '리뷰 그룹이 제출을 받습니다. 배포 그룹은 같은 작업이 검증을 통과하고 완료됐을 때, 또는 같은 제출이 반복돼 리뷰가 막혔을 때 알림을 받습니다.',
   archetype: 'pipeline',
   cover: 'it-studio',
   groups: [
@@ -266,7 +266,7 @@ const PRESS_PRESET: PatchbayPresetMetadata = {
   category: 'pipeline',
   shortLabel: '출판·교열',
   name: '출판 원고·교열·조판·인쇄',
-  summary: '원고 작업 제출을 교열·레이아웃 팀에 알리고, 같은 원고의 제출과 검증 통과를 합쳐 편집장에게 전달합니다. 레이아웃 완료를 합류 조건으로 간주하지 않습니다.',
+  summary: '원고를 교열·조판 팀에 알립니다. 편집장은 제출과 승인이 모였을 때, 또는 같은 원고가 교열 팀에 반복 제출됐을 때 알림을 받습니다.',
   archetype: 'pipeline',
   cover: 'publishing-house',
   groups: [
@@ -307,7 +307,7 @@ const AUDIO_PRESET: PatchbayPresetMetadata = {
   category: 'pipeline',
   shortLabel: '음악 제작',
   name: '음악 스템·믹싱·마스터링',
-  summary: '구절 추가와 오디오 편집이 성공할 때 각각 믹스 팀에 알리고, 믹스 작업 제출을 마스터링 팀에 전달합니다. 믹스 작업 판정에 따라 재작업 또는 바운스를 알립니다.',
+  summary: '구절 추가와 오디오 편집이 성공하면 믹스 팀에 알립니다. 제출은 마스터링 팀이 받고 같은 제출이 반복되면 제작 책임자에게 알립니다. 판정에 따라 재작업이나 바운스로 이어집니다.',
   archetype: 'pipeline',
   cover: 'music-studio',
   groups: [
@@ -331,6 +331,13 @@ const AUDIO_PRESET: PatchbayPresetMetadata = {
       role: '2인 합동 검수',
       description: '2인 합동 검수',
       instructions: 'LUFS/헤드룸 2인 합동 마스터링 검수',
+    },
+    {
+      id: 'studio-leads',
+      name: '제작 책임자',
+      role: '마스터링 정체 대응',
+      description: '같은 믹스가 다시 제출돼 검수가 보류된 경우의 담당 그룹',
+      instructions: '마스터링 검수 정체 대응',
     },
   ],
 }

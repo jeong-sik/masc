@@ -323,8 +323,10 @@ val last_sample_hold_digest :
   cable_id:string ->
   subject_key:string ->
   string option
-(** The latest revision dispatched for this subject across all Goal phases,
-    or [None] before its first dispatch. Routing retains each phase separately. *)
+(** The latest envelope revision dispatched for this subject across all Goal
+    phases, or [None] before its first dispatch. An active wake can follow a
+    causal root and still establish the revision for an independent resubmission.
+    Routing retains each Goal phase separately. *)
 
 val wake_target_kind :
   Patchbay_first_class.module_addr -> Patchbay_wake_laws.target_kind

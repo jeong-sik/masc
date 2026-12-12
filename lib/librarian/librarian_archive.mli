@@ -87,6 +87,7 @@ val history : string -> (history, Private_jsonl_scan.error) result
 val memory_id_counts : history -> Memory_id_clset.t
 
 val left_of_history : history -> current:fact list -> t
+
 (** Refuses a checkpoint before either file is replaced when folding a
     gap or publishing new counts would erase the last evidence of loss. *)
 val write_history : archive_path:string -> history -> (unit, string) result

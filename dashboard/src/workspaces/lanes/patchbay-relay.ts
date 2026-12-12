@@ -861,6 +861,11 @@ function mapPendingDelivery(
     case 'RECEIVER_REFUSED':
     case 'AWAITING_RECEIPT':
     case 'OUTCOME_UNKNOWN':
+    case 'AUTHORITY_UNVERIFIED':
+    case 'AUTHORITY_UNAVAILABLE':
+    case 'AUTHORITY_CHANGED':
+    case 'WORKER_NOT_READY':
+    case 'REQUEST_TARGET_CONFLICT':
       return { ...row, status, fromJack: row.fromJack ?? null, toJack: row.toJack ?? null, detail: row.detail ?? null }
     default:
       throw new Error(`Unknown PatchbayDeliveryStatus: ${status}`)

@@ -297,6 +297,10 @@ export type PatchbayQueuedWakesRead =
   | { readonly kind: 'failed'; readonly message: string }
 
 export interface PatchbayPendingDelivery {
+  /** Captured during selection, before a group chose its Keeper. */
+  readonly fromJack: string | null
+  readonly toJack: string | null
+  readonly plannedAt: number
   readonly deliveryId: string
   readonly patchId: string
   readonly cableId: string

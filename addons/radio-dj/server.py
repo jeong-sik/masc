@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
 import os
 from pathlib import Path
 import signal
@@ -16,8 +15,8 @@ HERE = Path(__file__).resolve().parent
 if not (HERE / "protocol.py").is_file():
     sys.path.append(str(HERE.parent))  # Shared protocol in a source checkout.
 
-from protocol import (INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, decode_json, encode_output,
-                      object_value, reply_id, stable_id, validate_json)
+from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, object_value, stable_id, validate_json
+from radio_mcp import closed, requests, tool_description, tool_result
 from listener import Listener
 from mail_signal import MailSignal
 from audience import Delivery, MailUnavailable
@@ -26,10 +25,6 @@ from media import provider_track
 from playbar import Playbar
 from radio import Catalog, MacPlayer, Radio, Receipts, Soloist, panel_voices, speech_voice
 from runtime_voice_player import RuntimeVoice
-
-
-def closed(properties, required=()):
-    return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
 
 
 TEXT = {"type": "string", "minLength": 1}
@@ -93,11 +88,6 @@ ACTION = closed({
 EMPTY_OUTPUT = {"rows": [], "coverage": []}
 
 
-def tool_description(name, description, schema, readonly=False, **additional):
-    return {"name": name, "description": description, "inputSchema": schema,
-            "annotations": {"readOnlyHint": readonly}, **additional}
-
-
 ADVERTISED = [
     tool_description("lane_call", "Apply the host-admitted Keeper identity to a radio tool.", CONTROL),
     tool_description("lane_operator", "Operate the local player from the authenticated MASC operator port.", OPERATOR),
@@ -110,14 +100,6 @@ def check_context(value):
     context = fields(value, ("instance_id", "incarnation"))
     text(context["instance_id"], "instance_id")
     text(context["incarnation"], "incarnation")
-
-
-def tool_result(result, *, error=False, effect="proven_pre_effect", error_class="workflow_rejection", summary=None):
-    reply = {"structuredContent": result, "isError": error,
-             "content": [{"type": "text", "text": encode_output(result) if summary is None else summary}]}
-    if error:
-        reply["_meta"] = {"io.github.jeong-sik/masc.lane.failure": {"class": error_class, "effect": effect}}
-    return reply
 
 
 class Worker:
@@ -261,60 +243,14 @@ class Worker:
             return refuse("receipt_unavailable", "Cannot confirm the playback receipt", unknown=True)
 
 
-def response(worker, raw, version):
-    request_id = None
-    try:
-        request = object_value(decode_json(raw.decode("utf-8")), "request")
-        request_id = reply_id(request.get("id"))
-        if "id" not in request:
-            return None
-        if request.get("jsonrpc") != "2.0":
-            raise InvalidInput("Expected JSON-RPC 2.0")
-        envelope = {"jsonrpc": "2.0", "id": request_id}
-        params = object_value(request.get("params", {}), "params")
-        match request.get("method"):
-            case "initialize":
-                result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                          "serverInfo": {"name": "radio-dj", "version": version}}
-            case "ping":
-                result = {}
-            case "tools/list":
-                result = {"tools": worker.tools}
-            case "tools/call":
-                result = worker.call(params.get("name"), params.get("arguments", {}))
-            case _:
-                return {**envelope, "error": {"code": -32601, "message": "Method not found"}}
-        return {**envelope, "result": result}
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
-    except InvalidInput as error:
-        return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32602, "message": str(error)}}
-
-
 async def serve(worker, limit):
     version = tomllib.loads((HERE / "lane.toml").read_text())["revision"]
     loop = asyncio.get_running_loop()
     task = asyncio.current_task()
     loop.add_signal_handler(signal.SIGTERM, task.cancel)
-    # The host owns tool input admission. The package envelope bounds its replies.
-    reader = asyncio.StreamReader(limit=sys.maxsize)
     try:
         worker.radio.mail.recover()
-        transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer)
-        try:
-            while line := await reader.readline():
-                reply = response(worker, line, version)
-                if reply is None:
-                    continue
-                encoded = encode_output(reply)
-                if len(encoded.encode("utf-8")) + 1 > limit:
-                    encoded = encode_output({"jsonrpc": "2.0", "id": reply["id"],
-                                             "error": {"code": -32603, "message": "Radio reply exceeds frame size"}})
-                    if len(encoded.encode("utf-8")) + 1 > limit:
-                        raise InvalidInput("Request ID exceeds reply envelope")
-                print(encoded, flush=True)
-        finally:
-            transport.close()
+        await requests(worker, limit, "radio-dj", version)
     except asyncio.CancelledError:
         pass
     finally:

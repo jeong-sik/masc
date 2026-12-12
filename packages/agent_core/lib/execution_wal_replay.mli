@@ -1,15 +1,43 @@
 (** Ordered replay of the frames after WAL metadata. The file driver owns
-    the committed limit and any index under construction. Only [finish] at
-    a batch boundary returns the accumulated events. *)
+    the committed limit. Only [finish] at a batch boundary releases the
+    accumulated events and optional physical index to the caller. *)
 
 type t
 type pending_event
 type failure = Execution_batch_validation.failure
 
+(** Persistent locations for indexed reads and exact append retries.
+    Locations retain frame identity, never the raw event payload. *)
+module Index : sig
+  type t
+  type location
+
+  val empty : t
+
+  val location
+    :  seq:int
+    -> frame_offset:int64
+    -> next_offset:int64
+    -> payload_digest:string
+    -> payload_length:int
+    -> location
+
+  val add : t -> location -> t
+  val find : t -> int -> location
+  val offset : location -> int64
+  val seq : location -> int
+  val matches : location -> Execution_wal_frame.t -> bool
+end
+
+type scan_mode =
+  | Rebuild_durable_index
+  | Read_only_events
+
 val start
   :  correlation_id:Execution_event.Correlation_id.t
   -> first_offset:int64
   -> committed_seq:int
+  -> mode:scan_mode
   -> t
 
 val offset : t -> int64
@@ -40,8 +68,9 @@ type boundary =
   | End_of_store
   | Incomplete_frame
 
-(** On success return the last sequence and events in reverse scan order. *)
-val finish : t -> boundary -> (int * Execution_event.t list, failure) result
+(** Return the last sequence, the completed index and events in reverse
+    scan order. Snapshot scans skip indexing and return [Index.empty]. *)
+val finish : t -> boundary -> (int * Index.t * Execution_event.t list, failure) result
 
 (** Construct the footer described by a begin frame, for writing or
     comparison only. Callers must validate the sequence range and the

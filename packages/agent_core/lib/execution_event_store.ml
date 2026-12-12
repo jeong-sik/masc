@@ -6,6 +6,7 @@ module Batch_validation = Execution_batch_validation
 module Wal_input = Execution_wal_input
 module Frame = Execution_wal_frame
 module Replay = Execution_wal_replay
+module Index = Replay.Index
 
 let reverse_cooperatively values =
   let rec loop reversed = function
@@ -223,7 +224,6 @@ let lock_name = ".writer.lock"
 let store_format_version = 3
 
 module Active_path_map = Map.Make (String)
-module Sequence_map = Map.Make (Int)
 
 type writer_claim =
   { path : string
@@ -646,26 +646,12 @@ let release_store_resources ?file = function
       release_borrow lease token)
 ;;
 
-type frame_guard =
-  { frame_offset : int64
-  ; frame_kind : Frame.kind
-  ; frame_next_offset : int64
-  ; frame_payload_digest : string
-  }
-
-type event_location =
-  { seq : int
-  ; payload_offset : int64
-  ; payload_length : int
-  ; frame : frame_guard
-  }
-
 type health =
   | Writable
   | Fenced of error
 
 type committed_state =
-  { locations : event_location Sequence_map.t
+  { locations : Index.t
   ; last_seq : int
   ; committed_offset : int64
   }
@@ -799,14 +785,6 @@ type frame_read =
   | End_of_store
   | Incomplete_frame
   | Complete_frame of Frame.t
-
-let frame_guard frame_offset (frame : Frame.t) =
-  { frame_offset
-  ; frame_kind = frame.kind
-  ; frame_next_offset = frame.next_offset
-  ; frame_payload_digest = frame.payload_digest
-  }
-;;
 
 let read_payload input ~offset (header : Frame.header) =
   let { Frame.payload_offset; payload_length; payload_digest; _ } = header in
@@ -1107,24 +1085,15 @@ let batch_validation_result result =
     result
 ;;
 
-type scan_mode =
-  | Rebuild_durable_index
-  | Read_only_events
-
-let scan_event codec input mode locations ~offset (frame : Frame.t) pending =
-  let following =
-    match mode with
-    | Read_only_events -> Wal_input.buffered_suffix input ~offset:frame.next_offset
-    | Rebuild_durable_index -> ""
-  in
+let scan_event codec input ~offset (frame : Frame.t) pending =
+  let following = Wal_input.buffered_suffix input ~offset:frame.next_offset in
   if String.length following >= Frame.header_size
   then (
     let* replayed =
       Codec.decode_window codec pending ~following
       |> Result.map_error (fun failure -> Codec_failure failure)
     in
-    let+ next = batch_validation_result replayed in
-    next, locations)
+    batch_validation_result replayed)
   else (
     (* This includes every large event. Its independent checksum pass
        retired the window. Keep the potentially long batch hash on the
@@ -1132,19 +1101,7 @@ let scan_event codec input mode locations ~offset (frame : Frame.t) pending =
     let located = { offset; payload = Replay.payload pending } in
     let* event = decode_located_payload codec located in
     Eio.Fiber.check ();
-    let+ next = Replay.accept pending event |> batch_validation_result in
-    match mode with
-    | Read_only_events -> next, locations
-    | Rebuild_durable_index ->
-      let seq = Event.seq event in
-      let location =
-        { seq
-        ; payload_offset = frame.payload_offset
-        ; payload_length = String.length frame.payload
-        ; frame = frame_guard offset frame
-        }
-      in
-      next, Sequence_map.add seq location locations)
+    Replay.accept pending event |> batch_validation_result)
 ;;
 
 let scan_committed_batches
@@ -1155,10 +1112,10 @@ let scan_committed_batches
       ~committed_seq
       ~mode
   =
-  let rec scan replay locations =
+  let rec scan replay =
     let offset = Replay.offset replay in
     let finish boundary =
-      let+ last_seq, events_rev =
+      let+ last_seq, locations, events_rev =
         Replay.finish replay boundary |> batch_validation_result
       in
       offset, last_seq, locations, reverse_cooperatively events_rev
@@ -1170,24 +1127,19 @@ let scan_committed_batches
     | Complete_frame frame ->
       let* step = Replay.step replay frame |> batch_validation_result in
       (match step with
-       | Advanced next -> scan next locations
+       | Advanced next -> scan next
        | Decode pending ->
-         let* next, locations =
-           scan_event codec input mode locations ~offset frame pending
-         in
+         let* next = scan_event codec input ~offset frame pending in
          Eio.Fiber.yield ();
-         scan next locations)
+         scan next)
   in
-  let initial = Replay.start ~correlation_id ~first_offset ~committed_seq in
-  scan initial Sequence_map.empty
+  scan (Replay.start ~correlation_id ~first_offset ~committed_seq ~mode)
 ;;
 
 let scan_store codec file ~file_size ~mode =
-  let input =
-    match mode with
-    | Read_only_events -> Wal_input.for_scan file ~limit:file_size
-    | Rebuild_durable_index -> Wal_input.create file ~limit:file_size
-  in
+  (* Both scans stop at the verified commit authority. Recovery owns the
+     writer lock. Indexed page and retry reads still reread each frame. *)
+  let input = Wal_input.for_scan file ~limit:file_size in
   let* metadata_frame = decode_frame input 0L in
   let* scope_id, correlation_id, first_batch_offset =
     match metadata_frame with
@@ -1306,7 +1258,7 @@ let read_only_snapshot ~codec ~dir ?previous () =
        | _ :: _ -> Ok { previous with appended_events = [] })
     | None ->
       let* scope_id, correlation_id, committed_offset, last_seq, _locations, events =
-        scan_store codec file ~file_size:authority.committed_offset ~mode:Read_only_events
+        scan_store codec file ~file_size:authority.committed_offset ~mode:Replay.Read_only_events
       in
       if
         Scope_id.equal scope_id authority.scope_id
@@ -1333,7 +1285,7 @@ let read_only_snapshot ~codec ~dir ?previous () =
           ~correlation_id:previous.correlation_id
           ~first_offset:previous.committed_offset
           ~committed_seq:previous.last_seq
-          ~mode:Read_only_events
+          ~mode:Replay.Read_only_events
       in
       if
         Int64.equal committed_offset authority.committed_offset
@@ -1517,7 +1469,7 @@ let create_with_ownership ~sw ~codec ~dir ~ownership ?correlation_id () =
                ~dir
                ~file
                ~lock
-               ~locations:Sequence_map.empty
+               ~locations:Index.empty
                ~last_seq:0
                ~committed_offset)
         , initialization )))
@@ -1622,7 +1574,7 @@ let open_existing_with_ownership ~sw ~codec ~dir ~ownership =
           codec
           file
           ~file_size:authority.committed_offset
-          ~mode:Rebuild_durable_index
+          ~mode:Replay.Rebuild_durable_index
       in
       let* () =
         if
@@ -1737,32 +1689,16 @@ let validate_append (store : t) ~expected_next_seq events =
       count)
 ;;
 
-let location_at locations seq = Sequence_map.find seq locations
-
-let read_location_payload_raw store ~file_size (location : event_location) =
+let read_location_payload_raw store ~file_size location =
   let input = Wal_input.create store.file ~limit:file_size in
-  let* frame = decode_frame input location.frame.frame_offset in
+  let offset = Index.offset location in
+  let* frame = decode_frame input offset in
   match frame with
   | End_of_store | Incomplete_frame ->
-    Error
-      (Corrupt_store
-         { offset = location.frame.frame_offset
-         ; detail = "indexed event frame is incomplete"
-         })
-  | Complete_frame frame
-    when frame.kind = Event_record
-         && frame.kind = location.frame.frame_kind
-         && Int64.equal frame.payload_offset location.payload_offset
-         && String.length frame.payload = location.payload_length
-         && Int64.equal frame.next_offset location.frame.frame_next_offset
-         && String.equal frame.payload_digest location.frame.frame_payload_digest ->
-    Ok frame.payload
+    Error (Corrupt_store { offset; detail = "indexed event frame is incomplete" })
+  | Complete_frame frame when Index.matches location frame -> Ok frame.payload
   | Complete_frame _ ->
-    Error
-      (Corrupt_store
-         { offset = location.frame.frame_offset
-         ; detail = "indexed event frame identity mismatch"
-         })
+    Error (Corrupt_store { offset; detail = "indexed event frame identity mismatch" })
 ;;
 
 let poison_after_corrupt_read store error =
@@ -1793,16 +1729,16 @@ let read_location_payload_locked store ~file_size location =
 
 let validate_indexed_event location event =
   Eio.Fiber.check ();
-  if Event.seq event = location.seq
+  if Event.seq event = Index.seq location
   then Ok ()
   else
     Error
       (Corrupt_store
-         { offset = location.frame.frame_offset
+         { offset = Index.offset location
          ; detail =
              Printf.sprintf
                "indexed sequence %d contains event sequence %d"
-               location.seq
+               (Index.seq location)
                (Event.seq event)
          })
 ;;
@@ -1841,11 +1777,11 @@ let read_range store ~committed_offset locations ~first_seq ~count =
     if remaining = 0
     then Ok (reverse_cooperatively events_rev)
     else (
-      let location = location_at locations seq in
+      let location = Index.find locations seq in
       let* payload =
         read_location_payload_locked store ~file_size:committed_offset location
       in
-      let located = { offset = location.frame.frame_offset; payload } in
+      let located = { offset = Index.offset location; payload } in
       let* event =
         protect_corrupt_read store (decode_located_payload store.codec located)
       in
@@ -2020,21 +1956,16 @@ let append_new_batch store ~expected_next_seq ~count payloads =
     let rec prepare_events frame_offset index writes_rev locations_rev = function
       | [] -> frame_offset, writes_rev, locations_rev
       | payload :: rest ->
-        let event_frame_offset = frame_offset in
         let write, next_offset, payload_digest =
-          prepare_frame ~file_offset:event_frame_offset Event_record payload
+          prepare_frame ~file_offset:frame_offset Event_record payload
         in
         let location =
-          { seq = expected_next_seq + index
-          ; payload_offset = Int64.add event_frame_offset (Int64.of_int Frame.header_size)
-          ; payload_length = String.length payload
-          ; frame =
-              { frame_offset = event_frame_offset
-              ; frame_kind = Event_record
-              ; frame_next_offset = next_offset
-              ; frame_payload_digest = payload_digest
-              }
-          }
+          Index.location
+            ~seq:(expected_next_seq + index)
+            ~frame_offset
+            ~next_offset
+            ~payload_digest
+            ~payload_length:(String.length payload)
         in
         Eio.Fiber.yield ();
         prepare_events
@@ -2055,7 +1986,7 @@ let append_new_batch store ~expected_next_seq ~count payloads =
       List.fold_left
         (fun locations location ->
            Eio.Fiber.yield ();
-           Sequence_map.add location.seq location locations)
+           Index.add locations location)
         committed.locations
         locations
     in
@@ -2192,7 +2123,7 @@ let compare_committed store ~expected_next_seq ~count payloads committed_last =
         else
           Error (Committed_content_conflict { first_seq = expected_next_seq; last_seq })
       | expected :: expected_payloads ->
-        let location = location_at committed_locations seq in
+        let location = Index.find committed_locations seq in
         let* actual = read_location_payload_locked store ~file_size location in
         let* identical =
           Codec.compare_canonical_payload store.codec ~expected ~actual

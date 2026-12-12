@@ -63,8 +63,9 @@ val decode_canonical_event
 
 val decode_failure_to_string : decode_failure -> string
 
-(** One read-only WAL job covering a pending event and the buffered bytes
-    after it. No file descriptor or mutable scan buffer reaches the worker.
+(** One WAL replay job covering a pending event and the buffered bytes
+    after it. Recovery accumulates immutable index entries in the replay
+    state. No file descriptor or mutable scan buffer reaches the worker.
     [decode_wal_window] statistics count jobs, not events. *)
 val decode_window
   :  t

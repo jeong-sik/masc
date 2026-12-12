@@ -57,10 +57,11 @@ let admitted_causes ~keeper_name ~active (receipt : wake_receipt) =
   if not active then roots else
     let visits = List.map (fun cable ->
         { Patchbay_signal.patch_id = cable.ref_patch_id;
-          cable_id = cable.ref_cable_id; recipient = keeper_name })
+          cable_id = cable.ref_cable_id; recipient = Keeper_visit keeper_name })
         (receipt.primary :: receipt.active_via) in
     List.map (fun (root : Patchbay_signal.causal_root) ->
         { root with visits = List.sort_uniq Stdlib.compare (root.visits @ visits) }) roots
+    |> List.sort_uniq Stdlib.compare
 
 type dispatched_effect =
   | Wake_keeper of keeper_wake
@@ -195,6 +196,7 @@ module Group_map = Map.Make (Group_key)
 
 type join_subject =
   | Referenced_subject of Patchbay_first_class.payload_ref_kind * string
+  | Output_revision of { output_id : string; revision_digest : string }
   | Named_subject of string
   | Event_occurrence of { event_id : string; subject_key : string }
 
@@ -214,15 +216,35 @@ let subject_pointer (env : Patchbay_signal.trigger_envelope) =
       named ~kind:(Some Patchbay_first_class.Task_ref)
   | Goal_phase_changed _ | Goal_criterion_reviewed -> named ~kind:(Some Patchbay_first_class.Goal_ref)
   | Turn_closed | Group_all_idle | Tool_called _ | Tool_succeeded _ | Tool_failed _
-  | Addon_output_committed _ | Addon_action_completed _
-  | Patch_stalled | Barrier_released | Schedule_tick _ ->
-      named ~kind:None
+  | Addon_output_committed _ | Schedule_tick _ -> named ~kind:None
+  | Addon_action_completed _ ->
+      (* The producer prepends its own output. Even an identical textual
+         ID cannot turn that new output into the original business input. *)
+      (match env.refs with
+       | [_output; input] when String.equal input.id env.subject_key -> Some input
+       | _ -> None)
+  | Patch_stalled (Some subject) | Barrier_released (Some subject) -> Some subject
+  | Patch_stalled None | Barrier_released None ->
+      (* A derived signal can also name a public ref. Only an unambiguous
+         pointer can identify its subject without separate correlation. *)
+      (match List.filter (fun (p : Patchbay_first_class.payload_ref) ->
+               String.equal p.id env.subject_key) env.refs with
+       | [subject] -> Some subject
+       | _ -> None)
 
 let join_subject (env : Patchbay_signal.trigger_envelope) =
   let open Patchbay_signal in
   let reference kind = Referenced_subject (kind, env.subject_key) in
   let pointed () =
-    Option.map (fun (pointer : Patchbay_first_class.payload_ref) -> reference pointer.kind)
+    Option.map (fun (pointer : Patchbay_first_class.payload_ref) ->
+      match pointer.kind with
+      | Addon_output_ref ->
+          (* A webhook's revision includes the authenticated occurrence ID.
+             Its asynchronous answer carries this pointer independently of
+             the new result ID, including after a restart. *)
+          Output_revision { output_id = pointer.id; revision_digest = pointer.revision_digest }
+      | Task_ref | Goal_ref | Verification_ref | Board_post_ref | Fusion_run_ref
+      | Schedule_occurrence_ref -> reference pointer.kind)
       (subject_pointer env)
   in
   match env.fact with
@@ -234,13 +256,15 @@ let join_subject (env : Patchbay_signal.trigger_envelope) =
        | Some subject -> subject
        | None -> Event_occurrence { event_id = env.event_id; subject_key = env.subject_key })
   | Fusion_finished _ | Addon_output_committed _ | Addon_action_completed _
-  | Patch_stalled | Barrier_released | Schedule_tick _ ->
+  | Patch_stalled _ | Barrier_released _ | Schedule_tick _ ->
       (match pointed () with
        | Some subject -> subject
        | None -> Named_subject env.subject_key)
 
 let subject_label = function
   | Referenced_subject (kind, id) -> Patchbay_first_class.payload_ref_kind_to_string kind ^ ":" ^ id
+  | Output_revision {output_id; revision_digest} ->
+      Printf.sprintf "addon_output:%s@%s" output_id revision_digest
   | Named_subject name -> name
   | Event_occurrence { event_id; _ } -> "event:" ^ event_id
 
@@ -526,8 +550,8 @@ let requested_output_envelope (event:Patchbay_signal.trigger_envelope) =
       Result.is_ok (Patchbay_first_class.validate_out_jack {owner=event.source;port=Out_addon_output output_id})
   | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed | Task_created | Task_submitted
   | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _
-  | Addon_action_completed _ | Fusion_finished _ | Group_all_idle | Patch_stalled
-  | Barrier_released | Schedule_tick _ -> false
+  | Addon_action_completed _ | Fusion_finished _ | Group_all_idle | Patch_stalled _
+  | Barrier_released _ | Schedule_tick _ -> false
 
 let addon_observation_checkpoint st ~instance_id = Code_map.find_opt instance_id st.addon_observations
 
@@ -832,7 +856,7 @@ let reopen_refresh st ~id =
   | Some { target = Keeper _ | Addon_refresh _ | Addon_act _ | Fusion _; _ } | None -> st
 
 let is_patch_stalled_fact = function
-  | Patchbay_signal.Patch_stalled -> true
+  | Patchbay_signal.Patch_stalled _ -> true
   | Patchbay_signal.Tool_called _
   | Patchbay_signal.Tool_succeeded _
   | Patchbay_signal.Tool_failed _
@@ -847,7 +871,7 @@ let is_patch_stalled_fact = function
   | Patchbay_signal.Addon_action_completed _
   | Patchbay_signal.Fusion_finished _
   | Patchbay_signal.Group_all_idle
-  | Patchbay_signal.Barrier_released
+  | Patchbay_signal.Barrier_released _
   | Patchbay_signal.Schedule_tick _ ->
       false
 
@@ -1076,7 +1100,7 @@ let dispatch_one_in_group st ~patch_id ~gid ~eligible
       in
       (st2, Enqueued_group_inbox item)
 
-(* Only a wake admitted through a cable adds a visit. Identity and content
+(* Both admission and the causal return of a stall are traversals. Identity and content
    come from the producer. Neither the current actor nor a new turn id can
    refresh a returning root. *)
 module Root_revision = Set.Make (struct
@@ -1087,9 +1111,7 @@ end)
 let identity_of_root (root : Patchbay_signal.causal_root) =
   root.root_event_id, root.revision_digest
 
-let all_roots_returned ~patch_id ~cable_id ~recipient
-    (env : Patchbay_signal.trigger_envelope) =
-  let visit = { Patchbay_signal.patch_id; cable_id; recipient } in
+let all_roots_visited visit (env : Patchbay_signal.trigger_envelope) =
   let all, reached =
     List.fold_left (fun (all, reached) root ->
         let id = identity_of_root root in
@@ -1098,6 +1120,9 @@ let all_roots_returned ~patch_id ~cable_id ~recipient
       (Root_revision.empty, Root_revision.empty) env.causes
   in
   not (Root_revision.is_empty all) && Root_revision.subset all reached
+
+let all_roots_returned ~patch_id ~cable_id ~recipient =
+  all_roots_visited { Patchbay_signal.patch_id; cable_id; recipient = Keeper_visit recipient }
 
 (* The sample, its stall announcement and the next dispatch must address the
    same input. A new upstream turn can carry an unchanged Add-on or Fusion
@@ -1121,8 +1146,8 @@ let goal_phase_of_input (env : Patchbay_signal.trigger_envelope) =
   | Goal_criterion_reviewed | Turn_closed | Task_created | Task_submitted
   | Task_transitioned _ | Tool_called _ | Tool_succeeded _ | Tool_failed _
   | Verification_verdict _ | Addon_output_committed _
-  | Fusion_finished _ | Addon_action_completed _ | Group_all_idle | Patch_stalled
-  | Barrier_released | Schedule_tick _ -> None
+  | Fusion_finished _ | Addon_action_completed _ | Group_all_idle | Patch_stalled _
+  | Barrier_released _ | Schedule_tick _ -> None
 
 let stall_key ~patch_id ~cable_id scope env =
   let channel =
@@ -1137,15 +1162,27 @@ let stall_key ~patch_id ~cable_id scope env =
   in
   patch_id, cable_id, Yojson.Safe.to_string channel
 
-let announce_stall st ~patch_id ~cable_id ~scope ~source env =
+let announce_stall st ~patch_id ~cable_id ~scope ~target ~source env =
   let value = hold_value scope env in
   let key = stall_key ~patch_id ~cable_id scope env in
-  if Scoped_map.find_opt key st.stall_announcements = Some value then st, None
+  (* A Fusion or Add-on result can carry a fresh evidence ID while
+     answering this very stall. Its causes inherit the traversal. A
+     newly committed input has no such visit and can ring again. *)
+  let visit = { Patchbay_signal.patch_id; cable_id;
+                recipient = Stall_visit (Patchbay_first_class.module_addr_to_string target) } in
+  if all_roots_visited visit env || Scoped_map.find_opt key st.stall_announcements = Some value
+  then st, None
   else
-    let id = Yojson.Safe.to_string (`List [`String patch_id; `String cable_id; `String value]) in
-    let stalled = { env with Patchbay_signal.causes = roots_of_event env;
+    (* The same content can be held again after an intervening revision.
+       Each announcement owns the evidence and receipt of its own input. *)
+    let id = Yojson.Safe.to_string
+        (`List [`String patch_id; `String cable_id; `String value; `String env.event_id]) in
+    let causes = List.map (fun (root : Patchbay_signal.causal_root) ->
+      {root with visits = List.sort_uniq Stdlib.compare (visit :: root.visits)}) (roots_of_event env)
+      |> List.sort_uniq Stdlib.compare in
+    let stalled = { env with Patchbay_signal.causes;
         event_id = "stalled-" ^ Agent_core_sha256.(digest_string id |> to_hex);
-        source; fact = Patchbay_signal.Patch_stalled } in
+        source; fact = Patchbay_signal.Patch_stalled (subject_pointer env) } in
     let st = inherit_inputs st ~from:[env] stalled in
     { st with stall_announcements = Scoped_map.add key value st.stall_announcements }, Some stalled
 
@@ -1213,18 +1250,17 @@ let check_sample_hold ?(returned = false) st ~patch_id ~(cable : Patchbay_signal
     | Patchbay_wake_laws.Block_announce -> `Stalled
     | Patchbay_wake_laws.Block_quiet -> `Quiet
 
-let record_sample_hold st ~patch_id ~cable_id (env : Patchbay_signal.trigger_envelope) = function
-  | None -> st
-  | Some latest_revision ->
-      let key = patch_id, cable_id, env.subject_key in
-      let update previous =
-        let phases = Option.fold ~none:[] ~some:(fun held -> held.goal_phases) previous in
-        let goal_phases = match goal_phase_of_input env with
-          | None -> phases
-          | Some phase -> (phase, latest_revision) :: List.remove_assoc phase phases in
-        Some { latest_revision; goal_phases }
-      in
-      { st with sample_hold_digests = Scoped_map.update key update st.sample_hold_digests }
+let record_sample_hold st ~patch_id ~cable_id (env : Patchbay_signal.trigger_envelope)
+    ~latest_revision =
+  let key = patch_id, cable_id, env.subject_key in
+  let update previous =
+    let phases = Option.fold ~none:[] ~some:(fun held -> held.goal_phases) previous in
+    let goal_phases = match goal_phase_of_input env with
+      | None -> phases
+      | Some phase -> (phase, latest_revision) :: List.remove_assoc phase phases in
+    Some { latest_revision; goal_phases }
+  in
+  { st with sample_hold_digests = Scoped_map.update key update st.sample_hold_digests }
 
 let sanitize_now_unix = function
   | Some ts when Float.is_finite ts -> Some ts
@@ -1243,22 +1279,32 @@ let record_cable_activity st ~(patch_id : string) ~(cable_id : string)
 let record_dispatch st ~patch_id ~(cable : Patchbay_signal.cable)
     ~(env : Patchbay_signal.trigger_envelope) ~fired_at digest_opt =
   let cable_id = cable.id in
-  let scope = hold_scope cable env in
-  let key = stall_key ~patch_id ~cable_id scope env in
-  let st = match Scoped_map.find_opt key st.stall_announcements with
-    | Some previous when not (String.equal previous (hold_value scope env)) ->
+  let clear_changed_announcement st scope value =
+    let key = stall_key ~patch_id ~cable_id scope env in
+    match Scoped_map.find_opt key st.stall_announcements with
+    | Some previous when not (String.equal previous value) ->
         { st with stall_announcements = Scoped_map.remove key st.stall_announcements }
     | None | Some _ -> st
   in
-  let st1 =
-    record_sample_hold st ~patch_id ~cable_id env digest_opt
-  in
-  let digest =
+  let st, digest =
     match digest_opt with
-    | Some d -> d
-    | None -> Patchbay_signal.envelope_revision_digest env
+    | None -> st, Patchbay_signal.envelope_revision_digest env
+    | Some digest ->
+        (* A changed Task creates a root. A later unchanged submission from
+           outside a turn has no root. Record the content in both cases so
+           the subject comparison and its announcement use one key space.
+           Causal visits and the activity trace still follow the active roots. *)
+        let st, latest_revision =
+          match hold_scope cable env with
+          | Subject_revision -> st, digest
+          | Active_roots _ as scope ->
+              clear_changed_announcement st scope digest,
+              Patchbay_signal.envelope_revision_digest env
+        in
+        let st = clear_changed_announcement st Subject_revision latest_revision in
+        record_sample_hold st ~patch_id ~cable_id env ~latest_revision, digest
   in
-  record_cable_activity st1 ~patch_id ~cable_id ~subject_key:env.subject_key
+  record_cable_activity st ~patch_id ~cable_id ~subject_key:env.subject_key
     ~digest ~fired_at
 
 let upsert_slot ~slot ~env arrivals =
@@ -1388,7 +1434,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
   in
   let arrivals_for st ((_, _, subject) as key) =
     match subject with
-    | Referenced_subject _ | Named_subject _ -> Join_map.find_opt key st.join_arrivals
+    | Referenced_subject _ | Output_revision _ | Named_subject _ -> Join_map.find_opt key st.join_arrivals
     | Event_occurrence _ ->
         (match Join_map.find_opt key !occurrence_joins with
          | Some _ as found -> found
@@ -1403,7 +1449,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
     | Event_occurrence _ ->
         occurrence_joins := update !occurrence_joins;
         { st with join_arrivals = Join_map.remove key st.join_arrivals }
-    | Referenced_subject _ | Named_subject _ ->
+    | Referenced_subject _ | Output_revision _ | Named_subject _ ->
         { st with join_arrivals = update st.join_arrivals }
   in
   let fired_at = sanitize_now_unix now_unix in
@@ -1435,7 +1481,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
     let source = match wake_target_kind target with
       | Patchbay_wake_laws.Turn_bearing -> target
       | Patchbay_wake_laws.Turnless -> stall_source in
-    match announce_stall st ~patch_id ~cable_id:cable.id ~scope:(hold_scope cable env) ~source env with
+    match announce_stall st ~patch_id ~cable_id:cable.id ~scope:(hold_scope cable env) ~target ~source env with
     | next, None -> next, []
     | next, Some stalled ->
         Hashtbl.replace derived_subjects stalled.event_id (subject_of_event env);
@@ -1835,7 +1881,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
                               seq;
                           source = Patchbay_first_class.Mod_utility uid;
                           subject_key = env.subject_key;
-                          fact = Patchbay_signal.Barrier_released;
+                          fact = Patchbay_signal.Barrier_released (subject_pointer env);
                           refs = combined_refs;
                           actor = env.actor;
                         }
@@ -2033,7 +2079,7 @@ let reconcile_group_inboxes ~observed ~rosters ~unreadable_members ?idle_group ~
         let source = Patchbay_first_class.Mod_group gid in
         let next = List.fold_left (fun acc (item : group_inbox_item) ->
             match announce_stall acc ~patch_id:item.patch_id ~cable_id:item.cable_id
-                    ~scope:(Active_roots source) ~source item.envelope with
+                    ~scope:(Active_roots source) ~target:source ~source item.envelope with
             | updated, None -> updated
             | updated, Some stalled -> enqueue_source updated ~now ~owner:Owner_in_backlog stalled)
           { next with group_inboxes } exhausted in
@@ -2381,10 +2427,9 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
                "message", `String message ]
   | Patchbay_signal.Group_all_idle ->
       `Assoc [ ("kind", `String "group_all_idle") ]
-  | Patchbay_signal.Patch_stalled ->
-      `Assoc [ ("kind", `String "patch_stalled") ]
-  | Patchbay_signal.Barrier_released ->
-      `Assoc [ ("kind", `String "barrier_released") ]
+  | (Patchbay_signal.Patch_stalled subject | Patchbay_signal.Barrier_released subject) as fact ->
+      `Assoc (("kind", `String (Patchbay_signal.trigger_fact_to_string fact)) ::
+        Option.to_list (Option.map (fun pointer -> "subject",payload_ref_to_yojson pointer) subject))
 
 let trigger_fact_of_yojson ~ctx j =
   let only_kind fields value =
@@ -2489,8 +2534,13 @@ let trigger_fact_of_yojson ~ctx j =
       let+ message = require_string ~ctx fields "message" in
       Patchbay_signal.Schedule_tick { keeper_name; message }
   | "group_all_idle" -> only_kind fields Patchbay_signal.Group_all_idle
-  | "patch_stalled" -> only_kind fields Patchbay_signal.Patch_stalled
-  | "barrier_released" -> only_kind fields Patchbay_signal.Barrier_released
+  | "patch_stalled" | "barrier_released" ->
+      let* () = check_allowed_fields ~ctx ~allowed:["kind";"subject"] fields in
+      let+ subject = match List.assoc_opt "subject" fields with
+        | None -> Ok None
+        | Some raw -> Result.map Option.some (payload_ref_of_yojson ~ctx:(ctx ^ ".subject") raw) in
+      if String.equal kind "patch_stalled" then Patchbay_signal.Patch_stalled subject
+      else Patchbay_signal.Barrier_released subject
   | other ->
       Error (Printf.sprintf "%s.kind: unknown trigger_fact '%s'" ctx other)
 
@@ -2525,6 +2575,14 @@ let envelope_of_yojson ~ctx j =
   let* subject_key = require_non_blank_string ~ctx fields "subject_key" in
   let* fact_v = require_field ~ctx fields "fact" in
   let* fact = trigger_fact_of_yojson ~ctx:(ctx ^ ".fact") fact_v in
+  let* () = match fact with
+    | Fusion_finished {subject=Some p;_} | Patch_stalled (Some p) | Barrier_released (Some p)
+      when not (String.equal p.id subject_key) -> Error (ctx ^ ": derived subject does not match its key")
+    | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed | Task_created
+    | Task_submitted | Task_transitioned _ | Verification_verdict _ | Group_all_idle
+    | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
+    | Addon_action_completed _ | Fusion_finished _ | Barrier_released _ | Patch_stalled _
+    | Schedule_tick _ -> Ok () in
   let* ref_items = require_list ~ctx fields "refs" in
   let* refs =
     map_result_indexed
@@ -3167,6 +3225,7 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
     |> List.map (fun ((patch_id, utility_id, subject), slots) ->
            let subject_key = match subject with
              | Referenced_subject (_, id) | Named_subject id -> id
+             | Output_revision {output_id; _} -> output_id
              | Event_occurrence { subject_key; _ } -> subject_key in
            `Assoc
              [

@@ -1076,7 +1076,7 @@ let _every_fact_has_a_row : S.trigger_fact -> unit = function
   | S.Goal_phase_changed _ | S.Goal_criterion_reviewed
   | S.Verification_verdict _
   | S.Addon_output_committed _ | S.Addon_action_completed _ | S.Fusion_finished _ | S.Group_all_idle
-  | S.Patch_stalled | S.Barrier_released | S.Schedule_tick _ ->
+  | S.Patch_stalled _ | S.Barrier_released _ | S.Schedule_tick _ ->
       ()
 
 (* Every fact as a Keeper reads it, from a receipt the runtime wrote: the
@@ -1147,9 +1147,9 @@ let test_every_fact_reads_as_work () =
          [ (FC.Fusion_run_ref, "result-2") ], None, "Fusion finished degraded for task-42." ^ look)
       ; (S.Group_all_idle, "builders", [], None,
          "Every Keeper in group builders is idle." ^ look)
-      ; (S.Patch_stalled, "task-1", task, Some "ana",
+      ; (S.Patch_stalled None, "task-1", task, Some "ana",
          "No progress on Task task-1 by ana." ^ look)
-      ; (S.Barrier_released, "task-1", task @ [ (FC.Task_ref, "task-2") ],
+      ; (S.Barrier_released None, "task-1", task @ [ (FC.Task_ref, "task-2") ],
          Some "ana", "Everything Task task-1 was waiting for has arrived." ^ look)
       ]
   in
@@ -2899,7 +2899,7 @@ let test_fusion_return_preserves_visited_work work () =
   if work = `New_route then routes ~extra:true;
   let produce = match work with `Empty | `New_route -> `None | `Task -> `Task | `Measurement -> `Measurement in
   let second = close ~number:2 ~selected ~produce in
-  let return_visit : S.cable_visit = {patch_id="fusion-return";cable_id="return";recipient=keeper_name} in
+  let return_visit : S.cable_visit = {patch_id="fusion-return";cable_id="return";recipient=Keeper_visit keeper_name} in
   Alcotest.(check bool) "the close preserves every admitted root and its exact recipient visits" true
     (List.for_all (fun root -> List.mem root !roots_after_close) first_roots);
   Alcotest.(check bool) "only committed work adds an unvisited root to the close" (produce <> `None)
@@ -3142,7 +3142,7 @@ let test_causal_revisions_survive_process_exit () =
     ["admitted-origin"] (List.map (fun (x : Patchbay_signal.causal_root) -> x.root_event_id) before);
   Alcotest.(check (list (triple string string string))) "origin cable and actual recipient"
     ["causal", "entry", keeper_name] (List.concat_map (fun (x : Patchbay_signal.causal_root) ->
-      List.map (fun (v : Patchbay_signal.cable_visit) -> v.patch_id, v.cable_id, v.recipient) x.visits) before);
+      List.map (fun (v : Patchbay_signal.cable_visit) -> v.patch_id, v.cable_id, (match v.recipient with Keeper_visit name -> name | Stall_visit _ -> Alcotest.fail "unexpected stall")) x.visits) before);
   let receipt = read_schedules config |> List.filter_map (fun req ->
       match Masc.Schedule_payload_projection.patchbay_wake_receipt req with
       | Ok (Some r) when String.equal r.event.subject_key task_id -> Some r
@@ -3250,7 +3250,7 @@ exclude_actor = false
       Alcotest.(check (list (triple string string string))) "the original selected receipt survives in Goal history"
         ["selected-for-measurement","measuring","worker"]
         (List.concat_map (fun (r : Patchbay_signal.causal_root) ->
-          List.map (fun (v : Patchbay_signal.cable_visit) -> r.root_event_id,v.cable_id,v.recipient) r.visits)
+          List.map (fun (v : Patchbay_signal.cable_visit) -> r.root_event_id,v.cable_id,(match v.recipient with Keeper_visit name -> name | Stall_visit _ -> Alcotest.fail "unexpected stall")) r.visits)
           first.origin.prior_roots);
       Alcotest.(check (pair int bool)) "the original changed measurement" (1,true)
         (Ids.Turn_ref.absolute_turn first.origin.turn, first.changed_content);
@@ -3619,7 +3619,7 @@ let test_group_settles_reserved_sibling_after_restart () =
   Alcotest.(check (pair string string)) "the surviving root is the Task that actually woke the maker"
     (task_event.event_id, Patchbay_signal.envelope_revision_digest task_event)
     (root.root_event_id, root.revision_digest);
-  let visit : Patchbay_signal.cable_visit = { patch_id="dispatch"; cable_id="inspect"; recipient="reviewer" } in
+  let visit : Patchbay_signal.cable_visit = { patch_id="dispatch"; cable_id="inspect"; recipient=Keeper_visit "reviewer" } in
   Alcotest.(check bool) "the queued snapshot predates its sibling's reservation" false (List.mem visit root.visits);
   let recover () = Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config) in
   let uncertain = Filename.concat keepers "unreadable.toml" in

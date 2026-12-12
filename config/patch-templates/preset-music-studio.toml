@@ -1,7 +1,7 @@
 # Independent tool events have different subjects; they each notify mix.
 [patch]
 name = "음악 스템·믹싱·마스터링"
-description = "Phrase and audio-edit tool successes independently notify mix; mix Task submission -> mastering quorum; verdict on that mix Task -> remix owner or bounce refresh. Different tool subjects are not joined. Submission replaces artifact publication."
+description = "Phrase and audio-edit tool successes independently notify mix; mix Task submission -> mastering quorum; verdict on that mix Task -> remix owner or bounce refresh. A repeated submission to mastering alerts the studio leads."
 enabled = false
 operator_authority = false
 archetype = "pipeline"
@@ -61,9 +61,9 @@ when = "any"
 exclude_actor = false
 
 [[cables]]
-id = "mix-stall-master"
-from = "group:mix-bus.out.stalled"
-to = "group:master-qc.in.dispatch_one"
+id = "master-stall-leads"
+from = "group:master-qc.out.stalled"
+to = "group:studio-leads.in.dispatch_one"
 wake = "now"
 when = "any"
 exclude_actor = false

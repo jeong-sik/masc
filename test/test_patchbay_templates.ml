@@ -484,13 +484,14 @@ let wake_names effects = List.filter_map (function
   | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _
   | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> None) effects
 let check_wakes label names effects = Alcotest.(check (list string)) label names (wake_names effects)
-let task ?(goals = []) ~actor task_id move =
+let task ?(goals = []) ?event_id ~actor task_id move =
   let move_name = match move with
     | P.Created -> "created"
     | P.Submitted -> "submitted"
     | P.Transitioned transition -> S.task_transition_to_string transition in
   let revision = task_id ^ "-" ^ move_name in
-  P.Task_moved { event_id = "event-" ^ revision; task_id; move; goal_ids = goals;
+  let event_id = Option.value event_id ~default:("event-" ^ revision) in
+  P.Task_moved { event_id; task_id; move; goal_ids = goals;
     revision_digest = "revision-" ^ revision; actor = Some actor }
 let judged ~task_id ~producer outcome =
   P.Verdict_given {event_id = "verdict-" ^ task_id; task_id;
@@ -527,6 +528,7 @@ let dispatch_walks =
     id, run
   in
   let submit = task ~actor:"maker" "task-1" P.Submitted in
+  let resubmit = task ~event_id:"resubmitted" ~actor:"maker" "task-1" P.Submitted in
   let approve = judged ~task_id:"task-1" ~producer:"maker" S.Verdict_approved in
   let reject = judged ~task_id:"rework" ~producer:"maker" S.Verdict_rejected in
   let post = tool "masc_board_post" in
@@ -543,15 +545,16 @@ let dispatch_walks =
     walk ~gate:S.Gate_approval_clear "preset-publishing-house"
       [roster "writers-desk" ["maker"]; roster "copy-edit" ["editor"];
        roster "art-layout" ["layout"]; roster "chief-press" ["chief"]]
-      [submit; approve; reject; reject];
+      [submit; resubmit; approve; reject];
     walk ~gate:(idle "sre-release") "preset-it-studio"
       [roster "app-builders" ["maker"]; roster "code-review" ["reviewer"];
        roster "sre-release" ["release"]]
-      [submit; approve; task ~actor:"maker" "task-1" (P.Transitioned S.Task_done);
-       reject; reject];
+      [submit; resubmit; approve; task ~actor:"maker" "task-1" (P.Transitioned S.Task_done);
+       reject];
     walk "preset-music-studio"
-      [roster "mix-bus" ["maker"]; roster "master-qc" ["qc-a"; "qc-b"]]
-      [tool "music_add_phrase"; tool "music_edit_audio"; submit; reject; reject; approve];
+      [roster "mix-bus" ["maker"]; roster "master-qc" ["qc-a"; "qc-b"];
+       roster "studio-leads" ["lead"]]
+      [tool "music_add_phrase"; tool "music_edit_audio"; submit; resubmit; reject; approve];
     walk ~gate:S.Gate_approval_clear "preset-tool-safety-audit"
       [roster "security-auditors" ["maker"]; roster "release-desk" ["release"]]
       [post; approve];
@@ -581,6 +584,29 @@ let test_starter_returns_the_producers_verdict () =
   let _, fx = route_preset "preset-starter-handoff" groups state
       (judged ~task_id:"task-1" ~producer:"maker" S.Verdict_rejected) in
   check_wakes "the submitted work's rejection returns to its maker" ["maker"] fx
+
+let test_repeat_escalates_at_the_blocked_reviewer () =
+  let check id groups expected =
+    let step state event_id =
+      route_preset id groups state
+        (task ~event_id ~actor:"maker" "work" P.Submitted) in
+    let state, initial = step Patchbay_engine.empty_state "original" in
+    check_wakes "original reviewers" expected initial;
+    let state, repeated = step state "resubmitted" in
+    check_wakes "only one lead hears the first blocked handoff" ["lead"] repeated;
+    let _, unchanged = step state "still-unchanged" in
+    check_wakes "no further escalation until the work changes" [] unchanged
+  in
+  check "preset-publishing-house"
+    [roster "writers-desk" ["maker"]; roster "copy-edit" ["editor"];
+     roster "art-layout" ["layout"]; roster "chief-press" ["lead"]]
+    ["editor"; "layout"];
+  check "preset-it-studio"
+    [roster "app-builders" ["maker"]; roster "code-review" ["reviewer"];
+     roster "sre-release" ["lead"]] ["reviewer"];
+  check "preset-music-studio"
+    [roster "mix-bus" ["maker"]; roster "master-qc" ["a"; "b"];
+     roster "studio-leads" ["lead"]] ["a"; "b"]
 
 let test_campaign_joins_only_the_same_task () =
   let groups = [roster "campaign-squad" ["maker"]; roster "campaign-leads" ["lead"]] in
@@ -679,6 +705,10 @@ let test_addon_triage_verdict_switch () =
       [{triage with members = ["maker", Patchbay_engine.Member_busy; "other", Member_idle]}] in
   let state, fx = step state (task ~actor:"maker" "triage-task" P.Submitted) in
   Alcotest.(check int) "submission alone takes neither branch" 0 (List.length fx);
+  List.iter (fun outcome ->
+    let _, effects = step state (judged ~task_id:"unrelated" ~producer:"outsider" outcome) in
+    Alcotest.(check int) "another group's verdict cannot refresh or wake triage" 0
+      (List.length effects)) [S.Verdict_approved; S.Verdict_rejected];
   let decide outcome = step state (judged ~task_id:"triage-task" ~producer:"maker" outcome) in
   let _, fx = decide S.Verdict_rejected in
   check_only_wake "a rejection returns to the triage owner" "maker" FC.Wake_now fx;
@@ -728,6 +758,8 @@ let () =
       ( "every cable dispatches",
         List.map (fun (id, run) -> Alcotest.test_case id `Quick run) dispatch_walks );
       ( "preset event paths", [
+          Alcotest.test_case "repeated work escalates from the blocked reviewer" `Quick
+            test_repeat_escalates_at_the_blocked_reviewer;
           Alcotest.test_case "starter returns producer verdict" `Quick test_starter_returns_the_producers_verdict;
           Alcotest.test_case "campaign joins the same task" `Quick test_campaign_joins_only_the_same_task;
           Alcotest.test_case "publication joins manuscript submission and approval" `Quick test_publication_joins_manuscript_submission_and_approval;

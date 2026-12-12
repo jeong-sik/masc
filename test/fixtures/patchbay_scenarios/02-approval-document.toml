@@ -56,7 +56,7 @@ exclude_actor = false
 
 [[cables]]
 id = "c-repeat-escalates"
-from = "group:drafters.out.stalled"
+from = "group:team-leads.out.stalled"
 to = "group:executives.in.dispatch_one"
 wake = "now"
 when = "any"

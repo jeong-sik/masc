@@ -92,7 +92,7 @@ let describe = function
         item.E.cable_id
   | E.Emit_derived_trigger env -> (
       match env.S.fact with
-      | S.Patch_stalled ->
+      | S.Patch_stalled _ ->
           Printf.sprintf "stall from %s" (FC.module_addr_to_string env.S.source)
       | _ -> Alcotest.fail "the engine derived a signal other than a stall")
   | E.Quorum_understaffed _ | E.Trigger_addon_refresh _
@@ -166,8 +166,17 @@ let test_complaint_walk () =
           [ "wake dh1 via c-assign (now)" ] );
         ( "the intake desk hands the same complaint over again, unchanged",
           submitted ~actor:"in1" ~task:"c-1-intake" ~digest:"d2",
-          [ "stall from group:intake-desk"; "wake dl1 via c-repeat-escalates (now)" ]
+          [ "stall from group:dept-handlers"; "wake dl1 via c-repeat-escalates (now)" ]
         );
+        ( "another identical handoff cannot escalate the same hold twice",
+          submitted ~actor:"in1" ~task:"c-1-intake" ~digest:"d2",
+          [] );
+        ( "a changed complaint reaches the department again",
+          submitted ~actor:"in1" ~task:"c-1-intake" ~digest:"d3",
+          [ "wake dh1 via c-assign (now)" ] );
+        ( "the revised handoff can escalate once in its own right",
+          submitted ~actor:"in1" ~task:"c-1-intake" ~digest:"d3",
+          [ "stall from group:dept-handlers"; "wake dl1 via c-repeat-escalates (now)" ] );
         ( "the department's reply is approved",
           verdict ~producer:"dh1" ~task:"c-1-reply" ~verification:"vrf-1"
             S.Verdict_approved,
@@ -186,8 +195,7 @@ let test_complaint_a_submission_from_outside_the_group_rings_nothing () =
   Alcotest.(check (list string)) "rings" [] effects
 
 (* The second delivery of a verdict is the same delivery again, so the reply
-   desk is not woken twice. The stall it raises comes from the department,
-   which has no stalled cable. *)
+   desk is not woken twice. The blocked reply desk has no escalation cable. *)
 let test_complaint_an_approval_delivered_twice_wakes_the_reply_desk_once () =
   let doc = load complaint in
   let approval =
@@ -200,7 +208,7 @@ let test_complaint_an_approval_delivered_twice_wakes_the_reply_desk_once () =
   Alcotest.(check (list string))
     "first" [ "wake rp1 via c-reply-approved (now)" ] first;
   Alcotest.(check (list string))
-    "second" [ "stall from group:dept-handlers" ] second
+    "second" [ "stall from group:reply-desk" ] second
 
 (* A rejection already goes back to the Keeper that submitted, through
    lib/completion_authority_wakeup.mli. The patch has no cable for it. *)
@@ -338,7 +346,7 @@ let test_approval_walk () =
           [ "wake tl1 via c-draft (now)" ] );
         ( "the drafter submits the same document again, unchanged",
           submitted ~actor:"dr1" ~task:"doc-1" ~digest:"d1",
-          [ "stall from group:drafters"; "wake ex1 via c-repeat-escalates (now)" ]
+          [ "stall from group:team-leads"; "wake ex1 via c-repeat-escalates (now)" ]
         );
         ( "the team lead hands it to finance and legal at the same time",
           submitted ~actor:"tl1" ~task:"doc-1-lead" ~digest:"d2",
@@ -370,7 +378,7 @@ let test_approval_an_approval_delivered_twice_wakes_the_records_office_once () =
   Alcotest.(check (list string))
     "first" [ "wake ro1 via c-execute (now)" ] first;
   Alcotest.(check (list string))
-    "second" [ "stall from group:approvers" ] second
+    "second" [ "stall from group:records-office" ] second
 
 (* Nothing waits for both desks: no join sits between them and the approvers. *)
 let test_approval_one_desk_alone_wakes_the_approvers () =
@@ -408,7 +416,7 @@ let test_close_walk () =
           [ "wake cl1 via c-open (now)" ] );
         ( "the finance office opens the same close again, unchanged",
           submitted ~actor:"fo1" ~task:"close-1" ~digest:"d1",
-          [ "stall from group:finance-office"; "wake cf1 via c-repeat-escalates (now)" ]
+          [ "stall from group:close-leads"; "wake cf1 via c-repeat-escalates (now)" ]
         );
         ( "the close lead asks the three collector groups",
           submitted ~actor:"cl1" ~task:"close-1-lead" ~digest:"d2",
@@ -443,7 +451,7 @@ let test_close_an_approval_delivered_twice_wakes_the_reporters_once () =
   let _, second = effects_of doc ~rosters:close_rosters state judged in
   Alcotest.(check (list string)) "first" [ "wake rp1 via c-report (now)" ] first;
   Alcotest.(check (list string))
-    "second" [ "stall from group:reconcilers" ] second
+    "second" [ "stall from group:reporters" ] second
 
 (* The engine hands the host one wake for each collector's handoff. It does not
    hold the first two back until the third arrives. *)

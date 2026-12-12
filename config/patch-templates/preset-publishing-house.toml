@@ -1,7 +1,7 @@
 # Role seats: assign real Keepers/groups before enabling this template.
 [patch]
 name = "출판 원고·교열·조판·인쇄"
-description = "Manuscript Task submission -> copy edit and parallel layout notification; submission + verdict on that same manuscript Task -> chief. Layout completion is independent, not a second-subject Join requirement."
+description = "Manuscript Task submission -> copy edit and parallel layout notification; submission + verdict on that same manuscript Task -> chief. Only an editing stall alerts the chief on a repeated draft. Layout is independent."
 enabled = false
 operator_authority = false
 archetype = "pipeline"
@@ -74,8 +74,8 @@ when = "any"
 exclude_actor = false
 
 [[cables]]
-id = "writer-stall-chief"
-from = "group:writers-desk.out.stalled"
+id = "edit-stall-chief"
+from = "group:copy-edit.out.stalled"
 to = "group:chief-press.in.dispatch_one"
 wake = "now"
 when = "any"

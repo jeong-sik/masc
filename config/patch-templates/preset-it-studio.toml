@@ -1,7 +1,7 @@
 # Role seats: assign real Keepers/groups before enabling this template.
 [patch]
 name = "IT 제품 개발·리뷰·배포"
-description = "Submitted Task -> review, producer verdict -> fix or approval; approval + completion of the same Task -> release. Task completion replaces the uncorrelated tool-success CI signal."
+description = "Submitted Task -> review, producer verdict -> fix or approval; approval + completion of the same Task -> release. The release team also receives a review stall when an unchanged submission repeats."
 enabled = false
 operator_authority = false
 archetype = "pipeline"
@@ -80,7 +80,7 @@ exclude_actor = false
 
 [[cables]]
 id = "stall-to-sre"
-from = "group:app-builders.out.stalled"
+from = "group:code-review.out.stalled"
 to = "group:sre-release.in.dispatch_one"
 wake = "now"
 when = "any"

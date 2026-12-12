@@ -280,21 +280,22 @@ val empty_state : state
 
 type join_subject =
   | Referenced_subject of Patchbay_first_class.payload_ref_kind * string
+  | Output_revision of { output_id : string; revision_digest : string }
   | Named_subject of string
   | Event_occurrence of { event_id : string; subject_key : string }
 
 val subject_pointer :
   Patchbay_signal.trigger_envelope -> Patchbay_first_class.payload_ref option
-(** The pointer in the event's [refs] that names its [subject_key]: the Task
-    pointer for a Task or verdict fact, the Goal pointer for a Goal fact, and
-    any pointer with that id otherwise. An add-on act keeps it and its
-    completion carries it, so the completion fills Join slots under the same
-    typed work as the event the act answered. *)
+(** The business pointer identifying [subject_key]. Typed correlation
+    survives Fusion, Join and stall derivations independently of the
+    payload refs that these producers publish to recipients. An action's
+    own output is distinct from the optional subject it answered. *)
 
 val join_subject : Patchbay_signal.trigger_envelope -> join_subject
-(** A Task or Goal keeps its own typed identity. Another fact takes the kind
-    of its {!subject_pointer}. A pulse with no business reference can fill
-    slots only while routing that occurrence. *)
+(** Tasks and Goals keep their business identity across revisions. An
+    Add-on output names a port, so only its specific revision and answers
+    carrying that same pointer can fill a round together. A pulse without
+    a reference can fill slots only while routing that occurrence. *)
 
 val active_joins : state -> (string * string * string * string list) list
 (** Patch, utility, subject label and arrived slots for each waiting subject. *)
@@ -322,8 +323,10 @@ val last_sample_hold_digest :
   cable_id:string ->
   subject_key:string ->
   string option
-(** The latest revision dispatched for this subject across all Goal phases,
-    or [None] before its first dispatch. Routing retains each phase separately. *)
+(** The latest envelope revision dispatched for this subject across all Goal
+    phases, or [None] before its first dispatch. An active wake can follow a
+    causal root and still establish the revision for an independent resubmission.
+    Routing retains each Goal phase separately. *)
 
 val wake_target_kind :
   Patchbay_first_class.module_addr -> Patchbay_wake_laws.target_kind

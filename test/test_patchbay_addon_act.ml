@@ -1638,7 +1638,7 @@ let test_requested_named_output_feedback mode () =
       let turn = Ids.Turn_ref.make ~trace_id:"named-output-return" ~absolute_turn:1 in
       let started,_ = Patchbay_runtime.on_keeper_turn_started_with_sources ~config ~keeper_name:keeper ~turn selections in
       let closed = Patchbay_runtime.prepare_turn_closure ~now:(Time_compat.now ()) ~keeper_name:keeper ~started:(Some started) in
-      let visit : Patchbay_signal.cable_visit = {patch_id="act-chain";cable_id="return";recipient=keeper} in
+      let visit : Patchbay_signal.cable_visit = {patch_id="act-chain";cable_id="return";recipient=Keeper_visit keeper} in
       check bool "the empty close keeps the actual return cable" true
         (closed.event.causes<>[] && List.for_all (fun (r:Patchbay_signal.causal_root) -> List.mem visit r.visits) closed.event.causes);
       let latest_request () =
@@ -1782,7 +1782,7 @@ let test_named_and_terminal_outputs_converge_in_one_keeper_cohort () =
         List.iter (fun request ->
           let receipt = wake request in
           let root = List.find (fun (r:S.causal_root) -> r.root_event_id=receipt.event.event_id) parents in
-          let own : S.cable_visit = {patch_id="act-chain";cable_id=receipt.primary.ref_cable_id;recipient=keeper} in
+          let own : S.cable_visit = {patch_id="act-chain";cable_id=receipt.primary.ref_cable_id;recipient=Keeper_visit keeper} in
           check bool "each input has only its own first visit" true (root.visits=[own])) first;
         check bool "both original effects still name the committed Task" true
           (List.exists (fun (r:S.causal_root) -> r.root_event_id=seed.event_id) parents);
@@ -1794,7 +1794,7 @@ let test_named_and_terminal_outputs_converge_in_one_keeper_cohort () =
           4 (List.length (schedules keeper));
         check bool "both return edges have now been visited by every input" true
           (List.for_all (fun (root:S.causal_root) -> List.for_all (fun cable_id ->
-             List.mem {S.patch_id="act-chain";cable_id;recipient=keeper} root.visits) cable_ids) after_crossing);
+             List.mem {S.patch_id="act-chain";cable_id;recipient=Keeper_visit keeper} root.visits) cable_ids) after_crossing);
         let before_fresh = schedules keeper in
         let fresh = submit_committed_task ~title:"Independent work after the two returns settled" config in
         finish_actions 4;
@@ -1858,7 +1858,7 @@ let check_tls_feedback_return ~config ~config_root ~clock ~keeper ~observed ~che
     let turn = Ids.Turn_ref.make ~trace_id:"trace-webhook-return" ~absolute_turn:1 in
     let started,_ = Patchbay_runtime.on_keeper_turn_started_with_sources ~config ~keeper_name:keeper ~turn selected in
     let closure = Patchbay_runtime.prepare_turn_closure ~now:(Time_compat.now ()) ~keeper_name:keeper ~started:(Some started) in
-    let visit : S.cable_visit = {patch_id="act-chain"; cable_id="return"; recipient=keeper} in
+    let visit : S.cable_visit = {patch_id="act-chain"; cable_id="return"; recipient=Keeper_visit keeper} in
     let visited root = List.mem visit root.S.visits in
     check bool "the exact Task and confirmed result entered this otherwise empty turn" true
       (List.exists (fun (r:S.causal_root) -> r.root_event_id = task.event_id) closure.event.causes
@@ -2160,7 +2160,7 @@ to="addon:desk/composer.in.act:send"
 |};
             ignore (emit ~config origin);
             let joined_id,joined = action_for "joined-send" (emit ~config event) in
-            check bool "the second source is the actual released barrier" true (joined.fact = S.Barrier_released);
+            check bool "the second source is the actual released barrier" true (S.out_port_matches_fact Patchbay_first_class.Out_utility_fire joined.fact);
             check_received joined_id joined;
             check int "one signed POST for each distinct source" 2 (List.length !observed);
             write (Filename.concat config_root "patches/act-chain.toml") {|[patch]

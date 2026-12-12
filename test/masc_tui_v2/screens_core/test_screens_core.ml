@@ -708,7 +708,6 @@ let populated_model ~cols ~rows ~lang =
       cache_hit = true;
       refresh_state = Wire_runtime.Probe_fresh;
       status = Wire_runtime.Probe_ok;
-      probe_ok = true;
       default_runtime_id = Some "claude-sonnet";
       runtimes_count = 16;
       probed_count = 16;

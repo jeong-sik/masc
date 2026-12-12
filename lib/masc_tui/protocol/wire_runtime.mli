@@ -560,7 +560,6 @@ type runtime_probe_snapshot = {
   cache_hit : bool;
   refresh_state : probe_refresh_state;
   status : probe_status;
-  probe_ok : bool;
   default_runtime_id : string option;
   runtimes_count : int;
   probed_count : int;
@@ -575,6 +574,9 @@ type runtime_probe_snapshot = {
 
 val decode_runtime_probe :
   Yojson.Safe.t -> (runtime_probe_snapshot, string) result
+(** Decode the answer of {!runtime_probe_path}. [UNAVAILABLE] and [UNREACHABLE]
+    both read as [Probe_unreachable]. An answer with GraphQL errors, with no
+    [runtimeProbe], or with a field of another shape is an error. *)
 
 val partition_probe_by_active_lanes :
   lanes:failover_lane list ->

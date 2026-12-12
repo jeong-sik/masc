@@ -1,0 +1,97 @@
+(* TUI read model for GraphQL [Query.runtimeProbe].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [runtime_probe_graphql_query.ml] and
+   [runtime_probe_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~force].
+
+   [force] asks the server's probe loop for a new probe and still answers the
+   value the loop has. The four enums keep the server's spelling; the TUI maps
+   each to its own type in one exhaustive match. [reachable] on a provider is
+   null when the probe did not ask the provider. *)
+
+type probe_status = [
+  | Status_ok <json name="OK">
+  | Status_idle <json name="IDLE">
+  | Status_degraded <json name="DEGRADED">
+  | Status_unavailable <json name="UNAVAILABLE">
+  | Status_unreachable <json name="UNREACHABLE">
+  | Status_warming_up <json name="WARMING_UP">
+] <ocaml repr="classic">
+
+type refresh_state = [
+  | Refresh_fresh <json name="FRESH">
+  | Refresh_recent <json name="RECENT">
+  | Refresh_served_stale <json name="SERVED_STALE">
+  | Refresh_warming_up <json name="WARMING_UP">
+] <ocaml repr="classic">
+
+type transport = [
+  | Transport_http <json name="HTTP">
+  | Transport_cli <json name="CLI">
+] <ocaml repr="classic">
+
+type provider_status = [
+  | Provider_reachable <json name="REACHABLE">
+  | Provider_auth_failed <json name="AUTH_FAILED">
+  | Provider_endpoint_not_found <json name="ENDPOINT_NOT_FOUND">
+  | Provider_server_error <json name="SERVER_ERROR">
+  | Provider_http_error <json name="HTTP_ERROR">
+  | Provider_skipped_cli <json name="SKIPPED_CLI">
+  | Provider_skipped_native_auth <json name="SKIPPED_NATIVE_AUTH">
+  | Provider_refused <json name="REFUSED">
+  | Provider_invalid_execution_transport <json name="INVALID_EXECUTION_TRANSPORT">
+  | Provider_invalid_endpoint <json name="INVALID_ENDPOINT">
+  | Provider_missing_auth <json name="MISSING_AUTH">
+  | Provider_network_error <json name="NETWORK_ERROR">
+] <ocaml repr="classic">
+
+type summary = {
+  runtimes : int;
+  probed : int;
+  reachable : int;
+  failed : int;
+  skipped : int;
+  default_runtime_id <json name="defaultRuntimeId"> : string nullable;
+}
+
+type provider = {
+  runtime_id <json name="runtimeId"> : string;
+  transport : transport;
+  status : provider_status;
+  reachable : bool nullable;
+  http_status <json name="httpStatus"> : int nullable;
+  latency_ms <json name="latencyMs"> : float nullable;
+  error : string nullable;
+  checked_at <json name="checkedAt"> : string;
+}
+
+type findings = {
+  status : probe_status;
+  summary : summary;
+  providers : provider list;
+  errors : string list;
+  observations : string list;
+  limitations : string list;
+}
+
+type probe = {
+  generated_at <json name="generatedAt"> : string;
+  cache_ttl_sec <json name="cacheTtlSec"> : float;
+  cache_age_sec <json name="cacheAgeSec"> : float nullable;
+  cache_hit <json name="cacheHit"> : bool;
+  refresh_state <json name="refreshState"> : refresh_state;
+  probe : findings;
+}
+
+type query_variables = {
+  force : bool;
+}
+
+type query_root = {
+  runtime_probe <json name="runtimeProbe"> : probe;
+}

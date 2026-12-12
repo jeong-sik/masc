@@ -39,7 +39,7 @@ let setup_login_cancel_path owner ~login_id =
   setup_login_status_path owner ~login_id ^ "/cancel"
 
 let runtime_probe_path ?(force = false) () =
-  Printf.sprintf "/api/v1/dashboard/runtime-probe?force=%b" force
+  Runtime_probe_graphql_query.get_path ~force
 
 let keeper_costs_path ~window_minutes =
   Keeper_costs_graphql_query.get_path ~window_minutes:(max 1 window_minutes)
@@ -1947,7 +1947,6 @@ type runtime_probe_snapshot = {
   cache_hit : bool;
   refresh_state : probe_refresh_state;
   status : probe_status;
-  probe_ok : bool;
   default_runtime_id : string option;
   runtimes_count : int;
   probed_count : int;
@@ -1960,94 +1959,113 @@ type runtime_probe_snapshot = {
   limitations : string list;
 }
 
-let probe_refresh_state_of_string = function
-  | "fresh" -> Some Probe_fresh
-  | "recent" -> Some Probe_recent
-  | "served_stale" -> Some Probe_served_stale
-  | "warming_up" -> Some Probe_warming_up
-  | _ -> None
+module Probe_gql = Runtime_probe_graphql_t
 
-let probe_status_of_string = function
-  | "ok" -> Some Probe_ok
-  | "idle" -> Some Probe_idle
-  | "degraded" -> Some Probe_degraded
-  | "unavailable" | "unreachable" -> Some Probe_unreachable
-  | "warming_up" -> Some Probe_warming
-  | _ -> None
+let probe_refresh_state_of_graphql : Probe_gql.refresh_state -> probe_refresh_state =
+  function
+  | Probe_gql.Refresh_fresh -> Probe_fresh
+  | Probe_gql.Refresh_recent -> Probe_recent
+  | Probe_gql.Refresh_served_stale -> Probe_served_stale
+  | Probe_gql.Refresh_warming_up -> Probe_warming_up
 
-let decode_provider_probe_row json =
-  let* runtime_id = required_nonblank_string json "runtime_id" in
-  let* transport_raw = required_nonblank_string json "transport" in
-  let* transport =
-    match transport_raw with
-    | "http" -> Ok `Http
-    | "cli" -> Ok `Cli
-    | other -> Error (Printf.sprintf "unknown probe transport %S" other)
+(* The server tells [UNAVAILABLE] and [UNREACHABLE] apart; the screens show one
+   state for both. *)
+let probe_status_of_graphql : Probe_gql.probe_status -> probe_status = function
+  | Probe_gql.Status_ok -> Probe_ok
+  | Probe_gql.Status_idle -> Probe_idle
+  | Probe_gql.Status_degraded -> Probe_degraded
+  | Probe_gql.Status_unavailable | Probe_gql.Status_unreachable -> Probe_unreachable
+  | Probe_gql.Status_warming_up -> Probe_warming
+
+let probe_transport_of_graphql : Probe_gql.transport -> [ `Http | `Cli ] = function
+  | Probe_gql.Transport_http -> `Http
+  | Probe_gql.Transport_cli -> `Cli
+
+(* The row shows the status as the Runtime screen has always spelled it. *)
+let provider_probe_status_label : Probe_gql.provider_status -> string = function
+  | Probe_gql.Provider_reachable -> "reachable"
+  | Probe_gql.Provider_auth_failed -> "auth_failed"
+  | Probe_gql.Provider_endpoint_not_found -> "endpoint_not_found"
+  | Probe_gql.Provider_server_error -> "server_error"
+  | Probe_gql.Provider_http_error -> "http_error"
+  | Probe_gql.Provider_skipped_cli -> "skipped_cli"
+  | Probe_gql.Provider_skipped_native_auth -> "skipped_native_auth"
+  | Probe_gql.Provider_refused -> "refused"
+  | Probe_gql.Provider_invalid_execution_transport -> "invalid_execution_transport"
+  | Probe_gql.Provider_invalid_endpoint -> "invalid_endpoint"
+  | Probe_gql.Provider_missing_auth -> "missing_auth"
+  | Probe_gql.Provider_network_error -> "network_error"
+
+let provider_probe_row_of_graphql (p : Probe_gql.provider) : provider_probe_row =
+  {
+    runtime_id = p.runtime_id;
+    transport = probe_transport_of_graphql p.transport;
+    status = provider_probe_status_label p.status;
+    reachable = p.reachable;
+    http_status = p.http_status;
+    latency_ms = p.latency_ms;
+    error = p.error;
+    checked_at = p.checked_at;
+  }
+
+(* atdgen accepts quoted numbers and booleans. Check the JSON scalars
+   before coercion so a malformed reading cannot look like probe data.
+   The generated reader still owns field presence, enums and the record. *)
+let validate_probe_scalars data =
+  let* envelope = required_object_field data "runtimeProbe" in
+  let* _ = required_nonblank_string envelope "generatedAt" in
+  let* _ = required_nonnegative_float envelope "cacheTtlSec" in
+  let* _ = optional_finite_float envelope "cacheAgeSec" in
+  let* _ = required_bool_field envelope "cacheHit" in
+  let* probe = required_object_field envelope "probe" in
+  let* summary = required_object_field probe "summary" in
+  let* _ =
+    decode_list "summary" (required_nonnegative_int_field summary)
+      [ "runtimes"; "probed"; "reachable"; "failed"; "skipped" ]
   in
-  let* status = required_nonblank_string json "status" in
-  let* reachable = optional_bool_field json "reachable" in
-  let* http_status = optional_int_field json "http_status" in
-  let* latency_ms = optional_finite_float json "latency_ms" in
-  let* error = optional_nonblank_string json "error" in
-  let* checked_at = required_nonblank_string json "checked_at" in
-  Ok
-    {
-      runtime_id;
-      transport;
-      status;
-      reachable;
-      http_status;
-      latency_ms;
-      error;
-      checked_at;
-    }
+  let check_provider row =
+    let* _ = required_nonblank_string row "runtimeId" in
+    let* _ = required_nonblank_string row "checkedAt" in
+    let* _ = required_nullable_bool_field row "reachable" in
+    let* _ = required_nullable_int_field row "httpStatus" in
+    let* _ = optional_finite_float row "latencyMs" in
+    Ok ()
+  in
+  let* providers = required_list_field probe "providers" in
+  let* _ = decode_list "providers" check_provider providers in
+  Ok ()
 
 let decode_runtime_probe json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* generated_at = required_nonblank_string body "generated_at" in
-  let* cache_ttl_sec = required_nonnegative_float body "cache_ttl_sec" in
-  let* cache_age_sec = optional_finite_float body "cache_age_sec" in
-  let* cache_hit = required_bool_field body "cache_hit" in
-  let* refresh_state =
-    decode_enum ~field:"refresh_state" probe_refresh_state_of_string body
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* () = validate_probe_scalars data in
+  let* (root : Probe_gql.query_root) =
+    try Ok (Runtime_probe_graphql_j.query_root_of_string (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("runtime probe GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("runtime probe GraphQL JSON error: " ^ msg)
   in
-  (* Real server nests [status], [probe_ok], [summary], and [providers] inside [body.probe]. *)
-  let* probe = required_object_field body "probe" in
-  let* status = decode_enum ~field:"status" probe_status_of_string probe in
-  let* probe_ok = required_bool_field probe "probe_ok" in
-  let* summary = required_object_field probe "summary" in
-  let* runtimes_count = required_nonnegative_int_field summary "runtimes" in
-  let* probed_count = required_nonnegative_int_field summary "probed" in
-  let* reachable_count = required_nonnegative_int_field summary "reachable" in
-  let* failed_count = required_nonnegative_int_field summary "failed" in
-  let* skipped_count = required_nonnegative_int_field summary "skipped" in
-  let* default_runtime_id =
-    optional_nonblank_string summary "default_runtime_id"
-  in
-  let* prov_items = required_list_field probe "providers" in
-  let* providers = decode_list "providers" decode_provider_probe_row prov_items in
-  let* errors = optional_string_list probe "errors" in
-  let* observations = optional_string_list probe "observations" in
-  let* limitations = optional_string_list probe "limitations" in
+  let p = root.runtime_probe in
+  let f = p.probe in
   Ok
     {
-      generated_at;
-      cache_ttl_sec;
-      cache_age_sec;
-      cache_hit;
-      refresh_state;
-      status;
-      probe_ok;
-      default_runtime_id;
-      runtimes_count;
-      probed_count;
-      reachable_count;
-      failed_count;
-      skipped_count;
-      providers;
-      errors;
-      observations;
-      limitations;
+      generated_at = p.generated_at;
+      cache_ttl_sec = p.cache_ttl_sec;
+      cache_age_sec = p.cache_age_sec;
+      cache_hit = p.cache_hit;
+      refresh_state = probe_refresh_state_of_graphql p.refresh_state;
+      status = probe_status_of_graphql f.status;
+      default_runtime_id = f.summary.default_runtime_id;
+      runtimes_count = f.summary.runtimes;
+      probed_count = f.summary.probed;
+      reachable_count = f.summary.reachable;
+      failed_count = f.summary.failed;
+      skipped_count = f.summary.skipped;
+      providers = List.map provider_probe_row_of_graphql f.providers;
+      errors = f.errors;
+      observations = f.observations;
+      limitations = f.limitations;
     }
 
 let partition_probe_by_active_lanes ~lanes (probe : runtime_probe_snapshot) =

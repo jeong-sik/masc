@@ -1,11 +1,28 @@
 """Durable turns for a personal Radio DJ conversation. Only the host sees the transcript."""
 
 from dataclasses import dataclass
+from itertools import groupby
 import sqlite3
 import sys
 
 from inputs import Refusal, fields, text
 from protocol import InvalidInput
+
+
+def spoken_reply(reply):
+    """Keep a verbatim contribution. A separate paragraph may be a private production note."""
+    original = text(reply["text"], "reply.text")
+    groups = groupby(original.splitlines(keepends=True), key=lambda line: bool(line.strip()))
+    paragraphs = ["".join(lines).strip() for present, lines in groups if present]
+    if "spoken" not in reply:
+        if len(paragraphs) > 1:
+            raise Refusal("speech_review_required", "Check every paragraph. Set reply.spoken to the exact "
+                          "broadcast paragraph, or the full text only if all of it belongs on air")
+        return original
+    spoken = text(reply["spoken"], "reply.spoken")
+    if spoken != original and spoken not in paragraphs:
+        raise InvalidInput("Use an unedited complete paragraph from the guest reply")
+    return spoken
 
 
 @dataclass(frozen=True)
@@ -97,9 +114,11 @@ class Dialogues:
                 raise Refusal("panel_invite_missing", "Record the delegate operation before its answer")
             if "reply" in args:
                 fields(args, ("operation_id", "reply"))
-                reply = fields(args["reply"], ("message_id", "text"))
+                reply = fields(args["reply"], ("message_id", "text"), ("spoken",))
                 reply_id = text(reply["message_id"], "reply.message_id", 128)
-                words = text(reply["text"], "reply.text")
+                if "spoken" not in reply and (row["reply_id"], row["words"]) == (reply_id, reply["text"]):
+                    return self._view(row)
+                words = spoken_reply(reply)
             elif args["unavailable"] is True:
                 reply_id = words = None
             else:

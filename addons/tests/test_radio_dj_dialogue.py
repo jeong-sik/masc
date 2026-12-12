@@ -163,6 +163,49 @@ class RadioDialogueTest(RadioWorkerCase):
         self.call("radio_start", plan)
         self.assertEqual(self.wait_for(lambda s: s["phase"] == "completed")["played"], 6)
 
+    def test_broadcast_only_the_reviewed_guest_paragraph_and_resume_with_it(self):
+        self.studio()
+        plan = self.draft()
+        self.call("radio_dialogue", self.ask("one", "critic", "Before the chorus?"))
+        speech = "Listen to the bass."
+        raw = "For the producer only.\r\n \r\n" + speech + "\r\n\r\nPrivate note."
+        reply = self.reply("one", raw)
+        self.call("radio_dialogue", reply, error="speech_review_required")
+        self.assertEqual(self.call("radio_dialogue", {"operation_id": "one"})["state"], "awaiting_reply")
+        for changed in ("the bass", "Listen to the drum."):
+            self.operator("radio_dialogue", self.reply_with_speech(reply, changed), failure="invalid_request")
+        selected = self.reply_with_speech(reply, speech)
+        saved = self.call("radio_dialogue", selected)
+        self.assertEqual(saved["reply"], self.reply("one", speech)["reply"])
+        self.studio()
+        self.assertEqual(self.call("radio_dialogue", selected), saved)
+        self.assertEqual(self.call("radio_dialogue", {"operation_id": "one"}), saved)
+        self.call("radio_dialogue", self.reply_with_speech(reply, raw), error="answer_conflict")
+        plan["tracks"][0]["dialogue"] = {"last_operation_id": "one", "host_reply": "Let's try it."}
+        plan["unavailable_guests"] = ["pianist"]
+        self.call("radio_start", plan)
+        self.wait_for(lambda s: s["phase"] == "completed")
+        self.assertEqual([line for line in self.events() if "critic-voice" in line],
+                         ["begin critic-voice: " + speech, "end critic-voice: " + speech])
+
+    @staticmethod
+    def reply_with_speech(response, speech):
+        return {**response, "reply": {**response["reply"], "spoken": speech}}
+
+    def test_multiple_intentional_paragraphs_need_explicit_confirmation(self):
+        self.studio()
+        self.draft()
+        self.call("radio_dialogue", self.ask("one", "critic", "Two ideas?"))
+        words = "First line.\r\nNext line.\r\n\r\nSecond paragraph."
+        reply = self.reply("one", words)
+        saved = self.call("radio_dialogue", self.reply_with_speech(reply, words))
+        self.assertEqual(saved["reply"], reply["reply"])
+        self.assertEqual(self.call("radio_dialogue", reply), saved)
+        self.call("radio_dialogue", self.ask("two", "pianist", "Which one?", "one"))
+        chosen = words.split("\r\n\r\n")[0]
+        second = self.reply_with_speech(self.reply("two", words), chosen)
+        self.assertEqual(self.call("radio_dialogue", second)["reply"]["text"], chosen)
+
     def test_unrepresentable_index_and_oversize_answer_do_not_lose_a_turn(self):
         self.studio()
         self.draft()

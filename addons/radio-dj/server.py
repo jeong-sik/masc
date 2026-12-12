@@ -57,10 +57,12 @@ TOOLS = {
         "either a zero-based track_index in a saved panel plan or a live listener message_id. Add ask with the "
         "DJ's spoken question, speaker and delegated operation_id. For follow-ups include the previous operation "
         "as ask.after_operation_id. Use only operation_id to recover a turn. After checking delegate status add "
-        "reply with the guest's original message_id and text, or unavailable=true for a terminal missing reply. "
+        "reply with the guest's original message_id and text, or unavailable=true for a terminal unusable reply. "
+        "Check for production notes. For multiple paragraphs set reply.spoken to one exact broadcast paragraph "
+        "or to the full text only if all of it is for the air. Only the selected words are saved as reply.text. "
         "Use the last operation in radio_start or radio_reply. Never delegate raw listener messages.",
         closed({**MESSAGE, "track_index": INDEX, "ask": QUESTION, "operation_id": TEXT,
-                "reply": closed({"message_id": TEXT, "text": TEXT}, ("message_id", "text")),
+                "reply": closed({"message_id": TEXT, "text": TEXT, "spoken": TEXT}, ("message_id", "text")),
                 "unavailable": {"type": "boolean"}}), False),
     "radio_panel_plan": ("Prepare or restore a durable episode while inviting panel Keepers. Supply request_id and plan to save the episode, then use radio_dialogue for exchanges or request_id and invite for each single comment. Read by request_id or delegation operation_id, or omit arguments for the latest pending panel.",
                          closed({**REQUEST, "operation_id": TEXT, "invite": closed(INVITE, tuple(INVITE)),

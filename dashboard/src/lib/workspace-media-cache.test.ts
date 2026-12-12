@@ -286,6 +286,12 @@ describe('workspace-media-cache', () => {
     current?.release()
     replacement.value.release()
     expect(getWorkspaceMediaCacheStats().activeLeases).toBe(0)
+    // A regular app-cache eviction after successful recovery must not
+    // bypass HTTP caching again, even after the old viewer's late error.
+    invalidateWorkspaceMediaObjectUrl(path, epoch)
+    const next = await acquireWorkspaceMediaObjectUrl(path)
+    if (next.ok) next.value.release()
+    expect(fetch.mock.calls.map(([, init]) => init?.cache)).toEqual(['default', 'reload', 'default'])
   })
 
   it('evicts LRU entries over max count and revokes object URLs only when refCount reaches 0', async () => {

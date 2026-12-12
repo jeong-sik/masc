@@ -107,6 +107,9 @@ it('keeps the thumbnail after the original fails and retries only the original i
     window.location.origin + path,
     window.location.origin + path,
   ])
+  expect(fetch.mock.calls.map(([, init]) => init?.cache)).toEqual([
+    'default', 'default', 'default', 'reload',
+  ])
   expect(getWorkspaceMediaCacheStats().activeLeases).toBe(2)
   fireEvent.click(preview.getByRole('button', { name: '닫기' }))
   await waitFor(() => expect(document.activeElement).toBe(opener))

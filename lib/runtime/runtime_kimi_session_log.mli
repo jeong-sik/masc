@@ -93,7 +93,8 @@ val mark_next_prompt : mark -> (mark, error) result
     only for a single text block. The mark holds a digest, never the body.
     Call after {!mark} or {!mark_next_prompt}, before sending the RPC.
     Indistinguishable starts after this mark cannot establish a result
-    even if both eventually end. *)
+    even if both eventually end. A start with an incomparable input may
+    leave an unidentified submission pending across later calls. *)
 val expect_prompt : mark -> text:string option -> mark
 
 (** False when further records cannot settle this submission. In
@@ -145,7 +146,10 @@ type prompt_record =
   }
 
 (** [read_prompt mark] reads the records written after [mark] and returns
-    what they say about the prompt, with the mark the next read starts from:
+    what they say about the prompt. At the first new start it also checks
+    the prefix for unclosed turns, without counting old events. A malformed
+    prefix or one larger than the slice limit leaves unnumbered results
+    unassigned. Keep the returned mark for the next read. Its offset is
     the end of the last whole record read. A prompt still waiting for its
     ending continues across reads from that mark. A different opened file returns
     {!Record_replaced}. Only records ending in a newline

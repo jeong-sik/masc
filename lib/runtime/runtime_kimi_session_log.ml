@@ -219,12 +219,15 @@ type submission =
   | Indistinguishable of Inputs.key
   | Started
 
+type history = Unchecked | Recovered | Incomplete
+
 type mark =
   { path : string
   ; device : int
   ; inode : int
   ; offset : int
   ; prompt_offset : int
+  ; history : history
   ; open_turns : int Open_turns.t
   ; awaiting_end : turn_key option
   ; earlier : int Inputs.t
@@ -251,7 +254,8 @@ let mark root ~session_id =
     let offset = stats.Unix.st_size in
     Ok
       { path; device = stats.Unix.st_dev; inode = stats.Unix.st_ino
-      ; offset; prompt_offset = offset; open_turns = Open_turns.empty; awaiting_end = None
+      ; offset; prompt_offset = offset; history = Unchecked
+      ; open_turns = Open_turns.empty; awaiting_end = None
       ; earlier = Inputs.empty; submission = Untracked
       })
 ;;
@@ -461,15 +465,16 @@ let consume_earlier earlier observed =
       | Some _ | None -> None) earlier
   in
   if Inputs.is_empty earlier then None
-  else if Inputs.mem observed earlier then Some (remove observed)
   else match observed with
-    | Some _ -> if Inputs.mem None earlier then Some (remove None) else None
+    | Some _ when Inputs.mem observed earlier -> Some (remove observed, observed)
+    | Some _ when Inputs.mem None earlier -> Some (remove None, None)
+    | Some _ -> None
     | None ->
-      (* A row without a comparable input could belong to any pending
-         call. Keep the remaining count, without choosing a digest by
-         map order and making a later identical call appear distinct. *)
+      (* Even if one submission had no digest, this row could belong to
+         any of them. No particular digest can identify the remainder. *)
       let remaining = Inputs.fold (fun _ n total -> total + n) earlier 0 - 1 in
-      Some (if remaining = 0 then Inputs.empty else Inputs.singleton None remaining)
+      let rest = if remaining = 0 then Inputs.empty else Inputs.singleton None remaining in
+      Some (rest, None)
 ;;
 
 (* A proven new start leaves unrelated earlier submissions outstanding.
@@ -486,12 +491,12 @@ let attribute_start m ~byte_offset text =
       | None -> true
     in
     (match consume_earlier m.earlier observed with
-     | Some earlier ->
-       (* When both identical pairs arrive after this RPC began, log
-          order cannot tell which RPC failed. Drain both without letting
-          their order decide the account's quota. *)
+     | Some (earlier, matched) ->
+       (* When either side lacks a comparable input we cannot tell which
+          submission is still missing, even across the next RPC boundary. *)
        let submission = match m.submission with
-         | Waiting key when fresh && compatible key -> Indistinguishable key
+         | (Waiting key | Indistinguishable key) when fresh && compatible key ->
+           Indistinguishable (if Option.is_some matched then key else None)
          | Waiting _ | Indistinguishable _ | Started | Untracked -> m.submission
        in
        { m with earlier; submission }, false
@@ -501,6 +506,49 @@ let attribute_start m ~byte_offset text =
         | Indistinguishable key when fresh && compatible key ->
           { m with submission = Started }, false
         | Waiting _ | Indistinguishable _ | Started | Untracked -> m, false))
+;;
+
+let add_start turns key =
+  Open_turns.update key (fun count -> Some (1 + Option.value ~default:0 count)) turns
+;;
+
+let close_start turns key =
+  let start = if Open_turns.mem key turns then key else { key with turn = None } in
+  match Open_turns.find_opt start turns with
+  | None -> turns, None
+  | Some count ->
+    let turns =
+      if count = 1 then Open_turns.remove start turns
+      else Open_turns.add start (count - 1) turns
+    in
+    turns, Some start
+;;
+
+(* A pending key may predate our first mark. At the first new start,
+   recover open keys once, without replaying old counts or results.
+   Incomplete history cannot establish that an unnumbered start is alone. *)
+let recover_open_turns m ~before =
+  let unknown = Ok { m with history = Incomplete } in
+  if before > max_slice_bytes then unknown
+  else
+    Eio_guard.run_in_systhread_with_cancel_check ~label:__FUNCTION__ @@ fun ~check ->
+    with_marked_record m (fun ic _ ->
+      let rec read open_turns =
+        check ();
+        let byte_offset = pos_in ic in
+        if byte_offset = before then Ok { m with history = Recovered; open_turns }
+        else if byte_offset > before then unknown
+        else match In_channel.input_line ic with
+          | None -> unknown
+          | Some "" -> read open_turns
+          | Some line ->
+            (match decode_record ~byte_offset line with
+             | Ok (Prompt_started (key, _)) -> read (add_start open_turns key)
+             | Ok (Turn_ended (key, _)) -> read (fst (close_start open_turns key))
+             | Ok (Compaction_began | Compaction_applied | Other_event) -> read open_turns
+             | Error _ -> unknown)
+      in
+      read Open_turns.empty)
 ;;
 
 (* Each start needs an ending, even after its RPC has stopped waiting.
@@ -513,34 +561,26 @@ let begin_turn m record ~byte_offset key text =
       let ambiguous =
         match key.turn with
         | Some _ -> Open_turns.mem key m.open_turns
-        | None -> Open_turns.exists (fun other _ -> overlaps key other) m.open_turns
+        | None ->
+          m.history <> Recovered
+          || Open_turns.exists (fun other _ -> overlaps key other) m.open_turns
       in
       if ambiguous then None else Some key
     else match m.awaiting_end with
       | Some current when overlaps current key -> None
       | waiting -> waiting
   in
-  let open_turns = Open_turns.update key
-      (fun count -> Some (1 + Option.value ~default:0 count)) m.open_turns in
+  let open_turns = add_start m.open_turns key in
   { m with open_turns; awaiting_end },
   { record with starts = record.starts + 1; turn_end = if eligible then None else record.turn_end }
 ;;
 
 let end_turn m record key ending =
-  let start =
-    if Open_turns.mem key m.open_turns then key else { key with turn = None }
-  in
-  match Open_turns.find_opt start m.open_turns with
-  | None -> m, record
-  | Some count ->
-    let open_turns =
-      if count = 1 then Open_turns.remove start m.open_turns
-      else Open_turns.add start (count - 1) m.open_turns
-    in
-    (match m.awaiting_end with
-     | Some target when target = start ->
-       { m with open_turns; awaiting_end = None }, { record with turn_end = Some ending }
-     | Some _ | None -> { m with open_turns }, record)
+  let open_turns, closed = close_start m.open_turns key in
+  match m.awaiting_end, closed with
+  | Some target, Some start when target = start ->
+    { m with open_turns; awaiting_end = None }, { record with turn_end = Some ending }
+  | _ -> { m with open_turns }, record
 ;;
 
 let read_prompt m =
@@ -554,7 +594,13 @@ let read_prompt m =
          else (
            let* event = decode_record ~byte_offset line in
            match event with
-           | Prompt_started (key, text) -> Ok (begin_turn m record ~byte_offset key text)
+           | Prompt_started (key, text) ->
+             let* m =
+               if m.history = Unchecked
+               then recover_open_turns m ~before:byte_offset
+               else Ok m
+             in
+             Ok (begin_turn m record ~byte_offset key text)
            (* Kimi compacts after a step without waiting when
               compaction_trigger_ratio is below the block ratio, so the apply
               record can land after the prompt's response and be read with

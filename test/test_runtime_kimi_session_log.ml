@@ -569,6 +569,81 @@ let test_numbered_quota_with_late_unnumbered_start () =
       "none" (read_turn_end ambiguous))
 ;;
 
+let test_unidentified_start ~earlier ~middle ~retry () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    write_file path (text_of [ metadata_record ~version:"1.5"; binding_record ]);
+    let submit m text =
+      match Log.mark_next_prompt m with
+      | Ok m -> Log.expect_prompt m ~text
+      | Error err -> fail (Log.error_to_string err)
+    in
+    let lost = List.fold_left submit (mark_of home) earlier in
+    let rows, prompt, during = middle in
+    append_file path (text_of rows);
+    let marked = submit lost (Some prompt) in
+    append_file path (text_of during);
+    let retry_mark =
+      match during with
+      | [] -> marked
+      | _ -> submit (next_of marked) (Some retry)
+    in
+    let start turn =
+      Printf.sprintf
+        {|{"type":"turn.prompt","agentId":"main","turnId":%d,"input":[{"type":"text","text":"%s"}]}|}
+        turn retry
+    in
+    append_file path (text_of [ start 0; weekly_limit_record; start 2;
+      {|{"type":"turn.ended","agentId":"main","turnId":2,"reason":"completed"}|} ]);
+    check string "neither start proves which RPC failed" "none" (read_turn_end retry_mark);
+    let clear = submit (next_of retry_mark) (Some retry) in
+    append_file path (text_of [ start 1; completed_record ]);
+    check string "no anonymous starts left" "completed" (read_turn_end clear))
+;;
+
+let text_b =
+  {|{"type":"turn.prompt","agentId":"main","turnId":1,"input":[{"type":"text","text":"B"}]}|}
+;;
+
+let test_reattached_prompt () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    let old = {|{"type":"turn.prompt","agentId":"main","turnId":0}|} in
+    write_file path (text_of ([ metadata_record ~version:"1.5"; binding_record; old ] @ compaction_records));
+    let before = Log.expect_prompt (mark_of home) ~text:None in
+    append_file path (text_of [ prompt_record; weekly_limit_record; completed_record ]);
+    check string "a pre-existing prompt can still be waiting" "none" (read_turn_end before);
+    check_compactions "old compactions stay outside the mark" 0 before;
+    let drained = mark_of home in
+    append_file path (text_of [ prompt_record; completed_record ]);
+    check string "closed history is harmless" "completed" (read_turn_end drained))
+;;
+
+let test_duplicate_before_mark () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    let started = {|{"type":"turn.prompt","agentId":"main","turnId":0}|} in
+    write_file path (text_of [ metadata_record ~version:"1.5"; binding_record; started ]);
+    let before = Log.expect_prompt (mark_of home) ~text:None in
+    append_file path (text_of [ started; weekly_limit_record ]);
+    check string "a duplicate number across the mark is still ambiguous" "none"
+      (read_turn_end before))
+;;
+
+let test_unreadable_history () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    write_file path (text_of [ metadata_record ~version:"1.5"; "bad old row" ]);
+    let before = mark_of home in
+    append_file path (text_of (prompt_record :: weekly_limit_record :: compaction_records));
+    check string "incomplete history cannot settle an unnumbered turn" "none"
+      (read_turn_end before);
+    check_compactions "read new compactions even with an incomplete history" 2 before;
+    let next = next_of before in
+    append_file path (text_of [ text_b; completed_record ]);
+    check string "numbered turns can still settle" "completed" (read_turn_end next))
+;;
+
 let test_input_attribution () =
   with_home (fun home ->
     let path = record_path home ~workspace ~id:session_id in
@@ -1041,6 +1116,21 @@ let () =
             test_numbered_turn_between_unnumbered_starts
         ; test_case "numbered quota with late unnumbered start" `Quick
             test_numbered_quota_with_late_unnumbered_start
+        ; test_case "missing input on the middle start" `Quick
+            (test_unidentified_start ~earlier:[ Some "A" ]
+               ~middle:([], "B", [ prompt_record; completed_record ]) ~retry:"A")
+        ; test_case "missing input on an earlier RPC" `Quick
+            (test_unidentified_start ~earlier:[ None ]
+               ~middle:([], "B", [ text_b; completed_record ]) ~retry:"A")
+        ; test_case "missing input after the first ambiguity" `Quick
+            (test_unidentified_start ~earlier:[ Some "A"; Some "B" ]
+               ~middle:([], "B", [ text_b; completed_record; prompt_record; completed_record ]) ~retry:"A")
+        ; test_case "missing input before the next prompt mark" `Quick
+            (test_unidentified_start ~earlier:[ Some "B"; None ]
+               ~middle:([ prompt_record; completed_record ], "A", []) ~retry:"A")
+        ; test_case "a prompt was pending before the first mark" `Quick test_reattached_prompt
+        ; test_case "a duplicate number across a cold mark" `Quick test_duplicate_before_mark
+        ; test_case "unreadable history leaves new compactions intact" `Quick test_unreadable_history
         ; test_case "a recorded input identifies a late prompt" `Quick test_input_attribution
         ; test_case "a late prompt start cannot recycle a failure" `Quick
             test_failure_does_not_settle_the_next_prompt

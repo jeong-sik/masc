@@ -188,6 +188,9 @@ type inline_modal_state = {
   setup_key_scope_id : string option;
   (** The account selected when opening the key form from Accounts. Plain
       provider setup has no account selection. *)
+  skill_target_at_open : Yojson.Safe.t option;
+  (** Skill edit and delete bind to this source and revision when opened.
+      [None] cannot acquire a target from a later catalog or read reply. *)
   note_prefill_id : int option;
   (** [Some id] allows that note read to seed this open draft. [None] means
       there is no eligible prefill, including after an operator edit. *)

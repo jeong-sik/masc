@@ -12,7 +12,8 @@
   update_action_requests
   update_slash_lanes
   update_slash_keeper
-  update_slash_chat)
+  update_slash_chat
+  update_reply_editor)
  (libraries
   masc.shared_types
   masc_tui_core

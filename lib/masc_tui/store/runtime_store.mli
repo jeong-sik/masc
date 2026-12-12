@@ -796,6 +796,9 @@ val skill_mutation_target : reference:string -> t -> skill_mutation_target optio
 (** A saved or deleted target uses an exact, nonblank skill identity. A read
     alias or ambiguous catalogue name cannot authorize a write. *)
 
+val skill_write_reference : reference:string -> t -> Yojson.Safe.t option
+(** The exact structured reference for an editable skill, if unambiguous. *)
+
 val apply_skill_editor_preview :
   observed_at:Clock.Mono.t -> Wire_runtime.skill_editor_preview -> t -> t
 val filtered_skill_surfaces : t -> Wire_runtime.skill_surface_entry list

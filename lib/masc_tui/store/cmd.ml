@@ -564,6 +564,7 @@ type post_request =
       source_text : string;
     }
   | Post_skill_editor_create of {
+      modal_submission_id : int;
       source_id : string;
       package_id : string;
       kind : [ `Instruction | `Composition ];
@@ -575,17 +576,26 @@ type post_request =
       source_text : string;
     }
   | Post_skill_editor_save of {
+      modal_submission_id : int;
       reference : string;
       reference_json : Yojson.Safe.t;
       source_text : string;
     }
   | Post_skills_refresh
-  | Post_prompt_override of { key : string; value : string option }
+  | Post_prompt_override of {
+      key : string;
+      value : string option;
+      modal_submission_id : int option;
+    }
   | Post_preset_save of { name : string; description : string }
   | Post_preset_create of { name : string; description : string }
   | Post_preset_restore of { name : string }
   | Post_preset_delete of { name : string }
-  | Post_runtime_param_set of { param_key : string; value : Yojson.Safe.t }
+  | Post_runtime_param_set of {
+      param_key : string;
+      value : Yojson.Safe.t;
+      modal_submission_id : int option;
+    }
   | Post_runtime_param_clear of { param_key : string }
   | Post_runtime_routing_action of {
       action : Wire_runtime.runtime_routing_action;
@@ -645,6 +655,7 @@ type put_request =
 
 type delete_request =
   | Delete_skill_editor of {
+      modal_submission_id : int;
       reference : string;
       reference_json : Yojson.Safe.t;
       confirmed : bool;
@@ -1468,23 +1479,23 @@ let post_request_body = function
   | Post_skill_editor_read { reference_json; _ } ->
       Wire_runtime.encode_skill_read_body ~reference_json
   | Post_skill_editor_preview_new { source_id; package_id; kind; source_text }
-  | Post_skill_editor_create { source_id; package_id; kind; source_text } ->
+  | Post_skill_editor_create { source_id; package_id; kind; source_text; _ } ->
       Wire_runtime.encode_skill_create_body ~source_id ~package_id ~kind
         ~source_text
   | Post_skill_editor_preview { reference_json; source_text; _ }
   | Post_skill_editor_save { reference_json; source_text; _ } ->
       Wire_runtime.encode_skill_preview_or_save_body ~reference_json ~source_text
   | Post_skills_refresh -> `Assoc []
-  | Post_prompt_override { key; value = Some value } ->
+  | Post_prompt_override { key; value = Some value; _ } ->
       Wire_runtime.encode_prompt_set ~key ~value
-  | Post_prompt_override { key; value = None } ->
+  | Post_prompt_override { key; value = None; _ } ->
       Wire_runtime.encode_prompt_clear ~key
   | Post_preset_save { name; description }
   | Post_preset_create { name; description } ->
       Wire_runtime.encode_preset_save ~name ~description
   | Post_preset_restore { name } | Post_preset_delete { name } ->
       Wire_runtime.encode_preset_name ~name
-  | Post_runtime_param_set { param_key; value } ->
+  | Post_runtime_param_set { param_key; value; _ } ->
       Wire_runtime.encode_runtime_param_set ~param_key ~value
   | Post_runtime_param_clear { param_key } ->
       Wire_runtime.encode_runtime_param_clear ~param_key

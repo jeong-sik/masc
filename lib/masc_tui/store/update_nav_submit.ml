@@ -165,10 +165,9 @@ let submit_inline_modal ~now (m : Model.t) =
             |> Model.with_toast ~now ~level:Model.Toast_info msg
           in
           let skill_write_reference reference =
-            match Runtime_store.skill_mutation_target ~reference m.runtime with
-            | Some (Runtime_store.Loaded_skill { access = Wire_runtime.Skill_read_write; reference_json; _ }
-                   | Catalog_skill reference_json) -> Some reference_json
-            | Some (Loaded_skill { access = Skill_read_only; _ }) | None -> None
+            match modal.skill_target_at_open, Runtime_store.skill_write_reference ~reference m.runtime with
+            | Some opened, Some current when Yojson.Safe.equal opened current -> Some opened
+            | (Some _ | None), (Some _ | None) -> None
           in
           let set_modal_error err =
             ({ m with inline_modal = Some { modal with error = Some err } }, [])
@@ -1753,14 +1752,15 @@ let submit_inline_modal ~now (m : Model.t) =
                 match kind_res with
                 | Error msg -> set_modal_error msg
                 | Ok kind ->
-                    ( mark_submitting m
+                    let modal_submission_id, next = Model.modal_mark_submitting_with_id modal m in
+                    ( next
                     , [
                         Cmd.Http_post
                           {
                             epoch = m.epoch;
                             req =
                               Cmd.Post_skill_editor_create
-                                { source_id; package_id; kind; source_text };
+                                { modal_submission_id; source_id; package_id; kind; source_text };
                           };
                       ] ))
           | Nav.Skill_edit_form { reference } -> (
@@ -1773,16 +1773,17 @@ let submit_inline_modal ~now (m : Model.t) =
                 match skill_write_reference reference with
                 | None ->
                     set_modal_error
-                      "Exact Skill reference JSON unavailable; refresh Skills first"
+                      "Skill source unavailable or changed. Refresh Skills and reopen the form."
                 | Some reference_json ->
-                    ( mark_submitting m
+                    let modal_submission_id, next = Model.modal_mark_submitting_with_id modal m in
+                    ( next
                     , [
                         Cmd.Http_post
                           {
                             epoch = m.epoch;
                             req =
                               Cmd.Post_skill_editor_save
-                                { reference; reference_json; source_text };
+                                { modal_submission_id; reference; reference_json; source_text };
                           };
                       ] ))
           | Nav.Skill_delete_confirm { reference } -> (
@@ -1795,16 +1796,17 @@ let submit_inline_modal ~now (m : Model.t) =
                 match skill_write_reference reference with
                 | None ->
                     set_modal_error
-                      "Exact Skill reference JSON unavailable; refresh Skills first"
+                      "Skill source unavailable or changed. Refresh Skills and reopen the form."
                 | Some reference_json ->
-                    ( mark_submitting m
+                    let modal_submission_id, next = Model.modal_mark_submitting_with_id modal m in
+                    ( next
                     , [
                         Cmd.Http_delete
                           {
                             epoch = m.epoch;
                             req =
                               Cmd.Delete_skill_editor
-                                { reference; reference_json; confirmed = true };
+                                { modal_submission_id; reference; reference_json; confirmed = true };
                           };
                       ] ))
           | Nav.Prompt_override_form { key } ->
@@ -1814,13 +1816,14 @@ let submit_inline_modal ~now (m : Model.t) =
               if String.equal (String.trim value) "" then
                 set_modal_error "Prompt text is required (use [x] or /prompt clear to reset)"
               else
-                ( mark_submitting m
+                let modal_submission_id, next = Model.modal_mark_submitting_with_id modal m in
+                ( next
                 , [
                     Cmd.Http_post
                       {
                         epoch = m.epoch;
                         req =
-                          Cmd.Post_prompt_override { key; value = Some value };
+                          Cmd.Post_prompt_override { modal_submission_id = Some modal_submission_id; key; value = Some value };
                       };
                   ] )
           | Nav.Preset_create_form ->
@@ -1852,12 +1855,13 @@ let submit_inline_modal ~now (m : Model.t) =
                   try Yojson.Safe.from_string raw
                   with Yojson.Json_error _ -> `String raw
                 in
-                ( mark_submitting m
+                let modal_submission_id, next = Model.modal_mark_submitting_with_id modal m in
+                ( next
                 , [
                     Cmd.Http_post
                       {
                         epoch = m.epoch;
-                        req = Cmd.Post_runtime_param_set { param_key; value };
+                        req = Cmd.Post_runtime_param_set { modal_submission_id = Some modal_submission_id; param_key; value };
                       };
                   ] )
           | Nav.Default_route_edit -> (

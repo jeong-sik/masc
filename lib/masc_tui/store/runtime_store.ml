@@ -939,6 +939,20 @@ let find_skill_surface ~reference t =
               contains_ci ~needle sf.reference)
             sk.surfaces)
 
+(* A higher-priority source can replace a skill without changing its
+   display name. Keep the previous structured reference until the new
+   read settles so the mutation guard still rejects a changed revision. *)
+let refresh_skill_source t =
+  match Observed.to_option t.skill_editor_loaded with
+  | None -> t.skill_editor_loaded
+  | Some (requested, loaded) ->
+      match find_skill_surface ~reference:requested t with
+      | Some { reference; reference_json = Some current; _ }
+        when String.equal reference loaded.reference
+             && not (Yojson.Safe.equal current loaded.reference_json) ->
+          Observed.invalidate t.skill_editor_loaded
+      | Some _ | None -> t.skill_editor_loaded
+
 let apply_skills ~observed_at snap t =
   let base =
     { t with skills = Observed.settle (Observed.answer ~observed_at snap) t.skills }
@@ -948,7 +962,8 @@ let apply_skills ~observed_at snap t =
   let skill_scroll_offset =
     Int.min skill_selected_index (Int.max 0 base.skill_scroll_offset)
   in
-  { base with skill_selected_index; skill_scroll_offset }
+  { base with skill_selected_index; skill_scroll_offset;
+              skill_editor_loaded = refresh_skill_source base }
 
 let apply_skill_editor_sources ~observed_at sources t =
   {
@@ -1010,6 +1025,12 @@ let skill_mutation_target ~reference t =
     | ([] | [ _ ]), Some skill -> Some (Loaded_skill skill)
     | [ { reference_json = Some actual; _ } ], None -> Some (Catalog_skill actual)
     | ([] | [ { reference_json = None; _ } ]), None -> None
+
+let skill_write_reference ~reference t =
+  match skill_mutation_target ~reference t with
+  | Some (Loaded_skill { access = Wire_runtime.Skill_read_write; reference_json; _ }
+         | Catalog_skill reference_json) -> Some reference_json
+  | Some (Loaded_skill { access = Skill_read_only; _ }) | None -> None
 
 let apply_skill_editor_preview ~observed_at preview t =
   {

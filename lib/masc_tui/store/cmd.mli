@@ -584,6 +584,7 @@ type post_request =
       source_text : string;
     }
   | Post_skill_editor_create of {
+      modal_submission_id : int;
       source_id : string;
       package_id : string;
       kind : [ `Instruction | `Composition ];
@@ -595,17 +596,26 @@ type post_request =
       source_text : string;
     }
   | Post_skill_editor_save of {
+      modal_submission_id : int;
       reference : string;
       reference_json : Yojson.Safe.t;
       source_text : string;
     }
   | Post_skills_refresh
-  | Post_prompt_override of { key : string; value : string option }
+  | Post_prompt_override of {
+      key : string;
+      value : string option;
+      modal_submission_id : int option;
+    }
   | Post_preset_save of { name : string; description : string }
   | Post_preset_create of { name : string; description : string }
   | Post_preset_restore of { name : string }
   | Post_preset_delete of { name : string }
-  | Post_runtime_param_set of { param_key : string; value : Yojson.Safe.t }
+  | Post_runtime_param_set of {
+      param_key : string;
+      value : Yojson.Safe.t;
+      modal_submission_id : int option;
+    }
   | Post_runtime_param_clear of { param_key : string }
   (* Wave 4 Layer 4: Runtime Routing CRUD, Raw Preview, Lane Add-ons & Browser Operator *)
   | Post_runtime_routing_action of {
@@ -666,6 +676,7 @@ type put_request =
 
 type delete_request =
   | Delete_skill_editor of {
+      modal_submission_id : int;
       reference : string;
       reference_json : Yojson.Safe.t;
       confirmed : bool;

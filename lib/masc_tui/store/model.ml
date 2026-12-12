@@ -166,6 +166,7 @@ type inline_modal_state = {
   submission_id : int;
   board_attachments : Drafts.board_attachments;
   setup_key_scope_id : string option;
+  skill_target_at_open : Yojson.Safe.t option;
   note_prefill_id : int option;
   error : string option;
 }
@@ -3886,6 +3887,7 @@ let inline_modal_for kind =
     submission_id = 0;
     board_attachments = Drafts.empty_board_attachments;
     setup_key_scope_id = None;
+    skill_target_at_open = None;
     note_prefill_id = None;
     error = None;
   }
@@ -4781,6 +4783,7 @@ let open_wiki_edit_modal_for_detail (d : Wire_knowledge.wiki_page_detail) m =
       submission_id = 0;
       board_attachments = Drafts.empty_board_attachments;
       setup_key_scope_id = None;
+      skill_target_at_open = None;
       note_prefill_id = None;
       error = None;
     }

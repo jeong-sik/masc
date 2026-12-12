@@ -23960,9 +23960,9 @@ let test_skill_mutation_reference () =
   in
   let exact =
     [Cmd.Http_post {epoch = initial.epoch; req = Cmd.Post_skill_editor_save
-         { reference = beta.reference; reference_json = beta_json; source_text = "after" }}],
+         { modal_submission_id = initial.modal_submission_seq; reference = beta.reference; reference_json = beta_json; source_text = "after" }}],
     [Cmd.Http_delete {epoch = initial.epoch; req = Cmd.Delete_skill_editor
-         { reference = beta.reference; reference_json = beta_json; confirmed = true }}]
+         { modal_submission_id = initial.modal_submission_seq; reference = beta.reference; reference_json = beta_json; confirmed = true }}]
   in
   List.iter (fun m ->
     List.iter (expect_none m) [ "compile"; ""; "  "; "COMPILE-BETA"; " compile-beta " ];
@@ -31342,6 +31342,7 @@ let () =
                                {
                                  key = "system.hello";
                                  value = Some "hi there";
+                                 modal_submission_id = None;
                                };
                            _;
                          } ->
@@ -31357,7 +31358,7 @@ let () =
                          {
                            req =
                              Cmd.Post_prompt_override
-                               { key = "system.hello"; value = None };
+                               { key = "system.hello"; value = None; modal_submission_id = None };
                            _;
                          } ->
                          true
@@ -31374,7 +31375,7 @@ let () =
                          {
                            req =
                              Cmd.Post_runtime_param_set
-                               { param_key = "keeper.max_turns"; value = `Int 16 };
+                               { param_key = "keeper.max_turns"; value = `Int 16; modal_submission_id = None };
                            _;
                          } ->
                          true
@@ -31477,7 +31478,7 @@ let () =
                 (List.find_map
                    (function
                      | Cmd.Http_post
-                         { req = Cmd.Post_prompt_override { key = "keeper"; value }; _ } ->
+                         { req = Cmd.Post_prompt_override { key = "keeper"; value; modal_submission_id = Some _ }; _ } ->
                          value
                      | _ -> None)
                    (Cmd.flatten cmds_prompt));
@@ -35298,6 +35299,7 @@ let () =
                        reply =
                          Msg.Reply_skill_editor_outcome
                            {
+                             modal_submission_id = m_insp2.modal_submission_seq;
                              action = `Delete;
                              reference = "ocaml-coding";
                              result = Ok outcome;
@@ -35330,6 +35332,7 @@ let () =
                        reply =
                          Msg.Reply_skill_editor_outcome
                            {
+                             modal_submission_id = m_insp2.modal_submission_seq;
                              action = `Delete;
                              reference = "ocaml-coding";
                              result = Ok outcome;
@@ -35384,6 +35387,7 @@ let () =
                        reply =
                          Msg.Reply_skill_editor_outcome
                            {
+                             modal_submission_id = m_insp2.modal_submission_seq;
                              action = `Delete;
                              reference = "ocaml-coding";
                              result = Ok outcome;
@@ -35443,6 +35447,7 @@ let () =
                        reply =
                          Msg.Reply_skill_editor_outcome
                            {
+                             modal_submission_id = m_insp2.modal_submission_seq;
                              action = `Delete;
                              reference = "ocaml-coding";
                              result = Ok outcome;

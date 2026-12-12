@@ -3907,33 +3907,33 @@ let execute_post t ~epoch req =
                 ~decode:Wire_runtime.decode_skill_editor_preview
             in
             Some (Msg.Reply_skill_editor_preview result)
-        | Cmd.Post_skill_editor_create { package_id; _ } ->
+        | Cmd.Post_skill_editor_create { package_id; modal_submission_id; _ } ->
             let result =
               post_and_decode t ~path ~body
                 ~decode:Wire_runtime.decode_skill_editor_outcome
             in
             Some
               (Msg.Reply_skill_editor_outcome
-                 { action = `Create; reference = package_id; result })
-        | Cmd.Post_skill_editor_save { reference; _ } ->
+                 { modal_submission_id; action = `Create; reference = package_id; result })
+        | Cmd.Post_skill_editor_save { reference; modal_submission_id; _ } ->
             let result =
               post_and_decode t ~path ~body
                 ~decode:Wire_runtime.decode_skill_editor_outcome
             in
             Some
               (Msg.Reply_skill_editor_outcome
-                 { action = `Save; reference; result })
+                 { modal_submission_id; action = `Save; reference; result })
         | Cmd.Post_skills_refresh ->
             let result =
               post_and_decode t ~path ~body
                 ~decode:Wire_runtime.decode_skill_refresh_receipt
             in
             Some (Msg.Reply_skills_refreshed result)
-        | Cmd.Post_prompt_override { key; value } ->
+        | Cmd.Post_prompt_override { key; value; modal_submission_id } ->
             let result = post_ack t ~path ~body in
             Some
               (Msg.Reply_prompt_override
-                 { key; cleared = Option.is_none value; result })
+                 { modal_submission_id; key; cleared = Option.is_none value; result })
         | Cmd.Post_preset_save { name; _ } ->
             let result = post_ack t ~path ~body in
             Some
@@ -3970,16 +3970,16 @@ let execute_post t ~epoch req =
                        ~en:("Preset deleted: " ^ name);
                    result;
                  })
-        | Cmd.Post_runtime_param_set { param_key; _ } ->
+        | Cmd.Post_runtime_param_set { param_key; modal_submission_id; _ } ->
             let result = post_ack t ~path ~body in
             Some
               (Msg.Reply_runtime_param_mutation
-                 { param_key; cleared = false; result })
+                 { modal_submission_id; param_key; cleared = false; result })
         | Cmd.Post_runtime_param_clear { param_key } ->
             let result = post_ack t ~path ~body in
             Some
               (Msg.Reply_runtime_param_mutation
-                 { param_key; cleared = true; result })
+                 { modal_submission_id = None; param_key; cleared = true; result })
         | Cmd.Post_runtime_routing_action { label; action } ->
             (match action with
               | Wire_runtime.Route_api_concurrency _ ->
@@ -4177,7 +4177,7 @@ let execute_delete t ~epoch req =
   let body = Cmd.delete_request_body req in
   fork_safe t (fun () ->
       match req with
-      | Cmd.Delete_skill_editor { reference; _ } ->
+      | Cmd.Delete_skill_editor { reference; modal_submission_id; _ } ->
           let ep = Atomic.get t.endpoint in
           let result =
             match
@@ -4204,7 +4204,7 @@ let execute_delete t ~epoch req =
                  epoch;
                  reply =
                    Msg.Reply_skill_editor_outcome
-                     { action = `Delete; reference; result };
+                     { modal_submission_id; action = `Delete; reference; result };
                })
       | Cmd.Delete_ma_setup_account_key { provider_account_id } ->
           let ep = Atomic.get t.endpoint in

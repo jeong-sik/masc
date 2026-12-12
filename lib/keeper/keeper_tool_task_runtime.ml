@@ -629,8 +629,7 @@ let handle_keeper_task_tool_with_outcome
           (error_json detail)
       | Ok task_cache_signal ->
       match
-        (* A Keeper calling keeper_broadcast is speaking to the workspace,
-           so this reaches every Keeper's conversation window. *)
+        (* The workspace log is shared. Addresses narrow Keeper context. *)
         Workspace.broadcast
           ?task_cache_signal
           ~sender_origin:Masc_domain.Keeper_runtime

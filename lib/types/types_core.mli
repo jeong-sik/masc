@@ -364,6 +364,10 @@ type message =
   ; msg_type : string [@key "type"] [@default "broadcast"]
   ; content : string
   ; mention : string option [@default None]
+  ; context_mentions : string list [@default []]
+      (** Other names addressed by this broadcast. The first name in [mention]
+          owns the durable wake and receipt. Explicit producer targets never
+          acquire additional recipients from the body. *)
   ; mention_delivery : message_mention_delivery
   ; timestamp : string
   ; trace_context : string option [@default None]

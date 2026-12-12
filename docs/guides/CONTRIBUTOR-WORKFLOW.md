@@ -287,29 +287,28 @@ automatic stop. Reviewers still inspect source before approving. Release/Tag
 integration remains manual and requires full verification.
 
 Choose work using the [PR patrol skill](../../.agents/skills/masc-pr-patrol/SKILL.md).
-For MASC review requests, confirm the current code-review specialist Keepers and
-their roles, then deliver the request to each intended Keeper through MASC Board,
-Broadcast or a direct message exposed to the caller. Keeper callers use
-`masc_keeper_delegate` with `target="<Keeper>"` and `prompt`;
-operator or external clients can use `masc_keeper_msg` with `name` and `message`
-when their tool surface exposes it. Check the caller's current capabilities.
-Include the PR links, current head/base and Native Stack scope, requested review
-perspective, verification evidence and remaining limits. A common Board packet
-can hold that scope; if delivery to its intended Keepers is unconfirmed, send
-each a direct message through the caller's available path, referring to the
-packet. Read back the Board post or use `masc_keeper_delegate_status` with the
-original target and operation ID, and record the target and receipt.
-Acceptance or `queued` state proves submission, not review completion or approval.
+Confirm the review Keepers and their roles. Send a named request directly when
+authorized. Keeper callers use `masc_keeper_delegate` with `target` and `prompt`.
+Operators and external clients use `masc_keeper_msg` with `name` and `message`.
+Check `masc_keeper_delegate_status` with the original target and operation ID.
+An access denial does not authorize reposting the request to the workspace.
 
-For Broadcast, inspect and record the structured response's `request_id`, `seq`,
-`mention`, `mention_delivery` and `fanout_state`. One broadcast routes one mention;
-other `@` text does not prove delivery to every named Keeper. Count only the exact
-target with `mention_delivery.kind=accepted` or `already_accepted` as accepted.
-Keep passive, pending, deferred and rejected outcomes distinct; `ok=true` or
-`fanout_state=finished` alone does not prove individual acceptance. When using a
-broadcast as a common announcement, confirm each Keeper's request through a direct
-message operation and its readback. Check existing effects before resending an
-uncertain request.
+Include PR links, head/base, Native Stack scope, each reviewer's perspective,
+evidence and remaining limits. For a shared discussion limited to the reviewers,
+use `masc_board_post` with `visibility="direct"` and their declared `@names`.
+Check the returned `audience` and `unresolved`, then read the post back. Record
+the target and receipt. Check existing effects before retrying. A post or a
+queued operation proves submission only. Verify the review on GitHub.
+
+Reserve Broadcast for workspace-visible announcements. Addresses narrow
+Keeper context only. The log and stream remain shared. With `@alpha @beta`,
+only the first address owns the wake and `mention_delivery` receipt. Other
+registered addressees see a pending mention on their next observation. With
+no address or with `@@all`, the announcement enters fleet context. Use ASCII letters, digits, `_`
+and `-` in broadcast names. Put literal `@text` in backticks. Record `request_id`, `seq`, `mention`, `mention_delivery`
+and `fanout_state`. Only `accepted` or `already_accepted` counts for the exact
+target. Keep passive, pending, deferred and rejected outcomes distinct.
+`fanout_state=finished` alone proves no individual acceptance.
 
 GitHub user/team review requests also record account assignments; they do not
 replace delivery to the intended Keepers or prove work has started or finished.

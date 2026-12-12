@@ -795,6 +795,7 @@ type message = {
   msg_type: string; [@key "type"] [@default "broadcast"]
   content: string;
   mention: string option; [@default None]
+  context_mentions: string list; [@default []]
   mention_delivery: message_mention_delivery;
   timestamp: string;
   trace_context: string option; [@default None]

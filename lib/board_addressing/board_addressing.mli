@@ -39,8 +39,7 @@ type raw_address =
   | Raw_targets of string list
       (** Direct-address candidate names (leading ['@'] stripped), in
           token order, case preserved, not yet validated or deduplicated.
-          A bare ["@"] yields the empty candidate; whether that is
-          malformed or simply not an id is the caller id type's call. *)
+          A bare ["@"] is skipped. *)
   | Broadcast_all  (** Every [@@] selector was [all] (case-insensitive). *)
   | Unsupported_broadcast of string list
       (** At least one [@@] selector was not [all].  Selectors are
@@ -55,6 +54,18 @@ val parse : string -> raw_address
     whole signal — the otherwise-valid direct targets are deliberately
     NOT surfaced, because partially routing an ambiguous address would
     silently reinterpret the author's intent. *)
+
+type workspace_address =
+  | Announcement
+  | Addressed of { primary : string; context_mentions : string list }
+  | Invalid_address
+  | Unsupported_selector
+
+val workspace_address : string -> workspace_address
+(** The first routable name owns the delivery receipt. Later names, in token
+    order, narrow the set of additional context recipients. [@@all] wins over
+    direct names. A bare diff marker [@@] is prose. A direct address with no
+    routable name or an unsupported selector cannot become an announcement. *)
 
 val routing_target : string -> string option
 (** The one name a single-recipient consumer routes on, found in the same

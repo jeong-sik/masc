@@ -174,7 +174,9 @@ let broadcast_mention_wakeup_action = function
    only when they belong to that Keeper and it answers to the name
    ([Keeper_board_recipient_lookup.answers]). A Keeper whose [mention_targets]
    leave its own name out is looked up among the aliases like any other name. *)
-let resolve_broadcast_mention_target ~config target =
+let resolve_broadcast_mention_target ~config
+      ?(lookup_alias = Keeper_meta_store.persisted_keeper_for_mention_target config)
+      target =
   match Keeper_identity.Keeper_id.of_string target with
   | None -> Ok None
   | Some id ->
@@ -186,9 +188,7 @@ let resolve_broadcast_mention_target ~config target =
             && Keeper_board_recipient_lookup.answers meta id ->
        Ok (Some (name, meta))
      | Ok (Some _ | None) ->
-       Keeper_meta_store.persisted_keeper_for_mention_target
-         config
-         ~mention_target:name)
+       lookup_alias ~mention_target:name)
 
 (* Producers with authority record how they observed the sender. Rows
    without an origin keep their registry lookup. *)
@@ -399,36 +399,6 @@ let deliver_broadcast_mention
                target delivery.request_id delivery.seq message;
              Workspace_broadcast.Deferred Workspace_broadcast.Intake_store_unavailable)))
 
-(* A committed workspace message is conversation the whole fleet sits in, the
-   same way a bound connector channel is conversation the Keeper bound to it
-   sits in. Every registered Keeper other than the author gets the transcript
-   row, so a Keeper's window shows what the other Keepers said and not only
-   what the operator said to it.
-
-   The row is visibility, not a request: no mention is stamped, no queue entry
-   is committed and no Keeper is woken, so one announcement cannot open a turn
-   on every Keeper. Run this after {!deliver_broadcast_mention}: the named
-   target's row is written there with its mention ids, and
-   [append_user_message_once] keeps that first write, so the stamp survives
-   and this pass reports the target as already present. *)
-(* [Accepted] and [Already_accepted] mean the mention row is committed and
-   stamped; [Passive] means no mention row will ever be written. [Rejected]
-   means the mention path found no transcript to write one in: no Keeper
-   answers to the name, the name is no valid identity, or the request cannot
-   key a row. The row is stored as [Mention_rejected], which reconciliation
-   does not redeliver, so nothing is owed. Waiting on it kept a broadcast that
-   opened with a commit hash or a GitHub login out of every window (#53069).
-
-   [Pending] and [Deferred] leave the mention path still owing that transcript
-   a stamped row, and the projection must not claim the key first. *)
-let mention_transcript_settled = function
-  | Workspace_broadcast.Passive
-  | Workspace_broadcast.Accepted
-  | Workspace_broadcast.Already_accepted
-  | Workspace_broadcast.Rejected _ -> true
-  | Workspace_broadcast.Pending
-  | Workspace_broadcast.Deferred _ -> false
-
 let append_workspace_message_to_recipient ~base_path ~sender_authority
     (delivery : Workspace_broadcast.broadcast_delivery) ~keeper_name =
   let open Result.Syntax in
@@ -463,27 +433,37 @@ let register_lane_fleet_backend () =
         ~sender_authority delivery ~keeper_name:recipient);
   }
 
-let project_workspace_message_to_fleet
-      ~base_path
-      ~registered_keepers
+(* Only the first name has a durable wake. Other addresses get a transcript
+   row for their next observation, under the same per-Keeper delivery key.
+   Resolve aliases once per projection. A typed producer may quote arbitrary
+   names, so the stored addresses, never the rendered text, choose listeners. *)
+let context_recipients ~config ~request_id names =
+  let metas = lazy (Keeper_meta_store.persisted_effective_metas
+      ~on_undecodable:Skip_undecodable_meta config) in
+  let lookup_alias ~mention_target =
+    Result.bind (Lazy.force metas) (fun metas ->
+      Keeper_meta_store.keeper_for_mention_target_in metas ~mention_target)
+  in
+  names
+  |> List.filter Board_addressing.is_routable_target
+  |> Keeper_lane_mentions.target_ids_of
+  |> List.filter_map (fun id ->
+    let name = Keeper_identity.Keeper_id.to_string id in
+    match resolve_broadcast_mention_target ~config ~lookup_alias name with
+    | Ok (Some (keeper, _)) -> Some (keeper, id)
+    | Ok None ->
+      Log.Keeper.warn "broadcast context target not configured keeper=%s request_id=%s"
+        name request_id;
+      None
+    | Error detail ->
+      Log.Keeper.error "broadcast context lookup failed keeper=%s request_id=%s: %s"
+        name request_id detail;
+      None)
+;;
+
+let project_workspace_rows ~config ~registered_keepers ~context_for
       (delivery : Workspace_broadcast.broadcast_delivery)
   =
-  match delivery.audience with
-  | Workspace_broadcast.System_record ->
-    (* A lifecycle or task-FSM announcement belongs to the activity record, not
-       to anyone's conversation. Projecting it would also cost one full
-       transcript read-and-scan per registered Keeper on the commit path — on
-       the reference workspace 4.53 MB per message, for the 17 of 18 messages
-       nobody would want to read.
-
-       A replayed row also lands here: [delivery_of_message] cannot recover the
-       live declaration, so a restart between commit and delivery loses the
-       projection. Logged rather than silent, because there is no second
-       chance — the outbox marker is deleted once the mention settles. *)
-    Log.Keeper.debug
-      "fleet projection skipped for a system record request_id=%s from=%s"
-      delivery.request_id delivery.from_agent
-  | Workspace_broadcast.Fleet_conversation ->
   match Keeper_chat_delivery_identity.Request_id.of_string delivery.request_id with
   | Error detail ->
     Log.Keeper.error
@@ -503,12 +483,7 @@ let project_workspace_message_to_fleet
         ~from_agent:delivery.from_agent
         ~sender_origin:delivery.sender_origin
     in
-    (* Exact comparison against the identities the registry holds, not a minted
-       [Keeper_id]. That mint does not round-trip a keeper whose name has three
-       or more hyphenated parts: measured with [adm-race-cf-000], the minted
-       comparison failed to recognise the author and it received its own speech
-       back as an external line. The registry entry already carries both the
-       keeper name and the agent name, so this costs no extra read. *)
+    (* Do not exclude an external caller who shares a Keeper name. *)
     let authored_by_recipient ~keeper_name ~agent_name =
       let same candidate =
         String.equal
@@ -527,18 +502,22 @@ let project_workspace_message_to_fleet
     let failed = ref 0 in
     registered
     |> List.iter (fun (keeper_name, agent_name) ->
-      if not (authored_by_recipient ~keeper_name ~agent_name)
-      then (
+      match context_for keeper_name with
+      | None -> ()
+      | Some _ when authored_by_recipient ~keeper_name ~agent_name -> ()
+      | Some (mention_policy, extra_mentions) ->
         incr recipients;
         match
           Keeper_chat_store.append_user_message_once
-            ~base_dir:base_path
+            ~base_dir:config.Workspace.base_path
             ~keeper_name
             ~delivery_key
             ~content:delivery.content
             ~surface:Surface_ref.Broadcast
             ~external_message_id:delivery.request_id
             ~speaker
+            ~mention_policy
+            ~extra_mentions
             ()
         with
         | Ok (Keeper_chat_store.Appended _) -> incr appended
@@ -547,17 +526,33 @@ let project_workspace_message_to_fleet
           incr failed;
           Log.Keeper.error
             "fleet projection failed keeper=%s request_id=%s: %s"
-            keeper_name delivery.request_id detail));
+            keeper_name delivery.request_id detail);
     Log.Keeper.info
       "fleet projection request_id=%s from=%s recipients=%d appended=%d failed=%d"
       delivery.request_id delivery.from_agent !recipients !appended !failed
 ;;
 
-(* What the server does with each committed workspace message: an explicit
-   mention commits a queue entry and wakes the named Keeper, then every
-   registered Keeper gets the same transcript row for its conversation window,
-   with no mention stamp, no queue entry and no wake, so one broad announcement
-   cannot create a fleet-wide turn storm. *)
+let project_workspace_message_to_fleet ~config ~registered_keepers
+      (delivery : Workspace_broadcast.broadcast_delivery)
+  =
+  let project context_for =
+    project_workspace_rows ~config ~registered_keepers ~context_for delivery
+  in
+  match delivery.audience, delivery.mention, delivery.context_mentions with
+  | Workspace_broadcast.System_record, _, _
+  | Fleet_conversation, Some _, [] -> ()
+  | Fleet_conversation, None, [] ->
+    project (fun _ -> Some (Keeper_chat_store.Passive_context, []))
+  | Fleet_conversation, Some _, names ->
+    let targets = context_recipients ~config ~request_id:delivery.request_id names in
+    project (fun name ->
+      List.assoc_opt name targets
+      |> Option.map (fun id -> Keeper_chat_store.Parse_mentions, [ id ]))
+  | Fleet_conversation, None, _ :: _ ->
+    Log.Keeper.error "broadcast has context targets without a primary request_id=%s"
+      delivery.request_id
+;;
+
 let deliver_workspace_message
       ~config
       ~is_running
@@ -576,27 +571,13 @@ let deliver_workspace_message
       ~wakeup
       delivery
   in
-  (* The projection writes under the same delivery key the mention path uses,
-     and the chat store is first-write-wins on that key. If the mention
-     delivery is still owed — the target's metadata was unavailable, or its
-     intake store failed — an unstamped projection row would claim the key,
-     and the retry that follows could never stamp it: the reloaded row carries
-     only content-derived mentions, so a keeper whose feed targets do not
-     match the text reads as already answered, the wake is skipped, and the
-     message is recorded as delivered. Project only once the mention path is
-     done with that transcript ({!mention_transcript_settled}). *)
-  (if not (mention_transcript_settled mention_outcome)
-   then
-     Log.Keeper.warn
-       "fleet projection deferred with the mention delivery request_id=%s outcome=%s"
-       delivery.request_id
-       (Workspace_broadcast.mention_delivery_kind mention_outcome)
-   else
-     (* The fanout must not be able to change what the mention delivery
-        reported. The dispatcher turns an escaping exception into
-        [Deferred Handler_failed], which would relabel an accepted mention
-        as an undelivered one. *)
-     (try project_workspace_message_to_fleet ~base_path ~registered_keepers delivery with
+  (* An additional name can be an alias of the first. Do not let an
+     unstamped copy claim its key while the primary is still pending. *)
+  (match mention_outcome with
+   | Workspace_broadcast.Pending | Deferred _ -> ()
+   | Passive | Accepted | Already_accepted | Rejected _ ->
+     (* Context projection cannot change the primary delivery receipt. *)
+     (try project_workspace_message_to_fleet ~config ~registered_keepers delivery with
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | exn ->
         Log.Keeper.warn
@@ -615,7 +596,6 @@ module Projection_for_testing = struct
   let project_workspace_message_to_fleet = project_workspace_message_to_fleet
   let deliver_workspace_message = deliver_workspace_message
   let append_workspace_message_to_recipient = append_workspace_message_to_recipient
-  let mention_transcript_settled = mention_transcript_settled
 end
 
 let fork_logged_fiber = Server_bootstrap_loops_fiber.fork_logged_fiber

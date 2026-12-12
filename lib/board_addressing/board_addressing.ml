@@ -137,10 +137,9 @@ let target_of_token token =
   else None
 ;;
 
-let parse text =
-  let tokens = tokens_of_text text in
+let parse_tokens ~selector tokens =
   let selectors =
-    tokens |> List.filter_map selector_of_token |> List.sort_uniq String.compare
+    tokens |> List.filter_map selector |> List.sort_uniq String.compare
   in
   if selectors <> [] && List.for_all (String.equal broadcast_all_selector) selectors
   then Broadcast_all
@@ -151,6 +150,8 @@ let parse text =
     | [] -> No_explicit_address
     | targets -> Raw_targets targets)
 ;;
+
+let parse text = parse_tokens ~selector:selector_of_token (tokens_of_text text)
 
 (* The sinks of a routed name build file names from it unchanged: a Keeper's
    metadata path is the name plus a suffix. Only the characters the removed
@@ -168,6 +169,32 @@ let is_routable_selector name =
 let is_routable_target name =
   (not (String.equal name ""))
   && String.for_all (fun character -> is_name_character character || character = '-') name
+;;
+
+type workspace_address =
+  | Announcement
+  | Addressed of { primary : string; context_mentions : string list }
+  | Invalid_address
+  | Unsupported_selector
+
+let workspace_address text =
+  let tokens = tokens_of_text text in
+  let selector token =
+    match selector_of_token token with
+    | None | Some "" -> None
+    | Some _ as named -> named
+  in
+  match parse_tokens ~selector tokens with
+  | Broadcast_all -> Announcement
+  | Unsupported_broadcast _ -> Unsupported_selector
+  | No_explicit_address ->
+    (* Edge trimming can leave only the marker for an unsupported name,
+       e.g. [@리뷰어]. It is unsafe to interpret that as an announcement. *)
+    if List.mem target_prefix tokens then Invalid_address else Announcement
+  | Raw_targets candidates ->
+    (match List.filter is_routable_target candidates with
+     | [] -> Invalid_address
+     | primary :: context_mentions -> Addressed { primary; context_mentions })
 ;;
 
 (* A consumer that notifies one recipient routes on one name, the first one

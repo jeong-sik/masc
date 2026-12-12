@@ -31,11 +31,9 @@ type mention_delivery =
   | Deferred of mention_delivery_deferred
   | Rejected of mention_delivery_rejected
 
-(** Whether a committed message is conversation the fleet should see in its
-    Keeper windows, or a record of something the system did. Declared by the
-    producer; never derived from the message text. A call site that declares
-    nothing is a [System_record], so a new producer cannot silently fan a
-    machine announcement out to every Keeper's transcript. *)
+(** The producer declares conversation or a system record. Only unaddressed
+    conversation and explicit [@@all] announcements enter every Keeper window.
+    The workspace log and its subscribers still see addressed broadcasts. *)
 type audience =
   | Fleet_conversation
   | System_record
@@ -71,6 +69,9 @@ type broadcast_delivery =
   ; sender_origin : Masc_domain.broadcast_sender_origin option
   ; content : string
   ; mention : string option
+  ; context_mentions : string list
+      (** Additional explicit addresses for transcript context only.
+          [mention_delivery] always describes the single [mention]. *)
   ; msg_type : string
   ; mention_delivery : mention_delivery
   ; fanout_state : fanout_state
@@ -197,9 +198,8 @@ val broadcast_once_to_keeper :
   content:string ->
   (broadcast_delivery, broadcast_error) result
 (** Producer-targeted fleet conversation broadcast to one explicit Keeper
-    recipient, bypassing {!Board_addressing.routing_target} text parsing while
-    preserving exact [request_id] idempotency, mention outbox durability, and
-    predecessor ordering without changing the persisted message schema. *)
+    recipient. Addresses inside the body cannot widen this recipient set.
+    Preserves exact [request_id] idempotency, outbox durability and ordering. *)
 
 val broadcast_to_keepers :
   Workspace_utils_backend_setup.config ->

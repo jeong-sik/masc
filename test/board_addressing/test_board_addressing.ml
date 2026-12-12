@@ -48,6 +48,25 @@ let raw_address_to_string = function
 let check_parse label expected content =
   check string label expected (raw_address_to_string (Board_addressing.parse content))
 
+let test_workspace_address () =
+  let open Board_addressing in
+  let check_address label expected text =
+    check bool label true (workspace_address text = expected)
+  in
+  check_address "ordered recipients survive a hunk marker and code"
+    (Addressed { primary = "Review"; context_mentions = [ "qa" ] })
+    "@@ -1 +1 @@ @Review `@ignored` @qa";
+  check_address "Korean particle preserves the handle"
+    (Addressed { primary = "alpha"; context_mentions = [] }) "@alpha에게 부탁해요";
+  check_address "fleet selector takes precedence" Announcement "@@ALL via @review";
+  check_address "unsupported selector cannot silently broaden the audience"
+    Unsupported_selector "@@code-reviewer";
+  check_address "invalid candidate stays explicit" Invalid_address "@alpha,@beta";
+  check_address "unsupported name cannot become a fleet announcement"
+    Invalid_address "@리뷰어 확인 부탁해요";
+  check_address "code and email are plain text"
+    Announcement "user@example.com ran `dune build @check`"
+
 let test_parse_targets () =
   check_parse "unaddressed" "none" "plain Board update";
   check_parse "single target" "targets:alpha" "hey @alpha look";
@@ -273,7 +292,8 @@ let () =
         [ test_case "trim_token_edges" `Quick test_trim_token_edges;
           test_case "tokens_of_text" `Quick test_tokens_of_text ] );
       ( "parse",
-        [ test_case "targets" `Quick test_parse_targets;
+        [ test_case "workspace addresses" `Quick test_workspace_address;
+          test_case "targets" `Quick test_parse_targets;
           test_case "broadcast" `Quick test_parse_broadcast;
           test_case "code spans" `Quick test_parse_code_spans ] );
       ( "routing_target",

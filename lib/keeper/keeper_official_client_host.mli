@@ -833,6 +833,17 @@ val prepare_turn :
     measured wire bytes instead of tokens and dropped the oldest atoms with no
     copy kept. *)
 
+val project_turn_history :
+  runtime_label:string ->
+  model_input_projection:
+    (tools:Agent_core.Tool.t list -> Keeper_history_projection.t) option ->
+  prepared_turn ->
+  (prepared_turn, Agent_core.Error.t) result
+(** A client that checks admission after the hooks can call {!prepare_turn}
+    with [model_input_projection:None], then apply its projection here once
+    admitted. The projection sees the same resolved tools and messages,
+    without invoking the hooks again. [None] leaves the turn unchanged. *)
+
 type arrived_stimuli_source =
   | Arrived_stimuli_disabled
       (** Do not read Keeper arrived stimuli. Used for program-owned turns such

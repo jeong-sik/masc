@@ -1192,6 +1192,30 @@ let framed_prompt_for_turn ?composed_context ?resume_system_notice ~held ~delive
        |> String.concat Antigravity_input_frame.section_separator))
 ;;
 
+let project_turn_history ~runtime_label ~model_input_projection (turn : prepared_turn) =
+  match model_input_projection with
+  | None -> Ok turn
+  | Some project ->
+    let* messages =
+      (try
+         (* The projection names its own failure. Wrapping it as
+            [InvalidConfig { field = "model_input_projection" }] renamed a
+            per-candidate capacity bound into a request defect, and no reader
+            of that field ever existed. *)
+         project ~tools:turn.tools turn.messages
+       with
+       | Eio.Cancel.Cancelled _ as exn -> raise exn
+       | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
+       | exn ->
+         Error
+           (internal_error
+              (runtime_label
+               ^ " runtime model input projection raised: "
+               ^ Printexc.to_string exn)))
+    in
+    Ok { turn with messages }
+;;
+
 let prepare_turn ~runtime_label ~keeper_name ~turn_count ~system_prompt ~tools
     ~initial_messages ~model_input_projection ~hooks ~composed_context ~configured_reasoning_effort
     =
@@ -1329,34 +1353,11 @@ let prepare_turn ~runtime_label ~keeper_name ~turn_count ~system_prompt ~tools
       ~enable_thinking:turn_params.enable_thinking
       ~reasoning_effort:turn_params.reasoning_effort
   in
-  (* Run [project_start_system] before [model_input_projection] so all three
-     official-client runtimes (Codex & Claude Code passing a projection here,
-     plus ACP projecting right after [prepare_turn]) observe
-     the exact same post-split [System_context] carrier state matching
-     [transmitted_carrier_receipt]. *)
+  (* All clients project the same post-split System carrier, including
+     clients that check admission between preparation and projection. *)
   let messages, start_context, composed_context, turn_observation =
     project_start_system ~system_prompt ~composed_context messages in
-  let* messages =
-    match model_input_projection with
-    | None -> Ok messages
-    | Some project ->
-      (try
-         (* The projection names its own failure. Wrapping it as
-            [InvalidConfig { field = "model_input_projection" }] renamed a
-            per-candidate capacity bound into a request defect, and no reader
-            of that field ever existed. *)
-         project ~tools messages
-       with
-       | Eio.Cancel.Cancelled _ as exn -> raise exn
-       | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
-       | exn ->
-         Error
-           (internal_error
-              (runtime_label
-               ^ " runtime model input projection raised: "
-               ^ Printexc.to_string exn)))
-  in
-  Ok
+  project_turn_history ~runtime_label ~model_input_projection
     { messages
     ; system_prompt
     ; start_context

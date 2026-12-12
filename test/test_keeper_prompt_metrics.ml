@@ -1115,10 +1115,10 @@ let test_prompt_context_presence_for_owner_distinguishes_official_client () =
      assemblies must agree between [Host.prepare_turn] and
      [prompt_context_presence_for_owner] on BOTH official-client projection
      patterns:
-       - Codex / Claude Code: [~model_input_projection:(Some ...)] inside
+       - Codex: [~model_input_projection:(Some ...)] inside
          [Host.prepare_turn]
-       - Antigravity CLI / ACP: [~model_input_projection:None] inside
-         [Host.prepare_turn], projecting [prepared.messages] right after. *)
+       - Claude Code and ACP: [~model_input_projection:None] inside
+         [Host.prepare_turn], projecting [prepared.messages] after admission. *)
   let check_official_prepare_turn_paths label ~blocks ~expect_carrier =
     let case_assembly =
       KRP.assemble_request_context
@@ -1170,11 +1170,11 @@ let test_prompt_context_presence_for_owner_distinguishes_official_client () =
         check int (label ^ " (" ^ path_label ^ "): durable user message retained") 1
           (List.length retained)
     in
-    (* Path A: Codex / Claude Code (projection runs inside Host.prepare_turn) *)
+    (* Path A: Codex projects inside Host.prepare_turn. *)
     let inside_projected = ref None in
     (match
        Masc.Keeper_official_client_host.prepare_turn
-         ~runtime_label:"codex-claude-path"
+         ~runtime_label:"codex-path"
          ~keeper_name:"test-keeper"
          ~turn_count:1
          ~system_prompt:"Base system prompt"
@@ -1192,12 +1192,12 @@ let test_prompt_context_presence_for_owner_distinguishes_official_client () =
      | Error err ->
        failf "%s (inside prepare_turn): %s" label (Agent_core.Error.to_string err)
      | Ok _ ->
-       check_projection "Codex/Claude inside prepare_turn"
+       check_projection "Codex inside prepare_turn"
          (Option.get !inside_projected));
-    (* Path B: Antigravity CLI / ACP (projection runs after Host.prepare_turn) *)
+    (* Path B: projection follows Host.prepare_turn. *)
     match
       Masc.Keeper_official_client_host.prepare_turn
-        ~runtime_label:"antigravity-acp-path"
+        ~runtime_label:"deferred-projection"
         ~keeper_name:"test-keeper"
         ~turn_count:1
         ~system_prompt:"Base system prompt"
@@ -1211,7 +1211,20 @@ let test_prompt_context_presence_for_owner_distinguishes_official_client () =
     | Error err ->
       failf "%s (after prepare_turn): %s" label (Agent_core.Error.to_string err)
     | Ok prepared ->
-      check_projection "Antigravity/ACP after prepare_turn" prepared.messages
+      check_projection "ACP after prepare_turn" prepared.messages;
+      let after_admission = ref None in
+      match
+        Masc.Keeper_official_client_host.project_turn_history
+          ~runtime_label:"claude-code-path"
+          ~model_input_projection:
+            (Some (fun ~tools:_ messages ->
+               after_admission := Some messages;
+               Ok messages))
+          prepared
+      with
+      | Ok _ -> check_projection "Claude Code after admission" (Option.get !after_admission)
+      | Error err ->
+        failf "%s (after admission): %s" label (Agent_core.Error.to_string err)
   in
   check_official_prepare_turn_paths
     "turn-block-only (Completion_authority + Goals_awaiting_proof)"

@@ -1199,10 +1199,96 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
         ~system_prompt
         ~tools
         ~initial_messages
-        ~model_input_projection:(model_input_projection_for
-          ~minimal_anchor_only
-          ~history_prefix:(Option.to_list historical_task_message) session_mode)
+        ~model_input_projection:None
         ~hooks:(Some hooks)
+    in
+    (* A local input error must stop the lane even on a signed-out home.
+       Check the goal and the tools selected by the hooks before asking the
+       client about this account. *)
+    let* goal, images =
+      match goal_blocks with
+      | None -> Ok (goal, [])
+      | Some blocks ->
+        Host.text_and_images_of_blocks
+          ~media_store ~runtime_label ~field:"goal_blocks" blocks
+    in
+    let terminal_error = ref None in
+    let* (host_dynamic_tools, _) =
+      Host.dynamic_tools
+        ~continuation_channel
+        ~result_scope:None
+        ~arrived_stimuli:Host.Arrived_stimuli_disabled
+        ~content_transport:Runtime_official_client_tool.Mcp
+        ~accepts_image_input
+        (* These lanes drive a provider CLI that has no place to show an
+           operator prompt mid-turn, so a decision asking for one is rejected
+           rather than admitted. *)
+        ~tool_approval:None
+        ~runtime_label
+        ~keeper_name
+        ~turn_count
+        ~tools:prepared.tools
+        ~loading_plan
+        ~hooks
+        ~event_bus
+        ~context_injector
+        ~context
+        ~terminal_effect_state
+        ~terminal_error
+        ~pre_tool_rejects
+        ~raw_trace_run:None
+        ?on_tool_boundary:on_official_client_tool_boundary
+        ~on_result_handoff:on_official_client_result_handoff
+        ()
+    in
+    let dynamic_tools =
+      List.map (recording_effect_attempt ~effect_cell) host_dynamic_tools
+    in
+    let* () =
+      Runtime_claude_code.validate_turn_inputs ~dynamic_tools ~images
+      |> Result.map_error (claude_error_to_core_error ~account)
+    in
+    (* A signed-out home cannot take this input. Check it after the host
+       has validated the hook result, before projecting history or loading
+       retained results. Only the current attempt owns this admission. *)
+    let process_config : Runtime_claude_code.config =
+      { cli_path = config.cli_path
+      ; cwd = base_path
+      ; model = config.model
+      ; native = native_posture
+      ; system_prompt = None
+      ; admission_timeout_s = config.timeout_s
+        (* A keeper turn is a conversation, not a schema contract: nothing
+           downstream parses its text against a domain schema. *)
+      ; output_schema = None
+      ; autocompact_window
+      ; git_author_environment
+      }
+    in
+    let process_mgr = (Posix_spawn_process_mgr.foreground_mgr ~clock
+      ~grace_seconds:Process_eio.child_exit_grace_seconds) in
+    let process_cwd = Eio.Path.(Eio.Stdenv.fs env / base_path) in
+    let* admitted_subscription =
+      match
+        Runtime_claude_code.probe_subscription
+          ~mgr:process_mgr
+          ~clock
+          ~cwd:process_cwd
+          ~account
+          process_config
+      with
+      | Ok subscription -> Ok subscription
+      | Error error -> Error (admission_probe_error_to_core_error ~account error)
+    in
+    let* prepared =
+      Host.project_turn_history
+        ~runtime_label
+        ~model_input_projection:
+          (model_input_projection_for
+             ~minimal_anchor_only
+             ~history_prefix:(Option.to_list historical_task_message)
+             session_mode)
+        prepared
     in
     let* () = Keeper_official_task_reference.require_preserved
       ~reference:historical_task_message prepared.messages
@@ -1228,13 +1314,6 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
       @ Option.to_list (Keeper_client_tool_outbox.carrier_message retained_carrier)} in
     let started_at = Time_compat.now () in
     let* system_messages, history = project_messages ~started_at prepared.messages in
-    let* goal, images =
-      match goal_blocks with
-      | None -> Ok (goal, [])
-      | Some blocks ->
-        Host.text_and_images_of_blocks
-          ~media_store ~runtime_label ~field:"goal_blocks" blocks
-    in
     let snapshot_messages =
       List.filter (fun message -> not (Host.is_composed_system_context message))
         prepared.messages in
@@ -1323,78 +1402,10 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
          |> String.concat "\n\n"
          |> String.trim)
     in
-    let client_config : Runtime_claude_code.config =
-      { cli_path = config.cli_path
-      ; cwd = base_path
-      ; model = config.model
-      ; native = native_posture
-      ; system_prompt
-      ; admission_timeout_s = config.timeout_s
-        (* A keeper turn is a conversation, not a schema contract: nothing
-           downstream parses its text against a domain schema. *)
-      ; output_schema = None
-      ; autocompact_window
-      ; git_author_environment
-      }
-    in
-    let terminal_error = ref None in
-    let* (host_dynamic_tools, _) =
-      Host.dynamic_tools
-        ~continuation_channel
-        ~result_scope:None
-        ~arrived_stimuli:Host.Arrived_stimuli_disabled
-        ~content_transport:Runtime_official_client_tool.Mcp
-        ~accepts_image_input
-        (* These lanes drive a provider CLI that has no place to show an
-           operator prompt mid-turn, so a decision asking for one is rejected
-           rather than admitted. *)
-        ~tool_approval:None
-        ~runtime_label
-        ~keeper_name
-        ~turn_count
-        ~tools:prepared.tools
-        ~loading_plan
-        ~hooks
-        ~event_bus
-        ~context_injector
-        ~context
-        ~terminal_effect_state
-        ~terminal_error
-        ~pre_tool_rejects
-        ~raw_trace_run:None
-        ?on_tool_boundary:on_official_client_tool_boundary
-        ~on_result_handoff:on_official_client_result_handoff
-        ()
-    in
-    let dynamic_tools =
-      List.map (recording_effect_attempt ~effect_cell) host_dynamic_tools
-    in
+    let client_config = { process_config with system_prompt } in
     let* () =
-      match
-        Runtime_claude_code.validate_turn
-          ~dynamic_tools
-          ~session_mode
-          client_config
-          ~prompt
-          ~images
-      with
-      | Ok () -> Ok ()
-      | Error error -> Error (claude_error_to_core_error ~account error)
-    in
-    let process_mgr = (Posix_spawn_process_mgr.foreground_mgr ~clock
-      ~grace_seconds:Process_eio.child_exit_grace_seconds) in
-    let process_cwd = Eio.Path.(Eio.Stdenv.fs env / base_path) in
-    let* admitted_subscription =
-      match
-        Runtime_claude_code.probe_subscription
-          ~mgr:process_mgr
-          ~clock
-          ~cwd:process_cwd
-          ~account
-          client_config
-      with
-      | Ok subscription -> Ok subscription
-      | Error error -> Error (admission_probe_error_to_core_error ~account error)
+      Runtime_claude_code.validate_prompt client_config ~session_mode ~prompt
+      |> Result.map_error (claude_error_to_core_error ~account)
     in
     (* Claude Code owns the native vocabulary. The prepared intent reaches
        that admission directly, independent of a bare HTTP catalog row.

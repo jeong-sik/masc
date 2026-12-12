@@ -167,7 +167,7 @@ type slot =
   | Ready of entry
   | Computing of {
       token : int;
-      started_at : float;
+      started_at : Monotonic_deadline.stopwatch;
       stale : entry option;
       claim : claim option;
     }
@@ -197,6 +197,7 @@ type _ compute_window =
   | Unbounded : no_window compute_window
   | Bounded : {
       timeout_sec : float;
+      remaining : unit -> float;
       within : 'a. (unit -> 'a) -> 'a windowed;
     } -> compute_timeout_role compute_window
 
@@ -598,9 +599,9 @@ let inc_cache_miss () =
     3. Expired ([now >= stale_until]) or absent — block on compute.
 
     A caller that cannot claim waits by polling outside the CAS loop.
-    A replacement token resets the wait for that slot. If the runner does
-    not settle, the watchdog can evict a stuck slot. A late runner still
-    answers its promise and leaves the new map entry untouched.
+    Only the current slot's stopwatch can trigger watchdog eviction.
+    The caller's own window bounds its wait across slot replacements.
+    A late runner answers its promise and leaves the new map entry untouched.
 
     A pool job that would wait on a compute whose owner's job has not started
     claims that compute and runs its own instead of holding its worker idle;
@@ -610,7 +611,6 @@ let get_or_compute_eio : type closed.
     (entry, closed) result =
   fun ~window key ~ttl produce ->
   let stale_grace = ttl *. stale_factor in
-  let started = now () in
   (* A runner whose own fiber was cancelled gave up on the compute: nothing
      was learned. The runner's cancellation state decides it, not the
      exception: a compute can raise any exception, [Eio.Cancel.Cancelled]
@@ -729,7 +729,7 @@ let get_or_compute_eio : type closed.
       abandon ();
       Printexc.raise_with_backtrace exn backtrace
   in
-  let rec try_get ~waited ~watching_token =
+  let rec try_get () =
     let action = atomic_update table (fun map ->
       let map = maybe_evict ~incoming_key:key map in
       match SMap.find_opt key map with
@@ -737,32 +737,24 @@ let get_or_compute_eio : type closed.
         (`Hit entry, map)
       | Some (Ready entry) when entry.stale_until > now () ->
         let token = next_token () in
-        (`Stale (entry, token), SMap.add key (Computing { token; started_at = now (); stale = Some entry; claim = None }) map)
+        (`Stale (entry, token), SMap.add key (Computing { token; started_at = Monotonic_deadline.start (); stale = Some entry; claim = None }) map)
       | Some (Computing { stale = Some stale_value; _ })
         when stale_value.stale_until > now () ->
         (`Hit stale_value, map)
       | Some (Computing { token; started_at; stale = (None | Some _); claim }) ->
-        let waited =
-          match watching_token with
-          | Some t when t <> token -> 0.0
-          | _ -> waited
-        in
-        let elapsed = now () -. started_at in
         let waiter_closed : closed option =
           match window with
-          | Bounded { timeout_sec; _ } when waited >= timeout_sec -> Some Compute_waiter
+          | Bounded { remaining; _ } when remaining () <= 0. -> Some Compute_waiter
           | Bounded _ | Unbounded -> None
         in
-        let watchdog_ceiling = max_wait_sec () in
-        (match waiter_closed with
-         | Some closed -> (`Timed_out closed, map)
-         | None when elapsed > watchdog_ceiling || waited > watchdog_ceiling ->
-           Log.Dashboard.warn "cache: evicting stale Computing slot for %s (%.1fs elapsed)" key elapsed;
-           (`Retry_stuck (elapsed, watchdog_ceiling), SMap.remove key map)
-         | None -> (`Wait (token, claim), map))
+        let elapsed = Monotonic_deadline.elapsed_seconds started_at in
+        (match Runtime_concurrency_laws.check_wait waiter_closed (elapsed > max_wait_sec ()) with
+         | Wait_expired closed -> (`Timed_out closed, map)
+         | Evict_stuck -> (`Retry_stuck elapsed, SMap.remove key map)
+         | Wait_current -> (`Wait (token, claim), map))
       | Some (Ready entry) ->
         let token = next_token () in
-        (`Compute (token, None), SMap.add key (Computing { token; started_at = now (); stale = Some entry; claim = None }) map)
+        (`Compute (token, None), SMap.add key (Computing { token; started_at = Monotonic_deadline.start (); stale = Some entry; claim = None }) map)
       | None ->
         let token = next_token () in
         let claim =
@@ -770,7 +762,7 @@ let get_or_compute_eio : type closed.
           | Eio_guard.Eio_fiber -> Some (new_claim ())
           | Eio_guard.Non_eio -> None
         in
-        (`Compute (token, claim), SMap.add key (Computing { token; started_at = now (); stale = None; claim }) map)
+        (`Compute (token, claim), SMap.add key (Computing { token; started_at = Monotonic_deadline.start (); stale = None; claim }) map)
     ) in
     match action with
     | `Hit entry ->
@@ -786,7 +778,7 @@ let get_or_compute_eio : type closed.
               else Runtime_concurrency_laws.Fiber_lookup) ->
       inc_cache_miss ();
       run_claimed ~token claim compute
-    | `Wait (token, (Some _ | None)) ->
+    | `Wait (_, (Some _ | None)) ->
       (* Per-fiber ±20% jitter on the poll interval. Concurrent waiters
          parked on the same in-flight cache key (e.g. several keepers
          requesting an expensive execution-surface entry at once) would
@@ -798,8 +790,12 @@ let get_or_compute_eio : type closed.
          domain-local and auto-seeded; poll timing is a runtime concern,
          not a deterministic output, so non-determinism is acceptable
          here (unlike the deterministic [jittered_ttl]). *)
-      Time_compat.sleep (wait_poll_interval_sec *. (0.8 +. Random.float 0.4));
-      try_get ~waited:(waited +. wait_poll_interval_sec) ~watching_token:(Some token)
+      let pause = wait_poll_interval_sec *. (0.8 +. Random.float 0.4) in
+      Time_compat.sleep
+        (match window with
+         | Unbounded -> pause
+         | Bounded { remaining; _ } -> Float.min pause (remaining ()));
+      try_get ()
     | `Stale (stale_entry, token) ->
       (* PR-0.2.A: stale-served-from-cache counts as a hit (caller gets
          data without blocking on compute; bg recompute is incidental). *)
@@ -930,9 +926,7 @@ let get_or_compute_eio : type closed.
       (match own_claimed ~token claim with
        | `Entry entry -> Ok entry
        | `Closed closed -> Error closed
-       | `Retry ->
-         (* The window is the caller's; the wait budget keeps counting too. *)
-         try_get ~waited:(now () -. started) ~watching_token:None)
+       | `Retry -> try_get ())
     | `Compute (token, None) ->
       (* PR-0.2.A: cache miss observation (this fiber must compute). *)
       inc_cache_miss ();
@@ -1056,7 +1050,8 @@ let get_or_compute_eio : type closed.
             | Some entry -> Ok entry
             | None ->
                 Ok { payload = fallback_payload; expires_at = ts +. 5.0; stale_until = ts +. 5.0 }))
-    | `Retry_stuck (elapsed, _ceiling) ->
+    | `Retry_stuck elapsed ->
+      Log.Dashboard.warn "cache: evicting stale Computing slot for %s (%.1fs elapsed)" key elapsed;
       (* Pair the watchdog with an SLO-actionable signal: if this counter
          climbs sustainedly, [release_on_cancel] is not firing and the
          structural fix has regressed.  Telemetry-as-fix is forbidden by
@@ -1065,9 +1060,9 @@ let get_or_compute_eio : type closed.
         ~labels:cache_metric_label ();
       Otel_metric_store.observe_histogram Otel_metric_store.metric_cache_stuck_elapsed_seconds
         ~labels:cache_metric_label elapsed;
-      try_get ~waited ~watching_token
+      try_get ()
   in
-  try_get ~waited:0.0 ~watching_token:None
+  try_get ()
 
 let get_or_compute_simple key ~ttl compute =
   let ts = now () in
@@ -1078,7 +1073,7 @@ let get_or_compute_simple key ~ttl compute =
     | Some (Ready entry) when entry.stale_until > ts ->
       (`Hit entry, map)
     | Some (Computing _) | None | Some (Ready _) -> let token = next_token () in
-      (`Compute token, SMap.add key (Computing { token; started_at = ts; stale = None; claim = None }) map)
+      (`Compute token, SMap.add key (Computing { token; started_at = Monotonic_deadline.start (); stale = None; claim = None }) map)
   ) with
   | `Hit entry ->
     (* PR-0.2.A: cache hit observation. *)
@@ -1216,14 +1211,12 @@ let get_or_compute_value_with_timeout ~preparation
     in
     (* One window for every attempt of this lookup: a retry after a released
        claim gets what is left of it, not a fresh one. *)
-    let deadline = Eio.Time.now clock +. timeout_sec in
-    let within f =
-      compute_under_timeout ~clock ~key
-        ~timeout_sec:(Float.max 0. (deadline -. Eio.Time.now clock)) f
-    in
+    let deadline = Monotonic_deadline.after ~seconds:timeout_sec in
+    let remaining () = Monotonic_deadline.remaining_seconds deadline in
+    let within f = compute_under_timeout ~clock ~key ~timeout_sec:(remaining ()) f in
     let looked_up =
       if Eio_guard.is_ready () then
-        get_or_compute_eio ~window:(Bounded { timeout_sec; within }) key ~ttl produce
+        get_or_compute_eio ~window:(Bounded { timeout_sec; remaining; within }) key ~ttl produce
       else
         get_or_compute_simple key ~ttl (fun () -> with_timeout compute)
     in
@@ -1435,7 +1428,7 @@ let stats_snapshot () : Cache_stats_types.cache_stats_snapshot =
         incr computing;
         Cache_stats_types.Cache_computing_entry {
           key = k;
-          computing_for_ms = int_of_float ((now_ts -. started_at) *. 1000.0);
+          computing_for_ms = int_of_float (Monotonic_deadline.elapsed_seconds started_at *. 1000.0);
           has_stale_fallback = Option.is_some stale;
         }
     in

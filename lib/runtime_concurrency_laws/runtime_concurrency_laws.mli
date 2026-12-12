@@ -80,3 +80,10 @@ type 'a slot_effect =
 | Preserve
 
 val settle_slot : bool -> ('a1, 'a2) claim_outcome -> 'a1 slot_effect
+
+type 'a wait_action =
+| Wait_expired of 'a
+| Evict_stuck
+| Wait_current
+
+val check_wait : 'a1 option -> bool -> 'a1 wait_action

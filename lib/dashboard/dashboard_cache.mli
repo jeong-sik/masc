@@ -132,6 +132,9 @@ val get_or_compute_with_timeout :
 (** Like [get_or_compute] but runs the work under an Eio timeout. On a JSON
     fill, [payload_preparation] selects what a later payload reader prepares.
     The JSON reader itself prepares no bytes.
+    Waiting and retrying share one monotonic caller deadline, including when
+    another computation replaces the slot. An expired waiter leaves that
+    computation running. The watchdog measures the current slot's age.
     On timeout in the stale-while-revalidate path, the stale value is
     preserved (not overwritten by error JSON), unless that value is a seed
     ({!seed_stale_if_missing}).  On timeout with no stale

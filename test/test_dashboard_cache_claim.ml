@@ -327,6 +327,69 @@ let test_a_claimant_does_not_publish_into_a_newer_epoch () =
     check json "the new epoch's value is cached" (`String "new epoch") (cached ~clock key))
 ;;
 
+(* An unsuccessful claimant still answers its original owner. It cannot
+   clear a replacement which is queued on the very same worker. *)
+let test_old_failure_leaves_the_replacement () =
+  with_pool ~domain_count:1 (fun ~sw ~clock ->
+    let key = "claim-epoch-failure" in
+    let go, start = Eio.Promise.create () in
+    let hold, running, finish = held_compute () in
+    let exception Old_failure in
+    let claimant = start_waiter ~sw ~clock ~go key (fun () -> hold (); raise Old_failure) in
+    let owner = start_owner ~sw ~clock key (fun () -> fail "old owner computed") in
+    Eio.Promise.resolve start ();
+    Eio.Promise.await running;
+    Dashboard_cache.invalidate key;
+    let replacement = start_owner ~sw ~clock key (fun () -> `String "new") in
+    finish ();
+    let failed = function Error Old_failure -> true | Ok _ | Error _ -> false in
+    check bool "failure reached runner" true (failed (Eio.Promise.await claimant));
+    check bool "failure reached owner" true (failed (Eio.Promise.await owner));
+    check json "new owner" (`String "new") (Eio.Promise.await_exn replacement);
+    check json "new epoch survived" (`String "new") (cached ~clock key))
+;;
+
+(* The first sleep spans both the caller's deadline and a cache invalidation.
+   The caller's wall clock stands still while monotonic time passes. The
+   second owner still has its own independent compute window. *)
+let test_replacement_does_not_reopen_a_waiter_window () =
+  with_pool ~domain_count:1 (fun ~sw ~clock ->
+    let key = "claim-replaced-while-waiting" in
+    let compute, running, finish = held_compute (`String "old") in
+    let owner = start_owner ~sw ~clock key compute in
+    Eio.Promise.await running;
+    let resume, wake = Eio.Promise.create () in
+    let module Wait_clock = struct
+      type time = float
+      type t = unit
+      let parked = ref false
+      let now () = 0.
+      let sleep_until () _ =
+        if !parked then fail "waiter polled the new epoch after its deadline";
+        parked := true;
+        Eio.Promise.await resume
+    end in
+    let waiter_clock = Eio.Resource.T ((), Eio.Time.Pi.clock (module Wait_clock)) in
+    Time_compat.set_clock waiter_clock;
+    Fun.protect ~finally:(fun () -> Time_compat.set_clock clock; finish ()) (fun () ->
+      let timeout_sec = 0.1 in
+      let waiter = start_owner ~timeout_sec ~sw ~clock:waiter_clock key
+          (fun () -> fail "the waiter computed") in
+      check bool "waiter observed the first epoch" true !(Wait_clock.parked);
+      Dashboard_cache.invalidate key;
+      let replacement = start_owner ~sw ~clock key (fun () -> `String "new") in
+      Eio.Time.sleep clock timeout_sec;
+      Eio.Promise.resolve wake ();
+      let answer = Eio.Promise.await_exn waiter in
+      check string "deadline is still the waiter's" "waiter"
+        Yojson.Safe.Util.(answer |> member "timeout_kind" |> to_string);
+      owner, replacement)
+    |> fun (first, next) ->
+    check json "original result" (`String "old") (Eio.Promise.await_exn first);
+    check json "new result" (`String "new") (Eio.Promise.await_exn next);
+    check json "new cached result" (`String "new") (cached ~clock key))
+;;
+
 (* A lookup outside the pool holds no worker, so it waits instead of
    claiming. *)
 let test_a_fiber_outside_the_pool_does_not_claim () =
@@ -404,6 +467,10 @@ let () =
             test_a_retry_keeps_the_owners_window
         ; test_case "a claimant does not publish into a newer epoch" `Quick
             test_a_claimant_does_not_publish_into_a_newer_epoch
+        ; test_case "a failed old runner leaves the new epoch" `Quick
+            test_old_failure_leaves_the_replacement
+        ; test_case "a replacement keeps the waiting request's deadline" `Quick
+            test_replacement_does_not_reopen_a_waiter_window
         ; test_case "a fiber outside the pool does not claim" `Quick
             test_a_fiber_outside_the_pool_does_not_claim
         ; test_case "a job waits for a running compute" `Quick

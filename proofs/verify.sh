@@ -70,7 +70,7 @@ SUITES=(
   "proofs/keeper_heartbeat|MascKeeperHeartbeat|KeeperHeartbeatLaws.v|keeper_heartbeat_laws|lib/keeper_heartbeat_laws|19"
   "proofs/server_state_product|MascServerStateProduct|ServerStateProductLaws.v|server_state_product_laws|lib/server_state_product_laws|23"
   "proofs/tool_dispatch|MascToolDispatch|ToolDispatchLaws.v|tool_dispatch_laws|lib/tool_dispatch_laws|15"
-  "proofs/runtime_concurrency|MascRuntimeConcurrency|RuntimeConcurrencyLaws.v|runtime_concurrency_laws|lib/runtime_concurrency_laws|34"
+  "proofs/runtime_concurrency|MascRuntimeConcurrency|RuntimeConcurrencyLaws.v|runtime_concurrency_laws|lib/runtime_concurrency_laws|35"
   "proofs/keeper_scheduling|MascKeeperScheduling|KeeperSchedulingLaws.v|keeper_scheduling_laws|lib/keeper_scheduling_laws|24"
   "proofs/patchbay_wake|MascPatchbayWake|PatchbayWakeLaws.v|patchbay_wake_laws|lib/patchbay|21"
   "proofs/patchbay_heard_at|MascPatchbayHeardAt|PatchbayHeardAtLaws.v|patchbay_heard_at_laws|lib/patchbay_heard_at_laws|8"

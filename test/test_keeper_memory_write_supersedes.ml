@@ -573,6 +573,62 @@ let test_supersedes_cannot_ride_a_source_bound_claim () =
   | Runtime.Memory_write_ok _ -> Alcotest.fail "supersedes with source_path was accepted"
 ;;
 
+let test_history_before_writer_start () =
+  with_env @@ fun env ->
+  let live = make_meta "before-restart" and offline = make_meta "after-restart" in
+  let path keeper_id = Current.path_for_keepers_dir ~keepers_dir:env.keepers_dir ~keeper_id in
+  let read file = In_channel.with_open_bin file In_channel.input_all in
+  let save file bytes =
+    match Fs_compat.save_file_atomic file bytes with
+    | Ok () -> ()
+    | Error detail -> Alcotest.fail detail
+  in
+  let id = seed env live "harbor window: monday" in
+  let before = read (path live.name) in
+  check_ok "supersede" (write env live ~supersedes:id "harbor window: tuesday");
+  let after = read (path live.name) in
+  (* Replay the files at a name with no running writer. A crash can leave
+     the journal one commit ahead of the snapshot. *)
+  save (log_path env ~keeper_id:offline.name) (read (log_path env ~keeper_id:live.name));
+  let search bytes query =
+    save (path offline.name) bytes;
+    Runtime.keeper_memory_search_json ~config:env.config ~meta:offline
+      ~ctx_work:(Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"")
+      ~args:(`Assoc [ "query", `String query; "source", `String "absorbed" ])
+    |> Yojson.Safe.from_string
+  in
+  List.iter (fun (bytes, query) ->
+    let answer = search bytes query in
+    Alcotest.(check string) "read a different snapshot" "journal_mismatch"
+      (string_field "state" (json_field "memory_writer" answer));
+    Alcotest.(check bool) "absence is unproven" false (has_field "no_match" answer))
+    [before, "monday"; after ^ " ", "saturday"];
+  Alcotest.(check bool) "matching bytes restore the superseded fact" true
+    (json_field "match_count" (search after "monday") = `Int 1);
+  Alcotest.(check bool) "an unrelated query is conclusive again" true
+    (json_field "no_match" (search after "saturday") = `Bool true);
+  let journal = log_path env ~keeper_id:offline.name in
+  Sys.remove journal;
+  let incomplete () =
+    let answer = search after "monday" in
+    Alcotest.(check bool) "lost journal cannot prove no earlier supersession" false
+      (has_field "no_match" answer);
+    Alcotest.(check string) "the snapshot has an earlier revision" "journal_mismatch"
+      (string_field "state" (json_field "memory_writer" answer))
+  in
+  incomplete ();
+  save journal "";
+  incomplete ();
+  save journal "unterminated";
+  incomplete ();
+  Sys.remove journal;
+  let standalone =
+    Masc.Librarian_envelope.empty ~at:200. ~turn_log:(Masc.Keeper_turn_log.Log_id.fresh ()) in
+  let bytes = Yojson.Safe.to_string (Current.to_json standalone) in
+  Alcotest.(check bool) "a standalone initial snapshot remains a local answer" true
+    (json_field "no_match" (search bytes "saturday") = `Bool true)
+;;
+
 (* What a supersede took out is found by source=absorbed, named with the
    claim that took its place. source=all leaves it out when that claim
    answers the same search, and keeps it when only the old claim does. *)
@@ -770,6 +826,7 @@ let () =
             test_a_librarian_fact_is_superseded_like_the_keepers_own
         ; case "a target that already left" test_a_target_that_already_left
         ; case "search names each current match's origin" test_search_names_each_current_match_origin
+        ; case "history before writer start" test_history_before_writer_start
         ; case "search finds what a supersede took out" test_search_finds_what_a_supersede_took_out
         ; case "cannot ride a source-bound claim" test_supersedes_cannot_ride_a_source_bound_claim
         ] )

@@ -184,18 +184,27 @@ type continuity_note =
    place in this history carries the working state: the working state stands
    in for the atoms before that place, and without one it stands in for
    nothing. *)
-let continuity_of_read = function
-  | Ok
-      { Keeper_covered_point.place = Keeper_covered_point.Covered { end_atom }
-      ; working_state
-      } -> Covered { end_atom; working_state }, None
-  | Ok { Keeper_covered_point.place = Keeper_covered_point.Nothing_read; working_state = _ } ->
-    No_read_end, Some Nothing_read
-  | Ok
-      { Keeper_covered_point.place = Keeper_covered_point.Front_unresolved unresolved
-      ; working_state = _
-      } -> No_read_end, Some (Read_end_unresolved unresolved)
-  | Error no_view -> No_read_end, Some (No_view no_view)
+let continuity_of_read read =
+  let module Turn = Librarian_observation_laws.Turn in
+  let observed =
+    match read with
+    | Error reason -> Turn.No_view reason
+    | Ok { Keeper_covered_point.place; working_state } ->
+      let point =
+        match place with
+        | Covered { end_atom } -> Turn.Covered end_atom
+        | Nothing_read -> Turn.No_unit
+        | Front_unresolved unresolved -> Turn.Unresolved unresolved
+      in
+      Turn.View (point, working_state)
+  in
+  let fallback : (_, _) Turn.note -> continuity * continuity_note option = function
+    | Unavailable reason -> No_read_end, Some (No_view reason)
+    | Nothing_read -> No_read_end, Some Nothing_read
+    | Invalid unresolved -> No_read_end, Some (Read_end_unresolved unresolved)
+  in
+  Turn.send fallback (fun end_atom working_state -> Covered { end_atom; working_state }, None)
+    observed
 ;;
 
 let store_stop_to_string = function
@@ -1742,25 +1751,28 @@ let range_start_origin = function
    committed with the read end the start stands on, which stands in for the
    atoms before that read end, and none for any other start. The one place a
    request reads the Librarian's working state. *)
-let current_working_state = function
-  | From_covered { working_state; end_atom }
-  | Past_librarian_point { point = { working_state; end_atom }; accepted = _ } ->
-    Option.map
-      (fun committed ->
-         { Keeper_model_input_ledger.text = working_state_text committed; read_end = end_atom })
-      working_state
-  | From_seed _ | From_turn_boundary _ -> None
+let current_working_state ({ working_state; end_atom } : covered) =
+  Option.map
+    (fun committed ->
+       { Keeper_model_input_ledger.text = working_state_text committed; read_end = end_atom })
+    working_state
 ;;
 
-(* A window that stays carries the working state it carried when it opened,
-   or none when it opened with none, so the front of the request changes
-   only when the window moves. A window
-   that moved carries the one its start reads. *)
+(* Reuse the window's original text only while a Librarian point
+   backs the request. A seed can have the same atom after a stop. *)
 let carried_working_state ~held_window start =
-  match held_window with
-  | Some { window_opened_at; working_state; _ } when stays_at ~opened_at:window_opened_at start ->
-    working_state
-  | Some _ | None -> current_working_state start
+  let point =
+    match start with
+    | From_covered point | Past_librarian_point { point; _ } -> Some point
+    | From_seed _ | From_turn_boundary _ -> None
+  in
+  let staying =
+    match held_window with
+    | Some { window_opened_at; working_state; _ } when stays_at ~opened_at:window_opened_at start ->
+      Some working_state
+    | Some _ | None -> None
+  in
+  Librarian_observation_laws.Turn.working_state current_working_state point staying
 ;;
 
 let working_state_message text : Agent_core.Types.message =

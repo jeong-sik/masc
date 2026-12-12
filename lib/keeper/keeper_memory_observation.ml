@@ -75,6 +75,19 @@ let confirms_snapshot watch file =
   not verdict.incomplete
 ;;
 
+let local_history t = function
+  | Some row -> matches (fun () -> identity t) row
+  | None ->
+    let revision, prior =
+      match t.snapshot with
+      | None -> None, false
+      | Some (memory, _) ->
+        let { Current.removed; retained; invalidated; _ } = memory.change in
+        Some memory.revision, (retained <> 0 || removed <> [] || invalidated <> [])
+    in
+    Laws.standalone revision prior
+;;
+
 let finish ?journal t =
   let verdict = Laws.decide same (matches (fun () -> identity t)) t.watch.before (t.watch.sample ()) in
   match journal with
@@ -83,7 +96,10 @@ let finish ?journal t =
     let valid =
       scan.continuous &&
       match t.watch.before with
-      | Unchecked _ -> true
+      | Unchecked _ ->
+        (* After a restart the log may already record a removal that the
+           older snapshot still hides. Compare the bytes we actually read. *)
+        local_history t scan.live
       | Published held -> sees scan held
     in
     Laws.with_history verdict valid

@@ -767,7 +767,7 @@ Inductive turn {Id} (same : Id -> Id -> bool) (current : option Id)
 | ValidRead id pos part : anchor same id current = true ->
     turn same current (At id pos part) true Carry.
 
-Theorem keeper_never_waits {Id} (same : Id -> Id -> bool) seen current clean :
+Theorem reply_given_observation {Id} (same : Id -> Id -> bool) seen current clean :
   turn same current seen clean (resolve same seen current clean).
 Proof.
   destruct seen as [|id p k]; cbn; [constructor|].
@@ -818,3 +818,171 @@ Theorem unit_cut_at_same_start :
 Proof. repeat split. Qed.
 
 End Front.
+
+(** The turn driver needs a range, even on a failed read. The two
+    boundary functions below are the projections of the driver:
+    use a valid atom with its summary, or retain a reason for falling
+    back to the seed / turn start. Neither has a writer continuation. *)
+Module Turn.
+Inductive location (Problem : Type) :=
+| No_unit
+| Unresolved (why : Problem)
+| Covered (atom : nat).
+Arguments No_unit {Problem}.
+Arguments Unresolved {Problem} _.
+Arguments Covered {Problem} _.
+
+Inductive observed (Failure Problem Summary : Type) :=
+| No_view (why : Failure)
+| View (place : location Problem) (state : option Summary).
+Arguments No_view {Failure Problem Summary} _.
+Arguments View {Failure Problem Summary} _ _.
+
+Inductive note (Failure Problem : Type) :=
+| Unavailable (why : Failure)
+| Nothing_read
+| Invalid (why : Problem).
+Arguments Unavailable {Failure Problem} _.
+Arguments Nothing_read {Failure Problem}.
+Arguments Invalid {Failure Problem} _.
+
+Definition send {F P S Out} (fallback : note F P -> Out)
+    (carry : nat -> option S -> Out) (input : observed F P S) : Out :=
+  match input with
+  | No_view reason => fallback (Unavailable reason)
+  | View No_unit _ => fallback Nothing_read
+  | View (Unresolved reason) _ => fallback (Invalid reason)
+  | View (Covered point) state => carry point state
+  end.
+
+Inductive route (Failure Problem Summary : Type) :=
+| Seed (why : note Failure Problem)
+| Memory (point : nat) (summary : option Summary).
+Arguments Seed {Failure Problem Summary} _.
+Arguments Memory {Failure Problem Summary} _ _.
+
+Definition delivered {F P S} (input : observed F P S) :=
+  send (@Seed F P S) Memory input.
+
+Inductive step {F P S} : observed F P S -> route F P S -> Prop :=
+| Down e : step (No_view e) (Seed (Unavailable e))
+| Empty s : step (View No_unit s) (Seed Nothing_read)
+| Stale e s : step (View (Unresolved e) s) (Seed (Invalid e))
+| Ready p s : step (View (Covered p) s) (Memory p s).
+
+Theorem keeper_never_waits {F P S} (input : observed F P S) :
+  step input (delivered input).
+Proof. destruct input as [|[]]; constructor. Qed.
+
+Theorem carry_iff {F P S} (input : observed F P S) atom summary :
+  delivered input = Memory atom summary <->
+  input = View (Covered atom) summary.
+Proof.
+  destruct input as [|[]]; unfold delivered; cbn; split; intro E;
+    try discriminate; injection E; intros; subst; reflexivity.
+Qed.
+
+Theorem no_summary_on_failure {F P S Out}
+    (fallback : note F P -> Out) (carry : nat -> option S -> Out) input reason :
+  delivered input = Seed reason -> send fallback carry input = fallback reason.
+Proof.
+  destruct input as [|[]]; unfold delivered; cbn; intro E; inversion E; reflexivity.
+Qed.
+
+(** Writer events may occur between any two requests. Each request
+    only samples the current availability. In particular starting and
+    stopped writers need no event to release a Keeper. *)
+Inductive unavailable (Stop : Type) :=
+| No_table | Unregistered | Booting | Stopped (why : Stop).
+Arguments No_table {Stop}.
+Arguments Unregistered {Stop}.
+Arguments Booting {Stop}.
+Arguments Stopped {Stop} _.
+
+Inductive event (Stop P S : Type) :=
+| Published (point : observed (unavailable Stop) P S)
+| Request.
+Arguments Published {Stop P S} _.
+Arguments Request {Stop P S}.
+
+Fixpoint turns {Stop P S} (point : observed (unavailable Stop) P S)
+    (events : list (event Stop P S)) :=
+  match events with
+  | [] => []
+  | Published next :: more => turns next more
+  | Request :: more => delivered point :: turns point more
+  end.
+
+Theorem all_requests_run {Stop P S} (events : list (event Stop P S)) point :
+  length (turns point events) =
+  length (filter (fun e => match e with Request => true | Published _ => false end) events).
+Proof. revert point. induction events as [|[next|] more IH]; intro p; cbn; auto. Qed.
+
+Theorem no_writer_event_required {Stop P S} (failure : unavailable Stop) count :
+  @turns Stop P S (No_view failure) (repeat Request count) =
+  repeat (Seed (Unavailable failure)) count.
+Proof. induction count; cbn; congruence. Qed.
+
+Theorem boot_and_stop {Stop P S} (stop : Stop) p s :
+  @turns Stop P S (No_view Booting)
+    [Request; Published (No_view (Stopped stop)); Request;
+     Published (View (Covered p) s); Request; Published (No_view Unregistered); Request] =
+  [Seed (Unavailable Booting); Seed (Unavailable (Stopped stop)); Memory p s;
+   Seed (Unavailable Unregistered)].
+Proof. reflexivity. Qed.
+(** A seed or a turn boundary can happen to open at precisely the
+    old window's position. The cached summary requires a usable
+    Librarian point even when those two coordinates coincide. *)
+Definition working_state {Point Text} (render : Point -> option Text)
+    (point : option Point) (staying : option (option Text)) :=
+  match point with
+  | None => None
+  | Some place =>
+    match staying with
+    | Some held => held
+    | None => render place
+    end
+  end.
+
+Theorem no_old_message_after_fallback {F P S Text}
+    (input : observed F P S) reason (render : nat * option S -> option Text) held :
+  delivered input = Seed reason ->
+  working_state render (send (fun _ => None) (fun n s => Some (n,s)) input) held = None.
+Proof.
+  intro E. rewrite (no_summary_on_failure _ _ input E). reflexivity.
+Qed.
+
+Theorem active_window {Point Text} (render : Point -> option Text) p held :
+  working_state render (Some p) (Some held) = held /\
+  working_state render (Some p) None = render p /\
+  working_state render None (Some held) = None.
+Proof. repeat split. Qed.
+
+Theorem same_opening_after_stop :
+  let render := fun n : nat => Some n in
+  working_state render (Some 2) (Some (Some 1)) = Some 1 /\
+  working_state render None (Some (Some 1)) = None /\
+  working_state render (Some 2) (Some None) = None /\
+  working_state render (Some 2) None = Some 2.
+Proof. repeat split. Qed.
+End Turn.
+
+(** When a local history search has no live journal it can still
+    describe an empty store or a standalone first snapshot. An
+    advanced revision is evidence that earlier changes are missing. *)
+Definition standalone (revision : option nat) (prior : bool) :=
+  match revision with
+  | None => true
+  | Some n => Nat.eqb n 1 && negb prior
+  end.
+
+Theorem standalone_snapshot n prior :
+  standalone (Some n) prior = true <-> n = 1 /\ prior = false.
+Proof. unfold standalone. now rewrite andb_true_iff, Nat.eqb_eq, negb_true_iff. Qed.
+
+Theorem missing_journal n prior :
+  standalone (Some (S (S n))) prior = false /\
+  standalone (Some 1) true = false /\
+  standalone (Some 1) false = true /\
+  standalone None false = true.
+Proof. repeat split. Qed.

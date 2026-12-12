@@ -175,6 +175,38 @@ let test_provider_wait_order () =
   check_rate "newer longer wait expires exactly" 92. None
 ;;
 
+let test_late_answers_keep_the_clearing_boundary () =
+  let module B = Runtime_candidate_backpressure in
+  List.iter (fun late_start ->
+    let candidate = B.create_candidate ~binding:(B.Http_binding_unavailable "fixture") in
+    B.note_candidate_success ~candidate ~started_at:30.;
+    (match late_start with
+     | None -> B.note_unstarted_answer ~candidate
+     | Some started_at -> B.note_candidate_success ~candidate ~started_at);
+    B.note_rate_limit_at ~candidate ~noted_at:20. ~retry_after:(Some 300.);
+    Alcotest.(check bool) "an earlier refusal stays cleared" true
+      (Option.is_none (B.candidate_backpressure ~now:40. ~candidate));
+    B.note_rate_limit_at ~candidate ~noted_at:30. ~retry_after:(Some 300.);
+    Alcotest.(check bool) "a simultaneous refusal remains" true
+      (Option.is_some (B.candidate_backpressure ~now:40. ~candidate)))
+    [ Some 5.; None ]
+;;
+
+let test_rate_and_undated_floor_coexist () =
+  let module B = Runtime_candidate_backpressure in
+  let candidate = B.create_candidate ~binding:(B.Http_binding_unavailable "fixture") in
+  let rates now = B.rate_limits ~now ~candidate
+      |> List.map (fun (B.Unknown_scope_rate_limit { noted_at; retry_after }) -> noted_at, retry_after) in
+  let check = Alcotest.(check (list (pair (float 0.) (option (float 0.))))) in
+  B.note_rate_limit_at ~candidate ~noted_at:10. ~retry_after:(Some 10.);
+  B.note_rate_limit_at ~candidate ~noted_at:11. ~retry_after:None;
+  check "the Keeper sees both rest sources" [10., Some 10.; 11., None] (rates 12.);
+  check "only the local floor remains" [11., None] (rates 20.);
+  B.note_candidate_success ~candidate ~started_at:Float.infinity;
+  B.note_rate_limit_at ~candidate ~noted_at:22. ~retry_after:(Some 1.);
+  check "unbounded clear leaves future observations usable" [22., Some 1.] (rates 22.)
+;;
+
 let test_late_answer_preserves_newer_retry_after () =
   let module Backpressure = Runtime_candidate_backpressure in
   let candidate =
@@ -273,6 +305,10 @@ let () =
             test_each_wait_keeps_its_start_boundary
         ; Alcotest.test_case "provider waits are ordered by end time" `Quick
             test_provider_wait_order
+        ; Alcotest.test_case "late answers keep the clearing boundary" `Quick
+            test_late_answers_keep_the_clearing_boundary
+        ; Alcotest.test_case "provider deadline and local floor coexist" `Quick
+            test_rate_and_undated_floor_coexist
         ; Alcotest.test_case "a candidate cell holds the observation until success" `Quick
             test_a_candidate_cell_holds_the_observation_until_success
         ; Alcotest.test_case "a zero-second hint holds until success" `Quick

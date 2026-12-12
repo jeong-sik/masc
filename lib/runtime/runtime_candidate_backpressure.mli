@@ -109,6 +109,11 @@ val candidate_backpressure : now:float -> candidate:candidate -> candidate_backp
     time and duration. A newer undated limit remains after that deadline.
     No-hint rate limits and failed attempts have no invented deadline. *)
 
+val rate_limits : now:float -> candidate:candidate -> rate_limit list
+(** The longest active provider wait and the latest undated refusal when
+    present, read together. The latter can set a later Keeper retry time
+    without inventing a provider deadline. *)
+
 val standing_evidence :
   now:float -> candidate:candidate -> candidate_backpressure * answered option
 (** {!candidate_backpressure} and the last answer, read in one step. The

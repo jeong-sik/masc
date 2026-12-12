@@ -1,10 +1,8 @@
 (** SHA-256 that answers stop-the-world requests while it hashes.
 
-    Values are [Digestif.SHA256] values, so digests, hex forms and raw forms
-    are the same bytes as before. Only feeding changes: a string or bytes
-    argument is fed in slices of {!slice_bytes}, and OCaml code runs between
-    slices, so a stop-the-world request waits for one slice at most instead of
-    the whole argument. *)
+    The incremental interface keeps Digestif contexts. String and bytes
+    operations give the runtime a chance to handle pending work between
+    slices of at most {!slice_bytes} bytes. *)
 
 type t = Digestif.SHA256.t
 type ctx = Digestif.SHA256.ctx
@@ -12,7 +10,7 @@ type ctx = Digestif.SHA256.ctx
 val digest_size : int
 
 val slice_bytes : int
-(** Bytes hashed per digestif call: 64 KiB, about 0.24 ms on 2026-10-27. *)
+(** Maximum number of input bytes per update on the OCaml heap. *)
 
 val empty : ctx
 val init : unit -> ctx
@@ -33,6 +31,10 @@ val feed_bytes : ctx -> ?off:int -> ?len:int -> bytes -> ctx
 (** Same result as [Digestif.SHA256.feed_bytes], with the same range check. *)
 
 val digest_string : ?off:int -> ?len:int -> string -> t
+(** Hash the selected range, with the same bounds and digest as
+    [get (feed_string empty ?off ?len s)]. On Apple platforms CommonCrypto
+    hashes the range in bounded slices. Other platforms use Digestif. *)
+
 val digesti_string : ((string -> unit) -> unit) -> t
 val equal : t -> t -> bool
 val to_hex : t -> string

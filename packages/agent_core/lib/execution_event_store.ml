@@ -3,6 +3,7 @@ module Event = Execution_event
 module Codec = Execution_codec_executor
 module Sha256 = Agent_core_sha256
 module Batch_validation = Execution_batch_validation
+module Wal_input = Execution_wal_input
 
 let reverse_append_cooperatively values tail =
   let rec loop reversed = function
@@ -922,48 +923,8 @@ let frame_guard frame_offset (frame : decoded_frame) =
   }
 ;;
 
-let pread_string file ~offset length =
-  let buffer = Cstruct.create length in
-  Eio.File.pread_exact file ~file_offset:(Optint.Int63.of_int64 offset) [ buffer ];
-  Cstruct.to_string buffer
-;;
-
-let sha256_file_slice file ~offset ~length =
-  if Int64.equal length 0L
-  then sha256_raw ""
-  else (
-    let buffer_length =
-      if Int64.compare length (Int64.of_int Sys.io_buffer_size) > 0
-      then Sys.io_buffer_size
-      else Int64.to_int length
-    in
-    let buffer = Cstruct.create buffer_length in
-    let rec read context file_offset remaining =
-      if Int64.equal remaining 0L
-      then Sha256.(to_raw_string (get context))
-      else (
-        let chunk_length =
-          if Int64.compare remaining (Int64.of_int buffer_length) > 0
-          then buffer_length
-          else Int64.to_int remaining
-        in
-        let chunk = Cstruct.sub buffer 0 chunk_length in
-        Eio.File.pread_exact
-          file
-          ~file_offset:(Optint.Int63.of_int64 file_offset)
-          [ chunk ];
-        let context = Sha256.feed_bigstring context (Cstruct.to_bigarray chunk) in
-        if Int64.compare remaining (Int64.of_int chunk_length) > 0 then Eio.Fiber.yield ();
-        read
-          context
-          (Int64.add file_offset (Int64.of_int chunk_length))
-          (Int64.sub remaining (Int64.of_int chunk_length)))
-    in
-    read Sha256.empty offset length)
-;;
-
 let read_verified_payload
-      file
+      input
       ~frame_offset
       ~payload_offset
       ~payload_length
@@ -974,7 +935,7 @@ let read_verified_payload
   then
     let* payload =
       with_io "read frame payload" (fun () ->
-        pread_string file ~offset:payload_offset payload_length)
+        Wal_input.read input ~offset:payload_offset payload_length)
     in
     if String.equal (sha256_raw payload) expected_digest
     then Ok payload
@@ -983,7 +944,7 @@ let read_verified_payload
   else
     let* actual_digest =
       with_io "checksum frame payload" (fun () ->
-        sha256_file_slice file ~offset:payload_offset ~length:payload_length_64)
+        Wal_input.sha256 input ~offset:payload_offset ~length:payload_length_64)
     in
     if not (String.equal actual_digest expected_digest)
     then
@@ -991,7 +952,7 @@ let read_verified_payload
     else
       let* payload =
         with_io "read verified frame payload" (fun () ->
-          pread_string file ~offset:payload_offset payload_length)
+          Wal_input.read input ~offset:payload_offset payload_length)
       in
       if String.equal (sha256_raw payload) expected_digest
       then Ok payload
@@ -1003,7 +964,8 @@ let read_verified_payload
              })
 ;;
 
-let decode_frame file ~file_size offset =
+let decode_frame input offset =
+  let file_size = Wal_input.limit input in
   if Int64.equal offset file_size
   then Ok End_of_store
   else if Int64.compare offset file_size > 0
@@ -1015,7 +977,7 @@ let decode_frame file ~file_size offset =
     else
       let* header =
         with_io "read frame header" (fun () ->
-          pread_string file ~offset frame_header_size)
+          Wal_input.read input ~offset frame_header_size)
       in
       if not (String.equal (String.sub header 0 4) frame_magic)
       then Error (Corrupt_store { offset; detail = "invalid frame magic" })
@@ -1048,7 +1010,7 @@ let decode_frame file ~file_size offset =
             let expected_digest = String.sub header 16 Sha256.digest_size in
             let* payload =
               read_verified_payload
-                file
+                input
                 ~frame_offset:offset
                 ~payload_offset
                 ~payload_length
@@ -1447,8 +1409,7 @@ type committed_scan_accumulator =
 
 let scan_committed_batches
       codec
-      file
-      ~file_size
+      input
       ~correlation_id
       ~first_offset
       ~committed_seq
@@ -1458,7 +1419,7 @@ let scan_committed_batches
     { locations = Sequence_map.empty; events_rev = [] }
   in
   let rec scan_batches offset committed_seq (accumulator : committed_scan_accumulator) =
-    let* frame = decode_frame file ~file_size offset in
+    let* frame = decode_frame input offset in
     match frame with
     | End_of_store ->
       Ok
@@ -1478,7 +1439,7 @@ let scan_committed_batches
       let rec scan_events event_offset progress digest_context locations_rev events_rev =
         if Batch_validation.remaining progress = 0
         then
-          let* commit_frame = decode_frame file ~file_size event_offset in
+          let* commit_frame = decode_frame input event_offset in
           match commit_frame with
           | End_of_store | Incomplete_frame ->
             Error
@@ -1501,7 +1462,7 @@ let scan_committed_batches
               (Corrupt_store
                  { offset = event_offset; detail = "batch is missing its commit frame" })
         else
-          let* event_frame = decode_frame file ~file_size event_offset in
+          let* event_frame = decode_frame input event_offset in
           match event_frame with
           | End_of_store | Incomplete_frame ->
             Error
@@ -1569,7 +1530,8 @@ let scan_committed_batches
 ;;
 
 let scan_store codec file ~file_size ~mode =
-  let* metadata_frame = decode_frame file ~file_size 0L in
+  let input = Wal_input.create file ~limit:file_size in
+  let* metadata_frame = decode_frame input 0L in
   let* scope_id, correlation_id, first_batch_offset =
     match metadata_frame with
     | Complete_frame { kind = Metadata; payload; next_offset; _ } ->
@@ -1583,8 +1545,7 @@ let scan_store codec file ~file_size ~mode =
   let+ committed_offset, last_seq, locations, events =
     scan_committed_batches
       codec
-      file
-      ~file_size
+      input
       ~correlation_id
       ~first_offset:first_batch_offset
       ~committed_seq:0
@@ -1707,8 +1668,7 @@ let read_only_snapshot ~codec ~dir ?previous () =
       let* committed_offset, last_seq, _locations, appended_events =
         scan_committed_batches
           codec
-          file
-          ~file_size:authority.committed_offset
+          (Wal_input.create file ~limit:authority.committed_offset)
           ~correlation_id:previous.correlation_id
           ~first_offset:previous.committed_offset
           ~committed_seq:previous.last_seq
@@ -1954,7 +1914,7 @@ let open_existing_with_ownership ~sw ~codec ~dir ~ownership =
         if authority_exists
         then load_authority dir
         else
-          let* metadata_frame = decode_frame file ~file_size:actual_size 0L in
+          let* metadata_frame = decode_frame (Wal_input.create file ~limit:actual_size) 0L in
           let* scope_id, correlation_id =
             match metadata_frame with
             | Complete_frame { kind = Metadata; payload; next_offset; _ }
@@ -2119,7 +2079,8 @@ let validate_append (store : t) ~expected_next_seq events =
 let location_at locations seq = Sequence_map.find seq locations
 
 let read_location_payload_raw store ~file_size (location : event_location) =
-  let* frame = decode_frame store.file ~file_size location.frame.frame_offset in
+  let input = Wal_input.create store.file ~limit:file_size in
+  let* frame = decode_frame input location.frame.frame_offset in
   match frame with
   | End_of_store | Incomplete_frame ->
     Error

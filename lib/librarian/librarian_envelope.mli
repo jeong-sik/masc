@@ -25,6 +25,8 @@ type next =
       }
 
 type refusal =
+  | Revision_exhausted
+  (** A snapshot rewrite would exceed the largest journal revision. *)
   | Revision_not_next of
       { snapshot : int
       ; line : int

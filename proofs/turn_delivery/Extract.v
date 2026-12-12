@@ -22,4 +22,6 @@ Extraction "librarian_delivery_laws.ml"
   confirm_window
   recover
   still_lost
-  seal_position.
+  seal_position
+  number_after move allows_pass allows_restart
+  item_advanced.

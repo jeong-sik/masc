@@ -524,3 +524,215 @@ Proof.
   intros L. destruct (seal_position saved size again same_prefix final_size) eqn:E; [|reflexivity].
   rewrite position_sealed in E. lia.
 Qed.
+
+(** A journal record is the commit point. The snapshot and Memory
+    effects are handled separately. No update can silently wrap the
+    machine sequence number. *)
+Definition number_after limit previous :=
+  if previous <? limit then Some (S previous) else None.
+
+Theorem next_number limit previous number :
+  number_after limit previous = Some number <->
+  number = S previous /\ number <= limit.
+Proof.
+  unfold number_after. destruct (previous <? limit) eqn:H.
+  - apply Nat.ltb_lt in H. split; [intro E; injection E; lia|intros [-> _]; reflexivity].
+  - apply Nat.ltb_ge in H. split; [discriminate|lia].
+Qed.
+
+Theorem exhaustion_closed limit previous :
+  number_after limit previous = None <-> limit <= previous.
+Proof.
+  unfold number_after. destruct (previous <? limit) eqn:E.
+  - apply Nat.ltb_lt in E. split; [discriminate|lia].
+  - apply Nat.ltb_ge in E. split; auto.
+Qed.
+
+(** A whole row moves to a later byte. A partial pass remains
+    at its own row and must not land on the previous item. The order
+    between different items comes from the segment reader. *)
+Inductive boundary := Complete | Partial (different : bool).
+
+Definition progression saved line after ending :=
+  (saved <=? line) &&
+  match ending with
+  | Complete => line <? after
+  | Partial different => (line =? after) && different
+  end.
+
+Theorem whole_progress saved line after :
+  progression saved line after Complete = true <-> saved <= line < after.
+Proof.
+  unfold progression. rewrite andb_true_iff, Nat.leb_le, Nat.ltb_lt. tauto.
+Qed.
+
+Theorem inside_progress saved line after fresh :
+  progression saved line after (Partial fresh) = true <->
+  saved <= line /\ line = after /\ fresh = true.
+Proof.
+  unfold progression. rewrite !andb_true_iff, Nat.leb_le, Nat.eqb_eq. tauto.
+Qed.
+
+Theorem no_backwards saved line after ending :
+  progression saved line after ending = true -> saved <= after.
+Proof.
+  destruct ending; [rewrite whole_progress|rewrite inside_progress]; intuition lia.
+Qed.
+
+Theorem whole_only_once saved line after next :
+  progression saved line after Complete = true ->
+  forall ending, progression after line next ending = false.
+Proof.
+  rewrite whole_progress. intros H ending. unfold progression.
+  rewrite (proj2 (Nat.leb_gt after line) (proj2 H)). reflexivity.
+Qed.
+
+Theorem item_only_once saved line after :
+  progression saved line after (Partial false) = false.
+Proof. unfold progression. now rewrite !andb_false_r. Qed.
+
+Section Journal.
+Context {File Mark Within Text : Type}.
+
+Record position := Cursor {
+  identity : File;
+  offset : nat;
+  through : option (nat * Within);
+  covered : Mark;
+  working : option Text
+}.
+
+Inductive movement :=
+| Keep (work : option Text)
+| Move (line : nat) (within : Within) (next : nat) (mark : Mark)
+       (ending : boundary) (work : option Text)
+| Restart (file : File) (first : Mark).
+
+Definition update (previous replacement : option Text) :=
+  match replacement with None => previous | Some _ => replacement end.
+
+Definition move (c : position) action :=
+  match action with
+  | Keep work =>
+    Some (Cursor (identity c) (offset c) (through c) (covered c) (update (working c) work))
+  | Move line w next mark ending work =>
+    if progression (offset c) line next ending then
+      Some (Cursor (identity c) next (Some (line,w)) mark (update (working c) work))
+    else None
+  | Restart file first =>
+    Some (Cursor file 0 None first (working c))
+  end.
+
+Theorem ordinary_commit c work next :
+  move c (Keep work) = Some next ->
+  identity next = identity c /\ offset next = offset c /\ through next = through c /\
+  covered next = covered c /\ working next = update (working c) work.
+Proof. intro E. inversion E. repeat split. Qed.
+
+Theorem untouched c : move c (Keep None) = Some c.
+Proof. now destruct c. Qed.
+
+Theorem on_restart c file first :
+  move c (Restart file first) = Some (Cursor file 0 None first (working c)).
+Proof. reflexivity. Qed.
+
+Theorem read_exact c row w n mark ending work after :
+  move c (Move row w n mark ending work) = Some after <->
+  progression (offset c) row n ending = true /\
+  after = Cursor (identity c) n (Some (row,w)) mark (update (working c) work).
+Proof.
+  cbn. destruct (progression (offset c) row n ending); intuition congruence.
+Qed.
+
+Theorem skip_preserves_work c row w n mark ending after :
+  move c (Move row w n mark ending None) = Some after ->
+  identity after = identity c /\ through after = Some (row,w) /\
+  covered after = mark /\ working after = working c /\ offset c <= offset after.
+Proof.
+  rewrite read_exact. intros [P ->]. cbn. repeat split. now pose proof (no_backwards _ _ _ _ P).
+Qed.
+
+Theorem restart_required c action after :
+  move c action = Some after ->
+  identity after <> identity c \/ offset after < offset c ->
+  exists file first, action = Restart file first.
+Proof.
+  destruct action as [work|row w n m e work|file first]; intros H E.
+  - apply ordinary_commit in H. destruct H as [A [B _]]. intuition lia.
+  - apply read_exact in H. destruct H as [P ->]. cbn in E.
+    apply no_backwards in P. intuition lia.
+  - eauto.
+Qed.
+End Journal.
+
+(** Only restarts may use file-loss causes. Gaps and rejected rows
+    always move past one entire row. *)
+Inductive cause (F M : Type) :=
+| Content
+| Unknown_span (after : M)
+| Refused_line (where_ : nat)
+| Replaced (previous next : F)
+| Cut (where_ : nat).
+Arguments Content {F M}.
+Arguments Unknown_span {F M}.
+Arguments Refused_line {F M}.
+Arguments Replaced {F M}.
+Arguments Cut {F M}.
+
+Definition allows_pass {F M} (equal : M -> M -> bool) (hole : cause F M) line mark ending :=
+  match hole, ending with
+  | Content, _ => true
+  | Unknown_span after, Complete => equal after mark
+  | Refused_line n, Complete => n =? line
+  | _, _ => false
+  end.
+
+Definition allows_restart {F M} (equal : F -> F -> bool)
+    (hole : cause F M) file offset start :=
+  match hole with
+  | Replaced previous next =>
+    equal file previous && equal start next && negb (equal file start)
+  | Cut n => equal file start && (n =? offset)
+  | _ => false
+  end.
+
+Theorem pass_reason {F M} (equal : M -> M -> bool)
+    (spec : forall x y, equal x y = true <-> x = y) (hole : cause F M) line mark ending :
+  allows_pass equal hole line mark ending = true <->
+  hole = Content \/
+  ending = Complete /\ (hole = Unknown_span mark \/ hole = Refused_line line).
+Proof.
+  destruct hole; destruct ending; cbn; try rewrite spec; try rewrite Nat.eqb_eq; intuition congruence.
+Qed.
+
+Theorem restart_reason {F M} (equal : F -> F -> bool)
+    (spec : forall x y, equal x y = true <-> x = y) (hole : cause F M) file offset start :
+  allows_restart equal hole file offset start = true <->
+  (file <> start /\ hole = Replaced file start) \/
+  (file = start /\ hole = Cut offset).
+Proof.
+  assert (N : negb (equal file start) = true <-> file <> start).
+  { rewrite Bool.negb_true_iff. now rewrite <- not_true_iff_false, spec. }
+  destruct hole; cbn; try rewrite !andb_true_iff; try rewrite N;
+    try rewrite !spec; try rewrite Nat.eqb_eq; intuition congruence.
+Qed.
+
+Theorem disjoint_skips {F M} (equal : F -> F -> bool) (same : M -> M -> bool)
+    (hole : cause F M) file offset start line mark ending :
+  allows_pass same hole line mark ending = true ->
+  allows_restart equal hole file offset start = false.
+Proof. destruct hole; destruct ending; cbn; congruence. Qed.
+
+(** A segment change can return to an earlier store, so the name
+    ordering across stores belongs to the content reader. Within a
+    store its own coordinate must advance on the same row. *)
+Definition item_advanced same_line_ same_store previous current :=
+  negb (same_line_ && same_store) || (previous <? current).
+
+Theorem same_store_progress previous current :
+  item_advanced true true previous current = true <-> previous < current.
+Proof. unfold item_advanced. cbn. apply Nat.ltb_lt. Qed.
+
+Theorem distinct_row_or_store a b previous current :
+  a = false \/ b = false -> item_advanced a b previous current = true.
+Proof. unfold item_advanced. destruct a, b; cbn; intuition congruence. Qed.

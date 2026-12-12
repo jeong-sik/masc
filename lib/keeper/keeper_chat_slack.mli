@@ -112,9 +112,9 @@ val adapter_loop :
     [base_url] is used to build public voice-audio URLs; when omitted the
     configured {!Env_config_core.masc_http_base_url} is used.
 
-    [on_visible_reply] observes the transport result of an answer, status
-    or rich message at run completion. A discarded draft or a silent turn
-    has no such result.
+    [on_visible_reply] observes the transport result of an answer, status,
+    rich message or terminal error notice. Intermediate diagnostics, discarded
+    drafts and silent turns have no such result.
     [on_send_result] is invoked exactly once for the terminal
     [Run_finished]/[Event_error] delivery. Interim protocol diagnostics do not
     settle the callback, so an earlier diagnostic cannot hide a later final

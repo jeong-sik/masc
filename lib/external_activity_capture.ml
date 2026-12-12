@@ -28,7 +28,10 @@ let install ~sw =
     let rec loop () = write (Eio.Stream.take pending); loop () in
     loop ());
   Eio.Switch.on_release sw (fun () ->
-    ignore (Atomic.compare_and_set sink offer write : bool));
+    ignore (Atomic.compare_and_set sink offer write : bool);
+    let leftover = Eio.Stream.length pending in
+    if leftover > 0 then
+      Log.Keeper.warn "external activity shutdown dropped %d queued observations" leftover);
   Atomic.set sink offer
 
 let observe build =

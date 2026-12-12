@@ -1239,8 +1239,9 @@ let adapter_loop_with_transport
            leaves its status here. *)
         loop ()
     | Event_error { message } ->
-        on_send_result
-          (deliver_notice (Keeper_chat_run_signal.failure_notice message));
+        let result = deliver_notice (Keeper_chat_run_signal.failure_notice message) in
+        on_send_result result;
+        on_visible_reply result;
         end_activity ();
         Keeper_chat_events.reader_gone events
     | Run_started { run_id = _; thread_id = _ } ->

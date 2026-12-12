@@ -587,9 +587,11 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
               send_reply ~content
         in
         on_send_result result;
+        on_visible_reply result;
         Keeper_chat_events.reader_gone events
     | Run_started { run_id = _; thread_id = _ } ->
         rich_delivery := Ok ();
+        sent_rich := false;
         refresh_activity ();
         (* A new run's work is its own; the previous run's trail was delivered
            with the previous run's reply. *)

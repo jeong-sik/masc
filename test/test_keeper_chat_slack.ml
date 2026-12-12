@@ -377,9 +377,9 @@ let test_private_errors_never_reach_channel () =
     ; raw_bytes = Some 19
     }
   in
-  let sends = ref [] in
+  let sends = ref [] and visible = ref [] in
   let outcomes =
-    run_adapter
+    run_adapter ~on_visible_reply:(fun r -> visible := Result.is_ok r :: !visible)
       [ Masc.Keeper_chat_events.Agent_core_stream_protocol_error protocol_error
       ; Masc.Keeper_chat_events.Event_error { message = diagnostic }
       ]
@@ -387,6 +387,7 @@ let test_private_errors_never_reach_channel () =
       ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "diagnostics need no blocks")
   in
   check bool "terminal error delivery settles once" true (outcomes = [ Ok () ]);
+  check (list bool) "only the terminal notice is a visible reply" [true] !visible;
   check (list string) "typed public diagnostic and fixed terminal message"
     [ "Keeper stream protocol: media_persist_failed | index=7 | tool_call_id=actual-tool-call | The stream event could not be used. | raw_bytes=19"
     ; "Keeper error: The Keeper turn failed."

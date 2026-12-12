@@ -75,9 +75,9 @@ val adapter_loop :
     draft POST failed without an id leaves a landed draft as it is: asking
     again past the window would create a message only to delete it.
 
-    [on_visible_reply] observes the transport result of an answer, status
-    or rich message at run completion. A discarded draft or a silent turn
-    has no such result.
+    [on_visible_reply] observes the transport result of an answer, status,
+    rich message or terminal error notice. Intermediate diagnostics, discarded
+    drafts and silent turns have no such result.
     [on_send_result] is invoked once at terminal delivery. The primary reply
     must deliver its final text or error, including any overflow, or delete
     its draft. When [reply_to_message_id] is present, [Run_finished] also

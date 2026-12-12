@@ -73,6 +73,7 @@ const LazyCreateKeeperModal = lazy(async () => ({
 }))
 export interface KeeperRosterProps {
   readonly scopeSlot?: ReactNode
+  readonly readNotice?: ReactNode
   /** Drawn under the list, inside the roster. */
   readonly footerSlot?: ReactNode
   readonly roster: Observed<readonly KeeperRosterItem[]>
@@ -193,7 +194,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
   const getRosterKey = useCallback((k: KeeperRosterItem) => k.name, [])
 
   const late = useLateRead(props.roster)
-  const lateHint = late && props.roster.kind === 'value'
+  const lateHint = late && props.roster.kind === 'value' && !props.roster.refreshError
     ? `목록을 다시 읽는 중입니다 · ${formatTimeHmMs(props.roster.updatedAt)} 조회 결과`
     : null
 
@@ -204,8 +205,8 @@ export function KeeperRoster(props: KeeperRosterProps) {
         ${props.scopeSlot}
         <div className="kp-roster-top">
           <h2 className="kp-roster-title">
-            <span className="kp-roster-title-text" title=${`Keepers (${items.length})`}>
-              Keepers (<span className="tnum">${items.length}</span>)
+            <span className="kp-roster-title-text" title=${props.roster.kind === 'value' ? `Keepers (${items.length})` : undefined}>
+              Keepers${props.roster.kind === 'value' && html` <span className="tnum">(${items.length})</span>`}
             </span>
             ${lateHint !== null && html`
               <span className="kp-roster-late" title=${lateHint}>
@@ -262,9 +263,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
         </div>
       </div>
 
-      ${props.roster.kind === 'value' && props.roster.refreshError && html`
-        <div className="kp-notice" role="status">마지막 목록 · 갱신 실패: ${props.roster.refreshError.message}</div>
-      `}
+      ${props.readNotice}
       ${identityFailure !== null && html`
         <div className="kp-notice kp-identity-unread" role="status" data-testid="keeper-identity-unread">
           <span>
@@ -291,11 +290,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
           <${RefreshButton} label="다시 읽기" onRefresh=${() => loadKeeperAddonSubscriptions('manual')} />
         </div>
       `}
-      ${props.roster.kind === 'loading'
-        ? html`<div className="kp-empty">로스터 불러오는 중…</div>`
-        : props.roster.kind === 'failed'
-          ? html`<div className="ap-error" role="alert">${props.roster.error.message}</div>`
-          : html`
+      ${props.roster.kind === 'value' && html`
               <${VirtualList}
                 className="kp-roster-list"
                 items=${visible}

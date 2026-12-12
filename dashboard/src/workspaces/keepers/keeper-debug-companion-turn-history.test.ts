@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { html } from '../../lib/html'
 import { fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -86,8 +88,8 @@ const emptyTurnRecords = () => ({
   latest_ts_unix: null,
   latest_ts_iso: null,
   latest_age_s: null,
-  health: 'ok',
-  stale_reason: null,
+  health: 'empty',
+  stale_reason: 'no_entries',
   memory_os: {
     keeper: 'albini',
     snapshot_store: '.masc/keepers/albini.memory-current.json',
@@ -145,6 +147,65 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
 
     await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #8'))
     await waitFor(() => expect(view.getByTestId('companion-provider-summary').textContent).toContain('claude-turn-8'))
+    view.unmount()
+  })
+
+  it('keeps the cache bar on the captured turn when the recent window differs or fails', async () => {
+    const base = JSON.parse(readFileSync(
+      resolve(__dirname, '../../api/fixtures/turn-record-writer.jsonl'), 'utf8',
+    ).split('\n')[0]!) as Record<string, unknown>
+    const row = (turn: number, read: number) => ({
+      diff_vs_prev: null,
+      record: {
+        ...base, keeper: 'albini', trace_id: 'trace-cmp', turn_ref: `trace-cmp#${turn}`,
+        absolute_turn: turn, ts: 1_800_000_000 + turn,
+        usage_scope: 'per_request', input_provenance: 'measured_request',
+        input_tokens: 100, output_tokens: 5, cache_read_input_tokens: read, cache_creation_input_tokens: 0,
+      },
+    })
+    const recent = row(10, 80)
+    const lookups: string[] = []
+    let windowFailed = false
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      const captured = windowFailed ? 11 : 9
+      if (url.pathname.endsWith('/prompt-captures')) return jsonResponse(makeIndex([captured]))
+      if (url.pathname.endsWith('/prompt-capture')) return jsonResponse(makeCapture(captured, 'context'))
+      if (url.pathname.endsWith('/provider-input')) return jsonResponse(makeProviderManifest(captured))
+      if (url.pathname.endsWith('/turn-records')) {
+        const ref = url.searchParams.get('turn_ref')
+        if (ref) {
+          lookups.push(ref)
+          return ref === 'trace-cmp#9' ? jsonResponse({
+            keeper: 'albini', turn_ref: ref, source: 'turn_record',
+            count: 1, skipped_rows: 0, entries: [row(9, 35)],
+          }) : jsonResponse({ error: { message: 'absent' } }, 404)
+        }
+        if (windowFailed) return jsonResponse({ error: { message: 'unavailable' } }, 503)
+        return jsonResponse({
+          ...emptyTurnRecords(), count: 1, health: 'ok', stale_reason: null,
+          latest_ts_unix: recent.record.ts, latest_age_s: 5,
+          latest_ts_iso: new Date(recent.record.ts * 1000).toISOString().replace('.000Z', 'Z'),
+          entries: [recent],
+        })
+      }
+      return jsonResponse({ entries: [], turns: [] })
+    }) as typeof fetch
+    const view = render(html`<${KeeperDebugCompanion} keeperName="albini" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(view.getByRole('tab', { name: 'Context' }))
+    await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #9'))
+    expect(view.container.textContent).not.toContain('Hit 80%')
+    await view.findByText('Hit 35%')
+    expect(lookups).toEqual(['trace-cmp#9'])
+
+    fireEvent.click(view.getByRole('tab', { name: 'Trace' }))
+    windowFailed = true
+    fireEvent.click(view.getByRole('tab', { name: 'Context' }))
+    await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #11'))
+    await view.findByText('Hit 미상')
+    expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#11'])
+    expect(view.container.textContent).not.toContain('Hit 35%')
+    expect(view.container.textContent).not.toContain('Hit 80%')
     view.unmount()
   })
 

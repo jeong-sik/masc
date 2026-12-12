@@ -87,8 +87,14 @@ val dashboard_runtime_probe_http_json :
       window: the loop is probing, or this forced read woke it), or
       [warming_up] (no probe has landed since the server started). *)
 
+val dashboard_runtime_probe_view :
+  ?force:bool -> unit -> Runtime_probe_view.envelope
+(** The value {!dashboard_runtime_probe_http_json} writes as JSON: the probe
+    loop's latest probe and how this read stands against it. [?force] is the
+    same as there. *)
+
 val dashboard_runtime_probe_failure_envelope_of_exn :
-  exn -> Yojson.Safe.t
+  exn -> Runtime_probe_view.probe
 (** Pure builder for the failure envelope persisted to the cache when a
     probe raises ([probe_ok=false], status [unreachable], the
     exception message in [errors]). Exposed so the failure-visibility contract
@@ -102,8 +108,8 @@ val start_dashboard_runtime_probe_loop : sw:Eio.Switch.t -> clock:_ Eio.Time.clo
     last probe, the times it was checked aside. A probe that raises keeps
     {!dashboard_runtime_probe_failure_envelope_of_exn} as the value. *)
 
-val dashboard_runtime_probe_payload_json_of_runtimes :
-  ?default_id:string -> Runtime_instance.t list -> Yojson.Safe.t
+val dashboard_runtime_probe_of_runtimes :
+  ?default_id:string -> Runtime_instance.t list -> Runtime_probe_view.probe
 (** Pure reachability-probe projection over an explicit [Runtime_instance.t list].
     Exactly one metadata request is made per provider; its observation is
     projected onto each model/runtime row so callers keep the runtime-shaped
@@ -119,6 +125,11 @@ val dashboard_runtime_probe_payload_json_of_runtimes :
     exposed directly (rather than via a [_for_tests] alias) so tests can drive
     it with synthetic runtimes. HTTP execution is supplied by the production
     GET path or, in tests, {!set_dashboard_runtime_provider_http_get_for_tests}. *)
+
+val dashboard_runtime_probe_payload_json_of_runtimes :
+  ?default_id:string -> Runtime_instance.t list -> Yojson.Safe.t
+(** {!dashboard_runtime_probe_of_runtimes} written as the [probe] JSON the
+    dashboard reads. *)
 
 val gate_hitl_json : unit -> Yojson.Safe.t
 (** Returns the always-available, nonblocking human-decision handler state
@@ -180,7 +191,7 @@ val dashboard_tools_http_json :
 (** {1 Runtime-probe test seams} *)
 
 val set_dashboard_runtime_probe_runner_for_tests :
-  (unit -> Yojson.Safe.t) -> unit
+  (unit -> Runtime_probe_view.probe) -> unit
 (** Installs a synthetic runner that supplies a
     deterministic probe payload.  Test-only seam — the
     production runner forks a sub-process. *)
@@ -212,7 +223,7 @@ val clear_dashboard_runtime_probe_cache_for_tests :
     fresh state machine. *)
 
 val set_dashboard_runtime_probe_cache_for_tests :
-  probe:Yojson.Safe.t -> age_sec:float -> unit -> unit
+  probe:Runtime_probe_view.probe -> age_sec:float -> unit -> unit
 (** Seeds the runtime-probe cache with [probe], aged [age_sec] seconds. Drives
     the fresh ([age_sec] < TTL, non-force) / recent ([age_sec] < force window,
     force=1) / stale (older than both) branches of

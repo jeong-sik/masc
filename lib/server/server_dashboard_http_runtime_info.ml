@@ -6,7 +6,7 @@ open Server_dashboard_runtime_declaration_projection
 
 let take = Server_dashboard_http_runtime_info_json.take
 type dashboard_runtime_probe_cache_entry =
-  { probe : Yojson.Safe.t
+  { probe : Runtime_probe_view.probe
   ; refreshed_at : float
   }
 
@@ -35,13 +35,13 @@ let dashboard_runtime_probe_force_min_refresh_sec = 10.0
    self-heals, but the <500ms margin is evidenced for the local path only. *)
 let dashboard_runtime_probe_timeout_sec = 5
 (* Concurrency cap for the parallel runtime-probe fan-out
-   ([dashboard_runtime_probe_payload_json_of_runtimes]). The configured runtime
+   ([dashboard_runtime_probe_of_runtimes]). The configured runtime
    fleet is small (a handful of providers), so this is a safety bound against
    unbounded fork rather than a tuned throughput knob; it mirrors
    [Dashboard_execution.dashboard_enrich_max_fibers] (8). *)
 let dashboard_runtime_probe_max_fibers = 8
 
-let dashboard_runtime_probe_runner_hook : (unit -> Yojson.Safe.t) option Atomic.t =
+let dashboard_runtime_probe_runner_hook : (unit -> Runtime_probe_view.probe) option Atomic.t =
   Atomic.make None
 ;;
 
@@ -668,15 +668,6 @@ let runtime_diagnostics_json () =
   `List diagnostics, count "external_signal", count "agent_state"
 ;;
 
-type dashboard_runtime_provider_probe =
-  { runtime_id : string
-  ; json : Yojson.Safe.t
-  ; status : string
-  ; reachable : bool option
-  ; skipped : bool
-  }
-
-
 let dashboard_runtime_probe_timeout_sec_float =
   Float.of_int dashboard_runtime_probe_timeout_sec
 ;;
@@ -830,16 +821,19 @@ let dashboard_runtime_model_count_of_body ~(api_format : Runtime_schema.api_form
   | Yojson.Json_error _ -> None
 ;;
 
-let dashboard_runtime_status_of_http_status = function
-  | Some code when code >= 200 && code < 300 -> "reachable"
-  | Some 401 | Some 403 -> "auth_failed"
-  | Some 404 -> "endpoint_not_found"
-  | Some code when code >= 500 -> "server_error"
-  | Some _ -> "http_error"
-  | None -> "unknown_http_status"
+let dashboard_runtime_status_of_http_status code : Runtime_probe_view.provider_status =
+  if code >= 200 && code < 300
+  then Reachable
+  else if code = 401 || code = 403
+  then Auth_failed
+  else if code = 404
+  then Endpoint_not_found
+  else if code >= 500
+  then Server_error
+  else Http_error
 ;;
 
-let dashboard_runtime_provider_probe_json
+let dashboard_runtime_provider_probe
     ?(http_get = dashboard_runtime_probe_http_get)
     (rt : Runtime_instance.t)
   =
@@ -851,72 +845,41 @@ let dashboard_runtime_provider_probe_json
     | Runtime_schema.Http url -> Some (dashboard_runtime_url_for_json url)
     | Runtime_schema.Cli _ -> None
   in
-  let base_fields
-        ?probe_url
-        ?http_status
-        ?latency_ms
-        ?model_count
-        ?content_type
-        ?downloaded_bytes
-        ?error
-        ~auth_present
-        ~status
-        ~reachable
-        ()
-    =
-    [ "runtime_id", `String rt.id
-    ; "provider_id", `String rt.provider.id
-    ; "provider_display_name", `String rt.provider.display_name
-    ; "model_id", `String rt.model.id
-    ; "model_api_name", `String rt.model.api_name
-    ; "protocol", `String rt.provider.protocol
-    ; "runtime_kind", `String runtime_kind
-    ; "transport", `String (match rt.provider.transport with Runtime_schema.Http _ -> "http" | Runtime_schema.Cli _ -> "cli")
-    ; "auth_kind", `String auth_kind
-    ; "credential_required", `Bool credential_required
-    ; "auth_present", `Bool auth_present
-    ; "status", `String status
-    ; "reachable", (match reachable with Some value -> `Bool value | None -> `Null)
-    ; "http_status", Json_util.int_opt_to_json http_status
-    ; "latency_ms", Json_util.float_opt_to_json latency_ms
-    ; "model_count", Json_util.int_opt_to_json model_count
-    ; "content_type", Json_util.string_opt_to_json content_type
-    ; "downloaded_bytes", Json_util.int_opt_to_json downloaded_bytes
-    ; "endpoint_url", Json_util.string_opt_to_json endpoint_url
-    ; "probe_url", Json_util.string_opt_to_json probe_url
-    ; "error", Json_util.string_opt_to_json error
-    ; "checked_at", `String (Masc_domain.now_iso ())
-    ]
-  in
   let make ?probe_url ?http_status ?latency_ms ?model_count ?content_type
-      ?downloaded_bytes ?error ~auth_present ~status ~reachable ~skipped () =
-    { json =
-        `Assoc
-          (base_fields
-             ?probe_url
-             ?http_status
-             ?latency_ms
-             ?model_count
-             ?content_type
-             ?downloaded_bytes
-             ?error
-             ~auth_present
-             ~status
-             ~reachable
-             ())
-    ; runtime_id = rt.id
+      ?downloaded_bytes ?error ~auth_present ~status ()
+    : Runtime_probe_view.provider
+    =
+    { runtime_id = rt.id
+    ; provider_id = rt.provider.id
+    ; provider_display_name = rt.provider.display_name
+    ; model_id = rt.model.id
+    ; model_api_name = rt.model.api_name
+    ; protocol = rt.provider.protocol
+    ; runtime_kind
+    ; transport =
+        (match rt.provider.transport with
+         | Runtime_schema.Http _ -> Http
+         | Runtime_schema.Cli _ -> Cli)
+    ; auth_kind
+    ; credential_required
+    ; auth_present
     ; status
-    ; reachable
-    ; skipped
+    ; http_status
+    ; latency_ms
+    ; model_count
+    ; content_type
+    ; downloaded_bytes
+    ; endpoint_url
+    ; probe_url
+    ; error
+    ; checked_at = Masc_domain.now_iso ()
     }
   in
   match rt.provider.transport with
   | Runtime_schema.Cli _ ->
     make
       ~auth_present:false
-      ~status:"skipped_cli"
-      ~reachable:None
-      ~skipped:true
+      ~status:Runtime_probe_view.Skipped_cli
       ~error:"CLI runtimes do not expose an HTTP reachability endpoint"
       ()
   | Runtime_schema.Http endpoint_url ->
@@ -930,17 +893,13 @@ let dashboard_runtime_provider_probe_json
      | Runtime_execution.Agent_core _, Probe_requires_cli_transport ->
       make
         ~auth_present:false
-        ~status:"invalid_execution_transport"
-        ~reachable:(Some false)
-        ~skipped:false
+        ~status:Runtime_probe_view.Invalid_execution_transport
         ~error:"official-client runtimes must use the CLI transport"
         ()
      | Runtime_execution.Agent_core _, Probe_native_auth ->
       make
         ~auth_present:false
-        ~status:"skipped_native_auth"
-        ~reachable:None
-        ~skipped:true
+        ~status:Runtime_probe_view.Skipped_native_auth
         ~error:
           "Vertex Gemini authenticates with Google Application Default Credentials; \
            this probe holds no such credential and does not test reachability"
@@ -952,9 +911,7 @@ let dashboard_runtime_provider_probe_json
         make
           ~probe_url:probe_url_json
           ~auth_present:false
-          ~status:"invalid_endpoint"
-          ~reachable:(Some false)
-          ~skipped:false
+          ~status:Runtime_probe_view.Invalid_endpoint
           ~error:"runtime endpoint is not an absolute http(s) URL"
           ()
       else (
@@ -966,9 +923,7 @@ let dashboard_runtime_provider_probe_json
         make
           ~probe_url:probe_url_json
           ~auth_present:false
-          ~status:"refused"
-          ~reachable:None
-          ~skipped:true
+          ~status:Runtime_probe_view.Refused
           ~error:(Runtime_account_access.refusal_to_string refusal)
           ()
       | Ok provider_config ->
@@ -979,9 +934,7 @@ let dashboard_runtime_provider_probe_json
         make
           ~probe_url:probe_url_json
           ~auth_present:false
-          ~status:"missing_auth"
-          ~reachable:(Some false)
-          ~skipped:false
+          ~status:Runtime_probe_view.Missing_auth
           ~error
           ()
       | Ok (auth_present, headers) ->
@@ -992,10 +945,9 @@ let dashboard_runtime_provider_probe_json
          with
          | Ok (http_status, response_headers, body) ->
            let latency_ms = (Time_compat.now () -. started_at) *. 1000.0 in
-           let status = dashboard_runtime_status_of_http_status (Some http_status) in
-           let reachable = http_status >= 200 && http_status < 300 in
+           let status = dashboard_runtime_status_of_http_status http_status in
            let model_count =
-             if reachable
+             if status = Runtime_probe_view.Reachable
              then dashboard_runtime_model_count_of_body ~api_format:rt.provider.api_format body
              else None
            in
@@ -1008,8 +960,6 @@ let dashboard_runtime_provider_probe_json
              ?downloaded_bytes:(Some (String.length body))
              ~auth_present
              ~status
-             ~reachable:(Some reachable)
-             ~skipped:false
              ()
          | Error error ->
            let latency_ms = (Time_compat.now () -. started_at) *. 1000.0 in
@@ -1017,9 +967,7 @@ let dashboard_runtime_provider_probe_json
              ~probe_url:probe_url_json
              ~latency_ms
              ~auth_present
-             ~status:"network_error"
-             ~reachable:(Some false)
-             ~skipped:false
+             ~status:Runtime_probe_view.Network_error
              ~error
              ()))
     end
@@ -1040,25 +988,18 @@ let dashboard_runtime_probe_representatives runtimes =
   List.rev representatives_rev
 ;;
 
-let dashboard_runtime_project_provider_probe (runtime : Runtime_instance.t) probe =
-  let json =
-    match probe.json with
-    | `Assoc fields ->
-      `Assoc
-        (List.map
-           (function
-             | "runtime_id", _ -> "runtime_id", `String runtime.id
-             | "model_id", _ -> "model_id", `String runtime.model.id
-             | "model_api_name", _ ->
-               "model_api_name", `String runtime.model.api_name
-             | field -> field)
-           fields)
-    | json -> json
-  in
-  { probe with json; runtime_id = runtime.id }
+let dashboard_runtime_project_provider_probe
+      (runtime : Runtime_instance.t)
+      (probe : Runtime_probe_view.provider)
+  =
+  { probe with
+    runtime_id = runtime.id
+  ; model_id = runtime.model.id
+  ; model_api_name = runtime.model.api_name
+  }
 ;;
 
-let dashboard_runtime_probe_payload_json_of_runtimes ?default_id runtimes =
+let dashboard_runtime_probe_of_runtimes ?default_id runtimes : Runtime_probe_view.probe =
   (* Probe one representative per provider concurrently when a server switch
      is reachable (the
      production background-refresh fiber / boot warm, or a switch-bearing
@@ -1081,7 +1022,7 @@ let dashboard_runtime_probe_payload_json_of_runtimes ?default_id runtimes =
      byte-identical to the sequential branch; (b) runs the bodies on its OWN
      internal switch and re-raises any non-[Cancelled] exception at THIS call
      site, NOT on the ambient (server root) switch. That distinction matters
-     because the probe body is NOT total: [dashboard_runtime_provider_probe_json]
+     because the probe body is NOT total: [dashboard_runtime_provider_probe]
      reaches [Masc_http_client]'s pool init ([Pool.create] / [register_pool]),
      which can raise [Invalid_argument] / [Eio.Mutex.Poisoned]. A bare
      [Eio.Fiber.fork ~sw] onto the root switch would let such a raise call
@@ -1097,11 +1038,11 @@ let dashboard_runtime_probe_payload_json_of_runtimes ?default_id runtimes =
   let representatives = dashboard_runtime_probe_representatives runtimes in
   let provider_probes =
     match Eio_context.get_switch_opt () with
-    | None -> List.map dashboard_runtime_provider_probe_json representatives
+    | None -> List.map dashboard_runtime_provider_probe representatives
     | Some _sw ->
       Eio.Fiber.List.map
         ~max_fibers:dashboard_runtime_probe_max_fibers
-        dashboard_runtime_provider_probe_json
+        dashboard_runtime_provider_probe
         representatives
   in
   let probes_by_provider =
@@ -1117,63 +1058,15 @@ let dashboard_runtime_probe_payload_json_of_runtimes ?default_id runtimes =
          dashboard_runtime_project_provider_probe runtime probe)
       runtimes
   in
-  let count pred = probes |> List.filter pred |> List.length in
-  let skipped = count (fun p -> p.skipped) in
-  let reachable = count (fun p -> Option.equal Bool.equal p.reachable (Some true)) in
-  let failed = count (fun p -> Option.equal Bool.equal p.reachable (Some false)) in
-  let probed = List.length probes - skipped in
-  (* Published on the shared vocabulary. Spelled as this function's own words,
-     three of the four rungs — [reachable], [no_http_runtimes], [unreachable] —
-     were absent from it and arrived at readers as [Unknown], which ranks the
-     same as [Degraded]: every probe failing read no worse than some failing,
-     and a workspace with nothing to probe read as troubled (#27560). *)
-  let status : Health_status.t =
-    if failed = 0 && probed > 0
-    then Health_status.Ok
-    else if failed = 0
-    then Health_status.Idle
-    else if reachable > 0
-    then Health_status.Degraded
-    else Health_status.Unavailable
-  in
-  let errors =
+  Runtime_probe_view.probe_of_providers
+    ~source:runtime_inventory_source
+    ~checked_at:(Masc_domain.now_iso ())
+    ~default_runtime_id:default_id
     probes
-    |> List.filter_map (fun probe ->
-      match probe.reachable with
-      | Some false ->
-        Some (Printf.sprintf "%s: %s" probe.runtime_id probe.status)
-      | _ -> None)
-  in
-  `Assoc
-    [ "source", `String runtime_inventory_source
-    ; "status", `String (Health_status.to_string status)
-    ; "probe_ok", `Bool (failed = 0)
-    ; "checked_at", `String (Masc_domain.now_iso ())
-    ; ( "summary"
-      , `Assoc
-          [ "runtimes", `Int (List.length runtimes)
-          ; "probed", `Int probed
-          ; "reachable", `Int reachable
-          ; "failed", `Int failed
-          ; "skipped", `Int skipped
-          ; "default_runtime_id", Json_util.string_opt_to_json default_id
-          ] )
-    ; "providers", `List (List.map (fun p -> p.json) probes)
-    ; "errors", Json_util.json_string_list errors
-    ; ( "observations"
-      , Json_util.json_string_list
-          [ Printf.sprintf
-              "runtime.toml provider reachability: %d reachable, %d failed, %d skipped"
-              reachable
-              failed
-              skipped
-          ] )
-    ; "limitations"
-      , Json_util.json_string_list
-          [ "Probe checks provider metadata endpoints only; it does not send a completion request."
-          ; "CLI runtimes are listed but not executed by the dashboard probe."
-          ]
-    ]
+;;
+
+let dashboard_runtime_probe_payload_json_of_runtimes ?default_id runtimes =
+  Runtime_probe_view.probe_to_json (dashboard_runtime_probe_of_runtimes ?default_id runtimes)
 ;;
 
 let run_dashboard_runtime_probe () =
@@ -1184,34 +1077,22 @@ let run_dashboard_runtime_probe () =
     let default_id =
       Runtime.get_default_runtime () |> Option.map (fun (rt : Runtime_instance.t) -> rt.id)
     in
-    dashboard_runtime_probe_payload_json_of_runtimes ?default_id runtimes
+    dashboard_runtime_probe_of_runtimes ?default_id runtimes
 ;;
 
 let dashboard_runtime_probe_degraded_envelope
       ~status ~error ~observation ~limitation () =
-  (* Degraded probe envelope shared by the warming-up (cold start, no prior
-     cache value) and unreachable paths. Keeps [probe_ok] false and every
-     summary count zero so the dashboard surfaces a clear "no data yet" state
-     rather than stalling the HTTP response. *)
-  `Assoc
-    [ "source", `String runtime_inventory_source
-    ; "status", `String status
-    ; "probe_ok", `Bool false
-    ; "checked_at", `String (Masc_domain.now_iso ())
-    ; ( "summary"
-      , `Assoc
-          [ "runtimes", `Int 0
-          ; "probed", `Int 0
-          ; "reachable", `Int 0
-          ; "failed", `Int 0
-          ; "skipped", `Int 0
-          ; "default_runtime_id", `Null
-          ] )
-    ; "providers", `List []
-    ; "errors", `List [ `String error ]
-    ; "observations", `List [ `String observation ]
-    ; "limitations", `List [ `String limitation ]
-    ]
+  (* Degraded probe shared by the warming-up (cold start, no prior cache value)
+     and unreachable paths. Keeps [probe_ok] false and every summary count
+     zero so the dashboard surfaces a clear "no data yet" state rather than
+     stalling the HTTP response. *)
+  Runtime_probe_view.degraded_probe
+    ~source:runtime_inventory_source
+    ~checked_at:(Masc_domain.now_iso ())
+    ~status
+    ~error
+    ~observation
+    ~limitation
 ;;
 
 let dashboard_runtime_probe_failure_envelope_of_exn (exn : exn) =
@@ -1221,7 +1102,7 @@ let dashboard_runtime_probe_failure_envelope_of_exn (exn : exn) =
      array. Pure function so the envelope shape is unit-testable independent
      of the cache. *)
   dashboard_runtime_probe_degraded_envelope
-    ~status:"unreachable"
+    ~status:Runtime_probe_view.Unreachable
     ~error:(Printexc.to_string exn)
     ~observation:
       "The runtime probe failed; the value below is that failure, kept until \
@@ -1281,22 +1162,10 @@ let probe_dashboard_runtimes () =
   Atomic.set dashboard_runtime_probe_cache (Some { probe; refreshed_at = Time_compat.now () })
 ;;
 
-let rec without_check_times = function
-  | `Assoc fields ->
-    `Assoc
-      (List.filter_map
-         (fun (key, value) ->
-            if String.equal key "checked_at" then None else Some (key, without_check_times value))
-         fields)
-  | `List items -> `List (List.map without_check_times items)
-  | other -> other
-;;
-
 let dashboard_runtime_probe_moved ~previous ~current =
   match previous with
   | None -> true
-  | Some previous ->
-    not (Yojson.Safe.equal (without_check_times previous) (without_check_times current))
+  | Some previous -> not (Runtime_probe_view.equal_ignoring_check_times previous current)
 ;;
 
 let start_dashboard_runtime_probe_loop ~sw ~clock =
@@ -1327,29 +1196,8 @@ let start_dashboard_runtime_probe_loop ~sw ~clock =
 
 (* Tells a reader how the value it got stands against the probe loop, so a
    force=1 caller (the dashboard "Live probe" button) can tell "this is the
-   value" from "a probe is on its way; [runtime_probe] announces it". Closed
-   sum so adding a freshness branch forces an exhaustive update of the
-   serializer. *)
-type dashboard_runtime_probe_refresh_state =
-  | Refresh_fresh (* A value younger than the TTL (non-force). *)
-  | Refresh_recent
-  (* force=1 within [dashboard_runtime_probe_force_min_refresh_sec]: the recent
-     value is served and no probe is asked for (force rate limit). *)
-  | Refresh_served_stale
-  (* A value older than the window: the loop is probing, or this forced read
-     woke it. *)
-  | Refresh_warming_up
-(* No probe has landed since the server started; the loop's first one is on
-   its way. *)
-
-let dashboard_runtime_probe_refresh_state_to_string = function
-  | Refresh_fresh -> "fresh"
-  | Refresh_recent -> "recent"
-  | Refresh_served_stale -> "served_stale"
-  | Refresh_warming_up -> "warming_up"
-;;
-
-let dashboard_runtime_probe_http_json ?(force = false) () =
+   value" from "a probe is on its way; [runtime_probe] announces it". *)
+let dashboard_runtime_probe_view ?(force = false) () : Runtime_probe_view.envelope =
   let now = Time_compat.now () in
   let probe, cache_hit, refreshed_at, refresh_state =
     match
@@ -1358,41 +1206,43 @@ let dashboard_runtime_probe_http_json ?(force = false) () =
       else dashboard_runtime_probe_fresh_value ~now
     with
     | Some (cached, cached_at) ->
-      cached, true, cached_at, (if force then Refresh_recent else Refresh_fresh)
+      ( cached
+      , true
+      , cached_at
+      , if force then Runtime_probe_view.Refresh_recent else Runtime_probe_view.Refresh_fresh )
     | None ->
       if force then request_dashboard_runtime_probe ();
       (match dashboard_runtime_probe_cached_value () with
-       | Some (stale, stale_at) -> stale, false, stale_at, Refresh_served_stale
+       | Some (stale, stale_at) ->
+         stale, false, stale_at, Runtime_probe_view.Refresh_served_stale
        | None ->
          ( dashboard_runtime_probe_degraded_envelope
-             ~status:"warming_up"
+             ~status:Runtime_probe_view.Warming_up
              ~error:"background probe in progress"
              ~observation:
                "The server's first runtime probe since it started has not \
                 finished; runtime_probe is announced when it does."
              ~limitation:
                "No probe value exists before the first probe finishes."
-             (),
-           false,
-           0.0,
-           Refresh_warming_up ))
+             ()
+         , false
+         , 0.0
+         , Runtime_probe_view.Refresh_warming_up ))
   in
   let response_now = Time_compat.now () in
-  let refreshed_at_json, cache_age_json =
-    if refreshed_at > 0.0
-    then `Float refreshed_at, `Float (max 0.0 (response_now -. refreshed_at))
-    else `Null, `Null
-  in
-  `Assoc
-    [ "generated_at", `String (Masc_domain.now_iso ())
-    ; "refreshed_at_unix", refreshed_at_json
-    ; "cache_ttl_sec", `Float dashboard_runtime_probe_cache_ttl_sec
-    ; "cache_age_sec", cache_age_json
-    ; "cache_hit", `Bool cache_hit
-    ; ( "refresh_state"
-      , `String (dashboard_runtime_probe_refresh_state_to_string refresh_state) )
-    ; "probe", probe
-    ]
+  { generated_at = Masc_domain.now_iso ()
+  ; refreshed_at_unix = (if refreshed_at > 0.0 then Some refreshed_at else None)
+  ; cache_ttl_sec = dashboard_runtime_probe_cache_ttl_sec
+  ; cache_age_sec =
+      (if refreshed_at > 0.0 then Some (max 0.0 (response_now -. refreshed_at)) else None)
+  ; cache_hit
+  ; refresh_state
+  ; probe
+  }
+;;
+
+let dashboard_runtime_probe_http_json ?force () =
+  Runtime_probe_view.to_json (dashboard_runtime_probe_view ?force ())
 ;;
 
 let runtime_endpoint_url_of_transport = function

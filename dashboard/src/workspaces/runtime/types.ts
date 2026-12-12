@@ -1264,7 +1264,7 @@ export function decodeKeeperEfficiencyPayload(raw: unknown): KeeperEfficiencyPay
 }
 
 // The server writes one of four refresh states
-// (dashboard_runtime_probe_refresh_state_to_string); any other word refuses
+// (Runtime_probe_view.refresh_state_to_string); any other word refuses
 // the read instead of showing as one of them.
 function decodeProbeRefreshState(rec: Record<string, unknown>, ctx: string): RuntimeProbePayload['refresh_state'] {
   const state = expectRequiredStringField(rec, 'refresh_state', ctx)

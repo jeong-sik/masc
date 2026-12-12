@@ -14,6 +14,7 @@ import { Marked } from 'marked'
 import { dedupeAttachments, type AttachmentRef } from '../../api/attachments'
 import type { KeeperChatTranscriptSlot } from '../../keeper-delivery-provenance'
 import { parseToolBlobMarker } from '../../lib/tool-blob-marker'
+import { ROUTE_LIMIT_LABEL } from './turn-context'
 import type { ChatToolBlock, ChatTranscriptEntry } from './types'
 
 export type ThinkingViewMode = 'hidden' | 'collapsed' | 'expanded'
@@ -1144,7 +1145,7 @@ export function formatWaitingSourceLabel(source: string): string {
     case 'operator_pending_confirm':
       return '운영자 확인'
     case 'runtime_quota_spent':
-      return '할당 소진'
+      return ROUTE_LIMIT_LABEL
     case 'read_error':
       return '조회 오류'
     case 'observation_unavailable':

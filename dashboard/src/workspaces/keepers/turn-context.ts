@@ -156,10 +156,11 @@ function waitingDiagnostics(
   }
   const errors = Number(sources.read_error ?? 0)
   const unavailable = Number(sources.observation_unavailable ?? 0)
+  const restricted = Number(sources.runtime_quota_spent ?? 0)
   // The schedule source also includes due and running jobs.
-  if (sum !== count || errors + unavailable > holding
+  if (sum !== count || errors + unavailable + restricted > holding
     || count - holding > Number(sources.schedule_waiting ?? 0)) return null
-  return { read_error: errors, observation_unavailable: unavailable }
+  return { read_error: errors, observation_unavailable: unavailable, runtime_quota_spent: restricted }
 }
 
 /** Server `keeper_turns_json`. `null` for a Keeper the read did not cover or
@@ -192,6 +193,9 @@ export function decodeWaitingSummary(raw: unknown): KeeperWaitingSummary | null 
   }
 }
 
+// The quota window can also cover a payment refusal. The row says which.
+export const ROUTE_LIMIT_LABEL = '경로 제한'
+
 // Only the server knows how many rows are future reservations. Older
 // responses carry no such split, and heads are examples, not individual rows.
 export function waitingBreakdown(summary: KeeperWaitingSummary, unit: '' | '건' = '') {
@@ -199,20 +203,25 @@ export function waitingBreakdown(summary: KeeperWaitingSummary, unit: '' | '건'
   const scheduled = summary.state_holding_count === undefined ? 0 : summary.count - holding
   const errors = summary.diagnostics?.read_error ?? 0
   const unavailable = summary.diagnostics?.observation_unavailable ?? 0
-  const pending = holding - errors - unavailable
+  const restricted = summary.diagnostics?.runtime_quota_spent ?? 0
+  const pending = holding - errors - unavailable - restricted
   const unread = !errors && summary.heads.some(head => head.source === 'read_error')
   const unobserved = !unavailable && summary.heads.some(head => head.source === 'observation_unavailable')
+  const limitHead = !restricted && summary.heads.some(head => head.source === 'runtime_quota_spent')
   const words: string[] = []
   if (errors || unread) words.push(errors ? `조회 오류 ${errors}${unit}` : '조회 오류')
   if (unavailable || unobserved) words.push(unavailable ? `관측 불가 ${unavailable}${unit}` : '관측 불가')
+  if (restricted || limitHead) words.push(restricted ? `${ROUTE_LIMIT_LABEL} ${restricted}${unit}` : ROUTE_LIMIT_LABEL)
   if (summary.diagnostics === null) {
     if (summary.count) words.push(`목록 ${summary.count}건`)
   } else {
-    if (pending > 0 && !unread && !unobserved) words.push(`대기 ${pending}${unit}`)
+    if (pending > 0 && !unread && !unobserved && !limitHead) words.push(`대기 ${pending}${unit}`)
     if (scheduled > 0) words.push(`예약 ${scheduled}${unit}`)
   }
   if (!words.length && summary.count) words.push(`목록 ${summary.count}건`)
-  const diagnostic = errors || unread ? 'read_error' : unavailable || unobserved ? 'observation_unavailable' : null
+  const diagnostic = errors || unread ? 'read_error'
+    : unavailable || unobserved ? 'observation_unavailable'
+      : restricted || limitHead ? 'runtime_quota_spent' : null
   return { holding, parts: words, diagnostic }
 }
 
@@ -259,8 +268,11 @@ export function waitingRowDetailLines(detail: unknown): readonly string[] {
       const runtime = nonBlank(candidate.runtime_id)
       if (runtime === null) continue
       const cause = nonBlank(candidate.cause)
+      const label = cause === 'payment_refused' ? '결제 거절'
+        : cause === 'provider_quota_refused' || cause === 'usage_read' ? '한도 소진' : cause
       const resets = nonBlank(candidate.resets_at)
-      lines.push([runtime, cause, resets === null ? '복귀 시각 미확인' : `복귀 ${resets}`]
+      const resetAt = resets === null ? NaN : Date.parse(resets)
+      lines.push([runtime, label, Number.isFinite(resetAt) ? `초기화 예정 ${new Date(resetAt).toLocaleString()}` : '초기화 시각 미확인']
         .filter((part) => part !== null)
         .join(' · '))
     }

@@ -135,6 +135,19 @@ describe('KeeperWaitingStrip', () => {
     expect(list.textContent).toContain('approval lookup failed')
   })
 
+  it('counts blocked runtimes separately from work and keeps their causes in the expanded group', () => {
+    const root = mount([
+      row('event_queue_pending', 'message', '새 메시지', 1),
+      row('schedule_waiting', 'due', '아침 예약', null, { due_at: 20_000 }),
+      row('runtime_quota_spent', 'quota', '모든 후보 결제 거절', null, { due_at: 50_000 }),
+    ])
+    const preview = root.querySelector('summary')!
+    expect(preview.textContent).toContain('경로 제한 1건')
+    expect(preview.textContent).toContain('대기 1건 · 예약 1건')
+    expect(preview.textContent).not.toContain('결제 거절')
+    expect(root.querySelector('[data-waiting-source="runtime_quota_spent"]')?.textContent).toContain('모든 후보 결제 거절')
+  })
+
   it('keeps unavailable observations out of the queue and exposes the explanation on demand', () => {
     const root = mount([row('observation_unavailable', 'operator_pending_confirm_observer', '초기화 중', null)])
     const preview = root.querySelector('summary')!

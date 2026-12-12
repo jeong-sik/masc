@@ -193,7 +193,11 @@ export interface KeeperWaitingSummary {
   /** Rows that hold Keeper state, excluding scheduled rows that are listed for reference. */
   readonly state_holding_count?: number
   /** Diagnostic rows hold state. Missing on old servers, null for inconsistent source counts. */
-  readonly diagnostics?: { readonly read_error: number; readonly observation_unavailable: number } | null
+  readonly diagnostics?: {
+    readonly read_error: number
+    readonly observation_unavailable: number
+    readonly runtime_quota_spent?: number
+  } | null
   /** The first head's `what`. */
   readonly primary_reason: string | null
   /** The earliest due time over all rows, never an action name. */

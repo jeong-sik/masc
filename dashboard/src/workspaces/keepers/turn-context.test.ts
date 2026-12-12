@@ -93,6 +93,28 @@ describe('keeper turn context', () => {
     expect(waitingCounts(inconsistent)).not.toMatch(/대기 [0-9]/)
   })
 
+  it('uses verified route counts and never infers a queue length from the examples', () => {
+    const raw = {
+      state: 'waiting', waiting_count: 7, state_holding_count: 3,
+      sources: { runtime_quota_spent: 1, event_queue_pending: 2, schedule_waiting: 4 },
+      waiting_heads: [head({ source: 'runtime_quota_spent' })],
+    }
+    const current = decodeWaitingSummary(raw)!
+    expect(waitingCounts(current)).toBe('경로 제한 1 · 대기 2 · 예약 4')
+    expect(waitingCounts({ ...current, heads: [] })).toBe(waitingCounts(current))
+    const legacy = decodeWaitingSummary({ ...raw, sources: undefined })!
+    expect(waitingCounts(legacy)).toBe('경로 제한 · 예약 4')
+    const inconsistent = decodeWaitingSummary({ ...raw, sources: { runtime_quota_spent: 4, schedule_waiting: 3 } })!
+    expect(waitingCounts(inconsistent)).toBe('경로 제한 · 목록 7건')
+    const blocked = decodeWaitingSummary({
+      state: 'waiting', waiting_count: 1, state_holding_count: 1,
+      sources: { runtime_quota_spent: 1 }, waiting_heads: [],
+    })!
+    expect(waitingCounts(blocked)).toBe('경로 제한 1')
+    expect(waitingRowDetailLines({ candidates: [{ runtime_id: 'route', cause: 'payment_refused', resets_at: null }] }))
+      .toEqual(['route · 결제 거절 · 초기화 시각 미확인'])
+  })
+
   it('keeps an older idle inventory accessible without guessing how many rows are scheduled', () => {
     const inventory = decodeWaitingSummary({ state: 'idle', waiting_count: 3, waiting_heads: [head()] })!
     expect(waitingCounts(inventory)).toBe('목록 3건')
@@ -114,8 +136,8 @@ describe('keeper turn context', () => {
         { runtime_id: 'claude_code_b', cause: 'five_hour', resets_at: null },
       ],
     })).toEqual([
-      'claude_code_a · seven_day · 복귀 2026-11-30T00:00:00Z',
-      'claude_code_b · five_hour · 복귀 시각 미확인',
+      `claude_code_a · seven_day · 초기화 예정 ${new Date('2026-11-30T00:00:00Z').toLocaleString()}`,
+      'claude_code_b · five_hour · 초기화 시각 미확인',
     ])
     expect(waitingRowDetailLines({ failure_stage: 'joining_lanes', failure_detail: 'lane 3 did not stop' }))
       .toEqual(['종료 막힘: joining_lanes · lane 3 did not stop'])

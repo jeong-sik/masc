@@ -829,7 +829,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     expect(formatWaitingSourceLabel('event_queue_pending')).toBe('이벤트 큐')
     expect(formatWaitingSourceLabel('hitl_pending')).toBe('승인 대기')
     expect(formatWaitingSourceLabel('chat_operation_queued')).toBe('대화 대기')
-    expect(formatWaitingSourceLabel('runtime_quota_spent')).toBe('할당 소진')
+    expect(formatWaitingSourceLabel('runtime_quota_spent')).toBe('경로 제한')
   })
 
   it('keeps a response with retained media visible alongside its tool calls', () => {

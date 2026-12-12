@@ -9,6 +9,7 @@
 
 import { html } from '../../lib/html'
 import { formatElapsedCompact, formatWaitingSourceLabel } from './chat-blocks'
+import { ROUTE_LIMIT_LABEL } from './turn-context'
 import type { KeeperWaitingInventoryData, KeeperWaitingRow } from './types'
 
 /** Member lines shown when a group is opened. The rest is counted. */
@@ -116,13 +117,14 @@ export function KeeperWaitingStrip(props: {
   // A schedule gets its "since" timestamp only when it becomes due.
   const scheduled = inventory.rows.filter(row =>
     row.source === 'schedule_waiting' && row.since === null && row.due_at !== null).length
-  const pending = inventory.rows.length - failed - unavailable - scheduled
+  const restricted = inventory.rows.filter(row => row.source === 'runtime_quota_spent').length
+  const pending = inventory.rows.length - failed - unavailable - scheduled - restricted
   const parts: string[] = []
   if (pending) parts.push(`대기 ${pending}건`)
   if (scheduled) parts.push(`예약 ${scheduled}건`)
-  const summary = unlisted ? `목록 ${total}건` : parts.join(' · ') || '대기 목록'
+  const summary = unlisted ? `목록 ${total}건` : parts.join(' · ')
   const previewGroups = groups.filter(group =>
-    group.source !== 'read_error' && group.source !== 'observation_unavailable')
+    group.source !== 'read_error' && group.source !== 'observation_unavailable' && group.source !== 'runtime_quota_spent')
   const preview = previewGroups
     .slice(0, 3)
     .map((group) => compactWaitingPreviewText(
@@ -132,9 +134,11 @@ export function KeeperWaitingStrip(props: {
   return html`
     <details className="kp-waiting-strip" data-testid="chat-waiting-strip">
       <summary className="kp-activity-group-summary">
-        <span className="kp-pill" data-tone=${pending ? 'warn' : 'idle'}>${summary}</span>
         ${failed > 0 && html`<span className="kp-pill" data-tone="bad">조회 오류 ${failed}건</span>`}
         ${unavailable > 0 && html`<span className="kp-pill" data-tone="bad">관측 불가 ${unavailable}건</span>`}
+        ${restricted > 0 && html`<span className="kp-pill" data-tone="warn">${ROUTE_LIMIT_LABEL} ${restricted}건</span>`}
+        ${summary && html`<span className="kp-pill" data-tone=${pending ? 'warn' : 'idle'}>${summary}</span>`}
+        ${total === 0 && html`<span className="kp-pill">대기 목록</span>`}
         ${inventory.oldest_age_seconds !== null && html`
           <span className="kp-pill" title="실제로 기다리는 항목 중 가장 오래된 것의 나이예요. 시각이 안 된 예약은 세지 않아요.">
             가장 오래 ${formatElapsedCompact(inventory.oldest_age_seconds)}

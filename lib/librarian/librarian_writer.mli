@@ -144,7 +144,10 @@ type 'answer asked =
       it. Whether the Keeper has another writer is the registry's to say. *)
 
 (** [Written] acknowledges a synced line and its snapshot. A synced line
-    with an unsuccessful snapshot write is [Recovery_required]. *)
+    with an unsuccessful snapshot write is [Recovery_required].
+    If the event raises before answering, the writer cannot determine
+    whether the append began. It reports [Recovery_required] with
+    [Append_unconfirmed] even if the exception preceded the append. *)
 val write
   :  t
   -> by:Librarian_effects.actor

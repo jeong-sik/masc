@@ -944,7 +944,7 @@ export function modelGroupLimits(windows: readonly ProviderUsageWindow[], nowSec
   for (const [position, w] of plan.entries()) {
     const group = w.model_group
     if (grouped && (!group || group.count !== count || w.observed_at !== grouped.observed_at)) {
-      return { exhausted: false, relevant }
+      return { exhausted: false, complete: false, relevant }
     }
     const index = group?.index ?? position
     covered.add(index)
@@ -957,7 +957,7 @@ export function modelGroupLimits(windows: readonly ProviderUsageWindow[], nowSec
       blocking.set(index, w)
     }
   }
-  if (covered.size !== count) return { exhausted: false, relevant }
+  if (covered.size !== count) return { exhausted: false, complete: false, relevant }
   const exhausted = blocking.size === count
   if (exhausted) {
     const limits = Array.from(blocking.values())
@@ -971,7 +971,7 @@ export function modelGroupLimits(windows: readonly ProviderUsageWindow[], nowSec
       if (!blocking.has(w.model_group?.index ?? position)) relevant.add(w)
     }
   }
-  return { exhausted, relevant }
+  return { exhausted, complete: true, relevant }
 }
 
 export function classifyQuotaScope(

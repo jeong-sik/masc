@@ -127,6 +127,20 @@ describe('provider pool grouping and human naming', () => {
     ] })
     expect(classifyQuotaScope(open, NOW).kind).toBe('subscription_zero')
     expect(row(open).effectiveRemainingPct).toBe(50)
+    expect(row(open).windows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ remainingPct: 1, blockedByGroup: true, isBottleneck: false }),
+      expect.objectContaining({ remainingPct: 50, blockedByGroup: false, isBottleneck: true }),
+    ]))
+    expect(row({ ...open, windows: [spare] }).windows[0])
+      .toMatchObject({ remainingPct: 50, blockedByGroup: false, isBottleneck: false })
+    const rateHeld = row({ ...open, standing: standingOf('deferred', 'rate', NOW + 60) })
+    expect(rateHeld).toMatchObject({
+      isUsable: false, effectiveRemainingPct: 0, soonestRecoveryAt: NOW + 60,
+      bottleneckLabel: null, bottleneckResetAt: null,
+    })
+    expect(rateHeld.windows).toContainEqual(
+      expect.objectContaining({ remainingPct: 50, isBottleneck: false, blockedByGroup: false }),
+    )
     expect(row({ ...open, windows: [weekly] }).effectiveRemainingPct).toBeNull()
     expect(classifyQuotaScope({ ...open, windows: [weekly, { ...short, model_group: null }] }, NOW).kind)
       .toBe('subscription_zero')
@@ -141,6 +155,11 @@ describe('provider pool grouping and human naming', () => {
       .toBe('exhausted_zero')
     expect(classifyQuotaScope({ ...open, windows: [legacy(weekly), legacy(spare)] }, NOW).kind)
       .toBe('subscription_zero')
+  })
+
+  it('distinguishes nearly full and nearly empty limits from exact endpoints', () => {
+    expect([0, 0.2, 0.8, 1, 99, 99.2, 99.8, 100].map(formatRemainingPct))
+      .toEqual(['0%', '<1%', '<1%', '1%', '99%', '>99%', '>99%', '100%'])
   })
 
   it('says a window length in words', () => {

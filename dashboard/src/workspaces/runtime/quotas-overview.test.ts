@@ -204,6 +204,59 @@ describe('Quotas overview tabs', () => {
     expect(onOpenAccount).toHaveBeenCalledWith('cc-1')
   })
 
+  it('distinguishes a nearly empty open group from unused quota in a blocked group', () => {
+    const runtimes = [runtimeRow('ag.model', 'ag', 'model'), runtimeRow('ag2.model', 'ag2', 'model')]
+    const limit = (index: number, label: string, used: number) => ({
+      limit_id: null, source: 'antigravity.usage', role: 'gates_model_calls',
+      model_group: { index, count: 2 },
+      utilization: { unit: 'fraction', value: used },
+      window: { kind: 'provider_label', label },
+      observed_at: NOW - 60, resets_at: NOW + HOUR,
+    } as const)
+    const open: ProviderUsageScope = {
+      scope: 'account:ag', scope_id: 'ag',
+      credential_source: { kind: 'official_client_home', client: 'antigravity', home: '/example' },
+      runtime_ids: ['ag.model'], credential_state: 'client_managed',
+      providers: [{ id: 'ag', display_name: 'Antigravity' }],
+      state: 'reported', standing: standingOf('verified'),
+      windows: [limit(0, 'Short', 1), limit(0, 'Weekly', 0.2), limit(1, 'Open', 0.998)],
+    }
+    const show = (scopes: ProviderUsageScope[]) => {
+      const data = enrichQuotaScopes({
+        scopes, runtimes, accountEmails: new Map(), lanes: [], assignments: [], history: null, nowUnix: NOW,
+      })
+      act(() => {
+        render(html`<${QuotasLimitsOverview}
+          resolved=${resolved(runtimes)} accounts=${{ kind: 'ready', data }}
+          metrics=${{ kind: 'loading' }} nowUnix=${NOW}
+          onInspect=${vi.fn()} onOpenAccount=${vi.fn()} />`, { container: host })
+      })
+    }
+    show([open])
+    const summary = host.querySelector('[data-testid="qo-limit-row"]')
+    expect(summary?.textContent).toContain('<1%')
+    expect(summary?.querySelector('.qo-wchip-dim')?.textContent).toContain('그룹 대기')
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="qo-limits-table-toggle"]')!.click())
+    const table = host.querySelector('table')?.textContent
+    expect(table).toContain('Open <1%')
+    expect(table).toContain('Weekly 80% (그룹 대기)')
+    expect(table).toContain('Short 0%')
+    show([{ ...open, standing: standingOf('deferred', 'rate', NOW + 60) }])
+    const held = host.querySelector('[data-testid="qo-limit-row"]')
+    expect(held?.querySelector('.qo-provider-gauge')?.textContent?.trim()).toBe('0% 남음')
+    expect(held?.querySelector('.qo-window-strip')?.textContent).toContain('<1%')
+    show([open, {
+      ...open, scope: 'account:ag2', scope_id: 'ag2',
+      credential_source: { kind: 'official_client_home', client: 'antigravity', home: '/example2' },
+      providers: [{ id: 'ag2', display_name: 'Antigravity' }], runtime_ids: ['ag2.model'],
+      windows: [limit(0, 'Short', 1), limit(1, 'Weekly', 1)],
+    }])
+    const empty = host.querySelector('[data-testid="qo-account-ag2"]')
+    expect(empty?.getAttribute('title')).toContain('0%')
+    expect(empty?.querySelector('.qo-acct-cell-fill')).toBeNull()
+    expect(host.querySelector('[data-testid="qo-account-ag"] .qo-acct-cell-fill')).toBeTruthy()
+  })
+
   it('surfaces explicit keeper-costs failure reason when switching capacity headline to daily turns', () => {
     const runtimes: RuntimeResolution[] = [runtimeRow('or.opus', 'openrouter', 'opus')]
     const scopes: ProviderUsageScope[] = [

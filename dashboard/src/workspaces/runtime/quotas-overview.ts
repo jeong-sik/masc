@@ -371,6 +371,11 @@ function ObservedTag(props: { readonly observed: RowObservation; readonly nowUni
   return html`<span style=${{ whiteSpace: 'nowrap' }} title=${title}>${`· ${text}`}</span>`
 }
 
+function windowAllowance(chip: Extract<AccountWindowChip, { kind: 'gating_pct' }>): string {
+  const remaining = formatRemainingPct(chip.remainingPct)
+  return chip.blockedByGroup ? `${remaining} (그룹 대기)` : remaining
+}
+
 function WindowChipView(props: {
   readonly chip: AccountWindowChip
   readonly accountUsable: boolean
@@ -379,19 +384,19 @@ function WindowChipView(props: {
   const { chip, accountUsable, nowUnix } = props
   switch (chip.kind) {
     case 'gating_pct': {
-      const pct = Math.round(chip.remainingPct)
-      const pctText = formatRemainingPct(chip.remainingPct)
-      // When the account is blocked by another spent window (e.g. 7d = 0%),
-      // dim non-spent shorter windows (e.g. 5h = 100%) so they never read as runnable.
-      const dimmed = !accountUsable && !chip.spent
+      const pctText = windowAllowance(chip)
+      const dimmed = chip.blockedByGroup || (!accountUsable && !chip.spent)
       const tone = dimmed ? 'qo-meter-idle' : meterToneClass(chip.remainingPct, !chip.spent)
       const resetHint = chip.resetsAt !== null ? ` · ${resetText(chip.resetsAt, nowUnix)}` : ''
-      const fullTitle = `${chip.label}: ${pctText} 남음${chip.resetsAt !== null ? ` (${formatLocalReleaseTime(chip.resetsAt, nowUnix) ?? resetText(chip.resetsAt, nowUnix)})` : ''}${dimmed ? ' · 다른 창 소진으로 대기 중' : ''}`
+      const reason = chip.blockedByGroup
+        ? ' · 같은 모델 그룹의 다른 한도 소진'
+        : dimmed ? ' · 계정 대기 중' : ''
+      const fullTitle = `${chip.label} ${formatRemainingPct(chip.remainingPct)} 남음${chip.resetsAt !== null ? ` (${formatLocalReleaseTime(chip.resetsAt, nowUnix) ?? resetText(chip.resetsAt, nowUnix)})` : ''}${reason}`
       return html`
         <span className=${`qo-wchip ${dimmed ? 'qo-wchip-dim' : ''} ${chip.spent ? 'qo-wchip-spent' : ''}`} title=${fullTitle}>
           <span className="qo-limit-window" title=${chip.label}>${chip.label}</span>
           <span className="qo-mini-meter" aria-hidden="true">
-            <span className=${`qo-meter-fill ${tone}`} style=${{ width: `${pct}%` }}></span>
+            <span className=${`qo-meter-fill ${tone}`} style=${{ width: `${chip.remainingPct}%` }}></span>
           </span>
           <span className="mono tnum"><span style=${{ whiteSpace: 'nowrap' }}>${pctText}${resetHint}</span>${' '}<${ObservedTag} observed=${{ at: chip.observedAt, lastBeforeReset: false }} nowUnix=${nowUnix} /></span>
         </span>
@@ -549,22 +554,23 @@ function MultiAccountPoolRow(props: {
         <div className="qo-provider-gauge qo-provider-gauge-cells">
           <div className="qo-acct-cells" role="group" aria-label=${`${pool.title} 계정별 가용 상태`}>
             ${pool.accounts.map((acc) => {
-              const fillPct = !acc.isUsable
+              // A fresh usage report can reach the view before the server
+              // updates standing. Only positive balances need a visible minimum.
+              const empty = !acc.isUsable || acc.effectiveRemainingPct === 0
+              const fillPct = empty
                 ? 0
                 : acc.effectiveRemainingPct !== null
-                  ? Math.max(MIN_VISIBLE_CELL_PCT, Math.round(acc.effectiveRemainingPct))
+                  ? Math.max(MIN_VISIBLE_CELL_PCT, acc.effectiveRemainingPct)
                   : 100
-              const cellCls = !acc.isUsable
-                ? 'qo-cell-err'
-                : acc.effectiveRemainingPct !== null
-                  ? meterToneClass(acc.effectiveRemainingPct, true)
-                  : 'qo-cell-info'
+              const cellCls = acc.effectiveRemainingPct !== null
+                ? meterToneClass(acc.effectiveRemainingPct, acc.isUsable)
+                : 'qo-cell-info'
               const tip = accountCellTooltip(acc, nowUnix)
               return html`
                 <button
                   type="button"
                   key=${acc.scopeId}
-                  className=${`qo-acct-cell ${!acc.isUsable ? 'qo-acct-cell-empty' : ''}`}
+                  className=${`qo-acct-cell ${empty ? 'qo-acct-cell-empty' : ''}`}
                   data-testid=${expanded ? `qo-cell-${acc.scopeId}` : `qo-account-${acc.scopeId}`}
                   title=${tip}
                   aria-label=${`${tip}, 상세 열기`}
@@ -680,7 +686,7 @@ function accountTableColumns(nowUnix: number): readonly DataTableColumn<FlatAcco
         r.account.windows
           .map((w) =>
             w.kind === 'gating_pct'
-              ? `${w.label} ${Math.round(w.remainingPct)}%`
+              ? `${w.label} ${windowAllowance(w)}`
               : `${w.label} ${w.text}`,
           )
           .join(' · ') || '—',

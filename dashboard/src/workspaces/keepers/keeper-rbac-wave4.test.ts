@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { html } from '../../lib/html'
-import { render, act } from '@testing-library/react'
+import { render, act, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
@@ -735,13 +735,10 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
         { container },
       )
     })
-    await vi.waitFor(() => {
-      expect(container.querySelector('input[aria-label="keeper.note"]')).not.toBeNull()
-    })
+    const draftInput = await within(container).findByRole('textbox', { name: 'keeper.note' }) as HTMLInputElement
     expect(schemaFetchCount).toBe(1)
     expect(providersFetchCount).toBe(1)
 
-    const draftInput = container.querySelector<HTMLInputElement>('input[aria-label="keeper.note"]')!
     const secretNameInput = container.querySelector<HTMLInputElement>('input[aria-label="시크릿 이름"]')!
     const secretValueInput = container.querySelector<HTMLInputElement>('input[aria-label="시크릿 값"]')!
     expect(secretNameInput).not.toBeNull()
@@ -773,7 +770,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
     })
     await flushUi()
 
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="keeper.note"]')?.value).toBe('unsaved-config-draft')
+    expect((within(container).getByRole('textbox', { name: 'keeper.note' }) as HTMLInputElement).value).toBe('unsaved-config-draft')
     expect(container.querySelector<HTMLInputElement>('input[aria-label="시크릿 이름"]')?.value).toBe('MY_SECRET_TOKEN')
     expect(container.querySelector<HTMLInputElement>('input[aria-label="시크릿 값"]')?.value).toBe('top-secret-unsaved')
     expect(dryRunBtn?.disabled).toBe(false)

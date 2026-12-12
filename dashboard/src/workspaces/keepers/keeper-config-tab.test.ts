@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { html } from '../../lib/html'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -145,7 +145,7 @@ const CONTEXT_AND_RUNTIME_SCHEMA = {
 
 // The patch reply lists every change it received as one diff line, so a diff
 // on screen names exactly the changes its request carried.
-function stubConfigApi(options: { readonly holdPatchReply?: boolean; readonly readSchema?: () => Response | Promise<Response> } = {}) {
+function stubConfigApi(options: { readonly holdPatchReply?: boolean; readonly patchStatus?: number; readonly readSchema?: () => Response | Promise<Response> } = {}) {
   const patchBodies: PatchBody[] = []
   const held: (() => void)[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -155,6 +155,7 @@ function stubConfigApi(options: { readonly holdPatchReply?: boolean; readonly re
       const body = JSON.parse(String(init?.body ?? '{}')) as PatchBody
       patchBodies.push(body)
       if (options.holdPatchReply) await new Promise<void>((release) => { held.push(release) })
+      if (options.patchStatus) return json({ error: { message: 'rejected preview' } }, options.patchStatus)
       const applied = body.dry_run === false
       return envelope({
         applied,
@@ -232,6 +233,13 @@ describe('KeeperConfigTab categories', () => {
     expect(first!.getAttribute('aria-controls')).toBe(view.getByRole('tabpanel').id)
     fireEvent.change(voiceSelect, { target: { value: 'true' } })
     first!.focus()
+    fireEvent.keyDown(first!, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(last)
+    expect(first!.tabIndex).toBe(-1)
+    expect(last!.tabIndex).toBe(0)
+    expect(first!.getAttribute('aria-selected')).toBe('true')
+    fireEvent.keyDown(last!, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(first)
     fireEvent.keyDown(first!, { key: 'ArrowRight' })
     expect(document.activeElement).toBe(last)
     fireEvent.click(last!)
@@ -244,6 +252,37 @@ describe('KeeperConfigTab categories', () => {
       { op: 'set_bool', table: 'keeper', key: voice.key, full_key: voice.full_key, value: true },
       { op: 'set_bool', table: 'keeper', key: stats.key, full_key: stats.full_key, value: false },
     ]))
+  })
+
+  it('links visible labels and errors to their controls and lets a user correct a draft across tabs', async () => {
+    const size = keeperField('max_context_override', 'integer', 8192)
+    const voice = keeperField('voice_always_allow', 'boolean', false)
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_RUNTIME_SCHEMA,
+      categories: [category('config', [size]), category('voice', [voice])],
+    }) })
+    const { view, contextInput, apply } = renderAlpha()
+    const form = within(view.getByRole('region', { name: 'Keeper 설정 (TOML)' }))
+    const input = await contextInput() as HTMLInputElement
+    expect(input.labels?.[0]?.control).toBe(input)
+    expect(view.getByRole('textbox', { name: /컨텍스트 크기.*keeper.max_context_override/ })).toBe(input)
+    fireEvent.input(input, { target: { value: '123x' } })
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    const description = input.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)!)
+    expect(description.some((node) => form.getByRole('alert').contains(node))).toBe(true)
+    expect(description.some((node) => node.closest('.kp-config-info'))).toBe(true)
+    fireEvent.click(view.getByRole('tab', { name: /voice/ }))
+    expect(view.queryByLabelText(size.full_key)).toBeNull()
+    apply()
+    expect(api.patchBodies).toHaveLength(0)
+    fireEvent.click(view.getByRole('button', { name: /컨텍스트 크기.*수정/ }))
+    const restored = await contextInput()
+    expect(document.activeElement).toBe(restored)
+    fireEvent.input(restored, { target: { value: '4096' } })
+    expect(restored.hasAttribute('aria-invalid')).toBe(false)
+    expect(form.queryByRole('alert')).toBeNull()
+    apply()
+    await waitFor(() => expect(api.patchBodies[0]?.changes).toMatchObject([{ full_key: size.full_key, value: 4096 }]))
   })
 
   it('falls back when the selected section empties and shows new fields even in previously empty categories', async () => {
@@ -319,6 +358,7 @@ describe('KeeperConfigTab categories', () => {
     const { view, contextInput, apply } = renderAlpha()
     const input = await contextInput()
     fireEvent.input(input, { target: { value: '8192' } })
+    view.getByRole('button', { name: '설정 적용' }).focus()
     apply()
     await waitFor(() => expect(api.patchBodies).toHaveLength(1))
     expect(input.matches(':disabled')).toBe(true)
@@ -329,6 +369,7 @@ describe('KeeperConfigTab categories', () => {
     answer(json({ error: { code: 'store_unavailable', message: 'offline' } }, 503))
     await waitFor(() => expect(view.container.querySelector('[data-revision]')).toBeNull())
     expect(view.getByText('적용 완료')).toBeTruthy()
+    expect(document.activeElement).toBe(within(view.getByRole('region', { name: 'Keeper 설정 (TOML)' })).getByRole('alert'))
     expect(view.queryByRole('button', { name: '설정 적용' })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: '스키마 새로고침' }))
     expect((await contextInput()).matches(':disabled')).toBe(false)
@@ -420,6 +461,51 @@ describe('KeeperConfigTab Diff preview', () => {
     expect(api.patchBodies).toHaveLength(2)
   })
 
+  it.each([false, true])('retires only a rejected preview for the old draft (late=%s)', async (late) => {
+    const api = stubConfigApi({ holdPatchReply: late, patchStatus: 422 })
+    const tab = renderAlpha()
+    const input = await tab.contextInput()
+    fireEvent.input(input, { target: { value: '4096' } })
+    tab.preview()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(1))
+    if (!late) expect(await tab.view.findByText('rejected preview')).toBeTruthy()
+    input.focus()
+    fireEvent.input(input, { target: { value: '8192' } })
+    api.releasePatchReplies()
+    await waitFor(() => expect(tab.view.getByRole('button', { name: '설정 적용' }).matches(':disabled')).toBe(false))
+    expect(tab.view.queryByText('rejected preview')).toBeNull()
+    expect(document.activeElement).toBe(input)
+  })
+
+  it.each([409, 429, 503])('keeps conflict and service errors across draft edits (%s)', async (patchStatus) => {
+    stubConfigApi({ patchStatus })
+    const tab = renderAlpha()
+    const input = await tab.contextInput()
+    fireEvent.input(input, { target: { value: '4096' } })
+    tab.preview()
+    const error = await tab.view.findByText(patchStatus === 409 ? /conflict_cas/ : 'rejected preview')
+    fireEvent.input(input, { target: { value: '8192' } })
+    expect(error.isConnected).toBe(true)
+  })
+
+  it('returns keyboard focus to the receipt unless the user has moved on during a preview', async () => {
+    const api = stubConfigApi({ holdPatchReply: true })
+    const tab = renderAlpha()
+    const input = await tab.contextInput()
+    fireEvent.input(input, { target: { value: '32768' } })
+    const preview = tab.view.getByRole('button', { name: '변경분 Diff 미리보기' })
+    for (const moved of [false, true]) {
+      preview.focus()
+      tab.preview()
+      await waitFor(() => expect(preview.matches(':disabled')).toBe(true))
+      if (moved) input.focus()
+      api.releasePatchReplies()
+      await waitFor(() => expect(preview.matches(':disabled')).toBe(false))
+      const receipt = tab.view.getByText('Dry-Run 미리보기').closest('[role="status"]')
+      expect(document.activeElement).toBe(moved ? input : receipt)
+    }
+  })
+
   it('does not show a preview whose reply lands after a field was edited', async () => {
     const api = stubConfigApi({ holdPatchReply: true })
     const tab = renderAlpha()
@@ -504,11 +590,11 @@ describe('KeeperConfigTab runtime picker', () => {
     }))
 
     const view = render(html`<${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
-    const picker = await waitFor(() => view.getByRole('group', { name: 'runtime.assignments.runtime' }))
+    const picker = await waitFor(() => view.getByRole('group', { name: /runtime\.assignments\.runtime/ }))
     const current = () => picker.querySelector('.kp-rtpick-current')?.textContent ?? ''
 
     expect(current()).toContain(NO_RUNTIME_ASSIGNMENT_LABEL)
-    fireEvent.click(view.getByRole('button', { name: '바꾸기' }))
+    fireEvent.click(view.getByRole('button', { name: /바꾸기/ }))
     expect(picker.querySelectorAll('button[aria-pressed="true"]')).toHaveLength(0)
     // runtime-a is blocked and not offered; verified runtime-b is.
     expect([...picker.querySelectorAll('button[data-choice]')].map((b) => b.getAttribute('data-choice')))

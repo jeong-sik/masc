@@ -269,6 +269,12 @@ export function fetchConfigSchemaApi(target: string, signal?: AbortSignal): Prom
   )
 }
 
+// The transport also classifies other 4xx replies (such as throttling) as
+// validation. Only a draft rejection becomes irrelevant after the next edit.
+export function isConfigDraftRejection({ kind, status }: ApiError): boolean {
+  return kind === 'validation' && (status === 400 || status === 422 || status === null)
+}
+
 export function postConfigPatchApi(params: {
   readonly target: string
   readonly keeperName?: string

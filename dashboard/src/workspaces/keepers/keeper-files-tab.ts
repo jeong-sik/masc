@@ -362,7 +362,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
             `}
       </section>
 
-      <aside className="kp-files-pane kp-files-outline-pane kp-outline" aria-label="파일 개요">
+      <section className="kp-files-pane kp-files-outline-pane kp-outline" aria-label="파일 개요">
         ${openPath === null
           ? html`<p className="kp-outline-note">파일을 열면 개요가 보여요.</p>`
           : !isOperator
@@ -380,7 +380,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                     onPick=${pickLine}
                     onRetry=${() => void loadOutline(keeperName, openPath, 'manual')}
                   />`}
-      </aside>
+      </section>
     </div>
   `
 }

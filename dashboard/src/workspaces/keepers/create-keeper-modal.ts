@@ -1,6 +1,7 @@
 import { html } from '../../lib/html'
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -18,6 +19,7 @@ import {
 } from '../../api/config-schema'
 import { err, ok, type Result } from '../../lib/result'
 import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
+import { useKeeperCreateFocus } from './use-keeper-create-focus'
 
 export interface CreateKeeperModalProps {
   readonly onClose: () => void
@@ -36,6 +38,7 @@ const DIALOG_TITLE = '새 Keeper 만들기'
 
 function renderRuntimeEditor(
   field: ConfigFieldSpec,
+  id: string,
   value: string,
   disabled: boolean,
   update: (value: string) => void,
@@ -46,7 +49,8 @@ function renderRuntimeEditor(
       return html`
         <${RuntimeTargetSelect}
           className="kp-input"
-          label=${field.label ?? field.full_key}
+          label=${RUNTIME_LABEL}
+          control=${{ id, 'aria-describedby': `${id}-detail` }}
           values=${kind.values}
           value=${value}
           emptyLabel=${NO_RUNTIME_ASSIGNMENT_LABEL}
@@ -76,17 +80,19 @@ function renderRuntimeEditor(
 }
 
 export function CreateKeeperModal(props: CreateKeeperModalProps) {
+  const id = useId()
   const [schema, setSchema] = useState<ConfigSchemaData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [keeperName, setKeeperName] = useState('')
   const [runtimeValue, setRuntimeValue] = useState('')
   const [busy, setBusy] = useState(false)
+  const invalidName = Boolean(schema && error && !keeperName.trim())
   const busyRef = useRef(false)
   const mountedRef = useRef(true)
   const modalRef = useRef<HTMLDivElement>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
-  const actionErrorRef = useRef<HTMLDivElement>(null)
+  const focus = useKeeperCreateFocus(schema && !invalidName ? error : null)
   const onCloseRef = useRef(props.onClose)
   onCloseRef.current = props.onClose
 
@@ -137,15 +143,11 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     return () => { active = false }
   }, [])
 
-  useEffect(() => {
-    if (error) actionErrorRef.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [error])
-
   const runtimeField = useMemo((): ConfigFieldSpec | null => {
     const found = schema?.categories
       .flatMap((c) => c.fields)
       .find((f) => f.full_key === RUNTIME_FIELD_KEY && f.writable && !f.secret)
-    return found ? { ...found, label: RUNTIME_LABEL } : null
+    return found ?? null
   }, [schema])
 
   const updateRuntime = (value: string) => {
@@ -164,6 +166,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     if (busyRef.current || !schema) return
     const trimmed = keeperName.trim()
     if (!trimmed) {
+      nameInputRef.current?.focus()
       setError('이름을 적어 주세요.')
       return
     }
@@ -173,6 +176,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
       return
     }
     busyRef.current = true
+    focus.pending()
     setBusy(true)
     setError(null)
     try {
@@ -212,53 +216,66 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
         if (e.target === e.currentTarget) props.onClose()
       }}
     >
-      <div className="kp-modal">
+      <form
+        className="kp-modal kp-create-form"
+        noValidate
+        onSubmit=${(event: SyntheticEvent) => {
+          event.preventDefault()
+          void create()
+        }}
+      >
         <div className="kp-card-head">
           <h3>${DIALOG_TITLE}</h3>
           <button type="button" className="btn-ghost" onClick=${props.onClose}>닫기</button>
         </div>
 
-        ${!schema && error && html`<div className="ap-error" role="alert">${error}</div>`}
+        <div className="kp-create-fields kp-operator-fields">
+          ${!schema && error && html`<div className="ap-error" role="alert">${error}</div>`}
 
-        <label className="kp-kv-box">
-          <span className="kp-kv-k">이름</span>
-          <input
-            ref=${nameInputRef}
-            type="text"
-            className="kp-input"
-            placeholder="예: code-reviewer"
-            value=${keeperName}
-            disabled=${busy}
-            onInput=${(e: SyntheticEvent) => {
-              setKeeperName((e.currentTarget as HTMLInputElement).value)
-              if (schema) setError(null)
-            }}
-          />
-        </label>
+          <label className="kp-kv-box">
+            <span className="kp-kv-k">이름</span>
+            <input
+              ref=${nameInputRef}
+              type="text"
+              className="kp-input"
+              placeholder="예: code-reviewer"
+              required
+              aria-invalid=${invalidName || undefined}
+              aria-describedby=${invalidName ? `${id}-error` : undefined}
+              value=${keeperName}
+              disabled=${busy}
+              onInput=${(e: SyntheticEvent) => {
+                setKeeperName((e.currentTarget as HTMLInputElement).value)
+                if (schema) setError(null)
+              }}
+            />
+          </label>
 
-        ${loading
-          ? html`<div className="kp-empty">런타임 목록을 불러오는 중이에요…</div>`
-          : schema && html`
-              <div>
-                <div className="kp-field-row">
-                  <div className="kp-roster-name">${RUNTIME_LABEL}</div>
-                  ${runtimeField
-                    ? renderRuntimeEditor(runtimeField, runtimeValue, busy, updateRuntime)
-                    : html`<div className="kp-roster-sub">${RUNTIME_NOT_OFFERED}</div>`}
+          ${loading
+            ? html`<div className="kp-empty" role="status">런타임 목록을 불러오는 중이에요…</div>`
+            : schema && html`
+                <div>
+                  <div className="kp-field-row">
+                    ${runtimeField?.kind.type === 'runtime_target'
+                      ? html`<label className="kp-roster-name" htmlFor=${id}>${RUNTIME_LABEL}</label>`
+                      : html`<span className="kp-roster-name">${RUNTIME_LABEL}</span>`}
+                    ${runtimeField
+                      ? renderRuntimeEditor(runtimeField, id, runtimeValue, busy, updateRuntime)
+                      : html`<div className="kp-roster-sub">${RUNTIME_NOT_OFFERED}</div>`}
+                  </div>
+                  <div id=${`${id}-detail`} className="kp-roster-sub">${LATER_IN_CONFIG}</div>
                 </div>
-                <div className="kp-roster-sub">${LATER_IN_CONFIG}</div>
-              </div>
-            `}
-
+              `}
+        </div>
         ${schema && error && html`
-          <div ref=${actionErrorRef} className="ap-error" role="alert">${error}</div>
+          <div id=${`${id}-error`} className="ap-error" ...${focus.alert}>${error}</div>
         `}
-        <div className="kp-lifecycle-bar">
-          <button type="button" className="btn-primary" disabled=${busy || !schema} onClick=${() => void create()}>
-            만들기
+        <div className="kp-lifecycle-bar" ...${focus.actions}>
+          <button type="submit" className="btn-primary" disabled=${busy || !schema}>
+            ${busy ? '만드는 중…' : '만들기'}
           </button>
         </div>
-      </div>
+      </form>
     </div>
   `
 }

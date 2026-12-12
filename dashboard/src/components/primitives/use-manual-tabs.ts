@@ -1,9 +1,9 @@
-import { useId, useLayoutEffect, useState, type FocusEvent, type KeyboardEvent } from 'react'
+import { useId, useLayoutEffect, useState, type FocusEvent, type KeyboardEvent, type RefObject } from 'react'
 import { focusNavigationControl } from '../../lib/keyboard'
 
 // Direction keys only move focus. A native button click (including Enter
 // and Space) commits the change, so looking around cannot discard a draft.
-function useRovingButtons(selected: string) {
+export function useRovingButtons(selected: string, fallback?: RefObject<HTMLElement | null>) {
   const [focused, setFocused] = useState<{
     button: HTMLButtonElement
     group: Element | null
@@ -18,7 +18,8 @@ function useRovingButtons(selected: string) {
     if (button === doc.activeElement) return
     setFocused(null)
     if (!button.isConnected && group?.isConnected && doc.activeElement === doc.body) {
-      group.querySelector<HTMLButtonElement>('[aria-selected="true"], [aria-pressed="true"]')?.focus()
+      const target = fallback?.current ?? group.querySelector<HTMLButtonElement>('[aria-selected="true"], [aria-pressed="true"]')
+      target?.focus()
     }
   })
   return (value: string) => ({

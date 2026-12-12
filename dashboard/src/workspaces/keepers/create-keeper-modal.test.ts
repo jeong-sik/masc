@@ -79,6 +79,24 @@ describe('Keeper creation asks for a name and a runtime', () => {
     })
   })
 
+  it('links a missing name to the prompt, keeps the dialog open and focuses the name for correction', async () => {
+    schema([runtime])
+    const { view, create } = form()
+    const name = view.getByLabelText('이름')
+    const runtimeInput = await view.findByRole('combobox', { name: '런타임' }) as HTMLSelectElement
+    expect(runtimeInput.labels?.[0]?.control).toBe(runtimeInput)
+    fireEvent.input(name, { target: { value: '  ' } })
+    view.getByRole('button', { name: '만들기' }).focus()
+    create()
+    expect(document.activeElement).toBe(name)
+    expect(name.getAttribute('aria-invalid')).toBe('true')
+    expect(name.getAttribute('aria-describedby')).toBe(view.getByRole('alert').id)
+    expect(postConfigPatchApi).not.toHaveBeenCalled()
+    fireEvent.input(name, { target: { value: 'valid' } })
+    expect(name.hasAttribute('aria-invalid')).toBe(false)
+    expect(view.queryByRole('alert')).toBeNull()
+  })
+
   it('shows an apply rejection next to the action that submitted it', async () => {
     schema([runtime])
     vi.mocked(postConfigPatchApi).mockResolvedValueOnce(err({
@@ -90,8 +108,31 @@ describe('Keeper creation asks for a name and a runtime', () => {
     create()
     const alert = await view.findByRole('alert')
     expect(alert.textContent).toContain('keeper already exists')
+    expect(document.activeElement).toBe(alert)
     expect(apply.parentElement?.previousElementSibling).toBe(alert)
     expect(onCreated).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('keeps keyboard focus inside while creating and respects movement before failure (%s)', async (moved) => {
+    schema([runtime])
+    let reject!: () => void
+    vi.mocked(postConfigPatchApi).mockImplementationOnce(() => new Promise((resolve) => {
+      reject = () => resolve(err({ kind: 'server', message: 'name taken', status: 409, code: null, retryable: false }))
+    }))
+    const { view, create } = form()
+    await view.findByRole('combobox')
+    const close = view.getByRole('button', { name: '닫기' })
+    const button = view.getByRole('button', { name: '만들기' })
+    button.focus()
+    create()
+    expect(button.matches(':disabled')).toBe(true)
+    expect(view.getByRole('dialog').contains(document.activeElement)).toBe(true)
+    expect(document.activeElement?.matches(':disabled')).toBe(false)
+    if (moved) close.focus()
+    reject()
+    const alert = await view.findByRole('alert')
+    expect(document.activeElement).toBe(moved ? close : alert)
+    expect(postConfigPatchApi).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the schema failure visible while the name is edited', async () => {

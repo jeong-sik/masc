@@ -7,7 +7,7 @@
  * stays editable.
  */
 
-import { useEffect, useMemo, type SyntheticEvent } from 'react'
+import { useEffect, useMemo, type HTMLAttributes, type Ref, type SyntheticEvent } from 'react'
 import { sessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
@@ -38,7 +38,11 @@ export const RUNTIME_REFRESH_FAILED_NOTICE = '런타임 상태를 새로 읽지 
  *  what a field shows after a restart until a runtime is called. */
 export const NOTHING_ANSWERED_NOTICE = '아직 응답이 확인된 레인·런타임이 없어요. Keeper 가 한 번 부르면 여기에 나와요.'
 
+export type RuntimeControlLabel = Pick<HTMLAttributes<HTMLElement>, 'id' | 'aria-labelledby' | 'aria-describedby' | 'aria-invalid'>
+
 export interface RuntimeTargetSelectProps {
+  readonly control?: RuntimeControlLabel
+  readonly selectRef?: Ref<HTMLSelectElement>
   readonly label: string
   readonly className: string
   readonly values: readonly string[]
@@ -87,8 +91,10 @@ export function RuntimeTargetSelect(props: RuntimeTargetSelectProps) {
   return html`
     <div className="kp-runtime-target">
       <select
+        ref=${props.selectRef}
         className=${props.className}
-        aria-label=${props.label}
+        aria-label=${props.control ? undefined : props.label}
+        ...${props.control}
         disabled=${props.disabled ?? false}
         value=${value}
         onChange=${(event: SyntheticEvent) => props.onChange((event.currentTarget as HTMLSelectElement).value)}

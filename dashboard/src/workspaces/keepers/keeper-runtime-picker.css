@@ -39,8 +39,9 @@
 }
 
 .kp-rtpick-sub {
-  font-size: var(--fs-11);
-  color: var(--fg-3);
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
 }
 
 .kp-rtpick-panel {
@@ -79,6 +80,7 @@
   align-items: baseline;
   gap: var(--sp-2);
   width: 100%;
+  min-height: var(--btn-h, 32px);
   padding: var(--sp-1) var(--sp-2);
   border: 0;
   border-radius: var(--radius-sm);
@@ -89,7 +91,13 @@
   cursor: pointer;
 }
 
-.kp-rtpick-row:hover {
+.kp-rtpick-row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.kp-rtpick-row:hover,
+.kp-rtpick-row:focus-visible {
   background: var(--bg-2);
 }
 

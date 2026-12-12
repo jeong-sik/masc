@@ -444,11 +444,11 @@ val bot_token_for : keeper_name:string -> (string, token_error) result
 ```
 
   - `App_verifying` 이면 오류다. 봇 토큰의 앱은 `bots.info` 로 알지만, 앱 수준 토큰이 같은 앱인지와 다른 앱과 겹치지 않는지는 `hello` 뒤에 안다. 그 전에는 그 이름으로 쓰지 않는다.
-  - 토큰을 인자로 받게 되면 `Channel_gate_slack_state` 의 보내기 오류 `Missing_token`(`channel_gate_slack_state.mli:112`, `.ml:446`, `:457`)과 반응 오류 `Reaction_missing_token`(`.mli:144`)은 쓰이지 않는다. 지운다. 토큰이 없는 경우는 `token_error` 가 맡는다.
+  - 토큰이 없는 경우는 `token_error` 가 맡는다. 토큰을 스스로 읽던 감싸개와 그 오류 갈래(`Missing_token`, `Reaction_missing_token`)는 층 1 에서 지운다(아래).
   - 커넥터 상태의 `credential_error`(`Missing_app_token`·`Missing_bot_token`, `.mli:98-100`)는 공유 앱 토큰의 판정이다. 공유 앱 줄로 옮긴다(§3.9).
   - `Shared_token_unset` 은 지금 `SLACK_BOT_TOKEN` 이 없을 때의 오류(`keeper_tool_in_process_runtime.ml:1861`)와 같은 자리다. Keeper 앱만 있는 서버(§3.9)에서 공유 앱 Keeper 가 쓰려 할 때 나온다.
 - §2 의 "Keeper 와 상관없이 고르는 곳" 은 모두 이 함수를 쓰거나 토큰을 인자로 받는다.
-  - `Channel_gate_slack_state` 의 세 함수는 토큰을 인자로 받는다.
+  - `Channel_gate_slack_state` 의 세 함수(`send_message`, `edit_message`, `add_reaction`)는 토큰을 받으면 `Slack_rest_client` 를 그대로 감쌀 뿐이라 지운다. 부르는 곳이 토큰을 골라 `Slack_rest_client` 를 바로 부른다. `edit_message` 는 지금 부르는 곳이 없다.
   - 게이트웨이 안의 호출은 그 게이트웨이 앱의 토큰을 쓴다.
 - 전역 workspace id 를 읽던 두 곳(§2)은 앱 표에서 읽는다.
   - `keeper_surface_post` 가 대신 쓰는 team id 는 그 Keeper 가 닿는 앱의 team id 다.
@@ -497,7 +497,7 @@ val bot_token_for : keeper_name:string -> (string, token_error) result
 | 층 | 하는 것 | 확인 |
 |---|---|---|
 | 0 | scratch probe 로 잰다: 한 프로세스에서 앱 둘의 연결, 앱 id 를 읽는 곳, 이벤트가 어느 앱에 가는지, 스레드 이벤트, Slack 화면 | 끝났다. §1 과 §6 의 층 0 줄 |
-| 1 | `slack_app` 값과 앱 표를 들이고 `Shared` 만 쓴다. `start` 의 전역 준비를 나누고, 전역 앱 값을 표로 옮기고, 게이트웨이가 Keeper 고르는 함수를 인자로 받고, 토큰을 인자로 넘긴다. 동작은 그대로다 | 바뀐 시험만 돌린다. 공유 앱 동작이 같다 |
+| 1 | `slack_app` 값과 앱 표를 들이고 `Shared` 만 쓴다. `start` 의 전역 준비를 나누고, 전역 앱 값을 표로 옮기고, 게이트웨이가 Keeper 고르는 함수를 인자로 받고, 토큰을 스스로 읽던 세 감싸개(§3.8)를 지워 부르는 곳이 토큰을 넘기게 한다. 공유 앱 설정 문서에 `users:read` 를 더한다. 동작은 그대로다 | 바뀐 시험만 돌린다. 공유 앱 동작이 같다 |
 | 2 | 스레드 규칙(§3.5)을 공유 앱에 넣는다. `parent_user_id`, `mentioned_user_ids`, `Emit_thread_message`, 주의 기록에서 다시 만드는 표, Slack 정책 설명 | 상태 기계 시험: `Mention_or_thread` 에서 멘션 없는 사람의 스레드 글은 `Emit_thread_message` 고 다른 정책은 지금과 같다, `<@U…|label>` 꼴도 멘션이다. 게이트웨이 시험: 들어가지 않은 스레드의 답은 주변 메시지다, 서버를 다시 켠 뒤에도 턴을 받은 스레드의 답은 턴이다, 기록을 못 읽으면 ACK 하지 않는다 |
 | 3a | Keeper 앱 열기, 받기, 답하기: 토큰 파일과 가림 목록(§3.1), `keeper_route`·`keeper_app_entry`(§3.2), 앱마다 게이트웨이, 여는 순서, `hello` 앱 id 와 `Identity_rejected`, Slack 오류 풀기, 다시 연결의 거절, 공유 앱 `auth.test` 다시 시도(§3.3), Keeper 앱 이벤트 받기(§3.4), `bot_token_for` 와 토큰을 고르는 모든 자리(답 스트림 포함), `binding_match` 의 `Keeper_app_binding` 과 DM continuation(§3.8), 다른 앱 봇 멘션으로 좁히기(§3.5). Slack 도구의 닿는 곳은 아직 연결 행이라 `Own_app` Keeper 의 도구 쓰기는 거절된다. 시작 오류는 서버 로그와 커넥터 `error` 에 적는다 | 게이트웨이 시험: Keeper 앱 이벤트가 연결 행 없이 그 Keeper 로 간다, Keeper 앱 DM 의 continuation 에 DM 칸이 있다, 그 턴의 답 스트림이 그 앱 토큰을 쓴다, 다시 연결이 토큰 거절이면 `Failed` 로 간다, 같은 토큰을 적은 Keeper 앱 둘은 모두 띄우지 않는다, `hello` 의 앱 id 가 겹치면 Keeper 앱만 닫히고 우편함의 봉투는 ACK 하지 않는다, `App_id_mismatch` 면 그 앱만 닫힌다, 앱 표로 닫힌 상대는 다음 입력에서 닫히고 그 봉투를 ACK 하지 않는다, 다른 앱만 멘션한 스레드 답은 주변 메시지다, 행이 남은 Keeper 는 `Rows_remain` 이다 |
 | 3b | Keeper 앱의 Slack 도구: 닿는 곳(§3.6), 행 거절(§3.7), 다른 Keeper 앱 멘션의 이름 바꾸기(§3.4) | 도구 시험: Keeper 앱의 Keeper 가 지난 턴의 DM 에 쓴다, 행 쓰기가 409 를 돌려준다 |

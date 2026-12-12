@@ -446,6 +446,15 @@ let accept_inbound ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id ~
       ; outcome
       }
 
+(* The bot token is read at each send, so a send without one fails the way a
+   refused request does: logged and counted as a failed reply. *)
+let send_reply ~clock ~channel_id ~thread_ts ~text =
+  match Env_config_slack.bot_token_opt () with
+  | None -> Error "SLACK_BOT_TOKEN is unset or empty"
+  | Some token ->
+    Slack_rest_client.send_message ~clock ~token ~channel_id ~text ~thread_ts ()
+    |> Result.map_error (Format.asprintf "slack rest error: %a" Slack_rest_client.pp_error)
+
 let deliver_inbound ~clock accepted =
   let { channel_id; reply_to_thread_ts; keeper_name; matched = _
       ; attention_event_id = _; operation_id = _; outcome } = accepted
@@ -456,21 +465,21 @@ let deliver_inbound ~clock accepted =
        | Channel_gate.Dispatch_unavailable ->
          let notice = Printf.sprintf "⚠️ `%s` 오프라인" keeper_name in
          (match
-            State.send_message ~clock ~channel_id ~content:notice
-              ~reply_to_message_id:reply_to_thread_ts ()
+            send_reply ~clock ~channel_id ~thread_ts:reply_to_thread_ts
+              ~text:notice
           with
           | Ok _ ->
             Slack_observability.record_inbound_dispatch
               Slack_observability.Dispatch_unavailable;
             Slack_observability.record_reply Slack_observability.Reply_send_ok
-          | Error e ->
+          | Error detail ->
             Slack_observability.record_inbound_dispatch
               Slack_observability.Dispatch_unavailable;
             Slack_observability.record_reply
               Slack_observability.Reply_send_failed;
             Log.Server.error
               "slack send unavailable notice failed (channel=%s): %s" channel_id
-              (Format.asprintf "%a" State.pp_send_error e));
+              detail);
          Log.Server.info
            "slack inbound -> keeper unavailable, notice sent (channel=%s \
             keeper=%s)"
@@ -491,20 +500,19 @@ let deliver_inbound ~clock accepted =
        end
        else
          match
-           State.send_message ~clock ~channel_id ~content:out.content
-             ~reply_to_message_id:reply_to_thread_ts ()
+           send_reply ~clock ~channel_id ~thread_ts:reply_to_thread_ts
+             ~text:out.content
          with
          | Ok _ ->
                       Slack_observability.record_inbound_dispatch
              Slack_observability.Reply_sent;
            Slack_observability.record_reply Slack_observability.Reply_send_ok
-         | Error e ->
+         | Error detail ->
            Slack_observability.record_inbound_dispatch
              Slack_observability.Reply_send_error;
            Slack_observability.record_reply Slack_observability.Reply_send_failed;
            Log.Server.error "slack send_message failed (channel=%s): %s"
-             channel_id
-             (Format.asprintf "%a" State.pp_send_error e)
+             channel_id detail
 
 let accept_event ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
     (ev : Gw.slack_event) =

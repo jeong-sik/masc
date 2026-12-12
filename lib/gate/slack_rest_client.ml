@@ -1,4 +1,5 @@
-(* Slack_rest_client — outbound Slack Web API (chat.postMessage / chat.update).
+(* Slack_rest_client — outbound Slack Web API (chat.postMessage, reactions.add,
+   auth.test, users.info, conversations.info and conversations.history).
 
    Thin wrapper over {!Masc_http_client.post_sync}, mirroring
    {!Discord_rest_client}. Slack uses a bot token ([xoxb-...]) for outbound
@@ -103,46 +104,6 @@ let send_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token
   match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
   | Error msg -> Error (Network msg)
   | Ok (status, body) -> parse_post_response ~status ~body
-
-let build_update_request ~token ~channel_id ~ts ~text () =
-  let url = "https://slack.com/api/chat.update" in
-  let headers = ("Content-Type", "application/json") :: auth_headers ~token in
-  let body =
-    Yojson.Safe.to_string
-      (`Assoc
-         [ ("channel", `String channel_id)
-         ; ("ts", `String ts)
-         ; ("markdown_text", `String text)
-         ])
-  in
-  (url, headers, body)
-
-let parse_update_response ~status ~body =
-  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
-  else
-    match parse_json_safe body with
-    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
-    | Ok json ->
-        let ok =
-          match Gate_rest_json.bool_field "ok" json with Some b -> b | None -> false
-        in
-        if ok then Ok ()
-        else
-          let err =
-            match Gate_rest_json.string_field "error" json with
-            | Some e -> e
-            | None -> "update failed"
-          in
-          Error (Slack_api { error = err })
-
-let edit_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token
-    ~channel_id ~ts ~text () =
-  let (url, headers, body) =
-    build_update_request ~token ~channel_id ~ts ~text ()
-  in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) -> parse_update_response ~status ~body
 
 (* auth.test — resolve the bot's own identity. [user_id] gates inbound mention
    detection ([Slack_gateway_state.parse_envelope ~bot_user_id]) and [team_id]

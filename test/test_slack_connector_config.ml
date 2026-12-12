@@ -57,16 +57,6 @@ let test_disabled_blocks_outbound () =
        Config.configure ~config_root;
        check bool "disabled" true (Env.connector_state () = Env.Disabled);
        check_tokens false;
-       (* These would attempt HTTP without the policy. No Eio runtime or HTTP
-         mock is installed, so success proves rejection before the effect. *)
-       (match State.send_message ~channel_id:"C_TEST" ~content:"test" () with
-        | Error State.Missing_token -> ()
-        | _ -> fail "disabled post must stop before REST");
-       (match
-          State.edit_message ~channel_id:"C_TEST" ~message_id:"1.0" ~content:"test" ()
-        with
-        | Error State.Missing_token -> ()
-        | _ -> fail "disabled edit must stop before REST");
        check
          (option string)
          "operator reason"

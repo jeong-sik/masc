@@ -6,8 +6,8 @@
    - [available] ignored SLACK_BOT_TOKEN. Slack has two credentials with
      different failure modes: without SLACK_APP_TOKEN the Socket Mode gateway
      never starts, without SLACK_BOT_TOKEN it starts and receives but every
-     reply fails ([Channel_gate_slack_state.send_message] returns
-     [Missing_token]). Only the first was part of the verdict, so an operator
+     reply fails for want of a bot token. Only the first was part of the
+     verdict, so an operator
      saw a live card for a connector that could not reply.
    - [connected] had two definitions in one module: [status_json] folded
      startup and binding-store health into it, while the

@@ -68,38 +68,6 @@ val parse_post_response :
 (** Classifies a [chat.postMessage] response. Non-2xx HTTP status is
     [Http_status]; 2xx Slack [ok=false] is [Slack_api]. *)
 
-val edit_message :
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  ?timeout_sec:float ->
-  token:string ->
-  channel_id:string ->
-  ts:string ->
-  text:string ->
-  unit ->
-  (unit, error) result
-(** [chat.update] using Slack's native [markdown_text] request field. Patches
-    a prior message identified by [channel] + [ts].
-    Used by the in-process gateway to project keeper streaming snapshots
-    into one edited reply. Bounded by [timeout_sec] (default
-    {!default_http_timeout_sec}) when [~clock] is supplied. *)
-
-val build_update_request :
-  token:string ->
-  channel_id:string ->
-  ts:string ->
-  text:string ->
-  unit ->
-  string * (string * string) list * string
-(** Pure request builder for [chat.update], exposed for unit tests. The same
-    single-content-field contract as {!build_post_message_request} applies. *)
-
-val parse_update_response :
-  status:int ->
-  body:string ->
-  (unit, error) result
-(** Classifies a [chat.update] response. Non-2xx HTTP status is
-    [Http_status]; 2xx Slack [ok=false] is [Slack_api]. *)
-
 (** Bot identity resolved from [auth.test]. *)
 type auth_test_ok = {
   user_id : string;       (** The bot's own Slack user id ([U...]). *)

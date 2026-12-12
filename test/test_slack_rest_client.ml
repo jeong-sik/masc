@@ -116,47 +116,6 @@ let test_parse_post_response_2xx_non_json_is_other () =
   | Error err ->
       failf "expected Other, got %s" (Format.asprintf "%a" R.pp_error err)
 
-let test_build_update_request_body () =
-  let url, headers, body =
-    R.build_update_request ~token:"xoxb-secret" ~channel_id:"C123"
-      ~ts:"171.42" ~text:"updated **bold**" ()
-  in
-  check string "url" "https://slack.com/api/chat.update" url;
-  check string "Authorization" "Bearer xoxb-secret"
-    (header_value headers "Authorization");
-  let fields = assoc_fields body in
-  check string "channel" "C123" (field_string fields "channel");
-  check string "ts" "171.42" (field_string fields "ts");
-  check string "markdown preserved" "updated **bold**"
-    (field_string fields "markdown_text");
-  check_field_absent fields "text";
-  check_field_absent fields "blocks"
-
-let test_parse_update_response_2xx_ok () =
-  match R.parse_update_response ~status:200 ~body:{|{"ok":true}|} with
-  | Ok () -> ()
-  | Error err -> failf "expected Ok, got %s" (Format.asprintf "%a" R.pp_error err)
-
-let test_parse_update_response_slack_error () =
-  match
-    R.parse_update_response ~status:200
-      ~body:{|{"ok":false,"error":"message_not_found"}|}
-  with
-  | Error (R.Slack_api { error = "message_not_found" }) -> ()
-  | Ok _ -> fail "expected Slack_api error"
-  | Error err ->
-      failf "expected Slack_api message_not_found, got %s"
-        (Format.asprintf "%a" R.pp_error err)
-
-let test_parse_update_response_non2xx_is_http_status () =
-  let body = {|{"ok":false,"error":"ratelimited"}|} in
-  match R.parse_update_response ~status:429 ~body with
-  | Error (R.Http_status { code = 429; body = got }) ->
-      check string "body" body got
-  | Ok _ -> fail "expected Http_status for non-2xx"
-  | Error err ->
-      failf "expected Http_status, got %s" (Format.asprintf "%a" R.pp_error err)
-
 let test_build_auth_test_request_url_and_headers () =
   let url, headers, body = R.build_auth_test_request ~token:"xoxb-secret" in
   check string "url" "https://slack.com/api/auth.test" url;
@@ -299,16 +258,6 @@ let () =
             test_parse_post_response_non2xx_is_http_status;
           test_case "2xx non-json is Other" `Quick
             test_parse_post_response_2xx_non_json_is_other;
-        ] );
-      ( "build_update_request",
-        [ test_case "body" `Quick test_build_update_request_body ] );
-      ( "parse_update_response",
-        [
-          test_case "2xx ok" `Quick test_parse_update_response_2xx_ok;
-          test_case "2xx ok=false is Slack_api" `Quick
-            test_parse_update_response_slack_error;
-          test_case "non-2xx is Http_status" `Quick
-            test_parse_update_response_non2xx_is_http_status;
         ] );
       ( "auth_test",
         [

@@ -4426,7 +4426,7 @@ let test_handle_request_keeper_memory_access_and_readership () =
           { seq = i
           ; at = 1000.0 +. float_of_int i
           ; basis = dummy_digest
-          ; after = dummy_digest
+          ; after = Agent_core.Checkpoint_objects.digest_of_bytes (string_of_int i)
           ; revision = i
           ; cause =
               Masc.Librarian_log.Direct

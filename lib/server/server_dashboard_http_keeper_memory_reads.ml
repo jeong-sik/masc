@@ -153,6 +153,7 @@ let handle_working_context_get state req reqd name =
 
 let undecodable_log_line_to_string = function
   | Librarian_log_store.Not_json -> "commit log line is not valid JSON"
+  | Librarian_log_store.Inconsistent fault -> Librarian_log_store.inconsistency_to_string fault
   | Librarian_log_store.Malformed err ->
     Keeper_memory_os_types.wire_error_to_string err
 ;;

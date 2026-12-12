@@ -589,6 +589,11 @@ let memory_log_store =
                    , [] )
                  | Error Librarian_log_store.Not_json ->
                    report, row_refusal ~keeper_id ~at not_json :: undecoded
+                 | Error (Librarian_log_store.Inconsistent fault) ->
+                   ( report
+                   , row_refusal ~keeper_id ~at
+                       (Librarian_log_store.inconsistency_to_string fault)
+                     :: undecoded )
                  | Error (Librarian_log_store.Malformed error) ->
                    ( report
                    , row_refusal ~keeper_id ~at

@@ -1139,6 +1139,79 @@ let test_checkpoint_lost_acknowledgement () =
   check bool "reconfirmation is not first boot" false (Sys.file_exists path)
 ;;
 
+let test_inconsistent_row () =
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let initial = booted place in
+  let path = log_path place in
+  let prefix = file_bytes path in
+  let reject label line =
+    let bytes = prefix ^ encoded line ^ "\n" in
+    write_file path bytes;
+    check string label "log unreadable" (boot_text place);
+    check bool "no tail" true (Result.is_error (Log_store.read_tail path));
+    check string "journal unchanged" bytes (file_bytes path)
+  in
+  (match Store.tail initial with
+   | Started row -> reject "Started at the end" (Started { row with turn_log_offset = 42 })
+   | Committed _ -> fail "expected Started");
+  write_file path prefix;
+  let _, first = committed initial ~at:201. (remember port) in
+  let no_effect = { first with basis = first.after; effects = Effects.empty } in
+  let adopted = Log.Adopt { by = "operator-1"; observed = first.after } in
+  let skip = Log.Skip { hole = Content_missing [] } in
+  let past = Log.Through { line = 30; within = Whole } in
+  let checkpoint = Log.Checkpoint { compacted_lines = 1; archived_entries = 0; formation_segment = None } in
+  let answer = Log.Read { question = question_id; shown = With_memory; slot = fast;
+                          trace = "trace"; missing = [] } in
+  let inside = Log.Through { line = 30; within = Item { store = Chat; at = 4 } } in
+  List.iter (fun (label, line) -> reject label (Log.Committed line))
+    [ "a zero sequence", { first with seq = 0 }
+    ; "a nonzero offset before the first unit", { first with turn_log_offset = 31 }
+    ; "a complete unit still pending", { first with covers_through = past; turn_log_offset = 30 }
+    ; "a partial unit already passed", { first with covers_through = inside; turn_log_offset = 31 }
+    ; "a direct write must replace the snapshot", { first with basis = first.after }
+    ; "an adoption cannot add facts", { first with cause = adopted }
+    ; "an adoption of other bytes", { no_effect with cause = Adopt { by = "a"; observed = first.basis } }
+    ; "a checkpoint cannot add facts", { first with cause = checkpoint }
+    ; "a checkpoint cannot replace the snapshot", { no_effect with cause = checkpoint; basis = first.basis }
+    ; "a read without a unit", { first with cause = answer }
+    ; "read effects need new bytes", { first with basis = first.after; cause = answer;
+                                            covers_through = past; turn_log_offset = 50 }
+    ; "empty read cannot change bytes",
+      { first with effects = Effects.empty; cause = answer; covers_through = past; turn_log_offset = 50 }
+    ; "a skip without a unit", { no_effect with cause = skip }
+    ; "a skip cannot add facts", { first with cause = skip; covers_through = past; turn_log_offset = 50 }
+    ; "wrong unreadable line",
+      { no_effect with cause = Skip { hole = Line_unreadable { offset = 25; sha = first.basis } }
+                     ; covers_through = past; turn_log_offset = 50 }
+    ; "a reset cannot skip half a unit",
+      { no_effect with cause = Skip { hole = Unknown_span { before = mark; after = mark } }
+                     ; covers_through = inside; turn_log_offset = 30 }
+    ; "replacement must change files",
+      { no_effect with cause = Skip { hole = Turn_log_replaced { from = turn_log; to_ = turn_log } } }
+    ; "restart cannot preserve a position",
+      { no_effect with cause = Skip { hole = Position_lost { offset = 30; length = 2 } }
+                     ; covers_through = past; turn_log_offset = 50 }
+    ];
+  write_file path prefix;
+  (match Log_store.append ~path ~at_end:(String.length prefix) (Committed { first with seq = 0 }) with
+   | Error _ -> ()
+   | Ok _ -> fail "wrote an invalid sequence");
+  check string "rejection before writing" prefix (file_bytes path);
+  append_raw path (encoded (Log.Committed { first with cause = checkpoint }) ^ "\n");
+  let history = Result.get_ok (Masc.Librarian_archive.history path) in
+  check int "full history reports damage" 1 history.unreadable;
+  check bool "no manufactured change" true (List.is_empty history.changes);
+  let module Window = Masc.Librarian_history_window in
+  let window = Result.get_ok (Window.read ~range:(Revisions (1, 2))
+      ~max_bytes:(String.length (file_bytes path)) path) in
+  check int "bounded history reports the same damage" 1 window.unreadable;
+  check bool "bounded history excludes the row" true (List.is_empty window.changes)
+;;
+
 let test_no_revision_wrap () =
   let place = started_place () in
   let empty = Envelope.empty ~at:10.0 ~turn_log in
@@ -1238,6 +1311,7 @@ let () =
         ; test_case "a visible commit needs sync" `Quick test_visible_commit_requires_confirmation
         ; test_case "an ambiguous append" `Quick test_uncertain_append_belongs_to_one_slot
         ; test_case "an uncertain checkpoint" `Quick test_checkpoint_lost_acknowledgement
+        ; test_case "inconsistent row" `Quick test_inconsistent_row
         ; test_case "no revision wrap" `Quick test_no_revision_wrap
         ; test_case "no sequence wrap" `Quick test_no_sequence_wrap
         ; test_case "a cursor cannot pass twice" `Quick test_accepted_cursor_cannot_pass_twice

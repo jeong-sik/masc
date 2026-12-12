@@ -20,3 +20,12 @@ Print Assumptions Receipt.confirmed_predecessor.
 Print Assumptions Receipt.exact_baseline.
 Print Assumptions Receipt.suffix_is_not_a_checkpoint.
 Print Assumptions Receipt.no_false_receipt.
+Print Assumptions Row.valid.
+Print Assumptions Row.at_origin.
+Print Assumptions Row.well_positioned.
+Print Assumptions Row.nonempty_read.
+Print Assumptions Row.answer_updates.
+Print Assumptions Row.adoption_exact.
+Print Assumptions Row.baseline_only_receipts.
+Print Assumptions Row.skip_exact.
+Print Assumptions Row.restart_at_first.

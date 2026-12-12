@@ -261,3 +261,129 @@ Proof.
 Qed.
 End Sync.
 End Receipt.
+
+(** Checks possible from a single parsed row. These are local conditions:
+    ordered movement from a previous position is proved in TurnDelivery.
+    The decoder has already checked nonnegative integers. *)
+Module Row.
+Inductive point := Origin | Complete (at_line : nat) | Inside (at_line : nat).
+Inductive cause :=
+  | Direct
+  | Answer (reading : bool)
+  | Adoption (observed_after : bool)
+  | Checkpoint
+  | Skip (restart : bool) (reason_matches : bool).
+Record effects := Effects {
+  facts : bool; notes : bool; promotions : bool }.
+Inductive fault := Bad_sequence | Bad_position | Bad_effects | Bad_snapshot.
+
+Definition position (p : point) (offset : nat) :=
+  match p with Origin => offset =? 0
+  | Complete line => line <? offset
+  | Inside line => line =? offset
+  end.
+
+Definition first (p : point) := match p with Origin => true | _ => false end.
+
+Definition place why p offset :=
+  position p offset &&
+  match why with
+  | Answer true => negb (first p)
+  | Skip restart allowed => allowed && Bool.eqb (first p) restart
+  | _ => true
+  end.
+
+Definition empty e := negb (facts e || notes e || promotions e).
+Definition allowed why e :=
+  match why with
+  | Skip _ _ | Adoption _ => empty e
+  | Checkpoint => negb (facts e || notes e)
+  | Direct | Answer _ => true
+  end.
+
+Definition digest why e unchanged :=
+  match why with
+  | Direct => negb unchanged
+  | Answer _ => Bool.eqb unchanged (negb (facts e))
+  | Adoption consistent => consistent
+  | Checkpoint | Skip _ _ => unchanged
+  end.
+
+Definition check seq why e unchanged p offset :=
+  if seq =? 0 then Some Bad_sequence
+  else if negb (place why p offset) then Some Bad_position
+  else if negb (allowed why e) then Some Bad_effects
+  else if negb (digest why e unchanged) then Some Bad_snapshot
+  else None.
+
+Theorem valid seq why e unchanged p offset :
+  check seq why e unchanged p offset = None <->
+    0 < seq /\ place why p offset = true /\
+    allowed why e = true /\ digest why e unchanged = true.
+Proof.
+  unfold check. destruct (seq =? 0) eqn:H.
+  - apply Nat.eqb_eq in H. split; [discriminate|intros; lia].
+  - apply Nat.eqb_neq in H. assert (0 < seq) by lia.
+    destruct (place why p offset), (allowed why e), (digest why e unchanged);
+    cbn; intuition discriminate.
+Qed.
+
+Theorem at_origin offset : position Origin offset = true <-> offset = 0.
+Proof. apply Nat.eqb_eq. Qed.
+
+Theorem well_positioned seq why e unchanged p offset :
+  check seq why e unchanged p offset = None ->
+  match p with
+  | Origin => offset = 0
+  | Inside line => offset = line
+  | Complete line => line < offset
+  end.
+Proof.
+  rewrite valid. unfold place. rewrite andb_true_iff. intros [_ [[P _] _]].
+  destruct p; cbn in P; [apply Nat.eqb_eq in P|apply Nat.ltb_lt in P|apply Nat.eqb_eq in P]; auto.
+Qed.
+
+Theorem nonempty_read seq e unchanged offset :
+  check seq (Answer true) e unchanged Origin offset = Some Bad_position \/ seq = 0.
+Proof. destruct seq; [right|left]; auto. unfold check,place; cbn. destruct (offset =? 0); auto. Qed.
+
+Theorem answer_updates seq read e unchanged p offset :
+  check seq (Answer read) e unchanged p offset = None ->
+  unchanged = negb (facts e).
+Proof. rewrite valid. cbn. intros [_ [_ [_ H]]]. now apply Bool.eqb_true_iff. Qed.
+
+Theorem adoption_exact seq ok e unchanged p offset :
+  check seq (Adoption ok) e unchanged p offset = None ->
+  ok = true /\ e = Effects false false false.
+Proof.
+  rewrite valid. intros [_ [_ [E H]]]. destruct e as [f n r].
+  destruct f,n,r; cbn in *; intuition discriminate.
+Qed.
+
+Theorem baseline_only_receipts seq e unchanged p offset :
+  check seq Checkpoint e unchanged p offset = None ->
+  unchanged = true /\ facts e = false /\ notes e = false.
+Proof.
+  rewrite valid. intros [_ [_ [E H]]]. destruct e as [f n r].
+  destruct f,n; cbn in *; intuition discriminate.
+Qed.
+
+Theorem skip_exact seq reset ok e unchanged p offset :
+  check seq (Skip reset ok) e unchanged p offset = None ->
+  ok = true /\ first p = reset /\ unchanged = true /\
+  e = Effects false false false.
+Proof.
+  rewrite valid. intros [_ [P [E H]]].
+  unfold place in P. rewrite !andb_true_iff in P. destruct P as [_ [K W]].
+  rewrite Bool.eqb_true_iff in W. destruct e as [f n r].
+  destruct f,n,r; cbn in *; intuition discriminate.
+Qed.
+
+Theorem restart_at_first seq ok e unchanged p offset :
+  check seq (Skip true ok) e unchanged p offset = None ->
+  p = Origin /\ offset = 0.
+Proof.
+  intro H. pose proof (well_positioned _ _ _ _ _ _ H) as P.
+  apply skip_exact in H as [_ [F _]]. destruct p; cbn in F; intuition discriminate.
+Qed.
+End Row.

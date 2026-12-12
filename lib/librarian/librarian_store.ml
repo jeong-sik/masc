@@ -648,24 +648,16 @@ let skip t ~at ~hole ~reading =
      | Ok (log_end, row_sha) -> Ok { store = { t with log_end; row_sha; tail = Committed line }; line })
 ;;
 
-let reason : Log.hole -> (Keeper_turn_log.Log_id.t, Keeper_turn_log.mark) Journal.cause = function
-  | Content_missing _ | Operator_skipped _ | Item_exceeds_window _ -> Content
-  | Unknown_span { after; _ } -> Unknown_span after
-  | Line_unreadable { offset; _ } -> Refused_line offset
-  | Turn_log_replaced { from; to_ } -> Replaced (from, to_)
-  | Position_lost { offset; _ } -> Cut offset
-;;
-
 let commit_skip t ~at ~hole (reach : Librarian_read_result.reach) =
   let ending = boundary (position t.tail) reach in
-  if Journal.allows_pass ( = ) (reason hole) reach.line reach.covered ending
+  if Journal.allows_pass ( = ) (Log_store.hole_reason hole) reach.line reach.covered ending
   then skip t ~at ~hole ~reading:(Moves { reach; working_state = Kept })
   else Error Store_unwritable
 ;;
 
 let commit_restart t ~at ~hole ~(start : Turn_store.start) =
   let c = position t.tail in
-  if Journal.allows_restart Keeper_turn_log.Log_id.equal (reason hole) c.identity c.offset start.id
+  if Journal.allows_restart Keeper_turn_log.Log_id.equal (Log_store.hole_reason hole) c.identity c.offset start.id
   then skip t ~at ~hole ~reading:(Starts_over start)
   else Error Store_unwritable
 ;;

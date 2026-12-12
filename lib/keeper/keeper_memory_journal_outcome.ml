@@ -71,6 +71,7 @@ let skipped_rows_message { count; first_offset; first_reason } =
   let reason =
     match first_reason with
     | Librarian_log_store.Not_json -> "invalid JSON"
+    | Librarian_log_store.Inconsistent fault -> Librarian_log_store.inconsistency_to_string fault
     | Librarian_log_store.Malformed _ -> "invalid commit log record"
   in
   Printf.sprintf

@@ -276,6 +276,30 @@ describe('Add-ons browser connections', () => {
     expect(reads).toHaveLength(1)
   })
 
+  it('lets the operator retry a missing worker snapshot without reading any tab until requested', async () => {
+    const reason = 'worker snapshot could not be read'
+    getClients = () => Response.json({ ok: true, data: {
+      inventoryComplete: false, clients: [green],
+      inventoryIssues: [{ kind: 'unavailable', instanceId: 'first', message: reason }],
+    } })
+    open()
+    await screen.findByRole('button', { name: 'Open Tabs 읽기' })
+    const warning = panel().getByRole('alert')
+    const refresh = panel().getByRole('button', { name: '연결 새로고침' })
+    expect(warning.textContent).toContain(refresh.textContent)
+    expect(within(warning).getByText(reason).closest('details')?.open).toBe(false)
+    expect(button().hasAttribute('disabled')).toBe(true)
+    getClients = () => inventory()
+    await act(async () => { fireEvent.click(refresh) })
+    expect(panel().queryByRole('alert')).toBeNull()
+    expect(button().hasAttribute('disabled')).toBe(false)
+    expect(count(clientsPath)).toBe(2)
+    expect(reads).toEqual([])
+    fireEvent.click(button())
+    await screen.findByText(tab.title)
+    expect(reads).toEqual([{ lane: 'live', clientId: blue.clientId }])
+  })
+
   const retireAddressedWorker = async () => {
     rack = {
       ...rack,

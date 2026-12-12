@@ -201,8 +201,15 @@ function connectionSet(modules: readonly RackModule[]): string {
 
 type Issue = BrowserClientsPayload['inventoryIssues'][number]
 
+function snapshotUnavailable({ kind }: Issue): boolean {
+  return kind === 'unavailable' || kind === 'unreadable' || kind === 'unready'
+}
+
 function issueText(issue: Issue): string {
   switch (issue.kind) {
+    case 'unavailable': return '이 워커의 연결을 확인하지 못했습니다.'
+    case 'unreadable': return '워커가 보낸 연결 정보를 읽을 수 없습니다.'
+    case 'unready': return '이 워커는 아직 준비되지 않았습니다.'
     case 'ego_space_missing': return `작업 공간 ${issue.space ?? ''}을 찾을 수 없습니다.`
     case 'ego_user_owned_space': return `작업 공간 ${issue.space ?? ''}은 사용자가 제어하고 있습니다.`
     case 'duplicate_client': return '여러 워커가 같은 브라우저 연결을 보고했습니다.'
@@ -265,7 +272,7 @@ export function AddonBrowserPanel({ worker, modules, epoch, visible, rackUnavail
     issue.instanceId === worker.instanceId || issue.instances?.includes(worker.instanceId)) ?? []
   // A worker that could not answer still has its committed observation. Keep
   // its last tab read visible, never actionable. A positive disconnect drops it.
-  const unread = issues.some(({ kind }) => kind === 'unavailable' || kind === 'unreadable' || kind === 'unready')
+  const unread = issues.some(snapshotUnavailable)
   const clients = (worker.connections ?? []).flatMap((target) => {
     const client = data?.clients.find((candidate) => candidate.clientId === target.clientId
       && candidate.space?.id === target.space?.id)
@@ -287,7 +294,18 @@ export function AddonBrowserPanel({ worker, modules, epoch, visible, rackUnavail
       ${reading && clients.length === 0 && html`<div role="status">브라우저 연결 확인 중…</div>`}
       ${!reading && data !== null && error !== null && html`<div role="status">이전에 확인한 연결입니다. 새로고침 후 다시 읽어 주세요.</div>`}
       ${issues.map((issue, i) => html`
-        <div key=${i} className="ap-error sev-warn" role="alert">${issueText(issue)}</div>
+        <div key=${i} className="ap-error sev-warn" role="alert">
+          ${issueText(issue)}
+          ${snapshotUnavailable(issue) && html`
+            탭을 읽으려면 ‘연결 새로고침’을 눌러 다시 확인하세요.
+            ${issue.message && html`
+              <details className="addon-browser-history">
+                <summary>오류 상세</summary>
+                <span>${issue.message}</span>
+              </details>
+            `}
+          `}
+        </div>
       `)}
       ${data !== null && !data.inventoryComplete && issues.length === 0 && html`
         <div className="addon-browser-meta" role="status">일부 공유 연결은 확인하지 못했습니다.</div>

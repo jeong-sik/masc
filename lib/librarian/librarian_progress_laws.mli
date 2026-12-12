@@ -1,0 +1,58 @@
+
+val negb : bool -> bool
+
+
+
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
+type alarm =
+| E1
+| E2
+| E3
+| E4
+| E5
+| W1
+| W2
+| W3
+
+type severity =
+| Ok
+| Warn
+| Error
+
+type phase =
+| Idle
+| Asking
+| Resting
+| Bottom
+| Stopped
+
+type last_read =
+| Fresh
+| Committed
+| Fault
+| Lane
+| Refused of bool * bool
+
+type observation = { mode : phase; previous : last_read;
+                     room_result : (bool * bool) option; has_lane : bool;
+                     pending : bool; gap : bool; read_alone : bool }
+
+type writer =
+| Booting
+| Retired
+| Live of observation
+
+val waiting : phase -> last_read -> bool -> bool
+
+val lit : (bool -> bool -> bool -> bool) -> writer -> alarm -> bool
+
+val order : alarm list
+
+val alarms : (bool -> bool -> bool -> bool) -> writer -> alarm list
+
+val serious : alarm -> bool
+
+val level : alarm list -> severity

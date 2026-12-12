@@ -3,7 +3,9 @@ module Store = Librarian_store
 module Memory_lane = Librarian_memory_lane
 module Digest = Agent_core.Checkpoint_objects
 
-type alarm =
+module Laws = Librarian_progress_laws
+
+type alarm = Laws.alarm =
   | E1
   | E2
   | E3
@@ -22,7 +24,7 @@ type writer =
       }
   | Retired
 
-type level =
+type level = Laws.severity =
   | Ok
   | Warn
   | Error
@@ -50,66 +52,47 @@ let lane_value_held_now (t : Machine.t) (value : Memory_lane.t) =
   | None -> false
 ;;
 
-let running (t : Machine.t) ~unread ~request_behind =
-  let e1 =
+let observation (t : Machine.t) ~unread ~request_behind =
+  let state : Laws.phase =
     match t.state with
-    | Stopped (_ : Store.stop) -> true
-    | Idle _ | Asking _ | Resting _ | Refused_at_bottom _ -> false
+    | Idle _ -> Idle
+    | Asking _ -> Asking
+    | Resting _ -> Resting
+    | Refused_at_bottom _ -> Bottom
+    | Stopped _ -> Stopped
   in
-  let e2 =
-    match t.state with
-    | Refused_at_bottom (_ : Store.t) -> true
-    | Idle _ | Asking _ | Resting _ | Stopped _ -> false
-  in
-  let e3 =
-    unread
-    &&
+  let last : Laws.last_read =
     match t.last_read with
-    | Some (Input_fault (_ : Librarian_unit.input_fault) | Ask_failed (_ : Librarian_read_result.failed)) ->
-      true
-    | Some (Committed | Refused_not_all_sized _ | Lane _) | None -> false
-  in
-  (* The model's E4 under [E4Rule = "held_now"]: the verdict the last ask
-     left, about the snapshot and the lane value held now. The writer's
-     state is not read, so the ask a pulse starts from the rest leaves it
-     on. A write since then, or another lane value, is another question, so
-     the old verdict is off. *)
-  let e4 =
-    match t.last_read with
+    | None -> Fresh
+    | Some Committed -> Committed
+    | Some (Input_fault _ | Ask_failed _) -> Fault
+    | Some (Lane _) -> Lane
     | Some (Refused_not_all_sized { basis; lane; slots = _ }) ->
-      Librarian_bottom_laws.e4 unread (snapshot_held_now t basis) (lane_value_held_now t lane)
-    | Some (Committed | Lane _ | Input_fault _ | Ask_failed _) | None -> false
+      Refused (snapshot_held_now t basis, lane_value_held_now t lane)
   in
-  let e5 =
+  let room =
     match t.last_room with
-    | Some (Fits_none { memory; lane }) -> snapshot_held_now t memory && lane_value_held_now t lane
-    | Some (Made | Unchanged | Stale | Not_judged) | None -> false
+    | Some (Fits_none { memory; lane }) ->
+      Some (snapshot_held_now t memory, lane_value_held_now t lane)
+    | Some (Made | Unchanged | Stale | Not_judged) | None -> None
   in
-  let w1 =
-    unread
-    &&
-    match t.lane, t.last_read with
-    | None, (Some _ | None) -> true
-    | Some (_ : Machine.declared), (None | Some (Refused_not_all_sized _ | Lane _)) -> true
-    | Some _, Some (Committed | Input_fault _ | Ask_failed _) -> false
-  in
-  List.filter_map
-    (fun (on, alarm) -> if on then Some alarm else None)
-    [ e1, E1; e2, E2; e3, E3; e4, E4; e5, E5; w1, W1; request_behind, W2; t.read_alone, W3 ]
+  Laws.Live
+    { mode = state
+    ; previous = last
+    ; room_result = room
+    ; has_lane = Option.is_some t.lane
+    ; pending = unread
+    ; gap = request_behind
+    ; read_alone = t.read_alone
+    }
 ;;
 
-let alarms = function
-  | Booting -> [ W1 ]
-  | Running { machine; unread; request_behind } -> running machine ~unread ~request_behind
-  | Retired -> []
+let alarms writer =
+  Laws.alarms Librarian_bottom_laws.e4
+    (match writer with
+     | Booting -> Laws.Booting
+     | Running { machine; unread; request_behind } -> observation machine ~unread ~request_behind
+     | Retired -> Laws.Retired)
 ;;
 
-let level alarms =
-  let error = function
-    | E1 | E2 | E3 | E4 | E5 -> true
-    | W1 | W2 | W3 -> false
-  in
-  match alarms with
-  | [] -> Ok
-  | _ :: _ -> if List.exists error alarms then Error else Warn
-;;
+let level = Laws.level

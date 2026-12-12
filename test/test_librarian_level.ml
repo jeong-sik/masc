@@ -228,7 +228,11 @@ let test_w1_booting_and_an_unread_turn_not_judged () =
   check_alarms "booting" [ "W1" ] Booting;
   check_alarms "no lane value" [ "W1" ] (running (machine ~lane:None ~last_read:Committed (idle ())));
   check_alarms "no ask ended since the boot" [ "W1" ] (running (machine (idle ())));
-  check_alarms "a read committed" [] (running (machine ~last_read:Committed (idle ())))
+  check_alarms "a read committed" [] (running (machine ~last_read:Committed (idle ())));
+  check_alarms "a later snapshot refusal can park after an earlier commit" [ "W1" ]
+    (running (machine ~last_read:Committed (resting ())));
+  check_alarms "a rest without unread work is quiet" []
+    (running ~unread:false (machine ~last_read:Committed (resting ())))
 ;;
 
 (* W2 is the caller's to read (§11.3): on exactly when it says the latest

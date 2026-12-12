@@ -770,6 +770,30 @@ let test_nothing_to_ask () =
   ()
 ;;
 
+let test_refused_snapshot_after_commit () =
+  let place, first = asking_place () in
+  let one = question place first in
+  close_turn place ~from:64 ~until:128;
+  let second = Machine.decide place first ~at:305.0 (ended first 1 (answered one [])) in
+  let two = question place second in
+  let parked =
+    Machine.decide place second ~at:310.0
+      (ended second 2 (answered two [ Add (stated "") ]))
+  in
+  check string "one unread unit after the snapshot codec refused the proposal"
+    "resting, holding: " (state_text parked);
+  check int "the second unit did not move the cursor"
+    one.reach.turn_log_offset (last_commit parked).turn_log_offset;
+  let unread =
+    Unread.has_unread
+      (Unread.read ~turns_path:(turns_path place) ~until:(First_with_items 1)
+         (Store.tail (open_store parked)))
+  in
+  check bool "the current head needs another attempt" true unread;
+  check bool "the earlier commit cannot hide a parked reader" true
+    (Level.alarms (Running { machine = parked; unread; request_behind = false }) = [ Level.W1 ])
+;;
+
 let test_no_answer () =
   let place, value = asking_place () in
   let question = question place value in
@@ -2785,6 +2809,7 @@ let () =
         ] )
     ; ( "result"
       , [ test_case "an answer" `Quick test_an_answer
+        ; test_case "snapshot refusal after a read" `Quick test_refused_snapshot_after_commit
         ; test_case "nothing to ask" `Quick test_nothing_to_ask
         ; test_case "no answer" `Quick test_no_answer
         ; test_case "a refusal narrows" `Quick test_a_refusal_narrows

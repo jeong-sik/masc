@@ -322,7 +322,7 @@ let turn_end_name = function
   | None -> "none"
   | Some Log.Turn_completed -> "completed"
   | Some Log.Turn_cancelled -> "cancelled"
-  | Some (Log.Turn_failed { code; message; status }) ->
+  | Some (Log.Turn_failed { code; message; status; _ }) ->
     Printf.sprintf
       "failed %s %s %s"
       code
@@ -336,6 +336,41 @@ let read_turn_end mark =
   match Log.read_prompt mark with
   | Ok (record, _) -> turn_end_name record.Log.turn_end
   | Error err -> failf "read failed: %s" (Log.error_to_string err)
+;;
+
+let test_quota_evidence () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    write_file path (text_of [ metadata_record ~version:"1.5"; binding_record ]);
+    let check_record label line expected =
+      let mark = mark_of home in
+      append_file path (text_of [ prompt_record; line ]);
+      match Log.read_prompt mark with
+      | Ok ({ turn_end = Some (Log.Turn_failed failure); _ }, _) ->
+        check bool label expected (failure.quota_evidence = Log.Non_retryable_quota)
+      | Ok _ -> failf "%s did not retain the failure" label
+      | Error err -> fail (Log.error_to_string err)
+    in
+    check_record "recorded weekly exhaustion" weekly_limit_record true;
+    let field key value = key, `String value in
+    let provider = field "code" "provider.api_error" in
+    let quota = field "name" "APIProviderQuotaExhaustedError" in
+    let status n = "details", `Assoc [ "statusCode", `Int n ] in
+    let no_retry = "retryable", `Bool false in
+    let test label fields expected =
+      let error = `Assoc (field "message" "changed wording" :: fields) in
+      let record = `Assoc [ field "type" "turn.ended"; field "reason" "failed"; "error", error ] in
+      check_record label (Yojson.Safe.to_string record) expected
+    in
+    test "independent of text" [ provider; quota; status 429; no_retry ] true;
+    test "unnamed throttle" [ provider; status 429; no_retry ] false;
+    test "other error" [ provider; field "name" "Other"; status 429; no_retry ] false;
+    test "retryable" [ provider; quota; status 429; "retryable", `Bool true ] false;
+    test "retryability missing" [ provider; quota; status 429 ] false;
+    test "wrong retryability type" [ provider; quota; status 429; field "retryable" "false" ] false;
+    test "no status" [ provider; quota; no_retry ] false;
+    test "auth error" [ provider; quota; status 401; no_retry ] false;
+    test "other code" [ field "code" "other"; quota; status 429; no_retry ] false)
 ;;
 
 let test_reads_how_the_prompt_ended () =
@@ -657,6 +692,7 @@ let () =
         ; test_case "another file cannot reuse the old mark" `Quick test_replacement_rejects_an_old_mark
         ; test_case "slices that cannot be read" `Quick test_unreadable_slices
         ; test_case "how the prompt ended" `Quick test_reads_how_the_prompt_ended
+        ; test_case "quota evidence in a failed prompt" `Quick test_quota_evidence
         ] )
     ; ( "acp client"
       , [ test_case

@@ -257,14 +257,21 @@ let complete_lines ~start ~offset slice =
   | Some _ | None -> []
 ;;
 
+type quota_evidence =
+  | Non_retryable_quota
+  | No_quota_evidence
+
+type turn_failure =
+  { code : string
+  ; message : string
+  ; status : int option
+  ; quota_evidence : quota_evidence
+  }
+
 type turn_end =
   | Turn_completed
   | Turn_cancelled
-  | Turn_failed of
-      { code : string
-      ; message : string
-      ; status : int option
-      }
+  | Turn_failed of turn_failure
 
 type record =
   | Prompt_started
@@ -291,7 +298,22 @@ let decode_turn_end ~byte_offset json =
        let status =
          Option.bind (Option.bind error (object_field "details")) (int_field "statusCode")
        in
-       Ok (Turn_failed { code; message; status })
+       (* Kimi uses 429 for both a throttle and a spent plan. Only the
+          host's explicit, non-retryable quota error distinguishes them.
+          The provider's message can vary with locale and plan. *)
+       let name = Option.bind error (string_field "name") in
+       let retryable =
+         match error with
+         | Some (`Assoc fields) -> List.assoc_opt "retryable" fields
+         | _ -> None
+       in
+       let quota_evidence =
+         match code, status, name, retryable with
+         | "provider.api_error", Some 429, Some "APIProviderQuotaExhaustedError",
+           Some (`Bool false) -> Non_retryable_quota
+         | _ -> No_quota_evidence
+       in
+       Ok (Turn_failed { code; message; status; quota_evidence })
      | (Some _ | None), _ ->
        malformed "turn.ended failed without string error.code and error.message")
   | Some reason -> malformed (Printf.sprintf "turn.ended has unknown reason %S" reason)

@@ -1,6 +1,7 @@
 /** Optional media controls on the local, private Lane operator port. */
 import { authSession, canAccessAdmin, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { isRecord, isStringArray } from '../../lib/type-guards'
 import type { LaneAddonInstanceRow } from './types'
 
@@ -116,9 +117,10 @@ export function bindMedia(instance: LaneAddonInstanceRow, epoch: number, signal:
   const address = { instance_id: instance.instance_id, expected_incarnation: instance.incarnation }
   const call = async (body: Record<string, unknown>) => {
     if (!current()) throw new Error('연결된 작업공간이 바뀌었습니다.')
-    const response = await apiMutate<unknown>('POST', path, { ...address, ...body }, { signal, cache: 'no-store' })
+    const response = await apiMutate<unknown>('POST', path, { ...address, ...body },
+      { signal, cache: 'no-store', timeoutMs: DEFAULT_POST_TIMEOUT_MS })
     if (!current()) throw new Error('연결된 작업공간이 바뀌었습니다.')
-    if (!response.ok) throw new Error('플레이어에 연결하지 못했습니다. 애드온 상태를 확인해 주세요.')
+    if (!response.ok) throw new Error('처리 결과를 확인하지 못했습니다. 새로고침으로 방송 상태를 확인해 주세요.')
     return response.value
   }
   const invoke = async (tool: string, args: Record<string, unknown>) => {

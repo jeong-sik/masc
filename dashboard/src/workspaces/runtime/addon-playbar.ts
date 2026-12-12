@@ -12,6 +12,8 @@ interface Props {
 interface Connection {
   readonly session: MediaSession
   readonly refresh: () => void
+  readonly refreshIfPassive: () => void
+  readonly effects: boolean
 }
 
 function errorMessage(error: unknown): string {
@@ -49,16 +51,18 @@ export function AddonPlaybar({ instance, epoch }: Props) {
         if (session.current() && generation === turn) setReadError(errorMessage(error))
       }
     }
+    const refreshIfPassive = () => {
+      if (effects && latest.current?.passive) void refresh()
+    }
     const visible = () => {
       if (document.hidden) clearTimeout(timer)
-      else if (effects && (latest.current === null || latest.current.passive)) void refresh()
+      else refreshIfPassive()
     }
     void session.describe().then(supported => {
       if (!session.current() || !supported) return
       effects = supported.effects
-      setConnection({ session, refresh })
+      setConnection({ session, refresh, refreshIfPassive, effects })
       document.addEventListener('visibilitychange', visible)
-      if (effects && !document.hidden) void refresh()
     }).catch(error => {
       if (session.current()) setReadError(errorMessage(error))
     })
@@ -73,14 +77,14 @@ export function AddonPlaybar({ instance, epoch }: Props) {
   return html`
     <section className="addon-playbar" aria-label="PlayBar">
       <div className="addon-playbar-row">
-        <strong>PlayBar</strong>
+        <strong>PlayBar · ${instance.title || instance.addon_id}</strong>
         <span role="status" className=${view?.active && !readError ? 'addon-playbar-live' : ''}>
-          ${readError ? '연결 확인 필요' : view?.label ?? '새로고침으로 방송 상태 확인'}
+          ${readError ? '연결 확인 필요' : view?.label ?? '방송 상태 확인'}
         </span>
         <button type="button" className="btn-ghost" onClick=${() => {
           if (connection) connection.refresh()
           else { setReadError(null); setAttempt(value => value + 1) }
-        }}>새로고침</button>
+        }}>${view || readError ? '새로고침' : '플레이어 열기'}</button>
       </div>
       ${readError && html`<p role="alert">${readError}</p>`}
       ${view && connection && html`
@@ -100,35 +104,42 @@ interface EpisodeProps {
 }
 
 function Episode({ view, connection, stale, current }: EpisodeProps) {
-  const [busy, setBusy] = useState(false)
+  type Action = 'link' | 'skip' | 'stop'
+  const [busy, setBusy] = useState<Action | null>(null)
   const [link, setLink] = useState<string | null>(null)
   const [issue, setIssue] = useState<string | null>(null)
-  const inFlight = useRef(false)
-  const perform = async (action: 'link' | 'skip' | 'stop') => {
-    if (inFlight.current || !current() || !view.active || !view.request) return
-    inFlight.current = true
-    setBusy(true)
+  const inFlight = useRef<{ action: Action } | null>(null)
+  const perform = async (action: Action) => {
+    if (!current() || !view.active || !view.request) return
+    // Stop can supersede a slow link or skip. Ignore the older reply even
+    // if the listener starts another action before that reply arrives.
+    if (inFlight.current && (action !== 'stop' || inFlight.current.action === 'stop')) return
+    const intent = { action }
+    const latest = () => inFlight.current === intent && current()
+    inFlight.current = intent
+    setBusy(action)
     setIssue(null)
     try {
       if (action === 'link') {
         const url = await connection.session.link(view.request)
-        if (current()) setLink(url)
+        if (latest()) setLink(url)
       } else {
         await connection.session.control(view.request, action, view.position)
       }
     } catch (error) {
-      if (current()) setIssue(errorMessage(error))
+      if (latest()) setIssue(errorMessage(error))
     } finally {
-      if (current()) {
-        inFlight.current = false
-        setBusy(false)
-        connection.refresh()
+      if (latest()) {
+        inFlight.current = null
+        setBusy(null)
+        connection.refreshIfPassive()
       }
     }
   }
-  const stopping = view.pending === 'stop' || view.pending === 'interrupt'
+  const stopping = busy === 'stop' || view.pending === 'stop' || view.pending === 'interrupt'
   return html`
     ${view.title && html`<h3>${view.title}</h3>`}
+    ${view.active && !(connection.effects && view.passive) && html`<p>수동 갱신 중입니다. 조작한 뒤 새로고침으로 결과를 확인해 주세요.</p>`}
     ${view.phase === 'idle' && html`<p>방송을 시작한 뒤 새로고침해 주세요.</p>`}
     ${view.current && html`<div className="addon-playbar-now">
       <strong>${view.current.label}</strong>
@@ -142,12 +153,12 @@ function Episode({ view, connection, stale, current }: EpisodeProps) {
       <div className="addon-playbar-row">
         ${!stale && !stopping && view.phase !== 'receipt_unavailable' && (link
           ? html`<a className="btn-primary" href=${link} target="_blank" rel="noreferrer noopener">청취 페이지 열기 ↗</a>`
-          : html`<button type="button" className="btn-primary" disabled=${busy}
+          : html`<button type="button" className="btn-primary" disabled=${busy !== null}
               onClick=${() => void perform('link')}>청취 링크 받기</button>`)}
         ${view.current?.kind === 'music' && html`
-          <button type="button" className="btn-ghost" disabled=${stale || busy || view.pending !== null}
+          <button type="button" className="btn-ghost" disabled=${stale || busy !== null || view.pending !== null}
             onClick=${() => void perform('skip')}>곡 건너뛰기</button>`}
-        <button type="button" className="btn-ghost" disabled=${busy || stopping}
+        <button type="button" className="btn-ghost" disabled=${stopping}
           onClick=${() => void perform('stop')}>${stopping ? '중지 요청됨' : '방송 중지'}</button>
       </div>
       ${view.phase === 'awaiting_listener' && html`<p>방송을 진행하는 Mac에서 청취 페이지를 열어 재생해 주세요.</p>`}

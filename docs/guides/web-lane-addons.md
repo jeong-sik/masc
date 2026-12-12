@@ -180,14 +180,14 @@ instance, incarnation, 설치 revision, 완료된 관측 sequence와 보존된 �
 ### 음성·미디어 PlayBar
 
 운영자는 해당 워크스페이스의 Dashboard에서 **Lanes → Add-ons**를 열고 실행 중인 음성·미디어 애드온을 선택한다.
-PlayBar에서 현재 곡·화자, 다음 순서와 전체 진행 상황을 본다. 재생 중인 곡만 건너뛰고,
+PlayBar의 **플레이어 열기**를 누르면 현재 곡·화자, 다음 순서와 전체 진행 상황을 볼 수 있다. 재생 중인 곡만 건너뛰고,
 방송 중지를 누르면 해당 회차에 중지 요청을 보낸다. 별도 플레이어가 필요한 곡은 방송을 진행하는
 Mac에서 **청취 링크 받기 → 청취 페이지 열기**를 사용한다. 이 주소는 개인에게만 보여야 한다.
 
 패키지는 `ui_category = "voice_media"`와 `world.outputs.playback`을 선언하고 `lane_operator`의
 `properties.tool.enum`에 `media_playbar`, `media_control`, `media_open`을 제공한다. 조회는
 `protocol = "media_playbar_v1"`인 비공개 상태를 반환한다. Dashboard는 선택한 인스턴스와 실행 세대에만
-요청한다. 호스트와 워커가 읽기 전용 관측 표시를 지원하면 화면을 보는 동안 진행 중인 방송의
+요청한다. 처음에는 직접 조회한다. 호스트와 워커의 응답에서 읽기 전용 관측 지원을 확인한 뒤 화면을 보는 동안 진행 중인 방송의
 상태를 갱신한다. 수동 모드이거나 새 방송을 시작했다면 **새로고침**으로 상태를 읽는다.
 
 ### 설정을 보존하며 켜고 끄기

@@ -3364,10 +3364,21 @@ describe('workspaces/runtime', () => {
   })
 
   it('shows an address-missing notice when #/lanes/addons/<id> names no declaration', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const privateCalls: unknown[] = []
+    const otherPlayer = {
+      instance_id: 'other', addon_id: 'gone', incarnation: 'other', title: 'Player', revision: 'r1',
+      run_id: 'other', runtime_presence: 'live', phase: { kind: 'attached' },
+      observation_seq: 1, rows_count: 0, action_schema: null,
+      package: { ui_category: 'voice_media', outputs: { playback: {} } },
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (url === '/api/v1/lane-addons/operator') {
+        privateCalls.push(JSON.parse(String(init?.body)))
+        return jsonResponse({ schema: null })
+      }
       if (url.startsWith('/api/v1/lane-addons')) {
-        return jsonResponse({ configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+        return jsonResponse({ configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [] }, instances: [otherPlayer], rows: [], coverage: [] })
       }
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({ ok: false, error: 'browser lane addon is not attached' }, 503)
@@ -3384,6 +3395,11 @@ describe('workspaces/runtime', () => {
       return el!
     }, { timeout: 3000 })
     expect(missing.textContent).toContain('gone')
+    expect(privateCalls).toEqual([])
+    fireEvent.click(container.querySelector('button[data-instance-id="other"]')!)
+    await vi.waitFor(() => expect(privateCalls).toEqual([
+      { mode: 'describe', instance_id: 'other', expected_incarnation: 'other' },
+    ]))
   })
 
   it('submits Lane-Addon asks to POST /api/v1/lane-addons/ask-answer with exact {declaration_id,ask_id,answers} and enforces resolveWorkspaceUrl + sessionEpoch on openViewSseStream', async () => {

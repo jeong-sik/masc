@@ -22,7 +22,7 @@ const snapshot = {
 
 interface Call { tool: string; arguments: Record<string, unknown> }
 
-function stub(handler: (call: Call) => Promise<unknown> | unknown, tools = commands, effects = true) {
+function stub(handler: (call: Call) => Promise<unknown> | unknown, tools = commands, effects = true, passive = true) {
   const calls: Call[] = []
   const headers: Record<string, unknown>[] = []
   const fetch = vi.fn(async (url: string, options: RequestInit) => {
@@ -36,7 +36,7 @@ function stub(handler: (call: Call) => Promise<unknown> | unknown, tools = comma
     })
     calls.push(body.arguments)
     return Response.json({ status: 'confirmed', result: await handler(body.arguments),
-      ...(body.arguments.tool === 'media_playbar' ? { 'io.github.jeong-sik/masc.observation-effect': 'reads_only' } : {}) })
+      ...(passive && body.arguments.tool === 'media_playbar' ? { 'io.github.jeong-sik/masc.observation-effect': 'reads_only' } : {}) })
   })
   vi.stubGlobal('fetch', fetch)
   return { calls, headers, fetch }
@@ -46,15 +46,23 @@ function mount(selected = instance) {
   return render(html`<${AddonPlaybar} instance=${selected} epoch=${currentSessionEpoch()} />`)
 }
 
-it('waits for a deliberate refresh when a private read could wake Patchbay', async () => {
-  const { calls } = stub(() => snapshot, commands, false)
+async function openPlayer() {
   const screen = mount()
-  const refresh = await screen.findByRole('button', { name: '새로고침' })
+  fireEvent.click(await screen.findByRole('button', { name: '플레이어 열기' }))
+  return screen
+}
+
+it.each([[false, true], [true, false]])('avoids automatic reads for host=%s and worker=%s', async (host, worker) => {
+  const { calls } = stub(() => snapshot, commands, host, worker)
+  const screen = mount()
+  const refresh = await screen.findByRole('button', { name: '플레이어 열기' })
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
   expect(calls).toHaveLength(0)
   fireEvent.click(refresh)
   await screen.findByText('Moonlight · Quartet')
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
-  expect(calls).toHaveLength(1)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '방송 중지' })) })
+  expect(calls.map(call => call.tool)).toEqual(['media_playbar', 'media_control'])
 })
 
 beforeEach(() => { authSession.value = makeSignedInSession({ role: 'admin' }) })
@@ -84,7 +92,7 @@ it('sends skip for the observed song only, follows the next speaker and stops th
     skipped = true
     return { phase: 'playing' }
   })
-  const screen = mount()
+  const screen = await openPlayer()
   await screen.findByText('Moonlight · Quartet')
   fireEvent.click(screen.getByRole('button', { name: '곡 건너뛰기' }))
   await screen.findByText('패널 · Guest')
@@ -96,6 +104,22 @@ it('sends skip for the observed song only, follows the next speaker and stops th
   ]))
 })
 
+it('accepts stop while a private link is pending and discards that late reply', async () => {
+  let resolveLink: ((value: unknown) => void) | undefined
+  const { calls } = stub(call => call.tool === 'media_open'
+    ? new Promise(resolve => { resolveLink = resolve }) : snapshot)
+  const screen = await openPlayer()
+  fireEvent.click(await screen.findByRole('button', { name: '청취 링크 받기' }))
+  await waitFor(() => expect(resolveLink).toBeTypeOf('function'))
+  fireEvent.click(screen.getByRole('button', { name: '방송 중지' }))
+  await waitFor(() => expect(calls).toContainEqual(
+    { tool: 'media_control', arguments: { request_id: 'episode', control: { command: 'stop' } } }))
+  await act(async () => {
+    resolveLink?.({ request_id: 'episode', listener_url: 'http://127.0.0.1:9000/#' + 'a'.repeat(43) })
+  })
+  expect(screen.queryByRole('link')).toBeNull()
+})
+
 it('rejects untrusted links and never applies a late private link after a workspace change', async () => {
   let later: ((value: unknown) => void) | undefined
   let omitLink = true
@@ -104,7 +128,7 @@ it('rejects untrusted links and never applies a late private link after a worksp
     if (omitLink) return { request_id: 'episode', listener_url: 'https://example.org/' }
     return new Promise(resolve => { later = resolve })
   })
-  const screen = mount()
+  const screen = await openPlayer()
   const open = await screen.findByRole('button', { name: '청취 링크 받기' })
   fireEvent.click(open)
   await screen.findByRole('alert')
@@ -123,7 +147,7 @@ it('treats unknown playback states as unreadable and keeps stop available during
   let down = false
   stub(() => down ? { protocol: snapshot.protocol, active: true, request_id: 'episode', phase: 'receipt_unavailable' }
     : { ...snapshot, phase: 'future-state' })
-  const screen = mount()
+  const screen = await openPlayer()
   await screen.findByRole('alert')
   expect(screen.queryByRole('button', { name: '방송 중지' })).toBeNull()
   down = true

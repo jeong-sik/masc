@@ -299,7 +299,8 @@ val transact_goal_with_input_state :
   Workspace_utils.config -> goal_id:string ->
   (state -> goal -> (goal * 'a, string) result) -> (goal * 'a, write_error) result
 (** The callback can read the exact input state and pending events of this
-    transaction while the Goal lock is held. *)
+    transaction while the Goal lock is held. The measurement receipt owns
+    its entire revision, so [Measured] must be the sole outbox row. *)
 
 val transact_goal :
   ?effects:(goal -> 'a -> Goal_event_row.t list) ->

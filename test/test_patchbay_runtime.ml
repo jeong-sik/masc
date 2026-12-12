@@ -3545,12 +3545,13 @@ let test_goal_work_recovers_without_the_commit_callback () =
     ignore (Workspace.init config ~agent_name:(Some "worker"));
     let goal, _, _ = Result.get_ok (Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "planner")
        ~title:"Recover committed Keeper measurements" ~measure:Goal_measure_fixture.measure ~procedure:"count" ()) in
-    ignore (Result.get_ok (Goal_store.flush_pending_events config));
+    if boundary <> `Rival_ack then ignore (Result.get_ok (Goal_store.flush_pending_events config));
     write_carry_patch ~config_root ~name:"goal-durable"
       [carry_cable ~id:"close" ~from:"keeper:worker.out.turn_closed" ~to_:"keeper:audit.in.inbox"];
     let committed = match boundary with
-      | `Before_primary | `Rival_commit | `Primary_unavailable -> false
-      | `Primary_only | `In_ledger | `Torn_ledger -> true in
+      | `Before_primary | `Rival_commit | `Rival_review | `Rival_create | `Rival_ack
+      | `Primary_unavailable -> false
+      | `Primary_only | `In_ledger | `Torn_ledger | `Lost_history -> true in
     let mode = if committed then "--cut-goal-primary" else "--cut-before-goal-primary" in
     let exe = Unix.realpath Sys.executable_name in
     let child = Unix.create_process exe [|exe;mode;base_path;goal.id;goal.criterion_revision|]
@@ -3574,7 +3575,24 @@ let test_goal_work_recovers_without_the_commit_callback () =
      | `Rival_commit ->
          ignore (Result.get_ok (Goal_measurement.record config ~goal_id:goal.id ~criterion_revision:goal.criterion_revision
              ~observed_value:"different transaction" ~evidence:"note:confirmed by operator" ~actor:(Person "planner")))
-     | `In_ledger -> ignore (Result.get_ok (Goal_store.flush_pending_events config))
+     | `Rival_review ->
+         let effects _ () = [Goal_event_row.Criterion_reviewed
+           {request_id="other-review";criterion_revision=goal.criterion_revision; verdict=Deferred}] in
+         ignore (Result.get_ok (Goal_store.transact_goal config ~goal_id:goal.id ~effects
+           (fun current -> Ok (current,()))));
+         ignore (Result.get_ok (Goal_store.flush_pending_events config))
+     | `Rival_create ->
+         ignore (Result.get_ok (Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "planner")
+           ~title:"A different Goal owns this revision" ~measure:Goal_measure_fixture.measure ~procedure:"count" ()))
+     | `Rival_ack | `In_ledger -> ignore (Result.get_ok (Goal_store.flush_pending_events config))
+     | `Lost_history ->
+         let path = Goal_store.goal_events_path config in
+         let before = read_raw path in
+         ignore (Result.get_ok (Goal_store.flush_pending_events config));
+         let whole = read_raw path in
+         write_raw path before;
+         recover (); remains_parked ();
+         write_raw path whole
      | `Torn_ledger ->
          ignore (Result.get_ok (Goal_store.flush_pending_events config));
          let path = Goal_store.goal_events_path config in
@@ -3599,7 +3617,8 @@ let test_goal_work_recovers_without_the_commit_callback () =
         Alcotest.(check int) "the original waiting source has a terminal result" 0
           (List.length (Patchbay_engine.measurement_witnesses (engine ())))
     | _ -> Alcotest.fail "expected one recovered original close")))
-    [`Primary_only;`In_ledger;`Torn_ledger;`Before_primary;`Rival_commit;`Primary_unavailable]
+    [`Primary_only;`In_ledger;`Torn_ledger;`Lost_history;`Before_primary;`Rival_commit;
+     `Rival_review;`Rival_create;`Rival_ack;`Primary_unavailable]
 
 let run_task_recovery_child operation base_path task_id =
   Eio_main.run @@ fun env ->

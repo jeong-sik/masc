@@ -552,7 +552,15 @@ let pending_rows ~previous (updated : goal) ~revision ~now rows =
                 :: acc)
                rest)
   in
-  encode [] rows
+  match rows with
+  | [] | [_] -> encode [] rows
+  | _ :: _ :: _ ->
+      let measured = function
+        | Goal_event_row.Measured _ -> true
+        | Phase_changed _ | Proof_reopened _ | Criterion_reviewed _ -> false in
+      if List.exists measured rows then
+        Error (Rejected "a measurement must own a separate Goal revision")
+      else encode [] rows
 
 let transact_goal_with_input_state ?effects ?on_primary_commit config ~goal_id f =
   Workspace_utils.with_file_lock config (goals_path config) (fun () ->

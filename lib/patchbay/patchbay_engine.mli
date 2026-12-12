@@ -123,8 +123,9 @@ type state
 
 type evidence_recipient = Public_input | Unregistered_recipient | Recipient of string
 
-type addon_executor = Package_action | Webhook_action of string | Unverified_action
-(** [Webhook_action] holds only the private authority digest at selection.
+type addon_executor = Package_action of string | Webhook_action of string | Unverified_action
+(** [Package_action] pins the Lane execution revision. [Webhook_action]
+    holds only the private authority digest at selection.
     [Unverified_action] can reconcile an existing receipt but cannot acquire
     new authority, even if the installation later has a valid grant. *)
 

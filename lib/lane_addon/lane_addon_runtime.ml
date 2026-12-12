@@ -195,11 +195,14 @@ type patchbay_host_action = {
   retained_input : Yojson.Safe.t;
   perform : max_reply_bytes:int -> Lane_addon_action.package_result * string;
 }
+type 'a patchbay_executor = Package_at_revision of string | Host_webhook of 'a
+type patchbay_admission = Worker_unavailable | Admitted of Yojson.Safe.t
 type queued_action = { receipt : Lane_addon_action.receipt; host_action : patchbay_host_action option;
                        output_origin : Lane_addon_output_source.origin option }
 type action_origin =
   | Caller_action
-  | Patchbay_action of { run_id : string; installation_id : string; host_action : patchbay_host_action option }
+  | Patchbay_action of { run_id : string; installation_id : string; action_id : string;
+                         executor : patchbay_host_action patchbay_executor }
 let patchbay_action_requester = "patchbay_runtime"
 
 type entry = {
@@ -5082,7 +5085,34 @@ let retained_action ~config ~instance_id ~request_id =
   Eio_context.run_on_owner_domain (fun () ->
     let m = manager config in
     Eio.Mutex.use_ro m.action_mutex (fun () -> retained_action_unlocked m ~instance_id ~request_id))
-let enqueue_action ?caller ?(origin = Caller_action) m args =
+let patchbay_connection (e : entry) ~action_id ~executor =
+  let matching_port = match executor, e.configuration with
+    | Package_at_revision expected, Some owner ->
+        String.equal owner.revision expected && not (List.mem action_id e.webhook_actions)
+    | Host_webhook _, Some _ -> List.mem action_id e.webhook_actions
+    | (Package_at_revision _ | Host_webhook _), None -> false in
+  match readiness e with
+  | Ready connection when e.running && matching_port -> Some connection
+  | Ready _ | Unready _ | Gone -> None
+
+let authorize_patchbay_act (e : entry) (owner : configuration_owner) = function
+  | Package_at_revision revision ->
+      let* () = if String.equal owner.revision revision then Ok ()
+        else Error (Policy_rejected "selected Lane package revision changed") in
+      let access = Lane_addon_sources.Operator_configuration in
+      let keeper_caller = resolve_effective_keeper_caller ~access None in
+      require_visibility_for_caller ~access ~keeper_caller
+        ~scope:Keeper_access_scope.Private_mutate e.visibility
+  | Host_webhook host ->
+      (* Only the exact applied operator declaration grants host transport. *)
+      let matches_owner = match host.identity, e.visibility with
+        | Lane_webhook_config.Keeper name, Keeper_only owner -> String.equal name owner
+        | Installation, (Shared | Operator_only) -> true
+        | Keeper _, (Shared | Operator_only) | Installation, Keeper_only _ -> false in
+      if matches_owner && String.equal owner.revision host.configuration_revision
+      then Ok () else Error (Policy_rejected "webhook grant does not own this Lane incarnation")
+
+let admit_action ?caller ~origin m args =
   let* instance_id = request_result (text args "instance_id") in
   let* incarnation = request_result (text args "expected_incarnation") in let* request_id = request_result (text args "request_id") in
   let* requester = match caller with Some value when String.trim value <> "" -> Ok value
@@ -5093,7 +5123,8 @@ let enqueue_action ?caller ?(origin = Caller_action) m args =
     | Caller_action, false -> Ok None
     | Caller_action, true -> Error (Policy_rejected "Patchbay owns this action delivery ID")
     | Patchbay_action _, false -> Error (Request_rejected "invalid Patchbay action delivery ID")
-    | Patchbay_action target, true -> Ok target.host_action in
+    | Patchbay_action {executor=Package_at_revision _; _}, true -> Ok None
+    | Patchbay_action {executor=Host_webhook host; _}, true -> Ok (Some host) in
   let* action = match List.assoc_opt "action" args with Some (`Assoc _ as action) -> Ok action
     | _ -> Error (Request_rejected "action requires an object") in
   let* action = request_result (Lane_addon_action.canonical action) in
@@ -5104,25 +5135,19 @@ let enqueue_action ?caller ?(origin = Caller_action) m args =
   let input_sha256 = Lane_addon_action.input_digest retained_arguments in
   Eio.Mutex.use_ro m.action_mutex (fun () ->
     let* previous = runtime_result (retained_action_unlocked m ~instance_id ~request_id) in
-    match previous with
-    | Some receipt ->
-        if receipt.requester <> requester then Error (Request_rejected "request identity belongs to a different authenticated caller")
-        else if receipt.input_sha256 <> input_sha256 then Error (Request_rejected "request_id already names different action input")
-        else Ok (Lane_addon_action.to_json receipt)
-    | None ->
-        let* e = request_result (find m args) in
-        let* () = match origin, e.configuration with
+    let authorize (e : entry) =
+        match origin, e.configuration with
           | Caller_action, (Some _ | None) ->
               (match Yojson.Safe.Util.member "action_id" action with
                | `String id when List.mem id e.webhook_actions ->
                    Error (Policy_rejected "the declared outbound webhook port requires a Patchbay delivery")
                | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null | `List _ | `Assoc _ -> Ok ())
           | Patchbay_action target, Some owner when String.equal owner.id target.installation_id
-              && String.equal e.run_id target.run_id -> Ok ()
+              && String.equal e.run_id target.run_id -> authorize_patchbay_act e owner target.executor
           | Patchbay_action _, (Some _ | None) ->
               Error (Policy_rejected "selected Lane incarnation does not own the Patchbay target") in
-        let* () = if not e.running || e.stopping then Error (Request_rejected "action worker is stopped or detaching") else Ok () in
-        let* c = match e.connection with Some c -> Ok c.worker | None -> Error (Request_rejected "action worker initialization pending") in
+    let commit (e : entry) (connection : owned_connection) =
+        let c = connection.worker in
         let* () = match host_action with
           | Some _ -> Ok () (* The cable and the selected host own this typed action. *)
           | None ->
@@ -5141,55 +5166,64 @@ let enqueue_action ?caller ?(origin = Caller_action) m args =
         if not e.running || e.stopping then (
           let receipt = {receipt with state = Failed_before_effect;
             detail = Some "worker retired before the queued request entered its dispatch loop"} in
-          let* () = runtime_result (save_action_unlocked m receipt) in Ok (Lane_addon_action.to_json receipt))
+          let* () = runtime_result (save_action_unlocked m receipt) in Ok (Admitted (Lane_addon_action.to_json receipt)))
         else (
           let output_origin = match origin,host_action with
             | Patchbay_action _,None -> Some (Lane_addon_output_source.Action request_id)
             | Caller_action,(None | Some _) | Patchbay_action _,Some _ -> None in
           Queue.add {receipt; host_action; output_origin} e.action_queue;
           wake ~request:Run_actions e;
-          Ok (Lane_addon_action.to_json receipt)))
+          Ok (Admitted (Lane_addon_action.to_json receipt))) in
+    match previous with
+    | Some receipt ->
+        if receipt.requester <> requester then Error (Request_rejected "request identity belongs to a different authenticated caller")
+        else if receipt.input_sha256 <> input_sha256 then Error (Request_rejected "request_id already names different action input")
+        else Ok (Admitted (Lane_addon_action.to_json receipt))
+    | None ->
+        (* Reading the retained receipt yielded. Only now, with the action
+           mutex held and no prior receipt, can a lost selection be released. *)
+        match origin, Hashtbl.find_opt m.entries instance_id with
+        | Patchbay_action _, None -> Ok Worker_unavailable
+        | Patchbay_action target, Some e when
+            Option.is_none (patchbay_connection e ~action_id:target.action_id ~executor:target.executor) ->
+            Ok Worker_unavailable
+        | Caller_action, None -> Error (Request_rejected "unknown active instance")
+        | Caller_action, Some e ->
+            let* () = authorize e in
+            if not e.running || e.stopping then Error (Request_rejected "action worker is stopped or detaching")
+            else (match e.connection with
+              | Some connection -> commit e connection
+              | None -> Error (Request_rejected "action worker initialization pending"))
+        | Patchbay_action target, Some e ->
+            let* () = authorize e in
+            (* Checking Keeper access can yield. A retired worker still
+               owns nothing until [commit] saves its first receipt. *)
+            match patchbay_connection e ~action_id:target.action_id ~executor:target.executor with
+            | Some connection -> commit e connection
+            | None -> Ok Worker_unavailable)
 
-let ready_for_patchbay_act (e : entry) ~action_id ~webhook =
-  e.running && Bool.equal (List.mem action_id e.webhook_actions) webhook
-  && (match readiness e with Ready _ -> true | Unready _ | Gone -> false)
+let enqueue_action ?caller m args =
+  let* result = admit_action ?caller ~origin:Caller_action m args in
+  match result with
+  | Admitted receipt -> Ok receipt
+  | Worker_unavailable -> Error (Request_rejected "action worker unavailable")
 
-let ready_patchbay_instances ~config ~run_id ~installation_id ~action_id ~webhook =
+let ready_patchbay_instances ~config ~run_id ~installation_id ~action_id ~executor =
   Eio_context.run_on_owner_domain (fun () ->
     let matches (e : entry) = match e.configuration with
       | Some owner -> String.equal owner.id installation_id && String.equal e.run_id run_id
       | None -> false in
     match List.filter matches (entries (manager config)) with
     | [] -> []
-    | [e] -> if ready_for_patchbay_act e ~action_id ~webhook then [e.instance_id] else []
+    | [e] -> if Option.is_some (patchbay_connection e ~action_id ~executor) then [e.instance_id] else []
     | (_ :: _ :: _ as ambiguous) ->
         List.map (fun (e : entry) -> e.instance_id) ambiguous |> List.sort String.compare)
 
-let dispatch_patchbay_act ~config ~run_id ~installation_id ~action_id ~host_action json =
+let dispatch_patchbay_act ~config ~run_id ~installation_id ~action_id ~executor json =
   Eio_context.run_on_owner_domain (fun () ->
     let* fields = request_result (object_ json) in
-    let m = manager config in
-    let* e = request_result (find m fields) in
-    let* () = if ready_for_patchbay_act e ~action_id ~webhook:(Option.is_some host_action)
-      then Ok () else Error (Request_rejected "selected Lane worker is not ready for this executor") in
-    let* () = match host_action with
-      | None ->
-          let access = Lane_addon_sources.Operator_configuration in
-          let keeper_caller = resolve_effective_keeper_caller ~access None in
-          require_visibility_for_caller ~access ~keeper_caller
-            ~scope:Keeper_access_scope.Private_mutate e.visibility
-      | Some host ->
-          (* A cable is not a Keeper caller. Only the exact, still-applied
-             operator declaration grants this instance's host transport. *)
-          let matches_owner = match host.identity, e.visibility with
-            | Lane_webhook_config.Keeper name, Keeper_only owner -> String.equal name owner
-            | Installation, (Shared | Operator_only) -> true
-            | Keeper _, (Shared | Operator_only) | Installation, Keeper_only _ -> false in
-          if matches_owner && Option.fold ~none:false ~some:(fun (owner : configuration_owner) ->
-               String.equal owner.revision host.configuration_revision) e.configuration
-          then Ok () else Error (Policy_rejected "webhook grant does not own this Lane incarnation") in
-    enqueue_action ~caller:patchbay_action_requester
-      ~origin:(Patchbay_action {run_id; installation_id; host_action}) m fields)
+    admit_action ~caller:patchbay_action_requester
+      ~origin:(Patchbay_action {run_id; installation_id; action_id; executor}) (manager config) fields)
 
 type scheduled_act_refusal =
   | Declarations_unread

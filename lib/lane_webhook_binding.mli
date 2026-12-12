@@ -37,12 +37,14 @@ val keeper_subject : string -> (string, error) result
     Keepers cannot receive or use a retained-body read grant. *)
 val resolve_inbound : config:Workspace.config -> installation_id:string -> binding_id:string -> (inbound, error) result
 val resolve_outbound : config:Workspace.config -> installation_id:string -> binding_id:string -> (outbound, error) result
-val plan_outbound : config:Workspace.config -> run_id:string -> installation_id:string -> action_id:string -> (string option, error) result
+val plan_outbound : config:Workspace.config -> run_id:string -> installation_id:string -> action_id:string ->
+  (string Lane_addon_runtime.patchbay_executor, error) result
 (** Freeze the active principal, approved connection and credential at routing
     time, even before a worker attaches. Returns the authority digest only,
-    or [None] for a package port. Dispatch must check the applied owner too. *)
-val find_outbound : config:Workspace.config -> run_id:string -> installation_id:string -> action_id:string -> (outbound option, error) result
-(** [None] means a valid enabled installation has no webhook for this action.
+    or the original package revision. Dispatch checks the applied owner too. *)
+val find_outbound : config:Workspace.config -> run_id:string -> installation_id:string -> action_id:string ->
+  (outbound Lane_addon_runtime.patchbay_executor, error) result
+(** Only a valid enabled installation can supply the package revision.
     Unreadable, ambiguous, disabled or foreign installations are errors. *)
 val provision : config:Workspace.config -> caller:Keeper_access.caller -> keeper:string ->
   installation_id:string -> binding_id:string -> expected_source_revision:string -> key:string ->

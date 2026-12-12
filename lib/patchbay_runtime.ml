@@ -1662,8 +1662,8 @@ let with_addon_plans ~config ~config_root step =
   let open Result.Syntax in
   let freeze known ((run_id, installation_id, action_id) as port) =
     let executor = match Lane_webhook_binding.plan_outbound ~config ~run_id ~installation_id ~action_id with
-      | Ok None -> Patchbay_engine.Package_action
-      | Ok (Some digest) -> Patchbay_engine.Webhook_action digest
+      | Ok (Lane_addon_runtime.Package_at_revision digest) -> Patchbay_engine.Package_action digest
+      | Ok (Lane_addon_runtime.Host_webhook digest) -> Patchbay_engine.Webhook_action digest
       | Error _ -> Patchbay_engine.Unverified_action in
     (port, executor) :: known in
   let rec resolve plans =

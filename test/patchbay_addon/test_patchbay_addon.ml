@@ -428,7 +428,7 @@ let test_lane_addon_wire_protocol () =
           ~expected_request_id:req_id
           (make_lane_receipt_json ~instance_id:"inst-b" ~request_id:req_id ~state:"queued" ())))
 
-(* --- 4. 4-phase lifecycle & crash recovery --- *)
+(* --- 4. Receipt lifecycle & crash recovery --- *)
 
 let test_chain_receipt_lifecycle_and_recovery () =
   with_temp_masc_dir (fun masc_dir ->
@@ -1015,18 +1015,44 @@ let test_driver_needs_exactly_one_live_instance () =
     Alcotest.(check bool) "no receipt was written" true
       (Option.is_none (expect_ok "read" (AC.read_receipt ~masc_dir ~request_id))))
 
+let test_driver_reselects_only_before_admission () =
+  with_temp_masc_dir (fun masc_dir ->
+    let request_id = request_id_of_char 'd' in
+    let req = driver_request ~request_id in
+    let script = new_lane_script ~live:["inst-a"] in
+    let lane = scripted_lane script in
+    script.act_answer <- (fun () -> Error AD.Worker_unavailable);
+    (match expect_ok "worker retired" (AD.dispatch ~masc_dir ~lane req) with
+     | AD.Not_dispatched AD.No_live_instance -> ()
+     | AD.Not_dispatched (AD.Ambiguous_instances _) | AD.Dispatched _ ->
+         Alcotest.fail "Lane has no custody");
+    check_phase "original engine request still waiting" AC.Waiting_for_worker
+      (stored_phase "deferred" ~masc_dir ~request_id);
+    Alcotest.(check bool) "native recovery cannot answer in place of an absent worker" true
+      (Option.is_none (expect_ok "recover deferred" (AD.advance_request ~masc_dir ~lane ~request_id)));
+    script.live <- ["inst-b"];
+    script.act_answer <- (fun () -> Ok (worker_answer ~instance_id:"inst-b" ~request_id "queued"));
+    let queued = waiting "queued" (dispatched "retry" (AD.dispatch ~masc_dir ~lane req)) in
+    Alcotest.(check string) "first actual Lane owner" "inst-b" queued.instance_id;
+    ignore (expect_error "cannot release an admitted request"
+      (AC.defer_before_admission ~masc_dir ~request_id ~instance_id:"inst-b"));
+    script.live <- ["inst-c"];
+    script.status_answer <- (fun () -> Ok (Some (worker_answer ~instance_id:"inst-b" ~request_id "outcome_unknown")));
+    let _ = closed "uncertain" (dispatched "reconcile" (AD.dispatch ~masc_dir ~lane req)) in
+    Alcotest.(check int) "no offers after custody" 2 (List.length script.act_bodies))
+
 let test_driver_refused_and_unanswered_act () =
   with_temp_masc_dir (fun masc_dir ->
     let script = new_lane_script ~live:[ "inst-a" ] in
     let lane = scripted_lane script in
     (* Refused: the worker does not hold the request, so the receipt closes. *)
     let refused_id = request_id_of_char 'a' in
-    script.act_answer <- (fun () -> Error (AD.Act_refused "action worker is stopped or detaching"));
+    script.act_answer <- (fun () -> Error (AD.Act_refused "action schema refused"));
     let refused =
       closed "refused" (dispatched "refused" (AD.dispatch ~masc_dir ~lane (driver_request ~request_id:refused_id)))
     in
     check_phase "aborted with the worker's reason"
-      (AC.Emitted (AC.Action_aborted { reason = "action worker is stopped or detaching" }))
+      (AC.Emitted (AC.Action_aborted { reason = "action schema refused" }))
       refused.phase;
     let _ =
       closed "refused replay"
@@ -1141,7 +1167,7 @@ let () =
         ] )
     ; ( "receipt_lifecycle"
       , [ Alcotest.test_case
-            "4-phase FSM, illegal transitions, orphan skip, and crash recovery"
+            "receipt phases, illegal transitions, orphan skip, and crash recovery"
             `Quick
             test_chain_receipt_lifecycle_and_recovery
         ; Alcotest.test_case
@@ -1165,6 +1191,10 @@ let () =
             "no live instance or several: no receipt and no Act"
             `Quick
             test_driver_needs_exactly_one_live_instance
+        ; Alcotest.test_case
+            "only definite non-admission allows a new worker selection"
+            `Quick
+            test_driver_reselects_only_before_admission
         ; Alcotest.test_case
             "a refused Act closes the receipt; an unanswered one waits for the worker's word"
             `Quick

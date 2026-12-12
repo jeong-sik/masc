@@ -13,7 +13,7 @@ import { focusNavigationControl } from '../../lib/keyboard'
 import { ROUTE } from '../../routes/paths'
 import { reloadScopeNotice } from '../settings/types'
 import { keeperCategoryTitle, keeperFieldCopy } from './keeper-config-copy'
-import { optionalKeeperScalar, storedKeeperValue, usesAllowList, type KeeperFieldValue } from './keeper-config-value'
+import { changedKeeperField, keeperValue, optionalKeeperScalar, usesAllowList, type KeeperFieldDraft } from './keeper-config-value'
 import { KeeperRuntimePicker } from './keeper-runtime-picker'
 import './keeper-config-sections.css'
 
@@ -46,15 +46,15 @@ function fieldReloadNotice(scope: ConfigReloadScope): ReturnType<typeof reloadSc
   }
 }
 
-// The field kind alone picks the editor. A `text` field opens in a
-// `<textarea>`: an `<input type="text">` drops line breaks from its value, so
-// a multi-line instruction saved from it lost every break (#55490).
 function renderFieldEditor(
-  field: ConfigFieldSpec, value: KeeperFieldValue, setDraft: (next: KeeperFieldValue) => void,
+  field: ConfigFieldSpec,
+  draft: KeeperFieldDraft | undefined,
+  setDraft: (next: KeeperFieldDraft) => void,
 ) {
+  const value = keeperValue(field, draft)
   const currentText = value ?? ''
   const optional = optionalKeeperScalar(field)
-  const edit = (text: string) => setDraft(optional && text === '' ? null : text)
+  const edit = (text: string) => setDraft({ text, remove: optional && text === '' })
   const kind = field.kind
   switch (kind.type) {
     case 'boolean':
@@ -97,7 +97,7 @@ function renderFieldEditor(
           choices=${kind.values}
           value=${currentText}
           saved=${serializeConfigValue(field.current_value)}
-          onPick=${setDraft}
+          onPick=${edit}
         />
       `
     case 'text':
@@ -107,7 +107,7 @@ function renderFieldEditor(
           rows=${TEXT_FIELD_ROWS}
           aria-label=${field.full_key}
           value=${currentText}
-          onInput=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLTextAreaElement).value)}
+          onInput=${(e: SyntheticEvent) => edit((e.currentTarget as HTMLTextAreaElement).value)}
         />
       `
     case 'integer':
@@ -135,7 +135,7 @@ function renderFieldEditor(
               aria-label=${`${field.full_key} 목록으로 제한`}
               checked=${limited}
               onChange=${(event: SyntheticEvent<HTMLInputElement>) =>
-                setDraft(event.currentTarget.checked ? serializeConfigValue(field.current_value) : null)}
+                setDraft({ text: draft?.text ?? serializeConfigValue(field.current_value), remove: !event.currentTarget.checked })}
             />
             ${resolveCopy({ ko: '목록으로 제한', en: 'Limit to a list' })}
           </label>
@@ -158,8 +158,8 @@ interface KeeperConfigSectionsProps {
   readonly activeId: string
   readonly onSelect: (id: string) => void
   readonly disabled: boolean
-  readonly drafts: Readonly<Record<string, KeeperFieldValue>>
-  readonly onEdit: (key: string, value: KeeperFieldValue) => void
+  readonly drafts: Readonly<Record<string, KeeperFieldDraft>>
+  readonly onEdit: (key: string, value: KeeperFieldDraft) => void
 }
 
 export function KeeperConfigSections({ categories, activeId, onSelect, drafts, onEdit, disabled }: KeeperConfigSectionsProps) {
@@ -177,8 +177,7 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, o
       >
         ${categories.map((category, index) => {
           const selected = category === active
-          const edited = category.fields.some((field) => drafts[field.full_key] !== undefined
-            && drafts[field.full_key] !== storedKeeperValue(field))
+          const edited = category.fields.some((field) => changedKeeperField(field, drafts[field.full_key]))
           return html`
             <button
               key=${category.id}
@@ -209,7 +208,6 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, o
           ${category === active && category.fields.map((field) => {
             const key = field.full_key
             const draft = drafts[key]
-            const value = draft === undefined ? storedKeeperValue(field) : draft
             const copy = keeperFieldCopy(field)
             const sourceNote = field.writable ? fieldSourceNote(field.provenance) : null
             const reloadNotice = field.writable ? fieldReloadNotice(field.reload_scope) : null
@@ -233,7 +231,7 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, o
                   `}
                 </div>
                 ${field.writable
-                  ? renderFieldEditor(field, value, (next) => onEdit(key, next))
+                  ? renderFieldEditor(field, draft, (next) => onEdit(key, next))
                   : html`<span className="kp-pill">읽기 전용 (${serializeConfigValue(field.current_value) || '없음'})</span>`}
               </div>
             `

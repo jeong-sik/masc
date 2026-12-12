@@ -335,6 +335,56 @@ describe('KeeperConfigTab categories', () => {
     expect(view.getByText('적용 완료')).toBeTruthy()
     expect(api.patchBodies).toHaveLength(1)
   })
+
+  it('keeps unsaved names when switching a list off, changing tabs and enabling it again', async () => {
+    const tools = keeperField('attached_allow', 'string_list', ['a', 'b'], 'keeper.tools')
+    const skills = { ...keeperField('names', 'string_list', [], 'keeper.skills'), provenance: 'default' }
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_RUNTIME_SCHEMA,
+      categories: [category('tools', [tools]), category('skills', [skills])],
+    }) })
+    const { view, preview } = renderAlpha()
+    const limit = () => fireEvent.click(view.getByRole('checkbox'))
+    fireEvent.input(await view.findByLabelText(tools.full_key), { target: { value: 'a' } })
+    limit()
+    fireEvent.click(view.getByRole('tab', { name: /skills/ }))
+    limit()
+    fireEvent.input(view.getByLabelText(skills.full_key), { target: { value: 'review, net' } })
+    limit()
+    fireEvent.click(view.getByRole('tab', { name: /tools/ }))
+    limit()
+    fireEvent.click(view.getByRole('tab', { name: /skills/ }))
+    limit()
+    preview()
+    await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([
+      { op: 'set_string_array', table: tools.table, key: tools.key, full_key: tools.full_key, value: ['a'] },
+      { op: 'set_string_array', table: skills.table, key: skills.key, full_key: skills.full_key, value: ['review', 'net'] },
+    ]))
+  })
+
+  it('allows clearing a required sandbox value only when the resulting profile no longer needs it', async () => {
+    const profile = { ...keeperField('sandbox_profile', 'enum', 'docker'), enum_values: ['docker', 'microvm', 'remote_ssh'] }
+    const image = keeperField('sandbox_image', 'string', 'base')
+    const endpoint = keeperField('remote_endpoint', 'string', null)
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_RUNTIME_SCHEMA,
+      categories: [category('sandbox_infra', [profile, image, endpoint])],
+    }) })
+    const { view, apply } = renderAlpha()
+    fireEvent.input(await view.findByLabelText(image.full_key), { target: { value: '' } })
+    apply()
+    expect(api.patchBodies).toHaveLength(0)
+    fireEvent.change(view.getByLabelText(profile.full_key), { target: { value: 'remote_ssh' } })
+    apply()
+    expect(api.patchBodies).toHaveLength(0)
+    fireEvent.input(view.getByLabelText(endpoint.full_key), { target: { value: 'work' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([
+      { op: 'set_string', table: profile.table, key: profile.key, full_key: profile.full_key, value: 'remote_ssh' },
+      { op: 'remove', table: image.table, key: image.key, full_key: image.full_key },
+      { op: 'set_string', table: endpoint.table, key: endpoint.key, full_key: endpoint.full_key, value: 'work' },
+    ]))
+  })
 })
 
 describe('KeeperConfigTab Diff preview', () => {

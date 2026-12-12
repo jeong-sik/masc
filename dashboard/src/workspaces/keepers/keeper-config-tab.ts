@@ -40,7 +40,7 @@ import { reloadScopeNotice } from '../settings/types'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
 import { KeeperConfigSections } from './keeper-config-sections'
-import { storedKeeperValue, type KeeperFieldValue } from './keeper-config-value'
+import { changedKeeperField, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
 import {
   fetchKeeperOAuthAttachedToolsApi,
@@ -123,7 +123,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const adminLocked = !canAdminOperatorKeeper(ownership, session)
   const [schema, setSchema] = useState<ConfigSchemaData | null>(null)
   const [activeCategoryId, setActiveCategoryId] = useState<string>('')
-  const [drafts, setDrafts] = useState<Record<string, KeeperFieldValue>>({})
+  const [drafts, setDrafts] = useState<Record<string, KeeperFieldDraft>>({})
   const [patchOutcome, setPatchOutcome] = useState<PatchOutcome | null>(null)
   const [configError, setConfigError] = useState<string | null>(null)
   const [casConflict, setCasConflict] = useState(false)
@@ -289,20 +289,20 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     [schema],
   )
 
-  const { pendingChanges, invalidFieldKeys } = useMemo(() => {
+  const { pendingChanges, problems } = useMemo(() => {
     const out: ConfigPatchChange[] = []
-    const invalid: string[] = []
+    const problems = keeperBootProblems(allFields, drafts)
     for (const field of allFields) {
-      if (!field.writable) continue
-      const edited = drafts[field.full_key]
-      if (edited === undefined) continue
-      if (edited === storedKeeperValue(field)) continue
-      const change = patchOpForField(field, edited, edited === null, ',')
+      const draft = drafts[field.full_key]
+      if (!draft || !changedKeeperField(field, draft)) continue
+      const change = patchOpForField(field, draft.text, draft.remove, ',')
       if (change) out.push(change)
-      else invalid.push(field.full_key)
+      else problems.push(`유효하지 않은 입력 값: ${field.full_key}`)
     }
-    return { pendingChanges: out, invalidFieldKeys: invalid }
+    return { pendingChanges: out, problems }
   }, [allFields, drafts])
+
+  const canSubmit = activity === null && pendingChanges.length > 0 && problems.length === 0
 
   // A dry-run diff shows only while "설정 적용" would send the same changes
   // it was computed for. An edit or a schema reload makes a new
@@ -314,8 +314,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       : null
 
   const runPatch = async (dryRun: boolean) => {
-    if (adminLocked || !schema || activity !== null) return
-    if (invalidFieldKeys.length > 0 || pendingChanges.length === 0) return
+    if (adminLocked || !schema || !canSubmit) return
     const sent = pendingChanges
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
@@ -445,9 +444,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             CAS 충돌 (409 conflict_cas): 다른 변경이 먼저 적용되었습니다. 스키마를 다시 불러온 뒤 적용하세요.
           </div>
         `}
-        ${!adminLocked && invalidFieldKeys.length > 0 && html`
+        ${!adminLocked && problems.length > 0 && html`
           <div className="ap-error" role="alert">
-            유효하지 않은 입력 값: ${invalidFieldKeys.join(', ')}
+            ${problems.join(' ')}
           </div>
         `}
         ${!adminLocked && configError && !casConflict && html`<div className="ap-error" role="alert">${configError}</div>`}
@@ -459,7 +458,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             onSelect=${setActiveCategoryId}
             drafts=${drafts}
             disabled=${editLocked}
-            onEdit=${(key: string, value: KeeperFieldValue) => {
+            onEdit=${(key: string, value: KeeperFieldDraft) => {
               if (!editLocked) setDrafts((cur) => ({ ...cur, [key]: value }))
             }}
           />
@@ -470,7 +469,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             <button
               type="button"
               className="btn-ghost"
-              disabled=${activity !== null || pendingChanges.length === 0 || invalidFieldKeys.length > 0}
+              disabled=${!canSubmit}
               onClick=${() => void runPatch(true)}
             >
               변경분 Diff 미리보기
@@ -478,7 +477,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             <button
               type="button"
               className="btn-primary"
-              disabled=${activity !== null || pendingChanges.length === 0 || invalidFieldKeys.length > 0}
+              disabled=${!canSubmit}
               onClick=${() => void runPatch(false)}
             >
               설정 적용

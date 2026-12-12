@@ -430,7 +430,7 @@ let live t ~sw =
   (* One event. The caller has its answer before anyone is told to read
      Memory. All synchronous store/turn-log I/O runs off the main Eio domain
      via [Domain_pool_ref.submit_io_or_inline]. *)
-  let step (state : Machine.t) event =
+  let step (state : Machine.t) event ~taken =
     let settle next reply answer =
       publish t ~was:state next;
       follow ~before:state ~after:next;
@@ -455,10 +455,9 @@ let live t ~sw =
     | Pulse -> decided Machine.Pulse
     | Declaration_changed -> decided (Machine.Declaration_changed (t.declared ()))
     | Molt_wake ->
-      let held = Atomic.exchange t.pending_molt_mailbox Pending_molt_lattice.bottom in
-      if Pending_molt_lattice.is_bottom held
+      if Pending_molt_lattice.is_bottom taken
       then Next state
-      else decided (Machine.Molts_requested held)
+      else decided (Machine.Molts_requested taken)
     | Ask_ended { ask; result } -> decided (Machine.Ask_ended { ask; result })
     | Write { by; trace; write; reply } ->
       let next, answer =
@@ -542,13 +541,28 @@ let live t ~sw =
        observes [gone] as it would for a request still in the queue. *)
     Eio.Fiber.check ();
     Atomic.set t.between None;
-    match step state event with
+    (* Keep a drained wake available to the stop path. Offers racing
+       after the exchange own their own wake and remain in the mailbox. *)
+    let taken =
+      match event with
+      | Molt_wake -> Atomic.exchange t.pending_molt_mailbox Pending_molt_lattice.bottom
+      | Turn_closed | Pulse | Declaration_changed | Ask_ended _ | Write _ | Resume _
+      | Adopt _ | Restart_reading _ | Skip_item _ | Skip_line _ | Retire _ ->
+        Pending_molt_lattice.bottom
+    in
+    match step state event ~taken with
     | Next next -> loop next
     | Retiring reply -> reply
     | exception exn ->
       loop
         (stop_on exn
-           ~stopped:(Machine.stopped ~lane:state.lane ~last_ask:state.last_ask)
+           ~stopped:(fun stop ->
+             let published =
+               match Atomic.get t.held with
+               | Held latest -> latest
+               | Held_booting | Held_retired -> state
+             in
+             Machine.interrupted ~before:state ~taken ~published stop)
            ~answer:(answer_stopped event))
   in
   (* A writer boots with no lane value, so the boot does not ask. The
@@ -635,13 +649,13 @@ let declaration_changed t = Eio.Stream.add t.mailbox Declaration_changed
 
 let rec request_molt t ~trigger =
   let before = Atomic.get t.pending_molt_mailbox in
-  let after = Machine.latch_pending_molt before trigger in
+  let after, wake = Pending_molt_lattice.offer before trigger in
   if Atomic.compare_and_set t.pending_molt_mailbox before after
   then (
     (* Enqueue at most ONE wake token into [t.mailbox] on the bottom -> held
        transition so bursts of growth-molt writes while [Asking] coalesce in
        O(1) space without growing the stream. *)
-    if Pending_molt_lattice.is_bottom before then Eio.Stream.add t.mailbox Molt_wake)
+    if wake then Eio.Stream.add t.mailbox Molt_wake)
   else request_molt t ~trigger
 ;;
 

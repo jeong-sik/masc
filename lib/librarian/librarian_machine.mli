@@ -124,9 +124,9 @@ type asking =
       receives the chronological list. *)
   ; asked : asked
   ; checking_empty : turn_version Librarian_progress_laws.Advance.attempt
-  (** [Checking version] records the observation before a read that
-      rechecks [Nothing_to_ask]. Yield on a second empty reply with work
-      still seen and no evidence of a changed version before or after the scan. *)
+  (** [Checking version] remembers the observation that led to the
+      retry, including a change detected after the scan. Yield on a
+      second empty reply if work remains but no new version is visible. *)
   ; bottom : Librarian_bottom.t
   (** The head item's size facts when it started. The ask calls no slot
       that has one under its question's id. *)
@@ -234,6 +234,15 @@ val booted
     keeps its [lane] and its [last_ask]. A store that stops on a fault of its
     own keeps all of the value it had and changes the state alone. *)
 val stopped : lane:declared option -> last_ask:int -> Librarian_store.stop -> t
+
+(** Stop after an event raised. Retain the current lane and ask counter
+    and any pending structural work, including a wake already taken. *)
+val interrupted
+  :  before:t
+  -> taken:Pending_molt_lattice.t
+  -> published:t
+  -> Librarian_store.stop
+  -> t
 
 (** How an ask ended, with what it was asked for. *)
 type ended =

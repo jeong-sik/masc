@@ -40,6 +40,14 @@ val leq : t -> t -> bool
 val of_trigger : Librarian_lifecycle.molt_trigger -> t
 val join : t -> t -> t
 
+(** The merged mailbox and whether this successful publication needs
+    a wake. A failing compare-and-set discards both and recomputes. *)
+val offer : t -> Librarian_lifecycle.molt_trigger -> t * bool
+
+(** Preserve work held before a failed event, any mailbox payload taken
+    for it and pending work in its most recently published state. *)
+val recover : before:t -> taken:t -> published:t -> t
+
 (** [latch held trigger] is [join held (of_trigger trigger)]. *)
 val latch : t -> Librarian_lifecycle.molt_trigger -> t
 

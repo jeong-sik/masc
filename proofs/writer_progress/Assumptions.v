@@ -57,3 +57,15 @@ Print Assumptions Advance.interrupted_observation.
 Print Assumptions Advance.no_refresh_on_loss.
 Print Assumptions Advance.no_second_stat_on_idle.
 Print Assumptions Advance.closing_witness.
+Print Assumptions Molt.comm.
+Print Assumptions Molt.assoc.
+Print Assumptions Molt.idem.
+Print Assumptions Molt.unit_left.
+Print Assumptions Molt.recovers_pending.
+Print Assumptions Molt.unspent_epoch.
+Print Assumptions Molt.unspent_growth.
+Print Assumptions Molt.vacant_join.
+Print Assumptions Molt.wake_exact.
+Print Assumptions Molt.coalesces.
+Print Assumptions Molt.exchange_race.
+Print Assumptions Molt.failed_clock.

@@ -18,4 +18,5 @@ Extraction "librarian_progress_laws.ml"
   alarms level
   Pulse.changed
   Completion.resolve
-  Advance.confirm Advance.take.
+  Advance.confirm Advance.take
+  Molt.bottom Molt.vacant Molt.join Molt.offer Molt.recover.

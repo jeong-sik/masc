@@ -275,6 +275,44 @@ let test_cancel_after_reply () =
     check string "only one commit before cancellation" "written as commit 2" (write next "the owner"))
 ;;
 
+let test_molt_taken_before_exception () =
+  with_switch (fun sw ->
+    let place = started_place () in
+    let clock = ticking () in
+    let fail_once = Atomic.make false in
+    let now () =
+      if Atomic.exchange fail_once false then failwith "clock after mailbox exchange" else clock ()
+    in
+    let writer =
+      Writer.create ~now ~registered:(fun () -> true) ~declared:(fun () -> None)
+        ~stores:(Masc_test_deps.stores_of_place place) ~ask:Masc_test_deps.never_asks
+        ~ask_room:Masc_test_deps.never_makes_room ~start_turn_log:(fun () -> Ok ()) place
+    in
+    Eio.Fiber.fork_daemon ~sw (fun () -> Writer.run writer; `Stop_daemon);
+    check string "the writer is open" "written as commit 1" (write writer "a fact");
+    Writer.compaction_epoch_advanced writer ~epoch_id:7;
+    check string "first reason latched with no lane" "nothing to resume"
+      (act_text (Writer.resume writer));
+    let growth : Masc.Librarian_lifecycle.molt_trigger =
+      Memory_growth_molt_requested { current_bytes = 900; threshold_bytes = 200 }
+    in
+    Atomic.set fail_once true;
+    Writer.request_molt writer ~trigger:growth;
+    let (_ : string) = write writer "cannot commit in a stopped store" in
+    (match Writer.held writer with
+     | Held { state = Stopped (Raised _); pending_molt; _ } ->
+       check bool "preserve both the old reason and the one taken before the exception" true
+         (Masc.Pending_molt_lattice.triggers pending_molt =
+            [ Compaction_epoch_advanced { epoch_id = 7 }; growth ])
+     | _ -> fail "the injected exception must stop only this writer");
+    check string "the store reopens" "done" (act_text (Writer.resume writer));
+    match Writer.held writer with
+    | Held { pending_molt; _ } ->
+      check bool "the epoch survives a growth recheck while the lane is absent" true
+        (pending_molt.compaction_epoch = Some 7)
+    | _ -> fail "a resumed writer must have a state")
+;;
+
 let test_stopped_until_resumed () =
   with_switch (fun sw ->
     let place = new_place () in
@@ -412,6 +450,7 @@ let () =
             test_taken_request_is_not_retryable
         ; test_case "failure after install before settlement" `Quick test_exception_after_install
         ; test_case "cancellation after settlement" `Quick test_cancel_after_reply
+        ; test_case "molt taken before exception" `Quick test_molt_taken_before_exception
         ; test_case "stopped until resumed" `Quick test_stopped_until_resumed
         ; test_case "the first step runs before every boot" `Quick
             test_the_first_step_runs_before_every_boot

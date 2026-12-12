@@ -2,6 +2,8 @@
 
 Keeper가 주제를 고르고 직접 쓴 멘트와 곡을 번갈아 재생합니다. 멘트, 보유 음원과 Spotify Soloist는 MASC 서버가 실행되는 Mac에서 재생합니다. YouTube와 Apple Music은 같은 Mac에서 연 브라우저의 공식 플레이어로 듣습니다.
 
+여러 Keeper가 두 시간씩 교대하며 하루 편성표를 운영하려면 [Keeper Radio Station](../radio-station/README.md)을 설치하세요. 제작진이 미리 원고를 쓰고, 정시에는 본방 또는 예비 음악이 시작됩니다.
+
 ## 설치
 
 macOS, Python 3.11 이상, `masc-native-addon-launcher`가 있는 MASC 호스트에서 실행합니다. 먼저 MASC에서 `radio-dj` Keeper를 만들고 본인이 사용하는 모델을 연결합니다. [Keeper 진행 지침](keeper-instructions.md)을 붙여 넣고, 예약 방송을 위해 활성화 방식을 `on_demand`로 둡니다. Keeper의 샌드박스 설정은 워크스페이스의 기존 모델과 실행 환경에 맞춥니다.

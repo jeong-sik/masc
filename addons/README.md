@@ -12,6 +12,7 @@ Lane Add-ons view. A package can use an existing resource or run its own environ
 | [browser](browser/README.md) | Observes connections in a native browser worker. | Private concurrent host transport foundation; public browser routing and owned browsers remain pending. |
 | [music-studio](music-studio/README.md) | Lists and inspects Studio projects, creates songs and adds MIDI notes at a save revision. | Native worker and editors share the selected workspace music library. |
 | [radio-dj](radio-dj/README.md) | Plays a Keeper's spoken program and songs in order. | Owns one local Mac audio player, a Keeper-specific tool grant and durable playback receipts. |
+| [radio-station](radio-station/README.md) | Runs a 24-hour schedule of two-hour shows with rotating Keeper DJs, guest debate, and music. | A persistent station clock, Patchbay handoffs, local listener stream, backup audio and per-show records. |
 | [vst-phrase](vst-phrase/README.md) | Retains the native score companion's latest instrument, render and player state. | Reads an explicit local snapshot; native VSTs, licenses and audio playback remain on the user's host. |
 | [web-project](web-project/) | Relates build expectations, deployment receipts, captured documents and feature probes. | Reads supplied observations; does not create or navigate a browser. |
 | [msx-machine](msx-machine/README.md) | Owns MSX tools, screen context and play instructions. | Worker-owned emulator and persistent state volume. |

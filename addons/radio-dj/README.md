@@ -54,6 +54,8 @@ ElevenLabs에서 목소리의 **Voice ID**를 복사하고 TTS 권한이 있는 
 
 `radio_status.error`와 애드온 상태 디렉터리의 `speech.log`에서 합성 실패 원인을 확인합니다. `runtime_tts_server_not_running`이면 워크스페이스 서버를 시작하고, `runtime_tts_no_tts_configured`이면 활성 HTTP TTS 엔드포인트와 모델을 확인하세요. `runtime_tts_session_unavailable`이면 로컬 운영자 세션을 확인합니다. `runtime_tts_http_403`은 워크스페이스의 권한 거절이고 `runtime_tts_provider_http_429`는 음성 공급자의 요청 제한입니다. 합성이 끝난 뒤 로컬 재생기가 실패하면 `audio_exit_숫자`로 기록됩니다.
 
+`runtime_tts_invalid_audio`이면 공급자가 올바른 오디오 헤더와 MP3 데이터를 함께 반환하는지 확인하세요. `runtime_tts_clip_unavailable`이면 서버의 임시 파일 저장 공간과 읽기·쓰기 권한을 확인하세요. 로컬에서 합성 결과를 저장하거나 읽을 수 없을 때는 다른 공급자에게 같은 음성을 다시 요청하지 않습니다.
+
 `masc voice-render`는 성공 시 표준 출력에 오디오를 씁니다. 실패 시 `--status-fd`로 지정한 별도 파일 디스크립터에 원인 코드만 씁니다. Radio DJ는 렌더러의 오류 출력과 응답 본문을 로그에 복사하지 않습니다.
 
 ### 음악 서비스

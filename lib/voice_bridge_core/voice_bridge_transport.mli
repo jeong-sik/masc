@@ -33,6 +33,12 @@ type tts_failure =
   | Invalid_audio
   | Request_failed
 
+type synthesis_failure =
+  | Provider of tts_failure
+  | Clip_unavailable
+      (** Local storage failed. A provider may have charged for this clip.
+          Stop the endpoint chain. *)
+
 (** The HTTP calls below send [api_key], the key the endpoint names, which
     the caller resolves: this transport reads no credential of the host. An
     endpoint that names no key takes the empty key. *)
@@ -44,7 +50,7 @@ val speak_via_http_tts_to_file
   -> voice:string
   -> model:string
   -> output_file:string
-  -> (int, tts_failure * string) result
+  -> (int, synthesis_failure * string) result
 
 val transcribe_via_http_stt
   :  Voice_config.endpoint

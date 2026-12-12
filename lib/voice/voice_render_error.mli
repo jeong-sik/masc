@@ -4,6 +4,7 @@ type t =
   | Empty_message
   | No_tts_configured
   | Invalid_configuration
+  | Clip_unavailable
   | Provider of Voice_bridge_transport.tts_failure
 
 val to_json : t -> Yojson.Safe.t

@@ -10,6 +10,29 @@ include Voice_bridge_core
 open Result.Syntax
 
 let make_audio_file = Voice_bridge_transport.make_audio_file
+
+let remove_quietly path = try Sys.remove path with Sys_error _ -> ()
+
+(* Only a successful handoff transfers the clip to another consumer.
+   On cancellation Process_eio has closed its process switch before the
+   exception reaches us. Reraise it without attempting another provider. *)
+let with_pending_clip path run =
+  match run () with
+  | Ok _ as result -> result
+  | Error _ as result ->
+    remove_quietly path;
+    result
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    remove_quietly path;
+    Printexc.raise_with_backtrace exn backtrace
+;;
+
+let allocate_audio_file ~format =
+  try Ok (make_audio_file ~format) with
+  | Sys_error _ | Unix.Unix_error _ -> Error `Clip_unavailable
+;;
+
 let synthesize_http
       endpoint
       ~account_request
@@ -21,7 +44,7 @@ let synthesize_http
   =
   let* api_key =
     Voice_endpoint_key.resolve ~account_request endpoint
-    |> Result.map_error (fun message -> Voice_bridge_transport.Request_failed, message)
+    |> Result.map_error (fun message -> Voice_bridge_transport.Provider Request_failed, message)
   in
   Voice_bridge_transport.speak_via_http_tts_to_file
     endpoint
@@ -81,61 +104,6 @@ let available_tts_endpoints ?provider (tts : Voice_config.tts_config) =
   Voice_runtime_overlay.select_endpoints ?provider tts.Voice_config.endpoints
 ;;
 
-(** Synthesize a dashboard-playable MP3 via any HTTP TTS endpoint.
-    This is used as a parallel fallback when the active transport is
-    [Voice_mcp], which produces audio through a local/MCP path but does not
-    write a browser-fetchable file. *)
-let try_http_tts_for_dashboard
-      ~account_request
-      ~(tts : Voice_config.tts_config)
-      ~agent_id
-      ~message
-      ()
-  =
-  (* The dashboard's own attempt, which only knows the HTTP endpoints. Each is
-     asked for its own model; one that has none is passed over rather than
-     asked with a blank name. *)
-  let endpoints = available_tts_endpoints tts in
-  let rec try_endpoint = function
-    | [] -> None
-    | endpoint :: rest ->
-      let adapter = Voice_runtime_overlay.adapter_for_endpoint endpoint in
-      if Voice_runtime_overlay.speaker_of_transport adapter.transport
-         = Voice_runtime_overlay.Over_http
-      then (
-        match
-          Voice_config.model_at_endpoint ~default_model:tts.Voice_config.default_model endpoint
-        with
-        | None -> try_endpoint rest
-        | Some model ->
-        let audio_file =
-          make_audio_file ~format:(clip_format_for_kind endpoint.Voice_config.kind)
-        in
-        match
-          speak_via_http_tts_to_file
-            endpoint
-            ~account_request
-            ~agent_id
-            ~message
-            (* Resolved per endpoint, not once for the chain: a voice id is
-               provider vocabulary, so carrying the first endpoint's id to the
-               next asks for a voice that does not exist there (#24068). *)
-            ~voice:(Voice_config.voice_for_agent_at_endpoint tts endpoint agent_id)
-            ~model
-            ~output_file:audio_file
-        with
-        | Ok file_size -> Some (audio_file, file_size)
-        | Error _ ->
-          (try Sys.remove audio_file with
-           | Sys_error _ -> ());
-          try_endpoint rest)
-      else try_endpoint rest
-  in
-  try_endpoint endpoints
-;;
-
-
-
 (** ============================================
     Types
     ============================================ *)
@@ -160,6 +128,15 @@ type agent_speak_result =
   { completion : agent_speak_completion
   ; payload : Yojson.Safe.t
   }
+
+let decode_agent_speak_result payload =
+  match Json_util.get_string payload "status" with
+  | Some status ->
+    (match agent_speak_completion_of_string status with
+     | Some completion -> Ok { completion; payload }
+     | None -> Error (Printf.sprintf "voice speak returned unsupported status=%S" status))
+  | None -> Error "voice speak result is missing required status"
+;;
 
 (** ============================================
     HTTP Client with Timeout (Eio-native)
@@ -325,32 +302,33 @@ let try_http_tts_for_browser_audio
   let rec try_endpoints failure = function
     | [] -> Error failure
     | endpoint :: rest ->
-      (* Same as the dashboard chain above: each HTTP endpoint is asked for its
-         own model, and one that has none is passed over. *)
+      (* Resolve the model and voice at each endpoint. A voice ID names
+         a voice in one provider's catalogue. *)
       match
         Voice_config.model_at_endpoint ~default_model:tts.Voice_config.default_model endpoint
       with
       | None -> try_endpoints failure rest
       | Some model ->
-      let audio_file =
-        make_audio_file ~format:(clip_format_for_kind endpoint.Voice_config.kind)
+      let* audio_file =
+        allocate_audio_file ~format:(clip_format_for_kind endpoint.Voice_config.kind)
+        |> Result.map_error (fun `Clip_unavailable -> Voice_render_error.Clip_unavailable)
       in
       (match
-         synthesize_http
-           endpoint
-           ~account_request
-           ~message
-             (* Resolved per endpoint (#24068): see the dashboard chain. *)
-           ~voice:(Voice_config.voice_for_agent_at_endpoint tts endpoint agent_id)
-           ~model
-           ~agent_id
-           ~output_file:audio_file
+         with_pending_clip audio_file (fun () ->
+           synthesize_http
+             endpoint
+             ~account_request
+             ~message
+             ~voice:(Voice_config.voice_for_agent_at_endpoint tts endpoint agent_id)
+             ~model
+             ~agent_id
+             ~output_file:audio_file)
        with
        | Ok file_size -> Ok (audio_file, file_size)
        | Error (reason, _) ->
-         (try Sys.remove audio_file with
-          | Sys_error _ -> ());
-         try_endpoints (Voice_render_error.Provider reason) rest)
+         (match reason with
+          | Voice_bridge_transport.Clip_unavailable -> Error Voice_render_error.Clip_unavailable
+          | Provider failure -> try_endpoints (Voice_render_error.Provider failure) rest))
   in
   try_endpoints Voice_render_error.No_tts_configured http_endpoints
 ;;
@@ -383,7 +361,30 @@ let merge_browser_audio_fields ~audio_file ~file_size ?audio_device json =
   | other -> other
 ;;
 
-let remove_quietly path = try Sys.remove path with Sys_error _ -> ()
+(* Only an acknowledged utterance can need a second, browser-playable
+   representation. Validate the MCP response before sending text to HTTP. *)
+let with_mcp_browser_audio ~account_request ~tts ~agent_id ~message ~audio_device payload =
+  let* result = decode_agent_speak_result payload in
+  match result.completion with
+  | Dedup_skipped -> Ok payload
+  | (Spoken | Synthesized) when result_has_audio_file payload -> Ok payload
+  | Spoken | Synthesized ->
+    match try_http_tts_for_browser_audio ~account_request ~tts ~agent_id ~message
+            (available_tts_endpoints tts) with
+    | Ok (audio_file, file_size) ->
+      log_info
+        (Printf.sprintf
+           "Voice MCP: synthesized parallel browser audio clip for agent=%s file=%s"
+           agent_id audio_file);
+      Ok (merge_browser_audio_fields ~audio_file ~file_size ?audio_device payload)
+    | Error reason ->
+      log_info
+        (Printf.sprintf
+           "Voice MCP path used for agent=%s; no browser audio clip available (%s)."
+           agent_id (Voice_render_error.code reason));
+      Ok payload
+;;
+
 let spoke_detail = Voice_catalogue.spoke_detail
 let check_command_voice = Voice_probe.check_command_voice
 
@@ -432,8 +433,10 @@ let probe_tts ~account_request ?(agent_id = "probe") ~message () =
                   let output_file =
                     make_audio_file ~format:(clip_format_for_kind endpoint.Voice_config.kind)
                   in
-                  let spoken = speak ~voice ~output_file in
-                  remove_quietly output_file;
+                  let spoken =
+                    Fun.protect ~finally:(fun () -> remove_quietly output_file)
+                      (fun () -> speak ~voice ~output_file)
+                  in
                   answer (Result.map (fun size -> spoke_detail ~bytes:size ~voice) spoken)
                 in
                 if not endpoint.Voice_config.enabled
@@ -538,48 +541,56 @@ let attempt_tts_endpoint
   | Voice_runtime_overlay.Elevenlabs_direct
   | Voice_runtime_overlay.Macos_say
   | Voice_runtime_overlay.Espeak_ng ->
-    let audio_file = make_audio_file ~format:(clip_format_for_kind endpoint.Voice_config.kind) in
+    let* audio_file = allocate_audio_file ~format:(clip_format_for_kind endpoint.Voice_config.kind) in
     (match
-       (match adapter.transport with
-        | Voice_runtime_overlay.Macos_say
-        | Voice_runtime_overlay.Espeak_ng ->
-          Voice_bridge_transport.speak_via_command_to_file
-            endpoint
-            ~message
-            ~voice
-            ~output_file:audio_file
-        | Voice_runtime_overlay.Openai_compat
-        | Voice_runtime_overlay.Elevenlabs_direct
-        | Voice_runtime_overlay.Voice_mcp
-        | Voice_runtime_overlay.Whisper_cli ->
-          (* These are asked for a model by name, the endpoint's own or the
-             section's. The loader refuses a section that leaves one without,
-             so [None] here is said rather than sent as [model_id ""]. *)
-          (match model with
-           | None ->
-             Error
-               (Printf.sprintf
-                  "voice config endpoint %s is asked for a model by name and \
-                   neither it nor [voice.tts] names one"
-                  endpoint.Voice_config.id)
-           | Some model ->
-             speak_via_http_tts_to_file
+       with_pending_clip audio_file (fun () ->
+         let* file_size =
+           match adapter.transport with
+           | Voice_runtime_overlay.Macos_say
+           | Voice_runtime_overlay.Espeak_ng ->
+             Voice_bridge_transport.speak_via_command_to_file
                endpoint
-               ~account_request
                ~message
                ~voice
-               ~model
-               ~agent_id
-               ~output_file:audio_file))
+               ~output_file:audio_file
+             |> Result.map_error (fun detail -> `Proven_pre_effect detail)
+           | Voice_runtime_overlay.Openai_compat
+           | Voice_runtime_overlay.Elevenlabs_direct
+           | Voice_runtime_overlay.Voice_mcp
+           | Voice_runtime_overlay.Whisper_cli ->
+             (* These are asked for a model by name, the endpoint's own or the
+                section's. The loader refuses a section that leaves one without,
+                so [None] here is said rather than sent as [model_id ""]. *)
+             (match model with
+              | None ->
+                Error
+                  (`Proven_pre_effect
+                     (Printf.sprintf
+                        "voice config endpoint %s is asked for a model by name and \
+                         neither it nor [voice.tts] names one"
+                        endpoint.Voice_config.id))
+              | Some model ->
+                synthesize_http
+                  endpoint
+                  ~account_request
+                  ~message
+                  ~voice
+                  ~model
+                  ~agent_id
+                  ~output_file:audio_file
+                |> Result.map_error (function
+                  | Voice_bridge_transport.Clip_unavailable, _ -> `Clip_unavailable
+                  | Provider _, detail -> `Proven_pre_effect detail))
+         in
+         (* The player records dedup before it starts. Do not retry a
+            cancelled playback or remove a clip handed to macOS open. *)
+         let playback = run_local_playback ~sw ~agent_id ~message ~audio_file () in
+         Ok (file_size, playback))
      with
-     | Ok file_size ->
-       (* run_local_playback now owns the dedup record inside its mutex to
-             close the check-then-act race with [is_dedup_hit]. *)
-       let playback_result = run_local_playback ~sw ~agent_id ~message ~audio_file () in
+     | Ok (file_size, playback_result) ->
        (match playback_result with
         | `Dedup_hit ->
-          (try Sys.remove audio_file with
-           | Sys_error _ -> ());
+          remove_quietly audio_file;
           Ok
             (`Assoc
                 [ "status", `String (agent_speak_completion_to_string Dedup_skipped)
@@ -638,10 +649,7 @@ let attempt_tts_endpoint
                     ]
                     @ audio_payload_fields ~audio_file ~audio_device))
                endpoint))
-     | Error error ->
-       (try Sys.remove audio_file with
-        | Sys_error _ -> ());
-       Error (`Proven_pre_effect error))
+     | Error _ as error -> error)
   (* An endpoint that transcribes is not a fallback for one that speaks: a
      chain that quietly used it would report success for a turn nobody heard. *)
   | Voice_runtime_overlay.Whisper_cli ->
@@ -677,29 +685,7 @@ let attempt_tts_endpoint
         (match extract_mcp_result json with
          | Error error -> Error (`Outcome_unknown error)
          | Ok data ->
-           (* Voice_mcp plays audio locally but does not expose a file for the
-              dashboard. Try to synthesize a parallel HTTP TTS clip so the
-              browser can also play it. *)
-           let data =
-             match
-               try_http_tts_for_dashboard
-                 ~account_request
-                 ~tts
-                 ~agent_id
-                 ~message
-                 ()
-             with
-             | Some (audio_file, file_size) ->
-               let audio_fields =
-                 [ "audio_file", `String audio_file
-                 ]
-                 @ audio_payload_fields ~audio_file ~audio_device
-               in
-               (match data with
-                | `Assoc fields -> `Assoc (fields @ audio_fields)
-                | other -> other)
-             | None -> data
-           in
+           (* The caller adds browser audio once after endpoint selection. *)
            Ok (append_provider_metadata data endpoint)))
 ;;
 (** Request speaking turn.
@@ -785,7 +771,7 @@ let agent_speak_json
                ?audio_device
                endpoint
            with
-           | Ok _ as ok -> ok
+           | Ok result -> Ok (endpoint.Voice_config.kind, result)
            | Error (`Proven_pre_effect error) ->
              let attempt = Printf.sprintf "%s: %s" endpoint.id error in
              (if rest <> []
@@ -796,6 +782,8 @@ let agent_speak_json
                      endpoint.id
                      error));
              try_endpoints (attempt :: attempted) rest
+           | Error `Clip_unavailable ->
+             Error (Voice_render_error.code Clip_unavailable)
            | Error (`Outcome_unknown error) ->
              Error
                (Printf.sprintf
@@ -807,42 +795,10 @@ let agent_speak_json
       then Error "no configured TTS endpoint"
       else
         match try_endpoints [] endpoints with
-        | Ok result when not (result_has_audio_file result) ->
-          (* The winning endpoint was [Voice_mcp]. Try a dashboard-playable
-             HTTP TTS clip in parallel so the dashboard has audio playback.
-             If no HTTP endpoint is available or all fail, the MCP result
-             still stands and the dashboard simply shows no audio player. *)
-          (match
-             try_http_tts_for_browser_audio
-               ~account_request
-               ~tts
-               ~agent_id
-               ~message
-               endpoints
-           with
-           | Ok (audio_file, file_size) ->
-             log_info
-               (Printf.sprintf
-                  "Voice MCP: synthesized parallel browser audio clip for agent=%s file=%s"
-                  agent_id
-                  audio_file);
-             Ok (merge_browser_audio_fields ~audio_file ~file_size ?audio_device result)
-           | Error reason ->
-             log_info
-               (Printf.sprintf
-                  "Voice MCP path used for agent=%s; no browser audio clip available (%s)."
-                  agent_id (Voice_render_error.code reason));
-             Ok result)
-        | (Ok _ | Error _) as other -> other)
-;;
-
-let decode_agent_speak_result payload =
-  match Json_util.get_string payload "status" with
-  | Some status ->
-    (match agent_speak_completion_of_string status with
-     | Some completion -> Ok { completion; payload }
-     | None -> Error (Printf.sprintf "voice speak returned unsupported status=%S" status))
-  | None -> Error "voice speak result is missing required status"
+        | Ok (kind, result) when kind = Voice_config.Voice_mcp ->
+          with_mcp_browser_audio ~account_request ~tts ~agent_id ~message ~audio_device result
+        | Ok (_, result) -> Ok result
+        | Error _ as error -> error)
 ;;
 
 let agent_speak

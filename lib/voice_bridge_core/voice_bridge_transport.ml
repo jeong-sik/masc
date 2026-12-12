@@ -98,6 +98,43 @@ type tts_failure =
   | Invalid_audio
   | Request_failed
 
+type synthesis_failure =
+  | Provider of tts_failure
+  | Clip_unavailable
+
+(* The request body and the audio have local paths. Provider credentials
+   travel separately on curl's standard input, outside the argument list. *)
+let headers_on_stdin headers =
+  String.concat "" (List.map (fun (key, value) -> Printf.sprintf "%s: %s\n" key value) headers)
+
+let smallest_believable_audio_bytes = 100
+
+(* Up to [count] bytes from the start of a file; fewer when the file is
+   shorter. *)
+let leading_bytes ~count path =
+  let read channel =
+    let buffer = Bytes.create count in
+    let rec fill filled =
+      if filled = count
+      then filled
+      else (
+        match input channel buffer filled (count - filled) with
+        | 0 -> filled
+        | read -> fill (filled + read))
+    in
+    Bytes.sub_string buffer 0 (fill 0)
+  in
+  match open_in_bin path with
+  | exception Sys_error message -> Error message
+  | channel ->
+    Fun.protect
+      ~finally:(fun () -> close_in_noerr channel)
+      (fun () ->
+        match read channel with
+        | bytes -> Ok bytes
+        | exception Sys_error message -> Error message)
+;;
+
 let accepts_audio content_type =
   let essence =
     match String.index_opt content_type ';' with
@@ -109,6 +146,44 @@ let accepts_audio content_type =
   | [ "application"; "octet-stream" ] -> true
   | _ -> false
 
+let clip_unavailable =
+  Error (Clip_unavailable, "The synthesized clip could not be stored or read")
+
+let check_download ~code ~content_type output_file =
+  match Unix.lstat output_file with
+  | exception Unix.Unix_error _ -> clip_unavailable
+  | { st_kind; _ } when st_kind <> Unix.S_REG -> clip_unavailable
+  | { st_size; _ } ->
+    match leading_bytes ~count:Voice_runtime_overlay.audio_container_probe_bytes output_file with
+    | Error _ -> clip_unavailable
+    | Ok _ when not (accepts_audio content_type) ->
+      Error (Provider Invalid_audio, "TTS returned a non-audio content type")
+    | Ok _ when st_size <= smallest_believable_audio_bytes ->
+      Error
+        (Provider Invalid_audio,
+         Printf.sprintf "HTTP %d returned small audio payload (%d bytes)" code st_size)
+    | Ok bytes ->
+      match Voice_runtime_overlay.audio_container_of_leading_bytes bytes with
+      | Mp3 -> Ok st_size
+      | Wave | Flac | Webm | Ogg_opus | Aiff | Mp4 | Unrecognized ->
+        Error (Provider Invalid_audio, "TTS did not return an MP3 clip")
+;;
+
+let check_http_audio ~metadata output_file =
+  (* The process runner can trim the final newline when Content-Type is
+     absent. A rejection still carries its HTTP status in that case. *)
+  let raw_status, content_type =
+    match String.index_opt metadata '\n' with
+    | None -> metadata, ""
+    | Some i -> String.sub metadata 0 i, String.sub metadata (i + 1) (String.length metadata - i - 1)
+  in
+  match int_of_string_opt raw_status with
+  | Some code when code >= 200 && code < 300 -> check_download ~code ~content_type output_file
+  | Some code when code >= 100 && code <= 599 ->
+    Error (Provider (Http_rejected code), Printf.sprintf "HTTP %d" code)
+  | None | Some _ -> Error (Provider Request_failed, "No valid HTTP status from TTS")
+;;
+
 let run_audio_http_request_to_file ~url ~headers ~body_json ~output_file =
   let body_file = Filename.temp_file "masc_voice_request" ".json" in
   Eio_guard.protect
@@ -117,56 +192,25 @@ let run_audio_http_request_to_file ~url ~headers ~body_json ~output_file =
       | Sys_error _ -> ())
     (fun () ->
        write_text body_file (Yojson.Safe.to_string body_json);
-       let header_args =
-         List.concat_map
-           (fun (key, value) -> [ "-H"; Printf.sprintf "%s: %s" key value ])
-           headers
-       in
        let argv =
-         [ "curl"; "-sS"; "--max-time"; "30"; "-X"; "POST"; url ]
-         @ header_args
-         @ [ "--data-binary"; "@" ^ body_file; "-o"; output_file; "-w"; "%{http_code}\n%{content_type}" ]
+         [ "curl"; "-sS"; "--max-time"; "30"; "-X"; "POST"; url
+         ; "--header"; "@-"; "--data-binary"; "@" ^ body_file
+         ; "-o"; output_file; "-w"; "%{http_code}\n%{content_type}" ]
        in
        let status, metadata =
          run_voice_status
            ~timeout_sec:(Env_config_runtime.Voice.http_request_timeout_sec ())
-           argv
+           ~stdin_content:(headers_on_stdin headers) argv
        in
-       match status with
-       | Unix.WEXITED 0 ->
-         (match String.split_on_char '\n' metadata with
-          | [ raw_status; content_type ] ->
-            (match int_of_string_opt raw_status with
-             | Some code when code >= 200 && code < 300 && not (accepts_audio content_type) ->
-               Error (Invalid_audio, "TTS returned a non-audio content type")
-             | Some code when code >= 200 && code < 300 ->
-               (match Unix.stat output_file with
-                | exception Unix.Unix_error _ ->
-                  Error (Invalid_audio, "Could not read the synthesized audio")
-                | { st_size; _ } when st_size > 100 -> Ok st_size
-                | { st_size; _ } ->
-                  Error
-                    (Invalid_audio,
-                     Printf.sprintf "HTTP %d returned small audio payload (%d bytes)" code st_size))
-             | Some code when code >= 100 && code <= 599 ->
-               Error (Http_rejected code, Printf.sprintf "HTTP %d" code)
-             | None | Some _ -> Error (Request_failed, "No valid HTTP status from TTS"))
-          | _ -> Error (Request_failed, "No valid HTTP metadata from TTS"))
-       | Unix.WEXITED 28 -> Error (Timed_out, "request timed out")
-       | Unix.WEXITED code -> Error (Request_failed, Printf.sprintf "curl exit %d" code)
-       (* [Unix.process_status] is a closed sum of WEXITED / WSIGNALED
-          / WSTOPPED — the previous [| _ -> "curl process failed"]
-          discarded both the variant and the signal number, leaving
-          operators unable to distinguish OOM-kill (SIGKILL=9) /
-          deadline-kill (SIGTERM=15) / Ctrl-C (SIGINT=2) / pipe break
-          (SIGPIPE=13).  Naming both arms makes the dispatch typed
-          exhaustive and surfaces [sig_num] so [kill -l <n>] decodes
-          it.  Mirrors sibling pattern in
-          [lib/tool_local_runtime_http.ml:79-82]. *)
-       | Unix.WSIGNALED sig_num ->
-         Error (Request_failed, Printf.sprintf "TTS curl killed by signal %d" sig_num)
-       | Unix.WSTOPPED sig_num ->
-         Error (Request_failed, Printf.sprintf "TTS curl stopped by signal %d" sig_num))
+       match Process_eio.exit_reason_of_status status with
+       | Completed 0 -> check_http_audio ~metadata output_file
+       | Completed 23 -> clip_unavailable
+       | Completed 28 | Timed_out -> Error (Provider Timed_out, "request timed out")
+       | Completed code -> Error (Provider Request_failed, Printf.sprintf "curl exit %d" code)
+       | Signaled sig_num ->
+         Error (Provider Request_failed, Printf.sprintf "TTS curl killed by signal %d" sig_num)
+       | Stopped sig_num ->
+         Error (Provider Request_failed, Printf.sprintf "TTS curl stopped by signal %d" sig_num))
 ;;
 
 let speak_via_http_tts_to_file endpoint ~api_key ~agent_id ~message ~voice ~model ~output_file =
@@ -179,21 +223,22 @@ let speak_via_http_tts_to_file endpoint ~api_key ~agent_id ~message ~voice ~mode
       ~voice
       ~model
       ~tuning
-    |> Result.map_error (fun detail -> Request_failed, detail)
+    |> Result.map_error (fun detail -> Provider Request_failed, detail)
   in
-  run_audio_http_request_to_file
-    ~url:request.url
-    ~headers:request.headers
-    ~body_json:request.body_json
-    ~output_file
+  try
+    run_audio_http_request_to_file
+      ~url:request.url
+      ~headers:request.headers
+      ~body_json:request.body_json
+      ~output_file
+  with
+  | Sys_error _ | Unix.Unix_error _ -> clip_unavailable
 ;;
 
 (* Running a command that writes the audio, for the kinds that are a command
    rather than an address. The file it produces is judged the same way the HTTP
    path judges its download: a command can exit 0 and write nothing, and a
    caller told "spoke" about an empty file has been told the wrong thing. *)
-let smallest_believable_audio_bytes = 100
-
 let run_audio_command_to_file (req : Voice_runtime_overlay.command_request) ~output_file =
   let command = command_name req.Voice_runtime_overlay.argv in
   match
@@ -231,32 +276,6 @@ let speak_via_command_to_file endpoint ~message ~voice ~output_file =
     Voice_runtime_overlay.tts_command_for_endpoint endpoint ~voice ~message ~output_file
   in
   run_audio_command_to_file request ~output_file
-;;
-
-(* Up to [count] bytes from the start of a file; fewer when the file is
-   shorter. *)
-let leading_bytes ~count path =
-  let read channel =
-    let buffer = Bytes.create count in
-    let rec fill filled =
-      if filled = count
-      then filled
-      else (
-        match input channel buffer filled (count - filled) with
-        | 0 -> filled
-        | read -> fill (filled + read))
-    in
-    Bytes.sub_string buffer 0 (fill 0)
-  in
-  match open_in_bin path with
-  | exception Sys_error message -> Error message
-  | channel ->
-    Fun.protect
-      ~finally:(fun () -> close_in_noerr channel)
-      (fun () ->
-        match read channel with
-        | bytes -> Ok bytes
-        | exception Sys_error message -> Error message)
 ;;
 
 (* Transcribing by running a command. The transcript is the command's own
@@ -332,11 +351,6 @@ let list_voices_via_command endpoint =
 ;;
 
 let run_stt_multipart_request (req : Voice_runtime_overlay.stt_request) =
-  let header_args =
-    List.concat_map
-      (fun (key, value) -> [ "-H"; Printf.sprintf "%s: %s" key value ])
-      req.headers
-  in
   let form_args =
     List.concat_map
       (fun (key, value) -> [ "-F"; Printf.sprintf "%s=%s" key value ])
@@ -345,45 +359,38 @@ let run_stt_multipart_request (req : Voice_runtime_overlay.stt_request) =
   let field_name, file_path = req.file_field in
   let file_arg = [ "-F"; Printf.sprintf "%s=@%s" field_name file_path ] in
   let argv =
-    [ "curl"; "-sS"; "--fail-with-body"; "--max-time"; "30"; "-X"; "POST"; req.url ]
-    @ header_args
+    [ "curl"; "-sS"; "--fail-with-body"; "--max-time"; "30"; "-X"; "POST"; req.url
+    ; "--header"; "@-" ]
     @ form_args
     @ file_arg
   in
   let status, body =
-    run_voice_status ~timeout_sec:(Env_config_runtime.Voice.http_request_timeout_sec ()) argv
+    run_voice_status ~timeout_sec:(Env_config_runtime.Voice.http_request_timeout_sec ())
+      ~stdin_content:(headers_on_stdin req.headers) argv
   in
-  match status with
-  | Unix.WEXITED 0 ->
+  match Process_eio.exit_reason_of_status status with
+  | Completed 0 ->
     (match Yojson.Safe.from_string body with
      | json -> Ok json
      | exception Yojson.Json_error msg ->
        Error (Printf.sprintf "STT response parse error: %s" msg))
-  | Unix.WEXITED 22 ->
+  | Completed 22 ->
     Error
       (Printf.sprintf
          "STT HTTP error: %s"
          (body |> Secret_patterns.redact_text |> String_util.utf8_prefix ~max_bytes:200))
-  | Unix.WEXITED 28 -> Error "STT request timed out"
-  | Unix.WEXITED code -> Error (Printf.sprintf "STT curl exit %d" code)
-  (* See sibling TTS dispatch above (line ~121) for rationale: closed-sum
-     named arms over [Unix.process_status] expose the signal number
-     that the previous wildcard discarded. *)
-  | Unix.WSIGNALED sig_num ->
+  | Completed 28 | Timed_out -> Error "STT request timed out"
+  | Completed code -> Error (Printf.sprintf "STT curl exit %d" code)
+  | Signaled sig_num ->
     Error (Printf.sprintf "STT curl killed by signal %d" sig_num)
-  | Unix.WSTOPPED sig_num ->
+  | Stopped sig_num ->
     Error (Printf.sprintf "STT curl stopped by signal %d" sig_num)
 ;;
 
 (* Catalogue credentials go through stdin so process arguments do not expose
    them. Curl and the process runner use the same configured HTTP deadline. *)
 let run_voice_listing_request ~timeout_sec (req : Voice_runtime_overlay.voice_listing_request) =
-  let stdin_content =
-    String.concat ""
-      (List.map
-         (fun (key, value) -> Printf.sprintf "%s: %s\n" key value)
-         req.listing_headers)
-  in
+  let stdin_content = headers_on_stdin req.listing_headers in
   let argv =
     [ "curl"; "-sS"; "--fail-with-body"; "--max-time"; string_of_float timeout_sec
     ; "--header"; "@-"; req.listing_url
@@ -392,24 +399,24 @@ let run_voice_listing_request ~timeout_sec (req : Voice_runtime_overlay.voice_li
   let status, body =
     run_voice_status ~timeout_sec ~stdin_content argv
   in
-  match status with
-  | Unix.WEXITED 0 ->
+  match Process_eio.exit_reason_of_status status with
+  | Completed 0 ->
     (match Yojson.Safe.from_string body with
      | json -> Ok json
      | exception Yojson.Json_error msg ->
        Error (Printf.sprintf "voice listing parse error: %s" msg))
-  | Unix.WEXITED 22 ->
+  | Completed 22 ->
     Error
       (Printf.sprintf
          "voice listing HTTP error: %s"
          (body |> Secret_patterns.redact_text |> String_util.utf8_prefix ~max_bytes:200))
-  | Unix.WEXITED 28 -> Error "voice listing request timed out"
-  | Unix.WEXITED code -> Error (Printf.sprintf "voice listing curl exit %d" code)
+  | Completed 28 | Timed_out -> Error "voice listing request timed out"
+  | Completed code -> Error (Printf.sprintf "voice listing curl exit %d" code)
   (* Named for the same reason the two dispatches above are: a wildcard here
      discards which signal ended it. *)
-  | Unix.WSIGNALED sig_num ->
+  | Signaled sig_num ->
     Error (Printf.sprintf "voice listing curl killed by signal %d" sig_num)
-  | Unix.WSTOPPED sig_num ->
+  | Stopped sig_num ->
     Error (Printf.sprintf "voice listing curl stopped by signal %d" sig_num)
 ;;
 

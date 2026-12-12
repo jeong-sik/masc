@@ -42,7 +42,7 @@ RENDER_ERRORS = {
     b"server_not_running", b"server_unavailable", b"session_unavailable",
     b"empty_message", b"no_tts_configured", b"invalid_configuration",
     b"request_failed", b"provider_timeout", b"provider_failed",
-    b"invalid_audio", b"empty_audio",
+    b"invalid_audio", b"empty_audio", b"clip_unavailable",
 }
 
 

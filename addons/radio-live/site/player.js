@@ -446,37 +446,98 @@ export class Receiver {
     $('position').value=value/this.length
     $('elapsed').textContent=duration(value)+' / '+duration(this.length)
   }
+  playAudio(n,request,decoded) {
+    if (this.voice!==request || request.signal.aborted || !this.active(n)) return
+    if (this.context.state!=='running') { this.hint('소리를 들으려면 재생을 눌러 주세요.'); return }
+    const previous=this.source
+    const at=this.context.currentTime
+    const live=this.elapsed()
+    // Switch between decodes of the same MP3 at the same audio sample.
+    // If the audio clock itself was suspended, rejoin at the station time.
+    const position=at-this.audioOrigin
+    const offset=previous && position>=0 && position<previous.buffer.duration
+      && Math.abs(position-live)<.25 ? position : live
+    if (offset>=decoded.duration) return
+    const source=this.context.createBufferSource()
+    source.buffer=decoded
+    source.connect(this.context.destination)
+    source.start(at,offset)
+    this.source=source
+    this.audioOrigin=at-offset
+    this.limitVoice()
+    if (previous) { previous.stop(at); previous.disconnect() }
+    $('resume').hidden=true
+    tell('')
+  }
+  async original(n,request,stream,receive) {
+    // Station masters are 128 kbit/s CBR. The first 192 KiB yield about
+    // twelve seconds. A slow link may need a longer prefix before EOF.
+    const reader=stream.getReader()
+    const parts=[]
+    let size=0, next=192*1024, decodedBytes=0
+    const data=()=>{
+      const buffer=new Uint8Array(size)
+      let cursor=0
+      for (const part of parts) { buffer.set(part,cursor); cursor+=part.byteLength }
+      return buffer.buffer
+    }
+    try {
+      while (this.active(n) && !request.signal.aborted) {
+        const {done,value}=await receive(()=>reader.read())
+        if (done) return size && size===decodedBytes ? null : data()
+        if (!this.active(n) || request.signal.aborted) break
+        parts.push(value)
+        size+=value.byteLength
+        if (size<next || size>=Math.round(this.length*16000)) continue
+        const offset=this.elapsed()
+        if (size/16000<offset+4 || (this.source && this.source.buffer.duration>offset+4)) continue
+        let decoded
+        try {
+          decoded=await this.context.decodeAudioData(data())
+        } catch {
+          // Some decoders need the end of the file. Finish the same GET.
+          next=Infinity
+          continue
+        }
+        this.playAudio(n,request,decoded)
+        decodedBytes=size
+        // On a connection only slightly faster than the music, waiting
+        // for twice as many bytes can exhaust the playable part.
+        next=size+2*16000
+      }
+      request.abort()
+      return null
+    } finally {
+      reader.releaseLock()
+    }
+  }
   async speech(n,air) {
     $('cue').textContent=air.interval ? (air.interval==='music' ? '방송국 자작곡 · '+air.title : '방송국 안내')
       : (air.panel ? '초대 패널  ' : 'DJ  ')+air.host+' · 지금 이야기'
     this.retryVoice=false
     const request=this.voice=new AbortController()
-    const timeout=setTimeout(()=>request.abort(),7500)
+    // Limit each wait for network data. A valid decode can finish later.
+    const receive=async operation=>{
+      const timeout=setTimeout(()=>request.abort(),7500)
+      try { return await operation() }
+      finally { clearTimeout(timeout) }
+    }
     try {
-      const response=await fetch('/voice/'+encodeURIComponent(air.id)+'.mp3', {cache:'no-store',signal:request.signal})
-      if (!response.ok || !this.active(n)) throw new Error('No live voice')
-      const data=await response.arrayBuffer()
-      if (!this.active(n)) return
+      const body=await receive(async()=>{
+        const response=await fetch('/voice/'+encodeURIComponent(air.id)+'.mp3', {cache:'no-store',signal:request.signal})
+        if (!response.ok || !this.active(n)) throw new Error('No live voice')
+        return air.interval==='music' && response.body?.getReader ? response.body : response.arrayBuffer()
+      })
+      const data=body.getReader ? await this.original(n,request,body,receive) : body
+      if (!data || !this.active(n)) return
       const decoded=await this.context.decodeAudioData(data)
-      if (!this.active(n)) return
-      if (this.context.state!=='running') { this.hint('목소리를 들으려면 재생을 눌러 주세요.'); return }
-      const offset=this.elapsed()
-      if (offset>=decoded.duration) return
-      const source=this.context.createBufferSource()
-      source.buffer=decoded
-      source.connect(this.context.destination)
-      source.start(0,offset)
-      this.source=source
-      this.limitVoice()
-      $('resume').hidden=true
-      tell('')
+      this.playAudio(n,request,decoded)
     } catch {
       if (!this.active(n)) return
       // The next successful station poll must still name this exact cue.
       this.retryVoice=true
-      tell('DJ 목소리에 다시 연결하고 있습니다.')
+      tell(air.interval==='music' ? '전환곡에 다시 연결하고 있습니다.' : 'DJ 목소리에 다시 연결하고 있습니다.')
     } finally {
-      clearTimeout(timeout)
       if (this.voice===request) this.voice=null
     }
   }

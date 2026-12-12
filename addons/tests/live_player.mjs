@@ -692,3 +692,156 @@ test('a late retry timer silences expired playback before the pending network re
   assert.equal(player.getPlayerState(),2)
   await reading
 })
+
+// Hold back the tail of a station-owned MP3. No third-party player participates.
+async function stationAudio({interval='music',offset=0,decode}={}) {
+  const s=scenario(), starts=[], requests=[], decoded=[]
+  let stream, done
+  Object.assign(s.air,{kind:'voice',interval:interval || undefined,title:'방송국 연주',host:'DJ'})
+  const body=new ReadableStream({start(controller){stream=controller}})
+  Object.assign(s.context,{
+    AbortController,Blob,
+    async fetch(path,options) {
+      requests.push({path,signal:options.signal})
+      return new Response(body,{headers:{'Content-Type':'audio/mpeg'}})
+    }
+  })
+  s.receiver.context={
+    state:'running',
+    get currentTime(){return s.context.performance.now()/1000},
+    decodeAudioData:async data=>{
+      decoded.push(data.byteLength)
+      return decode ? decode(data) : {duration:data.byteLength/16000}
+    },
+    createBufferSource:()=>({
+      connect(){},disconnect(){this.disconnected=true},
+      start(at,position){this.position=position;starts.push(this)},
+      stop(at){this.until=at??s.context.performance.now()/1000}
+    })
+  }
+  const speech=s.receiver.speech.bind(s.receiver)
+  s.receiver.speech=(n,air)=>{done=speech(n,air)}
+  await s.tick(offset)
+  await new Promise(setImmediate)
+  return {
+    s,starts,requests,decoded,
+    async send(bytes) {
+      stream.enqueue(new Uint8Array(bytes))
+      for (let i=0;i<3;i++) await new Promise(setImmediate)
+    },
+    async finish(){stream.close();await done}
+  }
+}
+
+test('the station original starts on the first part, then continues on the same live clock',async()=>{
+  const audio=await stationAudio()
+  const {s,starts,requests}=audio
+  s.advance(1)
+  await audio.send(192*1024)
+  assert.equal(starts.length,1)
+  assert.equal(starts[0].position,1)
+  assert.equal(starts[0].until,10)
+  await s.tick(7)
+  assert.equal(starts[0].until,17)
+  s.advance(8)
+  await audio.send(480*1024)
+  await audio.finish()
+  assert.equal(requests.length,1)
+  assert.equal(starts.length,2)
+  assert.equal(starts[0].until,8)
+  assert.ok(starts[0].disconnected)
+  assert.equal(starts[1].position,8)
+  assert.equal(starts[1].until,17)
+})
+
+test('the station cuts a partially received track when the DJ returns',async()=>{
+  const audio=await stationAudio()
+  await audio.send(192*1024)
+  assert.equal(audio.starts.length,1)
+  audio.s.advance(5)
+  audio.s.receiver.clear()
+  assert.ok(audio.requests[0].signal.aborted)
+  assert.equal(audio.starts[0].until,5)
+  await audio.finish()
+  assert.equal(audio.starts.length,1)
+})
+
+test('a late partial decode cannot start after clock expiry',async()=>{
+  let finish
+  const audio=await stationAudio({decode:()=>new Promise(resolve=>{finish=resolve})})
+  await audio.send(192*1024)
+  assert.equal(typeof finish,'function')
+  audio.s.advance(11)
+  finish({duration:12})
+  await audio.finish()
+  assert.equal(audio.starts.length,0)
+})
+
+test('a decoder requiring a complete file can still join at the current time',async()=>{
+  const audio=await stationAudio({decode:data=>{
+    if (data.byteLength<256*1024) throw new Error('incomplete MP3')
+    return {duration:data.byteLength/16000}
+  }})
+  await audio.send(192*1024)
+  assert.equal(audio.starts.length,0)
+  audio.s.advance(3)
+  await audio.send(192*1024)
+  await audio.finish()
+  assert.equal(audio.starts.length,1)
+  assert.equal(audio.starts[0].position,3)
+  assert.equal(audio.requests.length,1)
+})
+
+test('a late join never plays the beginning of a station original',async()=>{
+  const audio=await stationAudio({offset:48})
+  await audio.send(192*1024)
+  assert.equal(audio.starts.length,0)
+  audio.s.advance(50)
+  await audio.send(960*1024)
+  await audio.finish()
+  assert.ok(audio.starts.length)
+  assert.ok(audio.starts.every(source=>source.position>=50))
+})
+
+for (const interval of ['notice',null]) {
+  test('station announcements and live words wait for their complete file '+interval,async()=>{
+    const audio=await stationAudio({interval})
+    await audio.send(220*1024)
+    assert.deepEqual(audio.decoded,[])
+    audio.s.advance(1)
+    await audio.finish()
+    assert.deepEqual(audio.decoded,[220*1024])
+    assert.equal(audio.starts[0].position,1)
+  })
+}
+
+for (const interval of ['notice',null]) {
+  test((interval || 'DJ')+' can finish decoding a complete body after the network timeout',async()=>{
+    const audio=await stationAudio({interval,decode:async data=>{
+      await audio.s.through(7.6)
+      return {duration:data.byteLength/16000}
+    }})
+    await audio.s.through(7.4)
+    await audio.send(200*1024)
+    await audio.finish()
+    assert.deepEqual(audio.starts.map(source=>source.position),[7.6])
+    assert.equal(audio.requests.length,1)
+  })
+}
+
+test('a 128 kbit/s original continues without gaps at 24000 bytes per second',async()=>{
+  const audio=await stationAudio()
+  for (let t=1;t<=72;t++) {
+    await audio.s.through(t)
+    await audio.send(24000)
+  }
+  await audio.finish()
+  assert.equal(audio.requests.length,1)
+  assert.ok(audio.starts.length>1)
+  // This cue and the audio clock both started at zero. Each decoded prefix
+  // has to last until its replacement starts, or until the end of the run.
+  for (const source of audio.starts) {
+    const end=Math.min(source.until,72)
+    assert.ok(source.buffer.duration>=end,`audio runs out at ${source.buffer.duration}s before ${end}s`)
+  }
+})

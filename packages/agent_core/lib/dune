@@ -18,6 +18,7 @@
   execution_batch_validation
   execution_wal_input
   execution_wal_frame
+  execution_wal_replay
   execution_event_store
   execution_journal
   execution_lane_writer

@@ -1,0 +1,36 @@
+(** Ordered replay of the frames after WAL metadata. The file driver owns
+    the committed limit and any index under construction. Only [finish] at
+    a batch boundary returns the accumulated events. *)
+
+type t
+type pending_event
+type failure = Execution_batch_validation.failure
+
+val start
+  :  correlation_id:Execution_event.Correlation_id.t
+  -> first_offset:int64
+  -> committed_seq:int
+  -> t
+
+val offset : t -> int64
+
+type step =
+  | Advanced of t
+  | Decode of pending_event
+
+(** Process the next checksummed frame. An event must be decoded and
+    accepted before another frame can advance its batch. *)
+val step : t -> Execution_wal_frame.t -> (step, failure) result
+
+val payload : pending_event -> string
+val accept : pending_event -> Execution_event.t -> (t, failure) result
+
+type boundary =
+  | End_of_store
+  | Incomplete_frame
+
+(** On success return the last sequence and events in reverse scan order. *)
+val finish : t -> boundary -> (int * Execution_event.t list, failure) result
+
+val batch_begin_to_string : Execution_batch_validation.header -> string
+val batch_commit_to_string : Execution_batch_validation.footer -> string

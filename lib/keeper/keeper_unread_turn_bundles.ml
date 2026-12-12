@@ -69,7 +69,7 @@ let keeper_dirs turns_dir =
 
 let root session (slice : Keeper_turn_log.slice) = { session; bundle = slice.bundle }
 
-let step ~keeper (roots, _) (scanned : Turn_store.scanned) =
+let step ~keeper roots (scanned : Turn_store.scanned) =
   let row =
     match scanned.line with
     | Error _ -> Laws.Invalid
@@ -80,17 +80,17 @@ let step ~keeper (roots, _) (scanned : Turn_store.scanned) =
     | Ok (Keeper_turn_log.Log_started _ | Keeper_turn_log.Opened _) -> Metadata
   in
   match Laws.sweep_row root roots row with
-  | Some more -> Scan.Continue (more, true)
+  | Some more -> Scan.Continue more
   | None -> Scan.Stop (Line_undecodable { keeper; offset = scanned.at })
 ;;
 
 type counted =
-  | Counted of root list * bool
+  | Counted of root list
   | Not_a_line_start
 
-let lines_from ~keeper ~turns_path ~from =
-  match Turn_store.fold_from turns_path ~from ~init:([], false) ~f:(step ~keeper) with
-  | Ok (Scan.Reached_end (roots, present)) -> Ok (Counted (roots, present))
+let lines_from ~keeper ~reader ~from ~require_row =
+  match Turn_store.scan_from reader ~from ~require_row ~init:[] ~f:(step ~keeper) with
+  | Ok (Scan.Reached_end roots) -> Ok (Counted roots)
   | Ok (Scan.Stopped error) -> Error error
   | Error (Scan.Not_a_row_start { from = (_ : int); length = (_ : int) }) -> Ok Not_a_line_start
   | Error (Scan.Scan_failed error) ->
@@ -108,7 +108,7 @@ let first_unread ~memory_dir ~keeper (start : Turn_store.start) =
   in
   let hint =
     Option.bind cursor (fun (c : Cursor.t) ->
-      if Laws.consistent c.through c.offset then Some (c.file, c.offset) else None)
+      if Cursor.usable c ~present:true then Some (c.file, c.offset) else None)
   in
   let from = Laws.root_from Keeper_turn_log.Log_id.equal start.id hint in
   from, Option.fold ~none:false ~some:(fun (c : Cursor.t) -> Laws.needs_row c.through) cursor
@@ -116,17 +116,17 @@ let first_unread ~memory_dir ~keeper (start : Turn_store.start) =
 
 let keeper_roots ~turns_dir ~memory_dir keeper =
   let turns_path = Turn_store.path_for_keepers_dir ~keepers_dir:turns_dir ~keeper_id:keeper in
-  match Turn_store.read_start turns_path with
+  match Turn_store.read_for_scan turns_path with
   | Error error ->
     Error (Turn_log_unreadable { keeper; detail = Turn_store.read_error_to_string error })
   | Ok None -> Ok []
-  | Ok (Some start) ->
-    let from, needs_row = first_unread ~memory_dir ~keeper start in
+  | Ok (Some reader) ->
+    let from, needs_row = first_unread ~memory_dir ~keeper reader.start in
     let rec collect from =
-      let* found = lines_from ~keeper ~turns_path ~from in
+      let require_row = needs_row && from > 0 in
+      let* found = lines_from ~keeper ~reader ~from ~require_row in
       match found with
-      | Counted (_, false) when needs_row && from > 0 -> collect 0
-      | Counted (roots, _) -> Ok roots
+      | Counted roots -> Ok roots
       | Not_a_line_start ->
         if Laws.retry_from_start from Misaligned then collect 0
         else Error (Turn_log_unreadable { keeper; detail = "no line starts at its first byte" })

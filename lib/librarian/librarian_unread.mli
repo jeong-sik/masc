@@ -157,17 +157,16 @@ type reading =
   ; stop : stop
   ; bytes : int
   (** Bytes of the lines read from the stored offset on, the lines of an
-      open turn read again included. The id check reads the log's first line
-      on every read, and that line is not counted. *)
+      open turn read again included. The comparison with the
+      first row inside each window is not counted. *)
   }
 
 type read_error =
   | Fault of Librarian_unit.input_fault
   (** [Turn_log_replaced] or [Position_lost]: the file is not the one the
       commit log names, the offset contradicts the covered position, or its
-      row is gone. A
-      complete unit may end exactly at EOF. A partial unit may not start
-      there. *)
+      row is gone. A complete unit may end exactly at EOF. A partial unit
+      may not start there. *)
   | Unread of { detail : string }
   (** The file could not be read, or it changed while it was read. *)
 
@@ -196,8 +195,10 @@ val has_unread : (reading, read_error) result -> bool
 (** Reads [turns_path] from the [turn_log_offset] of [tail], [Started] or
     [Committed] alike, until [until] or a line that stops reading. The
     file's id is checked first, then the stored offset, then the lines
-    (§5.4). The first unit starts at the tail's [covered], or at the mark of
-    the [Log_started] line when reading starts there.
+    (§5.4). Each scan window, including those replaying an opening,
+    checks the original first row under the lock. The first unit starts
+    at the tail's [covered], or at the mark of the [Log_started] line
+    when reading starts there.
 
     Every line a read stops at is at or after the tail's [turn_log_offset]:
     an [Unannounced_reset]'s [line] and an [Unreadable_line]'s [offset] are

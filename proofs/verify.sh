@@ -81,7 +81,7 @@ SUITES=(
   "proofs/patchbay_join|MascPatchbayJoin|PatchbayJoinLaws.v|patchbay_join_laws|lib/patchbay_join_laws|11"
   "proofs/row_facts|MascRowFacts|RowFactsLaws.v|fact_cell_laws|lib/core|52"
   "proofs/curator_narrowing|MascCuratorNarrowing|CuratorNarrowingLaws.v|workspace_memory_narrowing_laws|lib/workspace_memory|77"
-  "proofs/turn_reader|MascTurnReader|TurnReaderLaws.v|librarian_reader_laws|lib/librarian|34"
+  "proofs/turn_reader|MascTurnReader|TurnReaderLaws.v|librarian_reader_laws|lib/librarian|38"
   "proofs/librarian_width|MascLibrarianWidth|LibrarianWidthLaws.v|librarian_width_laws|lib/librarian|50"
   "proofs/runtime_standing|MascRuntimeStanding|RuntimeStandingLaws.v|runtime_standing_laws|lib/runtime_standing_laws|13"
 )

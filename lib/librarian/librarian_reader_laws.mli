@@ -66,3 +66,12 @@ val replay_boundary : int -> int -> bool -> boundary
 val cut : int -> int -> int -> int
 
 val attribute : bool -> 'a1 list -> 'a1 list -> 'a1 list * 'a1 list
+
+type admission =
+| Read_rows
+| Wrong_file
+| Lost
+
+val admit :
+  ('a2 -> 'a2 -> bool) -> 'a2 -> 'a2 option -> 'a1 coverage -> int ->
+  admission

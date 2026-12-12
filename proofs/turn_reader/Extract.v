@@ -20,4 +20,5 @@ Extraction "librarian_reader_laws.ml"
   root_from sweep_row retry_from_start
   take_lock allow_sweep
   consistent needs_row usable resume advance
-  passed split earlier replay_boundary cut attribute.
+  passed split earlier replay_boundary cut attribute
+  admit.

@@ -163,6 +163,13 @@ describe('Connected service results in tool details', () => {
     expect(view.getByRole('columnheader', { name: '변화' })).toBeTruthy()
   })
 
+  it('does not round large numeric identifiers in a Sheets table', () => {
+    const view = inspect('googlesheets_get_values', '{"range":"IDs","values":[[9007199254740993]]}')
+    expect(view.queryByRole('table')).toBeNull()
+    const text = inspect('googlesheets_get_values', { range: 'IDs', values: [['9007199254740993']] })
+    expect(within(text.getByRole('table')).getByText('9007199254740993')).toBeTruthy()
+  })
+
   it('keeps invalid, column-major, and ambiguous Sheets output in the original viewer', () => {
     for (const data of [
       { values: [['missing identity']] }, { range: 'D1', values: [[{}]] },

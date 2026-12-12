@@ -249,7 +249,8 @@ export function connectorResult(name: string, content: string): ConnectorResult 
     if (!range || !Array.isArray(rows)
       || (envelope?.majorDimension !== undefined && envelope.majorDimension !== 'ROWS')
       || !rows.every(row => Array.isArray(row) && row.every(cell =>
-        cell === null || typeof cell === 'string' || typeof cell === 'boolean' || Number.isFinite(cell)))) return null
+        cell === null || typeof cell === 'string' || typeof cell === 'boolean'
+        || (typeof cell === 'number' && Number.isFinite(cell) && Math.abs(cell) <= Number.MAX_SAFE_INTEGER)))) return null
     return { ...template, range, rows }
   }
   const rows = template.collection

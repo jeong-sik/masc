@@ -61,6 +61,10 @@ type folder_problem =
           starts. *)
   | Stray_file of string  (** A file named for no Keeper. *)
 
+val begin_keeper_app_load : unit -> unit
+(** Mark discovery pending before installing owner executors. Until
+    {!set_keeper_apps}, even a missing entry has no known route. *)
+
 val set_keeper_apps : folder_problems:folder_problem list -> (string * keeper_start) list -> unit
 (** Once, when the server starts, by Keeper name. Replaces every Keeper entry
     and the folder problems, and announces. *)
@@ -82,7 +86,7 @@ val claim_keeper_hello :
     [Same_app_as Shared]; another open Keeper app's app id is [Same_app_as]
     that app, and that app closes too. A rejection closes this app; otherwise
     it is [Open { bot; connected = true }]. An app another app already closed
-    returns that reason. An entry that is [Not_started], [Closed (Rejected _)]
+    returns that reason. An entry that is [Not_started], [Closed (Rejected _ | Gateway_unavailable)]
     or missing is left alone and returns [Ok ()]: no gateway runs for it, and
     nothing is delivered for an app that is not [Open]. *)
 
@@ -100,6 +104,16 @@ val bot_token_for : keeper_name:string -> (string, Slack_app.token_error) result
 (** The bot token a Keeper writes with (RFC a-keeper-has-its-own-slack-app
     §3.8): its own app's once [hello] opened it, the shared [SLACK_BOT_TOKEN]
     for a {!Slack_app.Shared_rows} Keeper. Never in a status reader's view. *)
+
+val await_delivery_token :
+  keeper_name:string ->
+  shared_target:(unit -> (string option, Channel_gate_binding_store.binding_store_error) result) ->
+  (string, Slack_app.token_error) result
+(** For an admitted Slack continuation only. Suspends while discovery or
+    verification is pending. Returns immediately on startup failure or
+    closure. Only a shared reply consults [shared_target], and only after
+    discovery. The current binding must still name this Keeper. Interactive
+    calls keep using the nonblocking {!bot_token_for}. *)
 
 val keeper_app_problems : unit -> string list
 (** The folder problems, then one line per Keeper app file that did not

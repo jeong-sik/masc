@@ -1240,7 +1240,7 @@ let start_keeper_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path
     | Eio.Cancel.Cancelled _ as e -> raise e
     | exn ->
       (* Nothing receives for this app any more: its status says so. *)
-      Slack_apps.set_connection slack_app Gw.Disconnected;
+      Slack_apps.set_connection slack_app (Gw.Failed Slack_app.Gateway_unavailable);
       Log.Server.error "Slack app gateway of keeper=%s crashed: %s" keeper_name
         (Printexc.to_string exn))
 
@@ -1281,7 +1281,19 @@ let load_keeper_apps ~state =
          | Server_slack_keeper_apps.Starts tokens -> Some (keeper_name, tokens))
       decisions
 
-let start ~sw ~env ~state =
+let prepare_without_gateway ~state =
+  (* stdio restores the same Owner queues, but runs no socket. Resolve
+     shared routes and explicitly close apps that cannot receive hello. *)
+  match Env_config_slack.connector_state () with
+  | Disabled | Invalid_configuration _ -> ()
+  | Enabled ->
+    List.iter
+      (fun (keeper_name, _) ->
+        Slack_apps.set_connection (Slack_app.Keeper_app { keeper_name })
+          (Gw.Failed Slack_app.Gateway_unavailable))
+      (load_keeper_apps ~state)
+
+let start_gateways ~sw ~env ~state =
   match resolved_trigger_policy () with
   | Error error ->
     let detail = trigger_policy_load_error_to_string error in
@@ -1333,3 +1345,14 @@ let start ~sw ~env ~state =
            start_shared_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~app_token)
         shared_app_token;
       List.iter (start_keeper_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path) keeper_apps
+
+let start ~sw ~env ~state =
+  match start_gateways ~sw ~env ~state with
+  | () -> ()
+  | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    (* The auxiliary supervisor isolates startup exceptions. Release any
+       restored replies before returning the original cause to it. *)
+    State.record_startup_error "Slack gateway startup failed";
+    Printexc.raise_with_backtrace exn backtrace

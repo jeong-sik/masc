@@ -70,6 +70,7 @@ type close_reason =
   | Rejected of slack_call_error
       (** An opening call failed in a way that does not pass. *)
   | Identity of identity_rejection
+  | Gateway_unavailable  (** No gateway is running for this app, including on stdio. *)
 
 val close_reason_equal : close_reason -> close_reason -> bool
 
@@ -134,5 +135,7 @@ type token_error =
   | Slack_config_invalid of string
       (** The [[slack]] configuration was rejected, so Slack did not open. *)
   | App_unreachable of unreachable
+  | Shared_route_missing
+  | Shared_route_unreadable of Channel_gate_binding_store.binding_store_error
 
 val token_error_to_string : token_error -> string

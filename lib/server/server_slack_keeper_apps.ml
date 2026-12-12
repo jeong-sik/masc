@@ -136,7 +136,10 @@ let load ~(config : Workspace.config) ~shared =
     match Sys.readdir dir with
     | names -> Ok (Array.to_list names)
     | exception Sys_error detail ->
-      if Sys.file_exists dir then Error ("Slack app folder unread: " ^ detail) else Ok []
+      (match Unix.lstat dir with
+       | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
+       | exception Unix.Unix_error _ -> Error ("Slack app folder unread: " ^ detail)
+       | (_ : Unix.stats) -> Error ("Slack app folder unread: " ^ detail))
   in
   match names with
   | [] -> Ok { decisions = []; stray_files = [] }

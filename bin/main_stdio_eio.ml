@@ -262,6 +262,7 @@ let run_cmd cli_base_path =
       exit 1
   in
   let state = activated.Server_runtime_bootstrap.state in
+  Server_slack_in_process_gateway.prepare_without_gateway ~state;
   (match Server_runtime_bootstrap.mark_owner_state_ready () with
    | Ok () -> ()
    | Error error ->

@@ -3264,7 +3264,16 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                   Keeper_chat_events.reader_gone events)
              | Keeper_continuation_channel.Slack
                  { channel_id; thread_ts; team_id; user_id; direct_messages_team_id } ->
-               (match Slack_apps.bot_token_for ~keeper_name with
+               let shared_target () =
+                 let conversation =
+                   Option.map (fun _ -> Slack_gateway_state.Direct_message) direct_messages_team_id
+                 in
+                 Channel_gate_slack_state.resolve_keeper_result
+                   ~channel_id ~conversation ~team_id:direct_messages_team_id
+                 |> Result.map (Option.map
+                      (fun (row : Channel_gate_slack_state.keeper_binding_resolution) -> row.keeper_name))
+               in
+               (match Slack_apps.await_delivery_token ~keeper_name ~shared_target with
                 | Ok token ->
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop

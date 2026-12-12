@@ -69,6 +69,7 @@ type identity_rejection =
 type close_reason =
   | Rejected of slack_call_error
   | Identity of identity_rejection
+  | Gateway_unavailable
 
 let slack_api_error_equal a b =
   match a, b with
@@ -104,13 +105,16 @@ let close_reason_equal a b =
   match a, b with
   | Rejected a, Rejected b -> call_error_equal a b
   | Identity a, Identity b -> identity_rejection_equal a b
-  | (Rejected _ | Identity _), (Rejected _ | Identity _) -> false
+  | Gateway_unavailable, Gateway_unavailable -> true
+  | (Rejected _ | Identity _ | Gateway_unavailable), (Rejected _ | Identity _ | Gateway_unavailable) ->
+    false
 
 let app_to_string = function
   | Shared -> "the shared app"
   | Keeper_app { keeper_name } -> "the app of Keeper " ^ keeper_name
 
 let close_reason_to_string = function
+  | Gateway_unavailable -> "no Slack gateway is running for this app"
   | Rejected error -> "refused: " ^ call_error_to_string error
   | Identity App_id_mismatch ->
     "the app-level token and the bot token belong to different Slack apps"
@@ -172,10 +176,15 @@ type token_error =
   | Shared_token_unset
   | Slack_config_invalid of string
   | App_unreachable of unreachable
+  | Shared_route_missing
+  | Shared_route_unreadable of Channel_gate_binding_store.binding_store_error
 
 let token_error_to_string = function
   | Slack_disabled -> "Slack connector disabled by [slack] enabled=false"
   | Shared_token_unset -> "SLACK_BOT_TOKEN is unset or empty"
+  | Shared_route_missing -> "no matching Slack binding for this reply"
+  | Shared_route_unreadable error ->
+    Channel_gate_binding_store.binding_store_error_to_string error
   | Slack_config_invalid detail -> "Slack configuration rejected: " ^ detail
   | App_unreachable App_verifying -> "the Keeper's Slack app is not verified yet"
   | App_unreachable (App_closed reason) ->

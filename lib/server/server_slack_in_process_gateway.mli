@@ -142,6 +142,10 @@ module For_testing : sig
       lanes; exposed for durable round-trip tests. *)
 end
 
+val prepare_without_gateway : state:Mcp_server.server_state -> unit
+(** Resolve app discovery for the stdio owner, which starts no gateway.
+    Keep shared routes available and refuse unverified app-specific replies. *)
+
 val start :
   sw:Eio.Switch.t ->
   env:Eio_unix.Stdenv.base ->

@@ -1037,6 +1037,121 @@ let test_a_shared_row_for_an_own_app_keeper_is_dropped () =
           (slack_message ~ts:"1710000901.000002" ())));
   check int "nothing was queued for the Keeper" 0 (List.length (pending_queue base))
 
+let test_stdio_discovery_settles_without_a_socket () =
+  with_temp_dir @@ fun base_path ->
+  with_config_root base_path @@ fun () ->
+  with_env Env_config_core.base_path_env_key base_path @@ fun () ->
+  with_env "SLACK_APP_TOKEN" "" @@ fun () ->
+  with_env "SLACK_BOT_TOKEN" "shared-test" @@ fun () ->
+  let previous = Env_config_slack.connector_state () in
+  let keeper_name = "resuming" in
+  Fun.protect
+    ~finally:(fun () ->
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Slack_apps.set_connection (Slack_app.Keeper_app { keeper_name }) Gw.Disconnected;
+      Env_config_slack.configure_connector previous)
+  @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let state = Mcp_server.For_testing.create_state ~base_path in
+  let config = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Fs_compat.mkdir_p config;
+  write_file (Filename.concat config (keeper_name ^ ".toml"))
+    "[keeper]\nname = \"resuming\"\ninstructions = \"test keeper\"\nactivation_mode = \"manual\"\n";
+  let path = Slack_apps.app_file ~base_path ~keeper_name in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  write_file path "app_token = \"test-app\"\nbot_token = \"test-bot\"\n";
+  Slack_apps.begin_keeper_app_load ();
+  G.prepare_without_gateway ~state;
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. @@ fun () ->
+  let shared_target () = Ok (Some "shared") in
+  check bool "stdio cannot verify an app and does not reply as the shared one" true
+    (Slack_apps.await_delivery_token ~keeper_name ~shared_target =
+     Error (Slack_app.App_unreachable (Slack_app.App_closed Slack_app.Gateway_unavailable)));
+  check bool "stdio retains the shared route for a Keeper without an app" true
+    (Slack_apps.await_delivery_token ~keeper_name:"shared" ~shared_target = Ok "shared-test")
+
+(* A queued Slack reply may resume before the gateway has even read the
+   app files. Neither the shared app nor a failed delivery wins this race. *)
+let test_resumed_slack_reply_waits_for_its_app () =
+  let keeper_name = "resuming" in
+  let app = Slack_app.Keeper_app { keeper_name } in
+  let bot = { Slack_app.bot_user_id = "UTEST"; team_id = "T1"; bot_app_id = "ATEST" } in
+  let previous = Env_config_slack.connector_state () in
+  with_env "SLACK_BOT_TOKEN" "shared-test" @@ fun () ->
+  Fun.protect
+    ~finally:(fun () ->
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Slack_apps.set_startup_error Slack_app.Shared None;
+      Slack_apps.set_connection app Slack_gateway_state.Disconnected;
+      Env_config_slack.configure_connector previous)
+  @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let shared = ref None in
+  let shared_target () = Ok !shared in
+  let resume () =
+    Eio.Fiber.fork_promise ~sw (fun () -> Slack_apps.await_delivery_token ~keeper_name ~shared_target)
+  in
+  let check_pending reason result =
+    Eio.Fiber.yield ();
+    check bool reason false (Eio.Promise.is_resolved result)
+  in
+  let start () =
+    Slack_apps.set_keeper_apps ~folder_problems:[]
+      [ keeper_name, Slack_apps.Starting { bot_token = "own-test" } ]
+  in
+  Slack_apps.begin_keeper_app_load ();
+  let first = resume () in
+  check_pending "the app inventory is unknown, so no shared reply" first;
+  start ();
+  check_pending "a verifying app has no terminal reply yet" first;
+  Slack_apps.set_connection app Slack_gateway_state.Awaiting_hello;
+  check_pending "a socket alone does not select an app" first;
+  (match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+   | Ok () -> ()
+   | Error _ -> fail "test app did not open");
+  check bool "the waiting reply uses this Keeper's app" true
+    (Eio.Promise.await_exn first = Ok "own-test");
+  start ();
+  let stopped = resume () in
+  check_pending "a later run waits too" stopped;
+  Slack_apps.set_connection app (Slack_gateway_state.Failed Slack_app.Gateway_unavailable);
+  check bool "an exited gateway releases its waiter without switching apps" true
+    (Eio.Promise.await_exn stopped =
+     Error (Slack_app.App_unreachable (Slack_app.App_closed Slack_app.Gateway_unavailable)));
+  Slack_apps.begin_keeper_app_load ();
+  let failed = resume () in
+  Slack_apps.set_startup_error Slack_app.Shared (Some "test startup error");
+  check bool "startup failure is terminal" true
+    (Eio.Promise.await_exn failed = Error (Slack_app.Slack_config_invalid "Slack gateway startup failed"));
+  Slack_apps.begin_keeper_app_load ();
+  let unread = resume () in
+  Slack_apps.set_keeper_apps ~folder_problems:[ Slack_apps.Folder_unread "test read failed" ] [];
+  check bool "unread inventory alone does not permit shared delivery" true
+    (Eio.Promise.await_exn unread = Error Slack_app.Shared_route_missing);
+  shared := Some keeper_name;
+  check bool "a confirmed shared binding still works" true
+    (Eio.Promise.await_exn (resume ()) = Ok "shared-test");
+  shared := Some "another";
+  check bool "a reassigned binding cannot carry a resumed reply" true
+    (Eio.Promise.await_exn (resume ()) = Error Slack_app.Shared_route_missing);
+  Slack_apps.begin_keeper_app_load ();
+  let cancelled = Eio.Fiber.first
+    (fun () -> ignore (Slack_apps.await_delivery_token ~keeper_name ~shared_target); false)
+    (fun () -> Eio.Fiber.yield (); true)
+  in
+  check bool "the wait can be cancelled without a connection event" true cancelled;
+  Slack_apps.begin_keeper_app_load ();
+  let waiting = resume () in
+  shared := Some keeper_name;
+  Slack_apps.set_keeper_apps ~folder_problems:[] [];
+  check bool "a completed empty inventory and current binding permit delivery" true
+    (Eio.Promise.await_exn waiting = Ok "shared-test")
+
 (* RFC a-keeper-has-its-own-slack-app §3.8: one function picks the bot token
    a Keeper writes with. Its own app's token only once [hello] opened the
    app; the shared token for every Keeper without a started app. *)
@@ -1757,6 +1872,10 @@ let () =
             test_a_keeper_app_event_reaches_its_keeper_without_rows
         ; test_case "a shared row for an own-app Keeper is dropped" `Quick
             test_a_shared_row_for_an_own_app_keeper_is_dropped
+        ; test_case "stdio settles discovery without a socket" `Quick
+            test_stdio_discovery_settles_without_a_socket
+        ; test_case "a restored reply waits for app discovery and verification" `Quick
+            test_resumed_slack_reply_waits_for_its_app
         ; test_case "a Keeper writes with its own app's token" `Quick
             test_a_keeper_writes_with_its_own_apps_token
         ; test_case "an app file needs both tokens" `Quick test_an_app_file_needs_both_tokens

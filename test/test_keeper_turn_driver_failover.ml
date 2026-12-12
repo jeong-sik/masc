@@ -6860,21 +6860,26 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
       Owner.wake_operation_drain owner |> ok;
       Alcotest.(check bool) "unrelated wake cannot bypass old rest" false
         (Owner.operation_projection owner).has_claimable_queued;
-      if reassign then (
-        Runtime_candidate_backpressure.note_rate_limit
-          ~candidate:(quota_lane_candidate "other.test_model") ~retry_after:(Some 7200.);
-        reload_runtime_config (config "other.test_model");
-        Owner.wake_operation_drain owner |> ok;
-        let replaced = Owner.direct_runtime_retry owner ~operation_id |> ok |> Option.get in
-        Alcotest.(check string) "new route persisted while resting" "other.test_model" replaced.assignment_id;
-        Alcotest.(check bool) "longer replacement rest survives old deadline" true
-          (match replaced.not_before with Some value -> value > old_deadline | None -> false);
-        Owner.wake_operation_drain owner |> ok;
-        Alcotest.(check bool) "unchanged dispatch does not extend rest on every tick" true
-          (Owner.direct_runtime_retry owner ~operation_id |> ok = Some replaced));
+      let next = if reassign then "other.test_model" else "shared_a.test_model" in
+      let refused_at = Float.ceil (now ()) in
+      Runtime_candidate_backpressure.note_rate_limit_at ~noted_at:refused_at
+        ~candidate:(quota_lane_candidate next) ~retry_after:(Some 7200.);
+      if reassign then reload_runtime_config (config next);
+      Owner.wake_operation_drain owner |> ok;
+      let replaced = Owner.direct_runtime_retry owner ~operation_id |> ok |> Option.get in
+      Alcotest.(check string) "current route persisted while resting" next replaced.assignment_id;
+      Alcotest.(check bool) "extension preserves the saved checkpoint" true
+        (Keeper_checkpoint_ref.equal checkpoint replaced.checkpoint);
+      Alcotest.(check (option (float 0.))) "later release survives the first deadline"
+        (Some (refused_at +. 7200.)) replaced.not_before;
+      Alcotest.(check (option (float 0.))) "owner wake follows the persisted release"
+        replaced.not_before (Owner.operation_projection owner).next_runtime_retry_wake;
+      Owner.wake_operation_drain owner |> ok;
+      Alcotest.(check bool) "the same evidence never moves the deadline forward" true
+        (Owner.direct_runtime_retry owner ~operation_id |> ok = Some replaced);
       ready := true;
       Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
-        ~candidate:(quota_lane_candidate (if reassign then "other.test_model" else "shared_a.test_model"));
+        ~candidate:(quota_lane_candidate next);
       let actual = Eio.Time.with_timeout_exn env#clock 2.0 (fun () -> Eio.Promise.await resumed) in
       Alcotest.(check bool) "owner automatically resumes original operation before old reset" true
         (Operation.Operation_id.equal operation_id actual && now () < old_deadline)))) [false; true]

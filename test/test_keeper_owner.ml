@@ -2047,6 +2047,55 @@ let test_cooling_retry_readiness_refreshes_on_wake () =
     (Chat_operation.Operation_id.equal operation_id resumed.operation_id)
 ;;
 
+let test_claim_observes_extended_retry_before_timer () =
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let clock = Eio_mock.Clock.make () in
+  Eio_context.with_test_env ~sw ~net:env#net
+    ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t)
+    ~mono_clock:env#mono_clock @@ fun () ->
+  let now = ref 42. in
+  let owner = start_owner_with_executor_ready ~now:(fun () -> !now)
+      ~operation_ready:(fun ~keeper_name:_ -> true) ~sw
+      ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
+      ~operation_executor:None ~keeper_name:"retry-before-wake"
+      ~initial_meta:(Some (make_meta "retry-before-wake")) () |> owner_ok in
+  let submit id =
+    Owner.submit_operation owner ~operation_id:id ~source:operation_source
+      ~input:(operation_input "resume after provider backoff") |> owner_ok |> ignore
+  in
+  let original = operation_id "kmsg-extended-before-wake" in
+  submit original;
+  let claim () = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+  let operation = claim () in
+  let checkpoint = Keeper_checkpoint_ref.of_persisted
+      ~trace_id:(Keeper_id.Trace_id.of_string "retry-before-wake" |> Result.get_ok)
+      ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "saved work") |> Result.get_ok in
+  let retry at = Keeper_semantic_execution.runtime_retry ~not_before:(Some at)
+      ~checkpoint ~assignment_id:"original-lane" ~failed_runtime_id:"primary.test_model"
+      ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
+  let continuation = retry 100. and replacement = retry 200. in
+  let retry_wait ~now:_ ~observed:_ =
+    Ok (Owner.Update_retry_wait {replacement; next_wait=(fun ~now:_ ~observed:_ -> Ok Owner.Keep_retry_wait)})
+  in
+  Owner.defer_direct_runtime_retry ~retry_wait owner ~operation_id:original
+    ~execution_digest:operation.execution_digest ~continuation |> owner_ok |> ignore;
+  (* A message can reach the owner before the retry timer does. *)
+  now := 100.;
+  let other = operation_id "kmsg-other-ready" in
+  submit other;
+  check bool "the independent message is claimed first" true
+    (Chat_operation.Operation_id.equal (claim ()).operation_id other);
+  let pending = Owner.direct_runtime_retry owner ~operation_id:original |> owner_ok |> Option.get in
+  check bool "the checkpoint survives the extended wait" true
+    (Keeper_semantic_execution.equal_runtime_retry replacement pending);
+  check (option (float 0.)) "next wake uses the later deadline" (Some 200.)
+    (Owner.operation_projection owner).next_runtime_retry_wake;
+  ignore (Owner.succeed_running_operation owner ~operation_id:other ~outcome_ref:"turn:ok" |> owner_ok);
+  now := 200.;
+  check bool "the original becomes claimable at the new deadline" true
+    (Chat_operation.Operation_id.equal (claim ()).operation_id original)
+;;
+
 let test_retry_read_failure_recovers_and_rearms_after_deadline () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Eio_context.with_test_env ~sw ~net:env#net ~clock:env#clock
@@ -8993,6 +9042,8 @@ let () =
         ; test_case "interactive Enter resolves batch member before wire binding" `Quick (test_batch_member_interrupt_before_wire_binding ~interactive:true)
         ; test_case "cooling retry publishes readiness on wake" `Quick
             test_cooling_retry_readiness_refreshes_on_wake
+        ; test_case "claim respects a later retry before the timer fires" `Quick
+            test_claim_observes_extended_retry_before_timer
         ; test_case
             "an interrupt ends a turn waiting on its own owner"
             `Quick

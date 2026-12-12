@@ -247,7 +247,8 @@ export function MasterDetail(props: MasterDetailProps) {
   useLayoutEffect(() => {
     if (!followsSelection || nothingSelected) return
     const returnToList = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || !isUnmodifiedKeyDown(event)) return
+      // Holding Escape after a dialog closes must not leave its underlying detail.
+      if (event.key !== 'Escape' || event.repeat || !isUnmodifiedKeyDown(event)) return
       const master = masterRef.current
       const target = event.target
       if (!master || !(target instanceof Element) || target.closest('.md-detail') !== detailRef.current

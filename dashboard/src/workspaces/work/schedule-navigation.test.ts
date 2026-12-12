@@ -182,3 +182,19 @@ it('distinguishes an empty trailing page from an empty ledger and returns to the
   fireEvent.click(view.getByRole('button', { name: '이전 페이지' }))
   await waitFor(() => expect(view.container.querySelector('.md-detail')?.textContent).toContain('First row'))
 })
+
+it('keeps the schedule detail active when the Escape that dismissed its dialog repeats', async () => {
+  const view = open()
+  const edit = await view.findByRole('button', { name: '수정' })
+  fireEvent.click(edit)
+  const dialog = await view.findByRole('dialog')
+  fireEvent.keyDown(dialog, { key: 'Escape' })
+  await waitFor(() => expect(document.activeElement).toBe(edit))
+
+  fireEvent.keyDown(edit, { key: 'Escape', repeat: true })
+  expect(document.activeElement).toBe(edit)
+  fireEvent.keyUp(edit, { key: 'Escape' })
+  fireEvent.keyDown(edit, { key: 'Escape' })
+  expect(view.getByRole('region', { name: '예약 목록' }).contains(document.activeElement)).toBe(true)
+  expect(writes).toEqual([])
+})

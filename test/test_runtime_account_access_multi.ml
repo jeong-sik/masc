@@ -1870,6 +1870,7 @@ default = "claude_code.sonnet"
                 { source = Runtime_provider_usage_window.Claude_code_rate_limit_event
                 ; windows =
                     [ { limit_id = None
+                      ; model_group = None
                       ; kind = Runtime_provider_usage_window.Five_hour
                       ; role = Runtime_provider_usage_window.Gates_model_calls
                       ; utilization = Runtime_provider_usage_window.Fraction 0.75

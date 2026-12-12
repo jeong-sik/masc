@@ -670,7 +670,7 @@ let role_to_string : Usage.window_role -> string = function
   | Unclassified_limit -> "unclassified"
 ;;
 
-(* Every field of a window, so a decoder that changes any of them fails. *)
+(* The public window fields. Report-local groups are checked on restart. *)
 let window_to_string (window : Usage.window) =
   Printf.sprintf
     "limit=%s %s %s resets=%s role=%s"
@@ -1510,6 +1510,75 @@ let antigravity_answer ?(status = "SUCCESS") ?(num_turns = 0) buckets =
     (String.concat "," buckets)
 ;;
 
+let test_antigravity_history_groups () =
+  let module History = Server_provider_usage_history in
+  let scope provider_id = Runtime_quota_window.scope_of_credential ~provider_id None in
+  let original = scope "groups-live" and restored = scope "groups-restored" in
+  let legacy = scope "groups-legacy" and invalid = scope "groups-invalid" in
+  Eio_main.run @@ fun env ->
+  let base = Filename.temp_dir "masc-usage-groups-" "" in
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect
+    ~finally:(fun () ->
+      Usage.set_record_observer (fun ~scope:_ ~observed_at:_ _ -> ());
+      Fs_compat.clear_fs ();
+      Fs_compat.remove_tree base)
+    (fun () ->
+      let config = Workspace.default_config base in
+      History.install config;
+      let report =
+        decode_ok (Usage.decode_antigravity_usage (Yojson.Safe.from_string antigravity_usage_response))
+      in
+      Usage.record ~scope:original ~observed_at:(Unix.gettimeofday ()) report;
+      let store =
+        Dated_jsonl.open_store
+          (Dated_jsonl.Store.at (Workspace_utils.dated_store_root config) Provider_usage_history)
+      in
+      let rows = match Dated_jsonl.read_recent store 1 with
+        | [ `List rows ] -> rows
+        | _ -> fail "missing stored usage report"
+      in
+      (* Replay under fresh scopes so the in-memory report cannot answer. *)
+      let copy scope change =
+        let row json =
+          let fields = List.remove_assoc "scope_id" (Yojson.Safe.Util.to_assoc json) in
+          let fields = if List.mem_assoc "model_group" fields then change fields else fields in
+          `Assoc (("scope_id", `String (History.scope_id scope)) :: fields)
+        in
+        Dated_jsonl.append store (`List (List.map row rows))
+      in
+      copy restored Fun.id;
+      copy legacy (List.remove_assoc "model_group");
+      copy invalid (fun fields ->
+        if List.assoc_opt "limit_id" fields = Some (`String "gemini-5h") then
+          ("model_group", `Assoc [ "index", `Int 2; "count", `Int 2 ])
+          :: List.remove_assoc "model_group" fields
+        else fields);
+      (match History.restore config ~now:(Unix.gettimeofday ()) ~scopes:[restored; legacy; invalid] with
+       | Ok () -> ()
+       | Error err -> fail err);
+      let groups scope =
+        match Usage.state ~scope with
+        | Reported (first, rest) ->
+            List.map (fun (r : Usage.recorded) ->
+              r.window.limit_id,
+              Option.map (fun (g : Usage.Model_group.t) -> g.index, g.count) r.window.model_group)
+              (first :: rest)
+        | Not_reported_since_start | Reported_no_windows _ -> fail "missing model groups"
+      in
+      let expected =
+        [ Some "3p-weekly", Some (1, 2)
+        ; Some "gemini-5h", Some (0, 2)
+        ; Some "gemini-weekly", Some (0, 2) ]
+      in
+      let grouped = list (pair (option string) (option (pair int int))) in
+      check grouped "group membership survives window sorting" expected (groups restored);
+      check grouped "a legacy row has no inferred group"
+        (List.map (fun (id, _) -> id, None) expected) (groups legacy);
+      check bool "an out-of-range group leaves the entire report out" true
+        (Usage.state ~scope:invalid = Not_reported_since_start))
+;;
+
 let test_antigravity_usage () =
   check (list string) "every bucket that applies; used is 1 - remaining_fraction"
     [ "limit=gemini-weekly seven_day fraction 0.898768 resets=1790735123 role=gates"
@@ -2263,7 +2332,7 @@ let gating
     utilization
   : Usage.window
   =
-  { Usage.limit_id; kind = Usage.Seven_day; role; utilization; resets_at }
+  { Usage.limit_id; model_group = None; kind = Usage.Seven_day; role; utilization; resets_at }
 ;;
 
 let held ?(observed_at = room_now -. 3600.0) window : Usage.recorded =
@@ -2561,6 +2630,7 @@ let () =
         ] )
     ; ( "antigravity /usage"
       , [ test_case "antigravity-usage" `Quick test_antigravity_usage
+        ; test_case "model groups survive restart" `Quick test_antigravity_history_groups
         ; test_case "version" `Quick test_antigravity_version
         ]
       )

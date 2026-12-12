@@ -55,7 +55,7 @@ let test_sparse_codex_update () =
 let test_mixed_sources_publish_only_accepted_windows () =
   let scope = scope "snapshot_mixed_source_acceptance" in
   let window id percent : Usage.window =
-    { limit_id = Some id; kind = Five_hour; role = Gates_model_calls
+    { limit_id = Some id; model_group = None; kind = Five_hour; role = Gates_model_calls
     ; utilization = Percent percent; resets_at = None }
   in
   let report source windows : Usage.report = { source; windows } in
@@ -132,7 +132,7 @@ let test_empty_reports_distinguish_unseen_and_reported_scopes () =
 let test_quota_rest_uses_accepted_source_snapshot () =
   let scope = scope "snapshot_accepted_quota_source" in
   let window id : Usage.window =
-    { limit_id = Some id; kind = Five_hour; role = Gates_model_calls
+    { limit_id = Some id; model_group = None; kind = Five_hour; role = Gates_model_calls
     ; utilization = Percent 100; resets_at = None }
   in
   let foreign = window "foreign" and own = window "own" in

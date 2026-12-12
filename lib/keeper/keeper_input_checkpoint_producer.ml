@@ -39,7 +39,8 @@ let same_pending left right = Option.equal
 
 (* The retained messages decoded and compared with the whole history's,
    when the stored chain does not show the prefix. A tail holds none of the
-   messages before its base, so only its chain can show it. *)
+   messages before its base, so only its chain can show it; until S3d5 reads
+   such a turn whole, it is refused. *)
 let values_continue ~session_dir ~reference = function
   | Keeper_turn_history.Tail (_ : Store.tail) -> Ok false
   | Keeper_turn_history.Full (source : Agent_core.Checkpoint.t) ->
@@ -58,8 +59,10 @@ let prepare ~base_path ~keeper_name ~session_dir ~trace_id ~source =
     | None -> Ok false
     | Some reference ->
       (* The retained head alone is read first: equal stored chains are the
-         same messages. Otherwise the retained messages are compared as
-         values, as bytes another build wrote need not be this build's. *)
+         same stored bytes. Otherwise the retained messages are compared as
+         values, as bytes another build wrote need not be this build's. For a
+         whole history the value compare decides even when the stored chain
+         cannot be read. *)
       let* retained = Store.load_retained_head ~session_dir ~reference
         |> Result.map_error (fun error -> Source_read_failed error) in
       match retained with
@@ -70,10 +73,18 @@ let prepare ~base_path ~keeper_name ~session_dir ~trace_id ~source =
            let source = Keeper_turn_history.checkpoint history in
            if source.Agent_core.Checkpoint.session_id = Keeper_id.Trace_id.to_string trace_id
                && same_pending retained.retained_pending_input source.pending_input then
-             let* shown = Keeper_turn_history.shows_prefix ~session_dir history
-                 ~messages:retained.retained_messages ~chain:retained.retained_chain
-               |> Result.map_error (fun error -> Source_prefix_failed error) in
-             let* continues = if shown then Ok true else values_continue ~session_dir ~reference history in
+             let* continues =
+               match
+                 Keeper_turn_history.shows_prefix ~session_dir history
+                   ~messages:retained.retained_messages ~chain:retained.retained_chain
+               with
+               | Ok true -> Ok true
+               | Ok false -> values_continue ~session_dir ~reference history
+               | Error error ->
+                 (match history with
+                  | Keeper_turn_history.Full (_ : Agent_core.Checkpoint.t) ->
+                    values_continue ~session_dir ~reference history
+                  | Keeper_turn_history.Tail (_ : Store.tail) -> Error (Source_prefix_failed error)) in
              if continues then Ok false else Error Source_changed
            else Error Source_changed)
       | Store.Retained_superseded { pending_input = Some _; _ } ->

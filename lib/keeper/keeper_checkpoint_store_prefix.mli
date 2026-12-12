@@ -9,7 +9,7 @@ open Keeper_checkpoint_store_ref_errors
 type prefix_error =
   | Prefix_not_proven
       (** The tail does not begin with the messages its read proved, by
-          identity. *)
+          identity. A whole value without such a proof is only not shown. *)
   | Prefix_unreadable of checkpoint_ref_load_error
 
 val prefix_error_to_string : prefix_error -> string

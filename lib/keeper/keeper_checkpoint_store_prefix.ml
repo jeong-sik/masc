@@ -26,7 +26,7 @@ let stored_chain_is ~session_dir proof ~messages ~chain =
   with
   | Error detail -> Error (Prefix_unreadable (Ref_lock_failed detail))
   | Ok (Ok stored) -> Ok (same_chain stored chain)
-  | Ok (Error (Objects.Position_outside _)) -> Error Prefix_not_proven
+  | Ok (Error (Objects.Position_outside _)) -> Ok false
   | Ok (Error (Objects.Chain_unreadable error)) ->
     Error (Prefix_unreadable (Ref_read_failed (classify_objects_error error)))
 

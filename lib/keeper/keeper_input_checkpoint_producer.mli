@@ -22,8 +22,10 @@ val prepare : base_path:string -> keeper_name:string -> session_dir:string ->
     chain the source's stored bytes give over its first messages shows it
     without decoding the retained messages
     ({!Keeper_turn_history.shows_prefix}); when it does not, the retained
-    messages are decoded and compared with a whole history's, and a tail is
-    refused. An unproven history cut requires explicit reconciliation before
+    messages are decoded and compared with a whole history's, also when the
+    stored chain cannot be read. A tail whose chain does not show it is
+    refused as [Source_changed] until S3d5 reads such a turn whole. An
+    unproven history cut requires explicit reconciliation before
     dispatch; two pending=None states alone cannot establish consumed-answer
     lineage. *)
 val bind_retired_input_cut : t -> cut:Keeper_input_history_cut.t ->

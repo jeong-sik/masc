@@ -134,6 +134,9 @@ type addon_act_hold =
   | Authority_unavailable
   | Authority_changed
   | Worker_not_ready
+  | Request_target_conflict
+      (** The original operation already belongs to a different port or
+          immutable input. Retrying this conflicting plan cannot authorize it. *)
 
 type delivery_target =
   | Keeper of {
@@ -263,7 +266,8 @@ val stage_deliveries :
   due_for:(keeper_wake -> float option) ->
   state -> dispatched_effect list -> state * pending_delivery list
 (** Allocate an identity and freeze the recipient, executor and timing of each
-    external delivery. An Act without a selection remains unverified. *)
+    external delivery. An Act without a selection remains unverified. A
+    repeated request ID can only recover the same port and input. *)
 
 (** Live producer custody: retain/enqueue atomically, record staged receiver IDs
     with routing, and release only after their durable ACK and producer ACK. *)

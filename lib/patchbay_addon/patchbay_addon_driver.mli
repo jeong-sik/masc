@@ -72,6 +72,11 @@ type refusal =
       (** No worker is ready for this executor yet. A starting instance
           does not acquire a dispatch receipt. *)
   | Ambiguous_instances of string list
+  | Request_target_conflict
+
+val matches_receipt : request -> Patchbay_addon_chain.chain_receipt -> bool
+(** The receipt under the request ID must also name this operation's target
+    and input. The initial worker can be replaced only before admission. *)
 
 type dispatch_result =
   | Dispatched of progress

@@ -167,6 +167,14 @@ val read_receipt :
 (** [Ok None] when no receipt file exists. A file that cannot be opened, is
     not this schema, or names another request is [Error]. *)
 
+val matches_dispatch :
+  chain_receipt -> request_id:string -> patch_id:string -> cable_id:string ->
+  run_id:string -> installation_id:string -> action_id:string ->
+  subject_key:string -> subject_ref:Patchbay_first_class.payload_ref option ->
+  input_revision_digest:string -> bool
+(** Check the immutable operation and target before resolving a worker,
+    acquiring custody or using an earlier receipt. *)
+
 type dispatch_admission =
   | Admit_prepare of chain_receipt
   | Already_in_flight of chain_receipt

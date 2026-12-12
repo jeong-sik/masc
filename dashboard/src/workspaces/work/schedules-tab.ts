@@ -21,7 +21,7 @@ import { routedScheduleScope, schedulesRoute, type ScheduleViewScope } from '../
 import type { WorkspaceViewProps } from '../types'
 import { ShellIcon } from '../../shell/icons'
 import { pushShellToast } from '../../shell/shell-state'
-import { ScheduleActionDialog, useScheduleReturnFocus, type ScheduleDialog } from './schedule-editor'
+import { ScheduleActionDialog, scheduleDialogTrigger, useScheduleReturnFocus, type ScheduleDialog } from './schedule-editor'
 import {
   loadSchedulePage, schedulePageKey, scheduleReadTopics, SCHEDULE_READ_TTL_MS,
 } from './schedule-read'
@@ -273,14 +273,17 @@ function ScheduleLedger({ scope, link, onNavigate }: {
           ${renderWorkSyncPill([{ label: '예약 목록', observation: scheduleObs, late: scheduleLate }])}
         </div>
         <div className="wk-actions">
-          ${canWriteSchedules && html`<button type="button" className="btn-primary" disabled=${busyAction !== null} onClick=${() => openScheduleDialog({ kind: 'create' })}>+ 새 예약</button>`}
+          ${canWriteSchedules && html`
+            <button type="button" className="btn-primary" disabled=${busyAction !== null}
+              ...${scheduleDialogTrigger(() => openScheduleDialog({ kind: 'create' }))}>+ 새 예약</button>
+          `}
           ${canPruneSchedules && html`
             <button
               type="button"
               className="btn-ghost"
               data-testid="prune-schedules-btn"
               disabled=${busyAction !== null}
-              onClick=${() => openScheduleDialog({ kind: 'prune' })}
+              ...${scheduleDialogTrigger(() => openScheduleDialog({ kind: 'prune' }))}
             >
               완료된 예약 정리
             </button>
@@ -403,16 +406,16 @@ function ScheduleLedger({ scope, link, onNavigate }: {
         ${scheduleRowChanges(scheduleViewRow).edit && html`
           <button type="button" className="btn-ghost"
             disabled=${actionsDisabled}
-            onClick=${() => openScheduleDialog({ kind: 'edit', row: scheduleViewRow })}>수정</button>
+            ...${scheduleDialogTrigger(() => openScheduleDialog({ kind: 'edit', row: scheduleViewRow }))}>수정</button>
         `}
         <button type="button" className="btn-ghost wk-schedule-destructive"
           disabled=${actionsDisabled}
-          onClick=${() => openScheduleDialog({ kind: 'cancel', row: scheduleViewRow })}>예약 취소</button>
+          ...${scheduleDialogTrigger(() => openScheduleDialog({ kind: 'cancel', row: scheduleViewRow }))}>예약 취소</button>
       `}
       ${canPruneSchedules && isTerminalSchedule(scheduleViewRow.status) && html`
         <button type="button" className="btn-ghost wk-schedule-destructive"
           disabled=${actionsDisabled}
-          onClick=${() => openScheduleDialog({ kind: 'delete', row: scheduleViewRow })}>실행 기록 삭제</button>
+          ...${scheduleDialogTrigger(() => openScheduleDialog({ kind: 'delete', row: scheduleViewRow }))}>실행 기록 삭제</button>
       `}
     </div>
   `

@@ -12,6 +12,18 @@ export type ScheduleDialog =
   | { readonly kind: 'create' | 'prune' }
   | { readonly kind: 'edit' | 'cancel' | 'delete'; readonly row: ScheduleRow }
 
+export function scheduleDialogTrigger(open: () => void) {
+  return {
+    'aria-haspopup': 'dialog',
+    onKeyDown: preventRepeatedEnter,
+    onClick: (event: SyntheticEvent<HTMLButtonElement>) => {
+      // Pointer activation does not focus the trigger in every browser.
+      event.currentTarget.focus({ preventScroll: true })
+      open()
+    },
+  }
+}
+
 // A successful edit can replace the row or disable the button while the
 // ledger refreshes. Let the dialog restore the opener first. Only recover
 // focus if it fell to the page and the original pane is still mounted.
@@ -21,7 +33,13 @@ export function useScheduleReturnFocus(open: boolean) {
     if (open) return
     const origin = region.current
     region.current = null
-    if (origin?.isConnected && document.activeElement === document.body) origin.focus()
+    if (!origin?.isConnected || document.activeElement !== document.body) return
+    // On a narrow screen saving a new entry can reveal its detail and hide the list.
+    const panes = origin.closest('.wk-schedule-split')?.querySelectorAll<HTMLElement>(':scope > section[tabindex="-1"]')
+    const destination = panes && getComputedStyle(origin).visibility === 'hidden'
+      ? Array.from(panes).find(pane => getComputedStyle(pane).visibility === 'visible')
+      : origin
+    destination?.focus({ preventScroll: true })
   }, [open])
   return () => {
     region.current = document.activeElement?.closest<HTMLElement>('section[tabindex="-1"]') ?? null
@@ -176,7 +194,8 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
     if (validation?.field) {
       const invalid = formRef.current?.elements.namedItem(validation.field)
       if (invalid instanceof HTMLElement) invalid.focus()
-    } else if (failure && !busy && document.activeElement === submitRef.current) {
+    } else if (failure && !busy && (document.activeElement === submitRef.current
+      || document.activeElement === formRef.current?.closest('[role="dialog"]'))) {
       alertRef.current?.focus()
     }
   }, [validation, failure, busy])
@@ -342,7 +361,8 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
         </fieldset>
         ${failure && html`<p ref=${alertRef} tabIndex="-1" className="wk-notice wk-notice--err" role="alert">${failure}</p>`}
         <footer className="wk-actions">
-          <button ref=${closeRef} type="button" className="btn-ghost" disabled=${busy} onClick=${onClose}>닫기</button>
+          <button ref=${closeRef} type="button" className="btn-ghost" disabled=${busy}
+            onKeyDown=${preventRepeatedEnter} onClick=${onClose}>닫기</button>
           <button type="submit" ref=${submitRef} aria-disabled=${busy} onKeyDown=${preventRepeatedEnter}
             className=${edit ? 'btn-primary' : 'wk-btn-danger'}>
             ${busy ? '저장 중…' : dialog.kind === 'edit' ? '변경 저장' : dialog.kind === 'create' ? '예약 등록' : titles[dialog.kind]}

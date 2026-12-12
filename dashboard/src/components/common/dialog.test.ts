@@ -11,7 +11,7 @@
 // pass once #11827 lands (the migration is behavior-preserving by
 // definition).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render } from '@testing-library/react'
+import { fireEvent, render } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { DialogOverlay } from './dialog'
 
@@ -118,6 +118,11 @@ describe('DialogOverlay behavior', () => {
     )
     await flushUi()
     const overlay = container.querySelector('.overlay') as HTMLElement
+    // The owner may refuse to close (for example during a save). Do not
+    // blur a control on the earlier pointerdown, even if the click is lost.
+    expect(fireEvent.pointerDown(overlay)).toBe(false)
+    expect(fireEvent.pointerDown(container.querySelector('h2')!)).toBe(true)
+    expect(onClose).not.toHaveBeenCalled()
     overlay.click()
     expect(onClose).toHaveBeenCalledTimes(1)
   })

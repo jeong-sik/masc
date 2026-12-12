@@ -25,7 +25,7 @@ import { RETAINED_VALUE_NOTE, resourceCache, type Observed } from '../../core/re
 import { navigate } from '../../routes/router'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import { pushShellToast } from '../../shell/shell-state'
-import { ScheduleActionDialog, useScheduleReturnFocus } from '../work/schedule-editor'
+import { ScheduleActionDialog, scheduleDialogTrigger, useScheduleReturnFocus } from '../work/schedule-editor'
 import {
   scheduleKey, schedulePagePath, scheduleStatus, type ScheduleProjection, type ScheduleRow,
 } from '../work/schedule-observation'
@@ -132,11 +132,11 @@ function ScheduleLine({ row, canWrite, current, onOpen }: {
         <span className="kp-schedule-actions">
           ${changes.edit && html`
             <button type="button" className="btn-ghost" disabled=${blocked} aria-label=${`${title} 수정`}
-              onClick=${() => onOpen({ kind: 'edit', row })}>수정</button>
+              ...${scheduleDialogTrigger(() => onOpen({ kind: 'edit', row }))}>수정</button>
           `}
           <button type="button" className="btn-ghost wk-schedule-destructive" disabled=${blocked}
             aria-label=${`${title} 예약 취소`}
-            onClick=${() => onOpen({ kind: 'cancel', row })}>예약 취소</button>
+            ...${scheduleDialogTrigger(() => onOpen({ kind: 'cancel', row }))}>예약 취소</button>
         </span>
       `}
     </li>
@@ -262,7 +262,7 @@ export function KeeperSchedulesCard({ keeperName }: { readonly keeperName: strin
             </button>
           `}
           ${canWrite && html`
-            <button type="button" className="btn-primary" onClick=${() => open({ kind: 'create' })}>새 예약</button>
+            <button type="button" className="btn-primary" ...${scheduleDialogTrigger(() => open({ kind: 'create' }))}>새 예약</button>
           `}
         </div>
       </div>

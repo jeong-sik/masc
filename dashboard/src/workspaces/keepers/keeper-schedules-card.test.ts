@@ -200,6 +200,10 @@ describe('Keeper schedules card', () => {
       due_at_iso: new Date('2030-01-02T03:04').toISOString(),
     })
     expect(document.querySelector('.wk-schedule-form')).toBeNull()
+    const create = button(view.container, '새 예약')
+    expect(document.activeElement).toBe(create)
+    expect(fireEvent.keyDown(create, { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(create, { key: 'Enter', repeat: true, isComposing: true })).toBe(true)
   })
 
   it('cancels a schedule by its id and the instance it expects, and keeps the dialog on a refusal', async () => {
@@ -208,6 +212,9 @@ describe('Keeper schedules card', () => {
     await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']))
 
     fireEvent.click(button(view.container, '예약 취소'))
+    const close = button(document.body, '닫기')
+    expect(document.activeElement).toBe(close)
+    expect(fireEvent.keyDown(close, { key: 'Enter', repeat: true })).toBe(false)
     fireEvent.change(field('reason'), { target: { value: 'No longer needed.' } })
     // Someone else edited the schedule first: the ledger refuses, and the list reads the new instance.
     answerPage(listing([wake('morning-brief', 'Morning brief', { schedule_instance_id: 'edited-instance' })]))

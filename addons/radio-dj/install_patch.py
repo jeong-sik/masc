@@ -12,10 +12,12 @@ def listener_patch(base: Path, declaration, options, manifest, standard):
     if declaration.get("enabled", True) is not True:
         raise ValueError("Radio DJ is disabled. Review the saved declaration before connecting it.")
     run = declaration.get("run_id")
-    if not isinstance(run, str) or not run or re.search(r"[\s./\x00-\x1f\x7f]", run):
+    if not isinstance(run, str) or not run or re.search(r"[\s./:\x00-\x1f\x7f]", run):
         raise ValueError("The installed run_id cannot be addressed by Patchbay")
     keeper = options["--keeper"]
-    if keeper in ("", ".", "..") or re.search(r"[\s/\x00-\x1f\x7f]", keeper):
+    # Keeper_id.Keeper_name and Common.keepers_root_store_dirnames.
+    if (not re.fullmatch(r"[a-z0-9._-]{1,128}", keeper)
+            or keeper in {".", "..", "tool_usage", ".shutdown-operations", ".configuration-removals"}):
         raise ValueError("The installed Keeper name cannot be addressed by Patchbay")
     hooks = declaration.get("webhooks", [])
     if not isinstance(hooks, list) or not all(isinstance(h, dict) for h in hooks):
@@ -52,6 +54,8 @@ def check_conflicts(target: Path, patch: str):
     if not directory.exists():
         return
     source = tomllib.loads(patch)["cables"][0]["from"]
+    # Patchbay_signal.out_port_matches_fact includes this output in out.all.
+    all_outputs = source.rsplit(".out.", 1)[0] + ".out.all"
     for path in directory.iterdir():
         if not path.name.endswith(".toml"):
             continue
@@ -68,5 +72,5 @@ def check_conflicts(target: Path, patch: str):
             raise ValueError(f"Cannot check {path.name}. Review it in Patchbay.") from None
         if not isinstance(cables, list) or not all(isinstance(c, dict) for c in cables):
             raise ValueError(f"Cannot check cables in {path.name}. Review it in Patchbay.")
-        if any(c.get("from") == source for c in cables):
+        if any(c.get("from") in (source, all_outputs) for c in cables):
             raise ValueError(f"{path.name} already routes this output. Review it in Patchbay.")

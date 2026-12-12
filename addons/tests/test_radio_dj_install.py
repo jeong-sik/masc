@@ -236,7 +236,9 @@ secret_name = "signing"
         patches.mkdir()
         target = patches / "radio-dj-listener.toml"
         custom = patches / "my-show.toml"
+        all_outputs = plan.replace(".out.mail", ".out.all").replace("evening", "moderator")
         for path, body in ((custom, plan), (custom, plan.replace("evening", "moderator")),
+                           (custom, all_outputs), (custom, all_outputs.replace("enabled = true", "enabled = false")),
                            (target, plan.replace("enabled = true", "enabled = false")),
                            (target, "unreadable !!!")):
             with self.subTest(name=path.name):
@@ -255,7 +257,8 @@ secret_name = "signing"
         self.assertIn("--listener-wake-port", self.cli(*args, failed=True))
         for source in ('enabled = false\n' + fresh, fresh.split("[[webhooks]]")[0],
                        fresh.replace('output_id = "mail"', 'output_id = "playback"'),
-                       fresh.replace('run_id = "radio-dj"', 'run_id = "broken/jack"')):
+                       fresh.replace('run_id = "radio-dj"', 'run_id = "broken/jack"'),
+                       fresh.replace('run_id = "radio-dj"', 'run_id = "broken:jack"')):
             self.path.write_text(source)
             self.cli(*args, failed=True)
             self.assertEqual(source, self.path.read_text())
@@ -265,6 +268,18 @@ secret_name = "signing"
         self.assertIn("signing", self.cli(*args, failed=True))
         self.assertFalse(signing.exists())
         self.assertFalse((self.config / "patches").exists())
+
+    def test_listener_target_respects_keeper_names(self):
+        source = self.cli(*self.source, "--listener-wake-port", "8935", "--write")
+        manifest = self.manifest(source)
+        original = manifest.read_text()
+        for name in ("Evening", "tool_usage", "a" * 129, "..", "broken/keeper"):
+            manifest.write_text(original.replace('"evening"', json.dumps(name)))
+            self.assertIn("Keeper", self.cli("--connect", "listener", "--write", failed=True))
+        self.assertFalse((self.config / "patches").exists())
+        manifest.write_text(original.replace('"evening"', '"evening.in.live"'))
+        cable = tomllib.loads(self.cli("--connect", "listener"))["cables"][0]
+        self.assertEqual("keeper:evening.in.live.in.inbox", cable["to"])
 
 
 if __name__ == "__main__":

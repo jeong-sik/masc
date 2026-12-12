@@ -332,7 +332,7 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
             <article className="ct-row" data-flow=${row.flow} aria-label=${(keeper ?? '워크스페이스') + ' · ' + label + ' · ' + row.operation}>
               <div className="ct-line">
                 <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>${instant ? clock.format(instant) : '—'}</time>
-                <button type="button" className="ct-service" aria-label=${label + '만 보기'}
+                <button type="button" className="ct-service" data-provider=${connection.providerId} aria-label=${label + '만 보기'}
                   onClick=${() => patch({ services: [connection.providerId] })}>
                   <${ServiceMark} id=${connection.providerId} label=${label} /><bdi>${label}</bdi>
                 </button>

@@ -153,9 +153,10 @@ function ConnectedTimeline(props: ConnectedProps) {
     </span>`}
     ${props.sourceNotice}
     ${sources.length > 0 && html`
-      <span role="status">Keeper ${all.filter(p => !p.failed).length}/${sources.length}명 ${busy ? '조회 중' : '조회'}</span>
-      <span>각 Keeper의 최근 도구 호출 ${read.limit}건 기준</span>
+      <span role="status">도구 이력 ${all.filter(p => !p.failed).length}/${sources.length}명 ${busy ? '조회 중' : '조회'}</span>
+      <span>Keeper당 최근 ${read.limit}건 기준</span>
     `}
+    ${receipts.length > 0 && html`<span>수발신 ${receipts.length.toLocaleString()}건</span>`}
     ${external.pending && html`<span role="status">수발신 조회 중…</span>`}
     ${external.failed && html`<span role="alert" className="ct-partial">
       수발신 기록을 읽지 못했습니다.

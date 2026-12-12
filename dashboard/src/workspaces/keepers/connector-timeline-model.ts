@@ -44,7 +44,7 @@ export const receiptStatus = {
 } as const
 const actions = {
   message: '메시지 수신', ambient: '채널 관찰', reply: '답장', post: '메시지 발신',
-  webhook_in: 'Webhook 수신', webhook_out: 'Webhook 발신',
+  webhook_in: '수신', webhook_out: '발신',
 } as const
 
 export interface TimelineReceipt {
@@ -139,6 +139,7 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
   const singleService = services.size === 1 ? filters.services?.[0] : undefined
   const query = normalize(filters.query ?? '')
   const counts = new Map<string, number>()
+  const latest = new Map<string, TimelineRow>()
   const tools = new Map<string, string>()
   const results: T[] = []
   const directions: Record<Flow, number> = { in: 0, out: 0, tool: 0 }
@@ -158,6 +159,8 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
     if (matchesService) directions[row.flow]++
     if (!matchesFlow) continue
     counts.set(provider, (counts.get(provider) ?? 0) + 1)
+    const previous = latest.get(provider)
+    if (!previous || newestFirst(row, previous) < 0) latest.set(provider, row)
     total++
     if (!matchesService) continue
     if (!filters.tool || filters.tool === operationId) results.push(row)
@@ -169,5 +172,8 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
   }
   if (filters.tool && !tools.has(filters.tool)) tools.set(filters.tool, filters.tool)
   results.sort((a, b) => filters.oldest && a.instant && b.instant ? newestFirst(b, a) : newestFirst(a, b))
-  return { counts, tools, total, results, directions }
+  // Place the services behind the most recent activity within thumb reach,
+  // regardless of which Keeper's history completed first.
+  const recent = new Map([...counts].sort(([a], [b]) => newestFirst(latest.get(a)!, latest.get(b)!)))
+  return { counts: recent, tools, total, results, directions }
 }

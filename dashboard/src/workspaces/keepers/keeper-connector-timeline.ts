@@ -23,6 +23,7 @@ export interface KeeperConnectorTimelineProps {
 }
 
 interface ConnectedProps {
+  readonly toolScope: string
   readonly readers: readonly string[]
   readonly sourceNotice: ReactNode
   readonly unavailable: boolean
@@ -69,34 +70,41 @@ export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
     s.connections.map(c => JSON.stringify([c.providerId, c.providerLabel])).sort(),
   ])).sort()
   const owners = readers.map(k => JSON.stringify([k.name, keeperOwnershipKey(k.ownership)])).sort()
-  return html`<${ActivityScope} key=${JSON.stringify([sessionEpoch.value, owners])} toolScope=${JSON.stringify(scope)}
+  return html`<${ConnectedTimeline} key=${JSON.stringify([sessionEpoch.value, owners])} toolScope=${JSON.stringify(scope)}
     readers=${readers.map(k => k.name)} sourceNotice=${sourceNotice} unavailable=${unavailable} resolving=${resolving}
     sources=${sources} partial=${partial} onKeeper=${props.onKeeper} back=${props.back} retryRoster=${props.retryRoster} />`
 }
 
-function ActivityScope({ toolScope, ...props }: ConnectedProps & { readonly toolScope: string }) {
-  const external = useExternalActivity()
-  return html`<${ConnectedTimeline} key=${toolScope} ...${props} external=${external} />`
+interface Request {
+  readonly scope: string
+  readonly sources: readonly TimelineSource[]
+  readonly limit: number
 }
 
 interface HistoryRead {
+  readonly request: Request
   readonly pages: ReadonlyMap<string, KeeperCalls>
   readonly reader: TimelineReader
 }
 
-function ConnectedTimeline(props: ConnectedProps & { readonly external: ReturnType<typeof useExternalActivity> }) {
-  // Keep the read scope stable. The UI gets the current switch state even
-  // when an in-flight request was started while the service was still on.
-  const [sources] = useState(() => props.sources)
+function ConnectedTimeline(props: ConnectedProps) {
   const [readers] = useState(() => new Set(props.readers))
-  const external = props.external
+  const external = useExternalActivity()
   const receipts = useMemo(() => external.entries
     .filter(entry => entry.keeper === null || readers.has(entry.keeper))
     .map(receiptRow), [readers, external.entries])
-  const [read, setRead] = useState({ limit: 50, generation: 0 })
+  const [read, setRead] = useState<Request>(() => ({ scope: props.toolScope, sources: props.sources, limit: 50 }))
   const [history, setHistory] = useState<HistoryRead | null>(null)
-  const pages = history?.pages
-  const pageReader = history?.reader
+  // Discard detached results before rendering. An attachment change replaces
+  // just the tool reader. A switch or turn update keeps the current window.
+  if (read.scope !== props.toolScope) {
+    setRead({ scope: props.toolScope, sources: props.sources, limit: read.limit })
+    setHistory(null)
+  }
+  const sources = read.sources
+  const current = history?.request === read ? history : null
+  const pages = current?.pages
+  const pageReader = current?.reader
   const selection = useRef<TimelineFilters>({})
   const onSelection = useCallback((filters: TimelineFilters) => {
     selection.current = filters
@@ -109,8 +117,9 @@ function ConnectedTimeline(props: ConnectedProps & { readonly external: ReturnTy
     const ctrl = new AbortController()
     const reader = timelinePageReader(ctrl.signal)
     void readConnectorCalls(sources, read.limit, ctrl.signal, page => {
+      if (ctrl.signal.aborted) return
       setHistory(previous => ({
-        reader,
+        request: read, reader,
         pages: new Map(previous?.reader === reader ? previous.pages : undefined).set(page.name, page),
       }))
     }, undefined, () => selection.current)
@@ -127,7 +136,7 @@ function ConnectedTimeline(props: ConnectedProps & { readonly external: ReturnTy
   const busy = all.length < sources.length
   const refresh = (limit: number) => {
     setHistory(null)
-    setRead({ generation: read.generation + 1, limit })
+    setRead({ ...read, limit })
     void loadKeeperIdentityConnections('manual')
   }
   const actions = html`
@@ -164,6 +173,7 @@ function ConnectedTimeline(props: ConnectedProps & { readonly external: ReturnTy
     </details>`}
   `
   return html`<${ConnectorTimeline} sources=${props.sources} rows=${rows} busy=${busy || !!external.pending || props.resolving}
+    moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
     incomplete=${!!props.partial || issues.length > 0 || props.unavailable || !!external.failed} notice=${notice}
     renderResult=${render} onSelection=${onSelection} onFilter=${pageReader?.focus}
     onKeeper=${props.onKeeper} actions=${actions} />`

@@ -35,6 +35,8 @@ interface TimelineProps {
   readonly renderResult: RenderResult
   readonly busy?: boolean
   readonly incomplete?: boolean
+  readonly moreReceipts?: boolean
+  readonly sourcesReady?: boolean
   readonly notice?: ReactNode
   readonly actions?: ReactNode
   readonly onKeeper?: (name: string) => void
@@ -72,7 +74,8 @@ type Panel = 'keepers' | 'services' | 'date'
 const empty: TimelineFilters = {}
 const batch = 12
 
-export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, incomplete, actions, onKeeper, onService, onSelection, onFilter }: TimelineProps) {
+export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
+  actions, onKeeper, onService, onSelection, onFilter }: TimelineProps) {
   const [filters, setFilters] = useState<TimelineFilters>(empty)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [needle, setNeedle] = useState('')
@@ -144,6 +147,21 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
     }
     return { services: list, switches, keeperNames: [...names] }
   }, [sources, rows])
+  // A detached tool can also be a channel. Keep its filter when there is
+  // still a visible receipt, and while either source is loading or failed.
+  const previousSources = useRef(sources)
+  useEffect(() => {
+    if (!sourcesReady) return
+    const previous = previousSources.current
+    previousSources.current = sources
+    const keepers = filters.keepers?.filter(name => keeperNames.includes(name) || !previous.some(s => s.name === name))
+    const selected = filters.services?.filter(id => services.has(id)
+      || !previous.some(s => s.connections.some(c => c.providerId === id)))
+    const lostService = selected?.length !== filters.services?.length
+    if (lostService || keepers?.length !== filters.keepers?.length) {
+      setFilters(prev => ({ ...prev, keepers, services: selected, tool: lostService ? undefined : prev.tool }))
+    }
+  }, [sourcesReady, sources, services, keeperNames, filters.keepers, filters.services])
   // Give the next history slot to the committed picker choice, even if the
   // list is still rendering. Only retire result reads once their rows leave.
   useLayoutEffect(() => {
@@ -297,7 +315,8 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
         : !shown.length && html`<div className="ct-empty" role="status">
           ${busy ? '외부 활동을 확인하고 있습니다…'
             : incomplete ? '조회가 불완전합니다. 위의 목록과 기록 상태를 확인하세요.'
-              : active || filters.query ? '조건에 맞는 활동이 없습니다.' : '조회한 기록에 외부 활동이 없습니다.'}
+              : moreReceipts && filters.flow !== 'tool' ? '불러온 기록에 일치하는 활동이 없습니다. 이전 수발신 더 보기로 범위를 넓혀 보세요.'
+                : active || filters.query ? '불러온 기록에 일치하는 활동이 없습니다.' : '조회한 기록에 외부 활동이 없습니다.'}
         </div>`}
       <div className="ct-list">
         ${shown.map((row, i) => {

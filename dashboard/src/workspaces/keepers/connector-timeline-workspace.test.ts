@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
-import { observedValue, resourceCache } from '../../core/resource-cache'
+import { observedLoading, observedValue, resourceCache } from '../../core/resource-cache'
 import { releaseAllViewStreams } from '../../core/view-stream-slot'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -169,6 +169,42 @@ describe('Keeper workspace connector timeline', () => {
     expect(view.getByRole('button', { name: '발신' }).getAttribute('aria-pressed')).toBe('true')
     expect(view.queryByRole('button', { name: '이전 수발신 더 보기' })).toBeNull()
     expect(calls).toEqual([])
+  })
+
+  it('keeps the channel filter and focused search while the first tool connections arrive', async () => {
+    vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedLoading())
+    const activity = vi.fn(() => activityPage([incoming, hook]))
+    network({ activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('HTTP 202')
+    fireEvent.click(view.getByRole('button', { name: '발신' }))
+    const field = view.getByRole('searchbox')
+    if (!(field instanceof HTMLInputElement)) throw new Error('Expected a search input')
+    field.focus()
+    fireEvent.change(field, { target: { value: 'builds' } })
+    vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({ byKeeper: new Map([['studio', [github]]]) }))
+    view.rerender(html`<${route} />`)
+    await view.findByText('Keeper 1/1명 조회')
+    expect(document.activeElement).toBe(field)
+    expect(field.value).toBe('builds')
+    expect(view.getByRole('button', { name: '발신' }).getAttribute('aria-pressed')).toBe('true')
+    expect(view.getAllByRole('article')).toHaveLength(1)
+    expect(activity).toHaveBeenCalledTimes(1)
+  })
+
+  it('indicates how to find a matching receipt before the current page', async () => {
+    const activity = (url: URL) => url.searchParams.has('before')
+      ? activityPage([hook]) : activityPage([incoming], incoming.id)
+    network({ roster: [keepers[3]!], activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#product-reviews')
+    fireEvent.click(view.getByRole('button', { name: '발신' }))
+    await view.findByText(/불러온 기록에 일치하는 활동이 없습니다/)
+    fireEvent.click(view.getByRole('button', { name: '이전 수발신 더 보기' }))
+    await view.findByText('HTTP 202')
+    expect(view.queryByText(/불러온 기록에 일치하는 활동이 없습니다/)).toBeNull()
   })
 
   it('keeps tool results when malformed delivery evidence is refused and permits an independent retry', async () => {

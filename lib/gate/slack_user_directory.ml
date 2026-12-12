@@ -198,65 +198,27 @@ type self = Connector_self_mention.t =
    reaches keeper prompts and durable transcripts. Only the user-mention
    escape is touched; channel ([<#…>]), special ([<!…>]) and link
    ([<http…>]) escapes pass through unchanged. An unresolvable mention keeps
-   its exact wire form — lossless, never a guessed name.
-   Wire format:
-   https://api.slack.com/reference/surfaces/formatting#mentioning-users *)
+   its exact wire form — lossless, never a guessed name. {!Slack_mention}
+   reads the wire format. *)
 let rewrite_mentions t ~self text =
-  let len = String.length text in
-  let buf = Buffer.create len in
-  let is_id_char c = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') in
-  let rec loop i =
-    if i >= len then ()
-    else if
-      i + 2 < len
-      && text.[i] = '<'
-      && text.[i + 1] = '@'
-      && (text.[i + 2] = 'U' || text.[i + 2] = 'W')
-    then begin
-      let id_end = ref (i + 2) in
-      while !id_end < len && is_id_char text.[!id_end] do incr id_end done;
-      let id_end = !id_end in
-      let user_id = String.sub text (i + 2) (id_end - (i + 2)) in
-      if id_end < len && text.[id_end] = '>' && String.length user_id >= 2
-      then begin
-        let label =
-          match Connector_self_mention.label self ~user_id with
-          | Some _ as keeper_name -> keeper_name
-          | None -> display_label t ~user_id
-        in
-        (match label with
-         | Some label -> Buffer.add_string buf ("@" ^ label)
-         | None -> Buffer.add_string buf (String.sub text i (id_end + 1 - i)));
-        loop (id_end + 1)
-      end
-      else if id_end < len && text.[id_end] = '|' then begin
-        (* <@U…|label>: Slack already supplied the label; no fetch needed. *)
-        match String.index_from_opt text id_end '>' with
-        | Some close when close > id_end + 1
-                          && String.trim
-                               (String.sub text (id_end + 1)
-                                  (close - id_end - 1))
-                             <> "" ->
-          let label =
-            match Connector_self_mention.label self ~user_id with
-            | Some keeper_name -> keeper_name
-            | None -> String.sub text (id_end + 1) (close - id_end - 1)
-          in
-          Buffer.add_string buf ("@" ^ label);
-          loop (close + 1)
-        | Some _ | None ->
-          Buffer.add_char buf text.[i];
-          loop (i + 1)
-      end
-      else begin
-        Buffer.add_char buf text.[i];
-        loop (i + 1)
-      end
-    end
-    else begin
-      Buffer.add_char buf text.[i];
-      loop (i + 1)
-    end
-  in
-  loop 0;
-  Buffer.contents buf
+  Slack_mention.pieces text
+  |> List.map (function
+    | Slack_mention.Text plain -> plain
+    | Slack_mention.User_mention { user_id; label = None; raw } -> (
+      let label =
+        match Connector_self_mention.label self ~user_id with
+        | Some _ as keeper_name -> keeper_name
+        | None -> display_label t ~user_id
+      in
+      match label with
+      | Some label -> "@" ^ label
+      | None -> raw)
+    | Slack_mention.User_mention { user_id; label = Some written; raw = _ } ->
+      (* <@U…|label>: Slack already supplied the label; no fetch needed. *)
+      let label =
+        match Connector_self_mention.label self ~user_id with
+        | Some keeper_name -> keeper_name
+        | None -> written
+      in
+      "@" ^ label)
+  |> String.concat ""

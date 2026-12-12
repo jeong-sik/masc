@@ -53,6 +53,8 @@ type slack_event =
       ; user_name : string option
       ; text : string
       ; ts : string
+      ; parent_user_id : string option
+      ; mentioned_user_ids : string list
       ; mentions_bot : bool
       ; bot_id : string option
       ; files : inbound_file list
@@ -425,12 +427,6 @@ let text_with_files ~text ~files =
     String.concat "\n" (if String.trim text = "" then lines else text :: lines)
 ;;
 
-let text_mentions_bot ~bot_user_id text =
-  match bot_user_id with
-  | None -> false
-  | Some id -> String_util.contains_substring text ("<@" ^ id ^ ">")
-;;
-
 (* Slack's documented [channel_type] values for message events. A value this
    list does not name is [None], the same as an absent field: neither says the
    message is a direct one. *)
@@ -471,7 +467,13 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
       let bot_id = string_field_opt "bot_id" payload in
       let user_name = string_field_opt "username" payload in
       let files = decode_inbound_files payload in
-      let mentions_bot = text_mentions_bot ~bot_user_id text in
+      let parent_user_id = string_field_opt "parent_user_id" payload in
+      let mentioned_user_ids = Slack_mention.user_ids text in
+      let mentions_bot =
+        match bot_user_id with
+        | Some id -> List.mem id mentioned_user_ids
+        | None -> false
+      in
       let conversation =
         Option.bind (string_field_opt "channel_type" payload)
           conversation_kind_of_channel_type
@@ -487,6 +489,8 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
              ; user_name
              ; text
              ; ts
+             ; parent_user_id
+             ; mentioned_user_ids
              ; mentions_bot
              ; bot_id
              ; files

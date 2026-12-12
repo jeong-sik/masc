@@ -92,7 +92,15 @@ type slack_event =
       ; user_name : string option
       ; text : string
       ; ts : string
+      ; parent_user_id : string option
+          (** Who wrote the thread's first message, for a reply in a thread.
+              A person's thread keeps naming that person after the bot
+              answers in it. *)
+      ; mentioned_user_ids : string list
+          (** The users the text mentions ({!Slack_mention.user_ids}), both
+              [<@U…>] and [<@U…|label>]. *)
       ; mentions_bot : bool
+          (** [mentioned_user_ids] names the bot user id the decoder was given. *)
       ; bot_id : string option  (** Set when the author is a bot/app — suppresses loop-prone turns. *)
       ; files : inbound_file list
       ; conversation : conversation_kind option

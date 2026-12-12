@@ -519,7 +519,8 @@ let accept_event ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
   match ev with
   | Gw.Message_create
       { channel_id; thread_ts; user_id; user_name; text; ts; mentions_bot
-      ; bot_id; files; conversation; team_id = _ } -> (
+      ; bot_id; files; conversation; team_id = _; parent_user_id = _
+      ; mentioned_user_ids = _ } -> (
     (* Files posted with no message arrive with [text] empty; the files are
        then the whole message. Both lanes compose the same body. *)
     let text = Gw.text_with_files ~text ~files in
@@ -818,7 +819,7 @@ let submit_event ?deliver ?team_id ?user_directory ?bot_user_id ingress
    dispatch, no turn. Unbound channels drop, as on the dispatch path. *)
 let handle_ambient ~recover_triggered ?user_directory ?bot_user_id ~base_dir
     ~team_id ~channel_id ~thread_ts ~user_id ~user_name ~text ~files ~ts
-    ~mentions_bot ~conversation ~event_team_id () =
+    ~parent_user_id ~mentioned_user_ids ~mentions_bot ~conversation ~event_team_id () =
   match
     State.resolve_keeper_result ~channel_id ~conversation ~team_id:event_team_id
   with
@@ -854,17 +855,19 @@ let handle_ambient ~recover_triggered ?user_directory ?bot_user_id ~base_dir
       | Ambient_route ->
         finish_ambient_original ~base_dir ~keeper_name ~matched:resolution.State.matched
           ~team_id ~channel_id ~thread_ts ~ts ~user_id original
-      | Triggered_route -> recover_triggered ~conversation ~event_team_id original
+      | Triggered_route ->
+        recover_triggered ~conversation ~event_team_id ~parent_user_id ~mentioned_user_ids
+          original
 
 let on_ambient ~recover_triggered ?team_id ?user_directory ?bot_user_id ~base_dir
     (ev : Gw.slack_event) =
   Option.iter State.record_workspace_id team_id;
   match ev with
-  | Gw.Message_create {channel_id; thread_ts; user_id; user_name; text; ts; mentions_bot;
-      bot_id=None; files; conversation; team_id=event_team_id} ->
+  | Gw.Message_create {channel_id; thread_ts; user_id; user_name; text; ts; parent_user_id;
+      mentioned_user_ids; mentions_bot; bot_id=None; files; conversation; team_id=event_team_id} ->
     handle_ambient ~recover_triggered ?user_directory ?bot_user_id ~base_dir ~team_id
-      ~channel_id ~thread_ts ~user_id ~user_name ~text ~files ~ts ~mentions_bot
-      ~conversation ~event_team_id ()
+      ~channel_id ~thread_ts ~user_id ~user_name ~text ~files ~ts ~parent_user_id
+      ~mentioned_user_ids ~mentions_bot ~conversation ~event_team_id ()
   | Gw.Message_create {bot_id=Some _;_} | Gw.App_mention _ ->
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
   | Gw.Agent_session_stopped _ | Gw.Feedback_given _ ->
@@ -886,7 +889,7 @@ let submit_ambient_event ?team_id ?user_directory ?bot_user_id ingress
      back is the same Slack message (same channel and ts, checked by
      [restore_original_source]), so it answers both: a DM stays a DM, keeps its
      [Direct_message] urgency, and is found again by the row that admitted it. *)
-  let recover_triggered ~conversation ~event_team_id
+  let recover_triggered ~conversation ~event_team_id ~parent_user_id ~mentioned_user_ids
       (original : Keeper_external_attention.item) =
     match original.conversation.surface, original.actor.actor_id, original.external_message with
     | Surface_ref.Slack surface, Some user_id, Some message ->
@@ -895,8 +898,9 @@ let submit_ambient_event ?team_id ?user_directory ?bot_user_id ingress
         ~ts:message.message_id ~user_id original in
       let original_event = Gw.Message_create {channel_id=surface.channel_id;
         thread_ts=surface.thread_ts; user_id; user_name=original.actor.display_name;
-        text=original.content_preview; ts=message.message_id; mentions_bot; bot_id=None; files=[];
-        conversation; team_id=event_team_id} in
+        text=original.content_preview; ts=message.message_id; parent_user_id;
+        mentioned_user_ids; mentions_bot; bot_id=None; files=[]; conversation;
+        team_id=event_team_id} in
       submit_event ?team_id:surface.team_id ingress ~dispatch_for_delivery ~clock ~base_dir original_event
     | (Surface_ref.Slack _ | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
       | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _), (Some _ | None), (Some _ | None) ->

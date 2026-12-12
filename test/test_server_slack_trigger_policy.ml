@@ -287,6 +287,8 @@ let slack_message ?(user_name = Some "operator") ~ts () =
     ; user_name
     ; text = "wake the keeper"
     ; ts
+    ; parent_user_id = None
+    ; mentioned_user_ids = []
     ; mentions_bot = true
     ; bot_id = None
     ; files = []; conversation = None; team_id = None
@@ -964,7 +966,8 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
   let text = "<@UBOT> 듄 <@UBOT|KinoBot> <@U999>" in
   let message ts : Gw.slack_event =
     Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
-      ; user_name = Some "operator"; text; ts; mentions_bot = true; bot_id = None
+      ; user_name = Some "operator"; text; ts; parent_user_id = None
+      ; mentioned_user_ids = [ "UBOT"; "U999" ]; mentions_bot = true; bot_id = None
       ; files = []; conversation = None; team_id = None } in
   triggered ~bot_user_id:"UBOT" (message "1710000010.000001");
   triggered ~bot_user_id:"UBOT"
@@ -1002,6 +1005,7 @@ let direct_message ?(conversation = Gw.Direct_message) ~team_id ~channel_id ~ts 
   : Gw.slack_event =
   Gw.Message_create { channel_id; thread_ts = None; user_id = "U123"
     ; user_name = Some "operator"; text = "오늘 일정 알려줘"; ts
+    ; parent_user_id = None; mentioned_user_ids = []
     ; mentions_bot = false; bot_id = None; files = []
     ; conversation = Some conversation
     ; team_id = Some team_id }

@@ -57,6 +57,8 @@ let mk_event_message ?(channel = "C1") ?(ts = "1700000000.000100")
     ; user_name = None
     ; text
     ; ts
+    ; parent_user_id = None
+    ; mentioned_user_ids = []
     ; mentions_bot = mentions
     ; bot_id = None
     ; files = []; conversation = None; team_id = None
@@ -258,6 +260,8 @@ let test_bot_message_is_not_ambient () =
       ; user_name = None
       ; text = "bot echo"
       ; ts = "1700000000.000300"
+      ; parent_user_id = None
+      ; mentioned_user_ids = []
       ; mentions_bot = false
       ; bot_id = Some "B1"
       ; files = []; conversation = None; team_id = None
@@ -594,6 +598,34 @@ let test_decode_event_message_missing_fields () =
   match S.decode_event ~bot_user_id:None ~team_id:None ~event_type:"message" ~payload with
   | Error _ -> ()
   | Ok _ -> fail "message missing channel/ts must be Error"
+
+(* RFC a-keeper-has-its-own-slack-app §3.5: the labelled form names the bot
+   too, and a thread reply says who opened the thread. *)
+let test_decode_event_message_reads_mentions_and_thread_parent () =
+  let message text =
+    `Assoc
+      [ ("type", `String "message"); ("channel", `String "C1"); ("user", `String "U2")
+      ; ("ts", `String "1700000000.000400"); ("thread_ts", `String "1700000000.000100")
+      ; ("parent_user_id", `String "U9"); ("text", `String text)
+      ]
+  in
+  let decode text =
+    S.decode_event ~bot_user_id:(Some "UBOT") ~team_id:None ~event_type:"message"
+      ~payload:(message text)
+  in
+  (match decode "<@UBOT|keeper> 봐 줘 <@U3> <@UBOT>" with
+   | Ok (S.Message_create m) ->
+     check bool "labelled bot mention counts" true m.mentions_bot;
+     check (list string) "each mentioned id once, in order" [ "UBOT"; "U3" ]
+       m.mentioned_user_ids;
+     check (option string) "thread opener" (Some "U9") m.parent_user_id
+   | Ok _ -> fail "expected Message_create"
+   | Error e -> fail e);
+  match decode "<@U3|someone> 만" with
+  | Ok (S.Message_create m) ->
+    check bool "another user's mention is not the bot's" false m.mentions_bot
+  | Ok _ -> fail "expected Message_create"
+  | Error e -> fail e
 
 let test_decode_event_reaction_ignored_as_turn () =
   (* decode_event yields the event; passes_policy (not decode) suppresses it. *)
@@ -983,6 +1015,8 @@ let () =
             test_file_caption_keeps_paragraphs
         ; test_case "decode message missing fields errors" `Quick
             test_decode_event_message_missing_fields
+        ; test_case "decode message mentions and thread parent" `Quick
+            test_decode_event_message_reads_mentions_and_thread_parent
         ; test_case "decode reaction_added" `Quick
             test_decode_event_reaction_ignored_as_turn
         ; test_case "decode reaction_added missing item rejected" `Quick

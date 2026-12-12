@@ -33,6 +33,7 @@
   slack_app
   slack_apps
   slack_gateway_state
+  slack_mention
   slack_socket_client
   slack_rest_client
   slack_chat_stream

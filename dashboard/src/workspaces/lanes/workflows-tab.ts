@@ -34,7 +34,7 @@ import { resourceCache, RETAINED_VALUE_NOTE, type FetchReason, type Observed } f
 import { getRelayEnvironment } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
-import { patchbayPath, keeperPath, ROUTE } from '../../routes/paths'
+import { keeperPath, LANES_PATCH_QUERY, LANES_VIEW_QUERY, patchbayPath, ROUTE } from '../../routes/paths'
 import { currentRoute, navigate } from '../../routes/router'
 import {
   NO_FLEET_TURN_PREVIEWS,
@@ -499,9 +499,6 @@ function FlowReader(props: {
 // The view is part of the page's address, `#/lanes?view=patchbay`: a reload, a shared link and the browser's
 // back button all land on the view that was open. Any other value of the query is the list.
 // `patch=<id>` opens one patch on the rack.
-const LANES_VIEW_QUERY = 'view'
-const LANES_PATCH_QUERY = 'patch'
-
 function lanesViewOfQuery(query: Readonly<Record<string, string>>): LanesViewMode {
   return query[LANES_VIEW_QUERY] === 'patchbay' ? 'patchbay' : 'flows'
 }

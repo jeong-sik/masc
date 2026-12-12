@@ -41,9 +41,12 @@ export const ROUTE = {
   accountChanges: '/account/changes',
 } as const
 
+export const LANES_VIEW_QUERY = 'view'
+export const LANES_PATCH_QUERY = 'patch'
+
 export function patchbayPath(patchId?: string): string {
-  const params = new URLSearchParams({ view: 'patchbay' })
-  if (patchId) params.set('patch', patchId)
+  const params = new URLSearchParams({ [LANES_VIEW_QUERY]: 'patchbay' })
+  if (patchId) params.set(LANES_PATCH_QUERY, patchId)
   return `${ROUTE.lanes}?${params}`
 }
 

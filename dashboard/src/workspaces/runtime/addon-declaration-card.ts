@@ -116,14 +116,17 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const [draft, setDraft] = useState('')
   const [open, setOpen] = useState(false)
   const card = useRef<HTMLElement>(null)
+  const reveal = useRef<{ trigger: HTMLButtonElement; top: number } | null>(null)
   const editorId = useId()
   useLayoutEffect(() => {
-    const section = card.current
-    if (!open || !section) return
-    // A delayed read must not pull the user back from another control.
-    const { activeElement, body } = section.ownerDocument
-    if (activeElement !== body && !section.contains(activeElement)) return
-    section.scrollIntoView?.({ block: 'start', inline: 'nearest' })
+    const request = reveal.current
+    reveal.current = null
+    if (!open || !request) return
+    // Leave the reader where they went during a delayed read, including
+    // scrolling away without focusing a different control.
+    const { trigger, top } = request
+    if (trigger.ownerDocument.activeElement !== trigger || trigger.getBoundingClientRect().top !== top) return
+    card.current?.scrollIntoView?.({ block: 'start', inline: 'nearest' })
   }, [open])
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
@@ -215,9 +218,13 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     }
   }
 
-  const openEditor = () => during(async () => {
+  const openEditor = (trigger?: HTMLButtonElement) => during(async () => {
+    trigger?.focus({ preventScroll: true })
+    const request = trigger ? { trigger, top: trigger.getBoundingClientRect().top } : null
     const document = await fetchDocument()
-    if (document !== null) show(document)
+    if (document === null) return
+    reveal.current = request
+    show(document)
   })
 
   /** The switch reads the file as it is now, so it never writes over a text this card has not seen. */
@@ -330,10 +337,11 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
           <button type="button" className="btn-ghost" data-testid="addon-declaration-power" disabled=${busy || dirty}
             title=${dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : undefined}
             onClick=${() => void switchPower()}>${enabledNow ? '끄기' : '켜기'}</button>
-          <button type="button" className="btn-ghost" disabled=${busy} aria-expanded=${open}
-            aria-controls=${open ? editorId : undefined} onClick=${() => {
+          <button type="button" className="btn-ghost" aria-disabled=${busy} aria-expanded=${open}
+            aria-controls=${open ? editorId : undefined} onClick=${(e: SyntheticEvent<HTMLButtonElement>) => {
+              if (busy) return
               if (open) { setOpen(false); setNotice(null) }
-              else void openEditor()
+              else void openEditor(e.currentTarget)
             }}>${open ? '닫기' : '열기'}</button>
         </div>
       </div>

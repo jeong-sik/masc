@@ -72,6 +72,6 @@ type admission =
 | Wrong_file
 | Lost
 
-val admit :
+val check_cursor :
   ('a2 -> 'a2 -> bool) -> 'a2 -> 'a2 option -> 'a1 coverage -> int ->
   admission

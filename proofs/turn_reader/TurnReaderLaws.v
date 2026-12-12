@@ -432,7 +432,7 @@ Qed.
     offset are checked on the descriptor that supplies those rows.
     A changed file during a scan yields no usable scan. *)
 Inductive admission := Read_rows | Wrong_file | Lost.
-Definition admit {I Id} (eq : Id -> Id -> bool) (expected : Id)
+Definition check_cursor {I Id} (eq : Id -> Id -> bool) (expected : Id)
     (observed : option Id) (through : coverage I) offset :=
   match observed with
   | None => Wrong_file
@@ -443,7 +443,7 @@ Definition admit {I Id} (eq : Id -> Id -> bool) (expected : Id)
 
 Theorem identity_first {Id I} eq (file : Id) observed (through : coverage I) offset :
   (forall x y, eq x y = true <-> x = y) ->
-  (admit eq file observed through offset = Wrong_file <-> observed <> Some file).
+  (check_cursor eq file observed through offset = Wrong_file <-> observed <> Some file).
 Proof.
   intros E. destruct observed as [f|]; cbn; [|intuition congruence].
   destruct (eq file f) eqn:B.
@@ -453,12 +453,12 @@ Qed.
 
 Theorem accepted_cursor {Id I} eq (file : Id) observed (through : coverage I) offset present :
   (forall x y, eq x y = true <-> x = y) ->
-  (admit eq file observed through offset = Read_rows /\
+  (check_cursor eq file observed through offset = Read_rows /\
    (needs_row through = true -> present = true) <->
    observed = Some file /\ usable through offset present = true).
 Proof.
   intro E. destruct observed as [f|]; [|cbn; intuition congruence].
-  unfold admit, usable. destruct (eq file f) eqn:B.
+  unfold check_cursor, usable. destruct (eq file f) eqn:B.
   - apply E in B. subst. destruct (consistent through offset), (needs_row through), present;
       cbn; intuition congruence.
   - assert (file <> f) by (intros H; rewrite <- E in H; congruence). intuition congruence.

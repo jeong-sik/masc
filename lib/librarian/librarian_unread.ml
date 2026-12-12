@@ -456,7 +456,7 @@ let checked_reader ~turns_path (cursor : Cursor.t) =
   match Store.read_for_scan turns_path with
   | Ok (Some reader) ->
     let observed = Some reader.start.id in
-    (match Laws.admit Log.Log_id.equal expected observed cursor.through cursor.offset with
+    (match Laws.check_cursor Log.Log_id.equal expected observed cursor.through cursor.offset with
      | Wrong_file -> replaced observed
      | Lost -> Error (Fault (Position_lost { offset = cursor.offset; length = reader.length }))
      | Read_rows -> Ok reader)

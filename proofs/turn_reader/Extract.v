@@ -21,4 +21,4 @@ Extraction "librarian_reader_laws.ml"
   take_lock allow_sweep
   consistent needs_row usable resume advance
   passed split earlier replay_boundary cut attribute
-  admit.
+  check_cursor.

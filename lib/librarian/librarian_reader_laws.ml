@@ -153,11 +153,11 @@ type admission =
 | Wrong_file
 | Lost
 
-(** val admit :
+(** val check_cursor :
     ('a2 -> 'a2 -> bool) -> 'a2 -> 'a2 option -> 'a1 coverage -> int ->
     admission **)
 
-let admit eq expected observed through offset =
+let check_cursor eq expected observed through offset =
   match observed with
   | Some actual ->
     if eq expected actual

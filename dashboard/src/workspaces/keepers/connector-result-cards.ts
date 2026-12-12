@@ -205,7 +205,7 @@ function ConnectorResultCards({ result, showLabel = true, attachments }: {
     </section>
   `
   if (result.kind === 'images' || result.kind === 'attachments'
-    || (result.kind === 'list' && !result.items.length)) return view
+    || (result.kind === 'list' && (!result.items.length || result.items.some(item => item.preview?.kind === 'video')))) return view
   return html`<${ConnectorWideView} title=${label}>${view}<//>`
 }
 

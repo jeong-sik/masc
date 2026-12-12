@@ -284,10 +284,17 @@ let test_failure_digest_dedupes_and_counts () =
     (Option.is_some (Astring.String.find_sub ~sub:"Rejected already" section));
   check bool "the same rejected read is counted once" true
     (Option.is_some (Astring.String.find_sub ~sub:" ×5 " section));
-  check bool "and keeps its newest refusal reason" true
-    (Option.is_some
-       (Astring.String.find_sub
-          ~sub:"docker_cat_failed: No such file or directory" section))
+  let needle = "docker_cat_failed: No such file or directory" in
+  check int "one reason per recorded failure without a second copy in the digest"
+    5 (count_occurrences ~needle section);
+  let key = Prompt_names.keeper_world_own_recent_actions_turn_rejected_detail_row in
+  Fun.protect ~finally:(fun () -> Prompt_registry.clear_prompt_override key) (fun () ->
+    match Prompt_registry.set_override key "{{turn_id}} {{tool}} {{input}} {{provenance}}" with
+    | Error detail -> fail detail
+    | Ok () ->
+      let section = own_recent_actions_section (user_message observation) in
+      check int "a row override without a reason keeps the latest reason in the digest"
+        1 (count_occurrences ~needle section))
 ;;
 
 (* Successful calls that follow one another with one attribution are one row,
@@ -567,6 +574,8 @@ let test_failed_payloads_remain_retrievable () =
     (contains ~needle:"[turn 42] Edit" body && contains ~needle:"REJECTED" body);
   check bool "digest and ordinary row both retain the complete argument reference" true
     (count_occurrences ~needle:projected_input body >= 3);
+  check int "one complete detail reference per rejection" 2
+    (count_occurrences ~needle:detail_ref.sha256 body);
   check string "original source remains unchanged" original (render source);
   let blocked = Filename.concat base_path "blocked-store" in
   Out_channel.with_open_bin blocked (fun channel -> output_string channel "not a directory");

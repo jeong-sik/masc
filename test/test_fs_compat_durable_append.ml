@@ -2249,8 +2249,10 @@ let test_confirm_last_complete_row () =
     confirmed (Some (0, ""));
     replace bytes;
     confirmed (Some (String.length original, final));
-    let unexpected () = fail "parent synced after data failure" in
+    let unexpected_calls = ref 0 in
+    let unexpected () = incr unexpected_calls in
     refuse fail_sync unexpected;
+    check int "no parent sync after data failure" 0 !unexpected_calls;
     refuse ignore fail_sync;
     check string "no torn suffix repair" bytes (Fs_compat.load_file path);
     let change () = Sys.remove path; replace bytes in
@@ -2259,7 +2261,11 @@ let test_confirm_last_complete_row () =
     Sys.remove path;
     confirmed None;
     check bool "absence stays absent" false (Sys.file_exists path);
-    replace "")
+    let missing = path ^ ".missing" in
+    Unix.symlink missing path;
+    refuse unexpected unexpected;
+    check int "no sync on failed binding" 0 !unexpected_calls;
+    check bool "missing target stays absent" false (Sys.file_exists missing))
 ;;
 
 let () =

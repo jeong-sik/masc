@@ -931,6 +931,15 @@ let test_adopt_after_an_unreadable_tail () =
   check string "and nothing is appended" log (file_bytes (log_path no_turn_log))
 ;;
 
+let test_dangling_journal_is_not_absence () =
+  let place = started_place () in
+  let missing = log_path place ^ ".missing" in
+  Unix.symlink missing (log_path place);
+  check string "unknown journal owner" "store unwritable" (boot_text place);
+  check bool "no initial snapshot" false (Sys.file_exists (snapshot_path place));
+  check bool "no journal target" false (Sys.file_exists missing)
+;;
+
 let test_visible_commit_requires_confirmation () =
   let place = started_place () in
   let initial = booted place in
@@ -1087,6 +1096,7 @@ let () =
         ] )
     ; ( "commit"
       , [ test_case "commits chain" `Quick test_commits_chain
+        ; test_case "dangling journal" `Quick test_dangling_journal_is_not_absence
         ; test_case "a visible commit needs sync" `Quick test_visible_commit_requires_confirmation
         ; test_case "an ambiguous append" `Quick test_uncertain_append_belongs_to_one_slot
         ; test_case "no revision wrap" `Quick test_no_revision_wrap

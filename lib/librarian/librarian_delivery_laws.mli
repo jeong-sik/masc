@@ -139,6 +139,8 @@ type 'row acknowledgement =
 | Broken
 | Conflict of 'row option
 
+val same_previous : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool
+
 val reconcile :
-  ('a1 -> 'a1 -> bool) -> int -> 'a1 -> 'a1 -> 'a1 observation -> 'a1
+  ('a1 -> 'a1 -> bool) -> int -> 'a1 option -> 'a1 -> 'a1 observation -> 'a1
   acknowledgement

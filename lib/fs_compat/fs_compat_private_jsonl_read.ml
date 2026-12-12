@@ -516,7 +516,18 @@ let read_private_jsonl_window_if_prefix_locked_result path ~prefix ~from ~max_ro
    row alone is then insufficient evidence to publish a snapshot or to
    drop an unread bundle. Use the same locked descriptor throughout. *)
 let confirm_private_jsonl_tail_locked ~before_sync_file ~before_sync_parent path =
-  read_private_jsonl_locked_with_io ~io:private_jsonl_transaction_unix_io ~missing:None path
+  let operation_failed (failure : private_jsonl_operation_failure) =
+    Private_jsonl_rows.Io_failed failure.exception_
+  in
+  let on_missing () =
+    match Private_jsonl_absence.check path with
+    | Ok () -> Ok None
+    | Error (Operation_failed failure) -> Error (operation_failed failure)
+    | Error (Binding_refused error) ->
+      Error (Private_jsonl_rows.Io_failed (Sys_error (private_jsonl_transaction_error_to_string error)))
+  in
+  read_private_jsonl_locked_with_errors ~io:private_jsonl_transaction_unix_io ~on_missing
+    ~non_regular:(fun kind -> Private_jsonl_rows.Non_regular_file kind) ~operation_failed path
     (fun fd ->
        let before = Unix.fstat fd in
        let validate () =

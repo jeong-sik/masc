@@ -471,7 +471,9 @@ val resume
     store
     stopped for another reason is [Act_unavailable (Store_stopped _)]:
     booting again is its way out. A store that is not stopped is
-    [Not_stopped]. A refusal leaves the value as it was. *)
+    [Not_stopped]. A snapshot mismatch or a decoding refusal leaves the
+    value as it was. A store error records the new stop, so an uncertain
+    append requires [resume] before a further adoption. *)
 val adopt
   :  place
   -> t

@@ -295,16 +295,23 @@ type 'row acknowledgement =
 | Broken
 | Conflict of 'row option
 
+(** val same_previous : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool **)
+
+let same_previous same row = function
+| Some known -> same row known
+| None -> false
+
 (** val reconcile :
-    ('a1 -> 'a1 -> bool) -> int -> 'a1 -> 'a1 -> 'a1 observation -> 'a1
-    acknowledgement **)
+    ('a1 -> 'a1 -> bool) -> int -> 'a1 option -> 'a1 -> 'a1 observation ->
+    'a1 acknowledgement **)
 
 let reconcile same slot previous candidate = function
 | Unconfirmed -> Need_boot
 | Unreadable -> Broken
 | Empty -> Conflict None
 | Synced_row (at_line, past, row) ->
-  (match resolve slot at_line past (same row candidate) (same row previous) with
+  (match resolve slot at_line past (same row candidate)
+           (same_previous same row previous) with
    | Recorded -> Committed past
    | Did_not_land -> Need_boot
    | Diverged -> Conflict (Some row))

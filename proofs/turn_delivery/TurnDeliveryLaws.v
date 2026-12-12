@@ -805,13 +805,16 @@ Inductive acknowledgement :=
 | Broken
 | Conflict (observed : option Row).
 
+Definition same_previous row previous :=
+  match previous with Some known => same row known | None => false end.
+
 Definition reconcile slot previous candidate evidence :=
   match evidence with
   | Unconfirmed => Need_boot
   | Unreadable => Broken
   | Empty => Conflict None
   | Synced_row at_line past row =>
-    match resolve slot at_line past (same row candidate) (same row previous) with
+    match resolve slot at_line past (same row candidate) (same_previous row previous) with
     | Recorded => Committed past
     | Did_not_land => Need_boot
     | Diverged => Conflict (Some row)
@@ -824,11 +827,11 @@ Theorem requires_sync slot previous candidate evidence past :
 Proof.
   split.
   - destruct evidence as [| | |i j r]; cbn; try discriminate.
-    destruct (resolve slot i j (same r candidate) (same r previous)) eqn:E; try discriminate.
+    destruct (resolve slot i j (same r candidate) (same_previous r previous)) eqn:E; try discriminate.
     apply recorded_at_slot in E. intro H. inversion H. destruct E as [A [B C]]. exists r.
     intuition congruence.
   - intros [row [-> [L C]]]. cbn.
-    rewrite (proj2 (recorded_at_slot slot slot past (same row candidate) (same row previous)))
+    rewrite (proj2 (recorded_at_slot slot slot past (same row candidate) (same_previous row previous)))
       by auto. reflexivity.
 Qed.
 

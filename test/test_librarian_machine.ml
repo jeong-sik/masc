@@ -1372,6 +1372,25 @@ let test_adopt () =
   check string "and is held" ("idle, holding: " ^ owner) (state_text value)
 ;;
 
+let test_adopt_needs_recovery_after_failed_confirmation () =
+  let place, stopped, _, other = diverged () in
+  let path = log_path place in
+  let before = file_bytes path in
+  let alias = path ^ ".other" in
+  Unix.link path alias;
+  let adopt value =
+    Machine.adopt place value ~at:400.0 ~by:"operator-1" ~observed:(Digest.digest_of_bytes other)
+  in
+  let uncertain, answer = Fun.protect ~finally:(fun () -> Sys.remove alias) (fun () -> adopt stopped) in
+  check string "binding failure" "the store is stopped: store unwritable" (act_text answer);
+  let same, answer = adopt uncertain in
+  check string "cannot bypass recovery" "the store is stopped: store unwritable" (act_text answer);
+  check string "neither request appended" before (file_bytes path);
+  let recovered, _ = Machine.resume place same ~at:402.0 ~boot:(fun () -> Machine.boot place ~at:402.0) in
+  let _, answer = adopt recovered in
+  check string "confirmed previous tail still needs adoption" "done" (act_text answer)
+;;
+
 let test_adopt_is_not_the_way_out_of_every_stop () =
   let place, (_ : Machine.t) = holding_port () in
   Sys.remove (snapshot_path place);
@@ -2502,6 +2521,8 @@ let () =
       , [ test_case "resume" `Quick test_resume
         ; test_case "resume keeps the lane and the last number" `Quick
             test_resume_keeps_the_lane_and_the_last_number
+        ; test_case "adopt after confirmation fails" `Quick
+            test_adopt_needs_recovery_after_failed_confirmation
         ; test_case "adopt" `Quick test_adopt
         ; test_case "adopt is not the way out of every stop" `Quick
             test_adopt_is_not_the_way_out_of_every_stop

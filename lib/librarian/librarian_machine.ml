@@ -1182,7 +1182,7 @@ let adopt { memory_dir; turns_dir; keeper_id } t ~at ~by ~observed =
        , Done
      | Error Snapshot_mismatch -> t, Not_done Snapshot_mismatch
      | Error Snapshot_unreadable -> t, Not_done Snapshot_unreadable
-     | Error (Not_adopted stop) -> t, Not_done (Act_unavailable (Store_stopped stop)))
+     | Error (Not_adopted stop) -> stop_machine t stop, Not_done (Act_unavailable (Store_stopped stop)))
 ;;
 
 (* The turn log a line reads. *)

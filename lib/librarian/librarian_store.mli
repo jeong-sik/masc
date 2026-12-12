@@ -238,7 +238,8 @@ type adoption_refusal =
   | Snapshot_unreadable (** It holds them, and they are not a snapshot. *)
   | Not_adopted of stop
   (** A read or a write failed, or reading has to start over and there is no
-      turn log to name. Nothing the store holds was changed. *)
+      turn log to name. A failed confirmation may leave an adoption
+      line. Reopen the writer before trying to adopt again. *)
 
 (** An operator says the bytes the snapshot file holds are Memory
     (RFC §8.7): the way out of a store stopped as [Log_diverged] or

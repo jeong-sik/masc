@@ -368,6 +368,7 @@ let purge_install config ~keeper_name ~trace_id ~session_dir
               | Keeper_checkpoint_store.Candidate_turn_regressed _
               | Keeper_checkpoint_store.Candidate_unencodable _
               | Keeper_checkpoint_store.Candidate_content_mismatch _
+              | Keeper_checkpoint_store.Candidate_not_after_base _
               | Keeper_checkpoint_store.Objects_not_installed _
               | Keeper_checkpoint_store.Commit_not_installed _ ) as cause
           ; _

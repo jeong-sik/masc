@@ -76,6 +76,55 @@ let exact_snapshot_of_value ~expected_session_id checkpoint =
     | Ok content -> exact_snapshot_of_checkpoint ~expected_session_id ~content checkpoint)
 ;;
 
+(* A turn's tail and the reference of the whole stored history it
+   continues: the stored head's messages before the tail's base, then the
+   tail's checkpoint's. *)
+type exact_tail_snapshot =
+  { tail : Keeper_checkpoint_store_load.tail
+  ; tail_reference : Keeper_checkpoint_ref.t
+  }
+
+let exact_tail_snapshot_tail snapshot = snapshot.tail
+let exact_tail_snapshot_reference snapshot = snapshot.tail_reference
+
+type tail_reference_error =
+  | Tail_not_proven
+  | Tail_reference_failed of checkpoint_ref_load_error
+
+let tail_reference_error_to_string = function
+  | Tail_not_proven ->
+    "checkpoint does not begin with the messages its tail read proved"
+  | Tail_reference_failed error -> checkpoint_ref_load_error_to_string error
+
+(* A tail's reference comes from its own read's proof, never from the proofs
+   the store keeps: by now a kept proof can be gone or be another read's, and
+   a tail digested in full names a history of the tail alone. The proof's
+   chain covers the messages before the base and the tail's messages as
+   read, so only the turn's new messages are encoded. A checkpoint that does
+   not begin with the messages the read proved is not a tail of that
+   history and gets no reference. *)
+let exact_snapshot_of_tail ~expected_session_id (tail : Keeper_checkpoint_store_load.tail) =
+  offload_checkpoint_cpu (fun () ->
+    let failed error = Error (Tail_reference_failed (Ref_read_failed (classify_core_error error))) in
+    let content =
+      match Objects.content_digest_onto tail.proof tail.checkpoint with
+      | Ok content -> Ok content
+      | Error Objects.Digest_prefix_not_proven -> Error Tail_not_proven
+      | Error Objects.Digest_proof_not_confirmed ->
+        (* The checkpoint begins with the proof's messages; the proof's chain
+           is over the stored bytes. Encoding the tail gives the digest. *)
+        (match Objects.confirm_proof tail.proof tail.checkpoint with
+         | Ok (content, (_ : Objects.proof option)) -> Ok content
+         | Error error -> failed error)
+      | Error (Objects.Digest_unencodable error) -> failed error
+    in
+    Result.bind content (fun content ->
+      exact_snapshot_of_checkpoint ~expected_session_id ~content tail.checkpoint
+      |> Result.map (fun (snapshot : exact_checkpoint_snapshot) ->
+           { tail; tail_reference = snapshot.reference })
+      |> Result.map_error (fun error -> Tail_reference_failed error)))
+;;
+
 let exact_snapshot_of_head_bytes ~session_dir ~expected_session_id head_bytes =
   match decode_head_read_only_off_scheduler ~session_dir head_bytes with
   | Error error -> Error (Ref_read_failed (classify_objects_error error))

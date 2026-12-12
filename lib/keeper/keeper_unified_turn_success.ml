@@ -23,7 +23,8 @@ let apply_lifecycle
       (result : Keeper_agent_run.run_result)
   =
   let lifecycle : KEC.post_turn_lifecycle =
-    KEC.apply_post_turn_lifecycle ~config ~meta ~checkpoint:result.checkpoint
+    KEC.apply_post_turn_lifecycle ~config ~meta
+      ~checkpoint:(Option.map Keeper_turn_history.checkpoint result.history)
   in
   lifecycle
 ;;

@@ -105,6 +105,30 @@ let plan_for_session ~session_dir ~boundary (checkpoint : Agent_core.Checkpoint.
   offload_checkpoint_cpu (fun () ->
     Objects.plan_save (Objects.create_memo ()) ?previous ~absent boundary checkpoint)
 
+type tail_plan_error =
+  | Tail_canonical_unavailable of checkpoint_ref_load_error
+  | Tail_not_after_base of Objects.after_base_error
+
+(* A tail's head, planned after its base in the canonical as the session
+   holds it now: the canonical keeps the messages before the base, and the
+   tail's checkpoint follows them. Without a canonical there is nothing to
+   keep them from, so a tail is never planned from its own messages. *)
+let plan_tail_for_session ~session_dir ~boundary (tail : Keeper_checkpoint_store_load.tail) =
+  let session_id = tail.checkpoint.Agent_core.Checkpoint.session_id in
+  if not (leaf_is_real_segment session_id)
+  then Error (Tail_canonical_unavailable (Ref_read_failed (Store_error "session_id is not a real path segment")))
+  else
+    match known_canonical ~canonical_path:(agent_core_checkpoint_path ~session_dir ~session_id) with
+    | Error error -> Error (Tail_canonical_unavailable (Ref_read_failed error))
+    | Ok None -> Error (Tail_canonical_unavailable Ref_not_found)
+    | Ok (Some known) ->
+      let absent = absent_objects ~session_dir known in
+      offload_checkpoint_cpu (fun () ->
+        Objects.plan_after_base
+          ~read_object:(Keeper_checkpoint_object_store.read ~session_dir)
+          ~onto:known.known_head ~absent ~base:tail.base boundary tail.checkpoint)
+      |> Result.map_error (fun error -> Tail_not_after_base error)
+
 let install_plan_if_source
     ~require_absent
     ~with_checkpoint_cas_lock

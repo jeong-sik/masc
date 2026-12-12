@@ -249,7 +249,7 @@ val run_turn
           [run_result], so this is the only place the caller learns which
           candidates the walk reached and with what. *)
   -> ?on_produced_checkpoint:
-       (runtime_id:string -> attempt:int -> Agent_core.Checkpoint.t -> unit)
+       (runtime_id:string -> attempt:int -> Keeper_turn_history.t -> unit)
   -> ?on_runtime_lane_terminal_error:
        (Keeper_turn_driver.lane_terminal_error -> unit)
        (* Called once per runtime walk that returns a candidate's error as

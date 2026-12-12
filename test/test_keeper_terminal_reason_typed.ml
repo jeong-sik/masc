@@ -1391,7 +1391,7 @@ let () =
     ; completion_contract_result = R.Completion_tool_execution_observed
     ; operator_disposition = None
     ; official_client_settlement = None
-    ; checkpoint = None
+    ; history = None
     ; trace_ref = None
     ; run_validation = None
     ; stop_reason
@@ -3343,7 +3343,7 @@ max-concurrent = 1
     ; completion_contract_result = R.Completion_tool_execution_observed
     ; operator_disposition = None
     ; official_client_settlement = None
-    ; checkpoint = None
+    ; history = None
     ; trace_ref = None
     ; run_validation = None
     ; stop_reason = (Runtime_agent.Completed { provider_turn_ordinal = 0 })

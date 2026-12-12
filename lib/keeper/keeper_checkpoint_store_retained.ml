@@ -230,17 +230,18 @@ let find_exact_snapshot_for_retention ~session_dir ~reference =
   | Ok result -> result
   | Error detail -> Error (Source_unavailable (Ref_lock_failed detail))
 
-let retain_exact_snapshot_with ~write_checkpoint_bytes ~session_dir snapshot =
+(* Write the retained head [plan] makes under the lock for [reference]. *)
+let retain_planned_with ~write_checkpoint_bytes ~session_dir ~(reference : Keeper_checkpoint_ref.t) ~plan =
   let installed = ref None in
   let publish auxiliary =
-    let value = { installed_ref = snapshot.reference; auxiliary } in
+    let value = { installed_ref = reference; auxiliary } in
     installed := Some value;
     Installed value
   in
   (* This observer runs after all fsyncs but before pending cancellation. It
      preserves the committed fact if cancellation interrupts the lock unwind. *)
   let observe_commit () =
-    installed := Some { installed_ref = snapshot.reference; auxiliary = [] }
+    installed := Some { installed_ref = reference; auxiliary = [] }
   in
   let recover_unwind exn backtrace =
     match !installed with
@@ -251,17 +252,17 @@ let retain_exact_snapshot_with ~write_checkpoint_bytes ~session_dir snapshot =
   in
   try
     with_checkpoint_cas_lock ~session_dir (fun session_dir ->
-      match read_retained_locked ~session_dir ~reference:snapshot.reference with
+      match read_retained_locked ~session_dir ~reference with
       | Error cause -> not_installed cause
       | Ok (None | Some _) ->
           (* The retained head shares the canonical's objects; its open
              messages are written as objects of their own. *)
-          match plan_for_session ~session_dir ~boundary:Objects.Turn_continues snapshot.checkpoint with
-          | Error error -> not_installed (Candidate_unencodable error)
-          | Ok plan when not (String.equal (plan.content :> string) snapshot.reference.sha256) ->
+          match plan session_dir with
+          | Error cause -> not_installed cause
+          | Ok (plan : Objects.plan) when not (String.equal (plan.content :> string) reference.sha256) ->
               not_installed
                 (Candidate_content_mismatch
-                   { reference = snapshot.reference; content = (plan.content :> string) })
+                   { reference; content = (plan.content :> string) })
           | Ok plan ->
           match Keeper_checkpoint_object_store.write ~session_dir plan.objects with
           | Error error -> not_installed (Objects_not_installed error)
@@ -269,7 +270,7 @@ let retain_exact_snapshot_with ~write_checkpoint_bytes ~session_dir snapshot =
           match write_checkpoint_bytes
                   ~on_durable_commit:observe_commit
                   ~ownership_root:(Filename.dirname session_dir)
-                  ~path:(retained_checkpoint_path ~session_dir snapshot.reference)
+                  ~path:(retained_checkpoint_path ~session_dir reference)
                   ~bytes:plan.head_bytes with
           | Error error when error.Keeper_fs.renamed ->
               publish [Commit_durability_unknown error]
@@ -282,8 +283,32 @@ let retain_exact_snapshot_with ~write_checkpoint_bytes ~session_dir snapshot =
       recover_unwind exn (Printexc.get_raw_backtrace ())
   | exn -> recover_unwind exn (Printexc.get_raw_backtrace ())
 
+let retain_exact_snapshot_with ~write_checkpoint_bytes ~session_dir snapshot =
+  retain_planned_with ~write_checkpoint_bytes ~session_dir ~reference:snapshot.reference
+    ~plan:(fun session_dir ->
+      plan_for_session ~session_dir ~boundary:Objects.Turn_continues snapshot.checkpoint
+      |> Result.map_error (fun error -> Candidate_unencodable error))
+
 let retain_exact_snapshot ~session_dir snapshot =
   retain_exact_snapshot_with ~write_checkpoint_bytes ~session_dir snapshot
+
+(* A tail is retained after its base in the canonical, which keeps the
+   messages before it; the plan's content is the whole history's and must be
+   the reference the tail's proof gave. *)
+let cas_error_of_tail_plan_error = function
+  | Tail_canonical_unavailable error -> Source_unavailable error
+  | Tail_not_after_base (Objects.After_base_refused refusal) -> Candidate_not_after_base refusal
+  | Tail_not_after_base (Objects.After_base_unreadable error) ->
+    Source_unavailable (Ref_read_failed (classify_objects_error error))
+  | Tail_not_after_base (Objects.After_base_unencodable error) -> Candidate_unencodable error
+
+let retain_exact_tail_snapshot ~session_dir snapshot =
+  retain_planned_with ~write_checkpoint_bytes ~session_dir
+    ~reference:(exact_tail_snapshot_reference snapshot)
+    ~plan:(fun session_dir ->
+      plan_tail_for_session ~session_dir ~boundary:Objects.Turn_continues
+        (exact_tail_snapshot_tail snapshot)
+      |> Result.map_error cas_error_of_tail_plan_error)
 
 type release_failure =
   | Lock_held_elsewhere

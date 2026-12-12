@@ -569,7 +569,7 @@ let publish_input ~config ~meta ~session checkpoint =
       ~keeper_name:meta.Keeper_meta_contract.name ~session_dir:session.Keeper_types.session_dir
       ~trace_id:meta.runtime.trace_id ~source:(Some checkpoint)
       |> Result.map_error Keeper_input_checkpoint_producer.error_to_string |> require_ok in
-    ignore (Keeper_input_checkpoint_producer.publish_autonomous producer checkpoint
+    ignore (Keeper_input_checkpoint_producer.publish_autonomous producer (Keeper_turn_history.Full checkpoint)
       |> Result.map_error Keeper_input_checkpoint_producer.error_to_string |> require_ok))
 let observed_input ~config ~meta =
   match Keeper_owner_registry.input_checkpoint ~base_path:config.Workspace.base_path ~keeper_name:meta.Keeper_meta_contract.name

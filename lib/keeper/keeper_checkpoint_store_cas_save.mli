@@ -34,6 +34,20 @@ val plan_for_session :
   boundary:Agent_core.Checkpoint_objects.boundary ->
   Agent_core.Checkpoint.t -> (Agent_core.Checkpoint_objects.plan, Agent_core_base.Error.t) result
 
+type tail_plan_error =
+  | Tail_canonical_unavailable of Keeper_checkpoint_store_ref_errors.checkpoint_ref_load_error
+  | Tail_not_after_base of Agent_core.Checkpoint_objects.after_base_error
+
+(** A tail's head, planned after its base in the canonical as the session
+    holds it now ({!Agent_core.Checkpoint_objects.plan_after_base}): the
+    canonical's messages before the base, then the tail's checkpoint. A
+    session with no canonical gives no plan. *)
+val plan_tail_for_session :
+  session_dir:string ->
+  boundary:Agent_core.Checkpoint_objects.boundary ->
+  Keeper_checkpoint_store_load.tail ->
+  (Agent_core.Checkpoint_objects.plan, tail_plan_error) result
+
 val save_agent_core_if_source_with :
   ?require_absent:bool ->
   with_checkpoint_cas_lock:(session_dir:string ->

@@ -904,7 +904,7 @@ let test_metrics_snapshot_unreported_cache_roundtrip () =
         Masc.Keeper_execution_receipt.Completion_tool_execution_observed
     ; operator_disposition = None
     ; official_client_settlement = None
-    ; checkpoint = None
+    ; history = None
     ; cooperative_boundary = None
     ; trace_ref = None
     ; run_validation = None

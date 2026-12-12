@@ -64,6 +64,16 @@ val retain_exact_snapshot :
   exact_checkpoint_snapshot ->
   checkpoint_installation
 
+(** {!retain_exact_snapshot} for a tail: the retained head is planned after
+    the tail's base in the canonical as the session holds it, so it names
+    the whole history. [Candidate_not_after_base] when the canonical no
+    longer holds the base; [Candidate_content_mismatch] when the plan is not
+    the history the tail's reference names. *)
+val retain_exact_tail_snapshot :
+  session_dir:string ->
+  exact_tail_snapshot ->
+  checkpoint_installation
+
 type release_failure =
   | Lock_held_elsewhere
   | Release_failed of string

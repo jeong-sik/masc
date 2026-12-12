@@ -393,6 +393,128 @@ let test_an_unencodable_tail_is_saved_as_its_recovery_copy () =
         (input_of_last saved.messages)
     | _ -> fail "the save or the whole load did not answer")
 
+let expected_session_id () = Keeper_id.Trace_id.of_string session_id |> Result.get_ok
+
+(* The stored history's reference, from the whole load. *)
+let whole_reference ~session_dir =
+  match Store.load_agent_core_exact_snapshot ~session_dir ~session_id with
+  | Ok whole -> (Store.exact_snapshot_reference whole).sha256
+  | Error error -> failf "the whole load: %s" (Store.checkpoint_ref_load_error_to_string error)
+
+let tail_snapshot tail =
+  match Store.exact_snapshot_of_tail ~expected_session_id:(expected_session_id ()) tail with
+  | Ok snapshot -> snapshot
+  | Error error -> failf "the tail's snapshot: %s" (Store.tail_reference_error_to_string error)
+
+let tail_reference tail = (Store.exact_tail_snapshot_reference (tail_snapshot tail)).sha256
+
+(* The tail's save stores a recovery copy whose messages are new values,
+   which the tail's read proof does not hold. The tail as saved, proven by
+   the save's written proof, names the history the files hold. *)
+let test_a_tail_saved_as_its_recovery_copy_is_named_by_its_save () =
+  with_session (fun session_dir ->
+    save_turns ~session_dir 5;
+    let tail = load_tail ~session_dir ~from:6 in
+    let call =
+      Agent_core.Types.
+        { origin = Llm_provider.Types.Conversation
+        ; role = Assistant
+        ; content =
+            [ ToolUse
+                { id = "call-1"
+                ; name = "Execute"
+                ; input = `Assoc [ ("cmd", `String "a"); ("cmd", `String "b") ]
+                }
+            ]
+        ; name = None
+        ; tool_call_id = None
+        ; metadata = []
+        }
+    in
+    let next = with_messages tail [ message Agent_core.Types.User "run it"; call ] in
+    match save_tail ~session_dir next with
+    | Ok (Store.Saved { checkpoint = stored; written; _ }) ->
+      (match Store.exact_snapshot_of_tail ~expected_session_id:(expected_session_id ())
+               (Store.tail_with_checkpoint tail stored) with
+       | Error Store.Tail_not_proven -> ()
+       | Error error -> failf "the copy under the read proof: %s" (Store.tail_reference_error_to_string error)
+       | Ok (_ : Store.exact_tail_snapshot) -> fail "the read proof held the copy's new messages");
+      check string "the tail as saved" (whole_reference ~session_dir)
+        (tail_reference (Store.tail_as_saved tail stored written))
+    | other -> failf "the tail's save was %s" (outcome_to_string other))
+
+(* The store kept no proof when the tail was read and keeps none by the time
+   the turn names it. The tail's reference still names the whole stored
+   history: as read, and with the turn's messages, the history its save then
+   writes. *)
+let test_a_tail_reference_names_the_whole_history_from_its_own_proof () =
+  with_session (fun session_dir ->
+    save_turns ~session_dir 5;
+    let forget () = Store.forget_turn_proofs ~session_root:(Filename.dirname session_dir) ~keeper_name:keeper in
+    (* Read with no proof kept, the tail's proof is over the stored bytes
+       until its first reference confirms it. *)
+    forget ();
+    let tail = load_tail ~session_dir ~from:6 in
+    forget ();
+    check string "the tail as read" (whole_reference ~session_dir) (tail_reference tail);
+    let next = with_turn tail "turn 5" in
+    let reference = tail_reference next in
+    check_saved "the tail's save" "after_base:no_proof" (save_tail ~session_dir next);
+    check string "the tail with the turn's messages" (whole_reference ~session_dir) reference)
+
+(* A tail's retained head and persisted head hold the whole history: the
+   canonical's messages before the base, then the tail's. The canonical
+   stays as it was. *)
+let test_a_tail_retained_or_persisted_holds_the_whole_history () =
+  with_session (fun session_dir ->
+    save_turns ~session_dir 5;
+    let snapshot = tail_snapshot (with_turn (load_tail ~session_dir ~from:6) "turn 5") in
+    let reference = Store.exact_tail_snapshot_reference snapshot in
+    (match Store.require_confirmed_installation (Store.retain_exact_tail_snapshot ~session_dir snapshot) with
+     | Ok retained -> check string "the retained reference" reference.sha256 retained.sha256
+     | Error (_ : Store.checkpoint_installation) -> fail "the tail's retain was not confirmed");
+    (match Store.load_retained_exact_snapshot ~session_dir ~reference with
+     | Ok retained ->
+       check (list string) "the retained head holds every turn" (bodies (turns 6))
+         (bodies (Store.exact_snapshot_messages retained))
+     | Error error -> failf "the retained load: %s" (Store.checkpoint_cas_error_to_string error));
+    (match Store.persist_exact_tail_snapshot ~session_dir snapshot with
+     | Error error -> failf "the tail's persist: %s" (Store.persist_error_to_string error)
+     | Ok bytes ->
+       (match Store.exact_snapshot_of_head_bytes ~session_dir ~expected_session_id:(expected_session_id ()) bytes with
+        | Ok persisted ->
+          check string "the persisted reference" reference.sha256
+            (Store.exact_snapshot_reference persisted).sha256;
+          check (list string) "the persisted head holds every turn" (bodies (turns 6))
+            (bodies (Store.exact_snapshot_messages persisted))
+        | Error error -> failf "the persisted load: %s" (Store.checkpoint_ref_load_error_to_string error)));
+    check (list string) "the canonical is unchanged" (bodies (turns 5)) (stored_bodies ~session_dir))
+
+(* A checkpoint that does not begin with the tail's messages as read is not
+   a tail of that history: it gets no reference. A tail whose base is gone
+   from the canonical is not retained. *)
+let test_a_tail_off_its_read_or_its_base_is_refused () =
+  with_session (fun session_dir ->
+    save_turns ~session_dir 5;
+    let tail = load_tail ~session_dir ~from:6 in
+    let rewritten =
+      Store.tail_with_checkpoint tail
+        { tail.checkpoint with messages = List.tl tail.checkpoint.messages }
+    in
+    (match Store.exact_snapshot_of_tail ~expected_session_id:(expected_session_id ()) rewritten with
+     | Error Store.Tail_not_proven -> ()
+     | Error error -> failf "the rewritten tail: %s" (Store.tail_reference_error_to_string error)
+     | Ok (_ : Store.exact_tail_snapshot) -> fail "a rewritten tail got a reference");
+    let snapshot = tail_snapshot (with_turn tail "turn 5") in
+    let replaced =
+      List.concat_map (fun index -> turn_messages (Printf.sprintf "replaced %d" index)) (List.init 4 Fun.id)
+    in
+    save_other ~session_dir ~turn_count:5 replaced;
+    match Store.retain_exact_tail_snapshot ~session_dir snapshot with
+    | Store.Not_installed { cause = Store.Candidate_not_after_base Objects.Base_not_in_head; _ } -> ()
+    | Store.Not_installed { cause; _ } -> failf "the retain: %s" (Store.checkpoint_cas_error_to_string cause)
+    | Store.Installed _ -> fail "a tail whose base is gone was retained")
+
 let test_model_retry_checks_canonical_tool_boundary () =
   with_session (fun session_dir ->
     let module Checkpoints = Keeper_turn_checkpoint in
@@ -475,6 +597,15 @@ let () =
     [ ( "model retry"
       , [ test_case "needs the current persisted tool boundary" `Quick
             test_model_retry_checks_canonical_tool_boundary ] )
+    ; ( "naming a tail"
+      , [ test_case "a tail's reference names the whole history from its own proof" `Quick
+            test_a_tail_reference_names_the_whole_history_from_its_own_proof
+        ; test_case "a tail retained or persisted holds the whole history" `Quick
+            test_a_tail_retained_or_persisted_holds_the_whole_history
+        ; test_case "a tail off its read or its base is refused" `Quick
+            test_a_tail_off_its_read_or_its_base_is_refused
+        ; test_case "a tail saved as its recovery copy is named by its save" `Quick
+            test_a_tail_saved_as_its_recovery_copy_is_named_by_its_save ] )
     ; ( "saving a tail"
       , [ test_case "a tail saved onto its head keeps the messages before it" `Quick
             test_a_tail_saved_onto_its_head_keeps_the_messages_before_it

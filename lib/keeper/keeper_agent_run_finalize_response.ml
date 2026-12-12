@@ -77,6 +77,7 @@ let finalize
     ~(result : Runtime_agent.run_result)
     ~last_persisted_checkpoint
     ~save_closing_checkpoint
+    ~history_as_saved
     ~final_agent_core_turn_ordinal
     ~checkpoint_persistence_error
     ~turn_log
@@ -191,7 +192,7 @@ let finalize
             turn's bundle, so it runs even when the pipeline already saved
             these messages. *)
          (match save_closing_checkpoint closing patched with
-       | Ok (Keeper_checkpoint_store.Saved { checkpoint = stored; _ }) ->
+       | Ok (Keeper_checkpoint_store.Saved { checkpoint = stored; written; _ }) ->
          append_manifest ~site:"checkpoint_saved"
            ~keeper_turn_id:turn_id
            ~agent_core_turn_count:result.turns
@@ -221,7 +222,7 @@ let finalize
                         completion_contract_result) );
                ])
            Keeper_runtime_manifest.Checkpoint_saved;
-         Ok (Some stored)
+         Ok (Some (history_as_saved stored written))
        | Ok (Keeper_checkpoint_store.Stale_noop { incoming_turn_count; known_turn_count }) ->
          Log.Keeper.warn ~keeper_name:meta.name ~turn_id
            "runtime=%s AGENT_CORE checkpoint stale no-op: incoming turn_count=%d, last saved=%d"
@@ -279,9 +280,9 @@ let finalize
       Keeper_turn_log_turn.note_closing_save
         turn_log
         (match saved, closing with
-         | Ok (Some (_ : Agent_core.Checkpoint.t)), Keeper_turn_checkpoint.Closes_the_turn ->
+         | Ok (Some (_ : Keeper_turn_history.t)), Keeper_turn_checkpoint.Closes_the_turn ->
            Keeper_turn_log_turn.Saved
-         | Ok (Some (_ : Agent_core.Checkpoint.t)), Keeper_turn_checkpoint.Leaves_the_last_round_open ->
+         | Ok (Some (_ : Keeper_turn_history.t)), Keeper_turn_checkpoint.Leaves_the_last_round_open ->
            Keeper_turn_log_turn.Saved_leaving_last_round_open
          | Ok None, (Keeper_turn_checkpoint.Closes_the_turn | Leaves_the_last_round_open) ->
            Keeper_turn_log_turn.Stale
@@ -441,7 +442,7 @@ let finalize
       ; completion_contract_result
       ; operator_disposition = None
       ; official_client_settlement
-      ; checkpoint = saved_checkpoint
+      ; history = saved_checkpoint
       ; trace_ref = result.trace_ref
       ; run_validation = result.run_validation
       ; stop_reason = result.stop_reason

@@ -1478,6 +1478,7 @@ let prepare_direct_input_wait t ~trace_id ~operation_id ~request =
       | Candidate_turn_regressed _ -> "owned input retained turn changed"
       | Candidate_unencodable error -> Agent_core.Error.to_string error
       | Candidate_content_mismatch _ -> "owned input retained content changed"
+      | Candidate_not_after_base _ -> "owned input retained tail is not after its base"
       | Objects_not_installed error -> Keeper_checkpoint_object_store.write_error_to_string error
       | Commit_not_installed _ -> "owned input retained installation is unconfirmed")) in
   let checkpoint = Keeper_checkpoint_store.exact_snapshot_checkpoint snapshot in

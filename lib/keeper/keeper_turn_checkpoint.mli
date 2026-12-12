@@ -19,6 +19,15 @@ val progress : t -> Keeper_checkpoint_progress.t
 (** The driver observes stages and the writer records confirmed saves in this
     same dispatch's progress. *)
 
+(** [checkpoint] as the turn's history: a tail turn's keeps the base and
+    the read proof of the tail the turn loaded. *)
+val history_of : t -> Agent_core.Checkpoint.t -> Keeper_turn_history.t
+
+(** A save's stored checkpoint as the turn's history, proven by the save's
+    written proof ({!Keeper_turn_history.as_saved}). *)
+val history_as_saved :
+  t -> Agent_core.Checkpoint.t -> Agent_core.Checkpoint_objects.proof -> Keeper_turn_history.t
+
 val last_persisted : t -> Agent_core.Checkpoint.t option
 (** The checkpoint returned by the latest successful mid-turn write.
     A stale or failed write leaves the previous value in place. *)

@@ -56,6 +56,7 @@ type save_agent_core_outcome =
       ; checkpoint : Agent_core.Checkpoint.t
       ; content_digest : Agent_core.Checkpoint_objects.digest
       ; head_digest : Agent_core.Checkpoint_objects.digest
+      ; written : Agent_core.Checkpoint_objects.proof
       }
   | Stale_noop of { incoming_turn_count : int; known_turn_count : int }
 

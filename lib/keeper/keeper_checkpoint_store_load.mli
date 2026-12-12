@@ -43,14 +43,24 @@ val load_agent_core_for_save :
 (** A checkpoint read from a closed-turn boundary to its end. Its messages
     follow the stored head's first [base.base_messages]. Only
     {!load_agent_core_tail_for_save} gives a tail its base;
-    {!tail_with_checkpoint} keeps it. *)
+    {!tail_with_checkpoint} keeps it. [proof] is that read's: it holds the
+    tail's first messages as read, so a checkpoint that begins with them is
+    named as the whole stored history from it ({!Agent_core.Checkpoint_objects.content_digest_onto}),
+    whatever proof the store keeps by then. *)
 type tail = private
   { checkpoint : Agent_core.Checkpoint.t
   ; base : Agent_core.Checkpoint_objects.tail_base
+  ; proof : Agent_core.Checkpoint_objects.proof
   }
 
 (** [tail] with [checkpoint] in place of its checkpoint, at the same base. *)
 val tail_with_checkpoint : tail -> Agent_core.Checkpoint.t -> tail
+
+(** [tail] as its save stored it: the stored checkpoint, which can be a
+    recovery copy with new message values, and the save's written proof
+    ({!Saved}'s [written]), which holds those messages at the tail's base. *)
+val tail_as_saved :
+  tail -> Agent_core.Checkpoint.t -> Agent_core.Checkpoint_objects.proof -> tail
 
 val load_agent_core_tail_for_save :
   keeper_name:string ->

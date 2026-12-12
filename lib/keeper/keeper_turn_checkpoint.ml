@@ -86,6 +86,9 @@ let observe_stop_reason t hooks =
   Agent_core.Hooks.compose
     ~outer:{ Agent_core.Hooks.empty with after_turn = Some after_turn } ~inner:hooks
 
+let history_of t checkpoint = Keeper_turn_history.with_checkpoint t.history checkpoint
+let history_as_saved t stored written = Keeper_turn_history.as_saved t.history stored written
+
 let write t ~boundary ~stage_label checkpoint =
   let started_at = Time_compat.now () in
   let started_mono = Mtime_clock.now () in
@@ -174,7 +177,9 @@ let publish_input t stage checkpoint =
        | Native_owner -> Ok ()
        | Keeper_owner (Error error) -> Error (Producer.error_to_string error)
        | Keeper_owner (Ok producer) ->
-           let result = Producer.publish_autonomous producer checkpoint in
+           let result =
+             Producer.publish_autonomous producer (Keeper_turn_history.with_checkpoint t.history checkpoint)
+           in
            t.input_owner <- Keeper_owner result;
            (match result with
             | Ok _ -> Ok ()

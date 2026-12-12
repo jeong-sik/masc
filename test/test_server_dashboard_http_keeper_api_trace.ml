@@ -1337,7 +1337,7 @@ let with_input_wait_inventory ?(install_owner=true) ?(prior_unavailable=false) f
       let producer=Keeper_input_checkpoint_producer.prepare ~base_path:dir ~keeper_name ~session_dir
         ~trace_id:meta.runtime.trace_id ~source:!current
         |> Result.map_error Keeper_input_checkpoint_producer.error_to_string |> ok in
-      ignore (Keeper_input_checkpoint_producer.publish_autonomous producer checkpoint
+      ignore (Keeper_input_checkpoint_producer.publish_autonomous producer (Keeper_turn_history.Full checkpoint)
         |> Result.map_error Keeper_input_checkpoint_producer.error_to_string |> ok)) in
     (match result with
      | Ok (`Ran ()) -> current:=Some checkpoint

@@ -17,6 +17,7 @@ type checkpoint_cas_error =
        { reference : Keeper_checkpoint_ref.t
        ; content : string
        }
+   | Candidate_not_after_base of Agent_core.Checkpoint_objects.after_base_refusal
    | Objects_not_installed of Keeper_checkpoint_object_store.write_error
    | Commit_not_installed of Keeper_fs.durable_write_error
 
@@ -59,6 +60,10 @@ let checkpoint_cas_error_to_string = function
   | Candidate_unencodable error -> "candidate cannot be encoded: " ^ Agent_core.Error.to_string error
   | Candidate_content_mismatch { reference; content } ->
     Printf.sprintf "candidate content %s does not match its reference %s" content reference.sha256
+  | Candidate_not_after_base refusal ->
+    "candidate tail is not after its base in the canonical: "
+    ^ Agent_core.Checkpoint_objects.after_base_error_to_string
+        (Agent_core.Checkpoint_objects.After_base_refused refusal)
   | Objects_not_installed error -> Keeper_checkpoint_object_store.write_error_to_string error
   | Commit_not_installed error -> Keeper_fs.durable_write_error_to_string error
 ;;

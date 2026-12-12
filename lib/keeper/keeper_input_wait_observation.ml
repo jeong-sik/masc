@@ -49,6 +49,7 @@ let error_json = function
       | Candidate_turn_regressed _ -> "turn_regressed","retained input turn differs from the owned reference"
       | Candidate_unencodable error -> "unencodable",Agent_core.Error.to_string error
       | Candidate_content_mismatch _ -> "content_mismatch","retained input content differs from its reference"
+      | Candidate_not_after_base _ -> "not_after_base","retained input tail is not after its base in the canonical"
       | Objects_not_installed error -> "objects_not_installed",Keeper_checkpoint_object_store.write_error_to_string error
       | Commit_not_installed _ -> "commit_not_installed","retained input could not be read without installation failure" in
     `Assoc ["kind",`String "retained_unavailable";"cause",`String kind;"detail",`String detail]

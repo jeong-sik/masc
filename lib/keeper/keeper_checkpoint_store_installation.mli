@@ -32,6 +32,9 @@ type checkpoint_cas_error =
        { reference : Keeper_checkpoint_ref.t
        ; content : string
        }
+   | Candidate_not_after_base of Agent_core.Checkpoint_objects.after_base_refusal
+       (** A tail's retained head: the canonical no longer holds the
+           tail's base, or the objects before it are gone. *)
    | Objects_not_installed of Keeper_checkpoint_object_store.write_error
    | Commit_not_installed of Keeper_fs.durable_write_error
 

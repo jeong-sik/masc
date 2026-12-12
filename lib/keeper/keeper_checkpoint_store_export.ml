@@ -17,6 +17,8 @@ type persist_error =
       ; content : string
       }
   | Persist_objects_failed of Keeper_checkpoint_object_store.write_error
+  | Persist_canonical_unavailable of Keeper_checkpoint_store_ref_errors.checkpoint_ref_load_error
+  | Persist_not_after_base of Objects.after_base_refusal
 
 let persist_error_to_string = function
   | Persist_session_unavailable detail -> "checkpoint session unavailable: " ^ detail
@@ -24,16 +26,22 @@ let persist_error_to_string = function
   | Persist_content_mismatch { reference; content } ->
     Printf.sprintf "checkpoint content %s does not match its reference %s" content reference.sha256
   | Persist_objects_failed error -> Keeper_checkpoint_object_store.write_error_to_string error
+  | Persist_canonical_unavailable error ->
+    "canonical checkpoint unavailable: "
+    ^ Keeper_checkpoint_store_ref_errors.checkpoint_ref_load_error_to_string error
+  | Persist_not_after_base refusal ->
+    "tail is not after its base in the canonical: "
+    ^ Objects.after_base_error_to_string (Objects.After_base_refused refusal)
 
-let persist_exact_snapshot ~session_dir snapshot =
+(* Write the objects of the head [plan] makes under the session lock and
+   return its bytes, when its content is [reference]'s. *)
+let persist_planned ~session_dir ~(reference : Keeper_checkpoint_ref.t) ~plan =
   match
     with_session_lock ~session_dir (fun session_dir ->
-      match plan_for_session ~session_dir ~boundary:Objects.Turn_continues snapshot.checkpoint with
-      | Error error -> Error (Persist_unencodable error)
-      | Ok plan when not (String.equal (plan.content :> string) snapshot.reference.sha256) ->
-        Error
-          (Persist_content_mismatch
-             { reference = snapshot.reference; content = (plan.content :> string) })
+      match plan session_dir with
+      | Error _ as error -> error
+      | Ok (plan : Objects.plan) when not (String.equal (plan.content :> string) reference.sha256) ->
+        Error (Persist_content_mismatch { reference; content = (plan.content :> string) })
       | Ok plan ->
         (match Keeper_checkpoint_object_store.write ~session_dir plan.objects with
          | Error error -> Error (Persist_objects_failed error)
@@ -41,6 +49,26 @@ let persist_exact_snapshot ~session_dir snapshot =
   with
   | Ok result -> result
   | Error detail -> Error (Persist_session_unavailable detail)
+
+let persist_exact_snapshot ~session_dir snapshot =
+  persist_planned ~session_dir ~reference:snapshot.reference ~plan:(fun session_dir ->
+    plan_for_session ~session_dir ~boundary:Objects.Turn_continues snapshot.checkpoint
+    |> Result.map_error (fun error -> Persist_unencodable error))
+
+(* A tail's head is planned after its base in the canonical, as for its
+   retained head. *)
+let persist_exact_tail_snapshot ~session_dir snapshot =
+  persist_planned ~session_dir ~reference:(exact_tail_snapshot_reference snapshot)
+    ~plan:(fun session_dir ->
+      plan_tail_for_session ~session_dir ~boundary:Objects.Turn_continues
+        (exact_tail_snapshot_tail snapshot)
+      |> Result.map_error (function
+        | Tail_canonical_unavailable error -> Persist_canonical_unavailable error
+        | Tail_not_after_base (Objects.After_base_refused refusal) -> Persist_not_after_base refusal
+        | Tail_not_after_base (Objects.After_base_unreadable error) ->
+          Persist_canonical_unavailable
+            (Keeper_checkpoint_store_ref_errors.Ref_read_failed (classify_objects_error error))
+        | Tail_not_after_base (Objects.After_base_unencodable error) -> Persist_unencodable error))
 
 (* A copy of the canonical head and every object it names, laid out as the
    session holds them, so copying the backup over the session directory puts

@@ -50,4 +50,19 @@ describe('Local and external reading', () => {
     view.unmount()
     expect(document.querySelector('[role=dialog]')).toBeNull()
   })
+
+  it('restores focus to the opener and blocks repeated Enter from reopening the reader', () => {
+    const view = open('hwp_read_document', { title: 'Handout', pages: [{ text: 'Notes' }] })
+    const wide = view.getByRole('button', { name: /넓게 보기/ })
+    const held = { key: 'Enter', repeat: true, cancelable: true }
+    fireEvent.click(wide)
+    const close = within(view.getByRole('dialog')).getByRole('button', { name: '닫기' })
+    expect(document.activeElement).toBe(close)
+    expect(fireEvent.keyDown(close, held)).toBe(false)
+    fireEvent.click(close)
+    expect(document.activeElement).toBe(wide)
+    expect(fireEvent.keyDown(wide, held)).toBe(false)
+    expect(fireEvent.keyDown(wide, { ...held, repeat: false })).toBe(true)
+    expect(fireEvent.keyDown(wide, { ...held, isComposing: true })).toBe(true)
+  })
 })

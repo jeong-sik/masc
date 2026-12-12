@@ -555,11 +555,16 @@ let pending_rows ~previous_measurement_bound ~previous (updated : goal) ~revisio
              let event_id = match row with
                | Goal_event_row.Measured { measurement_id; _ } -> measurement_id
                | Phase_changed _ | Proof_reopened _ | Criterion_reviewed _ -> Random_id.hex ~bytes:16 in
-             encode
-               ({ event_id; goal_id = updated.id;
-                  store_revision = revision; recorded_at = now; kind; payload }
-                :: acc)
-               rest)
+             let event = {event_id; goal_id=updated.id; store_revision=revision;
+                          recorded_at=now; kind; payload} in
+             let* () = match kind with
+               | Measured | Criterion_reviewed ->
+                   (match Goal_event_row.commit_evidence event with
+                    | Ok (Measurement_write _ | Other_goal_write) -> Ok ()
+                    | Ok Supporting_row -> Error (Rejected "expected a measurement or review")
+                    | Error detail -> Error (Rejected detail))
+               | Created | Updated | Phase | Edited | Proof_reopened -> Ok () in
+             encode (event :: acc) rest)
   in
   match rows with
   | [] | [_] -> encode [] rows

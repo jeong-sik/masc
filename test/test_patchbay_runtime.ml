@@ -3583,6 +3583,8 @@ let test_goal_work_recovers_without_the_commit_callback () =
          ignore (Result.get_ok (Goal_measurement.record config ~goal_id:goal.id ~criterion_revision:goal.criterion_revision
              ~observed_value:"different transaction" ~evidence:"note:confirmed by operator" ~actor:(Person "planner")))
      | `Rival_review ->
+         let ledger = Goal_store.goal_events_path config in
+         let prefix = read_raw ledger in
          let effects _ () = [Goal_event_row.Criterion_reviewed
            {request_id="other-review";criterion_revision=goal.criterion_revision; verdict=Deferred}] in
          ignore (Result.get_ok (Goal_store.transact_goal config ~goal_id:goal.id ~effects
@@ -3592,7 +3594,23 @@ let test_goal_work_recovers_without_the_commit_callback () =
             interval certificate. Only the real review row can settle it. *)
          let path = Goal_store.goals_path config in
          let fields = read_raw path |> Yojson.Safe.from_string |> Yojson.Safe.Util.to_assoc in
-         write_raw path (Yojson.Safe.to_string (`Assoc (List.remove_assoc "measurement_revision_bound" fields)))
+         write_raw path (Yojson.Safe.to_string (`Assoc (List.remove_assoc "measurement_revision_bound" fields)));
+         let whole = read_raw ledger in
+         let reviewed = String.sub whole (String.length prefix) (String.length whole - String.length prefix)
+             |> Yojson.Safe.from_string in
+         let payload = json_member "payload" reviewed in
+         List.iter (fun (label,invalid) ->
+           let line = replace "payload" invalid reviewed |> Yojson.Safe.to_string in
+           Alcotest.(check bool) "the ledger refuses a malformed review" true
+             (Result.is_error (Goal_event_row.ledger_row_of_line line));
+           write_raw ledger (prefix ^ line ^ "\n");
+           unresolved label)
+           ["a viable review needs a reason", replace "verdict" (`String "viable") payload;
+            "a revision request needs a nonblank reason",
+              (replace "verdict" (`String "needs_revision") payload |> replace "reason" (`String " "));
+            "a deferred review cannot carry a reason", replace "reason" (`String "wait") payload;
+            "a deferred review rejects unexpected fields", replace "other" (`Bool true) payload];
+         write_raw ledger whole
      | `Rival_create ->
          ignore (Result.get_ok (Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "planner")
            ~title:"A different Goal owns this revision" ~measure:Goal_measure_fixture.measure ~procedure:"count" ()))
@@ -3680,14 +3698,34 @@ let test_goal_work_recovers_without_the_commit_callback () =
          let whole = read_raw path in
          write_raw path before;
          recover (); remains_parked ();
-         let malformed = Goal_store.pending_event_to_yojson
-           {event_id="unverified";goal_id=goal.id;store_revision=witness.store_revision;
-            recorded_at=goal.updated_at;kind=Edited;payload=`Assoc []} in
-         write_raw path (before ^ Yojson.Safe.to_string malformed ^ "\n");
-         let resolved, issue = Goal_measurement.resolve_work config [witness] in
-         Alcotest.(check bool) "a bare edit envelope cannot prove a competing write" true
-           (resolved = [] && Option.is_some issue);
-         remains_parked ();
+         let line event_id (kind,payload) =
+           let event : Goal_store.pending_event = {event_id;goal_id=goal.id;store_revision=witness.store_revision;
+                                                  recorded_at=goal.updated_at;kind;payload} in
+           Yojson.Safe.to_string (Goal_store.pending_event_to_yojson event) ^ "\n" in
+         let proves label history =
+           write_raw path (before ^ history);
+           let answers,issue = Goal_measurement.resolve_work config [witness] in
+           Alcotest.(check bool) label true
+             (answers = [witness,Patchbay_causes.Measurement.Aborted] && Option.is_none issue) in
+         let by = Goal_event_row.Person "planner" in
+         let updated = {goal with priority=Goal_store.min_priority} in
+         let edit = Goal_event_row.edited ~by ~previous:goal updated |> Option.get |> line "edit" in
+         let snapshot = Goal_event_row.updated ~by ~store_version:witness.store_revision updated
+             |> line "updated" in
+         let previous = {goal with phase=Goal_phase.Completed} in
+         let archive = Goal_event_row.encode ~previous_measurement_bound:(witness.store_revision - 1)
+             ~previous goal (Proof_reopened {by;previous_completion=`Assoc ["state",`String "unknown"]})
+             |> Result.get_ok |> line "archive" in
+         let reopen = Goal_event_row.phase_changed ~previous goal (Public_action {action=Reopen;by})
+             |> Option.get |> line "reopen" in
+         write_raw path (before ^ line "unverified" (Goal_store.Edited,`Assoc []));
+         unresolved "a bare edit envelope cannot prove a competing write";
+         write_raw path (before ^ edit);
+         unresolved "the priority change requires its full updated Goal";
+         proves "the updated snapshot owns the edit revision" (snapshot ^ edit);
+         write_raw path (before ^ archive);
+         unresolved "an unknown archived proof alone cannot prove a reopen";
+         proves "the actual reopen transition owns the archive revision" (archive ^ reopen);
          write_raw path whole
      | `Torn_ledger ->
          ignore (Result.get_ok (Goal_store.flush_pending_events config));

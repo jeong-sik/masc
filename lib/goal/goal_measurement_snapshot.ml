@@ -137,7 +137,7 @@ let has_pending (state : Goal_document.state) = List.exists is_measured state.pe
 let of_pending (event : Goal_document.pending_event) =
   let* commit = Goal_event_row.commit_evidence event in
   match commit with
-  | Other_goal_write -> Error "expected a measured Goal event"
+  | Supporting_row | Other_goal_write -> Error "expected a measured Goal event"
   | Measurement_write { criterion_revision; observed_value; evidence; by; recorded_at; _ } ->
       Ok { id=event.event_id; goal_id=event.goal_id; criterion_revision; observed_value;
            evidence; actor=Goal_event_row.caller_id by; recorded_at }

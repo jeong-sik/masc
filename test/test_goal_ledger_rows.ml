@@ -186,7 +186,7 @@ let test_each_move_names_its_phases_actor_and_cause () = with_workspace (fun con
   List.iter (fun event ->
     match Goal_event_row.commit_evidence event with
     | Ok Other_goal_write -> ()
-    | Ok (Measurement_write _) -> fail "phase proof was classified as a measurement"
+    | Ok (Supporting_row | Measurement_write _) -> fail "the phase move must own its transaction"
     | Error detail -> fail ("real lifecycle move rejected: " ^ detail)) receipts;
   let request = List.hd receipts in
   let change key value =
@@ -262,6 +262,14 @@ let test_published_criterion_review_adds_one_row () = with_workspace (fun config
      check string "actor id" record.request_id (row |> U.member "actor" |> U.member "id" |> U.to_string)
    | reviewed -> failf "expected one goal_criterion_reviewed row, got %d" (List.length reviewed));
   check bool "the Goal row is unchanged" true (goal config goal_id = before);
+  let effects _ () = [Goal_event_row.Criterion_reviewed
+      {request_id=record.request_id; criterion_revision=before.criterion_revision;
+       verdict=Viable {reason=" "}}] in
+  (match Goal_store.transact_goal ~effects config ~goal_id (fun current -> Ok (current,())) with
+   | Error (Goal_store.Rejected _) -> ()
+   | Error error -> fail (Goal_store.write_error_to_string error)
+   | Ok _ -> fail "an unreadable review reached the outbox");
+  check int "a refused review leaves no pending row" 0 (List.length (pending_events config));
   (match Goal_criterion_review.publish config record with
    | Ok _ -> () | Error error -> fail (Goal_criterion_review.error_to_string error));
   check int "publishing a settled review adds no row" 1
@@ -721,7 +729,17 @@ let test_measurement_owns_the_revision () = with_workspace (fun config ->
    | Error (Goal_store.Rejected _) -> ()
    | Error error -> fail (Goal_store.write_error_to_string error)
    | Ok _ -> fail "another event shared the measurement revision");
-  check string "an ambiguous transaction cannot change the primary" bytes (Fs_compat.load_file path))
+  check string "an ambiguous transaction cannot change the primary" bytes (Fs_compat.load_file path);
+  let effects (current : Goal_store.goal) () =
+    [Goal_event_row.Measured {measurement_id="padded-reference";
+      criterion_revision=current.criterion_revision; observed_value="one";
+      evidence=" note:seen "; by=Person "planner"; recorded_at=current.updated_at; work=None}] in
+  (match Goal_store.transact_goal ~effects config ~goal_id (fun current -> Ok (current,())) with
+   | Error (Goal_store.Rejected _) -> ()
+   | Error error -> fail (Goal_store.write_error_to_string error)
+   | Ok _ -> fail "a measurement unreadable by the snapshot reached the outbox");
+  check string "a malformed measurement leaves the primary unchanged" bytes (Fs_compat.load_file path);
+  check bool "a later snapshot load remains usable" true (Result.is_ok (Goal_measurement.load config)))
 
 let test_pending_measurement_and_ledger_agree () = with_workspace (fun config ->
   let goal_id = create config (Person_client "planner") "One decoded measurement" in

@@ -1080,6 +1080,46 @@ class LocalBuildInstall(unittest.TestCase):
                                          "./bin/masc_exec_ssh_bootstrap.exe",
                                          *[f"./bin/{program}.exe" for program in BROWSER_ADDON_PROGRAMS]])
 
+    def test_dune_local_checks_mounts_on_both_sides_of_a_symlink(self):
+        # A free host lock cannot rule out an active build in the Docker VM.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            build = root / "store" / "build files"
+            build.mkdir(parents=True)
+            (build / ".lock").touch()
+            checkout = root / "checkout"
+            checkout.mkdir()
+            worktree = root / "worktree"
+            worktree.symlink_to(checkout)
+            alias = worktree / "_build"
+            alias.symlink_to(build)
+            source = root / "mounted"
+            source.symlink_to(build.parent)
+            other = root / "store" / "build files-old"
+            other.mkdir()
+            executable(root / "lsof", "123")
+            executable(root / "lockf", "free")
+            docker = root / "docker"
+            docker.write_text('#!/bin/sh\ncase "$1" in\n'
+                              '  ps) echo abc ;;\n  inspect) echo "$MOUNT_SOURCE" ;;\n'
+                              '  *) exit 1 ;;\nesac\n')
+            docker.chmod(0o755)
+            executable(root / "dune", "stub")
+            for directory, mount, expected in (
+                (alias, build, 75), (alias, build.parent, 75),
+                (build, source, 75), (alias, source, 75),
+                (alias, checkout, 75), (alias, other, 0),
+            ):
+                with self.subTest(directory=directory, mount=mount):
+                    env = dict(PATH=f"{root}:{os.environ['PATH']}", HOME=str(root),
+                               DUNE_BUILD_DIR=str(directory), MOUNT_SOURCE=str(mount),
+                               MASC_DUNE_LOCK_HELD="1", MASC_OPAM_READ_LEASE_HELD="1",
+                               MASC_SKIP_DEPS_CHECK="1", MASC_SKIP_OCAML_VERSION_CHECK="1",
+                               MASC_DUNE_LOCK_DIAG="0")
+                    result = subprocess.run(["bash", str(REPO / "scripts/dune-local.sh"), "build"],
+                                            cwd=root, env=env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+
     def test_dune_local_takes_the_install_build_line(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

@@ -226,7 +226,7 @@ _build_lock_probe() {
 # does not see it, so a free host probe says nothing about that build.
 _container_mounts_build_dir() {
   local build_dir="$1"
-  local ids sources src candidate
+  local ids sources src candidate mount physical_build physical_src link_path
   command -v docker >/dev/null 2>&1 || { printf 'unknown\n'; return 0; }
   ids="$(docker ps -q 2>/dev/null)" || { printf 'unknown\n'; return 0; }
   if [[ -z "${ids}" ]]; then
@@ -236,11 +236,28 @@ _container_mounts_build_dir() {
   sources="$(printf '%s\n' "${ids}" \
     | xargs docker inspect -f '{{range .Mounts}}{{.Source}}{{"\n"}}{{end}}' 2>/dev/null)" \
     || { printf 'unknown\n'; return 0; }
+  # Either path can end in a symlink, including _build itself. Keep the
+  # original names too: Docker can report the lexical parent of a link.
+  physical_build="$(realpath -- "${build_dir}" 2>/dev/null)" \
+    || { printf 'unknown\n'; return 0; }
+  link_path="${build_dir%/}"
+  if [[ -L "${link_path}" ]]; then
+    link_path="$(realpath -- "$(dirname "${link_path}")" 2>/dev/null)/${link_path##*/}" \
+      || { printf 'unknown\n'; return 0; }
+  fi
   while IFS= read -r src; do
     [[ -n "${src}" ]] || continue
-    for candidate in "${build_dir}" "$(cd "$(dirname "${build_dir}")" 2>/dev/null && pwd -P)/$(basename "${build_dir}")"; do
-      case "${candidate}/" in "${src%/}"/*) printf 'yes\n'; return 0 ;; esac
-      case "${src%/}/" in "${candidate}"/*) printf 'yes\n'; return 0 ;; esac
+    # Volume sources in the VM may have no path on the host.
+    physical_src="${src}"
+    if [[ -e "${src}" || -L "${src}" ]]; then
+      physical_src="$(realpath -- "${src}" 2>/dev/null)" \
+        || { printf 'unknown\n'; return 0; }
+    fi
+    for candidate in "${build_dir%/}" "${link_path}" "${physical_build%/}"; do
+      for mount in "${src%/}" "${physical_src%/}"; do
+        case "${candidate}/" in "${mount}"/*) printf 'yes\n'; return 0 ;; esac
+        case "${mount}/" in "${candidate}"/*) printf 'yes\n'; return 0 ;; esac
+      done
     done
   done <<<"${sources}"
   printf 'no\n'

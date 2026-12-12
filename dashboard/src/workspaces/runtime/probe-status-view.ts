@@ -3,7 +3,7 @@
  * (GET /api/v1/dashboard/runtime-probe).
  *
  * The server sends a probe row's status as one of a closed set of strings
- * (lib/server/server_dashboard_http_runtime_info.ml). A string outside the
+ * (`Runtime_probe_view.provider_status_to_string`). A string outside the
  * set is shown as itself and said to be unknown, never read as one of them.
  */
 
@@ -15,7 +15,6 @@ const PROBE_STATUSES = [
   'endpoint_not_found',
   'server_error',
   'http_error',
-  'unknown_http_status',
   'network_error',
   'refused',
   'missing_auth',
@@ -53,8 +52,6 @@ export function probeStatusView(raw: string): ProbeStatusView {
       return { label: '제공자 서버 오류', tone: 'failed' }
     case 'http_error':
       return { label: 'HTTP 오류', tone: 'failed' }
-    case 'unknown_http_status':
-      return { label: '응답 코드 모름', tone: 'failed' }
     case 'network_error':
       return { label: '연결 안 됨', tone: 'failed' }
     // The account seal refused the probe's credential before anything was

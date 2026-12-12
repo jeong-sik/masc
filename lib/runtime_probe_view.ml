@@ -1,6 +1,7 @@
 type transport =
   | Http
   | Cli
+[@@deriving enumerate]
 
 let transport_to_string = function
   | Http -> "http"
@@ -20,6 +21,7 @@ type provider_status =
   | Invalid_endpoint
   | Missing_auth
   | Network_error
+[@@deriving enumerate]
 
 let provider_status_to_string = function
   | Reachable -> "reachable"
@@ -67,6 +69,7 @@ type probe_status =
   | Unavailable
   | Unreachable
   | Warming_up
+[@@deriving enumerate]
 
 (* The four states a probe of providers can end in are the shared health words;
    the two a probe that gave nothing can end in are this probe's own. *)
@@ -208,6 +211,7 @@ type refresh_state =
   | Refresh_recent
   | Refresh_served_stale
   | Refresh_warming_up
+[@@deriving enumerate]
 
 let refresh_state_to_string = function
   | Refresh_fresh -> "fresh"

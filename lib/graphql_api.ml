@@ -110,6 +110,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "toolQuality", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperEfficiency", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperCosts", Holds Masc_domain.CanReadState)
+  ; ("Query", "runtimeProbe", Holds Masc_domain.CanReadState)
   ; ("Query", "tasks", Holds Masc_domain.CanReadState)
   ; ("Query", "repositoryPulls", Holds Masc_domain.CanReadState)
   ; ("Query", "tuiPreferences", Holds Masc_domain.CanReadState)
@@ -751,6 +752,11 @@ type live_ctx = {
      refuses a window outside its range. *)
   keeper_costs :
     (window_minutes:int -> (Keeper_cost_view.t, string) result) option;
+  (* The runtime reachability probe the server's probe loop last found, and how
+     a read stands against it. [None] when the entry point did not supply one;
+     a field that reads it then fails instead of answering no runtimes. [force]
+     asks the loop for a new probe and still answers the value it has. *)
+  runtime_probe : (force:bool -> Runtime_probe_view.envelope) option;
   (* Whether the caller may read one Keeper's private records. [None] when the
      entry point did not supply a judge; a field that lists per-Keeper rows
      then fails instead of listing every Keeper's. *)
@@ -1342,7 +1348,7 @@ let project_goal_activity config goal_links_lookup =
       Ok lookup
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
-    ?keeper_costs ?reads_keeper ?board_reader ?authz_state () =
+    ?keeper_costs ?runtime_probe ?reads_keeper ?board_reader ?authz_state () =
   let tasks_cache = ref None in
   let load_tasks () =
     memoize "tasks" tasks_cache (fun () -> load_tasks_uncached config)
@@ -1364,6 +1370,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       caller;
       read_cache_stats;
       keeper_costs;
+      runtime_probe;
       reads_keeper;
       board_reader;
       authz_state;
@@ -11891,6 +11898,192 @@ let keeper_cost_window_typ =
           ~resolve:(fun _ (v : Keeper_cost_view.t) -> v.keepers)
       ]
 
+(* The runtime reachability probe as [Runtime_probe_view] holds it. Only the
+   fields a client reads are listed here; the view carries the rest for the
+   REST body. [force] on the query asks for a new probe and never waits for it. *)
+let runtime_probe_status_name = function
+  | Runtime_probe_view.Healthy -> "OK"
+  | Runtime_probe_view.Idle -> "IDLE"
+  | Runtime_probe_view.Degraded -> "DEGRADED"
+  | Runtime_probe_view.Unavailable -> "UNAVAILABLE"
+  | Runtime_probe_view.Unreachable -> "UNREACHABLE"
+  | Runtime_probe_view.Warming_up -> "WARMING_UP"
+
+let runtime_probe_status_typ =
+  Schema.enum "RuntimeProbeStatus"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (runtime_probe_status_name v) ~value:v)
+         Runtime_probe_view.all_of_probe_status)
+
+let runtime_probe_refresh_state_name = function
+  | Runtime_probe_view.Refresh_fresh -> "FRESH"
+  | Runtime_probe_view.Refresh_recent -> "RECENT"
+  | Runtime_probe_view.Refresh_served_stale -> "SERVED_STALE"
+  | Runtime_probe_view.Refresh_warming_up -> "WARMING_UP"
+
+let runtime_probe_refresh_state_typ =
+  Schema.enum "RuntimeProbeRefreshState"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (runtime_probe_refresh_state_name v) ~value:v)
+         Runtime_probe_view.all_of_refresh_state)
+
+let runtime_probe_transport_name = function
+  | Runtime_probe_view.Http -> "HTTP"
+  | Runtime_probe_view.Cli -> "CLI"
+
+let runtime_probe_transport_typ =
+  Schema.enum "RuntimeProbeTransport"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (runtime_probe_transport_name v) ~value:v)
+         Runtime_probe_view.all_of_transport)
+
+let runtime_provider_probe_status_name = function
+  | Runtime_probe_view.Reachable -> "REACHABLE"
+  | Runtime_probe_view.Auth_failed -> "AUTH_FAILED"
+  | Runtime_probe_view.Endpoint_not_found -> "ENDPOINT_NOT_FOUND"
+  | Runtime_probe_view.Server_error -> "SERVER_ERROR"
+  | Runtime_probe_view.Http_error -> "HTTP_ERROR"
+  | Runtime_probe_view.Skipped_cli -> "SKIPPED_CLI"
+  | Runtime_probe_view.Skipped_native_auth -> "SKIPPED_NATIVE_AUTH"
+  | Runtime_probe_view.Refused -> "REFUSED"
+  | Runtime_probe_view.Invalid_execution_transport ->
+      "INVALID_EXECUTION_TRANSPORT"
+  | Runtime_probe_view.Invalid_endpoint -> "INVALID_ENDPOINT"
+  | Runtime_probe_view.Missing_auth -> "MISSING_AUTH"
+  | Runtime_probe_view.Network_error -> "NETWORK_ERROR"
+
+let runtime_provider_probe_status_typ =
+  Schema.enum "RuntimeProviderProbeStatus"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (runtime_provider_probe_status_name v) ~value:v)
+         Runtime_probe_view.all_of_provider_status)
+
+let runtime_probe_summary_typ =
+  Schema.obj "RuntimeProbeSummary"
+    ~fields:
+      [ Schema.field "runtimes"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Runtime_probe_view.summary) -> s.runtimes)
+      ; Schema.field "probed"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Runtime_probe_view.summary) -> s.probed)
+      ; Schema.field "reachable"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Runtime_probe_view.summary) -> s.reachable)
+      ; Schema.field "failed"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Runtime_probe_view.summary) -> s.failed)
+      ; Schema.field "skipped"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Runtime_probe_view.summary) -> s.skipped)
+      ; Schema.field "defaultRuntimeId" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (s : Runtime_probe_view.summary) ->
+            s.default_runtime_id)
+      ]
+
+let runtime_provider_probe_typ =
+  Schema.obj "RuntimeProviderProbe"
+    ~fields:
+      [ Schema.field "runtimeId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_probe_view.provider) -> p.runtime_id)
+      ; Schema.field "transport"
+          ~typ:(Schema.non_null runtime_probe_transport_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_probe_view.provider) -> p.transport)
+      ; Schema.field "status"
+          ~typ:(Schema.non_null runtime_provider_probe_status_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_probe_view.provider) -> p.status)
+      ; Schema.field "reachable" ~typ:Schema.bool ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_probe_view.provider) ->
+            Runtime_probe_view.provider_reachable p)
+      ; Schema.field "httpStatus" ~typ:Schema.int ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_probe_view.provider) -> p.http_status)
+      ; Schema.field "latencyMs" ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_probe_view.provider) -> p.latency_ms)
+      ; Schema.field "error" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_probe_view.provider) -> p.error)
+      ; Schema.field "checkedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_probe_view.provider) -> p.checked_at)
+      ]
+
+let runtime_probe_findings_typ =
+  Schema.obj "RuntimeProbeFindings"
+    ~fields:
+      [ Schema.field "status"
+          ~typ:(Schema.non_null runtime_probe_status_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_probe_view.probe) -> p.status)
+      ; Schema.field "probeOk"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_probe_view.probe) -> p.probe_ok)
+      ; Schema.field "summary"
+          ~typ:(Schema.non_null runtime_probe_summary_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_probe_view.probe) -> p.summary)
+      ; Schema.field "providers"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null runtime_provider_probe_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_probe_view.probe) -> p.providers)
+      ; Schema.field "errors"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_probe_view.probe) -> p.errors)
+      ; Schema.field "observations"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_probe_view.probe) -> p.observations)
+      ; Schema.field "limitations"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Runtime_probe_view.probe) -> p.limitations)
+      ]
+
+let runtime_probe_typ =
+  Schema.obj "RuntimeProbe"
+    ~fields:
+      [ Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Runtime_probe_view.envelope) -> e.generated_at)
+      ; Schema.field "cacheTtlSec"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Runtime_probe_view.envelope) -> e.cache_ttl_sec)
+      ; Schema.field "cacheAgeSec" ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ (e : Runtime_probe_view.envelope) -> e.cache_age_sec)
+      ; Schema.field "cacheHit"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Runtime_probe_view.envelope) -> e.cache_hit)
+      ; Schema.field "refreshState"
+          ~typ:(Schema.non_null runtime_probe_refresh_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Runtime_probe_view.envelope) -> e.refresh_state)
+      ; Schema.field "probe"
+          ~typ:(Schema.non_null runtime_probe_findings_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Runtime_probe_view.envelope) -> e.probe)
+      ]
+
 (* One Keeper's tool-call log as [Keeper_tool_call_view] reads it. A row's
    result is one enum: the record's execution disposition when it has one, its
    wire outcome otherwise. [inputJson] is the tool's arguments as JSON text:
@@ -15278,6 +15471,19 @@ let schema : ctx Schema.schema =
                | Some read ->
                    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                      (fun () -> read ~window_minutes)))
+    ; Schema.io_field "runtimeProbe"
+        ~typ:(Schema.non_null runtime_probe_typ)
+        ~args:Arg.[ Arg.arg "force" ~typ:Arg.bool ]
+        ~resolve:(fun info () force ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"runtimeProbe"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (match live.runtime_probe with
+               | None -> Error "Runtime probe reader is not configured"
+               | Some read ->
+                   Ok (read ~force:(Option.value force ~default:false))))
     ; Schema.io_field "tasks"
         ~typ:(Schema.non_null tasks_result_typ)
         ~args:Arg.[]
@@ -15481,7 +15687,8 @@ let parse_query_safe query =
   try Graphql_parser.parse query
   with Failure msg -> Error ("Invalid query literal: " ^ msg)
 
-let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?reads_keeper
+let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
+    ?reads_keeper
     ?board_reader ?authz_state ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     response =
   let operation_name = normalize_operation_name operation_name in
@@ -15505,8 +15712,8 @@ let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?reads_keeper
                  | Ok variables ->
                      let ctx =
                        make_live_ctx ~config ~caller ?read_cache_stats
-                         ?keeper_costs ?reads_keeper ?board_reader ?authz_state
-                         ()
+                         ?keeper_costs ?runtime_probe ?reads_keeper ?board_reader
+                         ?authz_state ()
                      in
                      let result =
                        match variables with
@@ -15530,7 +15737,8 @@ let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?reads_keeper
                             body = Yojson.Basic.to_string err_json;
                           }))))
 
-let handle_request ~config ~caller ?read_cache_stats ?keeper_costs ?reads_keeper
+let handle_request ~config ~caller ?read_cache_stats ?keeper_costs
+    ?runtime_probe ?reads_keeper
     ?board_reader ?authz_state body_str :
     response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
@@ -15559,7 +15767,7 @@ let handle_request ~config ~caller ?read_cache_stats ?keeper_costs ?reads_keeper
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
                 handle_query ~config ~caller ?read_cache_stats ?keeper_costs
-                  ?reads_keeper ?board_reader ?authz_state ~allow_mutations:true ?variables_json ?operation_name ~query
+                  ?runtime_probe ?reads_keeper ?board_reader ?authz_state ~allow_mutations:true ?variables_json ?operation_name ~query
                   ())
        | Some _ ->
            {

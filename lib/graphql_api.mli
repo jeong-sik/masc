@@ -183,6 +183,7 @@ val handle_query :
   caller:Auth_gate.authenticated ->
   ?read_cache_stats:(unit -> cache_stats_snapshot) ->
   ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
+  ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?authz_state:Authz_state.t ->
@@ -201,6 +202,10 @@ val handle_query :
     fail closed with a GraphQL error. [keeper_costs] reads the cost window for
     a window in minutes and refuses one outside its range; when it is omitted,
     queries selecting [Query.keeperCosts] fail closed with a GraphQL error.
+    [runtime_probe] reads the runtime reachability probe the server's probe loop
+    last found; [~force:true] asks the loop for a new probe and still answers
+    the value it has. When it is omitted, queries selecting [Query.runtimeProbe]
+    fail closed with a GraphQL error.
     [reads_keeper keeper] says whether the
     caller may read that Keeper's private records. When it is omitted, queries
     selecting [Query.keeperToolApprovals], [Query.keeperIdentityConnections],
@@ -220,6 +225,7 @@ val handle_request :
   caller:Auth_gate.authenticated ->
   ?read_cache_stats:(unit -> cache_stats_snapshot) ->
   ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
+  ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?authz_state:Authz_state.t ->

@@ -625,6 +625,11 @@ let read_keeper_costs ~config ~window_minutes =
     (fun window_minutes ->
       Dashboard_http_keeper_feeds.keeper_costs ~config ~window_minutes)
 
+(* The probe [Query.runtimeProbe] reads: the value behind
+   GET /api/v1/dashboard/runtime-probe. *)
+let read_runtime_probe ~force =
+  Server_dashboard_http_runtime_info.dashboard_runtime_probe_view ~force ()
+
 let graphql_content_type ~prefers_graphql_response =
   if prefers_graphql_response then graphql_response_content_type
   else graphql_json_content_type
@@ -790,6 +795,7 @@ let handle_get_graphql state request reqd =
                ~read_cache_stats:Dashboard_cache.stats_snapshot
                ~keeper_costs:
                  (read_keeper_costs ~config:(Mcp_server.workspace_config state))
+               ~runtime_probe:read_runtime_probe
                ~reads_keeper
                ~board_reader
                ~authz_state
@@ -830,7 +836,8 @@ let handle_post_graphql state request reqd =
     let response =
       Graphql_api.handle_request ~config ~caller
         ~read_cache_stats:Dashboard_cache.stats_snapshot
-        ~keeper_costs:(read_keeper_costs ~config) ~reads_keeper
+        ~keeper_costs:(read_keeper_costs ~config)
+        ~runtime_probe:read_runtime_probe ~reads_keeper
         ~board_reader ~authz_state body_str
     in
     let status =

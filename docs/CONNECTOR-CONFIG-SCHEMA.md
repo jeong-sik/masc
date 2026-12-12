@@ -319,7 +319,7 @@ Slack-specific setup:
 
 1. https://api.slack.com/apps → Create New App → From scratch.
 2. **Socket Mode** → enable → generate App-Level Token with `connections:write` → `xapp-…`.
-3. **OAuth & Permissions** → Bot Token Scopes: `chat:write`, `app_mentions:read`, `im:history`, `im:read`, `reactions:write` → install → `xoxb-…`. `reactions:write` lets `keeper_surface_react` call `reactions.add`; an app installed without it answers `missing_scope` until it is reinstalled.
+3. **OAuth & Permissions** → Bot Token Scopes: `chat:write`, `app_mentions:read`, `im:history`, `im:read`, `reactions:write`, `users:read` → install → `xoxb-…`. `reactions:write` lets `keeper_surface_react` call `reactions.add`; an app installed without it answers `missing_scope` until it is reinstalled. `users:read` lets the gateway call `users.info` to show the Keeper a message author's Slack name and the names behind `<@U…>` mentions in the text; without it the lookup fails and the Keeper sees raw user ids (`Slack_user_directory`).
 4. **Event Subscriptions** → enable → subscribe bot events: `app_mention`, `message.im`, `agent_session_stopped`.
 5. **Interactivity & Shortcuts** → enable. Over Socket Mode no request URL is needed. Feedback button clicks arrive as `interactive` envelopes.
 

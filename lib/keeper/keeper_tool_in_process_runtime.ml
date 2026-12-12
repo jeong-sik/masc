@@ -2007,12 +2007,9 @@ let slack_reaction_channel ~(meta : keeper_meta) ?continuation_channel requested
    only fatal_error and internal_error may leave a call partly applied; a
    failed transport proves nothing either way. *)
 let slack_reaction_disposition = function
-  | Channel_gate_slack_state.Reaction_missing_token -> Tool_result.Proven_pre_effect
-  | Channel_gate_slack_state.Reaction_failed
-      (Slack_rest_client.Rate_limited _ | Slack_rest_client.Rejected _) ->
+  | Slack_rest_client.Rate_limited _ | Slack_rest_client.Rejected _ ->
     Tool_result.Proven_pre_effect
-  | Channel_gate_slack_state.Reaction_failed
-      (Slack_rest_client.Server_error _ | Slack_rest_client.Transport _) ->
+  | Slack_rest_client.Server_error _ | Slack_rest_client.Transport _ ->
     Tool_result.Effect_outcome_unknown
 ;;
 
@@ -2081,25 +2078,35 @@ let replay_connector_reaction_with_outcome
     (match slack_reaction_channel ~meta ?continuation_channel (Some channel_id) with
      | Error selection_error -> channel_selection_refusal selection_error
      | Ok (_ : string) ->
-       (match
-          Channel_gate_slack_state.add_reaction
-            ?clock:(Eio_context.get_clock_opt ())
-            ~channel_id
-            ~timestamp:message_ts
-            ~name:emoji
-            ()
-        with
-        | Ok (Slack_rest_client.Reaction_added | Slack_rest_client.Reaction_already_present)
-          ->
-          Keeper_tool_execution.success (Keeper_surface_reaction.result_json reaction)
-        | Error reaction_error ->
-          let detail =
-            Format.asprintf "%a" Channel_gate_slack_state.pp_reaction_error reaction_error
-          in
+       (match slack_token_opt () with
+        | None ->
           fail
             ~class_:Tool_result.Runtime_failure
-            ~effect_disposition:(slack_reaction_disposition reaction_error)
-            ("slack reaction failed: " ^ detail)))
+            ~effect_disposition:Tool_result.Proven_pre_effect
+            "slack reaction failed: no Slack bot token: SLACK_BOT_TOKEN is unset or \
+             empty, or the Slack connector is disabled"
+        | Some token ->
+          (match
+             Slack_rest_client.add_reaction
+               ?clock:(Eio_context.get_clock_opt ())
+               ~token
+               ~channel_id
+               ~timestamp:message_ts
+               ~name:emoji
+               ()
+           with
+           | Ok
+               (Slack_rest_client.Reaction_added
+               | Slack_rest_client.Reaction_already_present) ->
+             Keeper_tool_execution.success (Keeper_surface_reaction.result_json reaction)
+           | Error reaction_error ->
+             let detail =
+               Format.asprintf "%a" Slack_rest_client.pp_add_reaction_error reaction_error
+             in
+             fail
+               ~class_:Tool_result.Runtime_failure
+               ~effect_disposition:(slack_reaction_disposition reaction_error)
+               ("slack reaction failed: " ^ detail))))
 ;;
 
 let handle_surface_react_with_outcome

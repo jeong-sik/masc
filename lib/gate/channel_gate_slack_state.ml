@@ -76,8 +76,9 @@ let gateway_connected = function
   | Slack_gateway_state.Connected -> true
   | Disconnected | Awaiting_hello | Reconnect_pending _ | Failed _ -> false
 
-(* Outbound REST uses the bot token (xoxb-...). The app token (xapp-...) is read
-   only by {!Slack_socket_client} for apps.connections.open. Both resolve
+(* Outbound REST callers read the bot token (xoxb-...) themselves and pass it to
+   {!Slack_rest_client}. The app token (xapp-...) is read only by
+   {!Slack_socket_client} for apps.connections.open. Both resolve
    through the config boundary ({!Env_config_slack}) so the token env names
    ([SLACK_BOT_TOKEN] / [SLACK_APP_TOKEN]) are defined in exactly one place and
    cannot drift between this state module and the gateway. *)
@@ -87,7 +88,7 @@ let app_token_opt = Env_config_slack.app_token_opt
 (* Why the connector cannot do its job, as a closed sum. Slack needs both
    credentials and they fail differently: without SLACK_APP_TOKEN the Socket
    Mode gateway never starts, and without SLACK_BOT_TOKEN it starts and
-   receives but every reply fails ([send_message] returns [Missing_token]).
+   receives but every reply fails for want of a bot token.
    A connector that cannot answer is not available, so both are part of the
    verdict. [Connector_unavailable] carries the config boundary's own
    operator-facing reason (disabled, or an invalid [slack] section); the
@@ -427,56 +428,3 @@ let connected () =
      loop publishes the typed connection state. Same definition [status_json]
      reports — see [gateway_connected]. *)
   gateway_connected (Slack_socket_client.connection_state ())
-
-(* ---- Outbound REST (delegates to Slack_rest_client with the bot token) ---- *)
-
-type send_error =
-  | Missing_token
-  | Rest_error of Slack_rest_client.error
-
-let pp_send_error fmt = function
-  | Missing_token ->
-    Format.fprintf fmt "SLACK_BOT_TOKEN is unset or empty"
-  | Rest_error e ->
-    Format.fprintf fmt "slack rest error: %a" Slack_rest_client.pp_error e
-
-let send_message ?clock ?timeout_sec ~channel_id ~content ?reply_to_message_id ()
-    =
-  match bot_token_opt () with
-  | None -> Error Missing_token
-  | Some token ->
-    (match
-       Slack_rest_client.send_message ?clock ?timeout_sec ~token ~channel_id
-         ~text:content ?thread_ts:reply_to_message_id ()
-     with
-     | Ok ts -> Ok ts
-     | Error e -> Error (Rest_error e))
-
-let edit_message ?clock ?timeout_sec ~channel_id ~message_id ~content () =
-  match bot_token_opt () with
-  | None -> Error Missing_token
-  | Some token ->
-    (match
-       Slack_rest_client.edit_message ?clock ?timeout_sec ~token ~channel_id
-         ~ts:message_id ~text:content ()
-     with
-     | Ok () -> Ok ()
-     | Error e -> Error (Rest_error e))
-
-type reaction_error =
-  | Reaction_missing_token
-  | Reaction_failed of Slack_rest_client.add_reaction_error
-
-let pp_reaction_error fmt = function
-  | Reaction_missing_token ->
-    Format.fprintf fmt
-      "no Slack bot token: SLACK_BOT_TOKEN is unset or empty, or the Slack \
-       connector is disabled"
-  | Reaction_failed error -> Slack_rest_client.pp_add_reaction_error fmt error
-
-let add_reaction ?clock ~channel_id ~timestamp ~name () =
-  match bot_token_opt () with
-  | None -> Error Reaction_missing_token
-  | Some token ->
-    Slack_rest_client.add_reaction ?clock ~token ~channel_id ~timestamp ~name ()
-    |> Result.map_error (fun error -> Reaction_failed error)

@@ -32,7 +32,7 @@ OCaml via `ExtrOcamlBasic`.
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 15 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 42 |
 | `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml` | 13 |
-| `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 84 |
+| `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 103 |
 | `turn_phase` | `proofs/turn_phase/TurnPhaseLaws.v` | `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` | 15 |
 | `chat_operation_reducer` | `proofs/chat_operation_reducer/ChatOperationReducerLaws.v` | `lib/keeper_chat_operations/keeper_chat_operation_reducer_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` | 17 |
 | `keeper_heartbeat` | `proofs/keeper_heartbeat/KeeperHeartbeatLaws.v` | `lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}` | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 19 |
@@ -109,6 +109,27 @@ identities, stable roles and a distinct set of occurrences in any retained
 input. It models a sealed reset and its installation together, with a
 separate interrupted outcome. The effect protocol proves which operations
 can reach installation.
+
+### Original turn content
+
+`Origin.first_named_as_written` groups message occurrences by the
+line on which they were exposed. A rewrite changes a payload only
+below the last published boundary. If a later announcement includes
+modified bytes, a strictly earlier line includes that occurrence
+before any rewrite. Replay can retain or reorder the earlier content.
+A partial publication uses the actual prefix it named. Closing the
+rest while compacting a bundle does not change which prefix is eligible.
+
+This property starts at the first tracked occurrence. A log that
+starts over an existing checkpoint has an external baseline. A reset
+that records loss without readable content is a gap. The byte theorem
+does not reconstruct those bytes or carry them across replacement
+files. The separate occurrence ledger accounts for that boundary.
+
+The `Cases` witnesses cover interrupted resets, admission with held
+messages, process startup, replacement while a turn runs and retries
+of a stop with the same after-mark. They also exhibit the missing
+occurrence in each earlier rule that used the wrong count.
 
 ### Curator narrowing
 

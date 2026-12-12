@@ -1299,3 +1299,287 @@ Proof.
   destruct log as [|[t|]],gap; cbn; split;
     try discriminate; try (intros [x H]; intuition discriminate); try (intro; exists t; auto).
 Qed.
+
+(** Track the provenance of bytes across any number of rewrite-only
+    purges and replays. Each pair names an occurrence. The bit marks
+    payload that may differ from its first version. A log row is a
+    group of pairs. Newer rows are at the front. *)
+Module Origin.
+Definition atom := (nat * bool)%type.
+Definition earlier (rows : list (list atom)) key :=
+  exists row, In row rows /\ In (key,false) row.
+Definition safe rows (a : atom) := snd a = false \/ earlier rows (fst a).
+Definition known rows (a : atom) := earlier rows (fst a).
+Definition valid rows :=
+  forall newer row older, rows = newer ++ row :: older ->
+  forall key, In (key,true) row -> earlier older key.
+
+(** [before] ends at the most recent unit boundary. [pending] includes
+    both closed data owed to a future unit and the open tail. *)
+Inductive history : list (list atom) -> list atom -> list atom -> Prop :=
+| Empty : history [] [] []
+| Message rows before pending x :
+    history rows before pending ->
+    history rows before (pending ++ [(x,false)])
+| Expose rows before pending n :
+    history rows before pending ->
+    history (firstn n pending :: rows) (before ++ firstn n pending) (skipn n pending)
+| Purge rows before pending i :
+    history rows before pending ->
+    i < rewrite_below (length (before ++ pending)) 0 (Some (length before)) ->
+    history rows
+      (firstn i before ++
+        map (fun a => (fst a,true)) (firstn 1 (skipn i before)) ++
+        skipn (S i) before) pending
+| Replay rows before pending keep later :
+    history rows before pending ->
+    incl keep before -> incl later (before ++ pending) ->
+    history rows keep later.
+
+Lemma earlier_more rows row key : earlier rows key -> earlier (row :: rows) key.
+Proof.
+  intros [r [I A]]. exists r. cbn. auto.
+Qed.
+
+Lemma exposed rows row a :
+  In a row -> safe rows a -> known (row :: rows) a.
+Proof.
+  destruct a as [key modified]. unfold safe,known. cbn.
+  intros I [H|H]; [subst; exists row; cbn; auto|now apply earlier_more].
+Qed.
+
+Lemma rows_valid rows row :
+  valid rows -> Forall (safe rows) row -> valid (row :: rows).
+Proof.
+  intros V F [|r newer] x older E key I; cbn in E; inversion E; subst.
+  - apply Forall_forall with (x:=(key,true)) in F; auto.
+    unfold safe in F. cbn in F. intuition discriminate.
+  - eapply V; eauto.
+Qed.
+
+Lemma parts {A} (xs : list A) n y :
+  In y (firstn n xs) \/ In y (skipn n xs) -> In y xs.
+Proof.
+  intro H. apply in_app_iff in H. now rewrite firstn_skipn in H.
+Qed.
+
+Theorem prefix_only {A : Type} (before pending : list A) i :
+  i < rewrite_below (length (before ++ pending)) 0 (Some (length before)) ->
+  i < length before /\
+  firstn i (before ++ pending) = firstn i before /\
+  skipn (S i) (before ++ pending) = skipn (S i) before ++ pending.
+Proof.
+  intro I. pose proof (no_rewrite_past_point (length (before ++ pending)) (length before)).
+  split; [lia|]. rewrite firstn_app, skipn_app.
+  replace (i - length before) with 0 by lia.
+  replace (S i - length before) with 0 by lia.
+  cbn. now rewrite app_nil_r.
+Qed.
+
+Theorem origins rows before pending :
+  history rows before pending ->
+  valid rows /\ Forall (known rows) before /\ Forall (safe rows) pending.
+Proof.
+  induction 1 as [|r b p x H [V [B P]]|r b p n H [V [B P]]
+                 |r b p i H [V [B P]] I|r b p keep later H [V [B P]] K L].
+  - split; [intros newer row older E; destruct newer; discriminate|auto].
+  - split; auto. split; [exact B|]. apply Forall_app. split; auto.
+    constructor; [now left|constructor].
+  - assert (F : Forall (safe r) (firstn n p)).
+    { rewrite Forall_forall in *. intros y Y. apply P. apply (parts p n). auto. }
+    split; [now apply rows_valid|]. split.
+    + apply Forall_app. split; rewrite Forall_forall in *.
+      * intros y Y. apply earlier_more. now apply B.
+      * intros y Y. apply exposed; auto.
+    + rewrite Forall_forall in *. intros y Y.
+      assert (X : In y p) by (apply (parts p n); auto).
+      destruct (P _ X) as [S|A]; [now left|right; now apply earlier_more].
+  - split; auto. split; [|exact P]. rewrite Forall_forall in *.
+    intros y Y. apply in_app_iff in Y. destruct Y as [A|Y].
+    + apply B. apply (parts b i); auto.
+    + apply in_app_iff in Y. destruct Y as [M|T].
+      * apply in_map_iff in M. destruct M as [z [<- J]].
+        apply (B z). apply (parts b i). right. apply (parts (skipn i b) 1). auto.
+      * apply B. apply (parts b (S i)); auto.
+  - split; auto. rewrite !Forall_forall in *. split.
+    + intros x I. apply B. now apply K.
+    + intros x I. apply L in I. apply in_app_iff in I. destruct I; [right; apply B|apply P]; auto.
+Qed.
+
+Theorem first_named_as_written rows before pending newer row older x :
+  history rows before pending ->
+  rows = newer ++ row :: older ->
+  In (x,true) row ->
+  exists prior, In prior older /\ In (x,false) prior.
+Proof.
+  intros H E I. exact ((proj1 (origins H)) _ _ _ E _ I).
+Qed.
+
+Theorem purge_requires_original rows before pending i a :
+  history rows before pending ->
+  i < rewrite_below (length (before ++ pending)) 0 (Some (length before)) ->
+  nth_error (before ++ pending) i = Some a ->
+  earlier rows (fst a).
+Proof.
+  intros H L E. apply prefix_only in L.
+  rewrite nth_error_app1 in E by tauto.
+  destruct (origins H) as [_ [B _]]. rewrite Forall_forall in B.
+  apply B. now apply nth_error_In in E.
+Qed.
+
+Theorem retained_replay_can_be_rewritten :
+  history [[(1,true)];[(1,false)]] [(1,true)] [].
+Proof.
+  assert (A : history [] [] [(1,false)]) by (apply (Message 1 Empty)).
+  pose proof (Expose 1 A) as B. cbn in B.
+  assert (C : history [[(1,false)]] [(1,true)] []).
+  { change (history [[(1,false)]]
+      (firstn 0 [(1,false)] ++ map (fun a => (fst a,true)) (firstn 1 (skipn 0 [(1,false)]))
+        ++ skipn 1 [(1,false)]) []).
+    apply Purge; [exact B|cbn; auto]. }
+  assert (D : history [[(1,false)]] [] [(1,true)]).
+  { eapply Replay; [exact C|apply incl_nil_l|apply incl_appl; apply incl_refl]. }
+  exact (Expose 1 D).
+Qed.
+
+Theorem no_first_rewrite x :
+  ~ valid [[(x,true)]].
+Proof.
+  intro V. destruct (V [] _ [] eq_refl x (or_introl eq_refl)) as [r [I _]].
+  exact I.
+Qed.
+
+(** The two old purge limits used respectively the closed count
+    and the full head count, instead of the boundary in the log. *)
+Theorem purge_above_mark :
+  let boundary := 1 in let closed_count := 2 in
+  boundary < closed_count /\ rewrite_below 2 0 (Some boundary) <= boundary /\
+  ~ valid [[(2,true)];[(1,false)]].
+Proof.
+  cbn. repeat split; try lia.
+  intro V. destruct (V [] [(2,true)] [[(1,false)]] eq_refl 2 (or_introl eq_refl))
+    as [r [[<-|[]] I]]. cbn in I. intuition congruence.
+Qed.
+
+Theorem purge_open :
+  let boundary := 0 in let total_count := 1 in
+  boundary < total_count /\ rewrite_below 1 0 (Some boundary) = 0 /\
+  ~ valid [[(3,true)]].
+Proof. cbn. repeat split; auto using no_first_rewrite. Qed.
+End Origin.
+
+(** Concrete positive and negative controls for earlier turn-log
+    behaviors. The good outcomes use the same operations as the
+    universal theorems above. *)
+Module Cases.
+Import Ledger.
+Definition no (_ : nat) := false.
+Definition open_one := add blank 7.
+Definition one := save open_one.
+Definition failed_clear := apply_reset no one (Not_applied 0).
+Definition lost_reset := apply_reset no one (Cleared false 0).
+
+Lemma can_open : reachable no no open_one.
+Proof.
+  eapply Step; [apply Init|apply Introduce; cbn; auto].
+Qed.
+
+Lemma can_save : reachable no no one.
+Proof. eapply Step; [apply can_open|apply Save]. Qed.
+
+Lemma can_fail_clear : reachable no no failed_clear.
+Proof. eapply Step; [apply can_save|apply Reset_installed]. Qed.
+
+Theorem held_owned :
+  live open_one = [7] /\ closed open_one = [] /\
+  lines (name (save open_one)) = [7] /\
+  split_at false 0 (length (closed open_one)) (length (closed one)) <= 0.
+Proof. cbn. repeat split; lia. Qed.
+
+Theorem reset_closes_open :
+  live open_one = [7] /\
+  valid [Recorded 2; Prepared 1 (Shrink 2); Closed_open; Prepared 0 (Shrink 1)] (Install 1) /\
+  lines (apply_reset no (save open_one) (Cleared false 0)) = [7].
+Proof.
+  split; [reflexivity|]. split; [|reflexivity].
+  apply Appended_change.
+  exact (@New_plan nat nat [Closed_open; Prepared 0 (Shrink 1)] 1 (Shrink 2)
+        (@Saved nat nat [Prepared 0 (Shrink 1)] 0 1 (@Planned nat nat 0 (Shrink 1)))).
+Qed.
+
+Theorem process_start_closed_open :
+  live open_one = [7] /\ live (save open_one) = [] /\
+  lines (name (save open_one)) = [7] /\
+  @schedule nat nat nat nat (fun n => n) 9 10 (Written (Some 2)) false Process_start =
+    [Close 2 10].
+Proof. repeat split. Qed.
+
+Theorem store_start_during_turn :
+  let old := Written (Some 2) in
+  let after_loss := @Empty nat in
+  @schedule nat nat nat nat (fun n => n) 9 10 old false (Finish (Some 2) 1) = [Close 2 1] /\
+  (if empty_file after_loss then [Start] else []) = [Start] /\
+  @schedule nat nat nat nat (fun n => n) 9 10 (Written None) false (Finish (Some 2) 1) = [].
+Proof. repeat split. Qed.
+
+Theorem second_name :
+  reachable no no (name failed_clear) /\
+  lines failed_clear = [7] /\ due failed_clear = [7] /\
+  lines (name failed_clear) = [7;7] /\ replays failed_clear = [7].
+Proof.
+  split; [eapply Step; [apply can_fail_clear|apply Named]|repeat split].
+Qed.
+
+Theorem covered_rests :
+  let in_turn := save (add failed_clear 8) in
+  reachable no no in_turn /\
+  length (prefix in_turn) = 0 /\ length (closed one) = 1 /\
+  lines in_turn = [7] /\ length (closed in_turn) = 2 /\
+  lines (name in_turn) = [7;7;8] /\ length (prefix (name in_turn)) = 2.
+Proof.
+  split; [|repeat split].
+  assert (R : reachable no no (add failed_clear 8)).
+  { eapply Step; [apply can_fail_clear|apply Introduce; cbn; intuition congruence]. }
+  eapply Step; [exact R|apply Save].
+Qed.
+
+(** Negative controls name the lost occurrence in the earlier rule,
+    followed by the result under the checked transition. *)
+Theorem no_close_before_reset :
+  let without_seal := lines open_one ++ due open_one in
+  let after := apply_reset no (save open_one) (Cleared false 0) in
+  In 7 (live open_one) /\ ~ In 7 without_seal /\
+  In 7 (lines after) /\ head after = [] /\
+  prepare_change false 0 (Shrink 1) = Seal 0 1.
+Proof. cbn. intuition. Qed.
+
+Theorem remove_session_no_line :
+  In 7 (live open_one) /\ ~ In 7 (record open_one) /\
+  head (remove open_one) = [] /\ In 7 (record (remove open_one)) /\
+  prepare_change false 0 (Remove 1) = Write_line 0 1.
+Proof. cbn. intuition. Qed.
+
+Theorem stop_line_deduped :
+  let stopped := remove open_one in
+  let later := save (add stopped 8) in
+  length (prefix stopped) = length (prefix (remove later)) /\
+  ~ In 8 (record later) /\ In 8 (due later) /\
+  In 8 (record (remove later)) /\ gaps (remove later) = [7;8].
+Proof. cbn. intuition congruence. Qed.
+
+Theorem withdrawn_by_count :
+  let regrown := save (add lost_reset 8) in
+  length (closed regrown) = length (closed one) /\
+  ~ In 8 (skipn (length (closed one)) (closed regrown)) /\
+  lines (name regrown) = [7;8] /\ replays regrown = [].
+Proof. cbn. intuition. Qed.
+
+Theorem own_after_reset :
+  let before := length (closed one) in
+  let start := length (prefix failed_clear) in
+  let last := length (closed failed_clear) in
+  start < before /\ start < last /\
+  nth_error (closed failed_clear) start = Some 7 /\
+  start < split_at true start before last.
+Proof. cbn. intuition. Qed.
+End Cases.

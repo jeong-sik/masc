@@ -4572,15 +4572,18 @@ let kimi_turn_end_poll_s = 0.05
 
 let read_kimi_prompt_until_it_ends ~clock mark =
   let deadline = Eio.Time.now clock +. kimi_turn_end_wait_s in
-  let rec read () =
-    match Runtime_kimi_session_log.read_prompt mark with
-    | Ok ({ Runtime_kimi_session_log.turn_end = None; _ }, _)
-      when Eio.Time.now clock < deadline ->
+  let rec read mark counted =
+    let* record, next = Runtime_kimi_session_log.read_prompt mark in
+    let compactions = counted + record.compactions in
+    match record.turn_end with
+    | None when Eio.Time.now clock < deadline ->
       Eio.Time.sleep clock kimi_turn_end_poll_s;
-      read ()
-    | (Ok _ | Error _) as read_result -> read_result
+      (* Read only what was appended. The session's committed offset
+         still advances only when the caller accepts the result. *)
+      read next compactions
+    | Some _ | None -> Ok ({ record with compactions }, next)
   in
-  read ()
+  read mark 0
 ;;
 
 let prompt

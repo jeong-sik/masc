@@ -415,8 +415,16 @@ let test_reads_how_the_prompt_ended () =
       (read_turn_end first);
     append_file path {|{"type":"turn.ended","agentId":"main","turnId":1,"reason":"cancel|};
     check string "an ending still being written is no ending" "none" (read_turn_end first);
+    let partial = next_of first in
+    let separate =
+      match Log.mark_next_prompt partial with
+      | Ok m -> m
+      | Error err -> fail (Log.error_to_string err)
+    in
     append_file path "led\",\"time\":1}\n";
     check string "a cancelled prompt" "cancelled" (read_turn_end first);
+    check string "continue the pending record" "cancelled" (read_turn_end partial);
+    check string "the next prompt has no ending yet" "none" (read_turn_end separate);
     let second = next_of first in
     append_file path (text_of [ prompt_record; completed_record ]);
     check string "the next prompt reads only its own ending" "completed" (read_turn_end second);

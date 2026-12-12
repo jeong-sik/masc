@@ -194,6 +194,7 @@ type mark =
   ; inode : int
   ; offset : int
   ; prompt_offset : int
+  ; awaiting_end : bool
   }
 
 let mark root ~session_id =
@@ -202,7 +203,10 @@ let mark root ~session_id =
     let* () = check_protocol path ic in
     let stats = Unix.fstat (Unix.descr_of_in_channel ic) in
     let offset = stats.Unix.st_size in
-    Ok { path; device = stats.Unix.st_dev; inode = stats.Unix.st_ino; offset; prompt_offset = offset })
+    Ok
+      { path; device = stats.Unix.st_dev; inode = stats.Unix.st_ino
+      ; offset; prompt_offset = offset; awaiting_end = false
+      })
 ;;
 
 (* ── What the prompt added ────────────────────────────────────────────────── *)
@@ -220,7 +224,7 @@ let with_marked_record { path; device; inode; prompt_offset; _ } read =
 (* A failed prompt can leave uncounted compactions behind. Its ending,
    however, never belongs to the next call. *)
 let mark_next_prompt m =
-  with_marked_record m (fun _ prompt_offset -> Ok { m with prompt_offset })
+  with_marked_record m (fun _ prompt_offset -> Ok { m with prompt_offset; awaiting_end = false })
 ;;
 
 (* Returns the file offset of the first byte read and the bytes up to the end
@@ -350,11 +354,11 @@ let decode_record ~byte_offset line =
 
 (* The next count starts after the last newline read, so a record the host
    was still writing is read once it ends. *)
-let next_mark m ~start slice =
+let next_mark m ~start ~awaiting_end slice =
   match String.rindex_opt slice '\n' with
   | Some newline ->
     let offset = max m.offset (start + newline + 1) in
-    { m with offset; prompt_offset = max m.prompt_offset offset }
+    { m with offset; prompt_offset = max m.prompt_offset offset; awaiting_end }
   | None -> m
 ;;
 
@@ -365,7 +369,7 @@ type prompt_record =
 
 let read_prompt m =
   let* start, slice = read_slice m in
-  let* _, record =
+  let* awaiting_end, record =
     List.fold_left
       (fun acc (byte_offset, line) ->
          let* (started, record) as state = acc in
@@ -387,10 +391,10 @@ let read_prompt m =
               input too, and counting both costs one more whole World State. *)
            | Compaction_began | Compaction_applied ->
              Ok (started, { record with compactions = record.compactions + 1 })
-           | Turn_ended turn_end when started -> Ok (started, { record with turn_end = Some turn_end })
+           | Turn_ended turn_end when started -> Ok (false, { record with turn_end = Some turn_end })
            | Turn_ended _ | Other_event -> Ok state))
-      (Ok (false, { compactions = 0; turn_end = None }))
+      (Ok (m.awaiting_end, { compactions = 0; turn_end = None }))
       (complete_lines ~start ~offset:m.offset slice)
   in
-  Ok (record, next_mark m ~start slice)
+  Ok (record, next_mark m ~start ~awaiting_end slice)
 ;;

@@ -126,7 +126,8 @@ type prompt_record =
 
 (** [read_prompt mark] reads the records written after [mark] and returns
     what they say about the prompt, with the mark the next read starts from:
-    the end of the last whole record read. A different opened file returns
+    the end of the last whole record read. A prompt still waiting for its
+    ending continues across reads from that mark. A different opened file returns
     {!Record_replaced}. Only records ending in a newline
     count: a record the host is still writing is left out and read from the
     next mark. A record that was half written at [mark] belongs to earlier

@@ -1,0 +1,151 @@
+// Only the responses used by the schedule screen. This ledger records edits
+// in memory. It has no clock that runs jobs or predicts future occurrences.
+import { readInstantMs } from '../../src/lib/format-time'
+import { isRecord, asNonEmptyString } from '../../src/workspaces/work/types'
+
+const examples = [
+  ['review', '오늘의 작업 요약', 9, 0],
+  ['release', '릴리스 체크리스트 점검', 11, 30],
+  ['review', '문서 변경 사항 검토', 15, 0],
+  ['planner', '다음 작업 계획', 16, 0],
+  ['review', '지난 주간 보고서', 17, 30],
+] as const
+
+const clock = (h: number, m: number) => [h, m].map(n => String(n).padStart(2, '0')).join(':')
+
+function initialRows(): Entry[] {
+  const now = new Date()
+  return examples.map<Entry>(([keeper, title, hour, minute], index) => {
+    const cancelled = index === examples.length - 1
+    const at = new Date(now)
+    at.setDate(at.getDate() + (cancelled ? -1 : 1))
+    at.setHours(hour, minute, 0, 0)
+    return {
+      schedule_id: 'example-' + index,
+      schedule_instance_id: 'initial-' + index,
+      status: cancelled ? 'cancelled' : 'scheduled',
+      payload_summary: title,
+      payload_keeper_name: keeper,
+      payload_target: 'keeper:' + keeper,
+      payload: { kind: 'masc.keeper_wake', body: { keeper_name: keeper, title, message: '완료한 사항과 확인이 필요한 항목을 정리해 주세요.' } },
+      due_at_iso: at.toISOString(),
+      next_due_at_iso: cancelled ? null : at.toISOString(),
+      recurrence_summary: '매일 ' + clock(hour, minute),
+      recurrence: { kind: 'daily', hour, minute, second: 0, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+    }
+  })
+}
+
+type Entry = {
+  schedule_id: string
+  schedule_instance_id: string
+  status: 'scheduled' | 'cancelled'
+  cancelled_at_iso?: string
+  cancellation?: { reason: string }
+  payload_summary: string
+  payload_keeper_name: string
+  payload_target: string
+  payload: { kind: string; body: Record<string, unknown> }
+  due_at_iso: string | null
+  next_due_at_iso: string | null
+  recurrence_summary: string
+  recurrence: Record<string, unknown>
+}
+
+const initial = initialRows()
+
+export function hasInitialSchedule(id: string | undefined, instance: string | undefined): boolean {
+  return initial.some(row => row.schedule_id === id && row.schedule_instance_id === instance)
+}
+
+function scheduleOrder(a: Entry, b: Entry): number {
+  if (a.status !== b.status) return a.status === 'scheduled' ? -1 : 1
+  const left = readInstantMs(a.due_at_iso) ?? Infinity
+  const right = readInstantMs(b.due_at_iso) ?? Infinity
+  if (left !== right) return left - right
+  return a.schedule_id < b.schedule_id ? -1 : a.schedule_id > b.schedule_id ? 1 : 0
+}
+
+function timing(args: Record<string, unknown>) {
+  const kind = args.recurrence_kind
+  const timezone = args.recurrence_timezone
+  const next_due_at_iso = asNonEmptyString(args.due_at_iso)
+  switch (kind) {
+    case 'daily': {
+      const hour = Number(args.recurrence_hour)
+      const minute = Number(args.recurrence_minute)
+      return { next_due_at_iso, recurrence_summary: '매일 ' + clock(hour, minute),
+        recurrence: { kind, timezone, hour, minute, second: args.recurrence_second } }
+    }
+    case 'cron':
+      return { next_due_at_iso, recurrence_summary: String(args.recurrence_cron),
+        recurrence: { kind, timezone, expression: args.recurrence_cron } }
+    case 'interval':
+      return { next_due_at_iso, recurrence_summary: String(args.recurrence_interval_sec) + '초마다',
+        recurrence: { kind, interval_sec: args.recurrence_interval_sec } }
+    case 'one_shot':
+      return { next_due_at_iso, recurrence_summary: '한 번', recurrence: { kind } }
+    default: return null
+  }
+}
+
+export function scheduleLedger() {
+  const rows = initial.map(row => ({ ...row }))
+  let sequence = 0
+
+  function read(query: URLSearchParams) {
+    const id = query.get('schedule_id')
+    if (id !== null) {
+      const request = rows.find(row => row.schedule_id === id)
+      return Response.json(request
+        ? { status: 'found', schedule_id: id, request, wakes: [] }
+        : { status: 'not_found', schedule_id: id })
+    }
+    const target = query.get('payload_target')
+    const scoped = rows.filter(row => !target || row.payload_target === target)
+    const active = scoped.filter(row => row.status === 'scheduled')
+    const requests = (query.get('active_only') === 'true' ? active : scoped).sort(scheduleOrder)
+    return Response.json({
+      status: 'ok', requests, request_count: requests.length, truncated: false,
+      keeper_targets: [...new Set(rows.map(row => row.payload_keeper_name))],
+      fsm: { active_count: active.length }, counts: { due: 0 }, wake_counts: { succeeded: 0, failed: 0 },
+    })
+  }
+
+  function write(op: 'create' | 'update' | 'cancel', args: unknown) {
+    const invalid = () => Response.json({ error: '예약 입력을 확인하세요.' }, { status: 400 })
+    if (!isRecord(args)) return invalid()
+    const row = op === 'create' ? undefined : rows.find(item => item.schedule_id === args.schedule_id)
+    if (op !== 'create' && (!row || row.status !== 'scheduled' || row.schedule_instance_id !== args.expected_schedule_instance_id)) {
+      return Response.json({ error: '대상이 바뀌었습니다. 예약을 다시 확인하세요.' }, { status: 409 })
+    }
+    if (op === 'cancel' && row) {
+      const reason = asNonEmptyString(args.reason)
+      if (!reason) return invalid()
+      row.status = 'cancelled'
+      row.cancelled_at_iso = new Date().toISOString()
+      row.cancellation = { reason }
+      row.next_due_at_iso = null
+      return Response.json({ ok: true, data: {} })
+    }
+    const keeper = asNonEmptyString(args.keeper_name)
+    const message = asNonEmptyString(args.message)
+    const title = asNonEmptyString(args.title)
+    const rule = row && args.recurrence_kind === undefined ? row : timing(args)
+    if (!keeper || !message || !rule) return invalid()
+    const schedule_instance_id = 'edit-' + ++sequence
+    const schedule_id = row?.schedule_id ?? 'created-' + sequence
+    const saved: Entry = {
+      schedule_id, schedule_instance_id, status: 'scheduled',
+      payload_summary: title ?? message, payload_keeper_name: keeper, payload_target: 'keeper:' + keeper,
+      payload: { kind: 'masc.keeper_wake', body: { keeper_name: keeper, title, message, delivery: args.delivery } },
+      due_at_iso: rule.next_due_at_iso, next_due_at_iso: rule.next_due_at_iso,
+      recurrence: rule.recurrence, recurrence_summary: rule.recurrence_summary,
+    }
+    if (row) Object.assign(row, saved)
+    else rows.push(saved)
+    return Response.json({ ok: true, data: { schedule_id, schedule_instance_id } })
+  }
+
+  return { read, write }
+}

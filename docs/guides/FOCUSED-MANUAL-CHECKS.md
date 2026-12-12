@@ -26,6 +26,35 @@ validate a real runtime TOML, install a built binary or start a server.
 
 ## Dashboard fixture rendering
 
+### Browser Add-ons and schedules
+
+With dashboard dependencies installed, create a standalone HTML file from
+the dashboard's Add-ons and schedule components.
+
+```bash
+pnpm --dir dashboard preview:lanes
+```
+
+Open `artifacts/dashboard/browser-schedules/index.html` in a browser. Pick a
+space, read its tabs and refresh the workers. In **Work → 예약**, edit an
+example, create another and cancel it. The preview uses in-memory responses.
+Reloading resets the examples. It never runs jobs or computes the next
+occurrence of a recurring job.
+
+To exercise these interactions in Chromium, run
+`pnpm --dir dashboard preview:lanes --check`. This needs Playwright Chromium
+(`pnpm --dir dashboard exec playwright install chromium` on first use).
+The check opens the generated file and blocks HTTP requests. It exercises
+the rack refresh and the client UI without connecting to a MASC server.
+
+To include a link to a real dashboard, pass its public base URL when
+generating the file, for example
+`pnpm --dir dashboard preview:lanes --dashboard https://example.org/dashboard/`.
+The address becomes part of the file. Opening the link starts a separate
+dashboard session in the browser and does not transfer the examples.
+
+### Chat component cases
+
 With the dashboard dependencies installed, run the existing component cases:
 
 ```bash

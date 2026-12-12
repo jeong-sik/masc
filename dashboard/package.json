@@ -17,6 +17,7 @@
     "relay": "relay-compiler --noWatchman",
     "relay:check": "relay-compiler --noWatchman --validate",
     "preview": "vite preview",
+    "preview:lanes": "tsx fixtures/browser-schedules/export.ts",
     "test": "vitest run --config vitest.config.ts --no-file-parallelism --maxWorkers=1",
     "test:serial": "pnpm test",
     "test:e2e:tool-series": "../scripts/harness_dashboard_tool_series_e2e.sh",

@@ -308,5 +308,70 @@ secret_name = "signing"
         self.assertEqual("keeper:evening.in.live.in.inbox", cable["to"])
 
 
+    def test_connect_playback_requires_explicit_patchbay_and_operator_rights(self):
+        original = self.cli(*self.source, "--write")
+        args = ("--connect", "playback", "--write")
+        self.assertIn("--patchbay", self.cli(*args, failed=True))
+        fresh = self.cli(*self.reuse, "--patchbay")
+        self.assertEqual(original, self.path.read_text())
+        self.path.write_text(fresh.replace("operator_authority = true", "operator_authority = false"))
+        self.assertIn("operator", self.cli(*args, failed=True))
+        self.path.write_text(fresh)
+        manifest = self.manifest(fresh)
+        manifest.write_text(manifest.read_text().replace('tool = "lane_act"', 'tool = "other"'))
+        self.cli(*args, failed=True)
+        self.assertFalse((self.config / "patches").exists())
+
+    def test_install_both_cables_independently_on_a_custom_run(self):
+        original = self.cli(*self.source, "--patchbay", "--listener-wake-port", "8935", "--write")
+        changed = original.replace('run_id = "radio-dj"', 'run_id = "late-show"')
+        self.path.write_text(changed)
+        patches = self.config / "patches"
+        args = ("--connect", "playback")
+        preview = self.cli(*args)
+        self.assertFalse(patches.exists())
+        self.assertEqual(preview, self.cli(*args, "--write"))
+        playback = tomllib.loads(preview)
+        self.assertTrue(playback["patch"]["operator_authority"])
+        self.assertEqual([{"id": "play-prepared-show", "from": "tool:radio_start.out.succeeded",
+                           "to": "addon:late-show/radio-dj.in.act:radio_start",
+                           "wake": "now", "when": "any"}], playback["cables"])
+        self.assertEqual(["radio-dj-playback.toml"], [p.name for p in patches.iterdir()])
+        self.cli("--connect", "listener", "--write")
+        listener = tomllib.loads((patches / "radio-dj-listener.toml").read_text())
+        self.assertFalse(listener["patch"]["operator_authority"])
+        self.assertEqual("addon:late-show/radio-dj.out.mail", listener["cables"][0]["from"])
+        self.assertEqual(preview, self.cli(*args, "--write"))
+        self.assertEqual(changed, self.path.read_text())
+        self.assertFalse((self.manifest(changed).parent / "install_patch.py").exists())
+
+    def test_playback_connection_preserves_a_prior_manual_patch(self):
+        self.cli(*self.source, "--patchbay", "--write")
+        args = ("--connect", "playback")
+        patch = self.cli(*args).replace("enabled = true", "enabled = false")
+        patches = self.config / "patches"
+        patches.mkdir()
+        custom = patches / "previous.toml"
+        custom.write_text(patch)
+        self.assertIn(custom.name, self.cli(*args, "--write", failed=True))
+        self.assertEqual([custom], list(patches.iterdir()))
+        self.assertEqual(patch, custom.read_text())
+
+    def test_connect_does_not_follow_links(self):
+        self.cli(*self.source, "--patchbay", "--write")
+        args = ("--connect", "playback", "--write")
+        outside = self.base / "private"
+        outside.mkdir()
+        patches = self.config / "patches"
+        patches.symlink_to(outside, target_is_directory=True)
+        self.cli(*args, failed=True)
+        self.assertEqual([], list(outside.iterdir()))
+        patches.unlink()
+        patches.mkdir()
+        (patches / "radio-dj-playback.toml").symlink_to(outside / "external")
+        self.cli(*args, failed=True)
+        self.assertEqual([], list(outside.iterdir()))
+
+
 if __name__ == "__main__":
     unittest.main()

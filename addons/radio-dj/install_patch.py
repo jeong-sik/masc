@@ -8,12 +8,44 @@ import tomllib
 from mail_signal import listener_key
 
 
-def listener_patch(base: Path, declaration, options, manifest, standard):
+def addon_address(declaration):
     if declaration.get("enabled", True) is not True:
         raise ValueError("Radio DJ is disabled. Review the saved declaration before connecting it.")
     run = declaration.get("run_id")
     if not isinstance(run, str) or not run or re.search(r"[\s./:\x00-\x1f\x7f]", run):
         raise ValueError("The installed run_id cannot be addressed by Patchbay")
+    return f"addon:{run}/radio-dj"
+
+
+def playback_patch(declaration, options, manifest):
+    addon = addon_address(declaration)
+    if declaration.get("operator_authority") is not True:
+        raise ValueError("Playback requires an operator-authorized Radio DJ declaration")
+    world = manifest.get("world")
+    actions = world.get("actions") if isinstance(world, dict) else None
+    tools = world.get("tools") if isinstance(world, dict) else None
+    exports = tools.get("export") if isinstance(tools, dict) else None
+    contributions = manifest.get("contributions")
+    if (not options.get("--patchbay") or not isinstance(contributions, list) or "act" not in contributions
+            or not isinstance(actions, dict) or actions.get("tool") != "lane_act"
+            or not isinstance(exports, list) or "radio_start" not in exports):
+        raise ValueError("Apply the Radio DJ update with --patchbay before connecting playback")
+    return f"""[patch]
+name = "Radio DJ playback"
+enabled = true
+operator_authority = true
+
+[[cables]]
+id = "play-prepared-show"
+from = "tool:radio_start.out.succeeded"
+to = {json.dumps(f"{addon}.in.act:radio_start", ensure_ascii=False)}
+wake = "now"
+when = "any"
+"""
+
+
+def listener_patch(base: Path, declaration, options, manifest, standard):
+    addon = addon_address(declaration)
     keeper = options["--keeper"]
     # Keeper_id.Keeper_name and Common.keepers_root_store_dirnames.
     if (not re.fullmatch(r"[a-z0-9._-]{1,128}", keeper)
@@ -37,7 +69,7 @@ operator_authority = false
 
 [[cables]]
 id = "mail-to-host"
-from = {json.dumps(f"addon:{run}/radio-dj.out.mail", ensure_ascii=False)}
+from = {json.dumps(f"{addon}.out.mail", ensure_ascii=False)}
 to = {json.dumps(f"keeper:{keeper}.in.inbox", ensure_ascii=False)}
 wake = "now"
 when = "any"

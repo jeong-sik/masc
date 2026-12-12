@@ -227,7 +227,33 @@ guest-keeper = "your-elevenlabs-voice-id"
 
 ### Patchbay에서 편성과 재생 연결
 
-설치 명령에 `--patchbay`를 추가하고 생성된 선언을 적용합니다. **Lanes → Patchbay**에서 운영자 권한으로 Radio DJ의 편성 성공 출력을 재생 액션에 연결합니다. DJ Keeper가 직접 편성한 방송에도 같은 케이블을 씁니다. 비공개 운영자 포트에서 새 방송을 시작하면 플레이어가 바로 재생합니다.
+Keeper가 준비한 방송표를 Patchbay가 재생하게 하려면 설치 명령에 `--patchbay`를 추가합니다.
+[사연 자동 알림](#질문이-오면-자동으로-dj-깨우기)도 쓴다면 두 옵션을 한 번에 지정할 수 있습니다.
+아래 예시는 기존 설치에서 MASC HTTP 포트가 8935인 경우입니다. 재생만 연결하려면
+`--listener-wake-port 8935`를 생략하세요.
+
+```sh
+scripts/install-radio-dj-lane.py --base-path "$base" --reuse-installed --patchbay --listener-wake-port 8935
+```
+
+기존 선언을 보관하고 위에서 출력한 선언을 **Lanes → Add-ons → Keeper Radio DJ**에서 저장합니다.
+진행 중인 방송이 끝난 뒤 저장하세요. 새 워커로 바뀌면 다음 명령으로 재생 케이블을 확인하고 설치합니다.
+
+```sh
+scripts/install-radio-dj-lane.py --base-path "$base" --connect playback
+scripts/install-radio-dj-lane.py --base-path "$base" --connect playback --write
+```
+
+`patches/radio-dj-playback.toml`에 `radio_start` 동작을 실행할 운영자 권한이 설정됩니다.
+사연 케이블은 별도로 `--connect listener --write`를 실행해야 합니다. 두 명령 모두 저장된 파일을
+읽습니다. **Lanes → Workflows → 패치베이**에서 케이블과 마지막 전달 시각을 확인하세요.
+이미 같은 출력이나 모듈의 `.out.all`을 연결했다면 기존 패치를 검토하세요.
+
+재생 패치를 끄면 새 방송표는 `prepared` 상태로 기다립니다. 직접 재생으로 돌아가려면
+`--patchbay`를 켜기 전의 선언을 복원하세요. 사연 연결도 함께 추가했다면 복원한 선언의 알림
+설정도 확인합니다. 비공개 운영자 포트로 방송을 직접 시작하는 경우에는 플레이어가 바로 재생합니다.
+
+아래는 기본 묶음에 수동으로 연결하는 예시입니다.
 
 ```toml
 [patch]

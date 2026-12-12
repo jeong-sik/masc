@@ -17,7 +17,8 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from air_link import IDENT_LEAD, LEASE, SHORT_IDENT, Link, audio_file, cue
+from air_link import (IDENT_LEAD, INTERVAL_TICK, LEASE, MUSIC_OPENING, SHORT_IDENT,
+                      SWITCH_MARGIN, Link, audio_file, cue)
 from exchange import directory, packet, token
 from journal import Journal
 from radio_plan import KST, SLOT, Plan, exact, identity, plain
@@ -160,7 +161,7 @@ class Intervals:
             now = time.time()
             if self.gap(now) != gap:
                 return
-            if now + recording.seconds >= gap.deadline:
+            if now + recording.seconds + MUSIC_OPENING + SWITCH_MARGIN >= gap.deadline:
                 self.too_short = gap
                 return
             with self.db:
@@ -177,10 +178,14 @@ class Intervals:
         self.item = cue(self.j.mode, key, "voice", now, recording.seconds, gap.host, gap.invitation,
                         "주파수 24", words, None, recording)
         self.item.update(interval="notice", title=song["title"], generation=gap.generation)
-        if self.gap(now) != gap or self.item["until"] >= gap.deadline:
-            self.stop(now)
-            return
-        if not self.publish(now):
+        try:
+            with exclusive(self.j.root):
+                now = time.time()
+                if (self.gap(now) != gap or self.item["until"] + MUSIC_OPENING + SWITCH_MARGIN >= gap.deadline
+                        or not self.publish(now)):
+                    self.stop(time.time())
+                    return
+        except BlockingIOError:
             self.stop(time.time())
             return
         LOG.info("station identification before %s", song["title"])
@@ -281,7 +286,7 @@ class Intervals:
                     LOG.warning("Station identification unavailable (%s)", type(exc).__name__)
                     self.stop(time.time())
                     await asyncio.sleep(3)
-                await asyncio.sleep(.4)
+                await asyncio.sleep(INTERVAL_TICK)
         finally:
             task = self.upcoming
             try:

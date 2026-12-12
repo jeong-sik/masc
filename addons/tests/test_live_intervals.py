@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import AsyncMock,patch
 
 from addons.tests.test_live_selection import Harness, START, HOST
-from air_link import LEASE, Link, cue
+from air_link import LEASE, MUSIC_OPENING, Link, cue
 from exchange import directory, packet, publish
 from intervals import Intervals
 from journal import Journal
@@ -453,6 +453,81 @@ class IntervalTests(Harness,unittest.IsolatedAsyncioTestCase):
         self.assertEqual(music["interval"], "music")
         self.assertEqual(music["valid_until"], min(START + SLOT, self.now + LEASE))
         self.assertIsNone(self.link.speech(music["id"], START + SLOT))
+
+    async def returning_dj(self):
+        self.voice.provider = "local"
+        self.voice.produce.return_value = Recording(b"n" * 32000, 4)
+        studio = Studio(self.stage, self.journal, self.library, self.voice)
+        studio.begin(self.now)
+        studio.tick()
+        call = self.stage.call
+        self.reply(call, self.library.songs[call["context"]["songs"][0]["id"]])
+        studio.tick()
+        await studio.render
+        return studio
+
+    async def test_announcement_does_not_start_after_the_dj_claims_the_microphone(self):
+        studio = await self.returning_dj()
+        studio.tick()
+        await self.loop.tick(self.now)
+        self.assertEqual(self.link.public(self.now)["host"], HOST)
+        self.assertFalse(self.journal.archive(START)["intervals"])
+        self.assertEqual(self.voice.produce.await_count, 1)
+
+    async def test_return_at_end_of_notice_keeps_the_announced_music_until_its_first_bars(self):
+        studio = await self.returning_dj()
+        await self.loop.tick(self.now)
+        self.assertEqual(self.link.public(self.now)["interval"], "notice")
+        self.advance(4)
+        studio.tick()  # DJ and announcement finish on the same tick. DJ checks first.
+        await self.loop.tick(self.now)
+        self.assertEqual(self.link.public(self.now)["interval"], "music")
+        self.advance(.25)
+        studio.tick()
+        self.assertEqual(self.link.public(self.now)["interval"], "music")
+        self.advance(MUSIC_OPENING - .25)
+        studio.tick()
+        await self.loop.tick(self.now)
+        resumed = self.link.public(self.now)
+        self.assertNotIn("interval", resumed)
+        self.assertEqual(resumed["host"], HOST)
+        row, = self.journal.archive(START)["intervals"]
+        self.assertEqual(row["ended"] - row["played"], MUSIC_OPENING)
+        self.assertEqual(self.voice.produce.await_count, 2)
+
+    async def test_withdrawal_during_a_protected_opening_still_stops_playout(self):
+        studio = await self.returning_dj()
+        await self.loop.tick(self.now)
+        self.advance(4)
+        await self.loop.tick(self.now)
+        self.advance(.25)
+        studio.tick()
+        self.assertEqual(self.link.public(self.now)["interval"], "music")
+        self.office.revoke(None, self.invite, int(self.now))
+        studio.tick()
+        await self.loop.tick(self.now)
+        self.assertEqual(self.link.public(self.now)["kind"], "waiting")
+        self.assertFalse(studio.pending)
+
+    async def test_unheard_announcement_cannot_delay_a_fresh_dj_forever(self):
+        studio = await self.returning_dj()
+        await self.loop.tick(self.now)
+        self.advance(5)
+        studio.tick()  # The interval worker did not replace the expired notice.
+        self.assertEqual(self.link.public(self.now)["host"], HOST)
+        self.assertFalse(self.journal.interludes()["tracks"])
+
+    async def test_no_song_announcement_when_only_the_intro_would_fit(self):
+        self.advance(START + SLOT - 6 - self.now)
+        with patch.object(self.journal, "closed_show", return_value=True):
+            self.link.send(self.now, None, closing=True)
+            self.voice.produce.return_value = Recording(b"n" * 47200, 5.9)
+            await self.loop.tick(self.now)
+            self.assertIsNone(self.link.read(self.now))
+            self.assertFalse(self.journal.archive(START)["intervals"])
+            self.advance(6)
+            await self.loop.tick(self.now)
+            self.assertFalse(self.journal.interludes()["tracks"])
 
     async def test_short_gap_does_not_rebill_or_cut_a_notice_that_cannot_fit(self):
         self.open(seconds=10)

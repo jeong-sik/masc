@@ -16,6 +16,10 @@ LEASE = 10
 IDENT_LEAD = 5
 # The recording's measured duration still has to fit at publication.
 SHORT_IDENT = 5
+INTERVAL_TICK = .4
+# Allow the beginning of an announced original to be heard, then yield to the DJ.
+MUSIC_OPENING = 5
+SWITCH_MARGIN = 2 * INTERVAL_TICK
 
 
 class Gap(NamedTuple):
@@ -153,6 +157,26 @@ class Link:
         if not isinstance(latest, dict) or latest.get("generation") != doc["generation"]:
             return None
         return Gap(*source[:-1], token(doc["generation"]))
+
+    def interlude_until(self, now):
+        """Protect only the current announcement and its first bars, never a stale grant."""
+        gap = self.gap(now)
+        if not gap or gap.closing:
+            return now
+        doc = packet(self.journal.root / "interval.json")
+        if not doc or doc["format"] != self.plan.revision or not 0 <= now - doc["updated"] < LEASE:
+            return now
+        item = doc["item"]
+        if not item or item.get("generation") != gap.generation or item["started"] > now:
+            return now
+        if item.get("interval") == "notice":
+            # The studio can tick first at the instant the notice ends. Give
+            # the interval process a chance to replace the notice with music.
+            if now < item["until"] + SWITCH_MARGIN:
+                return min(gap.deadline, item["until"] + SWITCH_MARGIN + MUSIC_OPENING)
+        elif item.get("interval") == "music" and self.read(now):
+            return min(gap.deadline, item["until"], item["started"] + MUSIC_OPENING)
+        return now
 
     def read(self, now):
         try:

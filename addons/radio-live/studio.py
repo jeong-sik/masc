@@ -322,15 +322,33 @@ class Studio:
             self.cancel("consent_changed")
             return
         reply = self.answer
-        key, host = reply["ticket"], reply["host"]
         song = self.library.songs[reply["next"]["id"]] if reply["next"] else None
         if not self.stage.authorized() or self.stage.receive() != reply:
             self.cancel("consent_changed")
             return
         now = self.clock()
-        if now + recording.seconds + (song.seconds if song else 0) + 1 >= reply["start"] + SLOT:
+        latest = min(reply["deadline"], reply["start"] + SLOT - recording.seconds
+                     - (song.seconds if song else 0) - 1)
+        if now >= latest:
             self.cancel("outside_programme")
             return
+        # Only a gap can have a competing station announcement. Its final
+        # publication and our return to the microphone use the same short lock.
+        if self.link.last and not self.link.last["item"] and "generation" in self.link.last:
+            try:
+                with exclusive(self.j.root):
+                    now = self.clock()
+                    until = self.link.interlude_until(now)
+                    if now < until and now + .5 < latest:
+                        return
+                    self.start_voice(reply, song, recording)
+            except BlockingIOError:
+                return
+        else:
+            self.start_voice(reply, song, recording)
+
+    def start_voice(self, reply, song, recording):
+        key, host = reply["ticket"], reply["host"]
         announced = False
         try:
             recording.save(self.j.audio, key)

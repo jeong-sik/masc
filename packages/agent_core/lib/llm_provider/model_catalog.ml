@@ -107,6 +107,9 @@ module Row_key_map = Map.Make (Model_identifiers.Equality_key)
 type t =
   { models : model_entry list
   ; providers : provider_entry list
+  ; bare_rows : model_entry Row_key_map.t
+    (* Provider-independent rows only. A hit does not grant a provider
+       permission to serve that row. *)
   ; scoped_rows : model_entry Row_key_map.t String_map.t
     (* The rows that name a provider, by the provider's normalized label and
        then by the row's [Model_id.equality_key], each to the first such row
@@ -116,28 +119,30 @@ type t =
 
 let normalize_label value = String.lowercase_ascii (String.trim value)
 
-let index_scoped_rows models =
+let index_rows models =
   List.fold_left
-    (fun index (entry : model_entry) ->
+    (fun (bare, scoped) (entry : model_entry) ->
+       let key = Model_identifiers.Model_id.equality_key entry.model_id in
+       let add_first rows =
+         if Row_key_map.mem key rows then rows else Row_key_map.add key entry rows
+       in
        match entry.provider_name with
-       | None -> index
+       | None -> add_first bare, scoped
        | Some declared ->
          let label = normalize_label declared in
-         let key = Model_identifiers.Model_id.equality_key entry.model_id in
          let rows =
-           match String_map.find_opt label index with
+           match String_map.find_opt label scoped with
            | Some rows -> rows
            | None -> Row_key_map.empty
          in
-         if Row_key_map.mem key rows
-         then index
-         else String_map.add label (Row_key_map.add key entry rows) index)
-    String_map.empty
+         bare, String_map.add label (add_first rows) scoped)
+    (Row_key_map.empty, String_map.empty)
     models
 ;;
 
 let make ~models ~providers =
-  { models; providers; scoped_rows = index_scoped_rows models }
+  let bare_rows, scoped_rows = index_rows models in
+  { models; providers; bare_rows; scoped_rows }
 ;;
 
 let empty = make ~models:[] ~providers:[]
@@ -1117,16 +1122,8 @@ let load_default () =
   of_toml_string ~source:"embedded default model catalog" Model_catalog_embedded.contents
 ;;
 
-let lookup_entries entries model_id =
-  List.find_opt
-    (fun entry -> Model_identifiers.Model_id.equal entry.model_id model_id)
-    entries
-;;
-
 let lookup t model_id =
-  t.models
-  |> List.filter (fun entry -> Option.is_none entry.provider_name)
-  |> fun entries -> lookup_entries entries model_id
+  Row_key_map.find_opt (Model_identifiers.Model_id.equality_key model_id) t.bare_rows
 ;;
 
 type provider_reference =
@@ -1146,8 +1143,7 @@ let provider_entry_for_reference t = function
       t.providers
 ;;
 
-let lookup_for_provider_reference t ~provider ~model_id =
-  let key = Model_identifiers.Model_id.equality_key model_id in
+let lookup_scoped t ~provider key =
   let find_exact label =
     match String_map.find_opt label t.scoped_rows with
     | Some rows -> Row_key_map.find_opt key rows
@@ -1166,6 +1162,10 @@ let lookup_for_provider_reference t ~provider ~model_id =
      | None -> None)
 ;;
 
+let lookup_for_provider_reference t ~provider ~model_id =
+  lookup_scoped t ~provider (Model_identifiers.Model_id.equality_key model_id)
+;;
+
 let serves_bare_row t provider (row : model_entry) =
   match row.provider_name with
   | Some _ -> false
@@ -1182,10 +1182,11 @@ let serves_bare_row t provider (row : model_entry) =
 ;;
 
 let lookup_model_for_provider t ~provider ~model_id =
-  match lookup_for_provider_reference t ~provider ~model_id with
+  let key = Model_identifiers.Model_id.equality_key model_id in
+  match lookup_scoped t ~provider key with
   | Some _ as entry -> entry
   | None ->
-    (match lookup t model_id with
+    (match Row_key_map.find_opt key t.bare_rows with
      | Some row when serves_bare_row t provider row -> Some row
      | Some _ | None -> None)
 ;;

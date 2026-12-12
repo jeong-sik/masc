@@ -77,6 +77,7 @@ let finalize
     ~(result : Runtime_agent.run_result)
     ~last_persisted_checkpoint
     ~save_closing_checkpoint
+    ~history_of
     ~final_agent_core_turn_ordinal
     ~checkpoint_persistence_error
     ~turn_log
@@ -441,7 +442,7 @@ let finalize
       ; completion_contract_result
       ; operator_disposition = None
       ; official_client_settlement
-      ; checkpoint = saved_checkpoint
+      ; history = Option.map history_of saved_checkpoint
       ; trace_ref = result.trace_ref
       ; run_validation = result.run_validation
       ; stop_reason = result.stop_reason

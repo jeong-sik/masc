@@ -710,14 +710,17 @@ let run_turn
   let runtime_failures_rev = ref [] in
   let runtime_terminal = ref Keeper_runtime_walk_evidence.Terminal_not_observed in
   let runtime_walk_observed = ref false in
-  let record_produced_checkpoint ~runtime_id ~attempt checkpoint =
-    Option.iter (fun callback -> callback ~runtime_id ~attempt checkpoint) on_produced_checkpoint in
-  let record_runtime_lane_terminal_error (error : Keeper_turn_driver.lane_terminal_error) =
+  (* A produced checkpoint is reported as the turn's history, so a tail
+     turn's keeps the base and read proof its reference is made from. *)
+  let record_produced_checkpoint ~history_of ~runtime_id ~attempt checkpoint =
+    Option.iter (fun callback -> callback ~runtime_id ~attempt (history_of checkpoint))
+      on_produced_checkpoint in
+  let record_runtime_lane_terminal_error ~history_of (error : Keeper_turn_driver.lane_terminal_error) =
     runtime_walk_observed := true;
     runtime_terminal := Keeper_runtime_walk_evidence.observe_terminal
       ~runtime_id:error.origin_runtime_id ~attempt:error.origin_attempt
       ~held:error.held error.lane_error;
-    Option.iter (record_produced_checkpoint ~runtime_id:error.origin_runtime_id ~attempt:error.origin_attempt)
+    Option.iter (record_produced_checkpoint ~history_of ~runtime_id:error.origin_runtime_id ~attempt:error.origin_attempt)
       error.checkpoint_after;
     Option.iter (fun callback -> callback error) on_runtime_lane_terminal_error in
   let runtime_retry_deferral =
@@ -1866,7 +1869,9 @@ let run_turn
                       ?deferred_runtime_lane
                       ?runtime_retry_deferral
                       ~checkpoint_progress:(Keeper_turn_checkpoint.progress checkpoints)
-                      ~on_runtime_lane_terminal_error:record_runtime_lane_terminal_error
+                      ~on_runtime_lane_terminal_error:
+                        (record_runtime_lane_terminal_error
+                           ~history_of:(Keeper_turn_checkpoint.history_of checkpoints))
                       ?on_deferred_runtime_consumed
                       ~temperature
                       ~accept:Keeper_tooling.Response.accepts_response
@@ -2187,7 +2192,9 @@ let run_turn
                       callback ~runtime_id:selected_run.Keeper_turn_driver.selected_runtime_id)
                    on_runtime_selected;
                  let result = selected_run.Keeper_turn_driver.run_result in
-                 Option.iter (record_produced_checkpoint ~runtime_id:selected_run.selected_runtime_id
+                 Option.iter (record_produced_checkpoint
+                   ~history_of:(Keeper_turn_checkpoint.history_of checkpoints)
+                   ~runtime_id:selected_run.selected_runtime_id
                    ~attempt:selected_run.lane_attempt_index) result.checkpoint;
                  let selected_runtime_id = selected_run.selected_runtime_id in
                  let selected_max_context = selected_run.selected_max_context in
@@ -2316,6 +2323,7 @@ let run_turn
                              ~result
                              ~last_persisted_checkpoint:(Keeper_turn_checkpoint.last_persisted checkpoints)
                              ~save_closing_checkpoint:(Keeper_turn_checkpoint.save_closing checkpoints)
+                             ~history_of:(Keeper_turn_checkpoint.history_of checkpoints)
                              ~final_agent_core_turn_ordinal
                              ~checkpoint_persistence_error
                              ~turn_log

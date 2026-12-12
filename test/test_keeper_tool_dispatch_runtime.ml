@@ -7615,8 +7615,8 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
       let source = if native then
         Gate.Returned_official_client {settled_session=(match !native_settlement with Some value -> value | None -> fail "native producer dropped settlement");frame}
         else if failed_producer || runtime_failure then
-          Gate.Captured_agent_core (Checkpoint.exact_snapshot_of_value ~expected_session_id:meta.runtime.trace_id original |> require "failed producer immutable capture")
-        else Gate.Returned_agent_core original in
+          Gate.Captured_agent_core (Masc.Keeper_turn_history.exact_snapshot ~expected_session_id:meta.runtime.trace_id (Masc.Keeper_turn_history.Full original) |> require "failed producer immutable capture")
+        else Gate.Returned_agent_core (Masc.Keeper_turn_history.Full original) in
       let unavailable_path = if not source_unavailable then None else
         Some (if native then Masc.Keeper_official_client_session_store.path ~base_path ~keeper_name |> require "native source path"
           else Checkpoint.agent_core_checkpoint_path ~session_dir ~session_id) in

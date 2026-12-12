@@ -133,12 +133,12 @@ let test_autonomous_input_owner_rejects_lost_response_lineage () =
     | Error _ | Ok _ -> fail label in
   (match Keeper_owner.run_autonomous_turn owner (fun () ->
      let producer = prepare None |> prepared in
-     let producer = Keeper_input_checkpoint_producer.publish_autonomous producer original |> prepared in
+     let producer = Keeper_input_checkpoint_producer.publish_autonomous producer (Keeper_turn_history.Full original) |> prepared in
      let candidate = Response.prepare ~net:env#net ~source:(exact original)
          ~expected_source_ref:(Store.exact_snapshot_reference (exact original))
          ~pending:(Option.get original.pending_input) ~response:(Core.Hooks.Answer (`String "production")) |> prepared in
      let consumed = Response.checkpoint candidate in
-     ignore (Keeper_input_checkpoint_producer.publish_autonomous producer consumed |> prepared);
+     ignore (Keeper_input_checkpoint_producer.publish_autonomous producer (Keeper_turn_history.Full consumed) |> prepared);
      accepted := Some consumed;
      refused_source "old wait was resurrected" (Some original);
      refused_source "missing source borrowed consumed evidence" None;
@@ -239,7 +239,7 @@ let test_superseded_retained_input_checkpoint_recovers_on_next_turn () =
          ~source:None
        |> prepared
      in
-     ignore (Keeper_input_checkpoint_producer.publish_autonomous producer fresh_turn_1 |> prepared)) with
+     ignore (Keeper_input_checkpoint_producer.publish_autonomous producer (Keeper_turn_history.Full fresh_turn_1) |> prepared)) with
    | Ok (`Ran ()) -> ()
    | Ok (`Busy _ | `Interrupted) | Error _ -> fail "superseded recovery did not run");
   let reference = Keeper_owner.input_checkpoint owner ~trace_id:meta.runtime.trace_id |> prepared
@@ -432,7 +432,7 @@ let test_operation_response_preserves_producer_g ~canonical_intent ~fault () =
     (match Keeper_owner.run_autonomous_turn owner (fun () ->
        let producer=Keeper_input_checkpoint_producer.prepare ~base_path:root ~keeper_name ~session_dir
          ~trace_id:meta.runtime.trace_id ~source:(Some original) |> prepared in
-       ignore (Keeper_input_checkpoint_producer.publish_autonomous producer newer |> prepared);
+       ignore (Keeper_input_checkpoint_producer.publish_autonomous producer (Keeper_turn_history.Full newer) |> prepared);
        save newer) with
      | Ok (`Ran ()) -> () | Ok (`Busy _ | `Interrupted) | Error _ -> fail "independent Producer did not publish G");
     (* Do not expose a successful response before the native branch path exists. *)

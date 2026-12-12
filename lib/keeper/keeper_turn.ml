@@ -921,10 +921,10 @@ let run_keeper_invocation_turn_admitted_inner
                                               }
                                         ; on_deferred = (fun lane -> deferred_lane := Some lane)
                                         }
-                                      ~on_produced_checkpoint:(fun ~runtime_id ~attempt checkpoint ->
+                                      ~on_produced_checkpoint:(fun ~runtime_id ~attempt history ->
                                         let captured =
-                                          Keeper_checkpoint_store.exact_snapshot_of_value
-                                            ~expected_session_id:meta.runtime.trace_id checkpoint
+                                          Keeper_turn_history.exact_snapshot
+                                            ~expected_session_id:meta.runtime.trace_id history
                                           |> Result.map_error (fun _ -> "producer checkpoint capture failed") in
                                         produced_checkpoint := Some (runtime_id,attempt,captured))
 			                                ~config:ctx.config
@@ -1041,13 +1041,13 @@ let run_keeper_invocation_turn_admitted_inner
                           { stage = Keeper_request_failure.Gate_suspend; detail }))
                 | Gate_continues ->
                 let source = match run_result with
-                  | Ok {Keeper_agent_run.checkpoint=Some checkpoint; _} ->
-                    Ok (Keeper_direct_gate_continuation.Returned_agent_core checkpoint)
-                  | Ok {Keeper_agent_run.checkpoint=None; official_client_settlement=Some settled_session; _} ->
+                  | Ok {Keeper_agent_run.history=Some history; _} ->
+                    Ok (Keeper_direct_gate_continuation.Returned_agent_core history)
+                  | Ok {Keeper_agent_run.history=None; official_client_settlement=Some settled_session; _} ->
                     (match Keeper_repetition_scope.Execution.snapshot repetition_execution with
                      | Ok frame -> Ok (Keeper_direct_gate_continuation.Returned_official_client {settled_session;frame})
                      | Error error -> Error (Keeper_repetition_snapshot.error_to_string error))
-                  | Ok {Keeper_agent_run.checkpoint=None; official_client_settlement=None; _} ->
+                  | Ok {Keeper_agent_run.history=None; official_client_settlement=None; _} ->
                     Error "official-client producer omitted its settled continuation receipt"
                   | Error _ ->
                     (match !produced_checkpoint with
@@ -1221,10 +1221,10 @@ let run_keeper_invocation_turn_admitted_inner
                   Ok (on_continuation_committed ())
                 | Runtime_agent.Completed _ | Yielded_to_durable_stimulus _ | Rolled_over _ ->
                 if checkpoint_yield then
-                  let continuation = match result.checkpoint with
-                  | Some checkpoint -> Keeper_direct_checkpoint_continuation.defer
+                  let continuation = match result.history with
+                  | Some history -> Keeper_direct_checkpoint_continuation.defer
                       ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
-                      ~session_dir ~session_id ~checkpoint ~receipt_waits
+                      ~session_dir ~session_id ~history ~receipt_waits
                   | None ->
                     (match result.official_client_settlement with
                      | None -> Error "cooperative turn omitted its producer-owned continuation authority"

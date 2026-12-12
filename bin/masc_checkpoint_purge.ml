@@ -212,7 +212,8 @@ let install ~session_dir ~trace ~runtime_root computed =
           ( Store.Source_unavailable _ | Store.Candidate_identity_invalid _
           | Store.Candidate_session_mismatch _ | Store.Candidate_turn_regressed _
           | Store.Candidate_unencodable _ | Store.Candidate_content_mismatch _
-          | Store.Objects_not_installed _ | Store.Commit_not_installed _ ) as cause
+          | Store.Candidate_not_after_base _ | Store.Objects_not_installed _
+          | Store.Commit_not_installed _ ) as cause
       ; _
       } -> error ("save failed (backup retained): " ^ Store.checkpoint_cas_error_to_string cause)
   | Store.Installed installed ->

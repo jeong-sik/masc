@@ -13,7 +13,7 @@ val consume : base_path:string -> keeper_name:string -> operation_id:Keeper_chat
 (** Core checkpoints are consumed at the prepared runtime-entry boundary.
     Official checkpoints enter durable preparation before guidance renders. *)
 val defer : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
-  session_dir:string -> session_id:string -> checkpoint:Agent_core.Checkpoint.t ->
+  session_dir:string -> session_id:string -> history:Keeper_turn_history.t ->
   receipt_waits:Keeper_semantic_execution.receipt_obligation list -> (unit, string) result
 (** [receipt_waits] are the requests the turn ended to wait for. The operation
     joins the owner record of each in the same transaction that ends the turn.

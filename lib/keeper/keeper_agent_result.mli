@@ -55,7 +55,10 @@ type run_result =
   ; completion_contract_result : Keeper_execution_receipt.completion_contract_result
   ; operator_disposition : operator_disposition option
   ; official_client_settlement : Keeper_official_client_session_store.t option
-  ; checkpoint : Agent_core.Checkpoint.t option
+  ; history : Keeper_turn_history.t option
+      (** The Agent Core checkpoint the closing save stored, as the turn's
+          history: a tail turn's holds only the messages from its base on,
+          with the read proof its reference is made from. *)
   ; cooperative_boundary : Agent_core.Agent.Advanced.tool_boundary option
       (** Exact SDK yield witness retained through finalization. This can be
           present when [checkpoint] is absent (for example a stale save no-op);

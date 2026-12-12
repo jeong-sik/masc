@@ -6,8 +6,8 @@ module Snapshot = Keeper_repetition_snapshot
 
 module Native = Keeper_official_client_session_store
 type yield_source =
-  | Captured_agent_core of Keeper_checkpoint_store.exact_checkpoint_snapshot
-  | Returned_agent_core of Agent_core.Checkpoint.t
+  | Captured_agent_core of Keeper_turn_history.snapshot
+  | Returned_agent_core of Keeper_turn_history.t
   | Returned_official_client of { settled_session : Native.t; frame : Snapshot.t }
 type authority =
   | Agent_core of {checkpoint:Agent_core.Checkpoint.t; source_reference:Keeper_checkpoint_ref.t}
@@ -113,8 +113,8 @@ let capture_native ~operation_id ~(settled_session : Native.t) ~frame =
   | {Native.phase=(Native.Ready | Native.Start _ | Native.Active _ | Native.Turn_inflight _ | Native.Recovery_required _);_} ->
     Error "official-client Gate producer has no settled native authority"
 
-let confirm_retention ~session_dir snapshot =
-  Checkpoint.retain_exact_snapshot ~session_dir snapshot
+let confirm_retention installation =
+  installation
   |> Checkpoint.require_confirmed_installation
   |> Result.map ignore
   |> Result.map_error (fun _ -> "Gate checkpoint retention is not durably confirmed")
@@ -128,24 +128,26 @@ let capture_preparation ~source ~config ~operation_id ~session_dir ~session_id (
     | Captured_agent_core _ | Returned_agent_core _ ->
       let* snapshot = (match source with
         | Captured_agent_core snapshot -> Ok snapshot
-        | Returned_agent_core checkpoint ->
+        | Returned_agent_core history ->
           let* expected_session_id = Keeper_id.Trace_id.of_string session_id in
-          Checkpoint.exact_snapshot_of_value ~expected_session_id checkpoint
+          Keeper_turn_history.exact_snapshot ~expected_session_id history
           |> Result.map_error (fun _ -> "returned Gate checkpoint is invalid")
         | Returned_official_client _ -> Error "Gate producer source owner changed") in
-      let* () = if Keeper_id.Trace_id.to_string (Checkpoint.exact_snapshot_reference snapshot).trace_id = session_id
+      let reference = Keeper_turn_history.snapshot_reference snapshot in
+      let* () = if Keeper_id.Trace_id.to_string reference.trace_id = session_id
         then Ok () else Error "captured Gate checkpoint belongs to another session" in
-      let checkpoint = Checkpoint.exact_snapshot_checkpoint snapshot in
+      (* A tail's checkpoint holds its own context; the head it keeps names the
+         whole history (Keeper_turn_history.persist). *)
+      let checkpoint = Keeper_turn_history.checkpoint (Keeper_turn_history.snapshot_history snapshot) in
       let* frame = Keeper_repetition_scope.load checkpoint.context |> Result.map_error Snapshot.error_to_string in
       let* () = match Snapshot.active frame with
         | Some scope when Keeper_execution_scope_id.equal scope (Keeper_execution_scope_id.direct_operation operation_id) -> Ok ()
         | Some _ | None -> Error "Gate yield checkpoint belongs to another operation" in
       (* The preparation keeps a head; the objects it names are durable in
          the session before the head leaves this call. *)
-      let* canonical_checkpoint_bytes = Checkpoint.persist_exact_snapshot ~session_dir snapshot
+      let* canonical_checkpoint_bytes = Keeper_turn_history.persist ~session_dir snapshot
         |> Result.map_error Checkpoint.persist_error_to_string in
-      Ok (Semantic.Prepared_agent_core {reference=Checkpoint.exact_snapshot_reference snapshot;
-        canonical_checkpoint_bytes}, Some snapshot) in
+      Ok (Semantic.Prepared_agent_core {reference; canonical_checkpoint_bytes}, Some snapshot) in
   Ok (source, snapshot)
 
 let prepare_binding ~config ~keeper_name (binding : Semantic.gate_binding) =
@@ -199,7 +201,9 @@ let suspend ~source ?runtime_lane ~config ~keeper_name ~operation_id ~session_di
     | Ok waiting ->
       let* binding = Semantic.gate_binding_with_wait ~binding ~waiting in
       let commit () =
-        let* () = match snapshot with None -> Ok () | Some snapshot -> confirm_retention ~session_dir snapshot in
+        let* () = match snapshot with
+          | None -> Ok ()
+          | Some snapshot -> confirm_retention (Keeper_turn_history.retain ~session_dir snapshot) in
         let* operation = Owner.exact_operation ~base_path ~keeper_name operation_id |> owner in
         match operation with
         | None -> Error "original Gate operation disappeared"
@@ -240,7 +244,7 @@ let reconcile ~config ~(meta : Keeper_meta_contract.keeper_meta) =
             let* () = match Snapshot.active frame with
               | Some scope when Keeper_execution_scope_id.equal scope (Keeper_execution_scope_id.direct_operation operation_id) -> Ok ()
               | Some _ | None -> Error "unconfirmed Gate checkpoint belongs to another operation" in
-            confirm_retention ~session_dir snapshot in
+            confirm_retention (Checkpoint.retain_exact_snapshot ~session_dir snapshot) in
         Owner.reconcile_direct_gate_binding ~base_path ~keeper_name ~operation_id ~binding ~waiting |> owner in
       (match confirm () with
        | Ok () -> Ok ()

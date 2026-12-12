@@ -12,7 +12,7 @@ type error =
   | Source_missing
   | Source_changed
   | Source_read_failed of Store.checkpoint_cas_error
-  | Snapshot_failed of Store.checkpoint_ref_load_error
+  | Snapshot_failed of Keeper_turn_history.snapshot_error
   | Retention_unconfirmed of Store.checkpoint_installation
 
 let error_to_string = function
@@ -26,7 +26,7 @@ let error_to_string = function
       | Store.Candidate_content_mismatch _ | Store.Candidate_not_after_base _
       | Store.Objects_not_installed _ | Store.Commit_not_installed _) ->
     "retained input checkpoint is unavailable"
-  | Snapshot_failed error -> Store.checkpoint_ref_load_error_to_string error
+  | Snapshot_failed error -> Keeper_turn_history.snapshot_error_to_string error
   | Retention_unconfirmed (Store.Installed _) -> "input checkpoint installed but its durability is unknown"
   | Retention_unconfirmed (Store.Not_installed _) -> "input checkpoint was not installed"
 
@@ -66,10 +66,12 @@ let prepare ~base_path ~keeper_name ~session_dir ~trace_id ~source =
            else Error Source_changed) in
   Ok {base_path;keeper_name;session_dir;trace_id;writer;allow_turn_reset}
 
-let retain t checkpoint =
-  let* snapshot = Store.exact_snapshot_of_value ~expected_session_id:t.trace_id checkpoint
+(* A tail is retained as the whole history it continues; its reference comes
+   from the tail's own read proof (Keeper_turn_history.exact_snapshot). *)
+let retain t history =
+  let* snapshot = Keeper_turn_history.exact_snapshot ~expected_session_id:t.trace_id history
     |> Result.map_error (fun error -> Snapshot_failed error) in
-  Store.retain_exact_snapshot ~session_dir:t.session_dir snapshot
+  Keeper_turn_history.retain ~session_dir:t.session_dir snapshot
   |> Store.require_confirmed_installation
   |> Result.map_error (fun outcome -> Retention_unconfirmed outcome)
 
@@ -78,7 +80,7 @@ let bind_retired_input_cut t ~cut ~seed ~operation_id ~execution_digest ~observe
     |> Result.map_error (fun _ -> Source_changed) in
   let* binding=Keeper_input_history_cut.bind_seed cut ~seed
     |> Result.map_error (fun _ -> Source_changed) in
-  let* retained=retain t checkpoint in
+  let* retained=retain t (Keeper_turn_history.Full checkpoint) in
   let* ()=if Keeper_checkpoint_ref.equal retained (Keeper_input_history_cut.checkpoint binding)
     then Ok () else Error Source_changed in
   let* writer=Registry.bind_retired_input_cut ~base_path:t.base_path ~keeper_name:t.keeper_name
@@ -86,15 +88,15 @@ let bind_retired_input_cut t ~cut ~seed ~operation_id ~execution_digest ~observe
     |> Result.map_error (fun error -> Owner_failed error) in
   Ok {t with writer;allow_turn_reset=false}
 
-let publish_autonomous t checkpoint =
-  let* checkpoint = retain t checkpoint in
+let publish_autonomous t history =
+  let* checkpoint = retain t history in
   let* writer = Registry.advance_autonomous_input_checkpoint ~allow_turn_reset:t.allow_turn_reset
     ~base_path:t.base_path ~keeper_name:t.keeper_name ~writer:t.writer ~checkpoint
     |> Result.map_error (fun error -> Owner_failed error) in
   Ok {t with writer;allow_turn_reset=false}
 
 let publish_direct t ~operation_id ~execution_digest ~call_id ~observed checkpoint =
-  let* checkpoint = retain t checkpoint in
+  let* checkpoint = retain t (Keeper_turn_history.Full checkpoint) in
   let* writer = Registry.advance_direct_input_checkpoint ~allow_turn_reset:t.allow_turn_reset
     ~base_path:t.base_path ~keeper_name:t.keeper_name ~writer:t.writer
     ~operation_id ~execution_digest ~call_id ~observed ~checkpoint

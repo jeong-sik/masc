@@ -393,6 +393,46 @@ let test_failure_does_not_settle_the_next_prompt () =
     check_compactions "count them only once" 0 (next_of current))
 ;;
 
+let test_numbered_endings () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    write_file path (text_of [ metadata_record ~version:"1.5"; binding_record ]);
+    let before = mark_of home in
+    let first = {|{"type":"turn.prompt","agentId":"main","turnId":0}|} in
+    let second = {|{"type":"turn.prompt","agentId":"main","turnId":1}|} in
+    append_file path (text_of (first :: compaction_records));
+    let current =
+      match Log.mark_next_prompt before with
+      | Ok mark -> mark
+      | Error err -> fail (Log.error_to_string err)
+    in
+    append_file path (text_of [ second; weekly_limit_record ]);
+    check string "old quota does not end the new turn" "none" (read_turn_end current);
+    check_compactions "count prior compactions" 2 current;
+    let waiting = next_of current in
+    append_file path (text_of
+      [ {|{"type":"turn.ended","agentId":"sibling","turnId":1,"reason":"cancelled"}|}
+      ; {|{"type":"turn.ended","agentId":"main","reason":"cancelled"}|} ]);
+    check string "wrong agent or missing number" "none" (read_turn_end waiting);
+    let still_waiting = next_of waiting in
+    append_file path (text_of [ completed_record ]);
+    check string "matched completion across reads" "completed" (read_turn_end still_waiting);
+    check string "matched completion in one read" "completed" (read_turn_end current);
+    check_compactions "no prior compactions twice" 0 still_waiting;
+    let fresh = next_of still_waiting in
+    append_file path (text_of [ first; weekly_limit_record ]);
+    (match Log.read_prompt fresh with
+     | Ok ({ turn_end = Some (Log.Turn_failed { quota_evidence = Log.Non_retryable_quota; _ }); _ }, _) -> ()
+     | Ok _ -> fail "matching quota failure was lost"
+     | Error err -> fail (Log.error_to_string err));
+    let bad = next_of fresh in
+    append_file path (text_of [ {|{"type":"turn.prompt","agentId":"main","turnId":"0"}|} ]);
+    match Log.read_prompt bad with
+    | Error (Log.Malformed_record _) -> ()
+    | Error err -> fail (Log.error_to_string err)
+    | Ok _ -> fail "an invalid turn ID was treated as an unnumbered start")
+;;
+
 let test_reads_how_the_prompt_ended () =
   with_home (fun home ->
     let path = record_path home ~workspace ~id:session_id in
@@ -774,6 +814,7 @@ let () =
         ; test_case "slices that cannot be read" `Quick test_unreadable_slices
         ; test_case "how the prompt ended" `Quick test_reads_how_the_prompt_ended
         ; test_case "quota evidence in a failed prompt" `Quick test_quota_evidence
+        ; test_case "a numbered ending must match its start" `Quick test_numbered_endings
         ; test_case "a late prompt start cannot recycle a failure" `Quick
             test_failure_does_not_settle_the_next_prompt
         ] )

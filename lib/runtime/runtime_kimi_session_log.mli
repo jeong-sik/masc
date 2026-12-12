@@ -124,7 +124,9 @@ type prompt_record =
           apply record lands after the prompt's response. *)
   ; turn_end : turn_end option
       (** The [turn.ended] record of the last prompt that started after the
-          mark ([turn.prompt]); [None] when the host wrote none for it. *)
+          mark ([turn.prompt]). A numbered start accepts only the same
+          [turnId] and [agentId]. An unrelated end leaves that start pending.
+          Older unnumbered starts retain the ordered-record behavior. *)
   }
 
 (** [read_prompt mark] reads the records written after [mark] and returns

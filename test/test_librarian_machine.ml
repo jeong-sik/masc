@@ -472,6 +472,55 @@ let test_boot () =
 
 (* {1 The table} *)
 
+let test_first_item_before_gap () =
+  let module Q = Masc.Librarian_question_units in
+  let place = started_place () in
+  let reset chat cause =
+    Turn_log.Reset
+      { at = 7.; cause; before = mark chat; after = mark chat; closed_before = [] }
+  in
+  let path = turns_path place in
+  let prefix = Turn_store.scan_window_rows + 1 in
+  let empty = reset 0 (Announced Recovered) in
+  (match Turn_store.append ~path ~at_end:(length place)
+           (empty, List.init (prefix - 1) (fun _ -> empty)) with
+   | Ok _ -> ()
+   | Error _ -> fail "failed to append an empty prefix");
+  let idle = booted ~lane:(declared [ fast ]) place ~at:100.0 in
+  let tail = Store.tail (open_store idle) in
+  let read () = Unread.read ~turns_path:path ~until:To_end tail in
+  check bool "only empty units" false (Unread.has_unread (read ()));
+  close_turn place ~from:0 ~until:32;
+  let empty_end = append place ~at_end:(length place) (reset 32 (Announced Recovered)) in
+  let gap = append place ~at_end:(length place) (reset 32 Unannounced) in
+  close_turn place ~from:32 ~until:64;
+  check bool "a question before a gap" true (Unread.has_unread (read ()));
+  let units width tail = Q.units ~turns_path:path ~width tail in
+  let check_range width expected_after =
+    match units width tail with
+    | Error _ -> fail "the reset hid the earlier question"
+    | Ok { before; head; after } ->
+      check int "empty boundary history retained" prefix (List.length before);
+      check bool "before is empty of items" false (List.exists Unread.has_items before);
+      check bool "first unit begins work" true (Unread.has_items head);
+      check int "no row after the gap is returned" empty_end head.past_line;
+      check int "empty suffix follows the width" expected_after (List.length after)
+  in
+  check_range All 1;
+  check_range Masc.Librarian_width.head_item 0;
+  let asking =
+    step "a lost hint" place idle Pulse ~state:"asking #1, holding: " ~fiber:"start #1"
+  in
+  let after =
+    step "only the turn" place asking (ended asking 1 (answered (question place asking) []))
+      ~state:"asking #2, holding: " ~fiber:"cancel, then start #2"
+  in
+  match units All (Store.tail (open_store after)) with
+  | Error (No_head (Unannounced_reset { line; _ })) ->
+    check int "empty unit may precede this exact gap" gap line
+  | _ -> fail "the uncovered gap cannot be passed without a record"
+;;
+
 let test_idle_turn_closed () =
   let place = started_place () in
   let value = booted ~lane:(declared [ fast ]) place ~at:100.0 in
@@ -2268,7 +2317,9 @@ let () =
             test_per_keeper_secret_redaction_and_pending_molt_categories_reset
         ] )
     ; ( "table"
-      , [ test_case "idle, a closed turn" `Quick test_idle_turn_closed
+      , [ test_case "the first item precedes a fault across scan windows" `Quick
+            test_first_item_before_gap
+        ; test_case "idle, a closed turn" `Quick test_idle_turn_closed
         ; test_case "idle, the pulse" `Quick test_idle_pulse
         ; test_case "idle, a new declaration" `Quick test_idle_declaration_changed
         ; test_case "asking, a closed turn and the pulse" `Quick test_asking_turn_closed_and_pulse

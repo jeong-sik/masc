@@ -153,11 +153,14 @@ let reach span (within : Librarian_log.within) : Librarian_read_result.reach =
 ;;
 
 let has_unread = function
-  | Error (Fault (_ : Librarian_unit.input_fault) | Unread { detail = (_ : string) }) -> true
-  | Ok { spans; stop; bytes = (_ : int) } ->
-    (match stop with
-     | Log_end | Limit_reached -> List.exists has_items spans
-     | Unannounced_reset _ | Unreadable_line _ -> true)
+  | Error (Fault _ | Unread _) -> true
+  | Ok { spans; stop; _ } ->
+    let blocked =
+      match stop with
+      | Log_end | Limit_reached -> false
+      | Unannounced_reset _ | Unreadable_line _ -> true
+    in
+    Librarian_delivery_laws.pending has_items blocked spans
 ;;
 
 (* {1 What a unit holds} *)

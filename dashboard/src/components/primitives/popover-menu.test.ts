@@ -295,6 +295,44 @@ describe('PopoverMenu primitive', () => {
     }
   })
 
+  it('keeps Tab from a final menu item inside an overlay drawer', () => {
+    const view = render(html`
+      <${QuickPeekDrawer} mode="overlay" open=${true} title="Inspector" onClose=${vi.fn()}>
+        <${PopoverMenu} triggerLabel="Actions" ariaLabel="Actions" items=${[
+          { id: 'one', label: 'Open file', onSelect: vi.fn() },
+          { id: 'two', label: 'Save file', onSelect: vi.fn() },
+        ]} />
+      <//>
+      <button>Outside</button>
+    `, { container })
+    fireEvent.click(view.getByRole('button', { name: 'Actions' }))
+    fireEvent.keyDown(view.getByRole('menu'), { key: 'End' })
+    const last = view.getByRole('menuitem', { name: 'Save file' })
+    expect(document.activeElement).toBe(last)
+    expect(fireEvent.keyDown(last, { key: 'Tab' })).toBe(false)
+    expect(view.queryByRole('menu')).toBeNull()
+    expect(view.getByRole('dialog').contains(document.activeElement)).toBe(true)
+  })
+
+  it('dismisses only the innermost menu on Escape', () => {
+    const view = render(html`
+      <${PopoverMenu} role="dialog" triggerLabel="Filters" ariaLabel="Filters">
+        <${PopoverMenu} triggerLabel="Sort" ariaLabel="Sort"
+          items=${[{ id: 'date', label: 'Date', onSelect: vi.fn() }]} />
+      <//>
+    `, { container })
+    const outer = view.getByRole('button', { name: 'Filters' })
+    fireEvent.click(outer)
+    const trigger = view.getByRole('button', { name: 'Sort' })
+    fireEvent.click(trigger)
+    fireEvent.keyDown(view.getByRole('menuitem'), { key: 'Escape' })
+    expect(view.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    fireEvent.keyDown(trigger, { key: 'Escape' })
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(outer)
+  })
+
   it('QuickPeekDrawer styles subtitle with .qpeek-sub', async () => {
     await act(async () => {
       render(

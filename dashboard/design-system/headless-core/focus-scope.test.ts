@@ -100,6 +100,33 @@ describe('createFocusScope', () => {
     scope.deactivate()
   })
 
+  it('follows a native disclosure and keeps a programmatically focused edge inside the dialog', () => {
+    container.innerHTML = `
+      <h2 tabindex="-1">Title</h2>
+      <button id="toggle">Open actions</button>
+      <details><summary>More</summary><button id="nested">Edit</button></details>
+      <button tabindex="-2" role="menuitem">Last action</button>
+      <div hidden><button>Unavailable</button></div>
+    `
+    const scope = createFocusScope({ containerRef: () => container })
+    scope.activate()
+    const tab = (el: HTMLElement, shiftKey = false) => {
+      el.focus()
+      return el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true }))
+    }
+    const summary = container.querySelector('summary')!
+    expect(tab(container.querySelector('h2')!, true)).toBe(false)
+    expect(document.activeElement).toBe(summary)
+    expect(tab(container.querySelector<HTMLElement>('[role=menuitem]')!)).toBe(false)
+    expect(document.activeElement?.id).toBe('toggle')
+    expect(tab(summary)).toBe(false)
+    container.querySelector('details')!.open = true
+    expect(tab(summary)).toBe(true)
+    expect(tab(container.querySelector<HTMLElement>('#nested')!)).toBe(false)
+    expect(document.activeElement?.id).toBe('toggle')
+    scope.deactivate()
+  })
+
   it('Shift+Tab on the first tabbable cycles to the last when loop=true', () => {
     const scope = createFocusScope({ containerRef: () => container })
     scope.activate()

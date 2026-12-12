@@ -6,9 +6,8 @@
  * Adapters (headless-react/use-focus-scope.ts)
  * call activate() on mount and deactivate() on unmount.
  *
- * MVP scope:
- *   - Tabbable element collector (a, button, input, select, textarea,
- *     [tabindex] not -1, contenteditable; disabled/hidden filtered out)
+ * Scope:
+ *   - Enabled controls in document order, including disclosure summaries
  *   - Tab / Shift+Tab cycling within the container
  *   - Focus restoration: stash activeElement on activate, restore on
  *     deactivate
@@ -16,9 +15,6 @@
  *
  * Out of scope (will land later):
  *   - Roving Tabindex (tablist, radiogroup, toolbar)
- *   - Visibility filter beyond `disabled` + `tabindex="-1"`
- *     (CSS display:none / visibility:hidden / aria-hidden=true detection
- *     is the second iteration)
  *   - Focus guard marker pair around the container (used when the
  *     container isn't `position: fixed`); deferred until first consumer
  *     needs it
@@ -30,6 +26,7 @@ const TABBABLE_SELECTOR = [
   'input:not([disabled]):not([type="hidden"])',
   'select:not([disabled])',
   'textarea:not([disabled])',
+  'details > summary:first-of-type',
   '[tabindex]:not([tabindex="-1"])',
   '[contenteditable=""]',
   '[contenteditable="true"]',
@@ -67,11 +64,13 @@ export interface FocusScope {
 
 function collectTabbables(container: HTMLElement): HTMLElement[] {
   const matches = container.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR)
-  // Native-focusable elements (<input>, <button>, <a href>) match the
-  // selector even when tabindex="-1" is set on them, because the CSS
-  // `:not([tabindex="-1"])` clause only applies to the [tabindex] term,
-  // not to the named-element terms. JS post-filter handles that case.
-  return Array.from(matches).filter((el) => el.getAttribute('tabindex') !== '-1')
+  return Array.from(matches).filter((el) => {
+    if (el.hasAttribute('tabindex') && el.tabIndex < 0) return false
+    if (el.matches(':disabled, input[type="hidden"]') || el.closest('[hidden], [inert]')) return false
+    const closed = el.closest('details:not([open])')
+    if (closed && !closed.querySelector(':scope > summary')?.contains(el)) return false
+    return el.checkVisibility?.({ visibilityProperty: true }) !== false
+  })
 }
 
 function focusElement(el: HTMLElement | null | undefined): void {
@@ -107,7 +106,8 @@ export function createFocusScope(opts: FocusScopeOptions): FocusScope {
   }
 
   function handleKeydown(e: KeyboardEvent): void {
-    if (e.key !== 'Tab') return
+    if (e.key !== 'Tab' || !loop || e.defaultPrevented || e.isComposing || e.keyCode === 229
+      || e.altKey || e.metaKey || e.ctrlKey) return
     const container = getContainer()
     if (!container) return
     const tabbables = collectTabbables(container)
@@ -121,14 +121,14 @@ export function createFocusScope(opts: FocusScopeOptions): FocusScope {
     const last = tabbables[tabbables.length - 1]!
     const activeEl = (container.ownerDocument?.activeElement ?? null) as HTMLElement | null
 
-    if (!loop) return
-
-    if (e.shiftKey && activeEl === first) {
+    if (!activeEl || !container.contains(activeEl)) return
+    // Arrow navigation can put focus on a menu item with a negative
+    // tabindex beyond the last Tab stop. Keep the next Tab inside the scope.
+    const edge = e.shiftKey ? first : last
+    const beyond = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING
+    if (activeEl === edge || (edge.compareDocumentPosition(activeEl) & beyond) !== 0) {
       e.preventDefault()
-      focusElement(last)
-    } else if (!e.shiftKey && activeEl === last) {
-      e.preventDefault()
-      focusElement(first)
+      focusElement(e.shiftKey ? last : first)
     }
   }
 

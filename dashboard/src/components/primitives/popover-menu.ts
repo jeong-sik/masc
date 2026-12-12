@@ -123,6 +123,8 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
     const onDocumentKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event)) return
       if (event.key === 'Escape') {
+        const owner = event.target instanceof Element ? event.target.closest('.pm-popover') : null
+        if (owner && owner !== popoverRef.current && event.target !== triggerRef.current) return
         const activeModal = typeof document !== 'undefined'
           ? document.querySelector('[role="dialog"][aria-modal="true"]')
           : null
@@ -219,7 +221,10 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
         const next = event.relatedTarget
         const backToTrigger = leavingBackward.current && next === triggerRef.current
         leavingBackward.current = false
-        if (isOpen && next instanceof Node && (backToTrigger || !event.currentTarget.contains(next))) setOpen(false)
+        if (next instanceof Node && (backToTrigger || !event.currentTarget.contains(next))) {
+          pendingFocusRef.current = null
+          if (isOpen) setOpen(false)
+        }
       }}
     >
       <button

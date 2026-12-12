@@ -99,8 +99,13 @@ type whole_history_required =
       ; trace : string (** The trace its [Closed] line marked. *)
       }
   | Recovered_since_close of { turn_ref : Ids.Turn_ref.t }
-  (** A recovering purge, which does not count as a reset, changed the
-      history after it closed and may have moved its lines before the tail. *)
+  (** A recovering purge of the trace, which cuts the history without
+      counting as a reset, came after it closed: the head may have fallen
+      below its mark and a later turn bridged it again below. *)
+  | Head_replaced_since_last_line of { last_mark : Keeper_turn_log.mark }
+  (** The head is on another trace than [last_mark], the mark the turn log's
+      last line left, or holds fewer closed messages: a reset the log writes
+      only with its next line. *)
 
 val whole_history_required_to_string : whole_history_required -> string
 
@@ -117,18 +122,21 @@ type tail_bridge =
     [tail_messages] does not stamp it, as it would be from the whole history.
     A pending turn that is not stamped there and marked fewer, or another
     trace, or closed before a recovering purge, gives
-    [Whole_history_required]. With [first_message] 0 it answers as
+    [Whole_history_required]. So does a head replaced since the turn log's
+    last line, with [head_closed_messages] the closed messages the head
+    holds, as the turn log counts them, when a pending turn is not stamped
+    in the tail. With [first_message] 0 it answers as
     {!uncheckpointed_official_turns}. Read-only.
 
-    The caller passes the tail of a head that is not below the turn log's
-    last mark: a head that fell below it since the last line is a counted
-    reset the log writes only with the next line. *)
+    A head replaced by one that already holds as many closed messages is not
+    told apart, as the turn log does not tell it apart. *)
 val uncheckpointed_official_turns_after
   :  base_path:string
   -> keeper_name:string
   -> trace_id:string
   -> session_dir:string
   -> first_message:int
+  -> head_closed_messages:int
   -> tail_messages:Agent_core.Types.message list
   -> (tail_bridge, bridge_load_error) result
 

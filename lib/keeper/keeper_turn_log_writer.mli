@@ -136,6 +136,12 @@ type named =
       was replaced since: the next line is then a reset that puts the mark
       at the new head's empty start. *)
 
+(** Whether a head on [trace] holding [closed_messages] closed messages was
+    replaced since the line whose unit ends at [point]: it is on another
+    trace, or holds fewer. The next line is then an [Unannounced] reset. A
+    head replaced by one that already holds as many is not told apart. *)
+val head_was_replaced : point:Keeper_turn_log.mark -> trace:string -> closed_messages:int -> bool
+
 (** [trace] is the head's trace and [closed_messages] reads how many closed
     messages it holds. It is called only when the log has lines. Only the
     history decides, so the other stores of a mark are not read. *)

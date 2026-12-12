@@ -504,6 +504,13 @@ let test_unread_lines_keep_what_they_point_at () =
           commit_tail ~cursor:`Started root ~turn_log:reader_log ~turn_log_offset:second_at)
       , true
       , true )
+    ; ( "a visible tail whose binding cannot be confirmed"
+      , (fun root ~second_at:_ ~log_end ->
+          commit_tail root ~turn_log:reader_log ~turn_log_offset:log_end;
+          let path = commit_log_path root in
+          Unix.link path (path ^ ".other"))
+      , true
+      , true )
     ; ( "a commit log that does not decode"
       , (fun root ~second_at:_ ~log_end:_ -> write (commit_log_path root) "not a commit line\n")
       , true

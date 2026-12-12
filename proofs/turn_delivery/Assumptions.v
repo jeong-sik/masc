@@ -58,3 +58,6 @@ Print Assumptions recorded_at_slot.
 Print Assumptions unchanged_slot.
 Print Assumptions extra_line_diverges.
 Print Assumptions interrupted.
+Print Assumptions requires_sync.
+Print Assumptions no_unsynced_approval.
+Print Assumptions resync_replays_once.

@@ -471,7 +471,9 @@ val resume
     store
     stopped for another reason is [Act_unavailable (Store_stopped _)]:
     booting again is its way out. A store that is not stopped is
-    [Not_stopped]. A refusal leaves the value as it was. *)
+    [Not_stopped]. A snapshot mismatch or a decoding refusal leaves the
+    value as it was. A store error records the new stop, so an uncertain
+    append requires [resume] before a further adoption. *)
 val adopt
   :  place
   -> t
@@ -501,8 +503,8 @@ val adopt
     of the reader is [Not_done Not_replaced]; a file that cannot be read now
     is [Not_done Turn_log_unread]. A refusal leaves the value as it was, an
     ask that is out included. [Stopped s] is
-    [Not_done (Act_unavailable (Store_stopped s))]. A commit that appends no
-    line stops the store with [s] and is
+    [Not_done (Act_unavailable (Store_stopped s))]. An unconfirmed commit
+    stops the store with [s] and is
     [Not_done (Act_unavailable (Store_stopped s))] (§9.2). *)
 val restart_reading
   :  place
@@ -532,7 +534,7 @@ val restart_reading
     are [Not_done Content_unread]. A refusal leaves the value as it was, an
     ask that is out included. [Stopped s] is
     [Not_done (Act_unavailable (Store_stopped s))], and so is a commit that
-    appends no line, which stops the store with [s] (§9.2). *)
+    cannot be confirmed, which stops the store with [s] (§9.2). *)
 val skip_item
   :  place
   -> stores:Librarian_unit_content.stores
@@ -566,7 +568,7 @@ val skip_item
     read now is [Not_done Turn_log_unread]. A refusal leaves the value as it
     was, an ask that is out included. [Stopped s] is
     [Not_done (Act_unavailable (Store_stopped s))], and so is a commit that
-    appends no line, which stops the store with [s] (§9.2).
+    cannot be confirmed, which stops the store with [s] (§9.2).
 
     A line the turn log itself stops on is not passed. Every append of the
     turn log starts with {!Keeper_turn_log_store.read_tail}; when that read

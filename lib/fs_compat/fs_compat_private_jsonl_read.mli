@@ -129,6 +129,26 @@ val read_private_jsonl_window_if_prefix_locked_result :
   , Private_jsonl_rows.error )
   private_file_transaction_outcome
 
+(** Confirm the last complete row under the shared data lock.
+    [Some (offset, row)] excludes the LF. Confirmation requires file
+    and parent fsync and a stable single-link binding. Reads backwards
+    only through the tail fragment and last complete row. Missing or
+    no complete row gives [None]. Never creates, truncates or appends. *)
+val confirm_private_jsonl_tail_locked_result :
+  string ->
+  ( (int * string) option
+  , Private_jsonl_rows.error )
+  private_file_transaction_outcome
+
+(** The same transaction with hooks immediately before each fsync. *)
+val confirm_private_jsonl_tail_locked_for_testing :
+  before_sync_file:(unit -> unit) ->
+  before_sync_parent:(unit -> unit) ->
+  string ->
+  ( (int * string) option
+  , Private_jsonl_rows.error )
+  private_file_transaction_outcome
+
 module Private_jsonl_tail :
   sig
     type t =

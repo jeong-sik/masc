@@ -61,6 +61,24 @@ let window path ~from ~previous_row_wanted =
     Error (Read_failed { path; detail = Fs_compat.Private_jsonl_rows.error_to_string error })
 ;;
 
+let tail_row ~offset ~rows_end row =
+  match decode row with
+  | Ok last -> Ok (Written { rows_end; last_at = offset; last })
+  | Error reason -> Error (Tail_undecodable { offset; rows_end; reason })
+;;
+
+let confirmed_tail path =
+  match Fs_compat.confirm_private_jsonl_tail_locked_result path with
+  | Fs_compat.Private_file_succeeded last
+  | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = last; _ } ->
+    (match last with
+     | None -> Ok Nothing_written
+     | Some (offset, row) -> tail_row ~offset ~rows_end:(offset + String.length row + 1) row)
+  | Fs_compat.Private_file_failed error
+  | Fs_compat.Private_file_failed_with_cleanup_failure { error; _ } ->
+    Error (Read_failed { path; detail = Fs_compat.Private_jsonl_rows.error_to_string error })
+;;
+
 (* Two locked reads: where the lines end, then the line before that end. *)
 let read_tail path =
   let ( let* ) = Result.bind in
@@ -80,10 +98,7 @@ let read_tail path =
           where the first read said the lines end. *)
        if not (Int.equal (offset + String.length row + 1) rows_end)
        then Error Moved_while_reading
-       else (
-         match decode row with
-         | Ok last -> Ok (Written { rows_end; last_at = offset; last })
-         | Error reason -> Error (Tail_undecodable { offset; rows_end; reason })))
+       else tail_row ~offset ~rows_end row)
 ;;
 
 type scanned =

@@ -119,6 +119,36 @@ let started ~at ~(start : Turn_store.start) ~(memory : Current.t) ~digest =
     }
 ;;
 
+module Journal = Librarian_delivery_laws
+
+(* Rollback can fail after a complete but unsynced row was written.
+   Only a confirmed tail can acknowledge this position. A first boot
+   or an adoption past a corrupt line has no decodable predecessor. *)
+let reconcile ~path ~at_end ~previous ~observed candidate =
+  let evidence : Log.line Journal.observation =
+    match Log_store.confirmed_tail path with
+    | Error (Log_store.Tail_undecodable _) -> Unreadable
+    | Error (Read_failed _ | Moved_while_reading) -> Unconfirmed
+    | Ok Nothing_written -> Empty
+    | Ok (Written { rows_end; last; last_at }) -> Synced_row (last_at, rows_end, last)
+  in
+  let equal left right = String.equal (encoded left) (encoded right) in
+  match Journal.reconcile equal at_end previous candidate evidence with
+  | Committed past -> Ok past
+  | Need_boot -> Error Store_unwritable
+  | Broken -> Error Log_unreadable
+  | Conflict last ->
+    let expected = Option.fold ~none:observed ~some:named last in
+    Error (Log_diverged { expected; observed })
+;;
+
+let append_at ~path ~at_end ~previous ~observed line =
+  match Log_store.append ~path ~at_end line with
+  | Ok { new_end; at = (_ : int) } -> Ok new_end
+  | Error (Log_store.End_moved _ | Directory_unavailable _ | Write_failed _) ->
+    reconcile ~path ~at_end ~previous ~observed line
+;;
+
 let first_boot ~location ~log_path ~snapshot_path ~turn_log_path ~at =
   let ( let* ) = Result.bind in
   let* start = turn_log_start turn_log_path in
@@ -134,8 +164,8 @@ let first_boot ~location ~log_path ~snapshot_path ~turn_log_path ~at =
     | Error ((Not_a_snapshot_file | Not_read) as fault) -> Error (stop_of_snapshot_fault fault)
   in
   let line = started ~at ~start ~memory ~digest in
-  match Log_store.append ~path:log_path ~at_end:0 line with
-  | Ok { new_end; at = (_ : int) } ->
+  match append_at ~path:log_path ~at_end:0 ~previous:None ~observed:digest line with
+  | Ok new_end ->
     Ok
       { location
       ; log_path
@@ -146,8 +176,7 @@ let first_boot ~location ~log_path ~snapshot_path ~turn_log_path ~at =
       ; digest
       ; last_promotions = None
       }
-  | Error (Log_store.End_moved _ | Directory_unavailable _ | Write_failed _) ->
-    Error Store_unwritable
+  | Error _ -> Error Store_unwritable
 ;;
 
 let promotions_of_tail = function
@@ -209,7 +238,7 @@ let boot ~memory_dir ~turns_dir ~keeper_id ~at =
   let snapshot_path =
     Keeper_memory_os_current_layout.path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id
   in
-  match Log_store.read_tail log_path with
+  match Log_store.confirmed_tail log_path with
   | Error (Log_store.Tail_undecodable _) -> Error Log_unreadable
   | Error (Read_failed _ | Moved_while_reading) -> Error Store_unwritable
   | Ok Nothing_written ->
@@ -227,8 +256,6 @@ type committed =
   | Committed_without_snapshot of Log.commit
   | Stopped of stop
   | Not_a_snapshot of Envelope.refusal
-
-module Journal = Librarian_delivery_laws
 
 (* Where a commit leaves reading. *)
 type reading =
@@ -313,24 +340,9 @@ let prepare (tail : Log.line) reading =
     Ok make
 ;;
 
-(* The error of an append does not say whether the line is on disk: a write
-   whose undo failed can leave it there. The tail does. *)
 let append t (line : Log.commit) =
-  match Log_store.append ~path:t.log_path ~at_end:t.log_end (Committed line) with
-  | Ok { new_end; at = (_ : int) } -> Ok new_end
-  | Error (Log_store.End_moved _ | Directory_unavailable _ | Write_failed _) ->
-    (match Log_store.read_tail t.log_path with
-     | Error (Log_store.Tail_undecodable _) -> Error Log_unreadable
-     | Error (Read_failed _ | Moved_while_reading) -> Error Store_unwritable
-     | Ok Nothing_written -> Error (Log_diverged { expected = t.digest; observed = t.digest })
-     | Ok (Written { rows_end; last; last_at }) ->
-       let encoded_last = encoded last in
-       let candidate = String.equal encoded_last (encoded (Committed line)) in
-       let previous = Int.equal rows_end t.log_end && String.equal encoded_last (encoded t.tail) in
-       (match Journal.resolve t.log_end last_at rows_end candidate previous with
-        | Recorded -> Ok rows_end
-        | Did_not_land -> Error Store_unwritable
-        | Diverged -> Error (Log_diverged { expected = named last; observed = t.digest })))
+  append_at ~path:t.log_path ~at_end:t.log_end ~previous:(Some t.tail) ~observed:t.digest
+    (Log.Committed line)
 ;;
 
 (* Step 2 of §8.2: the file holds the snapshot the last line names. *)
@@ -666,10 +678,10 @@ let adopt ~memory_dir ~turns_dir ~keeper_id ~at ~by ~observed =
   let start_over ~at_end =
     let turn_log_path = Turn_store.path_for_keepers_dir ~keepers_dir:turns_dir ~keeper_id in
     let* start = Result.map_error (fun stop -> Not_adopted stop) (turn_log_start turn_log_path) in
-    Ok (at_end, started ~at ~start ~memory ~digest:observed)
+    Ok (at_end, None, started ~at ~start ~memory ~digest:observed)
   in
-  let* log_end, line =
-    match Log_store.read_tail log_path with
+  let* log_end, previous, line =
+    match Log_store.confirmed_tail log_path with
     | Error (Log_store.Read_failed _ | Moved_while_reading) -> Error (Not_adopted Store_unwritable)
     | Error (Tail_undecodable { rows_end; offset = (_ : int); reason = (_ : Log_store.undecodable) })
       -> start_over ~at_end:rows_end
@@ -678,13 +690,14 @@ let adopt ~memory_dir ~turns_dir ~keeper_id ~at ~by ~observed =
       let* make = Result.map_error (fun stop -> Not_adopted stop) (prepare last Stays) in
       Ok
         ( rows_end
+        , Some last
         , Log.Committed
             (make ~at ~basis:(named last) ~after:observed ~revision:memory.revision
                ~cause:(Adopt { by; observed })
                ~effects:Librarian_effects.empty) )
   in
-  match Log_store.append ~path:log_path ~at_end:log_end line with
-  | Ok { new_end; at = (_ : int) } ->
+  match append_at ~path:log_path ~at_end:log_end ~previous ~observed line with
+  | Ok new_end ->
     Ok
       { location = { memory_dir; turns_dir; keeper_id }
       ; log_path
@@ -695,6 +708,5 @@ let adopt ~memory_dir ~turns_dir ~keeper_id ~at ~by ~observed =
       ; digest = observed
       ; last_promotions = None
       }
-  | Error (Log_store.End_moved _ | Directory_unavailable _ | Write_failed _) ->
-    Error (Not_adopted Store_unwritable)
+  | Error _ -> Error (Not_adopted Store_unwritable)
 ;;

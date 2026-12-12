@@ -102,7 +102,7 @@ let lines_from ~keeper ~reader ~from ~require_row =
 let first_unread ~memory_dir ~keeper (start : Turn_store.start) =
   let path = Commit_store.path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id:keeper in
   let cursor =
-    match Commit_store.read_tail path with
+    match Commit_store.confirmed_tail path with
     | Ok (Commit_store.Written { last; _ }) -> Some (Cursor.of_tail last)
     | Ok Commit_store.Nothing_written | Error _ -> None
   in

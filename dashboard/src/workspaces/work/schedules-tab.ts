@@ -1,5 +1,6 @@
 /** Work → 예약. The route owns the scope, the list owns its pagination. */
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { signal } from '@preact/signals-react'
 import { pruneSchedules } from '../../api/dashboard-schedule'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -38,6 +39,10 @@ import './schedule.css'
 
 type Selection = Pick<ScheduleRow, 'scheduleId' | 'scheduleInstanceId'>
 
+// A write can settle after its dialog or the whole ledger has gone away.
+// Only the currently mounted ledger may decide which page and detail to read.
+const lateScheduleWrites = signal(0)
+
 function matches(row: Selection, selected: Selection): boolean {
   return row.scheduleId === selected.scheduleId && row.scheduleInstanceId === selected.scheduleInstanceId
 }
@@ -66,6 +71,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
   readonly onNavigate: WorkspaceViewProps['onNavigate']
 }) {
   const epoch = sessionEpoch.value
+  const lateWrite = lateScheduleWrites.value
   const schedulePayloadRef = useRef<HTMLDivElement>(null)
   const { activeOnly: schedulesActiveOnly, keeper: scheduleKeeper } = scope
   const [scheduleCursors, setScheduleCursors] = useState<readonly (string | null)[]>([null])
@@ -133,7 +139,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
   useEffect(() => {
     if (!canReadMember) return
     void loadSchedules('mount')
-  }, [loadSchedules, epoch, canReadMember])
+  }, [loadSchedules, epoch, canReadMember, lateWrite])
   useEffect(() => {
     if (schedulesCurrent) markViewSynced()
   }, [scheduleObs, schedulesCurrent])
@@ -170,7 +176,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
   useEffect(() => {
     if (!canReadMember) return
     void loadScheduleDetail('mount')
-  }, [loadScheduleDetail, epoch, canReadMember])
+  }, [loadScheduleDetail, epoch, canReadMember, lateWrite])
 
   useWorkRefresh(scheduleReadTopics, () => {
     void loadSchedules('sse')
@@ -250,6 +256,8 @@ function ScheduleLedger({ scope, link, onNavigate }: {
           } else {
             await refresh()
           }
+        } else if (isEpochCurrent(startEpoch)) {
+          lateScheduleWrites.value += 1
         }
       } finally {
         if (scheduleActionOwnerRef.current === owner) {

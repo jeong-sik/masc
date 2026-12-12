@@ -24,6 +24,7 @@ function detail(request: typeof first) {
 }
 
 let readDetail: () => Response | Promise<Response>
+let write: () => Response | Promise<Response>
 let page: Record<string, unknown>
 let calls: string[]
 let writes: Record<string, unknown>[]
@@ -39,13 +40,14 @@ beforeEach(() => {
   authSession.value = makeSignedInSession({ role: 'admin' })
   resourceCache.clearAll()
   readDetail = () => detail(linked)
+  write = () => Response.json({ ok: true, data: { schedule_id: linked.schedule_id, schedule_instance_id: 'edited' } })
   page = { status: 'ok', requests: [first], request_count: 2, next_cursor: 'more', truncated: true }
   calls = []
   writes = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input)
     calls.push(path)
-    if (path === endpoint) return Response.json(page)
+    if (path === endpoint || path === schedulePagePath(false, '')) return Response.json(page)
     if (path === schedulePagePath(false, 'desk', 'more')) {
       return Response.json({ status: 'ok', request_count: 1, requests: [] })
     }
@@ -53,7 +55,7 @@ beforeEach(() => {
     if (path === scheduleDetailPath(linked.schedule_id)) return readDetail()
     if (init?.method === 'POST') {
       writes.push(JSON.parse(String(init.body)))
-      return Response.json({ ok: true, data: { schedule_id: linked.schedule_id, schedule_instance_id: 'edited' } })
+      return write()
     }
     return Response.json({})
   }))
@@ -138,6 +140,27 @@ it('follows the replacement instance returned by edit even outside the loaded pa
   expect(writes).toMatchObject([{ schedule_id: 'agenda', expected_schedule_instance_id: 'expected' }])
   expect(currentRoute.value.query.instance).toBe('edited')
   expect(calls).not.toContain(scheduleDetailPath(first.schedule_id))
+})
+
+it.each(['desk', null])('refreshes only the visible record after a late write, with Keeper scope %s', async keeper => {
+  let finish!: (response: Response) => void
+  write = () => new Promise(resolve => { finish = resolve })
+  const view = open()
+  fireEvent.click(await view.findByRole('button', { name: '수정' }))
+  const dialog = await view.findByRole('dialog')
+  fireEvent.submit(dialog.querySelector('form')!)
+  await waitFor(() => expect(writes).toHaveLength(1))
+
+  const other = scheduleHistoryRoute(keeper, { scheduleId: first.schedule_id, scheduleInstanceId: first.schedule_instance_id })
+  act(() => { navigate(other) })
+  await waitFor(() => expect(view.container.querySelector('.md-detail')?.textContent).toContain('First row'))
+  await view.findByRole('button', { name: '수정' })
+  await act(async () => finish(Response.json({ error: 'late failure' }, { status: 409 })))
+  await waitFor(() => expect(calls.filter(path => path === scheduleDetailPath(first.schedule_id))).toHaveLength(2))
+  expect(calls.filter(path => path === scheduleDetailPath(linked.schedule_id))).toHaveLength(1)
+  expect((view.getByRole('button', { name: '수정' }) as HTMLButtonElement).disabled).toBe(false)
+  expect(routeAddress(currentRoute.value)).toBe(other)
+  expect(view.queryByRole('dialog')).toBeNull()
 })
 
 it('distinguishes an empty trailing page from an empty ledger and returns to the first page', async () => {

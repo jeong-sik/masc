@@ -253,7 +253,9 @@ that result without changing its size. A restart records the old loss
 and starts the new read at the first row, so retained items can recur.
 
 Journal preparation checks sequence capacity before writing a line,
-compacting an archive or adopting a snapshot. A content commitment
+compacting an archive or adopting a snapshot. Only a snapshot rewrite
+requires room for another revision. An unchanged snapshot can still
+accompany a new reading position at the maximum revision. A content commitment
 cannot rewind. Whole rows end past the row, and partial commits stay on
 it. For the same row and store the item coordinate must increase. The
 content reader orders different stores. A room change may replace the

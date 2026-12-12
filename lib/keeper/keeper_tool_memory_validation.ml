@@ -113,6 +113,7 @@ let memory_unwritable_to_string = function
   | Keeper_not_registered -> "keeper_not_registered"
   | No_writer_in_process -> "no_writer_in_process"
   | Refused_past_validation refusal -> "refused_" ^ Librarian_direct.refusal_kind refusal
+  | Not_a_snapshot Revision_exhausted -> "not_a_snapshot_revision_exhausted"
   | Not_a_snapshot (Revision_not_next _) -> "not_a_snapshot_revision_not_next"
   | Not_a_snapshot (Facts_inconsistent _) -> "not_a_snapshot_facts_inconsistent"
   | Not_a_snapshot (Not_encodable _) -> "not_a_snapshot_not_encodable"

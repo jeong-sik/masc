@@ -574,7 +574,7 @@ let test_effects_that_make_no_snapshot () =
   with
   | Not_a_snapshot (Facts_inconsistent (_ : string)) ->
     check string "nothing is appended" log (file_bytes (log_path place))
-  | Not_a_snapshot (Revision_not_next _ | Not_encodable _) -> fail "refused for another reason"
+  | Not_a_snapshot (Revision_exhausted | Revision_not_next _ | Not_encodable _) -> fail "refused for another reason"
   | Committed _ | Committed_without_snapshot _ | Stopped _ ->
     fail "effects that hold one fact twice were committed"
 ;;
@@ -931,6 +931,33 @@ let test_adopt_after_an_unreadable_tail () =
   check string "and nothing is appended" log (file_bytes (log_path no_turn_log))
 ;;
 
+let test_no_revision_wrap () =
+  let place = started_place () in
+  let empty = Envelope.empty ~at:10.0 ~turn_log in
+  let prior = { empty with revision = Int.max_int - 1 } in
+  write_file (snapshot_path place) (Snapshot_codec.snapshot_bytes prior);
+  let _, line = committed (booted place) ~at:201.0 (remember port) in
+  check int "last representable revision" Int.max_int line.revision;
+  (* Exercise replay of the highest revision before the next write. *)
+  write_file (snapshot_path place) (Snapshot_codec.snapshot_bytes prior);
+  let store = booted place in
+  let snapshot = file_bytes (snapshot_path place) in
+  check int "replayed" Int.max_int (Store.memory store).revision;
+  let log = file_bytes (log_path place) in
+  let write = remember owner in
+  (match commit store ~at:202.0 write (plan store ~at:202.0 write) with
+   | Not_a_snapshot Revision_exhausted -> ()
+   | _ -> fail "wrapped a revision on disk");
+  check string "no broken line" log (file_bytes (log_path place));
+  let _, same =
+    read_committed store ~at:203.0 (answer_plan store ~at:203.0 ~working_state:Keep [])
+  in
+  check int "a read can still move" reach.turn_log_offset same.turn_log_offset;
+  check int "same revision" Int.max_int same.revision;
+  check string "same snapshot" snapshot (file_bytes (snapshot_path place));
+  check string "boot after a refused write" "booted" (boot_text place)
+;;
+
 let test_no_sequence_wrap () =
   let place = started_place () in
   let _, first = committed (booted place) ~at:201.0 (remember port) in
@@ -999,6 +1026,7 @@ let () =
         ] )
     ; ( "commit"
       , [ test_case "commits chain" `Quick test_commits_chain
+        ; test_case "no revision wrap" `Quick test_no_revision_wrap
         ; test_case "no sequence wrap" `Quick test_no_sequence_wrap
         ; test_case "a cursor cannot pass twice" `Quick test_accepted_cursor_cannot_pass_twice
         ; test_case "personal evidence survives replay" `Quick test_personal_evidence_survives_replay

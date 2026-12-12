@@ -26,6 +26,7 @@ type next =
       }
 
 type refusal =
+  | Revision_exhausted
   | Revision_not_next of
       { snapshot : int
       ; line : int
@@ -40,6 +41,11 @@ let source_of_direct ~trace (write : Librarian_direct.write) : Current.source =
 ;;
 
 let rewritten ~(previous : Current.t) ~at ~(effects : Effects.t) ~source =
+  let ( let* ) = Result.bind in
+  let* revision =
+    Librarian_delivery_laws.number_after Int.max_int previous.revision
+    |> Option.to_result ~none:Revision_exhausted
+  in
   let facts = Effects.apply ~at previous.facts effects in
   let invalidated =
     List.filter_map
@@ -56,7 +62,7 @@ let rewritten ~(previous : Current.t) ~at ~(effects : Effects.t) ~source =
   | Error detail -> Error (Facts_inconsistent detail)
   | Ok change ->
     let snapshot : Current.t =
-      { revision = previous.revision + 1; updated_at = at; source; facts; change }
+      { revision; updated_at = at; source; facts; change }
     in
     (* The codec raises on what it does not write. A line read back from disk
        can ask for that, and the boot that reads it has to get an answer. *)

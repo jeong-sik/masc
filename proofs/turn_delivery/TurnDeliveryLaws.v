@@ -844,3 +844,727 @@ Theorem resync_replays_once slot old line next :
   reconcile slot old line (Synced_row slot next line) = Committed next.
 Proof. intros H E. apply requires_sync. exists line. auto. Qed.
 End Durability.
+
+(** An occurrence is a message at a particular place on input, even
+    when two occurrences name the same message. Natural numbers stand
+    for message identities, cursor coordinates, marks and digests. The
+    history here is logical, including records rolled into checkpoints.
+    The product need not keep a second list of the lost occurrences. *)
+Module Coverage.
+Inductive duty :=
+| Item (name : nat)
+| Gap (row before after : nat)
+| Rejected (row digest : nat).
+
+Inductive disposition := Delivered | Missing | Operator | Too_large.
+
+Inductive loss :=
+| File_changed (old current : nat)
+| Position_gone (saved length : nat).
+
+Inductive note :=
+| Passed (name : nat) (how : disposition)
+| Recorded_gap (row before after : nat)
+| Skipped_line (row digest : nat)
+| Left_behind (why : loss) (unavailable : list duty).
+
+Definition explains n :=
+  match n with
+  | Passed name _ => [Item name]
+  | Recorded_gap i b a => [Gap i b a]
+  | Skipped_line i d => [Rejected i d]
+  | Left_behind _ pending => pending
+  end.
+
+Definition covered_by ns := flat_map explains ns.
+
+(** A single commit can account for a mixed range of items and
+    missing parts. It ends before a structural stop. *)
+Fixpoint batch todo choices {struct choices} :=
+  match choices with
+  | [] => Some ([],todo)
+  | how :: more =>
+    match todo with
+    | Item name :: rest =>
+      match batch rest more with
+      | Some (notes,after) => Some (Passed name how :: notes,after)
+      | None => None
+      end
+    | _ => None
+    end
+  end.
+
+Theorem batch_exact todo choices notes rest :
+  batch todo choices = Some (notes,rest) ->
+  todo = covered_by notes ++ rest /\
+  length notes = length choices /\
+  Forall (fun n => exists x how, n = Passed x how) notes.
+Proof.
+  revert todo notes rest.
+  induction choices as [|how more IH]; intros todo notes rest H; cbn in H.
+  - inversion H; subst. repeat constructor.
+  - destruct todo as [|[name| |] todo]; try discriminate.
+    destruct (batch todo more) as [[ns tail]|] eqn:E; [|discriminate].
+    inversion H; subst. destruct (IH _ _ _ E) as [A [B F]].
+    cbn. split; [now rewrite A|]. split; [now rewrite B|]. constructor; eauto.
+Qed.
+
+Inductive status := Current | No_file | Invalid (why : loss).
+
+Record state := State {
+  source : list duty;
+  history : list note;
+  unread : list duty;
+  file : status;
+  sequence : nat;
+  limit : nat
+}.
+
+Definition start n maximum := State [] [] [] Current n maximum.
+Definition initial := start 0 8.
+Definition arrive s more :=
+  State (source s ++ more) (history s) (unread s ++ more) (file s) (sequence s) (limit s).
+Definition write s ns todo :=
+  State (source s) (history s ++ ns) todo (file s) (S (sequence s)) (limit s).
+Definition with_file s f := State (source s) (history s) (unread s) f (sequence s) (limit s).
+Definition restart s why rows :=
+  State (source s ++ rows)
+    (history s ++ [Left_behind why (unread s)]) rows Current (S (sequence s)) (limit s).
+Definition room s := number_after (limit s) (sequence s) = Some (S (sequence s)).
+
+Record probe := Probe {
+  target : nat;
+  past : nat;
+  mark : nat;
+  tail : tail_read;
+  same_file : bool;
+  verified_end : option nat
+}.
+
+(** The rejected head is already the first outstanding duty. A
+    verified end is available only after checking the row bytes. *)
+Definition authorized i (digest : nat) p :=
+  line_skip (fun _ : unit => false) [] (Bad i (past p) (mark p) digest)
+    (target p) (tail p) (confirm_window (tail p) (same_file p) (verified_end p))
+  = Some (i,past p,mark p,digest).
+
+Record sample := Sample {
+  old_id : nat;
+  saved : nat;
+  operator_id : nat;
+  current_id : nat;
+  extent : nat;
+  reason : @diagnosis nat;
+  again : @diagnosis nat;
+  same_prefix : bool;
+  final_size : nat;
+  restored : list duty
+}.
+
+Definition restart_cause e :=
+  match recover Nat.eqb (old_id e) (saved e) (operator_id e) (current_id e)
+                       (extent e) (reason e) with
+  | Begin_file old current => Some (File_changed old current)
+  | Begin_again n size =>
+    if seal_position n size (again e) (same_prefix e) (final_size e)
+    then Some (Position_gone n size) else None
+  | Refuse | Check_again => None
+  end.
+
+Inductive packet :=
+| Range (choices : list disposition)
+| Unknown_row
+| Bad_row (p : probe)
+| Rescan (e : sample)
+| Unrelated.
+
+Inductive label := Observe | Recorded_commit (what : packet).
+
+(** A label fixes the evidence. An accepted range is one whole batch
+    from the content reader, including its missing parts. One journal
+    number is consumed even when a later snapshot publication fails.
+    [Restored] is a new successful observation at the original cursor.
+    It changes neither the position nor the accounting. *)
+Inductive step : label -> state -> state -> Prop :=
+| Append s more : file s = Current -> step Observe s (arrive s more)
+| Read s how more notes rest :
+    room s -> file s = Current ->
+    batch (unread s) (how :: more) = Some (notes,rest) ->
+    step (Recorded_commit (Range (how :: more))) s (write s notes rest)
+| Note_gap s i b a rest :
+    room s -> file s = Current -> unread s = Gap i b a :: rest ->
+    step (Recorded_commit Unknown_row) s (write s [Recorded_gap i b a] rest)
+| Skip_line s i digest rest p :
+    room s -> file s = Current -> unread s = Rejected i digest :: rest ->
+    authorized i digest p ->
+    step (Recorded_commit (Bad_row p)) s (write s [Skipped_line i digest] rest)
+| Lose s why : step Observe s (with_file s (Invalid why))
+| No_start s : step Observe s (with_file s No_file)
+| Restored s : step Observe s (with_file s Current)
+| Recover s why e :
+    room s -> file s = Invalid why -> restart_cause e = Some why ->
+    step (Recorded_commit (Rescan e)) s (restart s why (restored e))
+| Ordinary s : room s -> step (Recorded_commit Unrelated) s (write s [] (unread s))
+| No_commit s : step Observe s s.
+
+Inductive reachable : state -> Prop :=
+| Init n maximum : n <= maximum -> reachable (start n maximum)
+| More s t l : reachable s -> step l s t -> reachable t.
+
+Lemma initial_ok : reachable initial.
+Proof. apply Init. lia. Qed.
+
+Theorem room_exact s : room s <-> sequence s < limit s.
+Proof. unfold room. rewrite next_number. lia. Qed.
+
+Theorem committed_once s t p :
+  step (Recorded_commit p) s t ->
+  sequence t = S (sequence s) /\ sequence t <= limit s /\ limit t = limit s.
+Proof.
+  intro H. inversion H; subst; cbn;
+    match goal with R : room s |- _ => apply room_exact in R end; intuition lia.
+Qed.
+
+Theorem exhausted s p t :
+  limit s <= sequence s -> ~step (Recorded_commit p) s t.
+Proof. intros L H. pose proof (committed_once H). lia. Qed.
+
+Theorem counter_bounded s : reachable s -> sequence s <= limit s.
+Proof.
+  induction 1 as [n m H|s t l R B H]; [exact H|].
+  destruct l; [inversion H; subst; auto|]. pose proof (committed_once H). lia.
+Qed.
+
+Theorem confirmed_skip s t p :
+  step (Recorded_commit (Bad_row p)) s t ->
+  exists i sha rest last,
+    unread s = Rejected i sha :: rest /\ i = target p /\ i < past p /\
+    tail p <> Rejected_at i /\ same_file p = true /\
+    verified_end p = Some last /\ retained (tail p) last = true /\
+    history t = history s ++ [Skipped_line i sha].
+Proof.
+  intro H. inversion H; subst.
+  match goal with A : authorized _ _ _ |- _ =>
+    unfold authorized in A; rewrite skip_only_rejected_line,confirmed_window in A;
+    destruct A as [_ [_ [T [L [W [last [V [F K]]]]]]]] end.
+  exists i,digest,rest,last. repeat split; auto.
+  intro E. rewrite E, (proj2 (writer_blocked i (past p) _) eq_refl) in W. discriminate.
+Qed.
+
+Theorem no_bad_skip s p t :
+  tail p = Rejected_at (target p) -> ~step (Recorded_commit (Bad_row p)) s t.
+Proof.
+  intros E H. destruct (confirmed_skip H) as [i [d [xs [last [_ [I [_ [N _]]]]]]]].
+  congruence.
+Qed.
+
+Theorem no_truncated_skip s p t last observed :
+  tail p = Ends_at last -> verified_end p = Some observed -> observed < last ->
+  ~step (Recorded_commit (Bad_row p)) s t.
+Proof.
+  intros E V L H. destruct (confirmed_skip H) as [i [d [xs [n [_ [_ [_ [_ [_ [A [K _]]]]]]]]]]].
+  rewrite E in K. cbn in K. apply Nat.leb_le in K. rewrite V in A. injection A as J. lia.
+Qed.
+
+Theorem no_stale_restart s e t :
+  reason e = Lost_position (saved e) (extent e) -> again e = No_fault ->
+  ~step (Recorded_commit (Rescan e)) s t.
+Proof.
+  intros R E H. inversion H; subst.
+  match goal with K : restart_cause _ = _ |- _ =>
+    unfold restart_cause, recover in K; rewrite R,E,!Nat.eqb_refl in K;
+    destruct (operator_id e =? current_id e), (old_id e =? current_id e); discriminate end.
+Qed.
+
+Theorem back_at_cursor s :
+  let t := with_file s Current in
+  step Observe s t /\ source t = source s /\ history t = history s /\
+  unread t = unread s /\ sequence t = sequence s /\ file t = Current.
+Proof. repeat split. apply Restored. Qed.
+
+Definition accounted s := source s = covered_by (history s) ++ unread s.
+
+Lemma covers_app xs ys :
+  covered_by (xs ++ ys) = covered_by xs ++ covered_by ys.
+Proof. apply flat_map_app. Qed.
+
+Theorem one_step l s t : step l s t -> accounted s -> accounted t.
+Proof.
+  intros H A. unfold accounted in *. destruct H; cbn; auto.
+  - now rewrite A, app_assoc.
+  - match goal with B : batch _ _ = _ |- _ => apply batch_exact in B; destruct B as [E _] end.
+    rewrite A, E, covers_app, app_assoc. reflexivity.
+  - rewrite A, covers_app, <- app_assoc. cbn. now f_equal.
+  - rewrite A, covers_app, <- app_assoc. cbn. now f_equal.
+  - rewrite A, covers_app. cbn. now rewrite app_nil_r.
+  - now rewrite app_nil_r.
+Qed.
+
+Theorem passed_accounted s : reachable s -> accounted s.
+Proof. induction 1; [reflexivity|eauto using one_step]. Qed.
+
+Definition pending s :=
+  match file s, unread s with Current, [] => false | _, _ => true end.
+
+Theorem cut_or_replaced_found s : file s <> Current -> pending s = true.
+Proof. unfold pending. destruct (file s); intuition. Qed.
+
+Theorem quiet_means_read s :
+  reachable s -> pending s = false ->
+  file s = Current /\ unread s = [] /\ source s = covered_by (history s).
+Proof.
+  intro R. apply passed_accounted in R. unfold accounted in R.
+  unfold pending. destruct (file s), (unread s); try discriminate.
+  now rewrite app_nil_r in R; auto.
+Qed.
+
+Definition left s x :=
+  exists why xs, In (Left_behind why xs) (history s) /\ In x xs.
+
+Theorem every_input s x :
+  reachable s -> In x (source s) ->
+  In x (unread s) \/ left s x \/
+  exists n, In n (history s) /\ explains n = [x] /\
+    match n with Left_behind _ _ => False | _ => True end.
+Proof.
+  intro R. apply passed_accounted in R. unfold accounted in R. rewrite R.
+  rewrite in_app_iff. intros [A|B]; [right|now left].
+  apply in_flat_map in A. destruct A as [entry [H I]]. destruct entry.
+  - cbn in I. destruct I as [<-|[]]. right. eexists. split; [exact H|]. cbn. auto.
+  - cbn in I. destruct I as [<-|[]]. right. eexists. split; [exact H|]. cbn. auto.
+  - cbn in I. destruct I as [<-|[]]. right. eexists. split; [exact H|]. cbn. auto.
+  - left. unfold left. eauto.
+Qed.
+
+Theorem items_recorded s x :
+  reachable s -> In (Item x) (source s) ->
+  In (Item x) (unread s) \/ left s (Item x) \/
+  exists how, In (Passed x how) (history s).
+Proof.
+  intros R I. destruct (every_input _ R I) as [H|[H|[n [H [E U]]]]]; auto.
+  destruct n; cbn in E; try contradiction; try discriminate.
+  inversion E. subst. eauto.
+Qed.
+
+Theorem unknown_recorded s i b a :
+  reachable s -> In (Gap i b a) (source s) ->
+  In (Gap i b a) (unread s) \/ left s (Gap i b a) \/
+  In (Recorded_gap i b a) (history s).
+Proof.
+  intros R I. destruct (every_input _ R I) as [H|[H|[n [H [E U]]]]]; auto.
+  destruct n; cbn in E; try contradiction; try discriminate.
+  inversion E. subst. auto.
+Qed.
+
+Theorem damage_recorded s i d :
+  reachable s -> In (Rejected i d) (source s) ->
+  In (Rejected i d) (unread s) \/ left s (Rejected i d) \/
+  In (Skipped_line i d) (history s).
+Proof.
+  intros R I. destruct (every_input _ R I) as [H|[H|[n [H [E U]]]]]; auto.
+  destruct n; cbn in E; try contradiction; try discriminate.
+  inversion E. subst. auto.
+Qed.
+
+Theorem skip_recorded s why next x :
+  In x (unread s) -> left (restart s why next) x.
+Proof.
+  intro I. unfold left. exists why,(unread s). cbn. split; auto.
+  apply in_or_app. right. now left.
+Qed.
+
+Theorem records_persist l s t entry :
+  step l s t -> In entry (history s) -> In entry (history t).
+Proof. destruct 1; cbn; auto using in_or_app. Qed.
+
+Theorem retry_unchanged s (candidate : state) outcome :
+  outcome <> Recorded -> publish s candidate outcome = s.
+Proof. apply interrupted. Qed.
+
+(** Count message identities, keeping repeated occurrences distinct.
+    Replaying a retained prefix may supply an identity more than once,
+    but cannot create a second delivery from one occurrence. *)
+Fixpoint occurrences k xs :=
+  match xs with
+  | [] => 0
+  | d :: rest =>
+    match d with
+    | Item x => if x =? k then S (occurrences k rest) else occurrences k rest
+    | Gap _ _ _ | Rejected _ _ => occurrences k rest
+    end
+  end.
+
+Fixpoint deliveries k ns :=
+  match ns with
+  | [] => 0
+  | n :: rest =>
+    match n with
+    | Passed x Delivered => if x =? k then S (deliveries k rest) else deliveries k rest
+    | _ => deliveries k rest
+    end
+  end.
+
+Lemma occurrences_app k xs ys :
+  occurrences k (xs ++ ys) = occurrences k xs + occurrences k ys.
+Proof.
+  induction xs as [|[x| |] xs IH]; cbn; auto.
+  destruct (x =? k); cbn; now rewrite IH.
+Qed.
+
+Theorem delivered_once_per_occurrence k ns :
+  deliveries k ns <= occurrences k (covered_by ns).
+Proof.
+  induction ns as [|n ns IH]; [reflexivity|].
+  change (deliveries k (n :: ns) <= occurrences k (explains n ++ covered_by ns)).
+  rewrite occurrences_app. destruct n as [x how| | |]; cbn; try lia.
+  destruct how; destruct (x =? k); lia.
+Qed.
+
+Theorem no_double_read s k :
+  reachable s ->
+  deliveries k (history s) + occurrences k (unread s) <= occurrences k (source s).
+Proof.
+  intro R. apply passed_accounted in R. unfold accounted in R.
+  rewrite R, occurrences_app. pose proof (delivered_once_per_occurrence k (history s)). lia.
+Qed.
+
+Theorem repeated_requires_input s k :
+  reachable s ->
+  2 <= deliveries k (history s) -> 2 <= occurrences k (source s).
+Proof. intros R D. pose proof (no_double_read k R). lia. Qed.
+
+Theorem quiet_occurrences s k :
+  reachable s -> pending s = false ->
+  occurrences k (source s) = occurrences k (covered_by (history s)).
+Proof.
+  intros R Q. destruct (quiet_means_read R Q) as [_ [_ H]]. now rewrite H.
+Qed.
+
+Theorem no_quiet_after_failure s t :
+  pending s = true -> forall result, result <> Recorded -> pending (publish s t result) = true.
+Proof. intros H r E. now rewrite (retry_unchanged s t E). Qed.
+
+(** The host supplies one offer for the current suffix. For a range
+    this is the whole admissible batch, including missing slices and
+    readable items together. It includes the host's move, snapshot,
+    revision, effects and durable append preconditions. A stored
+    rejection fixes all evidence, including the last locked read. *)
+Definition matches todo p :=
+  match p, todo with
+  | Range (how :: more), _ => exists ns rest, batch todo (how :: more) = Some (ns,rest)
+  | Unknown_row, Gap _ _ _ :: _ => True
+  | Bad_row proof, Rejected i sha :: _ => authorized i sha proof
+  | _, _ => False
+  end.
+
+Definition applicable s p :=
+  match file s, p with
+  | Current, _ => matches (unread s) p
+  | Invalid why, Rescan e => restart_cause e = Some why
+  | _, _ => False
+  end.
+
+Theorem exact_availability s p :
+  room s /\ applicable s p <->
+  p <> Unrelated /\ exists t, step (Recorded_commit p) s t.
+Proof.
+  split.
+  - intros [R A]. split.
+    + intros E. subst. unfold applicable in A. destruct (file s); exact A.
+    + unfold applicable in A.
+      destruct (file s) as [| |why] eqn:K.
+      * destruct p as [[|x xs]| |p|e|]; try contradiction.
+        -- destruct A as [ns [rest E]]. eauto using Read.
+        -- destruct (unread s) as [|[|i b a|] rest] eqn:H; try contradiction.
+           eauto using Note_gap.
+        -- destruct (unread s) as [|[| |i sha] rest] eqn:H; try contradiction.
+           eauto using Skip_line.
+      * contradiction.
+      * destruct p; try contradiction. eauto using Recover.
+  - intros [N [t E]]. inversion E; subst; try congruence; split; auto;
+      unfold applicable;
+      match goal with F : file s = _ |- _ => rewrite F end;
+      try match goal with U : unread s = _ :: _ |- _ => rewrite U end;
+      cbn; eauto.
+Qed.
+
+Definition offer := state -> packet -> Prop.
+Definition advance (enabled : offer) s t :=
+  exists p, enabled s p /\ p <> Unrelated /\ step (Recorded_commit p) s t.
+
+Theorem offered_step enabled s :
+  (room s /\ exists p, enabled s p /\ applicable s p) <->
+  exists t, advance enabled s t.
+Proof.
+  split.
+  - intros [R [p [P A]]]. destruct (proj1 (exact_availability s p) (conj R A)) as [N [t H]].
+    exists t,p. auto.
+  - intros [t [p [P [N H]]]]. destruct (proj2 (exact_availability s p) (conj N (ex_intro _ t H))).
+    split; eauto.
+Qed.
+
+Lemma batch_decreases todo how more ns rest :
+  batch todo (how :: more) = Some (ns,rest) -> length rest < length todo.
+Proof.
+  intro H. apply batch_exact in H. destruct H as [E [N F]].
+  destruct ns as [|n ns]; [discriminate|].
+  apply Forall_inv in F. destruct F as [x [d ->]].
+  rewrite E,length_app. cbn [covered_by flat_map explains app length]. lia.
+Qed.
+
+Theorem advance_effect enabled s t :
+  advance enabled s t ->
+  file t = Current /\ limit t = limit s /\ sequence t = S (sequence s) /\
+  ((file s = Current /\ length (unread t) < length (unread s) /\ source t = source s) \/
+   exists why e, file s = Invalid why /\ restart_cause e = Some why /\
+     t = restart s why (restored e)).
+Proof.
+  intros [p [_ [N H]]]. inversion H; subst; try congruence; cbn; repeat split; auto.
+  - left. repeat split; auto. eapply batch_decreases; eauto.
+  - left. repeat split; auto. rewrite H3. cbn. lia.
+  - left. repeat split; auto. rewrite H3. cbn. lia.
+  - right. eauto.
+Qed.
+
+Theorem never_stuck_with_file enabled s :
+  file s <> No_file -> pending s = true ->
+  room s -> (exists p, enabled s p /\ applicable s p) ->
+  exists t, advance enabled s t /\ file t = Current /\
+    (length (unread t) < length (unread s) \/
+     exists why, file s = Invalid why /\
+       history t = history s ++ [Left_behind why (unread s)]).
+Proof.
+  intros F P R A. destruct (proj1 (offered_step enabled s) (conj R A)) as [t H].
+  destruct (advance_effect H) as [C [_ [_ [U|[why [e [G [_ E]]]]]]]].
+  - exists t. tauto.
+  - exists t. split; auto. split; auto. right. exists why. subst. auto.
+Qed.
+
+(** A failed confirmation, an unavailable batch or an exhausted
+    journal are distinct from a self-loop that silently consumes work. *)
+Theorem blocked enabled s :
+  (~ room s \/ forall p, enabled s p -> ~ applicable s p) ->
+  forall t, ~advance enabled s t.
+Proof.
+  intros B t A. assert (E : exists u, advance enabled s u) by eauto.
+  apply offered_step in E. destruct E as [R [p [P H]]]. firstorder.
+Qed.
+
+Inductive run (enabled : offer) (s : state) : state -> Prop :=
+| Here : run enabled s s
+| Next t u : run enabled s t -> advance enabled t u -> run enabled s u.
+
+Theorem run_preserves enabled s t :
+  run enabled s t -> reachable s -> reachable t.
+Proof.
+  induction 1; auto. intros R. destruct H0 as [p [_ [_ H0]]]. eauto using More.
+Qed.
+
+(** There are no intervening appends, unrelated writes or file losses
+    in this interval. The length bound suffices even when each batch
+    has a single duty. Multi-item batches may finish with fewer slots.
+    An offer must be feasible for every reachable nonempty suffix. *)
+Theorem finite_suffix enabled s :
+  file s = Current -> sequence s + length (unread s) <= limit s ->
+  (forall t, run enabled s t -> pending t = true ->
+    exists p, enabled t p /\ applicable t p) ->
+  exists t, run enabled s t /\ pending t = false /\ source s = source t.
+Proof.
+  intros C B A.
+  assert (H : forall fuel u, length (unread u) <= fuel ->
+    run enabled s u -> file u = Current -> sequence u + length (unread u) <= limit u ->
+    source s = source u ->
+    exists t, run enabled s t /\ pending t = false /\ source s = source t).
+  { induction fuel as [|fuel IH]; intros u L R F U S0.
+    - exists u. repeat split; auto. unfold pending. rewrite F.
+      destruct (unread u); cbn in *; auto; lia.
+    - destruct (pending u) eqn:P; [|eauto].
+      assert (K : room u).
+      { rewrite room_exact. unfold pending in P. rewrite F in P.
+        destruct (unread u); cbn in *; try discriminate; lia. }
+      destruct (proj1 (offered_step enabled u) (conj K (A _ R P))) as [v V].
+      destruct (advance_effect V) as [G [M [N [[_ [D Y]]|[why [e [J _]]]]]]]; [|congruence].
+      apply IH with (u:=v); auto; [lia|eauto using Next|lia|congruence]. }
+  apply (H (length (unread s)) s); auto using Here.
+Qed.
+
+Theorem drained_all enabled s t :
+  reachable s -> run enabled s t -> pending t = false -> source s = source t ->
+  source s = covered_by (history t) /\ unread t = [].
+Proof.
+  intros R H P E. rewrite E. apply (run_preserves H) in R.
+  pose proof (quiet_means_read R P). tauto.
+Qed.
+
+Theorem recovered_file s why e :
+  reachable s -> room s -> file s = Invalid why -> restart_cause e = Some why ->
+  let t := restart s why (restored e) in
+  reachable t /\ unread t = restored e /\ (forall x, In x (unread s) -> left t x).
+Proof.
+  intros H R E K. cbn zeta. split; [eapply More; [exact H|eapply Recover; eauto]|].
+  split; [reflexivity|intros; now apply skip_recorded].
+Qed.
+
+Theorem no_slot_for_gap s i b a rest :
+  file s = Current -> unread s = Gap i b a :: rest -> sequence s = limit s ->
+  pending s = true /\ forall t, ~step (Recorded_commit Unknown_row) s t.
+Proof.
+  intros F U L. split; [unfold pending; now rewrite F,U|].
+  intro t. apply exhausted. lia.
+Qed.
+
+(** Relate the actual dispatch function to the obligations. [items]
+    enumerates the currently outstanding occurrences of a span. An
+    unavailable range contributes a missing occurrence. A partial
+    head starts after the item already passed. *)
+Section Projection.
+Context {Span : Type}.
+Variable items : Span -> list nat.
+Definition holds x := match items x with [] => false | _ => true end.
+Definition project spans := map Item (flat_map items spans).
+Definition barrier (stop : @stop nat nat) :=
+  match stop with
+  | Exhausted => []
+  | Unknown i _ b a => [Gap i b a]
+  | Bad i _ _ sha => [Rejected i sha]
+  end.
+
+Lemma empty_project spans :
+  Forall (fun x => holds x = false) spans -> project spans = [].
+Proof.
+  induction 1; [reflexivity|].
+  unfold project in *. unfold holds in H. cbn.
+  destruct (items x); [exact IHForall|discriminate].
+Qed.
+
+Theorem question_at_front spans stop before head after :
+  dispatch holds spans stop = Question before head after ->
+  exists x rest, items head = x :: rest /\
+    project spans ++ barrier stop =
+      Item x :: (map Item rest ++ project after ++ barrier stop).
+Proof.
+  unfold dispatch. destruct (select holds spans) as [[[xs s] ys]|] eqn:H;
+    [|destruct stop; discriminate].
+  intro Q. inversion Q; subst. apply first_item in H. destruct H as [-> [E B]].
+  unfold holds in B. destruct (items head) as [|x rest] eqn:I; [discriminate|].
+  exists x,rest. split; [reflexivity|]. apply empty_project in E. unfold project in *.
+  rewrite flat_map_app, map_app, E.
+  cbn. rewrite I, map_app. cbn. now rewrite app_assoc.
+Qed.
+
+Theorem gap_at_front spans stop i past b a :
+  dispatch holds spans stop = Record_gap i past b a ->
+  project spans ++ barrier stop = [Gap i b a].
+Proof.
+  rewrite gap_only_after_empty. intros [E ->]. now rewrite (empty_project E).
+Qed.
+
+Theorem refused_at_front spans stop target tail checked i past m sha :
+  line_skip holds spans stop target tail checked = Some (i,past,m,sha) ->
+  project spans ++ barrier stop = [Rejected i sha] /\
+  target = i /\ checked = true /\ tail_check i past tail = Revalidate.
+Proof.
+  rewrite skip_only_rejected_line. intros [E [-> [R [L [T C]]]]].
+  rewrite (empty_project E). auto.
+Qed.
+
+Theorem nothing_left spans stop :
+  dispatch holds spans stop = Finished -> project spans ++ barrier stop = [].
+Proof.
+  unfold dispatch, select. destruct (seek holds [] spans) as [[[xs s] ys]|] eqn:H;
+    [discriminate|]. apply seek_none in H.
+  rewrite (empty_project H). destruct stop; cbn; congruence.
+Qed.
+End Projection.
+
+(** Concrete replays of the former delivery witnesses. *)
+Definition gap_seen := arrive initial [Gap 11 8 0].
+Definition gap_passed := write gap_seen [Recorded_gap 11 8 0] [].
+
+Theorem stop_line_skip :
+  reachable gap_passed /\ history gap_passed = [Recorded_gap 11 8 0] /\
+  pending gap_passed = false.
+Proof.
+  repeat split. unfold gap_passed. eapply More.
+  - unfold gap_seen. eapply More; [apply initial_ok|apply Append; reflexivity].
+  - apply Note_gap; reflexivity.
+Qed.
+
+Definition repeated := arrive initial [Item 7; Item 7; Item 8].
+Definition first := write repeated [Passed 7 Delivered] [Item 7; Item 8].
+Definition second := write first [Passed 7 Delivered; Passed 8 Missing] [].
+
+Theorem second_reading :
+  reachable second /\ pending second = false /\
+  deliveries 7 (history second) = 2 /\ occurrences 7 (source second) = 2 /\
+  In (Passed 8 Missing) (history second).
+Proof.
+  split.
+  - unfold second. eapply More with (s:=first).
+    + unfold first. eapply More with (s:=repeated).
+      * unfold repeated. eapply More; [apply initial_ok|apply Append; reflexivity].
+      * apply Read with (how:=Delivered) (more:=[]); reflexivity.
+    + apply Read with (how:=Delivered) (more:=[Missing]); reflexivity.
+  - repeat split; cbn; auto.
+Qed.
+
+Theorem failed_range_does_not_jump i b a :
+  batch [Item 7; Gap i b a; Item 8] [Delivered;Delivered] = None /\
+  batch [Item 7; Gap i b a; Item 8] [Delivered] =
+    Some ([Passed 7 Delivered],[Gap i b a;Item 8]).
+Proof. split; reflexivity. Qed.
+
+Definition replacement_sample :=
+  Sample 1 45 2 2 90 (Different 2) No_fault false 0 [Item 5].
+
+Theorem replaced_file :
+  let old := arrive initial [Item 3; Item 4] in
+  let interrupted := with_file old (Invalid (File_changed 1 2)) in
+  let fresh := restart interrupted (File_changed 1 2) [Item 5] in
+  reachable fresh /\ left fresh (Item 3) /\ left fresh (Item 4) /\
+  unread fresh = [Item 5] /\ pending fresh = true.
+Proof.
+  cbv zeta. assert (R : reachable (arrive initial [Item 3;Item 4])).
+  { eapply More; [apply initial_ok|apply Append; reflexivity]. }
+  split.
+  - eapply More with (s:=with_file _ (Invalid (File_changed 1 2)));
+      [eapply More; [exact R|apply Lose]|apply Recover with (e:=replacement_sample); reflexivity].
+  - split; [apply skip_recorded; cbn; auto|].
+    split; [apply skip_recorded; cbn; auto|]. auto.
+Qed.
+Theorem missing_and_readable :
+  let s := arrive (start 5 6) [Item 7; Item 8] in
+  let accept (_ : state) p := p = Range [Missing; Delivered] in
+  let t := write s [Passed 7 Missing; Passed 8 Delivered] [] in
+  reachable s /\ advance accept s t /\ sequence t = 6 /\
+  (forall next, advance accept s next -> next = t) /\
+  (forall x u, ~step (Recorded_commit x) t u).
+Proof.
+  cbn zeta. split.
+  - eapply More with (s:=start 5 6); [apply Init; lia|apply Append; reflexivity].
+  - split.
+    + exists (Range [Missing;Delivered]). split; [reflexivity|].
+      split; [discriminate|apply Read; reflexivity].
+    + split; [reflexivity|]. split.
+      * intros next [p [-> [N H]]]. inversion H; subst.
+        match goal with K : batch _ _ = _ |- _ => cbn in K; inversion K; reflexivity end.
+      * intros x u. apply exhausted. reflexivity.
+Qed.
+
+Theorem restored_position :
+  let s := with_file (arrive initial [Item 9]) (Invalid (Position_gone 12 12)) in
+  let e := Sample 1 12 1 1 12 (Lost_position 12 12) No_fault true 12 [Item 9] in
+  (forall t, ~step (Recorded_commit (Rescan e)) s t) /\
+  step Observe s (with_file s Current) /\
+  unread (with_file s Current) = [Item 9].
+Proof. split; [intro; now apply no_stale_restart|split; [apply Restored|reflexivity]]. Qed.
+
+Theorem probe_cut :
+  let p := Probe 10 20 0 (Ends_at 30) true (Some 20) in
+  tail_check 10 20 (tail p) = Revalidate /\
+  forall s t, ~step (Recorded_commit (Bad_row p)) s t.
+Proof.
+  split; [reflexivity|]. intros.
+  eapply no_truncated_skip with (last:=30) (observed:=20); cbn; lia || reflexivity.
+Qed.
+End Coverage.

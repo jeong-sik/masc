@@ -390,20 +390,8 @@ export class Receiver {
         this.observer.observe(this.player.getIframe())
         tell('')
       }
-      // A transient HTML5 player failure can outlive its iframe. Recreate it
-      // at most once per cue and only after a new, valid on-air response.
-      const due=same && this.reconnectAt!=null && received>=this.reconnectAt
-        && !document.hidden && air.kind==='song'
-      const reconnect=due && this.visible && navigator.onLine!==false
-        && this.pausedCue!==air.id && this.blockedCue!==air.id && this.player?.getPlayerState?.()===-1
-      if (reconnect) {
-        this.reconnectedCue=air.id
-        this.clear()
-      } else if (due) {
-        this.reconnectAt=null
-        $('sound').textContent='지금 시점부터 재생할 수 있습니다.'
-        this.hint('재생을 누르거나 YouTube에서 열어 주세요. 다음 멘트는 자동으로 이어집니다.')
-      }
+      const reconnect=same && this.retryStoppedVideo(air,sent)
+      if (reconnect) this.clear()
       this.quickClock=received-sent<=1
       this.clockFloor=offset
       this.end=Math.min(air.until-offset,received+(air.until-air.now)-(received-sent)/2)
@@ -647,6 +635,34 @@ export class Receiver {
       this.watchStart()
     }
   }
+  unavailable() {
+    $('soundBar').hidden=false
+    $('hear').hidden=true
+    $('direct').hidden=false
+    $('sound').textContent='이 창에서 재생하지 못했습니다.'
+    this.hint('YouTube에서 지금 시점부터 열 수 있습니다. 다음 DJ 멘트는 자동으로 이어집니다.')
+  }
+  retryStoppedVideo(air,sent) {
+    // A reply to an older poll may arrive after the error or even after a cut.
+    if (this.reconnectAt==null || sent<this.reconnectAt || air.kind!=='song'
+        || !this.visible || document.hidden || navigator.onLine===false) return false
+    const state=this.player?.getPlayerState?.()
+    if (state===1 || state===3) return false
+    this.reconnectAt=null
+    if (this.pausedCue===air.id || this.blockedCue===air.id) return false
+    if (state!==-1 || videoId(this.player)!==air.song.video) {
+      $('sound').textContent='지금 시점부터 재생할 수 있습니다.'
+      this.hint('재생을 누르거나 YouTube에서 열어 주세요. 다음 멘트는 자동으로 이어집니다.')
+      return false
+    }
+    if (this.reconnectedCue===air.id) {
+      this.unavailable()
+      this.report(this.sequence,'unavailable')
+      return false
+    }
+    this.reconnectedCue=air.id
+    return true
+  }
   async music(n,air) {
     const song=air.song
     this.loadingVideo=true
@@ -759,29 +775,31 @@ export class Receiver {
             }
           },
           onError:e=>{
-            if (!this.active(n) || this.player!==e.target || this.pausedCue===air.id) return
+            if (n!==this.sequence || !this.valid() || this.player!==e.target || this.pausedCue===air.id) return
+            const sameVideo=videoId(e.target)===song.video
+            // The provider can forbid playback while the tab is hidden.
+            const denied=sameVideo && [100,101,150,153].includes(e.data)
+            if ((document.hidden && !denied) || (e.data===5 && this.blockedCue===air.id)) return
+            if (denied) this.blockedCue=air.id
             this.confirmed=null
             clearTimeout(this.guard)
             this.armed=this.returning=false
             this.verify=this.pausedAt=null
-            $('soundBar').hidden=false
-            $('hear').hidden=true
-            $('direct').hidden=false
-            const sameVideo=videoId(e.target)===song.video
-            // The error can arrive before PLAYING or BUFFERING changes to
-            // UNSTARTED. A later successful clock read must confirm the stop.
-            if (sameVideo && e.data===5 && this.reconnectedCue!==air.id && this.visible
-                && this.blockedCue!==air.id
-                && [-1,1,3].includes(e.target.getPlayerState())) {
+            // The error may precede the change from PLAYING or BUFFERING
+            // to UNSTARTED. Leave a playing frame alone until a fresh poll.
+            const state=e.target.getPlayerState()
+            if (sameVideo && e.data===5 && [-1,1,3].includes(state)) {
               this.reconnectAt??=seconds()+2
-              $('sound').textContent='현재 방송에 다시 연결하고 있습니다.'
-              tell('재생 오류가 있어 한 번 더 연결합니다. 다음 멘트는 자동으로 이어집니다.')
+              if (state===-1 && this.reconnectedCue!==air.id) {
+                $('soundBar').hidden=false
+                $('sound').textContent='현재 방송에 다시 연결하고 있습니다.'
+                tell('재생 오류가 있어 한 번 더 연결합니다. 다음 멘트는 자동으로 이어집니다.')
+              }
               return
             }
             this.reconnectAt=null
-            $('sound').textContent='이 창에서 재생하지 못했습니다.'
-            this.hint('YouTube에서 지금 시점부터 열 수 있습니다. 다음 DJ 멘트는 자동으로 이어집니다.')
-            if (sameVideo) this.report(n,'unavailable')
+            this.unavailable()
+            if (sameVideo && !document.hidden) this.report(n,'unavailable')
           }
         }
       })

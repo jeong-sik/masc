@@ -362,6 +362,67 @@ test('an error callback cannot replace a still-playing or buffering frame',async
   }
 })
 
+test('only a request sent after the failure can authorize a new frame',async()=>{
+  const {s,player}=await playingSong()
+  const access=s.receiver.access
+  let finish
+  s.receiver.access=()=>new Promise(resolve=>{ finish=resolve })
+  const pending=s.tick(45.1)
+  s.advance(45.2)
+  player.events.onError({target:player,data:5})
+  player.state=-1
+  s.advance(48)
+  finish({...s.air,now:45.1,valid_until:55.1})
+  await pending
+  assert.equal(s.receiver.player,player)
+  s.receiver.access=access
+  await s.tick(49)
+  assert.deepEqual(s.starts,[['one',45],['one',49]])
+})
+
+test('a delayed stop is confirmed on a later clock, without replacing an unrelated video',async()=>{
+  for (const state of [1,3]) {
+    const {s,player}=await failedPlayer(5,state)
+    await s.tick(48)
+    player.state=-1
+    await s.tick(50)
+    assert.deepEqual(s.starts,[['one',45],['one',50]])
+  }
+  const {s,player}=await failedPlayer()
+  player.video='other'
+  await s.tick(49)
+  assert.equal(s.receiver.player,player)
+  assert.equal(s.plays.length,1)
+})
+
+test('a restriction before or during a transient failure prevents automatic resume',async()=>{
+  for (const hidden of [false,true]) {
+    const {s,player}=await failedPlayer(hidden ? 5 : 101,1)
+    if (hidden) s.visibility(true,46)
+    player.events.onError({target:player,data:hidden ? 101 : 5})
+    player.state=-1
+    if (hidden) s.visibility(false,49)
+    await s.tick(50)
+    assert.equal(s.receiver.player,player)
+    assert.equal(s.plays.length,1)
+    assert.deepEqual(s.seeks,[])
+  }
+})
+
+test('a recovered second frame never sends a premature failure receipt',async()=>{
+  const {s,reports}=await failedPlayer()
+  await s.tick(48)
+  s.ready()
+  s.intersect(1)
+  const frame=s.receiver.player
+  frame.events.onStateChange({target:frame,data:1})
+  frame.events.onError({target:frame,data:5})
+  frame.events.onStateChange({target:frame,data:1})
+  await s.tick(52)
+  assert.equal(s.receiver.player,frame)
+  assert.equal(reports.includes('unavailable'),false)
+})
+
 test('a failed embedded player cannot replace a new song, a pause or a hidden tab',async()=>{
   const {s,player}=await failedPlayer()
   s.visibility(true,46)

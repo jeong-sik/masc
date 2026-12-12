@@ -118,9 +118,8 @@ function headerRuntimeRow(item: KeeperRosterItem): string {
     html`<${KeeperHeader} keeper=${item} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
   )
   fireEvent.click(view.getByTestId('keeper-meta-menu'))
-  const rows = [...view.getByTestId('keeper-meta-popover').querySelectorAll('.kp-meta-row')]
-  const runtimeRow = rows.find((row) => row.querySelector('.kp-meta-key')?.textContent === 'Runtime')
-  const text = runtimeRow?.querySelector('.kp-meta-val')?.textContent ?? ''
+  const runtimeRow = view.getByTestId('keeper-runtime-route')
+  const text = runtimeRow.querySelector('.kp-meta-val')?.textContent ?? ''
   view.unmount()
   return text
 }

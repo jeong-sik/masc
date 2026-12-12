@@ -205,12 +205,15 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
     // Header keeps the blocked pill visible while detailed typed diagnostics live in the Status popover
     expect(hdr.container.textContent).toContain('⚠ 막힘')
     fireEvent.click(hdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
-    const diagnostics = hdr.getByRole('region', { name: 'Keeper 런타임 진단' }).textContent
-    // byte-verified: summary, class, provider, attempt/dispatch must be visible (typed fields, not TUI chrome)
+    const region = hdr.getByRole('region', { name: 'Keeper 런타임 진단' })
+    const diagnostics = region.textContent
+    // Retain the driver's raw candidate ordinal alongside the one-based label.
     expect(diagnostics).toContain('Provider runtime error from gemini.gemini-api (auth): invalid key')
     expect(diagnostics).toContain('provider_runtime_error')
     expect(diagnostics).toContain('gemini.gemini-api')
-    expect(diagnostics).toContain('attempt 0')
+    const first = region.querySelector('[data-candidate-index="0"]')
+    expect(first?.textContent).toContain('후보 1')
+    expect(first?.textContent).toContain('rejected_before_dispatch')
     hdr.unmount()
   })
 

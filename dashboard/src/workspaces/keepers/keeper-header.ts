@@ -129,7 +129,7 @@ function AttemptDiagnostic({ failure }: { readonly failure: KeeperLaneFailure })
     failure.failure_detail !== failure.summary ? failure.failure_detail : null,
   ].filter(Boolean)
   return html`
-    <div className="kp-diag-lane">
+    <div className="kp-diag-lane" data-candidate-index=${failure.attempt ?? undefined}>
       <span>${title}</span>
       <div>${failure.summary}</div>
       ${details.length > 0 && html`<div className="kp-diag-lane-meta">${details.join(' · ')}</div>`}
@@ -492,7 +492,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 ${status.next !== null && html`
                   <p className="kp-status-next" data-testid="keeper-status-next">${status.next}</p>
                 `}
-                <div className="kp-meta-row">
+                <div className="kp-meta-row" data-testid="keeper-runtime-route">
                   <span className="kp-meta-key">${turnCandidate === keeper.runtime_id ? '배정 경로 · 이번 턴 후보' : '배정 경로'}</span>
                   <span className="kp-meta-val">${runtimeWithAccount(setupInventory, keeper.runtime_id)}</span>
                 </div>
@@ -571,7 +571,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     `}
                     ${laneFailures.length > 0 && html`
                       <div className="kp-diag-row">
-                        <strong>시도별 오류</strong>
+                        <strong>후보별 오류</strong>
                         <div className="kp-diag-lane-detail">
                           ${laneFailures.map((failure, idx) => html`
                             <${AttemptDiagnostic} key=${idx} failure=${failure} />

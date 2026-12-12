@@ -1,4 +1,8 @@
 
+val negb : bool -> bool
+
+
+
 module Nat :
  sig
  end
@@ -55,3 +59,22 @@ val retained : tail_read -> int -> bool
 val confirm : tail_read -> int -> bool -> bool -> bool
 
 val confirm_window : tail_read -> bool -> int option -> bool
+
+type 'file diagnosis =
+| Different of 'file
+| Lost_position of int * int
+| No_fault
+
+type 'file restart =
+| Begin_file of 'file * 'file
+| Begin_again of int * int
+| Check_again
+| Refuse
+
+val recover :
+  ('a1 -> 'a1 -> bool) -> 'a1 -> int -> 'a1 -> 'a1 -> int -> 'a1 diagnosis ->
+  'a1 restart
+
+val still_lost : int -> int -> 'a1 diagnosis -> bool
+
+val seal_position : int -> int -> 'a1 diagnosis -> bool -> int -> bool

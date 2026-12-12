@@ -390,3 +390,137 @@ Proof.
     + intros [x [K [A B]]]. inversion K; subst. auto.
   - split; [discriminate|intros [? [K _]]; discriminate].
 Qed.
+(** A restart consumes a second observation of the file's first row.
+    An append may turn a previously lost position into a usable
+    one. Require a fresh attempt when the extent has changed. *)
+Section Restart.
+Context {File : Type}.
+Variable equal : File -> File -> bool.
+Hypothesis spec : forall x y, equal x y = true <-> x = y.
+
+Inductive diagnosis :=
+| Different (seen : File)
+| Lost_position (offset length : nat)
+| No_fault.
+
+Inductive restart :=
+| Begin_file (old current : File)
+| Begin_again (offset length : nat)
+| Check_again
+| Refuse.
+
+Definition recover expected saved requested current size fault :=
+  if equal requested current then
+    match fault with
+    | Different seen =>
+      if equal seen current && negb (equal expected current)
+      then Begin_file expected current
+      else Refuse
+    | Lost_position offset length =>
+      if equal expected current then
+        if (offset =? saved) && (length =? size)
+        then Begin_again offset length
+        else Check_again
+      else Refuse
+    | No_fault => Refuse
+    end
+  else Refuse.
+
+Theorem distinct_files expected saved requested current size fault before after :
+  recover expected saved requested current size fault = Begin_file before after <->
+  requested = current /\ fault = Different current /\ expected <> current /\
+  before = expected /\ after = current.
+Proof.
+  unfold recover. destruct (equal requested current) eqn:R.
+  - apply spec in R. destruct fault as [seen| |].
+    + destruct (equal seen current && negb (equal expected current)) eqn:E.
+      * rewrite andb_true_iff, Bool.negb_true_iff, spec in E.
+        destruct E as [A B]. assert (N : expected <> current).
+        { intro H. rewrite (proj2 (spec _ _) H) in B. discriminate. }
+        intuition congruence.
+      * split; [discriminate|]. intros [_ [K [N _]]]. inversion K. subst.
+        rewrite (proj2 (spec _ _) eq_refl) in E.
+        destruct (equal expected current) eqn:Q; [apply spec in Q; contradiction|discriminate].
+    + destruct (equal expected current); destruct ((offset =? saved) && (length =? size)); intuition congruence.
+    + intuition congruence.
+  - assert (N : requested <> current) by (intro H; rewrite (proj2 (spec _ _) H) in R; discriminate).
+    intuition congruence.
+Qed.
+
+Theorem lost_at_cursor expected saved requested current size fault offset length :
+  recover expected saved requested current size fault = Begin_again offset length <->
+  requested = current /\ expected = current /\ fault = Lost_position saved size /\
+  offset = saved /\ length = size.
+Proof.
+  unfold recover. destruct (equal requested current) eqn:R.
+  - apply spec in R. destruct fault as [seen|at_line extent|].
+    + destruct (equal seen current && negb (equal expected current)); intuition congruence.
+    + destruct (equal expected current) eqn:E.
+      * apply spec in E. destruct ((at_line =? saved) && (extent =? size)) eqn:H.
+        -- rewrite andb_true_iff, !Nat.eqb_eq in H. intuition congruence.
+        -- split; [discriminate|]. intros [_ [_ [K _]]]. inversion K. subst.
+           rewrite !Nat.eqb_refl in H. discriminate.
+      * assert (N : expected <> current) by (intro H; rewrite (proj2 (spec _ _) H) in E; discriminate).
+        intuition congruence.
+    + intuition congruence.
+  - assert (N : requested <> current) by (intro H; rewrite (proj2 (spec _ _) H) in R; discriminate).
+    intuition congruence.
+Qed.
+
+Theorem restored_before_restart id saved short size :
+  short <> size ->
+  recover id saved id id size (Lost_position saved short) = Check_again.
+Proof.
+  intro N. unfold recover. rewrite (proj2 (spec id id) eq_refl), Nat.eqb_refl.
+  rewrite (proj2 (Nat.eqb_neq _ _) N). reflexivity.
+Qed.
+
+Theorem restart_never_healthy expected saved requested current size :
+  recover expected saved requested current size No_fault = Refuse.
+Proof. unfold recover. now destruct (equal requested current). Qed.
+End Restart.
+
+(** A file of the same length can already have been repaired. *)
+Definition still_lost {F} saved size (again : @diagnosis F) :=
+  match again with
+  | Lost_position offset length => (offset =? saved) && (length =? size)
+  | No_fault | Different _ => false
+  end.
+
+Theorem fresh_fault {F} saved size (again : @diagnosis F) :
+  still_lost saved size again = true <-> again = Lost_position saved size.
+Proof.
+  destruct again; cbn; try (intuition congruence).
+  rewrite andb_true_iff, !Nat.eqb_eq. intuition congruence.
+Qed.
+
+Theorem position_hole_exact {F} eq
+  (spec : forall x y : F, eq x y = true <-> x = y)
+  old cursor request observed extent fault again saved size :
+  recover eq old cursor request observed extent fault = Begin_again saved size ->
+  still_lost (F:=F) saved size again = true ->
+  old = request /\ request = observed /\ cursor = saved /\ extent = size /\
+  fault = Lost_position cursor extent /\ again = fault.
+Proof.
+  rewrite (lost_at_cursor eq spec), fresh_fault. intuition congruence.
+Qed.
+
+(** Even the second diagnosis can span an append. The last sample
+    must still name the same file and extent. *)
+Definition seal_position {F} saved size (again : @diagnosis F)
+    (same_prefix : bool) final_size :=
+  still_lost saved size again && same_prefix && (size =? final_size).
+
+Theorem position_sealed {F} saved size (again : @diagnosis F) same_prefix final_size :
+  seal_position saved size again same_prefix final_size = true <->
+  again = Lost_position saved size /\ same_prefix = true /\ size = final_size.
+Proof.
+  unfold seal_position. rewrite !andb_true_iff, fresh_fault, Nat.eqb_eq. tauto.
+Qed.
+
+Theorem append_during_diagnosis {F} saved size (again : @diagnosis F) same_prefix final_size :
+  size < final_size -> seal_position saved size again same_prefix final_size = false.
+Proof.
+  intros L. destruct (seal_position saved size again same_prefix final_size) eqn:E; [|reflexivity].
+  rewrite position_sealed in E. lia.
+Qed.

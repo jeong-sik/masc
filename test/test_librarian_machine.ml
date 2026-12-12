@@ -1795,6 +1795,39 @@ let test_restart_on_another_turn_log () =
   check string "a stopped store" "the store is stopped: store unwritable" (act_text answer)
 ;;
 
+let test_restart_after_a_repair () =
+  let place, asking = asking_place () in
+  let idle =
+    step "the answer" place asking
+      (ended asking 1 (answered (question place asking) []))
+      ~state:"idle, holding: " ~fiber:"cancel"
+  in
+  let path = turns_path place in
+  let original = file_bytes path in
+  let cursor = Store.tail (open_store idle) in
+  let log = file_bytes (log_path place) in
+  let probe () =
+    match Unread.interruption ~turns_path:path cursor with
+    | Ok report -> report
+    | Error _ -> fail "the cursor was lost"
+  in
+  let restore report observed expected =
+    write_file path original;
+    (match Unread.restart report ~observed with
+     | Error refusal -> check bool "the stale diagnosis is refused" true (refusal = expected)
+     | Ok _ -> fail "recording a hole after a repair duplicates reading");
+    let _, answer = restart place idle ~observed:turn_log in
+    check string "the restored position is healthy" "not replaced" (act_text answer);
+    check string "no line appended" log (file_bytes (log_path place))
+  in
+  replace_turn_log place ~id:other_log;
+  restore (probe ()) other_log No_restart;
+  replace_turn_log place ~id:turn_log;
+  restore (probe ()) turn_log Unavailable;
+  write_file path (String.sub original 0 (String.length original - 1) ^ " ");
+  restore (probe ()) turn_log No_restart
+;;
+
 (* A copy restored from before the turn: the same id, and the offset
    reading stands at is past its end. *)
 let test_restart_where_the_position_is_lost () =
@@ -2472,6 +2505,7 @@ let () =
         ; test_case "adopt" `Quick test_adopt
         ; test_case "adopt is not the way out of every stop" `Quick
             test_adopt_is_not_the_way_out_of_every_stop
+        ; test_case "a repair before restart" `Quick test_restart_after_a_repair
         ; test_case "restart on another turn log" `Quick test_restart_on_another_turn_log
         ; test_case "restart where the position is lost" `Quick
             test_restart_where_the_position_is_lost

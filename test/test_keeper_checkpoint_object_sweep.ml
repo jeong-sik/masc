@@ -254,27 +254,27 @@ let append_turn root ~at_end ~trace ~closed bundle =
 
 (* The reader's commit log ends in a line saying it reads [turn_log] next at
    [turn_log_offset]. *)
-let commit_tail ?(cursor = `Whole) root ~turn_log ~turn_log_offset =
+let commit_tail ?(cursor = `Whole) ?(covered = mark ~trace:"trace-reader" 0)
+    root ~turn_log ~turn_log_offset =
   let path = commit_log_path root in
   mkdir_p (Filename.dirname path);
   let snapshot = O.digest_of_bytes "snapshot" in
-  let covered = mark ~trace:"trace-reader" 0 in
   let line : Masc.Librarian_log.line =
     match cursor with
     | `Started ->
       Started { at = 4.0; turn_log; snapshot; revision = 0; turn_log_offset; covered }
-    | `Whole | `Item ->
+    | (`Whole | `Within _) as through ->
       let position : Masc.Librarian_log.position =
-        if cursor = `Item
-        then Through { line = turn_log_offset; within = Item { store = Agent_core; at = 0 } }
-        else (
+        match through with
+        | `Within within -> Through { line = turn_log_offset; within }
+        | `Whole ->
           let previous =
             match Turn_store.fold (turn_log_path root) ~init:0
                     ~f:(fun prev row -> if row.past <= turn_log_offset then row.at else prev) with
             | Ok at -> at
             | Error _ -> fail "cannot determine the preceding turn-log line"
           in
-          Through { line = previous; within = Whole })
+          Through { line = previous; within = Whole }
       in
       Committed
         { seq = 1; at = 4.0; basis = snapshot; after = snapshot; revision = 0
@@ -450,6 +450,25 @@ let test_an_unread_operation_store_removes_nothing () = with_root (fun root ->
     | Unread_lines_unreadable _ ->
       false))
 
+let commit_partial ~changed root ~second_at:_ ~log_end:_ =
+  let module Input = Masc.Librarian_unread in
+  let started : Masc.Librarian_log.line =
+    Started
+      { at = 1.0; turn_log = reader_log; snapshot = O.digest_of_bytes "snapshot"
+      ; revision = 0; turn_log_offset = 0; covered = mark ~trace:"trace-reader" 0 }
+  in
+  match Input.read ~turns_path:(turn_log_path root) ~until:To_end started with
+  | Ok { spans = [ _; span ]; _ } ->
+    let name : Masc.Librarian_unit.item_name = { store = Agent_core; at = 2 } in
+    let reach = Input.reach span (Item name) in
+    let within : Masc.Librarian_log.within =
+      if changed then Bound_item (name, O.digest_of_bytes "different layout")
+      else reach.within
+    in
+    commit_tail ~cursor:(`Within within) ~covered:reach.covered root ~turn_log:reader_log
+      ~turn_log_offset:reach.turn_log_offset
+  | Ok _ | Error _ -> fail "expected two units for the partial cursor"
+
 (* Two closed turns of one session whose bundles no head names: only the
    turn-log lines the reader has yet to read keep them. The commit log tail
    says where those lines start, when it places the reader in this log. *)
@@ -494,9 +513,18 @@ let test_unread_lines_keep_what_they_point_at () =
           commit_tail root ~turn_log:reader_log ~turn_log_offset:(log_end + 1))
       , true
       , true )
+    ; "the partial unit still matches", commit_partial ~changed:false, false, true
+    ; "the partition changed on a valid row", commit_partial ~changed:true, true, true
+    ; ( "a partial item cannot belong to an opening"
+      , (fun root ~second_at ~log_end:_ ->
+          commit_tail ~cursor:(`Within (Masc.Librarian_log.Item { store = Agent_core; at = 0 }))
+            root ~turn_log:reader_log ~turn_log_offset:second_at)
+      , true
+      , true )
     ; ( "a partial unit still needs a line at EOF"
       , (fun root ~second_at:_ ~log_end ->
-          commit_tail ~cursor:`Item root ~turn_log:reader_log ~turn_log_offset:log_end)
+          commit_tail ~cursor:(`Within (Masc.Librarian_log.Item { store = Agent_core; at = 0 }))
+            root ~turn_log:reader_log ~turn_log_offset:log_end)
       , true
       , true )
     ; ( "Started cannot have consumed a unit"

@@ -81,3 +81,10 @@ val check_cursor :
 val same_partition : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool -> bool
 
 val legacy_turn : bool -> bool list -> bool
+
+module Collector :
+ sig
+  val start :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> (('a1 * int) * 'a2 coverage) option ->
+    bool -> int * bool
+ end

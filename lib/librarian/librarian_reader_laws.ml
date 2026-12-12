@@ -101,7 +101,7 @@ let resume through row =
   match through with
   | First -> None
   | Entire _ -> None
-  | Inside (start, name) -> if (=) start row then Some name else None
+  | Inside (start0, name) -> if (=) start0 row then Some name else None
 
 (** val advance : int -> int -> 'a1 -> 'a1 -> bool -> int * 'a1 **)
 
@@ -148,8 +148,8 @@ let replay_boundary row closed same_bytes =
 
 (** val cut : int -> int -> int -> int **)
 
-let cut start stop at_byte =
-  Stdlib.Int.max start (Stdlib.Int.min stop at_byte)
+let cut start0 stop at_byte =
+  Stdlib.Int.max start0 (Stdlib.Int.min stop at_byte)
 
 (** val attribute : bool -> 'a1 list -> 'a1 list -> 'a1 list * 'a1 list **)
 
@@ -191,3 +191,23 @@ let legacy_turn reset sources = match sources with
         | [] -> true
         | _ :: _ -> (&&) reset (existsb (fun x -> x) sources))
   else (&&) reset (existsb (fun x -> x) sources)
+
+module Collector =
+ struct
+  (** val start :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> (('a1 * int) * 'a2 coverage) option ->
+      bool -> int * bool **)
+
+  let start same current cursor intact =
+    match cursor with
+    | Some p ->
+      let (p0, through) = p in
+      let (file, offset) = p0 in
+      let from =
+        if usable through offset intact
+        then root_from same current (Some (file, offset))
+        else 0
+      in
+      (from, ((&&) ((<) 0 from) (needs_row through)))
+    | None -> (0, false)
+ end

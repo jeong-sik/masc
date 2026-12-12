@@ -228,3 +228,9 @@ val restart
   :  interruption
   -> observed:Keeper_turn_log.Log_id.t
   -> (Librarian_log.hole * Keeper_turn_log_store.start, refusal) result
+
+(** [sweep_start reader tail] returns the earliest byte to retain and
+    whether a complete row must still be present there. With no trusted
+    tail, or if its partial position cannot be resumed, keep every row.
+    The caller checks row alignment inside the locked scan. *)
+val sweep_start : Keeper_turn_log_store.reader -> Librarian_log.line option -> int * bool

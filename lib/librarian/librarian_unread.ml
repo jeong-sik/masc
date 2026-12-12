@@ -669,3 +669,21 @@ let restart { path; tail; reason } ~observed =
      | Check_again -> Error Unavailable
      | Refuse -> Error No_restart)
 ;;
+
+(* Only a partial commit depends on a unit's original partition.
+   Re-use the same opening replay as an ordinary read, without
+   fetching the contents of any slice. *)
+let sweep_start (reader : Store.reader) tail =
+  let start = Laws.Collector.start Log.Log_id.equal reader.start.id in
+  match tail with
+  | None -> start None false
+  | Some last ->
+    let cursor = Cursor.of_tail last in
+    let intact =
+      not (Laws.needs_row cursor.through)
+      || (match read_from (Ok (Some reader)) ~until:(First_with_items 1) last with
+          | Ok { spans = { resume = Some _; _ } :: _; _ } -> true
+          | Ok _ | Error _ -> false)
+    in
+    start (Some ((cursor.file, cursor.offset), cursor.through)) intact
+;;

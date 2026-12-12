@@ -473,6 +473,11 @@ let test_unread_lines_keep_what_they_point_at () =
           commit_tail root ~turn_log:reader_log ~turn_log_offset:(second_at + 1))
       , true
       , true )
+    ; ( "the old offset is beyond the restored end"
+      , (fun root ~second_at:_ ~log_end ->
+          commit_tail root ~turn_log:reader_log ~turn_log_offset:(log_end + 1))
+      , true
+      , true )
     ; ( "a commit log that does not decode"
       , (fun root ~second_at:_ ~log_end:_ -> write (commit_log_path root) "not a commit line\n")
       , true
@@ -528,6 +533,19 @@ let test_an_unread_line_it_cannot_decode_removes_nothing () = with_root (fun roo
     match unread_lines_refused error with
     | Some (Unread.Line_undecodable _) -> true
     | Some (Unread.Listing_failed _ | Unread.Turn_log_unreadable _) | None -> false))
+
+let test_a_stale_position_cannot_hide_a_bad_row () = with_root (fun root ->
+  let session_id = "trace-refused" in
+  let plan = save_turns ~root ~session_id ~marker:"sole" 1 in
+  let first = start_log root ~trace:session_id in
+  let _, past = append_turn root ~at_end:first ~trace:session_id ~closed:0 (only_bundle plan) in
+  Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ] 0o600 (turn_log_path root)
+    (fun channel -> Out_channel.output_string channel "bad row\n");
+  commit_tail root ~turn_log:reader_log ~turn_log_offset:(past + 1);
+  refused root ~expect:(fun error ->
+    match unread_lines_refused error with
+    | Some (Unread.Line_undecodable { offset; _ }) -> offset = past
+    | Some (Listing_failed _ | Turn_log_unreadable _) | None -> false))
 
 let test_periodic_sweep_respects_min_age_and_removes_old_orphans () = with_root (fun root ->
   let session_id = "trace-periodic" in
@@ -614,6 +632,8 @@ let () =
             test_a_line_keeps_its_bundles_in_its_own_trace
         ; test_case "a turn log it cannot read removes nothing" `Quick
             test_a_turn_log_it_cannot_read_removes_nothing
+        ; test_case "a stale position cannot hide a bad row" `Quick
+            test_a_stale_position_cannot_hide_a_bad_row
         ; test_case "an unread line it cannot decode removes nothing" `Quick
             test_an_unread_line_it_cannot_decode_removes_nothing
         ] ) ]

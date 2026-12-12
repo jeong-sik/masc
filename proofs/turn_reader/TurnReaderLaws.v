@@ -1,0 +1,179 @@
+(** Unread Keeper turn log. A commit is a cursor in one particular
+    file. It can narrow the roots only when the scan starts on a row. *)
+From Coq Require Import List Bool Arith Lia.
+Import ListNotations.
+Set Implicit Arguments.
+
+Definition root_from {Id : Type} (eq : Id -> Id -> bool) (id : Id)
+  (hint : option (Id * nat)) :=
+  match hint with
+  | Some (file,offset) => if eq file id then offset else 0
+  | None => 0
+  end.
+
+Inductive scan_error := Misaligned | Unreadable.
+Definition retry_from_start from failure :=
+  match failure with
+  | Misaligned => 0 <? from
+  | Unreadable => false
+  end.
+
+Theorem matching_file {Id} eq (id : Id) hint :
+  (forall x y, eq x y = true <-> x = y) ->
+  root_from eq id hint <> 0 ->
+  hint = Some (id, root_from eq id hint).
+Proof.
+  intros E. destruct hint as [[file n]|]; cbn; [|congruence].
+  destruct (eq file id) eqn:S; [apply E in S; congruence|congruence].
+Qed.
+
+Theorem absent_tail {Id} eq (id : Id) : root_from eq id None = 0.
+Proof. reflexivity. Qed.
+
+Theorem changed_file {Id} eq (id file : Id) n :
+  (forall x y, eq x y = true <-> x = y) ->
+  file <> id -> root_from eq id (Some (file,n)) = 0.
+Proof. intros E N. cbn. destruct (eq file id) eqn:S; [apply E in S; congruence|reflexivity]. Qed.
+
+Theorem only_invalid_position from reason :
+  retry_from_start from reason = true <-> reason = Misaligned /\ 0 < from.
+Proof. destruct reason; unfold retry_from_start; [rewrite Nat.ltb_lt|]; intuition congruence. Qed.
+
+Inductive line (Session Bundle : Type) :=
+| Invalid
+| Metadata
+| Closed (after : Session) (unattributed own : list Bundle)
+| Reset (before after : Session) (named : list Bundle).
+Arguments Invalid {Session Bundle}.
+Arguments Metadata {Session Bundle}.
+Arguments Closed {Session Bundle} _ _ _.
+Arguments Reset {Session Bundle} _ _ _.
+
+Section Sweep.
+Context {S B R : Type}.
+Variable root : S -> B -> R.
+
+Definition roots (row : line S B) :=
+  match row with
+  | Invalid | Metadata => []
+  | Closed after prior own => map (root after) (prior ++ own)
+  | Reset before _ named => map (root before) named
+  end.
+
+Definition sweep_row acc row :=
+  match row with
+  | Invalid => None
+  | _ => Some (roots row ++ acc)
+  end.
+
+Fixpoint scan rows acc :=
+  match rows with
+  | [] => Some acc
+  | row :: rest =>
+    match sweep_row acc row with
+    | None => None
+    | Some more => scan rest more
+    end
+  end.
+
+Theorem closed_roots after prior own b :
+  In b prior \/ In b own ->
+  In (root after b) (roots (Closed after prior own)).
+Proof. intro I. cbn. apply in_map. now apply in_app_iff. Qed.
+
+Theorem reset_roots before after named :
+  roots (Reset before after named) = map (root before) named.
+Proof. reflexivity. Qed.
+
+Theorem undecodable_stops rows acc :
+  scan rows acc = None <-> In Invalid rows.
+Proof.
+  revert acc. induction rows as [|r rows IH]; intros acc; [cbn; intuition congruence|].
+  destruct r; cbn; try rewrite IH; intuition congruence.
+Qed.
+
+Theorem scan_complete rows acc live :
+  scan rows acc = Some live ->
+  forall r, In r live <-> In r acc \/ exists row, In row rows /\ In r (roots row).
+Proof.
+  revert acc. induction rows as [|row rows IH]; intros acc H r.
+  - cbn in H. inversion H. cbn. firstorder.
+  - cbn [scan] in H. destruct (sweep_row acc row) as [more|] eqn:E; [|discriminate].
+    assert (M : more = roots row ++ acc) by (destruct row; inversion E; auto).
+    rewrite (IH _ H), M, in_app_iff. cbn [In].
+    split.
+    + intros [[I|I]|[x [I K]]]; firstorder.
+    + intros [I|[x [[<-|I] K]]]; firstorder.
+Qed.
+
+Definition eligible {Id} eq (id : Id) hint (aligned : bool) (rows : list (line S B)) :=
+  if aligned then skipn (root_from eq id hint) rows else rows.
+
+(** Offsets here are decoded complete-row indices. Production performs
+    the byte-to-row check in the scanner before returning any roots. *)
+Theorem fallback_all {Id} eq (id : Id) hint aligned rows :
+  (forall x y, eq x y = true <-> x = y) ->
+  (aligned = false \/ forall n, hint <> Some (id,n)) ->
+  eligible eq id hint aligned rows = rows.
+Proof.
+  intros E N. unfold eligible. destruct aligned; [|reflexivity].
+  assert (Z : root_from eq id hint = 0).
+  { destruct (Nat.eq_dec (root_from eq id hint) 0) as [Z|Z]; [exact Z|].
+    destruct N as [D|D]; [discriminate|].
+    exfalso. eapply D. eapply matching_file; eauto. }
+  now rewrite Z.
+Qed.
+
+Definition preserve (rows : list (line S B)) (other : list R)
+    (stored : R -> Prop) (x : R) :=
+  stored x /\ match scan rows other with
+              | None => True
+              | Some keep => In x keep
+              end.
+
+Theorem nothing_on_failure rows other stored x :
+  In Invalid rows -> (preserve rows other stored x <-> stored x).
+Proof. intro H. unfold preserve. rewrite (proj2 (undecodable_stops _ _) H). tauto. Qed.
+
+Theorem unread_readable rows other stored x :
+  stored x ->
+  (In x other \/ exists row, In row rows /\ In x (roots row)) ->
+  preserve rows other stored x.
+Proof.
+  intros S0 I. unfold preserve. split; [exact S0|].
+  destruct (scan rows other) as [live|] eqn:E; [|trivial].
+  apply (proj2 (scan_complete _ _ E x)). exact I.
+Qed.
+
+Theorem head_cannot_replace_unread rows x other stored :
+  stored x -> ~In x other ->
+  (exists row, In row rows /\ In x (roots row)) ->
+  preserve rows other stored x /\ ~preserve [] other stored x.
+Proof.
+  intros S0 N B0. split; [apply unread_readable; auto|].
+  unfold preserve. cbn. tauto.
+Qed.
+
+Theorem no_early_deletion rows prefix other stored x :
+  preserve rows other stored x -> preserve (prefix ++ rows) other stored x.
+Proof.
+  unfold preserve. intros [S0 H]. split; [exact S0|].
+  destruct (scan (prefix ++ rows) other) as [all|] eqn:A; [|trivial].
+  destruct (scan rows other) as [kept|] eqn:E.
+  - apply (proj2 (scan_complete _ _ A x)).
+    apply (proj1 (scan_complete _ _ E x)) in H.
+    destruct H as [I|[r [I P]]]; [now left|].
+    right. exists r. split; [apply in_or_app; now right|exact P].
+  - apply undecodable_stops in E. assert (J : In Invalid (prefix ++ rows)).
+    { apply in_or_app. now right. }
+    apply (proj2 (undecodable_stops _ other)) in J. congruence.
+Qed.
+
+Theorem undelivered_readable {Id} eq (id : Id) hint aligned rows prefix suffix other stored x :
+  eligible eq id hint aligned rows = prefix ++ suffix ->
+  stored x -> (exists row, In row suffix /\ In x (roots row)) ->
+  preserve (eligible eq id hint aligned rows) other stored x.
+Proof.
+  intros E S0 I. rewrite E. apply no_early_deletion. apply unread_readable; auto.
+Qed.
+End Sweep.

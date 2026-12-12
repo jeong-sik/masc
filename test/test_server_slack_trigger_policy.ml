@@ -1103,7 +1103,7 @@ let test_an_app_file_needs_both_tokens () =
        | Error _ -> None));
   check string "not TOML" "invalid" (refusal_of "app_token = [\n");
   let detail =
-    with_temp_toml "xoxb-pasted-alone\n" (fun path ->
+    with_temp_toml "xoxb-pasted\n" (fun path ->
       match K.read_app_file path with
       | Error (Slack_app.Invalid_file detail) -> detail
       | Ok _ | Error (Slack_app.Missing_token _ | Slack_app.Same_token_as _ | Slack_app.Rows_unreadable _)

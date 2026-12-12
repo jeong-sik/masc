@@ -183,11 +183,11 @@ let test_snapshot_redacts_every_slack_app_file () =
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
   with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let app_token = "xapp-1-A0SANGSU-1234567890" in
-  let bot_token = "xoxb-1111-2222-sangsubot" in
+  let bot_token = "xoxb-sangsu" in
   write_file
     (Slack_apps.app_file ~base_path:base ~keeper_name:"sangsu")
     (Printf.sprintf "app_token = \"%s\"\nbot_token = '%s'\n" app_token bot_token);
-  let broken_token = "xoxb-3333-4444-brokenbot" in
+  let broken_token = "xoxb-broken" in
   write_file
     (Slack_apps.app_file ~base_path:base ~keeper_name:"broken")
     (Printf.sprintf "bot_token = \"%s\"\napp_token = [unclosed\n" broken_token);

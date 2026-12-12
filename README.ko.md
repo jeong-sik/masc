@@ -48,7 +48,8 @@ Keeper를 깨울 수 있습니다. 아침에 **Lanes**를 열어 신호를 따�
 ## 대시보드
 
 [설치](#시작하기) 후 작업 공간이 있는 컴퓨터에서 대시보드를 여세요.
-서버가 꺼져 있으면 먼저 `masc start --base-path /path/to/your/workspace`를 실행합니다.
+서버가 꺼져 있으면 별도 터미널에서 `masc start --base-path /path/to/your/workspace`를
+먼저 실행하고 그 터미널은 열어 두세요.
 
 ```sh
 masc dashboard --base-path /path/to/your/workspace

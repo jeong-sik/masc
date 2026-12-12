@@ -50,7 +50,8 @@ should be able to follow a decision back to the work behind it.
 ## Dashboard
 
 [Install MASC](#start-here), then open the dashboard on the workspace host.
-If the server is stopped, run `masc start --base-path /path/to/your/workspace` first.
+If the server is stopped, run `masc start --base-path /path/to/your/workspace`
+in a separate terminal and leave it running.
 
 ```sh
 masc dashboard --base-path /path/to/your/workspace

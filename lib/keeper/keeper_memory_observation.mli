@@ -21,4 +21,20 @@ val snapshot : t -> snapshot option
     requires a single open interval and matching revision and digest. *)
 val finish : t -> assessment
 
+(** A selection reads ordinary memory before and after the external
+    evaluation. The two reads need equal snapshot identities even when
+    their ordinary projections compare equal. *)
+type sample
+
+val sample
+  :  config:Workspace.config
+  -> keepers_dir:string
+  -> keeper_id:string
+  -> (Keeper_memory_os_current.t option, string) result * sample
+
+(** Failed or unverifiable ordinary reads never enter the selection
+    request. Source-bound candidates have their own verification. *)
+val admit : sample -> ordinary:bool -> bool
+val reconcile : sample -> sample -> assessment
+
 val fields : assessment -> (string * Yojson.Safe.t) list

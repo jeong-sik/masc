@@ -1,4 +1,4 @@
-module Current = Keeper_memory_os_current
+module Observation = Keeper_memory_observation
 module Source = Keeper_memory_source_current
 module Memory = Keeper_memory_os_types
 module Select = Keeper_workspace_memory_selection
@@ -24,7 +24,8 @@ type candidate =
   }
 
 type collected =
-  { ordinary : (Current.t option, string) result
+  { ordinary : (Keeper_memory_os_current.t option, string) result
+  ; writer : Observation.sample
   ; source : (Source.projection, string) result
   ; candidates : candidate list
   ; unavailable : Yojson.Safe.t list
@@ -61,9 +62,8 @@ let collect ~config ~meta ~keepers_dir =
       ~now:(Time_compat.now ())
       ()
   in
-  let ordinary =
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Current.read_for_keepers_dir ~keepers_dir ~keeper_id:meta.Keeper_meta_contract.name)
+  let ordinary, writer =
+    Observation.sample ~config ~keepers_dir ~keeper_id:meta.Keeper_meta_contract.name
   in
   let ordinary_rows, ordinary_errors =
     match ordinary with
@@ -72,7 +72,7 @@ let collect ~config ~meta ~keepers_dir =
       let facts =
         match snapshot_opt with
         | None -> []
-        | Some snapshot -> snapshot.Current.facts
+        | Some snapshot -> snapshot.Keeper_memory_os_current.facts
       in
       ( List.map
           (fun fact ->
@@ -123,6 +123,7 @@ let collect ~config ~meta ~keepers_dir =
           unverified )
   in
   { ordinary
+  ; writer
   ; source
   ; candidates = ordinary_rows @ source_rows
   ; unavailable = ordinary_errors @ source_errors
@@ -187,8 +188,13 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
          Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path
        in
        let before = collect ~config ~meta ~keepers_dir in
+       let eligible, withheld =
+         List.partition (fun row ->
+           let ordinary = match row.identity with Ordinary _ -> true | File _ -> false in
+           Observation.admit before.writer ~ordinary) before.candidates
+       in
        let request_context =
-         match before.candidates with
+         match eligible with
          | [] -> Ok None
          | _ :: _ ->
            Prompt_registry.render_prompt_template
@@ -225,16 +231,16 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
             Select.select_resolved_many
               ~evaluate:(Io.evaluate ~clock io)
               ~purpose
-              (List.map (fun row -> row.choice, row.detail) before.candidates)
+              (List.map (fun row -> row.choice, row.detail) eligible)
           in
           let after = collect ~config ~meta ~keepers_dir in
           let publication_policy =
             Typesafeai_config.workspace_memory_selection_destinations ~keeper_id:meta.name
           in
+          let assessment = Observation.reconcile before.writer after.writer in
           let ordinary_unchanged =
-            match before.ordinary, after.ordinary with
-            | Ok a, Ok b -> a = b
-            | Ok _, Error _ | Error _, (Ok _ | Error _) -> false
+            Result.is_ok before.ordinary && Result.is_ok after.ordinary
+            && not assessment.incomplete
           in
           let fresh row =
             match row.identity with
@@ -258,7 +264,7 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
                  | Not_needed candidate -> candidate
                in
                let row =
-                 List.find (fun row -> row.choice.id = choice.id) before.candidates
+                 List.find (fun row -> row.choice.id = choice.id) eligible
                in
                if Result.is_error publication_policy
                then
@@ -316,15 +322,20 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
             | None -> selected
             | Some limit -> List.take limit selected
           in
-          let assessed_ids = List.map (fun row -> row.choice.id) before.candidates in
+          let initial_ids = List.map (fun row -> row.choice.id) before.candidates in
           let newly_visible =
             List.filter
-              (fun row -> not (List.mem row.choice.id assessed_ids))
+              (fun row -> not (List.mem row.choice.id initial_ids))
               after.candidates
           in
           let unavailable =
             before.unavailable
             @ after.unavailable
+            @ List.map
+                (fun row ->
+                   issue ~id:row.choice.id "ordinary_not_checked"
+                     "The snapshot could not be confirmed. This candidate was not sent for evaluation.")
+                withheld
             @ List.map
                 (fun row ->
                    issue
@@ -335,16 +346,16 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
           in
           let output =
             `Assoc
-              [ "status", `String "completed"
+              ([ "status", `String "completed"
               ; "purpose", `String query
               ; "selected", `List (List.map snd delivered)
               ; "deferred", `List (List.rev !deferred)
               ; "unavailable", `List unavailable
-              ; "assessed_count", `Int (List.length before.candidates)
+              ; "assessed_count", `Int (List.length eligible)
               ; "selected_count", `Int (List.length delivered)
               ; "not_needed_count", `Int (List.length !not_needed)
               ; "truncated_count", `Int (List.length selected - List.length delivered)
-              ; "incomplete", `Bool (!deferred <> [] || unavailable <> [])
+              ; "incomplete", `Bool (not ordinary_unchanged || !deferred <> [] || unavailable <> [])
               ; "selection_id", `String (Io.selection_id io)
               ; ( "snapshot_revision"
                 , match after.ordinary with
@@ -353,7 +364,7 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
               ; ( "guidance"
                 , `String
                     "Current-decision and comparison are retrieval roles, not truth verification. Omitted or unavailable results do not establish absence. Comparison retains its original scope." )
-              ]
+              ] @ Observation.fields assessment)
           in
           (match Io.retain_result io ~purpose (Ok output) with
            | Error detail ->

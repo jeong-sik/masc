@@ -1,4 +1,12 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+
+
 module Nat =
  struct
  end
@@ -164,3 +172,34 @@ let checked same revision expected = function
   let (read_revision, actual) = p in
   (&&) ((=) revision read_revision) (same expected actual)
 | None -> false
+
+(** val reconcile :
+    'a1 assessment -> 'a1 assessment -> bool -> 'a1 assessment **)
+
+let reconcile first last same_file =
+  if first.incomplete
+  then (match last.warning with
+        | Some n ->
+          (match n with
+           | Offline -> first
+           | Not_started -> first
+           | Booting -> first
+           | Busy -> first
+           | Retired -> first
+           | Stopped s -> warn (Stopped s)
+           | Changed -> first
+           | Mismatch -> first)
+        | None -> first)
+  else if last.incomplete
+       then last
+       else if same_file
+            then (match first.warning with
+                  | Some _ -> first
+                  | None -> last)
+            else warn Changed
+
+(** val admission : 'a1 assessment -> bool -> bool -> bool **)
+
+let admission a read_ok = function
+| true -> (&&) read_ok (negb a.incomplete)
+| false -> true

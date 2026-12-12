@@ -15,4 +15,6 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_observation_laws.ml"
-  decide checked.
+  decide checked
+  reconcile
+  admission.

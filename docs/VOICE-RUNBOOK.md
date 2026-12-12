@@ -666,10 +666,14 @@ requires all three conditions for a successful download.
   The bridge checks the leading bytes. A truncated clip can still fail at playback.
 
 If an OpenAI-compatible server returns WAV or Opus despite the requested
-`response_format` of `mp3`, the bridge reports `invalid_audio` for that
-endpoint. Configure the encoder to produce MP3. Changing only the response
-header leaves the recording in the wrong format. Local speech commands
-such as `say` can still produce WAV.
+`response_format` of `mp3`, configure its encoder to produce MP3. Changing
+only the response header leaves the recording in the wrong format. Local
+speech commands such as `say` can still produce WAV.
+
+The bridge can try another endpoint after rejecting a clip. If an invalid
+response is the final failure, `masc voice-render` writes `invalid_audio`
+to the requested status descriptor. Radio DJ records `runtime_tts_invalid_audio`.
+The dashboard speech path tracks a diagnostic for each failed attempt.
 
 Check the provider's logs for its explanation of an HTTP rejection. The bridge
 reports the status code and keeps the provider response body out of diagnostics.

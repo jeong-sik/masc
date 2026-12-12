@@ -761,17 +761,6 @@ let content_digest memo (cp : Checkpoint_types.t) =
        ~chain:chains.(Array.length messages))
 ;;
 
-(* [from] stepped by [messages] as this build encodes them, each entry as
-   {!entries_and_chains} gets it with a fresh memo. *)
-let chain_of_messages ?(from = chain_start) (messages : Types.message list) =
-  let rec step chain = function
-    | [] -> Ok chain
-    | message :: messages ->
-      let* entry = encoded_entry message in
-      step (chain_step chain entry.digest) messages
-  in
-  step from messages
-;;
 
 (* ── Loading ────────────────────────────────────────────── *)
 

@@ -2184,10 +2184,12 @@ let test_a_proof_names_the_chain_at_every_position () =
   let head = head_of plan in
   let total = List.length messages in
   let closed = 2 * tail_closed_turns in
+  (* A fresh save of the first [position] messages names their chain. *)
   let expected position =
-    match O.chain_of_messages (take position messages) with
-    | Ok chain -> (chain :> string)
-    | Error error -> Alcotest.fail (Error.to_string error)
+    let (_ : int), chain =
+      O.head_chain (plan_ok (O.create_memo ()) O.Turn_continues (checkpoint (take position messages))).head
+    in
+    (chain :> string)
   in
   let chain_at ~read_object proof position =
     match O.chain_at ~read_object proof position with

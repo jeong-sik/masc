@@ -18,10 +18,12 @@ val prepare : base_path:string -> keeper_name:string -> session_dir:string ->
     canonical pending request (including run, identity and question). Missing
     source or a consumed-versus-waiting mismatch refuses dispatch. Ordinary
     checkpoint progress need not have identical bytes to the last input change,
-    but its messages must retain the exact input checkpoint as a prefix: the
-    chain over the source's first messages is the retained head's
-    ({!Keeper_turn_history.begins_with}), so the retained messages are not
-    decoded. An unproven history cut requires explicit reconciliation before
+    but its messages must retain the exact input checkpoint as a prefix. The
+    chain the source's stored bytes give over its first messages shows it
+    without decoding the retained messages
+    ({!Keeper_turn_history.shows_prefix}); when it does not, the retained
+    messages are decoded and compared with a whole history's, and a tail is
+    refused. An unproven history cut requires explicit reconciliation before
     dispatch; two pending=None states alone cannot establish consumed-answer
     lineage. *)
 val bind_retired_input_cut : t -> cut:Keeper_input_history_cut.t ->

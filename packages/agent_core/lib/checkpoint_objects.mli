@@ -241,12 +241,6 @@ val digest_onto_error_to_string : digest_onto_error -> string
     holds no message covers no checkpoint. *)
 val covers : proof -> Checkpoint_types.t -> bool
 
-(** [from] ({!chain_start} by default) stepped by [messages] as this build
-    encodes them: [chain k] of a history that begins with them, when its
-    stored bytes are this build's. Fails as {!plan_save} does for a message
-    the codec refuses. *)
-val chain_of_messages : ?from:chain -> Types.message list -> (chain, Error.t) result
-
 (** [content_digest_onto proof checkpoint] is the content digest of a head
     with [checkpoint]'s header whose messages are the proven head's before
     the proof's base, then [checkpoint]'s: {!content_digest} of [checkpoint]

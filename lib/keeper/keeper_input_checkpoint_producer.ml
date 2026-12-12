@@ -37,14 +37,29 @@ let same_pending left right = Option.equal
       (Agent_core.Agent_input_request.pending_to_json left)
       (Agent_core.Agent_input_request.pending_to_json right)) left right
 
+(* The retained messages decoded and compared with the whole history's,
+   when the stored chain does not show the prefix. A tail holds none of the
+   messages before its base, so only its chain can show it. *)
+let values_continue ~session_dir ~reference = function
+  | Keeper_turn_history.Tail (_ : Store.tail) -> Ok false
+  | Keeper_turn_history.Full (source : Agent_core.Checkpoint.t) ->
+    let* snapshot = Store.load_retained_snapshot ~session_dir ~reference
+      |> Result.map_error (fun error -> Source_read_failed error) in
+    (match snapshot with
+     | Store.Retained_current snapshot ->
+       Ok (List_util.is_prefix ~equal:( = ) (Store.exact_snapshot_checkpoint snapshot).messages
+             source.messages)
+     | Store.Retained_superseded _ -> Ok false)
+
 let prepare ~base_path ~keeper_name ~session_dir ~trace_id ~source =
   let* writer = Registry.begin_input_checkpoint ~base_path ~keeper_name ~trace_id
     |> Result.map_error (fun error -> Owner_failed error) in
   let* allow_turn_reset = match Keeper_owner.input_checkpoint_reference writer with
     | None -> Ok false
     | Some reference ->
-      (* Only the retained head is read: the source continues it when the
-         chain over the source's first messages is the head's. *)
+      (* The retained head alone is read first: equal stored chains are the
+         same messages. Otherwise the retained messages are compared as
+         values, as bytes another build wrote need not be this build's. *)
       let* retained = Store.load_retained_head ~session_dir ~reference
         |> Result.map_error (fun error -> Source_read_failed error) in
       match retained with
@@ -55,9 +70,10 @@ let prepare ~base_path ~keeper_name ~session_dir ~trace_id ~source =
            let source = Keeper_turn_history.checkpoint history in
            if source.Agent_core.Checkpoint.session_id = Keeper_id.Trace_id.to_string trace_id
                && same_pending retained.retained_pending_input source.pending_input then
-             let* continues = Keeper_turn_history.begins_with ~session_dir history
+             let* shown = Keeper_turn_history.shows_prefix ~session_dir history
                  ~messages:retained.retained_messages ~chain:retained.retained_chain
                |> Result.map_error (fun error -> Source_prefix_failed error) in
+             let* continues = if shown then Ok true else values_continue ~session_dir ~reference history in
              if continues then Ok false else Error Source_changed
            else Error Source_changed)
       | Store.Retained_superseded { pending_input = Some _; _ } ->

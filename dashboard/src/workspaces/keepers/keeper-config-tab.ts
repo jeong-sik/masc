@@ -296,12 +296,14 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     [schema],
   )
 
-  const { pendingChanges, problems } = useMemo(() => {
+  const { editedCount, pendingChanges, problems } = useMemo(() => {
     const out: ConfigPatchChange[] = []
+    let editedCount = 0
     const problems = keeperBootProblems(allFields, drafts)
     for (const field of allFields) {
       const draft = drafts[field.full_key]
       if (!draft || !changedKeeperField(field, draft)) continue
+      editedCount += 1
       const change = patchOpForField(field, draft.text, draft.remove, ',')
       if (change) out.push(change)
       else problems.push({
@@ -309,7 +311,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
         message: field.kind.type === 'integer' ? '정수를 입력하세요.' : '입력한 값을 확인하세요.',
       })
     }
-    return { pendingChanges: out, problems }
+    return { editedCount, pendingChanges: out, problems }
   }, [allFields, drafts])
 
   const canSubmit = activity === null && pendingChanges.length > 0 && problems.length === 0
@@ -452,8 +454,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
           </h3>
           ${!adminLocked && html`
             <fieldset className="kp-pill-row" disabled=${activity === 'apply' || activity === 'preview'}>
-              <span className="kp-pill" data-tone=${pendingChanges.length > 0 ? 'brass' : 'default'}>
-                변경 ${pendingChanges.length}건
+              <span className="kp-pill" data-tone=${editedCount > 0 ? 'brass' : 'default'}>
+                변경 ${editedCount}건
               </span>
               <${RefreshButton}
                 label="스키마 새로고침"

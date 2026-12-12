@@ -1392,6 +1392,8 @@ candidates = ["safe.model"]
       : jsonResponse({ ...receipt, status: 'complete', authentication: 'verified' }))
     await flushUi()
     expect(panel()?.textContent).toContain('상태: complete')
+    expect(panel()?.querySelector('[role="status"]')?.textContent).toContain('로그인 완료')
+    expect(container.textContent).not.toContain('완료 확인 없이 종료')
     expect(container.textContent).not.toContain('outdated receipt read')
   })
 

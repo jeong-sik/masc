@@ -152,6 +152,7 @@ export function LoginPanel({ login, receipt, onFailure, onVerify }: LoginPanelPr
         <div className="mono" style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-3)', overflowWrap: 'anywhere' }}>
           <span>login_id: ${receipt.loginId || '연결 중…'}</span>
           <span>상태: ${receipt.status}${receipt.streaming ? ' (SSE 실시간)' : ''}</span>
+          ${!receipt.streaming && receipt.status === 'running' && receipt.message && html`<span>${receipt.message}</span>`}
           ${receipt.authentication && html`<span>인증: ${receipt.authentication}</span>`}
           ${receipt.accountRef && html`<span>ref: ${receipt.accountRef.slice(0, 12)}…</span>`}
         </div>

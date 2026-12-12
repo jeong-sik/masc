@@ -139,6 +139,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
 
     setReceipt(startingReceipt(integrationId))
 
+    let hasLoginId = false
     await streamSetupAccountLogin({
       integrationId,
       scope,
@@ -146,6 +147,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
       callbacks: {
         onStarted: (started) => {
           if (!isActive()) return
+          hasLoginId = !!started.loginId
           stream.controlsOpen = started.status === 'running'
           setReceipt((cur) => receiptStarted(cur, started, integrationId))
         },
@@ -195,6 +197,9 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
           finishControls()
           if (failed) cancelReceiptRead()
           setReceipt((cur) => (cur ? receiptFailed(cur, message, failed) : null))
+          // An interrupted connection with a receipt is explained by the
+          // panel's live status. A separate banner could outlive recovery.
+          if (!failed && hasLoginId) return
           if (failed?.status === 'cancelled') optionsRef.current.onClearFailure()
           else optionsRef.current.onFailure(`${failed ? 'CLI OAuth 로그인 실패' : 'CLI OAuth 스트림 오류'}: ${message}`)
         },

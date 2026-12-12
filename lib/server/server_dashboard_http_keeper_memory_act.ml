@@ -211,7 +211,12 @@ let act ~base_path ~keeper ~actor action =
     in
     (match answer with
      | Not_done (Act_unavailable Writers_closed) -> No_writers
-     | Not_done refusal -> Refused refusal
+     | Not_done
+         ((Nothing_to_resume | Not_stopped | Snapshot_mismatch | Snapshot_unreadable
+          | Not_replaced | Turn_log_unread | Not_the_head _ | Not_the_faulted_line
+          | Turn_log_stopped_on_line | Content_unread
+          | Act_unavailable (Store_stopped _ | Keeper_retired)) as refusal) ->
+       Refused refusal
      | Done ->
        Acted
          (match Librarian_writers.view writers keeper with

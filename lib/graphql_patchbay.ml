@@ -593,13 +593,25 @@ let load_engine_state ~config_root :
       match
         Safe_ops.parse_json_safe ~context:"patchbay-state.json" content
       with
-      | Error detail ->
-          (Patchbay_engine.empty_state, Patchbay_state_malformed detail)
+      (* Parser and decoder errors may quote stored receiver data. Only
+         disclose the two numeric versions needed to plan an upgrade. *)
+      | Error _ ->
+          (Patchbay_engine.empty_state,
+           Patchbay_state_malformed "patchbay-state.json is not valid JSON")
       | Ok json -> (
           match Patchbay_engine.state_of_yojson json with
           | Ok state -> (state, Patchbay_state_loaded)
-          | Error detail ->
+          | Error _ ->
+              let expected = Patchbay_engine.state_version in
+              let detail =
+                match Json_util.assoc_member_opt "version" json with
+                | Some (`Int version) when version <> expected ->
+                    Printf.sprintf "unsupported patchbay state version %d (this build reads %d)"
+                      version expected
+                | _ -> "patchbay-state.json does not match the Patchbay state schema"
+              in
               (Patchbay_engine.empty_state, Patchbay_state_malformed detail)))
+
 
 type state_index = {
   joins_by_utility : (string * string list) list PairMap.t;
@@ -1958,9 +1970,7 @@ let load_snapshot ~(config : Workspace_utils.config)
        | Patchbay_state_unreadable detail ->
            Patchbay_state_unreadable
              (sanitize_host_paths ~base_path ~config_root ~access detail)
-       | Patchbay_state_malformed detail ->
-           Patchbay_state_malformed
-             (sanitize_host_paths ~base_path ~config_root ~access detail));
+       | Patchbay_state_malformed _ -> state_load);
     (* Only the operator may see receiver identities. Enumerate the pending
        deliveries only if selected, from the same read as the state field. *)
     delivery_state =

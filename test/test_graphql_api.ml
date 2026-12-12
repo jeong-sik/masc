@@ -6563,13 +6563,15 @@ let test_patchbay_pending_deliveries () =
     let snapshot =
       exec_ok ~config ~caller ~allow_mutations:false
         {|{ patchbay {
-              state { __typename }
+              state { __typename ... on PatchbayStateMalformed { detail } }
               pendingDeliveries { deliveryId patchId cableId eventId target status detail }
            } }|}
       |> gql_member "data" |> gql_member "patchbay"
     in
     Alcotest.(check string) "same state read" expected_state
       (snapshot |> gql_member "state" |> gql_member "__typename" |> gql_string);
+    Alcotest.(check bool) "state diagnostics never echo private receiver data" false
+      (String_util.contains_substring (Yojson.Safe.to_string snapshot) "provider-secret");
     match snapshot with
     | `Assoc fields when List.mem_assoc "pendingDeliveries" fields ->
         List.assoc "pendingDeliveries" fields
@@ -6628,9 +6630,21 @@ let test_patchbay_pending_deliveries () =
   write (E.settle_delivery waiting ~id:instance.id None);
   Alcotest.(check bool) "acknowledged delivery disappears" true
     (read "PatchbayStateLoaded" = `List []);
-  write_raw path "{";
-  Alcotest.(check bool) "malformed state does not claim an empty queue" true
-    (read "PatchbayStateMalformed" = `Null);
+  List.iter (fun contents ->
+    write_raw path contents;
+    List.iter (fun caller ->
+      Alcotest.(check bool) "malformed state does not claim an empty queue" true
+        (read ~caller "PatchbayStateMalformed" = `Null))
+      [admin; worker; admin_pat])
+    [{|{"pending_deliveries":[{"detail":"provider-secret"|};
+     Printf.sprintf {|{"version":%d,"provider-secret":true}|} E.state_version];
+  write_raw path {|{"version":2}|};
+  let legacy = exec_ok ~config ~caller:admin ~allow_mutations:false
+      "{ patchbay { state { ... on PatchbayStateMalformed { detail } } } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "state" in
+  Alcotest.(check string) "operators can still identify an incompatible state version"
+    (Printf.sprintf "unsupported patchbay state version 2 (this build reads %d)" E.state_version)
+    (gql_string (gql_member "detail" legacy));
   Unix.unlink path;
   Unix.mkdir path 0o700;
   Alcotest.(check bool) "unreadable state does not claim an empty queue" true

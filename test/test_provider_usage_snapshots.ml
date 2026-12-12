@@ -40,6 +40,69 @@ let test_disabled_antigravity_bucket () =
   | Reported ({ window = { limit_id = Some "week"; _ }; _ }, []) -> ()
   | _ -> fail "disabled Antigravity bucket is still displayed"
 
+let test_antigravity_model_groups () =
+  let module Quota = Runtime_quota_window in
+  (* 2026-01-01 00:00 UTC. The opaque bucket ids sort across groups. *)
+  let observed_at = 1_767_225_600. in
+  let hour = observed_at +. 3600. in
+  let bucket id window remaining reset =
+    `Assoc
+      [ "id", `String id; "window", `String window; "remaining_fraction", `Float remaining
+      ; "reset_time", `String ("2026-01-01T" ^ reset ^ ":00:00Z") ]
+  in
+  let weekly = bucket "x" "weekly" 0. "06" in
+  let available = bucket "a" "weekly" 0.5 "04" in
+  let short = bucket "z" "5h" 0. "01" in
+  let report groups =
+    let groups = List.map (fun rows -> `Assoc [ "buckets", `List rows ]) groups in
+    let data = `Assoc [ "groups", `List groups ] in
+    let command = `Assoc [ "name", `String "usage"; "data", data ] in
+    match Usage.decode_antigravity_usage
+      (`Assoc [ "status", `String "SUCCESS"; "num_turns", `Int 0; "command", command ]) with
+    | Ok r -> r
+    | Error err -> fail (Usage.decode_error_to_string err)
+  in
+  let check_until label expected groups =
+    let scope = scope label in
+    Usage.record ~scope ~observed_at (report groups);
+    check (option (float 0.)) label expected (Quota.active_until ~scope ~now:observed_at)
+  in
+  Quota.reset_for_testing ();
+  Fun.protect ~finally:Quota.reset_for_testing (fun () ->
+    let blocked = [ [ weekly ]; [ available; short ] ] in
+    check_until "one refusal per group" (Some hour) blocked;
+    check_until "the first group to clear all its limits reopens the account"
+      (Some (observed_at +. 4. *. 3600.))
+      [ [ short; weekly ]; [ bucket "a" "weekly" 0. "04" ] ];
+    check_until "one usable group" None [ [ weekly; short ]; [ available ] ];
+    check_until "a disabled group cannot establish refusal" None
+      [ [ weekly ]; [ `Assoc [ "disabled", `Bool true ] ] ];
+    (* Old rows cannot supply a missing group. Indices from two reports
+       that disagree on the number of groups cannot be combined either. *)
+    let replay_mixed label model_group =
+      let scope = scope label in
+      let r = report [ [ weekly ]; [ short ] ] in
+      let windows = match r.windows with
+        | [ left; right ] -> [ left; { right with model_group } ]
+        | _ -> fail "expected two model groups"
+      in
+      Usage.restore ~scope ~now:observed_at [ observed_at, { r with windows } ];
+      check bool label false (Quota.is_exhausted ~scope ~now:observed_at)
+    in
+    replay_mixed "grouped and ungrouped" None;
+    (match Usage.Model_group.of_position ~index:1 ~count:3 with
+     | Some group -> replay_mixed "inconsistent group totals" (Some group)
+     | None -> fail "invalid fixture group");
+    let replay label now =
+      let scope = scope label in
+      Usage.restore ~scope ~now [ observed_at, report blocked ];
+      Quota.active_until ~scope ~now
+    in
+    check (option (float 0.)) "restored until the first usable group" (Some hour)
+      (replay "groups-before-reset" (observed_at +. 1.));
+    check (option (float 0.)) "the short limit has reset" None
+      (replay "groups-after-reset" hour))
+
 let test_sparse_codex_update () =
   let scope = scope "snapshot_codex_sparse" in
   let report json = decode Usage.decode_codex_rate_limits_updated json in
@@ -199,6 +262,7 @@ let () =
     [ "account lifecycle",
       [ test_case "removed credit cap and empty report" `Quick test_cap_removed_and_empty_report
       ; test_case "disabled Antigravity bucket" `Quick test_disabled_antigravity_bucket
+      ; test_case "Antigravity group limits and reset" `Quick test_antigravity_model_groups
       ; test_case "sparse Codex update" `Quick test_sparse_codex_update
       ; test_case "mixed sources publish accepted windows before observing" `Quick
           test_mixed_sources_publish_only_accepted_windows

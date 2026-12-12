@@ -11,17 +11,19 @@
     the wire and keeps the latest one per quota scope and window, with the
     time MASC heard it.
 
-    It is an observation.  Routing, candidate ordering, admission and retry
-    do not read this table (a usage read after an HTTP 403, after a 429
+    Routing and retry consult {!Runtime_quota_window}. A complete report
+    that establishes a refusal of the whole scope can rest it there through
+    {!record}. A usage read after an HTTP 403, after a 429
     that states no wait, or after a provider's hard quota that states no
     reset, can separately rest its scope through {!Runtime_provider_usage_read.read_after_account_refusal}
-    on {!Runtime_quota_window}). Codex reads preserve the refusal observation
+    on {!Runtime_quota_window}. Codex reads preserve the refusal observation
     because the rejected bucket is not attributed: codex-cli 0.156.0's protocol schema says clients must not
     infer recovery from percentages or reset times, so no availability is
     derived from these numbers.  What the provider said is stored and shown
     as it was said.
 
-    The table is process-local and is not persisted.  A scope with no report
+    The table is process-local. The server stores accepted reports and
+    restores recent observations through {!restore}. A scope with no report
     since this process started is {!Not_reported_since_start}, never an empty
     or zero window.  There is no TTL and no sweeper: a report whose
     [resets_at] has passed stays until a newer report replaces it. *)
@@ -341,7 +343,7 @@ val gates_model_calls : window -> bool
 (** What the windows a scope holds say about calling it at a moment. *)
 type scope_room =
   | No_gating_window  (** No held window gates model calls: nothing is said. *)
-  | Room_left  (** The spent windows, if any, do not refuse calls. *)
+  | Room_left  (** The windows do not establish a refusal for the whole scope. *)
   | Spent_until of float
       (** Calls are refused, every spent window states a reset still ahead,
           and the float is when the refusal ends. *)
@@ -350,19 +352,21 @@ type scope_room =
           can be trusted: none, or one that had already passed when the
           window was seen spent. *)
 
-(** When a spent window refuses the scope's calls. Provider limits are either
-    one pool or split by the models they cover, and the window list does not
-    say which. *)
+(** Which limits must be spent to refuse calls across the whole scope. *)
 type gate_coverage =
   | One_spent_window_refuses
       (** Every gating window limits the same calls, so one spent window
           refuses all of them until it resets: the scope is refused until the
           {e last} spent window resets. *)
   | Every_window_must_be_spent
-      (** The windows cover different models (Antigravity states a Gemini
-          bucket and a Claude/GPT bucket), so a spent window refuses only its
-          own models: the scope is refused only while {e every} gating window
-          is spent, until the {e first} of them resets. *)
+      (** Independent balances (DeepSeek). The first one to have room lets
+          calls through. *)
+  | Every_model_group_must_be_spent
+      (** Antigravity: one spent bucket blocks its group. Only a refusal in
+          every group blocks the account. A group opens at its last reset,
+          the account at the first group to open. Without any group metadata
+          legacy reports keep the independent-window rule. Incomplete group
+          coverage cannot establish an account refusal. *)
 
 val gate_coverage : source -> gate_coverage option
 (** [None] for a sparse source (Claude Code events, Codex), whose unstated

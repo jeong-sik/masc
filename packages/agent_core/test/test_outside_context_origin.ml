@@ -585,6 +585,34 @@ let test_anthropic_multi_round_signed_thinking_with_outside_context () =
     models
 ;;
 
+let retained_outside text =
+  let msg = message ~origin:Historical_system_context User [ Text text ] in
+  { msg with metadata = Message_origin_lowering.mark_historical_outside_context [] }
+;;
+
+let test_retained_context_before_results () =
+  let earlier = retained_outside "previous observation" in
+  let scoped = message ~origin:Historical_system_context User [ Text "host" ] in
+  let call = message Assistant [ ToolUse { id = "t"; name = "read"; input = `Assoc [] } ] in
+  let result = tool_result_msg ~tool_use_id:"t" ~content:"body" () in
+  let turn = [ caller; earlier; scoped; call; result ] in
+  let check label expected messages =
+    Alcotest.(check (option int)) label expected
+      (Prompt_cache_boundary.retained_context_before_results messages)
+  in
+  check "keeps the same position on a fresh request" (Some 1) (turn @ [ caller; outside ]);
+  check "a tool follow-up observation cannot move it past a result" (Some 1)
+    (turn @ [ retained_outside "tool update"; call; result ]);
+  check "uses the latest turn occurrence" (Some 6) (turn @ turn);
+  check "a newer retained turn without tools supersedes it" None
+    (turn @ [ caller; earlier; scoped ]);
+  check "no result in this turn" None [ caller; earlier; scoped; caller; call; result ];
+  check "scoped host context alone is ineligible" None [ caller; scoped; call; result ];
+  check "no inferred boundary after a history cut" None [ earlier; scoped; call; result ];
+  check "fresh context with copied metadata is ineligible" None
+    [ caller; { earlier with origin = Outside_context }; call; result ]
+;;
+
 let test_archived_prefix_with_fresh_context () =
   let open Yojson.Safe.Util in
   let summary = message ~origin:Outside_context User [ Text "Compaction summary" ] in
@@ -777,6 +805,10 @@ let () =
             "pre-volatile-tail cache breakpoint stays active with prefix compaction anchor"
             `Quick
             test_pre_volatile_tail_breakpoint_with_prefix_compaction_anchor
+        ; Alcotest.test_case
+            "retained outside context precedes results from the same turn"
+            `Quick
+            test_retained_context_before_results
         ; Alcotest.test_case
             "a typed archive summary preserves the stable prefix before fresh context"
             `Quick

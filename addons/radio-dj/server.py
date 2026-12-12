@@ -241,7 +241,10 @@ class Worker:
                 fields(args, ("tool", "arguments"))
                 if args["tool"] in MEDIA_TOOLS:
                     result = self.media(args["tool"], args["arguments"])
-                    return tool_result({"status": "confirmed", "result": result})
+                    reply = {"status": "confirmed", "result": result}
+                    if args["tool"] == "media_playbar":
+                        reply["io.github.jeong-sik/masc.observation-effect"] = "reads_only"
+                    return tool_result(reply)
             else:
                 raise Refusal("forbidden", "Radio tools require a call mediated by MASC")
             result = self.dispatch(args["tool"], object_value(args["arguments"], "arguments"),

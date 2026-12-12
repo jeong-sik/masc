@@ -833,6 +833,13 @@ with patch.object(ElevenLabsVoice, "command", with_provider_fixture), \
         listen("/join", {})
         bar = listen("/state")["playbar"]
         self.assertEqual(bar, self.operator("media_playbar", {}))
+        marker = "io.github.jeong-sik/masc.observation-effect"
+        description = self.rpc("tools/call", name="lane_operator", arguments={
+            "tool": "media_playbar", "arguments": {}})
+        self.assertEqual(description["structuredContent"][marker], "reads_only")
+        opening = self.rpc("tools/call", name="lane_operator", arguments={
+            "tool": "media_open", "arguments": key})
+        self.assertNotIn(marker, opening["structuredContent"])
         self.assertNotIn(token, str(bar))
         self.assertNotIn(str(self.root), str(bar))
         self.assertEqual(bar["current"], {"kind": "music", "title": "Older", "artist": "Band", "provider": "file"})

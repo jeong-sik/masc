@@ -137,7 +137,11 @@ let to_json rendering message =
   `Assoc [ "schema", `String schema; "message", message_to_json rendering message ]
 ;;
 
-let encode rendering message = to_json rendering message |> Yojson.Safe.to_string
+let encode rendering message = to_json rendering message |> Llm_provider.Compact_json.to_string
+
+let encoded_length rendering message =
+  to_json rendering message |> Llm_provider.Compact_json.byte_length
+;;
 
 (* The digest is taken over the whole canonical history as one JSON text, so
    its cost follows the history's size: mapping every message, writing the
@@ -158,7 +162,7 @@ let canonical_source_sha256 ~system_prompt ~messages ~rest =
         (("system_prompt", `String system_prompt)
          :: ("messages", `List (List.map (to_json Canonical_source) messages))
          :: rest)
-      |> Yojson.Safe.to_string
+      |> Llm_provider.Compact_json.to_string
       |> Agent_core_sha256.digest_string
       |> Agent_core_sha256.to_hex)
 ;;

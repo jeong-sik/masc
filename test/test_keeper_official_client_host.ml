@@ -1197,6 +1197,36 @@ let encoded_message_json message =
   encoded |> member "message"
 ;;
 
+let test_measure_history_envelope () =
+  let module Codec = Keeper_official_client_context_codec in
+  let payload = String.make 32768 'x' ^ "한글\n\000\127\"\\" in
+  let result =
+    Agent_core.Types.tool_result_msg ~tool_use_id:"id" ~content:payload
+      ~json:(`List [ `Int 0; `String payload ]) ()
+  in
+  let messages =
+    [ msg Agent_core.Types.User [ text payload; text "" ]
+    ; msg Agent_core.Types.Assistant
+        [ Agent_core.Types.ToolUse
+            { id = "id"; name = "search"
+            ; input = `Assoc [ "q", `String payload; "q", `Float (-0.) ] } ]
+    ; { result with
+        metadata = [ Agent_core.Types.Tool_results_appended_at.entry ~appended_at:700. ] } ]
+  in
+  List.iter
+    (fun message ->
+       let expected = Codec.to_json Codec.Canonical_source message |> Yojson.Safe.to_string in
+       check string "canonical bytes" expected (Host.encode_history_message message);
+       check int "measured canonical bytes" (String.length expected)
+         (Host.measure_message_bytes message);
+       let start = Codec.Session_start { started_at = 1000. } in
+       let start_text = Codec.to_json start message |> Yojson.Safe.to_string in
+       check string "start bytes" start_text (Codec.encode start message);
+       check int "measured start bytes" (String.length start_text)
+         (Codec.encoded_length start message))
+    messages
+;;
+
 let test_text_history_uses_the_single_envelope () =
   let message =
     { (msg Agent_core.Types.User [ text "first"; text "second" ]) with
@@ -4182,6 +4212,7 @@ let () =
             "text history uses the single envelope"
             `Quick
             test_text_history_uses_the_single_envelope
+        ; test_case "exact history envelope sizes" `Quick test_measure_history_envelope
         ; test_case
             "input speaker stays out of the envelope"
             `Quick

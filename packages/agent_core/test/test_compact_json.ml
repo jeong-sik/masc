@@ -5,7 +5,11 @@ let check json =
   let expected = encode Yojson.Safe.to_string in
   let actual = encode Compact.to_string in
   if actual <> expected then
-    Alcotest.(check (result string string)) "compact encoding" expected actual
+    Alcotest.(check (result string string)) "compact encoding" expected actual;
+  let length = encode Compact.byte_length in
+  let expected_length = Result.map String.length expected in
+  if length <> expected_length then
+    Alcotest.(check (result int string)) "exact encoded length" expected_length length
 ;;
 
 let test_byte_positions () =

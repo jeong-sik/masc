@@ -254,7 +254,7 @@ let resolve_reasoning_effort ~enable_thinking ~reasoning_effort =
 
 (* Measure the shared, content-dependent envelope. Each adapter may add a fixed
    role prefix or protocol framing around it. *)
-let measure_message_bytes message = String.length (encode_history_message message)
+let measure_message_bytes = Keeper_official_client_context_codec.(encoded_length Canonical_source)
 ;;
 
 (* The envelope reads the message alone, so a Keeper's sizes under it hold

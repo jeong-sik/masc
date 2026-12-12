@@ -34,67 +34,77 @@ let[@inline always] first_escape bytes =
   else trailing_zeros mask lsr 3
 ;;
 
-(* [start, i) is one pending literal run, independent of word boundaries. *)
-let rec copy buffer s start i =
+let rec next_escape s i =
   let len = String.length s in
   if i <= len - 8 then (
     let skip = first_escape (String.get_int64_le s i) in
-    if skip = 8 then copy buffer s start (i + 8)
-    else escape buffer s start (i + skip))
-  else if i = len then Buffer.add_substring buffer s start (len - start)
-  else if String.length escapes.(Char.code s.[i]) = 0 then copy buffer s start (i + 1)
-  else escape buffer s start i
-
-and escape buffer s start i =
-  if start < i then Buffer.add_substring buffer s start (i - start);
-  Buffer.add_string buffer escapes.(Char.code s.[i]);
-  copy buffer s (i + 1) (i + 1)
+    if skip = 8 then next_escape s (i + 8) else i + skip)
+  else if i = len || String.length escapes.(Char.code s.[i]) > 0 then i
+  else next_escape s (i + 1)
 ;;
 
-let rec write buffer (json : Yojson.Safe.t) =
+let rec copy buffer s start =
+  let stop = next_escape s start in
+  if start < stop then Buffer.add_substring buffer s start (stop - start);
+  if stop < String.length s then (
+    Buffer.add_string buffer escapes.(Char.code s.[stop]);
+    copy buffer s (stop + 1))
+;;
+
+(* The same escape positions determine the output size. Each escape
+   replaces one input byte. The rest of the string stays verbatim. *)
+let rec escaped_length s start length =
+  let stop = next_escape s start in
+  if stop = String.length s then length
+  else
+    let replacement = escapes.(Char.code s.[stop]) in
+    escaped_length s (stop + 1) (length + String.length replacement - 1)
+;;
+
+let rec write emit_text buffer (json : Yojson.Safe.t) =
   match json with
   | `String s when String.length s >= 8 ->
     Buffer.add_char buffer '"';
-    copy buffer s 0 0;
+    emit_text buffer s;
     Buffer.add_char buffer '"'
   | `Assoc fields ->
     Buffer.add_char buffer '{';
-    write_fields buffer fields;
+    write_fields emit_text buffer fields;
     Buffer.add_char buffer '}'
   | `List values ->
     Buffer.add_char buffer '[';
-    write_items buffer values;
+    write_items emit_text buffer values;
     Buffer.add_char buffer ']'
   | `Int x -> Yojson.Safe.write_int buffer x
   | `String _ | `Null | `Bool _ | `Intlit _ | `Float _ ->
     Yojson.Safe.write_json buffer json
 
-and write_fields buffer = function
+and write_fields emit_text buffer = function
   | [] -> ()
   | (key, value) :: rest ->
     Yojson.Safe.write_string buffer key;
     Buffer.add_char buffer ':';
-    write buffer value;
+    write emit_text buffer value;
     (match rest with
      | [] -> ()
      | _ :: _ ->
        Buffer.add_char buffer ',';
-       write_fields buffer rest)
+       write_fields emit_text buffer rest)
 
-and write_items buffer = function
+and write_items emit_text buffer = function
   | [] -> ()
   | value :: rest ->
-    write buffer value;
+    write emit_text buffer value;
     (match rest with
      | [] -> ()
      | _ :: _ ->
        Buffer.add_char buffer ',';
-       write_items buffer rest)
+       write_items emit_text buffer rest)
 ;;
 
 let encode json =
   let buffer = Buffer.create 256 in
-  write buffer json;
+  write (fun dst s -> copy dst s 0) buffer json;
   Buffer.contents buffer
 ;;
 
@@ -111,4 +121,20 @@ let supports_escapes =
 
 let to_string =
   if supports_escapes then encode else fun json -> Yojson.Safe.to_string json
+;;
+
+let byte_length json =
+  if not supports_escapes then String.length (Yojson.Safe.to_string json)
+  else (
+    let framing = Buffer.create 256 in
+    let omitted = ref 0 in
+    let add_length length =
+      if length > Sys.max_string_length - !omitted then
+        failwith "Compact_json.byte_length: encoded string too long";
+      omitted := !omitted + length
+    in
+    let count _buffer s = add_length (escaped_length s 0 (String.length s)) in
+    write count framing json;
+    add_length (Buffer.length framing);
+    !omitted)
 ;;

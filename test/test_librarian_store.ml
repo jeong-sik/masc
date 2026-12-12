@@ -965,6 +965,60 @@ let test_adopt_a_diverged_snapshot () =
   check string "and is committed on the adopted bytes" (hex observed) (hex next.basis)
 ;;
 
+(* A neighbouring revision does not make an operator's external
+   snapshot reconstructible. There are no adoption effects to replay. *)
+let test_old_basis_after_adoption () =
+  let place = started_place () and source = started_place () in
+  Fun.protect ~finally:(fun () ->
+    List.iter (fun p ->
+      Fs_compat.remove_tree p.memory_dir; Fs_compat.remove_tree p.turns_dir) [place; source])
+  @@ fun () ->
+  let original = booted place in
+  let prior = file_bytes (snapshot_path place) in
+  let external_store, _ = committed (booted source) ~at:201.0 (remember port) in
+  check int "exactly the next revision" ((Store.memory original).revision + 1)
+    (Store.memory external_store).revision;
+  let newer = file_bytes (snapshot_path source) in
+  let observed = Digest.digest_of_bytes newer in
+  write_file (snapshot_path place) newer;
+  (match boot place with
+   | Error (Log_diverged _) -> ()
+   | _ -> fail "the imported bytes must require adoption");
+  check string "adoption succeeds" "adopted" (adoption_text (adopt place observed));
+  let journal = file_bytes (log_path place) in
+  write_file (snapshot_path place) prior;
+  check string "an adoption cannot replay"
+    (stop_text (Log_diverged { expected = observed; observed = Digest.digest_of_bytes prior }))
+    (boot_text place);
+  check string "no snapshot replacement" prior (file_bytes (snapshot_path place));
+  check string "no new journal line" journal (file_bytes (log_path place))
+;;
+
+let test_missing_while_live () =
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let live = booted place in
+  let snapshot = file_bytes (snapshot_path place) in
+  Sys.remove (log_path place);
+  let write = remember owner in
+  (match commit live ~at:202. write (plan live ~at:202. write) with
+   | Recovery_required (Append_unconfirmed (Log_diverged _)) -> ()
+   | _ -> fail "the live handle cannot start the journal over");
+  check string "no change" snapshot (file_bytes (snapshot_path place));
+  (match Log_store.read_tail (log_path place) with
+   | Ok Nothing_written -> ()
+   | _ -> fail "the live handle wrote a line into the gap");
+  let restored = match adopt place (Digest.digest_of_bytes snapshot) with
+    | Ok store -> store
+    | Error _ -> fail "the confirmed snapshot should be adoptable"
+  in
+  match Store.tail restored with
+  | Started { turn_log_offset = 0; _ } -> ()
+  | _ -> fail "the absent journal has no position to continue"
+;;
+
 let test_adopt_refuses () =
   let place, (_ : Log.commit), other = diverged_place () in
   let log = file_bytes (log_path place) in
@@ -1102,6 +1156,52 @@ let test_visible_commit_requires_confirmation () =
   check string "confirmation now succeeds" "booted" (boot_text place);
   check string "replay writes the right snapshot" expected (file_bytes (snapshot_path place));
   check string "no duplicate" written (file_bytes path)
+;;
+
+(* The two physical interruptions in Ledger.lost_receipts. A complete
+   row exists without an acknowledgement and the file replacement
+   becomes visible just before its directory sync fails. *)
+let test_two_interrupted_publications () =
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let initial = booted place in
+  let journal = log_path place and snapshot = snapshot_path place in
+  let before = file_bytes snapshot in
+  let old_log = file_bytes journal in
+  let _, first = committed initial ~at:201. (remember port) in
+  let after = file_bytes snapshot in
+  let row = encoded (Log.Committed first) ^ "\n" in
+  let fail_sync _ = raise (Unix.Unix_error (Unix.EIO, "fsync", "not confirmed")) in
+  let append_io : Fs_compat.durable_append_io_for_testing =
+    { write = Unix.write; fsync = fail_sync; ftruncate = (fun fd _ -> fail_sync fd) }
+  in
+  write_file snapshot before;
+  write_file journal old_log;
+  (match Fs_compat.reconcile_private_file_durable_locked_with_append_io_for_testing
+           ~append_io journal (fun _ -> Fs_compat.Append_confirmed (row, ())) with
+   | Private_file_failed { rollback_failures = [ _; _ ]; _ } -> ()
+   | _ -> fail "lost receipt was not reproduced");
+  let recovered, replay = match Log_store.confirmed_tail journal with
+    | Ok (Written { last = Committed c; _ }) ->
+      (match Envelope.after ~previous:(Store.memory initial) c with
+       | Ok (Rewritten { snapshot; bytes }) -> snapshot, bytes
+       | _ -> fail "unable to replay the confirmed line")
+    | _ -> fail "expected one confirmed commit"
+  in
+  check int "a single revision" first.revision recovered.revision;
+  check string "deterministic replay" after replay;
+  (match Fs_compat.Atomic_replace_for_testing.save_file_atomic_strict_staged
+           ~sync_parent:fail_sync snapshot replay with
+   | Error { stage = After_rename; _ } -> ()
+   | _ -> fail "parent sync did not fail after replacement");
+  let opened = booted place in
+  check (list string) "the fact was published once" [port] (claims (Store.memory opened));
+  check string "no second journal entry" (old_log ^ row) (file_bytes journal);
+  let _, second = committed opened ~at:202. (remember owner) in
+  check int "next serial" (first.seq + 1) second.seq;
+  check string "basis after both interruptions" (hex first.after) (hex second.basis)
 ;;
 
 let test_uncertain_append_belongs_to_one_slot () =
@@ -1386,6 +1486,7 @@ let () =
         ; test_case "dangling journal" `Quick test_dangling_journal_is_not_absence
         ; test_case "a visible commit needs sync" `Quick test_visible_commit_requires_confirmation
         ; test_case "an ambiguous append" `Quick test_uncertain_append_belongs_to_one_slot
+        ; test_case "lost append and snapshot confirmations" `Quick test_two_interrupted_publications
         ; test_case "an uncertain checkpoint" `Quick test_checkpoint_lost_acknowledgement
         ; test_case "inconsistent row" `Quick test_inconsistent_row
         ; test_case "invalid snapshots cannot commit" `Quick test_undecodable_snapshot_is_never_committed
@@ -1415,6 +1516,8 @@ let () =
         ] )
     ; ( "adopt"
       , [ test_case "a diverged snapshot" `Quick test_adopt_a_diverged_snapshot
+        ; test_case "restoring the old basis cannot replay an adoption" `Quick test_old_basis_after_adoption
+        ; test_case "journal disappeared while ready" `Quick test_missing_while_live
         ; test_case "what is refused" `Quick test_adopt_refuses
         ; test_case "a snapshot whose read fails" `Quick test_a_snapshot_whose_read_fails
         ; test_case "after a last line that does not decode" `Quick

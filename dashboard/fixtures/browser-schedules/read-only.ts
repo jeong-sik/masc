@@ -24,7 +24,7 @@ export function readOnlyPreview(): string {
         </section>
         <section>
           <h2>Work · 예약</h2>
-          <p>실행 대상과 반복 시각을 확인하세요.</p>
+          <p>실행 대상과 기기의 현지 시각을 확인하세요.</p>
           ${schedules.map(([keeper, title, hour, minute, state]) => html`
             <details key=${title}>
               <summary>${state === 'cancelled' ? '취소' : clock(hour, minute)} · ${title}</summary>

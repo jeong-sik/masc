@@ -369,6 +369,35 @@ type shell_inputs =
   ; profiles : Keeper_types_profile.keeper_profile_snapshot
   }
 
+let shell_resolutions ~light ~profile_snapshot ~count_running ~project config =
+  if light then (
+    let runtime, elapsed =
+      project "runtime_resolution" (fun () ->
+        Server_dashboard_http_runtime_info.light_runtime_resolution_json ~profile_snapshot config)
+    in
+    let active = Option.value ~default:0 (json_assoc_int_opt "keeper_fibers" runtime) in
+    (active, 0), (`Null, 0), (runtime, elapsed))
+  else (
+    let keepers = count_running () in
+    (* Only these two projections can overlap. A failure in one section,
+       including timing it, leaves the other result intact. Cancellation
+       still unwinds the pair. *)
+    let section label read () =
+      Cancel_safe.protect
+        ~on_exn:(fun exn ->
+          Log.Dashboard.error "dashboard %s section failed: %s" label (Printexc.to_string exn);
+          `Null, 0)
+        (fun () -> project label read)
+    in
+    let resolved, runtime =
+      Eio.Fiber.pair
+        (section "config_resolution" (fun () -> Config_dir_resolver.(resolve () |> to_json)))
+        (section "runtime_resolution" (fun () ->
+           Server_dashboard_http_runtime_info.runtime_resolution_json config))
+    in
+    keepers, resolved, runtime)
+;;
+
 let render_shell ?timing ~light ~inputs (config : Workspace.config) =
   let cache_key = dashboard_shell_cache_key ~light config in
   let trace = shell_projection_trace_start ~cache_key in
@@ -398,6 +427,9 @@ let render_shell ?timing ~light ~inputs (config : Workspace.config) =
       record_timing label elapsed_ms;
       raise exn
   in
+  (* These timings cover the work done by this view. The first read includes
+     the task rollup and unanswered rejections. The paired light view measures
+     access to the captured values, without charging the read twice. *)
   let common label read select =
     measure_ms label (fun () ->
       match inputs with
@@ -445,55 +477,13 @@ let render_shell ?timing ~light ~inputs (config : Workspace.config) =
     in
     let configured_names = Keeper_types_profile.snapshot_configured_keeper_names profile_snapshot in
     let configured_keepers = List.length configured_names in
-    let config_resolution_r = ref (`Null, 0) in
-    let runtime_resolution_r = ref (`Null, 0) in
-    let active_keepers, keepers_ms =
-      if light
-      then (
-        let runtime_resolution_json, runtime_resolution_ms =
-          measure_json_projection "runtime_resolution" (fun () ->
-            Server_dashboard_http_runtime_info.light_runtime_resolution_json ~profile_snapshot config)
-        in
-        runtime_resolution_r := (runtime_resolution_json, runtime_resolution_ms);
-        ( Option.value
-            ~default:0
-            (json_assoc_int_opt "keeper_fibers" runtime_resolution_json)
-        , 0 ))
-      else measure_ms "keepers" (fun () -> running_keeper_count config)
+    let (active_keepers, keepers_ms),
+        (config_resolution_json, config_resolution_ms),
+        (runtime_resolution_json, runtime_resolution_ms) =
+      shell_resolutions ~light ~profile_snapshot
+        ~count_running:(fun () -> measure_ms "keepers" (fun () -> running_keeper_count config))
+        ~project:measure_json_projection config
     in
-    if not light
-    then
-      (* Isolate each parallel section: in [Eio.Fiber.all] a single fiber's
-         exception cancels its siblings and fails the whole payload. Route each
-         through [Cancel_safe.observe] (RFC-0106 SSOT) so an unexpected section
-         failure logs and lets the other sections complete; the section's ref
-         keeps its [(`Null, 0)] default, so the payload renders that one section
-         as null instead of returning a 500. [Eio.Cancel.Cancelled] is re-raised
-         by [Cancel_safe.observe] so fiber-tree unwind is preserved. *)
-      Eio.Fiber.all
-        [ (fun () ->
-            Cancel_safe.observe
-              ~on_exn:(fun exn ->
-                Log.Dashboard.error
-                  "dashboard config_resolution section failed: %s"
-                  (Printexc.to_string exn))
-              (fun () ->
-                config_resolution_r
-                := measure_json_projection "config_resolution" (fun () ->
-                     Config_dir_resolver.(resolve () |> to_json))))
-        ; (fun () ->
-            Cancel_safe.observe
-              ~on_exn:(fun exn ->
-                Log.Dashboard.error
-                  "dashboard runtime_resolution section failed: %s"
-                  (Printexc.to_string exn))
-              (fun () ->
-                runtime_resolution_r
-                := measure_json_projection "runtime_resolution" (fun () ->
-                     Server_dashboard_http_runtime_info.runtime_resolution_json config)))
-        ];
-    let config_resolution_json, config_resolution_ms = !config_resolution_r in
-    let runtime_resolution_json, runtime_resolution_ms = !runtime_resolution_r in
     let scorecard_24h_json, scorecard_24h_ms =
       measure_ms "scorecard_24h" (fun () ->
         let turns_24h_opt =

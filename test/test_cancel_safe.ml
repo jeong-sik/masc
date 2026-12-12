@@ -47,13 +47,8 @@ let test_observe_routes_then_reraises () =
   check bool "observe re-raises Cancelled" true !reraised
 
 let test_observe_isolates_fiber_all_siblings () =
-  (* Regression for the dashboard payload isolation
-     (server_dashboard_http_core.dashboard_shell_payload_json): each parallel
-     section is wrapped in [Cancel_safe.observe] so one section's failure does
-     not cancel its siblings. In a bare [Eio.Fiber.all] a single fiber raising
-     cancels the whole group; [observe] routes the non-Cancelled exception to
-     [on_exn], so the failing fiber returns normally and the sibling fibers
-     run to completion. *)
+  (* [observe] isolates a failure in a unit-returning fiber. The dashboard
+     uses the value-returning [protect] for the same isolation in [Fiber.pair]. *)
   Eio_main.run
   @@ fun _env ->
   let a = ref false in

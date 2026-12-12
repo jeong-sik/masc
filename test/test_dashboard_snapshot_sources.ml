@@ -25,13 +25,28 @@ let test_shell_inputs_expire_after_one_publication () =
           let views = Server_dashboard_http_core.dashboard_shell_payloads config in
           let count = tasks views.shell in
           check int "both views count the same tasks" count (tasks views.shell_light);
-          check bool "light omits full verification totals" true
-            Yojson.Safe.Util.(views.shell_light |> member "scorecard_24h"
-              |> member "verifications_passed_24h" = `Null);
+          let fields = Yojson.Safe.Util.(views.shell_light |> member "scorecard_24h" |> to_assoc) in
+          List.iter (fun key ->
+            check bool ("light leaves " ^ key ^ " null") true
+              (List.assoc_opt key fields = Some `Null))
+            ["verifications_passed_24h"; "verifications_rejected_24h"; "board_posts_24h"];
+          check bool "light leaves config_resolution null" true
+            (List.assoc_opt "config_resolution" (Yojson.Safe.Util.to_assoc views.shell_light)
+             = Some `Null);
           count
         in
-        let before = read () in
-        ignore (Workspace.add_task config ~title:"Refresh" ~priority:1 ~description:"");
+        (* Commit after the full view has decoded its backlog. An independent
+           read for the light view would observe the newer task. *)
+        let before = List.length (Workspace.get_tasks_safe config) in
+        Workspace_backlog.invalidate_backlog_cache config;
+        let committed = Atomic.make false in
+        let hook = Workspace_backlog.before_backlog_cache_registration_hook in
+        let previous = Atomic.exchange hook (fun () ->
+          if Atomic.compare_and_set committed false true then
+            ignore (Workspace.add_task config ~title:"Refresh" ~priority:1 ~description:"")) in
+        let first = Fun.protect ~finally:(fun () -> Atomic.set hook previous) read in
+        check bool "the write ran during the first read" true (Atomic.get committed);
+        check int "the first pair uses the captured backlog" before first;
         check int "the next publication reads the new task" (before + 1) (read ());
         ignore (Workspace.add_task config ~title:"Refresh again" ~priority:1 ~description:"");
         let light = Server_dashboard_http_core.dashboard_shell_payload_json ~light:true config in
@@ -482,7 +497,7 @@ let () = run "dashboard snapshot sources" ["production input", [
   test_case "host_disk commit republishes the Shell before announcing it" `Quick
     (check_shell_republication (fun ~base_path ->
        Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Host_disk));
-  test_case "backlog commit republishes the Shell before announcing it" `Quick
+  test_case "a backlog announcement alone republishes the Shell" `Quick
     (check_shell_republication (fun ~base_path:_ ->
        Workspace_dataset_event.announce Workspace_dataset_event.Backlog));
   test_case "cost_24h warms independently and signals Shell on change" `Quick

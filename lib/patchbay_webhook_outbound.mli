@@ -11,9 +11,9 @@ val error_to_string : error -> string
 val prepare :
   config:Workspace.config -> executor:Patchbay_engine.addon_executor ->
   ?terminal:terminal -> Patchbay_addon_driver.request ->
-  (Lane_addon_runtime.patchbay_host_action option, error) result
+  (Lane_addon_runtime.patchbay_host_action Lane_addon_runtime.patchbay_executor, error) result
 (** Verify the frozen executor against the applied connection before Act
-    custody. Only a package port can return [Ok None]. *)
+    custody. The Lane worker must still own the returned revision. *)
 
 module For_testing : sig
   type transport = {

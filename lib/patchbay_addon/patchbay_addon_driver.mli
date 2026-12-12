@@ -9,6 +9,8 @@
 
 (** Why [Act] returned no worker receipt. *)
 type act_error =
+  | Worker_unavailable
+      (** The worker retired before admission. Lane still has no receipt. *)
   | Act_refused of string
       (** The worker does not hold the request: the Lane add-on runtime turned
           it down before storing it. *)
@@ -64,7 +66,7 @@ type progress =
       (** The receipt is [Emitted]: its signal went out, or the dispatch was
           aborted and nothing is published. *)
 
-(** Why no receipt was written and no [Act] was sent (RFC rule 3). *)
+(** Why the engine still owns the request. *)
 type refusal =
   | No_live_instance
       (** No worker is ready for this executor yet. A starting instance
@@ -83,13 +85,14 @@ type dispatch_result =
     not be built, closes the receipt as aborted. [Act_failed] is an [Error] and
     leaves the receipt [Preparing_dispatch] for {!advance_request}.
 
-    With a receipt, [ready_instances] and [Act] are not called again: the recorded
-    instance is asked for its status. *)
+    If Lane confirms [Worker_unavailable], [Waiting_for_worker] preserves
+    the request for another selection. All other recorded attempts can
+    only query their recorded instance. *)
 val dispatch :
   masc_dir:string -> lane:lane -> request -> (dispatch_result, string) result
 
 (** Moves the receipt of [request_id] as far as the worker's current answer
-    allows. [Ok None] when no receipt exists.
+    allows. [Ok None] when absent or still awaiting admission.
 
     A worker that holds no such request closes the receipt as aborted: before
     the worker answered, because the request never reached it; after, because

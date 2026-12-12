@@ -29,6 +29,8 @@ val acknowledge_terminal :
     receiver accepts. The producer records that ACK before releasing custody. *)
 
 module For_testing : sig
+  val with_before_act_admission : (unit -> unit) -> (unit -> 'a) -> 'a
+  (** Called after a durable instance selection and before Lane takes custody. *)
   val with_before_terminal_ack : (unit -> (unit,string) result) -> (unit -> 'a) -> 'a
   val with_pending_terminal : (unit -> unit) -> (unit -> 'a) -> 'a
 end
@@ -73,6 +75,6 @@ val retry_publications : config:Workspace.config -> unit
     outstanding transfers from the native receipts. *)
 
 val recover : config:Workspace.config -> unit
-(** {!settle} for every receipt a stopped server left open. A request the
-    worker never received, or whose outcome can no longer be read, is closed
-    as aborted and is not sent again. *)
+(** Reconcile every unresolved dispatch a stopped server left open. The
+    engine alone resumes an explicit [Waiting_for_worker]. When custody
+    was possible and the outcome cannot be read, close as aborted. *)

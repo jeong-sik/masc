@@ -199,7 +199,7 @@ let ledger config request_id =
     match receipt.phase with
     | AC.Emitted (AC.Action_confirmed _) -> Confirmed
     | AC.Emitted (AC.Action_aborted _) -> Aborted
-    | AC.Preparing_dispatch | AC.Dispatched_to_worker | AC.Settled_pending_emit _ -> Open
+    | AC.Waiting_for_worker | AC.Preparing_dispatch | AC.Dispatched_to_worker | AC.Settled_pending_emit _ -> Open
 
 let closed = testable (fun ppf value -> Format.pp_print_string ppf (match value with
   | Open -> "open" | Confirmed -> "confirmed" | Aborted -> "aborted" | Missing -> "missing")) ( = )
@@ -207,7 +207,7 @@ let closed = testable (fun ppf value -> Format.pp_print_string ppf (match value 
 let confirmed_pending_emit config request_id =
   match AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id |> unwrap with
   | Some {phase=AC.Settled_pending_emit (AC.Action_confirmed _);_} -> true
-  | None | Some {phase=AC.Emitted _ | AC.Preparing_dispatch | AC.Dispatched_to_worker
+  | None | Some {phase=AC.Emitted _ | AC.Waiting_for_worker | AC.Preparing_dispatch | AC.Dispatched_to_worker
                        | AC.Settled_pending_emit (AC.Action_aborted _);_} -> false
 
 (* What the reader's inbox carries, as stored. *)
@@ -2306,7 +2306,7 @@ let test_act_pins_connection_before_attachment () =
       let executor = check_act_hold ~config ~config_root ~request_id Worker_not_ready in
       let revision = match executor with
         | Webhook_action digest -> digest
-        | Package_action | Unverified_action -> fail "the declaration and key should be verifiable before attachment" in
+        | Package_action _ | Unverified_action -> fail "the declaration and key should be verifiable before attachment" in
       let path = Patchbay_runtime.state_file_path ~config_root in
       let original = Fs_compat.load_file path in
       let row = member "pending_deliveries" (Yojson.Safe.from_string original) |> Yojson.Safe.Util.to_list |> List.hd in
@@ -2407,6 +2407,96 @@ let test_act_executor_cannot_switch_to_or_from_a_webhook () =
         check int "no worker fallback" 0 (List.length !(worker.calls)))) in
   run ordinary webhook;
   run webhook ordinary
+
+let test_selection_lost_before_lane_admission () =
+  with_webhook (fun ~clock ~config ~config_root ~worker ~declare ->
+    let original = Option.get (live_instance config) and masc_dir = Workspace.masc_dir config in
+    await clock (fun () -> first_observation config original);
+    with_receiver accepted (fun posts ->
+      let retire () =
+        (match AC.recover_all ~masc_dir |> unwrap with
+         | [AC.Reconcile_preparing reservation] ->
+             check string "the first worker was durably selected" original reservation.instance_id
+         | _ -> fail "expected exactly one reserved action before Lane admission");
+        declare ~enabled:false;
+        await clock (fun () -> Option.is_none (live_instance config)) in
+      let event = submitted ~task:"selection-lost" ~revision:"one" in
+      let request_id = Patchbay_addon_host.For_testing.with_before_act_admission retire
+        (fun () -> fire config event) in
+      let waiting reason =
+        (match AC.read_receipt ~masc_dir ~request_id |> unwrap with
+         | Some {phase=AC.Waiting_for_worker; instance_id; _} ->
+             check string "retired worker did not take custody" original instance_id
+         | _ -> fail "the original request must be waiting for admission");
+        (match pending config_root with
+         | [{target=Addon_act target; status=Addon_act_held actual; _}]
+           when target.request_id=request_id && reason=actual -> ()
+         | _ -> fail "engine lost the waiting request");
+        check bool "no native receipt on the first worker" true
+          (Option.is_none (retained config ~instance_id:original ~request_id));
+        check int "not transmitted before admission" 0 (List.length !posts) in
+      Patchbay_runtime.recover_addon_acts ~config;
+      waiting Worker_not_ready;
+      install_secret config.Workspace.base_path "other grant";
+      declare ~enabled:true;
+      let directory = Filename.concat config_root "lane-addons" in
+      await clock (fun () ->
+        ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+        match live_instance config with
+        | Some id -> not (String.equal original id) && first_observation config id
+        | None -> false);
+      let next = Option.get (live_instance config) in
+      maintenance_pass config;
+      waiting Authority_changed;
+      install_secret config.Workspace.base_path fixture_key;
+      maintenance_pass config;
+      await clock (fun () -> ledger config request_id = Confirmed);
+      maintenance_pass config;
+      check string "only the new ready worker took custody" next
+        (Option.get (AC.read_receipt ~masc_dir ~request_id |> unwrap)).instance_id;
+      ignore (check_posted ~key:fixture_key ~request_id event posts);
+      check int "no package fallback" 0 (List.length !(worker.calls))))
+
+let test_package_action_keeps_its_execution_revision () =
+  let original = submitted ~task:"planned-package" ~revision:"one" in
+  let planned = ref None in
+  let replacement = manifest |> String.split_on_char '\n'
+    |> List.map (function "revision=\"1\"" -> "revision=\"2\"" | line -> line)
+    |> String.concat "\n" in
+  let with_workspace root f =
+    let config = Workspace.default_config root and config_root = Filename.concat root ".masc/config" in
+    let request_id = fire config original in
+    let executor = check_act_hold ~config ~config_root ~request_id Worker_not_ready in
+    (match executor with
+     | Package_action revision -> planned := Some (request_id, revision)
+     | Webhook_action _ | Unverified_action -> fail "missing initial package revision");
+    write (Filename.concat root ".masc/package.toml") replacement;
+    f () in
+  with_chain ~with_workspace (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    with_receiver accepted (fun posts ->
+      let request_id, revision = Option.get !planned and other = Option.get (live_instance config) in
+      await clock (fun () -> first_observation config other);
+      let check_held reason =
+        maintenance_pass config;
+        let current = check_act_hold ~config ~config_root ~request_id reason in
+        check bool "the first package revision is frozen" true (current = Package_action revision);
+        check int "a replacement cannot consume the old input" 0 (List.length !(worker.calls)) in
+      check_held Authority_changed;
+      (* Restoring the declaration alone cannot authorize the running B worker. *)
+      write (Filename.concat config.Workspace.base_path ".masc/package.toml") manifest;
+      check_held Worker_not_ready;
+      let directory = Filename.concat config_root "lane-addons" in
+      await clock (fun () ->
+        ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+        match live_instance config with
+        | Some instance -> not (String.equal instance other) && first_observation config instance
+        | None -> false);
+      maintenance_pass config;
+      await clock (fun () -> ledger config request_id = Confirmed);
+      maintenance_pass config;
+      check (list string) "only the original package processed the one request" [request_id]
+        (List.map (text "request_id") !(worker.calls));
+      check int "no HTTP transport" 0 (List.length !posts)))
 
 let test_retired_worker_cannot_replay_host_acts () =
   with_webhook (fun ~clock ~config ~config_root:_ ~worker ~declare ->
@@ -2541,6 +2631,10 @@ let () =
             test_act_cannot_inherit_a_later_keeper_grant
         ; test_case "the package and a webhook cannot inherit each other's Act" `Quick
             test_act_executor_cannot_switch_to_or_from_a_webhook
+        ; test_case "a worker lost before Lane admission releases only its selection" `Quick
+            test_selection_lost_before_lane_admission
+        ; test_case "a package Act requires the declared and applied execution revision" `Quick
+            test_package_action_keeps_its_execution_revision
         ; test_case "a retired worker never replays queued or running host Acts" `Quick
             test_retired_worker_cannot_replay_host_acts
         ; test_case "reconciliation applies and removes the port without changing the package" `Quick

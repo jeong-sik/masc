@@ -113,7 +113,7 @@ type dispatched_effect =
 
 type evidence_recipient = Public_input | Unregistered_recipient | Recipient of string
 
-type addon_executor = Package_action | Webhook_action of string | Unverified_action
+type addon_executor = Package_action of string | Webhook_action of string | Unverified_action
 
 type addon_act_hold =
   | Authority_unverified
@@ -3155,7 +3155,7 @@ let delivery_json (item : pending_delivery) =
     | Addon_act { authority = Operator_declared; executor; run_id; installation_id; action_id; request_id; revision_digest } ->
         let executor = match executor with
           | Unverified_action -> []
-          | Package_action -> ["executor", `String "package"]
+          | Package_action digest -> ["executor", `Assoc ["package_revision", `String digest]]
           | Webhook_action digest -> ["executor", `Assoc ["webhook_authority_revision", `String digest]] in
         executor @ [ "kind", `String "addon_act"; "authority", `String "operator_declared"; "run_id", `String run_id; "installation_id", `String installation_id;
           "action_id", `String action_id; "request_id", `String request_id; "revision_digest", `String revision_digest ]
@@ -3239,7 +3239,8 @@ let delivery_of_json index json =
           (* Missing proof can never authorize a new dispatch. Recovery may
              still acknowledge a receipt that already belongs to Lane. *)
           | None -> Ok Unverified_action
-          | Some (`String "package") -> Ok Package_action
+          | Some (`Assoc ["package_revision", `String digest])
+            when valid_receipt_digest digest -> Ok (Package_action digest)
           | Some (`Assoc ["webhook_authority_revision", `String digest])
             when valid_receipt_digest digest -> Ok (Webhook_action digest)
           | Some _ -> Error (ctx ^ ": invalid Act executor") in

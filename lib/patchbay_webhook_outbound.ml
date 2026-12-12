@@ -196,12 +196,13 @@ let selected_binding ~config (req : Patchbay_addon_driver.request) =
 let prepare ~config ~(executor : Patchbay_engine.addon_executor) ?terminal req =
   let* selected = Result.map_error (fun e -> Binding e) (selected_binding ~config req) in
   match executor, selected with
-  | Package_action, None -> Ok None
-  | Webhook_action revision, Some selected
+  | Package_action revision, Lane_addon_runtime.Package_at_revision current
+    when String.equal revision current -> Ok (Lane_addon_runtime.Package_at_revision revision)
+  | Webhook_action revision, Host_webhook selected
     when String.equal revision (Binding.outbound_connection selected).authority_revision ->
-      Result.map Option.some (prepare_bound ~config ?terminal req selected)
-  | Package_action, Some _ | Webhook_action _, (None | Some _)
-  | Unverified_action, (None | Some _) -> Error (Binding Binding.Authority_changed)
+      Result.map (fun host -> Lane_addon_runtime.Host_webhook host) (prepare_bound ~config ?terminal req selected)
+  | (Package_action _ | Webhook_action _ | Unverified_action), (Package_at_revision _ | Host_webhook _) ->
+      Error (Binding Binding.Authority_changed)
 
 module For_testing = struct
   type nonrec transport = transport = {

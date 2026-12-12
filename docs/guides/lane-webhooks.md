@@ -202,9 +202,11 @@ inbound connections. [Standard Webhooks specification](https://github.com/standa
 
 Patchbay records the executor when the cable fires. For a webhook it saves a
 private digest of the run, installation, worker configuration, connection,
-principal and signing credential. A pending request cannot switch between
-the package and a host webhook. The ordinary worker's direct `send` has no
-host-granted transport.
+principal and signing credential. For a package action it saves the execution
+revision, including the package and its binding. The declared revision and
+the running worker's applied revision must both match. A pending request
+cannot switch between the package and a host webhook. The ordinary worker's
+direct `send` has no host-granted transport.
 
 Before Lane accepts an action, the Patchbay delivery can be held for these
 reasons.
@@ -215,6 +217,12 @@ reasons.
 | `authority_unavailable` | Check that the original declaration, owner and credential are readable and active. |
 | `authority_changed` | The executor or approved connection changed. Restoring the original authority resumes this delivery. A fresh operation under the new authority leaves the original delivery pending. |
 | `authority_unverified` | The original delivery has no verified executor. Provisioning a key now cannot release it. Submit a fresh operation after verifying the installation. |
+
+If a selected worker retires before Lane records the action, Lane checks
+that the original worker has no receipt. The chain then records
+`Waiting_for_worker` and the engine keeps the same delivery ID, input and
+authority. A ready worker can accept that original delivery after the
+authority is verified again.
 
 Once Lane owns a receipt, recovery follows the original worker. If that
 worker is lost or the server restarts, a `Queued` request becomes

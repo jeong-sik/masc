@@ -124,14 +124,17 @@ let outbound_for_action ~config ~run_id ~installation_id ~action_id ~resolve_own
   if not (String.equal run_id declaration.run_id) then Error Owner_mismatch else
   match List.find_opt (fun (item:C.t) -> match item.direction with
     | Inbound _ -> false | Outbound port -> String.equal port.action_id action_id) declaration.webhooks with
-  | None -> Ok None
+  | None -> Ok (Lane_addon_runtime.Package_at_revision declaration.revision)
   | Some item ->
     let+ value = make_outbound ~declaration ~owner:(resolve_owner ~declarations declaration)
-        ~principal ~read_key:(read_key ~base_path:config.base_path) ~binding_id:item.id in Some value
+        ~principal ~read_key:(read_key ~base_path:config.base_path) ~binding_id:item.id in
+    Lane_addon_runtime.Host_webhook value
 let plan_outbound ~config ~run_id ~installation_id ~action_id =
   let+ planned = outbound_for_action ~config ~run_id ~installation_id ~action_id
       ~resolve_owner:Lane_addon_runtime.declared_keeper_owner in
-  Option.map (fun (binding : outbound) -> binding.connection.authority_revision) planned
+  match planned with
+  | Lane_addon_runtime.Package_at_revision revision -> Lane_addon_runtime.Package_at_revision revision
+  | Lane_addon_runtime.Host_webhook binding -> Lane_addon_runtime.Host_webhook binding.connection.authority_revision
 let find_outbound ~config ~run_id ~installation_id ~action_id =
   outbound_for_action ~config ~run_id ~installation_id ~action_id
     ~resolve_owner:(fun ~declarations:_ declaration -> owner ~config declaration)

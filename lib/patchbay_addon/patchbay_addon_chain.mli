@@ -115,7 +115,7 @@ val decode_lane_action_receipt :
   Yojson.Safe.t ->
   (lane_worker_state, string) result
 
-(** {1 Crash-safe 4-phase Add-on chain receipt ledger} *)
+(** {1 Add-on chain receipt ledger} *)
 
 type terminal_outcome =
   | Action_confirmed of { result_revision_digest : string }
@@ -124,6 +124,9 @@ type terminal_outcome =
 val equal_terminal_outcome : terminal_outcome -> terminal_outcome -> bool
 
 type chain_phase =
+  | Waiting_for_worker
+      (** Lane confirmed that the selected worker retired before taking
+          custody. Only the engine's original plan can resume this request. *)
   | Preparing_dispatch
       (** Written before [Act] is sent. The worker may or may not hold the
           request. *)
@@ -133,9 +136,8 @@ type chain_phase =
 
 val equal_chain_phase : chain_phase -> chain_phase -> bool
 
-(** One dispatch. [instance_id] is the worker incarnation the request was
-    fixed to before [Act] was sent (RFC rule 3). No function changes it, so a
-    request is never moved to a newer incarnation. Values come only from
+(** One dispatch. [instance_id] is fixed at preparation. Only a confirmed
+    failure to acquire custody releases this selection. Values come only from
     {!acquire_dispatch} and {!chain_receipt_of_yojson}. *)
 type chain_receipt = private
   { request_id : string
@@ -173,9 +175,9 @@ type dispatch_admission =
 
 (** With no receipt for [request_id], persists [Preparing_dispatch] fixed to
     [instance_id] and answers [Admit_prepare]: the caller then sends [Act] to
-    that instance. With a receipt, answers by its phase and returns the stored
-    receipt, whose [instance_id] stays the one first recorded even when this
-    call names another. A stored receipt that names a different patch, cable,
+    that instance. [Waiting_for_worker] permits selecting a ready instance
+    for the same request. Every other existing phase retains its instance
+    even when this call names another. A different patch, cable,
     add-on, action, subject, subject pointer or input revision is an [Error].
     A [subject_ref] whose id is not [subject_key] is an [Error].
 
@@ -218,6 +220,11 @@ val build_act_request :
 val build_action_status_request : receipt:chain_receipt -> Yojson.Safe.t
 
 (** {1 Moving a receipt forward} *)
+
+val defer_before_admission :
+  masc_dir:string -> request_id:string -> instance_id:string -> (unit, string) result
+(** Only a typed refusal before any Lane receipt can release a matching
+    [Preparing_dispatch] reservation. The original work and input stay fixed. *)
 
 (** Records that the receipt's instance accepted [Act]. [instance_id] must be
     the recorded one. Idempotent. *)
@@ -284,14 +291,15 @@ type recovery_action =
           64 hex characters, a read failure, broken JSON, another schema
           version, or a body naming another request. *)
 
-(** What one receipt owes now: [None] once it is [Emitted], otherwise the
+(** What one receipt owes now. [None] for [Emitted] or [Waiting_for_worker]
+    as the latter belongs to the engine. Otherwise the
     step {!recover_all} lists for it. [Error] when the receipt's own fields do
     not make a valid completion pointer. *)
 val owed_step : chain_receipt -> (recovery_action option, string) result
 
 (** Scans [<masc_dir>/patchbay/addon-receipts] in sorted filename order,
     skipping dotfiles (including [Fs_compat] [.atomic_*.tmp]), non-[.json],
-    [*.tmp.json], and [Emitted] receipts. An entry that cannot be read becomes
+    [*.tmp.json], [Waiting_for_worker] and [Emitted] receipts. An entry that cannot be read becomes
     {!Unreadable_receipt} and the others are still returned. [Error] means the
     directory itself could not be listed. *)
 val recover_all : masc_dir:string -> (recovery_action list, string) result

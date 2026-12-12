@@ -76,8 +76,10 @@ CONTROL = closed({"tool": TEXT, "arguments": OPAQUE_OBJECT, "caller": OPAQUE_OBJ
 OPERATOR = closed({"tool": {"type": "string", "enum": [*TOOLS, "media_message"]}, "arguments": OPAQUE_OBJECT},
                   ("tool", "arguments"))
 PATCH_ACTION_FIELDS = ("action_id", "subject_key", "refs", "source_event_id", "patch_id", "cable_id")
+CONTEXT = closed({"instance_id": TEXT, "incarnation": TEXT}, ("instance_id", "incarnation"))
+PATCH_OBSERVE = closed({**INPUT_SCHEMA["properties"], "context": CONTEXT}, ("binding", "sources", "context"))
 ACTION = closed({
-    "context": closed({"instance_id": TEXT, "incarnation": TEXT}, ("instance_id", "incarnation")),
+    "context": CONTEXT,
     "request_id": TEXT,
     "action": closed({
         **{key: TEXT for key in PATCH_ACTION_FIELDS if key != "refs"},
@@ -93,13 +95,17 @@ def tool_description(name, description, schema, readonly=False, **additional):
 
 
 ADVERTISED = [
-    tool_description("lane_observe", "Read the last playback state without private titles or paths.",
-                     INPUT_SCHEMA, True, outputSchema=OUTPUT_SCHEMA),
     tool_description("lane_call", "Apply the host-admitted Keeper identity to a radio tool.", CONTROL),
     tool_description("lane_operator", "Operate the local player from the authenticated MASC operator port.", OPERATOR),
     *(tool_description(name, *details) for name, details in TOOLS.items()),
 ]
 ACT_TOOL = tool_description("lane_act", "Start the exact Radio DJ program referenced by a Patchbay cable.", ACTION)
+
+
+def check_context(value):
+    context = fields(value, ("instance_id", "incarnation"))
+    text(context["instance_id"], "instance_id")
+    text(context["incarnation"], "incarnation")
 
 
 def tool_result(result, *, error=False, effect="proven_pre_effect", error_class="workflow_rejection", summary=None):
@@ -115,9 +121,19 @@ class Worker:
         self.radio = radio
         self.keeper = keeper
         self.patchbay = patchbay
+        # Lane_addon_worker_protocol.observe sends the action context to
+        # workers with an action tool, including on the first attach.
+        self.observe_schema = PATCH_OBSERVE if patchbay else INPUT_SCHEMA
+        observation = tool_description("lane_observe", "Read playback state without private titles or paths.",
+                                       self.observe_schema, True, outputSchema=OUTPUT_SCHEMA)
+        self.tools = [observation, *ADVERTISED]
+        if patchbay:
+            self.tools.append(ACT_TOOL)
 
     def observe(self, arguments):
-        fields(arguments, ("binding", "sources"))
+        fields(arguments, self.observe_schema["required"])
+        if self.patchbay:
+            check_context(arguments["context"])
         return self.observation(self.radio.status())
 
     def observation(self, status):
@@ -132,9 +148,7 @@ class Worker:
 
     def act(self, args):
         fields(args, ("context", "request_id", "action"))
-        context = fields(args["context"], ("instance_id", "incarnation"))
-        text(context["instance_id"], "instance_id")
-        text(context["incarnation"], "incarnation")
+        check_context(args["context"])
         text(args["request_id"], "request_id")
         action = fields(args["action"], PATCH_ACTION_FIELDS)
         subject = text(action["subject_key"], "subject_key", 64)
@@ -240,7 +254,7 @@ def response(worker, raw, version):
             case "ping":
                 result = {}
             case "tools/list":
-                result = {"tools": [*ADVERTISED, ACT_TOOL] if worker.patchbay else ADVERTISED}
+                result = {"tools": worker.tools}
             case "tools/call":
                 result = worker.call(params.get("name"), params.get("arguments", {}))
             case _:

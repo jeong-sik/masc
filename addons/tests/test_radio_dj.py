@@ -494,6 +494,15 @@ raise SystemExit(1)
         self.close()
         self.launch(("--patchbay",))
         tools = self.rpc("tools/list")["tools"]
+        observation = {"binding": {"sources": []}, "sources": [],
+                       "context": {"instance_id": "radio", "incarnation": "radio"}}
+        schema = next(t["inputSchema"] for t in tools if t["name"] == "lane_observe")
+        self.assertEqual(set(schema["required"]), set(observation))
+        initial = self.rpc("tools/call", name="lane_observe", arguments=observation)
+        self.assertFalse(initial["isError"], initial)
+        self.assertEqual(initial["structuredContent"], {"rows": [], "coverage": []})
+        malformed = self.rpc("tools/call", name="lane_observe", arguments={**observation, "context": {}})
+        self.assertTrue(malformed["isError"])
         action_schema = {tool["name"]: tool["inputSchema"] for tool in tools}["lane_act"]
         refs = action_schema["properties"]["action"]["properties"]["refs"]
         self.assertEqual(refs["maxItems"], 0)

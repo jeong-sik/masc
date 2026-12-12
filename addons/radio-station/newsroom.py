@@ -29,6 +29,7 @@ class Page(StrEnum):
     ESCALATE = "escalate"
     FAILURE = "failure"
     SUBSTITUTE = "substitute"
+    RECALL = "recall"
 
 
 def encode(value):
@@ -93,11 +94,41 @@ class Newsroom:
         self.db.execute("INSERT INTO history(start,at,actor,action,ticket,body) VALUES(?,?,?,?,?,?)",
                         (start, now, actor, action, ticket, encode(body)))
 
-    def page(self, row, now, keeper, purpose, checkpoint):
-        key = stable_id("radio-station", row["start"], row["revision"], keeper, purpose, checkpoint)
+    def page(self, row, now, keeper, purpose, checkpoint, *, request=()):
+        key = stable_id("radio-station", row["start"], row["revision"], keeper, purpose, checkpoint, *request)
         self.db.execute("""INSERT INTO pages(delivery,start,revision,keeper,purpose,checkpoint,created)
                            VALUES(?,?,?,?,?,?,?) ON CONFLICT(delivery) DO NOTHING""",
                         (key, row["start"], row["revision"], keeper, purpose, checkpoint, now))
+        return key
+
+    def remind(self, actor, args, now):
+        """A retained signal can precede the receiving Keeper or its patch."""
+        fields(args, ("start", "revision", "reason", "request_id"))
+        if actor not in (self.lineup.desks["director"], self.lineup.desks["scheduler"]):
+            raise Refusal("forbidden", "Only the schedule desk or director may request a reminder")
+        text(args["reason"], "reason")
+        request_id = text(args["request_id"], "request_id")
+        receipt = stable_id("reminder", actor, request_id)
+        with self.db:
+            row = self.get(args["start"])
+            old = self.db.execute("SELECT body FROM history WHERE ticket=?", (receipt,)).fetchone()
+            if old:
+                prior = json.loads(old["body"])
+                if prior["request"] != args:
+                    raise Refusal("request_conflict", "That request_id has already been used")
+                return prior
+            if (row["configuration"] != self.configuration or row["feed"] is not None or now >= row["start"]
+                    or type(args["revision"]) is not int or row["revision"] != args["revision"]
+                    or Phase(row["phase"]) != Phase.WRITING):
+                raise Refusal("no_pending_assignment", "Check the current revision in station_grid")
+            target = self.summary(row)["waiting_for"]
+            if target == actor:
+                raise Refusal("self_reminder", "Submit the assignment in your own station_desk")
+            delivery = self.page(row, now, target, Page.RECALL,
+                                 self.lineup.checkpoint(row["start"], now), request=(receipt,))
+            result = {"request": args, "keeper": target, "delivery": delivery}
+            self.record(row["start"], now, actor, "remind", result, receipt)
+            return result
 
     def alert(self, row, now, purpose, checkpoint, *, assigned=None):
         for role in ("scheduler", "director"):
@@ -114,8 +145,8 @@ class Newsroom:
         # One reminder per checkpoint while the same assignment remains pending.
         # A newly assigned step already has a page and is not overdue.
         if not new and self.db.execute(
-                "SELECT 1 FROM pages WHERE start=? AND revision=? AND checkpoint=?",
-                (start, row["revision"], minute)).fetchone():
+                "SELECT 1 FROM pages WHERE start=? AND revision=? AND checkpoint=? AND purpose<>?",
+                (start, row["revision"], minute, Page.RECALL)).fetchone():
             return
         keeper = None
         if phase == Phase.WRITING:
@@ -223,7 +254,8 @@ class Newsroom:
                     task["previous_booking"] = {"start": previous["start"],
                                                 "guests": json.loads(previous["draft"])[Step.BOOK]["guests"]}
             if step == Step.OPEN:
-                task["music"] = [t for t in self.library if t["genre"] in task["speakers"][0]["genres"]]
+                task["music"] = [{k: t[k] for k in ("track_id", "title", "artist", "genre") if k in t}
+                                 for t in self.library if t["genre"] in task["speakers"][0]["genres"]]
             tasks.append(task)
         result = {"assignments": tasks}
         if keeper in (self.lineup.desks["scheduler"], self.lineup.desks["director"]):

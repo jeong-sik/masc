@@ -5,10 +5,10 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import stat
-import re
 
 from protocol import stable_id
 

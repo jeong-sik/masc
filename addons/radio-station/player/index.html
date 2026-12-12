@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>주파수 24 · Keeper Radio</title>
+  <link rel="stylesheet" href="/station.css">
+  <script src="/station.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand"><svg viewBox="0 0 42 36" width="42" height="36" aria-hidden="true"><path d="M3 15v6m7-11v16m7-23v30m7-25v20m7-16v12m7-8v4" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg><span id="name">Keeper Radio</span></div>
+      <div class="top"><span id="connection">연결 중</span><time id="clock">--:--:--</time></div>
+    </header>
+    <section class="live">
+      <div class="programme">
+        <div class="line"><span id="badge">대기</span><span id="range"></span></div>
+        <h1 id="show">방송국 연결 중</h1>
+        <p id="topic"></p>
+        <p class="people" id="people"></p>
+      </div>
+      <div class="art" aria-hidden="true">
+        <div class="record"><div class="label"><b>ON</b><i></i><b>AIR</b></div></div>
+        <div class="arm"></div>
+      </div>
+      <div class="player">
+        <button id="listen" disabled aria-label="실시간 듣기">
+          <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path id="playIcon" d="M6 3l15 9L6 21z" fill="currentColor"/></svg>
+        </button>
+        <div class="song">
+          <span id="mode">실시간 듣기</span>
+          <strong id="cue">—</strong>
+        </div>
+        <div class="volume">
+          <label for="level">음량</label>
+          <input type="range" id="level" value="75" min="0" max="100">
+        </div>
+      </div>
+      <div class="timeline"><progress id="progress" aria-label="방송 진행 시간" max="7200" value="0"></progress>
+        <div class="times"><span id="start">—</span><span id="elapsed"></span><span id="end">—</span></div>
+      </div>
+    </section>
+    <p role="alert" id="problem"></p>
+    <section class="next"><div><small>다음 방송</small><h2 id="next">—</h2></div><div class="nextInfo"><strong id="nextTime"></strong><span id="nextHost"></span></div></section>
+    <footer>KEEPER RADIO <span>·</span> MASC <span>·</span> 이 컴퓨터에서만 들을 수 있습니다.</footer>
+  </main>
+</body>
+</html>

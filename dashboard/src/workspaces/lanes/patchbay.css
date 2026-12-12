@@ -693,7 +693,6 @@
 .pb-sock:focus-visible,
 .pb-goal-tag:focus-visible,
 .pb-hook-pill:focus-visible,
-.pb-keeper-pick:focus-visible,
 .pb-select:focus-visible,
 .pb-dsl-select:focus-visible,
 .pb-neg-btn:focus-visible,
@@ -1146,93 +1145,60 @@
   color: var(--pb-muted);
 }
 
-.pb-sheet-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-}
-
-.pb-sheet-row {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 11px 12px;
+.pb-sheet-groups {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--sp-3);
   background: var(--pb-surface-subtle);
   border: 1px solid var(--pb-hairline);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 
-.pb-sheet-role {
+.pb-sheet-groups li {
+  overflow-wrap: anywhere;
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  padding-block: var(--sp-2);
+  font-size: var(--fs-12);
 }
 
-.pb-sheet-role-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--pb-ink);
+.pb-sheet-groups li + li,
+.pb-roster-choice + .pb-roster-choice {
+  border-top: 1px solid var(--pb-hairline);
 }
 
 .pb-sheet-role-desc {
-  font-size: 11.5px;
+  margin-inline-start: auto;
   color: var(--pb-muted);
 }
 
-.pb-sheet-keepers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.pb-keeper-pick {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--pb-hairline);
-  border-radius: 5px;
-  background: var(--pb-surface);
-  color: var(--pb-ink-soft);
-  font-family: var(--font-sans);
-  font-size: 12px;
-  font-weight: 500;
+.pb-sheet-roster summary {
+  padding-block: var(--sp-2);
   cursor: pointer;
-}
-
-.pb-keeper-pick[aria-pressed="true"] {
-  border-color: var(--pb-orange);
-  background: color-mix(in srgb, var(--pb-orange) 12%, var(--pb-surface));
-  color: var(--pb-ink);
   font-weight: 600;
 }
 
-.pb-keeper-pick[data-other="true"] {
-  opacity: 0.55;
+.pb-roster-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--sp-1);
+  font-size: var(--fs-12);
 }
 
-.pb-pick-box {
-  display: inline-flex;
+.pb-roster-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  border: 1.5px solid var(--pb-hairline-strong);
-  border-radius: 3px;
-  font-size: 11px;
-  line-height: 1;
+  gap: var(--sp-1) var(--sp-2);
+  padding-block: var(--sp-2);
+  overflow-wrap: anywhere;
 }
 
-.pb-keeper-pick[aria-pressed="true"] .pb-pick-box {
-  background: var(--pb-orange);
-  border-color: var(--pb-orange);
-  color: #ffffff;
-}
+.pb-roster-list [role="status"] { padding-block: var(--sp-1); }
+.pb-roster-choice .pb-tpl-note { grid-column: 1 / -1; }
+.pb-roster-list .ap-input { min-width: 0; width: 100%; }
 
 .pb-sheet-foot {
   display: flex;

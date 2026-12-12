@@ -822,9 +822,7 @@ body[data-resizing="row"] {
 }
 
 .kp-root[data-resizable="true"] {
-  /* A wide saved roster must leave room for the Keeper controls when the
-     window shrinks. Keep the saved width for when it fits again. */
-  grid-template-columns: minmax(200px, min(var(--kp-roster-w, 260px), calc(100% - 260px - 6px))) 6px minmax(0, 1fr);
+  grid-template-columns: var(--kp-roster-w, 260px) 6px minmax(0, 1fr);
 }
 
 @media (max-width: 767px) {

@@ -506,10 +506,12 @@ let begin_turn m record ~byte_offset key text =
   let record = { record with starts = record.starts + 1 } in
   let awaiting_end =
     match m.awaiting_end with
-    | Some p when Option.is_none key.turn && matches_start key p.key ->
-      (* No end can be attributed until every overlapping start has
-         closed. If a third start arrives meanwhile, it overlaps too. *)
-      Some { key; eligible = false; remaining = p.remaining + 1 }
+    | Some p when Option.equal String.equal key.agent p.key.agent
+                  && (Option.is_none key.turn
+                      || (Option.is_none p.key.turn && not eligible)) ->
+      (* An unnumbered start can take a late ending in either order.
+         A new, attributed numbered start can still match its own end. *)
+      Some { key = { key with turn = None }; eligible = false; remaining = p.remaining + 1 }
     | Some p when p.eligible && not eligible -> m.awaiting_end
     | Some _ | None -> Some { key; eligible; remaining = 1 }
   in

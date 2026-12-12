@@ -466,6 +466,45 @@ let test_unnumbered_overlap () =
     check string "next unambiguous completion" "completed" (read_turn_end after))
 ;;
 
+let test_mixed_turn_numbers () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    write_file path (text_of [ metadata_record ~version:"1.5"; binding_record ]);
+    let read m =
+      match Log.read_prompt m with
+      | Ok pair -> pair
+      | Error err -> fail (Log.error_to_string err)
+    in
+    let before = Log.expect_prompt (mark_of home) ~text:(Some "current") in
+    let old = {|{"type":"turn.prompt","agentId":"main","turnId":0,"input":[{"type":"text","text":"older"}]}|} in
+    let unnumbered = {|{"type":"turn.prompt","agentId":"main","input":[{"type":"text","text":"current"}]}|} in
+    append_file path (text_of [ unnumbered ]);
+    let _, marked = read before in
+    append_file path (text_of [ old; weekly_limit_record ]);
+    let mixed, pending = read marked in
+    check string "mixed overlap in the same read" "none" (read_turn_end before);
+    check bool "no further polling resolves a mixed overlap" false (Log.can_still_end pending);
+    check string "an older numbered failure cannot settle the current unnumbered prompt" "none"
+      (turn_end_name mixed.turn_end);
+    append_file path (text_of [ completed_record ]);
+    let drained, _ = read pending in
+    check string "neither ambiguous ending proves quota" "none" (turn_end_name drained.turn_end);
+    let submit previous text =
+      match Log.mark_next_prompt previous with
+      | Ok m -> Log.expect_prompt m ~text:(Some text)
+      | Error err -> fail (Log.error_to_string err)
+    in
+    let waiting = Log.expect_prompt (mark_of home) ~text:(Some "current") in
+    append_file path (text_of [ unnumbered ]);
+    let _, open_start = read waiting in
+    let numbered = submit open_start "older" in
+    append_file path (text_of [ old; weekly_limit_record ]);
+    let result, _ = read numbered in
+    match result.turn_end with
+    | Some (Log.Turn_failed { quota_evidence = Log.Non_retryable_quota; _ }) -> ()
+    | Some _ | None -> fail "a missing older end must not suppress a numbered quota")
+;;
+
 let test_input_attribution () =
   with_home (fun home ->
     let path = record_path home ~workspace ~id:session_id in
@@ -927,6 +966,7 @@ let () =
         ; test_case "quota evidence in a failed prompt" `Quick test_quota_evidence
         ; test_case "a numbered ending must match its start" `Quick test_numbered_endings
         ; test_case "overlapping unnumbered prompts" `Quick test_unnumbered_overlap
+        ; test_case "mixed numbered and unnumbered starts" `Quick test_mixed_turn_numbers
         ; test_case "a recorded input identifies a late prompt" `Quick test_input_attribution
         ; test_case "a late prompt start cannot recycle a failure" `Quick
             test_failure_does_not_settle_the_next_prompt

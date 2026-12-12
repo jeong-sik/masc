@@ -486,14 +486,21 @@ let settled t store ~after (committed : Store.committed) =
 (* A commit that moved reading: [narrowing] is what the writer remembers
    once the commit is on disk, and the head item's size facts are about an
    item already passed (§7.4 「읽은 자리가 움직였다」). *)
-let moved t ~narrowing = { t with narrowing; bottom = Librarian_bottom.empty }
+let moved t ~narrowing how =
+  let last_read =
+    Librarian_progress_laws.Head.last Last.Committed
+      (fun (silent, basis, slots) -> Last.Lane { one_item = true; silent; basis; slots })
+      how
+  in
+  { t with narrowing; bottom = Librarian_bottom.empty; last_read }
+;;
 
 (* A skip changes no snapshot, so it ends with its line on disk or with no
-   line, and no line stops the store (§9.2 「건너뛰기 규칙」). [last] is what
+   line, and no line stops the store (§9.2 「건너뛰기 규칙」). [how] determines what
    the line sets once it is on disk, as for a commit. *)
-let after_skip place t ~at ~narrowing ~last : (Store.skipped, Store.stop) result -> t = function
+let after_skip place t ~at ~narrowing ~how : (Store.skipped, Store.stop) result -> t = function
   | Ok { store; line = (_ : Librarian_log.commit) } ->
-    next_ask place { (moved t ~narrowing) with last_read = Some last } ~at store
+    next_ask place (moved t ~narrowing how) ~at store
   | Error stop -> stop_machine t stop
 ;;
 
@@ -570,7 +577,7 @@ let no_answer place t ~at store (asking : asking) ~asked (question : Read_result
            Librarian_width.committed t.narrowing
              (Librarian_width.passed question.offered question.reach.within)
          in
-         after_skip place t ~at ~narrowing ~last:(lane_result ~one_item:true)
+         after_skip place t ~at ~narrowing ~how:(Skipped_large (silent, question.basis, slots))
            (Store.commit_skip store ~at ~hole:(Item_exceeds_window question.missing) question.reach))
   in
   match (asked : Read_result.asked), Librarian_width.breadth question.offered with
@@ -713,9 +720,8 @@ let ended_read place t ~at store (asking : asking) ~(asked : Read_result.asked)
        settled t store committed ~after:(fun store ->
          next_ask place
            (with_growth_molt store
-              { (moved t ~narrowing) with
-                last_read = Some Last.Committed
-              ; read_alone = false
+              { (moved t ~narrowing Read_or_skip) with
+                read_alone = false
               ; last_room = None
               })
            ~at store)
@@ -723,7 +729,7 @@ let ended_read place t ~at store (asking : asking) ~(asked : Read_result.asked)
        settled t store committed ~after:(fun store ->
          after_alone place
            (with_growth_molt store
-              { (moved t ~narrowing) with last_read = Some Last.Committed; read_alone = true })
+              { (moved t ~narrowing Read_or_skip) with read_alone = true })
            ~at store asking ~trace:question.trace))
   | Nothing_to_ask -> next_ask ~after_empty:asking.checking_empty place t ~at store
   | No_answer { question; slots } -> no_answer place t ~at store asking ~asked question slots
@@ -732,11 +738,11 @@ let ended_read place t ~at store (asking : asking) ~(asked : Read_result.asked)
     let narrowing =
       Librarian_width.committed t.narrowing (Librarian_width.passed offered reach.within)
     in
-    after_skip place t ~at ~narrowing ~last:Last.Committed
+    after_skip place t ~at ~narrowing ~how:Read_or_skip
       (Store.commit_skip store ~at ~hole:(Content_missing missing) reach)
   | Span_unknown { before; reach } ->
     (* It passes no unit with items. *)
-    after_skip place t ~at ~narrowing:t.narrowing ~last:Last.Committed
+    after_skip place t ~at ~narrowing:t.narrowing ~how:Read_or_skip
       (Store.commit_skip store ~at ~hole:(Unknown_span { before; after = reach.covered }) reach)
   | Memory_diverged { expected; observed } ->
     stop_machine t (Log_diverged { expected; observed })
@@ -1018,8 +1024,8 @@ let ended place t ~at store (asking : asking) ask result =
 ;;
 
 let same_lane (held : declared option) (next : declared option) =
-  Option.equal (fun (held : declared) (next : declared) -> Lane.equal held.value next.value) held
-    next
+  Librarian_progress_laws.LaneChange.same_lane
+    (fun (held : declared) (next : declared) -> Lane.equal held.value next.value) held next
 ;;
 
 (* Every pair of a state and an event, each with the way it runs. *)
@@ -1318,7 +1324,7 @@ let restart_reading place t ~at ~observed =
        (match Store.commit_restart store ~at ~hole ~start with
         | Ok { store; line = (_ : Librarian_log.commit) } ->
           ( next_ask place
-              { (moved t ~narrowing:Librarian_width.empty) with last_read = None }
+              (moved t ~narrowing:Librarian_width.empty Reset)
               ~at store
           , Done )
         | Error stop ->
@@ -1395,7 +1401,7 @@ let skip_item place ~stores t ~at ~by ~target =
        (match Store.commit_skip store ~at ~hole reach with
         | Ok { store; line = (_ : Librarian_log.commit) } ->
           let narrowing = Librarian_width.committed t.narrowing passed in
-          next_ask place { (moved t ~narrowing) with last_read = None } ~at store, Done
+          next_ask place (moved t ~narrowing Reset) ~at store, Done
         | Error stop ->
           (* §9.2: the line is unconfirmed, so the act is refused as the
              store stops. *)
@@ -1428,7 +1434,7 @@ let skip_line place t ~at ~offset =
      | Ok (hole, reach) ->
        (match Store.commit_skip store ~at ~hole reach with
         | Ok { store; line = (_ : Librarian_log.commit) } ->
-          ( next_ask place { (moved t ~narrowing:t.narrowing) with last_read = None } ~at store
+          ( next_ask place (moved t ~narrowing:t.narrowing Reset) ~at store
           , Done )
         | Error stop ->
           (* §9.2: the line is unconfirmed, so the act is refused as the

@@ -167,7 +167,19 @@ module LaneChange :
 
   val wide : bool -> bool -> action
 
+  val same_lane : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
+
   val moved : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool
 
   val replaced : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool -> bool
+ end
+
+module Head :
+ sig
+  type 'l crossing =
+  | Reset
+  | Read_or_skip
+  | Skipped_large of 'l
+
+  val last : 'a1 -> ('a2 -> 'a1) -> 'a2 crossing -> 'a1 option
  end

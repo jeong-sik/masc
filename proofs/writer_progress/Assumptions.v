@@ -86,3 +86,13 @@ Print Assumptions LaneChange.overlapping.
 Print Assumptions LaneChange.same_walk.
 Print Assumptions LaneChange.preserved.
 Print Assumptions LaneChange.foreign_lane_once_per_change.
+Print Assumptions Head.current_after.
+Print Assumptions Head.history_current.
+Print Assumptions Head.e3_on_head_line.
+Print Assumptions Head.e4_on_head_line.
+Print Assumptions Head.no_stale_head.
+Print Assumptions Head.explicit_reset.
+Print Assumptions Head.one_item_input.
+Print Assumptions Head.skip_must_clear.
+Print Assumptions LaneChange.repeat_declaration.
+Print Assumptions LaneChange.refresh_witness.

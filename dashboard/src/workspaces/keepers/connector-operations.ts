@@ -136,8 +136,11 @@ function alert(row: Row): ConnectorItem | null {
   }
 }
 
-function log(row: Row): ConnectorItem | null {
-  const attrs = asRecord(row.attributes) ?? row
+function log(row: Row, envelope: Row | null): ConnectorItem | null {
+  // In v1, content.attributes holds custom fields, not the log body.
+  const content = envelope?.data == null && Array.isArray(envelope?.logs) && row.message == null
+    ? asRecord(row.content) : null
+  const attrs = asRecord(row.attributes) ?? content ?? row
   const message = asString(attrs.message)
   if (!message || hasError(attrs)) return null
   const service = asString(attrs.service) ?? asString(attrs.host)
@@ -161,5 +164,5 @@ export const operationsTemplates: Registration[] = [
   ...operations('sentry', ['search_issues', 'list_issues'], '이슈', collection('issues', alert)),
   ...operations('sentry', ['get_issue_details', 'get_issue'], '이슈 상세', single(alert)),
   ...operations('datadog', ['search_datadog_logs', 'search_logs', 'list_logs'], '로그',
-    (value, env) => list(env?.data ?? env?.logs ?? value, log)),
+    (value, env) => list(env?.data ?? env?.logs ?? value, log, env)),
 ]

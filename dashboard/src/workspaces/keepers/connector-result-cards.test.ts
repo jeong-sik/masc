@@ -83,6 +83,30 @@ describe('Connected service results in tool details', () => {
     expect(view.queryByText('다음 페이지가 있습니다.')).toBeNull()
   })
 
+  it('shows the Datadog v1 message and the next page together without exposing the cursor', () => {
+    const view = inspect('datadog_search_logs', {
+      logs: [{ id: 'log-1', content: { message: 'Slow request', service: 'api', attributes: { time: 5 } } }],
+      status: 'done', nextLogId: 'example-cursor',
+    })
+    const cards = view.container.querySelector('.connector-results')
+    expect(cards?.textContent).toContain('Slow request')
+    expect(cards?.textContent).toContain('api')
+    expect(cards?.textContent).toContain('다음 페이지가 있습니다.')
+    expect(cards?.textContent).not.toContain('example-cursor')
+  })
+
+  it('preserves the selected log format when content is also present', () => {
+    const content = { message: 'unrelated' }
+    const flat = inspect('datadog_search_logs', { logs: [{ message: 'flat log', content }] })
+    expect(flat.getByText('flat log')).toBeTruthy()
+    flat.unmount()
+    const v2 = inspect('datadog_search_logs', { data: [{ attributes: { message: 'v2 log' }, content }] })
+    expect(v2.getByText('v2 log')).toBeTruthy()
+    v2.unmount()
+    const failed = inspect('datadog_search_logs', { logs: [{ content: { ...content, isError: true } }] })
+    expect(failed.container.querySelector('.connector-results')).toBeNull()
+  })
+
   it('keeps incomplete searches distinct from a known next page or an exhausted search', () => {
     const incomplete = inspect('googledrive_search_files', { files: [], incompleteSearch: true })
     const cards = incomplete.container.querySelector('.connector-results')!

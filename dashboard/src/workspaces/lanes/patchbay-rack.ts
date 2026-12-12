@@ -2924,9 +2924,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return false
   }
 
+  // Only the empty hands-on lesson limits the palette. Worked examples use the
+  // normal view shelf so every endpoint named by the server can be drawn.
+  const handoffOnly = practice === 'course-1'
   const showDomain = category === 'all' || category === 'goals'
-  const showTools = practice === null && (category === 'all' || category === 'tools')
-  const showPlugins = practice === null && (category === 'all' || category === 'plugins')
+  const showTools = !handoffOnly && (category === 'all' || category === 'tools')
+  const showPlugins = !handoffOnly && (category === 'all' || category === 'plugins')
   const showGroups = category === 'all' || category === 'groups' || category === 'goals'
 
   // The modules each shelf draws: every one in 편집, the cables' ends in 보기.
@@ -2998,7 +3001,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // In 편집 the tools card stays when no tool matches the search, to say so.
   const toolsOnShelf = showTools && (!viewing || shelfTools.length > 0)
   const renderKeepers =
-    practice === null && (category === 'all' || category === 'groups')
+    !handoffOnly && (category === 'all' || category === 'groups')
     && shelfKeepers.length > 0
   // A card stays open only while its chip is drawn: a member's while the shelves draw its group's card, a Keeper's
   // in no group while the 개인 Keeper card draws it on the shelves. When a refresh, a preview, a hidden module, the

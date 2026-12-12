@@ -34,7 +34,7 @@ export function PatchbayPracticeBar(props: {
         <a className="pb-btn pb-btn--quiet" href=${`#${patchbayPath()}`}>실습 종료</a>
       </div>
       ${props.ready && props.practice === 'it-studio' && html`
-        <p>${IT_DEV_PRESET.summary}</p>
+        <p>기본 배선에서는 ${IT_DEV_PRESET.summary}</p>
         <p>내보냄 잭을 누르면 가능한 경로를 함께 표시합니다. 실제로 Keeper를 깨우거나 배포하지 않습니다.</p>
       `}
     </nav>

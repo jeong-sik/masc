@@ -12,10 +12,7 @@
 import type { BuiltInCoverSlug, LaneArchetype } from './lane-identity'
 import {
   nextUniqueSlug,
-  parseInJack,
-  parseOutJack,
   renderPatchToml,
-  type ParsedModuleAddr,
   type PatchbayCable,
   type PatchbayGroup,
   type PatchbayPatch,
@@ -23,6 +20,7 @@ import {
   type PatchbayUtility,
 } from './patchbay-model'
 import type { PresetGroupSpec } from './patchbay-presets'
+import { wiredGroupIds } from './patchbay-rack-scope'
 
 export type WalkthroughTrackId =
   | 'track-basic-handoff'
@@ -317,16 +315,7 @@ export function missingWalkthroughGroupIds(
 ): readonly string[] {
   if (draft === null) return []
   const live = new Set(liveGroups.map((group) => group.id))
-  const missing: string[] = []
-  const note = (addr: ParsedModuleAddr | undefined): void => {
-    if (addr === undefined || addr.kind !== 'group') return
-    if (!live.has(addr.id) && !missing.includes(addr.id)) missing.push(addr.id)
-  }
-  for (const cable of draft.cables) {
-    note(parseOutJack(cable.fromJack)?.owner)
-    note(parseInJack(cable.toJack)?.target)
-  }
-  return missing
+  return wiredGroupIds(draft.cables).filter((id) => !live.has(id))
 }
 
 /** The practice patch is a sandbox, so the cover picker does not offer the AI cover request. */

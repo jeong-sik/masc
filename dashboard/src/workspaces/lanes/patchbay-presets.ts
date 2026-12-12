@@ -11,6 +11,7 @@ import {
   type PatchbayPatch,
   type PatchbayTemplate,
 } from './patchbay-model'
+import { wiredGroupIds } from './patchbay-rack-scope'
 
 export interface PresetGroupSpec {
   readonly id: string
@@ -384,18 +385,23 @@ export function buildPresetPreviewGroups(
   const liveById = new Map(liveGroups.map((g) => [g.id, g]))
   const roleByGroupId = new Map<string, string>()
   const previewOnlyGroupIds = new Set<string>()
-  const groups: PatchbayGroup[] = preset.groups.map((spec) => {
-    roleByGroupId.set(spec.id, spec.role)
-    const live = liveById.get(spec.id)
+  // A server template may name a group before the dashboard has role copy for it.
+  // This affects preview endpoints only. The assignment sheet still owns its declared roles.
+  const roles = new Map(preset.groups.map((spec) => [spec.id, spec]))
+  const ids = new Set([...roles.keys(), ...wiredGroupIds(preset.patch.cables)])
+  const groups: PatchbayGroup[] = [...ids].map((id) => {
+    const spec = roles.get(id)
+    if (spec) roleByGroupId.set(id, spec.role)
+    const live = liveById.get(id)
     if (live !== undefined) {
-      return { ...live, instructions: live.instructions || spec.instructions }
+      return spec ? { ...live, instructions: live.instructions || spec.instructions } : live
     }
-    previewOnlyGroupIds.add(spec.id)
+    previewOnlyGroupIds.add(id)
     return {
-      id: spec.id,
-      name: spec.name,
-      description: spec.description,
-      instructions: spec.instructions,
+      id,
+      name: spec?.name ?? id,
+      description: spec?.description ?? '',
+      instructions: spec?.instructions ?? '',
       goals: [],
       members: [],
       inboxDepth: 0,

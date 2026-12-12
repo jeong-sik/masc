@@ -1930,7 +1930,9 @@ describe('WorkflowsTab DOM integration', () => {
   it('takes the IT wiring from this server and never falls through to a saved patch on missing or invalid lessons', async () => {
     const id = 'preset-it-studio'
     const template = relayPatch(id, { enabled: false, cables: [
-      { from: 'domain:tasks.out.task_cancelled', to: 'group:sre-release.in.dispatch_one', route: [0, 1] },
+      { from: 'domain:tasks.out.task_cancelled', to: 'group:triage.in.dispatch_one', route: [0, 1] },
+      { from: 'group:triage.out.task_submitted', to: 'keeper:coordinator.in.inbox', route: [1, 2] },
+      { from: 'tool:masc_board_post.out.succeeded', to: 'addon:telemetry/metrics-probe.in.refresh', route: [0, 1] },
     ] })
     let supplied = true
     stubServer({ patchbay: () => patchbayResponse([relayPatch(id)], {
@@ -1940,6 +1942,10 @@ describe('WorkflowsTab DOM integration', () => {
     await mount()
     const source = () => q('pb-jack-domain:tasks.out.task_cancelled')
     await waitFor(() => expect(source()).not.toBeNull())
+    expect(q('pb-jack-group:triage.in.dispatch_one')).not.toBeNull()
+    expect(q('pb-jack-keeper:coordinator.in.inbox')).not.toBeNull()
+    expect(q('pb-jack-tool:masc_board_post.out.succeeded')).not.toBeNull()
+    expect(q('pb-jack-addon:telemetry/metrics-probe.in.refresh')).not.toBeNull()
     expect(q('pb-preset-apply')).toBeNull()
     supplied = false
     await pressRefresh()

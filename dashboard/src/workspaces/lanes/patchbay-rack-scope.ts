@@ -6,7 +6,7 @@
  * rack draws every module so a cable can go anywhere, and marks the ones the patch does not use.
  */
 
-import { extractJackModuleKey, type PatchbayCable } from './patchbay-model'
+import { extractJackModuleKey, parseModuleAddr, type PatchbayCable } from './patchbay-model'
 
 export type RackMode = 'view' | 'edit'
 
@@ -22,6 +22,14 @@ export function rackScopeOf(
     }
   }
   return keys
+}
+
+/** Groups named by either end of the wiring, in the order the cables introduce them. */
+export function wiredGroupIds(cables: readonly PatchbayCable[]): readonly string[] {
+  return [...rackScopeOf(cables)].flatMap((key) => {
+    const owner = parseModuleAddr(key)
+    return owner?.kind === 'group' ? [owner.id] : []
+  })
 }
 
 /** What the rack has on it when a patch is opened. */

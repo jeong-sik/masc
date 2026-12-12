@@ -111,18 +111,12 @@ let rec read_memory unread ~tail ~snapshot_path =
 (* --- The units and the question (§7.1 step 3) --- *)
 
 (* Where reading stopped, when no unit before it holds an item. *)
-let nothing_before : Librarian_unread.stop -> Read_result.t = function
-  | Log_end | Limit_reached -> Nothing_to_ask
-  | Unannounced_reset { line; past_line; before; after } ->
+let nothing_before : Librarian_question_units.no_head -> Read_result.t = function
+  | Exhausted -> Nothing_to_ask
+  | Unknown (line, past_line, before, after) ->
     Span_unknown
       { before; reach = { line; within = Whole; covered = after; turn_log_offset = past_line } }
-  | Unreadable_line
-      { offset
-      ; past_line = (_ : int)
-      ; from = (_ : Keeper_turn_log.mark)
-      ; sha = (_ : Digest.digest)
-      ; reason = (_ : Librarian_unread.unreadable)
-      } -> Input_fault (Line_unreadable { offset })
+  | Bad (offset, _, _, _) -> Input_fault (Line_unreadable { offset })
 ;;
 
 (* The units from the tail, when one holds an item (§7.6). *)

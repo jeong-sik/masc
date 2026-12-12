@@ -516,7 +516,7 @@ let test_first_item_before_gap () =
       ~state:"asking #2, holding: " ~fiber:"cancel, then start #2"
   in
   match units All (Store.tail (open_store after)) with
-  | Error (No_head (Unannounced_reset { line; _ })) ->
+  | Error (No_head (Unknown (line, _, _, _))) ->
     check int "empty unit may precede this exact gap" gap line
   | _ -> fail "the uncovered gap cannot be passed without a record"
 ;;
@@ -1930,6 +1930,78 @@ let write_bad_line place =
 
 let skip_line place value ~offset = Machine.skip_line place value ~at:400.0 ~offset
 
+let test_recheck_line () =
+  let module Q = Masc.Librarian_question_units in
+  let exercise change expected =
+    let place = started_place () in
+    let bad = write_bad_line place in
+    let after = length place in
+    close_turn place ~from:0 ~until:32;
+    let before = length place in
+    let cursor = Store.tail (open_store (booted ~lane:(declared [ fast ]) place ~at:100.0)) in
+    let path = turns_path place in
+    let line =
+      match Q.probe_line ~turns_path:path ~offset:bad cursor with
+      | Ok line -> line
+      | Error _ -> fail "no evidence for the faulted line"
+    in
+    change place path bad after;
+    let outcome =
+      match Q.confirm_line line with
+      | Error Wrong_line -> "changed"
+      | Error Read_failed -> "unavailable"
+      | Error Writer_blocked -> "blocked"
+      | Ok (Line_unreadable { offset; sha }, reach) ->
+        check int "same start" bad offset;
+        check int "same end" after reach.turn_log_offset;
+        check string "same bytes" (hex (Digest.digest_of_bytes bad_row)) (hex sha);
+        check bool "append only" true (before < length place);
+        "confirmed"
+      | Ok _ -> fail "unexpected hole"
+    in
+    check string "recheck" expected outcome
+  in
+  exercise (fun _ path bad _ -> Unix.truncate path bad) "changed";
+  exercise (fun _ path _ after -> Unix.truncate path after) "changed";
+  exercise
+    (fun _ path bad _ ->
+       Out_channel.with_open_gen [ Open_wronly; Open_binary ] 0o600 path (fun oc ->
+           Out_channel.seek oc (Int64.of_int bad);
+           Out_channel.output_string oc "new json"))
+    "changed";
+  exercise
+    (fun place _ bad _ ->
+       replace_turn_log place ~id:other_log;
+       check int "same coordinate" bad (write_bad_line place);
+       close_turn place ~from:0 ~until:32)
+    "changed";
+  exercise (fun _ path _ _ -> Sys.remove path; Unix.mkdir path 0o700) "unavailable";
+  exercise (fun place _ _ _ -> close_turn place ~from:32 ~until:64) "confirmed"
+;;
+
+let test_fragment_cannot_shield_a_bad_line () =
+  let module Q = Masc.Librarian_question_units in
+  let place = started_place () in
+  let bad = write_bad_line place in
+  let second = write_bad_line place in
+  let path = turns_path place in
+  let cursor = Store.tail (open_store (booted ~lane:(declared [ fast ]) place ~at:100.0)) in
+  let probe () = Q.probe_line ~turns_path:path ~offset:bad cursor in
+  let line =
+    match probe () with
+    | Ok line -> line
+    | Error _ -> fail "the second bad row stopped the writer first"
+  in
+  check bool "the first row could be passed" true (Result.is_ok (Q.confirm_line line));
+  Unix.truncate path (second + String.length bad_row);
+  (match probe () with
+   | Error Writer_blocked -> ()
+   | Ok _ | Error _ -> fail "only a fragment follows, so the writer stops on the first row");
+  match Q.confirm_line line with
+  | Error Wrong_line -> ()
+  | Ok _ | Error _ -> fail "the original tail decision has become invalid"
+;;
+
 (* The line stands where a turn's [Opened] would be, and the turn's [Closed]
    names it. Reading stops on the line. The act passes it by its offset, and
    the turn is asked about without what the line said. *)
@@ -2415,6 +2487,9 @@ let () =
             `Quick test_passed_gap_invalidates_the_baseline
         ; test_case "a skip of the line the turn log stops on" `Quick
             test_skip_line_does_not_pass_the_line_the_turn_log_stops_on
+        ; test_case "a changed line cannot be passed" `Quick test_recheck_line
+        ; test_case "a fragment cannot shield a bad line" `Quick
+            test_fragment_cannot_shield_a_bad_line
         ; test_case "a skip of any other line" `Quick test_skip_line_passes_no_other_line
         ] )
     ]

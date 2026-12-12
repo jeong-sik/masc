@@ -548,7 +548,10 @@ val skip_item
     The [Skip (Line_unreadable { offset; sha })] line passes that line and
     the item-less units before it. Reading goes on just past the line, and
     stays covered to where the units before it ended: the line moves no
-    mark. [sha] is of the line's bytes without its line break.
+    mark. [sha] is of the line's bytes without its line break. After
+    checking the writer's tail the act checks the log id, the tail's
+    required extent, both row boundaries and [sha] once more. An append
+    keeps the row valid. A failed check leaves the cursor in place.
 
     The working state and the snapshot are kept, and so is the width
     memory: no unit with items was passed. The size facts and how the last

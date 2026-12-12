@@ -1,4 +1,8 @@
 
+module Nat =
+ struct
+ end
+
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
 
 let existsb f =
@@ -48,3 +52,75 @@ let read_through load =
 
 let successful_after load spans =
   read_through load [] spans
+
+type tail_read =
+| Ends_at of int
+| Rejected_at of int
+| Cannot_read
+| No_log
+
+type verdict =
+| Revalidate
+| Wrong_line
+| Repair
+| Retry
+
+(** val same_line : int -> int -> int -> bool **)
+
+let same_line requested found past =
+  (&&) ((=) requested found) ((<) found past)
+
+(** val tail_check : int -> int -> tail_read -> verdict **)
+
+let tail_check found past = function
+| Ends_at last -> if (<=) past last then Revalidate else Wrong_line
+| Rejected_at pos -> if (=) pos found then Repair else Revalidate
+| Cannot_read -> Retry
+| No_log -> Wrong_line
+
+type ('m, 'd) stop =
+| Exhausted
+| Unknown of int * int * 'm * 'm
+| Bad of int * int * 'm * 'd
+
+type ('s, 'm, 'd) passage =
+| Finished
+| Question of 's list * 's * 's list
+| Record_gap of int * int * 'm * 'm
+| Require_operator of int * int * 'm * 'd
+
+(** val at_stop : ('a2, 'a3) stop -> ('a1, 'a2, 'a3) passage **)
+
+let at_stop = function
+| Exhausted -> Finished
+| Unknown (line, past, b, a) -> Record_gap (line, past, b, a)
+| Bad (line, past, m, sha) -> Require_operator (line, past, m, sha)
+
+(** val dispatch :
+    ('a1 -> bool) -> 'a1 list -> ('a2, 'a3) stop -> ('a1, 'a2, 'a3) passage **)
+
+let dispatch holds spans barrier =
+  match select holds spans with
+  | Some p ->
+    let (p0, after) = p in let (before, x) = p0 in Question (before, x, after)
+  | None -> at_stop barrier
+
+(** val retained : tail_read -> int -> bool **)
+
+let retained tail rows_end =
+  match tail with
+  | Ends_at last -> (<=) last rows_end
+  | Rejected_at pos -> (<) pos rows_end
+  | Cannot_read -> false
+  | No_log -> false
+
+(** val confirm : tail_read -> int -> bool -> bool -> bool **)
+
+let confirm tail rows_end same_id same_row =
+  (&&) ((&&) same_id (retained tail rows_end)) same_row
+
+(** val confirm_window : tail_read -> bool -> int option -> bool **)
+
+let confirm_window tail same_id = function
+| Some rows_end -> confirm tail rows_end same_id true
+| None -> false

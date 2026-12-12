@@ -230,7 +230,8 @@ guest-keeper = "your-elevenlabs-voice-id"
 Keeper가 준비한 방송표를 Patchbay가 재생하게 하려면 설치 명령에 `--patchbay`를 추가합니다.
 [사연 자동 알림](#질문이-오면-자동으로-dj-깨우기)도 쓴다면 두 옵션을 한 번에 지정할 수 있습니다.
 아래 예시는 기존 설치에서 MASC HTTP 포트가 8935인 경우입니다. 재생만 연결하려면
-`--listener-wake-port 8935`를 생략하세요.
+`--listener-wake-port 8935`를 생략하세요. 기존 런타임 음성을 유지할 때는
+업데이트 명령에 `--runtime-tts "$(command -v masc)"`도 추가합니다.
 
 ```sh
 scripts/install-radio-dj-lane.py --base-path "$base" --reuse-installed --patchbay --listener-wake-port 8935
@@ -245,6 +246,8 @@ scripts/install-radio-dj-lane.py --base-path "$base" --connect playback --write
 ```
 
 `patches/radio-dj-playback.toml`에 `radio_start` 동작을 실행할 운영자 권한이 설정됩니다.
+설치 선언에서 발신 웹훅이 `radio_start`를 이미 담당하면 로컬 플레이어로 연결할 수 없어
+설치기가 멈춥니다. 해당 웹훅의 용도를 먼저 확인하세요.
 사연 케이블은 별도로 `--connect listener --write`를 실행해야 합니다. 두 명령 모두 저장된 파일을
 읽습니다. **Lanes → Workflows → 패치베이**에서 케이블과 마지막 전달 시각을 확인하세요.
 이미 같은 출력이나 모듈의 `.out.all`을 연결했다면 기존 패치를 검토하세요.

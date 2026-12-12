@@ -318,9 +318,38 @@ secret_name = "signing"
         self.assertIn("operator", self.cli(*args, failed=True))
         self.path.write_text(fresh)
         manifest = self.manifest(fresh)
-        manifest.write_text(manifest.read_text().replace('tool = "lane_act"', 'tool = "other"'))
-        self.cli(*args, failed=True)
+        saved = manifest.read_text()
+        for old, new in (('tool = "lane_act"', 'tool = "other"'),
+                         ('invocation = "host_context"', 'invocation = "direct"'),
+                         ('invocation = "host_context"', '')):
+            with self.subTest(field=old, replacement=new):
+                manifest.write_text(saved.replace(old, new))
+                self.cli(*args, failed=True)
         self.assertFalse((self.config / "patches").exists())
+
+    def test_playback_does_not_route_to_an_outbound_webhook(self):
+        original = self.cli(*self.source, "--patchbay", "--listener-wake-port", "8935", "--write")
+        hook = """
+[[webhooks]]
+id = "relay"
+direction = "outbound"
+action_id = "radio_start"
+destination = "https://example.org/station"
+protocol = "masc_v1"
+identity = { kind = "installation" }
+secret_name = "signing"
+"""
+        self.path.write_text(original + hook)
+        for suffix in ((), ("--write",)):
+            with self.subTest(suffix=suffix):
+                error = self.cli("--connect", "playback", *suffix, failed=True)
+                self.assertIn("radio_start", error)
+                self.assertNotIn("https:", error)
+        self.assertEqual(original + hook, self.path.read_text())
+        self.assertFalse((self.config / "patches").exists())
+        self.path.write_text(original + hook.replace("radio_start", "radio_control"))
+        self.assertIn("play-prepared-show", self.cli("--connect", "playback"))
+        self.assertIn("mail-to-host", self.cli("--connect", "listener"))
 
     def test_install_both_cables_independently_on_a_custom_run(self):
         original = self.cli(*self.source, "--patchbay", "--listener-wake-port", "8935", "--write")

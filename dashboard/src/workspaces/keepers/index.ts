@@ -183,6 +183,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     : 'operator'
   const isOperatorScope = isMember && scope === 'operator'
   const timelineOpen = isOperatorScope && route.query.view === 'connectors' && canAccessAdmin(session)
+  const [openingTimeline, setOpeningTimeline] = useState(false)
   const epoch = sessionEpoch.value
   const mobile = isMobileViewport.value
   const workspaceRef = useRef<HTMLDivElement>(null)
@@ -594,10 +595,27 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     `
   }
 
+  // Resolve the optional timeline chunk on intent. The regular roster
+  // remains interactive while the first navigation loads its component.
+  const openTimeline = async () => {
+    const origin = currentRoute.peek()
+    setOpeningTimeline(true)
+    try {
+      await connectorTimeline.preload()
+    } catch {
+      // Normal navigation gives the workspace error boundary its retry path.
+    } finally {
+      setOpeningTimeline(false)
+    }
+    if (origin === currentRoute.peek() && epoch === currentSessionEpoch() && canAccessAdmin(authSession.peek())) {
+      props.onNavigate(ROUTE.keepers + '?view=connectors')
+    }
+  }
+
   if (timelineOpen) {
     return html`
       <div ref=${workspaceRef} className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="operator">
-        <section className="kp-scroll-pane" aria-label="워크스페이스 커넥터">
+        <section className="kp-scroll-pane ct-pane" aria-label="워크스페이스 커넥터">
           <${Suspense} fallback=${html`<p role="status">커넥터 타임라인 여는 중…</p>`}>
             <${connectorTimeline.Component}
               key=${listing.kind === 'value' ? JSON.stringify(listing.data.observerInstance ?? null) : 'pending'}
@@ -621,7 +639,14 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         activeKeeper=${activeKeeper}
         onSelectKeeper=${handleSelectKeeper}
         onGroupAssigned=${refreshGroupMembership}
-        onOpenConnectors=${canAccessAdmin(session) ? () => props.onNavigate(ROUTE.keepers + '?view=connectors') : undefined}
+        connectorAction=${canAccessAdmin(session) && html`
+          <button type="button" className="btn-ghost btn-compact" disabled=${openingTimeline}
+            onPointerEnter=${() => void connectorTimeline.preload().catch(() => {})}
+            onFocus=${() => void connectorTimeline.preload().catch(() => {})}
+            onClick=${openTimeline}>
+            ${openingTimeline ? '타임라인 여는 중…' : '커넥터 타임라인'}
+          </button>
+        `}
       />
       <div
         ref=${kpRootRef}

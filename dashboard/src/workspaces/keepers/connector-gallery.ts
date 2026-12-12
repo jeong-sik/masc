@@ -35,11 +35,14 @@ function Thumbnail({ image, show }: { readonly image: InlineImage; readonly show
   `
 }
 
-export function ConnectorGallery({ images }: Pick<ImageResult, 'images'>) {
+export function ConnectorGallery({ images, onOpenChange }: Pick<ImageResult, 'images'> & {
+  readonly onOpenChange?: (open: boolean) => void
+}) {
   const [selection, setSelection] = useState<{ index: number; src: string } | null>(null)
   const select = (index: number) => {
     const image = images[index]
     setSelection(image ? { index, src: image.src } : null)
+    onOpenChange?.(!!image)
   }
   // A slower image can arrive before the selected item in source order.
   // Keep the open viewer and its return focus on the same object URL.
@@ -54,7 +57,7 @@ export function ConnectorGallery({ images }: Pick<ImageResult, 'images'>) {
       <${MediaLightbox} title=${current.title} subtitle=${current.mime}
         gallery=${{ index, count: images.length, select }}
         content=${{ kind: 'image', imageKey: imageKey(current), src: current.src, alt: current.title }}
-        onClose=${() => setSelection(null)} />
+        onClose=${() => { setSelection(null); onOpenChange?.(false) }} />
     `}
   `
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { runFinished } from '../../test-support/keeper-run-frames'
 import { html } from '../../lib/html'
-import { render, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { act, render, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { resetObserverStateForTests } from '../../core/observer'
@@ -12,6 +12,7 @@ import { fetchKeeperToolResultApi } from './keepers-api'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { KeeperWorkSandboxTab } from './keeper-work-sandbox-tab'
 import { KeeperDebugCompanion } from './keeper-debug-companion'
+import { ToolResultGallery } from './tool-result-gallery'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import {
   TOOL_RESULT_MAX_PAGES_PER_BURST,
@@ -609,6 +610,36 @@ describe('Private native images in the original tool result', () => {
     expect(calls.filter(path => path.endsWith(image.sha256))).toHaveLength(1)
     expect(calls.filter(path => path.endsWith(second.sha256))).toHaveLength(2)
     expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+  })
+
+  it('releases a distant timeline image only after the viewer closes and loads a new URL on return', async () => {
+    const watchers = new Set<(inside: boolean) => void>()
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(private send: (items: object[]) => void) {}
+      report = (inside: boolean) => this.send([{ isIntersecting: inside, boundingClientRect: { height: 120 } }])
+      observe() { watchers.add(this.report) }
+      disconnect() { watchers.delete(this.report) }
+    })
+    const move = (inside: boolean) => act(() => { for (const fn of watchers) fn(inside) })
+    server(page)
+    const view = render(html`<${ToolResultGallery} inTimeline=${true} gallery=${{
+      keeper, executionId, sourceId: page.source_id, epoch: sessionEpoch.value, bodySha256: page.body_sha256,
+      images: [{ sha256: image.sha256, bytes: image.bytes, mime: image.mime_type }],
+    }} />`)
+    move(true)
+    fireEvent.click(await view.findByRole('button', { name: '이미지 1 크게 보기' }))
+    await view.findByRole('dialog')
+    move(false)
+    expect(view.getByRole('dialog')).toBeTruthy()
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1))
+    expect(view.queryByRole('button', { name: '이미지 1 크게 보기' })).toBeNull()
+    move(true)
+    await view.findByRole('button', { name: '이미지 1 크게 보기' })
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(2)
+    view.unmount()
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2)
   })
 
   it('aborts an outstanding image read when the inspector closes', async () => {

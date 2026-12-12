@@ -1,3 +1,5 @@
+.kp-scroll-pane.ct-pane { padding: 0; }
+.ct-pane > .ct-view { flex: 1 0 auto; }
 .ct-view {
   --ct-gap: clamp(12px, 2.6vw, 48px);
   --ct-ink: var(--fg-1);
@@ -108,7 +110,7 @@
 .ct-line .ct-go, .ct-line small { font-size: var(--fs-12); color: var(--ct-muted); }
 .ct-outcome { font-size: var(--fs-12); color: var(--warn-fg); margin-inline-start: auto; }
 .ct-outcome[data-state="succeeded"] { color: var(--ok-fg); }
-.ct-outcome[data-state="failed"], .ct-outcome[data-state="malformed"] { color: var(--bad-fg); }
+.ct-outcome[data-state="failed"], .ct-outcome[data-state="malformed"] { color: var(--err-fg); }
 .ct-outcome::before { content: '●'; margin-right: 4px; font-size: 9px; }
 .ct-content { grid-column: 2; min-width: 0; margin-bottom: var(--sp-5); overflow-wrap: anywhere; }
 .ct-content .connector-original { margin-top: var(--sp-1); }

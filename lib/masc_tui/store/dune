@@ -14,7 +14,8 @@
   update_reply_editor
   update_reply_keeper
   update_reply_lifecycle
-  update_reply_runtime)
+  update_reply_runtime
+  update_reply_skill_read)
  (libraries
   masc.shared_types
   masc_tui_core

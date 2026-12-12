@@ -435,7 +435,7 @@ type t = {
   owned_server : Masc_server_lifecycle.owned_server option Atomic.t;
   active_memory_diagram_cancel : bool Atomic.t option Atomic.t;
   mcp_tools_list_in_flight : bool Atomic.t;
-  skill_read_in_flight : string option Atomic.t;
+  skill_reads : Skill_reads.t;
   sse_hub : Sse_hub.t;
   voice_runner : Voice_runner.t;
   media_player : Media_player.t;
@@ -707,7 +707,7 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
   let in_flight_gets_mu = Stdlib.Mutex.create () in
   let in_flight_gets = Hashtbl.create 32 in
   let mcp_tools_list_in_flight = Atomic.make false in
-  let skill_read_in_flight = Atomic.make None in
+  let skill_reads = Skill_reads.create () in
   let sse_hub = Sse_hub.create ~io ~clock ~endpoint:initial_ep in
   let backend =
     match voice_backend with
@@ -759,7 +759,7 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
     owned_server;
     active_memory_diagram_cancel;
     mcp_tools_list_in_flight;
-    skill_read_in_flight;
+    skill_reads;
     sse_hub;
     voice_runner;
     media_player;
@@ -3864,46 +3864,25 @@ let execute_post t ~epoch req =
                 ~decode:(Wire_runtime.decode_mcp_tools_call_result ~tool_name)
             in
             Some (Msg.Reply_mcp_tools_call { rpc_id; tool_name; result })
-        | Cmd.Post_skill_editor_read { reference; _ } ->
-            let acquired =
-              let rec claim () =
-                match Atomic.get t.skill_read_in_flight with
-                | Some cur when String.equal cur reference -> false
-                | (Some _ | None) as cur ->
-                    if
-                      Atomic.compare_and_set t.skill_read_in_flight cur
-                        (Some reference)
-                    then true
-                    else claim ()
+        | Cmd.Post_skill_editor_read { reference; reference_json } ->
+            Skill_reads.run t.skill_reads ~epoch ~reference ~reference_json (fun () ->
+              let result =
+                post_and_decode t ~path ~body
+                  ~decode:Wire_runtime.decode_skill_editor_loaded
               in
-              claim ()
-            in
-            if acquired then
-              Fun.protect
-                ~finally:(fun () ->
-                  let cur = Atomic.get t.skill_read_in_flight in
-                  if Option.equal String.equal cur (Some reference) then
-                    ignore
-                      (Atomic.compare_and_set t.skill_read_in_flight cur None))
-                (fun () ->
-                  let result =
-                    post_and_decode t ~path ~body
-                      ~decode:Wire_runtime.decode_skill_editor_loaded
-                  in
-                  Some (Msg.Reply_skill_editor_loaded { reference; result }))
-            else None
-        | Cmd.Post_skill_editor_preview_new _ ->
+              Msg.Reply_skill_editor_loaded { reference; reference_json; result })
+        | Cmd.Post_skill_editor_preview_new { preview_id; _ } ->
             let result =
               post_and_decode t ~path ~body
                 ~decode:Wire_runtime.decode_skill_editor_preview
             in
-            Some (Msg.Reply_skill_editor_preview_new result)
-        | Cmd.Post_skill_editor_preview _ ->
+            Some (Msg.Reply_skill_editor_preview_new { preview_id; result })
+        | Cmd.Post_skill_editor_preview { reference; reference_json; _ } ->
             let result =
               post_and_decode t ~path ~body
                 ~decode:Wire_runtime.decode_skill_editor_preview
             in
-            Some (Msg.Reply_skill_editor_preview result)
+            Some (Msg.Reply_skill_editor_preview { reference; reference_json; result })
         | Cmd.Post_skill_editor_create { package_id; modal_submission_id; _ } ->
             let result =
               post_and_decode t ~path ~body

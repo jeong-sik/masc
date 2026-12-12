@@ -167,6 +167,7 @@ type inline_modal_state = {
   board_attachments : Drafts.board_attachments;
   setup_key_scope_id : string option;
   skill_target_at_open : Yojson.Safe.t option;
+  skill_preview_id : int option;
   note_prefill_id : int option;
   error : string option;
 }
@@ -640,6 +641,7 @@ let modal_mark_submitting_with_id (modal : inline_modal_state) m =
             modal with
             submitting = true;
             submission_id = sub_id;
+            skill_preview_id = None;
             note_prefill_id = None;
             error = None;
           };
@@ -3888,6 +3890,7 @@ let inline_modal_for kind =
     board_attachments = Drafts.empty_board_attachments;
     setup_key_scope_id = None;
     skill_target_at_open = None;
+    skill_preview_id = None;
     note_prefill_id = None;
     error = None;
   }
@@ -4172,7 +4175,7 @@ let modal_update_active_field f modal =
         else fld)
       modal.fields
   in
-  let next = { modal with fields; note_prefill_id = None; error = None } in
+  let next = { modal with fields; skill_preview_id = None; note_prefill_id = None; error = None } in
   if Nav.equal_inline_action_kind modal.kind Nav.Connector_form
      && connector_form_requested_scope modal <> connector_form_requested_scope next then
     { next with fields = List.map
@@ -4784,6 +4787,7 @@ let open_wiki_edit_modal_for_detail (d : Wire_knowledge.wiki_page_detail) m =
       board_attachments = Drafts.empty_board_attachments;
       setup_key_scope_id = None;
       skill_target_at_open = None;
+      skill_preview_id = None;
       note_prefill_id = None;
       error = None;
     }

@@ -578,6 +578,7 @@ type post_request =
       reference_json : Yojson.Safe.t;
     }
   | Post_skill_editor_preview_new of {
+      preview_id : int;
       source_id : string;
       package_id : string;
       kind : [ `Instruction | `Composition ];

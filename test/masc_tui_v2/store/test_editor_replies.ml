@@ -149,11 +149,21 @@ let test_saved_after_escape () =
       (next.runtime.skill_editor_preview = Observed.absent))
     [Some "alpha"; None]
 
+let catalog ~reference ~reference_json =
+  let surface : Wire_runtime.skill_surface_entry =
+    { reference; reference_json = Some reference_json; kind = Skill_instruction;
+      summary = None; error = None }
+  in
+  Msg.Reply_skills (Ok { state = "ready"; snapshot_revision = Some "revision";
+                         surfaces = [surface]; shadows = []; rejections = [] })
+
 let test_failed_other_source () =
-  let m = inspecting "beta" in
+  let reference = "beta" and reference_json = `Assoc [] in
+  let snapshot = catalog ~reference ~reference_json in
+  let m, _ = receive (inspecting reference) snapshot in
   let m, _ =
     receive m (Msg.Reply_skill_editor_loaded
-      { reference = "beta";
+      { reference; reference_json;
         result = Error (Msg.Http_error { status = 403; body = ""; api_error = None }) })
   in
   check bool "beta has a failed read" true (Observed.is_failed m.runtime.skill_editor_loaded);
@@ -161,13 +171,7 @@ let test_failed_other_source () =
     let next, _ = receive m (success ~action ~reference:"alpha" m.modal_submission_seq) in
     check bool "alpha cannot clear or retry beta's failed read" true
       (next.runtime.skill_editor_loaded = m.runtime.skill_editor_loaded);
-    let beta : Wire_runtime.skill_surface_entry =
-      { reference = "beta"; reference_json = Some (`Assoc []); kind = Skill_instruction;
-        summary = None; error = None } in
-    let refreshed, cmds =
-      receive next (Msg.Reply_skills (Ok { state = "ready"; snapshot_revision = None;
-                                            surfaces = [beta]; shadows = []; rejections = [] }))
-    in
+    let refreshed, cmds = receive next snapshot in
     check bool "the catalog keeps beta's 403" true
       (refreshed.runtime.skill_editor_loaded = m.runtime.skill_editor_loaded
        && not (List.exists (function
@@ -218,7 +222,7 @@ let test_created_source_takes_precedence () =
                               source_text = "new" } in
     let final =
       if expected = [] then seen
-      else fst (receive seen (Msg.Reply_skill_editor_loaded { reference; result = Ok fresh }))
+      else fst (receive seen (Msg.Reply_skill_editor_loaded { reference; reference_json = fresh.reference_json; result = Ok fresh }))
     in
     check bool "an earlier source cannot validate the new one" (expected = [])
       (Observed.is_value final.runtime.skill_editor_preview);
@@ -234,19 +238,14 @@ let reference = "alpha"
 let later_revision = `Assoc ["content_revision", `String "later"]
 
 let update_catalog m =
-  let surface : Wire_runtime.skill_surface_entry =
-    { reference; reference_json = Some later_revision; kind = Skill_instruction;
-      summary = None; error = None }
-  in
-  fst (receive m (Msg.Reply_skills (Ok { state = "ready"; snapshot_revision = Some "r4";
-                                        surfaces = [surface]; shadows = []; rejections = [] })))
+  fst (receive m (catalog ~reference ~reference_json:later_revision))
 
 let read_later_revision m =
   let loaded : Wire_runtime.skill_editor_loaded =
     { reference; reference_json = later_revision; snapshot_revision = "r4";
       source_text = "different"; access = Skill_read_write }
   in
-  fst (receive m (Msg.Reply_skill_editor_loaded { reference; result = Ok loaded }))
+  fst (receive m (Msg.Reply_skill_editor_loaded { reference; reference_json = later_revision; result = Ok loaded }))
 
 let draft m kind text =
   let opened, _ = Update_nav.open_inline_modal m kind in
@@ -298,14 +297,94 @@ let test_new_skill_preview () =
   let next, _ = receive m (success ~action:`Save ~reference:"alpha" m.modal_submission_seq) in
   check bool "a previous save cannot clear a new skill's preview" true
     (next.runtime.skill_editor_preview = m.runtime.skill_editor_preview);
-  let reference = "alpha" in
-  let source : Wire_runtime.skill_editor_loaded =
-    { reference; reference_json = `Assoc ["content_revision", `String "changed"];
-      snapshot_revision = "changed"; source_text = "new"; access = Skill_read_write }
-  in
-  let after, _ = receive m (Msg.Reply_skill_editor_loaded { reference; result = Ok source }) in
+  let after = read_later_revision (update_catalog m) in
+  check bool "the inspector received the new revision" true
+    (Option.exists (fun (loaded : Wire_runtime.skill_editor_loaded) ->
+        Yojson.Safe.equal loaded.reference_json later_revision)
+      (Runtime_store.skill_editor_loaded_for ~reference after.runtime));
   check bool "an inspector reload cannot clear a create preview" true
     (after.runtime.skill_editor_preview = m.runtime.skill_editor_preview)
+
+let preview : Wire_runtime.skill_editor_preview =
+  { reference = Some reference; kind = None; activation_tool = None;
+    execution = None; body_bytes = None; diagnostics = ["fixture"] }
+
+let check_ignored m reply =
+  let next, cmds = receive m reply in
+  check bool "superseded reply cannot mutate this view or emit commands" true
+    (m = next && Cmd.flatten cmds = [])
+
+let test_superseded_read () =
+  let m = inspecting reference |> update_catalog |> read_later_revision in
+  let reference_json = `Assoc ["content_revision", `String "old"] in
+  let old : Wire_runtime.skill_editor_loaded =
+    { reference; reference_json; snapshot_revision = "old"; source_text = "old";
+      access = Skill_read_write }
+  in
+  let denied = Msg.Http_error { status = 403; body = ""; api_error = None } in
+  List.iter (fun result ->
+    check_ignored m (Msg.Reply_skill_editor_loaded { reference; reference_json; result }))
+    [ Ok old; Error denied ];
+  let invalid, _ = receive m (Msg.Reply_skill_editor_loaded
+      { reference; reference_json = later_revision; result = Ok old }) in
+  check bool "an inconsistent payload cannot replace the selected revision" true
+    (Option.exists (fun (loaded : Wire_runtime.skill_editor_loaded) ->
+         Yojson.Safe.equal loaded.reference_json later_revision)
+       (Runtime_store.skill_editor_loaded_for ~reference invalid.runtime));
+  let m, _ = receive m (Msg.Reply_skill_editor_preview
+    { reference; reference_json = later_revision; result = Ok preview }) in
+  check bool "current diagnostics apply" true
+    (Observed.to_option m.runtime.skill_editor_preview = Some preview);
+  let creating, _ = Update_nav.open_inline_modal m Nav.Skill_create_form in
+  List.iter (fun result ->
+    check_ignored m (Msg.Reply_skill_editor_preview { reference; reference_json; result });
+    check_ignored creating (Msg.Reply_skill_editor_preview
+        { reference; reference_json = later_revision; result }))
+    [Ok { preview with diagnostics = [] }; Error error];
+  let mismatch = Msg.Workspace_mismatch { expected_instance = Some "old";
+      observed_instance = Some "new"; observed_workspace_sha256 = None; message = "changed" } in
+  let recovered, _ = receive m (Msg.Reply_skill_editor_loaded
+      { reference; reference_json; result = Error mismatch }) in
+  check bool "a superseded read still triggers workspace recovery" false
+    (Epoch.equal recovered.epoch m.epoch)
+
+let create_form m =
+  let opened, _ = Update_nav.open_inline_modal m Nav.Skill_create_form in
+  let set (field : Model.modal_form_field) =
+    if String.equal field.key "package_id" then { field with value = "alpha" }
+    else if String.equal field.key "source_id" then { field with value = "workspace" }
+    else field
+  in
+  { opened with inline_modal = Option.map (fun (modal : Model.inline_modal_state) ->
+       { modal with fields = List.map set modal.fields }) opened.inline_modal }
+
+let press ~ctrl text m =
+  Update.step ~now m (Msg.Key_event { key = Masc_tui_keymap.Keymap.Input.Char text;
+                                     mods = { ctrl; alt = false; shift = false } })
+
+let request_preview m =
+  let next, cmds = press ~ctrl:true "p" m in
+  match Cmd.flatten cmds with
+  | [ Cmd.Http_post { req = Cmd.Post_skill_editor_preview_new { preview_id; _ }; _ } ] ->
+      next, preview_id
+  | _ -> fail "missing preview command"
+
+let test_create_preview () =
+  let first, earlier = request_preview (create_form (initial ())) in
+  let edited, _ = press ~ctrl:false "z" first in
+  let second, current = request_preview edited in
+  let closed, _ = Update.execute_action ~now first Masc_tui_keymap.Keymap.Pop_back_or_close in
+  let reopened = create_form closed in
+  List.iter (fun m ->
+    List.iter (fun result ->
+      check_ignored m (Msg.Reply_skill_editor_preview_new { preview_id = earlier; result }))
+      [ Ok preview; Error error ])
+    [edited; second; reopened];
+  let reply = Msg.Reply_skill_editor_preview_new { preview_id = current; result = Ok preview } in
+  let seen, _ = receive second reply in
+  check bool "matching preview applies" true
+    (Observed.to_option seen.runtime.skill_editor_preview = Some preview);
+  check_ignored seen (Msg.Reply_skill_editor_preview_new { preview_id = current; result = Error error })
 
 let () =
   run "editor replies" [ "submission", [
@@ -323,6 +402,8 @@ let () =
     test_case "higher-priority skill source" `Quick test_created_source_takes_precedence;
     test_case "retain draft target on a catalog change" `Quick test_open_draft_does_not_follow_a_new_revision;
     test_case "late delete cannot retarget the next confirmation" `Quick test_reopened_delete_keeps_source;
+    test_case "superseded source and preview" `Quick test_superseded_read;
+    test_case "preview follows one draft request" `Quick test_create_preview;
     test_case "preview for a new skill" `Quick test_new_skill_preview;
     test_case "skill create" `Quick (check_skill `Create Nav.Skill_create_form);
     test_case "skill save" `Quick (check_skill `Save (Nav.Skill_edit_form { reference = "alpha" }));

@@ -3512,7 +3512,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                     skill_editor_preview = Observed.absent;
                                   };
                                 inline_modal =
-                                  Some { modal with error = Some err };
+                                  Some { modal with skill_preview_id = None; error = Some err };
                               }
                             , [] )
                           in
@@ -3550,6 +3550,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                             match kind_res with
                             | Error msg -> set_modal_error msg
                             | Ok kind ->
+                                let preview_id, m = Model.next_modal_submission_id m in
                                 let cleared =
                                   {
                                     m with
@@ -3559,7 +3560,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                         skill_editor_preview = Observed.absent;
                                       };
                                     inline_modal =
-                                      Some { modal with error = None };
+                                      Some { modal with skill_preview_id = Some preview_id; error = None };
                                   }
                                 in
                                 ( Model.with_toast ~now ~level:Model.Toast_info
@@ -3573,6 +3574,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                         req =
                                           Cmd.Post_skill_editor_preview_new
                                             {
+                                              preview_id;
                                               source_id;
                                               package_id;
                                               kind;

@@ -218,6 +218,8 @@ let test_snapshot_names_during_observation () =
 module Key = Otel_metric_key.Index
 
 let series =
+  (* On OCaml 5.5 these first two inputs also share the cached hash.
+     Their distinct identities must survive any hash function. *)
   [ "", []
   ; "", [ "", "" ]
   ; "value", [ "a", "b:c" ]

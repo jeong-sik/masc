@@ -8,15 +8,9 @@ type t =
 
 open Result.Syntax
 
-let fields allowed = function
-  | `Assoc fields ->
-    let names = List.map fst fields in
-    if List.length names <> List.length (List.sort_uniq String.compare names)
-    then Error "duplicate fields"
-    else if List.exists (fun name -> not (List.mem name allowed)) names
-    then Error "unknown field"
-    else Ok fields
-  | _ -> Error "expected an object"
+let fields allowed json =
+  Json_decode_fields.Typed.exact_object_fields ~context:"published artifact check" ~allowed json
+  |> Result.map_error Json_decode_fields.decode_error_to_string
 
 let required name fields = match List.assoc_opt name fields with
   | Some (`String value) when String.trim value <> "" && String.is_valid_utf_8 value -> Ok value
@@ -30,7 +24,7 @@ let change_id value =
 
 let target fields =
   let* id = required "id" fields in
-  let* () = if Published_artifact.valid_id id then Ok () else Error "invalid artifact id" in
+  let* () = if Published_artifact.valid_id id then Ok () else Error Published_artifact.invalid_id_message in
   let* revision = match List.assoc_opt "revision" fields with
     | Some (`Int n) when n > 0 -> Ok n
     | _ -> Error "revision must be a positive integer" in

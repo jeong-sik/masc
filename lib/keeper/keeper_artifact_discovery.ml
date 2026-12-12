@@ -4,17 +4,12 @@ open Result.Syntax
 type cursor = { after_id : string; snapshot : string }
 type query = { text : string; cursor : cursor option }
 
-let fields allowed = function
-  | `Assoc fields ->
-    let names = List.map fst fields in
-    if List.length names <> List.length (List.sort_uniq String.compare names)
-       || List.exists (fun name -> not (List.mem name allowed)) names
-    then Error "duplicate or unknown artifact discovery field"
-    else Ok fields
-  | _ -> Error "expected an artifact discovery object"
+let fields ~context allowed json =
+  Json_decode_fields.Typed.exact_object_fields ~context ~allowed json
+  |> Result.map_error Json_decode_fields.decode_error_to_string
 
 let cursor_of_json json =
-  let* fields = fields ["after_id"; "snapshot"] json in
+  let* fields = fields ~context:"artifact search cursor" ["after_id"; "snapshot"] json in
   match List.assoc_opt "after_id" fields, List.assoc_opt "snapshot" fields with
   | Some (`String after_id), Some (`String snapshot)
     when Published_artifact.valid_id after_id
@@ -23,7 +18,7 @@ let cursor_of_json json =
   | _ -> Error "invalid artifact search cursor"
 
 let query_of_json json =
-  let* fields = fields ["action"; "query"; "cursor"] json in
+  let* fields = fields ~context:"keeper_artifact_draft find arguments" ["action"; "query"; "cursor"] json in
   let* text = match List.assoc_opt "query" fields with
     | Some (`String text) when String.is_valid_utf_8 text -> Ok (String.trim text)
     | _ -> Error "query must be a UTF-8 string" in
@@ -33,10 +28,10 @@ let query_of_json json =
   Ok { text; cursor }
 
 let published_id_of_json json =
-  let* fields = fields ["action"; "artifact_id"] json in
+  let* fields = fields ~context:"keeper_artifact_draft published arguments" ["action"; "artifact_id"] json in
   match List.assoc_opt "artifact_id" fields with
   | Some (`String id) when Published_artifact.valid_id id -> Ok id
-  | _ -> Error "published requires a valid artifact_id"
+  | _ -> Error ("published requires artifact_id; " ^ Published_artifact.invalid_id_message)
 
 let fail class_ message =
   Keeper_tool_execution.failure ~class_ ~effect_disposition:Tool_result.Proven_pre_effect message

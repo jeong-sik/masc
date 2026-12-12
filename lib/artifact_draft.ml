@@ -241,7 +241,7 @@ let valid_nonblank label s =
 
 let valid_target (target : target) =
   if not (Published_artifact.valid_id target.artifact_id) then
-    Error "invalid artifact id"
+    Error Published_artifact.invalid_id_message
   else if not (Result.is_ok (Draft_block.Draft_request_id.of_string target.generation)) then
     Error "invalid draft generation"
   else Ok ()
@@ -483,15 +483,9 @@ let replace_block_in blocks updated =
 
 (* Strict JSON codecs *)
 
-let exact_object allowed = function
-  | `Assoc fields ->
-    let names = List.map fst fields in
-    if List.length names <> List.length (List.sort_uniq String.compare names) then
-      Error "duplicate JSON fields"
-    else if List.exists (fun n -> not (List.mem n allowed)) names then
-      Error "unknown JSON field"
-    else Ok fields
-  | _ -> Error "expected a JSON object"
+let exact_object allowed json =
+  Json_decode_fields.Typed.exact_object_fields ~context:"artifact draft object" ~allowed json
+  |> Result.map_error Json_decode_fields.decode_error_to_string
 
 let req_string key fields =
   match List.assoc_opt key fields with
@@ -782,7 +776,7 @@ let journal_undecodable_message =
 
 let save_unavailable_message = function
   | Invalid_actor -> "actor must be nonblank UTF-8"
-  | Invalid_artifact_id -> "invalid artifact id"
+  | Invalid_artifact_id -> Published_artifact.invalid_id_message
   | Draft_missing -> "shared draft not found"
   | Body_too_large -> "draft exceeds artifact body limit"
   | Journal_undecodable _ -> journal_undecodable_message

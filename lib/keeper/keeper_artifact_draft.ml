@@ -25,15 +25,9 @@ type command =
       ; goal_id : Published_artifact.link_update
       }
 
-let exact_fields allowed = function
-  | `Assoc fields ->
-    let names = List.map fst fields in
-    if List.length names <> List.length (List.sort_uniq String.compare names) then
-      Error "duplicate fields"
-    else if List.exists (fun n -> not (List.mem n allowed)) names then
-      Error "unknown field"
-    else Ok fields
-  | _ -> Error "expected an object"
+let exact_fields allowed json =
+  Json_decode_fields.Typed.exact_object_fields ~context:"keeper_artifact_draft arguments" ~allowed json
+  |> Result.map_error Json_decode_fields.decode_error_to_string
 
 let safe_int ~min key fields =
   match List.assoc_opt key fields with
@@ -95,7 +89,7 @@ let parse ~is_keeper json =
     let* artifact_id =
       match List.assoc_opt "artifact_id" fields with
       | Some (`String id) when Published_artifact.valid_id id -> Ok id
-      | _ -> Error "open requires a valid artifact_id"
+      | _ -> Error ("open requires artifact_id; " ^ Published_artifact.invalid_id_message)
     in
     let* revision = safe_int ~min:1 "revision" fields in
     Ok (Open { artifact_id; revision })

@@ -28,6 +28,14 @@ type revision =
 type t = { id : string; revisions : revision list }
 
 val valid_id : string -> bool
+
+val fresh_id : unit -> string
+(** A new id in the form {!valid_id} accepts. *)
+
+val invalid_id_message : string
+(** The refusal for an id {!valid_id} rejects. It names the form a valid id
+    takes, so a caller that passed another kind of id or dropped the prefix
+    can tell from the refusal alone. *)
 val format_name : format -> string
 val media_type : format -> string
 val extract_media_refs : format -> string -> string list

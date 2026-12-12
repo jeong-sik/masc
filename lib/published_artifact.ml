@@ -18,10 +18,21 @@ let format_of_json = function
   | `String "html" -> Ok Html
   | _ -> Error "format must be markdown or html"
 
+let id_prefix = "artifact-"
+let id_hex_digits = 32
+
 let valid_id id =
-  String.length id = 41 && String.starts_with ~prefix:"artifact-" id
+  let prefix_length = String.length id_prefix in
+  String.length id = prefix_length + id_hex_digits
+  && String.starts_with ~prefix:id_prefix id
   && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false)
-       (String.sub id 9 32)
+       (String.sub id prefix_length id_hex_digits)
+
+let fresh_id () = Random_id.prefixed ~prefix:id_prefix ~bytes:(id_hex_digits / 2)
+
+let invalid_id_message =
+  Printf.sprintf "invalid artifact id: expected %S followed by %d lowercase hex digits"
+    id_prefix id_hex_digits
 
 let extract_media_refs format content =
   match format with
@@ -32,15 +43,9 @@ let url ?revision id =
   "/dashboard/#/knowledge/artifacts/" ^ id
   ^ Option.fold ~none:"" ~some:(fun n -> "?revision=" ^ string_of_int n) revision
 
-let fields allowed = function
-  | `Assoc fields ->
-    let names = List.map fst fields in
-    if List.length names <> List.length (List.sort_uniq String.compare names)
-    then Error "duplicate fields"
-    else if List.exists (fun name -> not (List.mem name allowed)) names
-    then Error "unknown field"
-    else Ok fields
-  | _ -> Error "expected an object"
+let fields allowed json =
+  Json_decode_fields.Typed.exact_object_fields ~context:"published artifact" ~allowed json
+  |> Result.map_error Json_decode_fields.decode_error_to_string
 
 let required name fields =
   match List.assoc_opt name fields with
@@ -148,7 +153,7 @@ let revision_of_json json =
 let of_json json =
   let* fields = fields ["id"; "revisions"] json in
   let* id = required "id" fields in
-  if not (valid_id id) then Error "invalid artifact id"
+  if not (valid_id id) then Error invalid_id_message
   else
     let* revisions = match List.assoc_opt "revisions" fields with
       | Some (`List (_ :: _ as items)) ->

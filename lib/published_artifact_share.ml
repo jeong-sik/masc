@@ -21,7 +21,7 @@ let valid_operation_id value =
 let valid_sha256 = String_util.is_lowercase_sha256_hex
 
 let initial ~id ~shared =
-  if not (Published_artifact.valid_id id) then Error (Invalid "invalid artifact id")
+  if not (Published_artifact.valid_id id) then Error (Invalid Published_artifact.invalid_id_message)
   else Ok { id; snapshot = { version = 0; shared }; latest = None }
 
 let id state = state.id

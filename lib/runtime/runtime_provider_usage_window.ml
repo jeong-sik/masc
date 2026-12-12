@@ -1538,6 +1538,7 @@ type scope_room =
 type gate_coverage =
   | One_spent_window_refuses
   | Every_window_must_be_spent
+  | Every_model_group_must_be_spent
 
 (* Whether a complete report of this source lets a scope be called refused. A
    sparse source holds only the windows it has stated so far, so a window it
@@ -1545,7 +1546,8 @@ type gate_coverage =
    every model; those sources have typed refusals of their own. OpenRouter's
    auxiliary account Credit report is observation-only. *)
 let gate_coverage = function
-  | Antigravity_usage_read | Deepseek_balance_read -> Some Every_window_must_be_spent
+  | Antigravity_usage_read -> Some Every_model_group_must_be_spent
+  | Deepseek_balance_read -> Some Every_window_must_be_spent
   | Openrouter_key_read | Zai_quota_limit_read | Kimi_coding_usages_read
   | Ollama_balance_read | Muse_usage_read -> Some One_spent_window_refuses
   | Claude_code_rate_limit_event | Codex_account_rate_limits_updated
@@ -1572,40 +1574,74 @@ let gating_reading ~now (held : recorded) =
       else Window_spent_open (* seen spent after its own reset: no end to trust *))
 ;;
 
+(* A call must clear every limit on it. Another model group, or another
+   independent balance, is available as soon as one alternative has room.
+   Preserve an unstated reset whenever the scope is actually refused. *)
+let same_calls left right =
+  match left, right with
+  | Window_spent_open, _ | _, Window_spent_open -> Window_spent_open
+  | Window_has_room, other | other, Window_has_room -> other
+  | Window_spent_until a, Window_spent_until b -> Window_spent_until (Float.max a b)
+;;
+
+let alternatives left right =
+  match left, right with
+  | Window_has_room, _ | _, Window_has_room -> Window_has_room
+  | Window_spent_open, _ | _, Window_spent_open -> Window_spent_open
+  | Window_spent_until a, Window_spent_until b -> Window_spent_until (Float.min a b)
+;;
+
+module Group_map = Map.Make (Int)
+
+let per_window ~now combine first rest =
+  List.fold_left
+    (fun result row -> combine result (gating_reading ~now row))
+    (gating_reading ~now first) rest
+;;
+
+let per_model_group ~now (first : recorded) rest =
+  match first.window.model_group with
+  | None ->
+    (* Old journals carry no group positions. Never guess one from a name. *)
+    if List.for_all (fun (r : recorded) -> Option.is_none r.window.model_group) rest
+    then per_window ~now alternatives first rest
+    else Window_has_room
+  | Some initial ->
+    (* Group positions are local to one complete report. A group with
+       no applicable bucket, or a partial replay, cannot prove refusal. *)
+    let rec collect groups = function
+      | [] ->
+        (match Group_map.bindings groups with
+         | (_, first) :: others when Group_map.cardinal groups = initial.count ->
+           List.fold_left (fun acc (_, reading) -> alternatives acc reading) first others
+         | [] | _ :: _ -> Window_has_room)
+      | (r : recorded) :: tail ->
+        (match r.window.model_group with
+         | Some group
+           when group.count = initial.count && Float.equal r.observed_at first.observed_at ->
+           let add prior =
+             Some (same_calls (Option.value ~default:Window_has_room prior) (gating_reading ~now r))
+           in
+           collect (Group_map.update group.index add groups) tail
+         | Some _ | None -> Window_has_room)
+    in
+    collect (Group_map.singleton initial.index (gating_reading ~now first)) rest
+;;
+
 let scope_room ~coverage ~now (held : recorded list) =
   match List.filter (fun (r : recorded) -> gates_model_calls r.window) held with
   | [] -> No_gating_window
-  | gating ->
-    let readings = List.map (gating_reading ~now) gating in
-    let spent =
-      List.filter
-        (function Window_has_room -> false | Window_spent_until _ | Window_spent_open -> true)
-        readings
-    in
-    let refused =
+  | first :: rest ->
+    let reading =
       match coverage with
-      | One_spent_window_refuses -> not (List.is_empty spent)
-      | Every_window_must_be_spent -> List.length spent = List.length readings
+      | One_spent_window_refuses -> per_window ~now same_calls first rest
+      | Every_window_must_be_spent -> per_window ~now alternatives first rest
+      | Every_model_group_must_be_spent -> per_model_group ~now first rest
     in
-    if not refused
-    then Room_left
-    else if List.exists (function Window_spent_open -> true | Window_has_room | Window_spent_until _ -> false) spent
-    then Spent_without_reset
-    else (
-      (* Calls are refused until the last spent window resets when any one of
-         them refuses, and only until the first when all of them must. *)
-      let pick, start =
-        match coverage with
-        | One_spent_window_refuses -> Float.max, Float.neg_infinity
-        | Every_window_must_be_spent -> Float.min, Float.infinity
-      in
-      Spent_until
-        (List.fold_left
-           (fun held_end -> function
-              | Window_spent_until resets_at -> pick held_end resets_at
-              | Window_has_room | Window_spent_open -> held_end)
-           start
-           spent))
+    (match reading with
+     | Window_has_room -> Room_left
+     | Window_spent_open -> Spent_without_reset
+     | Window_spent_until at -> Spent_until at)
 ;;
 
 (* A report is not a refusal, so it can say a scope has no room but never that

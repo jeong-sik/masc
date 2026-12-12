@@ -3,7 +3,7 @@ rfc: "a-restarted-server-reads-the-stored-usage-reports"
 title: "다시 시작한 서버는 저장된 마지막 사용량 보고를 읽는다"
 status: Draft
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-13
 author: claude
 supersedes: []
 superseded_by: null
@@ -23,10 +23,18 @@ related: ["0433", "0370", "provider-path-rest", "exact-lane-waits-for-a-stated-r
 - 올린 값은 원래 관측 시각을 그대로 갖는다. 화면은 그 시각을 보여 준다.
 - 쉬게 할지는 살아 있는 보고와 같은 함수(`rest_scope`)가 지금 시각으로 정한다. 그 함수가 `Spent_until t` 를 내고 `t` 가 앞일 때만 그 계정을 `t` 까지 쉬게 한다. 찬 창이 하나 있다는 것만으로는 쉬지 않는다:
   - 모델 호출을 막지 않는 창(`counts_other_use`, 예: Z.AI `TIME_LIMIT`)은 100%여도 세지 않는다.
-  - Antigravity 는 모델 호출을 막는 창이 전부 찼을 때만 쉰다. 하나라도 남으면 쓸 수 있다.
+  - Antigravity는 모든 모델 그룹에 소진된 한도가 있을 때 쉰다. 한 그룹이라도 쓸 수 있으면 계정 전체를 쉬게 하지 않는다.
   - 살아 있는 보고가 쉬게 하지 않는 source(Claude Code, Codex)는 되읽어도 쉬게 하지 않는다. 그 계정들은 화면의 사용량만 돌아온다.
 - 풀리는 시각 없이 찼다는 보고는 쉬게 하지 않는다. 화면에만 올린다.
-- 새 저장소는 없다. 저장 행에 필드 하나(`role`)가 는다(R0).
+- 기존 행에 창의 역할(`role`)과 제공자가 구분한 모델 그룹(`model_group`)을 저장한다(R0).
+
+### Antigravity의 모델 그룹
+
+[Antigravity의 사용량 문서](https://antigravity.google/docs/cli/commands/usage/)에 따르면 한 그룹의 모델들은 주간 한도와 5시간 한도를 함께 쓴다. 한도가 하나라도 소진되면 그 그룹의 호출이 막힌다. 예를 들어 첫 그룹은 주간 한도를 소진하고 둘째 그룹은 5시간 한도를 소진했다면, 둘째 그룹의 주간 한도가 남아 있어도 두 그룹 모두 쓸 수 없다.
+
+각 그룹은 소진된 한도가 모두 풀리면 다시 쓸 수 있다. 계정은 가장 먼저 쓸 수 있게 되는 그룹의 시각까지 쉰다. 신뢰할 수 있는 재개 시각이 없는 소진 창이 있으면 기존 `Spent_without_reset` 규칙을 따른다. 재시작할 때는 그 관측으로 새 대기 시간을 만들지 않는다.
+
+사용량 보고의 `groups` 배열에서 각 창이 속한 위치와 전체 그룹 수를 저장한다. 이 위치는 한 보고 안에서만 유효하다. 모델 이름이나 한도 ID로 그룹을 추측하지 않는다. 활성 창이 없는 그룹이 있거나 그룹 정보가 일부만 남으면 계정 전체의 소진을 확정할 수 없다. 그룹 정보가 전혀 없는 구버전 보고에는 종전대로 모든 창이 소진돼야 쉰다는 규칙을 적용한다.
 
 ## 1. 지금 동작
 
@@ -102,7 +110,7 @@ related: ["0433", "0370", "provider-path-rest", "exact-lane-waits-for-a-stated-r
 3. 설치 뒤 실측: 서버를 다시 시작하고 1분 안에 `/api/v1/runtime/resolved` 를 읽는다. 기대값은 저장 기록의 창을 계정·source 별로 `scope_room` 에 넣어 미리 계산한다.
    - `Spent_until t` 이고 `t` 가 읽는 시각보다 앞인 계정: `quota_exhausted: true`, `quota_resets_at` 이 `t`.
    - 모델 호출을 막지 않는 창만 찬 계정(Z.AI `TIME_LIMIT` 100%): `quota_exhausted: false`.
-   - 창 일부만 찬 Antigravity 계정: `quota_exhausted: false`.
+   - Antigravity에서 쓸 수 있는 그룹이 남으면 `quota_exhausted: false`. 모든 그룹이 막히면 첫 그룹이 다시 열릴 때까지 `quota_exhausted: true`.
    - 풀리는 시각 없이 찬 계정(`Spent_without_reset`): `quota_exhausted: false`(R4).
    - Claude Code·Codex 계정: `quota_exhausted` 는 보지 않는다. `provider_usage_windows` 에 그 창이 원래 `observed_at` 으로 있는지만 본다.
    - 해당 계정이 저장 기록에 없는 갈래는 「사례 없음」으로 적고, 그 갈래는 1번의 시험이 덮는다.

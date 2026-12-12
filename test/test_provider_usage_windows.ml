@@ -2366,6 +2366,8 @@ let test_gate_coverage_by_source () =
          | None -> Format.pp_print_string formatter "none"
          | Some Usage.One_spent_window_refuses ->
            Format.pp_print_string formatter "one spent window refuses"
+         | Some Usage.Every_model_group_must_be_spent ->
+           Format.pp_print_string formatter "every model group must be spent"
          | Some Usage.Every_window_must_be_spent ->
            Format.pp_print_string formatter "every window must be spent")
       ( = )
@@ -2374,7 +2376,7 @@ let test_gate_coverage_by_source () =
     (fun (source, expected) ->
        check coverage_testable (Usage.source_to_string source) expected
          (Usage.gate_coverage source))
-    [ Usage.Antigravity_usage_read, Some Usage.Every_window_must_be_spent
+    [ Usage.Antigravity_usage_read, Some Usage.Every_model_group_must_be_spent
     ; Usage.Muse_usage_read, Some Usage.One_spent_window_refuses
     ; Usage.Openrouter_key_read, Some Usage.One_spent_window_refuses
     ; Usage.Openrouter_credits_read, None

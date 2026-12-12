@@ -637,6 +637,48 @@ val exact_snapshot_of_tail :
   tail ->
   (exact_tail_snapshot, tail_reference_error) result
 
+(** {1 A checkpoint's prefix by chain}
+
+    Whether a turn's checkpoint begins with the messages a head holds up to a
+    count, told by the chain over them
+    ({!Agent_core.Checkpoint_objects.chain_at}) instead of by decoding the
+    head. *)
+
+type prefix_error =
+  | Prefix_not_proven
+      (** The tail does not begin with the messages its read proved, by
+          identity, or the count is past them. *)
+  | Prefix_unreadable of checkpoint_ref_load_error
+  | Prefix_unencodable of Agent_core.Error.t
+
+val prefix_error_to_string : prefix_error -> string
+
+(** [value_begins_with ~session_dir checkpoint ~messages ~chain]: whether the
+    first [messages] messages of [checkpoint] are the ones whose chain is
+    [chain]. With the turn's kept proof covering [checkpoint] it is the chain
+    the stored bytes give, read from the head the proof names and at most one
+    bundle; when that disagrees and the proof is over stored bytes, and with
+    no proof, this build's encoding of those messages decides. [false] when
+    [checkpoint] holds fewer messages. *)
+val value_begins_with :
+  session_dir:string ->
+  Agent_core.Checkpoint.t ->
+  messages:int ->
+  chain:Agent_core.Checkpoint_objects.chain ->
+  (bool, prefix_error) result
+
+(** {!value_begins_with} for a tail, by its own read proof: before its base
+    only the stored chain decides, since the tail holds none of those
+    messages to encode; after it a disagreeing stored chain over stored
+    bytes is decided by the base's chain and this build's encoding of the
+    tail's messages. *)
+val tail_begins_with :
+  session_dir:string ->
+  tail ->
+  messages:int ->
+  chain:Agent_core.Checkpoint_objects.chain ->
+  (bool, prefix_error) result
+
 (** Load head bytes {!persist_exact_snapshot} returned, with the objects they
     name read from [session_dir]. The reference is the head's content
     digest. *)
@@ -997,8 +1039,8 @@ val load_retained_exact_snapshot :
   session_dir:string -> reference:Keeper_checkpoint_ref.t ->
   (exact_checkpoint_snapshot, checkpoint_cas_error) result
 
-type retained_snapshot =
-  | Retained_current of exact_checkpoint_snapshot
+type 'current retained =
+  | Retained_current of 'current
   | Retained_superseded of
       { reference : Keeper_checkpoint_ref.t
       ; expected_version : int
@@ -1006,9 +1048,29 @@ type retained_snapshot =
       ; pending_input : Agent_core.Agent_input_request.pending option
       }
 
+type retained_snapshot = exact_checkpoint_snapshot retained
+
+(** A retained head as the head alone names it: its reference, the number of
+    messages it holds, the chain over them
+    ({!Agent_core.Checkpoint_objects.head_chain}) and its pending input. *)
+type retained_head =
+  { retained_reference : Keeper_checkpoint_ref.t
+  ; retained_messages : int
+  ; retained_chain : Agent_core.Checkpoint_objects.chain
+  ; retained_pending_input : Agent_core.Agent_input_request.pending option
+  }
+
 val load_retained_snapshot :
   session_dir:string -> reference:Keeper_checkpoint_ref.t ->
   (retained_snapshot, checkpoint_cas_error) result
+
+(** {!load_retained_snapshot} without reading the objects the head names: the
+    reference, message count, chain and pending input come from the head.
+    It does not prove the objects are stored or decode; a reader that needs
+    the messages loads the snapshot. *)
+val load_retained_head :
+  session_dir:string -> reference:Keeper_checkpoint_ref.t ->
+  (retained_head retained, checkpoint_cas_error) result
 
 val find_exact_snapshot_for_retention : session_dir:string -> reference:Keeper_checkpoint_ref.t ->
   (exact_checkpoint_snapshot, checkpoint_cas_error) result

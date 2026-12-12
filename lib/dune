@@ -104,6 +104,7 @@
   keeper_checkpoint_store_ref_errors
   keeper_checkpoint_store_installation
   keeper_checkpoint_store_exact_snapshot
+  keeper_checkpoint_store_prefix
   keeper_checkpoint_store_cas_save
   keeper_checkpoint_store_retained
   keeper_checkpoint_store_export

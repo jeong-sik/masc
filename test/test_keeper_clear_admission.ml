@@ -567,7 +567,7 @@ let publish_input ~config ~meta ~session checkpoint =
   run_owned ~config ~meta (fun () ->
     let producer = Keeper_input_checkpoint_producer.prepare ~base_path:config.Workspace.base_path
       ~keeper_name:meta.Keeper_meta_contract.name ~session_dir:session.Keeper_types.session_dir
-      ~trace_id:meta.runtime.trace_id ~source:(Some checkpoint)
+      ~trace_id:meta.runtime.trace_id ~source:(Some (Keeper_turn_history.Full checkpoint))
       |> Result.map_error Keeper_input_checkpoint_producer.error_to_string |> require_ok in
     ignore (Keeper_input_checkpoint_producer.publish_autonomous producer (Keeper_turn_history.Full checkpoint)
       |> Result.map_error Keeper_input_checkpoint_producer.error_to_string |> require_ok))
@@ -580,7 +580,7 @@ let check_next_prepare ~config ~meta ~session load =
   run_owned ~config ~meta (fun () ->
     ignore (Keeper_input_checkpoint_producer.prepare ~base_path:config.Workspace.base_path ~keeper_name:meta.Keeper_meta_contract.name
       ~session_dir:session.Keeper_types.session_dir ~trace_id:meta.runtime.trace_id
-      ~source:(Some (Context.checkpoint_of_context (load ())))
+      ~source:(Some (Keeper_turn_history.Full (Context.checkpoint_of_context (load ()))))
       |> Result.map_error Keeper_input_checkpoint_producer.error_to_string |> require_ok))
 
 let test_owned_clear_survives_owner_restart () =

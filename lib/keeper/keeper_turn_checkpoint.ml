@@ -39,7 +39,9 @@ let create ~base_path ~keeper_name ~session_dir ~trace_id ~turn_id ~turn_log
   let input_owner = match source with
     | Native_continuation -> Native_owner
     | Keeper_checkpoint source ->
-        Keeper_owner (Producer.prepare ~base_path ~keeper_name ~session_dir ~trace_id ~source)
+        Keeper_owner
+          (Producer.prepare ~base_path ~keeper_name ~session_dir ~trace_id
+             ~source:(Option.map (Keeper_turn_history.with_checkpoint history) source))
   in
   { keeper_name; session_dir; trace_id; turn_id; turn_log; history
   ; cadence = Keeper_checkpoint_cadence.create ()

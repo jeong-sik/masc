@@ -127,7 +127,8 @@ let test_autonomous_input_owner_rejects_lost_response_lineage () =
   Unix.mkdir session_dir 0o700;
   let accepted = ref None in
   let prepare source = Keeper_input_checkpoint_producer.prepare ~base_path:root ~keeper_name
-      ~session_dir ~trace_id:meta.runtime.trace_id ~source in
+      ~session_dir ~trace_id:meta.runtime.trace_id
+      ~source:(Option.map (fun checkpoint -> Keeper_turn_history.Full checkpoint) source) in
   let refused_source label source = match prepare source with
     | Error (Keeper_input_checkpoint_producer.Source_changed | Source_missing) -> ()
     | Error _ | Ok _ -> fail label in
@@ -431,7 +432,7 @@ let test_operation_response_preserves_producer_g ~canonical_intent ~fault () =
     let owner=Keeper_owner_registry.get ~base_path:root ~keeper_name |> prepared in
     (match Keeper_owner.run_autonomous_turn owner (fun () ->
        let producer=Keeper_input_checkpoint_producer.prepare ~base_path:root ~keeper_name ~session_dir
-         ~trace_id:meta.runtime.trace_id ~source:(Some original) |> prepared in
+         ~trace_id:meta.runtime.trace_id ~source:(Some (Keeper_turn_history.Full original)) |> prepared in
        ignore (Keeper_input_checkpoint_producer.publish_autonomous producer (Keeper_turn_history.Full newer) |> prepared);
        save newer) with
      | Ok (`Ran ()) -> () | Ok (`Busy _ | `Interrupted) | Error _ -> fail "independent Producer did not publish G");

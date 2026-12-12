@@ -321,13 +321,16 @@ class Studio:
                 self.cut("booking_withdrawn")
             else:
                 self.advance(now)
+        panel_turn = self.panel.offer is not None
         self.take(now)
         if self.on:
             self.publish()
         self.ask(now, start)
         if not self.on:
+            # Do not grant an interlude during a start check or the tick it fails.
+            checking = self.panel.start_request is not None or (panel_turn and self.panel.offer is None)
             self.link.send(self.clock(), None, closing=self.signed_off,
-                           stopped=not (self.pending or self.signed_off))
+                           stopped=checking or not (self.pending or self.signed_off))
 
     async def run(self):
         try:

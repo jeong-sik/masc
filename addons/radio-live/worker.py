@@ -21,7 +21,7 @@ from exchange import handle
 from inputs import fields
 from microphone import Microphone
 from patchbay_signal import deliver
-from panel_link import PANEL_REFRESH
+from panel_link import PANEL_REFRESH, START_POLL
 from peer import Peers, read_peers
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
@@ -257,12 +257,17 @@ async def page(worker, workspace, port):
 async def refresh_panels(worker):
     # Patchbay delivery can wait longer than a renewal. Keep the desk on its
     # own cadence, using its existing event loop and SQLite connection.
+    next_refresh = 0
     while True:
         try:
-            worker.peers.reconcile(int(worker.clock()))
+            if time.monotonic() >= next_refresh:
+                next_refresh = time.monotonic() + PANEL_REFRESH
+                worker.peers.reconcile(int(worker.clock()))
+            else:
+                worker.peers.authorize_start(int(worker.clock()))
         except (ValueError, TypeError, OSError, sqlite3.Error, KeyError, RecursionError) as exc:
             logging.warning("Panel refresh unavailable (%s)", type(exc).__name__)
-        await asyncio.sleep(PANEL_REFRESH)
+        await asyncio.sleep(START_POLL)
 
 
 async def serve(args):

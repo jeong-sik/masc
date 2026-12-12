@@ -14,7 +14,8 @@ from addons.tests.test_live_selection import Harness, HOST, START
 from exchange import packet, publish
 from journal import Journal
 from handover import request, resume
-from panel_link import PANEL_LEASE, PANEL_REFRESH, appearance_id, current_panel, panel_path, result_path
+from panel_link import (PANEL_LEASE, PANEL_REFRESH, START_REPLY, START_REQUEST, START_WINDOW,
+                        appearance_id, confirmation, current_panel, panel_path, result_path)
 from radio_plan import SLOT
 from stage import Stage
 from studio import Studio
@@ -120,6 +121,8 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.advance(15)
         self.sync()
         self.studio.tick()
+        self.sync()
+        self.studio.tick()
         public = self.studio.link.public(self.now)
         self.assertEqual((public["host"], public["words"], public["panel"]), (GUEST, WORDS, True))
         self.assertTrue(self.studio.link.speech(public["id"], self.now))
@@ -153,6 +156,10 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.studio.link.public(self.now)["kind"], "song")
         self.advance(15)
         self.sync()
+        self.studio.tick()
+        self.assertIsNone(self.studio.link.gap(self.now))
+        self.sync()
+        self.advance(.25)
         self.studio.tick()
         guest = self.studio.link.public(self.now)
         self.assertEqual(guest["host"], GUEST)
@@ -240,6 +247,78 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.sync()
         self.assertEqual(self.call(GUEST, "keeper_peer_status", id=ask)["state"], "withdrawn")
         self.assertIsNone(current_panel(self.share, self.office.plan, self.now))
+
+    async def test_withdrawal_inside_last_lease_blocks_start_and_reopens_solo_desk(self):
+        ask, key = await self.prepare_panel()
+        self.advance(13)
+        self.sync()
+        self.studio.tick()
+        await asyncio.sleep(0)
+        self.advance(1)
+        with patch("peer.publish", side_effect=OSError("full")), patch.object(Path, "unlink", side_effect=OSError()):
+            result = self.call(GUEST, "keeper_peer_withdraw", id=ask)
+        self.assertTrue(result["veto_pending"])
+        self.advance(1)
+        self.assertEqual(current_panel(self.share, self.office.plan, self.now)["ticket"], key)
+        self.studio.tick()
+        self.assertIsNone(self.studio.link.gap(self.now))
+        self.worker.peers.authorize_start(self.now)
+        self.assertIsNone(packet(self.share / START_REPLY))
+        self.advance(START_WINDOW)
+        self.studio.tick()
+        self.assertIsNone(self.studio.link.gap(self.now))
+        self.assertFalse(self.live.archive(START)["panels"])
+        self.assertIsNone(self.call(HOST, "keeper_peer_status", id=ask)["start_authorized"])
+        mic = self.call(HOST, "live_radio_desk")["microphone"]
+        self.assertNotIn("panel_reply", mic["context"])
+        self.call(HOST, "live_radio_speak", **dict(self.form, ticket=mic["ticket"],
+                  track=mic["context"]["songs"][0]["id"], story="다음 곡은 퇴근길에 듣기 좋은 {song}입니다."))
+        self.studio.tick()
+        await asyncio.sleep(0)
+        self.studio.tick()
+        self.assertEqual(self.studio.link.public(self.now)["host"], HOST)
+
+    async def test_one_start_decision_even_if_its_reply_is_lost_and_desk_restarts(self):
+        ask, key = await self.prepare_panel()
+        self.advance(15)
+        self.sync()
+        self.studio.tick()
+        request = packet(self.share / START_REQUEST)
+        self.assertEqual(request["ticket"], key)
+        stale = dict(request, nonce="a" * 64)
+        publish(self.share / START_REPLY, confirmation(stale))
+        with patch("peer.publish", side_effect=OSError("reply unavailable")), self.assertRaises(OSError):
+            self.worker.peers.authorize_start(self.now)
+        self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["start_authorized"], self.now)
+        self.worker = Worker(self.office, clock=lambda: self.now, peers=self.config)
+        self.sync()
+        self.assertEqual(packet(self.share / START_REPLY), confirmation(stale))
+        self.advance(.25)
+        self.studio.tick()
+        self.assertIsNone(self.studio.on)
+        self.assertIsNone(self.studio.link.gap(self.now))
+        self.advance(.25)
+        self.studio.tick()
+        self.assertIsNone(self.studio.panel.offer)
+        self.assertFalse(self.live.archive(START)["panels"])
+        self.assertFalse(packet(result_path(self.share, key))["completed"])
+
+    async def test_start_request_io_failure_cannot_trigger_an_ident_or_old_reply(self):
+        ask, key = await self.prepare_panel()
+        self.advance(15)
+        self.sync()
+
+        def fail_request(path, value):
+            if path.name == START_REQUEST:
+                raise OSError("no space")
+            publish(path, value)
+
+        with patch("panel.publish", side_effect=fail_request):
+            self.studio.tick()
+        self.assertIsNone(self.studio.on)
+        self.assertIsNone(self.studio.link.gap(self.now))
+        self.assertNotIn("panel_reply", self.stage.call["context"])
+        self.assertFalse(packet(result_path(self.share, key))["completed"])
 
     async def test_lease_refresh_keeps_the_same_provider_offer_until_desk_stops(self):
         self.enterContext(patch("panel_link.monotonic_ns", side_effect=lambda: int(self.elapsed * 1e9)))

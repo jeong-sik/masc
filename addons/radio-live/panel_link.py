@@ -1,5 +1,6 @@
 """The station sees only this show's agreed words and returns playout receipts."""
 
+import secrets
 from time import monotonic_ns
 
 from exchange import assignment, handle, packet, publish, roster, token
@@ -10,6 +11,28 @@ from radio_plan import SLOT, exact, identity, slot
 # answer window. Two renewal opportunities fit inside a panel-only lease.
 PANEL_REFRESH = 2
 PANEL_LEASE = 3 * PANEL_REFRESH
+
+# One active studio per exchange. At the actual transition, allow two studio
+# ticks to confirm this particular answer and microphone, independently of renewals.
+START_WINDOW = .5
+START_POLL = START_WINDOW / 4
+START_REQUEST = "panel-start.json"
+START_REPLY = "panel-start-reply.json"
+
+
+def challenge(offer, call):
+    return {"ask": offer["ask"], "ticket": offer["ticket"], "microphone": call["ticket"],
+            "nonce": secrets.token_hex(32), "sent": monotonic_ns()}
+
+
+def timely(request):
+    return (isinstance(request, dict) and set(request) == {"ask", "ticket", "microphone", "nonce", "sent"}
+            and type(request["sent"]) is int and 0 <= monotonic_ns() - request["sent"] < START_WINDOW * 1e9
+            and all(token(request[k]) for k in ("ask", "ticket", "microphone", "nonce")))
+
+
+def confirmation(request):
+    return identity("panel-start-v1", request)
 
 
 def placed_path(folder, key):

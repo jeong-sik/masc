@@ -11,7 +11,8 @@ import tomllib
 
 from exchange import assignment, handle, packet, publish, slots, sync_folder, token
 from microphone import UNAVAILABLE, spoken
-from panel_link import appearance_id, leased, needs_renewal, panel_path, placed_path, result_path
+from panel_link import (START_REPLY, START_REQUEST, appearance_id, confirmation, current_panel,
+                        leased, needs_renewal, panel_path, placed_path, result_path, timely)
 from radio_plan import SLOT, exact, identity, number, plain, slot
 
 OPEN = ("proposed", "asked", "accepted")
@@ -53,6 +54,8 @@ class Peers:
           CREATE TABLE IF NOT EXISTS peer_ledger(
             seq INTEGER PRIMARY KEY,ask TEXT NOT NULL REFERENCES peer_asks(id),
             at REAL NOT NULL,actor TEXT NOT NULL,event TEXT NOT NULL,evidence TEXT);
+          CREATE TABLE IF NOT EXISTS peer_starts(
+            ask TEXT PRIMARY KEY REFERENCES peer_asks(id),approval TEXT NOT NULL,approved INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS peer_vetoes(
             ask TEXT PRIMARY KEY REFERENCES peer_asks(id),actor TEXT NOT NULL);
           CREATE INDEX IF NOT EXISTS peer_unfinished ON peer_asks(id)
@@ -143,6 +146,8 @@ class Peers:
             raise ValueError("This question belongs to another pair")
         info = {k: row[k] for k in ("id", "start", "host", "guest", "issued", "asked", "answered",
                                     "deadline", "state", "agreement", "finished")}
+        start = self.db.execute("SELECT approved FROM peer_starts WHERE ask=?", (key,)).fetchone()
+        info["start_authorized"] = start[0] if start else None
         info["veto_pending"] = bool(self.db.execute("SELECT 1 FROM peer_vetoes WHERE ask=?", (key,)).fetchone())
         if actor is not None:
             info.update(question=row["question"], words=row["words"])
@@ -317,6 +322,33 @@ class Peers:
             if needs_renewal(packet(path), body, now):
                 publish(path, leased(body, now))
 
+    def authorize_start(self, now):
+        path = self.folder / START_REQUEST
+        if not path.exists():
+            return
+        request = packet(path)
+        if not timely(request):
+            return
+        with self.office.writing():
+            row = self.db.execute("""SELECT * FROM peer_asks WHERE id=? AND agreement=? AND state='accepted'
+                                  AND NOT EXISTS (SELECT 1 FROM peer_vetoes WHERE ask=peer_asks.id)
+                                  AND NOT EXISTS (SELECT 1 FROM peer_starts WHERE ask=peer_asks.id)""",
+                                  (request["ask"], request["ticket"])).fetchone()
+            now = self.mic.time(now)
+            if not row or not self.valid(row, now):
+                return
+            call = self.mic.peek(now)
+            if (not call or call["mode"] != "live" or call["ticket"] != request["microphone"]
+                    or call["context"].get("panel_reply") != {k: row[k] for k in ("guest", "question", "words")}
+                    or current_panel(self.folder, self.office.plan, now) != self.contract(row)
+                    or packet(path) != request or not timely(request)):
+                return
+            # This commit is the final start decision, serialized with withdrawal.
+            # A later withdrawal cuts live audio. A lost reply is never reissued.
+            proof = confirmation(request)
+            self.db.execute("INSERT INTO peer_starts VALUES(?,?,?)", (row["id"], proof, now))
+        publish(self.folder / START_REPLY, proof)
+
     def reconcile(self, now, *, startup=False):
         active = self.db.execute("SELECT id FROM peer_asks WHERE state IN ('proposed','asked','accepted')")
         for key, in active.fetchall():
@@ -326,6 +358,9 @@ class Peers:
                     # An unrelated, unavailable packet must not starve a veto.
                     with suppress(*UNAVAILABLE):
                         self.sync(row, self.mic.time(now), startup=startup)
+        if not startup:
+            with suppress(*UNAVAILABLE):
+                self.authorize_start(now)
         for key, in self.db.execute("SELECT ask FROM peer_vetoes").fetchall():
             with suppress(*UNAVAILABLE):
                 self.revoke(key)

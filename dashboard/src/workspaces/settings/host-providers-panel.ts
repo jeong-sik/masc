@@ -302,7 +302,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
                       API 키
                     </button>
                     <button type="button" className="btn-ghost" aria-label=${`CLI OAuth · ${integ.display_name} (${integ.id})`}
-                      disabled=${anyBusy} data-testid=${`host-cli-oauth-${integ.id}`} onClick=${() => void login.start(integ.id)}>
+                      disabled=${saving} data-testid=${`host-cli-oauth-${integ.id}`} onClick=${() => void login.start(integ.id)}>
                       CLI OAuth
                     </button>
                     <button type="button" className="btn-ghost" aria-label=${`Open Config Key · ${integ.display_name} (${integ.id})`}

@@ -360,7 +360,9 @@ Keeper_turn_history.t =
 - retained 저장(`retain_exact_snapshot`)은 값 전체를 계획한다(`keeper_checkpoint_store_retained.ml:254-277`). 입력 대기 publish, Gate suspend, direct defer 가 이 길을 쓴다. 꼬리를 넘기면 둘로 갈린다.
   - 꼬리를 덮는 증명이 있으면 참조가 전체 digest 라 `Candidate_content_mismatch` 로 거절된다.
   - 증명이 없으면(읽는 사이 파일이 바뀐 꼬리 읽기, 또는 전체 로드·저장이 꼬리의 증명을 바꾼 뒤) 참조와 계획이 모두 꼬리만의 digest 라 꼬리만 든 retained head 가 조용히 설치된다.
-  - 그래서 S3d3 의 꼬리 retain 은 턴 자기 증명으로만 참조를 만들고, 증명이 없으면 거절한다.
+  - 그래서 S3d3b 에서 꼬리 읽기는 자기 증명을 든다. 참조는 그 증명으로만 만든다(`exact_snapshot_of_tail`).
+  - 값이 증명한 메시지로 시작하지 않으면 참조를 만들지 않는다(`Tail_not_proven`).
+  - retained head 와 Gate 가 남기는 head 는 canonical 의 base 뒤에 계획한다. canonical 에 base 가 없으면 설치하지 않는다(`Candidate_not_after_base`).
 - 열린 도구 묶음이 base 앞에 남을 수 있다. 저장 검사는 열린 묶음이 뒤의 도구 없는 메시지를 건너 남는 것을 허락한다(`keeper_transcript_unit.ml:180-186, 244-248`). CAS 저장(approval, direct 재개, history clear, 입력 대기 응답, boot 꼬리 복구, purge)은 이 검사를 거치지 않는다(`keeper_checkpoint_store_cas_save.ml:90-106`).
   - 그러면 꼬리 admission 이 그 묶음을 닫지 못한다. 꼬리의 다음 tool_use 는 꼬리 검사를 지나고, 저장된 이력은 전체 검사에서 `Overlapping_tool_cycle` 이 된다. 아무도 알리지 않는다.
   - 운영 head 39개(2026-12-12, 읽기만)에서 열린 묶음은 2개였고 둘 다 마지막 메시지 하나였다.

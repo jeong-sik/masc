@@ -4672,7 +4672,8 @@ let test_production_tool_result_durable_at_handoff () =
     let session_dir = Filename.concat (production_fixture_session_base ~base_path) trace_id in
     match Keeper_checkpoint_store.load_agent_core ~session_dir ~session_id:trace_id with
     | Error e -> fail (Keeper_checkpoint_store.checkpoint_load_error_to_string e)
-    | Ok stored -> handoff := Some (successful_results produced, successful_results stored)
+    | Ok stored ->
+      handoff := Some (successful_results (Keeper_turn_history.checkpoint produced), successful_results stored)
   in
   with_fixture ~close_before_turn:true [init_result; account_chatgpt; thread_result] @@ fun cli_path ->
   let result = run_production_keeper_turn_as ~on_produced_checkpoint ~with_turn:with_interval ~keeper_turn_id:1

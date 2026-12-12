@@ -52,13 +52,18 @@
 # scripts/install.sh places a release shim. This script only rebuilds a shim
 # from the checkout.
 #
-# A Dashboard beside the installed server must declare the same source identity
-# (<commit>/clean or <commit>/modified:<digest>) as the staged binary. The
-# install keeps a matching bundle, replaces a mismatching one with the matching
-# checkout bundle and keeps no copy of the one it replaced, or stops before
-# replacing the pair. If neither location has a built bundle, a binary-only
-# install is allowed. A normal build prepares a matching Dashboard from its
-# checkout. --skip-build uses the existing output of build-dashboard-if-needed.sh.
+# A Dashboard beside the installed server declares a source identity
+# (<commit>/clean or <commit>/modified:<digest>), as the staged binary does.
+# The install keeps a bundle of the binary's source, and otherwise replaces it
+# with the checkout's built bundle and keeps no copy of the one it replaced.
+# A bundle of another source is installed with a warning. With no checkout
+# bundle whose identity can be read, or a Dashboard build that failed, the
+# bundle in place stays, with a warning. If neither location has a built
+# bundle, a binary-only install is allowed. A normal build prepares the
+# Dashboard from its checkout. --skip-build uses the existing output of
+# build-dashboard-if-needed.sh. A guest exec shim is different: the server
+# refuses one of another source, so a checkout that no longer is the build's
+# source stops the install before the Dashboard is built.
 #
 # Pele, the TUI's Mermaid and SVG renderer, goes with masc-tui (#47301). A
 # prefix that holds masc-pele gets this checkout's tools/pele through
@@ -582,6 +587,46 @@ print(GUEST_ARCHES[machine])
 PY
 }
 
+# Stops the install when the guest exec shim $1, which declares $2, must be
+# rebuilt to declare $3, the source of $build_dir/main_eio.exe, and $repo is
+# not that source: a shim built from it would be refused too. Runs in the
+# subshell that calls it.
+require_guest_shim_buildable() {
+  local shim=$1 installed_source=$2 required_source=$3
+  local from_command skip_value arg from_hint remove_hint checkout_source
+  # The new shim declares the identity of $repo as it is when build-shim.sh
+  # starts, so a checkout that no longer is the source of main_eio.exe can only
+  # build a shim this server refuses. That happens when another session pulls
+  # the shared checkout during the Dune build, or when --build-dir holds
+  # another checkout's build. Stop here, before Docker prepares an image and
+  # builds a shim that the check below refuses.
+  # The --from command keeps the operator's other options, as the --from
+  # re-exec forwards them; --skip-build and --build-dir name another build.
+  from_command=("$repo/scripts/install-local-build.sh" --from origin/main)
+  skip_value=false
+  for arg in ${install_args[@]+"${install_args[@]}"}; do
+    if [ "$skip_value" = true ]; then
+      skip_value=false
+      continue
+    fi
+    case "$arg" in
+      --skip-build) ;;
+      --build-dir|--from) skip_value=true ;;
+      *) from_command+=("$arg") ;;
+    esac
+  done
+  from_hint=$(printf 'git -C %q fetch origin main &&' "$repo"; printf ' %q' "${from_command[@]}")
+  remove_hint="A workspace that runs no microVM Keeper needs no shim: remove $shim and install again."
+  if ! checkout_source=$(dashboard_checkout_source_identity "$repo"); then
+    echo "install-local-build: guest exec shim $shim declares $installed_source, and a shim built from $repo cannot declare $required_source, the source of $build_dir/main_eio.exe, because $repo declares no source identity; nothing installed. $remove_hint" >&2
+    exit 1
+  fi
+  if [ "$checkout_source" != "$required_source" ]; then
+    echo "install-local-build: guest exec shim $shim declares $installed_source and must be rebuilt to declare $required_source, the source of $build_dir/main_eio.exe, but $repo is now $checkout_source, so a shim built from it would be refused too; nothing installed. The checkout changed after main_eio.exe was built, or that build comes from another checkout. $remove_hint Otherwise install from the deploy worktree, which only --from moves: $from_hint" >&2
+    exit 1
+  fi
+}
+
 # The source-built shim this build's server accepts, built from this checkout
 # (#53164). Before this step, every checkout install followed by masc restart
 # failed each microVM Keeper's Execute with microvm_shim_other_source until
@@ -627,37 +672,7 @@ checkout_guest_shim() (
     echo "guest exec shim in $shim_dir already declares this build's source identity $required_source"
     exit 0
   fi
-  # The new shim declares the identity of $repo as it is when build-shim.sh
-  # starts, so a checkout that no longer is the source of main_eio.exe can only
-  # build a shim this server refuses. That happens when another session pulls
-  # the shared checkout during the Dune build, or when --build-dir holds
-  # another checkout's build. Stop here, before Docker prepares an image and
-  # builds a shim that the check below refuses.
-  # The --from command keeps the operator's other options, as the --from
-  # re-exec forwards them; --skip-build and --build-dir name another build.
-  from_command=("$repo/scripts/install-local-build.sh" --from origin/main)
-  skip_value=false
-  for arg in ${install_args[@]+"${install_args[@]}"}; do
-    if [ "$skip_value" = true ]; then
-      skip_value=false
-      continue
-    fi
-    case "$arg" in
-      --skip-build) ;;
-      --build-dir|--from) skip_value=true ;;
-      *) from_command+=("$arg") ;;
-    esac
-  done
-  from_hint=$(printf 'git -C %q fetch origin main &&' "$repo"; printf ' %q' "${from_command[@]}")
-  remove_hint="A workspace that runs no microVM Keeper needs no shim: remove $shim and install again."
-  if ! checkout_source=$(dashboard_checkout_source_identity "$repo"); then
-    echo "install-local-build: guest exec shim $shim declares $installed_source, and a shim built from $repo cannot declare $required_source, the source of $build_dir/main_eio.exe, because $repo declares no source identity; nothing installed. $remove_hint" >&2
-    exit 1
-  fi
-  if [ "$checkout_source" != "$required_source" ]; then
-    echo "install-local-build: guest exec shim $shim declares $installed_source and must be rebuilt to declare $required_source, the source of $build_dir/main_eio.exe, but $repo is now $checkout_source, so a shim built from it would be refused too; nothing installed. The checkout changed after main_eio.exe was built, or that build comes from another checkout. $remove_hint Otherwise install from the deploy worktree, which only --from moves: $from_hint" >&2
-    exit 1
-  fi
+  require_guest_shim_buildable "$shim" "$installed_source" "$required_source"
   guest_arch_status=0
   guest_arch=$(guest_arch_of "$shim") || guest_arch_status=$?
   if [ "$guest_arch_status" -eq 0 ]; then
@@ -838,28 +853,44 @@ if ! lock_local_install_prefix "$prefix"; then
   echo "install-local-build: could not lock $prefix; the installed programs were not changed" >&2
   exit 1
 fi
+# A guest exec shim that must be rebuilt from a checkout that no longer is
+# the server's source stops the install in the transaction below. Stop here
+# instead, before a Dashboard is built for an install that cannot finish.
+require_guest_shim_buildable_early() (
+  shim="$workspace_root/.masc/microvm/shim/masc-exec-shim"
+  [ -e "$shim" ] || exit 0
+  required_source=$(source_identity_of "$1") || exit 0
+  if installed_source=$(source_identity_of "$shim") && [ "$installed_source" = "$required_source" ]; then
+    exit 0
+  fi
+  require_guest_shim_buildable "$shim" "$installed_source" "$required_source"
+)
+require_guest_shim_buildable_early "$build_dir/main_eio.exe"
 # A build we own can prepare its Dashboard in the same checkout, including
 # modified local checkouts and the detached --from worktree. Reuse a matching
-# prefix bundle under the same lock that protects its publication, and skip
-# rebuilding when concurrent edits already moved the checkout past the staged
-# server. The transaction still checks the staged binary's declaration before
-# replacing the pair.
+# prefix bundle under the same lock that protects its publication. When
+# another session moved the checkout during the build, the Dashboard is built
+# from the checkout as it is now and installed beside the server with a
+# warning. A Dashboard build that fails is a warning too: the server is
+# installed beside the Dashboard already in the prefix.
+dashboard_bundle="$repo/assets/dashboard"
 if [ "$skip_build" = false ] && [ "$build_dir_given" = false ] &&
    [ -f "$repo/dashboard/package.json" ] &&
    server_source=$(source_identity_of "$build_dir/main_eio.exe" 2>/dev/null) &&
    [ "$(dashboard_bundle_source_identity "$prefix/assets/dashboard")" != "$server_source" ]; then
-  if checkout_source=$(dashboard_checkout_source_identity "$repo"); then
-    if [ "$checkout_source" = "$server_source" ]; then
-      "$repo/scripts/build-dashboard-if-needed.sh"
-      step_done "Dashboard build"
-    else
-      echo "install-local-build: checkout source changed during build (server: $server_source, checkout: $checkout_source); skipping Dashboard rebuild" >&2
-    fi
+  if ! checkout_source=$(dashboard_checkout_source_identity "$repo"); then
+    echo "install-local-build: WARN could not determine checkout source identity; the Dashboard is built from the checkout" >&2
+  elif [ "$checkout_source" != "$server_source" ]; then
+    echo "install-local-build: WARN checkout source changed during build (server: $server_source, checkout: $checkout_source); the Dashboard is built from the checkout" >&2
+  fi
+  if "$repo/scripts/build-dashboard-if-needed.sh"; then
+    step_done "Dashboard build"
   else
-    echo "install-local-build: could not determine checkout source identity; skipping Dashboard rebuild" >&2
+    echo "install-local-build: WARN the Dashboard build failed; the server is installed beside the Dashboard already in $prefix, if any" >&2
+    dashboard_bundle=""
   fi
 fi
-install_server_and_dashboard "$repo/assets/dashboard" "$prefix" "$build_dir/main_eio.exe" prepare_server_workspace
+install_server_and_dashboard "$dashboard_bundle" "$prefix" "$build_dir/main_eio.exe" prepare_server_workspace
 step_done "server, Dashboard and exec shim"
 install -m 755 "$build_dir/masc_tui.exe" "$prefix/masc-tui"
 if [ "$browser_addon" = true ]; then

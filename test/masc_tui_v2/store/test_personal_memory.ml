@@ -601,8 +601,21 @@ let test_recovery_invalidates_stale_selections () =
       Alcotest.(check bool) "cannot retry old selection" true
         (Option.is_none (confirming_id (S.begin_confirmation t))))
     [ uncertain; deferred ];
-  let t = S.answer mine (answered ~status:503 deferred) (S.close before) in
+  let delayed = answered ~status:503 deferred in
+  let other, generation = S.open_reading ~keeper:"beta" (S.close before) in
+  let other = S.answer mine delayed other in
+  let other = S.observe ~keeper:"beta" ~generation (snapshot [ "mem-b" ]) other in
+  Alcotest.(check (option string)) "a different Keeper keeps its own list" (Some "mem-b")
+    (confirming_id (S.begin_confirmation other));
+  let waiting, generation = S.open_reading ~keeper (S.close before) in
+  let waiting = S.answer mine delayed waiting in
+  let late = S.observe ~keeper ~generation (snapshot [ "mem-a" ]) waiting in
+  Alcotest.(check bool) "a read started before recovery cannot replace the warning"
+    false (S.holds_rows late);
+  let t = S.answer mine delayed (S.close before) in
   let reopened, generation = S.open_reading ~keeper t in
+  let missing = S.observe ~keeper ~generation (Ok W.No_snapshot) reopened in
+  Alcotest.(check bool) "absence cannot clear the revision" false (S.holds_rows missing);
   let stale = S.observe ~keeper ~generation (snapshot [ "mem-a" ]) reopened in
   Alcotest.(check bool) "a stale snapshot remains hidden" false (S.holds_rows stale);
   let again, next = reread stale in
@@ -901,6 +914,8 @@ let test_a_toast_carries_no_row_value () =
           ; removed_memory_ids = [ "mem-a"; marker ]
           ; support_invalidations = []
           } )
+    ; ("snapshot pending", W.Recovery_required (W.Snapshot_pending { commit_seq = 9; revision = 8 }))
+    ; ("append unconfirmed", W.Recovery_required W.Append_unconfirmed)
     ; ("not current", W.Not_current)
     ; ("rejected", W.Rejected 400)
     ; ("not taken", W.Not_taken W.No_writer_in_process)

@@ -58,6 +58,10 @@ scripts/install-radio-dj-lane.py --base-path "$base" --reuse-installed
 - 새 사연으로 DJ를 깨우려면 `--listener-wake-port`에 이 Mac의 MASC HTTP 포트를 지정하고
   [메일 케이블](#질문이-오면-자동으로-dj-깨우기)을 연결합니다. `masc workspace-connection --base-path "$base"`로 설정한 포트를 확인할 수 있습니다.
   방송 시작도 케이블로 제어하려면 재생용 케이블과 `--patchbay`가 별도로 필요합니다.
+  기존 선언에서 `listener` 웹훅을 지웠다면 업데이트만으로 다시 켜지지 않습니다.
+  기존 알림의 키를 새로 만들 때도 포트를 명시합니다.
+- 선언의 `run_id`가 `evening`이라면 메일과 재생 케이블 모두 아래 예시의
+  `addon:radio-dj/radio-dj`를 `addon:evening/radio-dj`로 바꾸세요.
 - MASC 런타임으로 바꿀 때와 기존 런타임 패키지를 업데이트할 때는 실행 파일을 직접 지정합니다.
   `--reuse-installed --runtime-tts "$(command -v masc)"`로 전환하면 기존 ElevenLabs 패널에서
   Keeper 이름만 가져옵니다. DJ와 패널의 목소리는 런타임에서 각각 설정하세요.

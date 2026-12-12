@@ -146,16 +146,45 @@ class RadioUpgrade(unittest.TestCase):
 
     def test_operator_webhooks_are_not_replaced(self):
         before = self.cli(*self.source, "--write")
-        custom = before + '\n[[webhooks]]\nid = "alerts"\noutput_id = "custom"\n'
+        custom = before + """
+[[webhooks]]
+id = "alerts"
+output_id = "playback"
+direction = "inbound"
+protocol = "masc_v1"
+identity = { kind = "installation" }
+secret_name = "signing"
+"""
+        signing = self.base / ".masc/secrets/lane-webhooks/radio-dj/listener/signing"
+        for conflict in [custom.replace('"alerts"', '"listener"'),
+                         custom.replace('kind = "installation"', 'kind = "keeper", keeper = "other"')]:
+            self.path.write_text(conflict)
+            self.cli(*self.reuse, "--listener-wake-port", "8929", failed=True)
+            self.assertEqual(conflict, self.path.read_text())
+            self.assertFalse(signing.exists())
         self.path.write_text(custom)
         fresh = self.cli(*self.reuse, "--listener-wake-port", "8929")
         self.assertEqual(["alerts", "listener"], [record["id"] for record in tomllib.loads(fresh)["webhooks"]])
-        conflict = custom.replace('"alerts"', '"listener"')
-        self.path.write_text(conflict)
-        self.cli(*self.reuse, "--listener-wake-port", "8929", failed=True)
-        self.assertEqual(conflict, self.path.read_text())
+
+    def test_removed_listener_is_not_reenabled_by_the_previous_command(self):
+        original = self.cli(*self.source, "--listener-wake-port", "8929", "--write")
+        signing = self.base / ".masc/secrets/lane-webhooks/radio-dj/listener/signing"
+        signing.unlink()
+        self.assertIn("--listener-wake-port", self.cli(*self.reuse, failed=True))
+        self.assertFalse(signing.exists())
+        self.path.write_text(original.split("[[webhooks]]")[0])
+        updated = self.cli(*self.reuse)
+        self.assertNotIn("webhooks", tomllib.loads(updated))
+        self.assertNotIn("--listener-wake-port", tomllib.loads(self.manifest(updated).read_text())["command"])
+        self.assertFalse(signing.exists())
+        self.path.write_text(original.replace('id = "listener"', 'id = "other-mail"'))
+        updated = self.cli(*self.reuse)
+        self.assertEqual(["other-mail"], [hook["id"] for hook in tomllib.loads(updated)["webhooks"]])
+        manifest = tomllib.loads(self.manifest(updated).read_text())
+        self.assertIn("mail", manifest["world"]["outputs"])
+        self.assertNotIn("--listener-wake-port", manifest["command"])
+        self.assertFalse(signing.exists())
 
 
 if __name__ == "__main__":
     unittest.main()
-

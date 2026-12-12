@@ -101,8 +101,22 @@ def reuse_installed(args):
     previous = installed_options(args.base_path, declaration)
     args.catalog = previous["--catalog"]
     args.patchbay = args.patchbay or previous.get("--patchbay", False)
-    for name in ("keeper", "listener_port", "listener_wake_port", "apple_music_token_file",
-                 "spotify_soloist_dir"):
+    hooks = declaration.get("webhooks", [])
+    if not isinstance(hooks, list) or not all(isinstance(hook, dict) for hook in hooks):
+        raise ValueError("Check the installed webhook declarations")
+    listener = [hook for hook in hooks if hook.get("id") == "listener"]
+    standard = tomllib.loads(LISTENER_WEBHOOK)["webhooks"]
+    # A removed hook is an operator decision. The old command by itself
+    # cannot turn notifications back on or issue a replacement signing key.
+    if args.listener_wake_port is None and listener == standard:
+        args.listener_wake_port = previous.get("--listener-wake-port")
+    if args.listener_wake_port is not None:
+        if listener and listener != standard:
+            raise ValueError("An existing webhook already uses the listener ID")
+        if any(hook.get("identity") != {"kind": "installation"} for hook in hooks):
+            raise ValueError("Listener notifications require installation identity on all webhooks")
+    args.keep_mail_output = any(hook.get("output_id") == "mail" for hook in hooks)
+    for name in ("keeper", "listener_port", "apple_music_token_file", "spotify_soloist_dir"):
         if getattr(args, name) is None:
             setattr(args, name, previous.get("--" + name.replace("_", "-")))
     if all(value is None for value in (args.voice, args.runtime_tts, args.elevenlabs_key_file, args.elevenlabs_voice_id)):
@@ -132,14 +146,9 @@ def update_declaration(source, prepared):
     updated = re.sub(r"(?m)^[ \t]*manifest_path[ \t]*=.*$", lambda _: replacement, source, count=1)
     if "webhooks" in fresh:
         hooks = expected.setdefault("webhooks", [])
-        if not isinstance(hooks, list) or not all(isinstance(hook, dict) for hook in hooks):
-            raise ValueError("Check the installed webhook declarations")
-        listener = [hook for hook in hooks if hook.get("id") == "listener"]
-        if not listener:
+        if not any(hook.get("id") == "listener" for hook in hooks):
             hooks.extend(fresh["webhooks"])
             updated = updated.rstrip() + "\n" + LISTENER_WEBHOOK
-        elif listener != fresh["webhooks"]:
-            raise ValueError("An existing webhook already uses the listener ID")
     if tomllib.loads(updated) != expected:
         raise ValueError("Could not preserve the current declaration. Use --catalog and the operator editor.")
     return updated
@@ -147,7 +156,8 @@ def update_declaration(source, prepared):
 
 def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_token_file=None,
             spotify_soloist_dir=None, *, elevenlabs_key_file=None, elevenlabs_voice_id=None,
-            panel_voices_file=None, runtime_tts=None, patchbay=False, listener_wake_port=None, runtime_guests=None):
+            panel_voices_file=None, runtime_tts=None, patchbay=False, listener_wake_port=None, runtime_guests=None,
+            create_listener_key=True, keep_mail_output=False):
     if sys.version_info < (3, 11) or sys.platform != "darwin":
         raise ValueError("Radio DJ requires macOS and Python 3.11 or later")
     sys.dont_write_bytecode = True
@@ -202,8 +212,15 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
             raise ValueError("Use the local MASC HTTP port for listener notifications")
         if listener_wake_port == listener_port:
             raise ValueError("The listening page and MASC must use different ports")
-        listener_key(workspace, create=True)
+        if create_listener_key:
+            # An external MASC_CONFIG_DIR can exist before the state directory.
+            workspace.mkdir(mode=0o700, exist_ok=True)
+        try:
+            listener_key(workspace, create=create_listener_key)
+        except FileNotFoundError:
+            raise ValueError("The listener signing key is missing. Supply --listener-wake-port to create it.") from None
         command += ["--listener-wake-port", str(listener_wake_port), "--listener-workspace", str(workspace)]
+    if listener_wake_port is not None or keep_mail_output:
         manifest += '\n\n[world.outputs.mail]\nlanes = ["radio/mail"]\n'
     if voice is not None:
         command += ["--voice", voice]
@@ -301,6 +318,8 @@ def main():
     try:
         args.base_path = args.base_path.expanduser().resolve()
         args.runtime_guests = None
+        args.keep_mail_output = False
+        explicit_listener = args.listener_wake_port is not None
         original = reuse_installed(args) if args.reuse_installed else None
         if args.keeper is None:
             args.keeper = "radio-dj"
@@ -314,7 +333,8 @@ def main():
                                     args.listener_port or 0, token_file, soloist_dir,
                                     elevenlabs_key_file=elevenlabs_key, elevenlabs_voice_id=args.elevenlabs_voice_id,
                                     panel_voices_file=voices_file, runtime_tts=runtime_tts, patchbay=args.patchbay,
-                                    listener_wake_port=args.listener_wake_port, runtime_guests=args.runtime_guests)
+                                    listener_wake_port=args.listener_wake_port, runtime_guests=args.runtime_guests,
+                                    create_listener_key=explicit_listener, keep_mail_output=args.keep_mail_output)
         if original is not None:
             declaration = update_declaration(original, declaration)
         if args.write:

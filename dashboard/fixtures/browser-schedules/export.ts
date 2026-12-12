@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util'
 import tailwindcss from '@tailwindcss/vite'
 import { build } from 'vite'
 import { dashboardRelayPlugin } from '../../dev/relay-plugin'
+import { readOnlyPreview } from './read-only'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const root = resolve(here, '../..')
@@ -53,7 +54,7 @@ ${link}
 <style>${style.source.replace(/<\/style/gi, '<\\/style')}</style>
 </head>
 <body>
-<div id="app">브라우저에서 이 파일을 열어 작업 공간과 예약을 확인하세요.</div>
+<div id="app">${readOnlyPreview()}</div>
 <script>${script.code.replace(/<\/script/gi, '<\\/script')}</script>
 </body>
 </html>`

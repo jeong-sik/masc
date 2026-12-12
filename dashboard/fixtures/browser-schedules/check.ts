@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { chromium, type Page } from 'playwright'
 
@@ -75,6 +76,19 @@ async function changeSchedules(page: Page) {
   await detail.getByText('일정 변경', { exact: true }).waitFor()
 }
 
+async function checkReadOnly(page: Page, output: string) {
+  await page.goto('about:blank')
+  await page.setContent('<iframe sandbox="" title="preview" style="width:100%;height:90vh"></iframe>')
+  await page.locator('iframe').evaluate((frame: HTMLIFrameElement, source) => {
+    frame.srcdoc = source
+  }, await readFile(output, 'utf8'))
+  const viewer = page.frameLocator('iframe')
+  await viewer.locator('summary').filter({ hasText: 'docs-preview' }).click()
+  await viewer.getByText('릴리스 체크리스트', { exact: true }).waitFor()
+  await viewer.locator('summary').filter({ hasText: '오늘의 작업 요약' }).click()
+  await viewer.getByText('Keeper review · 매일 09:00').waitFor()
+}
+
 export async function checkPreview(output: string) {
   const browser = await chromium.launch()
   const url = pathToFileURL(output).href
@@ -95,6 +109,7 @@ export async function checkPreview(output: string) {
     await page.getByRole('button', { name: '목록', exact: true }).click()
     await page.getByRole('button', { name: /docs-preview/ }).click()
     await page.getByTestId('browser-lane-section').getByText('릴리스 체크리스트').waitFor()
+    await checkReadOnly(page, output)
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

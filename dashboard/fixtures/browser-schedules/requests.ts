@@ -1,16 +1,8 @@
 import { browserWorker } from '../../src/workspaces/runtime/addon-browser.test-fixture'
 import type { BrowserClientRow, LaneAddonsPayload } from '../../src/workspaces/runtime/types'
 import { isRecord } from '../../src/workspaces/work/types'
+import { spaces } from './examples'
 import { scheduleLedger } from './schedule-ledger'
-
-export const spaces = [
-  ['operations', ['작업 목록', '주간 점검표']],
-  ['docs-preview', ['프로젝트 문서', '릴리스 체크리스트', '디자인 검토 노트']],
-  ['build-review', ['테스트 결과', '검토 대기 중인 변경']],
-  ['design-review', ['모바일 레이아웃', '색상과 간격']],
-  ['news-digest', ['기술 소식']],
-  ['qa-workspace', []],
-] as const
 
 const clients: BrowserClientRow[] = spaces.map(([name], index) => ({
   clientId: 'client-' + index, browser: 'ego_lite', version: 'demo', transport: 'ego_task_space',

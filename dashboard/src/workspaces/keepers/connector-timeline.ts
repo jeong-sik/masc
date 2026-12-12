@@ -8,7 +8,7 @@ import {
 import { html } from '../../lib/html'
 import { IdentityMark } from '../../components/common/identity-mark'
 import type { RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
-import { filterCalls, type TimelineCall, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { calendarDay, timelineOptions, type TimelineCall, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import './connector-timeline.css'
 
 const outcomes = {
@@ -23,9 +23,9 @@ interface TimelineProps {
   readonly rows: readonly TimelineCall[]
   readonly renderResult: RenderResult
   readonly busy?: boolean
+  readonly incomplete?: boolean
   readonly notice?: ReactNode
   readonly actions?: ReactNode
-  readonly initialKeeper?: string
   readonly onKeeper?: (name: string) => void
   readonly onService?: (row: TimelineCall) => void
 }
@@ -59,8 +59,8 @@ type Panel = 'keepers' | 'services' | 'date'
 const empty: TimelineFilters = {}
 const batch = 12
 
-export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, actions, onKeeper, onService, initialKeeper }: TimelineProps) {
-  const [filters, setFilters] = useState<TimelineFilters>(() => initialKeeper ? { keepers: [initialKeeper] } : empty)
+export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, incomplete, actions, onKeeper, onService }: TimelineProps) {
+  const [filters, setFilters] = useState<TimelineFilters>(empty)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)
@@ -69,8 +69,25 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, a
   const panelId = useId()
   const next = useRef<HTMLButtonElement>(null)
   const close = () => { setPanel(null); setNeedle('') }
-  const patch = (values: TimelineFilters) => { setFilters(prev => ({ ...prev, ...values })); setLimit(batch) }
-  const reset = () => { setFilters(empty); setLimit(batch); close() }
+  const start = useRef<HTMLDivElement>(null)
+  const returnToStart = () => {
+    if (start.current && bar.current && start.current.getBoundingClientRect().top < bar.current.getBoundingClientRect().top) {
+      start.current.scrollIntoView?.({ block: 'start' })
+    }
+    setLimit(batch)
+  }
+  const patch = (values: TimelineFilters) => {
+    setFilters(prev => ({ ...prev, ...(values.services ? { tool: undefined } : {}), ...values }))
+    returnToStart()
+  }
+  const reset = () => { setFilters(empty); returnToStart(); close() }
+  const recent = (days: number) => {
+    const today = new Date()
+    const from = new Date(today)
+    from.setDate(from.getDate() - days + 1)
+    patch({ from: calendarDay(from), to: calendarDay(today) })
+    close()
+  }
   useEffect(() => {
     if (!panel) return
     const outside = (e: Event) => { if (!bar.current?.contains(e.target as Node)) close() }
@@ -97,7 +114,7 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, a
     return list
   }, [sources])
   const later = useDeferredValue(filters)
-  const results = useMemo(() => filterCalls(rows, later), [rows, later])
+  const { results, counts, tools, total } = useMemo(() => timelineOptions(rows, later), [rows, later])
   const shown = results.slice(0, limit)
   const remaining = results.length - shown.length
   useEffect(() => {
@@ -109,8 +126,8 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, a
     return () => observer.disconnect()
   }, [remaining, limit])
   const input = (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => e.currentTarget.value
-  const chip = (label: string, remove: () => void) => html`
-    <button type="button" key=${label} aria-label=${label + ' 필터 해제'} onClick=${remove}>
+  const chip = (key: string, label: string, remove: () => void) => html`
+    <button type="button" key=${key} aria-label=${label + ' 필터 해제'} onClick=${remove}>
       <bdi>${label}</bdi><${X} size=${13} aria-hidden="true" />
     </button>`
   const picker = (id: Panel, label: string, count: number, Icon: typeof Users) => html`
@@ -132,7 +149,7 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, a
   const reversedDates = filters.from && filters.to && filters.from > filters.to
   const active = filters.keepers?.length || filters.services?.length || hasDates || !!filters.outcome
   return html`
-    <div className="ct-view">
+    <div className="ct-view" ref=${start}>
       <div className="ct-controls" ref=${bar}>
         <div className="ct-title">
           <h2><${Clock3} size=${20} aria-hidden="true" />커넥터 타임라인</h2>
@@ -153,6 +170,12 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, a
             <option value="">모든 상태</option>
             ${Object.entries(outcomes).map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}
           </select>
+          ${(tools.size > 1 || filters.tool) && html`
+            <select aria-label="작업" value=${filters.tool ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
+              patch({ tool: input(e) || undefined })}>
+              <option value="">모든 작업</option>
+              ${Array.from(tools, ([id, name]) => html`<option key=${id} value=${id} title=${id}>${name}</option>`)}
+            </select>`}
           <button type="button" className="ct-sort" onClick=${() => patch({ oldest: !filters.oldest })}>
             <${ArrowDownWideNarrow} size=${16} aria-hidden="true" /> ${filters.oldest ? '오래된 순' : '최신순'}
           </button>
@@ -171,6 +194,11 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, a
           </div>
           ${panel === 'date' ? html`
             <div className="ct-dates">
+              <button type="button" onClick=${() => recent(1)}>오늘</button>
+              <button type="button" onClick=${() => recent(7)}>최근 7일</button>
+              <button type="button" onClick=${() => recent(30)}>최근 30일</button>
+            </div>
+            <div className="ct-dates">
               <label>시작일<input type="date" aria-label="시작일" value=${filters.from ?? ''}
                 onChange=${(e: ChangeEvent<HTMLInputElement>) => patch({ from: input(e) })} /></label>
               <label>종료일<input type="date" aria-label="종료일" value=${filters.to ?? ''}
@@ -183,6 +211,7 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, a
                   onClick=${() => patch({ [panel]: toggle(selected, id) })}>
                   ${panel === 'services' && html`<${IdentityMark} providerId=${id} providerLabel=${services.get(id)} />`}
                   <bdi>${panel === 'keepers' ? id : services.get(id)}</bdi>
+                  ${panel === 'services' && html`<small aria-hidden="true">${counts.get(id) ?? 0}</small>`}
                   ${selected?.includes(id) && html`<${Check} size=${15} aria-hidden="true" />`}
                 </button>`)}
               ${choices.length === 0 && html`<span>일치하는 항목이 없습니다.</span>`}
@@ -191,18 +220,33 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, a
         </div>`}
         ${(active || filters.query) && html`
           <div className="ct-picked">
-            ${filters.keepers?.map(name => chip(name, () => patch({ keepers: toggle(filters.keepers, name) })))}
-            ${filters.services?.map(id => chip(services.get(id) ?? id, () => patch({ services: toggle(filters.services, id) })))}
-            ${hasDates && chip((filters.from || '처음') + ' – ' + (filters.to || '끝'), () => patch({ from: '', to: '' }))}
-            ${filters.outcome && chip(outcomes[filters.outcome], () => patch({ outcome: undefined }))}
+            ${filters.keepers?.map(name => chip('keeper:' + name, name, () => patch({ keepers: toggle(filters.keepers, name) })))}
+            ${filters.services?.map(id => chip('service:' + id, services.get(id) ?? id, () => patch({ services: toggle(filters.services, id) })))}
+            ${filters.tool && chip('tool', tools.get(filters.tool) ?? filters.tool, () => patch({ tool: undefined }))}
+            ${hasDates && chip('date', (filters.from || '처음') + ' – ' + (filters.to || '끝'), () => patch({ from: '', to: '' }))}
+            ${filters.outcome && chip('outcome', outcomes[filters.outcome], () => patch({ outcome: undefined }))}
             <button type="button" className="ct-reset" onClick=${reset}>필터 초기화</button>
           </div>
         `}
       </div>
+      ${counts.size > 1 && html`
+        <nav className="ct-services" aria-label="서비스별 호출">
+          <button type="button" aria-pressed=${!filters.services?.length} onClick=${() => patch({ services: [] })}>
+            전체 <small>${total.toLocaleString()}</small>
+          </button>
+          ${Array.from(counts, ([id, count]) => html`
+            <button type="button" key=${id} data-provider=${id}
+              aria-pressed=${!!filters.services?.includes(id)} onClick=${() => patch({ services: [id] })}>
+              <${IdentityMark} providerId=${id} providerLabel=${services.get(id)} />
+              ${services.get(id)} <small>${count.toLocaleString()}</small>
+            </button>`)}
+        </nav>`}
       <div className="ct-notice">${notice}</div>
       ${reversedDates ? html`<p role="alert">종료일을 시작일과 같거나 더 늦게 선택하세요.</p>`
         : !shown.length && html`<div className="ct-empty" role="status">
-          ${busy ? '커넥터 호출을 확인하고 있습니다…' : active || filters.query ? '조건에 맞는 호출이 없습니다.' : '조회한 기록에 커넥터 호출이 없습니다.'}
+          ${busy ? '커넥터 호출을 확인하고 있습니다…'
+            : incomplete ? '조회가 불완전합니다. 위의 Keeper별 기록 상태를 확인하세요.'
+              : active || filters.query ? '조건에 맞는 호출이 없습니다.' : '조회한 기록에 커넥터 호출이 없습니다.'}
         </div>`}
       <div className="ct-list">
         ${shown.map((row, i) => {
@@ -222,7 +266,7 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, a
                 <button type="button" className="ct-keeper" aria-label=${entry.keeper + ' Keeper만 보기'}
                   onClick=${() => patch({ keepers: [entry.keeper] })}>@<bdi>${entry.keeper}</bdi></button>
                 ${connection.state.kind !== 'on' && html`<small>${connection.state.kind === 'off' ? '현재 꺼짐' : '연결 상태 미확인'}</small>`}
-                <span className="ct-outcome" data-state=${outcome}>${outcomes[outcome]}</span>
+                <span className="ct-outcome" data-state=${outcome} title=${'호출 ' + outcomes[outcome]}>${outcomes[outcome]}</span>
                 ${onKeeper && html`<button type="button" className="ct-go" onClick=${() => onKeeper(entry.keeper)}>대화 열기</button>`}
                 ${onService && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
               </div>

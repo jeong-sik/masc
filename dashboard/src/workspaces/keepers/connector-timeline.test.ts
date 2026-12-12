@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { IdentityConnection } from './keeper-identity-connections'
 import type { KeeperToolCallEntry } from './types'
-import { connectorCalls, filterCalls, newestFirst, timelineSources, type TimelineSource } from './connector-timeline-model'
+import { connectorCalls, newestFirst, timelineSources, timelineOptions, type TimelineCall, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { makeSignedInSession } from '../../test-support/auth-session'
 
+const filterCalls = (rows: TimelineCall[], filters: TimelineFilters) => timelineOptions(rows, filters).results
 const session = makeSignedInSession({ role: 'admin', accountId: 'a', email: null, displayName: 'A', csrfToken: '' })
 const github: IdentityConnection = { providerId: 'github', providerLabel: 'GitHub', state: { kind: 'on' } }
 const source: TimelineSource = { name: 'art', ownership: { kind: 'operator' }, connections: [github] }
@@ -48,6 +49,19 @@ describe('Workspace connector activity', () => {
     expect(filterCalls(rows, { oldest: true }).map(r => r.entry.ts)).toEqual([4, 4, 5, 0, Number.MAX_VALUE])
     expect(filterCalls(rows, { from: '2026-01-01' })).toEqual([])
     expect(filterCalls(rows, { outcome: 'failed' }).map(row => row.entry.ts)).toEqual([4])
+  })
+
+  it('counts alternatives inside the Keeper selection and narrows to one actual operation', () => {
+    const both = { ...source, connections: [github, { ...github, providerId: 'slack', providerLabel: 'Slack' }] }
+    const rows = [
+      ...connectorCalls(both, [call(2), call(3, { tool: 'slack_search_messages' }), call(4, { tool: 'github_get_pr_info' })]),
+      ...connectorCalls({ ...source, name: 'other' }, [call(5, { keeper: 'other' })]),
+    ]
+    const filters = { keepers: ['art'], services: ['github'], tool: 'github_get_pr_info' }
+    const options = timelineOptions(rows, filters)
+    expect([...options.counts]).toEqual([['github', 2], ['slack', 1]])
+    expect([...options.tools.keys()].sort()).toEqual(['github_get_pr_info', 'github_search_issues'])
+    expect(filterCalls(rows, filters).map(row => row.entry.ts)).toEqual([4])
   })
 
   it('treats completion as a call outcome and uses the call timestamp in the viewer’s local calendar', () => {

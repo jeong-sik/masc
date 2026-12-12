@@ -33,7 +33,7 @@ let encode ~fields json =
                   not (String.equal key "stream" || String.equal key "stream_options"))
                members
       in
-      Ok (Yojson.Safe.to_string (`Assoc members))
+      Ok (Compact_json.to_string (`Assoc members))
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       Error Http_client.Body_not_object
 ;;

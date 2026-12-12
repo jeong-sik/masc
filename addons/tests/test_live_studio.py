@@ -24,12 +24,13 @@ class StudioTests(Harness, unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         super().setUp()
         self.produced = []
+        self.voice_seconds = 4
         self.voices = Voices(self.root, Path("ffmpeg"))
 
         async def produce(actor, words, *, panel=False):
             self.produced.append((actor, words))
             self.voices.provider = "local"
-            return Recording(b"x" * 32000, 4)
+            return Recording(b"x" * (8000 * self.voice_seconds), self.voice_seconds)
         self.voices.produce = produce
         self.room = Studio(self.stage, self.journal, self.library, self.voices)
         self.link = self.room.link
@@ -55,7 +56,7 @@ class StudioTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("invitation", item)
         self.assertNotIn("ticket", item)
         self.assertNotIn("song", item)
-        self.assertEqual(self.link.speech(item["id"], self.now), b"x" * 32000)
+        self.assertEqual(self.link.speech(item["id"], self.now), b"x" * (8000 * self.voice_seconds))
         return call, item
 
     async def test_clock_does_not_depend_on_listener_presence(self):
@@ -113,10 +114,90 @@ class StudioTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.journal.archive(START)["breaks"][0]["status"], "cancelled")
         self.assertFalse((self.journal.audio / (call["ticket"] + ".mp3")).exists())
 
-    async def test_expired_lease_damaged_voice_and_revocation_fail_closed(self):
+    def assert_interrupted(self, call):
+        archive = self.journal.archive(START)
+        row = next(item for item in archive["breaks"] if item["ticket"] == call["ticket"])
+        self.assertEqual(row["status"], "cut")
+        self.assertFalse(archive["songs"])
+        self.assertIsNone(archive["requests"][0]["taken_by"])
+        self.assertEqual(self.link.public(self.now)["kind"], "waiting")
+
+    def delay_voice_publication(self, seconds):
+        send = self.link.send
+
+        def delayed(now, item):
+            if item and item["kind"] == "voice":
+                self.advance(seconds)
+            send(now, item)
+
+        return patch.object(self.link, "send", delayed)
+
+    async def test_first_publication_after_intro_end_cannot_handoff_to_music(self):
+        call = self.answer()
+        await self.room.render
+        with self.delay_voice_publication(self.voice_seconds + 1):
+            self.room.tick()
+        self.room.tick()
+        self.assert_interrupted(call)
+
+    async def test_failed_first_publication_cannot_handoff_to_music(self):
+        call = self.answer()
+        await self.room.render
+        with patch.object(self.link, "send", side_effect=OSError("offline")), self.assertRaises(OSError):
+            self.room.tick()
+        self.advance(self.voice_seconds)
+        self.room.tick()
+        self.assert_interrupted(call)
+
+    async def test_mid_voice_lease_gap_cannot_be_repaired_after_the_fact(self):
+        self.voice_seconds = 2 * LEASE
+        call, _ = await self.first_voice()
+        self.advance(LEASE + 1)
+        self.room.tick()
+        self.advance(LEASE - 1)
+        self.room.tick()
+        self.assert_interrupted(call)
+
+    async def test_renewal_write_must_finish_before_previous_lease_expires(self):
+        self.voice_seconds = 2 * LEASE
+        call, _ = await self.first_voice()
+        self.advance(4)
+        with self.delay_voice_publication(LEASE - 2):
+            self.room.tick()
+        self.advance(LEASE - 2)
+        self.room.tick()
+        self.assert_interrupted(call)
+
+    async def test_audible_intro_and_continuous_renewals_allow_listener_free_handoff(self):
+        self.voice_seconds = 2 * LEASE
+        self.answer()
+        await self.room.render
+        with self.delay_voice_publication(2):
+            self.room.tick()
+        until = self.room.on["until"]
+        while self.now < until:
+            self.advance(min(4, until - self.now))
+            self.room.tick()
+        self.assertEqual(self.link.public(self.now)["kind"], "song")
+        self.assertEqual(self.journal.archive(START)["breaks"][0]["status"], "finished")
+
+    async def test_damaged_intro_cannot_release_the_song(self):
         call, item = await self.first_voice()
         (self.journal.audio / (call["ticket"] + ".mp3")).write_bytes(b"y" * 32000)
         self.assertIsNone(self.link.speech(item["id"], self.now))
+        self.advance(4)
+        self.room.tick()
+        self.assert_interrupted(call)
+
+    async def test_replaced_public_announcement_cannot_release_the_song(self):
+        call, _ = await self.first_voice()
+        publish(self.link.path, None)
+        self.advance(4)
+        self.room.tick()
+        self.assert_interrupted(call)
+
+    async def test_expired_lease_and_revocation_fail_closed(self):
+        await self.first_voice()
         self.advance(4)
         self.room.tick()
         self.assertEqual(self.link.public(self.now)["kind"], "song")

@@ -155,7 +155,7 @@ class Microphone:
             result["microphone_status"] = "unavailable"
         return result
 
-    def answer(self, actor, ticket, content, now):
+    def answer(self, actor, ticket, content, now, *, propose=None):
         key = token(ticket)
         if actor not in self.office.guests:
             raise ValueError("This Keeper has no microphone")
@@ -174,6 +174,8 @@ class Microphone:
                         self.db.execute("INSERT OR IGNORE INTO answers VALUES(?,?,?,?,?,?,?,?)",
                                         (key, actor, call["start"], call["mode"], call["issued"], call["deadline"],
                                          submitted, canonical(form).decode()))
+                        if propose is not None:
+                            propose(submitted)
             saved = self.answered(key)
         if not saved or actor != saved["host"]:
             raise ValueError("Microphone closed or assigned to another presenter")
@@ -225,6 +227,8 @@ class Microphone:
         rows = db.execute("""SELECT * FROM notifications WHERE receipt IS NULL AND (tried IS NULL OR tried<=?)
                              ORDER BY issued DESC""", (now - 12,))
         for row in rows:
+            if row["kind"] == "peer" or row["kind"].startswith("agreement_"):
+                continue
             if row["kind"] == "microphone":
                 if not call or call["ticket"] != row["ticket"] or self.answered(row["ticket"]):
                     continue

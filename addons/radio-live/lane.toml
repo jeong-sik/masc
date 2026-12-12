@@ -14,6 +14,7 @@ invocation = "host_context"
 export = [
   "live_radio_grid", "live_radio_booking", "live_radio_invite", "live_radio_rsvp",
   "live_radio_revoke", "live_radio_focus", "live_radio_desk", "live_radio_speak",
+  "keeper_peer_ask", "keeper_peer_answer", "keeper_peer_inbox", "keeper_peer_status", "keeper_peer_withdraw",
 ]
 
 [world.skills]
@@ -29,6 +30,7 @@ max_reply_bytes = 524288
 presentation = '''{"description":"Accepted daily slots and current microphone","readings":[
   {"lane_id":"live/control","path":["confirmed"],"label":"Booked shifts","format":"number"},
   {"lane_id":"live/control","path":["microphone"],"label":"Microphone","format":"text"},
+  {"lane_id":"live/control","path":["appearance"],"label":"Panel agreement","format":"text"},
   {"lane_id":"live/control","path":["pending"],"label":"Notifications due","format":"number"}
 ]}'''
 binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''

@@ -1,0 +1,213 @@
+"""Two authenticated Keeper callers, a real exchange and an isolated station."""
+
+import asyncio
+from contextlib import closing
+import runpy
+import tomllib
+import unittest
+
+from addons.tests.test_live_microphone import ROOT, Worker
+from addons.tests.test_live_selection import Harness, HOST, START
+from exchange import packet, publish
+from journal import Journal
+from panel_link import current_panel, panel_path, result_path
+from radio_plan import SLOT
+from stage import Stage
+from studio import Studio
+from voice_output import Recording
+
+GUEST = "guest"
+QUESTION = "동네 극장 지원에 세금을 쓰면 어떨까요?"
+WORDS = "표 한 장 살 여유부터가 문제죠. 디제이는 마지막으로 언제 표를 샀어요?"
+
+
+class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        super().setUp()
+        self.config = ("radio.example.org", {GUEST: {"credit": "손님", "indexes": [0]}})
+        self.worker = Worker(self.office, clock=lambda: self.now, peers=self.config)
+        self.live = self.enterContext(closing(Journal(self.root, "live")))
+        self.stage = Stage(self.share, self.office.plan, "live", clock=lambda: self.now, monotonic=lambda: self.elapsed)
+        self.voiced = []
+        self.provider = "test"
+        self.studio = Studio(self.stage, self.live, self.library, self)
+        self.studio.begin(self.now)
+        self.addCleanup(self.studio.cut, "exit")
+        self.studio.tick()
+        self.offer = self.call(HOST, "live_radio_desk")["microphone"]
+        self.key = self.offer["ticket"]
+        self.track_id = self.offer["context"]["songs"][0]["id"]
+        self.form = {"kind": "play", "ticket": self.key, "track": self.track_id, "story": QUESTION + " {song} 들어봐요.",
+                     "listen_for": "기타 리프가 끝나는 순간을 들어보세요.", "consent": True}
+
+    async def produce(self, actor, words, *, panel=False, live=None):
+        self.assertTrue(live())
+        self.voiced.append((actor, words, panel))
+        return Recording(b"x" * 24000, 3)
+
+    def call(self, actor, tool, *, denied=False, **args):
+        payload = {"tool": tool, "arguments": args}
+        if actor:
+            payload.update(caller={"kind": "keeper", "name": actor})
+        frame = self.worker.call("lane_call" if actor else "lane_operator", payload)
+        body = frame["structuredContent"]
+        self.assertEqual(frame["isError"] if actor else body["status"] != "confirmed", denied, body)
+        return body if actor else body["result"]
+
+    def sync(self):
+        pages = list(self.worker.peers.pages(int(self.now)))
+        with self.office.db:
+            for page in pages:
+                if page["kind"].startswith("agreement_"):
+                    self.office.db.execute("UPDATE notifications SET receipt=? WHERE id=?", ("retained", page["id"]))
+        return [p for p in pages if p["kind"] == "peer"]
+
+    def submit(self):
+        self.assertEqual(self.offer["panel_offer"]["to"], GUEST)
+        ask = self.call(HOST, "live_radio_speak", **self.form, guest=GUEST, question=QUESTION)["ask"]
+        self.assertEqual(ask, self.call(HOST, "live_radio_speak", **self.form, guest=GUEST, question=QUESTION)["ask"])
+        self.assertEqual(self.sync(), [])
+        self.assertEqual(self.call(GUEST, "keeper_peer_inbox")["questions"], [])
+        return ask
+
+    async def invite_panel(self):
+        ask = self.submit()
+        self.studio.tick()
+        await asyncio.sleep(0)
+        self.studio.tick()
+        self.assertEqual(self.sync(), [])
+        self.advance(3)
+        self.studio.tick()
+        self.assertEqual(self.studio.on["kind"], "song")
+        notices = self.sync()
+        self.assertEqual([(n["host"], n["ticket"]) for n in notices], [(GUEST, ask)])
+        detail, = self.call(GUEST, "keeper_peer_inbox")["questions"]
+        self.assertEqual(detail["question"], QUESTION)
+        return ask
+
+    def answer(self, ask):
+        result = self.call(GUEST, "keeper_peer_answer", id=ask, decision="accept", words=WORDS, consent=True)
+        self.assertEqual(result["state"], "accepted")
+        self.assertIsNone(result["finished"])
+        self.assertEqual(self.sync(), [])
+        return result["agreement"]
+
+    async def prepare_panel(self):
+        ask = await self.invite_panel()
+        key = self.answer(ask)
+        self.advance(self.studio.on["until"] - self.now - 70)
+        self.studio.tick()
+        mic = self.call(HOST, "live_radio_desk")["microphone"]
+        self.assertNotIn("panel_offer", mic)
+        self.assertEqual(mic["context"]["panel_reply"]["words"], WORDS)
+        reply = dict(self.form, ticket=mic["ticket"], track=mic["context"]["songs"][0]["id"],
+                     story="전 어제 봤어요. 역시 동네에서 마지막 회차가 최고예요. {song} 들어볼까요?")
+        self.call(HOST, "live_radio_speak", **reply)
+        self.advance(55)
+        self.studio.tick()
+        await asyncio.sleep(0)
+        return ask, key
+
+    async def guest_live(self):
+        ask, key = await self.prepare_panel()
+        self.advance(15)
+        self.studio.tick()
+        public = self.studio.link.public(self.now)
+        self.assertEqual((public["host"], public["words"], public["panel"]), (GUEST, WORDS, True))
+        self.assertTrue(self.studio.link.speech(public["id"], self.now))
+        self.assertNotIn("ticket", public)
+        self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["state"], "accepted")
+        return ask, key
+
+    async def test_live_question_consent_voice_host_and_history(self):
+        ask, key = await self.guest_live()
+        self.advance(3)
+        self.studio.tick()
+        await asyncio.sleep(0)
+        self.studio.tick()
+        self.sync()
+        self.assertEqual(self.studio.link.public(self.now)["host"], HOST)
+        self.assertEqual([(s, panel) for s, line, panel in self.voiced], [(HOST, False), (GUEST, True), (HOST, False)])
+        receipt = self.call(HOST, "keeper_peer_status", id=ask)
+        self.assertEqual([r["event"] for r in receipt["history"]], ["proposed", "asked", "accepted", "performed"])
+        self.assertEqual(receipt["agreement"], key)
+        self.assertEqual([r["kind"] for r in receipt["patchbay"]], ["agreement_accepted", "agreement_performed"])
+        self.assertEqual(self.live.archive(START)["panels"][0]["status"], "finished")
+        self.assertIsNone(self.studio.panel.available(self.now, self.now))
+        self.assertNotIn("words", self.call(None, "keeper_peer_status", id=ask))
+        self.call(GUEST, "keeper_peer_withdraw", id=ask, denied=True)
+
+    async def test_answer_belongs_to_the_invitee_only_and_does_not_imply_delivery(self):
+        ask = await self.invite_panel()
+        for actor in (HOST, "fm-chief", None):
+            self.call(actor, "keeper_peer_answer", id=ask, decision="accept", words=WORDS, consent=True, denied=True)
+            self.call(actor, "keeper_peer_inbox", denied=True)
+        self.call(GUEST, "keeper_peer_answer", id=ask, decision="accept", words=WORDS, denied=True)
+        self.call(GUEST, "keeper_peer_answer", id=ask, decision="accept", words="https://secret", consent=True, denied=True)
+        self.call(GUEST, "keeper_peer_answer", id=ask, decision="decline", words=WORDS, denied=True)
+        for _ in range(2):
+            self.assertEqual(self.call(GUEST, "keeper_peer_answer", id=ask, decision="decline")["state"], "declined")
+        self.assertEqual(self.sync(), [])
+        self.assertIsNone(current_panel(self.share, self.office.plan, self.now))
+        self.call(GUEST, "keeper_peer_answer", id=ask, decision="accept", words=WORDS, consent=True, denied=True)
+        self.assertIsNone(self.worker.peers.candidate(START, self.now + 2400))
+
+    async def test_explicit_attach_and_rollback_on_invalid_question(self):
+        for guest, question in ((HOST, QUESTION), (GUEST, "다른 질문?")):
+            self.call(HOST, "live_radio_speak", **self.form, guest=guest, question=question, denied=True)
+            self.assertIsNone(self.mic.answered(self.key))
+        self.call(HOST, "live_radio_speak", **self.form)
+        args = dict(ticket=self.key, to=GUEST, question=QUESTION)
+        for actor in (None, GUEST, "fm-chief"):
+            self.call(actor, "keeper_peer_ask", **args, denied=True)
+        receipt = self.call(HOST, "keeper_peer_ask", **args)
+        self.assertEqual(self.call(HOST, "keeper_peer_ask", **args), receipt)
+        self.call(None, "keeper_peer_withdraw", id=receipt["id"], denied=True)
+        self.call(HOST, "keeper_peer_withdraw", id=receipt["id"])
+        self.assertFalse(self.sync())
+
+    async def test_panel_withdrawal_gates_playback_and_avoids_host_reporting_unheard_guest(self):
+        ask, key = await self.guest_live()
+        self.call(None, "keeper_peer_withdraw", id=ask, denied=True)
+        self.call(GUEST, "keeper_peer_withdraw", id=ask)
+        self.assertIsNone(self.studio.link.read(self.now))
+        self.studio.tick()
+        self.assertNotEqual(self.studio.on and self.studio.on["ticket"], key)
+        self.assertFalse(packet(result_path(self.share, key))["completed"])
+        self.assertEqual(self.live.archive(START)["panels"][0]["status"], "cut")
+        self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["state"], "withdrawn")
+        if self.stage.call:
+            self.assertNotIn("panel_reply", self.stage.call["context"])
+
+    async def test_late_or_different_turn_and_restart_cannot_reuse_agreement(self):
+        ask = await self.invite_panel()
+        self.answer(ask)
+        data = current_panel(self.share, self.office.plan, self.now)
+        self.assertIsNotNone(data)
+        self.worker = Worker(self.office, clock=lambda: self.now, peers=self.config)
+        publish(panel_path(self.share, START), dict(data, words="다른 답변입니다."))
+        self.assertIsNone(current_panel(self.share, self.office.plan, self.now))
+        self.sync()
+        self.assertEqual(current_panel(self.share, self.office.plan, self.now), data)
+        self.advance(900)
+        self.sync()
+        self.assertIsNone(current_panel(self.share, self.office.plan, self.now))
+        self.assertEqual(self.call(GUEST, "keeper_peer_status", id=ask)["state"], "expired")
+
+    async def test_no_panel_at_uninvited_hour_or_after_expiry(self):
+        ask = await self.invite_panel()
+        self.advance(901)
+        self.call(GUEST, "keeper_peer_answer", id=ask, decision="accept", words=WORDS, consent=True, denied=True)
+        self.assertEqual(self.call(GUEST, "keeper_peer_inbox")["questions"], [])
+        self.assertIsNone(self.worker.peers.candidate(START+SLOT, START+SLOT))
+
+    async def test_only_requested_signed_routes(self):
+        (self.root / ".masc/config").mkdir(parents=True)
+        config = self.root / "peers.toml"
+        config.write_text('outlet = "radio.example.org"\n[peers.guest]\ncredit = "손님"\nindexes = [0]\n')
+        install = runpy.run_path(str(ROOT / "scripts/install-live-radio.py"))
+        names, declaration, patch = install["prepare"](self.root, 8935, self.share, panel=config)
+        self.assertEqual(list(names), [HOST])
+        self.assertEqual([c["id"] for c in tomllib.loads(declaration)["webhooks"]], ["live-desk-radio-dj", "peer-guest", "agreements-radio-dj"])
+        self.assertEqual([c["to"] for c in tomllib.loads(patch)["cables"]], ["keeper:radio-dj.in.inbox", "keeper:guest.in.inbox", "keeper:radio-dj.in.inbox"])
+        self.assertEqual([c["wake"] for c in tomllib.loads(patch)["cables"]], ["now", "now", "carry"])

@@ -272,7 +272,10 @@ class Journal:
                        WHERE b.start=? AND b.status='finished' ORDER BY b.voiced DESC LIMIT 2""", (slot(now),))]
 
     def archive(self, start):
-        return {"votes": dict(self.db.execute("SELECT vote,count(*) FROM feedback WHERE start=? GROUP BY vote", (start,))),
+        panels = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='appearances'").fetchone()
+        return {"panels": [dict(r) for r in self.db.execute(
+                    "SELECT * FROM appearances WHERE start=? ORDER BY voiced", (start,))] if panels else [],
+                "votes": dict(self.db.execute("SELECT vote,count(*) FROM feedback WHERE start=? GROUP BY vote", (start,))),
                 "requests": [dict(r) for r in self.db.execute(
                     "SELECT at,selection,taken_by FROM choices WHERE start=? ORDER BY at", (start,))],
                 "breaks": [{**dict(r), "programme": json.loads(r["programme"])} for r in self.db.execute(

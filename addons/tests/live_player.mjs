@@ -10,7 +10,7 @@ function scenario(width=400) {
   let now=0, observe
   function element(id) {
     return elements[id] ??= {
-      addEventListener(){}, replaceChildren(){}, remove(){}, clientWidth:width,
+      addEventListener(name,fn){this[name]=fn}, replaceChildren(){}, remove(){}, clientWidth:width,
       parentElement:{ getBoundingClientRect:()=>({top:0}) },
       classList:{remove(){},toggle(){},contains:()=>false}
     }
@@ -19,7 +19,7 @@ function scenario(width=400) {
     addEventListener:(name,fn)=>{handlers[name]=fn},
     getElementById:element, createElement:()=>element(Symbol()),
     head:{append:node=>scripts.push(node)}, navigator:{onLine:true},
-    location:{origin:'https://radio.test'}, performance:{now:()=>now*1000}, innerHeight:400,
+    URL,location:{origin:'https://radio.test'}, performance:{now:()=>now*1000}, innerHeight:400,
     setInterval(){}, setTimeout(){}, clearInterval(){}, clearTimeout(){},
     IntersectionObserver:class {
       constructor(callback) { observe=callback }
@@ -267,3 +267,136 @@ test('a new song wins over stale readiness and a pending foreground offer',async
   assert.deepEqual(s.starts,[['one',5],['two',8]])
   assert.deepEqual(s.plays,[[8,false]])
 })
+
+async function failedPlayer(code=5) {
+  const s=scenario(), reports=[]
+  s.receiver.report=(_,outcome)=>reports.push(outcome)
+  s.air.song.url='https://www.youtube.com/watch?v=one'
+  await s.tick(45)
+  await s.loaded()
+  s.ready()
+  s.intersect(1)
+  const player=s.receiver.player
+  player.state=-1
+  player.events.onError({target:player,data:code})
+  return {s,player,reports}
+}
+
+test('HTML5 failure replaces one visible frame on a new clock and keeps an exact-position link',async()=>{
+  const {s,player,reports}=await failedPlayer()
+  await s.tick(46)
+  assert.equal(s.receiver.player,player)
+  await s.tick(48)
+  assert.deepEqual(s.starts,[['one',45],['one',48]])
+  assert.deepEqual(reports,[])
+  s.ready()
+  s.intersect(1)
+  const next=s.receiver.player
+  assert.notEqual(next,player)
+  next.state=-1
+  next.events.onError({target:next,data:5})
+  await s.tick(51)
+  await s.tick(54)
+  assert.equal(s.starts.length,2)
+  assert.deepEqual(reports,['unavailable'])
+  const anchor=s.element('direct')
+  assert.equal(anchor.hidden,false)
+  assert.equal(s.element('hear').hidden,true)
+  anchor.click({preventDefault(){assert.fail('a live track should have a direct link')}})
+  assert.equal(new URL(anchor.href).searchParams.get('t'),'54s')
+  const click=anchor.click
+  s.receiver.stop()
+  let stopped=false
+  click({preventDefault(){stopped=true}})
+  assert.ok(stopped)
+})
+
+test('a failed embedded player cannot replace a new song, a pause or a hidden tab',async()=>{
+  const {s,player}=await failedPlayer()
+  s.visibility(true,46)
+  await s.tick(49)
+  assert.equal(s.receiver.player,player)
+  s.air.id='2'
+  s.air.song={video:'two'}
+  s.visibility(false,51)
+  await new Promise(setImmediate)
+  player.events.onError({target:player,data:5})
+  assert.deepEqual(s.starts,[['one',45],['two',51]])
+  assert.equal(s.element('direct').hidden,true)
+  const {s:paused,player:old}=await failedPlayer()
+  old.userPause()
+  old.state=-1
+  old.events.onError({target:old,data:5})
+  await paused.tick(49)
+  assert.equal(paused.receiver.player,old)
+  assert.equal(paused.plays.length,1)
+})
+
+test('embedding restrictions and autoplay blocks never cause an automatic frame retry',async()=>{
+  for (const code of [100,101,150,153]) {
+    const {s,player,reports}=await failedPlayer(code)
+    await s.tick(50)
+    assert.equal(s.receiver.player,player)
+    assert.deepEqual(reports,['unavailable'])
+    assert.equal(s.element('direct').hidden,false)
+  }
+  const {s,player}=await failedPlayer()
+  player.cueVideoById=()=>{}
+  player.events.onAutoplayBlocked()
+  player.events.onError({target:player,data:5})
+  await s.tick(50)
+  assert.equal(s.receiver.player,player)
+  assert.equal(s.plays.length,1)
+})
+
+test('an offline or already recovered listener does not restart after a player failure',async()=>{
+  const {s,player}=await failedPlayer()
+  s.context.navigator.onLine=false
+  await s.tick(49)
+  assert.equal(s.receiver.player,player)
+  player.state=1
+  player.events.onStateChange({target:player,data:1})
+  s.context.navigator.onLine=true
+  await s.tick(51)
+  assert.equal(s.receiver.player,player)
+  assert.equal(s.element('direct').hidden,true)
+})
+
+test('an autoplay block received while hidden survives clock expiry for the same song',async()=>{
+  const {s,player}=await failedPlayer(5)
+  s.visibility(true,46)
+  player.events.onAutoplayBlocked()
+  s.visibility(false,57)
+  await new Promise(setImmediate)
+  const restored=s.receiver.player
+  restored.cueVideoById=()=>{ restored.state=5 }
+  s.ready()
+  s.intersect(1)
+  assert.deepEqual(s.plays,[[45,false]])
+  await s.tick(58)
+  assert.deepEqual(s.plays,[[45,false]])
+})
+
+for (const state of [2,5]) {
+  test(`a failed player returning in state ${state} offers manual playback immediately`,async()=>{
+    const {s,player}=await failedPlayer(5)
+    player.cueVideoById=()=>{ player.state=5 }
+    const connecting=s.element('sound').textContent
+    s.visibility(true,46)
+    assert.equal(player.getPlayerState(),2)
+    if (state===5) player.state=5
+    s.visibility(false,49)
+    await new Promise(setImmediate)
+    function manualControl() {
+      assert.notEqual(s.element('sound').textContent,connecting)
+      const button=['resume','hear'].map(s.element).find(el=>el.hidden===false && !el.disabled)
+      assert.ok(button,'the listener can start playback from the current position')
+      return button
+    }
+    manualControl()
+    for (const t of [55,61,67,73]) await s.tick(t)
+    assert.deepEqual(s.plays,[[45,false]])
+    manualControl().click()
+    assert.deepEqual(s.plays,[[45,false],[73,false]])
+  })
+}

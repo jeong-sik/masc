@@ -11,7 +11,7 @@
 
 주소를 열어 **지금 듣기**를 누릅니다. 다른 창에서 일할 때는 **항상 위 미니 플레이어**를 열고 작은 창에서 다시 **지금 듣기**를 누릅니다. 지원하지 않는 브라우저는 일반 팝업을 사용합니다. YouTube 화면을 완전히 가리면 영상이 멈출 수 있습니다. 복귀 시 유효한 방송 시각을 다시 받아 해당 지점에 맞춥니다. 직접 일시정지한 영상은 재생 버튼으로 돌아옵니다.
 
-방송국의 음성·전환곡은 현재 구간에만 재생할 수 있습니다. 외부 곡은 각 기기에서 [YouTube 공식 플레이어](https://developers.google.com/youtube/iframe_api_reference)로 엽니다. 광고, 지역 제한, 기기 설정이나 자동 재생 차단으로 지연될 수 있습니다. 소리가 없으면 플레이어 안의 재생 버튼을 누르거나 곡 링크로 현재 지점을 엽니다. 원본 음원은 방송 서버가 내려받거나 중계하지 않습니다. 배포할 때 [YouTube 개발자 정책](https://developers.google.com/youtube/terms/developer-policies)을 확인하세요.
+방송국의 음성·전환곡은 현재 구간에만 재생할 수 있습니다. 외부 곡은 각 기기에서 [YouTube 공식 플레이어](https://developers.google.com/youtube/iframe_api_reference)로 엽니다. 광고, 지역 제한, 기기 설정이나 자동 재생 차단으로 지연될 수 있습니다. YouTube HTML5 재생 오류(코드 5)로 시작하지 못한 곡은 활성 화면에서 방송 시각을 확인한 뒤 한 번 다시 연결합니다. 사용자가 멈췄거나 자동 재생이 차단되면 직접 재생합니다. 이 창에서 소리가 시작되지 않으면 **YouTube로 듣기**로 현재 지점을 엽니다. 다른 창에서 듣는 동안에도 방송 시계는 계속 진행되며, 외부 창의 재생은 직접 관리해야 합니다. 원본 음원은 방송 서버가 내려받거나 중계하지 않습니다. 배포할 때 [YouTube 개발자 정책](https://developers.google.com/youtube/terms/developer-policies)을 확인하세요.
 
 **신청곡**에서 원하는 방송을 고릅니다. 한글·영문 가수와 제목, YouTube 영상 주소로 등록곡을 찾을 수 있습니다. 외부 검색 버튼을 누르면 일반 검색어는 [Apple 음악 검색](https://performance-partners.apple.com/search-api)으로, 미등록 YouTube 주소의 영상 번호는 YouTube로 보냅니다. Apple은 검색과 곡 정보 링크에 사용합니다. 별도 Apple·Spotify 계정 재생은 제공하지 않습니다.
 

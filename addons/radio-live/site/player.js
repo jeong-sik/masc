@@ -63,12 +63,14 @@ export class Receiver {
       if (this.videoWait==='network') this.videoWait=null
     })
     $('hear').addEventListener('click',()=>this.manual())
-    $('external').addEventListener('click',event=>{
-      if (!this.valid() || this.current?.kind!=='song') { event.preventDefault(); return }
-      const url=new URL(this.current.song.url)
-      url.searchParams.set('t',Math.floor(this.elapsed())+'s')
-      $('external').href=url.href
-    })
+    for (const id of ['external','direct']) {
+      $(id).addEventListener('click',event=>{
+        if (!this.valid() || this.current?.kind!=='song') { event.preventDefault(); return }
+        const url=new URL(this.current.song.url)
+        url.searchParams.set('t',Math.floor(this.elapsed())+'s')
+        $(id).href=url.href
+      })
+    }
     this.observer=new IntersectionObserver(entries=>{
       const entry=entries.at(-1)
       if (!this.ready || entry.target!==this.player?.getIframe()) return
@@ -115,7 +117,9 @@ export class Receiver {
   }
   manual() {
     if (document.hidden) return
-    this.pausedCue=null
+    this.pausedCue=this.reconnectAt=this.blockedCue=null
+    $('hear').hidden=false
+    $('direct').hidden=true
     if (!this.valid()) { this.restart(); return }
     this.context?.resume().catch(()=>{})
     const p=this.player
@@ -146,6 +150,7 @@ export class Receiver {
     if (!this.ready || !p || !this.active(this.sequence) || this.current?.kind!=='song') return
     const state=p.getPlayerState()
     if (state===1) return
+    this.blockedCue=this.current.id
     if (state===-1 || state===2) {
       p.cueVideoById({videoId:this.current.song.video,startSeconds:this.elapsed()})
       this.firstPlay=true
@@ -192,7 +197,7 @@ export class Receiver {
   stop() {
     if (!this.running) return
     this.running=false
-    this.pausedCue=null
+    this.pausedCue=this.blockedCue=null
     this.cancel()
     this.context?.suspend().catch(()=>{})
     $('listening').hidden=true
@@ -208,6 +213,9 @@ export class Receiver {
     this.voice=this.verify=this.pausedAt=null
     this.awaitingClock=this.returning=this.firstPlay=false
     this.retryVoice=this.loadingVideo=false
+    this.reconnectAt=null
+    $('direct').hidden=true
+    $('hear').hidden=false
     this.videoWait=null
     this.retryAt=null
     this.observer.disconnect()
@@ -285,11 +293,25 @@ export class Receiver {
         ms=120
         return
       }
+      // A transient HTML5 player failure can outlive its iframe. Recreate it
+      // at most once per cue and only after a new, valid on-air response.
+      const due=same && this.reconnectAt!=null && received>=this.reconnectAt
+        && !document.hidden && air.kind==='song'
+      const reconnect=due && this.visible && navigator.onLine!==false
+        && this.pausedCue!==air.id && this.blockedCue!==air.id && this.player?.getPlayerState?.()===-1
+      if (reconnect) {
+        this.reconnectedCue=air.id
+        this.clear()
+      } else if (due) {
+        this.reconnectAt=null
+        $('sound').textContent='지금 시점부터 재생할 수 있습니다.'
+        this.hint('재생을 누르거나 YouTube에서 열어 주세요. 다음 멘트는 자동으로 이어집니다.')
+      }
       this.end=received+(air.until-air.now)-(received-sent)/2
       this.length=air.until-air.started
       this.renew(deadline)
       this.current=air
-      if (!same) {
+      if (!same || reconnect) {
         this.progress=setInterval(()=>this.meter(),250)
         this.meter()
         $('words').textContent=air.words
@@ -412,7 +434,7 @@ export class Receiver {
   }
   offer() {
     if (this.awaitingClock || !this.ready || !this.visible || !this.active(this.sequence)) return
-    if (this.current.kind!=='song' || this.current.id===this.pausedCue) return
+    if (this.current.kind!=='song' || this.current.id===this.pausedCue || this.current.id===this.blockedCue) return
     if (this.returning) {
       this.returning=false
       if (videoId(this.player)===this.current.song.video) {
@@ -443,7 +465,7 @@ export class Receiver {
     }
     this.history()
     $('cue').textContent=song.artist+' · '+song.title
-    $('external').href=song.url
+    $('external').href=$('direct').href=song.url
     $('external').hidden=false
     const box=$('video')
     $('art').hidden=true
@@ -463,7 +485,7 @@ export class Receiver {
     $('sound').textContent='YouTube 연결 중'
     $('hear').disabled=true
     this.pin()
-    this.armed=this.pausedCue!==air.id
+    this.armed=this.pausedCue!==air.id && this.blockedCue!==air.id
     if (this.armed) this.watchStart()
     try {
       const YT=await youtube()
@@ -481,6 +503,7 @@ export class Receiver {
             $('hear').disabled=false
             $('sound').textContent='소리가 안 들리세요?'
             if (this.pausedCue===air.id) this.hint('재생을 멈췄습니다. 방송은 계속 진행됩니다.')
+            else if (this.blockedCue===air.id) this.hint('지금 시점부터 재생하려면 재생을 눌러 주세요.')
             const frame=e.target.getIframe()
             frame.title=song.artist+' · '+song.title+' · YouTube'
             this.observer.observe(frame)
@@ -488,9 +511,19 @@ export class Receiver {
             this.pin()
           },
           onAutoplayBlocked:()=>{
-            if (this.active(n)) {
-              clearTimeout(this.guard)
-              this.readyToPlay()
+            // The browser can notify us after the tab has gone into the background.
+            if (n!==this.sequence || this.current?.id!==air.id) return
+            this.blockedCue=air.id
+            this.armed=this.returning=false
+            this.reconnectAt=null
+            clearTimeout(this.guard)
+            $('direct').hidden=true
+            $('hear').hidden=false
+            if (this.active(n)) this.readyToPlay()
+            else {
+              $('soundBar').hidden=false
+              $('sound').textContent='재생을 눌러 주세요.'
+              this.hint('화면으로 돌아오면 지금 시점부터 재생할 수 있습니다.')
             }
           },
           onStateChange:e=>{
@@ -504,7 +537,9 @@ export class Receiver {
             this.verify=null
             if (e.data===YT.PlayerState.PLAYING) {
               if (!this.visible) { e.target.pauseVideo(); return }
-              this.pausedCue=null
+              this.pausedCue=this.reconnectAt=this.blockedCue=null
+              $('direct').hidden=true
+              $('hear').hidden=false
               this.armed=this.returning=false
               clearTimeout(this.guard)
               const pausedAt=this.firstPlay ? playbackTime(e.target) : this.pausedAt
@@ -513,7 +548,11 @@ export class Receiver {
               this.verify=()=>this.confirm(n,e.target)
               this.confirm(n,e.target,pausedAt)
             } else if (e.data===YT.PlayerState.PAUSED) {
+              this.reconnectAt=null
               clearTimeout(this.guard)
+              $('sound').textContent='재생이 멈췄습니다.'
+              $('direct').hidden=true
+              $('hear').hidden=false
               if (this.visible && !this.awaitingClock && !this.returning) this.pausedCue=air.id
               this.pausedAt=videoId(e.target)===song.video ? playbackTime(e.target) : null
               this.hint('재생을 멈췄습니다. 방송은 계속 진행됩니다.')
@@ -523,16 +562,26 @@ export class Receiver {
             }
           },
           onError:e=>{
-            if (!this.active(n)) return
+            if (!this.active(n) || this.player!==e.target || this.pausedCue===air.id) return
             clearTimeout(this.guard)
+            this.armed=this.returning=false
             this.verify=this.pausedAt=null
-            if (videoId(e.target)!==song.video) {
-              this.hint('공식 플레이어에서 방송곡을 확인할 수 없습니다.')
+            $('soundBar').hidden=false
+            $('hear').hidden=true
+            $('direct').hidden=false
+            const sameVideo=videoId(e.target)===song.video
+            if (sameVideo && e.data===5 && this.reconnectedCue!==air.id && this.visible
+                && this.blockedCue!==air.id
+                && e.target.getPlayerState()===-1) {
+              this.reconnectAt??=seconds()+2
+              $('sound').textContent='현재 방송에 다시 연결하고 있습니다.'
+              tell('재생 오류가 있어 한 번 더 연결합니다. 다음 멘트는 자동으로 이어집니다.')
               return
             }
-            $('sound').textContent='여기에서는 재생할 수 없는 곡입니다.'
+            this.reconnectAt=null
+            $('sound').textContent='이 창에서 재생하지 못했습니다.'
             this.hint('YouTube에서 지금 시점부터 열 수 있습니다. 다음 DJ 멘트는 자동으로 이어집니다.')
-            this.report(n,'unavailable')
+            if (sameVideo) this.report(n,'unavailable')
           }
         }
       })

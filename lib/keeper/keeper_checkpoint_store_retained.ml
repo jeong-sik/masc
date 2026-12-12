@@ -43,14 +43,23 @@ let load_retained_exact_snapshot ~session_dir ~reference =
   | Ok result -> result
   | Error detail -> Error (Source_unavailable (Ref_lock_failed detail))
 
-type retained_snapshot =
-  | Retained_current of exact_checkpoint_snapshot
+type 'current retained =
+  | Retained_current of 'current
   | Retained_superseded of
       { reference : Keeper_checkpoint_ref.t
       ; expected_version : int
       ; got_version : int
       ; pending_input : Agent_core.Agent_input_request.pending option
       }
+
+type retained_snapshot = exact_checkpoint_snapshot retained
+
+type retained_head =
+  { retained_reference : Keeper_checkpoint_ref.t
+  ; retained_messages : int
+  ; retained_chain : Objects.chain
+  ; retained_pending_input : Agent_core.Agent_input_request.pending option
+  }
 
 let decode_superseded_retained_bytes
     ~(reference : Keeper_checkpoint_ref.t)
@@ -149,7 +158,7 @@ let decode_superseded_retained_bytes
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       parse_error "superseded retained checkpoint must be a JSON object")
 
-let read_retained_snapshot_locked ~session_dir ~reference =
+let read_retained_bytes_locked ~session_dir ~reference =
   match
     Fs_compat.load_owned_regular_file
       ~ownership_root:(Filename.dirname session_dir)
@@ -161,7 +170,12 @@ let read_retained_snapshot_locked ~session_dir ~reference =
          (Ref_read_failed
             (Store_error (Fs_compat.owned_regular_file_read_error_to_string error))))
   | Ok None -> Error (Source_unavailable Ref_not_found)
-  | Ok (Some bytes) ->
+  | Ok (Some bytes) -> Ok bytes
+
+let read_retained_snapshot_locked ~session_dir ~reference =
+  match read_retained_bytes_locked ~session_dir ~reference with
+  | Error _ as error -> error
+  | Ok bytes ->
     (match
        exact_snapshot_of_head_bytes
          ~session_dir
@@ -192,6 +206,68 @@ let load_retained_snapshot ~session_dir ~reference =
   match
     with_session_lock ~session_dir (fun session_dir ->
       read_retained_snapshot_locked ~session_dir ~reference)
+  with
+  | Ok result -> result
+  | Error detail -> Error (Source_unavailable (Ref_lock_failed detail))
+
+let pending_input_of_head (head : Objects.head) =
+  match head.header_json with
+  | `Assoc fields ->
+    (match List.assoc_opt "pending_input" fields with
+     | None | Some `Null -> Ok None
+     | Some value -> Agent_core.Agent_input_request.pending_of_json value |> Result.map Option.some)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error "the head's header is not an object"
+
+(* The head alone names the reference, the pending input and the chain over
+   its messages; none of the objects it names is read. *)
+let retained_head_of_bytes ~(reference : Keeper_checkpoint_ref.t) bytes =
+  match
+    offload_checkpoint_cpu (fun () ->
+      Objects.head_of_string bytes
+      |> Result.map (fun head -> head, Objects.head_content_digest head, Objects.head_chain head))
+  with
+  | Error error ->
+    (match classify_objects_error error with
+     | Superseded_version { expected; got } -> decode_superseded_retained_bytes ~reference ~expected ~got bytes
+     | ( Not_found
+       | Newer_version _
+       | Parse_error _
+       | Store_error _
+       | Io_error _
+       | Read_failed _
+       | Agent_core_error _
+       | Objects_invalid _ ) as error -> Error (Source_unavailable (Ref_read_failed error)))
+  | Ok (head, content, (messages, chain)) ->
+    (match Keeper_id.Trace_id.of_string head.header.session_id with
+     | Error reason -> Error (Source_unavailable (Ref_identity_invalid (Session_id_invalid reason)))
+     | Ok trace_id when not (Keeper_id.Trace_id.equal trace_id reference.trace_id) ->
+       Error (Source_unavailable (Ref_session_mismatch { expected = reference.trace_id; actual = trace_id }))
+     | Ok trace_id ->
+       (match
+          Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:head.header.turn_count
+            ~sha256:(content :> string)
+        with
+        | Error error -> Error (Source_unavailable (Ref_identity_invalid (Ref_create_failed error)))
+        | Ok actual when not (Keeper_checkpoint_ref.equal reference actual) -> Error (Source_changed actual)
+        | Ok actual ->
+          (match pending_input_of_head head with
+           | Error detail -> Error (Source_unavailable (Ref_read_failed (Parse_error detail)))
+           | Ok pending_input ->
+             Ok
+               (Retained_current
+                  { retained_reference = actual
+                  ; retained_messages = messages
+                  ; retained_chain = chain
+                  ; retained_pending_input = pending_input
+                  }))))
+
+let load_retained_head ~session_dir ~reference =
+  match
+    with_session_lock ~session_dir (fun session_dir ->
+      match read_retained_bytes_locked ~session_dir ~reference with
+      | Error _ as error -> error
+      | Ok bytes -> retained_head_of_bytes ~reference bytes)
   with
   | Ok result -> result
   | Error detail -> Error (Source_unavailable (Ref_lock_failed detail))

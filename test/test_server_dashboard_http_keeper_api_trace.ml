@@ -1335,7 +1335,7 @@ let with_input_wait_inventory ?(install_owner=true) ?(prior_unavailable=false) f
   let publish checkpoint =
     let result=Keeper_owner_registry.run_autonomous_turn ~base_path:dir ~keeper_name (fun () ->
       let producer=Keeper_input_checkpoint_producer.prepare ~base_path:dir ~keeper_name ~session_dir
-        ~trace_id:meta.runtime.trace_id ~source:!current
+        ~trace_id:meta.runtime.trace_id ~source:(Option.map (fun checkpoint -> Keeper_turn_history.Full checkpoint) !current)
         |> Result.map_error Keeper_input_checkpoint_producer.error_to_string |> ok in
       ignore (Keeper_input_checkpoint_producer.publish_autonomous producer (Keeper_turn_history.Full checkpoint)
         |> Result.map_error Keeper_input_checkpoint_producer.error_to_string |> ok)) in

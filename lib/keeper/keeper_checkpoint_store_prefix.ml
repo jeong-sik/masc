@@ -1,0 +1,53 @@
+module Objects = Agent_core.Checkpoint_objects
+open Keeper_checkpoint_store_history_files
+open Keeper_checkpoint_store_decode
+open Keeper_checkpoint_store_proofs
+open Keeper_checkpoint_store_load
+open Keeper_checkpoint_store_session
+open Keeper_checkpoint_store_ref_errors
+
+type prefix_error =
+  | Prefix_not_proven
+  | Prefix_unreadable of checkpoint_ref_load_error
+
+let prefix_error_to_string = function
+  | Prefix_not_proven -> "the tail does not begin with the messages its read proved"
+  | Prefix_unreadable error -> checkpoint_ref_load_error_to_string error
+
+let same_chain (left : Objects.chain) (right : Objects.chain) = String.equal (left :> string) (right :> string)
+
+(* Whether the proven head's stored bytes give [chain] at [messages]. Objects
+   are read under the session lock, as a load reads them. *)
+let stored_chain_is ~session_dir proof ~messages ~chain =
+  match
+    with_session_lock ~session_dir (fun session_dir ->
+      offload_checkpoint_cpu (fun () ->
+        Objects.chain_at ~read_object:(Keeper_checkpoint_object_store.read ~session_dir) proof messages))
+  with
+  | Error detail -> Error (Prefix_unreadable (Ref_lock_failed detail))
+  | Ok (Ok stored) -> Ok (same_chain stored chain)
+  | Ok (Error (Objects.Position_outside _)) -> Ok false
+  | Ok (Error (Objects.Chain_unreadable error)) ->
+    Error (Prefix_unreadable (Ref_read_failed (classify_objects_error error)))
+
+let value_shows_prefix ~session_dir (checkpoint : Agent_core.Checkpoint.t) ~messages ~chain =
+  if messages > List.length checkpoint.messages
+  then Ok false
+  else
+    match
+      find_turn_proof
+        ~canonical_path:(agent_core_checkpoint_path ~session_dir ~session_id:checkpoint.session_id)
+    with
+    | Some proof
+      when (Objects.proof_base proof).Objects.base_messages = 0
+           && Objects.covers proof checkpoint
+           && messages <= Objects.proof_message_count proof ->
+      stored_chain_is ~session_dir proof ~messages ~chain
+    | Some _ | None -> Ok false
+
+let tail_shows_prefix ~session_dir (tail : tail) ~messages ~chain =
+  if not (Objects.covers tail.proof tail.checkpoint)
+  then Error Prefix_not_proven
+  else if messages > Objects.proof_message_count tail.proof
+  then Ok false
+  else stored_chain_is ~session_dir tail.proof ~messages ~chain

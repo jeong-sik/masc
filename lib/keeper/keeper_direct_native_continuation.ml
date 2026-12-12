@@ -408,7 +408,7 @@ let prepare ~binding ~runtime_id ~config ~agent_core_checkpoint ~input ~agent_re
   let* input_producer = Keeper_input_checkpoint_producer.prepare
       ~base_path:binding.base_path ~keeper_name:binding.keeper_name ~session_dir:binding.session_dir
       ~trace_id:input_trace
-      ~source:input_source
+      ~source:(Option.map (fun checkpoint -> Keeper_turn_history.Full checkpoint) input_source)
     |> Result.map_error Keeper_input_checkpoint_producer.error_to_string in
   let input_producer = ref input_producer in
   let* dispatch, input = match resumed with

@@ -375,7 +375,7 @@ let test_retired_input_history_cut () =
           | Keeper_native_call.Active call -> call
           | No_native_call | Terminal_unacknowledged _ -> fail "publication requires Active call" in
         let producer=Keeper_input_checkpoint_producer.prepare ~base_path:root ~keeper_name
-            ~session_dir ~trace_id:meta.runtime.trace_id ~source:(Some checkpoint)
+            ~session_dir ~trace_id:meta.runtime.trace_id ~source:(Some (Masc.Keeper_turn_history.Full checkpoint))
           |> require "input producer" in
         Keeper_input_checkpoint_producer.publish_direct producer ~operation_id
           ~execution_digest:operation.execution_digest ~call_id:call.call_id ~observed:call.checkpoint checkpoint

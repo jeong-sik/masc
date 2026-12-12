@@ -65,7 +65,7 @@ let run_input config meta checkpoint session =
   match Registry.run_autonomous_turn ~base_path:config.Workspace.base_path ~keeper_name:"imp" (fun () ->
     let producer = Keeper_input_checkpoint_producer.prepare ~base_path:config.base_path ~keeper_name:"imp"
       ~session_dir:session.Keeper_types.session_dir ~trace_id:meta.Keeper_meta_contract.runtime.trace_id
-      ~source:(Some checkpoint) |> ok Keeper_input_checkpoint_producer.error_to_string in
+      ~source:(Some (Keeper_turn_history.Full checkpoint)) |> ok Keeper_input_checkpoint_producer.error_to_string in
     ignore (Keeper_input_checkpoint_producer.publish_autonomous producer (Keeper_turn_history.Full checkpoint)
       |> ok Keeper_input_checkpoint_producer.error_to_string)) |> registered with
   | `Ran () -> () | `Busy _ | `Interrupted -> fail "created trace could not enter the actual input producer"

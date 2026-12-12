@@ -515,6 +515,99 @@ let test_a_tail_off_its_read_or_its_base_is_refused () =
     | Store.Not_installed { cause; _ } -> failf "the retain: %s" (Store.checkpoint_cas_error_to_string cause)
     | Store.Installed _ -> fail "a tail whose base is gone was retained")
 
+(* The Keeper's first [count] messages, [change]d, retained whole as an
+   input wait retains the checkpoint it publishes, and the retained head as
+   the head alone names it. *)
+let retained_head ?(change = Fun.id) ~session_dir count =
+  let value =
+    checkpoint ~turn_count:((count + 1) / 2)
+      (change (List.filteri (fun index (_ : Agent_core.Types.message) -> index < count) keeper_turns))
+  in
+  let reference =
+    match Keeper_turn_history.exact_snapshot ~expected_session_id:(expected_session_id ()) (Keeper_turn_history.Full value) with
+    | Error error -> failf "the snapshot of %d messages: %s" count (Keeper_turn_history.snapshot_error_to_string error)
+    | Ok snapshot ->
+      (match Store.require_confirmed_installation (Keeper_turn_history.retain ~session_dir snapshot) with
+       | Ok reference -> reference
+       | Error (_ : Store.checkpoint_installation) -> failf "the retain of %d messages was not confirmed" count)
+  in
+  match Store.load_retained_head ~session_dir ~reference with
+  | Ok (Store.Retained_current head) ->
+    check bool "the head names the retained reference" true
+      (Keeper_checkpoint_ref.equal reference head.retained_reference);
+    check int "the head counts the retained messages" count head.retained_messages;
+    (match Objects.plan_save (Objects.create_memo ()) Objects.Turn_continues value with
+     | Ok plan ->
+       let (_ : int), chain = Objects.head_chain plan.Objects.head in
+       check string "the head's chain is over the retained messages" (chain :> string) (head.retained_chain :> string)
+     | Error error -> fail (Agent_core.Error.to_string error));
+    check bool "the head names no pending input" true (Option.is_none head.retained_pending_input);
+    head
+  | Ok (Store.Retained_superseded _) -> fail "a current retained head read as superseded"
+  | Error error -> failf "the retained head: %s" (Store.checkpoint_cas_error_to_string error)
+
+let shows label ~session_dir history (head : Store.retained_head) =
+  match
+    Keeper_turn_history.shows_prefix ~session_dir history ~messages:head.retained_messages
+      ~chain:head.retained_chain
+  with
+  | Ok shown -> shown
+  | Error error -> failf "%s: %s" label (Store.prefix_error_to_string error)
+
+(* The stored chain over a turn's first messages shows that it continues a
+   retained head: for the whole history its turn read, and for a tail whose
+   base is before, at or after the retained messages' end, inside a closed
+   turn too. It does not show a retained head whose second message differs,
+   one longer than the history, or a whole history with no kept proof; a
+   tail off its read is not proven. *)
+let test_a_turn_continues_a_retained_head_by_its_chain () =
+  with_session (fun session_dir ->
+    save_turns ~session_dir 5;
+    let at_boundary = retained_head ~session_dir 6 in
+    let inside_a_turn = retained_head ~session_dir 5 in
+    let longer = retained_head ~session_dir 12 in
+    let differing =
+      retained_head ~session_dir 6 ~change:(function
+        | first :: (_ : Agent_core.Types.message) :: rest ->
+          first :: message Agent_core.Types.Assistant "changed" :: rest
+        | messages -> messages)
+    in
+    let whole =
+      match Store.load_agent_core_for_save ~keeper_name:keeper ~session_dir ~session_id with
+      | Ok whole -> Keeper_turn_history.Full whole
+      | Error error -> failf "the whole load: %s" (Store.checkpoint_load_error_to_string error)
+    in
+    check bool "the whole history at a turn's end" true (shows "whole" ~session_dir whole at_boundary);
+    check bool "the whole history inside a turn" true (shows "whole" ~session_dir whole inside_a_turn);
+    check bool "the whole history is shorter than the head" false (shows "whole" ~session_dir whole longer);
+    check bool "a head whose second message differs" false (shows "whole" ~session_dir whole differing);
+    Store.forget_turn_proofs ~session_root:(Filename.dirname session_dir) ~keeper_name:keeper;
+    check bool "the whole history with no kept proof" false (shows "unproven" ~session_dir whole at_boundary);
+    List.iter
+      (fun from ->
+         let tail = Keeper_turn_history.Tail (load_tail ~session_dir ~from) in
+         check bool (Printf.sprintf "a tail from %d at a turn's end" from) true
+           (shows "tail" ~session_dir tail at_boundary);
+         check bool (Printf.sprintf "a tail from %d inside a turn" from) true
+           (shows "tail" ~session_dir tail inside_a_turn);
+         check bool (Printf.sprintf "a tail from %d is shorter than the head" from) false
+           (shows "tail" ~session_dir tail longer);
+         check bool (Printf.sprintf "a tail from %d under a differing head" from) false
+           (shows "tail" ~session_dir tail differing))
+      [ 2; 4; 6; 8 ];
+    let tail = load_tail ~session_dir ~from:4 in
+    let off_its_read =
+      Keeper_turn_history.Tail
+        (Store.tail_with_checkpoint tail { tail.checkpoint with messages = List.tl tail.checkpoint.messages })
+    in
+    match
+      Keeper_turn_history.shows_prefix ~session_dir off_its_read ~messages:at_boundary.retained_messages
+        ~chain:at_boundary.retained_chain
+    with
+    | Error Store.Prefix_not_proven -> ()
+    | Error error -> failf "the tail off its read: %s" (Store.prefix_error_to_string error)
+    | Ok (_ : bool) -> fail "a tail off its read was judged")
+
 let test_model_retry_checks_canonical_tool_boundary () =
   with_session (fun session_dir ->
     let module Checkpoints = Keeper_turn_checkpoint in
@@ -606,6 +699,9 @@ let () =
             test_a_tail_off_its_read_or_its_base_is_refused
         ; test_case "a tail saved as its recovery copy is named by its save" `Quick
             test_a_tail_saved_as_its_recovery_copy_is_named_by_its_save ] )
+    ; ( "continuing a retained head"
+      , [ test_case "a turn continues a retained head by its chain" `Quick
+            test_a_turn_continues_a_retained_head_by_its_chain ] )
     ; ( "saving a tail"
       , [ test_case "a tail saved onto its head keeps the messages before it" `Quick
             test_a_tail_saved_onto_its_head_keeps_the_messages_before_it

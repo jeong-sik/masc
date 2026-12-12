@@ -20,6 +20,11 @@ let as_saved t stored written =
   | Full _ -> Full stored
   | Tail tail -> Tail (Keeper_checkpoint_store.tail_as_saved tail stored written)
 
+let shows_prefix ~session_dir t ~messages ~chain =
+  match t with
+  | Full checkpoint -> Keeper_checkpoint_store.value_shows_prefix ~session_dir checkpoint ~messages ~chain
+  | Tail tail -> Keeper_checkpoint_store.tail_shows_prefix ~session_dir tail ~messages ~chain
+
 let save ~keeper_name ~session_dir ~history_retained ~boundary = function
   | Full checkpoint ->
     Keeper_checkpoint_store.save_agent_core_for_keeper ~keeper_name ~session_dir

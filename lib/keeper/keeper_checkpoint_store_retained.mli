@@ -24,8 +24,8 @@ val load_retained_exact_snapshot :
    checkpoint_cas_error)
   result
 
-type retained_snapshot =
-  | Retained_current of exact_checkpoint_snapshot
+type 'current retained =
+  | Retained_current of 'current
   | Retained_superseded of
       { reference : Keeper_checkpoint_ref.t
       ; expected_version : int
@@ -33,12 +33,32 @@ type retained_snapshot =
       ; pending_input : Agent_core.Agent_input_request.pending option
       }
 
+type retained_snapshot = exact_checkpoint_snapshot retained
+
+(** A retained head as the head alone names it: its reference, the number of
+    messages it holds, the chain over them
+    ({!Agent_core.Checkpoint_objects.head_chain}) and its pending input. *)
+type retained_head =
+  { retained_reference : Keeper_checkpoint_ref.t
+  ; retained_messages : int
+  ; retained_chain : Agent_core.Checkpoint_objects.chain
+  ; retained_pending_input : Agent_core.Agent_input_request.pending option
+  }
+
 val load_retained_snapshot :
   session_dir:string ->
   reference:Keeper_checkpoint_ref.t ->
   (retained_snapshot,
    checkpoint_cas_error)
   result
+
+(** {!load_retained_snapshot} without reading the objects the head names: the
+    reference, message count, chain and pending input come from the head.
+    It does not prove the objects are stored or decode; a reader that needs
+    the messages loads the snapshot. *)
+val load_retained_head :
+  session_dir:string -> reference:Keeper_checkpoint_ref.t ->
+  (retained_head retained, checkpoint_cas_error) result
 
 val find_exact_snapshot_for_retention :
   session_dir:string ->

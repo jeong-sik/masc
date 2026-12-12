@@ -32,6 +32,18 @@ val with_checkpoint : t -> Agent_core.Checkpoint.t -> t
 val as_saved :
   t -> Agent_core.Checkpoint.t -> Agent_core.Checkpoint_objects.proof -> t
 
+(** Whether the stored chain shows that the whole history's first
+    [messages] messages are the ones whose chain is [chain]
+    ({!Keeper_checkpoint_store.value_shows_prefix},
+    {!Keeper_checkpoint_store.tail_shows_prefix}). Nothing is decoded;
+    [false] does not say the history differs. *)
+val shows_prefix :
+  session_dir:string ->
+  t ->
+  messages:int ->
+  chain:Agent_core.Checkpoint_objects.chain ->
+  (bool, Keeper_checkpoint_store.prefix_error) result
+
 (** Save the history in one locked transaction: [Full] with
     {!Keeper_checkpoint_store.save_agent_core_for_keeper}, [Tail] with
     {!Keeper_checkpoint_store.save_agent_core_tail_for_keeper}, which keeps

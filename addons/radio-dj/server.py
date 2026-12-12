@@ -19,7 +19,7 @@ if not (HERE / "protocol.py").is_file():
 from protocol import (INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, decode_json, encode_output,
                       object_value, reply_id, stable_id, validate_json)
 from listener import Listener
-from audience import Delivery
+from audience import Delivery, MailUnavailable
 from inputs import Refusal, fields, text
 from media import provider_track
 from radio import Catalog, MacPlayer, Radio, Receipts, Soloist, panel_voices, speech_voice
@@ -212,6 +212,8 @@ class Worker:
             return tool_result({"status": "confirmed", "result": result} if operator else result)
         except Refusal as error:
             return refuse(error.code, str(error))
+        except MailUnavailable:
+            return refuse("mail_unavailable", "Could not save listener mail")
         except InvalidInput as error:
             return refuse("invalid_request", str(error))
         except sqlite3.Error:
@@ -308,7 +310,8 @@ def main(player_factory=MacPlayer):
     player = player_factory(voice, panel)
     listener = Listener(options.listener_port, options.apple_music_token_file)
     soloist = Soloist(options.spotify_soloist_dir) if options.spotify_soloist_dir is not None else None
-    worker = Worker(Radio(catalog, player, Receipts(options.state_dir), listener, soloist, panel), options.keeper,
+    worker = Worker(Radio(catalog, player, Receipts(options.state_dir), listener, soloist, panel,
+                          keeper=options.keeper), options.keeper,
                     patchbay=options.patchbay)
     asyncio.run(serve(worker, options.max_reply_bytes))
 

@@ -105,6 +105,8 @@ Keeper 채팅에서 **마이크**를 누르고 브라우저의 마이크 권한�
 
 `radio_inbox`에 `request_id`와 `message_id`를 함께 넣으면 답변 하나의 상태를 다시 볼 수 있습니다. `pending`은 접수, `answered`는 화면 답변, `queued`는 낭독 대기, `spoken`은 낭독 완료입니다. 중단으로 재생 여부를 확인할 수 없으면 `unconfirmed`가 남고, 재시작해도 자동으로 다시 읽지 않습니다. 원문과 답변은 공개 재생 관측에 싣지 않습니다.
 
+DJ를 교체해도 이전 DJ의 사연과 답변은 새 Keeper에게 전달되지 않습니다. 사연 저장에 실패하면 해당 메시지 ID로 다시 확인하세요. 방송 기록을 읽을 수 없더라도 현재 방송의 정확한 `request_id`로 정지를 요청할 수 있습니다. 이때 `stop_requested`는 정지를 요청한 상태이며 종료 확인은 별도입니다.
+
 ### 패널 초대
 
 ElevenLabs를 설정한 뒤, 패널로 부를 Keeper와 해당 Voice ID를 TOML 파일에 지정합니다. 설치 스크립트에 `--panel-voices "$voices_file"`을 추가하고 준비된 선언을 적용합니다.

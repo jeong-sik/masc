@@ -392,11 +392,12 @@ class Playback:
 
 
 class Radio:
-    def __init__(self, catalog, player, receipts, listener: Listener, soloist: Soloist | None = None, panel=()):
+    def __init__(self, catalog, player, receipts, listener: Listener, soloist: Soloist | None = None, panel=(),
+                 *, keeper):
         self.catalog = catalog
         self.player = player
         self.receipts = receipts
-        self.mail = Mailbox(receipts.db)
+        self.mail = Mailbox(receipts.db, keeper)
         self.listener = listener
         self.soloist = soloist
         self.panel = frozenset(panel)
@@ -664,8 +665,19 @@ class Radio:
                 control = Control.SKIP
             case _:
                 raise InvalidInput("command must be stop or skip")
-        status = self.status(request)
         active = self.active
+        if active is not None and active.request_id == request and control is Control.STOP:
+            # The live process belongs to this request even if its ledger is
+            # unreadable. A stop request does not prove that the player exited.
+            active.apply(Control.STOP)
+            self.listener.request_stop()
+            try:
+                return self.status(request)
+            except (Refusal, sqlite3.Error):
+                self.receipts_unavailable = True
+                return {"request_id": request, "phase": "stop_requested", "pending_control": Control.STOP,
+                        "error": "receipt_unavailable"}
+        status = self.status(request)
         if active is None or active.request_id != request:
             if control is Control.STOP and status["phase"] == Phase.PREPARING_PANEL:
                 self.receipts.cancel_panel(request)

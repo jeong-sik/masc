@@ -1,5 +1,6 @@
 """Personal listener mail. The player, not the browser, owns air time."""
 
+from contextlib import contextmanager
 from enum import StrEnum
 import sqlite3
 
@@ -17,22 +18,38 @@ class Delivery(StrEnum):
     ON_AIR = "on_air"
 
 
+class MailUnavailable(Exception):
+    pass
+
+
 class Mailbox:
-    def __init__(self, db: sqlite3.Connection):
+    def __init__(self, db: sqlite3.Connection, keeper: str):
         self.db = db
+        self.keeper = keeper
         db.execute("""
             CREATE TABLE IF NOT EXISTS listener_mail (
-                seq INTEGER PRIMARY KEY, request_id TEXT NOT NULL, message_id TEXT NOT NULL,
+                seq INTEGER PRIMARY KEY, keeper TEXT NOT NULL, request_id TEXT NOT NULL, message_id TEXT NOT NULL,
                 kind TEXT NOT NULL, body TEXT NOT NULL, answer TEXT, delivery TEXT,
                 spoken INTEGER NOT NULL DEFAULT 0, UNIQUE(request_id, message_id)
             )
         """)
-        db.execute("CREATE INDEX IF NOT EXISTS mail_queue ON listener_mail(seq) WHERE answer IS NULL")
+        db.execute("CREATE INDEX IF NOT EXISTS mail_queue ON listener_mail(keeper, seq) WHERE answer IS NULL")
+
+    @contextmanager
+    def writing(self):
+        # Keep playback controls available after a failed, rolled back mail write.
+        # BEGIN and COMMIT failures still require the normal receipt recovery.
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+            except sqlite3.Error as error:
+                raise MailUnavailable from error
 
     def find(self, request_id, message_id):
         return self.db.execute("""
-            SELECT * FROM listener_mail WHERE request_id = ? AND message_id = ?
-        """, (request_id, message_id)).fetchone()
+            SELECT * FROM listener_mail WHERE keeper = ? AND request_id = ? AND message_id = ?
+        """, (self.keeper, request_id, message_id)).fetchone()
 
     def submit(self, request_id, args, *, live):
         fields(args, ("message_id", "kind", "text"))
@@ -50,8 +67,9 @@ class Mailbox:
             return prior
         if not live:
             raise Refusal("show_not_live", "Send new messages only during this episode")
-        self.db.execute("INSERT INTO listener_mail(request_id, message_id, kind, body) VALUES (?, ?, ?, ?)",
-                        (request_id, message_id, kind, body))
+        with self.writing():
+            self.db.execute("INSERT INTO listener_mail(keeper, request_id, message_id, kind, body) VALUES (?, ?, ?, ?, ?)",
+                            (self.keeper, request_id, message_id, kind, body))
         return self.find(request_id, message_id)
 
     def read(self, args):
@@ -62,9 +80,10 @@ class Mailbox:
                              text(args["message_id"], "message_id", 128))
         if "request_id" in args:
             return self.db.execute("""
-                SELECT * FROM listener_mail WHERE answer IS NULL AND request_id = ? ORDER BY seq LIMIT 1
-            """, (text(args["request_id"], "request_id", 128),)).fetchone()
-        return self.db.execute("SELECT * FROM listener_mail WHERE answer IS NULL ORDER BY seq LIMIT 1").fetchone()
+                SELECT * FROM listener_mail WHERE keeper = ? AND answer IS NULL AND request_id = ? ORDER BY seq LIMIT 1
+            """, (self.keeper, text(args["request_id"], "request_id", 128))).fetchone()
+        return self.db.execute("SELECT * FROM listener_mail WHERE keeper = ? AND answer IS NULL ORDER BY seq LIMIT 1",
+                               (self.keeper,)).fetchone()
 
     def answer(self, args, *, schedule):
         fields(args, ("request_id", "message_id", "answer", "delivery"))
@@ -85,8 +104,7 @@ class Mailbox:
         # Reserve air time and save the response together. The caller runs on
         # the playback loop and publishes the new segment only after commit.
         insert = schedule(request) if delivery is Delivery.ON_AIR else None
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
+        with self.writing():
             self.db.execute("UPDATE listener_mail SET answer = ?, delivery = ? WHERE seq = ?",
                             (answer, delivery, prior["seq"]))
             if insert is not None:

@@ -114,9 +114,9 @@ released_on = 2026-12-11
         self.addCleanup(self.close)
         self.launch()
 
-    def launch(self, extra=(), *, wrapper=WRAPPER):
+    def launch(self, extra=(), *, wrapper=WRAPPER, keeper=KEEPER):
         self.worker = subprocess.Popen(
-            [sys.executable, "-B", "-c", wrapper, str(PACKAGE), str(self.log), "--keeper", KEEPER,
+            [sys.executable, "-B", "-c", wrapper, str(PACKAGE), str(self.log), "--keeper", keeper,
              "--state-dir", str(self.root), "--catalog", str(self.catalog),
              "--max-reply-bytes", "65536", *extra],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
@@ -244,6 +244,11 @@ released_on = 2026-12-11
         reply = {**key, "answer": "Thanks", "delivery": "on_air"}
         self.call("radio_reply", reply)
         self.close()
+        self.launch(keeper="other")
+        self.assertIsNone(self.call("radio_inbox", keeper="other")["item"])
+        self.assertIsNone(self.call("radio_inbox", key, keeper="other")["item"])
+        self.call("radio_reply", reply, keeper="other", error="message_not_found")
+        self.close()
         self.launch()
         self.assertEqual(self.call("radio_inbox", key)["item"]["state"], "unconfirmed")
         self.assertEqual(self.call("radio_inbox")["item"]["message_id"], "pending")
@@ -253,6 +258,40 @@ released_on = 2026-12-11
         self.assertEqual(self.call("radio_reply", {**late, "delivery": "screen"})["state"], "answered")
         self.assertIsNone(self.call("radio_inbox")["item"])
         self.assertNotIn("begin Thanks", self.events())
+
+    def test_mail_failure_does_not_disable_stop_or_air_the_next_answer(self):
+        self.one.write_text("30 0")
+        self.call("radio_start", self.plan())
+        self.wait_for(lambda s: s["track_id"] == "one")
+        for message_id in ("first", "second"):
+            self.operator("media_message", {"request_id": "show", "message": {
+                "message_id": message_id, "kind": "question", "text": "song?"}})
+        reply = {"request_id": "show", "message_id": "first", "answer": "after song", "delivery": "on_air"}
+        self.call("radio_reply", reply)
+        with closing(sqlite3.connect(self.root / "radio.sqlite3")) as db:
+            db.execute("""CREATE TRIGGER reject_mail BEFORE UPDATE OF answer ON listener_mail
+                          BEGIN SELECT RAISE(ABORT, 'mail failure'); END""")
+        self.call("radio_reply", {**reply, "message_id": "second"}, error="mail_unavailable")
+        self.assertEqual(self.call("radio_status")["segments_total"], 6)
+        self.assertEqual(self.call("radio_inbox")["item"]["message_id"], "second")
+        self.call("radio_control", {"request_id": "other", "command": "stop"})
+        self.assertIsNone(self.call("radio_status")["pending_control"])
+        self.call("radio_control", {"request_id": "show", "command": "stop"})
+        self.wait_for(lambda s: s["phase"] == "stopped")
+        self.assertNotIn("begin after song", self.events())
+
+    def test_stop_still_reaches_the_exact_player_when_receipts_fail(self):
+        self.one.write_text("30 0")
+        self.call("radio_start", self.plan())
+        self.wait_for(lambda s: s["track_id"] == "one")
+        with closing(sqlite3.connect(self.root / "radio.sqlite3")) as db:
+            db.execute("ALTER TABLE shows RENAME TO inaccessible")
+        self.call("radio_status", error="receipt_unavailable")
+        self.call("radio_control", {"request_id": "other", "command": "stop"}, error="receipt_unavailable")
+        result = self.call("radio_control", {"request_id": "show", "command": "stop"})
+        self.assertEqual((result["phase"], result["error"]), ("stop_requested", "receipt_unavailable"))
+        self.close()
+        self.assertNotIn("begin next", self.events())
 
     def test_stop_runtime_voice_during_render_and_playback(self):
         self.close()

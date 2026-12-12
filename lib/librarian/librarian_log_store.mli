@@ -34,9 +34,24 @@ type tail =
       ; last : Librarian_log.line
       }
 
+type inconsistency
+
 type undecodable =
   | Not_json
   | Malformed of Keeper_memory_os_types.wire_error
+  | Inconsistent of inconsistency
+
+val inconsistency_to_string : inconsistency -> string
+
+(** Parse a raw row and validate the reading position, sequence,
+    cause, effects and snapshot digests that can be checked from it
+    alone. Historical scans and writer recovery use the same rules. *)
+val decode : string -> (Librarian_log.line, undecodable) result
+
+(** The same movement evidence at commit time and on disk. *)
+val hole_reason
+  :  Librarian_log.hole
+  -> (Keeper_turn_log.Log_id.t, Keeper_turn_log.mark) Librarian_delivery_laws.cause
 
 type read_error =
   | Read_failed of
@@ -92,6 +107,8 @@ val fold_with_raw
 (** As {!fold}, with the original row bytes for lossless archival of decoding failures. *)
 
 type append_error =
+  | Invalid_line of string
+  (** Rejected before any journal I/O, including a row the reader would refuse. *)
   | End_moved of
       { expected : int
       ; actual : int

@@ -20,11 +20,7 @@ let segment_path ~log_path (sha : Digest.digest) =
   Filename.concat (directory_of_log_path log_path) ((sha :> string) ^ ".json")
 ;;
 
-let decode_log_row raw =
-  match Yojson.Safe.from_string raw with
-  | json -> Result.to_option (Librarian_log_codec.of_json json)
-  | exception Yojson.Json_error _ -> None
-;;
+let decode_log_row raw = Result.to_option (Librarian_log_store.decode raw)
 
 let previous_segment = function
   | Librarian_log.Committed { cause = Checkpoint { formation_segment; _ }; _ } -> formation_segment

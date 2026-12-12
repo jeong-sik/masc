@@ -177,6 +177,7 @@ let project_commit ?(lookup_fact = fun _ -> None) ~identity (commit : Librarian_
 
 let undecodable_to_string = function
   | Librarian_log_store.Not_json -> "not JSON"
+  | Librarian_log_store.Inconsistent fault -> Librarian_log_store.inconsistency_to_string fault
   | Librarian_log_store.Malformed err -> Memory.wire_error_to_string err
 ;;
 

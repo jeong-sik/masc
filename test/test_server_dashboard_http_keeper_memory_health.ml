@@ -100,7 +100,8 @@ let write_snapshot ?(now = test_now) ?(invalidated = []) ~keepers_dir ~keeper_id
   let commit : Masc.Librarian_log.commit =
     { seq = revision
     ; at = now
-    ; basis = digest
+    ; basis = (if List.is_empty added && List.is_empty removed then digest
+               else Agent_core.Checkpoint_objects.digest_of_bytes (string_of_int (revision - 1)))
     ; after = digest
     ; revision
     ; cause =
@@ -120,8 +121,8 @@ let write_snapshot ?(now = test_now) ?(invalidated = []) ~keepers_dir ~keeper_id
               removed
         }
     ; turn_log = Masc.Keeper_turn_log.Log_id.fresh ()
-    ; turn_log_offset = 0
-    ; covers_through = Masc.Librarian_log.Before_first
+    ; turn_log_offset = revision + 1
+    ; covers_through = Masc.Librarian_log.Through { line = revision; within = Whole }
     ; covered =
         { Masc.Keeper_turn_log.trace = ""
         ; closed_messages = 0
@@ -521,14 +522,21 @@ let test_journal_skips_reported_rows_and_keeps_valid_commits () =
     Health.keeper_memory_health_row_http_json ~base_path:base ~keeper:keeper_id
     |> member "keeper"
   in
-  Fs_compat.save_file_atomic_strict path (first ^ "{not JSON}\n{}\n" ^ rest) |> require_ok;
+  let invalid_read = match Masc.Librarian_log_store.decode first with
+    | Ok (Committed c) ->
+      Masc.Librarian_log_codec.to_json (Committed { c with covers_through = Before_first })
+      |> Yojson.Safe.to_string
+    | Ok (Started _) | Error _ -> Alcotest.fail "invalid reference read"
+  in
+  Fs_compat.save_file_atomic_strict path
+    (first ^ "{not JSON}\n{}\n" ^ invalid_read ^ "\n" ^ rest) |> require_ok;
   let partial = row () in
   Alcotest.(check (list int)) "valid commits before and after the invalid rows stay visible"
     [ 1; 2 ]
     (list_field "facts_by_hour" partial |> List.map (int_field "facts"));
   let expected =
     Printf.sprintf
-      "skipped 2 unreadable rows (first at byte %d, invalid JSON)"
+      "skipped 3 unreadable rows (first at byte %d, invalid JSON)"
       first_bad_offset
   in
   Alcotest.(check bool) "a partial scan is distinct from a failed read" true

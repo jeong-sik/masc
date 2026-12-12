@@ -54,7 +54,9 @@ let make_commit
   { seq = revision
   ; at
   ; basis = dummy_digest
-  ; after = dummy_digest
+  ; after =
+      if List.is_empty added && List.is_empty touched && List.is_empty removed then dummy_digest
+      else Agent_core.Checkpoint_objects.digest_of_bytes (string_of_int revision)
   ; revision
   ; cause =
       Log.Read
@@ -66,8 +68,8 @@ let make_commit
         }
   ; effects = { Effects.empty with added; touched; removed }
   ; turn_log = dummy_log_id
-  ; turn_log_offset = 0
-  ; covers_through = Log.Before_first
+  ; turn_log_offset = revision + 1
+  ; covers_through = Log.Through { line = revision; within = Whole }
   ; covered = dummy_mark
   ; working_state = None
   }

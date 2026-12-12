@@ -30,9 +30,22 @@ type tail =
       ; last : Log.line
       }
 
+module Row = Librarian_recovery_laws.Row
+module Journal = Librarian_delivery_laws
+
+type inconsistency = Row.fault
+
+let inconsistency_to_string : inconsistency -> string = function
+  | Bad_sequence -> "commit sequence must be positive"
+  | Bad_position -> "commit position disagrees with the covered unit or skip"
+  | Bad_effects -> "commit cause does not permit these effects"
+  | Bad_snapshot -> "snapshot digests disagree with the commit cause"
+;;
+
 type undecodable =
   | Not_json
   | Malformed of Keeper_memory_os_types.wire_error
+  | Inconsistent of inconsistency
 
 type read_error =
   | Read_failed of
@@ -47,10 +60,78 @@ type read_error =
       }
   | Moved_while_reading
 
+let same (left : Digest.digest) (right : Digest.digest) =
+  String.equal (left :> string) (right :> string)
+;;
+
+let hole_reason : Log.hole -> (Keeper_turn_log.Log_id.t, Keeper_turn_log.mark) Journal.cause = function
+  | Content_missing _ | Operator_skipped _ | Item_exceeds_window _ -> Content
+  | Unknown_span { after; _ } -> Unknown_span after
+  | Line_unreadable { offset; _ } -> Refused_line offset
+  | Turn_log_replaced { from; to_ } -> Replaced (from, to_)
+  | Position_lost { offset; _ } -> Cut offset
+;;
+
+let skip (c : Log.commit) hole =
+  let eq = Keeper_turn_log.Log_id.equal in
+  match hole_reason hole with
+  | Replaced (from, target) ->
+    Row.Skip (true, eq c.turn_log target && not (eq from target))
+  | Cut _ -> Row.Skip (true, true)
+  | (Content | Unknown_span _ | Refused_line _) as reason ->
+    let permitted =
+      match c.covers_through with
+      | Before_first -> false
+      | Through { line; within } ->
+        let ending : Journal.boundary =
+          match within with Whole -> Complete | Item _ | Bound_item _ -> Partial true
+        in
+        Journal.allows_pass ( = ) reason line c.covered ending
+    in
+    Row.Skip (false, permitted)
+;;
+
+let inconsistency : Log.line -> inconsistency option = function
+  | Started s ->
+    if Row.position Origin s.turn_log_offset then None else Some Bad_position
+  | Committed c ->
+    let point : Row.point =
+      match c.covers_through with
+      | Before_first -> Origin
+      | Through { line; within = Whole } -> Complete line
+      | Through { line; within = Item _ | Bound_item _ } -> Inside line
+    in
+    let cause : Row.cause =
+      match c.cause with
+      | Direct _ -> Direct
+      | Read _ -> Answer true
+      | Make_room _ | Molt_and_synthesize _ -> Answer false
+      | Checkpoint _ -> Checkpoint
+      | Adopt { observed; _ } -> Adoption (same observed c.after)
+      | Skip { hole } -> skip c hole
+    in
+    let effects : Row.effects =
+      { facts = Librarian_envelope.changes_facts c.effects
+      ; notes = not (List.is_empty c.effects.not_applied && List.is_empty c.effects.sources)
+      ; promotions = not (List.is_empty c.effects.promotions)
+      }
+    in
+    Row.check c.seq cause effects (same c.basis c.after) point c.turn_log_offset
+;;
+
+let checked json =
+  match Codec.of_json json with
+  | Error error -> Error (Malformed error)
+  | Ok line ->
+    match inconsistency line with
+    | Some fault -> Error (Inconsistent fault)
+    | None -> Ok line
+;;
+
 let decode row =
   match Yojson.Safe.from_string row with
-  | exception Yojson.Json_error (_ : string) -> Error Not_json
-  | json -> Result.map_error (fun error -> Malformed error) (Codec.of_json json)
+  | exception Yojson.Json_error _ -> Error Not_json
+  | json -> checked json
 ;;
 
 let window path ~from ~previous_row_wanted =
@@ -69,10 +150,6 @@ let tail_row ~offset ~rows_end row =
   match decode row with
   | Ok last -> Ok (Written { rows_end; last_at = offset; row_sha; last })
   | Error reason -> Error (Tail_undecodable { offset; rows_end; row_sha; reason })
-;;
-
-let same (left : Digest.digest) (right : Digest.digest) =
-  String.equal (left :> string) (right :> string)
 ;;
 
 let confirmed_tail ?predecessor path =
@@ -138,6 +215,7 @@ let fold path ~init ~f =
 ;;
 
 type append_error =
+  | Invalid_line of string
   | End_moved of
       { expected : int
       ; actual : int
@@ -163,13 +241,23 @@ let validate_previous expected row =
   else Error "Memory journal predecessor changed at the same offset"
 ;;
 
-let encode line =
-  let bytes = Yojson.Safe.to_string (Codec.to_json line) in
-  bytes ^ "\n", Digest.digest_of_bytes bytes
+(* Typed callers can still supply malformed coordinates or non-finite
+   times. Validate the actual encoding before any journal I/O. *)
+let prepare line =
+  try
+    let bytes = Yojson.Safe.to_string (Codec.to_json line) in
+    match decode bytes with
+    | Error Not_json -> Error (Invalid_line "commit cannot be encoded as JSON")
+    | Error (Malformed e) -> Error (Invalid_line (Keeper_memory_os_types.wire_error_to_string e))
+    | Error (Inconsistent fault) -> Error (Invalid_line (inconsistency_to_string fault))
+    | Ok _ -> Ok (bytes ^ "\n", Digest.digest_of_bytes bytes)
+  with
+  | Invalid_argument detail | Yojson.Json_error detail -> Error (Invalid_line detail)
 ;;
 
 let append ?previous ~path ~at_end line =
-  let row, row_sha = encode line in
+  let open Result.Syntax in
+  let* row, row_sha = prepare line in
   let dir = Filename.dirname path in
   (* The offset-checked append does not create its directory. *)
   match Fs_compat.mkdir_p dir with
@@ -230,7 +318,8 @@ let last_row bytes =
 ;;
 
 let rewrite_compacted ?previous ~path ~at_end line =
-  let row, row_sha = encode line in
+  let open Result.Syntax in
+  let* row, row_sha = prepare line in
   let dir = Filename.dirname path in
   match Fs_compat.mkdir_p dir with
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -252,7 +341,8 @@ let rewrite_compacted ?previous ~path ~at_end line =
 ;;
 
 let confirm_checkpoint ~path line =
-  let row, expected = encode line in
+  let ( let* ) = Option.bind in
+  let* row, expected = Result.to_option (prepare line) in
   match confirmed_tail path with
   | Ok (Written { rows_end; last_at; row_sha; _ })
     when Librarian_recovery_laws.Receipt.baseline same

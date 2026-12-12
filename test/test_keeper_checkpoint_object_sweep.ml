@@ -283,9 +283,14 @@ let commit_tail ?(cursor = `Whole) ?(covered = mark ~trace:"trace-reader" 0)
         ; turn_log; turn_log_offset; covers_through = position; covered; working_state = None
         }
   in
-  match Commit_store.append ~path ~at_end:0 line with
-  | Ok (_ : Commit_store.appended) -> ()
-  | Error (_ : Commit_store.append_error) -> fail "the commit log line was not appended"
+  match cursor with
+  | `Started when turn_log_offset <> 0 ->
+    (* Corrupt on disk. A writer cannot produce this position. *)
+    write path (Yojson.Safe.to_string (Masc.Librarian_log_codec.to_json line) ^ "\n")
+  | `Started | `Whole | `Within _ ->
+    (match Commit_store.append ~path ~at_end:0 line with
+     | Ok (_ : Commit_store.appended) -> ()
+     | Error (_ : Commit_store.append_error) -> fail "the commit log line was not appended")
 
 let test_every_root_keeps_what_it_reaches () = with_root (fun root ->
   let main = "trace-main" and gated = "trace-gated" in

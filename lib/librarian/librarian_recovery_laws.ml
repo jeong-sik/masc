@@ -1,4 +1,10 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
 (** val fst : ('a1 * 'a2) -> 'a1 **)
 
 let fst = function
@@ -8,6 +14,11 @@ let fst = function
 
 let snd = function
 | (_, y) -> y
+
+(** val eqb : bool -> bool -> bool **)
+
+let eqb b1 b2 =
+  if b1 then if b2 then true else false else if b2 then false else true
 
 module Nat =
  struct
@@ -65,4 +76,107 @@ module Receipt =
 
   let baseline same expected start found =
     (&&) ((=) start 0) (matches same expected found)
+ end
+
+module Row =
+ struct
+  type point =
+  | Origin
+  | Complete of int
+  | Inside of int
+
+  type cause =
+  | Direct
+  | Answer of bool
+  | Adoption of bool
+  | Checkpoint
+  | Skip of bool * bool
+
+  type effects = { facts : bool; notes : bool; promotions : bool }
+
+  (** val facts : effects -> bool **)
+
+  let facts e =
+    e.facts
+
+  (** val notes : effects -> bool **)
+
+  let notes e =
+    e.notes
+
+  (** val promotions : effects -> bool **)
+
+  let promotions e =
+    e.promotions
+
+  type fault =
+  | Bad_sequence
+  | Bad_position
+  | Bad_effects
+  | Bad_snapshot
+
+  (** val position : point -> int -> bool **)
+
+  let position p offset =
+    match p with
+    | Origin -> (=) offset 0
+    | Complete line -> (<) line offset
+    | Inside line -> (=) line offset
+
+  (** val first : point -> bool **)
+
+  let first = function
+  | Origin -> true
+  | Complete _ -> false
+  | Inside _ -> false
+
+  (** val place : cause -> point -> int -> bool **)
+
+  let place why p offset =
+    (&&) (position p offset)
+      (match why with
+       | Direct -> true
+       | Answer reading -> if reading then negb (first p) else true
+       | Adoption _ -> true
+       | Checkpoint -> true
+       | Skip (restart, allowed0) -> (&&) allowed0 (eqb (first p) restart))
+
+  (** val empty : effects -> bool **)
+
+  let empty e =
+    negb ((||) ((||) e.facts e.notes) e.promotions)
+
+  (** val allowed : cause -> effects -> bool **)
+
+  let allowed why e =
+    match why with
+    | Direct -> true
+    | Answer _ -> true
+    | Adoption _ -> empty e
+    | Checkpoint -> negb ((||) e.facts e.notes)
+    | Skip (_, _) -> empty e
+
+  (** val digest : cause -> effects -> bool -> bool **)
+
+  let digest why e unchanged =
+    match why with
+    | Direct -> negb unchanged
+    | Answer _ -> eqb unchanged (negb e.facts)
+    | Adoption consistent -> consistent
+    | Checkpoint -> unchanged
+    | Skip (_, _) -> unchanged
+
+  (** val check :
+      int -> cause -> effects -> bool -> point -> int -> fault option **)
+
+  let check seq why e unchanged p offset =
+    if (=) seq 0
+    then Some Bad_sequence
+    else if negb (place why p offset)
+         then Some Bad_position
+         else if negb (allowed why e)
+              then Some Bad_effects
+              else if negb (digest why e unchanged)
+                   then Some Bad_snapshot
+                   else None
  end

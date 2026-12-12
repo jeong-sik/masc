@@ -66,6 +66,7 @@ let new_path () =
 
 let read_error_text : Store.read_error -> string = function
   | Read_failed { detail; _ } -> "read failed: " ^ detail
+  | Tail_undecodable { reason = Inconsistent fault; _ } -> Store.inconsistency_to_string fault
   | Tail_undecodable { offset; rows_end; reason = Not_json; _ } ->
     Printf.sprintf "tail at %d to %d is not JSON" offset rows_end
   | Tail_undecodable { offset; rows_end = (_ : int); reason = Malformed error; _ } ->
@@ -75,6 +76,7 @@ let read_error_text : Store.read_error -> string = function
 ;;
 
 let append_error_text : Store.append_error -> string = function
+  | Invalid_line detail -> detail
   | End_moved { expected; actual } -> Printf.sprintf "end moved from %d to %d" expected actual
   | Directory_unavailable { detail; _ } -> "directory unavailable: " ^ detail
   | Write_failed { detail; _ } -> "write failed: " ^ detail
@@ -223,6 +225,7 @@ let scan_text path =
         (match line with
          | Ok (Started _) -> "started"
          | Ok (Committed { seq; _ }) -> Printf.sprintf "commit %d" seq
+         | Error (Inconsistent fault) -> Store.inconsistency_to_string fault
          | Error Not_json -> "not JSON"
          | Error (Malformed (_ : Masc.Keeper_memory_os_types.wire_error)) -> "malformed")
       :: seen)

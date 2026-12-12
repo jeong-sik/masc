@@ -17,4 +17,5 @@ Extraction Language OCaml.
 Extraction "librarian_recovery_laws.ml"
   matches recover
   Tail.accepts
-  Receipt.check Receipt.baseline.
+  Receipt.check Receipt.baseline
+  Row.check Row.position.

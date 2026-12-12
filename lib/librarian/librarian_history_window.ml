@@ -126,12 +126,10 @@ let iter tail f =
       loop (index + 1) (stop + 1) in
   loop 0 tail.start
 
-let live_row at raw = match Yojson.Safe.from_string raw with
-  | exception Yojson.Json_error _ -> Some Archive.Invalid
-  | json -> (match Librarian_log_codec.of_json json with
-    | Ok (Librarian_log.Started _) -> None
-    | Ok (Committed c) -> Some (Archive.Detail (Change.of_commit ~line_at:at c))
-    | Error _ -> Some Archive.Invalid)
+let live_row at raw = match Librarian_log_store.decode raw with
+  | Ok (Librarian_log.Started _) -> None
+  | Ok (Committed c) -> Some (Archive.Detail (Change.of_commit ~line_at:at c))
+  | Error _ -> Some Archive.Invalid
 
 let cold_row ~end_offset raw =
   match Archive.cold_row raw with

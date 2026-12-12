@@ -209,7 +209,8 @@ can follow the relationship. Treat a Board plan as a plan until it has evidence.
 
 For a routine Task result, submit the evidence once with
 `masc_transition(action="submit_for_verification")`. Include the summary and
-any PR link on the Task. Check its verification state before submitting again.
+any PR link on the Task. In `handoff_context.evidence_refs`, use `note:<URL>`
+for a public PR link. Check the verification state before submitting again.
 If a specific Keeper needs to act, send that Keeper the Task ID and the next
 step. A separate unaddressed broadcast copies the report into the whole fleet's
 context. Reserve it for news everyone needs, such as a shared build outage.

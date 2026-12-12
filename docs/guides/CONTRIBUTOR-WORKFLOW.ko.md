@@ -187,7 +187,8 @@ GitHub Issue·PR은 공개 변경을 추적합니다. MASC는 공유 목표와 �
 않습니다. 공개·비공개 진행 글에 관련 ID를 남기세요. Board 계획은 증거가 있을 때까지 계획입니다.
 
 일상적인 작업 결과는 `masc_transition(action="submit_for_verification")`으로 한 번 제출하고
-Task에 요약을 남기세요. 관련 PR이 있으면 링크도 첨부합니다. 다시 제출하기 전에 검증 상태를 확인합니다.
+Task에 요약을 남기세요. 공개 PR 링크를 `handoff_context.evidence_refs`에 넣을 때는
+`note:<URL>` 형식을 씁니다. 다시 제출하기 전에 검증 상태를 확인합니다.
 후속 작업이 필요하면 담당 Keeper에게 Task ID와 다음 행동을 직접 보냅니다.
 수신자 없이 방송하면 같은 보고가 모든 Keeper의 컨텍스트에 들어갑니다.
 공용 빌드 장애처럼 전원이 알아야 하는 소식에만 전체 방송을 사용하세요.

@@ -629,11 +629,15 @@ function loadKeeperTurns(reason: FetchReason, expected?: string) {
     keeperRosterSources.turns,
     async (signal) => {
       const readOrder = ++keeperReadOrder
-      const result = await apiGet('/api/v1/keepers/turns', { signal, decode: raw => ({
-        observerInstance: isRecord(raw) ? asStr(raw.observer_instance_id) : null,
-        rows: decodeTurnsList(raw),
-        readOrder,
-      }) })
+      const result = await apiGet('/api/v1/keepers/turns', {
+        signal,
+        timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+        decode: raw => ({
+          observerInstance: isRecord(raw) ? asStr(raw.observer_instance_id) : null,
+          rows: decodeTurnsList(raw),
+          readOrder,
+        }),
+      })
       return withinKeeperInstance(result, expected)
     },
     { ttlMs: 10_000, topics: [keeperRosterSources.turns], reason },
@@ -707,7 +711,11 @@ function fetchKeeperListing(
   return resourceCache.fetch<KeeperListing>(key, async (signal) => {
     const readListing = (path: string) => {
       const readOrder = ++keeperReadOrder
-      return apiGet(path, { signal, decode: raw => decodeKeeperListing(raw, readOrder) })
+      return apiGet(path, {
+        signal,
+        timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+        decode: raw => decodeKeeperListing(raw, readOrder),
+      })
     }
     if (keeperName && previous?.kind === 'value' && previous.data.observerInstance && !previous.refreshError) {
       const index = previous.data.rows.findIndex(row => row.name === keeperName)

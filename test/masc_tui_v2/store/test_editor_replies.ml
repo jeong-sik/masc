@@ -69,6 +69,12 @@ let check_skill action kind () =
     | Some form -> form
     | None -> fail "skill form did not open"
   in
+  let fields =
+    List.map (fun (field : Model.modal_form_field) ->
+      if String.equal field.key "package_id" then { field with value = " alpha " } else field)
+      form.fields
+  in
+  let form = { form with fields } in
   let old_id, first = Model.modal_mark_submitting_with_id form opened in
   let id, current = Model.modal_mark_submitting_with_id form first in
   let outcome : Wire_runtime.skill_editor_outcome =
@@ -80,44 +86,90 @@ let check_skill action kind () =
   in
   List.iter (fun result ->
     check_preserved current (reply old_id "alpha" result);
-    match action with
-    | `Save | `Delete -> check_preserved current (reply id "beta" result)
-    | `Create -> ())
+    check_preserved current (reply id "beta" result))
     [ Ok outcome; Error error ];
   check_failure current (reply id "alpha" (Error error));
   check_success current (reply id "alpha" (Ok outcome))
 
-let test_unrelated_skill_write () =
-  let m = initial () in
-  let loaded : Wire_runtime.skill_editor_loaded =
-    { reference = "beta"; reference_json = `Assoc []; snapshot_revision = "r2";
-      source_text = "draft"; access = Wire_runtime.Skill_read_write }
-  in
+let with_preview reference (m : Model.t) =
   let preview : Wire_runtime.skill_editor_preview =
-    { reference = Some "beta"; kind = None; activation_tool = None; execution = None;
+    { reference; kind = None; activation_tool = None; execution = None;
       body_bytes = None; diagnostics = [] }
   in
+  { m with runtime = Runtime_store.apply_skill_editor_preview ~observed_at:now preview m.runtime }
+
+let inspecting name =
+  let m = initial () in
+  { m with nav = { m.nav with inspector = Some (Nav.Skill_inspector name) } }
+
+let loaded_skill ~requested ~reference =
+  let m = inspecting requested in
+  let loaded : Wire_runtime.skill_editor_loaded =
+    { reference; reference_json = `Assoc []; snapshot_revision = "r2";
+      source_text = "draft"; access = Wire_runtime.Skill_read_write }
+  in
   let runtime =
-    m.runtime
-    |> Runtime_store.apply_skill_editor_loaded ~observed_at:now ~reference:"beta" loaded
-    |> Runtime_store.apply_skill_editor_preview ~observed_at:now preview
+    Runtime_store.apply_skill_editor_loaded ~observed_at:now ~reference:requested loaded m.runtime
   in
-  let submitted = m.modal_submission_seq in
-  let reply =
-    Msg.Reply_skill_editor_outcome
-      { modal_submission_id = submitted; action = `Delete; reference = "alpha";
-        result = Ok { status = "deleted"; snapshot_revision = None; reason = None;
-                      recovery_id = None; audit_status = None; preview = None } }
-  in
-  let next, cmds = receive { m with runtime } reply in
-  check bool "deleting alpha leaves beta loaded" true
-    (next.runtime.skill_editor_loaded = runtime.skill_editor_loaded);
+  { m with runtime }
+
+let success ~action ~reference modal_submission_id =
+  Msg.Reply_skill_editor_outcome
+    { modal_submission_id; action; reference;
+      result = Ok { status = "saved"; snapshot_revision = None; reason = None;
+                    recovery_id = None; audit_status = None; preview = None } }
+
+let test_unrelated_skill_write () =
+  let m = loaded_skill ~requested:"alpha" ~reference:"beta" |> with_preview (Some "beta") in
+  let next, cmds = receive m (success ~action:`Delete ~reference:"alpha" m.modal_submission_seq) in
+  check bool "a request alias does not own the resolved source" true
+    (next.runtime.skill_editor_loaded = m.runtime.skill_editor_loaded);
   check bool "deleting alpha keeps the beta preview" true
-    (next.runtime.skill_editor_preview = runtime.skill_editor_preview);
+    (next.runtime.skill_editor_preview = m.runtime.skill_editor_preview);
+  check bool "the inspector still shows beta" true
+    (Option.equal Nav.equal_inspector m.nav.inspector next.nav.inspector);
   check bool "a completed write still refreshes the catalog" true
     (List.exists (function
        | Cmd.Http_get { epoch; req = Cmd.Get_skills } -> Epoch.equal epoch m.epoch
        | _ -> false) (Cmd.flatten cmds))
+
+let test_saved_after_escape () =
+  List.iter (fun reference ->
+    let m = loaded_skill ~requested:"a" ~reference:"alpha" |> with_preview reference in
+    let kind = Nav.Skill_edit_form { reference = "alpha" } in
+    let opened, _ = Update_nav.open_inline_modal m kind in
+    let id, pending = Model.modal_mark_submitting_with_id (Model.inline_modal_for kind) opened in
+    let closed, _ =
+      Update.execute_action ~now pending Masc_tui_keymap.Keymap.Pop_back_or_close
+    in
+    check bool "the inspector had a preview before the write completed" true
+      (Observed.is_value closed.runtime.skill_editor_preview);
+    let next, _ = receive closed (success ~action:`Save ~reference:"alpha" id) in
+    check bool "the saved skill has no pre-save preview" true
+      (next.runtime.skill_editor_preview = Observed.absent))
+    [Some "alpha"; None]
+
+let test_failed_other_source () =
+  let m = inspecting "beta" in
+  let m, _ =
+    receive m (Msg.Reply_skill_editor_loaded
+      { reference = "beta";
+        result = Error (Msg.Http_error { status = 403; body = ""; api_error = None }) })
+  in
+  check bool "beta has a failed read" true (Observed.is_failed m.runtime.skill_editor_loaded);
+  List.iter (fun action ->
+    let next, _ = receive m (success ~action ~reference:"alpha" m.modal_submission_seq) in
+    check bool "alpha cannot clear or retry beta's failed read" true
+      (next.runtime.skill_editor_loaded = m.runtime.skill_editor_loaded))
+    [`Save; `Delete; `Create]
+
+let test_new_skill_preview () =
+  let m = loaded_skill ~requested:"alpha" ~reference:"alpha" in
+  let m, _ = Update_nav.open_inline_modal m Nav.Skill_create_form in
+  let m = with_preview None m in
+  let next, _ = receive m (success ~action:`Save ~reference:"alpha" m.modal_submission_seq) in
+  check bool "a previous save cannot clear a new skill's preview" true
+    (next.runtime.skill_editor_preview = m.runtime.skill_editor_preview)
 
 let () =
   run "editor replies" [ "submission", [
@@ -130,6 +182,9 @@ let () =
         (fun modal_submission_id param_key result ->
           Msg.Reply_runtime_param_mutation { modal_submission_id; param_key; cleared = false; result }));
     test_case "unrelated skill write" `Quick test_unrelated_skill_write;
+    test_case "saved after closing the editor" `Quick test_saved_after_escape;
+    test_case "failed read of a different skill" `Quick test_failed_other_source;
+    test_case "preview for a new skill" `Quick test_new_skill_preview;
     test_case "skill create" `Quick (check_skill `Create Nav.Skill_create_form);
     test_case "skill save" `Quick (check_skill `Save (Nav.Skill_edit_form { reference = "alpha" }));
     test_case "skill delete" `Quick (check_skill `Delete (Nav.Skill_delete_confirm { reference = "alpha" }));

@@ -172,21 +172,54 @@ let refresh_skills ~close_inspector (m_base : Model.t) =
     (m_closed, ensure_get_skills close_cmds)
   else (m_base, [ Cmd.Http_get { epoch = m_base.epoch; req = Cmd.Get_skills } ])
 
-let after_skill_write ~owned ~action ~reference (runtime : Runtime_store.t) =
-  let skill_editor_loaded =
+(* A read may start with a short name and resolve to a different
+   canonical reference. Writes use the resolved reference. *)
+let inspected_skill (m : Model.t) =
+  match Model.active_inspector m with
+  | Some (Nav.Skill_inspector reference) ->
+      (match Runtime_store.skill_editor_loaded_for ~reference m.runtime with
+       | Some loaded -> Some loaded.reference
+       | None -> Some reference)
+  | Some (Nav.Verification_inspector _ | Nav.Tool_inspector _
+         | Nav.Exact_run_inspector _ | Nav.File_inspector _)
+  | None -> None
+
+let editing_new_skill (m : Model.t) =
+  Option.exists
+    (fun (modal : Model.inline_modal_state) ->
+      Nav.equal_inline_action_kind modal.kind Nav.Skill_create_form)
+    m.inline_modal
+
+let after_skill_write ~owned ~action ~reference ~inspected (m : Model.t) =
+  let runtime = m.runtime in
+  let same = String.equal reference in
+  let loaded_matches =
     match Observed.to_option runtime.skill_editor_loaded with
-    | Some (name, loaded)
-      when not (String.equal reference name || String.equal reference loaded.reference) ->
-        runtime.skill_editor_loaded
-    | Some _ | None ->
-        (match action with
-         | `Delete -> Observed.absent
-         | `Create | `Save -> Observed.invalidate runtime.skill_editor_loaded)
+    | Some (_, loaded) -> same loaded.reference
+    | None -> Option.exists same inspected
+  in
+  let skill_editor_loaded =
+    match action with
+    | `Save when loaded_matches -> Observed.invalidate runtime.skill_editor_loaded
+    | `Delete when loaded_matches -> Observed.absent
+    | `Save | `Delete | `Create -> runtime.skill_editor_loaded
+  in
+  (* A saved source invalidates its old diagnostics even if Esc closed the
+     submitting form. New-skill previews belong to the create form. *)
+  let clear_preview =
+    match action with
+    | `Create -> owned
+    | `Save | `Delete when editing_new_skill m -> false
+    | `Save | `Delete ->
+        (match Observed.to_option runtime.skill_editor_preview with
+         | Some { reference = Some name; _ } -> same name
+         | Some { reference = None; _ } | None ->
+             Option.fold ~none:loaded_matches ~some:same inspected)
   in
   { runtime with
     skills = Observed.invalidate runtime.skills;
     skill_editor_loaded;
-    skill_editor_preview = if owned then Observed.absent else runtime.skill_editor_preview;
+    skill_editor_preview = if clear_preview then Observed.absent else runtime.skill_editor_preview;
   }
 
 let skill ~now ~modal_submission_id ~action ~reference result (m : Model.t) =
@@ -196,18 +229,26 @@ let skill ~now ~modal_submission_id ~action ~reference result (m : Model.t) =
     | `Save -> Nav.Skill_edit_form { reference }
     | `Delete -> Nav.Skill_delete_confirm { reference }
   in
-  let owned = owns_form ~modal_submission_id:(Some modal_submission_id) kind m in
+  let owned =
+    owns_form ~modal_submission_id:(Some modal_submission_id) kind m
+    && match action, m.inline_modal with
+       | `Create, Some modal ->
+           String.equal reference (String.trim (Model.modal_field_value ~key:"package_id" modal))
+       | `Save, _ | `Delete, _ -> true
+       | `Create, None -> false
+  in
   match result with
   | Error err ->
       let context = Say.make ~ko:("스킬 편집 오류: " ^ reference) ~en:("Skill editor error: " ^ reference) in
       fail ~now ~owned ~context err m
   | Ok outcome ->
+      let inspected = inspected_skill m in
       let close_inspector =
         match action with
-        | `Delete -> Option.equal Nav.equal_inspector m.nav.inspector (Some (Nav.Skill_inspector reference))
+        | `Delete -> Option.exists (String.equal reference) inspected
         | `Create | `Save -> false
       in
-      let runtime = after_skill_write ~owned ~action ~reference m.runtime in
+      let runtime = after_skill_write ~owned ~action ~reference ~inspected m in
       let level, toast = skill_feedback ~action ~reference outcome in
       close_form ~owned { m with runtime }
       |> Model.with_toast ~now ~level toast

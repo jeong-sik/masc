@@ -520,3 +520,224 @@ Theorem projection_stable older rotated examined :
   may_follow older rotated examined = true <->
   older = false /\ (rotated = true -> examined = false).
 Proof. destruct older, rotated, examined; cbn; intuition discriminate. Qed.
+
+(** Fault witnesses (a through n of the row-facts RFC). Each premise
+    constructs a reachable pre-state with the production transitions.
+    The final expression changes just the indicated rule. These witnesses
+    are erased, and cannot select a faulty path in the product. *)
+Module Faults.
+
+Definition broken {R A} (f : list R -> A) (s : @state R A) :=
+  pending s = [] /\ ~ agrees f (rows s) (cell s).
+
+Definition omit_settle {R A} (s : @state R A) :=
+  State (rows s) (epoch s) (cell s) [] (readers s).
+
+Definition bypass {R A} (s : @state R A) new_disk :=
+  State new_disk (epoch s) (cell s) (pending s) (readers s).
+
+Definition filled {R A} (f : list R -> A) disk :=
+  State disk 1 (Filled (f disk)) [] [].
+
+Lemma filled_reachable {R A} (f : list R -> A) advance disk :
+  reached f advance disk (filled f disk).
+Proof.
+  eapply Next with (s := start_read f (initial disk) (f disk)).
+  - eapply Next; [apply Boot|apply Observe; reflexivity].
+  - eapply Keep with (s := start_read f (initial disk) (f disk)) (ticket := (0, f disk)) (rs := []); constructor.
+Qed.
+
+Ltac wrong :=
+  split; [reflexivity|];
+  let H := fresh "Contra" in intro H; specialize (H _ eq_refl); discriminate.
+
+Inductive line := Turn (n : nat) | Other | Fragment.
+Definition recent := @window line 2.
+Definition advance := @window_follow line 2.
+Definition run := reached recent advance.
+Definition hot := filled recent.
+Definition bad := broken recent.
+Definition a := Turn 1.
+Definition b := Turn 2.
+
+Ltac settle_one w rest :=
+  match goal with |- step ?v ?f ?s _ => refine (@Settle _ _ v f s w rest _) end.
+Ltac put n x :=
+  match goal with |- step ?v ?f ?s _ => refine (@Write _ _ v f s n x _) end.
+Ltac keep_one t :=
+  match goal with |- step ?v ?f ?s _ => refine (@Keep _ _ v f s t [] _) end.
+
+(** (a) The reader opened the files before the writer arrived. *)
+Theorem overwriting_fill :
+  let s := State [a;b] 1 Unfilled [] [(0,[a])] in
+  run [a] s /\ bad (moved s (Filled [a]) [] []).
+Proof.
+  cbv zeta. split; [|wrong].
+  eapply Next with (s := State [a;b] 0 Unfilled [Append 0 b] [(0,[a])]).
+  - eapply Next with (s := start_read recent (initial [a]) []).
+    + eapply Next; [apply Boot|apply Observe; reflexivity].
+    + put 0 b. reflexivity.
+  - settle_one (Append 0 b) (@nil (@update line)). constructor.
+Qed.
+
+(** (b) Publishing the new row alone loses an older row. *)
+Theorem writer_invents_window :
+  let s := landed (initial [a]) [a;b] (Append 0 b) in
+  run [a] s /\ bad (moved s (Filled [b]) [] []).
+Proof.
+  cbv zeta. split; [|wrong].
+  eapply Next; [apply Boot|put 0 b; reflexivity].
+Qed.
+
+(** (c) Seeing the cell only *after* the write counts the same row twice. *)
+Theorem late_observation :
+  let s := State [a;b] 1 (Filled [a;b]) [Append 0 b] [] in
+  run [a] s /\
+  bad (moved s (publish advance (epoch s) (cell s) (Append (epoch s) b)) [] []).
+Proof.
+  cbv zeta. split; [|wrong].
+  set (w := landed (initial [a]) [a;b] (Append 0 b) : @state line (list line)).
+  eapply Next with (s := start_read recent w [a;b]).
+  - eapply Next with (s := w).
+    + eapply Next; [apply Boot|put 0 b; reflexivity].
+    + apply Observe. reflexivity.
+  - keep_one (0,[a;b]); constructor.
+Qed.
+
+(** (d,e) Complete and partial removal both have to invalidate. *)
+Theorem successful_prune_keeps_value :
+  let s := landed (hot [a]) [] Invalidate in
+  run [a] s /\ bad (omit_settle s).
+Proof. cbv zeta. split; [|wrong].
+  eapply Next; [apply filled_reachable|apply Change]. Qed.
+
+Theorem interrupted_prune_keeps_value :
+  let s := landed (hot [a;b]) [b] Invalidate in
+  run [a;b] s /\ bad (omit_settle s).
+Proof. cbv zeta. split; [|wrong].
+  eapply Next; [apply filled_reachable|apply Change]. Qed.
+
+(** (f) A failed write may leave an unterminated line. *)
+Theorem failed_append_keeps_value :
+  let s := landed (hot [a]) [a;Fragment] Invalidate in
+  run [a] s /\ bad (omit_settle s).
+Proof. cbv zeta. split; [|wrong].
+  eapply Next; [apply filled_reachable|apply Change]. Qed.
+
+(** (g) A listing made before rotation opens only the *new* current
+    file, missing the old turn. The non-turn writer saw an empty cell
+    and incorrectly skipped its obligation to advance the epoch. *)
+Definition selected := @latest nat.
+Definition select_more (r : option (option nat)) held := selected_step held r.
+Definition old := Some (Some 1).
+Definition beat : option (option nat) := Some None.
+
+Theorem unchanged_selection_needs_settlement :
+  let disk := [old; beat] in
+  let s := State disk 1 (Filled None) [Append 0 beat] [] in
+  reached selected select_more [old] s /\ broken selected (omit_settle s).
+Proof.
+  cbv zeta. split; [|wrong].
+  set (w := landed (initial [old]) [old;beat] (Append 0 beat)
+       : @state (option (option nat)) (option nat)).
+  eapply Next with (s := start_read selected w None).
+  - eapply Next with (s := w).
+    + eapply Next; [apply Boot|put 0 beat; reflexivity].
+    + apply Observe. reflexivity.
+  - keep_one (0, @None nat); constructor.
+Qed.
+
+(** (h) Appending bytes directly to a fragment leaves one broken line,
+    but the writer advances the fact by a whole line. *)
+Theorem missing_separator :
+  let s := hot [Fragment] in
+  run [Fragment] s /\
+  bad (moved s (publish advance (epoch s) (cell s) (Append (epoch s) b)) [] []).
+Proof. cbv zeta. split; [apply filled_reachable|wrong]. Qed.
+
+(** (i) An extra fragment arriving after the failed write settled. *)
+Theorem late_bytes :
+  let s := State [Fragment] 2 (Filled [Fragment]) [] [] in
+  run [] s /\ bad (bypass s [Fragment;Fragment]).
+Proof.
+  cbv zeta. split; [|wrong].
+  set (w := landed (@initial line (list line) []) [Fragment] Invalidate).
+  set (q := moved w Unfilled [] []).
+  eapply Next with (s := start_read recent q []).
+  - eapply Next with (s := q).
+    + eapply Next with (s := w).
+      * eapply Next; [apply Boot|apply Change].
+      * settle_one (@Invalidate line) (@nil (@update line)). constructor.
+    + apply Observe. reflexivity.
+  - keep_one (1, [Fragment]); constructor.
+Qed.
+
+(** (j) Dropping a malformed line changes which rows fit. *)
+Definition intact r := match r with Fragment => false | Turn _ | Other => true end.
+Theorem filtered_window :
+  let xs := [a;Fragment;b] in
+  let s := start_read recent (initial xs) [] in
+  run xs s /\ bad (moved s (Filled (recent (filter intact xs))) [] []).
+Proof. cbv zeta. split; [|wrong].
+  eapply Next; [apply Boot|apply Observe; reflexivity]. Qed.
+
+(** (k) Two ways for a writer with a previously filled cell to lose
+    its CAS. Republishing the value computed from [hot [a]] is wrong
+    both after a removal and after a competing writer settled first. *)
+Definition prior_proposal :=
+  publish advance 1 (cell (hot [a])) (Append 1 b).
+
+Theorem losing_to_removal :
+  let s := State [] 2 Unfilled [Append 1 b] [] in
+  run [a] s /\ bad (moved s prior_proposal [] []).
+Proof.
+  cbv zeta. split; [|wrong].
+  set (w := landed (hot [a]) [a;b] (Append 1 b)).
+  eapply Next with (s := landed w [] Invalidate).
+  - eapply Next with (s := w).
+    + eapply Next with (s := hot [a]); [apply filled_reachable|put 1 b; reflexivity].
+    + apply Change.
+  - settle_one (@Invalidate line) [Append 1 b]. constructor.
+Qed.
+
+Theorem losing_to_another_writer :
+  let s := State [a;b;Other] 2 (Filled [a;Other]) [Append 1 b] [] in
+  run [a] s /\ bad (moved s prior_proposal [] []).
+Proof.
+  cbv zeta. split; [|wrong].
+  set (w := landed (hot [a]) [a;b] (Append 1 b)).
+  eapply Next with (s := landed w [a;b;Other] (Append 1 Other)).
+  - eapply Next with (s := w).
+    + eapply Next with (s := hot [a]); [apply filled_reachable|put 1 b; reflexivity].
+    + put 1 Other. reflexivity.
+  - settle_one (Append 1 Other) [Append 1 b]. constructor.
+Qed.
+
+(** (l) Publishing the empty result of a failed read. *)
+Theorem failed_read_as_empty :
+  let s := start_read recent (initial [a]) [] in
+  run [a] s /\ bad (moved s (Filled []) [] []).
+Proof. cbv zeta. split; [|wrong].
+  eapply Next; [apply Boot|apply Observe; reflexivity]. Qed.
+
+(** (m) The writer did not see this cell. A reader that allocated
+    and filled it during the write can have missed the new row. *)
+Theorem new_cell_missed :
+  let s := State [a;b] 1 (Filled [a]) [Invalidate] [] in
+  run [a] s /\ bad (omit_settle s).
+Proof.
+  cbv zeta. split; [|wrong].
+  set (w := landed (initial [a]) [a;b] Invalidate : @state line (list line)).
+  eapply Next with (s := start_read recent w [a]).
+  - eapply Next with (s := w).
+    + eapply Next; [apply Boot|apply Change].
+    + apply Observe. reflexivity.
+  - keep_one (0,[a]); constructor.
+Qed.
+
+(** (n) A process outside the writer lease bypasses the registry. *)
+Theorem unobserved_writer :
+  run [a] (hot [a]) /\ bad (bypass (hot [a]) [a;b]).
+Proof. split; [apply filled_reachable|wrong]. Qed.
+
+End Faults.

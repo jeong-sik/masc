@@ -142,6 +142,7 @@ export async function assignKeeperGroupApi(
 
   const created = await transport.saveGroup({
     id: groupId,
+    createOnly: true,
     name: groupId,
     description: '',
     instructions: '',

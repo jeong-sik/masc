@@ -1768,8 +1768,8 @@ describe('PatchbayRack DOM integration', () => {
       expect(adminSaved).toHaveLength(1)
     })
     expect(adminTransport.saveGroup).toHaveBeenCalledTimes(2)
-    expect(adminTransport.saveGroup).toHaveBeenCalledWith(expect.objectContaining({ id: 'code-review', goals: [] }))
-    expect(adminTransport.saveGroup).toHaveBeenCalledWith(expect.objectContaining({ id: 'sre-release', goals: [] }))
+    expect(adminTransport.saveGroup).toHaveBeenCalledWith(expect.objectContaining({ id: 'code-review', createOnly: true, goals: [] }))
+    expect(adminTransport.saveGroup).toHaveBeenCalledWith(expect.objectContaining({ id: 'sre-release', createOnly: true, goals: [] }))
     expect(assignedCalls).toEqual([
       { keeperName: 'k-jiwon', groupId: 'code-review' },
       { keeperName: 'k-taeho', groupId: 'sre-release' },
@@ -3126,6 +3126,22 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="pb-preset-deck"]')?.textContent).toContain('source jack refused')
   })
 
+  it('stops applying a preset when someone else just created its group', async () => {
+    const transport = makeMockTransport([])
+    vi.mocked(transport.saveGroup).mockResolvedValueOnce(ok({
+      kind: 'validation_failure', reason: 'Group already exists',
+    }))
+    await mountRack(makeFixtureSnapshot(), { transport })
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply', 'pb-preset-sheet-submit']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    expect(transport.saveGroup).toHaveBeenCalledTimes(1)
+    expect(transport.saveGroup).toHaveBeenCalledWith(expect.objectContaining({ createOnly: true }))
+    expect(transport.setKeeperGroup).not.toHaveBeenCalled()
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    expect(q('pb-preset-sheet-error')?.textContent).toContain('Group already exists')
+  })
+
   it('previews and applies the server document with the existing preset role workflow', async () => {
     const original = shippedPresetTemplates.find((template) => template.templateId === 'preset-starter-handoff')!
     const template: PatchbayTemplate = { ...original, patch: { ...original.patch, cables: [{
@@ -3656,7 +3672,8 @@ describe('PatchbayRack DOM integration', () => {
     expect(transport.saveGroup).not.toHaveBeenCalled()
     expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(true)
     await act(async () => { fireEvent.submit(q('pb-group-form')!) })
-    expect(vi.mocked(transport.saveGroup).mock.calls.map(([row]) => row.id)).toEqual(['release-team'])
+    expect(vi.mocked(transport.saveGroup).mock.calls.map(([row]) => [row.id, row.createOnly]))
+      .toEqual([['release-team', true]])
   })
 
   it('dismisses only the menu while Escape is held over a group draft', async () => {
@@ -3804,9 +3821,19 @@ describe('PatchbayRack DOM integration', () => {
     await act(async () => { release() })
     expect(field('그룹 이름').value).toBe('new name')
     expect(field('그룹 ID').value).toBe('delivery-team')
+    vi.mocked(base.saveGroup).mockResolvedValueOnce(ok({
+      kind: 'validation_failure', reason: 'Group delivery-team already exists',
+    }))
+    await act(async () => { fireEvent.submit(q('pb-group-form')!) })
+    expect(field('그룹 이름').value).toBe('new name')
+    await act(async () => { fireEvent.input(field('그룹 ID'), { target: { value: 'delivery-team-2' } }) })
     await act(async () => { fireEvent.submit(q('pb-group-form')!) })
     expect(q('pb-group-form')).toBeNull()
-    expect(vi.mocked(base.saveGroup).mock.calls.map(([row]) => row.name)).toEqual(['delivery-team', 'new name'])
+    expect(vi.mocked(base.saveGroup).mock.calls.map(([row]) => [row.id, row.name, row.createOnly])).toEqual([
+      ['delivery-team', 'delivery-team', true],
+      ['delivery-team', 'new name', true],
+      ['delivery-team-2', 'new name', true],
+    ])
   })
 
   it('restores the edited delivery cable from a preset without asking to discard that same patch', async () => {

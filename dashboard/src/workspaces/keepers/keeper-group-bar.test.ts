@@ -211,6 +211,7 @@ describe('KeeperGroupBar', () => {
     expect(saveGroup).toHaveBeenCalledTimes(1)
     expect(saveGroup).toHaveBeenCalledWith({
       id: 'review',
+      createOnly: true,
       name: 'review',
       description: '',
       instructions: '',

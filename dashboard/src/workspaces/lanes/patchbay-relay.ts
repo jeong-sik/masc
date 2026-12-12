@@ -149,6 +149,8 @@ export type GenerateLaneCoverOutcome =
 
 export interface SaveGroupInput {
   readonly id: string
+  /** A new group must not replace a file created after the last read. */
+  readonly createOnly: boolean
   readonly name: string
   readonly description: string
   readonly instructions: string
@@ -512,6 +514,7 @@ const patchbayDeletePatchMutation = graphql`
 const patchbaySaveKeeperGroupMutation = graphql`
   mutation PatchbayRelaySaveKeeperGroupMutation(
     $id: String!
+    $createOnly: Boolean!
     $name: String!
     $description: String!
     $instructions: String!
@@ -519,6 +522,7 @@ const patchbaySaveKeeperGroupMutation = graphql`
   ) {
     saveKeeperGroup(
       id: $id
+      createOnly: $createOnly
       name: $name
       description: $description
       instructions: $instructions
@@ -1073,6 +1077,7 @@ export const defaultPatchbayTransport: PatchbayTransport = {
   async saveGroup(input) {
     const res = await commitRelayMutation<PatchbayRelaySaveKeeperGroupMutation>(patchbaySaveKeeperGroupMutation, {
       id: input.id,
+      createOnly: input.createOnly,
       name: input.name,
       description: input.description,
       instructions: input.instructions,

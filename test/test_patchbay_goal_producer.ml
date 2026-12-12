@@ -40,8 +40,8 @@ let flush config =
   | Ok () -> ()
   | Error detail -> fail ("flush: " ^ detail)
 
-let create config =
-  match Goal_store.upsert_goal_with_events config ~actor:(Row.Person "planner") ~title:"Ring the jack"
+let create ?id config =
+  match Goal_store.upsert_goal_with_events config ?id ~actor:(Row.Person "planner") ~title:"Ring the jack"
           ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"p" () with
   | Ok (goal, _, _) -> flush config; goal.id
   | Error error -> fail (Goal_store.write_error_to_string error)
@@ -204,6 +204,34 @@ let test_a_ledger_row_wakes_the_keeper_on_its_cable () = with_workspace (fun _ c
     (goal_revision envelope);
   check int "the wake is scheduled" 1 (schedule_count config);
   check cursor_testable "the cursor stands at the ledger's end" (ledger_end config) (cursor_in config))
+
+let test_domain_ids_survive_ledger_checkpoint () = with_workspace (fun _ config ->
+  let target = "worker.in.team" in
+  let folder = Filename.concat (config_root config) "patches" in
+  write_text (Filename.concat folder "unrelated.toml")
+    (Printf.sprintf {|[patch]
+name="Task after a Goal"
+enabled=true
+[[cables]]
+id="task"
+from="domain:tasks.out.task_created"
+to="keeper:%s.in.inbox"
+wake="now"
+|} target);
+  ignore (catch_up config);
+  List.iter (fun id ->
+    let goal_id = create ~id config in
+    move config goal_id ~by:(Row.Person "planner") Goal_phase.Public_action.Pause paused;
+    ignore (catch_up config);
+    let event = Patchbay_producer.envelope (Task_moved
+      { event_id = "task-" ^ goal_id; task_id = "unrelated-" ^ goal_id; move = Created;
+        goal_ids = []; revision_digest = "created"; actor = None }) in
+    match Patchbay_runtime.emit_trigger ~config event with
+    | Ok [Patchbay_engine.Wake_keeper {keeper_name;_}] ->
+        check string "reloaded checkpoint can still dispatch another source" target keeper_name
+    | Ok _ -> fail "expected one independent Task wake"
+    | Error e -> fail (Patchbay_runtime.emit_error_to_string e))
+    ["release.1"; "release 1"; "release.out.beta"])
 
 let refusal_testable =
   testable (Fmt.of_to_string Patchbay_runtime.emit_refusal_to_string) Patchbay_runtime.equal_emit_refusal
@@ -1941,6 +1969,8 @@ let () = match Array.to_list Sys.argv with
     [ ( "catch_up",
         [ test_case "a ledger row wakes the keeper on its cable" `Quick
             test_a_ledger_row_wakes_the_keeper_on_its_cable
+        ; test_case "domain identifiers survive the last Goal checkpoint" `Quick
+            test_domain_ids_survive_ledger_checkpoint
         ; test_case "the cursor moves only after the engine saves" `Quick
             test_the_cursor_moves_only_after_the_engine_saves
         ; test_case "without a file the producer starts at the end" `Quick

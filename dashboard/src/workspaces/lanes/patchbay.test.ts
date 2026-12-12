@@ -317,7 +317,7 @@ async function startEditing(root: ParentNode): Promise<void> {
 
 describe('server jack grammar in the rack', () => {
   it('accepts each Goal phase on the Goal and workspace stream and refuses other facts and inputs', () => {
-    for (const owner of ['goal:release', 'domain:goals']) {
+    for (const owner of ['goal:release', 'goal:release.out.1 beta', 'domain:goals']) {
       for (const port of ['phase_changed', 'criterion_reviewed', ...GOAL_PHASE_OPTIONS.map((phase) => phase.value)]) {
         const output = `${owner}.out.${port}`
         expect(canConnectJacks(output, 'keeper:reader.in.inbox', [], [], 'has_ref:goal')).toEqual({ ok: true })
@@ -326,6 +326,11 @@ describe('server jack grammar in the rack', () => {
       expect(canConnectJacks(`${owner}.out.task_done`, 'keeper:reader.in.inbox').ok).toBe(false)
       expect(canConnectJacks('domain:tasks.out.task_done', `${owner}.in.inbox`).ok).toBe(false)
     }
+  })
+
+  it('connects dotted Keeper IDs and refuses padded Goal IDs', () => {
+    expect(canConnectJacks('keeper:dev.out.one.out.turn_closed', 'keeper:ops.in.one.in.inbox')).toEqual({ ok: true })
+    expect(canConnectJacks('goal: draft.out.completed', 'keeper:ops.in.inbox').ok).toBe(false)
   })
 
   it('accepts Task transition ports on their domain and refuses removed sources', () => {

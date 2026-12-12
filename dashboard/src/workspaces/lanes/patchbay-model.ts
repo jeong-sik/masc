@@ -508,13 +508,14 @@ export function parseModuleAddr(raw: string): ParsedModuleAddr | null {
   if (isBlank(rest)) return null
   switch (prefix) {
     case 'keeper':
-      return { kind: 'keeper', name: rest }
+      return rest === '.' || rest === '..' || /[ \t\r\n/]/.test(rest)
+        ? null : { kind: 'keeper', name: rest }
     case 'fusion':
       return validatePatchSlug(rest) ? { kind: 'fusion', id: rest } : null
     case 'group':
       return validatePatchSlug(rest) ? { kind: 'group', id: rest } : null
     case 'goal':
-      return /[. \t\r\n]/.test(rest) ? null : { kind: 'goal', id: rest }
+      return /^[ \t\r\n\f]|[ \t\r\n\f]$/.test(rest) ? null : { kind: 'goal', id: rest }
     case 'addon': {
       const slash = rest.indexOf('/')
       if (slash <= 0 || rest.indexOf('/', slash + 1) >= 0) return null

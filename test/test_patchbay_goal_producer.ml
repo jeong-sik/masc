@@ -875,7 +875,7 @@ let test_returned_group_preserves_its_private_goal_input () = with_workspace (fu
   let trimmed,_ = E.stage_deliveries ~now:2. ~due_for:(fun _ -> None) retired [] in
   let restored = E.state_of_yojson (E.state_to_yojson trimmed) |> unwrap in
   let stalled = Option.get (E.first_ready_source restored) in
-  check bool "the group enqueued its stall" true (stalled.envelope.fact = Patchbay_signal.Patch_stalled);
+  check bool "the group enqueued its stall" true (Patchbay_signal.out_port_matches_fact FC.Out_stalled stalled.envelope.fact);
   check int "the original close still owns one idle decision" 1 (List.length (E.pending_idle_checks restored));
   check (list string) "the stalled queue retained the exact ledger row" [raw]
     (E.goal_inputs_for_event restored ~event_id:stalled.envelope.event_id |> List.map (fun (i:Patchbay_goal_input.t) -> i.row));

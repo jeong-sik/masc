@@ -20,7 +20,7 @@ let terminal_of_event (event : S.trigger_envelope) =
   | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed
   | Task_submitted | Task_created | Task_transitioned _ | Goal_phase_changed _
   | Goal_criterion_reviewed | Verification_verdict _ | Addon_output_committed _
-  | Addon_action_completed _ | Schedule_tick _ | Group_all_idle | Patch_stalled | Barrier_released -> None
+  | Addon_action_completed _ | Schedule_tick _ | Group_all_idle | Patch_stalled _ | Barrier_released _ -> None
 
 type error = Binding of Binding.error | Fusion_evidence of string
 

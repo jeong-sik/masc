@@ -286,11 +286,9 @@ type join_subject =
 
 val subject_pointer :
   Patchbay_signal.trigger_envelope -> Patchbay_first_class.payload_ref option
-(** The pointer in the event's [refs] that names its [subject_key]: the Task
-    pointer for a Task or verdict fact, the Goal pointer for a Goal fact, and
-    any pointer with that id otherwise. An add-on act keeps it and its
-    completion carries it, so the completion fills Join slots under the same
-    typed work as the event the act answered. *)
+(** The business pointer identifying [subject_key]. Typed correlation
+    survives Fusion, Join and stall derivations independently of the
+    payload refs that these producers publish to recipients. *)
 
 val join_subject : Patchbay_signal.trigger_envelope -> join_subject
 (** Tasks and Goals keep their business identity across revisions. An

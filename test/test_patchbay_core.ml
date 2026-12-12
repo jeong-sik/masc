@@ -595,11 +595,11 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
   Alcotest.(check bool)
     "Out_all rejects Patch_stalled" false
     (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_all
-       Patchbay_signal.Patch_stalled);
+       (Patchbay_signal.Patch_stalled None));
   Alcotest.(check bool)
     "Out_stalled matches Patch_stalled" true
     (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_stalled
-       Patchbay_signal.Patch_stalled);
+       (Patchbay_signal.Patch_stalled None));
   Alcotest.(check bool)
     "Out_all matches non-stall fact" true
     (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_all f_ok);
@@ -1909,7 +1909,7 @@ exclude_actor = false
     List.exists
       (function
         | Patchbay_engine.Emit_derived_trigger
-            { fact = Patchbay_signal.Patch_stalled; _ } ->
+            { fact = Patchbay_signal.Patch_stalled _; _ } ->
             true
         | _ -> false)
       fx2
@@ -1947,7 +1947,7 @@ let admitted_wake keeper effects =
 
 let feedback_stalls effects =
   List.filter_map (function
-    | Patchbay_engine.Emit_derived_trigger { fact = Patchbay_signal.Patch_stalled; source; _ } ->
+    | Patchbay_engine.Emit_derived_trigger { fact = Patchbay_signal.Patch_stalled _; source; _ } ->
         Some (Patchbay_first_class.module_addr_to_string source)
     | _ -> None) effects
 
@@ -2192,7 +2192,8 @@ exclude_actor = false
   let persisted = reconcile ~rosters:survivors ~unreadable_members:[] persisted persisted in
   let stall = Option.get (first_source persisted) in
   Alcotest.(check bool) "durable stall belongs to the actual group" true
-    (stall.envelope.fact = Patchbay_signal.Patch_stalled && stall.envelope.source = Patchbay_first_class.Mod_group gid);
+    (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_stalled stall.envelope.fact
+     && stall.envelope.source = Patchbay_first_class.Mod_group gid);
   let after = Option.get (take_source persisted stall.sequence) in
   let idle = Option.get (first_source after) in
   Alcotest.(check bool) "retiring the last pending input releases all_idle with its roots" true
@@ -2330,6 +2331,10 @@ let test_two_outputs_in_flight_on_one_port () =
   let patch = must_parse_patch ~id:"hook-pairs" {|[patch]
 name="Join each receipt with its answer"
 [[utilities]]
+id="relay"
+kind="join"
+slots=["answer"]
+[[utilities]]
 id="pair"
 kind="join"
 slots=["input","result"]
@@ -2340,6 +2345,10 @@ to="utility:pair.in.slot:input"
 [[cables]]
 id="reviewed"
 from="fusion:review.out.degraded"
+to="utility:relay.in.slot:answer"
+[[cables]]
+id="relayed"
+from="utility:relay.out.fire"
 to="utility:pair.in.slot:result"
 [[cables]]
 id="sent"
@@ -2357,11 +2366,12 @@ wake="now"
     parents=None; output_id="received";
     output_ref={FC.kind=Addon_output_ref; id=port; revision_digest=token} }) in
   let a = input "a" and b = input "b" in
-  let reviewed = P.envelope (Fusion_finished {
-    event_id="review-a"; preset=must_id "review"; subject_key=port;
-    result=Fusion_degraded; subject_ref=E.subject_pointer a;
-    output_ref={FC.kind=Fusion_run_ref;id="review-a";revision_digest="reviewed-a"};
-    causes=E.roots_of_event a }) in
+  let review token receipt = P.envelope (Fusion_finished {
+    event_id="review-" ^ token; preset=must_id "review"; subject_key=port;
+    result=Fusion_degraded; subject_ref=E.subject_pointer receipt;
+    output_ref={FC.kind=Fusion_run_ref;id="review-" ^ token;revision_digest="reviewed-" ^ token};
+    causes=E.roots_of_event receipt }) in
+  let reviewed = review "a" a in
   let sent = P.envelope (Addon_action_completed {
     event_id="send-b"; run_id="run";installation_id="notify";action_id="send";
     subject_key=port; subject_ref=E.subject_pointer b;parents=E.roots_of_event b;
@@ -2381,7 +2391,8 @@ wake="now"
     let state = List.fold_left step E.empty_state order in
     Alcotest.(check int) "neither reply is stranded" 0 (List.length (E.active_joins state)) in
   verify [a,[];b,[];reviewed,[["a";"reviewed-a"]];sent,[["b";"sent-b"]]];
-  verify [reviewed,[];sent,[];b,[["b";"sent-b"]];a,[["a";"reviewed-a"]]]
+  verify [reviewed,[];sent,[];b,[["b";"sent-b"]];a,[["a";"reviewed-a"]]];
+  verify [reviewed,[];review "b" b,[];a,[["a";"reviewed-a"]];b,[["b";"reviewed-b"]]]
 
 let test_join_slot_receives_each_occurrence_once () =
   let cable id source target =
@@ -2767,7 +2778,7 @@ wake = "now"
     List.find_map
       (function
         | Patchbay_engine.Emit_derived_trigger
-            { fact = Patchbay_signal.Barrier_released; refs; _ } ->
+            { fact = Patchbay_signal.Barrier_released _; refs; _ } ->
             Some (List.map (fun (r : Patchbay_first_class.payload_ref) -> r.id) refs)
         | _ -> None)
       fx3
@@ -3037,7 +3048,7 @@ exclude_actor = false
     List.exists
       (function
         | Patchbay_engine.Emit_derived_trigger
-            { fact = Patchbay_signal.Patch_stalled; _ } ->
+            { fact = Patchbay_signal.Patch_stalled _; _ } ->
             true
         | _ -> false)
       fx
@@ -3203,7 +3214,7 @@ wake = "now"
         source =
           Patchbay_first_class.Mod_addon { run_id = "run1"; installation_id = "wkbl" };
         subject_key = "card-7";
-        fact = Patchbay_signal.Patch_stalled;
+        fact = Patchbay_signal.Patch_stalled None;
         refs = [ task_ref "card-7" "sha-1" ];
         actor = None;
       }
@@ -3218,7 +3229,7 @@ wake = "now"
         event_id = "st-group";
         source = Patchbay_first_class.Mod_group builders;
         subject_key = "card-7";
-        fact = Patchbay_signal.Patch_stalled;
+        fact = Patchbay_signal.Patch_stalled None;
         refs = [ task_ref "card-7" "sha-1" ];
         actor = None;
       }
@@ -4621,7 +4632,7 @@ let test_first_class_modules_parse_route_and_persist () =
     (List.exists
        (function
          | Patchbay_engine.Emit_derived_trigger
-             { fact = Patchbay_signal.Patch_stalled; _ } ->
+             { fact = Patchbay_signal.Patch_stalled _; _ } ->
              true
          | _ -> false)
        fx2);
@@ -4788,7 +4799,7 @@ to = "%s"
   in
   let stall state task_id revision occurrence =
     match submit state task_id revision occurrence with
-    | next, [E.Emit_derived_trigger { fact = Patchbay_signal.Patch_stalled; _ }] -> next
+    | next, [E.Emit_derived_trigger { fact = Patchbay_signal.Patch_stalled _; _ }] -> next
     | _ -> Alcotest.failf "%s did not announce the first hold" target
   in
   let quiet state occurrence =
@@ -4859,7 +4870,7 @@ exclude_actor = false
     (List.exists
        (function
          | Patchbay_engine.Emit_derived_trigger
-             { fact = Patchbay_signal.Patch_stalled; _ } ->
+             { fact = Patchbay_signal.Patch_stalled _; _ } ->
              true
          | _ -> false)
        fx2);
@@ -5008,7 +5019,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
       event_id = "e-stall";
       source = FC.Mod_keeper "alice";
       subject_key = "t-1";
-      fact = Patchbay_signal.Patch_stalled;
+      fact = Patchbay_signal.Patch_stalled None;
       refs = [];
       actor = Some "alice";
     }
@@ -5462,8 +5473,8 @@ let group_fact_samples : Patchbay_signal.trigger_fact list =
       Fusion_finished {result=Fusion_settled;subject=None};
       Fusion_finished {result=Fusion_degraded;subject=None};
       Group_all_idle;
-      Patch_stalled;
-      Barrier_released;
+      Patch_stalled None;
+      Barrier_released None;
 
     ]
 
@@ -5487,8 +5498,8 @@ let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
   | Patchbay_signal.Addon_output_committed _ -> 10
   | Patchbay_signal.Addon_action_completed _ -> 11
   | Patchbay_signal.Group_all_idle -> 12
-  | Patchbay_signal.Patch_stalled -> 13
-  | Patchbay_signal.Barrier_released -> 14
+  | Patchbay_signal.Patch_stalled _ -> 13
+  | Patchbay_signal.Barrier_released _ -> 14
   | Patchbay_signal.Fusion_finished _ -> 15
   | Patchbay_signal.Schedule_tick _ -> 16
 

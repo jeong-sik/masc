@@ -20,9 +20,9 @@ name = "action"
 type = "string"
 required = true
 description = """
-Which transition to apply. claim takes an unclaimed Task; start moves your \
-claim into progress; release hands it back; cancel ends it. Completion goes \
-through submit_for_verification with evidence in notes."""
+Use claim, then start. Use release to hand back a Task or cancel to end it. \
+For submit_for_verification, summarize evidence in notes or handoff_context.summary. \
+Routine results need no broadcast."""
 enum = ["claim", "start", "cancel", "release", "submit_for_verification"]
 
 [[params]]
@@ -63,18 +63,14 @@ description = "Why this Task should stop existing (used with action='cancel'). T
 name = "handoff_context"
 type = "object"
 description = """
-Typed handoff payload. 'summary' is REQUIRED (non-empty) for \
-submit_for_verification and cancel. On \
-action='submit_for_verification', every 'evidence_refs' entry must use \
-'artifact:<producer-root-relative-path>' for a bounded file snapshot or \
-'note:<text>' for narrative evidence, 'board:<post-id>' for a frozen thread, or \
-'fusion:<run-id>' for frozen advice and decisions, or 'task:<task-id>' for exact \
-primary Task state at submission. A Task row is not complete approval history or \
-external acceptance. A public URL inside a note (a PR, a CI \
-run) can be fetched live by the verifier itself; materialize volatile \
-contents as an artifact when they must be pinned at submit time. Commits and \
-traces are not fetched. Bare relative paths and absolute host paths are \
-persisted as typed invalid references. The list itself is optional. Example: \
+For submit_for_verification or cancel, include a nonempty summary when using \
+this object. The evidence_refs list is optional. The tool rejects bare paths, \
+absolute host paths and raw URLs in this list. Use note:<URL> for a public PR \
+or CI link the verifier can read live. Use \
+artifact:<producer-root-relative-path> to capture a bounded file at \
+submission. Commits and traces in notes are recorded as text. A Task snapshot \
+covers primary state only. Approval history and external acceptance need \
+their own evidence. Example handoff \
 {\"summary\": \"tests green, local proof saved\", \"evidence_refs\": \
 [\"artifact:artifacts/proof.json\"]}."""
 
@@ -105,7 +101,7 @@ name = "evidence_refs"
 type = "array"
 items = { type = "string", min_length = 1 }
 description = """
-Typed verifier evidence. Use artifact:<producer-root-relative-path> for \
-files, board:<post-id>, fusion:<run-id> or task:<task-id> for submission-bound collaboration \
-snapshots, or note:<text> for narrative, commit, trace, receipt, or URL evidence. \
-Bare and absolute paths are invalid."""
+Use artifact:<producer-root-relative-path> for a file snapshot or note:<text> \
+for narrative, a receipt, commit, trace or URL. Capture a Board thread with \
+board:<post-id>, a Fusion run with fusion:<run-id> or a Task with \
+task:<task-id>."""

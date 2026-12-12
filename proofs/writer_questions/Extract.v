@@ -22,4 +22,5 @@ Extraction "librarian_question_laws.ml"
   Refusal.missing Refusal.room
   Withdrawal.record Withdrawal.chronological Withdrawal.fresh Withdrawal.after_alone
   Withdrawal.index Withdrawal.first_conflict
-  Personal.collect Personal.judge Personal.publish.
+  Personal.collect Personal.judge Personal.publish
+  Settlement.prepare Settlement.build.

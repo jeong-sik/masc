@@ -326,6 +326,29 @@ let test_reintroduced_premise () =
        | _ -> fail "wrong refusal") result.effects.not_applied)
 ;;
 
+(* The proposal was screened under one name. Simulate a later change
+   to materialization and check the id of the actual row. *)
+let test_materialized_conflict () =
+  let module S = Masc.Librarian_question_laws.Settlement in
+  let module M = Map.Make (String) in
+  let _, conflict =
+    S.prepare M.empty M.add M.find_opt id [ id owner, 41; id owner, 47 ]
+  in
+  let emit n op =
+    n + 1, Some (if String.equal op "changed" then owner else observed op)
+  in
+  (match S.build emit conflict [ "before"; "changed"; "after" ] 0 with
+   | Retry (op, seq) ->
+     check string "the operation, never a partial addition" "changed" op;
+     check int "the latest withdrawal" 47 seq
+   | Ready _ -> fail "accepted the withdrawn materialization");
+  match S.build emit conflict [ "before"; "after" ] 0 with
+  | Retry _ -> fail "refused an independent output"
+  | Ready (count, added) ->
+    check int "credit recomputed without the rejected op" 2 count;
+    check (list string) "original order" [ "before"; "after" ] (claims added)
+;;
+
 let test_alone () =
   let shown : Plan.shown = Read (Item_alone { units = [ "u1", 10 ] }) in
   let result =
@@ -923,6 +946,7 @@ let () =
             test_a_refused_op_does_not_spend_its_names
         ; test_case "removed during flight" `Quick test_removed_during_flight
         ; test_case "reintroduced premises" `Quick test_reintroduced_premise
+        ; test_case "materialized id conflicts" `Quick test_materialized_conflict
         ; test_case "an answer that saw no Memory" `Quick test_alone
         ; test_case "an answer that saw Memory and no unit" `Quick test_room
         ; test_case "working state" `Quick test_working_state_passes_through

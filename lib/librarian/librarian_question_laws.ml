@@ -77,9 +77,9 @@ module Envelope =
   (** val route :
       ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> (unit -> bool) -> verdict **)
 
-  let route same held returned check =
+  let route same held returned check0 =
     if current same held returned
-    then if check () then Deliver else Reject
+    then if check0 () then Deliver else Reject
     else Late
  end
 
@@ -229,4 +229,52 @@ module Personal =
 
   let publish s body =
     if guarded s then None else body
+ end
+
+module Settlement =
+ struct
+  type ('op, 'credit, 'fact) result =
+  | Ready of 'credit * 'fact list
+  | Retry of 'op * int
+
+  (** val scan :
+      ('a2 -> 'a1 -> 'a2 * 'a3 option) -> ('a3 -> int option) -> 'a1 list ->
+      'a2 -> 'a3 list -> ('a1, 'a2, 'a3) result **)
+
+  let scan emit removed =
+    let rec scan0 live credit rev_added =
+      match live with
+      | [] -> Ready (credit, (Stdlib.List.rev rev_added))
+      | op :: tail ->
+        let (next, candidate) = emit credit op in
+        (match candidate with
+         | Some fact ->
+           (match removed fact with
+            | Some n -> Retry (op, n)
+            | None -> scan0 tail next (fact :: rev_added))
+         | None -> scan0 tail next rev_added)
+    in scan0
+
+  (** val build :
+      ('a2 -> 'a1 -> 'a2 * 'a3 option) -> ('a3 -> int option) -> 'a1 list ->
+      'a2 -> ('a1, 'a2, 'a3) result **)
+
+  let build emit removed live credit =
+    scan emit removed live credit []
+
+  (** val check :
+      ('a1 -> 'a2 -> int option) -> ('a3 -> 'a1) -> 'a1 Withdrawal.entry list
+      -> 'a2 -> 'a3 -> int option **)
+
+  let check get key0 rows m =
+    match rows with
+    | [] -> (fun _ -> None)
+    | _ :: _ -> (fun f -> get (key0 f) m)
+
+  (** val prepare :
+      'a2 -> ('a1 -> int -> 'a2 -> 'a2) -> ('a1 -> 'a2 -> int option) -> ('a3
+      -> 'a1) -> 'a1 Withdrawal.entry list -> 'a2 * ('a3 -> int option) **)
+
+  let prepare empty put get key0 rows =
+    let m = Withdrawal.index empty put rows in (m, (check get key0 rows m))
  end

@@ -3,6 +3,7 @@ module Answer = Librarian_answer
 module Effects = Librarian_effects
 module Withdrawal = Librarian_question_laws.Withdrawal
 module Personal = Librarian_question_laws.Personal
+module Settlement = Librarian_question_laws.Settlement
 module Lifecycle = Librarian_lifecycle
 module Ids = Set_util.StringSet
 module By_id = Set_util.StringMap
@@ -514,6 +515,37 @@ let check_reservation ~removed_since reserved op =
      | Withdrawn seq -> Error (Effects.Removed_during_flight { seq }))
 ;;
 
+(* A scoped observation is consolidated by Effects.add_facts. Only new
+   ordinary facts are deduplicated here. The extracted fold checks each
+   actual output, including multiple observations of a scoped fact. *)
+let emit ~at ~trace_id ~kept_ids ~spans ~evidenced ((touched, added_ids) as credit) op =
+  match op.states with
+  | None -> credit, None
+  | Some (New_personal { fact; _ }) -> credit, Some fact
+  | Some ((New_claim (id, _, _) | Seen_again (id, _)) as stating) ->
+    if Ids.mem id kept_ids
+    then
+      if Ids.mem id evidenced
+      then (Ids.add id touched, added_ids), None
+      else credit, None
+    else (
+      match stating with
+      | Seen_again _ | New_personal _ -> credit, None
+      | New_claim (_, fact, _) ->
+        if Ids.mem id added_ids
+        then credit, None
+        else (
+          let first_seen, last_seen =
+            match By_id.find_opt id spans, Ids.mem id evidenced with
+            | None, _ -> at, at
+            | Some span, true -> Float.min span.earliest_first_seen at, at
+            | Some span, false ->
+              Float.min span.earliest_first_seen at, Float.min span.latest_last_seen at
+          in
+          (touched, Ids.add id added_ids),
+          Some (materialized_fact ~first_seen ~last_seen ~trace_id fact)))
+;;
+
 let of_answer
       ?(is_public_board_post = fun (_ : Board_types.Post_id.t) -> false)
       ?(redact = Keeper_secret_redaction.empty)
@@ -529,7 +561,9 @@ let of_answer
   let by_id =
     List.fold_left (fun by_id fact -> By_id.add (memory_id fact) fact by_id) By_id.empty facts
   in
-  let removed_since = Withdrawal.index By_id.empty By_id.add removed_since in
+  let removed_since, conflict =
+    Settlement.prepare By_id.empty By_id.add By_id.find_opt memory_id removed_since
+  in
   let inspect named_before promotions_accepted number op =
     screen ~is_public_board_post ~redact ~by_id ~promotions_accepted ~shown ~current
       ~removed_since ~named_before ~personal_sources ~at ~trace_id number op
@@ -589,41 +623,13 @@ let of_answer
     let kept_ids = ids_of kept in
     let spans = replaced_spans ~by_id live in
     let evidenced = evidenced live in
-    let touched, added, (_ : Ids.t) =
-      List.fold_left
-        (fun (touched, added, added_ids) op ->
-           match op.states with
-           | None -> touched, added, added_ids
-           | Some (New_personal { fact; _ }) -> touched, fact :: added, added_ids
-           | Some ((New_claim _ | Seen_again _) as stating) ->
-             let id = fst (kept_and_units stating) in
-             if Ids.mem id kept_ids
-             then
-               if Ids.mem id evidenced
-               then Ids.add id touched, added, added_ids
-               else touched, added, added_ids
-             else (
-               match stating with
-               | Seen_again _ | New_personal _ -> touched, added, added_ids
-               | New_claim ((_ : string), fact, (_ : int list)) ->
-                 if Ids.mem id added_ids
-                 then touched, added, added_ids
-                 else (
-                   let first_seen, last_seen =
-                     match By_id.find_opt id spans, Ids.mem id evidenced with
-                     | None, (true | false) -> at, at
-                     | Some span, true -> Float.min span.earliest_first_seen at, at
-                     | Some span, false ->
-                       ( Float.min span.earliest_first_seen at
-                       , Float.min span.latest_last_seen at )
-                   in
-                   ( touched
-                   , materialized_fact ~first_seen ~last_seen ~trace_id fact :: added
-                   , Ids.add id added_ids ))))
-        (Ids.empty, [], Ids.empty)
-        live
-    in
-    let added = List.rev added in
+    let emit = emit ~at ~trace_id ~kept_ids ~spans ~evidenced in
+    match Settlement.build emit conflict live (Ids.empty, Ids.empty) with
+    | Retry (op, seq) ->
+      settle (Op_numbers.add op.number (Effects.Removed_during_flight { seq }) withdrawn)
+    | Ready ((touched, _), added) ->
+      check_support withdrawn live removal_of kept touched added
+  and check_support withdrawn live removal_of kept touched added =
     let supported, unsupported =
       Effects.add_facts kept added
       |> Keeper_memory_os_support_core.maintain_supported_facts

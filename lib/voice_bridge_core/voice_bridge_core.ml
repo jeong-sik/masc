@@ -263,7 +263,7 @@ let audio_duration_seconds ~audio_file =
     - [`Failed reason] if playback was requested but unavailable or failed.
     - [`Opened dur] if playback was handed off to macOS [open(1)].
     - [`Played dur] if playback succeeded with the given duration. *)
-let run_local_playback ~sw:_ ~agent_id ~message ~audio_file () =
+let run_local_playback ?(on_opened = Fun.id) ~sw:_ ~agent_id ~message ~audio_file () =
   match Voice_config.load_detailed () with
   | Error e ->
     let message = Voice_config.load_error_to_string e in
@@ -318,8 +318,10 @@ let run_local_playback ~sw:_ ~agent_id ~message ~audio_file () =
                       argv
                   with
                   | Unix.WEXITED 0, _ ->
+                    let opened = String.equal (Filename.basename executable) "open" in
+                    if opened then on_opened ();
                     let dur = Monotonic_deadline.elapsed_seconds playback_clock in
-                    if String.equal (Filename.basename executable) "open" then begin
+                    if opened then begin
                       log_info
                         (Printf.sprintf
                            "local voice playback handed off: agent=%s file=%s via=%s \

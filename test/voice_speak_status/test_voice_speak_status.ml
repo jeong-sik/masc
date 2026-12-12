@@ -73,19 +73,19 @@ let wav_bytes =
   Buffer.add_string buffer (String.make data '\000');
   Buffer.contents buffer
 
-let voice_section ~local_playback =
+let command_endpoint =
   Printf.sprintf
-    {|[voice.tts]
-default_voice = "Yuna"
-
-[[voice.tts.endpoints]]
+    {|[[voice.tts.endpoints]]
 id = "macos-say"
 kind = "macos_say"
 enabled = true
 command = "%s"
-%s|}
+|}
     (Filename.concat bin "say")
-    (if local_playback then "\n[voice.local_playback]\nenabled = true\n" else "")
+
+let voice_section ~local_playback =
+  "[voice.tts]\ndefault_voice = \"Yuna\"\n\n" ^ command_endpoint
+  ^ if local_playback then "\n[voice.local_playback]\nenabled = true\n" else ""
 
 let () =
   mkdir_p bin;
@@ -210,6 +210,36 @@ let check_mcp_browser_audio ~reply ~check_calls ~mp3 =
       Alcotest.(check string) "one playable browser clip" mp3
         (In_channel.with_open_bin path In_channel.input_all)))
     [ {|{"status":"spoken"}|}; {|{"status":"synthesized"}|} ]
+
+let test_opened_clip_survives_an_exception () =
+  let players = Filename.concat base "only-open" in
+  mkdir_p players;
+  let opened = Filename.concat base "opened" in
+  write ~perm:0o755 (Filename.concat players "open")
+    (Printf.sprintf "#!/bin/sh\nprintf '%%s' \"$1\" > %s\n" (Filename.quote opened));
+  let audio_file = Filename.concat base "handoff.wav" in
+  write audio_file wav_bytes;
+  write runtime_toml (voice_section ~local_playback:true);
+  Config_dir_resolver.reset ();
+  let path = Sys.getenv "PATH" in
+  Fun.protect ~finally:(fun () -> Unix.putenv "PATH" path) @@ fun () ->
+  Unix.putenv "PATH" players;
+  Eio_main.run @@ fun env ->
+  Process_eio.init ~cwd_default:(Eio.Stdenv.cwd env)
+    ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
+  Eio.Switch.run @@ fun sw ->
+  let handoff ~on_opened =
+    match Voice_bridge_core.run_local_playback ~on_opened ~sw ~agent_id:"speaker"
+            ~message:"handed off" ~audio_file () with
+    | `Opened _ -> raise Exit
+    | _ -> Alcotest.fail "expected the test opener to accept the clip"
+  in
+  (match Masc.Voice_speak.with_pending_clip audio_file handoff with
+   | exception Exit -> ()
+   | _ -> Alcotest.fail "the exception following the handoff was swallowed");
+  let read path = In_channel.with_open_bin path In_channel.input_all in
+  Alcotest.(check string) "the opener received the audio path" audio_file (read opened);
+  Alcotest.(check string) "the application can still read the clip" wav_bytes (read audio_file)
 
 let test_runtime_voice_failures () =
   let module Failure = Masc.Voice_render_error in
@@ -358,6 +388,23 @@ printf '200\naudio/mpeg'
           ~agent_id:"speaker" ~message ()
       in
       cancel_partial "speak" (fun () -> ignore (say "cancel speak"));
+      (* The request directory is unusable, but the audio directory still works.
+         The configured command can synthesize without a temporary JSON file. *)
+      reply "audio";
+      write runtime_toml (first ^ command_endpoint);
+      Config_dir_resolver.reset ();
+      let previous = Filename.get_temp_dir_name () in
+      let fallback =
+        Fun.protect ~finally:(fun () -> Filename.set_temp_dir_name previous) (fun () ->
+          Filename.set_temp_dir_name template;
+          expect ~status:503 "clip_unavailable" "no writable request directory";
+          say "before the HTTP request")
+      in
+      check_calls "";
+      let fallback = match fallback with Ok value -> value | Error detail -> Alcotest.fail detail in
+      let wav = field fallback.payload "audio_file" |> Option.get in
+      Alcotest.(check string) "the configured fallback synthesized the clip" wav_bytes
+        (In_channel.with_open_bin wav In_channel.input_all);
       let player = Filename.concat bin "afplay" in
       let original = In_channel.with_open_bin player In_channel.input_all in
       write runtime_toml (first ^ second ^ "\n[voice.local_playback]\nenabled = true\n");
@@ -388,5 +435,7 @@ let () =
             test_the_status_words_read_back
         ; Alcotest.test_case "runtime voice distinguishes private provider failures" `Quick
             test_runtime_voice_failures
+        ; Alcotest.test_case "a successful open transfers ownership immediately" `Quick
+            test_opened_clip_survives_an_exception
         ] )
     ]

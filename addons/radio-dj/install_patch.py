@@ -19,6 +19,10 @@ def installed_world(declaration, options, manifest):
     if (not re.fullmatch(r"[a-z0-9._-]{1,128}", keeper)
             or keeper in {".", "..", "tool_usage", ".shutdown-operations", ".configuration-removals"}):
         raise ValueError("The installed Keeper name cannot be addressed by Patchbay")
+    # A Keeper-owned webhook also restricts which Keeper sees the tools.
+    owners = ({"kind": "installation"}, {"kind": "keeper", "keeper": keeper})
+    if any(hook.get("identity") not in owners for hook in declaration.get("webhooks", [])):
+        raise ValueError("The webhook owner must allow the configured DJ Keeper to use the tools")
     world = manifest.get("world")
     tools = world.get("tools") if isinstance(world, dict) else None
     if (not isinstance(tools, dict) or tools.get("invocation") != "host_context"

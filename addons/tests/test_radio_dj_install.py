@@ -374,6 +374,23 @@ secret_name = "signing"
         self.assertEqual(changed, self.path.read_text())
         self.assertFalse((self.manifest(changed).parent / "install_patch.py").exists())
 
+    def test_playback_requires_the_dj_to_have_access_to_the_export(self):
+        original = self.cli(*self.source, "--patchbay", "--write")
+        hook = """
+[[webhooks]]
+id = "alerts"
+direction = "inbound"
+output_id = "playback"
+protocol = "masc_v1"
+identity = { kind = "keeper", keeper = "other" }
+secret_name = "signing"
+"""
+        self.path.write_text(original + hook)
+        self.assertIn("Keeper", self.cli("--connect", "playback", "--write", failed=True))
+        self.assertFalse((self.config / "patches").exists())
+        self.path.write_text(original + hook.replace('"other"', '"evening"'))
+        self.assertIn("play-prepared-show", self.cli("--connect", "playback", "--write"))
+
     def test_playback_connection_preserves_a_prior_manual_patch(self):
         self.cli(*self.source, "--patchbay", "--write")
         args = ("--connect", "playback")

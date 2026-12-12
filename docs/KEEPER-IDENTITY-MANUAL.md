@@ -150,9 +150,13 @@ The timeline includes attached services on the workspace roster for Keepers
 whose private tool history you may read. A switched-off service is marked
 **현재 꺼짐**. Detaching it removes its calls from this view once the list of
 connections refreshes.
+Switching a service on or off keeps the current filters and history window.
+**Keeper 목록 일부** means the server returned only part of the roster. The
+timeline covers the returned Keepers.
 
 - Select one or more **Keepers** and **services** together. Click a Keeper
-  or service name on a result to narrow to that single choice. If one service
+  or service name on a result to narrow to that single choice. After picking
+  several items, use **완료** to start at the first matching result. If one service
   has multiple operations, choose an operation to focus on it.
 - Dates and ordering use the local time of the recorded tool call. Switch
   **최신순** to read oldest first. A document's edit date or message timestamp

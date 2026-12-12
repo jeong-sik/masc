@@ -573,6 +573,8 @@ export type KeeperRosterSource = keyof typeof keeperRosterSources
 
 export interface KeeperListing {
   readonly rows: readonly KeeperRosterItem[]
+  readonly total?: number
+  readonly truncated?: boolean
   readonly observerInstance: string | null
   readonly hasCandleProjection: boolean
   readonly readOrder: number
@@ -581,8 +583,11 @@ export interface KeeperListing {
 let keeperReadOrder = 0
 
 function decodeKeeperListing(raw: unknown, readOrder: number): KeeperListing {
+  const total = isRecord(raw) ? asSafeInt(raw.total) : null
   return {
     rows: decodeKeeperRoster(raw),
+    total: total !== null && total >= 0 ? total : undefined,
+    truncated: isRecord(raw) && typeof raw.truncated === 'boolean' ? raw.truncated : undefined,
     observerInstance: isRecord(raw) ? asStr(raw.observer_instance_id) : null,
     hasCandleProjection: isRecord(raw) && Object.hasOwn(raw, 'candle'),
     readOrder,
@@ -719,7 +724,8 @@ function fetchKeeperListing(
           if (next.rows.length === 1 && next.rows[0]?.name === keeperName) {
             const rows = [...previous.data.rows]
             rows[index] = preserveRowOwnership(rows[index], next.rows[0])
-            return ok({ ...next, rows })
+            // The named response describes one Keeper, never roster coverage.
+            return ok({ ...previous.data, rows, readOrder: next.readOrder })
           }
         }
       }

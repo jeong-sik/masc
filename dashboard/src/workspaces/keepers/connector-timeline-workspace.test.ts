@@ -8,7 +8,7 @@ import { releaseAllViewStreams } from '../../core/view-stream-slot'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { KeepersWorkspace } from './index'
-import { loadKeeperRosterSource } from './keepers-api'
+import { loadKeeperRosterSource, readKeeperRosterSources } from './keepers-api'
 import { readKeeperIdentityConnections, type IdentityConnection } from './keeper-identity-connections'
 
 vi.mock(import('./keeper-identity-connections'), async original => ({
@@ -35,18 +35,26 @@ function route() {
     entityTab=${r.entityTab} onNavigate=${resetRouterForTests} onInspect=${vi.fn()} />`
 }
 
-function network() {
+function network(options: { truncated?: boolean; full?: boolean } = {}) {
   const calls: string[] = []
+  const limits: number[] = []
   const originals: string[] = []
   const instance = { id: 'one' }
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
     const { pathname } = url
-    if (pathname === '/api/v1/gate/keepers') return Response.json({ keepers, observer_instance_id: instance.id })
+    if (pathname === '/api/v1/gate/keepers') {
+      const name = url.searchParams.get('name')
+      return Response.json({
+        keepers: name ? keepers.filter(row => row.name === name) : keepers, observer_instance_id: instance.id,
+        total: name ? 1 : keepers.length + Number(!!options.truncated), truncated: !name && options.truncated === true,
+      })
+    }
     if (pathname === '/api/v1/keepers/turns') return Response.json({ rows: [], observer_instance_id: instance.id })
     const keeper = pathname.split('/').at(-2)
     if (pathname.endsWith('/tool-calls')) {
       calls.push(keeper ?? '')
+      limits.push(Number(url.searchParams.get('limit')))
       if (keeper === 'offline') return Response.json({ error: 'unavailable' }, { status: 503 })
       return Response.json({
         keeper, health: 'ok', entries: [
@@ -54,6 +62,7 @@ function network() {
             execution_id: 'shared', wire_outcome: 'ok', duration_ms: 15, output: 'clipped preview' },
           { record_kind: 'tool_call', keeper, tool: 'notion_misc', ts: 200, wire_outcome: 'error', output: 'lookup error' },
           { record_kind: 'tool_call', keeper, tool: 'notgithub_fake', ts: 201, wire_outcome: 'ok', output: 'unrelated' },
+          ...(options.full ? Array.from({ length: 47 }, () => ({ keeper, record_kind: 'lifecycle_event' })) : []),
         ],
       })
     }
@@ -67,7 +76,7 @@ function network() {
     }
     return Response.json({ keepers: [], rows: [], messages: [], has_more: false })
   }))
-  return { calls, originals, instance }
+  return { calls, originals, instance, limits }
 }
 
 describe('Keeper workspace connector timeline', () => {
@@ -126,6 +135,60 @@ describe('Keeper workspace connector timeline', () => {
     await waitFor(() => expect(labels()[0]).toBe('art · GitHub · PR 조회'))
     fireEvent.click(view.getAllByRole('button', { name: '대화 열기' })[0]!)
     expect(currentRoute.peek().path).toBe('/keepers/art/chat')
+  })
+
+  it('retains a Keeper filter and the deeper history across a connection switch, but evicts detached results', async () => {
+    const { limits, originals } = network({ full: true })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    const pane = view.getByRole('region', { name: '워크스페이스 커넥터' })
+    pane.scrollTop = 900
+    fireEvent.click(view.getByRole('button', { name: 'Keeper' }))
+    fireEvent.click(view.getByRole('button', { name: 'studio' }))
+    await waitFor(() => expect(view.queryByText('#1 · art revision')).toBeNull())
+    expect(pane.scrollTop).toBe(900)
+    fireEvent.click(view.getByRole('button', { name: '완료' }))
+    expect(pane.scrollTop).toBe(0)
+    fireEvent.click(await view.findByRole('button', { name: '이전 호출 50건 더 확인' }))
+    await view.findByText('#1 · studio revision')
+    await waitFor(() => expect(limits).toContain(100))
+    const before = { limits: [...limits], originals: [...originals] }
+    const change = (connected: boolean) => {
+      const studio = { ...github, state: { kind: 'off' } } as const
+      vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({ byKeeper: new Map([
+        ['studio', connected ? [studio] : []], ['art', [github, notion]], ['offline', [github]],
+      ]) }))
+      view.rerender(html`<${route} />`)
+    }
+    change(true)
+    await view.findByText('현재 꺼짐')
+    expect(view.getAllByRole('article')).toHaveLength(1)
+    expect(view.getByText('#1 · studio revision')).toBeTruthy()
+    expect({ limits, originals }).toEqual(before)
+    fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+    await waitFor(() => expect(limits.length).toBeGreaterThan(before.limits.length))
+    expect(limits.slice(before.limits.length).every(limit => limit === 100)).toBe(true)
+    await view.findByText('#1 · studio revision')
+    change(false)
+    await view.findByText('#1 · art revision')
+    expect(view.queryByText('#1 · studio revision')).toBeNull()
+  })
+
+  it('keeps partial roster coverage after a single Keeper update and never treats a partial empty list as complete', async () => {
+    const { calls } = network({ truncated: true })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    await act(async () => { await loadKeeperRosterSource('listing', 'manual', 'studio') })
+    const { roster } = readKeeperRosterSources()
+    expect(roster).toMatchObject({ kind: 'value', data: { truncated: true, total: keepers.length + 1 } })
+    expect(view.getByText(/Keeper 목록 일부/)).toBeTruthy()
+    const before = calls.length
+    vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({ byKeeper: new Map() }))
+    view.rerender(html`<${route} />`)
+    expect(view.getByText(/Keeper 목록 일부/)).toBeTruthy()
+    expect(calls).toHaveLength(before)
   })
 
   it('drops the previous observer’s results even when names, services, account and execution ids are the same', async () => {

@@ -151,6 +151,7 @@ let competing_writer_child cut base =
   run_eio (fun () ->
     let s = store base in
     let parent = post s "parent" in
+    let competing_commit, committed = Eio.Promise.create () in
     Dispatch.set_work_capture stamp;
     Dispatch.set_work_resolution_observer (fun w -> function
       | Work.Awaiting_confirmation ->
@@ -162,7 +163,8 @@ let competing_writer_child cut base =
           let other = require (comment (store base) parent "independent reply") in
           if cut = `Blocked then Unix.mkdir (rejection_path s) 0o700;
           Yojson.Safe.to_file (Filename.concat base "other.json")
-            (`String (Board.Comment_id.to_string other.id))
+            (`String (Board.Comment_id.to_string other.id));
+          Eio.Promise.resolve committed ()
       | Work.Rejected when w = get_ref base -> Unix._exit 26
       | Work.Rejected | Work.Confirmed -> failwith "unexpected Board resolution");
     let confirm () =
@@ -177,7 +179,12 @@ let competing_writer_child cut base =
         if Fs_compat.Owned_private_jsonl_for_testing.path_mutex_available path
         then (Eio.Fiber.yield (); signal_wait ())
         else print_endline "W" in
-      Eio.Fiber.both confirm signal_wait)
+      Eio.Fiber.both confirm (fun () ->
+        (* The rejection is impossible before the competing commit. Repeated
+           path probes during setup keep the Eio run queue busy while the
+           filesystem worker is returning the earlier transactions. *)
+        Eio.Promise.await competing_commit;
+        signal_wait ()))
 
 let wait_for_writer read =
   (* The pipe controls the cut. Bound only a deadlock in the test. *)

@@ -1,5 +1,9 @@
 import { html } from '../../lib/html'
-import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
+import { preventRepeatedEnter } from '../../lib/keyboard'
+import {
+  useEffect, useId, useLayoutEffect, useRef, useState,
+  type MouseEvent as ReactMouseEvent, type SyntheticEvent,
+} from 'react'
 import { confirmOperatorBroadcast, previewOperatorBroadcast } from '../../api/operator-broadcast'
 import type { BroadcastMentionRejectionReason } from '../../api/schemas/operator-action'
 import { DialogOverlay } from '../../components/common/dialog'
@@ -9,6 +13,12 @@ type BrowserSession = Extract<AuthSession, { readonly accountId: string }>
 type Preview = { token: string; message: string }
 type Intent = 'preview' | 'confirm' | 'deny'
 type BroadcastReceipt = { kind: 'recorded' | 'rejected' | 'unknown'; text: string }
+
+const pendingCopy: Record<Intent, string> = {
+  preview: '미리보기 준비 중…',
+  confirm: '방송 전송 중…',
+  deny: '미리보기 취소 중…',
+}
 
 const mentionRejectionCopy: Record<BroadcastMentionRejectionReason, string> = {
   target_not_configured: '해당 이름의 Keeper가 설정되어 있지 않습니다.',
@@ -32,21 +42,28 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const [preview, setPreview] = useState<Preview | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState<Intent | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<BroadcastReceipt | null>(null)
   const active = useRef<AbortController | null>(null)
   const textInput = useRef<HTMLTextAreaElement>(null)
   const previewText = useRef<HTMLParagraphElement>(null)
+  const feedback = useRef<HTMLParagraphElement>(null)
   const titleId = useId()
   const descriptionId = useId()
   const messageId = useId()
   const message = draft.trim()
+  const busy = pending !== null
+  const notice = pending ? pendingCopy[pending] : error ?? result?.text
 
   useEffect(() => () => active.current?.abort(), [])
-  useEffect(() => {
-    if (preview) previewText.current?.focus()
-  }, [preview])
+  useLayoutEffect(() => {
+    // Disabling the submit button releases focus. Keep Tab inside the
+    // dialog without landing on the next action or stealing a newer dialog.
+    const target = notice ? feedback.current : preview ? previewText.current : null
+    const owner = document.activeElement?.closest('[aria-modal="true"]')
+    if (target && (!owner || owner.contains(target))) target.focus()
+  }, [notice, preview])
 
   function ownsRequest() {
     const live = authSession.peek()
@@ -58,7 +75,7 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
     if (active.current || result || !ownsRequest()) return
     const controller = new AbortController()
     active.current = controller
-    setBusy(true)
+    setPending(intent)
     setError(null)
     const current = () => !controller.signal.aborted && ownsRequest()
     try {
@@ -115,7 +132,7 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
       }
     } finally {
       active.current = null
-      if (current()) setBusy(false)
+      if (current()) setPending(null)
     }
   }
 
@@ -132,7 +149,12 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
   }
 
   return html`
-    <button type="button" className="btn-ghost" onClick=${() => setOpen(true)}>Keeper 방송</button>
+    <button type="button" className="btn-ghost" aria-haspopup="dialog"
+      onKeyDown=${preventRepeatedEnter}
+      onClick=${(event: SyntheticEvent<HTMLButtonElement>) => {
+        event.currentTarget.focus({ preventScroll: true })
+        setOpen(true)
+      }}>Keeper 방송</button>
     ${open && html`
       <${DialogOverlay}
         labelledBy=${titleId}
@@ -140,12 +162,16 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
         onClose=${close}
         initialFocusRef=${textInput}
         overlayClass="fixed inset-0 z-[var(--z-modal)] grid place-items-center bg-black/60 p-4"
-        panelClass="max-h-[90vh] w-full max-w-lg overflow-auto rounded-[var(--r-2)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 shadow-[var(--shadow-3)]"
+        panelClass="max-h-[90dvh] min-w-0 w-full max-w-lg overflow-auto break-keep [overflow-wrap:anywhere] rounded-[var(--r-2)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-3)]"
       >
-        <h2 id=${titleId}>Keeper 방송</h2>
-        <p id=${descriptionId}>이 작업공간의 Keeper들에게 운영자 발신으로 보냅니다.</p>
+        <h2 id=${titleId} className="text-base font-semibold">Keeper 방송</h2>
+        <p id=${descriptionId} className="mt-1 text-sm text-[var(--fg-2)]">이 작업공간의 Keeper에게 운영자 이름으로 보냅니다.</p>
         ${preview ? html`
-          <p ref=${previewText} tabIndex=${-1} className="my-3 whitespace-pre-wrap break-words">${preview.message}</p>
+          ${!result && html`<p className="mt-3">보낼 내용</p>`}
+          <p ref=${previewText} tabIndex=${-1} className=${result
+            ? 'mt-3 whitespace-pre-wrap'
+            : 'mt-1 min-h-[6.5rem] whitespace-pre-wrap rounded-[var(--r-1)] bg-[var(--bg-2)] px-3 py-2'
+          }>${preview.message}</p>
         ` : html`
           <label className="mt-3 block" htmlFor=${messageId}>메시지</label>
           <textarea
@@ -153,20 +179,34 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
             id=${messageId}
             ref=${textInput}
             rows=${4}
+            onKeyDown=${preventRepeatedEnter}
             value=${draft}
             disabled=${busy}
             onInput=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}
           ></textarea>
         `}
-        ${error && html`<p className="ap-error" role="alert">${error}</p>`}
-        ${result && html`<p role=${result.kind === 'recorded' ? 'status' : 'alert'}>${result.text}</p>`}
-        <div className="mt-4 flex justify-end gap-2" aria-busy=${busy}>
-          <button type="button" className="btn-ghost" disabled=${busy} onClick=${close}>
+        ${notice && html`
+          <p ref=${feedback} tabIndex=${-1} className=${error ? 'mt-3 ap-error' : 'mt-3'}
+            role=${pending || result?.kind === 'recorded' ? 'status' : 'alert'}>${notice}</p>
+        `}
+        <div className="mt-4 grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)] gap-2"
+          aria-busy=${busy} onKeyDown=${preventRepeatedEnter}>
+          <button type="button" className=${result ? 'btn-ghost col-span-3 justify-self-end' : 'btn-ghost'}
+            disabled=${busy} onClick=${close}>
             ${result ? '닫기' : '취소'}
           </button>
-          ${!result && (preview
-            ? html`<button type="button" className="btn-primary" disabled=${busy} onClick=${() => void act('confirm')}>방송 보내기</button>`
-            : html`<button type="button" className="btn-primary" disabled=${busy || !message} onClick=${() => void act('preview')}>미리보기</button>`)}
+          ${!preview && !result && html`
+            <button type="button" className="btn-primary min-w-0 justify-self-start"
+              disabled=${busy || !message} onClick=${() => void act('preview')}>미리보기</button>
+          `}
+          ${preview && !result && html`
+            <button type="button" className="btn-primary col-start-3 min-w-0 justify-self-end"
+              disabled=${busy} onClick=${(event: ReactMouseEvent) => {
+                // The preview occupies a different column. Also ignore the
+                // second click if a fast response arrives mid-double-click.
+                if (event.detail <= 1) void act('confirm')
+              }}>방송 보내기</button>
+          `}
         </div>
       <//>
     `}

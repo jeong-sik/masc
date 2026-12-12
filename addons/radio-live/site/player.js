@@ -768,9 +768,11 @@ export class Receiver {
             $('hear').hidden=true
             $('direct').hidden=false
             const sameVideo=videoId(e.target)===song.video
+            // The error can arrive before PLAYING or BUFFERING changes to
+            // UNSTARTED. A later successful clock read must confirm the stop.
             if (sameVideo && e.data===5 && this.reconnectedCue!==air.id && this.visible
                 && this.blockedCue!==air.id
-                && e.target.getPlayerState()===-1) {
+                && [-1,1,3].includes(e.target.getPlayerState())) {
               this.reconnectAt??=seconds()+2
               $('sound').textContent='현재 방송에 다시 연결하고 있습니다.'
               tell('재생 오류가 있어 한 번 더 연결합니다. 다음 멘트는 자동으로 이어집니다.')

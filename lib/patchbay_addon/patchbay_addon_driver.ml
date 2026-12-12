@@ -162,11 +162,14 @@ let target_instance ~masc_dir ~lane (req : request) =
      | [] -> Ok (Error No_live_instance)
      | (_ :: _ :: _ as live) -> Ok (Error (Ambiguous_instances live)))
 
-let dispatch ~masc_dir ~lane (req : request) =
+let dispatch ?(inputs=[]) ~masc_dir ~lane (req : request) =
   let* target = target_instance ~masc_dir ~lane req in
   match target with
   | Error refusal -> Ok (Not_dispatched refusal)
   | Ok instance_id ->
+    let subject_inputs = match req.subject_ref with
+      | None -> []
+      | Some pointer -> List.filter (fun input -> Patchbay_frozen_input.matches_ref input pointer) inputs in
     let* admission =
       AC.acquire_dispatch
         ~masc_dir
@@ -179,6 +182,7 @@ let dispatch ~masc_dir ~lane (req : request) =
         ~action_id:req.action_id
         ~subject_key:req.subject_key
         ~subject_ref:req.subject_ref
+        ~subject_inputs
         ~input_revision_digest:req.input_revision_digest
         ~input_causes:req.input_causes
     in

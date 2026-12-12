@@ -85,6 +85,75 @@ let addon_action_input ~config ~event_id (pointer : FC.payload_ref) =
              | Worker_confirmed _ | Worker_queued | Worker_running | Worker_failed_before_effect _ | Worker_outcome_unknown _ ->
                  Error (Unresolvable "the worker has no confirmed result with this revision"))
 
+(* The binding is the commit boundary and defines the selected lanes. Read
+   the named immutable sequence, even when a newer observation is available.
+   Sources can include private worker arguments and never enter the prompt. *)
+let observation_input ~config ~instance_id ~sequence ~output_id (pointer : FC.payload_ref) =
+  let module Store = Lane_addon_store in
+  let module Types = Lane_addon_types in
+  let store = Store.of_config config in
+  let* snapshot = unreadable (Store.read_binding store ~instance_id) in
+  let* binding = match snapshot.readable,snapshot.unreadable with
+    | [binding],[] -> Ok binding
+    | _,issue::_ -> Error (Unreadable issue.detail)
+    | [],[] | _::_::_,[] -> Error (Unresolvable "the observation has no unique Lane binding") in
+  let* id,through,fields = unreadable (Store.binding_sequence binding) in
+  let* () = if id = instance_id && sequence <= through then Ok ()
+    else Error (Unresolvable "the Lane binding did not commit this observation") in
+  let* () = unresolvable (Lane_addon_runtime.authorize_retained_read ~bindings:snapshot.readable
+      ~access:Lane_addon_sources.Operator_configuration binding) in
+  let field fields key =
+    match List.filter (fun (name,_) -> name = key) fields with
+    | [_,value] -> Ok value
+    | _ -> Error (Unresolvable ("missing or duplicate Lane binding field " ^ key)) in
+  let object_field fields key =
+    let* value = field fields key in
+    match value with `Assoc obj -> Ok obj
+    | _ -> Error (Unresolvable ("invalid Lane binding object " ^ key)) in
+  let string_field fields key =
+    let* value = field fields key in
+    match value with `String text -> Ok text
+    | _ -> Error (Unresolvable ("invalid Lane binding identifier " ^ key)) in
+  let* run_id = string_field fields "run_id" in
+  let* owner = object_field fields "configuration" in
+  let* installation_id = string_field owner "id" in
+  let* expected = unresolvable (Patchbay_addon_chain.make_observation_output_ref
+      ~run_id ~installation_id ~output_id ~revision_digest:pointer.revision_digest) in
+  let* () = if FC.equal_payload_ref expected pointer then Ok ()
+    else Error (Unresolvable "the observation belongs to another Add-on output") in
+  let* package = object_field fields "package" in
+  let* ports = object_field package "outputs" in
+  let* selection = field ports output_id in
+  let* selection = unresolvable (Types.output_selection_of_json selection) in
+  let* resources = object_field package "resources" in
+  let* limit = field resources "max_reply_bytes" in
+  let* max_bytes = match limit with
+    | `Int bytes when bytes > 0 -> Ok bytes
+    | _ -> Error (Unresolvable "invalid retained Lane output byte limit") in
+  let* output = unreadable (Store.read_observation ~instance_id ~seq:sequence ~max_bytes store) in
+  Ok (Types.output_to_json (Types.select_output ~instance_id selection output))
+
+let addon_output_input ~config ~inputs ~(event:Patchbay_signal.trigger_envelope) pointer =
+  let resolve (row : Patchbay_addon_input.t) =
+    if row.event_id <> event.event_id && not (List.exists (fun (root:Patchbay_signal.causal_root) ->
+        root.root_event_id = row.event_id) event.causes)
+    then Error (Unresolvable "the Add-on occurrence is not an input of this event")
+    else Eio_guard.run_in_systhread ~label:"patchbay-fusion-addon-input" (fun () ->
+      match row.origin with
+      | Completion -> addon_action_input ~config ~event_id:row.event_id pointer
+      | Observation {instance_id;sequence;output_id} ->
+          observation_input ~config ~instance_id ~sequence ~output_id pointer) in
+  let matching = Patchbay_frozen_input.addons inputs |> List.filter
+      (fun (row : Patchbay_addon_input.t) -> FC.equal_payload_ref row.pointer pointer) in
+  match matching with
+  | [] -> Error (Unresolvable "no original Add-on occurrence matches this reference")
+  | [row] -> resolve row
+  | rows ->
+      let+ records = Lane_addon_json.traverse (fun (row : Patchbay_addon_input.t) ->
+          let+ record = resolve row in
+          `Assoc ["event_id",`String row.event_id; "record",record]) rows in
+      `Assoc ["occurrences",`List records]
+
 let verification_record ~config id =
   if String.trim id = "" || Filename.basename id <> id || id = "." || id = ".."
      || String.contains id '\000' then Error (Unresolvable "invalid verification record identity")
@@ -259,7 +328,7 @@ let resolve ~config ~(event:Patchbay_signal.trigger_envelope) ~inputs (pointer :
         ~decode:Lane_webhook_wire.payload ~config ~event pointer) in
       (match webhook with
        | Some record -> Ok (item record)
-       | None -> Result.map item (addon_action_input ~config ~event_id pointer))
+       | None -> Result.map item (addon_output_input ~config ~inputs ~event pointer))
   | FC.Board_post_ref | FC.Schedule_occurrence_ref ->
       Error (Unresolvable (Printf.sprintf "the %s source exposes no retained content verified at revision %s"
         kind pointer.revision_digest))

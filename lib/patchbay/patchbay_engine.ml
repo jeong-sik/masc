@@ -548,9 +548,24 @@ let insert_source ?idle_check ?(required_measurements=[]) ?(required_board=[]) ?
 let enqueue_source ?required_measurements ?required_board ?order ?code_turn_ref st ~now ~owner env =
   insert_source ?required_measurements ?required_board ?order ?code_turn_ref st ~now ~owner env
 
+let retain_input ?(subject_inputs=[]) st ~(event:Patchbay_signal.trigger_envelope) input =
+  let ( let* ) = Result.bind in
+  let* rows = Patchbay_frozen_input.merge (input :: subject_inputs) in
+  if Patchbay_frozen_input.event_id input <> event.event_id
+     || not (List.for_all (fun row ->
+         List.exists (Patchbay_frozen_input.matches_ref row) event.refs) rows)
+  then Error "private input does not belong to the routed occurrence"
+  else
+    let all = Input_map.fold (fun _ prior acc -> prior @ acc) st.inputs rows in
+    let* _ = Patchbay_frozen_input.merge all in
+    match Input_map.find_opt event.event_id st.inputs with
+    | Some prior when List.equal Patchbay_frozen_input.equal prior rows -> Ok st
+    | Some _ -> Error "the source event already holds a different private input"
+    | None -> Ok {st with inputs=Input_map.add event.event_id rows st.inputs}
+
 (* Live custody, removed only after the producer durably acknowledges emission.
    Routing and the actual receiver obligations are committed in the same state. *)
-let retain_terminal_source st ~now (event : Patchbay_signal.trigger_envelope) =
+let retain_terminal_source ?(subject_inputs=[]) st ~now (event : Patchbay_signal.trigger_envelope) =
   let ( let* ) = Result.bind in
   if not (Patchbay_signal.is_native_terminal event) then
     Error "native terminal custody requires a confirmed native output"
@@ -559,6 +574,12 @@ let retain_terminal_source st ~now (event : Patchbay_signal.trigger_envelope) =
        | Some row when row.event = event -> Ok st
        | Some _ -> Error "native terminal identity has different evidence"
        | None ->
+           let* st =
+             if Patchbay_signal.is_addon_action_terminal event then
+               let* input = Patchbay_addon_input.completion ~event in
+               retain_input ~subject_inputs st ~event (Patchbay_frozen_input.Addon input)
+             else if subject_inputs=[] then Ok st
+             else Error "Fusion outputs carry only their terminal reference" in
            let queued = Delivery_map.bindings st.sources |> List.filter_map
              (fun (_, (row:pending_source)) ->
                if String.equal row.envelope.event_id event.event_id then Some row.envelope else None) in
@@ -607,22 +628,20 @@ let valid_receipt_digest digest =
   | Some value -> String.equal (Agent_core_sha256.to_hex value) digest
   | None -> false
 
-let requested_output_envelope (event:Patchbay_signal.trigger_envelope) =
-  let open Patchbay_signal in
-  match event.fact with
-  | Addon_output_committed {output_id} ->
-      Result.is_ok (Patchbay_first_class.validate_out_jack {owner=event.source;port=Out_addon_output output_id})
-  | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed | Task_created | Task_submitted
-  | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _
-  | Addon_action_completed _ | Fusion_finished _ | Group_all_idle | Patch_stalled _
-  | Barrier_released _ | Schedule_tick _ -> false
+let enqueue_observation ~order st ~instance_id ~sequence ~observed_at event =
+  let ( let* ) = Result.bind in
+  let* input = Patchbay_addon_input.observation ~instance_id ~sequence ~event in
+  let* st = retain_input st ~event (Patchbay_frozen_input.Addon input) in
+  Ok (enqueue_source ~order st ~now:observed_at ~owner:Owner_in_backlog event)
+
+let enqueue_addon_observation = enqueue_observation ~order:Independent_source
 
 let addon_observation_checkpoint st ~instance_id = Code_map.find_opt instance_id st.addon_observations
 
 let accept_addon_observation st ~instance_id ~previous ~sequence ~digest ~observed_at events =
   let checkpoint = addon_observation_checkpoint st ~instance_id in
   if String.trim instance_id="" || sequence <= 0 || not (valid_receipt_digest digest)
-     || not (Float.is_finite observed_at) || not (List.for_all requested_output_envelope events) then
+     || not (Float.is_finite observed_at) then
     Error "invalid requested Lane output checkpoint"
   else match checkpoint with
   | Some (n, _) when n > sequence -> Ok st
@@ -631,8 +650,11 @@ let accept_addon_observation st ~instance_id ~previous ~sequence ~digest ~observ
   | None | Some _ ->
       if Option.map fst checkpoint <> previous then Error "requested Lane output does not follow its accepted predecessor"
       else
-        let next = List.fold_left (fun state event ->
-            enqueue_source ~order:Requested_addon_output state ~now:observed_at ~owner:Owner_in_backlog event) st events in
+        let ( let* ) = Result.bind in
+        let* next = List.fold_left (fun prior event ->
+            let* state = prior in
+            enqueue_observation ~order:Requested_addon_output state ~instance_id ~sequence ~observed_at event)
+            (Ok st) events in
         Ok {next with addon_observations=Code_map.add instance_id (sequence,digest) next.addon_observations}
 
 let accept_webhook_source state ~previous ~receipt ~observed_at event =
@@ -813,19 +835,6 @@ let frozen_inputs_for_event st ~event_id =
   Option.value ~default:[] (Input_map.find_opt event_id st.inputs)
 
 let goal_inputs_for_event st ~event_id = Patchbay_frozen_input.goals (frozen_inputs_for_event st ~event_id)
-
-let retain_input st ~(event:Patchbay_signal.trigger_envelope) input =
-  let ( let* ) = Result.bind in
-  if Patchbay_frozen_input.event_id input <> event.event_id
-     || not (List.exists (Patchbay_frozen_input.matches_ref input) event.refs)
-  then Error "private input does not belong to the routed occurrence"
-  else
-    let all = Input_map.fold (fun _ rows acc -> rows @ acc) st.inputs [input] in
-    let* _ = Patchbay_frozen_input.merge all in
-    match Input_map.find_opt event.event_id st.inputs with
-    | Some [prior] when Patchbay_frozen_input.equal prior input -> Ok st
-    | Some _ -> Error "the source event already holds a different private input"
-    | None -> Ok {st with inputs=Input_map.add event.event_id [input] st.inputs}
 
 let retain_goal_input st ~event input = retain_input st ~event (Patchbay_frozen_input.Goal input)
 

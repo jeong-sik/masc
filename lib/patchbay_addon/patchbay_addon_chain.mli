@@ -151,6 +151,8 @@ type chain_receipt = private
   ; subject_ref : Patchbay_first_class.payload_ref option
       (** The input event's pointer to [subject_key], kept so the completion
           signal carries it. Its id is [subject_key]. *)
+  ; subject_inputs : Patchbay_frozen_input.t list
+      (** Private evidence for [subject_ref] only. Never part of the worker's Act request. *)
   ; input_revision_digest : string
   ; input_causes : Patchbay_causes.causal_root list option
       (** The original input roots at dispatch. Receipts written before this
@@ -205,6 +207,7 @@ val acquire_dispatch :
   action_id:string ->
   subject_key:string ->
   subject_ref:Patchbay_first_class.payload_ref option ->
+  subject_inputs:Patchbay_frozen_input.t list ->
   input_revision_digest:string ->
   input_causes:Patchbay_causes.causal_root list ->
   (dispatch_admission, string) result

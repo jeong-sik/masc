@@ -19,7 +19,8 @@ val requester : string
 (** The requester name every patchbay [Act] carries in the worker's receipt. *)
 
 val install_terminal_receiver :
-  receive:(config:Workspace.config -> Patchbay_signal.trigger_envelope -> (bool,string) result) ->
+  receive:(config:Workspace.config -> subject_inputs:Patchbay_frozen_input.t list ->
+    Patchbay_signal.trigger_envelope -> (bool,string) result) ->
   forget:(config:Workspace.config -> event_id:string -> (unit,string) result) ->
   after_release:(config:Workspace.config -> event_id:string -> (unit,string) result) -> unit
 
@@ -38,6 +39,7 @@ end
 type act_error = Held of Patchbay_engine.addon_act_hold | Refused of string
 
 val accept_act :
+  ?inputs:Patchbay_frozen_input.t list ->
   ?event:Patchbay_signal.trigger_envelope -> executor:Patchbay_engine.addon_executor ->
   config:Workspace.config -> Patchbay_addon_driver.request -> (unit, act_error) result
 (** Dispatches or reconciles the same request. Success means the add-on
@@ -66,9 +68,9 @@ val publish_outputs :
     [output_ids] of one independently committed observation. Each carries one [addon_output]
     pointer whose revision names the commit: the digest of [instance_id] and
     [seq], so every output of one commit shares it and the next commit is a
-    new revision. An output whose name no jack can hold is skipped. The signal
-    is sent once, with no receipt: one lost to a stopped server is not sent
-    again. *)
+    new revision. An output whose name no jack can hold is skipped. The host
+    offers the observation once. The runtime saves its coordinates with the
+    pending source before routing. A stop before that write can lose the offer. *)
 
 val retry_publications : config:Workspace.config -> unit
 (** Retry interrupted publication in this server. Startup recovery restores

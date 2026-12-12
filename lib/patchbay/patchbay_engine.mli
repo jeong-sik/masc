@@ -415,6 +415,8 @@ val state_version : int
 
 val state_to_yojson : state -> Yojson.Safe.t
 val state_of_yojson : Yojson.Safe.t -> (state, string) result
+(** Recorded endpoints must form a valid pair. A group inbox must belong to
+    that group and a direct recipient must match the saved destination. *)
 
 type pending_code_source = {
   source_event_id : string;

@@ -16,13 +16,14 @@ import {
   SILENT_JACK_REASON,
   describeCableFlow,
   formatLastActivityKo,
-  WAKE_OPTIONS,
+  cableDelivery,
   type GateEvalContext,
   type PatchbayCable,
   type PatchbayGroup,
   type PatchbaySignalKind,
   type PatchbayUtility,
 } from './patchbay-model'
+import { wakeModeText } from './patchbay-keeper-card'
 import { drawnCableState, type CableDrawContext } from './patchbay-rack-status'
 import type { SignalHop, SignalWave } from './patchbay-signal-flow'
 
@@ -285,8 +286,10 @@ function cableColorTone(
   return 'orange'
 }
 
-function wakeLabel(mode: PatchbayCable['wake']): string {
-  return WAKE_OPTIONS.find((w) => w.mode === mode)?.label ?? mode
+function cableTag(cable: PatchbayCable): string {
+  const delivery = cableDelivery(cable)
+  if (delivery === null) return '잘못된 연결'
+  return delivery.kind === 'keeper' ? wakeModeText(cable.wake) : delivery.label
 }
 
 export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
@@ -453,7 +456,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
         const beadDurSec = item.tone === 'ochre' ? 2.4 : 2.0
         const beadDur = `${beadDurSec}s`
         const beadHalfBegin = `-${(beadDurSec / 2).toFixed(2)}s`
-        const tagText = wakeLabel(item.cable.wake)
+        const tagText = cableTag(item.cable)
         const tagW = Math.max(54, tagText.replace(/\s+/g, '').length * 11 + 20)
         const silentReason = flowState === 'silent' ? SILENT_JACK_REASON : null
         const titleParts = [humanLabel, tagText, stateLabel, silentReason, activityText]

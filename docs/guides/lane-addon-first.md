@@ -7,7 +7,7 @@
 
 완료하면 다음을 확인할 수 있습니다.
 
-- Dashboard **Lanes → Add-ons**(`#/lanes/addons`)의 **Add-on 랙**에
+- Dashboard **Lanes → Add-ons**(`#/lanes/addons`)의 **모듈 목록**에
   `first-addon`과 `output-statistics` 모듈이 보입니다.
 - `first-addon`을 **관측**한 뒤 `hello` 행의 `fields.message`를 확인합니다.
 - `output-statistics`에는 `first-addon`의 `hello` 출력을 읽은
@@ -225,7 +225,7 @@ operator_authority = true
 ```
 
 선언 파일을 저장한 뒤 **Lanes → Add-ons**(`#/lanes/addons`)를 열고
-새로고침합니다. **Add-on 랙**에서 `first-addon` 모듈을 선택하면 선언 파일과 적용
+새로고침합니다. **모듈 목록**에서 `first-addon` 모듈을 선택하면 선언 파일과 적용
 상태(붙음, 시작 중, 실패 등), 묶음(`run_id`)이 보입니다. worker가 붙어 있으면
 worker 줄도 나옵니다. 이 줄에는 instance ID 앞 8자, 실행 여부(`실행 중` 또는
 `보관됨`), 관측 건수(행 수)가 나옵니다. 마우스를 올리면 전체 instance ID, phase,
@@ -236,7 +236,7 @@ Attach**는 파일 선언을 만드는 절차가 아니라 패키지를 즉시 �
 읽기 자격으로 `GET /api/v1/lane-addons`를 호출하면 더 자세한 상태를 확인할 수
 있습니다. `configuration.declarations`에서 각 선언의 `desired_revision`,
 `applied_revision`, `instance_id`, `application`을 대조합니다. 적용된
-`first-addon` 모듈을 랙에서 선택하고 **관측**을 누릅니다. worker가 붙었다는
+목록에서 `first-addon`을 선택하고 **관측**을 누릅니다. worker가 붙었다는
 표시만으로 관측이 성공한 것은 아니므로, 반환된 행도 slice에서 확인합니다.
 서버는 행을 인스턴스마다 나눠 저장합니다. 그래서 행의 `lane_id`는
 `<instance_id>/hello`입니다. API 응답에서 읽은 `instance_id`로 `GET

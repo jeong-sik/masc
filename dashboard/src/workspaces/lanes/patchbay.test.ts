@@ -3976,6 +3976,19 @@ describe('PatchbayRack DOM integration', () => {
     }
   })
 
+  it('releases focus and Escape when a live update removes the open module picker', async () => {
+    const { send } = await mountListening(storedWithCable(), { current: blankRackSnapshot() })
+    const fullscreen = container.querySelector<HTMLButtonElement>('[data-testid="pb-fullscreen-toggle"]')!
+    await act(async () => { fireEvent.click(fullscreen) })
+    await act(async () => { fireEvent.click(container.querySelector('[data-testid="pb-modules-menu-btn"]')!) })
+    expect(container.querySelector('[data-testid="pb-modules-menu"]')?.contains(document.activeElement)).toBe(true)
+    await send(patchbayChanged())
+    await waitFor(() => expect(container.querySelector('[data-testid="pb-modules-menu-btn"]')).toBeNull())
+    expect(document.activeElement).toBe(fullscreen)
+    await act(async () => { fireEvent.keyDown(fullscreen, { key: 'Escape' }) })
+    expect(fullscreen.getAttribute('aria-pressed')).toBe('false')
+  })
+
   it('keeps unsaved edits through an announced change and says nothing about it', async () => {
     const next = { current: blankRackSnapshot() }
     const { transport, send } = await mountListening(blankRackSnapshot(), next)
@@ -4380,7 +4393,7 @@ describe('PatchbayRack DOM integration', () => {
       }),
     }
     await mountRack(blankRackSnapshot(), { transport })
-    // A stored patch that is on: the state reads 켜짐 and the button offers to turn it off.
+    // A stored patch that is on: the visible state and the switch agree.
     expect(powerState()).toBe('켜짐')
     expect(powerButton().getAttribute('aria-checked')).toBe('true')
 
@@ -4606,20 +4619,30 @@ describe('PatchbayRack DOM integration', () => {
     expect(jackEl('tool:masc_transition.out.succeeded')).not.toBeNull()
     expect(jackEl('tool:masc_transition.out.failed')).not.toBeNull()
     expect(jackEl(live)).not.toBeNull()
+    await act(async () => { fireEvent.click(container.querySelector('[data-testid="pb-expand-domain"]')!) })
+    expect(jackEl('domain:board.out.all')).toBeNull()
   })
 
-  it('keeps a saved wire to a silent tool call available for inspection and repair', async () => {
-    const snap = makeFixtureSnapshot()
-    const patch = snap.patches[0]!
-    const fromJack = 'tool:masc_transition.out.called'
-    const cable = { ...patch.cables.find((wire) => wire.id === 'tool-to-refresh')!, fromJack, lastDigest: null }
-    await mountRack({
-      ...snap, outJacks: [{ jack: fromJack, produced: false }],
-      patches: [{ ...patch, cables: [cable] }],
-    })
-    expect(jackEl(fromJack)?.getAttribute('data-silent')).toBe('true')
-    expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.getAttribute('data-flow-state')).toBe('silent')
-  })
+  it.each(['tool:masc_transition.out.called', 'domain:board.out.all'])(
+    'preserves %s without offering a second silent wire', async (fromJack) => {
+      const snap = makeFixtureSnapshot()
+      const patch = snap.patches[0]!
+      const cable = { ...patch.cables.find((wire) => wire.id === 'tool-to-refresh')!, fromJack, lastDigest: null }
+      await mountRack({
+        ...snap, outJacks: [{ jack: fromJack, produced: false }],
+        patches: [{ ...patch, cables: [cable] }],
+      })
+      expect(jackEl(fromJack)?.getAttribute('data-silent')).toBe('true')
+      expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.getAttribute('data-flow-state')).toBe('silent')
+      await startEditing(container)
+      const jack = jackEl(fromJack)!
+      expect(jack.getAttribute('aria-disabled')).toBe('true')
+      await act(async () => { fireEvent.click(jack) })
+      expect(armedStrip()).toBeNull()
+      await dragCableOutOf(fromJack)
+      expect(armedStrip()).toBeNull()
+    },
+  )
 
   it('marks a jack the server says nothing rings, and draws its cable 울리지 않음 instead of waiting for a first signal', async () => {
     const snap = blankRackSnapshot()

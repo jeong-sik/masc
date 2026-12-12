@@ -40,7 +40,10 @@ export function positionPopover(trigger: HTMLElement, panel: HTMLElement, align:
   }
   place()
   const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null
-  observer?.observe(trigger)
+  // A sidebar can move a wrapped toolbar without resizing the button itself.
+  for (let node: HTMLElement | null = trigger; node; node = node.parentElement) {
+    observer?.observe(node)
+  }
   observer?.observe(panel)
   document.addEventListener('scroll', onScroll, true)
   window.addEventListener('resize', place)

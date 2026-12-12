@@ -77,7 +77,14 @@ export function drawnCableState(cable: PatchbayCable, ctx: CableDrawContext, isP
   return { kind, gateState, flowState }
 }
 
-/** Each cable's drawn state, keyed by cable id. */
+/** The file format includes observers the runtime cannot yet produce.
+ * A positive answer from the server takes precedence over these defaults. */
+export function inactiveOutput(jack: string, produced: ReadonlyMap<string, boolean>): boolean {
+  const parsed = parseOutJack(jack)
+  return (parsed?.port.kind === 'tool_called' || (parsed?.owner.kind === 'domain' && parsed.owner.source === 'board'))
+    && produced.get(jack) !== true
+}
+
 /**
  * Whether anything can ring each sending jack. The snapshot answers for a jack outside any patch.
  * A saved cable carries the answer inside its own patch, which also covers a utility's outputs and an
@@ -90,10 +97,12 @@ export function jackRingsFor(
   const rings = new Map(outJacks.map((offered) => [offered.jack, offered.produced]))
   for (const cable of savedCables) {
     if (cable.fromJackProduced !== undefined) rings.set(cable.fromJack, cable.fromJackProduced)
+    else if (inactiveOutput(cable.fromJack, rings)) rings.set(cable.fromJack, false)
   }
   return rings
 }
 
+/** Each cable's drawn state, keyed by cable id. */
 export function drawnCableStates(
   cables: readonly PatchbayCable[],
   ctx: CableDrawContext,

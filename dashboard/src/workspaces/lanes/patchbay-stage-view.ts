@@ -385,16 +385,18 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
         ${canConnect && asked === null && html`
           <div className="pb-stage-card-actions">
             ${held === null && html`
-              <button
-                type="button"
-                className="pb-stage-link"
-                data-testid=${`pb-stage-link-${card.address}`}
-                title="이 카드에서 케이블을 꺼내 다른 카드에 잇습니다. 누른 채 끌어다 놓아도 됩니다"
-                onPointerDown=${press({ kind: 'cable', fromAddress: card.address })}
-                onClick=${() => pickUp({ kind: 'cable', fromAddress: card.address })}
-              >
-                잇기
-              </button>
+              ${card.kind !== 'BOARD' && html`
+                <button
+                  type="button"
+                  className="pb-stage-link"
+                  data-testid=${`pb-stage-link-${card.address}`}
+                  title="이 카드에서 케이블을 꺼내 다른 카드에 잇습니다. 누른 채 끌어다 놓아도 됩니다"
+                  onPointerDown=${press({ kind: 'cable', fromAddress: card.address })}
+                  onClick=${() => pickUp({ kind: 'cable', fromAddress: card.address })}
+                >
+                  잇기
+                </button>
+              `}
               <button
                 type="button"
                 className="pb-stage-link"

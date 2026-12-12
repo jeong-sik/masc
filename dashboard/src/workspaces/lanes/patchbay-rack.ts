@@ -19,6 +19,7 @@ import { html } from '../../lib/html'
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -178,6 +179,7 @@ import {
   chipBlockedReasons,
   chipFlowState,
   drawnCableStates,
+  inactiveOutput,
   jackRingsFor,
   PATCH_STATUS_SEPARATOR,
   patchStatusSentence,
@@ -1127,7 +1129,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     savedBeforeWalkthroughRef.current = null
     setActiveWalkthroughId(null)
     setWalkthroughPulsed(false)
-    // The coach promises a switched-off draft, and the practice sandbox lets the 켜기 button be pressed.
+    // The coach promises a switched-off draft, and the power switch also works in practice mode.
     setDraft((prev) => {
       if (prev === null) return null
       const next = { ...prev, enabled: false }
@@ -2364,7 +2366,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         pushShellToast(
           saved.enabled
             ? `저장됨: ${saved.name || saved.id}`
-            : `저장됨: ${saved.name || saved.id} · 꺼져 있습니다. 「켜기」를 누르고 저장하면 동작합니다.`,
+            : `${saved.name || saved.id} 저장됨 · 꺼져 있습니다. 패치 활성화 스위치를 켜고 저장하세요.`,
           'success',
         )
         return move === undefined || (current.pendingMove === move && !current.hasFormInput)
@@ -2641,11 +2643,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
   /** Picks up a cable at a 내보냄 jack. Holding a cable changes no patch.
    *  False when the rack cannot be edited; the reason is then shown. */
   const beginCable = (jack: string): boolean => {
-    if (editBlockedReason !== null) {
+    const reason = inactiveOutput(jack, producedByJack) ? SILENT_JACK_REASON : editBlockedReason
+    if (reason !== null) {
       // A toast, and one at a time: the error line above the rack would push
       // the jacks down under the pointer between two clicks.
       if (blockedToastRef.current !== null) dismissShellToast(blockedToastRef.current)
-      blockedToastRef.current = pushShellToast(editBlockedReason, 'info')
+      blockedToastRef.current = pushShellToast(reason, 'info')
       return false
     }
     if (keepFormBeforeMove()) return false
@@ -2676,7 +2679,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   /** Plugs a cable in. With no patch yet, the cable starts an unsaved one.
    *  False when the pair is refused; the reason is then shown. */
   const connectJacks = (fromJack: string, toJack: string): boolean => {
-    if (!canBeginCable) return false
+    if (!canBeginCable || inactiveOutput(fromJack, producedByJack)) return false
     const check = canConnectJacks(fromJack, toJack, utilities, cables, 'any', {
       isAdmin: props.isAdmin,
       peerEnabledPatches,
@@ -2704,7 +2707,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     if (draft === null) {
       const slug = nextUniqueSlug('patch', takenPatchIds)
       startNewPatch({ ...createEmptyPatch(slug, slug), cables: [newCable] })
-      pushShellToast(`패치가 없어 새 초안 ${slug} 을 꺼진 채로 만들었습니다. 「켜기」를 누르고 저장하면 동작합니다.`, 'info')
+      pushShellToast(`${slug} 초안을 꺼진 채로 만들었습니다. 패치 활성화 스위치를 켜고 저장하세요.`, 'info')
     } else {
       mutateDraft((prev) => ({ ...prev, cables: [...prev.cables, newCable] }))
     }
@@ -3096,10 +3099,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
     if (port.dir === 'out') {
       const isArmed = armedOutJack === port.jack
       // The server says nothing rings this jack: a cable from it waits for a signal that does not come.
-      const isSilent = producedByJack.get(port.jack) === false
+      const canWire = canBeginCable && !inactiveOutput(port.jack, producedByJack)
+      const isSilent = silentJacks.has(port.jack)
       const silentNote = isSilent ? ` · ${SILENT_JACK_REASON}` : ''
       const pulseHint = isSilent ? '' : ', Shift+클릭 또는 더블클릭으로 통과 미리보기'
-      const tip = canBeginCable
+      const tip = canWire
         ? `내보냄 · ${name}${silentNote} · 받음 잭으로 끌거나 눌러 연결${pulseHint}`
         : `내보냄 · ${name}${silentNote}${isSilent ? '' : ' · Shift+클릭 또는 더블클릭으로 통과 미리보기'}`
       const isWalkthroughTarget = walkthroughTargetTestId === `pb-jack-${port.jack}`
@@ -3117,9 +3121,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
           data-silent=${isSilent ? 'true' : 'false'}
           data-flashing=${isFlashing ? 'true' : 'false'}
           data-focused=${isSocketFocused ? 'true' : 'false'}
-          data-readonly=${canBeginCable ? 'false' : 'true'}
+          data-readonly=${canWire ? 'false' : 'true'}
           data-walkthrough-target=${isWalkthroughTarget ? 'true' : undefined}
-          aria-disabled=${canBeginCable ? undefined : 'true'}
+          aria-disabled=${canWire ? undefined : 'true'}
           aria-pressed=${isArmed}
           aria-label=${isSilent ? `내보냄 ${name}, ${SILENT_JACK_WORD}` : `내보냄 ${name}`}
           title=${tip}
@@ -3253,6 +3257,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       const key = `domain:${dom.source}`
       for (const port of mergeUnique(dom.ports, wiredOutPortsFor(key, cables))) {
         const jack = `${key}.out.${port}`
+        if (dom.source === 'board' && !wiredJacks.has(jack) && inactiveOutput(jack, producedByJack)) continue
         allPorts.push({
           jack,
           label: port === 'all' ? `${dom.label} 전체` : shortPortLabel(port),
@@ -3460,9 +3465,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       const shortName = formatToolShortName(tool.toolName)
       for (const port of mergeUnique(defaultPortsForTool(tool), wiredOutPortsFor(key, cables))) {
         const jack = `${key}.out.${port}`
-        // A declared "called" port has no producer today. Keep saved cables
-        // inspectable, and accept an explicit server capability in the future.
-        if (port === 'called' && !wiredJacks.has(jack) && producedByJack.get(jack) !== true) continue
+        if (port === 'called' && !wiredJacks.has(jack) && inactiveOutput(jack, producedByJack)) continue
         allPorts.push({
           jack,
           owner: shortName,
@@ -4095,6 +4098,21 @@ export function PatchbayRack(props: PatchbayRackProps) {
     () => (draft !== null ? resolvePatchIdentity(draft, groups) : null),
     [draft, groups],
   )
+  const fullscreenButton = useRef<HTMLButtonElement>(null)
+  const showHead = draft !== null && patchIdentity !== null
+  const showAdd = (props.canWrite || inWalkthrough) && !viewing
+  const showModules = viewing && rackView === 'shelf' && savedPatchId !== null && moduleItems.length > 0
+  // A live snapshot can remove a trigger while its popup owns focus.
+  // Release Escape to the rack without stealing focus from another control.
+  useLayoutEffect(() => {
+    if ((openPopover === 'modules' && !showModules)
+      || (openPopover === 'head' && !showHead)
+      || (openPopover === 'add' && !showAdd)) {
+      setOpenPopover(null)
+      if (document.activeElement === document.body) fullscreenButton.current?.focus()
+    }
+  }, [openPopover, showModules, showHead, showAdd])
+
   // The address names the saved patch the rack shows, so back, a reload and a copied link return to it.
   // The browser history is outside the rack, so an effect keeps it in step once the patches are read.
   const shownSavedPatchId =
@@ -4820,7 +4838,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       <header className="pb-header" data-testid="patchbay-efficiency-strip">
         <div className="pb-header-state" role="group" aria-label="상태" data-testid="pb-bar-state">
           <div className="pb-header-line">
-            ${draft !== null && patchIdentity !== null && html`
+            ${showHead && html`
               <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
                 <${PopoverMenu}
                   ...${popoverProps('head')}
@@ -5149,7 +5167,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 ${viewing ? '편집 시작' : '보기로 돌아가기'}
               </button>
             `}
-            ${(props.canWrite || inWalkthrough) && !viewing && html`
+            ${showAdd && html`
               <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
                 <${PopoverMenu}
                   ...${popoverProps('add')}
@@ -5324,7 +5342,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               <//>
             </div>
 
-            ${viewing && rackView === 'shelf' && savedPatchId !== null && moduleItems.length > 0 && html`
+            ${showModules && html`
               <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
                 <${PopoverMenu}
                   ...${popoverProps('modules')}
@@ -5421,6 +5439,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             <button
               type="button"
               className="pb-btn pb-btn--sm pb-btn--quiet pb-fullscreen-btn"
+              ref=${fullscreenButton}
               data-testid="pb-fullscreen-toggle"
               aria-pressed=${fullscreen}
               title=${fullscreen ? '랙 전체화면을 닫아요 (Esc)' : '랙만 화면 가득 보여요 (Esc 로 닫아요)'}
@@ -5574,7 +5593,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                         새 패치 ID로 꺼진 사본 저장 (<code className="mono">${suggestedPresetId}</code>)
                       </span>
                       <span className="pb-conflict-hint">
-                        기존 패치와 신호가 겹쳐 돌지 않도록 꺼진 채로 저장됩니다. 확인한 뒤 위에서 「켜기」를 누르세요.
+                        기존 패치와 중복 실행되지 않도록 꺼진 채로 저장됩니다. 연결을 확인한 뒤 패치 활성화 스위치를 켜고 저장하세요.
                       </span>
                     </span>
                   </label>

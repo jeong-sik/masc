@@ -49,9 +49,9 @@ it has none. Each entry is a link to that installation's address:
 `<installation_id>` is the declaration `id` (the `lane.toml` `[installation]`
 id), not the worker `instance_id`, so the address survives a restart that
 re-creates the worker. The Add-ons tab resolves the address through
-`configuration.declarations[]`: an attached instance is selected on the
-`랙` list and a retained one opens the `지난 기록` list for it, following
-the instance between the two lists as the cached reading changes. After a detach
+`configuration.declarations[]`. An attached instance opens in the current list.
+When retained records exist, use `현재` and `지난 기록` to switch lists. A direct
+link follows its instance as it moves between those lists. After a detach
 the declaration keeps `instance_id: null`; the address then reaches the worker's
 retained record through its `addon_id`, and a re-attach selects the new worker.
 A declaration that is absent shows an address-missing notice instead of silently

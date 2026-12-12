@@ -517,6 +517,18 @@ describe('PatchbayStageView', () => {
     expect(container.querySelector('[data-testid^="pb-stage-link-"]')).toBeNull()
   })
 
+  it('keeps a stored Board card movable without offering an unproduced event', async () => {
+    const { dock, dockTargets } = deferredDocking()
+    const layout: PatchbayRackLayout = {
+      bays: [{ index: 0, bayId: 'old', title: '1단', pinned: true,
+        modules: [{ address: 'domain:board', kind: 'BOARD', slotIndex: 0 }] }],
+      cables: [],
+    }
+    await mount({ patch: patchOf('old', [], layout), dock, dockTargets, onDocked: () => {} })
+    expect(q('pb-stage-move-domain:board')).not.toBeNull()
+    expect(q('pb-stage-link-domain:board')).toBeNull()
+  })
+
   it('asks which cards take a cable drawn from a card, and marks them', async () => {
     const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
     const patch = patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT)

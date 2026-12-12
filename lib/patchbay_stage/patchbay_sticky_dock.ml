@@ -409,6 +409,17 @@ let group_out_options : intake_option list =
     opt FC.Out_stalled "정체 (stalled)";
   ]
 
+(* The parser and layout still accept saved wires for these legacy observers.
+   Only results of a tool run have a producer. Publishing via a Board tool
+   is also a tool result, not a general Board event. *)
+let legacy_output ({ owner; port } : FC.out_jack) =
+  match owner with
+  | FC.Mod_board _ -> true
+  | FC.Mod_tool _ -> FC.equal_out_port port FC.Out_tool_called
+  | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
+  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_schedule _ | FC.Mod_addon _
+  | FC.Mod_utility _ -> false
+
 let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
     (addr : FC.module_addr) : intake_option list =
   let opt p label = { key = FC.out_port_to_string p; label } in
@@ -460,12 +471,7 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
           opt FC.Out_fusion_settled "심의 확정 (settled)";
           opt FC.Out_fusion_degraded "심의 저하 (degraded)";
         ]
-  | FC.Mod_board _ ->
-      [
-        opt FC.Out_board_post_published "게시글 발행 (post_published)";
-        opt FC.Out_board_comment_published "댓글 발행 (comment_published)";
-        opt FC.Out_board_upvoted "추천 (upvoted)";
-      ]
+  | FC.Mod_board _ -> []
   | FC.Mod_schedule _ ->
       [
         opt FC.Out_schedule_tick "스케줄 틱 (tick)";
@@ -491,7 +497,6 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
       [
         opt FC.Out_tool_succeeded "호출 성공 (succeeded)";
         opt FC.Out_tool_failed "호출 실패 (failed)";
-        opt FC.Out_tool_called "호출 시작 (called)";
       ]
   | FC.Mod_utility uid -> (
       match find_utility_decl ctx.utilities uid with
@@ -1042,6 +1047,8 @@ let evaluate_target_compatibility ~(ctx : patch_context)
           Error
             (Refuse_invalid_subject_target_pair
                "module template drag must target a bay gap, bay slot, or cable splice"))
+  | Drag_cable_from_jack out_j when legacy_output out_j ->
+      Error (Refuse_no_compatible_ports (FC.out_jack_to_string out_j))
   | Drag_cable_from_jack out_j -> (
       match FC.validate_out_jack ~utilities:util_pairs out_j with
       | Error errs ->
@@ -2090,6 +2097,8 @@ let resolve_out_port_choice (owner : FC.module_addr) ~port_key =
     Printf.sprintf "%s.out.%s" (FC.module_addr_to_string owner) normalized_key
   in
   match FC.parse_out_jack raw with
+  | Ok j when legacy_output j ->
+      Error (Invalid_answer { field_id = "out_port"; detail = "No event source for " ^ raw })
   | Ok j -> Ok j
   | Error detail -> Error (Invalid_answer { field_id = "out_port"; detail })
 

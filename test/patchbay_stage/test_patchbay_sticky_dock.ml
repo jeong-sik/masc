@@ -1177,6 +1177,54 @@ let test_splice_feedback_defaults_and_templates () =
   | Ok _ | Error _ ->
       Alcotest.fail "expected intake for Tpl_group splice onto tick-c"
 
+let test_tool_results_and_saved_wires () =
+  let call = "tool:masc_transition.out.called" in
+  let ctx = empty_ctx ~cables:[ cable "saved" call "keeper:b.in.inbox" ] () in
+  let target = SD.Snap_in_card (FC.Mod_keeper "a") in
+  let point : SD.point2d = { x = 0.0; y = 0.0 } in
+  let drag =
+    SD.start_drag (SD.Drag_cable_from_card (FC.Mod_tool "masc_transition"))
+    |> SD.move_drag ~ctx ~thresholds:default_thresholds ~pointer:point
+         ~candidates:[ { SD.target; anchor = point } ]
+  in
+  let awaiting =
+    match SD.drop_drag ~ctx drag with
+    | Ok (state, SD.Drop_awaiting_intake { questions; _ }) ->
+        let question =
+          List.find (fun (q : SD.intake_question) -> q.field_id = "out_port") questions
+        in
+        (match question.kind with
+        | SD.Q_select_one { options; _ } ->
+            let keys = List.map (fun (o : SD.intake_option) -> o.key) options in
+            Alcotest.(check (list string)) "only produced tool outcomes"
+              [ "failed"; "succeeded" ] (List.sort String.compare keys)
+        | _ -> Alcotest.fail "tool card needs an output choice");
+        state
+    | Ok _ | Error _ -> Alcotest.fail "tool card did not offer its results"
+  in
+  let submit port =
+    SD.submit_intake ~ctx ~answers:[ ("out_port", SD.Ans_string port) ] awaiting
+  in
+  (match submit "called" with
+  | Error (_, SD.Invalid_answer { field_id = "out_port"; _ }) -> ()
+  | Error _ | Ok _ -> Alcotest.fail "a stale tool call choice must be refused");
+  (match submit "failed" with
+  | Ok (_, commit) ->
+      let sources =
+        List.map (fun (c : BL.cable_edge) -> FC.out_jack_to_string c.from_jack) commit.cables
+      in
+      Alcotest.(check (list string)) "new result wire preserves the old call"
+        [ call; "tool:masc_transition.out.failed" ] (List.sort String.compare sources)
+  | Error (_, err) -> Alcotest.fail (SD.intake_error_to_string err));
+  List.iter
+    (fun subject ->
+      match SD.evaluate_target_compatibility ~ctx ~subject target with
+      | Error (SD.Refuse_no_compatible_ports _) -> ()
+      | Error _ | Ok () -> Alcotest.fail "an event without a producer was offered")
+    [ SD.Drag_cable_from_jack (out_exn call);
+      SD.Drag_cable_from_card (FC.Mod_board FC.All_boards);
+      SD.Drag_cable_from_card (FC.Mod_board (FC.Sub_board (slug_exn "rfc"))) ]
+
 let test_schedule_targets () =
   let source = FC.Mod_schedule "daily-radio" in
   let group = FC.Mod_group (slug_exn "builders") in
@@ -1267,6 +1315,8 @@ let () =
         ] );
       ( "sticky_intake",
         [
+          Alcotest.test_case "tool outcomes and saved wires" `Quick
+            test_tool_results_and_saved_wires;
           Alcotest.test_case "schedule binding uses the visible catalog" `Quick
             test_schedule_binding_uses_visible_catalog;
           Alcotest.test_case "schedule targets on jacks, cards and splices" `Quick

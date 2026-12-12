@@ -1601,8 +1601,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
       ${rackError && html`
         <div role="alert" className="ap-error wka-h">
-          <span>랙을 갱신하지 못해 이전 정보를 표시합니다. ${rackError.message}</span>
-          <${RefreshButton} label="랙 다시 읽기" onRefresh=${() => loadAddons('manual')} />
+          <span>모듈 목록을 갱신하지 못해 이전 정보를 표시합니다. ${rackError.message}</span>
+          <${RefreshButton} label="모듈 목록 다시 읽기" onRefresh=${() => loadAddons('manual')} />
         </div>
       `}
       ${banner && html`

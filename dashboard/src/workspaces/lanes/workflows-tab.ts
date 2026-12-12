@@ -793,30 +793,26 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 type="button"
                 className="ln-view-btn"
                 data-testid="lanes-view-patchbay"
+                aria-description="이벤트와 Keeper를 연결해 깨울 조건을 설정합니다."
                 aria-pressed=${isPatchbayView}
                 onClick=${() => onNavigate(patchbayPath())}
               >
-                <span className="ln-view-dot" aria-hidden="true"></span>
+                <span className="ln-cable" aria-hidden="true"></span>
                 패치베이
               </button>
               <button
                 type="button"
                 className="ln-view-btn"
                 data-testid="lanes-view-flows"
+                aria-description="Keeper의 작업과 패치별 신호를 확인합니다."
                 aria-pressed=${!isPatchbayView}
                 onClick=${() => onNavigate(ROUTE.lanes)}
               >
                 목록
               </button>
             </div>
-            <p className="ln-view-role" data-testid="lanes-view-role">
-              ${isPatchbayView ? '패치베이는 무엇이 일어나면 누구를 깨울지 정해요.' : '목록은 지금 일하는 Keeper와 패치마다 신호가 어디까지 왔는지 보여 줘요.'}
-            </p>
           </div>
           <div className="ln-hero-actions">
-            <button type="button" className="btn-ghost" onClick=${() => onNavigate(ROUTE.lanesAddons)}>
-              Add-ons
-            </button>
             <${RefreshButton}
               onRefresh=${() => {
                 if (isPatchbayView) {

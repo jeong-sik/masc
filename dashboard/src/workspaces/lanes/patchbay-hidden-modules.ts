@@ -9,7 +9,7 @@
  */
 
 import { persistentSignal } from '../../lib/persisted-ui-signal'
-import { domainSourceLabel, parseModuleAddr, type ParsedModuleAddr } from './patchbay-model'
+import { humanModuleTitle, parseModuleAddr, type ParsedModuleAddr } from './patchbay-model'
 
 /**
  * Patch id → the module keys (`moduleAddrKey`) hidden from its 보기. A map, not an object: a patch id is any
@@ -125,7 +125,7 @@ function nameOf(addr: ParsedModuleAddr, groupNameById: ReadonlyMap<string, strin
       // Two runs can install the same Add-on, so the list names it by both, as its card does.
       return `${addr.installationId} (${addr.runId})`
     case 'domain':
-      return domainSourceLabel(addr.source)
+      return humanModuleTitle(addr)
     case 'fusion':
     case 'utility':
     case 'schedule':

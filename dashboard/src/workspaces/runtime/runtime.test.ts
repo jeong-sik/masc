@@ -3331,7 +3331,7 @@ describe('workspaces/runtime', () => {
     )
     const pressed = () => Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.startsWith('지난 기록'))?.getAttribute('aria-pressed')
     await vi.waitFor(() => expect(container.querySelector('button[data-instance-id="w1"]')?.getAttribute('aria-pressed')).toBe('true'))
-    expect(pressed()).toBe('false')
+    expect(pressed()).toBeUndefined()
 
     // The worker's record turns retained inside the same `value`: the address follows it to the past list.
     resourceCache.invalidateKey('runtime:lane-addons')
@@ -4021,7 +4021,8 @@ describe('workspaces/runtime', () => {
     resourceCache.clearAll()
     render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
-    expect(container.textContent).toContain('Add-on 랙 · 모듈 0')
+    await vi.waitFor(() => expect(container.textContent).toContain('선언된 Add-on이 없습니다.'))
+    expect(container.querySelector('[data-testid="runtime-addons-tab"] [role="group"][aria-label="보기"]')).toBeNull()
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/browser-lane'))).toBe(false)
 
     seenUrls.length = 0

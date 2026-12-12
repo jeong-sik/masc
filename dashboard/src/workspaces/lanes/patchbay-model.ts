@@ -340,7 +340,8 @@ export type ParsedModuleAddr =
   | { readonly kind: 'group'; readonly id: string }
   | { readonly kind: 'goal'; readonly id: string }
   | { readonly kind: 'addon'; readonly runId: string; readonly installationId: string }
-  | { readonly kind: 'domain'; readonly source: PatchbayDomainSource }
+  | { readonly kind: 'domain'; readonly source: Exclude<PatchbayDomainSource, 'board'> }
+  | { readonly kind: 'domain'; readonly source: 'board'; readonly subBoard?: string }
   | { readonly kind: 'utility'; readonly id: string }
   | { readonly kind: 'tool'; readonly name: string }
   | { readonly kind: 'fusion'; readonly id: string }
@@ -348,6 +349,7 @@ export type ParsedModuleAddr =
 
 export type ParsedOutPort =
   | { readonly kind: 'all' }
+  | { readonly kind: 'board_event'; readonly event: 'post_published' | 'comment_published' | 'upvoted' }
   | { readonly kind: 'goal_event'; readonly event: GoalPhase | 'phase_changed' | 'criterion_reviewed' }
   | { readonly kind: 'task_submitted' }
   | { readonly kind: 'task_created' }
@@ -426,12 +428,11 @@ export const ALL_PAYLOAD_REF_KINDS: readonly PatchbayPayloadRefKind[] = [
 
 export const DOMAIN_SOURCES: readonly {
   readonly source: PatchbayDomainSource
-  readonly label: string
   readonly ports: readonly string[]
 }[] = [
-  { source: 'tasks', label: '작업', ports: ['task_submitted', 'task_created', 'task_claimed', 'task_started', 'task_done', 'task_cancelled', 'all'] },
-  { source: 'verifier', label: '검증', ports: ['verdict_approved', 'verdict_rejected'] },
-  { source: 'board', label: '보드', ports: ['all'] },
+  { source: 'tasks', ports: ['task_submitted', 'task_created', 'task_claimed', 'task_started', 'task_done', 'task_cancelled', 'all'] },
+  { source: 'verifier', ports: ['verdict_approved', 'verdict_rejected'] },
+  { source: 'board', ports: ['all'] },
 ]
 
 export const WAKE_OPTIONS: readonly { readonly mode: PatchbayWakeMode; readonly label: string; readonly toml: string }[] = [
@@ -529,6 +530,8 @@ export function parseModuleAddr(raw: string): ParsedModuleAddr | null {
       if (isBlank(runId) || isBlank(installationId)) return null
       return { kind: 'addon', runId, installationId }
     }
+    case 'board':
+      return validatePatchSlug(rest) ? { kind: 'domain', source: 'board', subBoard: rest } : null
     case 'domain': {
       const source = parseDomainSource(rest)
       return source !== null ? { kind: 'domain', source } : null
@@ -555,7 +558,9 @@ export function moduleAddrKey(addr: ParsedModuleAddr): string {
     case 'addon':
       return `addon:${addr.runId}/${addr.installationId}`
     case 'domain':
-      return `domain:${addr.source}`
+      return addr.source === 'board' && addr.subBoard !== undefined
+        ? `board:${addr.subBoard}`
+        : `domain:${addr.source}`
     case 'utility':
       return `utility:${addr.id}`
     case 'tool':
@@ -665,8 +670,11 @@ export function parseOutJack(raw: string): ParsedOutJack | null {
         if (portRaw === 'verdict_approved') return { raw, owner, port: { kind: 'verdict_approved' } }
         if (portRaw === 'verdict_rejected') return { raw, owner, port: { kind: 'verdict_rejected' } }
         return null
-      case 'goals':
       case 'board':
+        return portRaw === 'post_published' || portRaw === 'comment_published' || portRaw === 'upvoted'
+          ? { raw, owner, port: { kind: 'board_event', event: portRaw } }
+          : null
+      case 'goals':
         return null
     }
   }
@@ -758,6 +766,8 @@ export function cableDelivery(cable: Pick<PatchbayCable, 'toJack'>):
 
 export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadRefKind[] {
   switch (port.kind) {
+    case 'board_event':
+      return ['board_post']
     case 'goal_event':
       return ['goal']
     case 'task_submitted':
@@ -1688,6 +1698,9 @@ export function humanGateLabel(
 
 export function shortPortLabel(port: string): string {
   switch (port) {
+    case 'post_published': return '게시글 발행'
+    case 'comment_published': return '댓글 발행'
+    case 'upvoted': return '추천'
     case 'deliberate': return '심의 요청'
     case 'settled': return '심의 완료'
     case 'degraded': return '심의 미완료'
@@ -1756,7 +1769,9 @@ export function humanModuleTitle(
     case 'fusion':
       return `Fusion ${addr.id}`
     case 'domain':
-      return domainSourceLabel(addr.source)
+      return addr.source === 'board' && addr.subBoard !== undefined
+        ? `보드 ${addr.subBoard}`
+        : domainSourceLabel(addr.source)
     case 'goal':
       return `목표 ${addr.id}`
     case 'group':
@@ -1792,7 +1807,10 @@ export function shortJackLabel(
       return `${mod} · ${label}`
     }
     const port = shortPortLabel(portSuffix)
-    if (out.owner.kind === 'domain') return portSuffix === 'all' ? `${mod} 전체` : port
+    if (out.owner.kind === 'domain') {
+      if (portSuffix === 'all') return `${mod} 전체`
+      return out.owner.source === 'board' ? `${mod} · ${port}` : port
+    }
     return `${mod} · ${port}`
   }
   const inp = parseInJack(jack)
@@ -1867,7 +1885,7 @@ export function buildFlowSummaryChips(
     if (out === null) return jack
     const suffix = jack.slice(jack.lastIndexOf('.out.') + 5)
     const port = shortPortLabel(suffix)
-    if (out.owner.kind === 'domain') return suffix === 'all' ? `${domainSourceLabel(out.owner.source)} 전체` : port
+    if (out.owner.kind === 'domain') return shortJackLabel(jack)
     if (out.owner.kind === 'utility') {
       const util = utilById.get(out.owner.id)
       if (util?.kind === 'JOIN') return `${util.slots.map(humanTokenLabel).join('+')} 합류`

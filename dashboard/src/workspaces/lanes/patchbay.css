@@ -20,7 +20,7 @@
 
   /* Dark theme — native matte graphite */
   --pb-chassis-bg: #111317;
-  --pb-surface: #181b20;
+  --pb-surface: var(--bg-2, #181b20);
   --pb-surface-subtle: #14171c;
   --pb-surface-hover: #21252c;
   --pb-out-tint: oklch(1 0 0 / 0.036);
@@ -29,7 +29,7 @@
   --pb-hairline-strong: oklch(1 0 0 / 0.16);
   --pb-ink: #f4f4f6;
   --pb-ink-soft: #c7cbd3;
-  --pb-muted: #8a8f98;
+  --pb-muted: #abb0b9;
   --pb-ring-idle: #525763;
   --pb-bore-idle: #0c0d10;
   --pb-shadow-cord: oklch(0 0 0 / 0.34);
@@ -47,28 +47,28 @@
 }
 
 [data-theme="light"] .pb-root {
-  /* Light theme — warm matte off-white + pure white cards */
-  --pb-orange: #e64d1e;
+  /* Ink against both neutral and warm light surfaces. */
+  --pb-orange: #962d12;
   --pb-pulse-ink: color-mix(in srgb, var(--pb-orange) 76%, var(--pb-ink));
-  --pb-blue: #2d6ce0;
-  --pb-ochre: #cc8612;
-  --pb-green: #1d9a62;
+  --pb-blue: #1b4999;
+  --pb-ochre: #704200;
+  --pb-green: #10583a;
   --pb-closed: #9ca3af;
   --pb-glow-alpha: 0.16;
   --pb-glow-hot: 0.36;
   --pb-flow-ink: oklch(1 0 0 / 0.78);
 
-  --pb-chassis-bg: #f3f2ee;
-  --pb-surface: #ffffff;
-  --pb-surface-subtle: #f8f7f4;
-  --pb-surface-hover: #f1f0ec;
+  --pb-chassis-bg: var(--bg-1);
+  --pb-surface: var(--bg-2);
+  --pb-surface-subtle: var(--bg-1);
+  --pb-surface-hover: var(--bg-3);
   --pb-out-tint: oklch(0 0 0 / 0.028);
   --pb-in-tint: oklch(0 0 0 / 0.012);
   --pb-hairline: oklch(0 0 0 / 0.08);
   --pb-hairline-strong: oklch(0 0 0 / 0.16);
   --pb-ink: #18181b;
   --pb-ink-soft: #3f3f46;
-  --pb-muted: #71717a;
+  --pb-muted: #54545d;
   --pb-ring-idle: #a1a1aa;
   --pb-bore-idle: #27272a;
   --pb-shadow-cord: oklch(0 0 0 / 0.12);
@@ -111,23 +111,24 @@
 .pb-header {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 4px 8px;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
   background: var(--pb-surface);
   border: 1px solid var(--pb-hairline);
   border-radius: 6px;
 }
 
 .pb-header .pb-btn {
-  padding: 0 7px;
-  font-size: 11.5px;
+  min-height: var(--btn-h);
+  padding-inline: var(--sp-2);
+  font-size: var(--fs-12);
 }
 
 /* 상태: the patch, its switch and what it is doing on one line; the flows it reaches on the next. */
 .pb-header-state {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--sp-1);
   min-width: 0;
 }
 
@@ -135,7 +136,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 3px 6px;
+  gap: var(--sp-1) var(--sp-2);
   min-width: 0;
 }
 
@@ -144,8 +145,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 16px;
-  padding-top: 4px;
+  gap: var(--sp-1) var(--sp-3);
+  padding-top: var(--sp-2);
   border-top: 1px solid var(--pb-hairline);
 }
 
@@ -153,20 +154,12 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 3px;
+  gap: var(--sp-1);
   min-width: 0;
 }
 
 .pb-tool-group--view {
   margin-left: auto;
-}
-
-.pb-tool-label {
-  margin-right: 3px;
-  font-size: 10.5px;
-  font-weight: 700;
-  color: var(--pb-muted);
-  white-space: nowrap;
 }
 
 /* The rack alone fills the window; Esc or the header button closes it. */
@@ -186,7 +179,7 @@
 }
 
 .pb-fullscreen-btn {
-  margin-left: 6px;
+  margin-inline-start: var(--sp-1);
 }
 
 .pb-lane-head {
@@ -311,7 +304,6 @@
   gap: var(--sp-1);
   min-width: 0;
   max-width: 100%;
-  padding-inline-start: var(--sp-2);
   background: var(--pb-surface-subtle);
   border: 1px solid var(--pb-hairline);
   border-radius: 5px;
@@ -322,7 +314,7 @@
   background: transparent;
   color: var(--pb-ink);
   font-family: var(--font-sans);
-  font-size: 11.5px;
+  font-size: var(--fs-12);
   font-weight: 600;
   max-width: 168px;
   text-overflow: ellipsis;
@@ -342,12 +334,10 @@
 }
 
 .pb-popover {
-  position: absolute;
-  top: calc(100% + 5px);
-  left: 0;
-  z-index: 30;
-  min-width: 224px;
-  padding: 5px;
+  --pm-preferred-width: 240px;
+  --scroll-bg: var(--pb-surface);
+  color: var(--pb-ink);
+  padding: var(--sp-1);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -358,15 +348,9 @@
 }
 
 .pb-popover--wide {
-  min-width: 280px;
-  padding: 10px;
-  gap: 10px;
-}
-
-/* A menu at the right end of the bar opens from its button's right edge, toward the rack. */
-.pb-popover--end {
-  left: auto;
-  right: 0;
+  --pm-preferred-width: 300px;
+  padding: var(--sp-2);
+  gap: var(--sp-2);
 }
 
 .pb-pop-item {
@@ -375,7 +359,7 @@
   align-items: flex-start;
   gap: 2px;
   width: 100%;
-  padding: 7px 10px;
+  padding: var(--sp-2);
   border: 0;
   border-radius: 5px;
   background: transparent;
@@ -400,9 +384,7 @@
 
 /* 보기's module list: a patch can name dozens of Keepers, so the list scrolls inside the menu. */
 .pb-popover.pb-popover--modules {
-  max-width: min(92vw, 360px);
-  max-height: min(64vh, 440px);
-  overflow-y: auto;
+  --pm-preferred-height: 440px;
   gap: 2px;
 }
 
@@ -427,12 +409,10 @@
 }
 
 .pb-popover.pb-popover--presets {
-  min-width: 396px;
-  max-width: min(92vw, 460px);
-  max-height: min(72vh, 540px);
-  overflow-y: auto;
-  gap: 8px;
-  padding: 8px;
+  --pm-preferred-width: 420px;
+  --pm-preferred-height: 540px;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
 }
 
 .pb-preset-cat {
@@ -605,8 +585,8 @@
 }
 
 .pb-seg-item {
-  height: 22px;
-  padding: 0 7px;
+  min-height: 26px;
+  padding: 0 var(--sp-2);
   border: 0;
   border-radius: 3.5px;
   background: transparent;
@@ -616,6 +596,29 @@
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.pb-pop-chips .pb-seg-item {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ap-shell[data-mobile="true"] .pb-root :is(.pb-btn, .pb-seg-item, .pb-pop-item) {
+  min-height: 44px;
+}
+
+.ap-shell[data-mobile="true"] .pb-header-tools {
+  gap: var(--sp-1);
+}
+
+.ap-shell[data-mobile="true"] .pb-header .pb-btn {
+  padding-inline: var(--sp-1);
+  min-width: 44px;
+}
+
+.ap-shell[data-mobile="true"] .pb-tool-group--view {
+  margin-inline-start: 0;
 }
 
 .pb-seg-item:hover:not(:disabled) { color: var(--pb-ink); }
@@ -682,6 +685,7 @@
 }
 
 .pb-btn:focus-visible,
+.pb-pop-item:focus-visible,
 .pb-seg-item:focus-visible,
 .pb-flow-chip:focus-visible,
 .pb-more-chip:focus-visible,
@@ -852,31 +856,46 @@
   color: var(--pb-ink);
 }
 
-/* Whether the patch on the rack is on, beside the button that changes it. */
-.pb-power-state {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--pb-muted);
+.pb-power-track {
+  display: inline-flex;
+  align-items: center;
+  width: 22px;
+  height: 14px;
+  padding: 2px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
 }
 
-.pb-power-state[data-on="true"] {
-  color: var(--pb-green);
+.pb-power-track::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  border-radius: 50%;
+}
+
+.pb-power-switch[aria-checked="true"] .pb-power-track {
+  justify-content: flex-end;
 }
 
 /* 상태 in one sentence: on or off, the last pass, how many cables carry a signal now, how many are stopped. */
 .pb-status-line {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
   margin: 0;
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11.5px;
+  font-size: var(--fs-12);
   color: var(--pb-ink-soft);
 }
 
+.pb-status-rest {
+  overflow-wrap: anywhere;
+}
+
 .pb-status-line[data-blocked="true"] .pb-status-rest {
-  color: var(--pb-closed);
+  color: var(--pb-ochre);
 }
 
 /* Edits on the rack the server does not have yet; shown in both modes so leaving 편집 does not hide them. */
@@ -2012,7 +2031,6 @@
   color: var(--pb-muted);
   text-align: center;
   line-height: 1.1;
-  opacity: 0.78;
   user-select: none;
   white-space: nowrap;
 }
@@ -2075,8 +2093,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   background: var(--pb-surface);
   cursor: pointer;
@@ -2133,8 +2151,6 @@
 
 /* A2 Emitter (`↑ 내보냄` / OUT): filled-core circular signal dot */
 .pb-sock--out {
-  width: 18px;
-  height: 18px;
   border-radius: 50%;
   border: 1.75px solid var(--pb-ring-idle);
   background: var(--pb-surface);
@@ -2493,10 +2509,8 @@
 .pb-ghost--bad .pb-ghost-dot { fill: var(--pb-orange); }
 
 .pb-popover--walkthrough {
-  min-width: 340px;
-  max-width: min(440px, 92vw);
-  max-height: min(72vh, 520px);
-  overflow-y: auto;
+  --pm-preferred-width: 380px;
+  --pm-preferred-height: 520px;
 }
 
 /* ── Interactive Hands-On Walkthrough Coach Banner ──────────────────── */

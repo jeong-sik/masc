@@ -10,7 +10,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { appendAttachmentQuery, isWorkspaceAttachmentPath } from '../../lib/keeper-media'
 import { acquireWorkspaceMediaDataUrl } from '../../lib/workspace-media-cache'
 import coverDataPrism from '../../assets/lanes/cover-data-prism.webp'
@@ -247,13 +247,7 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
     && props.onGenerateAiCover !== undefined
 
   return html`
-    <div
-      className="lh-popover"
-      data-testid=${props.testId}
-      role="dialog"
-      aria-label="종류 · 대표 헤드 설정"
-      onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}
-    >
+    <${Fragment}>
       <div className="lh-pop-head">
         <span className="lh-pop-title">종류 · 대표 헤드 설정</span>
         <button
@@ -428,6 +422,6 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
           기본값으로 되돌리기
         </button>
       </div>
-    </div>
+    <//>
   `
 }

@@ -31,15 +31,6 @@
   gap: var(--sp-3);
 }
 
-.ov-eyebrow {
-  display: none;
-  font-family: var(--font-mono);
-  font-size: var(--fs-11);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--fg-3);
-}
-
 .ov-head h1 {
   margin: 0;
   font-size: var(--fs-20);
@@ -1290,6 +1281,8 @@ body[data-resizing="row"] {
 }
 
 /* Lanes → Add-ons: the rack. A lamp colour is always paired with its written state. */
+.rack-list { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--card-pad); min-width: 0; }
+.rack-list > .wka-h { flex-wrap: wrap; margin: 0; }
 .rack { position: relative; display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
 .rack-group { border: 1px solid var(--line-1); border-radius: var(--radius-md); background: var(--bg-1); }
 .rack-group-h {
@@ -1325,7 +1318,7 @@ body[data-resizing="row"] {
 .rack-module-top { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-11); color: var(--fg-2); }
 .rack-module-ask { margin-left: auto; color: var(--warn-fg); }
 .rack-module-title { font-size: var(--fs-13); font-weight: 600; overflow-wrap: anywhere; }
-.rack-module-id { font-size: var(--fs-11); color: var(--fg-3); overflow-wrap: anywhere; }
+.rack-module-id { font-size: var(--fs-11); color: var(--fg-2); overflow-wrap: anywhere; }
 .rack-module-jacks { margin-top: auto; font-size: var(--fs-11); color: var(--fg-2); }
 .rack-group[data-browsers="true"] .rack-group-h { flex-wrap: wrap; overflow-wrap: anywhere; }
 .rack-group[data-browsers="true"] .rack-group-h > :last-child { margin-inline-start: auto; }
@@ -1369,7 +1362,7 @@ body[data-resizing="row"] {
 .rack-facts-list dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .rack-facts-list [data-join]:not([data-join="connected"]) { color: var(--warn-fg); }
 .rack-effects { border-top: 1px solid var(--line-1); padding-top: var(--sp-2); font-size: var(--fs-12); }
-.rack-effects h4 { margin: 0 0 var(--sp-1); font-size: var(--fs-11); font-weight: 600; color: var(--fg-3); }
+.rack-effects h3 { margin: 0 0 var(--sp-1); font-size: var(--fs-11); font-weight: 600; color: var(--fg-3); }
 .rack-effects-note { margin: 0 0 var(--sp-1); color: var(--fg-3); }
 .rack-effects ul { display: flex; flex-direction: column; gap: var(--sp-0); margin: 0; padding-left: var(--sp-3); }
 /* Module-to-module cables: solid when the output is served, dashed when it is not. The facts card says the same in words. */
@@ -1403,9 +1396,12 @@ body[data-resizing="row"] {
 }
 .rack-subscriber { color: var(--fg-2); }
 .rack-subscriber[data-subscription="unavailable"], .rack-subscriber[data-subscription="keeper_cannot_read"] { color: var(--warn-fg); }
-.rack-subscribe { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-1); }
-.rack-subscribe input, .rack-declaration-run-move input {
-  min-width: 0; flex: 1 1 8rem; padding: var(--sp-0) var(--sp-2); font-size: var(--fs-12); color: inherit;
+.rack-subscribe { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); }
+.rack-subscribe-wake { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--btn-h); }
+.rack-subscribe-wake input { width: 24px; height: 24px; margin: 0; }
+.ap-shell[data-mobile="true"] .rack-subscribe-wake { min-height: 44px; }
+.rack-subscribe input[type="text"], .rack-declaration-run-move input {
+  min-width: 0; flex: 1 1 8rem; min-height: var(--btn-h); padding: var(--sp-0) var(--sp-2); font-size: var(--fs-12); color: inherit;
   background: var(--input-bg); border: 1px solid var(--input-border); border-radius: var(--radius-sm);
 }
 .rack-unsubscribe { margin-left: var(--sp-2); padding: 0 var(--sp-1); font-size: var(--fs-11); }

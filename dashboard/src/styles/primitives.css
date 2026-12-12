@@ -929,6 +929,23 @@
   right: 0;
 }
 
+.pm-popover[data-viewport="true"] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  box-sizing: border-box;
+  min-width: 0;
+  width: min(var(--pm-preferred-width, 320px), var(--pm-width, 100vw));
+  max-width: var(--pm-width, 100vw);
+  max-height: min(var(--pm-preferred-height, 360px), var(--pm-height, 100dvh));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.pm-popover[data-viewport="true"] > * {
+  flex-shrink: 0;
+}
+
 .pm-item {
   display: flex;
   align-items: center;

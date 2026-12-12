@@ -25,3 +25,10 @@ Print Assumptions changed_declaration.
 Print Assumptions whole_or_inner.
 Print Assumptions reference_refusal.
 Print Assumptions reference_payment.
+Print Assumptions strictly_shorter.
+Print Assumptions payment_progress.
+Print Assumptions committed_item_count.
+Print Assumptions safe_step.
+Print Assumptions all_safe.
+Print Assumptions not_refused_before.
+Print Assumptions physical_offer_bound.

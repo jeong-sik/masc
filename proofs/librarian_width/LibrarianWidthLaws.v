@@ -590,3 +590,238 @@ Proof.
   destruct (bill w (h :: rest)) as [k|k]; unfold committed, reference_commit;
     rewrite (proj2 (Nat.ltb_lt 0 k) (proj1 K)), reference_sub_exact; reflexivity.
 Qed.
+
+(** The old item counter uses [pad = 0] and nonempty readable units.
+    In production [pad = 1] charges a physical span even when every row
+    in it is missing. Neither case charges an empty control span. *)
+Fixpoint mass pad (xs : list nat) :=
+  match xs with [] => 0 | h :: rest => pad + h + mass pad rest end.
+Definition countable pad xs := Forall (fun h => 0 < pad + h) xs.
+
+Definition shown w xs :=
+  match w with
+  | All => xs
+  | Units n => firstn n xs
+  | Items n => match xs with [] => [] | h :: _ => [Nat.min n h] end
+  end.
+
+Lemma shown_units w xs : length (shown w xs) = units (offer w xs).
+Proof.
+  destruct xs as [|x xs], w; cbn [offer units shown];
+    try rewrite length_firstn; try rewrite Nat.min_0_r; reflexivity.
+Qed.
+
+Lemma shown_single w h xs :
+  units (offer w (h :: xs)) = 1 ->
+  shown w (h :: xs) = [head_items (offer w (h :: xs))] /\
+  head_items (offer w (h :: xs)) <= h.
+Proof.
+  destruct w as [|[|[|n]]|n]; cbn; try (destruct xs; cbn; intuition lia); intuition lia.
+Qed.
+
+Lemma multi_prefix w xs :
+  2 <= units (offer w xs) -> exists tail, xs = shown w xs ++ tail.
+Proof.
+  destruct w as [|n|n].
+  - exists []. now rewrite app_nil_r.
+  - intro H. exists (skipn n xs). symmetry. apply firstn_skipn.
+  - destruct xs; cbn; lia.
+Qed.
+
+Lemma countable_prefix pad xs ys :
+  countable pad (xs ++ ys) -> countable pad xs.
+Proof. intro H. now apply Forall_app in H as [K _]. Qed.
+
+Lemma mass_app pad xs ys : mass pad (xs ++ ys) = mass pad xs + mass pad ys.
+Proof. induction xs; cbn; lia. Qed.
+
+Lemma proper_prefix_mass pad xs n :
+  countable pad xs -> n < length xs ->
+  mass pad (firstn n xs) < mass pad xs.
+Proof.
+  intros C N. assert (P : countable pad (skipn n xs)).
+  { rewrite <- (firstn_skipn n xs) in C. apply Forall_app in C. tauto. }
+  assert (L : 0 < length (skipn n xs)) by (rewrite length_skipn; lia).
+  assert (K : 0 < mass pad (skipn n xs)).
+  { destruct (skipn n xs); cbn in *; [lia|]. inversion P; lia. }
+  pose proof (mass_app pad (firstn n xs) (skipn n xs)).
+  rewrite firstn_skipn in H. lia.
+Qed.
+
+Theorem strictly_shorter pad xs w extra :
+  countable pad xs -> wider (offer w xs) = true ->
+  mass pad (shown (smaller (offer w xs)) (xs ++ extra)) < mass pad (shown w xs).
+Proof.
+  intros C W. apply breadth_exact in W.
+  unfold smaller. destruct (units _ =? 1) eqn:E.
+  - apply Nat.eqb_eq in E. destruct xs as [|h xs].
+    + destruct w; discriminate.
+    + destruct (@shown_single w h xs E) as [S L]. rewrite S.
+      pose proof (@half_exact (head_items (offer w (h :: xs))) ltac:(lia)).
+      cbn [shown mass app]. lia.
+  - apply Nat.eqb_neq in E. assert (B : 2 <= units (offer w xs)) by lia.
+    destruct (@multi_prefix w xs B) as [tail T].
+    pose proof (@half_exact (units (offer w xs)) B) as D.
+    pose proof (shown_units w xs) as L.
+    remember (Nat.div2 (units (offer w xs))) as k.
+    cbn [shown]. assert (V : xs ++ extra = shown w xs ++ tail ++ extra).
+    { rewrite app_assoc, <- T. reflexivity. }
+    rewrite V, firstn_app, (proj2 (Nat.sub_0_le k (length (shown w xs))) ltac:(lia)).
+    cbn [firstn]. rewrite app_nil_r.
+    apply proper_prefix_mass; [apply (@countable_prefix pad (shown w xs) tail); rewrite <- T; assumption|lia].
+Qed.
+
+Lemma drop_countable pad k xs :
+  countable pad xs -> countable pad (skipn k xs).
+Proof.
+  intro C. rewrite <- (firstn_skipn k xs) in C. apply Forall_app in C. tauto.
+Qed.
+
+Lemma drop_shrinks pad k xs :
+  countable pad xs -> xs <> [] -> 0 < k ->
+  mass pad (skipn k xs) < mass pad xs.
+Proof.
+  intros C N K. rewrite <- (firstn_skipn k xs) at 2. rewrite mass_app.
+  enough (0 < mass pad (firstn k xs)) by lia.
+  destruct xs; [contradiction|]. inversion C. destruct k; [lia|cbn; lia].
+Qed.
+
+Definition debit pad xs w := mass pad xs - mass pad (drop_paid xs (bill w xs)).
+
+Theorem payment_progress pad xs w :
+  positive w -> xs <> [] -> countable pad xs ->
+  let rest := drop_paid xs (bill w xs) in
+  countable pad rest /\ mass pad rest < mass pad xs /\
+  mass pad xs = debit pad xs w + mass pad rest.
+Proof.
+  intros W N C. unfold debit. destruct xs as [|h xs]; [contradiction|].
+  pose proof (@billed_in_bounds w h xs W) as B.
+  destruct (bill w (h :: xs)); cbn [drop_paid].
+  - pose proof (@drop_shrinks pad n _ C N (proj1 B)).
+    split; [apply drop_countable; auto|lia].
+  - cbn [mass]. split; [inversion C; constructor; auto; lia|lia].
+Qed.
+
+(** With no missing units, the position update is exactly the original
+    sum of the item counts of all offered units. *)
+Theorem committed_item_count xs w :
+  xs <> [] -> debit 0 xs w = mass 0 (shown w xs).
+Proof.
+  destruct xs as [|h xs]; [contradiction|]. intro N. unfold debit, bill, passed_count.
+  destruct w as [|n|n]; cbn [offer head_items units shown hd]; try rewrite Nat.ltb_irrefl.
+  - cbn [drop_paid]. now rewrite skipn_all, Nat.sub_0_r.
+  - cbn [drop_paid]. destruct (le_dec n (length (h :: xs))) as [A|A].
+    + rewrite Nat.min_l by lia.
+      pose proof (mass_app 0 (firstn n (h :: xs)) (skipn n (h :: xs))) as E.
+      rewrite firstn_skipn in E. lia.
+    + rewrite Nat.min_r by lia. rewrite skipn_all, firstn_all2 by lia. cbn [mass]. lia.
+  - destruct (Nat.min n h <? h) eqn:E.
+    + apply Nat.ltb_lt in E. cbn [drop_paid mass]. lia.
+    + apply Nat.ltb_ge in E. cbn [drop_paid skipn mass]. lia.
+Qed.
+
+Lemma future_sound m xs extra :
+  sound m xs -> sound m (xs ++ extra).
+Proof.
+  intros [[O P] S]. split; [split; [exact O|]|exact S].
+  intros K. destruct (P K) as [e [I E]].
+  destruct xs; [|exists e; auto].
+  pose proof (nested_valid e (proj2 O) I) as V. unfold valid in V. cbn in E. lia.
+Qed.
+
+(** The refusal set keeps the starting position as well as the
+    size. It survives arrival, silence and successful movement. *)
+Definition protected pad m xs pos history :=
+  forall start amount, In (start,amount) history ->
+    start < pos \/ (start = pos /\
+      forall extra, mass pad (shown (next m) (xs ++ extra)) < amount).
+
+Record snapshot := State
+  { pending : list nat
+  ; remembered : memory
+  ; position : nat
+  ; refusals : list (nat * nat)
+  }.
+
+Definition question s := offer (next (remembered s)) (pending s).
+Definition amount pad s := mass pad (shown (next (remembered s)) (pending s)).
+Definition accept pad s :=
+  let w := next (remembered s) in
+  let xs := pending s in
+  State (drop_paid xs (bill w xs)) (committed (remembered s) (bill w xs))
+        (position s + debit pad xs w) (refusals s).
+Definition reject pad s :=
+  let m := remembered s in
+  State (pending s) (refused m (next m) (question s)) (position s)
+        ((position s, amount pad s) :: refusals s).
+Definition arrive s h := State (pending s ++ [h]) (remembered s) (position s) (refusals s).
+
+Inductive action pad : snapshot -> snapshot -> Prop :=
+  | Answer s : pending s <> [] -> action pad s (accept pad s)
+  | Refuse s : pending s <> [] -> wider (question s) = true -> action pad s (reject pad s)
+  | Add s h : 0 < pad + h -> action pad s (arrive s h)
+  | Silent s : action pad s s.
+
+Definition safe pad s :=
+  sound (remembered s) (pending s) /\ countable pad (pending s) /\
+  protected pad (remembered s) (pending s) (position s) (refusals s).
+
+
+Theorem safe_step pad s t :
+  safe pad s -> action pad s t -> safe pad t.
+Proof.
+  intros [S [C P]] A. destruct A as [s N|s N W|s h D|s]; [| | |split; [exact S|split; assumption]].
+  - pose proof (next_positive (proj1 (proj1 S))) as K.
+    pose proof (@payment_progress pad (pending s) _ K N C) as [Cs [L R]].
+    split; [now apply movement_sound|]. split; [exact Cs|].
+    intros start n I. specialize (P _ _ I). cbn [accept position]. left. lia.
+  - pose proof (proj1 (proj1 S)) as O.
+    pose proof (@immediate_half _ _ W (@offer_fits (next (remembered s)) _ N)) as L.
+    split; [now apply refusal_sound|]. split; [exact C|].
+    intros start n I. cbn [reject position remembered pending refusals] in *.
+    unfold question in *. rewrite L.
+    destruct I as [E|I].
+    + inversion E; subst. right. split; [reflexivity|intro more].
+      exact (@strictly_shorter pad _ _ more C W).
+    + destruct (P start n I) as [D|[E K]]; [auto|].
+      right. split; [exact E|]. intro more. specialize (K []).
+      rewrite app_nil_r in K. pose proof (@strictly_shorter pad _ _ more C W). lia.
+  - split; [now apply future_sound|]. split.
+    + unfold countable. cbn [arrive pending]. apply Forall_app. auto.
+    + intros start n I. cbn [arrive position pending remembered].
+      destruct (P start n I) as [L|[E K]]; [auto|].
+      right. split; [exact E|intro more]. rewrite <- app_assoc. apply K.
+Qed.
+
+Inductive history pad : snapshot -> Prop :=
+  | Initial xs : countable pad xs -> history pad (State xs empty 0 [])
+  | Next s t : history pad s -> action pad s t -> history pad t.
+
+Theorem all_safe pad s : history pad s -> safe pad s.
+Proof.
+  intros H. induction H; [|eapply safe_step; eauto].
+  split; [apply empty_sound|]. split; [assumption|intros a b I; contradiction].
+Qed.
+
+Theorem not_refused_before pad s :
+  history pad s -> ~ In (position s, amount pad s) (refusals s).
+Proof.
+  intros H I. destruct (all_safe H) as [_ [_ P]].
+  destruct (P _ _ I) as [L|[_ K]]; [lia|].
+  specialize (K []). rewrite app_nil_r in K. unfold amount in K. lia.
+Qed.
+
+Theorem physical_offer_bound s :
+  history 1 s -> pending s <> [] ->
+  let q := question s in
+  (forall e, In e (unit_ranges (remembered s)) -> units q <= remaining e) /\
+  (forall e, In e (item_ranges (remembered s)) ->
+       units q = 1 /\ head_items q <= remaining e).
+Proof.
+  intros H N q. destruct (all_safe H) as [[[[U I] _] _] _].
+  destruct (@never_passes_refused_end _ q (conj U I) (@offer_fits _ _ N)) as [A B].
+  split; intros e K.
+  - apply (proj1 (@inside_interval _ _ e U A K)).
+  - destruct B as [L R]; [intro E; rewrite E in K; contradiction|].
+    split; [exact L|apply (proj1 (@inside_interval _ _ e I R K))].
+Qed.

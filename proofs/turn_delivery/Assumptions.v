@@ -1,4 +1,5 @@
 From MascTurnDelivery Require Import TurnDeliveryLaws.
+From MascTurnDelivery Require Composition.
 
 Print Assumptions seek_none.
 Print Assumptions seek_head.
@@ -108,3 +109,25 @@ Print Assumptions Coverage.replaced_file.
 Print Assumptions Coverage.missing_and_readable.
 Print Assumptions Coverage.restored_position.
 Print Assumptions Coverage.probe_cut.
+Print Assumptions Composition.joint_invariant.
+Print Assumptions Composition.deliveries_bounded.
+Print Assumptions Composition.no_unexplained_repetition.
+Print Assumptions Composition.restart_retains_receipts.
+Print Assumptions Composition.passed_or_still_owed.
+Print Assumptions Composition.quiet_covers_closed.
+Print Assumptions Composition.commit_reads_prefix.
+Print Assumptions Composition.replay_needs_earlier_delivery.
+Print Assumptions Composition.replacement_accounts_for_debt.
+Print Assumptions Composition.stop_must_report.
+Print Assumptions Composition.no_fabricated_gap.
+Print Assumptions Composition.stop_accounted.
+Print Assumptions Composition.whole_unit.
+Print Assumptions Composition.Example.covered_rests_at_after.
+Print Assumptions Composition.Example.second_reading.
+Print Assumptions Composition.Example.stop_line_skip.
+Print Assumptions Composition.Example.no_unreported_stop.
+Print Assumptions Composition.Example.rolling_files.
+Print Assumptions Composition.Example.repeated_stops.
+Print Assumptions Composition.collector_after_commit.
+Print Assumptions Composition.collector_inside.
+Print Assumptions Composition.can_go_on.

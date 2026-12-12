@@ -1601,6 +1601,38 @@ let test_goal_verification_runs_query () =
     (skipped |> member "unavailable" |> member "mirror" |> member "goalCount"
      |> to_int_option)
 
+let write_event_bus_contracts bus =
+  let module Metrics = Masc.Otel_metric_store in
+  let labels capacity =
+    [ "bus", bus
+    ; "purpose", "projection"
+    ; "capacity", string_of_int capacity
+    ; "overflow", "drop_oldest"
+    ]
+  in
+  Metrics.set_gauge Metrics.metric_bus_subscribers ~labels:[ "bus", bus ] 3.;
+  Metrics.set_gauge Metrics.metric_bus_subscriber_depth ~labels:(labels 16) 2.;
+  Metrics.set_gauge Metrics.metric_bus_subscriber_depth ~labels:(labels 32) 4.;
+  Metrics.inc_counter Metrics.metric_bus_subscriber_dropped
+    ~labels:(List.rev (labels 16)) ~delta:0. ();
+  Metrics.set_gauge Metrics.metric_agent_core_bus_capacity
+    ~labels:(List.rev (labels 32)) 64.
+
+let check_event_bus_contracts bus snapshot =
+  let open Yojson.Safe.Util in
+  let buses = snapshot |> member "eventBus" |> to_list in
+  let row = List.find (fun row -> row |> member "bus" |> to_string = bus) buses in
+  let contracts =
+    row |> member "contracts" |> to_list
+    |> List.map (fun c ->
+           ( (c |> member "capacity" |> to_int, c |> member "depth" |> to_int)
+           , ( c |> member "droppedTotal" |> to_int_option
+             , c |> member "capacityTotal" |> to_int_option ) ))
+  in
+  Alcotest.(check (list (pair (pair int int) (pair (option int) (option int)))))
+    "join all labels in any order and preserve zero, missing and contract order"
+    [ (16, 2), (Some 0, None); (32, 4), (None, Some 64) ] contracts
+
 (* 16. Query.runtimeObservables serves all 18 metric names, decimal-string store
        byte counts, partial/unavailable enum reasons, and RBAC denies Player. *)
 let test_runtime_observables_query_and_coverage () =
@@ -1638,6 +1670,8 @@ let test_runtime_observables_query_and_coverage () =
            ~elapsed:(fun () -> 50.0) ~wall_time:(fun () -> 50.0)
            ~masc_root:obs_root ()
           : int);
+      let bus = "runtime-observables-projection" in
+      write_event_bus_contracts bus;
       let query =
         {|{
             runtimeObservables {
@@ -1680,6 +1714,7 @@ let test_runtime_observables_query_and_coverage () =
         ((snap |> member "lastWriteUnixtime" |> to_float) > 0.0);
       Alcotest.(check bool) "ageSeconds >= 0" true
         ((snap |> member "ageSeconds" |> to_float) >= 0.0);
+      check_event_bus_contracts bus snap;
       let stores = snap |> member "stores" |> to_list in
       let find_store name =
         match

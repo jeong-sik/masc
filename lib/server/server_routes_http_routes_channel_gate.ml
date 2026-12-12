@@ -335,20 +335,18 @@ let handle_gate_connector_names state request reqd =
              let { Keeper_connector_names.total; mappings; next_after_id; has_more } =
                Keeper_connector_names.page entries ~offset ~after_id ~limit
              in
-             let workspace_id =
+             let workspace_ids =
                if String.equal connector Channel_gate_slack_state.connector_id
-               then Channel_gate_slack_state.current_workspace_id ()
-               else None
+               then Slack_apps.open_workspace_ids ()
+               else []
              in
              respond_json_value_with_cors ~status:`OK request reqd
                (`Assoc
                  [ "connector_id", `String connector
                  ; "kind", `String scope_label
                  ; "mapping_scope", `String "unscoped_historical"
-                 ; ( "current_workspace_id"
-                   , match workspace_id with
-                     | Some value -> `String value
-                     | None -> `Null )
+                 ; ( "workspace_ids"
+                   , `List (List.map (fun value -> `String value) workspace_ids) )
                  ; "path", `String (Keeper_connector_names.path ~base_dir ~connector ~scope)
                  ; "offset", `Int offset
                  ; "limit", `Int limit

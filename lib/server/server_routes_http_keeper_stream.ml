@@ -3264,8 +3264,8 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                   Keeper_chat_events.reader_gone events)
              | Keeper_continuation_channel.Slack
                  { channel_id; thread_ts; team_id; user_id; direct_messages_team_id } ->
-               (match Env_config_slack.bot_token_opt () with
-                | Some token ->
+               (match Slack_apps.bot_token_for ~keeper_name with
+                | Ok token ->
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop
                       ~clock
@@ -3284,8 +3284,8 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                                 Format.asprintf "%a" Keeper_chat_slack.pp_error error)
                              result))
                       ())
-                | None ->
-                  settle_delivery (Error "SLACK_BOT_TOKEN is not configured");
+                | Error token_error ->
+                  settle_delivery (Error (Slack_app.token_error_to_string token_error));
                   Keeper_chat_events.reader_gone events)
              (* The asker is another Keeper, so the answer goes onto its own
                 event queue rather than to a screen. Unlike the connector

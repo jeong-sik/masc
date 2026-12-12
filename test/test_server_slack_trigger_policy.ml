@@ -1014,7 +1014,7 @@ let test_a_keeper_app_event_reaches_its_keeper_without_rows () =
    the triggered lane and the ambient lane alike. *)
 let test_a_shared_row_for_an_own_app_keeper_is_dropped () =
   with_bound_slack @@ fun env sw base ->
-  Slack_apps.set_keeper_apps [ ("luna", Slack_app.Started Slack_app.Verifying) ];
+  Slack_apps.set_keeper_apps [ ("luna", Slack_apps.Starting { bot_token = "xoxb-luna" }) ];
   Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps []) @@ fun () ->
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let dispatch ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
@@ -1037,6 +1037,42 @@ let test_a_shared_row_for_an_own_app_keeper_is_dropped () =
           (slack_message ~ts:"1710000901.000002" ())));
   check int "nothing was queued for the Keeper" 0 (List.length (pending_queue base))
 
+(* RFC a-keeper-has-its-own-slack-app §3.8: one function picks the bot token
+   a Keeper writes with. Its own app's token only once [hello] opened the
+   app; the shared token for every Keeper without a started app. *)
+let test_a_keeper_writes_with_its_own_apps_token () =
+  with_env "SLACK_BOT_TOKEN" "xoxb-shared" @@ fun () ->
+  Slack_apps.set_keeper_apps
+    [ ("sangsu", Slack_apps.Starting { bot_token = "xoxb-sangsu" })
+    ; ("luna", Slack_apps.Not_starting (Slack_app.Rows_remain { channels = [ "C1" ]; direct_messages = [] }))
+    ];
+  let sangsu_app = Slack_app.Keeper_app { keeper_name = "sangsu" } in
+  Fun.protect
+    ~finally:(fun () ->
+      Slack_apps.set_keeper_apps [];
+      Slack_apps.set_connection sangsu_app Slack_gateway_state.Disconnected)
+  @@ fun () ->
+  let token keeper_name =
+    match Slack_apps.bot_token_for ~keeper_name with
+    | Ok token -> token
+    | Error error -> "error: " ^ Slack_app.token_error_to_string error
+  in
+  check string "a verifying app writes nothing" "error: the Keeper's Slack app is not verified yet"
+    (token "sangsu");
+  let bot = { Slack_app.bot_user_id = "UTOKEN"; team_id = "T1"; bot_app_id = "A-TOKEN-TEST" } in
+  (match Slack_apps.claim_keeper_hello ~keeper_name:"sangsu" ~bot ~app_id:(Some "A-TOKEN-TEST") with
+   | Ok () -> ()
+   | Error _ -> fail "the app did not open");
+  check string "an open app writes with its own token" "xoxb-sangsu" (token "sangsu");
+  check string "a Keeper whose rows remain writes with the shared token" "xoxb-shared" (token "luna");
+  check string "so does a Keeper with no app file" "xoxb-shared" (token "nobody");
+  Slack_apps.set_connection sangsu_app
+    (Slack_gateway_state.Failed (Slack_app.Rejected (Slack_app.Network "down")));
+  check string "a closed app writes nothing"
+    "error: the Keeper's Slack app is closed: refused: network: down" (token "sangsu");
+  with_env "SLACK_BOT_TOKEN" "" (fun () ->
+    check string "no shared token" "error: SLACK_BOT_TOKEN is unset or empty" (token "nobody"))
+
 (* RFC a-keeper-has-its-own-slack-app §3.1: an app file holds both tokens
    as non-empty TOML strings. *)
 let test_an_app_file_needs_both_tokens () =
@@ -1056,7 +1092,22 @@ let test_an_app_file_needs_both_tokens () =
   check string "an empty app token" "missing app_token"
     (refusal_of "app_token = \"\"\nbot_token = \"xoxb-1\"\n");
   check string "a number" "invalid" (refusal_of "app_token = 1\nbot_token = \"xoxb-1\"\n");
-  check string "not TOML" "invalid" (refusal_of "app_token = [\n")
+  check string "not TOML" "invalid" (refusal_of "app_token = [\n");
+  let detail =
+    with_temp_toml "xoxb-pasted-alone\n" (fun path ->
+      match K.read_app_file path with
+      | Error (Slack_app.Invalid_file detail) -> detail
+      | Ok _ | Error (Slack_app.Missing_token _ | Slack_app.Same_token_as _ | Slack_app.Rows_unreadable _)
+        ->
+        "unexpected")
+  in
+  let quotes_the_token =
+    List.exists
+      (fun start -> String.equal (String.sub detail start 4) "xoxb")
+      (List.init (max 0 (String.length detail - 3)) Fun.id)
+  in
+  check bool "a token alone on a line is not quoted back" false quotes_the_token;
+  check bool "the refusal still says where" true (not (String.equal detail "unexpected"))
 
 (* RFC a-keeper-has-its-own-slack-app §3.3 step 1 and §3.7: rows come first,
    then the file, then the tokens against the shared app and each other. *)
@@ -1070,7 +1121,7 @@ let test_app_files_decide_which_apps_start () =
     | "bound" -> Ok { K.channels = [ "C1" ]; direct_messages = [] }
     | _ -> no_rows
   in
-  let entries, started =
+  let decisions =
     K.decide
       ~shared:{ K.shared_app_token = Some "xapp-shared"; shared_bot_token = Some "xoxb-shared" }
       ~rows_for
@@ -1084,16 +1135,15 @@ let test_app_files_decide_which_apps_start () =
       ]
   in
   let label = function
-    | Slack_app.Started Slack_app.Verifying -> "started"
-    | Slack_app.Started (Slack_app.Open _ | Slack_app.Closed _) -> "unexpected"
-    | Slack_app.Not_started (Slack_app.Rows_remain { channels; _ }) ->
+    | K.Starts { bot_token; _ } -> "starts with " ^ bot_token
+    | K.Stays_shared (Slack_app.Rows_remain { channels; _ }) ->
       "rows remain: " ^ String.concat "," channels
-    | Slack_app.Not_started (Slack_app.Refused (Slack_app.Rows_unreadable _)) -> "rows unreadable"
-    | Slack_app.Not_started (Slack_app.Refused (Slack_app.Missing_token _)) -> "missing token"
-    | Slack_app.Not_started (Slack_app.Refused (Slack_app.Invalid_file _)) -> "invalid file"
-    | Slack_app.Not_started (Slack_app.Refused (Slack_app.Same_token_as Slack_app.Shared)) ->
+    | K.Stays_shared (Slack_app.Refused (Slack_app.Rows_unreadable _)) -> "rows unreadable"
+    | K.Stays_shared (Slack_app.Refused (Slack_app.Missing_token _)) -> "missing token"
+    | K.Stays_shared (Slack_app.Refused (Slack_app.Invalid_file _)) -> "invalid file"
+    | K.Stays_shared (Slack_app.Refused (Slack_app.Same_token_as Slack_app.Shared)) ->
       "same token as the shared app"
-    | Slack_app.Not_started
+    | K.Stays_shared
         (Slack_app.Refused (Slack_app.Same_token_as (Slack_app.Keeper_app { keeper_name }))) ->
       "same token as " ^ keeper_name
   in
@@ -1104,10 +1154,9 @@ let test_app_files_decide_which_apps_start () =
     ; ("borrower", "same token as the shared app")
     ; ("twin-a", "same token as twin-b")
     ; ("twin-b", "same token as twin-a")
-    ; ("sangsu", "started")
+    ; ("sangsu", "starts with xoxb-sangsu")
     ]
-    (List.map (fun (name, entry) -> (name, label entry)) entries);
-  check (list string) "only the clean app gets its tokens" [ "sangsu" ] (List.map fst started)
+    (List.map (fun (name, decision) -> (name, label decision)) decisions)
 
 (* RFC a-keeper-has-its-own-slack-app §3.5. A person's channel thread reply
    without a mention is a turn only in a thread the Keeper joined: one this
@@ -1155,7 +1204,7 @@ let test_a_thread_reply_is_a_turn_only_in_a_joined_thread () =
    this one it is ambient. *)
 let test_a_reply_to_another_apps_bot_is_ambient () =
   with_bound_slack @@ fun env sw base ->
-  Slack_apps.set_keeper_apps [ ("sangsu", Slack_app.Started Slack_app.Verifying) ];
+  Slack_apps.set_keeper_apps [ ("sangsu", Slack_apps.Starting { bot_token = "xoxb-sangsu" }) ];
   Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps []) @@ fun () ->
   let other_bot = { Slack_app.bot_user_id = "USANGSU"; team_id = "T123"; bot_app_id = "ASANGSU" } in
   (match Slack_apps.claim_keeper_hello ~keeper_name:"sangsu" ~bot:other_bot ~app_id:(Some "ASANGSU") with
@@ -1699,6 +1748,8 @@ let () =
             test_a_keeper_app_event_reaches_its_keeper_without_rows
         ; test_case "a shared row for an own-app Keeper is dropped" `Quick
             test_a_shared_row_for_an_own_app_keeper_is_dropped
+        ; test_case "a Keeper writes with its own app's token" `Quick
+            test_a_keeper_writes_with_its_own_apps_token
         ; test_case "an app file needs both tokens" `Quick test_an_app_file_needs_both_tokens
         ; test_case "app files decide which apps start" `Quick
             test_app_files_decide_which_apps_start

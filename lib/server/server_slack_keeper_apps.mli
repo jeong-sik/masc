@@ -15,21 +15,24 @@ type rows = { channels : string list; direct_messages : string list }
 
 type shared_tokens = { shared_app_token : string option; shared_bot_token : string option }
 
+(** What one app file becomes. *)
+type decision =
+  | Stays_shared of Slack_app.not_started  (** The Keeper keeps the shared route. *)
+  | Starts of tokens
+
 val decide :
   shared:shared_tokens ->
   rows_for:(string -> (rows, Channel_gate_binding_store.binding_store_error) result) ->
   (string * (tokens, Slack_app.refusal) result) list ->
-  (string * Slack_app.keeper_app_entry) list * (string * tokens) list
+  (string * decision) list
 (** For each Keeper with an app file, in order: rows unreadable →
     [Rows_unreadable]; rows pointing at it → [Rows_remain]; the file's own
     refusal; a token the shared app uses → [Same_token_as Shared]; a token
     another Keeper's file uses → [Same_token_as] that Keeper, for both;
-    otherwise [Started Verifying]. Returns every entry, and the tokens of the
-    started apps. *)
+    otherwise [Starts]. *)
 
 type loaded = {
-  entries : (string * Slack_app.keeper_app_entry) list;
-  started : (string * tokens) list;
+  decisions : (string * decision) list;
   stray_files : string list;
       (** Files in {!Slack_apps.apps_dir} that name no Keeper. *)
 }

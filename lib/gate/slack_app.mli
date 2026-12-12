@@ -118,3 +118,21 @@ type keeper_route =
 
 val not_started_to_string : not_started -> string
 (** For the server log: why an app file did not start. *)
+
+(** Why a Keeper's own app cannot speak for it now (RFC
+    a-keeper-has-its-own-slack-app §3.6). *)
+type unreachable =
+  | App_verifying
+      (** Before [hello] proved the app-level token and the bot token are
+          one app that no other app uses, nothing is sent in its name. *)
+  | App_closed of close_reason
+
+(** Why no bot token was chosen for a Keeper (§3.8). *)
+type token_error =
+  | Slack_disabled  (** runtime.toml [[slack] enabled = false]. *)
+  | Shared_token_unset  (** A {!Shared_rows} Keeper, and [SLACK_BOT_TOKEN] is unset. *)
+  | Slack_config_invalid of string
+      (** The [[slack]] configuration was rejected, so Slack did not open. *)
+  | App_unreachable of unreachable
+
+val token_error_to_string : token_error -> string

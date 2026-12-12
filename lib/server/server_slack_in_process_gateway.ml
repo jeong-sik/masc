@@ -38,8 +38,9 @@ let original_route original =
    - [Env_config_slack.app_token_opt] — [SLACK_APP_TOKEN] ([xapp-...]),
      the Socket Mode credential; absent ⇒ gateway off.
    - [Env_config_slack.bot_token_opt] — [SLACK_BOT_TOKEN] ([xoxb-...]),
-     read once at start for [auth.test] (the outbound REST path re-reads it at
-     send time, so a rotation does not require a restart). *)
+     read at start for [auth.test] and again by the shared app's own calls,
+     so a rotation does not require a restart. A Keeper's own app takes its
+     tokens from its app file once, at start. *)
 
 (* Default trigger policy when none is configured (empty/unset). The
    "quiet, mention-triggered bot" baseline. *)
@@ -1253,20 +1254,27 @@ let load_keeper_apps ~state =
   | Error detail ->
     Log.Server.error "Slack app files unread; no Keeper app starts: %s" detail;
     []
-  | Ok { entries; started; stray_files } ->
-    Slack_apps.set_keeper_apps entries;
+  | Ok { decisions; stray_files } ->
+    Slack_apps.set_keeper_apps
+      (List.map
+         (fun (keeper_name, (decision : Server_slack_keeper_apps.decision)) ->
+            match decision with
+            | Server_slack_keeper_apps.Stays_shared reason -> (keeper_name, Slack_apps.Not_starting reason)
+            | Server_slack_keeper_apps.Starts { bot_token; _ } ->
+              (keeper_name, Slack_apps.Starting { bot_token }))
+         decisions);
     List.iter
       (fun name -> Log.Server.error "Slack app file %s names no Keeper; it is not opened" name)
       stray_files;
-    List.iter
-      (fun (keeper_name, entry) ->
-         match (entry : Slack_app.keeper_app_entry) with
-         | Slack_app.Not_started reason ->
+    List.filter_map
+      (fun (keeper_name, (decision : Server_slack_keeper_apps.decision)) ->
+         match decision with
+         | Server_slack_keeper_apps.Stays_shared reason ->
            Log.Server.error "Slack app of keeper=%s not started: %s" keeper_name
-             (Slack_app.not_started_to_string reason)
-         | Slack_app.Started _ -> ())
-      entries;
-    started
+             (Slack_app.not_started_to_string reason);
+           None
+         | Server_slack_keeper_apps.Starts tokens -> Some (keeper_name, tokens))
+      decisions
 
 let start ~sw ~env ~state =
   match resolved_trigger_policy () with

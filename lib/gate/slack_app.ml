@@ -162,3 +162,21 @@ let not_started_to_string = function
   | Refused (Rows_unreadable error) ->
     "the binding rows are unreadable: "
     ^ Channel_gate_binding_store.binding_store_error_to_string error
+
+type unreachable =
+  | App_verifying
+  | App_closed of close_reason
+
+type token_error =
+  | Slack_disabled
+  | Shared_token_unset
+  | Slack_config_invalid of string
+  | App_unreachable of unreachable
+
+let token_error_to_string = function
+  | Slack_disabled -> "Slack connector disabled by [slack] enabled=false"
+  | Shared_token_unset -> "SLACK_BOT_TOKEN is unset or empty"
+  | Slack_config_invalid detail -> "Slack configuration rejected: " ^ detail
+  | App_unreachable App_verifying -> "the Keeper's Slack app is not verified yet"
+  | App_unreachable (App_closed reason) ->
+    "the Keeper's Slack app is closed: " ^ close_reason_to_string reason

@@ -47,9 +47,15 @@ val app_file : base_path:string -> keeper_name:string -> string
 (** [<apps_dir>/<safe_filename keeper>.toml], the name rule of
     [ssh/redaction]. *)
 
-val set_keeper_apps : (string * Slack_app.keeper_app_entry) list -> unit
-(** Once, when the server starts: what each app file became, by Keeper name.
-    Replaces every Keeper entry and announces. *)
+(** What an app file became when the server started. A starting app keeps
+    its bot token for {!bot_token_for}; it starts {!Slack_app.Verifying}. *)
+type keeper_start =
+  | Not_starting of Slack_app.not_started
+  | Starting of { bot_token : string }
+
+val set_keeper_apps : (string * keeper_start) list -> unit
+(** Once, when the server starts, by Keeper name. Replaces every Keeper entry
+    and announces. *)
 
 val keeper_app : keeper_name:string -> Slack_app.keeper_app_entry option
 (** [None] when the Keeper had no app file at startup. *)
@@ -81,6 +87,24 @@ val bot_of_another_app : Slack_app.t -> user_id:string -> bool
 (** Whether [user_id] is the bot of an app other than this one: the shared
     app's bot once its [auth.test] answered, or an [Open] Keeper app's bot
     (RFC a-keeper-has-its-own-slack-app §3.5). *)
+
+val bot_token_for : keeper_name:string -> (string, Slack_app.token_error) result
+(** The bot token a Keeper writes with (RFC a-keeper-has-its-own-slack-app
+    §3.8): its own app's once [hello] opened it, the shared [SLACK_BOT_TOKEN]
+    for a {!Slack_app.Shared_rows} Keeper. Never in a status reader's view. *)
+
+val keeper_app_problems : unit -> string list
+(** One line per Keeper app file that did not start or whose app closed, by
+    Keeper name (RFC a-keeper-has-its-own-slack-app §3.3). No token is in
+    them. *)
+
+val workspace_id_for : keeper_name:string -> string option
+(** The workspace of the app a Keeper reaches: its own app's, or the shared
+    app's for a {!Slack_app.Shared_rows} Keeper. *)
+
+val open_workspace_ids : unit -> string list
+(** The workspaces of the shared app and of every open Keeper app, sorted,
+    without repeats. *)
 
 val closed_by_other : Slack_app.t -> Slack_app.identity_rejection option
 (** [Some reason] when another app's [hello] closed this Keeper app. The

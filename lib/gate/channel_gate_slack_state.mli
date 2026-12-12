@@ -85,7 +85,6 @@ val record_ready : bot_user_id:string -> unit
 val record_workspace_id : string -> unit
 (** Record the Slack team/workspace ID returned by [auth.test]. *)
 
-val current_workspace_id : unit -> string option
 val clear_workspace_id : unit -> unit
 
 val record_startup_error : string -> unit

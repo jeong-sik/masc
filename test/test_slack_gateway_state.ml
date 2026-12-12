@@ -468,7 +468,8 @@ let verdict_label = function
   | Error rejection -> "closed: " ^ Slack_app.close_reason_to_string (Slack_app.Identity rejection)
 
 let fresh_table names =
-  Apps.set_keeper_apps (List.map (fun name -> (name, Slack_app.Started Slack_app.Verifying)) names);
+  Apps.set_keeper_apps
+    (List.map (fun name -> (name, Apps.Starting { bot_token = "xoxb-" ^ name })) names);
   Apps.claim_shared_hello ~app_id:None
 
 let test_hello_checks_run_in_order () =
@@ -1144,6 +1145,23 @@ let test_same_phase_ignores_retry_details () =
   check bool "the same failure is the same phase" true
     (S.same_phase (refused "first") (refused "first"))
 
+(* RFC a-keeper-has-its-own-slack-app §3.3: a Keeper app that did not
+   start, or closed, is named in the connector's error, one line each. *)
+let test_keeper_app_problems_name_each_keeper () =
+  Apps.set_keeper_apps
+    [ ("bound", Apps.Not_starting (Slack_app.Rows_remain { channels = [ "C1" ]; direct_messages = [] }))
+    ; ("closing", Apps.Starting { bot_token = "xoxb-closing" })
+    ; ("verifying", Apps.Starting { bot_token = "xoxb-verifying" })
+    ];
+  Apps.set_connection (Slack_app.Keeper_app { keeper_name = "closing" })
+    (S.Failed (Slack_app.Rejected (Slack_app.Network "down")));
+  check (list string) "one line for each Keeper app that is not running"
+    [ "Slack app of bound: shared-app binding rows still name this Keeper (channels C1)"
+    ; "Slack app of closing: closed: refused: network: down"
+    ]
+    (Apps.keeper_app_problems ());
+  Apps.set_connection (Slack_app.Keeper_app { keeper_name = "closing" }) S.Disconnected
+
 let () =
   run "Slack_gateway_state"
     [ "trigger_policy"
@@ -1275,5 +1293,7 @@ let () =
             test_a_keeper_app_follows_its_connection
         ; test_case "the loop closes on another app's hello" `Quick
             test_the_loop_closes_on_another_apps_hello
+        ; test_case "Keeper app problems name each Keeper" `Quick
+            test_keeper_app_problems_name_each_keeper
         ] )
     ]

@@ -1180,8 +1180,8 @@ let advance store ~before_scan ~paths ~cursors =
   in
   (* The first file that moved ends the pass: the listing it came from is out
      of date. Files advanced before it keep what they committed. *)
-  let rec advance_paths files changed = function
-    | [] -> Ok (files, changed)
+  let rec advance_paths files = function
+    | [] -> Ok files
     | path :: rest ->
       let cursor = String_map.find_opt path cursor_map in
       let* file =
@@ -1191,16 +1191,9 @@ let advance store ~before_scan ~paths ~cursors =
           Hashtbl.remove store.observations path;
           raise Ledger_moved
       in
-      (* A rotation can finish between enumeration and the first stat.
-         In that case even a successful scan can have missed a new name. *)
-      let changed =
-        changed || match cursor with
-        | None -> true
-        | Some held -> held.device <> file.st_dev || held.inode <> file.st_ino
-      in
-      advance_paths (String_map.add path file files) changed rest
+      advance_paths (String_map.add path file files) rest
   in
-  advance_paths String_map.empty (not (List.is_empty stale_paths)) paths
+  advance_paths String_map.empty paths
 ;;
 
 let select_sql ~filtered =
@@ -1373,15 +1366,13 @@ let with_index_opt ~before_scan ~store:ledger ~read =
                   paths
               in
               retire_missing_continuities ~ledger_dir ~expected_names;
-              let* files, changed = advance store ~before_scan ~paths ~cursors in
-              let check_paths () =
-                let* after = paths_now ~refresh:(refresh || changed) in
-                if List.equal String.equal paths after then Ok () else raise Ledger_moved
-              in
-              let* () = check_paths () in
+              let* files = advance store ~before_scan ~paths ~cursors in
               let reading = read ~files store in
-              let* () = check_paths () in
-              reading
+              (* A previous read can finish after a rename and before the
+                 writer recreates the current file. Every known inode may
+                 still match, so only a fresh listing can reveal that name. *)
+              let* after = paths_now ~refresh:true in
+              if List.equal String.equal paths after then reading else raise Ledger_moved
             in
             (* Give a concurrent rotation a fresh snapshot. If that snapshot
                also moves, yield the shared lock and preserve the index. *)

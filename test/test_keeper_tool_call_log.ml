@@ -3148,6 +3148,21 @@ let test_index_rechecks_a_selected_segment () =
       [ "before-rotation"; "kept"; "new-generation" ] (List.sort String.compare (tool_names rows))
 ;;
 
+let test_index_reads_the_first_row_after_a_rotation_gap () =
+  with_marked_index @@ fun ~store ~current ~row ->
+  let segment = Filename.remove_extension current ^ ".001.jsonl" in
+  Fs_compat.invalidate_cached_writer current;
+  Sys.rename current segment;
+  (* One reader finishes while the old file has its new name and the
+     writer has not yet created the current file. *)
+  Alcotest.(check (list string)) "the segment stays readable between writes"
+    [ "before-rotation" ] (tool_names (index_rows store ()));
+  Fs_compat.append_jsonl current (row "after-rotation");
+  Alcotest.(check (list string)) "the next read sees the new current file"
+    [ "after-rotation"; "before-rotation" ]
+    (List.sort String.compare (tool_names (index_rows store ())))
+;;
+
 let test_index_handles_retention_during_a_scan () =
   with_marked_index @@ fun ~store ~current ~row:_ ->
   let before_scan ~path =
@@ -4090,6 +4105,7 @@ let () =
         ; eio_test "index keeps its database when the current file rotates during its scan"
             test_index_keeps_its_database_when_the_current_file_rotates_during_its_scan
         ; eio_test "selected segment replacement keeps the index" test_index_rechecks_a_selected_segment
+        ; eio_test "new current file after a rotation gap" test_index_reads_the_first_row_after_a_rotation_gap
         ; eio_test "retention keeps the index" test_index_handles_retention_during_a_scan
         ; eio_test "a moving snapshot yields to the next reader" test_index_yields_a_moving_snapshot
         ; eio_test "execution lookup preserves unordered duplicate evidence ordering"

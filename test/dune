@@ -1839,6 +1839,7 @@
   test_workspace_messages_raw
   test_local_runtime_pool
   test_dashboard_keeper_cost_aggregates
+  test_keeper_tool_call_view
   test_model_map_of_keeper_rows
   test_task_status_label_10421  test_task_cache_invariant_13397
   test_task_transition_broadcast
@@ -1971,6 +1972,7 @@
   test_workspace_messages_raw
   test_local_runtime_pool
   test_dashboard_keeper_cost_aggregates
+  test_keeper_tool_call_view
   test_model_map_of_keeper_rows
   test_task_status_label_10421  test_task_cache_invariant_13397
   test_task_transition_broadcast

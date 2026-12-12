@@ -67,7 +67,7 @@ let keeper_tool_call_lookup_response ~config ~keeper_name req =
       Server_refusal.Code.(Keeper_read Invalid_execution_query)
       "execution_id and execution_ids cannot be combined"
   | [ _, [ encoded ] ], [] ->
-    let max_execution_ids_batch = 200 in
+    let max_execution_ids_batch = Keeper_tool_call_view.max_execution_ids in
     let module Id_set = Set.Make (String) in
     let rec decode count seen kept = function
       | [] -> Some (List.rev kept)
@@ -87,7 +87,9 @@ let keeper_tool_call_lookup_response ~config ~keeper_name req =
      | None ->
        error `Bad_request
          Server_refusal.Code.(Keeper_read Invalid_execution_ids)
-         "execution_ids must be a JSON array of up to 200 distinct non-blank strings"
+         (Printf.sprintf
+            "execution_ids must be a JSON array of up to %d distinct non-blank strings"
+            Keeper_tool_call_view.max_execution_ids)
      | Some _ when not (Keeper_config.validate_name keeper_name) ->
        error `Bad_request
          Server_refusal.Code.(Memory_cleanup Invalid_keeper_name)
@@ -122,9 +124,6 @@ let tool_call_store_unavailable_json ~keeper_name detail =
         Server_refusal.Code.(Keeper_read Tool_call_store_unavailable)
     ]
 ;;
-
-(* Maximum per-keeper entries for /tool-calls. *)
-let tool_calls_limit_max = 200
 
 let handle_stats_get state req reqd name =
   if not (Keeper_config.validate_name name) then
@@ -174,8 +173,9 @@ let handle_calls_get state req reqd name =
       Http.Response.json_value ~status ~compress:true ~request:req json reqd
     | None ->
     let limit =
-      Server_utils.int_query_param req "limit" ~default:50
-      |> max 1 |> min tool_calls_limit_max
+      Server_utils.int_query_param req "limit"
+        ~default:Keeper_tool_call_view.default_limit
+      |> max 1 |> min Keeper_tool_call_view.max_limit
     in
     let config = (Mcp_server.workspace_config state) in
     let masc_root = Workspace.masc_dir config in
@@ -190,47 +190,20 @@ let handle_calls_get state req reqd name =
               `Service_unavailable,
               tool_call_store_unavailable_json ~keeper_name:name detail
             | Ok entries ->
-            let latest_ts =
-              List.fold_left
-                (fun acc json ->
-                  match Safe_ops.json_float_opt "ts" json with
-                  | Some ts -> (
-                      match acc with
-                      | Some existing when existing >= ts -> acc
-                      | Some _ | None -> Some ts)
-                  | None -> acc)
-                None entries
+            let { Keeper_tool_call_view.latest_ts
+                ; latest_age_s
+                ; coverage_gaps
+                ; health
+                ; stale_reason
+                }
+              =
+              Keeper_tool_call_view.source_status
+                ~masc_root
+                ~keeper_name:name
+                ~now:(Time_compat.now ())
+                entries
             in
             let dashboard_surface = "/api/v1/keepers/:name/tool-calls" in
-            let latest_age_s =
-              match latest_ts with
-              | Some ts -> Some (max 0.0 (Time_compat.now () -. ts))
-              | None -> None
-            in
-            let coverage_gaps =
-              Telemetry_coverage_gap.read_recent ~masc_root ~n:32
-              |> List.filter (fun gap ->
-                   String.equal "tool_call_io"
-                     (Safe_ops.json_string ~default:"" "source" gap)
-                   &&
-                   match Safe_ops.json_string_opt "keeper_name" gap with
-                   | Some keeper_name -> String.equal keeper_name name
-                   | None -> true)
-            in
-            let latest_gap =
-              List.rev coverage_gaps |> List.find_opt (fun _ -> true)
-            in
-            let health, stale_reason =
-              Keeper_status_runtime.keeper_tool_call_source_health
-                ~gap:
-                  (Option.map
-                     (fun gap ->
-                        ( Safe_ops.json_float_opt "ts" gap,
-                          Safe_ops.json_string ~default:"coverage_gap"
-                            "stale_reason" gap ))
-                     latest_gap)
-                ~latest_ts ~latest_age_s ~freshness_slo_s
-            in
             `OK,
             `Assoc [
               ("keeper", `String name);

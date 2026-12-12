@@ -612,6 +612,10 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ keeperWaitingInventory(keeper: \"alpha\") { keeperCount } }" )
     ; ( "keeperToolStats"
       , "{ keeperToolStats(keeper: \"alpha\") { totalEntries } }" )
+    ; ( "keeperToolCalls"
+      , "{ keeperToolCalls(keeper: \"alpha\") { count } }" )
+    ; ( "keeperToolCallsByExecutionIds"
+      , "{ keeperToolCallsByExecutionIds(keeper: \"alpha\", executionIds: [\"e1\"]) { tool } }" )
     ; ( "keeperTurnRecords"
       , "{ keeperTurnRecords(keeper: \"alpha\") { skippedRows } }" )
     ; ( "keeperCheckpoints"
@@ -2751,6 +2755,10 @@ let test_runtime_defaults_query () =
       , "{ keeperWaitingInventory(keeper: \"alpha\") { keeperCount } }" )
     ; ( "keeperToolStats"
       , "{ keeperToolStats(keeper: \"alpha\") { totalEntries } }" )
+    ; ( "keeperToolCalls"
+      , "{ keeperToolCalls(keeper: \"alpha\") { count } }" )
+    ; ( "keeperToolCallsByExecutionIds"
+      , "{ keeperToolCallsByExecutionIds(keeper: \"alpha\", executionIds: [\"e1\"]) { tool } }" )
     ; ( "keeperTurnRecords"
       , "{ keeperTurnRecords(keeper: \"alpha\") { skippedRows } }" )
     ; ( "keeperCheckpoints"
@@ -8008,6 +8016,53 @@ let test_keeper_prompt_captures_is_admin_only () =
          && perm = Graphql_api.Holds Masc_domain.CanAdmin)
        Graphql_api.field_permissions)
 
+(* Query.keeperToolCalls and keeperToolCallsByExecutionIds answer a Keeper's raw
+   tool arguments and results, as GET /api/v1/keepers/:name/tool-calls does, so
+   both are operator reads: a lighter door here would be a second door onto the
+   same bytes. An Admin with no Keeper read judge is refused, not answered with
+   an empty list, and a Player is refused. *)
+let test_keeper_tool_calls_are_admin_only_and_fail_closed () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  List.iter
+    (fun field_name ->
+      Alcotest.(check bool)
+        ("field_permissions declares Query." ^ field_name ^ " as CanAdmin")
+        true
+        (List.exists
+           (fun (parent, field, perm) ->
+             parent = "Query"
+             && field = field_name
+             && perm = Graphql_api.Holds Masc_domain.CanAdmin)
+           Graphql_api.field_permissions))
+    [ "keeperToolCalls"; "keeperToolCallsByExecutionIds" ];
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let player =
+    { (make_worker_caller ~narrowing:Auth.Unnarrowed ()) with
+      Auth_gate.role = Masc_domain.Player }
+  in
+  let queries =
+    [ "{ keeperToolCalls(keeper: \"alpha\") { count } }"
+    ; "{ keeperToolCallsByExecutionIds(keeper: \"alpha\", executionIds: \
+       [\"e1\"]) { tool } }"
+    ]
+  in
+  List.iter
+    (fun query ->
+      let message_of caller =
+        exec_ok ~config ~caller query
+        |> member "errors" |> to_list
+        |> List.map (fun e -> e |> member "message" |> to_string)
+      in
+      Alcotest.(check (list string))
+        "an Admin with no Keeper read judge is refused"
+        [ "Keeper read judge is not configured" ]
+        (message_of admin);
+      Alcotest.(check bool)
+        "a Player is refused" true
+        (message_of player <> []))
+    queries
+
 (* Query.keeperLateApprovalAttempts is an operator read. An Admin gets the
    workspace's attempts, a Player is refused. *)
 let test_keeper_late_approval_attempts_query () =
@@ -8282,6 +8337,10 @@ let () =
     ; ( "keeperPromptCaptures"
       , [ test_case "the field is declared CanAdmin"
             `Quick test_keeper_prompt_captures_is_admin_only
+        ] )
+    ; ( "keeperToolCalls"
+      , [ test_case "both fields are CanAdmin and fail closed without a Keeper read judge"
+            `Quick test_keeper_tool_calls_are_admin_only_and_fail_closed
         ] )
     ; ( "taskLoop"
       , [ test_case "enum variable WEEK/DAY/MONTH, snapshot metrics, and unreadable union"

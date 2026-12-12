@@ -288,12 +288,13 @@ function ConnectorResultCards({ result, showLabel = true, attachments }: {
   return html`<${ConnectorWideView} title=${label}>${view}<//>`
 }
 
-export function ConnectorOutput({ result, inChat = false, inTimeline = false, attachments, gallery, template, children }: {
+export function ConnectorOutput({ result, inChat = false, inTimeline = false, attachments, gallery, template, originalLabel, children }: {
   readonly result: ConnectorResult | null
   readonly gallery?: ToolImagePage
   readonly template?: Pick<ConnectorResult, 'service' | 'operation'>
   readonly inChat?: boolean
   readonly inTimeline?: boolean
+  readonly originalLabel?: string
   readonly attachments?: readonly AttachmentRef[]
   readonly children: ReactNode
 }) {
@@ -313,7 +314,7 @@ export function ConnectorOutput({ result, inChat = false, inTimeline = false, at
     <details className="connector-original" onToggle=${inTimeline
       ? (event: { currentTarget: HTMLDetailsElement }) => setReadOriginal(event.currentTarget.open)
       : undefined}>
-      <summary>${inChat ? '입력과 결과 원문' : '결과 원문'}</summary>
+      <summary>${inChat ? '입력과 ' : ''}${originalLabel ?? '결과 원문'}</summary>
       ${(!inTimeline || readOriginal) && children}
     </details>
   `

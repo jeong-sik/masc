@@ -176,6 +176,7 @@ import {
   formatByteSize,
   formatToolResultProgress,
   isLongToolOutput,
+  storedResultLabel,
   type ToolResultState,
 } from './tool-result-state'
 import type {
@@ -3665,9 +3666,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
     const template = templateFor(tb)
     const preview = tb.tracePreview && needsOriginal(tb) && cachedRes?.status !== 'loaded'
     const cards = connectorCards.get(tb)
+    const reference = cachedRes?.status === 'loaded' && !cachedRes.eof ? undefined : storedResultLabel(displayResult)
     const original = html`
       ${displayArgs && renderToolPreSection('args', '입력 (Args)', displayArgs, `${cardKey}:args`)}
-      ${displayResult && renderToolPreSection('result', preview ? '결과 미리보기' : '결과 (Result)', displayResult, `${cardKey}:result`, {
+      ${displayResult && renderToolPreSection('result', reference ?? (preview ? '결과 미리보기' : '결과 (Result)'), displayResult, `${cardKey}:result`, {
         cachedRes,
         executionId: tb.executionId,
       })}
@@ -3698,7 +3700,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         </summary>
         <div className="kp-block-content">
           ${parentOpen && cards && isExpanded
-            ? html`<${ConnectorOutput} result=${cards.result} gallery=${cards.gallery} inChat=${true} attachments=${tb.attachments}>${original}<//>`
+            ? html`<${ConnectorOutput} result=${cards.result} gallery=${cards.gallery} inChat=${true} originalLabel=${reference} attachments=${tb.attachments}>${original}<//>`
             : original}
           ${parentOpen && !(cards?.result?.kind === 'attachments' && isExpanded) && tb.attachments && tb.attachments.length > 0 && html`
             <${AttachmentGallery}

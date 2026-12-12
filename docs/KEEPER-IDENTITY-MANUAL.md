@@ -168,9 +168,13 @@ timeline covers the returned Keepers.
   **이전 호출 50건 더 확인** to extend the window up to 200 calls per Keeper.
   Date filters operate within that window. Expand the coverage notice to see
   Keepers with gaps or failed reads and choose **새로고침** to try again.
-- Results load as they approach the viewport. Use **이어서 불러오기** for long
+- Results load as they approach the viewport. Use **이어서 불러오기** for paged
   responses. Once complete, supported results get a dedicated view. Other
   operations keep the recorded output under **결과 원문**.
+- If the same execution is pending or has no retained trace, **호출 기록 미리보기**
+  shows the available log excerpt. **다시 확인** replaces it when the original
+  becomes available. **저장 참조** reports the size of a separately stored
+  response. Expanding it shows the recorded reference only.
 
 ### Exploring returned results
 

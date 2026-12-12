@@ -1,0 +1,83 @@
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { html } from '../../lib/html'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { timelinePageReader } from './connector-timeline-read'
+import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
+
+function openRow(output: unknown, execution = 'first') {
+  const entry = {
+    record_kind: 'tool_call', keeper: 'demo', tool: 'github_get_pr_info', ts: 1, duration_ms: 1,
+    wire_outcome: 'ok', input: null, output, execution_id: execution,
+  }
+  return render(html`<${KeeperToolCallInspector} entry=${entry} keeperName="demo"
+    ownership=${{ kind: 'operator' }} timelineRead=${timelinePageReader()} />`)
+}
+
+const id = { keeper: 'demo', execution_id: 'first' }
+const page = (content: string) => {
+  const size = new TextEncoder().encode(content).length
+  return Response.json({ ...id, state: 'page', recorded_bytes: size,
+    page: { ok: true, encoding: 'utf-8', content, offset: 0, next_offset: size, total_bytes: size, eof: true } })
+}
+
+describe('Timeline output provenance', () => {
+  beforeEach(() => { authSession.value = makeSignedInSession({ role: 'admin' }) })
+  afterEach(() => {
+    cleanup()
+    resetAuthStateForTests()
+    vi.unstubAllGlobals()
+  })
+
+  it.each(['pending', 'unavailable'])('keeps the masked log preview while %s and replaces it after retry', async state => {
+    const read = vi.fn().mockResolvedValueOnce(Response.json({ ...id, state }))
+      .mockResolvedValueOnce(page('{"number":73,"title":"Ready for review","state":"open"}'))
+    vi.stubGlobal('fetch', read)
+    const view = openRow('{"number":42,"title":"from the log","state":"open","password":"hide-this"}')
+    const retry = await view.findByRole('button', { name: '다시 확인' })
+    const open = view.getByText(/호출 기록 미리보기/)
+    expect(view.queryByTestId('tool-call-inspector-output')).toBeNull()
+    fireEvent.click(open)
+    const output = await view.findByTestId('tool-call-inspector-output')
+    expect(output.textContent).toContain('from the log')
+    expect(output.textContent).not.toContain('hide-this')
+    expect(view.queryByText('#42 · from the log')).toBeNull()
+    fireEvent.click(retry)
+    await view.findByText('#73 · Ready for review')
+    expect(view.container.textContent).not.toContain('from the log')
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not recover a preview for an unrelated execution or an access refusal', async () => {
+    const read = vi.fn().mockResolvedValueOnce(Response.json({ ...id, execution_id: 'other', state: 'unavailable' }))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    vi.stubGlobal('fetch', read)
+    const view = openRow('old row')
+    const retry = await view.findByRole('button', { name: '다시 확인' })
+    expect(view.container.querySelector('details')).toBeNull()
+    fireEvent.click(retry)
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+    await view.findByRole('button', { name: '다시 확인' })
+    expect(view.container.querySelector('details')).toBeNull()
+  })
+
+  it('identifies a stored reference and never makes a request based on a digest inside the result', async () => {
+    const read = vi.fn().mockResolvedValueOnce(page(`[masc:blob sha256=${'c'.repeat(64)} bytes=81920 mime=text/plain preview=""]`))
+    vi.stubGlobal('fetch', read)
+    const view = openRow(null)
+    fireEvent.click(await view.findByText(/저장 참조.*80\.0 KB/))
+    const output = await view.findByTestId('tool-call-inspector-output')
+    expect(output.textContent).toContain('masc:blob')
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('distinguishes the log’s exact reference envelope from a normal response that mentions a blob', () => {
+    const ref = { _blob: { sha256: 'e'.repeat(64), bytes: 0, mime: 'text/plain', preview: '' } }
+    const view = openRow(ref, '')
+    expect(view.getByText(/저장 참조.*0 B/)).toBeTruthy()
+    view.unmount()
+    const other = openRow({ ...ref, title: 'regular result' }, '')
+    expect(other.queryByText(/저장 참조/)).toBeNull()
+  })
+})

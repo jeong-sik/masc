@@ -555,11 +555,13 @@ keeper token inputs. The dedicated key is reused; the unchanged host key is
 re-confirmed; the shim and recorded probe are replaced through the pinned
 channel. A major-version mismatch blocks preflight.
 
-The shim names the release it was built from in its `--probe` answer, so
-`/usr/local/share/masc/exec-shim.version` on the endpoint records it and the
-server compares it with its own on every probe. A difference is the WARN
-`remote_shim_outdated`, not a refusal: the two sides negotiate the protocol
-major and keep running one release apart. A keeper can read the same fact for
+The shim names its release in its `--probe` answer. The endpoint records it
+in `/usr/local/share/masc/exec-shim.version`. The server refreshes the
+observation on each successful probe. It logs `remote_shim_outdated` once
+per endpoint in a server process while the same mismatch persists. A changed
+release, a missing stamp after a reported release or a confirmed reboot can
+trigger a fresh warning. Probe failures remain visible and the protocol major
+still determines compatibility. A keeper can read the same fact for
 its own lane with the `keeper_lane_status` tool, which reports `shim_release`
 beside `server_release`.
 

@@ -314,11 +314,13 @@ let guest ~cli ?probe_prefix () : Keeper_sandbox_remote.container_exec =
   { prefix = exec_prefix ~cli; probe_prefix; container_name = guest_name; shim_path }
 ;;
 
-let make_state ~base_path ~cli =
-  Keeper_sandbox_remote.of_container_exec ~base_path ~keeper_name:"keeper-a"
+let keeper_state ~base_path ~cli keeper_name =
+  Keeper_sandbox_remote.of_container_exec ~base_path ~keeper_name
     ~remote_root ~gh_config_dir ~injected_env:[] ~env_allowlist:[ "LANG" ]
     ~connect_timeout_sec:1 ~max_concurrent_sessions:2 (guest ~cli ())
 ;;
+
+let make_state ~base_path ~cli = keeper_state ~base_path ~cli "keeper-a"
 
 let make_docker_state ~base_path ~cli =
   Keeper_sandbox_remote.of_docker_exec ~base_path ~keeper_name:"keeper-a"
@@ -1015,14 +1017,67 @@ let test_the_lane_report_is_what_the_last_dispatch_said () =
   | None -> fail "a delivered request left no standing"
 ;;
 
-let test_fresh_probe_and_boot_comparison () =
-  with_eio @@ fun () ->
+let changing_probe_fixture () =
   let base_path = temp_dir () in
   let response_path = Filename.concat base_path "probe-response.json" in
   let cli = Filename.concat base_path "probe-cli" in
   save cli ("#!/bin/sh\ncat " ^ shell_quote response_path ^ "\n");
   Unix.chmod cli 0o700;
-  let state = make_state ~base_path ~cli in
+  base_path, response_path, keeper_state ~base_path ~cli
+;;
+
+let test_release_warning_follows_endpoint_changes () =
+  with_eio @@ fun () ->
+  let base_path, response_path, state = changing_probe_fixture () in
+  let first = state "keeper-a" and second = state "keeper-b" in
+  let boot = Some "70d55243-7a2b-47bc-95b3-c133f134854e" in
+  let reboot = Some "8c4c50be-d69a-497a-a5a8-d80e4848b0f3" in
+  let host_shim =
+    Filename.concat (Config_dir_resolver.microvm_shim_dir ~base_path) "masc-exec-shim"
+  in
+  let warnings label count =
+    Log.Ring.recent ~limit:50 ~module_filter:"Keeper" ()
+    |> List.filter (fun (entry : Log.Ring.entry) ->
+      contains "remote_shim_outdated" entry.message && contains host_shim entry.message)
+    |> List.length |> check int label count
+  in
+  let probe ?(capabilities = []) keeper boot_id release =
+    save response_path (Exec_ssh_protocol.render_probe
+      { name = "masc-exec-shim"; version = "3.0.0"; capabilities; release; boot_id });
+    match Keeper_sandbox_remote.For_testing.run_probe keeper with
+    | Ok _ -> ()
+    | Error error -> fail error
+  in
+  let old = Some "old" in
+  probe first boot old;
+  warnings "first mismatch" 1;
+  probe ~capabilities:[ "observe" ] second boot old;
+  warnings "another Keeper shares the warning" 1;
+  check bool "the new capability is visible to the first Keeper" true
+    (Keeper_sandbox_remote.observe_supported first);
+  Sys.remove response_path;
+  (match Keeper_sandbox_remote.For_testing.run_probe second with
+   | Error _ -> ()
+   | Ok _ -> fail "missing response was accepted");
+  probe first None old;
+  warnings "failure and missing boot ID retain the baseline" 1;
+  probe second reboot old;
+  warnings "a confirmed reboot reports persistent skew" 2;
+  probe first reboot (Some "another");
+  warnings "changed release" 3;
+  probe first reboot None;
+  probe second reboot None;
+  warnings "lost stamp reported once" 4;
+  probe second reboot (Some Build_version.current);
+  warnings "healthy release" 4;
+  probe first reboot None;
+  warnings "recurrence after repair" 5
+;;
+
+let test_fresh_probe_and_boot_comparison () =
+  with_eio @@ fun () ->
+  let _, response_path, state = changing_probe_fixture () in
+  let state = state "keeper-a" in
   let boot_a = "70d55243-7a2b-47bc-95b3-c133f134854e" in
   let boot_b = "8c4c50be-d69a-497a-a5a8-d80e4848b0f3" in
   let answer boot_id =
@@ -1085,10 +1140,7 @@ let delayed_probe_fixture ~base_path ~fail_first ~fail_second =
        (shell_quote release_first) first_response
        (shell_quote second_started) second_response);
   Unix.chmod cli 0o700;
-  let state keeper_name =
-    Keeper_sandbox_remote.of_container_exec ~base_path ~keeper_name
-      ~remote_root ~gh_config_dir ~injected_env:[] ~env_allowlist:[ "LANG" ]
-      ~connect_timeout_sec:1 ~max_concurrent_sessions:2 (guest ~cli ()) in
+  let state = keeper_state ~base_path ~cli in
   state "keeper-a", state "keeper-b", first_started, second_started, release_first, boot_a, boot_b
 ;;
 
@@ -2082,6 +2134,8 @@ let () =
               test_a_full_endpoint_withholds_a_request_at_its_deadline
           ; test_case "transport + probe argv" `Quick test_transport_and_probe_argv
           ; test_case "latest probe and boot comparison" `Quick test_fresh_probe_and_boot_comparison
+          ; test_case "release warning follows endpoint changes" `Quick
+              test_release_warning_follows_endpoint_changes
           ; test_case "shared endpoint probes cannot reorder boots" `Quick test_concurrent_probes_do_not_reorder_boots
           ; test_case "concurrent failed probes share one result" `Quick test_concurrent_failed_probes_are_shared
           ; test_case "forced preflights share only a new probe" `Quick test_forced_preflights_share_only_a_new_probe

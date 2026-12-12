@@ -150,6 +150,7 @@ val resolve_keeper_wake_occurrence :
     receipt is an [Error], never absence. *)
 
 val resolve_keeper_wake_occurrences_with :
+  ?check:(unit -> unit) ->
   read_state:(base_path:string -> string -> (Keeper_event_queue_state.t, string) result) ->
   base_path:string ->
   (string * string) list ->
@@ -159,6 +160,8 @@ val resolve_keeper_wake_occurrences_with :
     retired-receipt semantics. Each owner index is shared across the request;
     an already-cached transfer target that appears absent is read again. The
     callback must therefore permit a fresh observation on a repeated call.
+    [check] is the caller's cancellation checkpoint before each occurrence
+    and each transfer hop, including a refresh of a previously cached owner.
     No queue mutation or reaction projection is performed here. A dashboard
     caller supplies lock-free observations and owns I/O offloading. *)
 

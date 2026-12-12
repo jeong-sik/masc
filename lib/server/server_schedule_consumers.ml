@@ -382,6 +382,7 @@ let owner_index_result cache ~read_state ~base_path keeper_name =
 ;;
 
 let rec resolve_durable_occurrence
+          ~check
           cache
           ~read_state
           ~base_path
@@ -389,6 +390,7 @@ let rec resolve_durable_occurrence
           ~visited
           keeper_name
   =
+  check ();
   if List.exists (String.equal keeper_name) visited
   then Error ("durable queue transfer cycle at keeper " ^ keeper_name)
   else
@@ -397,6 +399,7 @@ let rec resolve_durable_occurrence
       let target_was_cached = String_map.mem target !cache in
       let resolve_target () =
         resolve_durable_occurrence
+          ~check
           cache
           ~read_state
           ~base_path
@@ -462,6 +465,7 @@ let resolved_occurrence_owner = function
 
 let resolve_keeper_wake_occurrence ~base_path ~keeper_name ~stimulus_id =
   resolve_durable_occurrence
+    ~check:ignore
     (ref String_map.empty)
     ~read_state:Keeper_registry_event_queue.durable_state_result
     ~base_path
@@ -470,12 +474,12 @@ let resolve_keeper_wake_occurrence ~base_path ~keeper_name ~stimulus_id =
     keeper_name
 ;;
 
-let resolve_keeper_wake_occurrences_with ~read_state ~base_path occurrences =
+let resolve_keeper_wake_occurrences_with ?(check = ignore) ~read_state ~base_path occurrences =
   let cache = ref String_map.empty in
   List.map
     (fun (keeper_name, stimulus_id) ->
        keeper_name, stimulus_id,
-       resolve_durable_occurrence cache ~read_state ~base_path
+       resolve_durable_occurrence ~check cache ~read_state ~base_path
          ~occurrence_id:stimulus_id ~visited:[] keeper_name)
     occurrences
 ;;

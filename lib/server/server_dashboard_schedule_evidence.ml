@@ -87,9 +87,20 @@ let capture ~config wakes =
         List.fold_left (fun acc id -> (keeper_name, id) :: acc)
           acc (String_set.elements ids)) requested_stimulus_ids []
   in
+  (* An absent queue witness requires an exact owned-file read per occurrence.
+     Run the read-only resolver in one cancellable job. Its synchronous queue
+     observations and receipt reads stay interleaved in resolver order, so a
+     transfer never uses a prefetched absence. No owner lock is taken here. *)
+  let resolved =
+    match occurrences with
+    | [] -> []
+    | _ :: _ ->
+      Eio_guard.run_in_systhread_with_cancel_check ~label:__FUNCTION__ (fun ~check ->
+        Server_schedule_consumers.resolve_keeper_wake_occurrences_with
+          ~check ~read_state ~base_path:config.Workspace_utils.base_path occurrences)
+  in
   let disposition_by_occurrence =
-    Server_schedule_consumers.resolve_keeper_wake_occurrences_with
-      ~read_state ~base_path:config.Workspace_utils.base_path occurrences
+    resolved
     |> List.fold_left
          (fun acc (keeper_name, stimulus_id, result) ->
             Occurrence_map.add (keeper_name, stimulus_id) result acc)

@@ -31,7 +31,7 @@ val run :
       wire to Slack after that — the URL itself carries the credential.
     - [bot_user_id] is the bot's own Slack user id; it gates [mentions_bot] on
       inbound [message] events. The bot token ([xoxb-...]) for outbound REST is
-      read by [Channel_gate_slack_state] at send time, not here.
+      read by each sender at send time, not here.
     - [on_event] receives [Message_create] / [App_mention] events that pass the
       trigger policy. [Reaction_added] and ignored events do not start a turn.
     - [on_ambient] receives the record-only lane (parity with the Discord gateway): human

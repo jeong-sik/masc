@@ -11,9 +11,10 @@
 
 val start : sw:Eio.Switch.t -> config:Workspace.config -> unit
 (** Start one serialized daemon owner for the resolved physical workspace
-    under [sw], recover any incomplete {!Workspace_memory_log} batches, and
-    subscribe to Keeper memory commits and to registry updates of its own
-    lane. Without a table for that lane the owner asks no model: declaring
+    under [sw] and subscribe to Keeper memory commits and to registry
+    updates of its own lane. The daemon recovers incomplete
+    {!Workspace_memory_log} batches before draining its first wake.
+    Without a table for that lane the owner asks no model: declaring
     the Librarian's Memory lane does not start it. No-op when an owner for
     that physical workspace already runs. *)
 

@@ -78,7 +78,7 @@ SUITES=(
   "proofs/event_queue_transition|MascEventQueueTransition|EventQueueTransitionLaws.v|keeper_event_queue_transition_laws|lib/keeper_event_queue_transition_laws|19"
   "proofs/patchbay_join|MascPatchbayJoin|PatchbayJoinLaws.v|patchbay_join_laws|lib/patchbay_join_laws|11"
   "proofs/row_facts|MascRowFacts|RowFactsLaws.v|fact_cell_laws|lib/core|52"
-  "proofs/curator_narrowing|MascCuratorNarrowing|CuratorNarrowingLaws.v|workspace_memory_narrowing_laws|lib/workspace_memory|45"
+  "proofs/curator_narrowing|MascCuratorNarrowing|CuratorNarrowingLaws.v|workspace_memory_narrowing_laws|lib/workspace_memory|68"
   "proofs/runtime_standing|MascRuntimeStanding|RuntimeStandingLaws.v|runtime_standing_laws|lib/runtime_standing_laws|13"
 )
 

@@ -924,6 +924,28 @@ let test_notification_can_request_reset () =
         check bool "subscriber can reenter without the publication lock" true (Atomic.get queued))))
 ;;
 
+let test_starter_cancelled () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let server, asked = scene_server ~sw ~net ~clock (fun _ -> answered) in
+    publish_lane base_path [ server.base_url ];
+    commit_facts ~base_path ~keeper_id:"writer" [ "Queued during startup" ];
+    let path = Log_store.log_path ~base_path in
+    let header : Log_store.batch_header =
+      { batch_id = "interrupted"; author = "curator"
+      ; started_at = "2026-10-14T09:00:00Z"; expected_changes = 1 }
+    in
+    let unwrap x = get (Result.map_error Log_store.error_to_string x) in
+    ignore (unwrap (Log_store.prepare_batch ~path ~header));
+    (* The caller can disappear while path resolution is off-domain. Even
+       if admission has already happened, the switch still owns a drain. *)
+    Eio.Fiber.first (fun () -> Curator.start ~sw ~config) (fun () -> ());
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check (list string) "the admitted owner recovered the log"
+        [ header.batch_id ] (unwrap (Log_store.recover_file ~path)).aborted_batches;
+      check int "only one drain" 1 (List.length (asked ()));
+      check int "queued classification finished" 1 (claim_count base_path)))
+;;
+
 let test_second_start_leaves_live_batch () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let server, _ = scene_server ~sw ~net ~clock (fun _ -> answered) in
@@ -1089,6 +1111,7 @@ let () =
         ; test_case "reconcile without lane" `Quick test_reconcile_without_lane
         ; test_case "partial reads keep refusal evidence" `Quick test_unreadable_is_not_removed
         ; test_case "duplicate start preserves a live batch" `Quick test_second_start_leaves_live_batch
+        ; test_case "owner survives starter cancellation" `Quick test_starter_cancelled
         ; test_case "briefing sends outside publication" `Quick test_notification_can_request_reset
         ; test_case "late classification" `Quick test_late_classification
         ; test_case "late briefing" `Quick test_late_briefing

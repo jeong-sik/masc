@@ -431,6 +431,38 @@ let test_partial_place () =
   check_batches "restored siblings never rejoin" [ [ 1 ]; [ 4 ] ] sent
 ;;
 
+let test_live_slot_history () =
+  let slots = [ "a"; "b"; "c" ] in
+  let memory, pass = start ~slots (fresh ~slots ()) [ 1; 2 ] in
+  let memory, _ =
+    run ~frame:1 memory pass ~reply:(fun sent _ ->
+      if sent = facts [ 1 ] then Heard [ "a", N.Unsized ] else Answered)
+  in
+  let memory, pass =
+    N.start ~unavailable:(( = ) (fact 1)) memory ~generation:first_lane ~slots
+      ~wake:N.Tick ~pending:(facts [ 4 ])
+  in
+  let memory, sent = run memory pass ~reply:(fun _ _ -> Answered) in
+  check_batches "another keeper can progress" [ [ 4 ] ] sent;
+  let memory, pass = start ~slots memory [ 1; 1; 3 ] in
+  let memory, sent = run memory pass ~reply:(fun _ _ -> Answered) in
+  check_batches "the mark isolates the restored fact" [ [ 3 ] ] sent;
+  let refuse memory expected slot =
+    let memory, pass = start ~slots ~wake:N.Tick memory [ 1 ] in
+    let memory, sent = run memory pass ~reply:(fun _ _ -> Heard [ slot, N.Sized ]) in
+    Alcotest.(check (list (list string))) "only eligible slots" [ expected ] (List.map snd sent);
+    memory
+  in
+  let memory = refuse memory [ "b"; "c" ] "b" in
+  let memory = refuse memory [ "c" ] "c" in
+  let memory, pass = start ~slots ~wake:N.Tick memory [ 1 ] in
+  Alcotest.(check bool) "no eligible slot" true (Option.is_none (N.next memory pass));
+  let memory, _ = start ~slots memory [] in
+  let memory, pass = start ~slots memory [ 1 ] in
+  let _, sent = run memory pass ~reply:(fun _ _ -> Answered) in
+  Alcotest.(check (list (list string))) "new occurrence" [ slots ] (List.map snd sent)
+;;
+
 let test_tick_wins () =
   Alcotest.(check bool) "tick with commit" true (N.combine_wake N.Commit N.Tick = N.Tick);
   Alcotest.(check bool) "commit with commit" true (N.combine_wake N.Commit N.Commit = N.Commit)
@@ -464,6 +496,7 @@ let () =
         ; Alcotest.test_case "tick wins" `Quick test_tick_wins
         ; Alcotest.test_case "reconcile without a walk" `Quick test_reconcile_without_a_walk
         ; Alcotest.test_case "partial place" `Quick test_partial_place
+        ; Alcotest.test_case "live slot history" `Quick test_live_slot_history
         ] )
     ]
 ;;

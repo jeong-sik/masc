@@ -77,6 +77,7 @@ let test_slices () =
 let segment_error_text : string Marks.segment_error -> string = function
   | Nothing_before -> "nothing before"
   | Not_read why -> "not read: " ^ why
+  | Invalid_segment_count -> "invalid count"
   | Does_not_fit { first; segment_messages; has_previous } ->
     Printf.sprintf "%d messages before, the segment holds %d and %s" first segment_messages
       (if has_previous then "names one before it" else "names none before it")
@@ -136,6 +137,28 @@ let test_segment_before () =
     (before_text { previous = Some (digest '9'); segment_turns = [ turn '6' 40 ] } head)
 ;;
 
+(* Each turn has a valid positive count. The first segment wraps to a
+   plausible 40 messages with unchecked native arithmetic. *)
+let test_segment_count () =
+  let rejected turns =
+    let segment : Objects.segment = { previous = None; segment_turns = turns } in
+    match with_segment segment head with
+    | Ok _ -> fail "a wrapped or nonpositive count admitted the segment"
+    | Error Invalid_segment_count -> ()
+    | Error error -> fail (segment_error_text error)
+  in
+  rejected [ turn '1' max_int; turn '2' max_int; turn '3' 42 ];
+  rejected [ turn '1' 0; turn '2' 40 ];
+  rejected [ turn '1' (-1); turn '2' 41 ];
+  let at_limit = Marks.of_head (history ~segment_messages:max_int [] ~open_messages:0) in
+  let exact = { Objects.previous = None; segment_turns = [ turn 'b' (max_int - 1); turn 'c' 1 ] } in
+  match with_segment exact at_limit with
+  | Error error -> fail (segment_error_text error)
+  | Ok covered ->
+    check string "the last valid message" "c+0:1"
+      (range_text covered ~from:(max_int - 1) ~through:max_int)
+;;
+
 (* A purge folds closed turns into one bundle. The same run of messages is
    then named by other slices, and it is still the same messages. *)
 let test_same_messages_however_the_turns_are_cut () =
@@ -166,7 +189,8 @@ let test_same_messages_however_the_turns_are_cut () =
        let expected = List.init (through - from) (fun index -> from + index) in
        check (list int) "as three turns" expected (numbers head ~from ~through);
        check (list int) "as one bundle" expected (numbers folded ~from ~through))
-    [ 40, 49; 42, 46; 43, 45; 44, 44; 48, 49 ]
+    (List.concat_map (fun from -> List.init (50 - from) (fun i -> from, from + i))
+       (List.init 10 (fun i -> i + 40)))
 ;;
 
 let () =
@@ -175,6 +199,7 @@ let () =
     ; ( "slices"
       , [ test_case "a run of messages" `Quick test_slices
         ; test_case "a run that starts in the segment before" `Quick test_segment_before
+        ; test_case "checked segment totals" `Quick test_segment_count
         ; test_case "the same messages however the turns are cut" `Quick
             test_same_messages_however_the_turns_are_cut
         ] )

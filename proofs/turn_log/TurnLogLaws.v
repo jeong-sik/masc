@@ -415,3 +415,231 @@ Proof.
   now rewrite (read_back P).
 Qed.
 End History.
+
+(** Counts in a referenced segment can be untrusted even when the
+    history header on disk has already passed its own overflow check. *)
+Definition predecessor first width previous :=
+  if (0 <? width) && (width <=? first) && Bool.eqb (width <? first) previous
+  then Some (first - width) else None.
+
+Theorem predecessor_exact first n previous k :
+  predecessor first n previous = Some k <->
+  0 < n /\ first = k + n /\ (previous = true <-> 0 < k).
+Proof.
+  unfold predecessor. destruct (_ && _) eqn:G.
+  - rewrite !andb_true_iff, Nat.ltb_lt, Nat.leb_le, Bool.eqb_true_iff in G.
+    destruct G as [[N L] <-]. rewrite Nat.ltb_lt.
+    split; [intros H; inversion H; lia|intros _H; f_equal; lia].
+  - split; [discriminate|intros [N [F P]]].
+    assert (E : (n <? first) = previous).
+    { apply Bool.eq_true_iff_eq. rewrite Nat.ltb_lt, P. lia. }
+    rewrite E, Bool.eqb_reflx, andb_true_r in G.
+    rewrite andb_false_iff,Nat.ltb_ge,Nat.leb_gt in G. lia.
+Qed.
+
+Theorem load_decreases first n prev k :
+  predecessor first n prev = Some k -> k < first.
+Proof. rewrite predecessor_exact. lia. Qed.
+
+Section Bundles.
+Context {T : Type}.
+Variable size : T -> nat.
+
+Fixpoint total (xs : list T) :=
+  match xs with
+  | [] => 0
+  | x :: rest => size x + total rest
+  end.
+
+Fixpoint count (limit base : nat) (xs : list T) :=
+  match xs with
+  | [] => Some base
+  | x::rest =>
+      let n := size x in
+      if (0 <? n) && (n <=? limit - base)
+      then count limit (base + n) rest
+      else None
+  end.
+
+Theorem bounded_count limit base xs last :
+  base <= limit ->
+  (count limit base xs = Some last <->
+   Forall (fun x => 0 < size x) xs /\ last = base + total xs /\ last <= limit).
+Proof.
+  revert base. induction xs as [|x xs IH]; cbn [total count]; intros base B.
+  - split; [intros H; inversion H; subst; repeat split; try constructor; lia|].
+    intros [_ [-> _]]. now rewrite Nat.add_0_r.
+  - rewrite Forall_cons_iff.
+    destruct ((0 <? size x) && (size x <=? limit - base)) eqn:G.
+    + rewrite andb_true_iff, Nat.ltb_lt, Nat.leb_le in G. rewrite IH by lia.
+      intuition lia.
+    + rewrite andb_false_iff, Nat.ltb_ge, Nat.leb_gt in G.
+      split; [discriminate|lia].
+Qed.
+
+Theorem count_failed limit base xs :
+  base <= limit ->
+  count limit base xs = None <->
+  (exists x, In x xs /\ size x = 0) \/ limit < base + total xs.
+Proof.
+  intro B. destruct (count limit base xs) as [n|] eqn:E.
+  - apply bounded_count in E; [|assumption]. rewrite Forall_forall in E.
+    split; [discriminate|intros [[x [I Z]]|L]; [specialize (proj1 E x I)|]; lia].
+  - split; [intros _|trivial]. destruct (le_lt_dec (base + total xs) limit); [|auto].
+    destruct (in_dec Nat.eq_dec 0 (map size xs)) as [Y|N].
+    + rewrite in_map_iff in Y. destruct Y as [x [Z I]]. left. now exists x.
+    + assert (A : Forall (fun x => 0 < size x) xs).
+      { rewrite Forall_forall. intros x H. destruct (size x) eqn:Z; [|lia].
+        exfalso. apply N. rewrite <- Z. now apply in_map. }
+      assert (C : count limit base xs = Some (base + total xs)).
+      { apply bounded_count; auto. }
+      congruence.
+Qed.
+
+Theorem total_app front back :
+  total (front ++ back) = total front + total back.
+Proof. induction front; cbn; lia. Qed.
+
+Theorem prepend_same_end limit first earlier turns previous k n :
+  count limit 0 earlier = Some n ->
+  predecessor first n previous = Some k ->
+  k + total (earlier ++ turns) = first + total turns /\ k < first.
+Proof.
+  intros N P. apply bounded_count in N; [|lia].
+  apply predecessor_exact in P. rewrite total_app. lia.
+Qed.
+
+Context {Piece : Type}.
+Variable make : T -> nat -> nat -> Piece.
+
+(** Materialize each intersection once. Both indices are relative to
+    the next bundle; subtractions saturate at zero. *)
+Fixpoint collect (xs : list T) lo hi (acc : list Piece) :=
+  match xs with
+  | [] => acc
+  | x::rest =>
+    let n := size x in
+    let end_at := Nat.min n hi in
+    let acc' := if lo <? end_at then make x lo (end_at - lo) :: acc else acc in
+    collect rest (lo - n) (hi - n) acc'
+  end.
+
+Definition slices xs lo hi := rev (collect xs lo hi []).
+
+Context {Message : Type}.
+Variable contents : T -> list Message.
+Variable decode : Piece -> list Message.
+Hypothesis length_ok : forall x, length (contents x) = size x.
+Hypothesis faithful : forall x lo n,
+  0 < n -> lo + n <= size x ->
+  decode (make x lo n) = firstn n (skipn lo (contents x)).
+
+Definition excerpt (xs : list Message) lo hi := skipn lo (firstn hi xs).
+
+Lemma excerpt_app x xs lo hi :
+  excerpt (contents x ++ xs) lo hi =
+  excerpt (contents x) lo hi ++ excerpt xs (lo - size x) (hi - size x).
+Proof.
+  unfold excerpt. rewrite firstn_app,skipn_app,length_firstn,length_ok.
+  destruct (le_dec (size x) hi).
+  - now rewrite Nat.min_r by lia.
+  - replace (hi - size x) with 0 by lia. now rewrite !firstn_O,!skipn_nil.
+Qed.
+
+Lemma within_bundle x lo hi :
+  excerpt (contents x) lo hi =
+  if lo <? Nat.min (size x) hi
+  then decode (make x lo (Nat.min (size x) hi - lo))
+  else [].
+Proof.
+  unfold excerpt. destruct (lo <? Nat.min (size x) hi) eqn:E.
+  - apply Nat.ltb_lt in E. rewrite faithful by lia.
+    replace (firstn (Nat.min (size x) hi - lo) (skipn lo (contents x))) with
+      (skipn lo (firstn (Nat.min (size x) hi) (contents x))) by apply skipn_firstn_comm.
+    destruct (le_dec hi (size x)).
+    + now rewrite Nat.min_r by lia.
+    + rewrite Nat.min_l by lia. rewrite !firstn_all2 by (rewrite length_ok; lia). reflexivity.
+  - apply Nat.ltb_ge in E. apply skipn_all2. rewrite length_firstn,length_ok. lia.
+Qed.
+
+Lemma collect_exposes xs lo hi acc :
+  flat_map decode (rev (collect xs lo hi acc)) =
+  flat_map decode (rev acc) ++ excerpt (flat_map contents xs) lo hi.
+Proof.
+  revert lo hi acc. induction xs as [|x xs IH]; intros lo hi acc.
+  - cbn. unfold excerpt. now rewrite firstn_nil,skipn_nil,app_nil_r.
+  - cbn [collect flat_map]. rewrite IH,excerpt_app,within_bundle.
+    destruct (lo <? Nat.min (size x) hi).
+    + cbn [rev]. rewrite flat_map_app. cbn. now rewrite app_nil_r,app_assoc.
+    + reflexivity.
+Qed.
+
+Theorem exact_slices xs lo hi :
+  flat_map decode (slices xs lo hi) =
+  firstn (hi - lo) (skipn lo (flat_map contents xs)).
+Proof.
+  unfold slices. rewrite collect_exposes. apply skipn_firstn_comm.
+Qed.
+
+Theorem contents_count xs :
+  length (flat_map contents xs) = total xs.
+Proof. induction xs; cbn; [reflexivity|]. now rewrite length_app,length_ok,IHxs. Qed.
+
+Theorem count_sliced xs lo hi :
+  hi <= total xs ->
+  length (flat_map decode (slices xs lo hi)) = hi - lo.
+Proof.
+  intro H. rewrite exact_slices,length_firstn,length_skipn,contents_count. lia.
+Qed.
+
+Theorem split_same_run xs lo mid hi :
+  lo <= mid <= hi ->
+  flat_map decode (slices xs lo mid ++ slices xs mid hi) =
+  flat_map decode (slices xs lo hi).
+Proof.
+  intro B. rewrite flat_map_app,!exact_slices.
+  replace (skipn mid (flat_map contents xs)) with
+    (skipn (mid - lo) (skipn lo (flat_map contents xs)))
+    by (rewrite skipn_skipn; f_equal; lia).
+  rewrite (firstn_skipn_comm (hi - mid) (mid - lo)).
+  replace (mid - lo + (hi - mid)) with (hi - lo) by lia.
+  pose proof (firstn_skipn (mid - lo)
+    (firstn (hi - lo) (skipn lo (flat_map contents xs)))) as E.
+  rewrite firstn_firstn, Nat.min_l in E by lia. exact E.
+Qed.
+
+Theorem folded_same_messages xs ys lo hi :
+  flat_map contents xs = flat_map contents ys ->
+  flat_map decode (slices xs lo hi) = flat_map decode (slices ys lo hi).
+Proof. intros E. now rewrite !exact_slices, E. Qed.
+
+Definition valid_in (xs : list T) (piece : Piece) :=
+  exists x lo n, In x xs /\ piece = make x lo n /\ 0 < n /\ lo + n <= size x.
+
+Lemma collect_origin xs lo hi acc piece :
+  In piece (collect xs lo hi acc) -> In piece acc \/ valid_in xs piece.
+Proof.
+  revert lo hi acc. induction xs as [|x xs IH]; intros lo hi acc I; [now left|].
+  cbn [collect] in I. apply IH in I. destruct I as [I | [y [a [n [Y P]]]]].
+  - destruct (lo <? Nat.min (size x) hi) eqn:E; [|auto].
+    destruct I as [<-|I]; [|auto]. apply Nat.ltb_lt in E.
+    right. exists x,lo,(Nat.min (size x) hi - lo). repeat split; [now left|lia|lia].
+  - right. exists y,a,n. split; [now right|exact P].
+Qed.
+
+Theorem slice_origin xs lo hi piece :
+  In piece (slices xs lo hi) -> valid_in xs piece.
+Proof.
+  unfold slices. rewrite <- in_rev. intro I. apply collect_origin in I. now destruct I.
+Qed.
+
+Theorem after_segment_loaded first prior xs lo hi :
+  total prior <= first -> first <= lo <= hi ->
+  flat_map decode (slices (prior ++ xs) (lo - (first - total prior)) (hi - (first - total prior))) =
+  flat_map decode (slices xs (lo - first) (hi - first)).
+Proof.
+  intros P I. rewrite !exact_slices, flat_map_app, skipn_app, contents_count,
+    skipn_all2 by (rewrite contents_count; lia).
+  rewrite app_nil_l. f_equal; [lia|f_equal; lia].
+Qed.
+End Bundles.

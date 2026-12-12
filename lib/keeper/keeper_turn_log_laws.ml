@@ -18,6 +18,11 @@ let app x =
     | a :: l1 -> a :: (app0 l1 m)
   in app0 x
 
+(** val eqb : bool -> bool -> bool **)
+
+let eqb b1 b2 =
+  if b1 then if b2 then true else false else if b2 then false else true
+
 module Nat =
  struct
  end
@@ -146,3 +151,51 @@ let schedule offset missing exited log replaced act =
          | Finish (_, _) -> []
          | Process_start -> []
          | Announce c -> app pre ((Announced c) :: []))))
+
+(** val predecessor : int -> int -> bool -> int option **)
+
+let predecessor first width previous =
+  if (&&) ((&&) ((<) 0 width) ((<=) width first))
+       (eqb ((<) width first) previous)
+  then Some ((fun x y -> if x <= y then 0 else x - y) first width)
+  else None
+
+(** val count : ('a1 -> int) -> int -> int -> 'a1 list -> int option **)
+
+let count size =
+  let rec count0 limit base = function
+  | [] -> Some base
+  | x :: rest ->
+    let n = size x in
+    if (&&) ((<) 0 n)
+         ((<=) n ((fun x y -> if x <= y then 0 else x - y) limit base))
+    then count0 limit ((+) base n) rest
+    else None
+  in count0
+
+(** val collect :
+    ('a1 -> int) -> ('a1 -> int -> int -> 'a2) -> 'a1 list -> int -> int ->
+    'a2 list -> 'a2 list **)
+
+let collect size make =
+  let rec collect0 xs lo hi acc =
+    match xs with
+    | [] -> acc
+    | x :: rest ->
+      let n = size x in
+      let end_at = Stdlib.Int.min n hi in
+      let acc' =
+        if (<) lo end_at
+        then (make x lo ((fun x y -> if x <= y then 0 else x - y) end_at lo)) :: acc
+        else acc
+      in
+      collect0 rest ((fun x y -> if x <= y then 0 else x - y) lo n)
+        ((fun x y -> if x <= y then 0 else x - y) hi n) acc'
+  in collect0
+
+(** val slices :
+    ('a1 -> int) -> ('a1 -> int -> int -> 'a2) -> 'a1 list -> int -> int ->
+    'a2 list **)
+
+let slices size make xs lo hi =
+  Stdlib.List.rev (collect size make xs lo hi [])

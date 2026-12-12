@@ -1,8 +1,8 @@
 module Objects = Agent_core.Checkpoint_objects
 
-let messages_of turns =
-  List.fold_left (fun total (turn : Objects.turn) -> total + turn.messages) 0 turns
-;;
+module Laws = Keeper_turn_log_laws
+
+let width (turn : Objects.turn) = turn.messages
 
 (* [Objects.message_count] is the one definition of how many messages a head
    holds. The open ones are the only part a mark leaves out. *)
@@ -12,15 +12,19 @@ let closed_messages (history : Objects.history) =
 
 type covered =
   { first : int
+  ; last : int
   ; turns : Objects.turn list
   ; before : Objects.digest option
   }
 
 let of_head (history : Objects.history) =
+  (* The decoded head has already passed the cumulative bound in
+     Checkpoint_objects.history_of_json. Prepending does not move its end. *)
+  let last = closed_messages history in
   match history.segment with
   | Some segment ->
-    { first = segment.segment_messages; turns = history.turns; before = Some segment.segment }
-  | None -> { first = 0; turns = history.turns; before = None }
+    { first = segment.segment_messages; last; turns = history.turns; before = Some segment.segment }
+  | None -> { first = 0; last; turns = history.turns; before = None }
 ;;
 
 let first covered = covered.first
@@ -28,6 +32,7 @@ let first covered = covered.first
 type 'error segment_error =
   | Nothing_before
   | Not_read of 'error
+  | Invalid_segment_count
   | Does_not_fit of
       { first : int
       ; segment_messages : int
@@ -41,16 +46,21 @@ let with_segment_before ~load covered =
     (match load name with
      | Error error -> Error (Not_read error)
      | Ok (segment : Objects.segment) ->
-       let segment_messages = messages_of segment.segment_turns in
-       let first = covered.first - segment_messages in
+       (* The segment decoder checks individual counts. Their sum must
+          also fit before subtracting it from the covered prefix. *)
        let has_previous = Option.is_some segment.previous in
-       (* A segment holds at least one message, so the history starts at this
-          segment exactly when no segment comes before it. *)
-       if first < 0 || Bool.equal (first = 0) has_previous
-       then Error (Does_not_fit { first = covered.first; segment_messages; has_previous })
-       else
-         Ok
-           { first; turns = segment.segment_turns @ covered.turns; before = segment.previous })
+       match Laws.count width Int.max_int 0 segment.segment_turns with
+       | None -> Error Invalid_segment_count
+       | Some segment_messages ->
+         (match Laws.predecessor covered.first segment_messages has_previous with
+          | None -> Error (Does_not_fit { first = covered.first; segment_messages; has_previous })
+          | Some first ->
+            Ok
+              { first
+              ; last = covered.last
+              ; turns = segment.segment_turns @ covered.turns
+              ; before = segment.previous
+              }))
 ;;
 
 type range_error =
@@ -68,7 +78,7 @@ type range_error =
       }
 
 let slices covered ~from ~through =
-  let last = covered.first + messages_of covered.turns in
+  let last = covered.last in
   if from > through
   then Error (Backwards { from; through })
   else if from < covered.first
@@ -76,23 +86,8 @@ let slices covered ~from ~through =
   else if through > last
   then Error (Ends_after_covered { through; last })
   else (
-    let slices, (_ : int) =
-      List.fold_left
-        (fun (slices, start) (turn : Objects.turn) ->
-           let stop = start + turn.messages in
-           let low = Int.max start from in
-           let high = Int.min stop through in
-           let slices =
-             if high > low
-             then
-               ({ bundle = turn.bundle; skip = low - start; take = high - low }
-                : Keeper_turn_log.slice)
-               :: slices
-             else slices
-           in
-           slices, stop)
-        ([], covered.first)
-        covered.turns
+    let piece (turn : Objects.turn) skip take : Keeper_turn_log.slice =
+      { bundle = turn.bundle; skip; take }
     in
-    Ok (List.rev slices))
+    Ok (Laws.slices width piece covered.turns (from - covered.first) (through - covered.first)))
 ;;

@@ -7,6 +7,8 @@ type ('a, 'b) sum =
 
 val app : 'a1 list -> 'a1 list -> 'a1 list
 
+val eqb : bool -> bool -> bool
+
 module Nat :
  sig
  end
@@ -62,3 +64,15 @@ val empty_file : 'a1 file -> bool
 val schedule :
   ('a1 -> int) -> 'a4 -> 'a4 -> 'a1 file -> bool -> ('a2, 'a3, 'a4) event ->
   ('a1, 'a2, 'a3, 'a4) instruction list
+
+val predecessor : int -> int -> bool -> int option
+
+val count : ('a1 -> int) -> int -> int -> 'a1 list -> int option
+
+val collect :
+  ('a1 -> int) -> ('a1 -> int -> int -> 'a2) -> 'a1 list -> int -> int -> 'a2
+  list -> 'a2 list
+
+val slices :
+  ('a1 -> int) -> ('a1 -> int -> int -> 'a2) -> 'a1 list -> int -> int -> 'a2
+  list

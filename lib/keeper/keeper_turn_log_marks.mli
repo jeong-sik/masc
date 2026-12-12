@@ -22,7 +22,9 @@ val closed_messages : Objects.history -> int
     and its first message number always agree. *)
 type covered
 
-(** The turns the head holds itself, after its last segment. *)
+(** The turns the head holds itself, after its last segment. As for
+    {!closed_messages}, the head must satisfy the decoder's count bounds.
+    Subsequent segment totals are checked separately. *)
 val of_head : Objects.history -> covered
 
 (** The number of the first message covered. Messages are numbered from 0. *)
@@ -31,6 +33,8 @@ val first : covered -> int
 type 'error segment_error =
   | Nothing_before (** The covered turns already start at message 0. *)
   | Not_read of 'error (** What [load] answered. *)
+  | Invalid_segment_count
+  (** A turn has a nonpositive size or the total exceeds [Int.max_int]. *)
   | Does_not_fit of
       { first : int
       ; segment_messages : int

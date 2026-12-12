@@ -32,3 +32,16 @@ Print Assumptions read_back.
 Print Assumptions unique_readback.
 Print Assumptions written_order.
 Print Assumptions order_at_every_cut.
+Print Assumptions predecessor_exact.
+Print Assumptions load_decreases.
+Print Assumptions bounded_count.
+Print Assumptions count_failed.
+Print Assumptions total_app.
+Print Assumptions prepend_same_end.
+Print Assumptions exact_slices.
+Print Assumptions contents_count.
+Print Assumptions count_sliced.
+Print Assumptions split_same_run.
+Print Assumptions folded_same_messages.
+Print Assumptions slice_origin.
+Print Assumptions after_segment_loaded.

@@ -432,6 +432,45 @@ let test_durable_obligation_and_atomic_discharge () = with_repo @@ fun ~sw _env 
   Patchbay_runtime.resolve_code_source ~config ~expected:current (Code_produced [proof]) |> runtime_ok;
   check int "stale retry cannot republish discharged evidence" 0 (List.length (rows ()))
 
+let test_board_settlement_while_code_is_parked () =
+  let module E = Patchbay_engine in
+  let turn = Ids.Turn_ref.make ~trace_id:"parked-board" ~absolute_turn:1 in
+  let witness digit : Board_work_ref.t =
+    let id = Board_types.Comment_id.of_string ("c-" ^ String.make 32 digit) |> Result.get_ok in
+    {target=Comment id; producer="maker"; turn; revision="draft"} in
+  let refused = witness 'a' and accepted = witness 'b' in
+  let other = {refused with revision="other"} in
+  let prior : Patchbay_signal.causal_root =
+    {root_event_id="original"; revision_digest="prior"; visits=[]} in
+  let descriptor : Patchbay_code_obligation.descriptor =
+    {keeper_name="maker";turn_ref=Ids.Turn_ref.to_string turn;began_at=10.;ended_at=11.;
+     baseline_unknown=[];git=[];pulls=[]} in
+  let row source_event_id required_board : E.pending_code_source =
+    let envelope = Patchbay_producer.envelope (Tool_settled
+      {event_id=source_event_id; tool_name="fixture_execute"; outcome=Succeeded; actor=Some "maker"}) in
+    {source_event_id;observed_at=11.;required_task=Some 7;required_measurements=[];required_board;
+     envelope={envelope with causes=[prior]};
+     source={descriptor;status=Waiting_on_source [Source_unreadable "offline"]}} in
+  let reload state = E.state_to_yojson state |> E.state_of_yojson |> ok in
+  let parked = row "parked" [refused;accepted] and unrelated = row "other" [other] in
+  let state = E.park_code_source (E.park_code_source E.empty_state parked) unrelated |> reload in
+  check bool "parked tools alone retain their exact Board dependencies" true
+    (E.board_witnesses state = List.sort Stdlib.compare [refused;accepted;other]);
+  let get state source_event_id = E.find_code_source state ~source_event_id |> Option.get in
+  let state = E.resolve_board_witness state refused ~confirmed:false |> reload in
+  check bool "a refusal adds no work and keeps the code obligation" true
+    (get state "parked" = {parked with required_board=[accepted]});
+  let state = E.resolve_board_witness state accepted ~confirmed:true |> reload in
+  let root : Patchbay_signal.causal_root = {root_event_id=Board_work_ref.event_id accepted;
+    revision_digest=accepted.revision; visits=[]} in
+  let envelope = {parked.envelope with causes=List.sort Stdlib.compare [root;prior]} in
+  check bool "a confirmation carries its root alongside earlier work" true
+    (get state "parked" = {parked with required_board=[];envelope});
+  check bool "same comment at another revision is still pending" true
+    (get state "other" = unrelated && E.board_witnesses state = [other]);
+  check bool "replaying a settlement cannot add a second root" true
+    (E.resolve_board_witness state accepted ~confirmed:true == state)
+
 let test_recovered_idle_waits_for_the_same_commits_as_close () =
   with_repo @@ fun ~sw _env base_path ->
   let previous = Eio_context.snapshot_state () in
@@ -481,6 +520,7 @@ let () = Alcotest.run "Keeper code progress" ["outputs",[
   test_case "subscribed tool sees code before close" `Quick (test_subscribed_tool Git_commits);
   test_case "PR-only work reaches the carry and the active review cable" `Quick (test_subscribed_tool Pull_publication);
   test_case "recovered idle waits for the close Task and Board commits" `Quick test_recovered_idle_waits_for_the_same_commits_as_close;
+  test_case "Board settlement preserves parked code obligations" `Quick test_board_settlement_while_code_is_parked;
   test_case "durable unknown and atomic recovery" `Quick test_durable_obligation_and_atomic_discharge;
   test_case "real commit-only output" `Quick test_real_commit;
   test_case "empty/amend/dirty is not committed output" `Quick test_no_content;

@@ -12,15 +12,16 @@ import tomllib
 
 SOURCE = Path(__file__).resolve().parents[1] / "addons"
 PACKAGE = SOURCE / "radio-dj"
+PANEL_VOICES_NAME = "panel-voices.toml"
 
 
 def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_token_file=None,
-            spotify_soloist_dir=None, *, elevenlabs_key_file=None, elevenlabs_voice_id=None):
+            spotify_soloist_dir=None, *, elevenlabs_key_file=None, elevenlabs_voice_id=None, panel_voices_file=None):
     if sys.version_info < (3, 11) or sys.platform != "darwin":
         raise ValueError("Radio DJ requires macOS and Python 3.11 or later")
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(PACKAGE), str(SOURCE)]
-    from radio import Catalog, MacPlayer, Soloist, speech_voice, text
+    from radio import Catalog, MacPlayer, Soloist, panel_voices, speech_voice, text
     from media import ProviderTrack
 
     text(keeper, "keeper")
@@ -28,7 +29,9 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
         raise ValueError("Use the exact Keeper name")
     if voice is not None:
         text(voice, "voice")
-    MacPlayer(speech_voice(voice, elevenlabs_key_file, elevenlabs_voice_id))
+    selected = speech_voice(voice, elevenlabs_key_file, elevenlabs_voice_id)
+    panel_config = panel_voices_file.read_bytes() if panel_voices_file is not None else None
+    MacPlayer(selected, panel_voices(panel_config, selected))
     library = Catalog(catalog)
     for track in library.read().values():
         if not isinstance(track.source, ProviderTrack):
@@ -54,6 +57,8 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
         command += ["--voice", voice]
     if elevenlabs_key_file is not None:
         command += ["--elevenlabs-key-file", str(elevenlabs_key_file), "--elevenlabs-voice-id", elevenlabs_voice_id]
+    if panel_config is not None:
+        command += ["--panel-voices", PANEL_VOICES_NAME]
     if listener_port:
         command += ["--listener-port", str(listener_port)]
     if apple_music_token_file is not None:
@@ -66,6 +71,8 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
                      "player/index.html", "player/player.js", "player/player.css")
     files = {name: (PACKAGE / name).read_bytes() for name in package_files}
     files.update({"lane.toml": manifest.encode(), "protocol.py": (SOURCE / "protocol.py").read_bytes()})
+    if panel_config is not None:
+        files[PANEL_VOICES_NAME] = panel_config
     digest = hashlib.sha256()
     for name, value in sorted(files.items()):
         digest.update(name.encode() + b"\x00" + value + b"\x00")
@@ -117,6 +124,7 @@ def main():
     parser.add_argument("--voice", help="Installed macOS voice. Defaults to the system voice.")
     parser.add_argument("--elevenlabs-key-file", type=Path, help="Private file containing a local ElevenLabs API key.")
     parser.add_argument("--elevenlabs-voice-id", help="Voice ID for ElevenLabs broadcast announcements.")
+    parser.add_argument("--panel-voices", type=Path, help="TOML file mapping guest Keeper names to ElevenLabs voice IDs.")
     parser.add_argument("--listener-port", type=int, default=0, help="Loopback player port. Defaults to an available port.")
     parser.add_argument("--apple-music-token-file", type=Path, help="Local file containing a signed MusicKit developer token.")
     parser.add_argument("--spotify-soloist-dir", type=Path, help="Local directory containing Soloist and paired data.")
@@ -127,10 +135,12 @@ def main():
         token_file = args.apple_music_token_file.expanduser().resolve() if args.apple_music_token_file else None
         soloist_dir = args.spotify_soloist_dir.expanduser().resolve() if args.spotify_soloist_dir else None
         elevenlabs_key = args.elevenlabs_key_file.expanduser().resolve() if args.elevenlabs_key_file else None
+        voices_file = args.panel_voices.expanduser().resolve() if args.panel_voices else None
         path, declaration = prepare(args.base_path.expanduser().resolve(),
                                     args.catalog.expanduser().resolve(strict=True), args.keeper, args.voice,
                                     args.listener_port, token_file, soloist_dir,
-                                    elevenlabs_key_file=elevenlabs_key, elevenlabs_voice_id=args.elevenlabs_voice_id)
+                                    elevenlabs_key_file=elevenlabs_key, elevenlabs_voice_id=args.elevenlabs_voice_id,
+                                    panel_voices_file=voices_file)
         if args.write:
             install(path, declaration)
             print(f"Saved {path}", file=sys.stderr)

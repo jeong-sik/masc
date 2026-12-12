@@ -24,16 +24,20 @@ WRAPPER = """
 import sys, subprocess
 from pathlib import Path
 sys.path.insert(0, sys.argv.pop(1))
+log_path = sys.argv.pop(1)
 from server import main
 from radio import Speech
 
 class TestPlayer:
-    def __init__(self, log):
-        self.log = log
+    def __init__(self, voice, panel):
+        self.log = log_path
+        self.panel = panel
 
     def start(self, segment, catalog, *, speech_log):
         if isinstance(segment, Speech):
             body, delay, status, settle_delay = segment.text, 0.08, 0, []
+            if segment.speaker is not None:
+                body = self.panel[segment.speaker].voice_id + ": " + body
         else:
             body = segment.id
             delay, status, *settle_delay = catalog.audio_path(segment).read_text().split()
@@ -97,12 +101,11 @@ released_on = 2026-12-11
         self.addCleanup(self.close)
         self.launch()
 
-    def launch(self, extra=(), *, wrapper=WRAPPER, local_voice=True):
-        voice = ("--voice", str(self.log)) if local_voice else ()
+    def launch(self, extra=(), *, wrapper=WRAPPER):
         self.worker = subprocess.Popen(
-            [sys.executable, "-B", "-c", wrapper, str(PACKAGE), "--keeper", KEEPER,
+            [sys.executable, "-B", "-c", wrapper, str(PACKAGE), str(self.log), "--keeper", KEEPER,
              "--state-dir", str(self.root), "--catalog", str(self.catalog),
-             "--max-reply-bytes", "65536", *voice, *extra],
+             "--max-reply-bytes", "65536", *extra],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
         )
         self.seq = 0
@@ -162,6 +165,52 @@ released_on = 2026-12-11
 
     def events(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_panel_voice_plays_in_the_show_order(self):
+        self.close()
+        key = self.root / "elevenlabs.key"
+        key.write_text("test-key")
+        key.chmod(0o600)
+        voices = self.root / "panel.toml"
+        voices.write_text('[voices]\nguest = "guest-voice"\n')
+        options = ("--elevenlabs-key-file", str(key), "--elevenlabs-voice-id", "host-voice",
+                   "--panel-voices", str(voices))
+        self.launch(options)
+        self.assertEqual(self.call("radio_panel"), {"keepers": ["guest"]})
+        plan = self.plan(request="panel")
+        plan["tracks"][1]["intro"] = "welcome back"
+        draft = {"title": plan["title"], "tracks": plan["tracks"], "guests": ["guest"], "closing": plan["closing"]}
+        saved = self.call("radio_panel_plan", {"request_id": "panel", "plan": draft})
+        self.assertEqual(saved["phase"], "preparing_panel")
+        invite = {"speaker": "guest", "operation_id": "first-guest-call"}
+        self.call("radio_panel_plan", {"request_id": "panel", "invite": invite})
+        self.call("radio_panel_plan", {"request_id": "cancelled", "plan": draft})
+        self.call("radio_panel_plan", {"request_id": "cancelled", "invite": {**invite, "operation_id": "late-guest"}})
+        self.assertEqual(self.call("radio_control", {"request_id": "cancelled", "command": "stop"})["phase"], "stopped")
+        self.close()
+        self.launch(options)
+        resumed = self.call("radio_panel_plan", {"operation_id": "first-guest-call"})
+        self.assertEqual((resumed["request_id"], resumed["invites"], resumed["phase"]),
+                         ("panel", [invite], "preparing_panel"))
+        self.assertEqual(self.call("radio_panel_plan", {"operation_id": "late-guest"})["phase"], "stopped")
+        self.assertEqual(self.call("radio_start", {**plan, "request_id": "cancelled"})["phase"], "stopped")
+        self.call("radio_start", plan, error="panel_replies_pending")
+        self.call("radio_start", {**plan, "title": "different episode"}, error="request_conflict")
+        reply = {**invite, "text": "after the first song", "message_id": "guest-message"}
+        plan["tracks"][1]["panel"] = [{**reply, "speaker": "unknown"}]
+        self.call("radio_start", plan, error="panel_voice_missing")
+        plan["tracks"][1]["panel"] = [{**reply, "operation_id": "late-guest"}]
+        self.call("radio_start", plan, error="panel_invite_missing")
+        self.assertEqual(self.call("radio_status", {"request_id": "panel"})["phase"], "preparing_panel")
+        self.assertEqual(self.events(), [])
+        plan["tracks"][1]["panel"] = [reply]
+        self.call("radio_start", plan)
+        completed = self.wait_for(lambda status: status["phase"] == "completed")
+        self.assertEqual(completed["played"], 6)
+        self.assertEqual(self.events()[3:9], ["end one", "begin welcome back", "end welcome back",
+                                            "begin guest-voice: after the first song",
+                                            "end guest-voice: after the first song", "begin two"])
+        self.assertEqual(self.call("radio_start", plan), completed)
 
     def test_sequenced_show_and_idempotency(self):
         self.assertEqual([item["track_id"] for item in self.call("radio_catalog", {"genre": "ROCK"})["tracks"]],
@@ -273,6 +322,7 @@ from pathlib import Path
 import sys
 from unittest.mock import patch
 sys.path.insert(0, sys.argv.pop(1))
+sys.argv.pop(1)
 from server import main
 from elevenlabs_player import ElevenLabsVoice
 
@@ -289,7 +339,7 @@ with patch.object(ElevenLabsVoice, "command", with_provider_fixture), \
     main()
 """
         self.launch(("--elevenlabs-key-file", str(key), "--elevenlabs-voice-id", "test-voice"),
-                    wrapper=wrapper, local_voice=False)
+                    wrapper=wrapper)
         for status, content_type, body, error, diagnostic in (
             ("401 Unauthorized", "application/json", b"test-api-secret", "elevenlabs_http_401", "HTTP 401"),
             ("200 OK", "audio/mpeg", b"", "elevenlabs_empty_audio", "empty audio (0 bytes)"),

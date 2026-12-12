@@ -545,6 +545,24 @@ let validate_tool_result_role (msg : message) =
   | (User | Assistant | System), false, _ -> ()
 ;;
 
+(* Only text and media produce Chat Completions user parts. Decide the
+   shape before sanitizing any payload. The scalar form still uses the
+   original block order and the shared text projection, even for [Text ""]. *)
+let user_messages ~modality_priority blocks =
+  let user content = [ `Assoc [ "role", `String "user"; "content", content ] ] in
+  let rec select has_text = function
+    | [] ->
+      if has_text then user (`String (Api_common.text_blocks_to_string blocks)) else []
+    | (Image _ | Document _ | Audio _) :: _ ->
+      let ordered = Modality.reorder modality_priority blocks in
+      user (`List (openai_content_parts_of_blocks ordered))
+    | Text _ :: rest -> select true rest
+    | (Thinking _ | ReasoningDetails _ | RedactedThinking _
+      | ToolUse _ | ToolReference _ | ToolResult _) :: rest -> select has_text rest
+  in
+  select false blocks
+;;
+
 let messages_of_message_with
       ?(tool_calls_fn = tool_calls_to_openai_json)
       ?(tool_messages_fn = openai_tool_messages_of_blocks)
@@ -558,37 +576,7 @@ let messages_of_message_with
   =
   validate_tool_result_role msg;
   match msg.role with
-  | User ->
-    (* Apply modality reordering policy before flattening into JSON parts.
-       For [Preserve_input_order] (default) this is a no-op; for
-       [Visual_first] image/audio/document blocks move ahead of text.
-       has_multimodal inspects the input list (pre-reorder) — the boolean
-       is invariant under reordering, so either input is correct. *)
-    let ordered_content = Modality.reorder modality_priority msg.content in
-    let content_parts = openai_content_parts_of_blocks ordered_content in
-    let has_multimodal =
-      List.exists
-        (function
-          | Image _ | Document _ | Audio _ -> true
-          | Text _
-          | Thinking _
-          | ReasoningDetails _
-          | RedactedThinking _
-          | ToolUse _
-          | ToolReference _
-          | ToolResult _ -> false)
-        msg.content
-    in
-    let user_msgs =
-      if content_parts = []
-      then []
-      else if has_multimodal
-      then [ `Assoc [ "role", `String "user"; "content", `List content_parts ] ]
-      else (
-        let text_content = Api_common.text_blocks_to_string msg.content in
-        [ `Assoc [ "role", `String "user"; "content", `String text_content ] ])
-    in
-    user_msgs
+  | User -> user_messages ~modality_priority msg.content
   | Assistant ->
     let text_content = assistant_text_content_of_blocks msg.content in
     let reasoning_content =

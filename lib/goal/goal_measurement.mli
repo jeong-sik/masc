@@ -83,10 +83,10 @@ val set_work_observer : (work_notice -> unit) -> unit
 
 val resolve_work : Workspace_utils.config -> Patchbay_causes.Measurement.t list ->
   (Patchbay_causes.Measurement.t * Patchbay_causes.Measurement.resolution) list * string option
-(** Resolve exact committed observations and proven nonwrites using the primary outbox or
-    immutable ledger. A different Goal commit at the reserved revision
-    excludes the single-row measurement. Only the primary snapshot holds the Goal lock. A later
-    failed read preserves confirmations already established. *)
+(** Resolve exact committed observations and proven nonwrites using the primary outbox
+    and the ledger. An exclusion needs complete evidence consistent with the original
+    receipt. A conflicting witness stays pending. Independent confirmations survive a
+    damaged later row. Only the primary snapshot holds the Goal lock. *)
 
 val set_turn_capture : (keeper:string -> Goal_event_row.writing_turn option) -> unit
 (** Resolve the authenticated Keeper against the invocation currently writing. *)

@@ -101,10 +101,16 @@ class Intervals:
         start, closing = gap.start, gap.closing
         song = self.pick()
         show = self.plan.brief(start + SLOT if closing else start)
-        next_up = datetime.fromtimestamp(show["start"], KST).strftime("%H시 ") if closing else ""
         title = song["title"]
-        intro = (f'다음 방송은 {next_up}{show["title"]}입니다.' if closing else
-                 f'{show["title"]}, 잠시 뒤에 이야기를 이어갑니다.')
+        if closing:
+            source = self.link.source(time.time(), closing=True)
+            if not source:
+                return None
+            next_up = datetime.fromtimestamp(show["start"], KST).strftime("%H시 ")
+            intro = (f'다음 방송은 {next_up}{show["title"]}입니다.' if source[-1]
+                     else "이번 방송 함께해 주셔서 감사합니다.")
+        else:
+            intro = f'{show["title"]}, 잠시 뒤에 이야기를 이어갑니다.'
         count, = self.db.execute("SELECT count(*) FROM intervals WHERE start=?", (start,)).fetchone()
         words = (
             f'여기는 주파수 이십사. {intro} 그사이 들으실 곡은 방송국이 직접 만든 연주곡, {title}입니다.',
@@ -113,9 +119,14 @@ class Intervals:
             f'{intro} 주파수 이십사에서 직접 만든 연주곡 한 곡 들려드릴게요. {title}.',
         )[count % 4]
 
-        def authorized():
-            return self.link.gap(time.time(), worker=True, preparing=True) == gap
+        task = asyncio.current_task()
 
+        def authorized():
+            return (self.upcoming is task and self.expected == gap
+                    and self.link.gap(time.time(), worker=True, preparing=True) == gap)
+
+        if not authorized():
+            return None
         if self.j.mode == "live":
             recording = await self.voices.produce("station", words, live=authorized)
         else:
@@ -123,8 +134,16 @@ class Intervals:
         return (song, words, recording) if recording else None
 
     async def announce(self, gap):
-        task, self.upcoming, self.expected = self.upcoming, None, None
-        prepared = await task if task else await self.prepare(gap)
+        task = self.upcoming
+        if task is None:
+            self.expected = gap
+            self.upcoming = task = asyncio.create_task(self.prepare(gap))
+            # Let an immediately available recording run on this same tick.
+            await asyncio.sleep(0)
+        if self.upcoming is not task or self.expected != gap or not task.done():
+            return
+        self.upcoming = self.expected = None
+        prepared = None if task.cancelled() else task.result()
         if not prepared or self.gap(time.time()) != gap:
             return
         song, words, recording = prepared
@@ -211,6 +230,9 @@ class Intervals:
             return
         if not gap:
             standby = self.link.gap(now, preparing=True)
+            if (not standby and self.upcoming and self.upcoming.done()
+                    and self.link.gap(now, retaining=True) == self.expected):
+                return
             if not standby or self.expected != standby:
                 self.stop(now)
             if standby and not self.upcoming:

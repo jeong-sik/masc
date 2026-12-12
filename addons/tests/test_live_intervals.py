@@ -96,6 +96,25 @@ class IntervalTests(Harness,unittest.IsolatedAsyncioTestCase):
         await self.loop.tick(self.now)
         self.assertEqual(self.link.public(self.now)["kind"],"waiting")
 
+    async def test_closing_announcement_cannot_promise_an_unbooked_show(self):
+        self.office.revoke(None, self.invite, self.now)
+        ticket = self.office.invite(None, HOST, [0], START, "this-only", self.now)["ticket"]
+        self.office.respond(HOST, ticket, "accept", "진행합니다.", self.now)
+        with patch.object(self.journal, "closed_show", return_value=True):
+            self.link.send(self.now, None, closing=True)
+            await self.loop.tick(self.now)
+            first = self.link.public(self.now)
+            title = self.office.plan.brief(START+SLOT)["title"]
+            self.assertNotIn(title, first["words"])
+            self.assertIn("태양", first["words"])
+            ticket = self.office.invite(None, HOST, [1], START, "following", self.now)["ticket"]
+            self.office.respond(HOST, ticket, "accept", "다음 시간도 진행합니다.", self.now)
+            self.assertIsNone(self.link.speech(first["id"], self.now))
+            self.link.send(self.now, None, closing=True)
+            await self.loop.tick(self.now)
+            await self.loop.tick(self.now)
+            self.assertIn(title, self.link.public(self.now)["words"])
+
     async def test_restart_after_close_does_not_reopen_this_show(self):
         call=self.stage.open({"allow":["close"],"songs":[]},seconds=90,expected_start=START)
         self.journal.begin(call,self.office.plan.brief(START))
@@ -241,6 +260,93 @@ class IntervalTests(Harness,unittest.IsolatedAsyncioTestCase):
         self.advance(1)
         await self.loop.tick(self.now)
         self.assertEqual(self.link.public(self.now)["interval"], "music")
+
+    async def test_unfinished_standby_does_not_block_a_replacement_microphone(self):
+        current = self.ending_song()
+        self.advance(3)
+        self.link.send(self.now, current, prepare=True)
+        started, stopped = asyncio.Event(), asyncio.Event()
+
+        async def slow(*args):
+            try:
+                started.set()
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        self.voice.produce.side_effect = slow
+        await self.loop.tick(self.now)
+        await asyncio.wait_for(started.wait(), 1)
+        previous = self.loop.upcoming
+        self.advance(4)
+        self.link.send(self.now, None)
+        await asyncio.wait_for(self.loop.tick(self.now), 1)
+        self.assertIs(self.loop.upcoming, previous)
+        self.assertEqual(self.loop.expected, self.link.gap(self.now))
+        self.stage.close()
+        self.open()
+        self.link.send(self.now, None)
+        await self.loop.tick(self.now)
+        await asyncio.wait_for(stopped.wait(), 1)
+        self.assertTrue(previous.cancelled())
+        self.assertEqual(self.journal.archive(START)["intervals"], [])
+        self.voice.produce.side_effect = None
+        await self.loop.tick(self.now)
+        self.assertEqual(self.link.public(self.now)["interval"], "notice")
+
+    async def test_slow_live_notice_yields_and_revokes_its_provider_callback(self):
+        self.stage.mode = "live"
+        journal = self.enterContext(closing(Journal(self.root / "records", "live")))
+        primary = Link(journal, self.office.plan, self.share, self.library)
+        intervals = Intervals(journal, self.share, self.office.plan, self.local, self.voice)
+        self.open()
+        primary.send(self.now, None)
+        checks = []
+
+        async def slow(*args, live):
+            checks.append(live)
+            await asyncio.Event().wait()
+
+        self.voice.produce.side_effect = slow
+        await asyncio.wait_for(intervals.tick(self.now), 1)
+        previous = intervals.upcoming
+        self.assertTrue(await asyncio.to_thread(checks[0]))
+        self.stage.close()
+        await intervals.tick(self.now)
+        await asyncio.sleep(0)
+        self.assertTrue(previous.cancelled())
+        self.assertFalse(await asyncio.to_thread(checks[0]))
+        self.assertEqual(journal.archive(START)["intervals"], [])
+
+    async def test_stalled_studio_cannot_start_a_notice_after_the_song(self):
+        current = self.ending_song()
+        self.advance(3)
+        self.link.send(self.now, current, prepare=True)
+        self.assertIsNotNone(self.link.gap(self.now, worker=True, preparing=True))
+        self.advance(6)
+        self.assertIsNone(self.link.gap(self.now, worker=True, preparing=True))
+        await self.loop.tick(self.now)
+        await asyncio.sleep(0)
+        self.assertIsNone(self.loop.upcoming)
+        self.voice.produce.assert_not_awaited()
+
+    async def test_finished_standby_waits_one_studio_tick_for_the_actual_yield(self):
+        current = self.ending_song()
+        self.advance(3)
+        self.link.send(self.now, current, prepare=True)
+        await self.loop.tick(self.now)
+        ready = self.loop.upcoming
+        await ready
+        self.advance(4.25)
+        self.assertIsNone(self.link.gap(self.now, preparing=True))
+        await self.loop.tick(self.now)
+        self.assertIs(self.loop.upcoming, ready)
+        self.assertEqual(self.link.public(self.now)["kind"], "waiting")
+        self.assertEqual(self.journal.archive(START)["intervals"], [])
+        self.link.send(self.now, None)
+        await self.loop.tick(self.now)
+        self.assertEqual(self.link.public(self.now)["interval"], "notice")
+        self.voice.produce.assert_awaited_once()
 
     async def test_dj_reply_cancels_standby_even_if_the_same_song_is_still_playing(self):
         current = self.ending_song()

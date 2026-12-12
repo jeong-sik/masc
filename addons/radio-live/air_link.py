@@ -62,7 +62,10 @@ class Link:
         if closing:
             if packet(self.folder / "microphone.json") is not None:
                 return None
-            ticket, deadline = None, start + SLOT
+            # A change to the next booking invalidates an in-flight show announcement.
+            following = assignment(bookings, start + SLOT)
+            ticket = following["invitation"] if following and following["accepted"] <= now else None
+            deadline = start + SLOT
         else:
             call = current_call(self.folder, self.plan, now, bookings)
             if not call or call["mode"] != self.mode or call["start"] != start:
@@ -109,16 +112,25 @@ class Link:
             raise
         self.last = record
 
-    def gap(self, now, *, worker=False, preparing=False):
+    def gap(self, now, *, worker=False, preparing=False, retaining=False):
         """Only an unbroken studio lease for this exact microphone can cover a gap."""
         path = self.journal.root / "current.json"
         doc = packet(path)
         if (not doc or doc["format"] != self.plan.revision or not doc.get("generation")
                 or not 0 <= now - doc["updated"] < LEASE):
             return None
-        if doc["item"] is not None and not (preparing and doc["item"]["kind"] == "song"
-                                            and not doc["closing"] and "transfer_end" not in doc):
-            return None
+        item = doc["item"]
+        if item is not None:
+            if item["kind"] != "song" or doc["closing"] or "transfer_end" in doc:
+                return None
+            remaining = item["until"] - now
+            # A completed recording may wait one studio tick for the actual
+            # yield. This never extends permission to synthesize or broadcast.
+            if preparing:
+                if not 0 < remaining <= IDENT_LEAD:
+                    return None
+            elif not (retaining and not worker and -.25 <= remaining <= 0):
+                return None
         source = self.source(now, doc["closing"])
         if not source or doc["scope"] != identity(self.mode, source):
             return None

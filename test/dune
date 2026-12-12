@@ -4842,10 +4842,12 @@
  (libraries masc_test_deps masc.server masc.native_addon_lease masc.patchbay_stage
    digestif httpun bigstringaf str)
  (deps ../bin/masc_native_addon_launcher.exe ../addons/webhook/lane.toml
-       ../addons/webhook/server.py ../addons/protocol.py)
+       ../addons/webhook/server.py ../addons/protocol.py
+       ../addons/shared-folders/server.py ../addons/shared-folders/lane.toml)
  (action (run %{test} %{dep:../bin/masc_native_addon_launcher.exe}
               %{dep:../addons/webhook/lane.toml} %{dep:../addons/webhook/server.py}
-              %{dep:../addons/protocol.py})))
+              %{dep:../addons/protocol.py} %{dep:../addons/shared-folders/server.py}
+              %{dep:../addons/shared-folders/lane.toml})))
 
 (test
  (name test_lane_addon_exact_native)
@@ -4972,6 +4974,7 @@
  ; The shipped DOS chain manifests and their checked-in declarations are read
  ; as files; the relative manifest_path in each example resolves inside _build.
  (deps ../addons/webhook/lane.toml ../docs/examples/lane-addons/webhook.toml
+       ../addons/shared-folders/lane.toml ../docs/examples/lane-addons/shared-folders.toml
        ../addons/dos-world/lane.toml ../addons/dos-world/install.toml
        ../addons/value-difference/lane.toml ../addons/output-statistics/lane.toml
        ; The host manifest is compared with lane.toml.
@@ -5094,7 +5097,7 @@
  (name test_lane_addon_host_cycle)
  (modules test_lane_addon_host_cycle)
  (deps ../config/prompts/workspace_memory_curator.md ../config/prompts/workspace_memory_briefing.md)
- (libraries masc_test_deps masc.server exact_output_fixture mcp_protocol eio eio_main yojson unix base64))
+ (libraries masc_test_deps masc.server masc.fusion_core exact_output_fixture mcp_protocol eio eio_main yojson unix base64))
 
 (test
  (name test_lane_addon_host_request)

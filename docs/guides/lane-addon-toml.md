@@ -526,6 +526,8 @@ manifest 에 `[world.asks] operator = true` 가 있는 패키지는 운영자에
 유지된다. 실행 패키지, 실행 ID, 바인딩 등 버전 입력을 바꾸면 기존 권한을 회수한 뒤
 다시 할당한다. 같은 이름의 Keeper 권한과는 독립적이다. 폴더를 마운트하거나
 동기화 서비스에 로그인하지 않는다. 파일 변경을 감시해 워커를 깨우지도 않는다.
+영구 상태에 비공개 자료가 남을 수 있어 공개 범위를 넓히는 변경에는 새 설치 ID를 쓴다.
+[Shared folders 예제](../../addons/shared-folders/README.md)로 파일을 검사하거나 다른 폴더에 복사할 수 있다.
 
 다음은 각각 별도 요청이다. 워커가 `lane_host_requests`의 `requests` 배열에 넣으면
 host가 같은 `request_id`의 `lane_host_result`로 답한다.

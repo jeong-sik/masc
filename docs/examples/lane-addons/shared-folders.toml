@@ -1,0 +1,8 @@
+# Set manifest_path to the installed manifest before enabling this operator declaration.
+id = "shared-folders"
+run_id = "file-exchange"
+operator_authority = true
+manifest_path = "../../../addons/shared-folders/lane.toml"
+
+[binding]
+sources = []

@@ -523,6 +523,7 @@ type try_provider_ctx =
   ; checkpoint_progress : Keeper_checkpoint_progress.t
   ; saved_tool_boundary_is_current : (turn:int -> bool) option
   ; model_retry_failover : Agent_core.Agent.Advanced.model_retry_failover option
+  ; on_model_retry_attempt : unit -> unit
   ; context_injector : Agent_core.Hooks.context_injector option
   ; context : Agent_core.Context.t option
   ; enable_thinking : bool option

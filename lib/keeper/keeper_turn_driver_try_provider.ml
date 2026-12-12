@@ -413,6 +413,7 @@ type try_provider_ctx =
   ; checkpoint_progress : Keeper_checkpoint_progress.t
   ; saved_tool_boundary_is_current : (turn:int -> bool) option
   ; model_retry_failover : Agent_core.Agent.Advanced.model_retry_failover option
+  ; on_model_retry_attempt : unit -> unit
   ; context_injector : Agent_core.Hooks.context_injector option
   ; context : Agent_core.Context.t option
   ; enable_thinking : bool option
@@ -4463,6 +4464,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                   ?cooperative_yield_probe
                   ?allow_model_retry
                   ?model_retry_failover:ctx.model_retry_failover
+                  ~on_model_retry_attempt:ctx.on_model_retry_attempt
                   ~input_metadata:metadata
                   ~execution_capture
                   blocks

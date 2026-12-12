@@ -542,10 +542,7 @@ let section ~visible ~config =
       }
 ;;
 
-let keeper_rows ~config =
-  let { Keeper_memory_writers.keepers_dir; table } =
-    Keeper_memory_writers.binding ~base_path:config.Workspace.base_path
-  in
+let keeper_rows_for_binding ~config { Keeper_memory_writers.keepers_dir; table } =
   match table with
   | None -> fun (_ : string) -> `Assoc [ "kind", `String "none_in_process" ]
   | Some writers ->
@@ -556,4 +553,8 @@ let keeper_rows ~config =
          let (_ : Level.level), row, (_ : row) = row_with_level ~config ~keepers_dir ~keeper held in
          `Assoc [ "kind", `String "writer"; "row", row ]
        | None -> `Assoc [ "kind", `String "no_writer" ])
+;;
+
+let keeper_rows ~config =
+  keeper_rows_for_binding ~config (Keeper_memory_writers.binding ~base_path:config.Workspace.base_path)
 ;;

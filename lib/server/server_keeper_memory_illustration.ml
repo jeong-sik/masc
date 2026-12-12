@@ -137,7 +137,7 @@ let with_source reqd current use =
   | Error reason -> source_error reqd reason
   | Ok value -> use value
 
-let generate ~kind ~render ~reauthorize ~base_path ~keeper ~source_id ~current ~completed reqd store version_id =
+let generate ~kind ~render ~reauthorize ~base_path ~keeper ~binding ~source_id ~current ~completed reqd store version_id =
   let reservation = ref None in
   let reserve_dispatch () =
     match Store.reserve store ~version_id with
@@ -167,7 +167,11 @@ let generate ~kind ~render ~reauthorize ~base_path ~keeper ~source_id ~current ~
     let* () = authorize_claim () in
     let read = current () in
     let* () = authorize_claim () in
-    read
+    if Keeper_memory_writers.current ~base_path binding then read
+    else
+      match kind with
+      | `Scene -> Error Scene_changed
+      | `Postcard -> Error (Current_memory_refused Renderer.Memory_unavailable)
   in
   let read_claim = checked_fact in
   let with_checked_fact use = with_source reqd checked_fact (fun _ -> use ()) in

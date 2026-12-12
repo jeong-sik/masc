@@ -40,8 +40,7 @@ let memory_os_change_json (change : Keeper_memory_os_current.change) =
 ;;
 
 let memory_os_keepers_dir (config : Workspace.config) =
-  Config_dir_resolver.keepers_dir_for_base_path
-    ~base_path:config.Workspace.base_path
+  (Keeper_memory_writers.binding ~base_path:config.base_path).keepers_dir
 ;;
 
 let memory_os_dashboard_json ~(config : Workspace.config) ~keeper_id =
@@ -120,7 +119,7 @@ let handle_working_context_get state req reqd name =
       reqd
   else
     let config = Mcp_server.workspace_config state in
-    let keepers_dir = memory_os_keepers_dir config in
+    let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
     let status, json =
       match
         Keeper_librarian_context.read_with_snapshot_sha256
@@ -597,7 +596,9 @@ let handle_journal_get state req reqd name =
 ;;
 
 let memory_os_internals_json ~(config : Workspace.config) ~keeper_id =
-  let keepers_dir = memory_os_keepers_dir config in
+  let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
+  (* The compactor and canonical-turn producers follow the configured directory. *)
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
   let compaction_json =
     match Keeper_compaction.inspect_stats ~keepers_dir ~keeper_id with
     | Error err ->
@@ -674,6 +675,7 @@ let memory_os_internals_json ~(config : Workspace.config) ~keeper_id =
         ; "read_error", `Null
         ]
   in
+  let keepers_dir = binding.keepers_dir in
   let digest_meta = Keeper_memory_digest.read_cached_meta ~keepers_dir ~keeper_id in
   let memory_digest_json =
     `Assoc
@@ -687,7 +689,7 @@ let memory_os_internals_json ~(config : Workspace.config) ~keeper_id =
   in
   let writer_row =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Keeper_memory_writer_health.keeper_rows ~config keeper_id)
+      Keeper_memory_writer_health.keeper_rows_for_binding ~config binding keeper_id)
   in
   let librarian_molt_json =
     match writer_row with

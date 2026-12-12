@@ -462,7 +462,8 @@ let fact_diff_entry_fields ~heat_lookup (fact : Types.fact) =
 
 let keeper_diff_json ~now ~config ~keeper_id ~range =
   let module Diff = Librarian_history_diff in
-  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path in
+  let binding = Keeper_memory_writers.binding ~base_path:config.Workspace.base_path in
+  let keepers_dir = binding.keepers_dir in
   let log_path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
   match Cur.read_for_keepers_dir ~keepers_dir ~keeper_id with
   | Error detail -> error_result Env.Store_unavailable ("snapshot read failed: " ^ detail)
@@ -619,7 +620,7 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
            ; "retrieval_heat", retrieval_heat
            ; "revisions", `List ticks; "added", body added; "updated", body updated; "retracted", body retracted
            ; "invalidated", body invalidated; "unresolved_links", body unresolved
-           ; "writer_status", Keeper_memory_writer_health.keeper_rows ~config keeper_id ]))
+           ; "writer_status", Keeper_memory_writer_health.keeper_rows_for_binding ~config binding keeper_id ]))
 ;;
 
 (* Cache decoded inputs per Keeper. Heat still uses the request's clock, since
@@ -862,7 +863,7 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
 
 let world_diff_json ~now ~config ~range =
   let base_path = config.Workspace.base_path in
-  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let keepers_dir = (Keeper_memory_writers.binding ~base_path).keepers_dir in
   (* An absent database reads as an empty history, so it answers the same
      shape with no revisions. *)
   match World_memory_store.presence ~base_path with

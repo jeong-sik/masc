@@ -24,6 +24,6 @@ val with_authorized : Http_reqd.t -> reauthorize -> (Auth_gate.authenticated -> 
 val in_progress : string * string * string * string -> bool
 val source_error : Http_reqd.t -> claim_refusal -> unit
 val generate : kind:[ `Postcard | `Scene ] -> render:renderer -> reauthorize:reauthorize -> base_path:string -> keeper:string ->
-  source_id:string -> current:(unit -> (string, claim_refusal) result) ->
+  binding:Keeper_memory_writers.binding -> source_id:string -> current:(unit -> (string, claim_refusal) result) ->
   completed:((Keeper_memory_postcard_store.inventory, Keeper_memory_postcard_store.error) result -> unit) ->
   Http_reqd.t -> Keeper_memory_postcard_store.t -> string -> unit

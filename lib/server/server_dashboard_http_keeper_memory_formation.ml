@@ -373,7 +373,7 @@ let response_json lookup ~status events =
 
 let read_retrieval ~(config : Workspace.config) ~keeper ~manifest lookup =
   let* () = verify_capture ~config ~keeper ~manifest lookup in
-  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
+  let keepers_dir = (Keeper_memory_writers.binding ~base_path:config.base_path).keepers_dir in
   let* event =
     Event.find_observed_version ~keepers_dir ~keeper_id:keeper
       ~retrieval_id:lookup.retrieval_id ~memory_id:lookup.memory_id
@@ -451,7 +451,7 @@ let read_automatic ~(config : Workspace.config) ~keeper ~turn_ref ~index ~manife
     List.map (fun (fact : Keeper_memory_os_recall.ordinary_fact) ->
       fact.memory_id, fact.fact_version) digest.facts
   in
-  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
+  let keepers_dir = (Keeper_memory_writers.binding ~base_path:config.base_path).keepers_dir in
   let turns_dir = Workspace.keepers_runtime_dir config in
   let resolved =
     Formation.resolve_many ~keepers_dir ~turns_dir ~keeper_id:keeper ~facts
@@ -558,7 +558,7 @@ let read_world_source ~(config : Workspace.config) ~turn_ref ~index ~can_read_so
            | Some _ -> None
            | None -> Some (source.memory_id, source.fact_version))
         receipt.sources in
-    let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
+    let keepers_dir = (Keeper_memory_writers.binding ~base_path:config.base_path).keepers_dir in
     let turns_dir = Workspace.keepers_runtime_dir config in
     let resolved =
       Formation.resolve_many ~keepers_dir ~turns_dir ~keeper_id:keeper ~facts

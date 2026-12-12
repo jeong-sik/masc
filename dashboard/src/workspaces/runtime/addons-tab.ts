@@ -101,7 +101,8 @@ import type {
 } from './types'
 import { KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY } from './types'
 import { installationAddressOf, readLaneAddons } from './addon-address'
-import { musicStudioPath } from '../../routes/paths'
+import { entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
+import { currentRoute } from '../../routes/router'
 
 function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
   const ctx = 'GET /api/v1/lane-addons/asks'
@@ -232,14 +233,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const createManifestListId = useId()
   // A declared install asks before Detach, because Detach deletes its declaration file (#57322).
   const [detachConfirm, setDetachConfirm] = useState<DetachTarget | null>(null)
-  // A new instance address clears an earlier click choice so the address wins.
-  useEffect(() => {
-    setSelectedModuleId(null)
-    setSelectedId(null)
-    setAttachedSelectId(null)
-    setCreatedSelectSourcePath(null)
-    setDetachConfirm(null)
-  }, [props.entityId])
   const [catalog, setCatalog] = useState<PackageCatalogPayload | null>(null)
   const [preview, setPreview] = useState<PackagePreview | null>(null)
   const [attachRunId, setAttachRunId] = useState('default')
@@ -249,9 +242,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // turns retained (or a declaration whose `instance_id` becomes null after a
   // detach) moves the list without waiting for `kind` to change.
   const [pastOverride, setPastOverride] = useState<boolean | null>(null)
-  useEffect(() => {
+  // A rack pick leaves the URL alone. Only navigating to that installation
+  // again should override the pick. Refreshing the rack keeps the route.
+  const linkRequest = props.entityId === undefined ? undefined : currentRoute.value
+  const [previousLink, setPreviousLink] = useState({ id: props.entityId, linkRequest })
+  if (previousLink.id !== props.entityId || previousLink.linkRequest !== linkRequest) {
+    setPreviousLink({ id: props.entityId, linkRequest })
+    setSelectedModuleId(null)
+    setSelectedId(null)
+    setAttachedSelectId(null)
+    setCreatedSelectSourcePath(null)
+    setDetachConfirm(null)
     setPastOverride(null)
-  }, [props.entityId])
+  }
   // `#/lanes/addons/<installation_id>` names a declaration, not a worker
   // instance (#56660). Resolve it through `configuration.declarations[]`. After
   // a detach the declaration keeps `instance_id: null` while the worker's
@@ -953,8 +956,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
           ? html`<div className="ap-error" role="alert" data-testid="addon-address-missing">
             주소의 Add-on 설치 <span className="mono">${props.entityId}</span> 를 찾을 수 없습니다. 떨어져 나갔거나 이 워크스페이스의 설치가 아닐 수 있어요.
           </div>`
-          : html`<div className="dtable-absent" data-testid="addon-address-opened">
-            주소로 연 설치 <span className="mono">${props.entityId}</span>
+          : html`<div className="wka-h" data-testid="addon-address-opened">
+            <h3>링크 대상 · <span className="mono">${addressedDeclaration.id}</span></h3>
+            <button type="button" className="btn-ghost" data-opens-detail
+              aria-label=${`${addressedDeclaration.id} 다시 열기`}
+              onClick=${() => props.onNavigate(entityPath(ROUTE.lanesAddons, addressedDeclaration.id))}>다시 열기</button>
           </div>`}
       `}
 
@@ -1632,6 +1638,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 selectionKey=${selectedModule?.id ?? selectedInstance?.instance_id ?? WHOLE_RACK_KEY}
                 onDetailVisibilityChange=${setDetailVisible}
                 linkedKey=${props.entityId ?? null}
+                linkRequest=${linkRequest}
                 master=${masterPane}
                 detail=${detailPane}
               />

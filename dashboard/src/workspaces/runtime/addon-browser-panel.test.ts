@@ -5,6 +5,9 @@ import { REFRESH_MIN_BUSY_MS } from '../../components/primitives/refresh-button'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
 import * as observer from '../../core/observer'
 import { html } from '../../lib/html'
+import { entityPath, ROUTE } from '../../routes/paths'
+import { navigate, resetRouterForTests } from '../../routes/router'
+import { TopBar } from '../../shell/top-bar'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { readLaneAddons } from './addon-address'
 import { AddonsTab } from './addons-tab'
@@ -75,6 +78,7 @@ describe('Add-ons browser connections', () => {
 
   afterEach(() => {
     cleanup()
+    resetRouterForTests()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     vi.useRealTimers()
@@ -83,7 +87,7 @@ describe('Add-ons browser connections', () => {
   })
 
   const open = (entityId?: string) => render(html`
-    <${AddonsTab} subroute="addons" entityId=${entityId} onInspect=${inspect} onNavigate=${vi.fn()} />
+    <${AddonsTab} subroute="addons" entityId=${entityId} onInspect=${inspect} onNavigate=${navigate} />
   `)
   const count = (path: string) => requests.filter((value) => value === path).length
   const panel = () => within(screen.getByTestId('browser-lane-section'))
@@ -297,6 +301,39 @@ describe('Add-ons browser connections', () => {
     expect(reads).toEqual([])
     fireEvent.click(button())
     await screen.findByText(tab.title)
+    expect(reads).toEqual([{ lane: 'live', clientId: blue.clientId }])
+  })
+
+  it('follows the same menu link again after a rack pick, without reading any tabs', async () => {
+    resetRouterForTests(entityPath(ROUTE.lanesAddons, 'browser'))
+    render(html`<${TopBar} />`)
+    open('browser')
+    await screen.findByRole('button', { name: 'Open Tabs 읽기' })
+    const link = within(screen.getByTestId('addon-instance-menu')).getByRole('link', { name: /Browser/ })
+    fireEvent.click(screen.getByRole('button', { name: /Green/ }))
+    rack = browserRack(2)
+    await act(async () => { await readLaneAddons('manual') })
+    expect(panel().getByText('Green')).toBeTruthy()
+    const list = screen.getByRole('button', { name: '목록' })
+    fireEvent.click(list)
+    expect(list.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(link)
+    expect(await panel().findByText('Blue')).toBeTruthy()
+    expect(list.getAttribute('aria-pressed')).toBe('false')
+    expect(reads).toEqual([])
+  })
+
+  it('reopens a linked detail from the list and keeps the result already read', async () => {
+    resetRouterForTests(entityPath(ROUTE.lanesAddons, 'browser'))
+    open('browser')
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Tabs 읽기' }))
+    const result = await screen.findByText(tab.title)
+    const list = screen.getByRole('button', { name: '목록' })
+    fireEvent.click(list)
+    expect(list.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(within(screen.getByTestId('addon-address-opened')).getByRole('button', { name: 'browser 다시 열기' }))
+    expect(list.getAttribute('aria-pressed')).toBe('false')
+    expect(panel().getByText(tab.title)).toBe(result)
     expect(reads).toEqual([{ lane: 'live', clientId: blue.clientId }])
   })
 

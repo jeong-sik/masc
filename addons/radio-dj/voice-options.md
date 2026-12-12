@@ -31,10 +31,41 @@ brew install ffmpeg
 command -v ffmpeg
 python3.12 -m venv "$HOME/.venvs/masc-radio"
 "$HOME/.venvs/masc-radio/bin/python" -m pip install 'mlx-audio[server]==0.6.10'
+"$HOME/.venvs/masc-radio/bin/python" - <<'PY'
+from huggingface_hub import snapshot_download
+for model in ["mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit", "mlx-community/Qwen3-ASR-0.6B-4bit"]:
+    snapshot_download(model)
+PY
 "$HOME/.venvs/masc-radio/bin/mlx_audio.server" --host 127.0.0.1 --port 8051
 ```
 
+첫 요청에 모델을 내려받는 시간이 겹치지 않도록 위 명령은 서버를 시작하기 전에 모델을 받습니다.
+MASC의 [HTTP 음성 전송](../../lib/voice_bridge_core/voice_bridge_transport.ml)은 합성과 전사 요청에
+각각 최대 30초를 줍니다. 전역 프로세스 제한이 더 짧으면 그 전에 끝날 수 있습니다.
+엔드포인트의 `timeout_seconds`를 높여도 이 HTTP 제한은 늘어나지 않습니다.
+
+다운로드가 끝나도 처음에는 모델을 메모리에 올리는 시간이 필요합니다. 위 서버가 실행 중인 동안
+다른 터미널에서 짧은 문장을 합성하고 그 결과를 전사해 보세요. 이 단계는 로컬 MLX 서버에 직접
+요청하므로 MASC의 30초 제한을 받지 않습니다. 출력의 `text`가 원래 문장과 비슷한지 확인하세요.
+
+```sh
+(
+  set -e
+  sample="$(mktemp -d)"
+  url="http://127.0.0.1:8051/v1/audio"
+  curl --noproxy '*' -fsS "$url/speech" -H 'Content-Type: application/json' \
+    -d '{"model":"mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit","voice":"sohee","input":"오늘 하루는 어떠셨나요?","response_format":"mp3"}' \
+    -o "$sample/voice.mp3"
+  ffmpeg -v error -i "$sample/voice.mp3" -ac 1 -ar 16000 "$sample/voice.wav"
+  curl --noproxy '*' -fsS "$url/transcriptions" \
+    -F model=mlx-community/Qwen3-ASR-0.6B-4bit -F "file=@$sample/voice.wav;type=audio/wav"
+  printf '\n테스트 파일 위치는 %s입니다.\n' "$sample"
+)
+```
+
 다음은 로컬 음성만 쓰는 워크스페이스의 `.masc/config/runtime.toml` 예시입니다.
+`MASC_CONFIG_DIR`를 쓰는 경우에는 해당 설정 디렉터리의 `runtime.toml`을 확인하세요.
+서버와 명령을 실행하는 셸이 같은 워크스페이스와 설정을 읽어야 합니다.
 이미 `[voice.tts]`나 `[voice.stt]`가 있다면 같은 표를 중복으로 붙이지 마세요.
 사용 중인 공급자를 유지하려면 엔드포인트를 추가하고 해당 공급자용 목소리와 모델을 지정합니다.
 활성 엔드포인트는 순서대로 시도하므로 음성 데이터를 외부로 보내고 싶지 않다면
@@ -52,7 +83,6 @@ kind = "openai_compat"
 base_url = "http://127.0.0.1:8051/v1"
 model = "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit"
 default_voice = "sohee"
-timeout_seconds = 90.0
 
 [voice.tts.endpoints.agent_voices]
 radio-dj = "sohee"
@@ -67,7 +97,6 @@ enabled = true
 kind = "openai_compat"
 base_url = "http://127.0.0.1:8051/v1"
 model = "mlx-community/Qwen3-ASR-0.6B-4bit"
-timeout_seconds = 90.0
 ```
 
 이미 모델을 받아 두었다면 모델 ID 대신 해당 모델 폴더의 절대 경로를 쓸 수 있습니다.
@@ -79,7 +108,9 @@ timeout_seconds = 90.0
 
 `base`와 패널 이름을 설치 환경에 맞게 변경합니다. `voice-verify`는 구성한 공급자들을
 각각 호출합니다. 유료 공급자가 켜져 있으면 비용이 발생할 수 있습니다.
-엔드포인트별 결과와 선택한 목소리를 확인하세요.
+첫 합성은 모델을 메모리에 올리느라 늦어질 수 있습니다. 방송 전에 짧은 문장으로 먼저 확인하세요.
+한 곳만 응답해도 명령이 성공할 수 있으므로 합성은 `mlx-local` 행의 음성 크기와 목소리를,
+전사는 `asr-local` 행의 문장을 각각 확인하세요.
 
 ```sh
 base="$HOME/work"
@@ -89,12 +120,19 @@ masc voice-verify --base-path "$base" --agent guest --message "함께 음악을 
 
 전사도 확인하려면 위 명령에 `--audio /path/to/sample.wav`를 추가합니다.
 실행 중인 MASC 서버가 새 설정을 읽었고, 같은 워크스페이스에 로그인한 상태에서
-실제 방송 렌더러가 MP3를 반환하는지 확인합니다. 이 명령은 스피커를 켜지 않습니다.
+실제 방송 렌더러가 MP3를 반환하는지 확인합니다. 아래 명령은 애드온과 같은 `--status-fd`로
+오류 코드를 오디오와 분리합니다. 스피커를 켜지 않으며 선택한 공급자에서 한 번 더 합성합니다.
 
 ```sh
-out="$(mktemp -d)"
-printf '%s' '오늘의 첫 곡을 들을게요.' | masc voice-render --base-path "$base" --agent radio-dj > "$out/dj.mp3"
-file "$out/dj.mp3"
+out="$(mktemp -d)" && {
+  if printf '%s' '오늘의 첫 곡을 들을게요.' | masc voice-render --base-path "$base" --agent radio-dj \
+      --status-fd 3 3>"$out/status" >"$out/dj.mp3"
+  then
+    file "$out/dj.mp3"
+  else
+    cat "$out/status" >&2
+  fi
+}
 ```
 
 기존 애드온을 런타임 음성으로 전환하려면 아래 명령을 실행합니다.

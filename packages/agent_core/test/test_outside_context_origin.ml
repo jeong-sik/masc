@@ -613,6 +613,58 @@ let test_retained_context_before_results () =
     [ caller; { earlier with origin = Outside_context }; call; result ]
 ;;
 
+let test_anthropic_retained_context_cache () =
+  let open Yojson.Safe.Util in
+  let config =
+    Provider_config.make ~kind:Anthropic ~model_id:"claude-haiku-5-5"
+      ~base_url:"" ~system_prompt:"Host" ~cache_system_prompt:true
+      ~cache_extended_ttl:true ~max_tokens:128 ()
+  in
+  let tools = [ `Assoc [ "name", `String "read" ] ] in
+  let retained = retained_outside "outside observation" in
+  let scoped = message ~origin:Historical_system_context User [ Text "host observation" ] in
+  let call = message Assistant [ ToolUse { id = "t"; name = "read"; input = `Assoc [] } ] in
+  let turn content =
+    [ caller; retained; scoped; call; tool_result_msg ~tool_use_id:"t" ~content () ]
+  in
+  let replay =
+    turn "stored result reference"
+    @ [ message Assistant [ Text "done" ]; caller; outside
+      ; message ~origin:System_context User [ Text "fresh host state" ] ]
+  in
+  let request ?(config = config) ?(tools = tools) messages =
+    Backend_anthropic.build_request ~config ~messages ~tools () |> Yojson.Safe.from_string
+  in
+  let marks body =
+    body |> member "messages" |> to_list
+    |> List.mapi (fun i msg ->
+      msg |> member "content" |> to_list
+      |> List.filter_map (fun block ->
+        match member "cache_control" block with
+        | `Null -> None
+        | cc -> Some (i, cc)))
+    |> List.concat
+  in
+  let writing = request (turn "full tool result") in
+  let reading = request replay in
+  let marker = member "cache_control" writing in
+  let check = Alcotest.(check bool) in
+  check "tool continuation also caches through the retained observation" true
+    (member "ttl" marker = `String "1h" && marks writing = [ 1, marker ]);
+  check "find that position after replacement and stop before fresh observations" true
+    (marks reading = [ 1, marker; 6, marker ] && member "cache_control" reading = `Null);
+  let marked_tool = `Assoc [ "name", `String "other"; "cache_control", marker ] in
+  check "a caller-marked tool keeps the remaining slot" true
+    (marks (request ~tools:(marked_tool :: tools) replay) = [ 6, marker ]);
+  check "disabled caching adds no message markers" true
+    (marks (request ~config:{ config with cache_system_prompt = false } replay) = []);
+  let count =
+    Backend_anthropic.build_count_tokens_request ~config ~messages:replay ~tools ()
+    |> Yojson.Safe.from_string
+  in
+  check "token counting adds no message markers" true (marks count = [])
+;;
+
 let test_archived_prefix_with_fresh_context () =
   let open Yojson.Safe.Util in
   let summary = message ~origin:Outside_context User [ Text "Compaction summary" ] in
@@ -809,6 +861,10 @@ let () =
             "retained outside context precedes results from the same turn"
             `Quick
             test_retained_context_before_results
+        ; Alcotest.test_case
+            "Anthropic keeps a common cache point when a tool result becomes a reference"
+            `Quick
+            test_anthropic_retained_context_cache
         ; Alcotest.test_case
             "a typed archive summary preserves the stable prefix before fresh context"
             `Quick

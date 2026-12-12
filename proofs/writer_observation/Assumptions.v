@@ -31,3 +31,7 @@ Print Assumptions history_coverage.
 Print Assumptions journal_witnesses.
 Print Assumptions folding_cannot_hide_loss.
 Print Assumptions fold_over_hole.
+Print Assumptions evidence_for_departure.
+Print Assumptions no_verdict_on_damaged_rows.
+Print Assumptions inconsistent_inventory.
+Print Assumptions collect_lost_support.

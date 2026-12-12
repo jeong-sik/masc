@@ -800,11 +800,12 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
       (List.map (fun (p : Ledger.pending_fact) ->
          { Ledger.fact = p.fact; decision = Ledger.Create_claim p.claim }) all)
   in
-  let keepers =
+  let collect () =
     match Context.collect ~base_path with
     | Ok context -> Context.keepers context
     | Error detail -> Alcotest.fail detail
   in
+  let keepers = collect () in
   Alcotest.(check (list string)) "the context names the molted fact" [ molted_claim ]
     (List.concat_map
        (fun (k : Context.keeper) ->
@@ -818,7 +819,63 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
     [ ordinary_ref keeper_id dropped_claim ] after.reconciliation.vanished;
   Alcotest.(check (list string)) "the molted and current claims stay"
     (List.sort String.compare [ molted_claim; current_claim ])
-    (List.sort String.compare (List.map snd (Ledger.claims after.reconciliation.ledger)))
+    (List.sort String.compare (List.map snd (Ledger.claims after.reconciliation.ledger)));
+  let keep_unknown label =
+    let samples = collect () in
+    let retained = Ledger.reconcile_detailed ledger samples in
+    Alcotest.(check (list fact_ref)) label [] retained.reconciliation.vanished;
+    Alcotest.(check bool) "departures unknown" true
+      (match samples with
+       | [ { Context.departures = Unavailable _; _ } ] -> true
+       | _ -> false)
+  in
+  let save path content =
+    match Fs_compat.save_file_atomic_strict path content with
+    | Ok () -> ()
+    | Error detail -> Alcotest.fail detail
+  in
+  let journal = In_channel.with_open_bin log_path In_channel.input_all in
+  let last_at =
+    match Log_store.read_tail log_path with
+    | Ok (Written { last_at; _ }) -> last_at
+    | _ -> Alcotest.fail "fixture log missing"
+  in
+  save log_path (String.sub journal 0 last_at);
+  keep_unknown "last complete line is older than the file";
+  Sys.remove log_path;
+  keep_unknown "missing log preserves prior claims";
+  (match collect () with
+   | [ { Context.ordinary = Available standalone; _ } ] ->
+     Alcotest.(check int) "standalone current facts remain visible" 1 (List.length standalone.facts)
+   | _ -> Alcotest.fail "a missing journal must not hide the snapshot");
+  save log_path journal;
+  save current_path (bytes ^ " ");
+  keep_unknown "revision alone cannot validate the projection";
+  let unresolved = Ledger.reconcile Ledger.empty (collect ()) in
+  Alcotest.(check int) "unconfirmed facts never become new evidence" 0 (List.length unresolved.new_facts);
+  save current_path bytes;
+  let first = String.index journal '\n' + 1 in
+  let second = String.index_from journal first '\n' + 1 in
+  let rest = String.sub journal second (String.length journal - second) in
+  save log_path (String.sub journal 0 first ^ rest);
+  keep_unknown "missing sequence cannot retire a ledger claim";
+  save log_path (String.sub journal 0 first ^ "malformed\n" ^ rest);
+  keep_unknown "bad historical row keeps claims";
+  save log_path journal;
+  Sys.remove current_path;
+  keep_unknown "discover a Keeper from just the journal";
+  save log_path "unfinished";
+  keep_unknown "a fragment cannot establish an empty Keeper";
+  let archive_path = Log_store.archive_path_of_log_path log_path in
+  Sys.remove log_path;
+  save archive_path "unreadable\n";
+  keep_unknown "discover a Keeper from just the archive";
+  Sys.remove archive_path;
+  save log_path journal;
+  save current_path bytes;
+  Alcotest.(check (list fact_ref)) "a complete read restores the original decision"
+    [ ordinary_ref keeper_id dropped_claim ]
+    (Ledger.reconcile_detailed ledger (collect ())).reconciliation.vanished
 
 let test_update_locked_round_trip () =
   let require = function Ok v -> v | Error e -> Alcotest.fail e in

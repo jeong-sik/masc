@@ -27,16 +27,20 @@ type keeper =
   ; ordinary : Keeper_memory_os_current.t observation
   ; source_bound : Keeper_memory_source_current.t observation
   ; departures : departures observation
-      (** [Unavailable] when the snapshot or the log could not be read. *)
+      (** [Unavailable] on unreadable, incomplete or inconsistent evidence.
+          A standalone snapshot can show current claims but cannot establish
+          that a missing claim lost all support. *)
   }
 
 val collect : base_path:string -> (t, string) result
 val keepers : t -> keeper list
 (** Every discovered Keeper, in discovery order. *)
+
 val fingerprint : t -> string
 (** Compute the stable identity from the captured inventory, excluding
     observation time. Uses only its immutable snapshots; does not reread stores.
     Collection and HTTP observation do not compute this identity. *)
+
 (** The inventory {!http_json} writes, before it becomes JSON. [generated_at] is
     the capture time, or the time of the failure when discovery failed. *)
 type view =

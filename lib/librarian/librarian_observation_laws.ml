@@ -260,3 +260,24 @@ let with_history a valid =
 let may_fold number through frontier prefix counts_ok retained_damage =
   (||) retained_damage
     ((&&) counts_ok (covers number through frontier prefix))
+
+type inventory =
+| Joined
+| Current_only
+| Split_store
+
+(** val inventory_read :
+    ('a1 -> 'a1 -> bool) -> (int * 'a1) option -> (int * 'a1) option -> bool
+    -> int -> inventory **)
+
+let inventory_read eq current named continuous unreadable =
+  let complete =
+    if (&&) continuous ((=) unreadable 0) then Joined else Current_only
+  in
+  (match named with
+   | Some p ->
+     let (revision, hash) = p in
+     if checked eq revision hash current then complete else Split_store
+   | None -> (match current with
+              | Some _ -> Current_only
+              | None -> complete))

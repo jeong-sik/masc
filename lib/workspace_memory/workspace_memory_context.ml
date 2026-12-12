@@ -16,6 +16,10 @@ type t =
   }
 
 open Result.Syntax
+module Current = Keeper_memory_os_current
+module Laws = Librarian_observation_laws
+module Journal = Librarian_log_store
+module String_set = Set_util.StringSet
 
 let rec canonical = function
   | `Assoc fields -> `Assoc (List.map (fun (key, value) -> key, canonical value) fields
@@ -79,13 +83,24 @@ let discover ~keepers_dir =
              Some (match Keeper_types_profile.load_keeper_toml (Filename.concat keepers_dir file) with
                | Ok (keeper_name, _) -> keeper_name
                | Error _ -> basename)) files in
+         (* A snapshot can disappear independently of its journal.
+            Such a Keeper must not silently vanish from the inventory. *)
+         let journals =
+           List.fold_left (fun seen file ->
+             match Filename.chop_suffix_opt ~suffix:Journal.suffix file with
+             | Some id -> String_set.add id seen
+             | None ->
+               match Filename.chop_suffix_opt ~suffix:Journal.archive_suffix file with
+               | Some id -> String_set.add id seen
+               | None -> seen) String_set.empty files
+         in
          let ids = List.sort_uniq String.compare
-           (configured
+           (String_set.elements journals @ configured
             @ List.filter_map Keeper_memory_os_current.keeper_id_of_filename files
             @ List.filter_map Keeper_memory_source_current.keeper_id_of_filename files) in
          if List.exists (fun id -> String.trim id = "") ids
          then Error "Keeper inventory contains a blank identity"
-         else Ok ids
+         else Ok (ids, journals)
        with
        | Unix.Unix_error (error, operation, path) -> Error (failure error operation path)
        | Sys_error detail -> Error detail)
@@ -106,55 +121,78 @@ let discover ~keepers_dir =
    log is read against the snapshot just read: a fact the snapshot holds
    again is current. Without a readable snapshot the departures are not known
    either. *)
-let read_departures ~keepers_dir ~keeper_id ordinary =
-  let departures current =
-    match Keeper_memory_left.read ~keepers_dir ~keeper_id ~current with
-    | Error detail -> Unavailable detail
-    | Ok (left : Keeper_memory_left.t) ->
-      let molted =
-        List.filter_map
-          (fun (dropped : Keeper_memory_left.dropped) ->
-             match dropped.why with
-             | Keeper_memory_left.Molted _ -> Some dropped.left.fact
-             | Keeper_memory_left.Dropped _ | Keeper_memory_left.Retracted _
-             | Keeper_memory_left.Support_lost _ -> None)
-          left.dropped
-      in
-      let absorbed =
-        List.filter_map
-          (fun (absorbed : Keeper_memory_left.absorbed) ->
-             match absorbed.how, absorbed.into_current with
-             | (Keeper_memory_left.Merged | Keeper_memory_left.Revised), true ->
-               Some { earlier = absorbed.left.fact; into = absorbed.into }
-             | (Keeper_memory_left.Merged | Keeper_memory_left.Revised), false
-             | Keeper_memory_left.Superseded, (true | false) -> None)
-          left.absorbed
-      in
-      Available { molted; absorbed }
+let departures (left : Keeper_memory_left.t) =
+  let molted =
+    List.filter_map
+      (fun (dropped : Keeper_memory_left.dropped) ->
+         match dropped.why with
+         | Keeper_memory_left.Molted _ -> Some dropped.left.fact
+         | Keeper_memory_left.Dropped _ | Keeper_memory_left.Retracted _
+         | Keeper_memory_left.Support_lost _ -> None)
+      left.dropped
   in
-  match ordinary with
-  | Unavailable detail -> Unavailable detail
-  | Missing -> departures []
-  | Available (snapshot : Keeper_memory_os_current.t) -> departures snapshot.facts
+  let absorbed =
+    List.filter_map
+      (fun (absorbed : Keeper_memory_left.absorbed) ->
+         match absorbed.how, absorbed.into_current with
+         | (Keeper_memory_left.Merged | Keeper_memory_left.Revised), true ->
+           Some { earlier = absorbed.left.fact; into = absorbed.into }
+         | (Keeper_memory_left.Merged | Keeper_memory_left.Revised), false
+         | Keeper_memory_left.Superseded, (true | false) -> None)
+      left.absorbed
+  in
+  Available { molted; absorbed }
+;;
 
-let read_keeper ~keepers_dir keeper_id =
-  let ordinary =
-    read_snapshot
-      (Keeper_memory_os_current.path_for_keepers_dir ~keepers_dir ~keeper_id)
-      (fun () -> Keeper_memory_os_current.read_for_keepers_dir ~keepers_dir ~keeper_id)
+let read_ordinary ~keepers_dir ~keeper_id ~had_journal =
+  let read current file ordinary =
+    match Keeper_memory_left.read_with_journal ~keepers_dir ~keeper_id ~current with
+    | Error detail -> ordinary, Unavailable detail
+    | Ok (left, journal) ->
+      let named =
+        Option.map (fun (_, (line : Librarian_log.line)) ->
+          let revision =
+            match line with Started { revision; _ } -> revision | Committed c -> c.revision
+          in
+          revision, Librarian_log.snapshot_after line) journal.live
+      in
+      let continuous = journal.continuous && (not had_journal || Option.is_some named) in
+      let same (a : Agent_core.Checkpoint_objects.digest) (b : Agent_core.Checkpoint_objects.digest) =
+        String.equal (a :> string) (b :> string)
+      in
+      match Laws.inventory_read same file named continuous left.unreadable with
+      | Joined -> ordinary, departures left
+      | Current_only ->
+        ordinary, Unavailable "Memory history is incomplete. Earlier support remains unresolved."
+      | Split_store ->
+        let detail = "Memory and its journal disagree. Recheck after recovery." in
+        Unavailable detail, Unavailable detail
+  in
+  match read_snapshot (Current.path_for_keepers_dir ~keepers_dir ~keeper_id)
+          (fun () -> Current.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id) with
+  | Unavailable detail -> Unavailable detail, Unavailable detail
+  | Missing -> read [] None Missing
+  | Available (snapshot, digest) ->
+    let hash = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ digest in
+    read snapshot.facts (Some (snapshot.revision, hash)) (Available snapshot)
+;;
+
+let read_keeper ~keepers_dir ~journals keeper_id =
+  let ordinary, departures =
+    read_ordinary ~keepers_dir ~keeper_id ~had_journal:(String_set.mem keeper_id journals)
   in
   { keeper_id
   ; ordinary
   ; source_bound = read_snapshot
       (Keeper_memory_source_current.path_for_keepers_dir ~keepers_dir ~keeper_id)
       (fun () -> Keeper_memory_source_current.read_for_keepers_dir ~keepers_dir ~keeper_id)
-  ; departures = read_departures ~keepers_dir ~keeper_id ordinary
+  ; departures
   }
 
 let collect ~base_path =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let* ids = discover ~keepers_dir in
-  let keepers = List.map (read_keeper ~keepers_dir) ids in
+  let* ids, journals = discover ~keepers_dir in
+  let keepers = List.map (read_keeper ~keepers_dir ~journals) ids in
   Ok { observed_at = Time_compat.now (); keepers }
 
 let keepers t = t.keepers

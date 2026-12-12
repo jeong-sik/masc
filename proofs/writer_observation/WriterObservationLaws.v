@@ -440,3 +440,64 @@ Theorem fold_over_hole :
   may_fold (fun n => n) 0 3 [1;2;3] true false = true /\
   may_fold (fun n => n) 0 3 [1;3] true true = true.
 Proof. repeat split. Qed.
+
+(** The workspace curator has no right to turn a partial history into
+    a claim that a Keeper deliberately dropped support. A standalone
+    snapshot may show current facts, but cannot establish departures. *)
+Inductive inventory :=
+| Joined
+| Current_only
+| Split_store.
+
+Definition inventory_read {D} (eq : D -> D -> bool)
+    (current named : option (nat * D)) (continuous : bool) (unreadable : nat) :=
+  let complete := if continuous && Nat.eqb unreadable 0 then Joined else Current_only in
+  match named with
+  | None => match current with None => complete | Some _ => Current_only end
+  | Some (revision, hash) =>
+    if checked eq revision hash current then complete else Split_store
+  end.
+
+Theorem evidence_for_departure {D} (eq : D -> D -> bool)
+    (spec : forall a b, eq a b = true <-> a = b) current named ok unreadable :
+  inventory_read eq current named ok unreadable = Joined <->
+  current = named /\ ok = true /\ unreadable = 0.
+Proof.
+  unfold inventory_read. destruct named as [[r h]|].
+  - destruct (checked eq r h current) eqn:C.
+    + apply (named_bytes eq spec) in C. subst current.
+      destruct ok, unreadable; cbn; intuition congruence.
+    + split; [discriminate|]. intros [E _]. apply (named_bytes eq spec) in E. congruence.
+  - destruct current,ok,unreadable; cbn; intuition congruence.
+Qed.
+
+Theorem no_verdict_on_damaged_rows {D} (eq : D -> D -> bool) file named ok errors :
+  ok = false \/ errors <> 0 ->
+  inventory_read eq file named ok errors <> Joined.
+Proof.
+  intros E.
+  assert (F : ok && Nat.eqb errors 0 = false) by (destruct ok,errors; cbn; intuition congruence).
+  unfold inventory_read. rewrite F. destruct named as [[r h]|].
+  - destruct (checked eq r h file); discriminate.
+  - destruct file; discriminate.
+Qed.
+
+Theorem inconsistent_inventory {D} (eq : D -> D -> bool)
+    (spec : forall a b, eq a b = true <-> a = b) file r h ok errors :
+  inventory_read eq file (Some (r,h)) ok errors = Split_store <->
+  file <> Some (r,h).
+Proof.
+  unfold inventory_read. destruct (checked eq r h file) eqn:C.
+  - apply (named_bytes eq spec) in C. destruct ok, errors; cbn; intuition congruence.
+  - split; [|auto]. intros _ E. apply (named_bytes eq spec) in E. congruence.
+Qed.
+
+Theorem collect_lost_support :
+  inventory_read Nat.eqb (Some (4,4)) (Some (3,3)) true 0 = Split_store /\
+  inventory_read Nat.eqb None (Some (4,4)) true 0 = Split_store /\
+  inventory_read Nat.eqb (Some (4,4)) None true 0 = Current_only /\
+  inventory_read Nat.eqb (Some (4,4)) (Some (4,4)) false 0 = Current_only /\
+  inventory_read Nat.eqb (Some (4,4)) (Some (4,4)) true 1 = Current_only /\
+  inventory_read Nat.eqb (Some (4,4)) (Some (4,4)) true 0 = Joined /\
+  inventory_read Nat.eqb None None true 0 = Joined.
+Proof. repeat split. Qed.

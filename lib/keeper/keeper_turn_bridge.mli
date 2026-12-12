@@ -85,6 +85,61 @@ val uncheckpointed_official_turns
   -> existing_messages:Agent_core.Types.message list
   -> (Agent_core.Types.message list, bridge_load_error) result
 
+(** Why the turns a tail holds do not tell which pending turns the whole
+    history holds. *)
+type whole_history_required =
+  | Closed_before_base of
+      { turn_ref : Ids.Turn_ref.t
+      ; closed_messages : int
+      (** The closed messages its [Closed] line marked: fewer than the
+          tail's first message, so its lines may be before the tail. *)
+      }
+  | Closed_on_another_trace of
+      { turn_ref : Ids.Turn_ref.t
+      ; trace : string (** The trace its [Closed] line marked. *)
+      }
+  | Recovered_since_close of { turn_ref : Ids.Turn_ref.t }
+  (** A recovering purge of the trace, which cuts the history without
+      counting as a reset, came after it closed: the head may have fallen
+      below its mark and a later turn bridged it again below. *)
+  | Head_replaced_since_last_line of { last_mark : Keeper_turn_log.mark }
+  (** The head is on another trace than [last_mark], the mark the turn log's
+      last line left, or holds fewer closed messages: a reset the log writes
+      only with its next line. *)
+
+val whole_history_required_to_string : whole_history_required -> string
+
+type tail_bridge =
+  | Bridged of Agent_core.Types.message list
+  | Whole_history_required of whole_history_required
+
+(** {!uncheckpointed_official_turns} for a tail of the history whose first
+    message is message [first_message] of the whole history. A turn's lines
+    are bridged after the whole history a later turn loads, which holds at
+    least the closed messages its [Closed] line marked, and a history that
+    falls below a mark is a counted reset. So a pending turn that marked
+    [first_message] or more closed messages of [trace_id] is bridged when
+    [tail_messages] does not stamp it, as it would be from the whole history.
+    A pending turn that is not stamped there and marked fewer, or another
+    trace, or closed before a recovering purge, gives
+    [Whole_history_required]. So does a head replaced since the turn log's
+    last line, with [head_closed_messages] the closed messages the head
+    holds, as the turn log counts them, when a pending turn is not stamped
+    in the tail. With [first_message] 0 it answers as
+    {!uncheckpointed_official_turns}. Read-only.
+
+    A head replaced by one that already holds as many closed messages is not
+    told apart, as the turn log does not tell it apart. *)
+val uncheckpointed_official_turns_after
+  :  base_path:string
+  -> keeper_name:string
+  -> trace_id:string
+  -> session_dir:string
+  -> first_message:int
+  -> head_closed_messages:int
+  -> tail_messages:Agent_core.Types.message list
+  -> (tail_bridge, bridge_load_error) result
+
 (** Append the ledger line of a turn an official client answered. Called once
     when the turn ends. A blank runtime or session id is refused and nothing
     is written. *)

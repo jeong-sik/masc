@@ -317,27 +317,39 @@ type turn_event =
       { turn_ref : Ids.Turn_ref.t
       ; outcome : Keeper_turn_log.outcome
       ; owns_messages : bool
+      ; after : Keeper_turn_log.mark
       }
   | History_reset of { trace_id : string }
+  | History_recovered of { trace_id : string }
 
 type turn_scan =
   { position : Keeper_turn_log.position
   ; open_turn : Ids.Turn_ref.t option
   ; events_rev : turn_event list
+  ; point : Keeper_turn_log.mark option
+  (** Where the next unit starts: the mark of the last line that ends a
+      unit, as the writer reads it. *)
   }
 
 let turn_scan_start =
-  { position = Keeper_turn_log.Nothing_written; open_turn = None; events_rev = [] }
+  { position = Keeper_turn_log.Nothing_written; open_turn = None; events_rev = []; point = None }
+;;
+
+let scan_point scan (line : Keeper_turn_log.line) =
+  match Keeper_turn_log.boundary line with
+  | Starts_at mark | Ends_unit { next = mark; through = (_ : Keeper_turn_log.mark) } -> Some mark
+  | Moves_nothing -> scan.point
 ;;
 
 (* [Keeper_turn_log.step] has accepted [line] before this runs, so a [Closed]
    always closes the turn [open_turn] names. *)
 let turn_scan_step scan (line : Keeper_turn_log.line) =
+  let scan = { scan with point = scan_point scan line } in
   match line with
   | Log_started _ -> scan
   | Opened { turn_ref; _ } ->
     { scan with open_turn = Some turn_ref; events_rev = Turn_opened turn_ref :: scan.events_rev }
-  | Closed { outcome; own; _ } ->
+  | Closed { outcome; own; after; _ } ->
     let owns_messages =
       match own with
       | [] -> false
@@ -348,12 +360,12 @@ let turn_scan_step scan (line : Keeper_turn_log.line) =
      | Some turn_ref ->
        { scan with
          open_turn = None
-       ; events_rev = Turn_closed { turn_ref; outcome; owns_messages } :: scan.events_rev
+       ; events_rev = Turn_closed { turn_ref; outcome; owns_messages; after } :: scan.events_rev
        })
   | Reset { cause; after; _ } ->
     if Keeper_turn_log.counts_as_restart cause
     then { scan with events_rev = History_reset { trace_id = after.trace } :: scan.events_rev }
-    else scan
+    else { scan with events_rev = History_recovered { trace_id = after.trace } :: scan.events_rev }
 ;;
 
 let turn_log_path ~base_path ~keeper_name =
@@ -364,7 +376,7 @@ let turn_log_path ~base_path ~keeper_name =
 
 (* Every line from the first, in order. A line that does not decode or
    breaks the order stops the read and refuses it. *)
-let read_turn_events ~base_path ~keeper_name =
+let read_turn_scan ~base_path ~keeper_name =
   match
     Keeper_turn_log_store.fold_from
       (turn_log_path ~base_path ~keeper_name)
@@ -381,13 +393,17 @@ let read_turn_events ~base_path ~keeper_name =
            | Ok position ->
              Private_jsonl_scan.Continue (turn_scan_step { scan with position } line)))
   with
-  | Ok (Private_jsonl_scan.Reached_end scan) -> Ok (List.rev scan.events_rev)
+  | Ok (Private_jsonl_scan.Reached_end scan) -> Ok scan
   | Ok (Private_jsonl_scan.Stopped refusal) -> Error (Turn_log_refused refusal)
   | Error (Private_jsonl_scan.Scan_failed error) -> Error (Turn_log_refused (Log_unread error))
   | Error (Private_jsonl_scan.Not_a_row_start { from = (_ : int); length = (_ : int) }) ->
     (* Offset 0 starts a line in any file, so the file changed under the
        read. *)
     Error (Turn_log_refused (Log_unread Private_jsonl_scan.Moved))
+;;
+
+let read_turn_events ~base_path ~keeper_name =
+  Result.map (fun scan -> List.rev scan.events_rev) (read_turn_scan ~base_path ~keeper_name)
 ;;
 
 let of_trace ~trace_id turn_ref = String.equal (Ids.Turn_ref.trace_id turn_ref) trace_id
@@ -404,8 +420,18 @@ let saved_the_head ~(outcome : Keeper_turn_log.outcome) ~owns_messages =
   | Errored | Cancelled | Save_failed | Stale_save | Close_missing | Process_exited -> false
 ;;
 
+(* Where a pending turn's lines can be in the history: from the closed
+   messages its [Closed] line marked on. A recovering purge of the trace cuts
+   the history from a structural break without counting as a reset, so the
+   head can fall below that mark while the turn stays pending, and a later
+   turn bridges it again below the mark. *)
+type close_bound =
+  | Closed_with of Keeper_turn_log.mark
+  | Recovered_since
+
 (* The turns of [trace_id] an official client answered since the last save
-   of the head or the last counted reset, in the order they closed. *)
+   of the head or the last counted reset, in the order they closed, each with
+   its [close_bound]. *)
 let pending_client_turns ~trace_id ~answered events =
   List.fold_left
     (fun pending_rev event ->
@@ -413,11 +439,15 @@ let pending_client_turns ~trace_id ~answered events =
        | Turn_opened (_ : Ids.Turn_ref.t) -> pending_rev
        | History_reset { trace_id = restarted } ->
          if String.equal restarted trace_id then [] else pending_rev
-       | Turn_closed { turn_ref; outcome; owns_messages } ->
+       | History_recovered { trace_id = recovered } ->
+         if String.equal recovered trace_id
+         then List.map (fun (turn_ref, (_ : close_bound)) -> turn_ref, Recovered_since) pending_rev
+         else pending_rev
+       | Turn_closed { turn_ref; outcome; owns_messages; after } ->
          if not (of_trace ~trace_id turn_ref)
          then pending_rev
          else if client_answered answered turn_ref
-         then turn_ref :: pending_rev
+         then (turn_ref, Closed_with after) :: pending_rev
          else if saved_the_head ~outcome ~owns_messages
          then []
          else pending_rev)
@@ -447,7 +477,8 @@ let turns_after_cursor ~trace_id ~answered ~cursor events =
            if Ids.Turn_ref.equal turn_ref cursor then true, [] else found, carried_rev
          | History_reset { trace_id = restarted } ->
            if String.equal restarted trace_id then found, [] else found, carried_rev
-         | Turn_closed { turn_ref; outcome; owns_messages } ->
+         | History_recovered { trace_id = (_ : string) } -> found, carried_rev
+         | Turn_closed { turn_ref; outcome; owns_messages; after = (_ : Keeper_turn_log.mark) } ->
            if found
               && of_trace ~trace_id turn_ref
               && (not (Ids.Turn_ref.equal turn_ref cursor))
@@ -556,14 +587,12 @@ let messages_for_turn turn_ref fragments =
     attach_to_last_assistant [] false (List.rev msgs)
 ;;
 
-let uncheckpointed_official_turns
-      ~base_path
-      ~keeper_name
-      ~trace_id
-      ~session_dir
-      ~existing_messages
-  =
-  let* events = read_turn_events ~base_path ~keeper_name in
+(* The pending turns not stamped on [existing_messages], once each, in the
+   order they first closed, with the bound of that close, and where the next
+   unit of the turn log starts. *)
+let unbridged_turns ~base_path ~keeper_name ~trace_id ~existing_messages =
+  let* scan = read_turn_scan ~base_path ~keeper_name in
+  let events = List.rev scan.events_rev in
   let* entries = read_client_turns ~base_path ~keeper_name in
   let pending =
     pending_client_turns ~trace_id ~answered:(answered_by_client entries) events
@@ -575,28 +604,133 @@ let uncheckpointed_official_turns
   in
   let _, remaining =
     List.fold_left
-      (fun (seen, acc) turn_ref ->
+      (fun (seen, acc) ((turn_ref, (_ : close_bound)) as pending_turn) ->
          let key = Ids.Turn_ref.to_string turn_ref in
          if Turn_ref_set.mem key seen
          then seen, acc
-         else Turn_ref_set.add key seen, turn_ref :: acc)
+         else Turn_ref_set.add key seen, pending_turn :: acc)
       (already_bridged, [])
       pending
   in
-  let remaining = List.rev remaining in
-  match remaining with
+  Ok (List.rev remaining, scan.point)
+;;
+
+let bridge_turns ~trace_id ~session_dir = function
   | [] -> Ok []
-  | _ :: _ ->
+  | (_ : Ids.Turn_ref.t) :: _ as turn_refs ->
     let* fragments = read_trace_fragments ~trace_id ~session_dir in
-    let bridged =
-      List.concat_map
-        (fun turn_ref ->
-           messages_for_turn
-             turn_ref
-             (Keeper_turn_fragments.fragments_of_turn fragments turn_ref))
-        remaining
-    in
-    Ok bridged
+    Ok
+      (List.concat_map
+         (fun turn_ref ->
+            messages_for_turn turn_ref (Keeper_turn_fragments.fragments_of_turn fragments turn_ref))
+         turn_refs)
+;;
+
+let uncheckpointed_official_turns
+      ~base_path
+      ~keeper_name
+      ~trace_id
+      ~session_dir
+      ~existing_messages
+  =
+  let* remaining, (_ : Keeper_turn_log.mark option) =
+    unbridged_turns ~base_path ~keeper_name ~trace_id ~existing_messages
+  in
+  bridge_turns ~trace_id ~session_dir (List.map fst remaining)
+;;
+
+type whole_history_required =
+  | Closed_before_base of
+      { turn_ref : Ids.Turn_ref.t
+      ; closed_messages : int
+      }
+  | Closed_on_another_trace of
+      { turn_ref : Ids.Turn_ref.t
+      ; trace : string
+      }
+  | Recovered_since_close of { turn_ref : Ids.Turn_ref.t }
+  | Head_replaced_since_last_line of { last_mark : Keeper_turn_log.mark }
+
+let whole_history_required_to_string = function
+  | Closed_before_base { turn_ref; closed_messages } ->
+    Printf.sprintf "turn %s closed with %d closed messages, before the tail"
+      (Ids.Turn_ref.to_string turn_ref) closed_messages
+  | Closed_on_another_trace { turn_ref; trace } ->
+    Printf.sprintf "turn %s closed while the history was on trace %s"
+      (Ids.Turn_ref.to_string turn_ref) trace
+  | Recovered_since_close { turn_ref } ->
+    Printf.sprintf "a recovering purge cut the history after turn %s closed"
+      (Ids.Turn_ref.to_string turn_ref)
+  | Head_replaced_since_last_line { last_mark } ->
+    Printf.sprintf
+      "the head was replaced since the turn log's last line, at %d closed messages of trace %s"
+      last_mark.closed_messages last_mark.trace
+;;
+
+type tail_bridge =
+  | Bridged of Agent_core.Types.message list
+  | Whole_history_required of whole_history_required
+
+(* A turn's lines are bridged after the whole history a later turn loads,
+   which holds at least the closed messages the turn's [Closed] line marked:
+   a head below the last mark is a counted reset when the next line is
+   written, and a counted reset ends the pending turns. So the stamps of a
+   turn that marked [first_message] or more closed messages of [trace_id],
+   with no recovering purge of [trace_id] since, are in the tail if
+   anywhere. The writer puts a reset in front of a line whose mark moves to
+   another trace, and a reset to [trace_id] ends the pending turns, so a
+   pending turn closed on another trace is read only from a log the writer
+   did not write. *)
+let before_base ~trace_id ~first_message (turn_ref, bound) =
+  match bound with
+  | Recovered_since -> Some (Recovered_since_close { turn_ref })
+  | Closed_with (after : Keeper_turn_log.mark) ->
+    if not (String.equal after.trace trace_id)
+    then Some (Closed_on_another_trace { turn_ref; trace = after.trace })
+    else if after.closed_messages < first_message
+    then Some (Closed_before_base { turn_ref; closed_messages = after.closed_messages })
+    else None
+;;
+
+(* A head replaced since the last line is a reset the log has not written
+   yet: the marks before it do not bound where the head's stamps are. *)
+let replaced_since_last_line ~trace_id ~head_closed_messages = function
+  | None -> None
+  | Some (last_mark : Keeper_turn_log.mark) ->
+    if
+      Keeper_turn_log_writer.head_was_replaced
+        ~point:last_mark
+        ~trace:trace_id
+        ~closed_messages:head_closed_messages
+    then Some (Head_replaced_since_last_line { last_mark })
+    else None
+;;
+
+let uncheckpointed_official_turns_after
+      ~base_path
+      ~keeper_name
+      ~trace_id
+      ~session_dir
+      ~first_message
+      ~head_closed_messages
+      ~tail_messages
+  =
+  let* remaining, last_mark =
+    unbridged_turns ~base_path ~keeper_name ~trace_id ~existing_messages:tail_messages
+  in
+  let whole_required =
+    match first_message, remaining with
+    | 0, _ | _, [] -> None
+    | _, (_ : (Ids.Turn_ref.t * close_bound)) :: _ ->
+      (match replaced_since_last_line ~trace_id ~head_closed_messages last_mark with
+       | Some reason -> Some reason
+       | None -> List.find_map (before_base ~trace_id ~first_message) remaining)
+  in
+  match whole_required with
+  | Some reason -> Ok (Whole_history_required reason)
+  | None ->
+    let* bridged = bridge_turns ~trace_id ~session_dir (List.map fst remaining) in
+    Ok (Bridged bridged)
 ;;
 
 let render_turn_block turn_ref fragments =

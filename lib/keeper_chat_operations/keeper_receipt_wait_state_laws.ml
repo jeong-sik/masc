@@ -246,3 +246,27 @@ let resolve_matching matches pending arrive entry =
   if matches entry
   then if pending entry then arrive entry else entry
   else entry
+
+type dispatch_decision =
+| Dispatch_block
+| Dispatch_admit
+| Dispatch_phase
+
+(** val dispatch : awaiting -> bool option -> dispatch_decision **)
+
+let dispatch aw gate_resolved =
+  match aw with
+  | Aw_no_receipts ->
+    (match gate_resolved with
+     | Some b -> if b then Dispatch_admit else Dispatch_block
+     | None -> Dispatch_phase)
+  | Aw_receipt_pending -> Dispatch_block
+  | Aw_receipts_arrived ->
+    (match gate_resolved with
+     | Some b -> if b then Dispatch_admit else Dispatch_block
+     | None -> Dispatch_phase)
+
+(** val requeue_on_restart : bool -> bool -> bool -> bool -> bool **)
+
+let requeue_on_restart checkpoint retry gate input_restart =
+  (||) ((||) ((||) checkpoint retry) gate) input_restart

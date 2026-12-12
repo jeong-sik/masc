@@ -16,10 +16,10 @@ Print Assumptions cancel_iff_queued_row_not_running_or_terminal.
 Print Assumptions terminal_states_absorbing_and_exact_row.
 Print Assumptions stays_and_rejected_complete_characterization_iff.
 Print Assumptions store_projection_commutes_with_step.
-Print Assumptions tla_composite_slot_ownership_safety_and_bug_models.
+Print Assumptions composite_slot_ownership_safety_and_bug_models.
 Print Assumptions universal_bounded_completion_and_wait_resume_reachability.
 Print Assumptions delivery_scope.
-Print Assumptions patrol_cannot_ack_owned.
+Print Assumptions patrol_cannot_see_owned.
 Print Assumptions accepted_batch_exact.
 Print Assumptions conflicting_wait_is_atomic.
 Print Assumptions reserved_all_and_only.
@@ -30,3 +30,13 @@ Print Assumptions repeated_wait_keeps_receipt.
 Print Assumptions register_once_unique.
 Print Assumptions first_arrival_wins.
 Print Assumptions resolve_preserves_other_requests.
+Print Assumptions dispatch_blocked_exact.
+Print Assumptions receipt_is_only_one_gate.
+Print Assumptions requeue_exact.
+Print Assumptions restart_preserves_owned_set.
+Print Assumptions reclaim_and_finish_after_restart.
+Print Assumptions restart_requeue_witness.
+Print Assumptions Episode.progress_monotone.
+Print Assumptions Episode.each_request_resolves_or_is_cancelled.
+Print Assumptions Episode.waiter_resolves.
+Print Assumptions Episode.undelivered_notice_counterexample.

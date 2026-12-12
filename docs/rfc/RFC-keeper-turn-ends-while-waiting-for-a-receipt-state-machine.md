@@ -16,14 +16,14 @@ implementation_prs: []
 줄 번호는 `60cfd89ce917` 기준이에요. 코드는 쓰지 않았어요.
 표시: **[사실]** 은 코드나 측정에서 직접 확인한 것(파일:줄, 명령, 수치)이에요. **[제안]** 은 이 RFC 가 정하려는 것이에요. **[확인 필요]** 는 아직 모르는 것이에요.
 
-`RFC-a-keeper-works-while-a-long-execute-runs`(#51303, 이하 부모 RFC)의 후보 (나)를 사용자가 골랐어요. (나)는 모델이 영수증 하나를 기다리겠다고 부르면 턴이 끝나고, 그 영수증이 올 때까지 작업을 claim 하지 않는 설계예요. 부모 RFC 8절은 코드보다 상태 기계 RFC 와 TLA+ 모델이 먼저라고 했어요. 이 글과 `specs/bug-models/KeeperReceiptWait.tla` 가 그 둘이에요.
+`RFC-a-keeper-works-while-a-long-execute-runs`(#51303, 이하 부모 RFC)의 후보 (나)를 사용자가 골랐어요. (나)는 모델이 영수증 하나를 기다리겠다고 부르면 턴이 끝나고, 그 영수증이 올 때까지 작업을 claim 하지 않는 설계예요. 설계 당시의 유한 모델은 8.5절에 기록했고 지금 실행하는 Rocq 계약은 8.4절에 있어요.
 
 ## 0. 요약
 
 - **[제안]** 채팅 작업의 상태는 일곱이에요. queued, waiting, ready, running, succeeded, failed, cancelled 예요. 새 상태는 waiting 과 ready 둘이고, 둘 다 reducer 에서는 지금처럼 `Queued` 예요(3.2).
 - **[제안]** 영수증은 기다리기로 한 작업이 소유해요. 소유는 작업이 끝날 때까지 이어지고, 끝나면(성공, 실패, 취소, 재시작 실패) 같은 전이에서 풀려요. 소유 기록은 실행 기록(semantic record)의 새 필드예요(4절). 이어받는 길은 지금 있는 체크포인트 재개예요(6절).
 - **[사실]** 영수증을 읽는 곳은 처음 센 여섯보다 많아요. 구현(L1)에서 `load` 호출처는 열이에요(2.7). 모델은 소유를 안 보는 run 하나만 있어도 기다리는 작업의 영수증이 그 run 에 지워지는 반례를 내요(8.4).
-- **[사실]** TLC 는 정상 설정에서 위반을 찾지 못했어요(생성 93,108 상태, 서로 다른 34,029 상태, 깊이 20). 버그·가드 설정 13개는 모두 의도한 불변식이나 속성을 깨는 반례를 내요(8.4). 한 번의 wait 이 request 여럿을 기다리는 경우와 재개한 작업의 재시작(소유를 지킨 채 ready 로 돌아가는 길)도 모델에 들어 있어요.
+- 기다리는 요청이 여러 개이거나 재시작이 반복되어도 마지막 미도착 요청이 남아 있는 동안에는 실행을 재개하지 않아요. 필요한 공정성 전제는 8.4절에 있어요.
 - **[제안]** hard cut 은 둘이에요. 실행 기록 형식이 `v2` 에서 `v3` 로 바뀌어요. 부모 RFC 가 둘로 센 저장소 스키마와 소유 기록이 같은 필드 하나로 모여요. 영수증의 `arguments` 를 모를 때 빈 값으로 채우지 않고 typed 부재로 적는 선택(9절 3) 때문에 outbox 영수증 형식도 바뀌어요(7절). 옛 형식을 읽는 코드는 없어요.
 - 사용자가 정할 것은 9절에 있어요.
 
@@ -38,7 +38,7 @@ implementation_prs: []
 **정하지 않는 것.**
 - 도구 이름과 도구 설명 문장. Keeper 프롬프트 문장.
 - 호스트가 도는 턴을 끊는 규칙. 이 설계에서 턴을 끝내는 쪽은 모델이에요. 모델이 wait 도구를 부를 때만 끝나요.
-- 시간 임계, 횟수 상한, 최근성 기준. 이 설계의 상태는 「영수증이 있다」「소유자가 있다」 같은 사실로만 갈라요. 모델 상수 `MaxRestarts` 와 `MaxPatrols` 는 TLC 탐색 범위일 뿐 제품 값이 아니에요.
+- 시간 임계, 횟수 상한, 최근성 기준. 이 설계의 상태는 「영수증이 있다」「소유자가 있다」 같은 사실로만 갈라요. 8.5절의 재시작 횟수와 순찰 횟수는 과거 실험에서 사용한 범위예요.
 
 **부모 RFC 와 달라진 것 둘.**
 1. **[사실]** #51221(`b25e45be056e`)이 순찰 턴의 채팅 슬롯 인계를 지웠어요. `rg 'chat_handoff|autonomous_chat_handoff' lib` 는 아무것도 찾지 못해요. 부모 RFC 3.2 와 4.2 의 순찰 턴 슬롯 인계 설명은 지금 코드와 달라요. 이 글은 순찰 턴을 「슬롯을 쥔 다른 lane」으로만 다뤄요.
@@ -354,15 +354,21 @@ type viewer =
 3. **`Tool_result_ready` 로 시작한 순찰 턴의 첫 요청이 영수증을 0개 싣는 경우.** 부모 RFC 6절과 같아요. 깨움 하나와 턴 시작은 같지 않아요(`keeper_client_tool_outbox_wake.ml:52-54` 주석). 4.3 의 4번과 5번이 막는 일이에요.
 4. **깨움을 놓친 경우.** 부모 RFC 6절 검사를 고쳐요. 「`Pending` 항목이 있고, 그 request 의 영수증이 outbox 에 있고, owner 가 한 번의 `pulse` 와 drain 을 끝낸 뒤에도 그대로」인 상태예요. 영수증이 쓰인 직후 그 항목이 `Pending` 인 것은 정상이에요(1절 2). owner 시험은 모든 drain 단계와 재시작 직후에 이 상태를 확인하고, 스크립트는 저장소와 outbox 를 같이 읽어요.
 
-### 8.4 TLA+ 모델
+### 8.4 현재 구현과 Rocq 증명
 
-**[사실]** 파일은 `specs/bug-models/KeeperReceiptWait.tla` 와 cfg 열네 개예요. `Spec` 은 정상(`Next`)이에요. 버그 설정은 행동 하나를 `Next` 에 더한 `NextBuggy == Next \/ BugAction` 이고, 각 버그 cfg 는 그 버그를 혼자 잡을 불변식이나 속성 하나만 켜요(기존 규칙: `specs/bug-models/` 의 다른 모델과 같아요). 모델 머리말에 코드 대응표와 추상화가 있어요.
+[ReceiptWaitStateLaws](../../proofs/receipt_wait_state/ReceiptWaitStateLaws.v)에서
+체크포인트 저장, 요청별 소유권, 통지, 재시작을 검사해요. `bash proofs/verify.sh`는
+증명과 제품이 호출하는 OCaml 추출물을 함께 확인해요. 실제 저장소는
+[전이 테스트](../../test/keeper_chat_operations/test_keeper_receipt_wait_matrix.ml)에서 확인해요.
 
-**[사실]** 모델 크기는 작업 2개, request 2개, 재시작 최대 1번, 순찰 run 최대 2번이에요. wait 한 번은 request 의 비어 있지 않은 부분집합을 기다려요. 표의 값은 `tla2tools-1.8.0.jar`(TLC2 Version 2026.05.26.235334)를 `specs/Makefile` 과 같은 옵션(`-XX:+UseParallelGC -Xmx2g`, `-Dtlc2.TLC.stopAfter=180`)에 `-workers 1` 로 돌려서 cfg 마다 한 번씩 읽은 거예요. 반례 길이는 초기 상태를 포함한 상태 수예요. 한 cfg 를 다시 돌리는 명령은 이래요.
+- 한 요청을 기다리는 실행이 있으면 다른 실행의 대기 목록 전체를 거절해요. 같은 실행의 재요청은 먼저 도착한 결과를 유지해요.
+- `Episode.waiter_resolves`는 유한한 대기 목록에서 각 요청이 처리되거나 대기가 취소됨을 보여요. 계속 가능한 영수증 작성, 미완료 복구와 통지는 언젠가 실행된다고 가정해요. 통지가 누락되면 영수증이 있어도 계속 기다릴 수 있어요.
+- 재시작 시에는 저장된 continuation을 확인해요. claim 직후 체크포인트가 남아 있으면 다시 큐에 넣어요. resume으로 이미 소비했고 대체할 continuation이 없으면 중복 실행하지 않아요. 다른 승인 대기나 재시도 시각도 개별적으로 확인해요.
 
-```
-cd specs && java -XX:+UseParallelGC -Xmx2g -cp ~/.local/lib/tla/tla2tools-1.8.0.jar tlc2.TLC -workers 1 -config bug-models/KeeperReceiptWait.cfg bug-models/KeeperReceiptWait.tla
-```
+### 8.5 이전 유한 모델의 측정 기록
+
+아래 수치는 작업 2개, 요청 2개, 재시작 최대 1회와 순찰 최대 2회에 대해 측정했어요.
+당시 모델의 동작과 반례를 비교할 수 있도록 남겨 둡니다.
 
 | cfg(`KeeperReceiptWait` 뒤) | 모델링한 실패 | 결과 | 생성 | 서로 다른 | 깊이·반례 길이 |
 |---|---|---|---:|---:|---:|
@@ -381,11 +387,8 @@ cd specs && java -XX:+UseParallelGC -Xmx2g -cp ~/.local/lib/tla/tla2tools-1.8.0.
 | `-late-receipt-reachable-buggy` | 가드. 취소된 작업의 영수증이 도착함 | 도달함 | 601 | 378 | 6 |
 | `-restart-requeue-reachable-buggy` | 가드. 재개한 작업이 재시작으로 큐에 돌아가 다시 claim 되어 성공함 | 도달함 | 10,265 | 4,618 | 9 |
 
-- **[사실]** `Restart` 는 두 갈래예요. 대기를 한 번 거쳐 claim 된 running 작업(모델의 `lastwait` 가 있는 작업)은 continuation 을 쥔 것으로 보고 소유를 지킨 채 ready 로 돌려요. 대기한 적 없는 running 작업은 continuation 이 없다고 보고 failed 로 만들고 소유를 비워요(3.2, 2.8). 돌려보낼 때 모델이 끝난 작업의 이력 변수 `requeued` 에 적어요. 임시 변이 둘을 돌려 보면 `Safety` 가 위반돼요. 재시작에서 재개한 작업의 소유를 비우는 변이와, `Resolve` 가 기다리는 영수증 중 하나만 있어도 ready 로 바꾸는 변이예요(저장소에 없어요).
-- 표의 가드 넷(`-resume-reachable`, `-orphan-wait-reachable`, `-late-receipt-reachable`, `-restart-requeue-reachable`)은 정상 모델이 그 길에 닿는다는 것을 보여요. 길이 막히면 불변식이 아무것도 안 지키는데 통과해요. 가드가 먼저 빨개져요.
-- 종료 코드는 정상 0, 버그 cfg 는 12(불변식 위반) 또는 13(속성 위반)이에요. `specs/Makefile` 의 `check-buggy` 가 같은 규칙으로 읽어요.
-- **[사실]** `specs/Makefile` 의 `check-others` 샤드가 `bug-models/` 를 포함해요(`:143-149`). `.github/workflows` 에서 `check-others` 를 부르는 곳은 없어요. `model-check.yml` 은 `workflow_dispatch` 로만 돌고 `scripts/tla-check.sh` 를 부르는데, 그 스크립트는 `bug-models/` 를 다루지 않아요. 이 모델은 사람이 `make -C specs check-others` 를 돌릴 때만 돌아요. 구현 PR 이 모델과 어긋나도 CI 가 알려 주지 않아요. 모델을 PR 검사로 돌리는 일은 이 RFC 범위 밖이에요.
-- 이 모델이 못 보는 것은 10절에 있어요.
+이전 모델은 한 번 대기한 뒤 다시 claim한 작업에 continuation이 있다고 가정했어요.
+현재 구현은 저장된 값을 직접 판정해요. 과거 모델의 범위는 10절에 남겨 두었어요.
 
 ## 9. 사용자가 정할 것
 
@@ -430,7 +433,7 @@ cd specs && java -XX:+UseParallelGC -Xmx2g -cp ~/.local/lib/tla/tla2tools-1.8.0.
 - #51302 RFC 가 직접 작업을 열어 두는지(9절 6).
 - `rg -c Input_wait` 의 51줄은 줄 수예요. 고쳐야 할 match 갈래의 수가 아니에요.
 
-**모델이 못 보는 것.**
+**기존 유한 모델의 한계**
 - 크기: 작업 2, request 2, 재시작 1, 순찰 run 2. 이 범위의 통과는 더 큰 범위의 증명이 아니에요.
 - 한 request 에 영수증 둘이 쓰이는 경우(5.3). 영수증은 모델에서 id 이고 내용이 없어요.
 - request 확인과 outbox 쓰기가 둘인 코드를 모델은 한 단계로 봐요. `Retain` 과 `Resolve` 사이만 한 단계로 떼어 놨어요. `Complete` 는 ACK 와 settle 을 한 단계로 해요.

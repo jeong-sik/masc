@@ -2,7 +2,7 @@
     receipt, and the transition between them for every event.
 
     The model is RFC-keeper-turn-ends-while-waiting-for-a-receipt-state-machine
-    section 3.2 and the TLA+ model [KeeperReceiptWait]. A task's state is
+    section 3.2 and [ReceiptWaitStateLaws] in the Rocq suite. A task's state is
     derived from its operation row and its owner record, so nothing here is
     stored. [step] is the table written down; the store tests drive each cell
     against the real store and compare. *)
@@ -25,6 +25,18 @@ val visible_to :
 val first_conflict :
   owner:(string -> Keeper_execution_scope_id.t option) ->
   scope:Keeper_execution_scope_id.t -> string list -> string option
+
+type dispatch = Block | Admit | Check_phase
+
+(** A pending receipt blocks even a resolved gate. With no gate, the
+    operation's own phase, input delay and retry clock still apply. *)
+val dispatch : awaiting -> gate_resolved:bool option -> dispatch
+
+(** After native calls and interrupted checkpoint preparation have been
+    handled, a running row with a durable continuation goes back on the
+    queue. Recheck what is still stored at interruption time. *)
+val requeue_on_restart :
+  checkpoint:bool -> retry:bool -> gate:bool -> input_restart:bool -> bool
 
 type task =
   | Queued  (** Never waited; claimable. *)

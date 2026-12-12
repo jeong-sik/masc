@@ -154,7 +154,7 @@ Keeper 가 `Execute` 를 `run_in_background` 로 불러 `gh run watch <id>` 나 
 - **깨움이 두 번 가지 않게.** 새 일정 kind 를 더하지 않고 `masc.keeper_wake` 본문에 `delivery`(`queue` 가 기본, `receipt`)를 더했어요. 값은 닫힌 합타입(`Keeper_wake_to_queue | Keeper_wake_to_receipt`)이고 `receipt` 는 큐 메시지를 넣지 않고 영수증만 써요. 새 kind 는 대상 Keeper 확인, Keeper 가 내려갈 때 일정 취소, 참여자, 결과 전달, run 감시 틱이 모두 갈래를 더해야 해서, 같은 일을 본문 필드로 하는 쪽이 변경 범위가 작았어요. `receipt` 는 `urgency` 와 같이 줄 수 없고 `one_shot` 만 받아요.
 - **키는 `schedule_id`.** 처음 이 글은 `schedule_instance_id` 를 키로 적었는데 틀렸어요. run 감시가 끝나면 틱이 일정 행을 새 `schedule_instance_id` 로 다시 써서(`make_due` → `Schedule_service.update`), Keeper 가 `masc_schedule_create` 결과로 받은 id 와 영수증의 id 가 어긋나요. `schedule_id` 는 수정과 감시 정산을 거쳐도 그대로예요.
 - **`tool_name` 은 `masc_schedule_create`, `arguments` 는 `Unknown`.** 감시가 끝나면 일정 payload 에서 감시가 지워지고 메시지가 바뀌어서, 부른 도구의 인자가 남아 있지 않아요.
-- **실행 기록 `v3` 는 바뀌지 않았어요.** 대기 항목의 키가 이미 평범한 문자열(`request_id`)이라 일정 id 가 같은 자리에 들어가요. TLA+ `WaitingHasSource` 는 그대로이고, 영수증 없이 끝난 원천을 나타내는 `EndWithoutReceipt` 동작을 더했어요(`specs/bug-models/KeeperReceiptWait.tla`).
+- **실행 기록 `v3` 는 바뀌지 않았어요.** 대기 항목의 키가 이미 평범한 문자열(`request_id`)이라 일정 id 가 같은 자리에 들어가요. 지금은 [Rocq의 `Episode.End_without_receipt`](../../proofs/receipt_wait_state/ReceiptWaitStateLaws.v)에서 영수증 없이 끝난 원천과 복구를 다룹니다.
 - **읽는 순서.** sweep 은 일정 행을 영수증(outbox)보다 먼저 읽어요. consumer 가 영수증을 쓴 뒤에 일정을 끝난 것으로 적기 때문에, 끝난 행인데 영수증이 없으면 정말 안 쓰인 거예요. 요청 레코드가 없고 일정 저장소를 읽을 수 없으면 대기는 풀리지 않고 다음 pass 로 가요. 읽지 못한 채 「잃었다」고 쓰면 아직 기다리는 일정에 거짓 영수증이 가요.
 - **Keeper 가 고르는 `schedule_id`.** 요청 id 에는 `[A-Za-z0-9_.-]` 만 쓸 수 있는데 일정 id 는 공백이나 한글도 돼요. 요청 저장소가 그런 id 를 `Invalid_request_id` 로 거절하면 일정의 id 로 읽어요.
 

@@ -3225,11 +3225,12 @@ function KeeperChatView(props: KeeperChatTabProps) {
     opts?: {
       readonly cachedRes?: ToolResultState
       readonly executionId?: string
+      readonly reference?: string
     },
   ) => {
     const cachedRes = opts?.cachedRes
     const executionId = opts?.executionId
-    const progressText = formatToolResultProgress(cachedRes)
+    const progressText = opts?.reference ? null : formatToolResultProgress(cachedRes)
     const isExpandedPre = expandedPreKeys[preKey] === true
     const isLong = isLongToolOutput(text)
     const isPaginatedCachedResult = cachedRes?.status === 'loaded'
@@ -3261,11 +3262,11 @@ function KeeperChatView(props: KeeperChatTabProps) {
       <div className="kp-block-subbar" data-testid="tool-section-bar" data-folded=${isFolded ? 'true' : 'false'}>
         <div className="kp-pill-row">
           <span className="kp-block-sublabel">
-            ${label}${cachedRes?.status === 'loaded' && cachedRes.eof === false ? ' · 일부 표시' : ''}
+            ${opts?.reference ?? label}${cachedRes?.status === 'loaded' && cachedRes.eof === false ? ' · 일부 표시' : ''}
           </span>
-          <span className="kp-pill mono tnum" data-testid="tool-section-meta">
+          ${!opts?.reference && html`<span className="kp-pill mono tnum" data-testid="tool-section-meta">
             ${sizeBadge}
-          </span>
+          </span>`}
           ${progressText && html`
             <span className="kp-pill" data-tone=${cachedRes?.eof === false ? 'warn' : 'default'}>
               ${progressText}
@@ -3669,8 +3670,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
     const reference = cachedRes?.status === 'loaded' && !cachedRes.eof ? undefined : storedResultLabel(displayResult)
     const original = html`
       ${displayArgs && renderToolPreSection('args', '입력 (Args)', displayArgs, `${cardKey}:args`)}
-      ${displayResult && renderToolPreSection('result', reference ?? (preview ? '결과 미리보기' : '결과 (Result)'), displayResult, `${cardKey}:result`, {
-        cachedRes,
+      ${displayResult && renderToolPreSection('result', preview ? '결과 미리보기' : '결과 (Result)', displayResult, `${cardKey}:result`, {
+        cachedRes, reference,
         executionId: tb.executionId,
       })}
     `

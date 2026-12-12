@@ -80,4 +80,14 @@ describe('Timeline output provenance', () => {
     const other = openRow({ ...ref, title: 'regular result' }, '')
     expect(other.queryByText(/저장 참조/)).toBeNull()
   })
+
+  it('never promotes a log with no execution identity to an original card even when the JSON parses', async () => {
+    const read = vi.fn()
+    vi.stubGlobal('fetch', read)
+    const view = openRow('{"number":42,"title":"log only","state":"open"}', '')
+    expect(view.queryByText('#42 · log only')).toBeNull()
+    fireEvent.click(view.getByText(/호출 기록 미리보기/))
+    expect((await view.findByTestId('tool-call-inspector-output')).textContent).toContain('log only')
+    expect(read).not.toHaveBeenCalled()
+  })
 })

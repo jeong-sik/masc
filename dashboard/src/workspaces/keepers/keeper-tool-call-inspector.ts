@@ -214,8 +214,8 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
   const formattedInput = useMemo(() => timelineRead ? '' : formatEntryPayload(entry.input), [entry.input, timelineRead])
   // Only an acknowledged pending or unavailable execution can fall back to
   // its log in the timeline. Refusals and mismatched originals stay closed.
-  const logPreview = resultState?.status === 'pending' || resultState?.status === 'unavailable'
-  const showPreview = !timelineRead || !executionId || logPreview
+  const logPreview = !executionId || resultState?.status === 'pending' || resultState?.status === 'unavailable'
+  const showPreview = !timelineRead || logPreview
   const previewOutput = useMemo(() => showPreview ? formatEntryPayload(entry.output) : '', [showPreview, entry.output])
   const rawEntryJson = useMemo(() => timelineRead ? '' : JSON.stringify(entry, null, 2), [entry, timelineRead])
 
@@ -232,7 +232,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
     return showPreview ? storedResultLabel(entry.output) : undefined
   }, [hydratedLoaded, completeOutput, effectiveOutput, showPreview, entry.output])
   const allowCards = canInspectResult && entry.record_kind === 'tool_call' && outcomeTone === 'ok'
-    && completeOutput && (!executionId || hydratedLoaded)
+    && completeOutput && (hydratedLoaded || (!timelineRead && !executionId))
   const cards = useMemo(() => allowCards ? connectorResult(entry.tool, effectiveOutput) : null,
     [allowCards, entry.tool, effectiveOutput])
   const gallery = allowCards && canAccessAdmin(session) && !resultState?.isError
@@ -306,7 +306,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         ${entry.failure_class && html`
           <span className="kp-pill" data-tone="bad">${entry.failure_class}</span>
         `}
-        ${hydratedLoaded && progressText
+        ${!reference && (hydratedLoaded && progressText
           ? html`
               <span className="kp-pill" data-tone=${resultState.eof === false ? 'warn' : 'ok'}>
                 ${progressText}${resultState.isBinary ? ' · 바이너리' : ''}${resultState.eof === false ? ' · 일부 표시' : ' · 전체'}
@@ -316,7 +316,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
               <span className="kp-pill" data-tone=${previewTruncated ? 'warn' : 'default'}>
                 ${formatByteSize(entry.result_bytes)}${previewTruncated ? ' · 잘림' : ''}
               </span>
-            `}
+            `)}
       </div>
 
       ${hasSecondaryMeta && html`

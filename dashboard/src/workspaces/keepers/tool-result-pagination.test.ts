@@ -492,6 +492,26 @@ describe('Private native images in the original tool result', () => {
     vi.restoreAllMocks()
   })
 
+  it('distinguishes a stored response from the size of its marker in chat and tool details', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const marker = `[masc:blob sha256=${'c'.repeat(64)} bytes=81920 mime=text/plain preview=""]`
+    const calls = server({
+      ...page, mcp_images: undefined, recorded_bytes: marker.length,
+      page: { ...page.page, content: marker, next_offset: marker.length, total_bytes: marker.length },
+    })
+    const detail = inspector()
+    await detail.findByText(/저장 참조.*80\.0 KB/)
+    expect(detail.getByTestId('tool-call-inspector-meta').textContent).not.toContain(formatByteSize(marker.length))
+    detail.unmount()
+    const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const card = await chat.findByTestId('chat-tool-card') as HTMLDetailsElement
+    card.open = true
+    fireEvent(card, new Event('toggle'))
+    await chat.findByText(/저장 참조.*80\.0 KB/)
+    expect(chat.getByTestId('tool-section-bar').textContent).not.toContain(formatByteSize(marker.length))
+    expect(calls).toEqual(['original', 'original'])
+  })
+
   it.each(['admin', 'worker'] as const)('opens a recorded screenshot for an unregistered tool on demand (%s)', async role => {
     authSession.value = makeSignedInSession({ role })
     const calls = server(page)

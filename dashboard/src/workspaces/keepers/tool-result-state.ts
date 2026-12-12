@@ -15,6 +15,9 @@
  */
 
 import type { ApiError } from '../../core/transport'
+import { asRecord } from '../../lib/json-coerce'
+import { isWorkspaceMediaSha256 } from '../../lib/keeper-media'
+import { parseToolBlobMarker } from '../../lib/tool-blob-marker'
 import { prettyFormatPayload } from './chat-blocks'
 import { fetchKeeperToolResultApi } from './keepers-api'
 import type { KeeperToolResultResponse } from './types'
@@ -52,6 +55,24 @@ export function formatByteSize(bytes: number): string {
   if (bytes < 1024) return `${Math.round(bytes)} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
+/** Recognize the whole model marker or the log's normalized envelope.
+ *  This is a display hint only. A digest in a tool response grants no read. */
+export function storedResultLabel(value: unknown): string | undefined {
+  let bytes: unknown
+  if (typeof value === 'string') {
+    bytes = parseToolBlobMarker(value)?.bytes
+  } else {
+    const envelope = asRecord(value)
+    const ref = asRecord(envelope?._blob)
+    if (!envelope || Object.keys(envelope).length !== 1 || !ref || Object.keys(ref).length !== 4
+      || !isWorkspaceMediaSha256(ref.sha256) || typeof ref.preview !== 'string'
+      || typeof ref.mime !== 'string' || !ref.mime || /\s/.test(ref.mime)) return undefined
+    bytes = ref.bytes
+  }
+  return typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0
+    ? '저장 참조 · ' + formatByteSize(bytes) : undefined
 }
 
 export function formatToolResultProgress(state: ToolResultState | undefined): string | null {

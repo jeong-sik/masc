@@ -27,6 +27,7 @@ import {
   fetchToolResultContinuation,
   formatByteSize,
   formatToolResultProgress,
+  storedResultLabel,
   type ToolResultState,
 } from './tool-result-state'
 import type { KeeperOwnership, KeeperToolCallEntry } from './types'
@@ -211,8 +212,11 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
   }, [keeperName, executionId, entry.ts, entry.tool, loadInitialPage, abortActive])
 
   const formattedInput = useMemo(() => timelineRead ? '' : formatEntryPayload(entry.input), [entry.input, timelineRead])
-  const previewOutput = useMemo(() => timelineRead && executionId ? '' : formatEntryPayload(entry.output),
-    [entry.output, executionId, timelineRead])
+  // Only an acknowledged pending or unavailable execution can fall back to
+  // its log in the timeline. Refusals and mismatched originals stay closed.
+  const logPreview = !executionId || resultState?.status === 'pending' || resultState?.status === 'unavailable'
+  const showPreview = !timelineRead || logPreview
+  const previewOutput = useMemo(() => showPreview ? formatEntryPayload(entry.output) : '', [showPreview, entry.output])
   const rawEntryJson = useMemo(() => timelineRead ? '' : JSON.stringify(entry, null, 2), [entry, timelineRead])
 
   const hydratedLoaded = resultState?.status === 'loaded'
@@ -223,8 +227,12 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
   const progressText = formatToolResultProgress(resultState ?? undefined)
   const previewTruncated = isPreviewTruncated(entry)
   const completeOutput = hydratedLoaded ? resultState.eof && !resultState.isBinary : !previewTruncated
+  const reference = useMemo(() => {
+    if (hydratedLoaded) return completeOutput ? storedResultLabel(effectiveOutput) : undefined
+    return showPreview ? storedResultLabel(entry.output) : undefined
+  }, [hydratedLoaded, completeOutput, effectiveOutput, showPreview, entry.output])
   const allowCards = canInspectResult && entry.record_kind === 'tool_call' && outcomeTone === 'ok'
-    && completeOutput && (!executionId || hydratedLoaded)
+    && completeOutput && (hydratedLoaded || (!timelineRead && !executionId))
   const cards = useMemo(() => allowCards ? connectorResult(entry.tool, effectiveOutput) : null,
     [allowCards, entry.tool, effectiveOutput])
   const gallery = allowCards && canAccessAdmin(session) && !resultState?.isError
@@ -251,7 +259,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
   if (timelineRead) {
     if (!canInspectResult || !canAccessAdmin(session) || entry.keeper !== keeperName) return null
     if (cards || gallery) {
-      return html`<${ConnectorOutput} inTimeline=${true} result=${cards} gallery=${gallery}>${rawOutput}<//>`
+      return html`<${ConnectorOutput} inTimeline=${true} result=${cards} gallery=${gallery} originalLabel=${reference}>${rawOutput}<//>`
     }
     const failed = resultState?.status === 'error' || resultState?.status === 'unavailable'
     const pending = resultState?.status === 'pending'
@@ -271,9 +279,12 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
           : html`<button type="button" className="btn-ghost" disabled=${resultState?.loadingMore}
               onClick=${() => void loadMorePages(TOOL_RESULT_MAX_PAGES_PER_BURST)}>${resultState?.loadingMore ? '불러오는 중…' : '이어서 불러오기'}</button>`}
       `}
-      ${effectiveOutput ? html`<details className="connector-original">
-        <summary>${completeOutput ? '결과 원문' : '결과 미리보기'}</summary>${rawOutput}
-      </details>` : !failed && !pending && !loading && html`<span>기록된 출력이 없습니다.</span>`}
+      ${effectiveOutput ? html`
+        <${ConnectorOutput} key=${logPreview ? 'log' : 'result'} inTimeline=${true} result=${null}
+          originalLabel=${reference ?? (logPreview ? '호출 기록 미리보기' : completeOutput ? '결과 원문' : '결과 미리보기')}>
+          ${rawOutput}
+        <//>
+      ` : !failed && !pending && !loading && html`<span>기록된 출력이 없습니다.</span>`}
     </div>`
   }
 
@@ -295,7 +306,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         ${entry.failure_class && html`
           <span className="kp-pill" data-tone="bad">${entry.failure_class}</span>
         `}
-        ${hydratedLoaded && progressText
+        ${!reference && (hydratedLoaded && progressText
           ? html`
               <span className="kp-pill" data-tone=${resultState.eof === false ? 'warn' : 'ok'}>
                 ${progressText}${resultState.isBinary ? ' · 바이너리' : ''}${resultState.eof === false ? ' · 일부 표시' : ' · 전체'}
@@ -305,7 +316,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
               <span className="kp-pill" data-tone=${previewTruncated ? 'warn' : 'default'}>
                 ${formatByteSize(entry.result_bytes)}${previewTruncated ? ' · 잘림' : ''}
               </span>
-            `}
+            `)}
       </div>
 
       ${hasSecondaryMeta && html`
@@ -360,13 +371,13 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
       <section className="kp-inspector-section" aria-label="출력 (Result)">
         <div className="kp-block-subbar">
           <div className="kp-pill-row">
-            <span className="kp-block-sublabel">Output (Result)</span>
-            ${hydratedLoaded
+            <span className="kp-block-sublabel">${reference ?? 'Output (Result)'}</span>
+            ${!reference && (hydratedLoaded
               ? html`<span className="kp-pill" data-tone="ok">원본 결과</span>`
               : executionId
                 ? html`<span className="kp-pill" data-tone="info">미리보기</span>`
-                : null}
-            ${progressText && html`<span className="kp-pill">${progressText}</span>`}
+                : null)}
+            ${progressText && !reference && html`<span className="kp-pill">${progressText}</span>`}
           </div>
           <div className="kp-block-subactions">
             ${effectiveOutput && html`
@@ -421,7 +432,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         `}
 
         ${cards || gallery ? html`
-          <${ConnectorOutput} result=${cards} gallery=${gallery} template=${connectorTemplate(entry.tool)}>${rawOutput}<//>
+          <${ConnectorOutput} result=${cards} gallery=${gallery} template=${connectorTemplate(entry.tool)} originalLabel=${reference}>${rawOutput}<//>
         ` : effectiveOutput
           ? markdown === null ? rawOutput : html`
               <${MarkdownContent} text=${markdown} />

@@ -325,9 +325,6 @@ type try_provider_ctx =
   ; turn_boundary : Keeper_carried_front.turn_start
   ; this_turn_start : int option
   ; first_message : int
-        (* The message number of the history's first message in the list a
-           request is built from: 0 for a whole history, a tail's base. The
-           list only grows at its end during a turn. *)
   ; carried_front_after_refusal : unit -> Keeper_carried_front.seed option
   ; (* Where a front moved after a refusal is kept for the rest of the
        turn. The position is a fact about the history, not about the

@@ -943,7 +943,7 @@ let _every_fact_has_a_row : S.trigger_fact -> unit = function
   | S.Goal_phase_changed _ | S.Goal_criterion_reviewed
   | S.Verification_verdict _
   | S.Addon_output_committed _ | S.Addon_action_completed _ | S.Fusion_finished _ | S.Group_all_idle
-  | S.Patch_stalled | S.Barrier_released | S.Schedule_tick _ ->
+  | S.Patch_stalled _ | S.Barrier_released _ | S.Schedule_tick _ ->
       ()
 
 (* Every fact as a Keeper reads it, from a receipt the runtime wrote: the
@@ -1014,9 +1014,9 @@ let test_every_fact_reads_as_work () =
          [ (FC.Fusion_run_ref, "result-2") ], None, "Fusion finished degraded for task-42." ^ look)
       ; (S.Group_all_idle, "builders", [], None,
          "Every Keeper in group builders is idle." ^ look)
-      ; (S.Patch_stalled, "task-1", task, Some "ana",
+      ; (S.Patch_stalled None, "task-1", task, Some "ana",
          "No progress on Task task-1 by ana." ^ look)
-      ; (S.Barrier_released, "task-1", task @ [ (FC.Task_ref, "task-2") ],
+      ; (S.Barrier_released None, "task-1", task @ [ (FC.Task_ref, "task-2") ],
          Some "ana", "Everything Task task-1 was waiting for has arrived." ^ look)
       ]
   in

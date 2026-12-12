@@ -716,9 +716,9 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject 
       Scheduled_work { occurrence_id = subject; message }
   | Patchbay_signal.Group_all_idle ->
       seen (Printf.sprintf "Every Keeper in group %s is idle" subject)
-  | Patchbay_signal.Patch_stalled ->
+  | Patchbay_signal.Patch_stalled _ ->
       seen (Printf.sprintf "No progress on %s%s" (named_work ~refs ~subject) by)
-  | Patchbay_signal.Barrier_released ->
+  | Patchbay_signal.Barrier_released _ ->
       seen
         (Printf.sprintf "Everything %s was waiting for has arrived"
            (named_work ~refs ~subject))

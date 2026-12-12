@@ -90,8 +90,8 @@ type trigger_fact =
   | Fusion_finished of { result : fusion_result; subject : Patchbay_first_class.payload_ref option }
   | Schedule_tick of { keeper_name : string; message : string }
   | Group_all_idle
-  | Patch_stalled
-  | Barrier_released
+  | Patch_stalled of Patchbay_first_class.payload_ref option
+  | Barrier_released of Patchbay_first_class.payload_ref option
 
 let schedule_tick_of_fact = function
   | Schedule_tick { keeper_name; message } -> Some (keeper_name, message)
@@ -109,8 +109,8 @@ let schedule_tick_of_fact = function
   | Addon_action_completed _
   | Fusion_finished _
   | Group_all_idle
-  | Patch_stalled
-  | Barrier_released ->
+  | Patch_stalled _
+  | Barrier_released _ ->
       None
 
 let trigger_fact_to_string = function
@@ -135,8 +135,8 @@ let trigger_fact_to_string = function
   | Fusion_finished {result=Fusion_degraded;_} -> "fusion_degraded"
   | Schedule_tick _ -> "schedule_tick"
   | Group_all_idle -> "group_all_idle"
-  | Patch_stalled -> "patch_stalled"
-  | Barrier_released -> "barrier_released"
+  | Patch_stalled _ -> "patch_stalled"
+  | Barrier_released _ -> "barrier_released"
 
 let trigger_fact_of_string raw =
   let head, name =
@@ -175,8 +175,8 @@ let trigger_fact_of_string raw =
   | "schedule_tick", None ->
       Some (Schedule_tick { keeper_name = ""; message = "" })
   | "group_all_idle", None -> Some Group_all_idle
-  | "patch_stalled", None -> Some Patch_stalled
-  | "barrier_released", None -> Some Barrier_released
+  | "patch_stalled", None -> Some (Patch_stalled None)
+  | "barrier_released", None -> Some (Barrier_released None)
   | _, (None | Some _) -> None
 
 type visit_recipient = Patchbay_task_input.visit_recipient = Keeper_visit of string | Stall_visit of string
@@ -203,7 +203,7 @@ let is_addon_action_terminal (event : trigger_envelope) =
   | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed
   | Task_submitted | Task_created | Task_transitioned _ | Goal_phase_changed _
   | Goal_criterion_reviewed | Verification_verdict _ | Addon_output_committed _
-  | Fusion_finished _ | Schedule_tick _ | Group_all_idle | Patch_stalled | Barrier_released -> false
+  | Fusion_finished _ | Schedule_tick _ | Group_all_idle | Patch_stalled _ | Barrier_released _ -> false
 
 let is_fusion_terminal (event : trigger_envelope) =
   match event.fact with
@@ -215,7 +215,7 @@ let is_fusion_terminal (event : trigger_envelope) =
   | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed
   | Task_submitted | Task_created | Task_transitioned _ | Goal_phase_changed _
   | Goal_criterion_reviewed | Verification_verdict _ | Addon_output_committed _
-  | Addon_action_completed _ | Schedule_tick _ | Group_all_idle | Patch_stalled | Barrier_released -> false
+  | Addon_action_completed _ | Schedule_tick _ | Group_all_idle | Patch_stalled _ | Barrier_released _ -> false
 
 let is_native_terminal event = is_fusion_terminal event || is_addon_action_terminal event
 
@@ -362,16 +362,16 @@ let out_ports_of_fact = function
   | Fusion_finished {result=Fusion_degraded;_} -> [FC.Out_fusion_degraded]
   | Schedule_tick _ -> [ FC.Out_schedule_tick ]
   | Group_all_idle -> [ FC.Out_group_all_idle ]
-  | Patch_stalled -> [ FC.Out_stalled ]
-  | Barrier_released -> [ FC.Out_utility_fire ]
+  | Patch_stalled _ -> [ FC.Out_stalled ]
+  | Barrier_released _ -> [ FC.Out_utility_fire ]
 
 let is_patch_stalled = function
-  | Patch_stalled -> true
+  | Patch_stalled _ -> true
   | Tool_called _ | Tool_succeeded _ | Tool_failed _
   | Turn_closed | Task_submitted | Task_created | Task_transitioned _
   | Goal_phase_changed _ | Goal_criterion_reviewed
   | Verification_verdict _ | Addon_output_committed _
-  | Addon_action_completed _ | Fusion_finished _ | Schedule_tick _ | Group_all_idle | Barrier_released ->
+  | Addon_action_completed _ | Fusion_finished _ | Schedule_tick _ | Group_all_idle | Barrier_released _ ->
       false
 
 let out_port_matches_fact port fact =
@@ -424,10 +424,10 @@ let heard_fact_class = function
   | Verification_verdict _ ->
       Patchbay_heard_at_laws.FK_Verification_verdict
   | Turn_closed -> Patchbay_heard_at_laws.FK_Turn_closed
-  | Patch_stalled -> Patchbay_heard_at_laws.FK_Patch_stalled
+  | Patch_stalled _ -> Patchbay_heard_at_laws.FK_Patch_stalled
   | Tool_called _ | Tool_succeeded _ | Tool_failed _
   | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _ | Addon_action_completed _
-  | Fusion_finished _ | Schedule_tick _ | Group_all_idle | Barrier_released -> Patchbay_heard_at_laws.FK_Other
+  | Fusion_finished _ | Schedule_tick _ | Group_all_idle | Barrier_released _ -> Patchbay_heard_at_laws.FK_Other
 ;;
 
 let heard_keeper_ref (env : trigger_envelope) =
@@ -440,7 +440,7 @@ let heard_keeper_ref (env : trigger_envelope) =
       | Turn_closed | Task_submitted | Task_created | Task_transitioned _
       | Goal_phase_changed _ | Goal_criterion_reviewed
       | Addon_output_committed _ | Addon_action_completed _ | Fusion_finished _
-      | Schedule_tick _ | Group_all_idle | Patch_stalled | Barrier_released -> None)
+      | Schedule_tick _ | Group_all_idle | Patch_stalled _ | Barrier_released _ -> None)
   | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_keeper _ | FC.Mod_group _
   | FC.Mod_fusion _
   | FC.Mod_addon _ | FC.Mod_tool _
@@ -494,8 +494,8 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Task_submitted | Task_created | Task_transitioned _
       | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
-      | Addon_action_completed _ | Fusion_finished _ | Schedule_tick _ | Group_all_idle | Patch_stalled
-      | Barrier_released ->
+      | Addon_action_completed _ | Fusion_finished _ | Schedule_tick _ | Group_all_idle | Patch_stalled _
+      | Barrier_released _ ->
           false)
   | Filter_tool_name expected -> (
       match env.fact with
@@ -507,7 +507,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Task_transitioned _
       | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _
       | Addon_output_committed _ | Addon_action_completed _ | Fusion_finished _
-      | Schedule_tick _ | Group_all_idle | Patch_stalled | Barrier_released ->
+      | Schedule_tick _ | Group_all_idle | Patch_stalled _ | Barrier_released _ ->
           false)
   | Filter_goal_id expected ->
       List.exists

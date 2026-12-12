@@ -92,7 +92,7 @@ let describe = function
         item.E.cable_id
   | E.Emit_derived_trigger env -> (
       match env.S.fact with
-      | S.Patch_stalled ->
+      | S.Patch_stalled _ ->
           Printf.sprintf "stall from %s" (FC.module_addr_to_string env.S.source)
       | _ -> Alcotest.fail "the engine derived a signal other than a stall")
   | E.Quorum_understaffed _ | E.Trigger_addon_refresh _

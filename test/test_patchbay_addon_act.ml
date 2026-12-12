@@ -2160,7 +2160,7 @@ to="addon:desk/composer.in.act:send"
 |};
             ignore (emit ~config origin);
             let joined_id,joined = action_for "joined-send" (emit ~config event) in
-            check bool "the second source is the actual released barrier" true (joined.fact = S.Barrier_released);
+            check bool "the second source is the actual released barrier" true (S.out_port_matches_fact Patchbay_first_class.Out_utility_fire joined.fact);
             check_received joined_id joined;
             check int "one signed POST for each distinct source" 2 (List.length !observed);
             write (Filename.concat config_root "patches/act-chain.toml") {|[patch]

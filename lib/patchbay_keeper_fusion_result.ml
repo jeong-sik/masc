@@ -49,7 +49,7 @@ let verified_result ~masc_dir (event : S.trigger_envelope) (pointer : FC.payload
       | Group_all_idle | Turn_closed | Task_created | Task_submitted | Task_transitioned _ | Tool_called _
       | Tool_succeeded _ | Tool_failed _ | Verification_verdict _ | Goal_phase_changed _ | Goal_criterion_reviewed
       | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
-      | Patch_stalled | Barrier_released -> related in
+      | Patch_stalled _ | Barrier_released _ -> related in
     if not (direct && String.equal digest pointer.revision_digest) then Error "Fusion result differs from its original terminal"
     else
       let* result = Evidence.read_delivery_result ~masc_dir ~run_id:pointer.id ~expected_digest:digest

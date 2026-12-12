@@ -714,7 +714,11 @@ let add_cache_control_to_last_non_deferred cache_control tools =
       then tool :: visit rest
       else
         (match tool with
-         | `Assoc fields -> `Assoc (("cache_control", cache_control) :: fields) :: rest
+         | `Assoc fields ->
+           (* The final tool uses the configured lifetime, which also
+              determines how the response's writes are accounted for. *)
+           let fields = List.filter (fun (key, _) -> not (String.equal key "cache_control")) fields in
+           `Assoc (("cache_control", cache_control) :: fields) :: rest
          | other -> other :: rest)
   in
   List.rev (visit (List.rev tools))

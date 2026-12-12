@@ -656,6 +656,13 @@ let test_anthropic_retained_context_cache () =
   let marked_tool = `Assoc [ "name", `String "other"; "cache_control", marker ] in
   check "a caller-marked tool keeps the remaining slot" true
     (marks (request ~tools:(marked_tool :: tools) replay) = [ 6, marker ]);
+  let last_marked =
+    `Assoc [ "name", `String "read"; "cache_control", `Assoc [ "type", `String "ephemeral" ] ]
+  in
+  let last = request ~tools:[ last_marked ] replay |> member "tools" |> index 0 in
+  check "the final tool has one lifetime matching the write accounting" true
+    (List.filter_map (fun (key, v) -> if key = "cache_control" then Some v else None)
+       (to_assoc last) = [ marker ]);
   check "disabled caching adds no message markers" true
     (marks (request ~config:{ config with cache_system_prompt = false } replay) = []);
   let count =

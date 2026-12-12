@@ -2556,7 +2556,7 @@ describe('workspaces/work', () => {
     expect(container.textContent).not.toMatch(/\b(approve|reject)\b/)
   })
 
-  it('lists failed schedule dispatches in Inbox with their id and error, following every page', async () => {
+  it('loads all Inbox schedule failures in one request and opens the selected dispatch', async () => {
     const scheduleReads: string[] = []
     const failure = (scheduleId: string, error: string) => ({
       schedule_id: scheduleId,
@@ -2564,12 +2564,11 @@ describe('workspaces/work', () => {
       status: 'scheduled',
       payload_summary: `${scheduleId} summary`,
       payload_target: 'lane:quiz',
+      keeper_reaction_evidence: null,
       last_wake: {
-        schedule_id: scheduleId,
-        schedule_instance_id: `${scheduleId}-instance`,
         attempt_id: `${scheduleId}-attempt`,
         status: 'failed',
-        settlement_kind: 'dispatch_failed',
+        settlement_kind: 'retryable_failure',
         error,
         finished_at_iso: '2026-12-03T08:30:00Z',
       },
@@ -2584,16 +2583,14 @@ describe('workspaces/work', () => {
       if (url.startsWith('/graphql')) return Promise.resolve(gqlPlanning())
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
         scheduleReads.push(url)
-        const secondPage = url.includes('cursor=page-2')
         return Promise.resolve(jsonResponse({
+          schema: 'masc.dashboard.schedule_failures.v1',
           status: 'ok',
           schedule_store_known: true,
-          schedule_store_read_error: null,
-          truncated: !secondPage,
-          next_cursor: secondPage ? null : 'page-2',
-          requests: [secondPage
-            ? failure('operator-quiz-0900', 'lane_act outcome_unknown')
-            : failure('operator-quiz-0830', 'lane_act declaration_missing')],
+          requests: [
+            failure('operator-quiz-0830', 'lane_act declaration_missing'),
+            failure('operator-quiz-0900', 'lane_act outcome_unknown'),
+          ],
         }))
       }
       return Promise.resolve(jsonResponse({}))
@@ -2602,8 +2599,7 @@ describe('workspaces/work', () => {
     render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
 
-    expect(scheduleReads).toHaveLength(2)
-    expect(scheduleReads[1]).toContain('cursor=page-2')
+    expect(scheduleReads).toEqual(['/api/v1/dashboard/scheduled-automation/failures'])
     expect(container.textContent).toContain('operator-quiz-0830')
     expect(container.textContent).toContain('lane_act declaration_missing')
     expect(container.textContent).toContain('operator-quiz-0900')
@@ -2628,18 +2624,19 @@ describe('workspaces/work', () => {
         return jsonResponse({ approval_queue: [], recent_resolved: [] })
       }
       if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/scheduled-automation?active_only=false')) {
+      if (url === '/api/v1/dashboard/scheduled-automation/failures') {
         scheduleReads += 1
         return jsonResponse({
-          status: 'ok', schedule_store_known: true, requests: [{
+          schema: 'masc.dashboard.schedule_failures.v1',
+          status: 'ok', schedule_store_known: true, requests: failedTurn ? [{
             schedule_id: 'scheduled-turn', schedule_instance_id: 'scheduled-instance',
             status: 'succeeded', payload_target: 'keeper:scheduled-keeper',
             last_wake: { attempt_id: 'scheduled-attempt', status: 'succeeded', finished_at: 1200 },
-            keeper_reaction_evidence: failedTurn ? {
+            keeper_reaction_evidence: {
               projection_status: 'matched_turn_finished', turn_finished_disposition: 'failed',
               turn_finished_recorded_at: 1235,
-            } : { projection_status: 'matched_turn_started', turn_started_recorded_at: 1234 },
-          }],
+            },
+          }] : [],
         })
       }
       return jsonResponse({})

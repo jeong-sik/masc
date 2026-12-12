@@ -49,7 +49,7 @@ import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
 import { ok } from '../../lib/result'
-import { decodeScheduleFailures, decodeSchedulesResponse, schedulePagePath } from './schedule-observation'
+import { decodeScheduleFailures, scheduleFailuresPath } from './schedule-observation'
 import { refreshPendingHitl, visibleInboxAsk } from '../../shell/shell-state'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import { readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
@@ -103,7 +103,6 @@ import {
   type GoalItem,
   type InboxEntry,
   type KeeperAskItem,
-  type ScheduleFailureItem,
   toolApprovalTimeout,
   type ToolApprovalWait,
   type WorkspaceViewProps,
@@ -799,7 +798,7 @@ const inboxReads = {
   schedule_failure: {
     key: 'work:inbox:schedule-failures',
     label: '예약 전달 실패',
-    path: schedulePagePath(false, ''),
+    path: scheduleFailuresPath,
     topics: ['schedules', 'schedule_store_changed', 'scheduled_automation_changed', 'scheduled_automation'],
     decode: decodeScheduleFailures,
   },
@@ -845,30 +844,9 @@ function inboxEventTarget(source: InboxSource, payload: Record<string, unknown>)
   }
 }
 
-async function readAllScheduleFailures(signal: AbortSignal) {
-  const failures: ScheduleFailureItem[] = []
-  const cursors = new Set<string>()
-  let cursor: string | null = null
-  do {
-    const path = schedulePagePath(false, '', cursor)
-    const response = await apiGet<unknown>(path, { signal })
-    if (!response.ok) return response
-    failures.push(...decodeScheduleFailures(response.value))
-    const page = decodeSchedulesResponse(response.value)
-    if (page.state === 'unavailable') throw new Error(page.reason)
-    cursor = page.nextCursor
-    if (cursor !== null) {
-      if (cursors.has(cursor)) throw new Error('예약 목록 커서가 반복되어 전체 실패 목록을 확인할 수 없습니다.')
-      cursors.add(cursor)
-    }
-  } while (cursor !== null)
-  return ok(failures)
-}
-
 function refreshInboxSource(source: InboxSource, reason: FetchReason) {
   const read = inboxReads[source]
   return resourceCache.fetch<unknown>(read.key, (signal) => {
-    if (source === 'schedule_failure') return readAllScheduleFailures(signal)
     if (source === 'goal_confirmation') return readAwaitingGoalsRelay(signal)
     if (source === 'tool_approval') return readToolApprovalWaits(signal)
     return source === 'channel_gate'

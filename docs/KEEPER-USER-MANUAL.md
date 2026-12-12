@@ -59,6 +59,7 @@ non-empty `instructions` is rejected at load by `lib/keeper/keeper_types_profile
 
 ```toml
 [keeper]
+name = "reviewer"           # Dashboard edits require the filename without .toml
 group = "platform"          # optional group name
 activation_mode = "autonomous"
 sandbox_profile = "docker"

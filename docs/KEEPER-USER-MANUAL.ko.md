@@ -53,6 +53,7 @@ MASC는 출처가 유효한 이전 모델의 이력을 임시로 복원한 뒤, 
 
 ```toml
 [keeper]
+name = "reviewer"           # 대시보드에서 편집하려면 파일 이름에서 .toml을 뺀 값과 일치해야 합니다
 group = "platform"          # 선택 항목. `groups/platform.toml` 이 있어야 한다
 activation_mode = "autonomous"
 sandbox_profile = "docker"

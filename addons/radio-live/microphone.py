@@ -64,8 +64,13 @@ def presentation(call, value):
     if value["kind"] != PLAY:
         return value["story"], None
     song = next(row for row in call["context"]["songs"] if row["id"] == value["track"])
-    label = f'{song["artist"]}의 {song["title"]}'
-    line = value["story"].replace("{song}", label) + " " + value["listen_for"]
+    credit = f'{song["artist"]}의'
+    before, _, after = value["story"].partition("{song}")
+    # A DJ may already have said “Bon Iver의 {song}”. Complete only
+    # the placeholder, leaving the submitted story and later mentions intact.
+    credited = (" " + before.rstrip()).endswith(" " + credit)
+    label = " " + song["title"] if credited else f'{credit} {song["title"]}'
+    line = before + label + after + " " + value["listen_for"]
     return spoken(line, 370 + 175 + len(label)), song
 
 

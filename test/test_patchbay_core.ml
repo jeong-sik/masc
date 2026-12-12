@@ -2344,6 +2344,60 @@ slots = ["result"]
 ;;
 
 
+let test_scheduled_inbox_keeps_one_routing_decision () =
+  let module E = Patchbay_engine in
+  let get = function Ok value -> value | Error why -> Alcotest.fail why in
+  let schedule_id = "radio.am" and occurrence_id = "show-1" and keeper_name = "dj" in
+  let envelope = Patchbay_producer.envelope
+      (Schedule_due { schedule_id; occurrence_id; keeper_name; message = "Private show notes" }) in
+  let patch = must_parse_patch ~id:"radio" {|[patch]
+name="Radio"
+[[cables]]
+id="other"
+from="schedule:.radio%2Eam.out.tick"
+to="keeper:other.in.inbox"
+wake="now"
+[[cables]]
+id="shared"
+from="schedule:.radio%2Eam.out.all"
+to="keeper:dj.in.inbox"
+wake="carry"
+[[cables]]
+id="prepare"
+from="schedule:.radio%2Eam.out.tick"
+to="keeper:dj.in.inbox"
+wake="at_tick"
+|} in
+  let state, effects = E.step_trigger ~patches:[patch] ~eval_gate:(fun _ -> true)
+      ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None) E.empty_state envelope in
+  let due_for (wake : E.keeper_wake) = match wake.wake with
+    | Wake_now -> Some 5. | Wake_at_tick -> Some 10. | Wake_carry -> None in
+  let select = E.scheduled_inbox ~due_for ~needs_reply:true in
+  Alcotest.(check bool) "another Keeper cannot claim the routed result" true
+    (Result.is_error (select ~keeper_name:"other" effects));
+  Alcotest.(check bool) "a reply needs a destination" true
+    (Result.is_error (select ~keeper_name []));
+  let decision, passive = get (select ~keeper_name effects) in
+  Alcotest.(check int) "no second delivery outside the original schedule" 0 (List.length passive);
+  let saved = E.note_schedule_routed state ~schedule_id ~occurrence_id decision in
+  let encoded = Yojson.Safe.to_string (E.state_to_yojson saved) in
+  Alcotest.(check bool) "no private text in the routing checkpoint" false
+    (String.includes ~affix:"Private show notes" encoded);
+  let restored = get (E.state_of_yojson (Yojson.Safe.from_string encoded)) in
+  Alcotest.(check bool) "the next occurrence will consult the current patch" true
+    (E.schedule_decision restored ~schedule_id ~occurrence_id:"show-2" = None);
+  match E.schedule_decision restored ~schedule_id ~occurrence_id with
+  | Some (E.Wake_scheduled_keeper route) ->
+      Alcotest.(check (float 0.001)) "the Keeper's tick" 10. route.wake_at;
+      Alcotest.(check string) "active cable" "prepare" route.primary_cable.ref_cable_id;
+      Alcotest.(check (list string)) "other cable preserved" ["shared"]
+        (List.map (fun (c:E.cable_ref) -> c.ref_cable_id) route.other_cables);
+      Alcotest.(check bool) "a passive contributor is never active" true (route.active_cables = []);
+      Alcotest.(check bool) "refuse an invented active cable" true
+        (Result.is_error (E.schedule_wake_of_yojson
+            (E.schedule_wake_to_yojson {route with active_cables = [route.primary_cable]})))
+  | Some Tick_only | None -> Alcotest.fail "the committed cable was lost during reload"
+
 let test_fusion_terminal_custody_and_join () =
   let module E = Patchbay_engine in
   let module FC = Patchbay_first_class in
@@ -5517,6 +5571,8 @@ let () =
             `Quick test_engine_carry_repeat_is_quiet;
           Alcotest.test_case "a Join correlates committed business identities across producers"
             `Quick test_join_business_identity;
+          Alcotest.test_case "a scheduled Keeper retains its cables across a retry" `Quick
+            test_scheduled_inbox_keeps_one_routing_decision;
           Alcotest.test_case "Fusion terminal custody waits for instance ACKs and joins its business subject" `Quick
             test_fusion_terminal_custody_and_join;
           Alcotest.test_case "an add-on act's completion joins the Task it answered"

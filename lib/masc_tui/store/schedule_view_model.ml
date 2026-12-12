@@ -154,6 +154,8 @@ let lines ~lang ~tz_offset_sec ~width ~show_history row work =
     @ Option.fold ~none:[] ~some:(fun reason ->
         let label =
           match reason with
+          | "waiting_until" ->
+              say ~ko:"예약 전달 시각 대기" ~en:"Waiting for delivery time"
           | "previous_occurrence_unconsumed" ->
               say ~ko:"이전 회차 처리 대기 기록" ~en:"Recorded hold for prior run"
           | other -> other

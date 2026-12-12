@@ -216,10 +216,28 @@ val goal_inputs_for_event : state -> event_id:string -> Patchbay_goal_input.t li
 (** Private custody for the last Goal checkpoint and live Task and Goal references.
     Never serialize these rows through envelope or wake codecs. *)
 val goal_replay : state -> Patchbay_signal.trigger_envelope -> goal_replay
-val schedule_already_routed : state -> schedule_id:string -> occurrence_id:string -> bool
-val note_schedule_routed : state -> schedule_id:string -> occurrence_id:string -> state
-(** The scheduler can only advance a schedule after accepting its current
-    occurrence. Save its last routing decision alongside any deliveries. *)
+type schedule_wake = {
+  primary_cable : cable_ref;
+  other_cables : cable_ref list;
+  active_cables : cable_ref list;
+  wake_at : float;
+}
+(** Only the routing decision. The schedule owns the occurrence, message,
+    recipient and reply address for as long as it can be retried or cancelled. *)
+val schedule_wake_to_yojson : schedule_wake -> Yojson.Safe.t
+val schedule_wake_of_yojson : Yojson.Safe.t -> (schedule_wake, string) result
+
+type schedule_decision = Tick_only | Wake_scheduled_keeper of schedule_wake
+val scheduled_inbox :
+  due_for:(keeper_wake -> float option) -> keeper_name:string -> needs_reply:bool ->
+  dispatched_effect list -> (schedule_decision * dispatched_effect list, string) result
+(** An active schedule cable selects the original occurrence's inbox.
+    Only passive effects are left for the ordinary Patchbay outbox. *)
+
+val schedule_decision : state -> schedule_id:string -> occurrence_id:string -> schedule_decision option
+val note_schedule_routed : state -> schedule_id:string -> occurrence_id:string -> schedule_decision -> state
+(** Keep the last decision for each schedule. A replay of the same occurrence
+    reuses its original cable even if the operator has since edited the patch. *)
 
 val stage_deliveries :
   ?goal_event:Patchbay_signal.trigger_envelope -> ?recipient_for:(keeper_wake -> evidence_recipient) -> now:float ->

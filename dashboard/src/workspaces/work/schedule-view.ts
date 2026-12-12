@@ -83,6 +83,7 @@ function RunTimeline({ run }: { readonly run: ScheduleRun }) {
 
 function holdLabel(kind: string): string {
   switch (kind) {
+    case 'waiting_until': return '예약 전달 시각 대기'
     case 'previous_occurrence_unconsumed': return '이전 회차 처리 대기'
     default: return kind
   }

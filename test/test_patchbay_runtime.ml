@@ -265,7 +265,7 @@ let test_emit_trigger_wake_modes_and_persistence () =
   in
   let keepers_of ~patch_id ~cable_id =
     let read =
-      Cable_wakes.wakes_of_state ledger ~patch_id ~cable_id ~limit:10
+      Cable_wakes.wakes_of_state ~readable:(fun _ -> true) ledger ~patch_id ~cable_id ~limit:10
     in
     (read.total, List.map (fun (w : Cable_wakes.wake) -> w.keeper_name) read.newest)
   in
@@ -331,20 +331,153 @@ let test_cable_wakes_newest_first () =
   let ids (read : Cable_wakes.wakes) =
     List.map (fun (w : Cable_wakes.wake) -> w.schedule_id) read.newest
   in
-  let all = Cable_wakes.wakes_of_state ledger ~patch_id:"p" ~cable_id:"c" ~limit:10 in
+  let all = Cable_wakes.wakes_of_state ~readable:(fun _ -> true) ledger ~patch_id:"p" ~cable_id:"c" ~limit:10 in
   Alcotest.(check (list string)) "newest first, a tie by id"
     [ "s-last"; "s-first"; "s-tie" ] (ids all);
   Alcotest.(check int) "total" 3 all.total;
   Alcotest.(check bool) "the newest one's status" true
     (List.map (fun (w : Cable_wakes.wake) -> w.status) all.newest
      = Schedule_domain.[ Succeeded; Scheduled; Scheduled ]);
-  let two = Cable_wakes.wakes_of_state ledger ~patch_id:"p" ~cable_id:"c" ~limit:2 in
+  let two = Cable_wakes.wakes_of_state ~readable:(fun _ -> true) ledger ~patch_id:"p" ~cable_id:"c" ~limit:2 in
   Alcotest.(check (list string)) "at most limit" [ "s-last"; "s-first" ] (ids two);
   Alcotest.(check int) "total counts every one" 3 two.total
 
 (* A cable's wake is listed while the Keeper it names still holds it in its
    queue. A succeeded schedule says the wake was handed over, not that a turn
    read it. *)
+let test_scheduled_cable_wakes () =
+  let module R = Masc.Schedule_dispatch_receipt in
+  let actor : Schedule_domain.actor =
+    { id = Patchbay_runtime.wake_requester_id ~patch_id:"p" ~cable_id:"spoof"
+    ; kind = Human_operator; display_name = None }
+  in
+  let payload =
+    `Assoc [ "kind", `String Schedule_supported_kinds.keeper_wake
+           ; "body", `Assoc [ "keeper_name", `String "alpha"; "message", `String "prepare"
+                            ; "delivery", `String "patchbay" ] ]
+  in
+  let request =
+    Schedule_domain.create_request ~schedule_id:"radio.am" ~requested_by:actor
+      ~scheduled_by:actor ~requested_at:100. ~due_at:400. ~payload
+      ~recurrence:(Interval { interval_sec = 100 }) ~source:Operator_request ()
+    |> Result.get_ok
+  in
+  let schedule_id = request.schedule_id and schedule_instance_id = request.schedule_instance_id in
+  let payload_digest = Schedule_domain.payload_digest request.payload in
+  let occurrence due_at =
+    Schedule_occurrence_id.make ~schedule_instance_id ~schedule_id ~due_at ~payload_digest
+    |> Schedule_occurrence_id.to_string
+  in
+  let cable ref_cable_id : Patchbay_engine.cable_ref = { ref_patch_id = "p"; ref_cable_id } in
+  let route due_at primary : Patchbay_engine.schedule_wake =
+    { primary_cable = cable primary; other_cables = [cable "shared"]
+    ; active_cables = [cable "shared"]; wake_at = due_at }
+  in
+  let accepted ?(keeper_name = "alpha") due_at primary : Schedule_domain.wake_record =
+    let post_id = occurrence due_at in
+    let patchbay_route = route due_at primary in
+    let detail =
+      R.dispatch_receipt_to_yojson
+        (Keeper_wake_enqueued
+           { keeper_name; schedule_id; schedule_instance_id; post_id; stimulus_id = Some post_id
+           ; queue = R.keeper_event_queue_label; stimulus = "schedule_due"; urgency = "normal"
+           ; reaction_ledger_status = Some Keeper_wake_reaction_ledger_recorded
+           ; result_delivery_policy = Keeper_wake_result_delivery_none
+           ; occurrence_status = Keeper_wake_awaiting_ack
+           ; activation_outcome = Keeper_wake_activation_signaled
+           ; patchbay_route = Some patchbay_route })
+    in
+    { schedule_id; schedule_instance_id; payload_digest; due_at; started_at = due_at
+    ; finished_at = Some (due_at +. 1.); detail = Some detail; error = None
+    ; attempt_identity = Identified (Schedule_domain.fresh_wake_attempt_id ())
+    ; status = Wake_succeeded; settlement_kind = Some Accepted }
+  in
+  let state : Schedule_store.state =
+    { version = 1; updated_at = 302.; schedules = [request]
+    ; wakes =
+        [ { (accepted 300. "failed") with status = Wake_failed; settlement_kind = Some Retryable_failure }
+        ; accepted 300. "current"; accepted 200. "old"
+        ; accepted ~keeper_name:"beta" 300. "wrong-owner"
+        ; { (accepted 300. "wrong-instance") with schedule_instance_id = "other" }
+        ; { (accepted 300. "wrong-occurrence") with due_at = 200. }
+        ] }
+  in
+  let readable _ = false in
+  let hidden_history = Cable_wakes.wakes_of_state ~readable state ~patch_id:"p" ~cable_id:"current" ~limit:10 in
+  Alcotest.(check int) "private schedules do not contribute to the total" 0 hidden_history.total;
+  let hidden_queue = Queued_wakes.queued_of_state ~readable ~cables:["p", "current"]
+      ~read_queue:(fun _ -> Alcotest.fail "read an inaccessible Keeper queue") state in
+  Alcotest.(check bool) "no inaccessible queue or diagnosis"
+    true (hidden_queue.queued = [] && hidden_queue.unread_queues = []);
+  let history cable_id =
+    let wakes = Cable_wakes.wakes_of_state ~readable:(fun _ -> true) state ~patch_id:"p" ~cable_id ~limit:10 in
+    List.map (fun (row : Cable_wakes.wake) ->
+      Alcotest.(check bool) "accepted wake" true (row.status = Succeeded);
+      row.schedule_id, row.requested_at, row.due_at) wakes.newest
+  in
+  let excluded = ["spoof"; "failed"; "wrong-instance"; "wrong-owner"; "wrong-occurrence"] in
+  let rows = Alcotest.(list (triple string (float 0.001) (float 0.001))) in
+  List.iter (fun id -> Alcotest.check rows id [] (history id)) excluded;
+  List.iter (fun (id, due) -> Alcotest.check rows id [schedule_id, due, due] (history id))
+    ["old", 200.; "current", 300.; "shared", 300.];
+  let queued ?(ledger = state) due_at =
+    let occurrence_id = occurrence due_at in
+    let pending : Keeper_event_queue.stimulus =
+      { post_id = occurrence_id; urgency = Normal; arrived_at = 303.
+      ; payload = Schedule_due
+          { occurrence_id; schedule_instance_id; schedule_id; due_at; payload_digest
+          ; title = None; message = "prepare"; result_delivery = None; patchbay = None } }
+    in
+    let read_queue keeper =
+      Alcotest.(check string) "only the original Keeper" "alpha" keeper;
+      Ok (Keeper_event_queue.enqueue Keeper_event_queue.empty pending)
+    in
+    let cables = List.map (fun id -> "p", id) ("old" :: "current" :: "shared" :: excluded) in
+    let result = Queued_wakes.queued_of_state ~readable:(fun _ -> true) ~cables ~read_queue ledger in
+    List.map (fun (row : Queued_wakes.queued_wake) -> row.cable_id) result.queued
+    |> List.sort String.compare
+  in
+  Alcotest.(check (list string)) "only queued occurrence's cables" ["current"; "shared"] (queued 300.);
+  Alcotest.(check (list string)) "unrouted occurrence of the same instance" [] (queued 400.);
+  let edited = {request with schedule_instance_id = "edited"; prior_instance_ids = [schedule_instance_id]} in
+  Alcotest.(check (list string)) "a content edit retains the previous pending occurrence"
+    ["current"; "shared"] (queued ~ledger:{state with schedules = [edited]} 300.);
+  (* The queue persisted before settlement and there is no time to retry. *)
+  let expired = {request with status = Expired; expires_at = Some 401.} in
+  let pending due_at =
+    Masc.Keeper_schedule_input.for_routed_occurrence
+      ~patchbay_route:(Some (route due_at "current")) ~request
+      ~occurrence_id:(occurrence due_at) ~due_at ~arrived_at:due_at
+    |> Result.get_ok |> snd
+  in
+  let cables = ["p", "current"; "p", "shared"; "p", "spoof"] in
+  let waiting ?(visible = true) ledger queue =
+    let read_queue keeper =
+      if not visible then Alcotest.fail "read a hidden Keeper queue";
+      Alcotest.(check string) "only the recipient" "alpha" keeper;
+      Ok queue
+    in
+    let result = Queued_wakes.queued_of_state ~readable:(fun _ -> visible) ~cables ~read_queue ledger in
+    List.map (fun (row : Queued_wakes.queued_wake) -> row.cable_id) result.queued
+    |> List.sort String.compare
+  in
+  List.iter (fun settlement ->
+    let attempt = { (accepted 400. "spoof") with status = Wake_failed;
+      settlement_kind = Some settlement; detail = None } in
+    let ledger = { state with schedules = [expired]; wakes = [attempt]; updated_at = 402. } in
+    let queue due_at = Keeper_event_queue.enqueue Keeper_event_queue.empty (pending due_at) in
+    let check = Alcotest.(check (list string)) in
+    check "the pending receipt identifies both cables" ["current"; "shared"] (waiting ledger (queue 400.));
+    check "the failed attempt alone is insufficient" [] (waiting ledger Keeper_event_queue.empty);
+    check "the queue must prove this occurrence" [] (waiting ledger (queue 300.));
+    check "hidden after expiry" [] (waiting ~visible:false ledger (queue 400.));
+    check "a cancellation withdraws the wake" []
+      (waiting {ledger with schedules = [{expired with status = Cancelled}]} (queue 400.));
+    let history = Cable_wakes.wakes_of_state ~readable:(fun _ -> true) ledger
+        ~patch_id:"p" ~cable_id:"current" ~limit:10 in
+    Alcotest.(check int) "no successful dispatch was recorded" 0 history.total)
+    [Schedule_domain.Process_interrupted; Retryable_failure]
+
 let test_queued_wakes_follow_the_keeper_queue () =
   let request ?(kind = Schedule_domain.System) ~schedule_id ~requester ~keeper () =
     let actor : Schedule_domain.actor = { id = requester; kind; display_name = None } in
@@ -432,7 +565,7 @@ let test_queued_wakes_follow_the_keeper_queue () =
     | _ -> Error "the queue file does not decode"
   in
   let reading =
-    Queued_wakes.queued_of_state
+    Queued_wakes.queued_of_state ~readable:(fun _ -> true)
       ~cables:[ ("p", "c"); ("p", "c2") ]
       ~read_queue ledger
   in
@@ -858,7 +991,7 @@ let test_wake_and_carry_read_one_event_the_same () =
     (List.map cable_pair (wake_receipt.primary :: wake_receipt.also_via));
   let ledger = Result.get_ok (Schedule_store.read_state_result config) in
   let ids cable =
-    (Cable_wakes.wakes_of_state ledger ~patch_id:"heard" ~cable_id:cable ~limit:10).newest
+    (Cable_wakes.wakes_of_state ~readable:(fun _ -> true) ledger ~patch_id:"heard" ~cable_id:cable ~limit:10).newest
     |> List.map (fun (w : Cable_wakes.wake) -> w.schedule_id)
   in
   let cable_ids = ["c-wake"; "reviewer-direct"] in
@@ -873,7 +1006,7 @@ let test_wake_and_carry_read_one_event_the_same () =
     Alcotest.(check int) "the concrete Keeper queue was readable" 0 (List.length reading.unread_queues);
     List.map (fun (wake : Queued_wakes.queued_wake) -> wake.cable_id, wake.schedule_id) reading.queued
     |> List.sort Stdlib.compare in
-  let live_queue () = match Queued_wakes.read config with
+  let live_queue () = match Queued_wakes.read config ~readable:(fun _ -> true) with
     | Queued_wakes.Reading reading -> pairs reading
     | Ledger_unreadable detail -> Alcotest.fail detail in
   let by_cable = Alcotest.(list (pair string string)) in
@@ -881,7 +1014,7 @@ let test_wake_and_carry_read_one_event_the_same () =
   Alcotest.check by_cable "the actual shared wake is pending in both cable views" contributions (live_queue ());
   let read_queue = Queue.snapshot_result ~base_path in
   let query cables request =
-    Queued_wakes.queued_of_state ~read_queue ~cables:(List.map (fun cable -> "heard", cable) cables)
+    Queued_wakes.queued_of_state ~readable:(fun _ -> true) ~read_queue ~cables:(List.map (fun cable -> "heard", cable) cables)
       {ledger with schedules=[request]} |> pairs in
   Alcotest.check by_cable "a surviving contributor still names the wake after the primary cable is removed"
     ["reviewer-direct", schedule.schedule_id] (query ["reviewer-direct"] schedule);
@@ -890,7 +1023,7 @@ let test_wake_and_carry_read_one_event_the_same () =
   List.iter (fun (request : Schedule_domain.schedule_request) ->
     Alcotest.check by_cable "an unauthorised schedule cannot claim the queued wake" [] (query cable_ids request);
     List.iter (fun cable -> Alcotest.(check int) "its payload cannot attach either cable's history" 0
-      (Cable_wakes.wakes_of_state {ledger with schedules=[request]} ~patch_id:"heard" ~cable_id:cable ~limit:10).total) cable_ids)
+      (Cable_wakes.wakes_of_state ~readable:(fun _ -> true) {ledger with schedules=[request]} ~patch_id:"heard" ~cable_id:cable ~limit:10).total) cable_ids)
     [{schedule with requested_by=false_requester}; {schedule with source=Operator_request}];
   Alcotest.check by_cable "a reused public schedule ID cannot claim an earlier instance's queue item" []
     (query cable_ids {schedule with schedule_instance_id="another-instance"});
@@ -1033,9 +1166,11 @@ let test_every_fact_reads_as_work () =
   in
   let message = "Start the jazz edition." in
   let emit occurrence_id =
-    match Patchbay_runtime.emit_schedule_tick ~config ~now:1_700_000_101.0
+    match Patchbay_runtime.emit_schedule_tick ~config ~pass:Claimed ~now:1_700_000_101.0
+       ~due_at:1_700_000_100.0 ~needs_reply:false
        ~schedule_id:"radio-clock" ~occurrence_id ~keeper_name:"gamma" ~message with
-    | Ok () -> ()
+    | Ok { decision = Patchbay_engine.Tick_only; _ } -> ()
+    | Ok { decision = Wake_scheduled_keeper _; _ } -> Alcotest.fail "a passive tick must not wake a Keeper"
     | Error detail -> Alcotest.fail detail
   in
   emit "before-cabling";
@@ -1050,6 +1185,43 @@ let test_every_fact_reads_as_work () =
      @ [ "- Patchbay schedule occurrence occ-1 is due. " ^ message
        ; "- Patchbay schedule occurrence occ-2 is due. " ^ message ])
     (pending_lines ~config "gamma")
+
+let test_schedule_reply_waits_for_active_cable () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let emit pass =
+    Patchbay_runtime.emit_schedule_tick ~config ~pass ~now:1_700_000_101.0 ~due_at:1_700_000_100.0
+      ~schedule_id:"radio.am" ~occurrence_id:"clock-1" ~keeper_name:"gamma"
+      ~message:"Prepare jazz." ~needs_reply:true in
+  let expect_retry label = Alcotest.(check bool) label true (Result.is_error (emit Claimed)) in
+  expect_retry "without a cable the scheduler retains the request";
+  let connect wake =
+    write_carry_patch ~config_root ~name:"scheduled-reply"
+      [ Printf.sprintf {|[[cables]]
+id = "prepare"
+from = "schedule:.radio%%2Eam.out.tick"
+to = "keeper:gamma.in.inbox"
+wake = "%s"
+when = "any"
+|} wake ]
+  in
+  connect "carry";
+  expect_retry "a carry receipt cannot own a reply";
+  check_lines "a private request is not left in general carry" [] (pending_lines ~config "gamma");
+  connect "at_tick";
+  let deliver pass ~fresh = match emit pass with
+    | Ok { decision = Patchbay_engine.Wake_scheduled_keeper route; newly_routed } ->
+        Alcotest.(check bool) "only a new claim records activity" fresh newly_routed;
+        route
+    | Ok { decision = Tick_only; _ } -> Alcotest.fail "an active inbox is required"
+    | Error detail -> Alcotest.fail detail in
+  ignore (deliver Preview ~fresh:false);
+  connect "carry";
+  expect_retry "a preview never freezes an unclaimed route";
+  connect "now";
+  let original = deliver Claimed ~fresh:true in
+  connect "carry";
+  Alcotest.(check bool) "a claimed route survives rewiring" true (deliver Claimed ~fresh:false = original);
+  Alcotest.(check int) "no derived schedule escapes the original" 0 (schedule_count config)
 
 (* Only a row actually rendered into this turn may be consumed, including
    when two rows name the same event and cable. *)
@@ -3688,6 +3860,8 @@ let () =
             `Quick test_queued_wakes_follow_the_keeper_queue
         ; Alcotest.test_case "a cable's wakes: newest first, at most limit"
             `Quick test_cable_wakes_newest_first
+        ; Alcotest.test_case "cable history and queues follow the original scheduled occurrence"
+            `Quick test_scheduled_cable_wakes
         ; Alcotest.test_case "carry: four receipts ride one turn, no schedule"
             `Quick test_carry_receipts_ride_one_turn
         ; Alcotest.test_case "carry: a rested turn leaves the receipt" `Quick
@@ -3710,6 +3884,8 @@ let () =
             test_a_move_goes_to_the_owner_it_committed
         ; Alcotest.test_case "carry: every event reads as the Work it is about"
             `Quick test_every_fact_reads_as_work
+        ; Alcotest.test_case "scheduled replies wait for a wake and survive rewiring"
+            `Quick test_schedule_reply_waits_for_active_cable
         ; Alcotest.test_case
             "carry: a receipt that does not read back is left out and waits"
             `Quick test_carry_unreadable_receipt_is_left_out

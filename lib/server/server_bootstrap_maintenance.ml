@@ -60,6 +60,10 @@ let log_schedule_dispatch (dispatch : Schedule_runner.dispatch_result) =
 
 let log_schedule_hold_started ({ signal; reason } : Schedule_runner.held) =
   match reason with
+  | Schedule_runner.Waiting_until until ->
+    Log.Server.info
+      "schedule_runner: occurrence=%s schedule_id=%s held until %.3f"
+      (Schedule_occurrence_id.to_string signal.occurrence_id) signal.schedule_id until
   | Schedule_runner.Previous_occurrence_unconsumed ->
     Log.Server.info
       "schedule_runner: occurrence=%s schedule_id=%s held: its target has not \

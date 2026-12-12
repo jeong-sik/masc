@@ -50,6 +50,7 @@ let keeper_wake_receipt ?(stimulus_id = Some "stimulus-1") () =
        ; post_id = "stimulus-1"
        ; queue = R.keeper_event_queue_label
        ; stimulus = "schedule_due"
+       ; patchbay_route = None
        ; stimulus_id
        ; reaction_ledger_status = Some R.Keeper_wake_reaction_ledger_recorded
        ; result_delivery_policy = R.Keeper_wake_result_delivery_none

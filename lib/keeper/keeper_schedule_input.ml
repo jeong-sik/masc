@@ -26,7 +26,8 @@ let body_keeper_wake_urgency payload =
     Ok (Some urgency)
 ;;
 
-let for_occurrence
+let for_routed_occurrence
+      ~(patchbay_route : Patchbay_engine.schedule_wake option)
       ~(request : Schedule_domain.schedule_request)
       ~occurrence_id ~due_at ~arrived_at
   =
@@ -49,17 +50,31 @@ let for_occurrence
     |> Option.value ~default:Schedule_supported_kinds.default_keeper_wake_urgency
     |> keeper_queue_urgency_of_schedule_urgency
   in
-  let* patchbay = match request.source, request.requested_by.kind with
-    | Schedule_domain.System_request, Schedule_domain.System ->
-        let* receipt = Schedule_payload_projection.patchbay_wake_receipt request in
-        (match receipt with
-         | Some r when String.equal request.requested_by.id
-             (Patchbay_runtime.wake_requester_id ~patch_id:r.primary.ref_patch_id
-                ~cable_id:r.primary.ref_cable_id) -> Ok receipt
-         | Some _ -> Error "patchbay wake requester differs from its primary cable"
-         | None -> Ok None)
-    | (Operator_request | Automated_request), _
-    | System_request, (Human_operator | Automated_actor) -> Ok None in
+  let* route = Schedule_payload_projection.body_keeper_wake_route payload in
+  let* patchbay, message = match route, patchbay_route with
+    | Schedule_payload_projection.Patchbay_route, Some selected ->
+        let event = Patchbay_producer.envelope
+            (Schedule_due { schedule_id = request.schedule_id; occurrence_id; keeper_name; message }) in
+        let receipt : Patchbay_engine.wake_receipt =
+          { primary = selected.primary_cable; also_via = selected.other_cables;
+            active_via = selected.active_cables; event } in
+        Ok (Some receipt, Patchbay_runtime.schedule_wake_message ~occurrence_id ~message)
+    | Patchbay_route, None -> Error "Patchbay wake is missing its selected cables"
+    | (Queue_route | Receipt_route _), Some _ -> Error "unexpected scheduled Patchbay route"
+    | (Queue_route | Receipt_route _), None ->
+      let+ receipt = match request.source, request.requested_by.kind with
+        | Schedule_domain.System_request, Schedule_domain.System ->
+            let* receipt = Schedule_payload_projection.patchbay_wake_receipt request in
+            (match receipt with
+             | Some r when String.equal request.requested_by.id
+                 (Patchbay_runtime.wake_requester_id ~patch_id:r.primary.ref_patch_id
+                    ~cable_id:r.primary.ref_cable_id) -> Ok receipt
+             | Some _ -> Error "patchbay wake requester differs from its primary cable"
+             | None -> Ok None)
+        | (Operator_request | Automated_request), _
+        | System_request, (Human_operator | Automated_actor) -> Ok None in
+      receipt, message
+  in
   let wake : Keeper_event_queue.scheduled_wake =
     { patchbay; occurrence_id
     ; schedule_instance_id = request.schedule_instance_id
@@ -73,3 +88,5 @@ let for_occurrence
       { Keeper_event_queue.post_id = occurrence_id; urgency; arrived_at
       ; payload = Keeper_event_queue.Schedule_due wake })
 ;;
+
+let for_occurrence = for_routed_occurrence ~patchbay_route:None

@@ -5,8 +5,12 @@
     Keeper's queue, not when a turn reads it, so a wake can sit in the queue
     under a succeeded schedule. This field lists the wakes of the saved
     patches' cables that are still in the queue of the Keeper they name, at the
-    time of the call. Nothing is stored here: the ledger says which cable asked
-    for a schedule and the Keeper's queue says whether its wake is pending.
+    time of the call. The Keeper's queue determines whether the wake is pending.
+
+    An enqueue may survive an interrupted or retryable dispatch whose
+    schedule expires before another attempt. For that exact occurrence the
+    queue's routing receipt identifies the cables. The wake remains pending
+    without adding a successful dispatch to the cable's history.
 
     A wake stays pending until the turn that took it ends, so a wake a running
     turn is reading is listed too. A patch that is switched off still answers
@@ -49,20 +53,20 @@ type outcome =
       (** The ledger's bytes yield no state. The detail says why. *)
 
 val queued_of_state :
+  readable:(Schedule_domain.schedule_request -> bool) ->
   cables:(string * string) list ->
   read_queue:(string -> (Keeper_event_queue.t, string) result) ->
   Schedule_store.state ->
   reading
 (** [cables] are the [(patch_id, cable_id)] pairs of the saved patches.
     [read_queue] is asked once for each Keeper a candidate schedule names. A
-    schedule is a candidate when the patchbay asked for it on behalf of one of
-    [cables] and it is not cancelled: a cancelled schedule's wake left in a
-    queue is a withdrawn remainder, as the schedule list reads it. A candidate
-    is listed when the queue holds a pending wake of the same schedule
-    instance. A shared wake has one row for each contributing saved cable, with
+    readable schedule can be a candidate through a saved cable or the
+    interrupted or retryable dispatch described above. Cancelled schedules
+    are excluded. A candidate is listed only for a saved cable when the queue
+    still holds the matching wake. A shared wake has one row for each contributing saved cable, with
     the same schedule and arrival time on all of them. *)
 
-val read : Workspace_utils.config -> outcome
+val read : readable:(Schedule_domain.schedule_request -> bool) -> Workspace_utils.config -> outcome
 (** {!queued_of_state} over the saved patch files, the schedule ledger and
     each named Keeper's queue as the server holds them now. *)
 

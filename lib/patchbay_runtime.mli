@@ -123,11 +123,26 @@ val emit_goal_row :
 (** The sequential Goal ledger producer's entrypoint. The last routed row and
     its pending deliveries commit together before its separate cursor is acknowledged. *)
 
+type schedule_pass = Preview | Claimed
+type schedule_tick = {
+  decision : Patchbay_engine.schedule_decision;
+  newly_routed : bool;
+}
+(** [newly_routed] is true only for the claim that saved this occurrence.
+    Previews and retries reuse the decision without recording activity. *)
+
+val schedule_wake_message : occurrence_id:string -> message:string -> string
+(** The occurrence identifier stays visible to the Keeper for replay-safe work. *)
+
 val emit_schedule_tick :
-  config:Workspace.config -> now:float -> schedule_id:string ->
-  occurrence_id:string -> keeper_name:string -> message:string -> (unit, string) result
-(** Route a due occurrence only to its scheduled Keeper's inbox. The routing
-    decision and pending deliveries are saved before offering them to the Keeper. *)
+  config:Workspace.config -> pass:schedule_pass -> now:float -> due_at:float ->
+  schedule_id:string -> occurrence_id:string -> keeper_name:string -> message:string ->
+  needs_reply:bool -> (schedule_tick, string) result
+(** [Preview] reads the current decision without firing a cable. [Claimed]
+    freezes it for this occurrence. An active inbox cable returns its routing
+    evidence to the original scheduler, which owns queue admission, retries,
+    supersession and cancellation. It announces newly recorded cable activity
+    and accepted wakes together after intake. A carry remains a passive note. *)
 
 val on_group_membership_changed : config:Workspace.config -> unit
 (** Reconsider durable group inputs after an authoritative membership change. *)

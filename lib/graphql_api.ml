@@ -12516,7 +12516,9 @@ let patchbay_cable_wakes_field =
       Result.map
         (fun live ->
           Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-              Graphql_patchbay_cable_wakes.read live.workspace_config ~patch_id
+              let readable = Tool_schedule.schedule_readable_by ~config:live.workspace_config
+                  ~caller:(Keeper_access.Caller live.caller) in
+              Graphql_patchbay_cable_wakes.read ~readable live.workspace_config ~patch_id
                 ~cable_id ~limit))
         (authorize_entry ctx ~parent:"Query" ~field:"patchbayCableWakes"))
 
@@ -12590,7 +12592,9 @@ let patchbay_queued_wakes_field =
       Result.map
         (fun live ->
           Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-              Graphql_patchbay_queued_wakes.read live.workspace_config))
+              let readable = Tool_schedule.schedule_readable_by ~config:live.workspace_config
+                  ~caller:(Keeper_access.Caller live.caller) in
+              Graphql_patchbay_queued_wakes.read ~readable live.workspace_config))
         (authorize_entry ctx ~parent:"Query" ~field:"patchbayQueuedWakes"))
 
 let with_lane_cover_generator_for_test ~is_available ~generate f =

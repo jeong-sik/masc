@@ -3,9 +3,9 @@
  *
  * The server asks them (`PatchbayDockNeedsAnswers`) and decides whether the
  * answers are enough. This form shows every question with its default and
- * sends an answer for each one, touched or not: that is what the server takes
- * with the same drop. It checks nothing itself, so what an answer may be is
- * written in one place.
+ * sends an answer for each one, touched or not. The server validates the
+ * answers. A required choice without options has no possible answer, so
+ * the form explains how to proceed and keeps cancellation available.
  */
 
 import { useState, type SyntheticEvent } from 'react'
@@ -79,7 +79,12 @@ interface Kept {
   readonly typed: Typed
 }
 
+function needsOptions(question: DockQuestion): boolean {
+  return question.kind === 'select' && question.required && question.options.length === 0
+}
+
 export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
+  const cannotSubmit = props.busy || props.questions.some(needsOptions)
   // Kept by question id, so an answer stays when the server comes back with
   // more questions than it first asked.
   const [keptById, setKeptById] = useState<ReadonlyMap<string, Kept>>(new Map())
@@ -94,7 +99,7 @@ export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
 
   const handleSubmit = (event: SyntheticEvent) => {
     event.preventDefault()
-    if (props.busy) return
+    if (cannotSubmit) return
     props.onSubmit(
       props.questions.flatMap((question) => {
         const answer = dockAnswerFor(question, typedFor(question))
@@ -128,20 +133,23 @@ export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
           `}
         `
       }
-      case 'select':
+      case 'select': {
+        const empty = needsOptions(question)
         return html`
           <select
             id=${inputId}
             className="pb-select pb-dockq-select"
             data-testid=${`pb-dockq-input-${question.fieldId}`}
             value=${typed.kind === 'text' ? typed.text : ''}
-            disabled=${props.busy}
+            disabled=${props.busy || empty}
+            aria-describedby=${empty ? `${inputId}-empty` : undefined}
             onChange=${(e: SyntheticEvent<HTMLSelectElement>) => type(question, { kind: 'text', text: e.currentTarget.value })}
           >
-            <option value="">고르세요</option>
+            <option value="">${empty ? '선택 가능한 항목 없음' : '고르세요'}</option>
             ${question.options.map((option) => html`<option key=${option.key} value=${option.key}>${option.label}</option>`)}
           </select>
         `
+      }
       case 'number':
         return html`
           <input
@@ -207,6 +215,13 @@ export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
               ${!question.required && html`<span className="pb-dockq-optional"> (선택)</span>`}
             </label>
             ${renderField(question)}
+            ${needsOptions(question) && html`
+              <p id=${`pb-dockq-${question.fieldId}-empty`} className="pb-dockq-note" role="status">
+                ${question.fieldId === 'schedule_id'
+                  ? '선택할 수 있는 예약이 없습니다. 취소한 뒤 예약의 전달 방식이 ‘Patchbay 예약 신호’인지, 조회 권한이 있는지 확인하세요.'
+                  : '필수 항목을 선택할 수 없습니다. 취소한 뒤 연결할 대상을 확인하세요.'}
+              </p>
+            `}
             ${question.kind === 'authority' && html`<p className="pb-dockq-note">${question.detail}</p>`}
             ${wrong && props.rejected !== null && html`
               <p className="pb-dockq-wrong" role="alert">${props.rejected.detail}</p>
@@ -218,7 +233,7 @@ export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
         <p className="pb-dockq-wrong" role="alert" data-testid="pb-dockq-refused">${props.rejected.detail}</p>
       `}
       <div className="pb-dockq-actions">
-        <button type="submit" className="pb-btn pb-btn--sm pb-btn--primary" data-testid="pb-dockq-submit" disabled=${props.busy}>
+        <button type="submit" className="pb-btn pb-btn--sm pb-btn--primary" data-testid="pb-dockq-submit" disabled=${cannotSubmit}>
           ${props.busy ? '놓는 중…' : '놓기'}
         </button>
         <button type="button" className="pb-btn pb-btn--sm pb-btn--quiet" data-testid="pb-dockq-cancel" onClick=${props.onCancel}>

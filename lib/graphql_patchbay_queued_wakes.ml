@@ -40,9 +40,8 @@ let longest_waiting_first (a : queued_wake) (b : queued_wake) =
   | 0 -> String.compare a.schedule_id b.schedule_id
   | order -> order
 
-(* When each pending [Schedule_due] wake of a queue arrived, by its schedule
-   instance. The queue holds at most one pending wake per schedule; if it ever
-   held two of one instance, the earlier arrival is how long it has waited. *)
+(* Keep the occurrence too. Two ticks of one instance can take different
+   cables, and the next tick can supersede an earlier pending wake. *)
 let arrivals_by_instance (queue : Keeper_event_queue.t) =
   List.fold_left
     (fun arrivals (stimulus : Keeper_event_queue.stimulus) ->
@@ -51,13 +50,33 @@ let arrivals_by_instance (queue : Keeper_event_queue.t) =
       | Some (wake : Keeper_event_queue.scheduled_wake) ->
           Instance_map.update
             (wake.Keeper_event_queue.schedule_id, wake.Keeper_event_queue.schedule_instance_id)
-            (function
-              | None -> Some stimulus.Keeper_event_queue.arrived_at
-              | Some earlier ->
-                  Some (Float.min earlier stimulus.Keeper_event_queue.arrived_at))
+            (fun pending -> Some ((stimulus, wake) :: Option.value pending ~default:[]))
             arrivals)
     Instance_map.empty
     (Keeper_event_queue.to_list queue)
+
+let exact_occurrence (stimulus : Keeper_event_queue.stimulus)
+    (wake : Keeper_event_queue.scheduled_wake) =
+  String.equal stimulus.post_id wake.occurrence_id
+  && String.equal wake.occurrence_id
+       (Schedule_occurrence_id.make ~schedule_id:wake.schedule_id
+          ~schedule_instance_id:wake.schedule_instance_id ~due_at:wake.due_at
+          ~payload_digest:wake.payload_digest |> Schedule_occurrence_id.to_string)
+
+let queued_at_for (source : Graphql_patchbay_cable_wakes.contribution) arrivals =
+  List.fold_left
+    (fun earliest ((stimulus : Keeper_event_queue.stimulus),
+                   (wake : Keeper_event_queue.scheduled_wake)) ->
+      let matches =
+        match source with
+        | System_wake -> true
+        | Scheduled_occurrences { ids; _ } ->
+            List.mem wake.occurrence_id ids && exact_occurrence stimulus wake
+      in
+      if matches then
+        Some (Float.min stimulus.arrived_at (Option.value earliest ~default:stimulus.arrived_at))
+      else earliest)
+    None arrivals
 
 (* A cancelled schedule's wake left in a queue is a withdrawn remainder, not
    work the Keeper is yet to read. The schedule list reads it the same way
@@ -72,7 +91,53 @@ let may_be_waiting : Schedule_domain.schedule_status -> bool = function
   | Schedule_domain.Failed
   | Schedule_domain.Expired -> true
 
-let queued_of_state ~cables ~read_queue (state : Schedule_store.state) =
+(* A crash or failed settlement can leave a durable enqueue without a
+   dispatch receipt. Expiry prevents another attempt. The ledger identifies
+   the occurrence and its queued event proves the route, never a success. *)
+let unsettled_at_expiry ~readable state (request : Schedule_domain.schedule_request) =
+  let ( let* ) = Option.bind in
+  if request.status <> Expired then None else
+  let schedule_id = request.schedule_id and schedule_instance_id = request.schedule_instance_id in
+  let* attempt = Schedule_store.last_wake_for_schedule_instance state ~schedule_id ~schedule_instance_id in
+  let payload_digest = Schedule_domain.payload_digest request.payload in
+  let retryable = match attempt.settlement_kind with
+    | Some (Process_interrupted | Retryable_failure) -> true
+    | None | Some (Accepted | Schedule_rejected | Occurrence_rejected | Unsupported_payload
+                  | Cancelled_schedule | Orphaned_attempt) -> false in
+  if attempt.status <> Wake_failed || not retryable
+     || not (Float.equal attempt.due_at request.due_at)
+     || not (String.equal attempt.payload_digest payload_digest)
+  then None else
+  let* kind, body = Schedule_payload_projection.dispatch_view_detailed request |> Result.to_option in
+  let* route = Schedule_payload_projection.body_keeper_wake_route body |> Result.to_option in
+  if kind <> Keeper_wake || route <> Patchbay_route || not (readable request) then None else
+  let field name = Schedule_payload_projection.body_required_string body name |> Result.to_option in
+  let* keeper_name = field "keeper_name" in
+  let* message = field "message" in
+  let occurrence_id = Schedule_occurrence_id.make ~schedule_id ~schedule_instance_id
+      ~due_at:attempt.due_at ~payload_digest |> Schedule_occurrence_id.to_string in
+  let event = Patchbay_producer.envelope
+      (Schedule_due { schedule_id; occurrence_id; keeper_name; message }) in
+  Some (occurrence_id, event)
+
+let add_unsettled_arrivals (occurrence_id, event) arrivals by_cable =
+  List.fold_left
+    (fun acc ((stimulus : Keeper_event_queue.stimulus), (wake : Keeper_event_queue.scheduled_wake)) ->
+      match wake.patchbay with
+      | Some receipt when receipt.event = event
+          && String.equal wake.occurrence_id occurrence_id
+          && exact_occurrence stimulus wake ->
+          List.fold_left (fun times (ref_ : Patchbay_engine.cable_ref) ->
+            let id = Patchbay_runtime.wake_requester_id
+                ~patch_id:ref_.ref_patch_id ~cable_id:ref_.ref_cable_id in
+            String_map.update id (function
+              | None -> Some stimulus.arrived_at
+              | Some time -> Some (Float.min time stimulus.arrived_at)) times)
+            acc (receipt.primary :: receipt.also_via)
+      | Some _ | None -> acc)
+    by_cable arrivals
+
+let queued_of_state ~readable ~cables ~read_queue (state : Schedule_store.state) =
   let cable_by_requester =
     List.fold_left
       (fun by_requester (patch_id, cable_id) ->
@@ -83,16 +148,19 @@ let queued_of_state ~cables ~read_queue (state : Schedule_store.state) =
   in
   let candidates =
     List.filter_map (fun (request : Schedule_domain.schedule_request) ->
-      if not (may_be_waiting request.status) then None else
-      let contributors = Graphql_patchbay_cable_wakes.cable_requester_ids request
-        |> List.filter_map (fun id -> String_map.find_opt id cable_by_requester) in
-      match contributors with
-      | [] -> None
-      | _ :: _ -> Option.map (fun keeper -> request, keeper, contributors)
+      if String_map.is_empty cable_by_requester || not (may_be_waiting request.status) then None else
+      let allowed = lazy (readable request) in
+      let readable _ = Lazy.force allowed in
+      let contributors = Graphql_patchbay_cable_wakes.contributors ~readable state request
+        |> List.filter (fun (id, _) -> String_map.mem id cable_by_requester) in
+      let unsettled = unsettled_at_expiry ~readable state request in
+      match contributors, unsettled with
+      | [], None -> None
+      | (_ :: _, _) | ([], Some _) -> Option.map (fun keeper -> request, keeper, contributors, unsettled)
           (Schedule_payload_projection.wake_keeper_name request)) state.schedules
   in
   let keepers =
-    List.sort_uniq String.compare (List.map (fun (_, keeper, _) -> keeper) candidates)
+    List.sort_uniq String.compare (List.map (fun (_, keeper, _, _) -> keeper) candidates)
   in
   let arrivals_by_keeper, unread_rev =
     List.fold_left
@@ -105,14 +173,29 @@ let queued_of_state ~cables ~read_queue (state : Schedule_store.state) =
       (String_map.empty, []) keepers
   in
   let queued =
-    List.concat_map (fun ((request : Schedule_domain.schedule_request), keeper_name, contributors) ->
-      let arrival = Option.bind (String_map.find_opt keeper_name arrivals_by_keeper)
-          (Instance_map.find_opt (request.schedule_id, request.schedule_instance_id)) in
-      match arrival with
+    List.concat_map (fun ((request : Schedule_domain.schedule_request), keeper_name, contributors, unsettled) ->
+      match String_map.find_opt keeper_name arrivals_by_keeper with
       | None -> []
-      | Some queued_at ->
-          List.map (fun (patch_id, cable_id) ->
-            {patch_id; cable_id; schedule_id=request.schedule_id; keeper_name; queued_at}) contributors)
+      | Some by_instance ->
+          let arrivals instance =
+            Instance_map.find_opt (request.schedule_id, instance) by_instance
+            |> Option.value ~default:[] in
+          let current = arrivals request.schedule_instance_id in
+          let retained = lazy (current @ List.concat_map arrivals request.prior_instance_ids) in
+          let times = List.fold_left (fun acc (id, source) ->
+            let candidates = match source with
+              | Graphql_patchbay_cable_wakes.System_wake -> current
+              | Scheduled_occurrences _ -> Lazy.force retained in
+            match queued_at_for source candidates with
+            | None -> acc
+            | Some time -> String_map.add id time acc) String_map.empty contributors in
+          let times = match unsettled with
+            | None -> times
+            | Some proof -> add_unsettled_arrivals proof current times in
+          String_map.bindings times |> List.filter_map (fun (id, queued_at) ->
+            Option.map (fun (patch_id, cable_id) ->
+              {patch_id; cable_id; schedule_id=request.schedule_id; keeper_name; queued_at})
+              (String_map.find_opt id cable_by_requester)))
       candidates
   in
   { queued = List.sort longest_waiting_first queued
@@ -124,7 +207,7 @@ let config_root_of (config : Workspace_utils.config) =
     .config_root
     .path
 
-let read (config : Workspace_utils.config) =
+let read ~readable (config : Workspace_utils.config) =
   match Schedule_store.read_state_result config with
   | Error err -> Ledger_unreadable (Schedule_store.read_error_to_string err)
   | Ok state ->
@@ -138,7 +221,7 @@ let read (config : Workspace_utils.config) =
           scan.active_patches
       in
       Reading
-        (queued_of_state ~cables
+        (queued_of_state ~readable ~cables
            ~read_queue:
              (Keeper_registry_event_queue.snapshot_result
                 ~base_path:config.base_path)

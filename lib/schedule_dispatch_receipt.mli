@@ -57,6 +57,7 @@ type dispatch_receipt =
       ; post_id : string
       ; queue : string
       ; stimulus : string
+      ; patchbay_route : Patchbay_engine.schedule_wake option
       ; stimulus_id : string option
       ; reaction_ledger_status : keeper_wake_reaction_ledger_status option
       ; result_delivery_policy : keeper_wake_result_delivery_policy

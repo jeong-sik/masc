@@ -64,6 +64,8 @@ let activity state _actor request reqd =
   match Access.current () with
   | Some { caller; state = authz } when Access.is_admin_session caller ->
       let read before =
+        (* Match the timeline's roster: operator and owned personal Keepers.
+           A grant for someone else's shared Keeper does not expand this feed. *)
         let readers = Access.visible_keeper_names ~state:authz caller
           |> List.filter (fun keeper -> Access.can_read_keeper_private ~state:authz caller ~keeper)
           |> List.filter_map (fun name ->

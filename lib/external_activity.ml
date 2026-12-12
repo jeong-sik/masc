@@ -49,7 +49,8 @@ let fields = function
 (* No body, URL, headers, user handle, request id or diagnostic text. *)
 let schema = {|
   CREATE TABLE IF NOT EXISTS activity (
-    id TEXT PRIMARY KEY, scope TEXT NOT NULL, at REAL NOT NULL CHECK(at>0),
+    id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(32)))),
+    event_key TEXT UNIQUE NOT NULL, scope TEXT NOT NULL, at REAL NOT NULL CHECK(at>0),
     service TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL,
     label TEXT, installation TEXT, http INTEGER,
     CHECK (service IN ('slack','discord','telegram','imessage','webhook')),
@@ -64,7 +65,6 @@ let schema = {|
       THEN http IS NULL OR (http BETWEEN 100 AND 599 AND http NOT BETWEEN 200 AND 299)
       ELSE http IS NULL END)
   ) STRICT;
-  CREATE INDEX IF NOT EXISTS by_time ON activity(at DESC, id DESC);
   CREATE INDEX IF NOT EXISTS by_scope ON activity(scope, at DESC, id DESC);
 |}
 
@@ -119,7 +119,7 @@ let with_store ~base_path ~write ~missing f =
 let write_row ~base_path ~owner ~key ~at event =
   let service, kind, state, label, installation, http = fields event in
   let visibility = scope owner in
-  let id = digest [visibility; service; kind; key] in
+  let event_key = digest [visibility; service; kind; key] in
   let valid_scope = match owner, event with
     | Installation, Chat _ -> false
     | Installation, Webhook _ -> true
@@ -129,9 +129,9 @@ let write_row ~base_path ~owner ~key ~at event =
     with_store ~base_path ~write:true ~missing:(Error Unavailable) (fun db ->
       let operation = "record" in
       statement db ~operation
-        {|INSERT INTO activity(id,scope,at,service,kind,state,label,installation,http)
-          VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING|} (fun st ->
-        let* () = bind db st [text id; text visibility; Sqlite3.Data.FLOAT at;
+        {|INSERT INTO activity(event_key,scope,at,service,kind,state,label,installation,http)
+          VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(event_key) DO NOTHING|} (fun st ->
+        let* () = bind db st [text event_key; text visibility; Sqlite3.Data.FLOAT at;
           text service; text kind; text state; optional text label; optional text installation;
           optional (fun n -> Sqlite3.Data.INT (Int64.of_int n)) http] in
         Sql.done_ ~error:storage_failure db st ~operation))
@@ -182,30 +182,71 @@ let cursor db scopes = function
             if not (Scopes.mem (Sqlite3.column_text st 0) scopes) then Error Invalid_cursor
             else Ok (" AND (at,id)<(?,?)", [Sqlite3.column st 1; text id]))
 
+(* Read at most one window per authorized principal, in index order. Empty
+   scopes only cost an index seek, even for a very active private workspace. *)
+type item = { at : float; id : string }
+let newest a b =
+  match Float.compare b.at a.at with
+  | 0 -> String.compare b.id a.id
+  | order -> order
+
+let details db scopes page =
+  let operation = "load visible page" in
+  statement db ~operation
+    "SELECT id,scope,at,service,kind,state,label,installation,http FROM activity WHERE id=?"
+    (fun st ->
+      let rec read acc = function
+        | [] -> Ok (List.rev acc)
+        | item :: tail ->
+            let* () = bind db st [text item.id] in
+            match Sql.step st with
+            | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation rc)
+            | Done -> Error Unavailable
+            | Row ->
+                let* json = row_json scopes st in
+                let rc = Sqlite3.reset st in
+                if Sqlite3.Rc.is_success rc then read (json :: acc) tail
+                else Error (Sql.failure ~error:storage_failure db ~operation rc) in
+      read [] page)
+
+let window db scopes before =
+  let* more, cursor_params = cursor db scopes before in
+  let query = "SELECT id,at FROM activity \
+    WHERE scope=?" ^ more ^ " ORDER BY at DESC,id DESC LIMIT ?" in
+  let operation = "page" in
+  statement db ~operation query (fun st ->
+    let limit = page_size + 1 in
+    let rec collect rows =
+      match Sql.step st with
+      | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation rc)
+      | Done -> Ok (List.rev rows)
+      | Row ->
+          let row = { at = Sqlite3.column_double st 1; id = Sqlite3.column_text st 0 } in
+          collect (row :: rows) in
+    let add key _ previous =
+      let* previous = previous in
+      let* () = bind db st (text key :: cursor_params @ [Sqlite3.Data.INT (Int64.of_int limit)]) in
+      let* rows = collect [] in
+      let rc = Sqlite3.reset st in
+      if not (Sqlite3.Rc.is_success rc) then Error (Sql.failure ~error:storage_failure db ~operation rc)
+      else match rows with
+        | [] -> Ok previous
+        | _ :: _ -> Ok (List.take limit (List.merge newest previous rows)) in
+    let* rows = Scopes.fold add scopes (Ok []) in
+    let page = List.take page_size rows in
+    let next = match List.rev page with
+      | last :: _ when List.length rows > page_size -> Some last.id
+      | [] | _ :: _ -> None in
+    let+ entries = details db scopes page in
+    response entries next)
+
 let page ~base_path ~readers ~before =
   let scopes = List.fold_left (fun m owner -> Scopes.add (scope owner) owner m) Scopes.empty readers in
   let empty = match before with None -> Ok (response [] None) | Some _ -> Error Invalid_cursor in
   if Scopes.is_empty scopes then empty
   else
     with_store ~base_path ~write:false ~missing:empty (fun db ->
-      let* more, cursor_params = cursor db scopes before in
-      let params = Scopes.bindings scopes |> List.map (fun (key, _) -> text key) in
-      let slots = String.concat "," (List.map (fun _ -> "?") params) in
-      (* Keep a fleet read in time order. Sorting each scope's entire history
-         before applying LIMIT grows with the age of the workspace. *)
-      let index = if Scopes.cardinal scopes = 1 then "by_scope" else "by_time" in
-      let query = "SELECT id,scope,at,service,kind,state,label,installation,http FROM activity \
-        INDEXED BY " ^ index ^ " WHERE scope IN (" ^ slots ^ ")" ^ more ^
-        " ORDER BY at DESC,id DESC LIMIT ?" in
-      let operation = "page" in
-      statement db ~operation query (fun st ->
-        let* () = bind db st (params @ cursor_params @ [Sqlite3.Data.INT (Int64.of_int (page_size + 1))]) in
-        let rec collect left last rows =
-          match Sql.step st with
-          | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation rc)
-          | Done -> Ok (response (List.rev rows) None)
-          | Row when left = 0 -> Ok (response (List.rev rows) last)
-          | Row ->
-              let* row = row_json scopes st in
-              collect (left - 1) (Some (Sqlite3.column_text st 0)) (row :: rows) in
-        collect page_size None []))
+      let* () = exec db ~operation:"begin page" "BEGIN" in
+      let* result = window db scopes before in
+      let* () = exec db ~operation:"end page" "COMMIT" in
+      Ok result)

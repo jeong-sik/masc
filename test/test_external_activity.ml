@@ -74,7 +74,35 @@ let continuation () =
   check bool "recheck scope when paging" true
     (A.page ~base_path ~readers:[other] ~before = Error A.Invalid_cursor)
 
+let workspace_cursor () =
+  let same_delivery base_path =
+    A.observe ~base_path ~owner:keeper ~key:"same-provider-id" ~at:1. (chat Message) in
+  let before = in_workspace (fun base_path _ ->
+    same_delivery base_path;
+    let rows = entries (read ~base_path ~readers:[keeper] None) in
+    Some (field "id" (List.hd rows))) in
+  in_workspace @@ fun base_path _ ->
+  same_delivery base_path;
+  check bool "a provider event id can recur in a different workspace" true
+    (A.page ~base_path ~readers:[keeper] ~before = Error A.Invalid_cursor)
+
+let interleaved () =
+  in_workspace @@ fun base_path _ ->
+  for i = 1 to 112 do
+    let owner = if i mod 2 = 0 then keeper else other in
+    A.observe ~base_path ~owner ~key:(string_of_int i) ~at:(float_of_int i) (chat Message)
+  done;
+  let page = read ~base_path ~readers:[keeper;other;Installation] in
+  let first = page None in
+  let remaining = page (next first) in
+  let times = List.map (fun json -> Yojson.Safe.Util.(json |> member "ts" |> to_float))
+      (entries first @ entries remaining) in
+  check (list (float 0.)) "global newest first across scopes"
+    (List.init 112 (fun i -> float_of_int (112 - i))) times
+
 let () =
   run "external activity" [
     "timeline", [test_case "scoped receipts" `Quick reception_and_dispatch;
+                 test_case "workspace cursor" `Quick workspace_cursor;
+                 test_case "overlapping time windows" `Quick interleaved;
                  test_case "private cursor" `Quick continuation]]

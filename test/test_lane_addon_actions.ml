@@ -447,6 +447,36 @@ let test_result_survives_failed_parent_sync () = with_fixture (fun clock fixture
     check int "uncertain durable publication never repeats the action" 1 !(fixture.calls);
     detach clock fixture id)))
 
+let test_poll_during_action_output_publication () = with_fixture (fun clock fixture ->
+  let armed = Atomic.make false and publishing = Atomic.make false in
+  let mutex = Stdlib.Mutex.create () and condition = Condition.create () in
+  let released = ref false in
+  let release () = Stdlib.Mutex.protect mutex (fun () ->
+    released := true;
+    Condition.broadcast condition) in
+  let writer ~store ~instance_id ~seq ~sources output =
+    if Atomic.compare_and_set armed true false then
+      Stdlib.Mutex.protect mutex (fun () ->
+        Atomic.set publishing true;
+        while not !released do Condition.wait condition mutex done);
+    Store.append_observation store ~instance_id ~seq ~sources output in
+  Runtime.For_testing.with_observation_writer writer (fun () ->
+    let id = attach clock fixture ~acting:true in
+    let request_id = "poll-during-evidence" in
+    Fun.protect ~finally:release (fun () ->
+      Atomic.set armed true;
+      ignore (act fixture id request_id (`Int 1) |> unwrap);
+      await clock (fun () -> Atomic.get publishing);
+      let receipt = Runtime.retained_action ~config:fixture.config ~instance_id:id ~request_id
+                    |> unwrap |> Option.get in
+      check bool "the worker still owns the unpublished result" true (receipt.state = Action.Running);
+      check string "a status read cannot commit provisional uncertainty" "running"
+        (text "state" (status fixture id request_id)));
+    let final = await_state clock fixture id request_id "confirmed" in
+    check int "the actual answer survived a concurrent poll" 1 (number "calls" (member "result" final));
+    check int "the action ran once" 1 !(fixture.calls);
+    detach clock fixture id))
+
 let test_observation_publication_keeps_sequence_and_action_uncertainty () =
   List.iter (fun (before,unreadable) -> with_fixture (fun clock fixture ->
     let armed=ref false in
@@ -1179,6 +1209,7 @@ let () = run "Lane action workflow" ["canonical request identity",[
   test_case "first action directory must be durable before dispatch and on retry" `Quick test_first_action_requires_durable_directory;
   test_case "terminal and fallback publication failures keep hot uncertainty without replay" `Quick test_failed_terminal_and_fallback_keep_hot_uncertainty;
   test_case "cold terminal receipt requires file and parent sync and exact identity" `Quick test_cold_receipt_requires_sync_and_same_file_identity;
+  test_case "polling during evidence publication keeps the running action" `Quick test_poll_during_action_output_publication;
   test_case "observation rename failure preserves sequence and unknown action without replay" `Quick test_observation_publication_keeps_sequence_and_action_uncertainty;
   test_case "binding publication commits the held observation without rewriting it" `Quick test_binding_publication_commits_the_held_observation;
   test_case "a worker ending during the commit's binding write stays failed" `Quick test_worker_ending_during_the_commit_stays_failed;

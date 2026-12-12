@@ -743,8 +743,10 @@ val retained_action :
   config:Workspace.config -> instance_id:string -> request_id:string ->
   (Lane_addon_action.receipt option, string) result
 (** The receipt [instance_id] holds for [request_id], [None] when it holds
-    none. Like [Action_status], the read writes the receipt's terminal when no
-    live worker owns the request. Operator-only source: no caller is checked
+    none. A live worker retains ownership through evidence publication,
+    so a poll still reads [Running] while that publication is in progress.
+    Like [Action_status], the read repairs a failed terminal write or settles
+    an orphaned request. Operator-only source: no caller is checked
     here, so the caller must already act with operator authority. *)
 
 val install_action_settled_observer :

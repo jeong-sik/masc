@@ -98,6 +98,7 @@ type written =
   ; line : string
   ; place : place
   ; store_dir : string
+  ; rotated : bool
   }
 
 (* A fact's value, and the newest day file the value saw a row in. A row
@@ -105,6 +106,7 @@ type written =
 type 'a held =
   { value : 'a
   ; newest : place option
+  ; examined_malformed : bool
   }
 
 (* A fact about a store that is kept in memory beside the store's files
@@ -355,15 +357,6 @@ let list_dir_cached ~cache_prefix path ~compute =
            end;
            entries)
 
-let list_subdirs path =
-  if not (Sys.file_exists path) then []
-  else
-    try
-      Sys.readdir path
-      |> Array.to_list
-      |> List.sort (fun a b -> String.compare b a)
-    with Sys_error _ -> []
-
 (** Month directories matching [YYYY-MM] pattern, newest first. *)
 let list_month_dirs base_dir =
   list_dir_cached ~cache_prefix:"m:" base_dir ~compute:(fun raw ->
@@ -545,16 +538,8 @@ let compare_day_file_names = compare_day_files
 
 (* ── Lines from a single file ─────────────────────────── *)
 
-(* Keep the physical-row predicate identical to [String.trim]'s OCaml 5.4
-   whitespace contract: space, form feed, line feed, carriage return, tab. *)
-let trim_whitespace = function
-  | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-  | _ -> false
-;;
-
-let line_is_non_empty line =
-  String.exists (fun character -> not (trim_whitespace character)) line
-;;
+let trim_whitespace = Jsonl_row.whitespace
+let line_is_non_empty = Jsonl_row.has_data
 
 let iter_non_empty_lines path f =
   if Fs_compat.file_exists path then
@@ -1110,11 +1095,15 @@ let see_kept entry =
    saw one in. A clock that went back puts the row in an older file, and what
    the strict reads then answer is not told by the row. *)
 let after_row fact written held =
-  match held.newest with
-  | Some newest when compare_places written.place newest < 0 -> None
-  | Some _ | None ->
+  let older = match held.newest with
+    | Some newest -> compare_places written.place newest < 0
+    | None -> false
+  in
+  if not (Fact_cell_laws.may_follow older written.rotated held.examined_malformed)
+  then None
+  else
     (match fact.step held.value written with
-     | Some value -> Some { value; newest = Some written.place }
+     | Some value -> Some { held with value; newest = Some written.place }
      | None -> None
      | exception ((Out_of_memory | Stack_overflow) as exn) -> raise exn
      | exception exn ->
@@ -1135,11 +1124,12 @@ let settle_kept entry before written =
      fill of that cell can have read the files without the row. *)
   if Atomic.get entry.kept != before.kept_then then forget_kept entry
 
-let written_row ~(dated : Store.dated_path) ~line parsed =
+let written_row ?(rotated = false) ~(dated : Store.dated_path) ~line parsed =
   { row = lazy (recent_entry_of_parsed ~path:dated.path (Lazy.force parsed))
   ; line
   ; place = { month_dir = dated.month_dir; day_file = dated.day_file }
   ; store_dir = dated.base_dir
+  ; rotated
   }
 
 (* The row's text, rendered once: what goes to disk, and what the facts are
@@ -1154,6 +1144,7 @@ type rendered =
 
 let render entry json =
   let line = Yojson.Safe.to_string json in
+  Jsonl_row.require_single line;
   let parsed = lazy (parse_line line) in
   (match Atomic.get entry.kept with
    | [] -> ()
@@ -1238,13 +1229,13 @@ let append_notifying_commit ?ts t json ~on_committed =
    Never wrap an overflowing integer onto an existing segment. *)
 let next_rotation_sequence ~month_path ~day_prefix =
   let highest =
-    list_subdirs month_path
+    Fs_compat.read_dir month_path
     |> List.fold_left (fun highest name ->
       match day_file_parts name with
       | Some (day, Some sequence) when String.equal day day_prefix -> max highest sequence
       | Some (_, Some _) | Some (_, None) | None -> highest) 0
   in
-  if highest = max_int then None else Some (highest + 1)
+  Fact_cell_laws.segment_after max_int highest
 
 (* [append_rotating] lives after the file-count cache below: rotation
    must drop the current file's cache entry, and a fresh file that
@@ -2260,7 +2251,14 @@ let append_rotating_unlocked ~on_committed t ~max_current_file_bytes json =
           Fs_compat.invalidate_cached_writer dated.path;
           Stdlib.Mutex.protect file_count_cache_mu (fun () ->
             Hashtbl.remove file_count_cache dated.path);
-          Sys.rename dated.path (Filename.concat month_path segment);
+          let target = Filename.concat month_path segment in
+          (* An incomplete listing must never allocate an existing identity.
+             A competing creation after the scan must also fail closed. *)
+          (match Fs_compat.rename_noreplace dated.path target with
+           | () -> ()
+           | exception Unix.Unix_error (error, op, _) ->
+             raise (Sys_error (Printf.sprintf "%s(%s, %s): %s"
+               op dated.path target (Unix.error_message error))));
           Some (Appended_after_rotation { segment })
         end
       end
@@ -2270,8 +2268,12 @@ let append_rotating_unlocked ~on_committed t ~max_current_file_bytes json =
       (* Nothing was renamed and nothing was written: the facts stand. *)
       Skipped_rotation_exhausted { sequence_limit = max_int }
     | Some outcome ->
+      let rotated = match outcome with
+        | Appended_after_rotation _ -> true
+        | Appended_to_current | Skipped_rotation_exhausted _ | Skipped_by_append_guard -> false
+      in
       Fs_compat.append_jsonl_rows dated.path rendered.rows;
-      settle_kept entry before (written_row ~dated ~line:rendered.line rendered.parsed);
+      settle_kept entry before (written_row ~rotated ~dated ~line:rendered.line rendered.parsed);
       on_committed ();
       (match run_post_append_pruning_unlocked t ~dated with
        | `Kept_every_file -> ()
@@ -2902,9 +2904,9 @@ let last_row : recent_entry option fact =
         read_recent_using_result t 1 ~decode:(fun ~path line ->
           path, recent_entry_of_line ~path line)
         |> Result.map (function
-          | [] -> { value = None; newest = None }
+          | [] -> { value = None; newest = None; examined_malformed = false }
           | (path, row) :: _ ->
-            { value = Some row; newest = Some (place_of_day_file_path path) }))
+            { value = Some row; newest = Some (place_of_day_file_path path); examined_malformed = false }))
   ; step = (fun _ written -> Some (Some (Lazy.force written.row)))
   }
 
@@ -2927,6 +2929,7 @@ let window ~what ~name ~count ~of_line ~of_written =
         read_recent_using_result t count ~decode:(fun ~path line -> path, of_line ~path line)
         |> Result.map (fun rows ->
           { value = List.map snd rows
+          ; examined_malformed = false
           ; newest =
               (match List.rev rows with
                | [] -> None
@@ -2985,11 +2988,20 @@ let newest_selected ~name ~select : 'a option fact =
   ; name
   ; read =
       (fun t ->
-        find_latest_entry_with_its_file_result t (select ~base_dir:t.base_dir)
+        (* A selection may use the file name even when rejecting a malformed
+           candidate. Rotation changes that input for the next strict read. *)
+        let malformed = ref false in
+        let inspect row =
+          (match row with Malformed_json _ -> malformed := true | Parsed _ -> ());
+          select ~base_dir:t.base_dir row
+        in
+        find_latest_entry_with_its_file_result t inspect
         |> Result.map (function
-          | None -> { value = None; newest = None }
+          | None -> { value = None; newest = None; examined_malformed = !malformed }
           | Some (value, path) ->
-            { value = Some value; newest = Some (place_of_day_file_path path) }))
+            { value = Some value
+            ; newest = Some (place_of_day_file_path path)
+            ; examined_malformed = !malformed }))
   ; step =
       (fun held written ->
         let decoded =
@@ -3093,8 +3105,8 @@ module For_testing = struct
     let place (month_dir, day_file) = { month_dir; day_file } in
     after_row
       fact
-      { row = Lazy.from_val row; line; place = place written; store_dir = base_dir }
-      { value; newest = Option.map place newest }
+      { row = Lazy.from_val row; line; place = place written; store_dir = base_dir; rotated = false }
+      { value; newest = Option.map place newest; examined_malformed = false }
     |> Option.map (fun held ->
       held.value, Option.map (fun place -> place.month_dir, place.day_file) held.newest)
 

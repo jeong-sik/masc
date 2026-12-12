@@ -1,4 +1,12 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+
+
 module Nat =
  struct
  end
@@ -67,3 +75,18 @@ let decision_visible bytes lines payload =
     ((<=) payload
       ((fun n m -> Stdlib.max 0 (n-m)) bytes (Stdlib.Int.succ
         (Stdlib.Int.succ 0))))
+
+(** val one_line : bool -> bool -> bool **)
+
+let one_line has_data has_break =
+  (&&) has_data (negb has_break)
+
+(** val segment_after : int -> int -> int option **)
+
+let segment_after limit highest =
+  if (<=) limit highest then None else Some (Stdlib.Int.succ highest)
+
+(** val may_follow : bool -> bool -> bool -> bool **)
+
+let may_follow older rotated examined_malformed =
+  (&&) (negb older) (negb ((&&) rotated examined_malformed))

@@ -65,6 +65,7 @@ let decision_after row =
     | Not_json _ | Not_an_object -> None)
 
 let appending_decision ~path ~row append =
+  Jsonl_row.require_single row;
   let spelling = absolute path in
   let resolved = File_system_named.resolve cells spelling in
   let cell = resolved.File_system_named.entry in

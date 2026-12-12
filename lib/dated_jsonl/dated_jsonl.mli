@@ -124,7 +124,10 @@ val append : t -> Yojson.Safe.t -> unit
     alike: a [Thread.create] worker appends the audit log through this path,
     and an [Eio.Mutex] there would suspend it through an effect it has no
     handler for, killing the thread before the row lands.
-    Writer failures carry the original evidence in [Fs_compat.Append_io_error]. *)
+    All append variants reject a blank serialization or a literal line
+    break with [Invalid_argument] before writing. Escaped line breaks in
+    JSON strings are ordinary data. Writer failures carry the original
+    evidence in [Fs_compat.Append_io_error]. *)
 
 val append_at : t -> ts:float -> Yojson.Safe.t -> unit
 (** As {!append}, using the UTC day of a timestamp already recorded by the
@@ -174,7 +177,9 @@ val append_rotating :
 
     A single row larger than the cap lands in an empty current file
     anyway (the segment runs oversized once) — rotating an empty file
-    out would spin without ever accepting the row. The size check,
+    out would spin without ever accepting the row. A failed listing or
+    exclusive rename raises [Sys_error] before the append. No existing
+    segment can be replaced. The size check,
     rename, and append share the same internal mutex as {!append};
     retention and byte-budget pruning still run after a successful
     append. [on_committed] runs after the row is written, before pruning,
@@ -399,7 +404,9 @@ val newest_selected
     rows it cannot use. It runs on each row the search visits when the files
     are read, and once on each row appended while the value is kept. What it
     answers for a row must depend on the row alone: an appended row it passes
-    over leaves the kept value as it is.
+    over leaves the kept value as it is. A size rotation invalidates a
+    selection that visited a malformed row, since the path seen by
+    [select] can have changed even when the row was skipped.
 
     Each call makes a fact of its own, with its own kept value in every
     store. Make it once, where the selection is defined, and keep it. [name]

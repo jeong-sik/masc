@@ -1,4 +1,8 @@
 
+val negb : bool -> bool
+
+
+
 module Nat :
  sig
  end
@@ -22,3 +26,9 @@ val window_step : int -> 'a1 list -> 'a1 -> 'a1 list
 val selected_step : 'a1 option -> 'a1 option option -> 'a1 option option
 
 val decision_visible : int -> int -> int -> bool
+
+val one_line : bool -> bool -> bool
+
+val segment_after : int -> int -> int option
+
+val may_follow : bool -> bool -> bool -> bool

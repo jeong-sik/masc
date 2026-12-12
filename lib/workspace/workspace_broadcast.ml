@@ -444,7 +444,7 @@ let reconcile_persisted_mention config message =
   | Mention_pending ->
     (* Only a conversation can carry additional context recipients. *)
     let audience = match message.routing with
-      | Exact_keeper | Resolve_mentions [] -> System_record
+      | Routing_unrecorded | Exact_keeper | Resolve_mentions [] -> System_record
       | Resolve_mentions (_ :: _) -> Fleet_conversation
     in
     Some (deliver_committed_mention ~audience config message)
@@ -655,7 +655,7 @@ let predecessor_blocks ~routing target blocked =
     same_target name target
     && match scope, routing with
        | Alias_resolution, Exact_keeper -> false
-       | Alias_resolution, Resolve_mentions _ | All_routes, _ -> true)
+       | Alias_resolution, (Routing_unrecorded | Resolve_mentions _) | All_routes, _ -> true)
     blocked
 ;;
 
@@ -731,20 +731,6 @@ let reconcile_pending_mentions_unlocked ?before_seq config =
              | Some name ->
                  (name, scope) :: List.filter (fun (other, _) -> not (same_target name other)) blocked_targets
            in
-           let target_is_blocked =
-             Option.fold
-               ~none:false
-               ~some:(fun value -> predecessor_blocks ~routing:outbox_message.routing value blocked_targets)
-               target
-           in
-           if target_is_blocked
-           then
-             ( { report with
-                 pending_rows = report.pending_rows + 1
-               ; deferred = report.deferred + 1
-               }
-             , blocked_targets )
-           else
            let committed_path = message_file config outbox_message in
              let committed =
                match read_committed_message config committed_path with
@@ -774,6 +760,18 @@ let reconcile_pending_mentions_unlocked ?before_seq config =
                      outbox_message.request_id message.request_id;
                    ( { report with corrupt_rows = report.corrupt_rows + 1 }
                    , block All_routes )
+              (* A retry may have bound the committed row while the marker
+                 still lacks a route. Only the committed route decides order. *)
+              | Ok message when message.mention_delivery = Mention_pending
+                  && Option.fold ~none:false
+                       ~some:(fun name -> predecessor_blocks ~routing:message.routing name blocked_targets)
+                       target ->
+                let blocked = match message.routing with
+                  | Routing_unrecorded -> block All_routes
+                  | Resolve_mentions _ | Exact_keeper -> blocked_targets
+                in
+                ( { report with pending_rows = report.pending_rows + 1; deferred = report.deferred + 1 }
+                , blocked )
               | Ok message ->
                 (match reconcile_persisted_mention config message with
                  | None -> report, blocked_targets
@@ -790,7 +788,7 @@ let reconcile_pending_mentions_unlocked ?before_seq config =
                     | Deferred _ | Pending ->
                       let scope = match message.routing with
                         | Resolve_mentions _ when delivery = Deferred Ambiguous_alias -> Alias_resolution
-                        | Resolve_mentions _ | Exact_keeper -> All_routes in
+                        | Routing_unrecorded | Resolve_mentions _ | Exact_keeper -> All_routes in
                       ( { report with deferred = report.deferred + 1 }
                       , block scope )
                     | Rejected _ ->
@@ -987,12 +985,25 @@ let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_deliv
        | Deferred_fleet -> Fanout_not_started) })
 
 let matches_recipient recipient (delivery : broadcast_delivery) =
+  let conflict () =
+    Error (Broadcast_policy_rejected "Broadcast request identity already names a different recipient")
+  in
   match recipient, delivery.mention, delivery.routing with
   | None, _, Resolve_mentions _ -> Ok ()
+  | None, stored, Routing_unrecorded ->
+    (* A producer can quote other addresses in the body. An ordinary
+       retry cannot use that text to rewrite the stored destination. *)
+    (match Board_addressing.workspace_address delivery.content, stored with
+     | (Unaddressed | Explicit_all), None -> Ok ()
+     | Addressed { primary; _ }, Some target when same_target primary target -> Ok ()
+     | (Unaddressed | Explicit_all | Addressed _ | Invalid_address | Unsupported_selector), _ ->
+       conflict ())
+  | Some keeper, Some actual, Routing_unrecorded
+    when Option.is_none delivery.sender_origin
+         && String.equal actual (Registry_keeper_name.to_string keeper) -> Ok ()
   | Some keeper, Some actual, Exact_keeper
     when String.equal actual (Registry_keeper_name.to_string keeper) -> Ok ()
-  | None, _, Exact_keeper | Some _, _, _ ->
-    Error (Broadcast_policy_rejected "Broadcast request identity already names a different recipient")
+  | None, _, Exact_keeper | Some _, _, _ -> conflict ()
 ;;
 
 let find_broadcast_message ~recipient ~request_id config ~from_agent ~content =
@@ -1022,6 +1033,16 @@ let find_broadcast_message ~recipient ~request_id config ~from_agent ~content =
         else
           let delivery = delivery_of_message ~audience message in
           let* () = matches_recipient recipient delivery in
+          let* () =
+            match recipient, message.routing, message.mention_delivery with
+            | Some recipient, Routing_unrecorded, Mention_accepted ->
+              (Atomic.get Workspace_hooks.confirm_workspace_mention_fn)
+                ~base_path:config.base_path ~recipient ~request_id
+              |> Result.map_error (fun detail -> Broadcast_dependency_unavailable detail)
+            | None, _, _ | Some _, (Exact_keeper | Resolve_mentions _), _
+            | Some _, Routing_unrecorded, (Mention_pending | Mention_rejected | Mention_passive) ->
+              Ok ()
+          in
           let mention_delivery = match message.mention_delivery with
             | Mention_passive -> Passive | Mention_pending -> Pending
             | Mention_accepted -> Already_accepted
@@ -1043,9 +1064,9 @@ let find_mention_outbox_message ~request_id config ~from_agent ~content =
       && message_kind_of_string outbox_msg.msg_type = Some Msg_broadcast) then
       Error (Broadcast_policy_rejected "Broadcast request identity already names different content")
     else
-      Ok (Some { (delivery_of_message ~audience outbox_msg) with
+      Ok (Some (outbox_msg, { (delivery_of_message ~audience outbox_msg) with
         mention_delivery = Deferred Workspace_status_unavailable;
-        fanout_state = Fanout_not_started })
+        fanout_state = Fanout_not_started }))
 
 (* Resolve addresses from the original payload exactly once. A producer which
    supplies a typed recipient owns the entire audience even when its payload
@@ -1167,7 +1188,7 @@ let find_broadcast ?recipient ~request_id config ~from_agent ~content =
 
 type broadcast_lookup =
   | Committed_broadcast of message * broadcast_delivery
-  | Deferred_outbox of broadcast_delivery
+  | Deferred_outbox of message * broadcast_delivery
 
 type keeper_recipient =
   { keeper : Registry_keeper_name.t
@@ -1186,7 +1207,7 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
   let* () = match fleet_delivery with
     | Deferred_fleet -> validate_deferred_fleet_content content
     | Immediate_fleet -> Ok () in
-  let lookup () =
+  let read_existing () =
     let* found = find_broadcast_message ~recipient:explicit_mention ~request_id config ~from_agent ~content in
     match found with
     | Some (message, delivery) ->
@@ -1195,20 +1216,66 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
         let* outbox = find_mention_outbox_message ~request_id config ~from_agent ~content in
         (match outbox with
          | None -> Ok None
-         | Some deferred_delivery ->
+         | Some (message, deferred_delivery) ->
              let* () = matches_recipient explicit_mention deferred_delivery in
-             Ok (Some (Deferred_outbox deferred_delivery))) in
-  let replay message delivery =
+             Ok (Some (Deferred_outbox (message, deferred_delivery)))) in
+  (* A stored mention alone does not prove whether it was an alias or an
+     exact Keeper. A matching retry supplies that fact. Reread under the
+     delivery lock before recording it: recovery may have committed or
+     settled the row since the initial read. Never bind on a status query. *)
+  let lookup () =
+    let needs_route = function
+      | Some (Committed_broadcast (m, _) | Deferred_outbox (m, _)) ->
+        m.routing = Routing_unrecorded && m.mention_delivery = Mention_pending
+      | None -> false
+    in
+    let* existing = read_existing () in
+    if Option.is_none explicit_mention || not (needs_route existing) then Ok existing
+    else Cross_context_mutex.with_lock mention_delivery_mutex (fun () ->
+      let* current = read_existing () in
+      let routing = Exact_keeper in
+      let unavailable detail = Broadcast_dependency_unavailable detail in
+      match current with
+      | Some (Committed_broadcast (m, delivery)) when needs_route current ->
+        let* updated = rematerialize_committed_message config {m with routing}
+          |> Result.map_error unavailable in
+        Ok (Some (Committed_broadcast (updated, {delivery with routing})))
+      | Some (Deferred_outbox (m, delivery)) when needs_route current ->
+        let updated = {m with routing} in
+        let* () = write_outbox_marker config updated |> Result.map_error unavailable in
+        Ok (Some (Deferred_outbox (updated, {delivery with routing})))
+      | Some (Committed_broadcast _ | Deferred_outbox _) | None -> Ok current)
+  in
+  let replay (message : Masc_domain.message) delivery =
     (* Each Keeper's transcript projects by the persisted request ID. Replaying
        fills recipients missed by cancellation/restart and deduplicates those
        already written. A passive row proves commit, not completed fanout. *)
-    let run () = match fleet_delivery with
-      | Deferred_fleet -> Ok {delivery with fanout_state=Fanout_not_started}
-      | Immediate_fleet -> Ok {delivery with mention_delivery=deliver_committed_mention ~audience config message;
+    let run (message : Masc_domain.message) delivery =
+      match fleet_delivery, message.routing, message.mention_delivery with
+      | Deferred_fleet, _, _ -> Ok {delivery with fanout_state=Fanout_not_started}
+      | Immediate_fleet, Routing_unrecorded, (Mention_accepted | Mention_rejected) ->
+        (* A terminal receipt predating routing is evidence of the previous
+           outcome, not permission to dispatch again under today's aliases. *)
+        Ok {delivery with fanout_state=Fanout_finished}
+      | Immediate_fleet, Routing_unrecorded, (Mention_passive | Mention_pending)
+      | Immediate_fleet, (Resolve_mentions _ | Exact_keeper), _ ->
+        Ok {delivery with mention_delivery=deliver_committed_mention ~audience config message;
           fanout_state=Fanout_finished} in
     match message.mention with
-    | None -> run ()
+    | None -> run message delivery
     | Some target -> Cross_context_mutex.with_lock mention_delivery_mutex (fun () ->
+        (* A producer may have bound this row since an ordinary retry read
+           it. That retry cannot overwrite the newly established route. *)
+        let* message, delivery =
+          if message.routing <> Routing_unrecorded || message.mention_delivery <> Mention_pending
+          then Ok (message, delivery)
+          else
+            let* current = find_broadcast_message ~recipient:explicit_mention ~request_id
+                config ~from_agent ~content in
+            match current with
+            | Some row -> Ok row
+            | None -> Error (Broadcast_dependency_unavailable "Pending broadcast disappeared")
+        in
         (* A retry of a queued row cannot overtake an earlier pending
            delivery or reconcile its own outbox entry twice. *)
         let blocked = match message.mention_delivery with
@@ -1216,7 +1283,7 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
             deferred_by_predecessor ~before_seq:message.seq config ~routing:message.routing target
           | Mention_passive | Mention_accepted | Mention_rejected -> None in
         match blocked with
-        | None -> run ()
+        | None -> run message delivery
         | Some reason ->
           Ok { delivery with mention_delivery = Deferred reason; fanout_state = Fanout_not_started }) in
   let key = masc_dir config, request_id in
@@ -1225,7 +1292,7 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
   let rec send () =
     let* existing = lookup () in
     match existing with
-    | Some (Deferred_outbox delivery) -> Ok delivery
+    | Some (Deferred_outbox (_, delivery)) -> Ok delivery
     | Some (Committed_broadcast (message, delivery)) ->
         (match fleet_delivery with
          | Deferred_fleet -> Ok {delivery with fanout_state=Fanout_not_started}
@@ -1244,7 +1311,7 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
                 admission. Read again before creating any authoritative row. *)
              let* existing = lookup () in
              match existing with
-             | Some (Deferred_outbox delivery) -> Ok delivery
+             | Some (Deferred_outbox (_, delivery)) -> Ok delivery
              | Some (Committed_broadcast (message, delivery)) ->
                  signal_exact_request operation Row_visible;
                  replay message delivery

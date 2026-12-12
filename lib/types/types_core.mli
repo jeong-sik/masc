@@ -359,8 +359,11 @@ type broadcast_sender_origin =
 (** How to interpret a message's [mention], including on outbox replay.
     [Resolve_mentions] carries any additional addresses for context only.
     [Exact_keeper] names the Keeper selected by the producer. An alias must
-    never redirect its receipt or its transcript row to another Keeper. *)
+    never redirect its receipt or its transcript row to another Keeper.
+    [Routing_unrecorded] denotes a stored row with no routing field. Even
+    a single ordinary address now writes [Resolve_mentions []] explicitly. *)
 type broadcast_routing =
+  | Routing_unrecorded
   | Resolve_mentions of string list
   | Exact_keeper
 
@@ -372,7 +375,7 @@ type message =
   ; msg_type : string [@key "type"] [@default "broadcast"]
   ; content : string
   ; mention : string option [@default None]
-  ; routing : broadcast_routing [@default (Resolve_mentions [])]
+  ; routing : broadcast_routing [@default Routing_unrecorded]
   ; mention_delivery : message_mention_delivery
   ; timestamp : string
   ; trace_context : string option [@default None]

@@ -788,6 +788,7 @@ let broadcast_sender_origin_of_yojson = function
   | _ -> Error "expected broadcast sender origin"
 
 type broadcast_routing =
+  | Routing_unrecorded
   | Resolve_mentions of string list
   | Exact_keeper
 [@@deriving yojson, show]
@@ -800,7 +801,7 @@ type message = {
   msg_type: string; [@key "type"] [@default "broadcast"]
   content: string;
   mention: string option; [@default None]
-  routing: broadcast_routing; [@default (Resolve_mentions [])]
+  routing: broadcast_routing; [@default Routing_unrecorded]
   mention_delivery: message_mention_delivery;
   timestamp: string;
   trace_context: string option; [@default None]

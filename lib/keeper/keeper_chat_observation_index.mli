@@ -15,9 +15,11 @@ val of_messages : Keeper_chat_types.chat_message list -> t
 (** Initial index construction costs [O(N log N)] for [N] rows, with the same
     exclusions as {!append}. *)
 
-val contains_message : message_id:string -> t -> bool
-(** Whether any parsed row has this exact ID, regardless of role, answers or
-    acknowledgement. Uses the retained row positions without traversing rows. *)
+val contains_direct_user :
+  message_id:string -> delivery_key:Keeper_chat_delivery_identity.delivery_key -> t -> bool
+(** Whether this exact accepted user row arrived on the Agent surface.
+    A context copy may share the delivery key. An unrelated row can have
+    the same message ID. Neither establishes a direct intake. *)
 
 val messages : t -> Keeper_chat_types.chat_message list
 (** The full transcript in append order; only explicit whole-history readers

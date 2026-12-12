@@ -283,7 +283,7 @@ let queued_workspace_messages ~base_path ~keeper_name =
       | Keeper_event_queue.Composition_completed _ -> None)
 ;;
 
-let retry_row ?provenance ~id ~role content =
+let retry_row ?provenance ?surface ~id ~role content =
   let fields =
     [ "id", `String id; "role", `String role; "content", `String content
     ; "ts", `Float 1.0; "mentions", `List [ `String "beta" ] ]
@@ -294,7 +294,8 @@ let retry_row ?provenance ~id ~role content =
     | Some provenance ->
       Keeper_chat_delivery_identity.delivery_provenance_fields provenance
   in
-  Yojson.Safe.to_string (`Assoc (fields @ provenance_fields)) ^ "\n"
+  let origin = Option.to_list (Option.map (fun s -> "surface", Surface_ref.to_json s) surface) in
+  Yojson.Safe.to_string (`Assoc (fields @ provenance_fields @ origin)) ^ "\n"
 ;;
 
 let check_indexed_retry ?ack_id ?(running = true) ~rows ~outcome ~pending () =
@@ -347,7 +348,8 @@ let check_indexed_retry ?ack_id ?(running = true) ~rows ~outcome ~pending () =
 ;;
 
 let accepted_retry_row provenance content =
-  retry_row ~provenance:(provenance Keeper_chat_delivery_identity.Accepted_user)
+  retry_row ~surface:Surface_ref.Agent
+    ~provenance:(provenance Keeper_chat_delivery_identity.Accepted_user)
     ~id:"accepted" ~role:"user" content
 ;;
 
@@ -386,6 +388,16 @@ let test_indexed_retry_with_missing_ack () =
 let test_indexed_retry_with_unreadable_row () =
   check_indexed_retry
     ~rows:(fun provenance -> [ accepted_retry_row provenance "" ])
+    ~outcome:(Workspace_broadcast.Deferred Workspace_broadcast.Intake_store_unavailable)
+    ~pending:false ()
+;;
+
+let test_indexed_retry_with_broadcast_copy () =
+  check_indexed_retry
+    ~rows:(fun provenance ->
+      [ retry_row ~surface:Surface_ref.Broadcast
+          ~provenance:(provenance Keeper_chat_delivery_identity.Accepted_user)
+          ~id:"accepted" ~role:"user" "@beta request" ])
     ~outcome:(Workspace_broadcast.Deferred Workspace_broadcast.Intake_store_unavailable)
     ~pending:false ()
 ;;
@@ -720,8 +732,12 @@ let with_broadcast_handler config listeners f =
       ~registered_keepers:(fun () -> List.map (fun name -> name, name) listeners)
   in
   let previous = Workspace_broadcast.For_testing.replace_on_broadcast_mention handler in
+  let previous_confirm = Atomic.exchange Workspace_hooks.confirm_workspace_mention_fn
+      Broadcast_wakeup.confirm_workspace_mention in
   Fun.protect
-    ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention previous)
+    ~finally:(fun () ->
+      Atomic.set Workspace_hooks.confirm_workspace_mention_fn previous_confirm;
+      Workspace_broadcast.set_on_broadcast_mention previous)
     f
 ;;
 
@@ -899,6 +915,7 @@ let test_retry_respects_known_predecessor () =
   let previous = For_testing.replace_on_broadcast_mention (fun delivery ->
     match delivery.routing, !unavailable with
     | Resolve_mentions _, Some reason -> Deferred reason
+    | Routing_unrecorded, _ -> fail "a new request is missing its addressing mode"
     | Resolve_mentions _, None | Exact_keeper, _ ->
       accepted := delivery.request_id :: !accepted;
       Accepted) in
@@ -977,6 +994,13 @@ let test_producer_address_ignores_body () =
      |> List.map (fun (m : Scope.pending_message) -> m.content))
 ;;
 
+let expect_recipient_conflict = function
+  | Error (Workspace_broadcast.Broadcast_policy_rejected _) -> ()
+  | Error ((Broadcast_dependency_unavailable _ | Broadcast_not_persisted _) as error) ->
+    fail (Workspace.broadcast_error_to_string error)
+  | Ok _ -> fail "a request id changed recipient or addressing mode"
+;;
+
 let test_exact_keeper_recovery_does_not_follow_an_alias () =
   with_workspace @@ fun config ->
   configure_mention_targets config "alpha" [ "review" ];
@@ -989,16 +1013,11 @@ let test_exact_keeper_recovery_does_not_follow_an_alias () =
   and ordinary request_id =
     Workspace_broadcast.broadcast_once ~request_id config ~from_agent ~content
   in
-  let expect_conflict = function
-    | Error (Workspace_broadcast.Broadcast_policy_rejected _) -> ()
-    | Error error -> fail (Workspace.broadcast_error_to_string error)
-    | Ok _ -> fail "a request id changed recipient or addressing mode"
-  in
   let request_id = "wmsg-" ^ String.make 32 'c' in
   let initial = interrupt_workspace_commit (fun () -> exact request_id |> committed) in
   check bool "outbox owns the interrupted delivery" true
     (initial.mention_delivery = Workspace_broadcast.Deferred Workspace_broadcast.Workspace_status_unavailable);
-  expect_conflict (ordinary request_id);
+  expect_recipient_conflict (ordinary request_id);
   (match Workspace_broadcast.reconcile_pending_mentions config with
    | Error detail -> fail detail
    | Ok report -> check int "one recovered exact target" 1 report.accepted);
@@ -1007,7 +1026,7 @@ let test_exact_keeper_recovery_does_not_follow_an_alias () =
   in
   check (list int) "recovery keeps the producer's identity" [ 1; 0 ]
     (List.map (rows request_id) [ "alpha"; "beta" ]);
-  expect_conflict (ordinary request_id);
+  expect_recipient_conflict (ordinary request_id);
   let lookup recipient =
     Workspace_broadcast.find_broadcast ~recipient ~request_id config ~from_agent ~content
   in
@@ -1015,12 +1034,187 @@ let test_exact_keeper_recovery_does_not_follow_an_alias () =
    | Ok (Some receipt) -> check int "receipt keeps the original sequence" initial.seq receipt.seq
    | Ok None -> fail "the recovered receipt is missing"
    | Error error -> fail (Workspace.broadcast_error_to_string error));
-  expect_conflict (lookup (Keeper_id.Keeper_name.of_string "beta" |> Result.get_ok));
+  expect_recipient_conflict (lookup (Keeper_id.Keeper_name.of_string "beta" |> Result.get_ok));
   let ordinary_id = "wmsg-" ^ String.make 32 'd' in
   let _ = ordinary ordinary_id |> committed in
-  expect_conflict (exact ordinary_id);
+  expect_recipient_conflict (exact ordinary_id);
   check (list int) "a text mention still goes to the alias owner" [ 0; 1 ]
     (List.map (rows ordinary_id) [ "alpha"; "beta" ])
+;;
+
+(* Write a row that has an authoritative mention and receipt, but predates
+   the routing field. Do not use the current message encoder for this input. *)
+let seed_unrecorded_route config ~request_id ~from_agent ~content ~state =
+  let seq = Workspace_state.next_seq config in
+  let path =
+    match state with
+    | Masc_domain.Mention_pending ->
+      Filename.concat
+        (Filename.concat (Workspace_utils.masc_dir config) Workspace_broadcast.mention_outbox_dirname)
+        (request_id ^ ".json")
+    | Mention_passive | Mention_accepted | Mention_rejected ->
+      Filename.concat (Workspace_utils.messages_dir config)
+        (Printf.sprintf "%09d_%s_%s%s" seq (Workspace_utils.safe_filename from_agent)
+           request_id Workspace_utils.committed_message_suffix)
+  in
+  Workspace_utils.write_json config path
+    (`Assoc
+       [ "request_id", `String request_id; "seq", `Int seq; "from", `String from_agent
+       ; "type", `String "broadcast"; "mention", `String "alpha"; "content", `String content
+       ; "mention_delivery", Masc_domain.message_mention_delivery_to_yojson state
+       ; "timestamp", `String (Masc_domain.now_iso ())
+       ]);
+  seq
+;;
+
+let seed_intake config ~keeper_name ~surface ~request_id ~content =
+  let request = Keeper_chat_delivery_identity.Request_id.of_string request_id |> Result.get_ok in
+  match Keeper_chat_store.append_user_message_once
+          ~base_dir:config.Workspace.base_path ~keeper_name ~surface ~content
+          ~external_message_id:request_id
+          ~delivery_key:(Keeper_chat_delivery_identity.Workspace_message request) () with
+  | Ok (Appended _) -> ()
+  | Ok (Already_present _) -> fail "duplicate intake fixture"
+  | Error detail -> fail detail
+;;
+
+let test_unrecorded_terminal_receipt () =
+  with_workspace @@ fun config ->
+  configure_mention_targets config "alpha" [ "review" ];
+  configure_mention_targets config "beta" [ "alpha" ];
+  with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
+  let from_agent = "external-agent" and content = "artifact comment: @alpha" in
+  let recipient = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
+  List.iter (fun (digit, state, expected) ->
+    let request_id = "wmsg-" ^ String.make 32 digit in
+    let seq = seed_unrecorded_route config ~request_id ~from_agent ~content ~state in
+    let accepted = state = Masc_domain.Mention_accepted in
+    if accepted then seed_intake config ~keeper_name:"alpha" ~surface:Surface_ref.Agent
+        ~request_id ~content;
+    let lookup recipient =
+      Workspace_broadcast.find_broadcast ~recipient ~request_id config ~from_agent ~content
+    in
+    (match lookup recipient with
+     | Ok (Some receipt) ->
+       check bool "stored result is readable" true (receipt.mention_delivery = expected);
+       check bool "unrecorded is distinct from ordinary" true
+         (receipt.routing = Masc_domain.Routing_unrecorded)
+     | Ok None -> fail "missing receipt"
+     | Error e -> fail (Workspace.broadcast_error_to_string e));
+    expect_recipient_conflict (lookup (Keeper_id.Keeper_name.of_string "beta" |> Result.get_ok));
+    let retry = Workspace_broadcast.broadcast_once_to_keeper ~request_id ~recipient config
+        ~from_agent ~content |> committed in
+    check int "same committed request" seq retry.seq;
+    check bool "retry keeps the historical verdict" true (retry.mention_delivery = expected);
+    check bool "no change to the stored route" true
+      (retry.routing = Masc_domain.Routing_unrecorded);
+    List.iter (fun keeper_name ->
+      let base_path = config.Workspace.base_path in
+      check int "a completed receipt never becomes a new delivery"
+        (if accepted && String.equal keeper_name "alpha" then 1 else 0)
+        (count_delivery_rows ~base_path ~keeper_name ~request_id);
+      check int "no new queue entry" 0 (List.length (queued_workspace_messages ~base_path ~keeper_name)))
+      [ "alpha"; "beta" ])
+    [ 'a', Masc_domain.Mention_accepted, Workspace_broadcast.Already_accepted
+    ; 'b', Masc_domain.Mention_rejected, Workspace_broadcast.Rejected Workspace_broadcast.Invalid_request
+    ]
+;;
+
+let test_unconfirmed_terminal_receipt () =
+  with_workspace @@ fun config ->
+  with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
+  let from_agent = "external-agent" and content = "artifact comment: @alpha" in
+  let recipient = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
+  let expect_unconfirmed = function
+    | Error (Workspace_broadcast.Broadcast_dependency_unavailable _) -> ()
+    | Error ((Broadcast_policy_rejected _ | Broadcast_not_persisted _) as e) ->
+      fail (Workspace.broadcast_error_to_string e)
+    | Ok _ -> fail "a different Keeper's direct receipt was credited to alpha"
+  in
+  List.iter (fun (digit, copy) ->
+    let request_id = "wmsg-" ^ String.make 32 digit in
+    ignore (seed_unrecorded_route config ~request_id ~from_agent ~content
+              ~state:Masc_domain.Mention_accepted);
+    seed_intake config ~keeper_name:"beta" ~surface:Surface_ref.Agent ~request_id ~content;
+    if copy then seed_intake config ~keeper_name:"alpha" ~surface:Surface_ref.Broadcast
+        ~request_id ~content;
+    expect_unconfirmed (Workspace_broadcast.find_broadcast ~recipient ~request_id config ~from_agent ~content);
+    expect_unconfirmed (Workspace_broadcast.broadcast_once_to_keeper ~recipient ~request_id config
+                          ~from_agent ~content);
+    let base_path = config.Workspace.base_path in
+    check int "unverified terminal receipt never triggers a new intake" (if copy then 1 else 0)
+      (count_delivery_rows ~base_path ~keeper_name:"alpha" ~request_id);
+    check int "the copy does not wake alpha" 0
+      (List.length (queued_workspace_messages ~base_path ~keeper_name:"alpha")))
+    [ 'c', false; 'd', true ]
+;;
+
+let test_unrecorded_pending_recipient ~alias_owner ~recover_first () =
+  with_workspace @@ fun config ->
+  configure_mention_targets config "alpha" [ "review" ];
+  if alias_owner then configure_mention_targets config "beta" [ "alpha" ];
+  with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
+  let request_id = "wmsg-" ^ String.make 32 'e' in
+  let from_agent = "external-agent" and content = "artifact comment: @beta @@all" in
+  let seq = seed_unrecorded_route config ~request_id ~from_agent ~content
+      ~state:Masc_domain.Mention_pending in
+  let retry name =
+    let recipient = Keeper_id.Keeper_name.of_string name |> Result.get_ok in
+    Workspace_broadcast.broadcast_once_to_keeper ~recipient ~request_id config ~from_agent ~content
+  in
+  let reconcile () =
+    match Workspace_broadcast.reconcile_pending_mentions config with
+    | Ok report -> report
+    | Error detail -> fail detail
+  in
+  let ordinary () = Workspace_broadcast.broadcast_once ~request_id config ~from_agent ~content in
+  expect_recipient_conflict (ordinary ());
+  if recover_first then (
+    check int "recovery cannot guess the route" 1 (reconcile ()).deferred;
+    expect_recipient_conflict (ordinary ()));
+  expect_recipient_conflict (retry "beta");
+  let receipt = retry "alpha" |> committed in
+  check int "retry preserves the pending sequence" seq receipt.seq;
+  expect_recipient_conflict (ordinary ());
+  if not recover_first then
+    check int "outbox remembers the selected recipient" 1 (reconcile ()).accepted;
+  let rows keeper_name =
+    count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name ~request_id
+  in
+  check (list int) "only the original Keeper receives a row" [ 1; 0 ]
+    (List.map rows [ "alpha"; "beta" ])
+;;
+
+let test_pending_route_orders_exact_retries () =
+  with_workspace @@ fun config ->
+  configure_mention_targets config "alpha" [ "review" ];
+  configure_mention_targets config "beta" [ "alpha" ];
+  configure_mention_targets config "gamma" [ "alpha" ];
+  with_broadcast_handler config [ "alpha"; "beta"; "gamma" ] @@ fun () ->
+  let earlier = broadcast config "@alpha ambiguous alias" in
+  let open Workspace_broadcast in
+  check bool "the first address has two owners" true
+    (earlier.mention_delivery = Deferred Ambiguous_alias);
+  let from_agent = "external-agent" and content = "artifact comment: @alpha" in
+  let first = "wmsg-" ^ String.make 32 '1' and second = "wmsg-" ^ String.make 32 '2' in
+  ignore (seed_unrecorded_route config ~request_id:first ~from_agent ~content
+            ~state:Masc_domain.Mention_pending);
+  let recipient = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
+  let exact request_id = broadcast_once_to_keeper ~recipient ~request_id config ~from_agent ~content
+      |> committed in
+  check bool "a pending address could be an exact predecessor" true
+    ((exact second).mention_delivery = Deferred Predecessor_pending);
+  let ordinary = broadcast_once ~request_id:first config ~from_agent ~content |> committed in
+  check bool "ordinary retry cannot bind a pending route" true
+    (ordinary.routing = Masc_domain.Routing_unrecorded);
+  check bool "a matching exact retry can pass the ambiguous alias" true
+    ((exact first).mention_delivery = Accepted);
+  let report = reconcile_pending_mentions config |> Result.get_ok in
+  check int "the second exact request can now recover" 1 report.accepted;
+  check int "the address with two owners still waits" 1 report.deferred;
+  let rows = Keeper_chat_store.load_all ~base_dir:config.Workspace.base_path ~keeper_name:"alpha" in
+  check (list string) "the two exact requests were accepted in order" [ first; second ]
+    (List.filter_map (fun (m : Keeper_chat_store.chat_message) -> m.external_message_id) rows)
 ;;
 
 let speaker_of_row ~base_path ~keeper_name ~request_id =
@@ -1509,6 +1703,8 @@ let () =
             test_indexed_retry_with_missing_ack
         ; test_case "indexed retry defers an unreadable accepted row" `Quick
             test_indexed_retry_with_unreadable_row
+        ; test_case "indexed retry cannot wake from a context copy" `Quick
+            test_indexed_retry_with_broadcast_copy
         ; test_case "indexed retry queues stopped Keeper without waking" `Quick
             test_indexed_retry_for_stopped_keeper
         ] )
@@ -1552,6 +1748,18 @@ let () =
             test_producer_address_ignores_body
         ; test_case "producer identity survives outbox recovery and request retries" `Quick
             test_exact_keeper_recovery_does_not_follow_an_alias
+        ; test_case "existing receipt survives a retry without redispatch" `Quick
+            test_unrecorded_terminal_receipt
+        ; test_case "accepted status needs a direct intake, even when a copy exists" `Quick
+            test_unconfirmed_terminal_receipt
+        ; test_case "producer retries before pending outbox recovery" `Quick
+            (test_unrecorded_pending_recipient ~alias_owner:true ~recover_first:false)
+        ; test_case "producer retries after ambiguous outbox recovery" `Quick
+            (test_unrecorded_pending_recipient ~alias_owner:true ~recover_first:true)
+        ; test_case "a Keeper need not answer to its name for a producer retry" `Quick
+            (test_unrecorded_pending_recipient ~alias_owner:false ~recover_first:true)
+        ; test_case "a pending route preserves exact recipient order after an alias conflict" `Quick
+            test_pending_route_orders_exact_retries
         ; test_case "deferred Keeper identity matches ordinary projection" `Quick
             test_deferred_keeper_identity_matches_ordinary_projection
         ; test_case "a Keeper's broadcast is Keeper speech" `Quick

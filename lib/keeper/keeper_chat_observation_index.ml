@@ -3,16 +3,19 @@ open Keeper_chat_types
 module String_map = Map.Make (String)
 module String_set = Set.Make (String)
 module Position_map = Map.Make (Int)
-module Delivery_set = Set.Make (struct
+module Delivery_order = struct
   type t = Keeper_chat_delivery_identity.delivery_key
   let compare = Keeper_chat_delivery_identity.delivery_key_compare
-end)
+end
+module Delivery_set = Set.Make (Delivery_order)
+module Delivery_map = Map.Make (Delivery_order)
 
 type t =
   { next_position : int
   ; messages_rev : chat_message list
   ; first_positions : int String_map.t
   ; users : chat_message Position_map.t
+  ; direct_users : string Delivery_map.t
   ; answered_turns : String_set.t
   ; answered_deliveries : Delivery_set.t
   ; fleet_rev : chat_message list
@@ -20,7 +23,7 @@ type t =
 
 let empty =
   { next_position = 0; messages_rev = []; first_positions = String_map.empty
-  ; users = Position_map.empty; answered_turns = String_set.empty
+  ; users = Position_map.empty; direct_users = Delivery_map.empty; answered_turns = String_set.empty
   ; answered_deliveries = Delivery_set.empty; fleet_rev = [] }
 ;;
 
@@ -78,6 +81,13 @@ let add index (message : chat_message) =
   match message.role with
   | Role.User ->
     { index with users = Position_map.add position message index.users
+    ; direct_users =
+        (match message.delivery_provenance with
+         | Some { delivery_key; transcript_slot }
+           when Option.equal Surface_ref.equal message.surface (Some Surface_ref.Agent)
+                && Keeper_chat_delivery_identity.transcript_slot_equal transcript_slot Accepted_user ->
+           Delivery_map.add delivery_key message.id index.direct_users
+         | Some _ | None -> index.direct_users)
     ; fleet_rev =
         if is_fleet_candidate message then message :: index.fleet_rev else index.fleet_rev }
   | Role.Assistant ->
@@ -98,7 +108,10 @@ let add index (message : chat_message) =
 
 let append = List.fold_left add
 let of_messages messages = append empty messages
-let contains_message ~message_id index = String_map.mem message_id index.first_positions
+let contains_direct_user ~message_id ~delivery_key index =
+  Option.equal String.equal (Some message_id) (Delivery_map.find_opt delivery_key index.direct_users)
+;;
+
 let messages index = List.rev index.messages_rev
 let fleet_candidates_rev index = index.fleet_rev
 

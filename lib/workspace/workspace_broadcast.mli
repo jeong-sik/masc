@@ -174,7 +174,9 @@ val find_broadcast : ?recipient:Keeper_id.Keeper_name.t ->
   from_agent:string -> content:string -> (broadcast_delivery option, broadcast_error) result
 (** Read the authoritative committed row without publishing. Pass [recipient]
     for an exact Keeper delivery. A different name or addressing mode is a
-    conflict, even with identical text. A missing row returns [Ok None]. *)
+    conflict, even with identical text. An acceptance with no recorded mode
+    requires evidence of direct intake at the named Keeper. A missing row
+    returns [Ok None]. Reading a receipt never rewrites it or triggers delivery. *)
 
 val validate_deferred_fleet_content : string -> (unit,broadcast_error) result
 (** Only unaddressed text can enter the deferred host's recipient journal.
@@ -206,7 +208,8 @@ val broadcast_once_to_keeper :
   (broadcast_delivery, broadcast_error) result
 (** Producer-targeted fleet conversation broadcast to one explicit Keeper.
     Neither mention aliases nor addresses inside the body can change the
-    recipient. Retry and recovery use the same exact Keeper name.
+    recipient. A retry of an unrecorded route keeps a terminal receipt or
+    binds the pending row to this same Keeper before dispatch.
     Preserves exact [request_id] idempotency, outbox durability and ordering. *)
 
 val broadcast_to_keepers :

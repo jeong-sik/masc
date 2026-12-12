@@ -196,6 +196,10 @@ module For_testing : sig
   val broadcast_mention_wakeup_action :
     string option -> [ `Suppress_no_target | `Wake_keeper of string ]
 
+  val confirm_workspace_mention :
+    base_path:string -> recipient:Keeper_id.Keeper_name.t -> request_id:string ->
+    (unit, string) result
+
   val deliver_broadcast_mention :
     config:Workspace.config ->
     base_path:string ->

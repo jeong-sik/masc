@@ -209,20 +209,38 @@ let resolve_broadcast_mention_target ~config ?(lookup_alias = alias_lookup confi
 
 (* The artifact producer already selected a Keeper. A different Keeper can
    answer to that name as an alias, but cannot own the artifact receipt. *)
-let resolve_primary_recipient ~config ~routing target =
+let resolve_selected_keeper config keeper =
+  let name = Keeper_id.Keeper_name.to_string keeper in
+  match Keeper_meta_store.read_effective_meta_presence config name with
+  | Error detail | Ok (Meta_not_current detail) -> unavailable_recipient detail
+  | Ok Meta_absent -> Ok None
+  | Ok (Meta_present meta) ->
+    if String.equal name meta.name then Ok (Some (name, meta))
+    else unavailable_recipient "Keeper metadata does not match the selected recipient"
+;;
+
+let resolve_primary_recipient ~config ~sender_origin ~routing target =
+  let address () = resolve_broadcast_mention_target ~config target in
   match routing with
-  | Masc_domain.Resolve_mentions _ -> resolve_broadcast_mention_target ~config target
+  | Masc_domain.Resolve_mentions _ -> address ()
   | Exact_keeper ->
     (match Keeper_id.Keeper_name.of_string target with
      | Error _ -> Ok None
-     | Ok keeper ->
-       let name = Keeper_id.Keeper_name.to_string keeper in
-       match Keeper_meta_store.read_effective_meta_presence config name with
-       | Error detail | Ok (Meta_not_current detail) -> unavailable_recipient detail
-       | Ok Meta_absent -> Ok None
-       | Ok (Meta_present meta) ->
-         if String.equal name meta.name then Ok (Some (name, meta))
-         else unavailable_recipient "Keeper metadata does not match the selected recipient")
+     | Ok keeper -> resolve_selected_keeper config keeper)
+  | Routing_unrecorded ->
+    (* Only an ordinary address has a sender origin or a non-Keeper spelling.
+       Otherwise recovery can proceed when both interpretations agree. *)
+    (match sender_origin, Keeper_id.Keeper_name.of_string target with
+     | Some _, _ | None, Error _ -> address ()
+     | None, Ok keeper ->
+       let open Result.Syntax in
+       let* selected = resolve_selected_keeper config keeper in
+       let* resolved = address () in
+       match selected, resolved with
+       | None, None -> Ok None
+       | Some (name, _), Some (owner, _) when String.equal name owner -> Ok selected
+       | Some _, _ | None, Some _ ->
+         unavailable_recipient "The address and selected Keeper differ. A matching retry is required")
 ;;
 
 (* Producers with authority record how they observed the sender. Rows
@@ -249,6 +267,21 @@ let workspace_message_speaker ~is_registered_keeper ~from_agent ~sender_origin
     | Some _ | None -> external_author
 ;;
 
+(* Older projections can occupy the same accepted-user slot as a direct
+   request. Check its surface and provenance before acknowledging or waking. *)
+let confirm_workspace_mention ~base_path ~recipient ~request_id =
+  let open Result.Syntax in
+  let keeper_name = Keeper_id.Keeper_name.to_string recipient in
+  let* request_id = Keeper_chat_delivery_identity.Request_id.of_string request_id in
+  let delivery_key = Keeper_chat_delivery_identity.Workspace_message request_id in
+  let* row = Keeper_chat_store.accepted_user_row_id ~base_dir:base_path ~keeper_name ~delivery_key in
+  match row with
+  | Some message_id when Keeper_chat_observation_index.contains_direct_user ~message_id ~delivery_key
+      (Keeper_chat_store.load_observation ~base_dir:base_path ~keeper_name) ->
+    Ok ()
+  | Some _ | None -> Error "Direct intake at the named Keeper could not be confirmed"
+;;
+
 let deliver_broadcast_mention
       ~config
       ~base_path
@@ -265,7 +298,8 @@ let deliver_broadcast_mention
       |> Result.map (fun request_id ->
         Keeper_chat_delivery_identity.Workspace_message request_id)
     in
-    (match resolve_primary_recipient ~config ~routing:delivery.routing requested_target with
+    (match resolve_primary_recipient ~config ~sender_origin:delivery.sender_origin
+             ~routing:delivery.routing requested_target with
      | Error (reason, message) ->
        Log.Keeper.error
          "broadcast mention target metadata is unavailable; delivery deferred keeper=%s request_id=%s seq=%d: %s"
@@ -405,11 +439,11 @@ let deliver_broadcast_mention
              let index =
                Keeper_chat_store.load_observation ~base_dir:base_path ~keeper_name:target
              in
-             if not
-                  (Keeper_chat_observation_index.contains_message ~message_id:row_id index)
+             if not (Keeper_chat_observation_index.contains_direct_user
+                       ~message_id:row_id ~delivery_key index)
              then (
                Log.Keeper.error
-                 "broadcast mention accepted row could not be reloaded keeper=%s request_id=%s row_id=%s"
+                 "broadcast mention direct intake unconfirmed keeper=%s request_id=%s row_id=%s"
                  target delivery.request_id row_id;
                Workspace_broadcast.Deferred Workspace_broadcast.Intake_store_unavailable)
              else (
@@ -571,8 +605,8 @@ let project_workspace_message_to_fleet ~config ~registered_keepers
   match delivery.audience, delivery.mention, delivery.routing with
   | Workspace_broadcast.System_record, _, _
   | Fleet_conversation, _, Masc_domain.Exact_keeper
-  | Fleet_conversation, Some _, Resolve_mentions [] -> ()
-  | Fleet_conversation, None, Resolve_mentions [] ->
+  | Fleet_conversation, Some _, (Routing_unrecorded | Resolve_mentions []) -> ()
+  | Fleet_conversation, None, (Routing_unrecorded | Resolve_mentions []) ->
     project (fun _ -> Some (Keeper_chat_store.Passive_context, []))
   | Fleet_conversation, Some _, Resolve_mentions names ->
     let targets = context_recipients ~config ~request_id:delivery.request_id names in
@@ -623,6 +657,7 @@ module Projection_for_testing = struct
   let board_sse_event_params = board_sse_event_params
   let publish_board_sse_event = publish_board_sse_event
   let broadcast_mention_wakeup_action = broadcast_mention_wakeup_action
+  let confirm_workspace_mention = confirm_workspace_mention
   let deliver_broadcast_mention = deliver_broadcast_mention
   let project_workspace_message_to_fleet = project_workspace_message_to_fleet
   let deliver_workspace_message = deliver_workspace_message
@@ -1967,6 +2002,7 @@ let start_keeper_loops_owned
       delivery
   in
   register_lane_fleet_backend ();
+  Atomic.set Workspace_hooks.confirm_workspace_mention_fn confirm_workspace_mention;
   Workspace_broadcast.set_on_broadcast_mention broadcast_mention_handler;
   install_workspace_message_mutation_invalidation ~state ~sw ~mono_clock
     ~invalidate_full_health_snapshot

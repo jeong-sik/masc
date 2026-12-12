@@ -2,14 +2,15 @@
 
 The existing **Manual probe artifacts** workflow (`linux-x64-probe.yml`) accepts
 `target=linux-x64` (or `macos-arm64`) and `capture_patchbay_http=true`. Dispatch it
-on the exact branch/commit being evaluated; this runtime target uses the workflow
-ref, not `candidate_sha`. This option adds no scheduled or pull-request workflow.
+on the branch containing the commit under evaluation. The runtime target builds
+the workflow ref and ignores `candidate_sha`. This option adds no scheduled or
+pull-request workflow.
 
 The workflow builds the production server and Dashboard from that ref and runs
 `scripts/patchbay-installed-acceptance.py`. It creates two independent private
 HOME/XDG directories, installation prefixes and workspaces. Each installation
-uses `install_server_and_dashboard`, the normal local install transaction; the
-browser reads the bundle beside the installed `masc`, without a dev server.
+uses `install_server_and_dashboard`, the normal local install transaction.
+The browser reads the bundle beside the installed `masc`.
 The driver verifies the native build commit, clean embedded source identity,
 Dashboard build identity and committed harness bytes before the journey.
 
@@ -17,14 +18,27 @@ Each run logs in as that fresh workspace's local operator through the normal HTT
 route. Playwright selects IT Studio from the shipped presets, previews eight
 cables, applies/saves the disabled patch, reads the real GraphQL projection,
 reloads and reopens it, and compares all eight source/target pairs with the
-server template. Independent GraphQL readbacks use native Chromium `fetch` from
-the authenticated same-origin page. Playwright APIRequestContext does not share
-Chromium's handling of Secure session cookies on HTTP IP loopback; the refusal
-phase therefore also navigates to the actual Dashboard before its fresh query. After a clean server shutdown, the driver writes a version-2
-engine-state probe and four retired source-family patches, then starts the same
-installation again. GraphQL must report the v2 hard cut and individually reject
-Schedule, Connector, Candle and Artifacts, while retaining the valid saved patch.
-The original v2 file bytes must remain unchanged after shutdown.
+server template. After it records the reopened patch, Playwright switches to a
+320×784 viewport. It opens Presets, Walkthrough, Filter, Modules and Add. Each
+panel must fit inside the viewport without horizontal scrolling. End must reach
+the last enabled menu action. Filter is a dialog, so Tab must reach its first
+button. The focused button must be visible at its centre, and Escape must
+return focus to the trigger.
+
+Readbacks use Chromium `fetch` from the authenticated Dashboard page in both
+phases. This keeps Secure session cookie handling consistent on HTTP loopback.
+After a clean shutdown, the driver writes a version-2 engine state and five
+disabled patch files, then restarts that installation.
+
+- The saved IT Studio patch must retain its eight cables.
+- The `schedule:probe.out.tick` cable must load with its direct Keeper inbox
+  destination. The patch stays disabled. This checks the stored address only.
+  It does not exercise a running schedule.
+- `schedule:probe.out.failed`, Connector, Candle and Artifacts must each produce
+  an `invalid_schema` refusal at the source jack. Schedule has a tick producer
+  and no failed output.
+- GraphQL must report the version-2 state as malformed, and the file must
+  remain byte-for-byte unchanged after shutdown.
 
 `a12-installed-<target>-<commit>-attempt-<n>` contains only `evidence/`:
 

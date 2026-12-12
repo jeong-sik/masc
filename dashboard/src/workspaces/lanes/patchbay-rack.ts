@@ -307,6 +307,12 @@ function preventRepeatedSubmit(event: ReactKeyboardEvent<HTMLFormElement>): void
   if (event.repeat && isSubmitEnter(event)) event.preventDefault()
 }
 
+type NewPatchForm = { readonly suggestion: string; readonly slug: string }
+
+function hasNewPatchInput(form: NewPatchForm | null): boolean {
+  return form !== null && form.slug !== form.suggestion
+}
+
 // A group belongs to the workspace. Closing the patch editor may hide its
 // form, but only a cancel, a matching save or lost authority clears the input.
 type GroupForm = {
@@ -804,8 +810,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
   const [aiStatusNote, setAiStatusNote] = useState<string | null>(null)
 
-  const [suggestedSlug, setSuggestedSlug] = useState<string | null>(null)
-  const creatingPatch = suggestedSlug !== null
+  const [newPatchForm, setNewPatchForm] = useState<NewPatchForm | null>(null)
+  const creatingPatch = newPatchForm !== null
   // The form owns the fields the user has typed. Untouched fields and wiring
   // still come from the latest copy of this particular patch.
   const [renaming, setRenaming] = useState<{
@@ -816,7 +822,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const renameBase = renaming !== null && draft?.id === renaming.initial.id ? draft : renaming?.initial
   const renameName = renaming?.name ?? renameBase?.name ?? ''
   const renameDescription = renaming?.description ?? renameBase?.description ?? ''
-  const [newPatchSlug, setNewPatchSlug] = useState('')
   const [showToml, setShowToml] = useState(false)
   // 'shelf' is the editing surface. 'stage' draws the same patch on the
   // stages the server laid out.
@@ -837,7 +842,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // form's own submit or cancel should decide what happens to typed input.
   const formInput = useRef<HTMLInputElement>(null)
   const hasFormInput = (renaming !== null && (renameName !== renameBase?.name || renameDescription !== renameBase?.description))
-    || (creatingPatch && newPatchSlug !== suggestedSlug)
+    || hasNewPatchInput(newPatchForm)
     || (props.isAdmin && newGroup !== null && hasGroupInput(newGroup))
   useEffect(() => {
     if (!props.isAdmin) setGroupForm(null)
@@ -935,7 +940,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setArmedOutJack(null)
     setHoveredInJack(null)
     setPointer(null)
-    setSuggestedSlug(null)
+    // The server can withdraw a preview while the user is naming a different patch.
+    setNewPatchForm((form) => hasNewPatchInput(form) ? form : null)
     setGroupForm(hideGroupForm)
     setPendingMove(null)
     setRenaming(null)
@@ -1172,7 +1178,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       } else if (renaming !== null) {
         setRenaming(null)
       } else if (creatingPatch) {
-        setSuggestedSlug(null)
+        setNewPatchForm(null)
       } else if (creatingGroup) {
         setGroupForm(null)
       } else if (activePresetId !== null) {
@@ -2210,14 +2216,15 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setIsNewPatch(true)
     setDirty(true)
     setConfirmDelete(false)
-    setNewPatchSlug('')
+    setNewPatchForm(null)
     setOpError(null)
     clearBar2Modes()
   }
 
   const handleCreatePatch = (event: SyntheticEvent) => {
     event.preventDefault()
-    const slug = newPatchSlug.trim().toLowerCase()
+    if (newPatchForm === null) return
+    const slug = newPatchForm.slug.trim().toLowerCase()
     if (!validatePatchSlug(slug)) {
       setOpError('패치 ID는 영소문자·숫자·하이픈만 가능합니다')
       return
@@ -2228,7 +2235,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }
     const patch = createEmptyPatch(slug, slug)
     if (askBeforeReplacing({ kind: 'new', patch })) {
-      setSuggestedSlug(null)
+      setNewPatchForm(null)
       return
     }
     startNewPatch(patch)
@@ -2664,7 +2671,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setSelectedCableId(null)
     setSelectedInsertId(null)
     setPinnedFlowId(null)
-    setSuggestedSlug(null)
+    setNewPatchForm(null)
     setGroupForm(hideGroupForm)
     setArmedOutJack(jack)
     setHoveredInJack(null)
@@ -4285,7 +4292,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         </form>
       `
     }
-    if (creatingPatch) {
+    if (newPatchForm !== null) {
       return html`
         <form className="pb-bar2 pb-bar2--active" onKeyDown=${preventRepeatedSubmit} onSubmit=${handleCreatePatch}>
           <span className="pb-bar-label">새 패치</span>
@@ -4295,12 +4302,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
             ref=${formInput}
             data-testid="patchbay-new-patch-input"
             aria-label="패치 ID"
-            value=${newPatchSlug}
+            value=${newPatchForm.slug}
             placeholder="build-loop"
-            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewPatchSlug(e.currentTarget.value)}
+            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewPatchForm({ ...newPatchForm, slug: e.currentTarget.value })}
           />
           <button type="submit" className="pb-btn pb-btn--primary">만들기</button>
-          <button type="button" className="pb-btn" onClick=${() => setSuggestedSlug(null)}>취소</button>
+          <button type="button" className="pb-btn" onClick=${() => setNewPatchForm(null)}>취소</button>
         </form>
       `
     }
@@ -4813,8 +4820,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         if (keepFormBeforeMove()) return
         clearBar2Modes()
         const suggested = nextUniqueSlug('patch', takenPatchIds)
-        setSuggestedSlug(suggested)
-        setNewPatchSlug(suggested)
+        setNewPatchForm({ suggestion: suggested, slug: suggested })
       }}
     >
       + 새 패치

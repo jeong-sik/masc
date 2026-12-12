@@ -38,10 +38,11 @@ let set base_path name path readers writers =
 let list base_path =
   let* folders = Storage.list ~base_path |> Result.map_error Storage.error_message in
   let describe (grant : Storage.grant) =
-    Name.to_string grant.keeper ^ "=" ^ Storage.access_name grant.access
+    Printf.sprintf "%s (%s)=%s" (Name.to_string grant.keeper)
+      (Keeper_id.Uid.to_string grant.uid) (Storage.access_name grant.access)
   in
   List.iter (fun (folder : Storage.folder) ->
-    Printf.printf "%s\t%S\t%s\n" folder.name folder.path
+    Printf.printf "%s\t%s\t%s\n" folder.name (Yojson.Safe.to_string (`String folder.path))
       (String.concat ", " (List.map describe folder.grants))) folders;
   Ok ()
 ;;
@@ -65,7 +66,7 @@ let cmd ~base_path =
   Cmd.group (Cmd.info "storage" ~doc:"Share host folders with selected Keepers without mounting them in sandboxes.")
     [ subcommand "set" "Register a folder or replace its path and all Keeper permissions."
         Term.(const set $ base_path $ name $ path $ readers $ writers)
-    ; subcommand "list" "Print registered folders and their Keeper permissions on the host."
+    ; subcommand "list" "Print registered folders and stored Keeper names, IDs and permissions."
         Term.(const list $ base_path)
     ; subcommand "remove" "Revoke a registration and leave the directory and its files in place."
         Term.(const remove $ base_path $ name)

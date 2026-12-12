@@ -41,6 +41,8 @@ let test_grants ~base_path ~root ~path =
   check "starts empty" true (visible a = []);
   check "no registration from reading" false (Sys.file_exists (Filename.concat root "storage"));
   ok (set [a; b]);
+  Alcotest.(check (list string)) "preserve the local folder path" [Unix.realpath path]
+    (List.map (fun (folder : Storage.folder) -> folder.path) (ok (Storage.list ~base_path)));
   check "writer sees its permission" true (visible a = [name, Read_write]);
   check "reader sees its permission" true (visible b = [name, Read]);
   check "another lifetime is invisible" true (visible (grant "writer" Read_write) = []);
@@ -67,12 +69,21 @@ let test_authority ~base_path ~root ~path =
   expect_error "cannot share runtime" Folder_unavailable (set name root);
   expect_error "cannot share an ancestor of runtime" Folder_unavailable (set name base_path);
   expect_error "cannot share runtime stores" Folder_unavailable (set name (Filename.concat root "storage"));
-  ok (set name path);
+  let ancestor = Filename.concat base_path "parent-alias" in
+  Unix.symlink base_path ancestor;
+  ok (set name (Filename.concat ancestor (Filename.basename path)));
+  ignore (ok (resolve ()));
   Unix.rename path (path ^ ".old");
-  Unix.symlink base_path path;
+  Unix.symlink (path ^ ".old") path;
+  expect_error "refuse a final symlink during registration" Folder_unavailable (set name path);
+  expect_error "refuse a final symlink with trailing slash" Folder_unavailable (set name (path ^ "/"));
   expect_error "root symlink after registration" Folder_unavailable (resolve ());
   Unix.unlink path;
+  Unix.mkdir path 0o700;
+  expect_error "a new physical directory needs new grants" Folder_unavailable (resolve ());
+  Unix.rmdir path;
   Unix.rename (path ^ ".old") path;
+  ignore (ok (resolve ()));
   let declaration = Filename.concat (Filename.concat root "storage") "team.toml" in
   let saved = Fs_compat.load_file declaration in
   Fs_compat.save_file declaration (saved ^ "\nextra = true\n");
@@ -87,6 +98,32 @@ let test_authority ~base_path ~root ~path =
   expect_error "symlinked declaration" Registry_unavailable (resolve ())
 ;;
 
+let test_config_mount ~base_path ~root ~path =
+  let a = grant "writer" Read_write and name = "team" in
+  let set () = Storage.set ~base_path ~name ~path ~grants:[a] in
+  let resolve () = Storage.resolve ~base_path ~keeper:"writer" ~uid:(Some a.uid) ~name in
+  let with_override config f =
+    let saved = Sys.getenv_opt "MASC_CONFIG_DIR" in
+    Unix.putenv "MASC_CONFIG_DIR" config;
+    Fun.protect f ~finally:(fun () ->
+      match saved with
+      | Some old -> Unix.putenv "MASC_CONFIG_DIR" old
+      | None -> Unix.unsetenv "MASC_CONFIG_DIR")
+  in
+  let selected = Filename.concat base_path "selected-config" in
+  with_override selected (fun () -> ok (set ()));
+  let subtree = Filename.concat path "configuration" in
+  Unix.mkdir subtree 0o700;
+  Unix.symlink subtree selected;
+  with_override selected (fun () ->
+    expect_error "cannot share a parent of mounted config" Folder_unavailable (set ());
+    expect_error "override changed after registration" Folder_unavailable (resolve ()));
+  with_override (Filename.concat root "storage") (fun () ->
+    expect_error "mounted registry cannot store a grant" Registry_unavailable (set ());
+    expect_error "mounted registry cannot provide a grant" Registry_unavailable (resolve ()));
+  ignore (ok (resolve ()))
+;;
+
 let () =
   Eio_main.run @@ fun env ->
   let fs = Eio.Stdenv.fs env in
@@ -95,6 +132,7 @@ let () =
     [ "registration",
       [ Alcotest.test_case "share, revoke and preserve host data" `Quick (with_workspace fs test_grants)
       ; Alcotest.test_case "refuse unsafe or ambiguous declarations" `Quick (with_workspace fs test_authority)
+      ; Alcotest.test_case "keep shares and registry outside mounted config" `Quick (with_workspace fs test_config_mount)
       ]
     ]
 ;;

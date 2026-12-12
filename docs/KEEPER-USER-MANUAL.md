@@ -612,7 +612,10 @@ effect on the next request. They leave the folder and its contents in place.
 The host keeps the declaration in `<base-path>/.masc/storage/studio.toml`,
 outside the configuration directory mounted in Docker. The folder must be
 owned by the server user, closed to group and other writes, and separate
-from the workspace's `.masc` tree. Register only content you intend to share.
+from both the workspace's `.masc` tree and its effective configuration root.
+Choose the actual folder, not a symbolic link. If a replacement or remount
+changes its device or inode, inspect the folder before running `set` again.
+The list shows the registered names and IDs, including any retired Keepers.
 
 ### Exchange files with the host
 

@@ -11,20 +11,30 @@ type grant =
   ; access : access
   }
 
-type folder = private { name : string; path : string; grants : grant list }
+type folder = private
+  { name : string
+  ; path : string
+  ; device : int
+  ; inode : int
+  ; grants : grant list
+  }
 
 type error =
   | Invalid_name
   | Invalid_grants
   | Invalid_config
   | Registry_unavailable
+  | Change_unconfirmed
+      (** The declaration may have changed. Inspect the registry before retrying. *)
   | Folder_unavailable
   | Denied
 
 val error_message : error -> string
 
-(** Operator operations. [set] replaces the entire grant list of one name.
-    [remove] unlinks only its declaration. Neither creates a shared folder. *)
+(** Operator operations. [set] binds the directory's physical identity and
+    replaces the entire grant list of one name. A replacement directory needs
+    a fresh registration. [remove] unlinks only its declaration. Neither
+    creates a shared folder. *)
 val set :
   base_path:string -> name:string -> path:string -> grants:grant list ->
   (unit, error) result

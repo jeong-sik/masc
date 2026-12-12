@@ -254,7 +254,7 @@ export function WorkspaceChatImage({
   }
 
   const lightboxContent: MediaLightboxContent = lightboxSrc
-    ? { kind: 'image', src: lightboxSrc, alt: displayName, hotspots }
+    ? { kind: 'image', imageKey: `${epoch}:${path}`, src: lightboxSrc, alt: displayName, hotspots }
     : current?.src === null && (effectiveThumbPx === null || fullState.kind === 'error')
       ? { kind: 'error' } : { kind: 'loading' }
 

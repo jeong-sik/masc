@@ -11,6 +11,7 @@
  */
 
 import { ChevronLeft, ChevronRight, RotateCcw, RotateCw } from 'lucide-react'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { html } from '../../lib/html'
 import {
   useCallback,
@@ -41,6 +42,8 @@ export type MediaLightboxContent =
   | { readonly kind: 'error'; readonly message?: string }
   | {
       readonly kind: 'image'
+      /** A thumbnail and its high-resolution replacement share this key. */
+      readonly imageKey?: string
       readonly src: string
       readonly alt: string
       readonly hotspots?: readonly ImageHotspot[]
@@ -133,26 +136,33 @@ function LightboxBody({
   const [activeHotspotId, setActiveHotspotId] = useState<string | null>(null)
   const [naturalSize, setNaturalSize] = useState<{ readonly width: number; readonly height: number } | null>(null)
   const isImage = content.kind === 'image'
+  const imageKey = isImage ? content.imageKey ?? content.src : undefined
 
   useLayoutEffect(() => {
     setZoom({ kind: 'fit' })
     setAngle(0)
-    setFailed(false)
     setActiveHotspotId(null)
+  }, [gallery?.index, imageKey])
+
+  useLayoutEffect(() => {
+    setFailed(false)
     setNaturalSize(null)
-  }, [gallery?.index, content.kind, content.kind === 'image' ? content.src : content.kind === 'video' ? content.src : ''])
+  }, [gallery?.index, isImage ? content.src : undefined])
 
   useEffect(() => {
     if (!isImage && !gallery) return undefined
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
-      if (gallery && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      if (isImeComposing(event) || isEditableTarget(event.target)) return
+      const panel = document.getElementById(labelledBy)?.closest('.media-lightbox-panel')
+      if (!panel || (event.target instanceof Element && !panel.contains(event.target))) return
+      if (gallery && gallery.count > 1 && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
         event.preventDefault()
         const next = gallery.index + (event.key === 'ArrowLeft' ? -1 : 1)
         if (next >= 0 && next < gallery.count) gallery.select(next)
         return
       }
-      if (!isImage || event.isComposing) return
+      if (!isImage) return
       if (event.key === '+' || event.key === '=') {
         event.preventDefault()
         setZoom((cur) => stepLightboxZoom(cur, 'in'))
@@ -170,7 +180,7 @@ function LightboxBody({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isImage, gallery])
+  }, [isImage, gallery, labelledBy])
 
   const isActual = zoom.kind === 'percent' && zoom.value === 100
   const zoomLabel = zoom.kind === 'fit' ? '맞춤' : `${zoom.value}%`

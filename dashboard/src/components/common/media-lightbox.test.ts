@@ -118,6 +118,33 @@ describe('MediaLightbox', () => {
     expect(select).toHaveBeenCalledWith(1)
   })
 
+  it('preserves interaction through a full-size upgrade and leaves shortcuts to other dialogs and IME', async () => {
+    const select = vi.fn()
+    const show = (src: string, imageKey: string) => html`
+      <input aria-label="검색" />
+      <${MediaLightbox} title="Map" onClose=${vi.fn()} gallery=${{ index: 0, count: 2, select }}
+        content=${{ kind: 'image', src, alt: 'Map', imageKey }} />
+    `
+    const view = render(show('blob:thumb', 'file'))
+    await lightboxDrawn()
+    const input = view.getByRole('textbox')
+    expect(fireEvent.keyDown(input, { key: 'r' })).toBe(true)
+    fireEvent.keyDown(input, { key: 'ArrowRight' })
+    fireEvent.keyDown(window, { key: 'ArrowRight', isComposing: true })
+    expect(select).not.toHaveBeenCalled()
+    const button = view.getByRole('button', { name: '확대' })
+    fireEvent.keyDown(button, { key: 'r' })
+    fireEvent.click(button)
+    view.rerender(show('blob:full', 'file'))
+    await lightboxDrawn()
+    expect(view.getByText('90°')).toBeTruthy()
+    expect(view.getByText('150%')).toBeTruthy()
+    view.rerender(show('blob:other', 'file2'))
+    await lightboxDrawn()
+    expect(view.getByText('0°')).toBeTruthy()
+    expect(view.getByText('맞춤')).toBeTruthy()
+  })
+
   it('renders loading, error, and video content modes cleanly', async () => {
     const onClose = vi.fn()
     const loadingView = render(html`

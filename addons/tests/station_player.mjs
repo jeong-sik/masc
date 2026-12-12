@@ -13,6 +13,7 @@ function element(id) {
 }
 const body = { dataset: {}, classList: { add() {}, remove() {} } }
 let now = 100
+let correction = 0
 const jobs = []
 function later(fn, ms) { jobs.push({ at: now + ms / 1000, fn }) }
 const settle = () => new Promise(resolve => setImmediate(resolve))
@@ -27,6 +28,7 @@ async function tick(second) {
 }
 
 const starts = []
+const stops = []
 class Audio {
   state = 'running'
   get currentTime() { return now - 100 }
@@ -40,6 +42,7 @@ class Audio {
   createBufferSource() {
     return {
       connect() {},
+      stop() { stops.push(this.buffer.getChannelData(0)[0] * 32768) },
       start(at, offset = 0) {
         starts.push({ at: at + 100, offset, sample: this.buffer.getChannelData(0)[0] * 32768 })
       },
@@ -77,7 +80,7 @@ async function fetch(path) {
 runInNewContext(readFileSync(new URL('../radio-station/player/station.js', import.meta.url), 'utf8'), {
   document: { body, getElementById: element }, window: { addEventListener() {} },
   location: { hash: '#fixture' }, AudioContext: Audio, fetch, AbortController, TextDecoder,
-  Date: class extends Date { static now() { return now * 1000 } }, setTimeout: later,
+  Date: class extends Date { static now() { return (now + correction) * 1000 } }, setTimeout: later,
 })
 await settle()
 element('listen').click()
@@ -103,4 +106,23 @@ send([108])
 await settle()
 assert.equal(starts.at(-1).offset, 0.25)
 assert.equal(starts.at(-1).at, 110.25)
+
+// Wall time can be corrected independently of the running audio clock.
+// After a rollback the station waits for a fresh second before publishing.
+now = 116
+correction = -5
+send([110])
+await settle()
+assert.equal(starts.at(-1).sample, 110)
+assert.equal(starts.at(-1).at, 117)
+
+// A forward correction must not leave the old cue scheduled alongside it.
+now = 116.25
+correction = 5
+send([120])
+await settle()
+assert.ok(stops.includes(110))
+assert.equal(starts.at(-1).at, 117)
+await tick(117)
+assert.equal(element('cue').textContent, '음원 120')
 element('listen').click()

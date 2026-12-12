@@ -133,7 +133,7 @@ async function* frames(response, sampleRate) {
 // plus the player's one-second buffer on both paths.
 const playbackDelay = 2
 
-function schedule(session, state, pcm, at) {
+function schedule(session, queued, state, pcm, at) {
   const start = Math.max(at, context.currentTime)
   const offset = start - at
   if (offset >= 1) return
@@ -145,9 +145,11 @@ function schedule(session, state, pcm, at) {
   const cue = context.createBufferSource()
   cue.buffer = audio
   cue.connect(gain)
+  queued.add(cue)
+  cue.onended = () => queued.delete(cue)
   cue.start(start, offset)
   const show = () => {
-    if (playing !== session) return
+    if (playing !== session || !queued.has(cue)) return
     const until = at - context.currentTime
     if (until > 0) return setTimeout(show, Math.ceil(until * 1000))
     if (until <= -audio.duration) return
@@ -177,7 +179,8 @@ async function listen() {
         set('problem', '기기가 재생을 멈췄습니다. 실시간 듣기를 누르면 지금 방송에 다시 연결됩니다.')
       }
     }
-    const origin = Date.now() / 1000 - context.currentTime
+    let origin = Date.now() / 1000 - context.currentTime
+    const queued = new Set()
     const response = await read('/frames', session.signal)
     if (playing !== session) return
     element('playIcon').setAttribute('d', 'M5 4h5v16H5zm9 0h5v16h-5z')
@@ -189,7 +192,15 @@ async function listen() {
         stop()
         return
       }
-      schedule(session, state, pcm, state.second + playbackDelay - origin)
+      // Keep contiguous frames on one audio timeline, but rebuild it if a
+      // wall-clock correction shifts the mapping by a whole packet or more.
+      const clock = Date.now() / 1000 - context.currentTime
+      if (Math.abs(clock - origin) >= 1) {
+        for (const cue of queued) cue.stop()
+        queued.clear()
+        origin = clock
+      }
+      schedule(session, queued, state, pcm, state.second + playbackDelay - origin)
     }
   } catch {
     if (playing !== session) return

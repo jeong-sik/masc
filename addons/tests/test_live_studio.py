@@ -36,6 +36,21 @@ class StudioTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.link = self.room.link
         self.room.begin(self.now)
 
+    async def test_abandon_impossible_playlist_in_time_for_a_live_signoff(self):
+        self.advance(START + SLOT - 245 - self.now)
+        self.room.tick()
+        play = self.stage.call
+        self.assertEqual(play["context"]["allow"], ["play"])
+        shortest = min(row["seconds"] for row in play["context"]["songs"])
+        self.advance(START + SLOT - shortest - self.now)
+        self.room.tick()
+        self.assertEqual(self.stage.call["context"]["allow"], ["close"])
+        self.assertNotEqual(self.stage.call["ticket"], play["ticket"])
+        self.assertFalse(self.journal.archive(START)["songs"])
+        self.assertEqual(self.journal.archive(START)["breaks"][0]["status"], "cancelled")
+        with self.assertRaises(ValueError):
+            self.reply(play)
+
     async def test_last_turn_announces_only_a_confirmed_next_show(self):
         self.advance(START + SLOT - 180 - self.now)
         self.room.tick()

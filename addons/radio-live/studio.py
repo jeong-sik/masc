@@ -180,7 +180,8 @@ class Studio:
     def publish(self):
         item, previous = self.on, self.link.last
         waiting = self.pending is not None and self.answer is None and self.panel.offer is None
-        self.link.send(self.clock(), item, prepare=waiting)
+        closing = bool(item and item.get("sign_off"))
+        self.link.send(self.clock(), item, prepare=waiting or closing, closing=closing)
         if not item or item["kind"] != "voice":
             return
         if self.voice_stamp is None:
@@ -312,6 +313,8 @@ class Studio:
                 (self.j.audio / (key + ".mp3")).unlink(missing_ok=True)
         self.on = cue(self.stage.mode, key, "voice", now, recording.seconds, host,
                       reply["invitation"], host, reply["words"], song, recording)
+        if reply["kind"] == "close":
+            self.on["sign_off"] = True
         self.pending = self.answer = self.render = None
         self.stage.close()
         self.j.note(now, "voice_" + self.voices.provider, key)
@@ -339,6 +342,11 @@ class Studio:
             else:
                 self.advance(now)
         panel_turn = self.panel.offer is not None
+        if not self.on and self.pending and not panel_turn:
+            choices = self.pending["context"]["songs"]
+            if choices and all(now + song["seconds"] >= start + SLOT for song in choices):
+                # Waiting longer cannot make a complete song fit this show.
+                self.cancel("no_record_fits")
         self.take(now)
         if self.on:
             self.publish()

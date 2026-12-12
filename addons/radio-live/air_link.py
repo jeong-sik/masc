@@ -14,6 +14,8 @@ from radio_plan import SLOT, identity, slot
 
 LEASE = 10
 IDENT_LEAD = 5
+# The recording's measured duration still has to fit at publication.
+SHORT_IDENT = 5
 
 
 class Gap(NamedTuple):
@@ -80,15 +82,18 @@ class Link:
                 raise ValueError("Only running songs can cross a short handover")
             record["transfer_end"] = transfer_end
         primary = self.path == self.journal.root / "current.json"
-        # An ending song can grant synthesis for its unanswered next microphone.
-        # It remains the only playable cue until the studio actually yields.
-        standby = (prepare and not closing and transfer_end is None and item
-                   and item["kind"] == "song" and 0 < item["until"] - now <= IDENT_LEAD)
+        # A song awaiting its next microphone or a sign-off can grant preparation.
+        # The original cue remains the sole route until it has actually completed.
+        standby = (prepare and transfer_end is None and item
+                   and ((not closing and item["kind"] == "song")
+                        or (closing and item["kind"] == "voice" and item.get("sign_off") is True
+                            and not item.get("appearance") and not item["song"]))
+                   and 0 < item["until"] - now <= IDENT_LEAD)
         if primary and (item is None or standby) and not stopped:
             source = self.source(now, closing)
-            if source and (not closing or self.journal.closed_show(source[0])):
+            if source and (not closing or standby or self.journal.closed_show(source[0])):
                 if not standby or (item["host"] == source[1] and item["invitation"] == source[2]
-                                   and item["start"] == source[0] and item["until"] + 15 < source[4]):
+                                   and item["start"] == source[0] and item["until"] + SHORT_IDENT < source[4]):
                     record.update(scope=identity(self.mode, source), closing=closing)
         same = (self.last and item == self.last["item"] and record.get("scope") == self.last.get("scope")
                 and self.last.get("transfer_end") == transfer_end
@@ -97,7 +102,7 @@ class Link:
             return
         if "scope" in record:
             handoff = (item is None and self.last and self.last.get("scope") == record["scope"]
-                       and self.last["item"] and self.last["item"]["kind"] == "song"
+                       and self.last["item"] and self.last.get("closing") == closing
                        and now >= self.last["item"]["until"] and 0 <= now - self.last["updated"] < LEASE
                        and packet(self.path) == self.last)
             record["generation"] = self.last["generation"] if same or handoff else secrets.token_hex(32)
@@ -121,7 +126,13 @@ class Link:
             return None
         item = doc["item"]
         if item is not None:
-            if item["kind"] != "song" or doc["closing"] or "transfer_end" in doc:
+            if "transfer_end" in doc:
+                return None
+            if doc["closing"]:
+                if (item["kind"] != "voice" or item.get("sign_off") is not True
+                        or item.get("appearance") or item["song"]):
+                    return None
+            elif item["kind"] != "song":
                 return None
             remaining = item["until"] - now
             # A completed recording may wait one studio tick for the actual
@@ -134,8 +145,9 @@ class Link:
         source = self.source(now, doc["closing"])
         if not source or doc["scope"] != identity(self.mode, source):
             return None
-        # Provider threads read the studio's completed sign-off grant, never its SQLite handle.
-        if doc["closing"] and not worker and not self.journal.closed_show(source[0]):
+        # Preparation can overlap the sign-off. Playout requires a completed close.
+        # Provider threads only check the studio grant, never its SQLite handle.
+        if doc["closing"] and item is None and not worker and not self.journal.closed_show(source[0]):
             return None
         latest = packet(path)
         if not isinstance(latest, dict) or latest.get("generation") != doc["generation"]:

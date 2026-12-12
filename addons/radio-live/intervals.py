@@ -17,7 +17,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from air_link import LEASE, Link, audio_file, cue
+from air_link import IDENT_LEAD, LEASE, SHORT_IDENT, Link, audio_file, cue
 from exchange import directory, packet, token
 from journal import Journal
 from radio_plan import KST, SLOT, Plan, exact, identity, plain
@@ -40,6 +40,7 @@ class Intervals:
         self.cover = None
         self.upcoming = None
         self.expected = None
+        self.too_short = None
         self.link.path = self.j.root / "interval.json"
         self.track = None
         self.item = None
@@ -102,11 +103,14 @@ class Intervals:
         song = self.pick()
         show = self.plan.brief(start + SLOT if closing else start)
         title = song["title"]
+        lead = ""
         if closing:
             source = self.link.source(time.time(), closing=True)
             if not source:
                 return None
             next_up = datetime.fromtimestamp(show["start"], KST).strftime("%H시 ")
+            if source[-1]:
+                lead = f'{next_up}{show["title"]}에 만나요. '
             intro = (f'다음 방송은 {next_up}{show["title"]}입니다.' if source[-1]
                      else "이번 방송 함께해 주셔서 감사합니다.")
         else:
@@ -118,6 +122,8 @@ class Intervals:
             f'여러분은 주파수 이십사를 듣고 계십니다. {intro} 먼저 방송국 자작곡, {title}입니다.',
             f'{intro} 주파수 이십사에서 직접 만든 연주곡 한 곡 들려드릴게요. {title}.',
         )[count % 4]
+        if gap.deadline - time.time() <= 15 + IDENT_LEAD:
+            words = f'{lead}방송국 자작곡, {title}입니다.'
 
         task = asyncio.current_task()
 
@@ -152,7 +158,10 @@ class Intervals:
         try:
             recording.save(self.j.audio, key)
             now = time.time()
-            if self.gap(now) != gap or now + recording.seconds >= gap.deadline:
+            if self.gap(now) != gap:
+                return
+            if now + recording.seconds >= gap.deadline:
+                self.too_short = gap
                 return
             with self.db:
                 self.db.execute("""INSERT INTO intervals(ticket,start,host,words,title,track,announced,recording,size)
@@ -252,7 +261,7 @@ class Intervals:
         elif self.item:
             self.link.send(now, self.item)
         if not self.item:
-            if gap.deadline - now > 15:
+            if gap.deadline - now > SHORT_IDENT and self.too_short != gap:
                 await self.announce(gap)
             elif self.upcoming:
                 self.stop(now)

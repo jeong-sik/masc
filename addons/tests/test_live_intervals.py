@@ -417,6 +417,55 @@ class IntervalTests(Harness,unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.journal.db.execute("SELECT played FROM intervals").fetchone()[0])
         self.assertEqual(self.link.public(self.now)["kind"], "waiting")
 
+    async def test_eleven_seconds_after_close_includes_next_show_then_disclosed_original(self):
+        self.advance(START + SLOT - 15 - self.now)
+        self.voice.provider = "local"
+        self.voice.produce.return_value = Recording(b"n" * 32000, 4)
+        studio = Studio(self.stage, self.journal, self.library, self.voice)
+        studio.begin(self.now)
+        studio.tick()
+        call = self.stage.call
+        self.mic.answer(HOST, call["ticket"], {"kind": "close", "story": "다음에 또 만나요.",
+                                               "consent": True}, self.now)
+        studio.tick()
+        await studio.render
+        studio.tick()
+        await self.loop.tick(self.now)
+        await self.loop.upcoming
+        self.assertFalse(self.journal.closed_show(START))
+        self.assertIsNone(self.link.gap(self.now))
+        self.assertEqual(self.link.public(self.now)["host"], HOST)
+        self.assertFalse(self.journal.archive(START)["intervals"])
+        self.advance(4)
+        studio.tick()
+        self.assertTrue(self.journal.closed_show(START))
+        await self.loop.tick(self.now)
+        notice = self.link.public(self.now)
+        self.assertEqual(notice["interval"], "notice")
+        self.assertIn(self.office.plan.brief(START + SLOT)["title"], notice["words"])
+        self.assertIn("태양", notice["words"])
+        self.assertIn("자작곡", notice["words"])
+        self.assertFalse(self.journal.interludes()["tracks"])
+        self.advance(4)
+        studio.tick()
+        await self.loop.tick(self.now)
+        music = self.link.public(self.now)
+        self.assertEqual(music["interval"], "music")
+        self.assertEqual(music["valid_until"], min(START + SLOT, self.now + LEASE))
+        self.assertIsNone(self.link.speech(music["id"], START + SLOT))
+
+    async def test_short_gap_does_not_rebill_or_cut_a_notice_that_cannot_fit(self):
+        self.open(seconds=10)
+        self.link.send(self.now, None)
+        self.voice.produce.return_value = Recording(b"n" * 88000, 11)
+        for _ in range(3):
+            await self.loop.tick(self.now)
+            self.advance(1)
+        self.assertEqual(self.voice.produce.await_count, 1)
+        self.assertFalse(self.journal.interludes()["tracks"])
+        self.assertFalse(self.journal.archive(START)["intervals"])
+        self.assertIsNone(self.loop.item)
+
     async def test_interrupted_farewell_allows_replacement_call(self):
         self.advance(START + SLOT - 70 - self.now)
         self.voice.provider = "local"

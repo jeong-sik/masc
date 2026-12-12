@@ -314,6 +314,7 @@ let watch_answered watch ~input_tokens =
 type try_provider_ctx =
   { (* Runtime identity *)
     runtime_id : string
+  ; request_runtime_id : unit -> string
   ; input_runtime : Runtime_instance.t option
   ; error_runtime_id : string
   ; (* Where the carried range starts when the process holds no ledger for
@@ -3788,11 +3789,12 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
               | Agent_core.Hooks.AfterTurn { response; _ } ->
                 (match !last_request with
                  | Some { request; openings; _ } ->
+                   let runtime_id = ctx.request_runtime_id () in
                    let observe_response ~transmitted_atoms model_input_front =
                      Option.iter
                        (fun observe ->
                           observe
-                            { Turn_record.runtime_profile = ctx.runtime_id
+                            { Turn_record.runtime_profile = runtime_id
                             ; window =
                                 { transmitted_atoms
                                 ; measurement = Turn_record.Wire_shape
@@ -3827,7 +3829,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                            "model input response window not recorded runtime=%s \
                             first_atom=%d atom_count=%d: the history the request \
                             composed from opens no atom at its front"
-                           ctx.runtime_id
+                           runtime_id
                            request.first_atom
                            request.atom_count)
                     | Keeper_model_input_ledger.No_atom_carried ->
@@ -3853,7 +3855,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                    let observation =
                      Keeper_model_input_ledger.Table.observe
                        ~keeper_name:ctx.keeper_name
-                       ~runtime_id:ctx.runtime_id
+                       ~runtime_id
                        ~session_id:(ledger_session ctx)
                        ~openings
                        ~request
@@ -3878,7 +3880,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                       Log.Keeper.debug
                         ~keeper_name:ctx.keeper_name
                         "model input ledger runtime=%s %s"
-                        ctx.runtime_id
+                        runtime_id
                         line
                     | Keeper_model_input_ledger.Started
                     | Keeper_model_input_ledger.Front_moved _
@@ -3889,7 +3891,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                       Log.Keeper.info
                         ~keeper_name:ctx.keeper_name
                         "model input ledger runtime=%s %s"
-                        ctx.runtime_id
+                        runtime_id
                         line)
                  (* A response to no request this attempt composed: its count
                     is not the boundary's, and the boundary closes nothing. *)
@@ -3996,7 +3998,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                    Option.iter
                      (fun observe ->
                         observe
-                          ~runtime_id:ctx.runtime_id
+                          ~runtime_id:(ctx.request_runtime_id ())
                           ~body_bytes:
                             observation
                               .Llm_provider.Request_wire_observer.body_bytes

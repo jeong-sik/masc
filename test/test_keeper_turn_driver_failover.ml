@@ -10032,6 +10032,8 @@ supports_tools = true
     let session_id = "keeper-model-retry" in
     let wire_owners = ref [] in
     let failed_owners = ref [] in
+    let journal_owners = ref [] in
+    let response_owners = ref [] in
     let trace_id = Keeper_id.Trace_id.of_string session_id |> Result.get_ok in
     let turn_ref = Ids.Turn_ref.make ~trace_id:session_id ~absolute_turn:1 in
     let place : Masc.Keeper_turn_log_recorder.place =
@@ -10063,6 +10065,10 @@ supports_tools = true
               failed_owners := runtime_id :: !failed_owners)
             ~on_request_wire_observation:(fun ~runtime_id ~body_bytes:_ ~serialized:_ ~projected_messages:_ ->
               wire_owners := runtime_id :: !wire_owners)
+            ~on_request_observation:(fun (observation : Request_observation.t) ->
+              journal_owners := observation.runtime_profile :: !journal_owners)
+            ~on_response_observed_model_input:(fun (observation : Turn_record.response_observed_model_input) ->
+              response_owners := observation.runtime_profile :: !response_owners)
             ~checkpoint_sink:(Checkpoints.sink checkpoints)
             ~checkpoint_progress:(Checkpoints.progress checkpoints)
             ~saved_tool_boundary_is_current:(Checkpoints.saved_tool_boundary_is_current checkpoints)
@@ -10073,6 +10079,8 @@ supports_tools = true
         !requests in
     let sent = ["test-model"; "test-model"; "test-model"; "test-next"] in
     let owners = [primary.id; primary.id; primary.id; next.id] in
+    Alcotest.(check (list string)) "invocation journal retains the original owner"
+      [primary.id] !journal_owners;
     if refuse_retry then (
       Alcotest.(check bool) "the final model refused the request" true (Result.is_error result);
       Alcotest.(check (list string)) "no other replay after the saved tool" sent models;
@@ -10094,6 +10102,8 @@ supports_tools = true
          Alcotest.(check string) "response attributed to the eligible runtime"
            next.id selected.selected_runtime_id);
       Alcotest.(check int) "only the two distinct tool calls ran" 2 !tool_calls;
+      Alcotest.(check (option string)) "last response belongs to the alternate"
+        (Some next.id) (List.nth_opt !response_owners 0);
       Alcotest.(check (list string)) "retry, eligible candidate, and next round"
         (sent @ ["test-next"]) models;
       Alcotest.(check (list string)) "subsequent round stays on the selected model"

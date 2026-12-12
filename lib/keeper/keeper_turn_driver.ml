@@ -1951,22 +1951,23 @@ let official_client_turn_start ~session_id ~read_boundary =
    effect already observed by the selected runtime adapter. *)
 let observe_native_attempt ?on_request_observation binding run ~on_model_retry ~idx ~runtime_id candidate =
   let observed = ref false in
-  let active = ref candidate in
+  (* A single invocation journal includes all of its primary and retry
+     requests. Keep its original owner and attribute each wire observation
+     and ledger sample to the model active for that particular request. *)
+  let active = ref runtime_id in
   let on_retry_runtime (runtime : Runtime_instance.t) =
-    active := Resolved_runtime runtime;
-    on_model_retry !active
+    active := runtime.id;
+    on_model_retry (Resolved_runtime runtime)
   in
-  let active_id () = match !active with
-    | Resolved_runtime runtime -> runtime.Runtime_instance.id
-    | Missing_runtime id -> id in
+  let active_id () = !active in
   let on_request_evidence = Option.map (fun observe evidence ->
     observed := true;
-    observe {Request_observation.runtime_profile=active_id ();attempt=idx;evidence})
+    observe {Request_observation.runtime_profile=runtime_id;attempt=idx;evidence})
     on_request_observation in
   let result, checkpoint, effect_disposition, dispatch =
     run ?on_request_evidence ~on_retry_runtime ~active_id ~idx ~runtime_id candidate in
   if not !observed then Option.iter (fun observe ->
-    let checkpoint_owner = match !active with
+    let checkpoint_owner = match candidate with
       | Resolved_runtime runtime ->
         Some (Runtime_execution.checkpoint_owner runtime.Runtime_instance.execution)
       | Missing_runtime _ -> None in
@@ -3674,9 +3675,8 @@ let run_named
           let request_serialized = ref false in
           let on_request_wire_observation =
             Some
-              (fun ~runtime_id:_ ~body_bytes ~serialized ~projected_messages ->
+              (fun ~runtime_id ~body_bytes ~serialized ~projected_messages ->
                  request_serialized := true;
-                 let runtime_id = active_id () in
                  Option.iter
                    (fun observe -> observe ~runtime_id ~body_bytes ~serialized ~projected_messages)
                    on_request_wire_observation)
@@ -3754,6 +3754,7 @@ let run_named
           in
           let try_provider_ctx : Keeper_turn_driver_try_provider.try_provider_ctx =
             { runtime_id = attempt_runtime_id
+            ; request_runtime_id = active_id
             ; input_runtime = Some runtime
             ; error_runtime_id
             ; turn_boundary = Eio.Lazy.force turn_boundary

@@ -1,6 +1,8 @@
 name = "keeper_artifact_transfer"
 description = """
-Exchange files with the host or pass a sandbox file to another Keeper.
+Exchange files with shared storage, the private host folder or another Keeper.
+
+storage_list returns your registered storage names and access (read or read_write). storage_files lists files, directories and unavailable entries in one storage. from_storage copies a file to your sandbox, replacing the destination. to_storage adds a file for everyone with access to that storage. It requires read_write and never replaces a different file. Set storage to the registered name and optionally directory to an existing relative subfolder. No host mount or host path is needed.
 
 host_list lists files the host placed in your private to-keeper folder. from_host copies a listed name to your sandbox path. to_host copies your sandbox file to your private from-keeper folder. name defaults to the last part of path. A different file with the same host output name is preserved.
 
@@ -12,12 +14,23 @@ defer_loading = true
 name = "action"
 type = "string"
 required = true
-enum = ["export", "materialize", "host_list", "from_host", "to_host"]
+enum = ["export", "materialize", "host_list", "from_host", "to_host", "storage_list", "storage_files", "from_storage", "to_storage"]
+
+[[params]]
+name = "storage"
+type = "string"
+description = "Registered name from storage_list. Required only for storage_files, from_storage and to_storage."
+
+[[params]]
+name = "directory"
+type = "string"
+description = "Optional existing subfolder of storage, such as albums/live. Omit for the root."
+
 [[params]]
 name = "path"
 type = "string"
 role = "path"
-description = "File path relative to this Keeper's sandbox, such as reports/summary.md. export and to_host read this file; materialize and from_host write it. Required for every action except host_list."
+description = "File path relative to this Keeper's sandbox, such as reports/summary.md. Required for export, materialize, from_host, to_host, from_storage and to_storage."
 [[params]]
 name = "artifact"
 type = "string"
@@ -26,9 +39,9 @@ description = "Required for materialize: the artifact sha256 string from the exp
 [[params]]
 name = "name"
 type = "string"
-description = "One host exchange filename, for to_host or from_host."
+description = "One file name in the private or shared folder. Defaults to the last part of path."
 
 [[params]]
 name = "sha256"
 type = "string"
-description = "Optional for from_host: require the host file to match this SHA-256."
+description = "Optional for from_host or from_storage. Require the incoming bytes to match this SHA-256."

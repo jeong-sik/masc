@@ -1,7 +1,13 @@
 type t =
-  | Host_list
-  | To_host of { path : string; name : string }
-  | From_host of { path : string; name : string; digest : Keeper_peer_artifact_ref.t option }
+  | Storage_list
+  | Host_list of Keeper_host_exchange.location
+  | To_host of { folder : Keeper_host_exchange.location; path : string; name : string }
+  | From_host of
+      { folder : Keeper_host_exchange.location
+      ; path : string
+      ; name : string
+      ; digest : Keeper_peer_artifact_ref.t option
+      }
   | Export of { path : string }
   | Materialize of {
       path : string;

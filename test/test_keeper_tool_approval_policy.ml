@@ -94,6 +94,17 @@ let test_no_direct_call_became_asked () =
     [] asked_now
 ;;
 
+let test_shared_publication () =
+  let tool_name = "keeper_artifact_transfer" in
+  let request action fields = asks ~tool_name ~input:(`Assoc (("action", `String action) :: fields)) in
+  let storage = "storage", `String "team" and path = "path", `String "take.wav" in
+  check bool "publishing outside MASC asks" true (request "to_storage" [storage; path]);
+  check bool "private exchange stays private" false (request "to_host" [path]);
+  check bool "receiving delegates to the sandbox" false (request "from_storage" [storage; path]);
+  check bool "listing does not publish" false (request "storage_files" [storage]);
+  check bool "transfer without an identified action is not authorized" true (request "unknown" [])
+;;
+
 let test_an_in_process_write_runs () =
   List.iter
     (fun tool_name ->
@@ -137,6 +148,7 @@ let () =
     ; ( "in-process writes"
       , [ test_case "a write inside masc runs" `Quick
             test_an_in_process_write_runs
+        ; test_case "publishing to shared storage asks" `Quick test_shared_publication
         ; test_case "internal filesystem alias delegates" `Quick
             test_internal_filesystem_name_delegates
         ; test_case "no direct call became asked" `Quick

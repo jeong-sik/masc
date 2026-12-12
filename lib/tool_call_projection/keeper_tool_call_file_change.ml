@@ -289,13 +289,11 @@ let kind_of_row ~(handler : Keeper_tool_descriptor.runtime_handler) row =
       | Error detail, _, _ | _, Error detail, _ | _, _, Error detail -> Error detail)
   | Keeper_tool_descriptor.Tool_peer_artifact ->
     Result.bind (writing_input_and_keeper row) (fun (input, keeper) ->
-      (* The peer handoff has two actions: [export] reads a file into the blob store
-         and [materialize] writes a blob's bytes into a file. Only the second
-         is a file change. The handler and projection share this typed parser,
-         so a new action makes both exhaustive matches fail until classified. *)
+      (* Only materialization and receipt into the sandbox change its files.
+         A shared folder is another host source. Do not project its contents. *)
       match Keeper_peer_artifact_request.of_json input with
       | Error detail -> Error (Malformed detail)
-      | Ok (Keeper_peer_artifact_request.Export _ | Host_list | To_host _) -> Ok None
+      | Ok (Keeper_peer_artifact_request.Export _ | Storage_list | Host_list _ | To_host _) -> Ok None
       | Ok (From_host _) -> Ok (Some (keeper, Received_from_host))
       | Ok (Keeper_peer_artifact_request.Materialize { artifact; _ }) ->
         Ok

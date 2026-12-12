@@ -39,9 +39,8 @@ val is_private_jsonl_stage_name : string -> bool
     whether a writer is using it. *)
 val is_name : string -> bool
 
-(** [is_unpublished_write_name name] recognizes every unpublished staging or
-    pre-lock basename produced by [Fs_compat] ([.atomic_*.tmp],
-    [.prep_atomic_*.tmp], [.private_jsonl_*.stage], and
-    [.private_jsonl_prep_*.prep]). Use this for read-only scanners and blob
-    scopes that must classify or skip in-flight writes without deleting them. *)
+(** [is_unpublished_write_name name] recognizes unpublished staging files,
+    pre-lock basenames and capability publication directories, including
+    ASCII case aliases of the latter. Use this for read-only scanners and
+    blob scopes. Only {!is_name} identifies candidates for orphan cleanup. *)
 val is_unpublished_write_name : string -> bool

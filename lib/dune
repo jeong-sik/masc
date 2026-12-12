@@ -183,6 +183,7 @@
   h2
   eio
   eio.unix
+  optint
   httpun
   gluten
   ipaddr

@@ -1,13 +1,42 @@
-(** Files exchanged between the trusted host and a single Keeper. The sandbox
-    sees file names, never a host path or a volume belonging to another Keeper. *)
+(** [prepare] is the host CLI's private drop folder. A shared location
+    instead comes from an operator registration and the running Keeper's
+    identity. Neither requires mounting a host directory into the guest. *)
 type t
 type entry = { name : string; bytes : int; sha256 : string }
-type error = Invalid_name | Unavailable | Unsupported_file | Too_large | Different_file
+type error =
+  | Invalid_name
+  | Unavailable
+  | Unsupported_file
+  | Too_large
+  | Different_file
+  | Publication_incomplete
+      (** The file was created but synchronization or cleanup failed. *)
+  | Publication_uncertain
+      (** Publication cannot be confirmed at the requested location. *)
+  | Storage_error of Keeper_storage.error
 
 val valid_leaf : string -> bool
 val prepare : base_path:string -> keeper:string -> (t, error) result
 val host_directory : t -> string
-val incoming : t -> max_bytes:int -> ((string * int) list * string list, error) result
-val receive : t -> name:string -> max_bytes:int -> (string, error) result
-val send : t -> name:string -> content:string -> (entry, error) result
 val error_message : error -> string
+
+type location =
+  | Private
+  | Shared of { storage : string; directory : string list }
+
+type folder
+type listing =
+  { files : (string * int) list
+  ; directories : string list
+  ; unavailable : string list
+  }
+
+(** Resolve once per request, before accessing sandbox data. A read-only
+    binding never authorizes publication. No host path comes from the model. *)
+val select :
+  base_path:string -> keeper:string -> uid:Keeper_id.Uid.t option ->
+  access:Keeper_storage.access -> location -> (folder, error) result
+
+val incoming : folder -> max_bytes:int -> (listing, error) result
+val receive : folder -> name:string -> max_bytes:int -> (string, error) result
+val send : folder -> name:string -> content:string -> (entry, error) result

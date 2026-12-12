@@ -146,6 +146,41 @@ let test_parse_auth_test_response_ok_without_team () =
   | Error err ->
       failf "unexpected error: %s" (Format.asprintf "%a" R.pp_error err)
 
+(* RFC a-keeper-has-its-own-slack-app §3.3: what an opening call's failure
+   means decides whether the app tries again. A name is read only when it is
+   spelled exactly as the method's Errors table spells it. *)
+let test_opening_call_errors_decide_a_retry () =
+  let module A = Slack_app in
+  let decoded error = A.call_error_of_rest error in
+  let retries error = A.retryable (decoded error) in
+  let slack name = R.Slack_api { error = name } in
+  check bool "a network failure retries" true (retries (R.Network "reset"));
+  check bool "HTTP 429 retries" true
+    (decoded (R.Http_status { code = 429; body = "" }) = A.Rate_limited
+     && retries (R.Http_status { code = 429; body = "" }));
+  check bool "HTTP 503 retries" true
+    (decoded (R.Http_status { code = 503; body = "" }) = A.Server_error 503
+     && retries (R.Http_status { code = 503; body = "" }));
+  check bool "HTTP 404 does not" false (retries (R.Http_status { code = 404; body = "" }));
+  check string "a status outside the known ones keeps Slack's body for the log"
+    "HTTP 404: no such method"
+    (A.call_error_to_string (decoded (R.Http_status { code = 404; body = "no such method" })));
+  check bool "ratelimited retries" true (retries (slack "ratelimited"));
+  check bool "service_unavailable retries" true (retries (slack "service_unavailable"));
+  check bool "invalid_auth is a rejected token" true
+    (match decoded (slack "invalid_auth") with
+     | A.Slack_api (A.Auth_rejected "invalid_auth") -> true
+     | _ -> false);
+  check bool "token_revoked does not retry" false (retries (slack "token_revoked"));
+  check bool "missing_scope does not retry" false (retries (slack "missing_scope"));
+  check bool "a near miss stays unknown" true
+    (match decoded (slack "Invalid_auth") with
+     | A.Slack_api (A.Unknown "Invalid_auth") -> true
+     | _ -> false);
+  check bool "a padded name is not read as the name" false (retries (slack "ratelimited "));
+  check bool "an unreadable answer does not retry" false
+    (retries (R.Other "ok=true but missing 'user_id'"))
+
 let test_parse_auth_test_response_slack_error () =
   match
     R.parse_auth_test_response ~status:200
@@ -271,6 +306,8 @@ let () =
             test_parse_auth_test_response_slack_error;
           test_case "ok missing user_id is Other" `Quick
             test_parse_auth_test_response_ok_missing_user_id_is_other;
+          test_case "opening call errors decide a retry" `Quick
+            test_opening_call_errors_decide_a_retry;
         ] );
       ( "users_info",
         [

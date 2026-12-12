@@ -980,6 +980,56 @@ let submit_thread_message ?deliver ?team_id ?user_directory ?bot_user_id ingress
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
 ;;
 
+(* The shared app's own identity, for mention detection and for writing the
+   bot's own mention as the bound Keeper's name. It runs in the gateway's
+   fiber before the socket opens, so a retry holds back only this gateway.
+   Without an identity the app still opens: [app_mention] events still
+   trigger (a mention by construction); plain-message mention detection on
+   the [message] event degrades, and the bot's mention keeps its Slack name. *)
+let resolve_shared_identity ~clock ~gateway_base_path =
+  match Env_config_slack.bot_token_opt () with
+  | None ->
+    Log.Server.warn
+      "SLACK_BOT_TOKEN unset; Slack plain-message mention \
+       detection disabled (app_mention still triggers)";
+    None, None, None
+  | Some bot_token ->
+    (* Inbound identity rendering (issue #28376) shares the bot token:
+       the directory resolves author ids to display labels through
+       users.info, bounded by the same gateway clock. *)
+    let user_directory =
+      Some
+        (Slack_user_directory.create
+           ~fetch:(fun ~user_id ->
+             Slack_rest_client.users_info ~clock ~token:bot_token
+               ~user_id ())
+           ~now:Unix.gettimeofday
+             (* NDT-OK: cache-expiry clock only *)
+           ())
+    in
+    (match
+       Server_slack_open_call.until_settled ~what:"auth.test" ~sleep:(Eio.Time.sleep clock)
+         ~call:(fun () -> Slack_rest_client.auth_test ~clock ~token:bot_token ())
+     with
+     | Ok { user_id; team_id; team_name } ->
+       State.record_ready ~bot_user_id:user_id;
+       Option.iter State.record_workspace_id team_id;
+       (match team_id, team_name with
+        | Some id, Some name ->
+          Keeper_connector_names.remember ~base_dir:gateway_base_path
+            ~connector:State.channel ~scope:Keeper_connector_names.Server
+            ~id ~name ()
+        | Some _, None | None, (Some _ | None) -> ());
+       Log.Server.info "Slack auth.test ok (bot_user_id=%s)"
+         user_id;
+       Some user_id, team_id, user_directory
+     | Error error ->
+       Log.Server.warn
+         "Slack auth.test failed (%s); proceeding without \
+          bot_user_id"
+         (Slack_app.call_error_to_string error);
+       None, None, user_directory)
+
 module For_testing = struct
   let submit_event = submit_event
   let submit_ambient_event = submit_ambient_event
@@ -1025,54 +1075,8 @@ let start ~sw ~env ~state =
        (* One clock for the whole gateway: bounds [auth.test], durable accept,
           and outbound ACK sends. *)
        let clock = Eio.Stdenv.clock env in
-       (* Resolve the bot's own identity for mention detection and for
-          writing the bot's own mention as the bound Keeper's name. Non-fatal:
-          without it, [app_mention] events still trigger (a mention by
-          construction); plain-message mention detection on the [message]
-          event degrades, and the bot's mention keeps its Slack name. *)
        State.clear_workspace_id ();
        let gateway_base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-       let bot_user_id, team_id, user_directory =
-         match Env_config_slack.bot_token_opt () with
-         | None ->
-           Log.Server.warn
-             "SLACK_BOT_TOKEN unset; Slack plain-message mention \
-              detection disabled (app_mention still triggers)";
-           None, None, None
-         | Some bot_token ->
-           (* Inbound identity rendering (issue #28376) shares the bot token:
-              the directory resolves author ids to display labels through
-              users.info, bounded by the same gateway clock. *)
-           let user_directory =
-             Some
-               (Slack_user_directory.create
-                  ~fetch:(fun ~user_id ->
-                    Slack_rest_client.users_info ~clock ~token:bot_token
-                      ~user_id ())
-                  ~now:Unix.gettimeofday
-                    (* NDT-OK: cache-expiry clock only *)
-                  ())
-           in
-           (match Slack_rest_client.auth_test ~clock ~token:bot_token () with
-            | Ok { user_id; team_id; team_name } ->
-              State.record_ready ~bot_user_id:user_id;
-              Option.iter State.record_workspace_id team_id;
-              (match team_id, team_name with
-               | Some id, Some name ->
-                 Keeper_connector_names.remember ~base_dir:gateway_base_path
-                   ~connector:State.channel ~scope:Keeper_connector_names.Server
-                   ~id ~name ()
-               | Some _, None | None, (Some _ | None) -> ());
-              Log.Server.info "Slack auth.test ok (bot_user_id=%s)"
-                user_id;
-              Some user_id, team_id, user_directory
-            | Error e ->
-              Log.Server.warn
-                "Slack auth.test failed (%s); proceeding without \
-                 bot_user_id"
-                (Format.asprintf "%a" Slack_rest_client.pp_error e);
-              None, None, user_directory)
-       in
        let ingress =
          Connector_ingress_lane.create
            ~sw
@@ -1093,6 +1097,9 @@ let start ~sw ~env ~state =
          policy_label;
        Eio.Fiber.fork ~sw (fun () ->
          try
+           let bot_user_id, team_id, user_directory =
+             resolve_shared_identity ~clock ~gateway_base_path
+           in
            Slack_socket_client.run ~sw ~env ~app:Slack_app.Shared ~bot_user_id ~app_token
              ~trigger_policy:current_trigger_policy
              ~on_event:(fun ev ->

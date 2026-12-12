@@ -283,6 +283,11 @@ type config =
 
 (** {1 The state machine itself} *)
 
+val next_backoff_ms : int -> int
+(** The wait before try number [attempts + 1], in milliseconds: 1 s, doubling,
+    at most 30 s. Reconnects use it, and so does a call the host retries
+    before the socket opens. *)
+
 type t
 
 val create : config:config -> t

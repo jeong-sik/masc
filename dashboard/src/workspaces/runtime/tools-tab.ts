@@ -870,8 +870,10 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
           targetKeeper = selectedOAuthTarget.current?.keeper ?? ''
           if (names.length > 0) {
-            setKeeperOptions(names)
-            if (!targetKeeper || !names.includes(targetKeeper)) {
+            // A manual selection can arrive before the roster. Keep that
+            // target and any shared app registration it already started.
+            setKeeperOptions(targetKeeper && !names.includes(targetKeeper) ? [targetKeeper, ...names] : names)
+            if (!targetKeeper) {
               targetKeeper = names[0]!
               selectOAuthKeeper(targetKeeper)
             }
@@ -1550,8 +1552,10 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                   <select
                     className="ap-select"
                     aria-label="OAuth 대상 Keeper"
+                    disabled=${clientBusy}
                     value=${oauthKeeper}
                     onChange=${(e: SyntheticEvent) => {
+                      if (clientBusy) return
                       const next = (e.target as HTMLSelectElement).value
                       selectOAuthKeeper(next)
                       void loadKeeperOAuth(next)
@@ -1564,9 +1568,12 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                   <input
                     type="text"
                     aria-label="OAuth 대상 Keeper"
+                    readOnly=${clientBusy}
                     placeholder="Keeper 이름 입력…"
                     value=${oauthKeeper}
-                    onInput=${(e: SyntheticEvent) => selectOAuthKeeper((e.target as HTMLInputElement).value)}
+                    onInput=${(e: SyntheticEvent) => {
+                      if (!clientBusy) selectOAuthKeeper((e.target as HTMLInputElement).value)
+                    }}
                     style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                   />
                 `}

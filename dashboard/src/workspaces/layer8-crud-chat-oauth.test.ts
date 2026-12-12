@@ -1394,6 +1394,8 @@ candidates = ["safe.model"]
     vi.spyOn(window, 'open').mockImplementation(() => popupMock as unknown as Window)
 
     const clientBodies: unknown[] = []
+    let releaseClient!: () => void
+    const pendingClient = new Promise<void>(resolve => { releaseClient = resolve })
     const oauthLoginBodies: unknown[] = []
     let attachedSlack = false
     let attachedGithub = false
@@ -1456,6 +1458,7 @@ candidates = ["safe.model"]
       }
       if (url === '/api/v1/keepers/oauth/client' && init?.method === 'POST') {
         clientBodies.push(JSON.parse(String(init.body)))
+        await pendingClient
         return jsonResponse({ ok: true })
       }
       return jsonResponse({})
@@ -1490,8 +1493,13 @@ candidates = ["safe.model"]
     expect(clientForm.textContent).toContain('http://127.0.0.1:8935/oauth/callback')
     fireEvent.input(within(clientForm).getByLabelText('OAuth Client ID'), { target: { value: 'my-slack-client-id' } })
     fireEvent.click(within(clientForm).getByRole('button', { name: '공용 앱 저장' }))
-    await flushUi(40)
-    expect(clientBodies).toEqual([{ provider: 'slack', client_id: 'my-slack-client-id' }])
+    await vi.waitFor(() => expect(clientBodies).toEqual([{ provider: 'slack', client_id: 'my-slack-client-id' }]))
+    expect(keeperSelect.disabled).toBe(true)
+    fireEvent.change(keeperSelect, { target: { value: 'code-reviewer-sister' } })
+    expect(keeperSelect.value).toBe('sangsu')
+    releaseClient()
+    await vi.waitFor(() => expect(keeperSelect.disabled).toBe(false))
+    expect(clientForm.isConnected).toBe(false)
 
     // Open the Slack popup and wait for the current server attempt to complete.
     fireEvent.click(await ui.findByRole('button', { name: 'Slack 연결' }))

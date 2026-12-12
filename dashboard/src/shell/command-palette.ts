@@ -637,18 +637,40 @@ export function CommandPalette(): ReactElement | null {
     setQuery('')
     setSelectedIdx(0)
     queueMicrotask(() => inputRef.current?.focus())
+  }, [open])
+
+  // Enter can close the palette on keydown. The next repeat then targets
+  // the restored button, so keep ownership of that key through keyup.
+  useEffect(() => {
+    let heldEnter = false
+    const release = () => { heldEnter = false }
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === 'Enter') release()
+    }
     const onWindowKeyDown = (event: KeyboardEvent) => {
-      if (isDismissEscape(event)) {
+      const dialog = dialogRef.current
+      if (event.key === 'Enter') {
+        if (!event.repeat) {
+          heldEnter = isUnmodifiedKeyDown(event) && event.target instanceof Node && !!dialog?.contains(event.target)
+        } else if (heldEnter && isUnmodifiedKeyDown(event)) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      } else if (dialog && isDismissEscape(event)) {
         event.preventDefault()
         event.stopPropagation()
         closeCommandPalette()
       }
     }
     window.addEventListener('keydown', onWindowKeyDown, true)
+    window.addEventListener('keyup', onKeyUp, true)
+    window.addEventListener('blur', release)
     return () => {
       window.removeEventListener('keydown', onWindowKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
+      window.removeEventListener('blur', release)
     }
-  }, [open])
+  }, [])
 
   useEffect(() => {
     if (!open) return
@@ -738,6 +760,9 @@ export function CommandPalette(): ReactElement | null {
                     aria-selected=${selected ? 'true' : 'false'}
                     className=${`ap-cmdk-item${selected ? ' is-selected' : ''}${item.locked ? ' is-locked' : ''}`}
                     data-command-id=${item.id}
+                    onMouseDown=${(event: ReactMouseEvent) => {
+                      if (event.button === 0) event.preventDefault()
+                    }}
                     onMouseMove=${() => setSelectedIdx(idx)}
                     onClick=${() => execute(item)}
                   >

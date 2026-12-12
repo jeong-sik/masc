@@ -637,7 +637,7 @@ let prompt ~now (m : Model.t) (act : Slash.prompt_action) =
           Cmd.Http_post
             {
               epoch = m.epoch;
-              req = Cmd.Post_prompt_override { key; value = Some v };
+              req = Cmd.Post_prompt_override { key; value = Some v; modal_submission_id = None };
             };
         ] )
   | Slash.Prompt_clear key ->
@@ -649,7 +649,7 @@ let prompt ~now (m : Model.t) (act : Slash.prompt_action) =
           Cmd.Http_post
             {
               epoch = m.epoch;
-              req = Cmd.Post_prompt_override { key; value = None };
+              req = Cmd.Post_prompt_override { key; value = None; modal_submission_id = None };
             };
         ] )
   | Slash.Param_set { key; value_raw = None } ->
@@ -689,7 +689,7 @@ let prompt ~now (m : Model.t) (act : Slash.prompt_action) =
           Cmd.Http_post
             {
               epoch = m.epoch;
-              req = Cmd.Post_runtime_param_set { param_key = key; value };
+              req = Cmd.Post_runtime_param_set { param_key = key; value; modal_submission_id = None };
             };
         ] )
   | Slash.Param_clear key ->

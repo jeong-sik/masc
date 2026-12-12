@@ -174,3 +174,13 @@
   masc_tui_core
   masc_tui_store
   alcotest))
+
+(test
+ (name test_editor_replies)
+ (modules test_editor_replies)
+ (libraries
+  masc_tui_core
+  masc_tui_keymap
+  masc_tui_protocol
+  masc_tui_store
+  alcotest))

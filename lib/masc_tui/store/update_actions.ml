@@ -1302,7 +1302,7 @@ and execute_action ~now (m : Model.t) action =
                                         epoch = m.epoch;
                                         req =
                                           Cmd.Post_prompt_override
-                                            { key = p.key; value = None };
+                                            { key = p.key; value = None; modal_submission_id = None };
                                       };
                                   ] )
                             | None -> (m, [])))

@@ -737,6 +737,7 @@ type http_reply =
   | Reply_skill_editor_preview_new of
       (Wire_runtime.skill_editor_preview, http_error) result
   | Reply_skill_editor_outcome of {
+      modal_submission_id : int;
       action : [ `Create | `Save | `Delete ];
       reference : string;
       result : (Wire_runtime.skill_editor_outcome, http_error) result;
@@ -747,6 +748,7 @@ type http_reply =
       (Wire_runtime.async_requests_snapshot, http_error) result
   | Reply_prompts of (Wire_runtime.prompts_catalog, http_error) result
   | Reply_prompt_override of {
+      modal_submission_id : int option;
       key : string;
       cleared : bool;
       result : (unit, http_error) result;
@@ -767,6 +769,7 @@ type http_reply =
   | Reply_runtime_params of
       (Wire_runtime.runtime_params_snapshot, http_error) result
   | Reply_runtime_param_mutation of {
+      modal_submission_id : int option;
       param_key : string;
       cleared : bool;
       result : (unit, http_error) result;

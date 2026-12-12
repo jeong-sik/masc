@@ -1792,10 +1792,17 @@ let test_restart_cut_inside_a_unit () =
    | Error (Fault (Position_lost { offset; length })) ->
      check (pair int int) "the exact cut" (line, line) (offset, length)
    | _ -> fail "the unit that must still be present has disappeared");
+  Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ] 0o600 (turns_path place)
+    (fun channel -> Out_channel.output_string channel "partial");
+  (match read tail with
+   | Error (Fault (Position_lost { offset; length })) ->
+     check (pair int int) "lost at the same boundary, locked length includes trailing bytes"
+       (line, line + 7) (offset, length)
+   | _ -> fail "a fragment is still not a complete unit");
   let restarted, answer = restart place reading ~observed:turn_log in
   check string "the lost unit is restartable" "done" (act_text answer);
-  check string "records the equal positions"
-    (Printf.sprintf "skip: offset %d of a file of %d bytes" line line)
+  check string "records the observed length"
+    (Printf.sprintf "skip: offset %d of a file of %d bytes" line (line + 7))
     (cause_text (last_commit restarted).cause)
 ;;
 

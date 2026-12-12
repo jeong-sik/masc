@@ -34,3 +34,7 @@ Print Assumptions each_byte_once.
 Print Assumptions cut_empty.
 Print Assumptions every_slice_in_order.
 Print Assumptions no_claim_on_replay.
+Print Assumptions identity_first.
+Print Assumptions accepted_cursor.
+Print Assumptions one_file.
+Print Assumptions swapped_at_eof.

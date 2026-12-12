@@ -426,3 +426,70 @@ Proof.
   intro H. destruct (snd (replay o reset rows)) eqn:P; [|reflexivity].
   apply trustworthy_only in P. firstorder congruence.
 Qed.
+
+(** A successful window compares the entire start row of this file
+    including the newline, even for a scan at EOF. The prefix and
+    offset are checked on the descriptor that supplies those rows.
+    A changed file during a scan yields no usable scan. *)
+Inductive admission := Read_rows | Wrong_file | Lost.
+Definition check_cursor {I Id} (eq : Id -> Id -> bool) (expected : Id)
+    (observed : option Id) (through : coverage I) offset :=
+  match observed with
+  | None => Wrong_file
+  | Some actual =>
+    if eq expected actual then if consistent through offset then Read_rows else Lost
+    else Wrong_file
+  end.
+
+Theorem identity_first {Id I} eq (file : Id) observed (through : coverage I) offset :
+  (forall x y, eq x y = true <-> x = y) ->
+  (check_cursor eq file observed through offset = Wrong_file <-> observed <> Some file).
+Proof.
+  intros E. destruct observed as [f|]; cbn; [|intuition congruence].
+  destruct (eq file f) eqn:B.
+  - apply E in B. destruct (consistent through offset); intuition congruence.
+  - assert (file <> f) by (intros H; rewrite <- E in H; congruence). intuition congruence.
+Qed.
+
+Theorem accepted_cursor {Id I} eq (file : Id) observed (through : coverage I) offset present :
+  (forall x y, eq x y = true <-> x = y) ->
+  (check_cursor eq file observed through offset = Read_rows /\
+   (needs_row through = true -> present = true) <->
+   observed = Some file /\ usable through offset present = true).
+Proof.
+  intro E. destruct observed as [f|]; [|cbn; intuition congruence].
+  unfold check_cursor, usable. destruct (eq file f) eqn:B.
+  - apply E in B. subst. destruct (consistent through offset), (needs_row through), present;
+      cbn; intuition congruence.
+  - assert (file <> f) by (intros H; rewrite <- E in H; congruence). intuition congruence.
+Qed.
+
+Section Windows.
+Context {Prefix Row : Type}.
+Variable prefix : Prefix.
+
+Inductive gathered : list (Prefix * list Row) -> list Row -> Prop :=
+| At_end : gathered [] []
+| More_rows xs windows seen :
+    gathered windows seen -> gathered ((prefix,xs) :: windows) (xs ++ seen).
+
+Theorem one_file windows seen :
+  gathered windows seen ->
+  (forall p xs, In (p,xs) windows -> p = prefix) /\
+  seen = concat (map snd windows).
+Proof.
+  intro H. induction H; cbn; [firstorder|].
+  destruct IHgathered as [E ->]. split; [|reflexivity].
+  intros p ys [K|K]; [congruence|eauto].
+Qed.
+
+Theorem swapped_at_eof old new bytes :
+  old <> prefix -> ~ gathered [(old,[])] new /\
+    forall more, ~ gathered ((prefix,bytes)::(old,[])::more) new.
+Proof.
+  intro N. split.
+  - intro H. inversion H. congruence.
+  - intros more H. destruct (one_file H) as [E _].
+    specialize (E old [] (or_intror (or_introl eq_refl))). contradiction.
+Qed.
+End Windows.

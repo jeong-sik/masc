@@ -316,7 +316,7 @@ type replaying =
    are read again, each as an announced [Reset], which is in order anywhere.
    One of them that does not read now is a file that changed between the
    two reads. *)
-let replay ~turns_path ~start ~turn ~closed ~expected_row =
+let replay ~reader ~start ~turn ~closed ~expected_row =
   let ended state bytes =
     match state with
     | Before_opened -> No_opened
@@ -350,7 +350,7 @@ let replay ~turns_path ~start ~turn ~closed ~expected_row =
          | Ok (_ : Log.position) -> Continue (Replaying (known_after known ~at line), bytes)
          | Error (_ : Log.order_error) -> not_read state ~at bytes)
   in
-  match Store.fold_from turns_path ~from:turn ~init:(Before_opened, 0) ~f:read with
+  match Store.scan_from reader ~from:turn ~require_row:true ~init:(Before_opened, 0) ~f:read with
   | Ok (Stopped replayed) -> replayed
   | Ok (Reached_end ((_ : replaying), (_ : int))) -> read_failed Scan.Moved
   | Error (Not_a_row_start { from = (_ : int); length = (_ : int) }) -> Ok No_opened
@@ -432,7 +432,7 @@ let on_known ~until walk known ~at ~past ~row (line : Log.line) =
           refused walk ~at ~past ~row (Out_of_order Closed_without_open)))
 ;;
 
-let on_line ~turns_path ~until ~start walk ~at ~past ~row (line : Log.line) =
+let on_line ~reader ~until ~start walk ~at ~past ~row (line : Log.line) =
   match walk.place, line with
   | Known known, (Log_started _ | Opened _ | Closed _ | Reset _) ->
     on_known ~until walk known ~at ~past ~row line
@@ -443,18 +443,23 @@ let on_line ~turns_path ~until ~start walk ~at ~past ~row (line : Log.line) =
     if not (Laws.earlier turn start)
     then on_known ~until walk Between_turns ~at ~past ~row line
     else (
-      match replay ~turns_path ~start ~turn ~closed:at ~expected_row:row with
+      match replay ~reader ~start ~turn ~closed:at ~expected_row:row with
       | Error error -> Scan.Stop (Error error)
       | Ok No_opened -> refused walk ~at ~past ~row (Out_of_order Closed_without_open)
       | Ok (Replayed { known; bytes }) ->
         on_known ~until { walk with bytes = walk.bytes + bytes } known ~at ~past ~row line)
 ;;
 
-let checked_id ~turns_path ~expected =
+let checked_reader ~turns_path (cursor : Cursor.t) =
+  let expected = cursor.file in
   let replaced observed = Error (Fault (Turn_log_replaced { expected; observed })) in
-  match Store.read_start turns_path with
-  | Ok (Some { id; at = (_ : float); mark = (_ : Log.mark) }) ->
-    if Log.Log_id.equal id expected then Ok () else replaced (Some id)
+  match Store.read_for_scan turns_path with
+  | Ok (Some reader) ->
+    let observed = Some reader.start.id in
+    (match Laws.check_cursor Log.Log_id.equal expected observed cursor.through cursor.offset with
+     | Wrong_file -> replaced observed
+     | Lost -> Error (Fault (Position_lost { offset = cursor.offset; length = reader.length }))
+     | Read_rows -> Ok reader)
   | Ok None | Error (Row_undecodable _ | Log_start_missing) -> replaced None
   | Error (Read_failed { path; detail }) -> read_failed (Scan.Read_failed { path; detail })
   | Error Moved_while_reading -> read_failed Scan.Moved
@@ -463,15 +468,9 @@ let checked_id ~turns_path ~expected =
 let read ~turns_path ~until (tail : Librarian_log.line) =
   let cursor = Cursor.of_tail tail in
   let start = cursor.offset in
-  let lost () =
-    match Fs_compat.file_size turns_path with
-    | Some length -> Error (Fault (Position_lost { offset = start; length }))
-    | None -> read_failed Scan.Moved
-  in
-  match checked_id ~turns_path ~expected:cursor.file with
+  match checked_reader ~turns_path cursor with
   | Error error -> Error error
-  | Ok () when not (Laws.consistent cursor.through start) -> lost ()
-  | Ok () ->
+  | Ok reader ->
     let init =
       { place = (if Int.equal start 0 then Known Not_started else Resumed)
       ; through = cursor.through
@@ -483,15 +482,14 @@ let read ~turns_path ~until (tail : Librarian_log.line) =
     in
     let reading walk stop = Ok { spans = List.rev walk.spans; stop; bytes = walk.bytes } in
     (match
-       Store.fold_from turns_path ~from:start ~init
+       Store.scan_from reader ~from:start ~require_row:(Laws.needs_row cursor.through) ~init
          ~f:(fun walk ({ at; past; row; line } : Store.scanned) ->
            let walk = { walk with bytes = walk.bytes + (past - at) } in
            match line with
            | Error reason -> refused walk ~at ~past ~row (Undecodable reason)
-           | Ok line -> on_line ~turns_path ~until ~start walk ~at ~past ~row line)
+           | Ok line -> on_line ~reader ~until ~start walk ~at ~past ~row line)
      with
-     | Ok (Reached_end walk) ->
-       if Cursor.usable cursor ~present:(walk.bytes > 0) then reading walk Log_end else lost ()
+     | Ok (Reached_end walk) -> reading walk Log_end
      | Ok (Stopped (Ok (walk, stop))) -> reading walk stop
      | Ok (Stopped (Error error)) -> Error error
      | Error (Not_a_row_start { from; length }) -> Error (Fault (Position_lost { offset = from; length }))

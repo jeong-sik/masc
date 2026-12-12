@@ -147,3 +147,20 @@ let cut start stop at_byte =
 
 let attribute trusted before owned =
   if trusted then (before, owned) else ((Stdlib.List.append before owned), [])
+
+type admission =
+| Read_rows
+| Wrong_file
+| Lost
+
+(** val check_cursor :
+    ('a2 -> 'a2 -> bool) -> 'a2 -> 'a2 option -> 'a1 coverage -> int ->
+    admission **)
+
+let check_cursor eq expected observed through offset =
+  match observed with
+  | Some actual ->
+    if eq expected actual
+    then if consistent through offset then Read_rows else Lost
+    else Wrong_file
+  | None -> Wrong_file

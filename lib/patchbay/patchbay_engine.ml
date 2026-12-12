@@ -2701,6 +2701,33 @@ let read_endpoints ~ctx fields =
       Some (from_jack, to_jack)
   | _ -> Error (ctx ^ ": original jacks must be a pair")
 
+let check_receiving_jack ~ctx endpoints accepts =
+  match endpoints with
+  | None -> Ok ()
+  | Some (_, jack) ->
+      if accepts jack then Ok ()
+      else Error (Printf.sprintf "%s: original input %s disagrees with its receiver"
+                    ctx (Patchbay_first_class.in_jack_to_string jack))
+
+let accepts_delivery (target : delivery_target) (jack : Patchbay_first_class.in_jack) =
+  let open Patchbay_first_class in
+  let matches owner port = equal_module_addr jack.target owner && equal_in_port jack.port port in
+  match target with
+  | Keeper {name; _} ->
+      (* A group selected this member at the time of dispatch. Its current
+         roster cannot prove or disprove that earlier selection. *)
+      (match jack.target with
+       | Mod_group _ -> true
+       | Mod_keeper keeper -> String.equal keeper name
+       | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _ | Mod_board _
+       | Mod_schedule _ | Mod_addon _ | Mod_tool _ | Mod_utility _ -> false)
+  | Addon_refresh {run_id; installation_id}
+  | Addon_observation {run_id; installation_id; _} ->
+      matches (Mod_addon {run_id; installation_id}) In_addon_refresh
+  | Addon_act {run_id; installation_id; action_id; _} ->
+      matches (Mod_addon {run_id; installation_id}) (In_addon_act action_id)
+  | Fusion {preset; _} -> matches (Mod_fusion preset) In_fusion_deliberate
+
 let inbox_item_to_yojson (item : group_inbox_item) : Yojson.Safe.t =
   `Assoc
     ([
@@ -2747,6 +2774,8 @@ let inbox_item_of_yojson ~ctx ~expected_group_id j =
            ctx gid_raw
            (Patchbay_first_class.slug_to_string expected_group_id))
   in
+  let* () = check_receiving_jack ~ctx endpoints (fun (jack : Patchbay_first_class.in_jack) ->
+      Patchbay_first_class.equal_module_addr jack.target (Patchbay_first_class.Mod_group group_id)) in
   let* env_v = require_field ~ctx fields "envelope" in
   let* envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") env_v in
   let* wake_raw = require_string ~ctx fields "wake" in
@@ -3084,6 +3113,7 @@ let delivery_of_json index json =
         let+ revision_digest = text "revision_digest" in Fusion { authority; preset; graph; revision_digest }
     | _ -> Error (ctx ^ ": unknown delivery target " ^ kind)
   in
+  let* () = check_receiving_jack ~ctx endpoints (accepts_delivery target) in
   let* raw = require_field ~ctx f "status" in
   let+ status =
     let ctx = ctx ^ ".status" in

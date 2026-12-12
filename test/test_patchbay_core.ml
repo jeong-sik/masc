@@ -1650,6 +1650,24 @@ exclude_actor = true
         restored
     | Error msg -> Alcotest.failf "inbox state_of_yojson failed: %s" msg
   in
+  let rec replace_receiver name (json : Yojson.Safe.t) =
+    match json with
+    | `Assoc fields -> `Assoc (List.map (fun (key, value) ->
+        key, if String.equal key "to_jack" then `String name else replace_receiver name value) fields)
+    | `List rows -> `List (List.map (replace_receiver name) rows)
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> json
+  in
+  let refuses label target json =
+    Alcotest.(check bool) label true
+      (Result.is_error (Patchbay_engine.state_of_yojson (replace_receiver target json))) in
+  refuses "the original input must address this queue"
+    "group:others.in.dispatch_one" st3_json;
+  let staged, _ = Patchbay_engine.stage_deliveries ~now:1. ~due_for:(fun _ -> Some 1.) st1 fx1 in
+  let wire = Patchbay_engine.state_to_yojson staged in
+  Alcotest.(check bool) "a selected group member survives restoration" true
+    (Result.is_ok (Patchbay_engine.state_of_yojson wire));
+  refuses "another direct recipient cannot claim a group's receipt" "keeper:other.in.inbox" wire;
+  refuses "an Add-on jack cannot describe a Keeper delivery" "addon:ops/notify.in.refresh" wire;
   (* Excluded author r1 turning idle must NOT steal own review *)
   let st3b, drained_author =
     Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers

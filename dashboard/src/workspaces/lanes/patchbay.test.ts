@@ -3010,6 +3010,11 @@ describe('PatchbayRack DOM integration', () => {
     await click('[data-testid="pb-template-fusion-workshop"]')
     expect(container.querySelector('[data-testid="pb-mod-util-judge-1"]')?.textContent).toContain('left (review-judge)')
     expect(container.querySelector('[data-testid="pb-mod-util-panel-2"]')?.textContent).toContain('review-two')
+    const fusionHit = '[data-testid="patchbay-cable-task-submitted"] .pb-cable-hit'
+    await click(fusionHit)
+    expect(container.querySelector('.pb-cable--selected .pb-cable-tag')?.textContent).toBe('심의 요청')
+    expect(container.querySelector(fusionHit)?.getAttribute('aria-label')).not.toContain('즉시 깨움')
+    expect(container.querySelector('[data-testid="pb-wake-NOW"]')).toBeNull()
     await click('[data-testid="patchbay-cable-b-first"] .pb-cable-hit')
     expect(container.querySelector('[data-testid="pb-wake-AT_TICK"]')).toBeNull()
     await click('[data-testid="pb-cable-unplug"]')

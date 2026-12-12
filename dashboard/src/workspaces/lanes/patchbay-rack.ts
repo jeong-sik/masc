@@ -26,7 +26,7 @@ import {
 } from 'react'
 import { dismissShellToast, pushShellToast } from '../../shell/shell-state'
 import type { GoalItem } from '../work/types'
-import { CableWakeLog, cableCanWakeKeeper } from './patchbay-cable-wakes'
+import { CableWakeLog } from './patchbay-cable-wakes'
 import {
   AI_COVER_EXHAUSTED_NOTE,
   isAiCoverQuotaExhausted,
@@ -100,6 +100,7 @@ import {
   parseFilterExpr,
   parseGateExpr,
   parseHookPoint,
+  cableDelivery,
   parseInJack,
   parseModuleAddr,
   parseOutJack,
@@ -4354,7 +4355,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     if (selectedCable !== null) {
       const target = parseInJack(selectedCable.toJack)?.target
       const internalSeat = target?.kind === 'utility' && isFusionSeat(utilById.get(target.id))
-      const wakesKeeper = cableCanWakeKeeper(selectedCable)
+      const wakesKeeper = cableDelivery(selectedCable)?.kind === 'keeper'
       const parsedFilter = parseFilterExpr(selectedCable.whenFilter)
       const activityMeta = formatLastActivityKo(selectedCable, nowSec)
       return html`
@@ -4462,7 +4463,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           >
             작성자 본인 제외
           </button>`}
-          ${savedPatchId !== null && savedSelectedCable !== undefined && cableCanWakeKeeper(savedSelectedCable)
+          ${savedPatchId !== null && savedSelectedCable !== undefined && cableDelivery(savedSelectedCable)?.kind === 'keeper'
             && transport.cableWakes !== undefined && html`
             <${CableWakeLog}
               key=${`${savedPatchId}/${savedSelectedCable.id}`}

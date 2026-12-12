@@ -9,6 +9,7 @@ let path_for_keepers_dir ~keepers_dir ~keeper_id =
 
 type open_turn =
   { opened : int
+  ; turn_ref : Ids.Turn_ref.t
   ; baseline : Log.mark
   ; reset_since : bool
   }
@@ -131,8 +132,8 @@ let visit walk row =
        walk.unit_end <- unit_end_of_line line
      | None, Moves_nothing | Some (_ : Log.mark), (Starts_at _ | Ends_unit _ | Moves_nothing) -> ());
     (match walk.turn, line with
-     | Not_yet, Opened { baseline; _ } ->
-       walk.turn <- Open_turn { opened = offset; baseline; reset_since = walk.reset_seen }
+     | Not_yet, Opened { baseline; turn_ref; _ } ->
+       walk.turn <- Open_turn { opened = offset; turn_ref; baseline; reset_since = walk.reset_seen }
      | Not_yet, (Closed _ | Log_started _) -> walk.turn <- No_open_turn
      | Not_yet, Reset _ -> walk.reset_seen <- true
      | (No_open_turn | Open_turn _), (Log_started _ | Opened _ | Closed _ | Reset _) -> ());
@@ -152,9 +153,10 @@ let window path ~from ~previous_row_wanted =
     Error (Read_failed { path; detail = Fs_compat.Private_jsonl_rows.error_to_string error })
 ;;
 
-let read_tail_and_unit_end path =
+let first_window path = window path ~from:0 ~previous_row_wanted:No_previous_row
+
+let read_tail_from path first =
   let ( let* ) = Result.bind in
-  let* first = window path ~from:0 ~previous_row_wanted:No_previous_row in
   match first with
   | Fs_compat.Private_jsonl_window.Window_missing -> Ok (Nothing_written, None)
   | Window_present { rows_end = 0; _ } -> Ok (Nothing_written, None)
@@ -195,6 +197,7 @@ let read_tail_and_unit_end path =
            Error Log_start_missing))
 ;;
 
+let read_tail_and_unit_end path = Result.bind (first_window path) (read_tail_from path)
 let read_tail path = Result.map fst (read_tail_and_unit_end path)
 
 type continuation =
@@ -241,9 +244,7 @@ type start =
   ; mark : Log.mark
   }
 
-let read_start path =
-  let ( let* ) = Result.bind in
-  let* first = window path ~from:0 ~previous_row_wanted:No_previous_row in
+let start_of_window first =
   match first with
   | Fs_compat.Private_jsonl_window.Window_missing -> Ok None
   | Window_present { rows = ""; _ } -> Ok None
@@ -253,6 +254,23 @@ let read_start path =
      | Error reason -> Error (Row_undecodable { offset = 0; reason })
      | Ok (Log_started { id; at; mark }) -> Ok (Some { id; at; mark })
      | Ok (Opened _ | Closed _ | Reset _) -> Error Log_start_missing)
+;;
+
+let read_start path = Result.bind (first_window path) start_of_window
+
+(* The lock used to sample rows_end already returned the first row.
+   Bind the opening receipt to this incarnation without a third read. *)
+let read_for_append ~new_log_id path =
+  let ( let* ) = Result.bind in
+  let* first = first_window path in
+  let* tail, _ = read_tail_from path first in
+  match tail with
+  | Nothing_written -> Ok (new_log_id, tail)
+  | Written _ ->
+    let* start = start_of_window first in
+    (match start with
+     | Some { id; _ } -> Ok (id, tail)
+     | None -> Error Moved_while_reading)
 ;;
 
 let row line = Yojson.Safe.to_string (Codec.to_json line) ^ "\n"

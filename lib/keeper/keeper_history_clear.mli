@@ -40,8 +40,9 @@ val prepare : authority:authority -> session_dir:string -> preserve_system:bool 
 (** What the planned change does to the head. *)
 type head_change =
   | Empties_head
-  (** The head decodes. It is replaced by one whose kept messages are all
-      open, on the same trace. *)
+  (** The head decodes. A matching prefix of previously closed bundles
+      can stay closed. The remaining kept messages are open. The reset
+      starts at zero so the next units read both parts. *)
   | Removes_undecodable_head
   (** The head does not decode. It is removed, and the retained input is put
       in with its kept messages open, or nothing is. *)

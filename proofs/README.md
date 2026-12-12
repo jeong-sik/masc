@@ -32,7 +32,7 @@ OCaml via `ExtrOcamlBasic`.
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 15 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 42 |
 | `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml` | 13 |
-| `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 57 |
+| `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 84 |
 | `turn_phase` | `proofs/turn_phase/TurnPhaseLaws.v` | `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` | 15 |
 | `chat_operation_reducer` | `proofs/chat_operation_reducer/ChatOperationReducerLaws.v` | `lib/keeper_chat_operations/keeper_chat_operation_reducer_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` | 17 |
 | `keeper_heartbeat` | `proofs/keeper_heartbeat/KeeperHeartbeatLaws.v` | `lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}` | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 19 |
@@ -67,8 +67,11 @@ grammar on arbitrary histories. Even a write interrupted after any whole
 line leaves a legal prefix. The tail projection must match those lines
 before a retry. A store start leaves an open turn alone. Process recovery
 closes it once. A finish with a missing or superseded receipt emits no
-lines. Byte offsets identify openings within one append-only file.
-Replacing a file externally at identical offsets is outside this result.
+lines. The file id, turn reference and byte offset identify an opening together. The append
+reader samples the first row in the same window that supplies the end
+offset. External replacement between the separate locked reads and
+append with an identical end offset is outside this result, as is reuse
+of all three identifiers.
 
 The extracted bundle slicer preserves the ordered messages of every
 interval, including a split within one turn, under faithful decoding of
@@ -87,6 +90,23 @@ no rewrite. With a structural break the purge must instead announce a
 recovery before installing the shortened history. This uses the caller's
 existing exclusion of turns during a reset and the classification of the
 plan by the maintenance path.
+
+The ledger follows distinct message occurrences through saves, named
+ranges, log starts, drops, detectable cuts and both outcomes of the
+line-first reset protocol. A failed installation makes its suffix due
+again. An interrupted drop keeps the existing open tail. Rollover can
+close part of a previously saved tail. Clear filters System messages
+from the selected source, including a newer retained checkpoint.
+Matching bundles can stay closed while the remainder stays open. A
+MaxTokens withdrawal is restricted to the last, still-open Assistant
+message. It has its own accounting category, distinct from a logged gap.
+
+Repeated names require a replay of that occurrence. A logged range decodes
+to the exact debt in order. This projection assumes fresh occurrence
+identities, stable roles and a distinct set of occurrences in any retained
+input. It models a sealed reset and its installation together, with a
+separate interrupted outcome. The effect protocol proves which operations
+can reach installation.
 
 ### Curator narrowing
 

@@ -568,7 +568,7 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
                   ["official_client_session_clear",`String "unknown"] in
             (* RFC librarian-call-only-proposes §5.2: the turn log line goes
                before the official-client session clear, the first thing the
-               change touches. The cleared trace keeps no closed message. *)
+               change touches. Read all retained System messages from zero. *)
             let emptied (mark : Keeper_turn_log.mark) = { mark with trace = trace_id; closed_messages = 0 } in
             let line plan : Keeper_turn_log_reset.line =
               match Keeper_history_clear.head_change plan with

@@ -23,8 +23,7 @@ let run ~at ~new_log_id place ~prepare ~line ~change =
     match recorded with
     | Error error -> Error (Line_not_written error)
     | Ok Recorder.Nothing_to_append -> Error Line_not_planned
-    | Ok (Recorder.Appended { lines = (_ : Keeper_turn_log.line list); at = (_ : Keeper_turn_log_store.appended) })
-      -> Ok (change plan)
+    | Ok (Recorder.Appended _) -> Ok (change plan)
   in
   (* Keep the append suspended. If sealing moved the checkpoint, even
      the kind of line can change when the path prepares again. *)

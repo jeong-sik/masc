@@ -13,6 +13,7 @@ Extract Inlined Constant Init.Nat.add => "(+)".
 Extract Inlined Constant Init.Nat.sub =>
   "(fun x y -> if x <= y then 0 else x - y)".
 Extract Inlined Constant List.rev => "Stdlib.List.rev".
+Extract Inlined Constant List.filter => "Stdlib.List.filter".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
@@ -20,4 +21,6 @@ Extraction "keeper_turn_log_laws.ml"
   replacement named_below split_at
   advance schedule empty_file
   count predecessor slices
-  prepare_change sealed recovering rewrite_below.
+  prepare_change sealed recovering rewrite_below
+  admitted_offset close_at_exit close_at_boot
+  preserve_system before_rejected.

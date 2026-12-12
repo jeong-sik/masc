@@ -710,7 +710,7 @@ let test_the_next_request_starts_after_the_failed_turns =
    first atom, so the round goes as the next turn's own. The turn that
    continues the work opens on it, closes it with its own messages, and the
    boundary moves past it. *)
-let test_a_turn_that_rolled_over_leaves_its_last_round_to_the_next_turn =
+let test_rollover ~all_saved =
   in_workspace
   @@ fun place ->
   let config = Masc.Workspace.default_config place.base_path in
@@ -741,7 +741,8 @@ let test_a_turn_that_rolled_over_leaves_its_last_round_to_the_next_turn =
   let open_from = List.length rolled - List.length last_round in
   ok_or_fail "turn 2"
     (turn place 2 (fun turn ->
-       save place ~boundary:Objects.Turn_continues ~turn_count:2 asked;
+       save place ~boundary:Objects.Turn_continues ~turn_count:2
+         (if all_saved then rolled else asked);
        Turn.note_open_save turn;
        save place ~boundary:(Objects.Turn_closes_before { open_from }) ~turn_count:2 rolled;
        Turn.note_closing_save turn Saved_leaving_last_round_open;
@@ -773,6 +774,28 @@ let test_a_turn_that_rolled_over_leaves_its_last_round_to_the_next_turn =
    | (_ : Log.line list) -> failf "the continuing turn's lines:\n%s" (log_text place));
   check int "the boundary moves past the last round" (atoms continued)
     (boundary_of (continued @ [ message User "a asks 3" ]))
+;;
+
+let test_temporary_reply_is_withdrawn =
+  in_workspace
+  @@ fun place ->
+  let (_ : (unit, string) result) =
+    turn place 1 (fun turn ->
+      let messages = turn_messages 1 in
+      save place ~boundary:Objects.Turn_continues ~turn_count:1 messages;
+      Turn.note_open_save turn;
+      let before = Driver.For_testing.checkpoint_before_incomplete_response in
+      match before (checkpoint ~turn_count:1 messages) with
+      | None -> fail "last assistant answer should be withdrawn"
+      | Some cut ->
+        check int "the input survived" 1 (List.length cut.messages);
+        check bool "a user message cannot be withdrawn" true (Option.is_none (before cut));
+        save place ~boundary:Objects.Turn_continues ~turn_count:1 cut.messages;
+        Turn.note_open_save turn;
+        Error "rejected max_tokens")
+  in
+  check string "a refused temporary answer cannot enter the committed turn"
+    "started at 0\nopened 1 at 0\nclosed errored at 1, before [], own [0+1]" (log_text place)
 ;;
 
 (* The log cannot take the turn's lines. The turn runs, and its answer and
@@ -860,7 +883,10 @@ let () =
         ; test_case "the next request starts after the failed turns" `Quick
             test_the_next_request_starts_after_the_failed_turns
         ; test_case "a turn that rolled over leaves its last round to the next turn" `Quick
-            test_a_turn_that_rolled_over_leaves_its_last_round_to_the_next_turn
+            (test_rollover ~all_saved:false)
+        ; test_case "rollover after the whole open round was saved" `Quick
+            (test_rollover ~all_saved:true)
+        ; test_case "withdraw only the temporary reply" `Quick test_temporary_reply_is_withdrawn
         ; test_case "a turn the log cannot take" `Quick test_a_turn_the_log_cannot_take
         ; test_case "a Keeper directory that was removed" `Quick
             test_a_keeper_directory_that_was_removed

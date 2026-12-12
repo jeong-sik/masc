@@ -1,3 +1,4 @@
+module Laws = Keeper_turn_log_laws
 module Turn_log = Keeper_turn_log
 module Writer = Keeper_turn_log_writer
 module Recorder = Keeper_turn_log_recorder
@@ -10,10 +11,7 @@ type closing_save =
   | Failed
 
 (* What the turn has saved to its history so far. *)
-type saves =
-  | Nothing_saved
-  | Left_open  (** A save in the middle of the turn, and no closing save since. *)
-  | Closing_save of closing_save
+type saves = closing_save Laws.saved
 
 type t =
   { place : Recorder.place
@@ -201,7 +199,7 @@ let admit ~place ~turn_ref ~runtime ~task ~stimuli =
   { place
   ; turn_ref
   ; admitted
-  ; saves = Atomic.make Nothing_saved
+  ; saves = Atomic.make Laws.Nothing_saved
   ; resumable = Atomic.make false
   }
 ;;
@@ -257,7 +255,7 @@ let write_end turn exit closing_save =
   (* Its admission is not in the log, so neither is its end. What it closed
      is named by the next unit. *)
   | Writer.Not_recorded -> ()
-  | Recorded { opened = (_ : int) } as admitted ->
+  | Recorded _ as admitted ->
     let ending = ending exit closing_save in
     let not_written = not_written ~place:turn.place ~turn_ref:turn.turn_ref End in
     (match record turn.place (Writer.Finish { admitted; ending }) with
@@ -286,13 +284,10 @@ let write_end turn exit closing_save =
 let finish turn exit =
   Eio.Cancel.protect
   @@ fun () ->
-  match Atomic.get turn.saves with
-  | Nothing_saved -> write_end turn exit None
-  | Closing_save outcome -> write_end turn exit (Some outcome)
-  | Left_open ->
-    if Atomic.get turn.resumable
-    then write_end turn exit None
-    else write_end turn exit (close_what_the_turn_left_open turn exit)
+  let saves = Atomic.get turn.saves in
+  match Laws.close_at_exit saves (Atomic.get turn.resumable) with
+  | Finish_with outcome -> write_end turn exit outcome
+  | Seal_exit -> write_end turn exit (close_what_the_turn_left_open turn exit)
 ;;
 
 let exit_of_exception = function

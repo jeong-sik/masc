@@ -7,7 +7,7 @@ type t
 
 val capture : config:Workspace.config -> Schedule_domain.wake_record list -> t
 (** Read-only, non-compacting. Resolve exact occurrences, then read each
-    resolved owner's reaction ledger in one batch. Run on an I/O worker. *)
+    resolved owner's reaction ledger in one batch. The caller owns worker dispatch. *)
 
 val queue : t -> keeper_name:string -> Keeper_event_queue_persistence.snapshot_with_errors
 
@@ -25,3 +25,6 @@ type reaction =
 val reaction : t -> keeper_name:string -> stimulus_id:string -> string * reaction
 (** Return the owner and evidence together so a transfer cannot accidentally
     pair the original Keeper's ledger with the new owner's name. *)
+
+val reaction_for_wake : t -> Schedule_domain.wake_record -> reaction option
+(** [None] when the receipt has no exact Keeper stimulus identity. *)

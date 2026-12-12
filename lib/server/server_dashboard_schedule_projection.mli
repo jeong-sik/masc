@@ -41,8 +41,8 @@ val scheduled_automation_dashboard_json :
     contain the whole selection, not that a next page exists; use
     [next_cursor] for that decision.
 
-    Reads the schedule ledger from disk, so callers on an Eio fiber wrap this
-    in [Domain_pool_ref.submit_io_or_inline].
+    Reads the schedule ledger from disk. The caller owns worker dispatch
+    through the list cache or [Domain_pool_ref.submit_io_or_inline].
 
     Keeper queue evidence includes pending, committed terminal/transfer
     projection and exact retired receipts. It reuses the dispatch resolver's
@@ -72,6 +72,16 @@ val scheduled_automation_dashboard_json :
     [counts] / [request_count] / [fsm.active_count] are [null], and
     [schedule_store_read_error] carries the reason. Consumers must render that
     as unknown rather than as zero schedules. *)
+
+val scheduled_automation_failures_json : Workspace.config -> Yojson.Safe.t
+(** [GET /api/v1/dashboard/scheduled-automation/failures] returns the complete
+    inbox selection in fleet order. Only the latest wake of the current
+    instance of each non-cancelled schedule can qualify. A confirmed failed
+    Keeper turn takes precedence over dispatch failure or interruption.
+    Missing, unreadable, conflicting or quarantined reaction evidence cannot
+    establish a failed turn. Schedule-store errors return [status=unknown].
+    This reads the schedule store once and observes each resolved owner's
+    ledger in a batch. The HTTP route owns worker dispatch. *)
 
 val scheduled_automation_exact_lookup_json :
   Workspace.config -> now:float -> schedule_id:string -> Yojson.Safe.t

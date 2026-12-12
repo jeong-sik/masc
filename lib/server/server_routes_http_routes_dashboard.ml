@@ -1028,6 +1028,15 @@ let add_routes ~sw ~clock router =
          | Server_dashboard_http.Scheduled_automation_json json ->
            Http.Response.json_value ~compress:true ~request:req json reqd
        )
+  |> Server_route.get Server_route.Ready_read_signed_in
+       "/api/v1/dashboard/scheduled-automation/failures" (fun state req reqd ->
+         let config = Mcp_server.workspace_config state in
+         let json =
+           Domain_pool_ref.submit_io_or_inline ~name:"dashboard_schedule_failures" (fun () ->
+             Server_dashboard_schedule_projection.scheduled_automation_failures_json config)
+         in
+         Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd
+       )
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tool-quality" (fun state req reqd ->
          let sampling =
            Dashboard_http_tool_quality.bounded_sampling

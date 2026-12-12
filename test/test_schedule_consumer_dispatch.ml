@@ -278,6 +278,13 @@ let dashboard_schedule_row_exn dashboard ~schedule_id =
   | None -> fail ("schedule missing from dashboard projection: " ^ schedule_id)
 ;;
 
+let inbox_failures config =
+  let open Yojson.Safe.Util in
+  let response = Server_dashboard_schedule_projection.scheduled_automation_failures_json config in
+  check string "failure selection is available" "ok" (member "status" response |> to_string);
+  member "requests" response |> to_list
+;;
+
 let board_post_payload =
   `Assoc
     [ "kind", `String "masc.board_post"
@@ -617,6 +624,14 @@ let test_keeper_wake_for_absent_owner_preserves_recurrence () =
           String_util.contains_substring error "absent from the keeper store"
         | None -> false);
      check bool "no enqueue receipt is written" true (wake.detail = None));
+  let open Yojson.Safe.Util in
+  (match inbox_failures config with
+   | [ row ] ->
+     check string "a failed occurrence still counts on a live schedule" request.schedule_instance_id
+       (row |> member "schedule_instance_id" |> to_string);
+     check (option string) "inbox keeps the dispatch failure" dispatch.error
+       (row |> member "last_wake" |> member "error" |> to_string_option)
+   | _ -> fail "expected the failed occurrence");
   check int "nothing was enqueued for the absent owner" 0
     (Keeper_event_queue.length
        (Keeper_registry_event_queue.snapshot ~base_path keeper_name));
@@ -641,6 +656,8 @@ let test_keeper_wake_for_absent_owner_preserves_recurrence () =
       (fun (wake : Schedule_domain.wake_record) ->
          String.equal wake.schedule_id request.schedule_id)
       state.wakes in
+  check int "a later success clears the failure from the inbox" 0
+    (List.length (inbox_failures config));
   check int "the failed and accepted receipts both remain" 2 (List.length wakes);
   (match List.find_opt
      (fun (wake : Schedule_domain.wake_record) -> Float.equal wake.due_at request.due_at)
@@ -2218,6 +2235,17 @@ let test_dashboard_drain_committed_before_projection transition () =
       Server_dashboard_schedule_projection.scheduled_automation_exact_lookup_json
         config ~now:203.0 ~schedule_id:request.schedule_id
     in
+    (match inbox_failures config with
+     | [ row ] ->
+       let turn = member "keeper_reaction_evidence" row in
+       check string "the inbox follows the transfer to the failed turn" "failed"
+         (turn |> member "turn_finished_disposition" |> to_string);
+       check string "the transferred dispatch itself succeeded" "succeeded"
+         (row |> member "last_wake" |> member "status" |> to_string);
+       check bool "inbox omits queue, receipt and payload" true
+         (member "keeper_name" turn = `Null && member "payload" row = `Null
+          && member "detail" (member "last_wake" row) = `Null)
+     | _ -> fail "expected a single failed turn after transfer");
     assert_target_reaction (member "request" exact);
     match member "wakes" exact |> to_list with
     | [ wake ] -> assert_target_reaction wake
@@ -4842,6 +4870,20 @@ let test_dashboard_projects_quarantined_and_unreadable_reaction_evidence () =
   let request = create_keeper_wake_schedule config in
   let result = tick_ok config ~now:201.0 in
   let stimulus_id = single_occurrence_id result in
+  let selection = pending_selection_exn ~base_path ~keeper_name in
+  Keeper_reaction_ledger.record_event_queue_turn_finished
+    ~base_path ~keeper_name ~disposition:Keeper_reaction_ledger.Turn_disposition.Failed
+    selection.source;
+  check int "a confirmed failed turn appears before quarantine" 1
+    (List.length (inbox_failures config));
+  complete_turn ~base_path ~keeper_name ~applied_at:202.0 selection
+  |> check_turn_acked "commit the ACK";
+  (match inbox_failures config with
+   | [ row ] ->
+     let open Yojson.Safe.Util in
+     check string "ACK does not erase a failed turn" "matched_consumed_ack"
+       (row |> member "keeper_reaction_evidence" |> member "projection_status" |> to_string)
+   | _ -> fail "expected the acknowledged failed turn");
   Dated_jsonl.append
     (Dated_jsonl.open_store (Masc.Keeper_reaction_ledger.location ~base_path ~keeper_name))
     (`Assoc
@@ -4863,6 +4905,8 @@ let test_dashboard_projects_quarantined_and_unreadable_reaction_evidence () =
     |> Yojson.Safe.Util.member "keeper_reaction_evidence"
   in
   let open Yojson.Safe.Util in
+  check int "quarantined evidence does not establish a failed turn" 0
+    (List.length (inbox_failures config));
   let quarantined = evidence () in
   check string
     "matching semantic-invalid row is quarantined"
@@ -4879,6 +4923,8 @@ let test_dashboard_projects_quarantined_and_unreadable_reaction_evidence () =
   let ledger_dir = reaction_ledger_dir ~base_path ~keeper_name in
   rm_rf ledger_dir;
   write_empty_file ledger_dir;
+  check int "a read error does not establish a failed turn" 0
+    (List.length (inbox_failures config));
   let unreadable = evidence () in
   check string
     "storage failure is not projected as empty evidence"
@@ -5305,6 +5351,48 @@ let test_unconsumed_grant_replay_stays_actionable () =
   check int "unconsumed grant replay stays queued" 1
     (Keeper_registry_event_queue.snapshot ~base_path keeper_name
      |> Keeper_event_queue.length)
+;;
+
+let test_inbox_failure_selection () =
+  with_workspace @@ fun config ->
+  let ids =
+    List.init 23 (fun index ->
+      let schedule_id = Printf.sprintf "undelivered-%02d" index in
+      ignore (create_named_keeper_wake_schedule config ~schedule_id ~keeper_name:"absent"
+              : Schedule_domain.schedule_request);
+      schedule_id)
+  in
+  let withdrawn = create_keeper_wake_schedule
+      ~recurrence:(Schedule_domain.Interval { interval_sec = 60 }) config in
+  ignore (tick_ok config ~now:201.0);
+  check int "the live recurring failure is initially included" (1 + List.length ids)
+    (List.length (inbox_failures config));
+  (match Schedule_service.cancel config ~authority:Schedule_store.Operator_authority
+           ~schedule_id:withdrawn.schedule_id ~cancelled_by:(human "operator") ~reason:"withdraw"
+           ~withdraw_queued_wakes:(fun _ _ -> Ok ()) with
+   | Ok _ -> ()
+   | Error error -> fail (Schedule_service.service_error_to_string error));
+  let open Yojson.Safe.Util in
+  let rows = inbox_failures config in
+  check (list string) "all current failures in fleet order, excluding withdrawn schedules"
+    ids (List.map (fun row -> member "schedule_id" row |> to_string) rows);
+  let id = List.hd ids in
+  let exact = Server_dashboard_schedule_projection.scheduled_automation_exact_lookup_json
+      config ~now:202.0 ~schedule_id:id in
+  let attempt row = member "last_wake" row |> member "attempt_id" |> to_string in
+  check string "same attempt as the history link" (attempt (member "request" exact))
+    (attempt (List.hd rows))
+;;
+
+let test_inbox_schedule_store_error () =
+  with_workspace @@ fun config ->
+  write_file (Filename.concat (Workspace.masc_dir config) "schedules.json") "{invalid";
+  let response = Server_dashboard_schedule_projection.scheduled_automation_failures_json config in
+  let open Yojson.Safe.Util in
+  check string "unreadable store is unknown" "unknown" (member "status" response |> to_string);
+  check bool "no successful empty selection" false (member "schedule_store_known" response |> to_bool);
+  check bool "read failure has a reason" true
+    (String.length (member "schedule_store_read_error" response |> to_string) > 0)
 ;;
 
 let test_dashboard_schedule_pages_bind_the_selector () =
@@ -5799,6 +5887,10 @@ let () =
             test_maintenance_retains_pending_across_finish_and_post_tick_clock_failures
         ; test_case "a runner tick refreshes the cached schedule list" `Quick
             test_a_runner_tick_refreshes_the_cached_schedule_list
+        ; test_case "inbox keeps current failures beyond the fleet page" `Quick
+            test_inbox_failure_selection
+        ; test_case "inbox distinguishes schedule store failure from no failures" `Quick
+            test_inbox_schedule_store_error
         ; test_case "dashboard schedule pages bind the selector" `Quick
             test_dashboard_schedule_pages_bind_the_selector
         ; test_case "dashboard schedule page can hold only active schedules" `Quick

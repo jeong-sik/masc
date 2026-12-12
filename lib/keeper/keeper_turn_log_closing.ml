@@ -16,7 +16,7 @@ type t =
    the turn closes without reading or decoding the history before it: the
    cost follows the open turn, not the history (RFC
    librarian-call-only-proposes §5.2). *)
-let close_open (place : Keeper_turn_log_recorder.place) =
+let close_session (place : Keeper_turn_log_recorder.place) =
   let canonical_path =
     Keeper_checkpoint_store_history_files.agent_core_checkpoint_path
       ~session_dir:place.session_dir ~session_id:place.session_id
@@ -51,6 +51,12 @@ let close_open (place : Keeper_turn_log_recorder.place) =
           Closed_open { messages = List.length known.known_head.history.open_messages }
         | Checkpoint.Not_installed { cause; auxiliary = (_ : Checkpoint.checkpoint_installation_auxiliary list) }
           -> Not_closed (Save_not_installed cause)))
+;;
+
+let close_open (place : Keeper_turn_log_recorder.place) =
+  if Keeper_checkpoint_store_history_files.leaf_is_real_segment place.session_id
+  then close_session place
+  else Not_closed (Head_unread (Decode.Store_error "session_id is not a real path segment"))
 ;;
 
 let not_closed_to_string = function

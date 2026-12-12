@@ -77,6 +77,7 @@ let test_slices () =
 let segment_error_text : string Marks.segment_error -> string = function
   | Nothing_before -> "nothing before"
   | Not_read why -> "not read: " ^ why
+  | Segment_chain_mismatch -> "chain mismatch"
   | Invalid_segment_count -> "invalid count"
   | Does_not_fit { first; segment_messages; has_previous } ->
     Printf.sprintf "%d messages before, the segment holds %d and %s" first segment_messages
@@ -110,6 +111,14 @@ let test_segment_before () =
        (range_text covered ~from:5 ~through:42);
      check string "there is no segment to put before message 0" "nothing before"
        (before_text segment covered));
+  let unrelated : Objects.segment =
+    let last = { (turn '2' 30) with chain = Objects.chain_step Objects.chain_start (digest 'b') } in
+    { previous = None; segment_turns = [ turn '1' 10; last ] }
+  in
+  (match with_segment unrelated head with
+   | Error Segment_chain_mismatch -> ()
+   | Error error -> fail (segment_error_text error)
+   | Ok _ -> fail "the loaded segment must end at the chain in the head");
   let earlier : Objects.segment =
     { previous = Some (digest '9'); segment_turns = [ turn '3' 25 ] }
   in

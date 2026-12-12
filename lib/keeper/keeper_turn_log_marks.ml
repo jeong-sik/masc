@@ -14,7 +14,7 @@ type covered =
   { first : int
   ; last : int
   ; turns : Objects.turn list
-  ; before : Objects.digest option
+  ; before : (Objects.digest * Objects.chain option) option
   }
 
 let of_head (history : Objects.history) =
@@ -23,7 +23,11 @@ let of_head (history : Objects.history) =
   let last = closed_messages history in
   match history.segment with
   | Some segment ->
-    { first = segment.segment_messages; last; turns = history.turns; before = Some segment.segment }
+    { first = segment.segment_messages
+    ; last
+    ; turns = history.turns
+    ; before = Some (segment.segment, Some segment.segment_chain)
+    }
   | None -> { first = 0; last; turns = history.turns; before = None }
 ;;
 
@@ -32,6 +36,7 @@ let first covered = covered.first
 type 'error segment_error =
   | Nothing_before
   | Not_read of 'error
+  | Segment_chain_mismatch
   | Invalid_segment_count
   | Does_not_fit of
       { first : int
@@ -39,10 +44,20 @@ type 'error segment_error =
       ; has_previous : bool
       }
 
+(* The head pins the terminal chain of its last segment. Older links
+   name a predecessor by digest only. *)
+let ends_at turns = function
+  | None -> true
+  | Some (chain : Objects.chain) ->
+    (match List.rev turns with
+     | (last : Objects.turn) :: _ -> String.equal (last.chain :> string) (chain :> string)
+     | [] -> false)
+;;
+
 let with_segment_before ~load covered =
   match covered.before with
   | None -> Error Nothing_before
-  | Some name ->
+  | Some (name, chain) ->
     (match load name with
      | Error error -> Error (Not_read error)
      | Ok (segment : Objects.segment) ->
@@ -54,12 +69,13 @@ let with_segment_before ~load covered =
        | Some segment_messages ->
          (match Laws.predecessor covered.first segment_messages has_previous with
           | None -> Error (Does_not_fit { first = covered.first; segment_messages; has_previous })
+          | Some _ when not (ends_at segment.segment_turns chain) -> Error Segment_chain_mismatch
           | Some first ->
             Ok
               { first
               ; last = covered.last
               ; turns = segment.segment_turns @ covered.turns
-              ; before = segment.previous
+              ; before = Option.map (fun digest -> digest, None) segment.previous
               }))
 ;;
 

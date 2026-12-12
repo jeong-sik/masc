@@ -301,6 +301,8 @@ val last_sample_hold_digest :
   cable_id:string ->
   subject_key:string ->
   string option
+(** The latest revision dispatched for this subject across all Goal phases,
+    or [None] before its first dispatch. Routing retains each phase separately. *)
 
 val wake_target_kind :
   Patchbay_first_class.module_addr -> Patchbay_wake_laws.target_kind
@@ -365,7 +367,9 @@ val step_trigger :
     roots that already visited this cable and Keeper is held. Group dispatch
     considers each concrete recipient. A new committed root can cross the same
     cable. The target's [Out_stalled] fires on the transition into the held
-    value. Carry has no active visit and cannot start the escape path. *)
+    value. Add-on and Fusion cables hold and announce by subject revision
+    even when successive inputs carry different roots. A Keeper or group
+    carry has no active visit and cannot start the escape path. *)
 
 val has_pending_group_inputs : state -> bool
 

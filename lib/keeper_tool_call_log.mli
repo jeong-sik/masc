@@ -138,6 +138,15 @@ val clear_retained_artifacts : invocation:Agent_core.Tool_contract.Invocation.t 
     commits. A composition executor takes a child call's references as soon
     as the handler returns and carries them to that node's row. *)
 
+val set_mcp_images :
+  invocation:Agent_core.Tool_contract.Invocation.t -> Tool_output.artifact_ref list -> unit
+val peek_mcp_images :
+  invocation:Agent_core.Tool_contract.Invocation.t -> unit -> Tool_output.artifact_ref list
+(** Host-validated raster references for this exact call. The dedicated ledger
+    field is a retention root, independent of untrusted result fields and
+    private received-envelope references. Cleared by [clear_retained_artifacts]
+    after commit. An empty list grants no preview. *)
+
 type turn_ctx_cell = Keeper_tool_call_log_context.cell
 (** Per-run turn-context carrier. Created once per
     [run_turn] invocation and threaded to every context reader of the
@@ -366,6 +375,7 @@ val log_call :
   ?board_action_evidence:(Board_tool_evidence.t, string) result ->
   ?execution_evidence:Yojson.Safe.t ->
   ?artifact_refs:Tool_output.artifact_ref list ->
+  ?mcp_images:Tool_output.artifact_ref list ->
   ?composition_tool:string ->
   ?skill_reference:Skill_reference.t ->
   ?composition_run_id:string ->

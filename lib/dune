@@ -5,6 +5,8 @@
  (flags :standard -open Masc_sqlite3)
  (public_name masc)
  (private_modules
+  keeper_mcp_image_preview
+  keeper_raster_payload
   patchbay_keeper_fusion_result
   keeper_message_wire_value
   keeper_checkpoint_read_observation

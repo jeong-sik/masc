@@ -94,7 +94,10 @@ val agent_tool :
     {!Keeper_identity_tools.tool_result_of_call}; admitted images stay typed,
     and other media become individually readable byte references.
     An execution invocation is required before contacting the service, so
-    raw result artifacts have an owner independent of model-visible data. *)
+    raw result artifacts have an owner independent of model-visible data.
+    Successful calls may retain up to eight shared raster previews under
+    the exact execution's tool-blob lifetime. Preview failures do not
+    change the call's outcome or grant any attachment pins. *)
 
 val replay_call_with_outcome :
   ?transports:Keeper_identity_tools.transports ->

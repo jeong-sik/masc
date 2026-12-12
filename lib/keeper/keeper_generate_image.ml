@@ -973,19 +973,6 @@ type 'refusal postcard_error =
   | Dispatch_refused of postcard_dispatch_error
   | Provider_not_dispatched
 
-let complete_postcard_payload mime raw =
-  match mime with
-  | Attachment_store.Image_png -> Rgb_png.has_complete_chunks raw
-  | Attachment_store.Image_jpeg -> String.ends_with ~suffix:"\xff\xd9" raw
-  | Attachment_store.Image_gif -> String.ends_with ~suffix:"\x3b" raw
-  | Attachment_store.Image_webp ->
-    String.length raw >= 12 &&
-    Int32.unsigned_to_int (String.get_int32_le raw 4) = Some (String.length raw - 8)
-  | Attachment_store.Document _ | Attachment_store.Audio_mpeg
-  | Attachment_store.Audio_wav | Attachment_store.Audio_ogg | Attachment_store.Audio_midi
-  | Attachment_store.Audio_mp4 | Attachment_store.Audio_webm | Attachment_store.Video_mp4
-  | Attachment_store.Video_webm | Attachment_store.Video_quicktime -> false
-
 let postcard_bytes ~net ~clock (image : Llm_provider.Image_gen.generated_image) =
   let max_bytes = Attachment_store.max_bytes () in
   let* raw =
@@ -995,12 +982,9 @@ let postcard_bytes ~net ~clock (image : Llm_provider.Image_gen.generated_image) 
   if String.length raw > max_bytes then Error Invalid_image
   else
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-      match Attachment_store.sniff_mime raw with
-      | Some mime when complete_postcard_payload mime raw ->
-        (match Attachment_store.detect_image_dimensions raw with
-         | Some _ -> Ok (Attachment_store.mime_to_string mime, raw)
-         | None -> Error Invalid_image)
-      | Some _ | None -> Error Invalid_image)
+      match Keeper_raster_payload.detect raw with
+      | Some mime -> Ok (Attachment_store.mime_to_string mime, raw)
+      | None -> Error Invalid_image)
 
 type postcard_authority =
   | Operator

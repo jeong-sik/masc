@@ -28,6 +28,7 @@ interface TimelineProps {
   readonly actions?: ReactNode
   readonly onKeeper?: (name: string) => void
   readonly onService?: (row: TimelineCall) => void
+  readonly onFilter?: (rows: readonly TimelineCall[]) => void
 }
 
 // Mount the actual inspector only near the visible page. Once activated it
@@ -59,7 +60,7 @@ type Panel = 'keepers' | 'services' | 'date'
 const empty: TimelineFilters = {}
 const batch = 12
 
-export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, incomplete, actions, onKeeper, onService }: TimelineProps) {
+export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, incomplete, actions, onKeeper, onService, onFilter }: TimelineProps) {
   const [filters, setFilters] = useState<TimelineFilters>(empty)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [needle, setNeedle] = useState('')
@@ -126,7 +127,13 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
   }, [sources])
   const later = useDeferredValue(filters)
   const { results, counts, tools, total } = useMemo(() => timelineOptions(rows, later), [rows, later])
-  const shown = results.slice(0, limit)
+  const shown = useMemo(() => results.slice(0, limit), [results, limit])
+  const lastFilter = useRef(later)
+  useEffect(() => {
+    if (lastFilter.current === later) return
+    lastFilter.current = later
+    onFilter?.(shown)
+  }, [later, shown, onFilter])
   const remaining = results.length - shown.length
   useEffect(() => {
     if (remaining <= 0 || !next.current || typeof IntersectionObserver !== 'function') return

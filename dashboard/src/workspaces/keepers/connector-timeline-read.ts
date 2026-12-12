@@ -48,54 +48,94 @@ export async function readConnectorCalls(
 type FirstPage = Awaited<ReturnType<typeof fetchKeeperToolResultApi>>
 export type ReadTimelinePage = (keeper: string, execution: string, bytes: number, signal: AbortSignal) => Promise<FirstPage>
 
+export interface TimelineReader {
+  readonly read: ReadTimelinePage
+  readonly focus: (rows: readonly TimelineCall[]) => void
+}
+
 function failure(kind: 'aborted' | 'decode' | 'network', message: string): FirstPage {
   return err({ kind, message, retryable: kind === 'network', status: null, code: null })
 }
 
-// This reader belongs to one mounted timeline and its session, roster and
-// refresh. Filtering it cannot re-fetch completed pages. Never share private
-// results across views or reuse an incomplete page for an explicit retry.
-export function timelinePageReader(read = fetchKeeperToolResultApi): ReadTimelinePage {
+// A row owns its place in the queue. Once sent, the timeline owns the read:
+// newly arriving histories can move the row offscreen and back. Aborting and
+// immediately replacing those requests floods the server even with four slots.
+export function timelinePageReader(scope: AbortSignal, read = fetchKeeperToolResultApi): TimelineReader {
   const epoch = currentSessionEpoch()
-  const complete = new Map<string, FirstPage>()
+  const pages = new Map<string, Promise<FirstPage>>()
+  const pending = new Map<string, { keeper: string; execution: string; controller: AbortController }>()
   const waiting = new Set<() => void>()
   let active = 0
   const cancelled = failure('aborted', '조회가 취소되었습니다.')
-  return async (keeper, execution, bytes, signal) => {
-    const stale = () => signal.aborted || currentSessionEpoch() !== epoch
+  const ended = () => scope.aborted || currentSessionEpoch() !== epoch
+  // An explicit filter/sort is different from an arriving history: let the
+  // requested results take the slots previously used by unrelated rows.
+  function focus(rows: readonly TimelineCall[]) {
+    for (const [key, task] of pending) {
+      if (rows.some(row => row.source.name === task.keeper && row.entry.execution_id?.trim() === task.execution)) continue
+      pages.delete(key)
+      pending.delete(key)
+      task.controller.abort()
+    }
+  }
+  async function original(keeper: string, execution: string, bytes: number, signal: AbortSignal): Promise<FirstPage> {
+    try {
+      const response = await read(keeper, execution, bytes, signal)
+      if (ended() || signal.aborted) return cancelled
+      if (response.ok && response.value.executionId !== execution) {
+        return failure('decode', '호출과 결과의 실행 ID가 다릅니다.')
+      }
+      return response
+    } catch {
+      return ended() || signal.aborted ? cancelled : failure('network', '원본 결과를 읽지 못했습니다.')
+    }
+  }
+  const request: ReadTimelinePage = async (keeper, execution, bytes, signal) => {
+    const stale = () => signal.aborted || ended()
     if (stale()) return cancelled
     const key = JSON.stringify([keeper, execution, bytes])
-    const existing = complete.get(key)
-    if (existing) return existing
+    const receive = async (page: Promise<FirstPage>) => {
+      const response = await page
+      return stale() ? cancelled : response
+    }
+    const existing = pages.get(key)
+    if (existing) return receive(existing)
     if (active >= 4) {
       const granted = await new Promise<boolean>(resolve => {
+        const queued = AbortSignal.any([signal, scope])
         const start = () => {
-          signal.removeEventListener('abort', abort)
+          queued.removeEventListener('abort', abort)
           waiting.delete(start)
           resolve(true)
         }
         const abort = () => { waiting.delete(start); resolve(false) }
-        signal.addEventListener('abort', abort, { once: true })
+        queued.addEventListener('abort', abort, { once: true })
         waiting.add(start)
       })
       if (!granted) return cancelled
     } else active++
     try {
       if (stale()) return cancelled
-      const response = await read(keeper, execution, bytes, signal)
-      if (stale()) return cancelled
-      if (response.ok) {
-        const result = response.value
-        if (result.executionId !== execution) return failure('decode', '호출과 결과의 실행 ID가 다릅니다.')
-        if (result.state === 'page' && result.eof && !result.isError && result.offset === 0) complete.set(key, response)
+      // Another consumer of this execution may have acquired a slot first.
+      const started = pages.get(key)
+      if (started) return receive(started)
+      const controller = new AbortController()
+      pending.set(key, { keeper, execution, controller })
+      const page = original(keeper, execution, bytes, AbortSignal.any([scope, controller.signal]))
+      pages.set(key, page)
+      const response = await page
+      if (pages.get(key) !== page) return cancelled
+      pending.delete(key)
+      if (!response.ok || response.value.state !== 'page' || !response.value.eof
+        || response.value.isError || response.value.offset !== 0) {
+        pages.delete(key)
       }
-      return response
-    } catch {
-      return stale() ? cancelled : failure('network', '원본 결과를 읽지 못했습니다.')
+      return stale() ? cancelled : response
     } finally {
       const next = waiting.values().next().value
       if (next) next()
       else active--
     }
   }
+  return { read: request, focus }
 }

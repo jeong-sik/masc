@@ -12,7 +12,7 @@ function openRow(output: unknown, execution = 'first') {
     wire_outcome: 'ok', input: null, output, execution_id: execution,
   }
   return render(html`<${KeeperToolCallInspector} entry=${entry} keeperName="demo"
-    ownership=${{ kind: 'operator' }} timelineRead=${timelinePageReader()} />`)
+    ownership=${{ kind: 'operator' }} timelineRead=${timelinePageReader(new AbortController().signal).read} />`)
 }
 
 const id = { keeper: 'demo', execution_id: 'first' }

@@ -1481,9 +1481,11 @@ Inductive activity : idle -> nat -> idle -> nat -> Prop :=
       Permutation (new_facts i ++ sleeping i ++ flatten (waiting i)) xs ->
       activity i (S fuel) (Idle xs (ledger i) [] [] (remaining i)) fuel
   | Interrupted i s t w fuel : start_pass i s -> pass_prefix s t ->
+      (forall f, w f = true <-> In f (sleeping i)) ->
       activity i (S fuel) (paused w t) fuel
-  | Reset_during_pass i s t fuel : start_pass i s -> pass_prefix s t ->
-      activity i (S fuel) (restarted t) fuel.
+  | Reset_during_pass i s t xs fuel : start_pass i s -> pass_prefix s t ->
+      Permutation (new_facts (restarted t)) xs ->
+      activity i (S fuel) (Idle xs (classified t) [] [] (credit t)) fuel.
 
 Theorem keeps_arrivals i a j b :
   activity i a j b -> incl (inventory i) (inventory j).
@@ -1498,8 +1500,10 @@ Proof.
     rewrite (Permutation_app_comm (ledger i) (sleeping i ++ flatten (waiting i))) in I.
     now rewrite <- !app_assoc in I.
   - eapply Permutation_in; [exact (proj1 (interrupt_inventory w H H0))|exact I].
-  - eapply Permutation_in;
-      [exact (proj1 (proj2 (interrupt_inventory (fun _ => false) H H0)))|exact I].
+  - eapply Permutation_in; [|exact I].
+    eapply Permutation_trans;
+      [exact (proj1 (proj2 (interrupt_inventory (fun _ => false) H H0)))|].
+    apply Permutation_app_tail. exact H1.
 Qed.
 
 Lemma activity_decreases i a j b :
@@ -1546,6 +1550,29 @@ Proof.
   exists j. split; [exact L|apply zero_settles_all; [exact E|]].
   clear E. induction L; [exact I|].
   destruct (Steps m) as [[R _]|A]; [now rewrite <- R|eapply keeps_arrivals; eauto].
+Qed.
+
+Lemma restore_pool_keeps_quiet w xs i f :
+  In f (sleeping (restore_pool w xs i)) <->
+    In f (sleeping i) \/ (In f xs /\ w f = true).
+Proof.
+  induction xs as [|x xs IH]; [cbn; tauto|].
+  cbn [restore_pool In]. destruct (w x) eqn:E; cbn [sleeping In]; rewrite IH;
+    split; intros H; intuition (subst; auto; congruence).
+Qed.
+
+Theorem pause_retains_unasked_quiet i s t w f xs :
+  start_pass i s -> pass_prefix s t ->
+  (forall x, w x = true <-> In x (sleeping i)) ->
+  In (Item xs None) (queue t) -> In f xs -> In f (sleeping i) ->
+  In f (sleeping (paused w t)).
+Proof.
+  intros B P W I X Q. unfold paused. clear B P.
+  generalize (idle_after t). revert I. generalize (queue t).
+  intros bs. induction bs as [|[ys [c|]] bs IH]; intros I r; [contradiction| |].
+  - destruct I as [E|I]; [discriminate|apply IH; auto].
+  - cbn [restore_queue]. apply restore_pool_keeps_quiet.
+    destruct I as [E|I]; [inversion E; subst; right; split; [auto|now apply W]|left; auto].
 Qed.
 
 (** A fresh quiet prefix can rejoin a subsequent arrival on a tick.
@@ -1712,4 +1739,43 @@ Theorem ready_sibling_continues Slot (exhausted held : Slot -> bool) slots s :
 Proof.
   intros I A B. destruct (lane_at_rest _ _ _) eqn:E; [|reflexivity].
   apply lane_rest_exact in E as [_ E]. destruct (E _ I); congruence.
+Qed.
+
+(** Replacing a split by a return of the refused parent admits an
+    infinite fair retry with no Quiet slot and no settled member. *)
+Definition resent :=
+  Idle [] [] [] [Item [0;1] (Some Other)] 0.
+
+Definition return_parent i j :=
+  exists s, start_pass i s /\ queue s = [Item [0;1] (Some Other)] /\
+    rejected (Unanswered true Other [Unsized]) = true /\
+    j = Idle [] (classified s) (quiet s) (queue s ++ places s) (credit s).
+
+Theorem resend_loses_progress :
+  exists run : nat -> idle, (forall n, return_parent (run n) (run (S n))) /\
+  (forall n, In 0 (inventory (run n)) /\ ~ settled_at (run n) 0) /\
+  ~ episode (run 0) (run 1).
+Proof.
+  exists (fun _ => resent). split.
+  - intro n. exists (Flight [Item [0;1] (Some Other)] [] [] [] 0).
+    split; [|repeat split].
+    apply (@OnTick nat [] [] [] [Item [0;1] (Some Other)] 0 [] [Item [0;1] (Some Other)] []);
+      reflexivity.
+  - split.
+    + intro n. split; [now left|]. cbn. intros [I|[o [E|I]]]; [contradiction|discriminate|contradiction].
+    + intro E. apply (Nat.lt_irrefl (distance resent)).
+      apply (proj2 (episode_progress E)). cbn. lia.
+Qed.
+
+Theorem one_slot_then_all :
+  let lane := [0;1] in
+  let first := @AtFact nat false (fun _ => false) [] in
+  let next := after_attempt Nat.eqb lane first Fresh
+                 (fun s => if s =? 0 then Sized else Quiet) in
+  let last := after_attempt Nat.eqb lane next Fresh (fun _ => Unsized) in
+  candidates lane next = [1] /\ all_refused (marked next) lane = false /\
+  candidates lane last = [] /\ all_refused (marked last) lane = true /\
+  live Nat.eqb lane last.
+Proof.
+  cbn zeta. repeat split; [apply Attempt; apply Attempt; constructor].
 Qed.

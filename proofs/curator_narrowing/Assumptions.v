@@ -72,3 +72,6 @@ Print Assumptions lane_rest_exact.
 Print Assumptions ready_sibling_continues.
 Print Assumptions learned_from_walk.
 Print Assumptions interrupt_inventory.
+Print Assumptions pause_retains_unasked_quiet.
+Print Assumptions resend_loses_progress.
+Print Assumptions one_slot_then_all.

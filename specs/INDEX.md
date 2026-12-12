@@ -5,7 +5,7 @@ Edit the generator, not this file. Re-run: scripts/gen-tla-index.sh > specs/INDE
 
 # TLA+ Spec Index
 
-Generated: 2026-12-12T08:16:01Z (HEAD: 7f664ef5c8b)
+Generated: 2026-12-12T09:14:40Z (HEAD: 2920f3d320c)
 
 Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to refresh.
 
@@ -13,22 +13,21 @@ Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to re
 
 | Metric | Value |
 |--------|-------|
-| Total .tla files | 5 |
-| Manual specs | 5 |
+| Total .tla files | 4 |
+| Manual specs | 4 |
 | TTrace (auto-generated) | 0 |
 | Directories | 1 |
-| Total .cfg files | 99 |
-| Buggy .cfg (bug-model pair) | 75 |
+| Total .cfg files | 80 |
+| Buggy .cfg (bug-model pair) | 60 |
 
 `kind` column: **manual** = hand-authored spec; **ttrace** = TLC counterexample export (`*TTrace*` or trace marker in header). `cfg`/`buggy` columns count companion `.cfg` files. `invariants/properties` lists names per cfg label (`clean=...`, `buggy=...`). `source hash` is the tracked `.tla` blob fingerprint.
 
 ## Specs by Directory
 
-### specs/bug-models (5 specs)
+### specs/bug-models (4 specs)
 
 | File | Module | Kind | cfg | buggy | Invariants / Properties | Source Hash |
 |------|--------|------|-----|-------|-------------------------|---------------|
-| CuratorNarrow.tla | CuratorNarrow | manual | 19 | 15 | clean={inv:TypeOK, inv:Shape, inv:NoResendOfRefused, inv:SetAsideOnlyWhenAllRefused, inv:MemoryIsOfThisGeneration, inv:ReaskOnlyOnTick, inv:RefusalsWithinTwoNMinusOne} aside-on-unusable-buggy={inv:SetAsideOnlyWhenAllRefused} four={inv:TypeOK, inv:Shape, inv:NoResendOfRefused, inv:SetAsideOnlyWhenAllRefused, inv:MemoryIsOfThisGeneration, inv:ReaskOnlyOnTick, inv:RefusalsWithinTwoNMinusOne} late-write-buggy={inv:MemoryIsOfThisGeneration} mute={inv:TypeOK, inv:Shape, inv:NoResendOfRefused, inv:SetAsideOnlyWhenAllRefused, inv:MemoryIsOfThisGeneration, inv:ReaskOnlyOnTick, inv:RefusalsWithinTwoNMinusOne} no-quiet-memory-buggy={inv:ReaskOnlyOnTick} poison-fact-reachable-buggy={inv:NeverPassesAPoisonFact} quiet-half-reachable-buggy={inv:NeverKeepsAQuietHalf} rebuild-from-all-buggy={inv:RefusalsWithinTwoNMinusOne} resend-buggy={inv:NoResendOfRefused} set-aside-reachable-buggy={inv:NeverSetAside} settles={inv:TypeOK, inv:Shape, inv:NoResendOfRefused, inv:SetAsideOnlyWhenAllRefused, inv:MemoryIsOfThisGeneration, inv:ReaskOnlyOnTick, inv:RefusalsWithinTwoNMinusOne} size-reachable-buggy={inv:NeverKeepsASize} waits-on-one-slot-reachable-buggy={inv:NeverWaitsOnOneSlot} | a0bd36e7724a |
 | LibrarianBottom.tla | LibrarianBottom | manual | 13 | 11 | clean={inv:TypeOK, inv:BottomOnlyWhenAllSized, inv:NoCallOnFact, inv:E4Exact} e4-asked-lane-buggy={inv:E4Exact} e4-reachable-buggy={inv:NeverE4} item-alone-reachable-buggy={inv:NeverItemAlone} one-item-w1-reachable-buggy={inv:NeverOneItemSilentRest} recall-on-fact-buggy={inv:NoCallOnFact} refused-at-bottom-reachable-buggy={inv:NeverRefusedAtBottom} remember-unsized-buggy={inv:BottomOnlyWhenAllSized} silent={inv:TypeOK, inv:BottomOnlyWhenAllSized, inv:NoCallOnFact, inv:E4Exact} size-skip-reachable-buggy={inv:NeverSizeSkip} | 57c325e67961 |
 | LibrarianTurnLog.tla | LibrarianTurnLog | manual | 24 | 18 | clean={inv:TypeOK, inv:NoSilentSkip, inv:NoSkipOfHeadMessage, inv:NoOpenLost, inv:EveryClosedInOneUnit, inv:OwnNotClosedBefore, inv:OnlyWrittenOrder, inv:UnreadReadable, inv:PurgeOnlyRewritesNamed, inv:MarksOnlyShrinkAtReset, inv:HeadHoldsEachOnce, inv:NoDoubleRead, inv:PassedAccounted, inv:UnknownRecorded, inv:SkipRecorded, inv:CutOrReplacedFound, inv:QuietMeansRead, inv:NeverStuckWithFile, inv:SkipLineOnlyUndecodable} covered-rests-reachable-buggy={inv:W_NoCoveredRestsAtAfter} file-replaced={inv:TypeOK, inv:UndeliveredReadable} held-owned-reachable-buggy={inv:W_NoHeldOwned} named-once={inv:TypeOK, inv:NoDoubleName, inv:NoDoubleRead} no-close-before-reset-buggy={inv:NoOpenLost} own-after-reset-buggy={inv:OwnNotClosedBefore} purge-above-mark-buggy={inv:UnreadReadable} purge-open-buggy={inv:UnreadReadable} purge={inv:TypeOK, inv:NoSilentSkip, inv:NoSkipOfHeadMessage, inv:NoOpenLost, inv:EveryClosedInOneUnit, inv:OwnNotClosedBefore, inv:OnlyWrittenOrder, inv:UnreadReadable, inv:PurgeOnlyRewritesNamed, inv:MarksOnlyShrinkAtReset, inv:HeadHoldsEachOnce, inv:NoDoubleRead, inv:PassedAccounted, inv:UnknownRecorded, inv:SkipRecorded, inv:CutOrReplacedFound, inv:QuietMeansRead, inv:NeverStuckWithFile, inv:SkipLineOnlyUndecodable} remove-session-no-line-buggy={inv:NoSilentSkip} reset-closed-open-reachable-buggy={inv:W_NoResetClosedOpen} second-reading-reachable-buggy={inv:W_NoSecondReading} start-step-closed-open-reachable-buggy={inv:W_NoStartStepClosedOpen} stop-line-deduped-buggy={inv:NoSilentSkip} stop-line-skip-reachable-buggy={inv:W_NoStopLineSkip} stop-removes-session={inv:TypeOK, inv:NoSilentSkip, inv:NoSkipOfHeadMessage, inv:NoOpenLost, inv:EveryClosedInOneUnit, inv:OwnNotClosedBefore, inv:OnlyWrittenOrder, inv:UnreadReadable, inv:PurgeOnlyRewritesNamed, inv:MarksOnlyShrinkAtReset, inv:HeadHoldsEachOnce, inv:NoDoubleRead, inv:PassedAccounted, inv:UnknownRecorded, inv:SkipRecorded, inv:CutOrReplacedFound, inv:QuietMeansRead, inv:NeverStuckWithFile, inv:SkipLineOnlyUndecodable} store-start-in-turn-reachable-buggy={inv:W_NoStoreStartInTurn} store-start={inv:TypeOK, inv:NoSilentSkip, inv:NoSkipOfHeadMessage, inv:NoOpenLost, inv:EveryClosedInOneUnit, inv:OwnNotClosedBefore, inv:OnlyWrittenOrder, inv:UnreadReadable, inv:PurgeOnlyRewritesNamed, inv:MarksOnlyShrinkAtReset, inv:HeadHoldsEachOnce, inv:NoDoubleRead, inv:PassedAccounted, inv:UnknownRecorded, inv:SkipRecorded, inv:CutOrReplacedFound, inv:QuietMeansRead, inv:NeverStuckWithFile, inv:SkipLineOnlyUndecodable} sweep-every-line-reachable-buggy={inv:W_NoSweepRootedEveryLine} sweep-head-only-buggy={inv:UnreadReadable} sweep-offset-unchecked-buggy={inv:UndeliveredReadable} sweep-stopped-reachable-buggy={inv:W_NoSweepStopped} withdrawn-by-count-buggy={inv:NoSilentSkip} | b4f229e3d803 |
 | LibrarianWidth.tla | LibrarianWidth | manual | 12 | 7 | clean={inv:TypeOK, inv:NeverPassesRefusedEnd, inv:NeverWholeRefusedRangeAgain, inv:NotRefusedBefore, inv:NoEntryOffersAll, inv:MemoryIsReference} cap3={inv:TypeOK, inv:NeverPassesRefusedEnd, inv:NeverWholeRefusedRangeAgain, inv:NotRefusedBefore, inv:NoEntryOffersAll, inv:MemoryIsReference} item-level-reachable-buggy={inv:NeverItemLevel} items-cap3={inv:TypeOK, inv:NeverPassesRefusedEnd, inv:NeverWholeRefusedRangeAgain, inv:NotRefusedBefore, inv:NoEntryOffersAll, inv:MemoryIsReference} items={inv:TypeOK, inv:NeverPassesRefusedEnd, inv:NeverWholeRefusedRangeAgain, inv:NotRefusedBefore, inv:NoEntryOffersAll, inv:MemoryIsReference} release-on-commit-buggy={inv:NeverPassesRefusedEnd} skip-push-when-left-is-n-buggy={inv:NotRefusedBefore} two-ranges-reachable-buggy={inv:NeverTwoRangesHeld} units={inv:TypeOK, inv:NeverPassesRefusedEnd, inv:NeverWholeRefusedRangeAgain, inv:NotRefusedBefore, inv:NoEntryOffersAll, inv:MemoryIsReference} | 2d5cb763b18b |

@@ -45,8 +45,44 @@ OCaml via `ExtrOcamlBasic`.
 | `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml` | 19 |
 | `patchbay_join` | `proofs/patchbay_join/PatchbayJoinLaws.v` | `lib/patchbay_join_laws/patchbay_join_laws.{ml,mli}` | `lib/patchbay/patchbay_engine.ml` | 11 |
 | `row_facts` | `proofs/row_facts/RowFactsLaws.v` | `lib/core/fact_cell_laws.{ml,mli}` | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` | 52 |
-| `curator_narrowing` | `proofs/curator_narrowing/CuratorNarrowingLaws.v` | `lib/workspace_memory/workspace_memory_narrowing_laws.{ml,mli}` | `lib/workspace_memory/workspace_memory_narrowing.ml` | 72 |
+| `curator_narrowing` | `proofs/curator_narrowing/CuratorNarrowingLaws.v` | `lib/workspace_memory/workspace_memory_narrowing_laws.{ml,mli}` | `lib/workspace_memory/workspace_memory_narrowing.ml` | 75 |
 | `runtime_standing` | `proofs/runtime_standing/RuntimeStandingLaws.v` | `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}` | none yet; `test/test_runtime_standing_laws.ml` compares it with `lib/runtime/runtime_candidate_backpressure_state.ml` and `runtime_candidate_standing.ml` | 13 |
+
+### Curator narrowing
+
+The decision functions in `curator_narrowing` run in the workspace memory
+curator. The model uses four projections of the same walk. It replaces
+the 19 configurations of `CuratorNarrow`, including temporal checks.
+
+- `generation_refusal_bound` counts distinct refused batches in one
+  generation over N fact occurrences. Fresh quiet prefixes can rejoin
+  later arrivals. Permanent cuts cannot be undone. The 2N−1 bound excludes
+  HTTP attempts and separate slots refusing one singleton. A
+  confirmed disappearance followed by reappearance starts a new occurrence.
+- `every_next_call` tracks one live fact. Only committed single-fact
+  refusals remove candidates. `learned_from_walk` and
+  `memory_is_of_this_generation` track marks, reservations, retries and
+  sizes. A timely answer can change the size only on a sized ancestry.
+  A partial read keeps unavailable identities out of the current pool.
+- `completed_destinations` and `parked_excluded` cover the ledger, quiet
+  queue and isolated groups after prefix cuts. `interrupt_inventory`
+  distinguishes an interrupted queue from a completed pass. A reset
+  forgets all reservations while retaining committed answers.
+- `fair_pass_ends` and `system_settles` use weak scheduling of the owner,
+  finite arrivals, resets and interruptions, and finite silence by
+  nonmute slots. An unresolved batch must have a nonmute candidate.
+  The proof budgets are ghost quantities. No stored retry count is needed.
+  A fact can settle alone without obtaining an answer. `always_silent`
+  and `resend_loses_progress` expose two ways progress can fail.
+
+`test_workspace_memory_narrowing` exercises prefix validation, the
+all-refused tree, a poison fact, waiting and set-aside slots, retained
+quiet halves, size provenance and stale replies.
+`test_workspace_memory_curator_lane` drives the serialized server through
+local HTTP. The linearization point for prompt and operator resets is the
+publication guard. Registry snapshots last until the next pass. OCaml map
+operations, provider behavior, physical identity, I/O, briefing content
+and Eio synchronization are outside the extracted kernel.
 
 ### Dashboard cache claims
 

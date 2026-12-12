@@ -1,6 +1,6 @@
 (* The curator's classification decisions, against the rules of RFC
    curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside and the
-   bugs specs/bug-models/CuratorNarrow.tla names. A run drives one pass to
+   walks in proofs/curator_narrowing/CuratorNarrowingLaws.v. A run drives one pass to
    its end with a reply for each batch sent; the frame and the kept size cut
    a request as Workspace_memory_request.prepare would. *)
 

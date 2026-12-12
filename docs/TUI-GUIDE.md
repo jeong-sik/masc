@@ -517,7 +517,7 @@ Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
 
 1. **Quotas & Credits**: provider quota windows and
    unreported accounts toggle (`u`, or `Enter` on the unreported toggle row;
-   `r` forces a fresh `runtime-probe`).
+   `r` forces a fresh `Query.runtimeProbe`).
 2. **Efficiency & Spend**: 4-KPI summary strip, 24h **Prompt Cache Hit Rate
    (%)** Braille chart, 24h dual-axis throughput/spend chart, and group/keeper
    cost efficiency table (live updates via view-scoped `models/metrics/stream`

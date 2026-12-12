@@ -1,6 +1,6 @@
 (** Runtime & Telemetry domain sub-store: Quotas & Subscription Windows vs API
     [Credit_balance], Efficiency & Prompt Cache % + Dual Token Velocity, fast
-    [/runtime/resolved] Failover Lanes isolated from async [/runtime-probe],
+    [/runtime/resolved] Failover Lanes isolated from async [Query.runtimeProbe],
     Exact lanes, Fusion runs + launch draft, and Tools/Connectors/Browser/
     Clients.
 
@@ -426,7 +426,7 @@ val toggle_browser_right_focus : t -> t
 
 val active_and_outside_probes :
   t -> Wire_runtime.provider_probe_row list * Wire_runtime.provider_probe_row list
-(** Partition async runtime-probe rows strictly by active failover lanes so
+(** Partition async [Query.runtimeProbe] rows strictly by active failover lanes so
     outside-lane failures never pollute active-lane health headers. *)
 
 val toggle_outside_lane_probes : t -> t

@@ -1686,9 +1686,9 @@ let test_wiki_lint_embed_kinds_and_tally () =
 let test_wire_runtime () =
   Alcotest.(check bool) "efficiency read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" Wire_runtime.keeper_efficiency_path);
-  Alcotest.(check string) "runtime probe path force=false"
-    "/api/v1/dashboard/runtime-probe?force=false"
-    (Wire_runtime.runtime_probe_path ~force:false ());
+  Alcotest.(check bool) "runtime probe read is a GET of /graphql" true
+    (String.starts_with ~prefix:"/graphql?query="
+       (Wire_runtime.runtime_probe_path ~force:false ()));
   Alcotest.(check string) "browser lane path"
     "/api/v1/dashboard/browser-lane/clients" Wire_runtime.browser_lane_path;
   let usage_json =
@@ -1735,30 +1735,29 @@ let test_wire_runtime () =
       Alcotest.(check string) "$0 Exhausted" "$0 Exhausted" (Format_val.format_cost exh.cost_state ~lang:Say.Lang_en);
       Alcotest.(check string) "? Unreported" "? Unreported" (Format_val.format_cost unrep.cost_state ~lang:Say.Lang_en)
   | _ -> Alcotest.fail "expected 3 usage accounts");
-  (* Nested body.probe decoding *)
+  (* GraphQL Query.runtimeProbe answer *)
   let probe_json =
     parse_json
-      {|{
-        "generated_at": "2026-11-21T18:00:00Z",
-        "cache_ttl_sec": 300.0,
-        "cache_age_sec": 12.0,
-        "cache_hit": true,
-        "refresh_state": "fresh",
+      {|{ "data": { "runtimeProbe": {
+        "generatedAt": "2026-11-21T18:00:00Z",
+        "cacheTtlSec": 300.0,
+        "cacheAgeSec": 12.0,
+        "cacheHit": true,
+        "refreshState": "FRESH",
         "probe": {
-          "status": "degraded",
-          "probe_ok": false,
-          "summary": { "runtimes": 2, "probed": 2, "reachable": 1, "failed": 1, "skipped": 0, "default_runtime_id": "rt-active" },
+          "status": "DEGRADED",
+          "summary": { "runtimes": 2, "probed": 2, "reachable": 1, "failed": 1, "skipped": 0, "defaultRuntimeId": "rt-active" },
           "providers": [
-            { "runtime_id": "rt-active", "transport": "http", "status": "reachable", "reachable": true, "latency_ms": 42.0, "checked_at": "2026-11-21T18:00:00Z" },
-            { "runtime_id": "rt-outside", "transport": "http", "status": "auth_failed", "reachable": false, "error": "401", "checked_at": "2026-11-21T18:00:00Z" }
+            { "runtimeId": "rt-active", "transport": "HTTP", "status": "REACHABLE", "reachable": true, "httpStatus": 200, "latencyMs": 42.0, "error": null, "checkedAt": "2026-11-21T18:00:00Z" },
+            { "runtimeId": "rt-outside", "transport": "HTTP", "status": "AUTH_FAILED", "reachable": false, "httpStatus": 401, "latencyMs": null, "error": "401", "checkedAt": "2026-11-21T18:00:00Z" }
           ],
           "errors": ["rt-outside 401"],
           "observations": [],
           "limitations": []
         }
-      }|}
+      } } }|}
   in
-  let probe = expect_ok "nested runtime probe" (Wire_runtime.decode_runtime_probe probe_json) in
+  let probe = expect_ok "runtime probe" (Wire_runtime.decode_runtime_probe probe_json) in
   let lanes = [ { Wire_runtime.id = "default"; declared = true; runtime_ids = [ "rt-active" ] } ] in
   let active_p, outside_p = Wire_runtime.partition_probe_by_active_lanes ~lanes probe in
   Alcotest.(check int) "active lane probes" 1 (List.length active_p);

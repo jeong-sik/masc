@@ -6312,7 +6312,7 @@ describe('PatchbayRack DOM integration', () => {
     it('says it cannot tell while the list has not read its lanes', async () => {
       await mountWithKeeperNow(null)
       await click(memberEl('builders:b-2'))
-      expect(cardText('b-2')).toContain('Lanes 목록을 아직 다 읽지 못해서')
+      expect(cardText('b-2')).toContain(KEEPER_CARD_TEXT.unread)
     })
 
     it('reads a member the list holds with no card as running no turn, though the patchbay last read it busy', async () => {
@@ -6331,7 +6331,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(memberEl('builders:b-1').dataset.status).toBe('busy')
       const text = cardText('b-1') ?? ''
       expect(text).toContain(KEEPER_CARD_TEXT.untold)
-      expect(text).toContain('턴이 진행 중이에요')
+      expect(text).toContain('패치베이 표시 · 처리 중')
     })
 
     it('says on the chip what the list row says, and leaves the patchbay’s older read of the turn out of the card', async () => {
@@ -6355,13 +6355,13 @@ describe('PatchbayRack DOM integration', () => {
       // r-1 is IDLE in the group snapshot and the list says it has a task in progress.
       expect(memberEl('reviewers:r-1').dataset.status).toBe('idle')
       expect(memberEl('reviewers:r-1').textContent).toContain('작업 진행')
-      expect(memberEl('reviewers:r-1').title).toBe('r-1 · 작업 진행 · task-42 검토 중 · 눌러서 자세히 봐요')
+      expect(memberEl('reviewers:r-1').title).toBe('r-1 · 작업 진행 · task-42 검토 중')
       await click(memberEl('reviewers:r-1'))
       expect(cardText('r-1')).toContain('task-42 검토 중')
-      expect(cardText('r-1')).not.toContain('진행 중인 턴이 없어요')
+      expect(cardText('r-1')).not.toContain('패치베이 표시')
       // b-1 is BUSY and the list does not hold it: the card shows the patchbay's read, and says the list does not hold it.
       await click(memberEl('builders:b-1'))
-      expect(cardText('b-1')).toContain('턴이 진행 중이에요')
+      expect(cardText('b-1')).toContain('패치베이 표시 · 처리 중')
       expect(cardText('b-1')).toContain(KEEPER_CARD_TEXT.untold)
     })
 
@@ -6433,7 +6433,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(card).toContain(KEEPER_CARD_TEXT.inboundKeeper)
       // The cable that ends at it is listed, with how it wakes the Keeper.
       expect(card).toContain(wakeModeText('NOW'))
-      expect(card).not.toContain('모델 턴')
+      expect(card).not.toContain('패치베이 표시')
       await click(chip)
       expect(cardText('solo')).toBeNull()
     })
@@ -6464,7 +6464,7 @@ describe('PatchbayRack DOM integration', () => {
       })
       const chip = container.querySelector<HTMLElement>('[data-testid="pb-direct-keeper-solo"]')!
       expect(chip.dataset.status).toBe('idle')
-      expect(chip.title).toBe('solo · 진행 중인 턴이 없어요 · 눌러서 자세히 봐요')
+      expect(chip.title).toBe('solo · 실행 중인 턴 없음')
     })
 
     it('keeps an armed out jack when a member is pressed, because a member is not empty rack', async () => {
@@ -6541,7 +6541,7 @@ describe('PatchbayRack DOM integration', () => {
       const lines = container.querySelectorAll('[data-testid="pb-keeper-card-b-1"] .pb-keeper-card-inbound li')
       // Only `reject-to-builders` ends at group:builders, and it has never fired.
       expect(lines).toHaveLength(1)
-      expect(lines[0]?.textContent).toContain('아직 통과한 신호가 없어요')
+      expect(lines[0]?.textContent).toContain(KEEPER_CARD_TEXT.neverPassed)
       expect(lines[0]?.textContent).toContain('즉시 깨움')
 
       await click(memberEl('reviewers:r-1'))

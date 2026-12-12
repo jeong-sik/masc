@@ -38,9 +38,10 @@ describe('keeperDot', () => {
 
 describe('keeperChipTitle', () => {
   it('names what the dot follows', () => {
-    expect(keeperChipTitle('ada', { kind: 'row', row: row({}) }, 'BUSY')).toBe('ada · 작업 진행 · T-1 고치는 중 · 눌러서 자세히 봐요')
-    expect(keeperChipTitle('ada', { kind: 'quiet' }, 'BUSY')).toBe('ada · 진행 중인 턴이 없어요 · 눌러서 자세히 봐요')
-    expect(keeperChipTitle('ada', { kind: 'untold' }, 'BUSY')).toBe('ada · 턴이 진행 중이에요 · 눌러서 자세히 봐요')
-    expect(keeperChipTitle('ada', { kind: 'unread' }, null)).toBe('ada · 지금 하는 일을 알 수 없어요 · 눌러서 자세히 봐요')
+    expect(keeperChipTitle('ada', { kind: 'row', row: row({}) }, 'BUSY')).toBe('ada · 작업 진행 · T-1 고치는 중')
+    expect(keeperChipTitle('ada', { kind: 'quiet' }, 'BUSY')).toBe('ada · 실행 중인 턴 없음')
+    expect(keeperChipTitle('ada', { kind: 'untold' }, 'BUSY')).toBe('ada · 현재 턴 미확인 · 패치베이 표시 · 처리 중')
+    expect(keeperChipTitle('ada', { kind: 'unread' }, 'IDLE')).toBe('ada · 현재 턴 미확인 · 패치베이 표시 · 유휴')
+    expect(keeperChipTitle('ada', { kind: 'unread' }, null)).toBe('ada · 현재 턴 미확인')
   })
 })

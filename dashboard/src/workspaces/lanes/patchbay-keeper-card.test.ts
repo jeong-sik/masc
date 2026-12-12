@@ -9,7 +9,7 @@ import {
   keeperCardFacts,
   keeperNowIndex,
   turnReadNames,
-  turnText,
+  patchbayMemberLabel,
   wakeModeText,
 } from './patchbay-keeper-card'
 
@@ -155,19 +155,19 @@ describe('KeeperNowCard', () => {
   it('says the group has no inbound cable in the open patch', () => {
     const { container } = renderCard()
     expect(container.textContent).toContain(KEEPER_CARD_TEXT.inboundGroup)
-    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noInboundGroup)
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noInbound)
   })
 
   it('names the Keeper itself as where the cables end for a Keeper in no group', () => {
     const { container } = renderCard({ inboundTo: 'keeper', turn: null })
     expect(container.textContent).toContain(KEEPER_CARD_TEXT.inboundKeeper)
-    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noInboundKeeper)
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noInbound)
   })
 
   it('says there is no patch instead of claiming the patch has no cable', () => {
     const { container } = renderCard({ inbound: { kind: 'no_patch' } })
     expect(container.textContent).toContain(KEEPER_CARD_TEXT.noPatch)
-    expect(container.textContent).not.toContain(KEEPER_CARD_TEXT.noInboundGroup)
+    expect(container.textContent).not.toContain(KEEPER_CARD_TEXT.noInbound)
   })
 
   it('says a disabled patch passes no signal', () => {
@@ -197,7 +197,9 @@ describe('KeeperNowCard', () => {
   it('shows the patchbay’s read of a member’s model turn when the list is not read or does not hold the Keeper', () => {
     for (const facts of [{ kind: 'untold' }, { kind: 'unread' }] as const) {
       const { container, unmount } = renderCard({ facts, turn: 'BUSY' })
-      expect(container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')?.textContent).toContain(turnText('BUSY'))
+      const prior = container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')!
+      expect(prior.textContent).toContain(patchbayMemberLabel('BUSY'))
+      expect(container.textContent).toContain(KEEPER_CARD_TEXT[facts.kind])
       unmount()
       // A Keeper in no group has no such read.
       const direct = renderCard({ facts, turn: null })
@@ -207,7 +209,7 @@ describe('KeeperNowCard', () => {
   })
 
   it('has a word for every member status', () => {
-    expect([turnText('BUSY'), turnText('IDLE')]).toEqual(['턴이 진행 중이에요', '진행 중인 턴이 없어요'])
+    expect([patchbayMemberLabel('BUSY'), patchbayMemberLabel('IDLE')]).toEqual(['패치베이 표시 · 처리 중', '패치베이 표시 · 유휴'])
   })
 
   it('has a word for every wake mode', () => {

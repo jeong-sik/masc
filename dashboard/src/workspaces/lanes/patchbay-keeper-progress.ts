@@ -12,7 +12,7 @@ import type { MouseEvent } from 'react'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import { KeeperTurnElapsed, type KeeperTurnsObservation } from '../keepers/turn-elapsed'
-import { turnText, type KeeperCardFacts } from './patchbay-keeper-card'
+import { patchbayMemberLabel, type KeeperCardFacts } from './patchbay-keeper-card'
 import type { PatchbayMemberStatus } from './patchbay-model'
 import './patchbay-keeper-progress.css'
 
@@ -33,19 +33,19 @@ export function keeperDot(facts: KeeperCardFacts, turn: PatchbayMemberStatus | n
   }
 }
 
-const UNKNOWN_NOW = '지금 하는 일을 알 수 없어요'
+const UNKNOWN_NOW = '현재 턴 미확인'
 
-/** The chip's title: the Keeper, what it is doing now in the words its dot follows, and that a press opens its card. */
+/** The button names the Keeper and its status. aria-expanded reports the card state. */
 export function keeperChipTitle(name: string, facts: KeeperCardFacts, turn: PatchbayMemberStatus | null): string {
   const now =
     facts.kind === 'row'
       ? `${facts.row.statusLabel} · ${facts.row.whatText}`
       : facts.kind === 'quiet'
-        ? turnText('IDLE')
+        ? '실행 중인 턴 없음'
         : turn === null
           ? UNKNOWN_NOW
-          : turnText(turn)
-  return `${name} · ${now} · 눌러서 자세히 봐요`
+          : `${UNKNOWN_NOW} · ${patchbayMemberLabel(turn)}`
+  return `${name} · ${now}`
 }
 
 /**

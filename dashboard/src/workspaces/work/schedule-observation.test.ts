@@ -141,7 +141,7 @@ describe('schedule observations', () => {
       last_wake: { ...failed.last_wake, status: 'succeeded', error: null },
     }
     expect(decodeScheduleFailures({
-      status: 'ok', schedule_store_known: true,
+      schema: 'masc.dashboard.schedule_failures.v1', status: 'ok', schedule_store_known: true,
       requests: [failed, cancelled, cancelledAfterFailure, succeeded],
     })).toEqual([{
       scheduleId: 'operator-quiz-0830',
@@ -154,6 +154,19 @@ describe('schedule observations', () => {
       failureLabel: '전달 실패',
     }])
     expect(() => decodeScheduleFailures({ status: 'error', requests: [] })).toThrow('예약 원장을 읽지 못했습니다.')
+  })
+
+  it('distinguishes a complete empty Inbox from a page, an unreadable store or an incomplete row', () => {
+    const empty = { schema: 'masc.dashboard.schedule_failures.v1', status: 'ok', schedule_store_known: true, requests: [] }
+    expect(decodeScheduleFailures(empty)).toEqual([])
+    expect(() => decodeScheduleFailures({ ...empty, schema: 'masc.dashboard.scheduled_automation.v1' })).toThrow()
+    expect(() => decodeScheduleFailures({ ...empty, next_cursor: 'more' })).toThrow()
+    expect(() => decodeScheduleFailures({ ...empty, truncated: true })).toThrow()
+    expect(() => decodeScheduleFailures({ ...empty, schedule_store_read_error: 'read failed' })).toThrow('read failed')
+    expect(() => decodeScheduleFailures({ ...empty, requests: [{ schedule_id: 'lost' }] })).toThrow()
+    expect(() => decodeScheduleFailures({
+      status: 'unknown', schedule_store_known: false, schedule_store_read_error: 'ledger unavailable',
+    })).toThrow('ledger unavailable')
   })
 
   it('keeps the Keeper selector bound to its opaque page cursor', () => {

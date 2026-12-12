@@ -5,6 +5,7 @@ import {
 import { asNonEmptyString, asSafeInt, asStringArray, isRecord, type ScheduleFailureItem } from './types'
 
 const schedulePath = '/api/v1/dashboard/scheduled-automation'
+export const scheduleFailuresPath = schedulePath + '/failures'
 
 export function schedulePagePath(activeOnly: boolean, keeper: string, cursor?: string | null): string {
   const params = new URLSearchParams({ active_only: String(activeOnly) })
@@ -322,10 +323,20 @@ export function decodeSchedulesResponse(raw: unknown): ScheduleProjection {
 }
 
 export function decodeScheduleFailures(raw: unknown): ScheduleFailureItem[] {
-  const page = decodeSchedulesResponse(raw)
-  if (page.state === 'unavailable') throw new Error(page.reason)
-  return page.rows.flatMap((row) => {
-    if (row.status === 'cancelled' || row.lastWake === null) return []
+  if (!isRecord(raw)) throw new Error('예약 실패 목록 응답 형식이 잘못되었습니다.')
+  const error = asNonEmptyString(raw.schedule_store_read_error)
+  if (error || raw.status !== 'ok' || raw.schedule_store_known !== true) {
+    throw new Error(error ?? '예약 원장을 읽지 못했습니다.')
+  }
+  // A fleet page can never prove the absence of failures beyond its cursor.
+  if (raw.schema !== 'masc.dashboard.schedule_failures.v1' || !Array.isArray(raw.requests)
+      || raw.truncated === true || raw.next_cursor != null) {
+    throw new Error('전체 예약 실패 목록을 확인할 수 없습니다.')
+  }
+  return raw.requests.flatMap((value: unknown) => {
+    const row = readSchedule(value)
+    if (!row?.scheduleInstanceId || !row.lastWake) throw new Error('예약 실패 기록의 식별자 또는 회차가 없습니다.')
+    if (row.status === 'cancelled') return []
     const failure = scheduleRunFailure(row.lastWake)
     if (failure === null) return []
     return [{

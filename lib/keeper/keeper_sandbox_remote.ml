@@ -661,30 +661,30 @@ let outdated_shim_repair t =
    names the repair, because a log line that only says something is wrong is
    an alarm and not a fix.
 
-   It fires per probe. Two of the three probe sites run once per endpoint per
-   process; the third is the keeper preflight, so an outdated OpenSSH endpoint
-   says so once per keeper boot. A guest lane runs no preflight
-   ([Keeper_sandbox_remote_lane.microvm_endpoint]), so a guest says so once
-   per server process, and a shim replaced since is seen after a restart. *)
+   Keepers share the endpoint's last successful answer. Warn on the first
+   mismatch, a different release (including a missing stamp), or a confirmed
+   reboot. A failed probe reports its own error without losing this baseline. *)
 let warn_on_release_skew t release =
-  let repair = outdated_shim_repair t in
   match release with
   | Some release when String.equal release Build_version.current -> ()
   | Some release ->
     Log.Keeper.warn
       ~keeper_name:t.keeper_name
       "remote_shim_outdated: endpoint %s runs the shim from release %s and this server is %s; %s"
-      t.name release Build_version.current repair
+      t.name release Build_version.current (outdated_shim_repair t)
   | None ->
     Log.Keeper.warn
       ~keeper_name:t.keeper_name
       "remote_shim_outdated: endpoint %s runs a shim that does not name its \
        release (it predates the stamp) and this server is %s; %s"
-      t.name Build_version.current repair
+      t.name Build_version.current (outdated_shim_repair t)
 ;;
 
-let record_probe_answer shared (answer : probe_answer) =
-  Lockfree_atomic.update shared.probe_observations (fun previous ->
+let record_probe_answer t (answer : probe_answer) =
+  (* [probe_lock] orders answers. Refresh the full report on every success,
+     including when only the capabilities or observation time changed. *)
+  let prior = Atomic.exchange t.shared.probe_answer (Some answer) in
+  let change = Lockfree_atomic.update_with_commit t.shared.probe_observations (fun previous ->
     let change, previous_boot_id, last_boot_change_at =
       match answer.boot_id, previous.previous_boot_id with
       | None, last -> Boot_unreported, last, previous.last_boot_change_at
@@ -694,12 +694,17 @@ let record_probe_answer shared (answer : probe_answer) =
       | Some current, Some _ -> Boot_changed, Some current, Some answer.observed_at
     in
     let boot = { boot_id = answer.boot_id; change; last_changed_at = last_boot_change_at } in
-    { latest = Probe_answered
-        { major = answer.major; capabilities = answer.capabilities;
-          release = answer.release; observed_at = answer.observed_at; boot }
-    ; previous_boot_id
-    ; last_boot_change_at
-    })
+    let latest = Probe_answered
+      { major = answer.major; capabilities = answer.capabilities;
+        release = answer.release; observed_at = answer.observed_at; boot } in
+    { next_state = { latest; previous_boot_id; last_boot_change_at }; result = change })
+  in
+  match prior, change with
+  | None, _ | Some _, Boot_changed -> warn_on_release_skew t answer.release
+  | Some previous, (Boot_unreported | Boot_first | Boot_unchanged) ->
+    if not (Option.equal String.equal previous.release answer.release)
+    then warn_on_release_skew t answer.release
+;;
 
 let record_probe_failure shared ~at ~detail =
   Lockfree_atomic.update shared.probe_observations (fun previous ->
@@ -793,9 +798,7 @@ let run_probe_locked t =
             (* NDT-OK: timestamp the received observation, never a retry deadline. *)
             ; observed_at = Unix.gettimeofday ()
             } in
-          Atomic.set t.shared.probe_answer (Some answer);
-          record_probe_answer t.shared answer;
-          warn_on_release_skew t probe.release;
+          record_probe_answer t answer;
           Ok major
         | Error detail ->
           Error

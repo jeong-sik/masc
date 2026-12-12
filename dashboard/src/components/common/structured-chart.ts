@@ -302,7 +302,12 @@ export function StructuredChartView({ block, tickLabels }: {
     return padL + (i / (maxPoints - 1)) * innerW
   }
 
-  const xStep = Math.max(1, Math.ceil(maxPoints / 6))
+  // Distribute ticks across the full range. Forcing a final label after
+  // a fixed stride can leave two adjacent labels at the right boundary.
+  const captions = tickLabels ?? block.labels ?? []
+  const tickCount = Math.min(maxPoints, captions.some(label => label.length > 6) ? 4 : 6)
+  const tickPositions = new Set(Array.from({ length: tickCount }, (_, i) =>
+    Math.round(i * (maxPoints - 1) / Math.max(1, tickCount - 1))))
 
   const handlePointHover = (idx: number) => {
     const label = block.labels?.[idx] ?? `#${idx + 1}`
@@ -456,10 +461,13 @@ export function StructuredChartView({ block, tickLabels }: {
             }))}
 
         ${Array.from({ length: maxPoints }, (_, idx) => {
-          if (idx % xStep !== 0 && idx !== maxPoints - 1) return null
+          if (!tickPositions.has(idx)) return null
           const lbl = tickLabels?.[idx] ?? block.labels?.[idx]
           if (!lbl) return null
-          const x = xAtIndex(idx)
+          const chars = Array.from(lbl.slice(0, 22))
+          const caption = chars.length > 10 ? chars.slice(0, 9).join('') + '…' : lbl
+          const margin = Math.min(10, chars.length) * (/[\u0080-\uffff]/.test(caption) ? 5.6 : 3.6) + 2
+          const x = Math.max(margin, Math.min(w - margin, xAtIndex(idx)))
           return html`
             <text
               key=${idx}
@@ -469,7 +477,7 @@ export function StructuredChartView({ block, tickLabels }: {
               fontSize="9.5"
               fill="var(--fg-3, var(--color-fg-muted))"
             >
-              ${lbl.length > 10 ? `${lbl.slice(0, 9)}…` : lbl}
+              ${caption}
             </text>
           `
         })}

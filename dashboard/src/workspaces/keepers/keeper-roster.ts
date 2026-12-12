@@ -271,13 +271,13 @@ export function KeeperRoster(props: KeeperRosterProps) {
               ? `연결된 서비스 표시 · ${RETAINED_VALUE_NOTE}`
               : '연결된 서비스 표시 읽기 실패'}: ${identityFailure.message}
           </span>
-          <${RefreshButton} label="다시 읽기" onRefresh=${() => loadKeeperIdentityConnections('manual')} />
+          <${RefreshButton} targetLabel="연결된 서비스" label="다시 읽기" onRefresh=${() => loadKeeperIdentityConnections('manual')} />
         </div>
       `}
       ${channelNotices.length > 0 && html`
         <div className="kp-notice kp-identity-unread" role="status" data-testid="keeper-channels-unread">
           <span>${channelNotices.join(' · ')}</span>
-          <${RefreshButton} label="다시 읽기" onRefresh=${() => loadKeeperChannelBindings('manual')} />
+          <${RefreshButton} targetLabel="채널" label="다시 읽기" onRefresh=${() => loadKeeperChannelBindings('manual')} />
         </div>
       `}
       ${addonFailure !== null && html`
@@ -287,7 +287,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
               ? `저장된 Add-on 구독 표시 · ${RETAINED_VALUE_NOTE}`
               : '저장된 Add-on 구독 표시 읽기 실패'}: ${addonFailure.message}
           </span>
-          <${RefreshButton} label="다시 읽기" onRefresh=${() => loadKeeperAddonSubscriptions('manual')} />
+          <${RefreshButton} targetLabel="Add-on 구독" label="다시 읽기" onRefresh=${() => loadKeeperAddonSubscriptions('manual')} />
         </div>
       `}
       ${props.roster.kind === 'value' && html`

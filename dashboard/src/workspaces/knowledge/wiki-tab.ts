@@ -1010,7 +1010,7 @@ export function WikiTab(props: WorkspaceViewProps) {
         </select>
         <div className="kn-actions">
           ${!editLocked && html`<button type="button" className="btn-primary" data-opens-detail onClick=${startNewPage}>+ 새 페이지</button>`}
-          <${RefreshButton} onRefresh=${refreshByHand} />
+          <${RefreshButton} targetLabel="Wiki 목록" onRefresh=${refreshByHand} />
         </div>
       </div>
 
@@ -1200,7 +1200,7 @@ export function WikiTab(props: WorkspaceViewProps) {
         <div className="kn-detail-pad kn-scroll-pad">
           <div className="kn-section-head">
             <h3 className="kn-section-title">Wiki Revision Log</h3>
-            <${RefreshButton} onRefresh=${() => loadLog('manual')} />
+            <${RefreshButton} targetLabel="Wiki 로그" onRefresh=${() => loadLog('manual')} />
           </div>
           ${(logObs.kind === 'failed' || logObs.kind === 'absent' || logObs.kind === 'unreported')
             ? html`<div className="kn-notice kn-notice--err" role="alert">Wiki 로그 조회 실패: ${logObs.kind === 'failed' ? logObs.error.message : logObs.reason ?? '응답을 확인할 수 없습니다.'}</div>`

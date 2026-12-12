@@ -48,18 +48,29 @@ function pagePicker(label: string, start: number, width: number, change: (value:
   `
 }
 
-function SheetChart({ rows, fields, width, headings }: {
+function timeTicks(labels: readonly string[]) {
+  if (!labels.length || !labels.every(label => /^\d{4}-\d{2}-\d{2}T\d\d:\d\d:\d\d\.\d{3}Z$/.test(label))) return undefined
+  const allMatch = (end: number) => labels.every(label => label.slice(0, end) === labels[0]!.slice(0, end))
+  if (allMatch(19)) return labels.map(label => label.slice(17, 23))
+  if (allMatch(16)) return labels.map(label => label.slice(14, 23))
+  if (allMatch(10)) return labels.map(label => label.slice(11, 19))
+  if (allMatch(4)) return labels.map(label => label.slice(5, 16).replace('-', '').replace('T', ' '))
+  return labels.map(label => label.slice(0, 10))
+}
+
+function SheetChart({ rows, fields, width, headings, metric }: {
   readonly rows: readonly Cells[]
   readonly fields: readonly Field[]
   readonly width: number
   readonly headings?: Cells
+  readonly metric: boolean
 }) {
   const [series, setSeries] = useState<number | null>(null)
   const [category, setCategory] = useState<number | null>(null)
-  const [chartType, setChartType] = useState<'line' | 'bar'>('bar')
+  const [chartType, setChartType] = useState<'line' | 'bar'>(metric ? 'line' : 'bar')
   const [start, setStart] = useState(0)
   const measures = useMemo(() => fields.filter(({ index }) =>
-    rows.every(row => numeric(row[index]) !== null)), [rows, fields])
+    metric ? index === 1 : rows.every(row => numeric(row[index]) !== null)), [rows, fields, metric])
   const selected = measures.find(field => field.index === series) ?? measures[0]
   if (!selected) return html`
     <p className="connector-note">표에 보이는 열 중 모든 행에 숫자가 있는 열이 필요합니다. 첫 행이 제목이면 ‘첫 행을 열 이름으로’를 선택하세요.</p>
@@ -73,26 +84,30 @@ function SheetChart({ rows, fields, width, headings }: {
   const block = {
     t: 'chart', title, chartType,
     labels: visible.map((row, i) => x < 0 ? String(from + i + 1) : String(row[x] ?? '—')),
-    series: [{ label: title, values: visible.map(row => numeric(row[y])!) }],
+    series: [{ label: title, values: visible.map(row => numeric(row[y])) }],
   }
+  const ticks = metric ? timeTicks(block.labels) : undefined
   return html`
     <div className="connector-controls">
-      ${width > COLUMN_PAGE && pagePicker('항목 범위', offset, width, setCategory)}
-      <label>항목
-        <select value=${String(x)} onChange=${(e: ChangeEvent<HTMLSelectElement>) => setCategory(Number(e.currentTarget.value))}>
-          <option value="-1">행 번호</option>
-          ${categories.map(({ label, index: i }) => html`<option key=${i} value=${String(i)}>${label}</option>`)}
-        </select>
-      </label>
-      <label>값
-        <select value=${String(y)} onChange=${(e: ChangeEvent<HTMLSelectElement>) => setSeries(Number(e.currentTarget.value))}>
-          ${measures.map(({ label, index: i }) => html`<option key=${i} value=${String(i)}>${label}</option>`)}
-        </select>
-      </label>
+      ${ticks && html`<span>${block.labels[0]!.slice(0, 19).replace('T', ' ')} 시작 · UTC</span>`}
+      ${!metric && html`<div className="connector-axes">
+        ${width > COLUMN_PAGE && pagePicker('항목 범위', offset, width, setCategory)}
+        <label>항목
+          <select value=${String(x)} onChange=${(e: ChangeEvent<HTMLSelectElement>) => setCategory(Number(e.currentTarget.value))}>
+            <option value="-1">행 번호</option>
+            ${categories.map(({ label, index: i }) => html`<option key=${i} value=${String(i)}>${label}</option>`)}
+          </select>
+        </label>
+        <label>값
+          <select value=${String(y)} onChange=${(e: ChangeEvent<HTMLSelectElement>) => setSeries(Number(e.currentTarget.value))}>
+            ${measures.map(({ label, index: i }) => html`<option key=${i} value=${String(i)}>${label}</option>`)}
+          </select>
+        </label>
+      </div>`}
       <${SegmentedControl} ariaLabel="차트 종류" value=${chartType} onChange=${setChartType}
         options=${[{ value: 'bar', label: '막대' }, { value: 'line', label: '선' }]} />
     </div>
-    <${StructuredChartView} key=${JSON.stringify([x, y, chartType, from])} block=${block} />
+    <${StructuredChartView} key=${JSON.stringify([x, y, chartType, from])} block=${block} tickLabels=${ticks} />
     ${rows.length > CHART_PAGE && html`
       <div className="connector-controls">
         <button type="button" className="btn-ghost" disabled=${from === 0}
@@ -105,15 +120,15 @@ function SheetChart({ rows, fields, width, headings }: {
   `
 }
 
-export function ConnectorSheet({ sheet }: { readonly sheet: SheetResult }) {
+export function ConnectorSheet({ sheet, metric = false }: { readonly sheet: SheetResult; readonly metric?: boolean }) {
   const [header, setHeader] = useState(false)
-  const [mode, setMode] = useState<'chart' | 'table'>('table')
+  const [mode, setMode] = useState<'chart' | 'table'>(metric ? 'chart' : 'table')
   const rows = useMemo(() => header ? sheet.rows.slice(1) : sheet.rows, [sheet.rows, header])
   const [offset, setOffset] = useState(0)
   const width = useMemo(() => sheet.rows.reduce((max, row) => Math.max(max, row.length), 0), [sheet.rows])
   const start = offset >= width ? 0 : offset
   const end = Math.min(width, start + COLUMN_PAGE)
-  const headings = header ? sheet.rows[0] : undefined
+  const headings = sheet.columns ?? (header ? sheet.rows[0] : undefined)
   const fields = useMemo(() => columnPage(start, width, headings), [start, width, headings])
   const columns = useMemo((): DataTableColumn<Cells>[] => fields.map(({ label, index }) => ({
     id: String(index), header: label, width: '8rem',
@@ -127,7 +142,7 @@ export function ConnectorSheet({ sheet }: { readonly sheet: SheetResult }) {
     </div>
     <div className="connector-controls">
       <span className="tnum">${rows.length}행 · ${width}열</span>
-      ${sheet.rows.length > 1 && html`
+      ${!sheet.columns && sheet.rows.length > 1 && html`
         <label><input type="checkbox" checked=${header}
           onChange=${(e: ChangeEvent<HTMLInputElement>) => setHeader(e.currentTarget.checked)} />첫 행을 열 이름으로</label>
       `}
@@ -143,6 +158,6 @@ export function ConnectorSheet({ sheet }: { readonly sheet: SheetResult }) {
     `}
     ${mode === 'table'
       ? html`<${DataTable} caption=${sheet.range} className="connector-grid" data=${rows} columns=${columns} maxHeight="min(45dvh, 25rem)" />`
-      : html`<${SheetChart} key=${String(header)} rows=${rows} fields=${fields} width=${width} headings=${headings} />`}
+      : html`<${SheetChart} key=${String(header)} rows=${rows} fields=${fields} width=${width} headings=${headings} metric=${metric} />`}
   `
 }

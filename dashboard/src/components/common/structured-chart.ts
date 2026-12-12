@@ -8,9 +8,24 @@
 
 import { html } from '../../lib/html'
 import { useMemo, useState } from 'react'
-import type { ChatChartBlock } from '../../types/core'
+import type { ChatChartBlock, ChatChartSeries } from '../../types/core'
 
 export type StructuredChartType = 'line' | 'bar' | 'area' | 'pie'
+
+// A null measurement leaves its x position empty. The chat fence format
+// remains numeric. Service results can additionally represent gaps.
+type PlotSeries = Omit<ChatChartSeries, 'values'> & { readonly values: (number | null)[] }
+type PlotBlock = Omit<ChatChartBlock, 'series'> & { readonly series: PlotSeries[] }
+
+function runs(values: PlotSeries['values']) {
+  const segments: { v: number; vi: number }[][] = []
+  values.forEach((v, vi) => {
+    if (v === null) return
+    if (vi === 0 || values[vi - 1] == null) segments.push([])
+    segments[segments.length - 1]!.push({ v, vi })
+  })
+  return segments
+}
 
 const CHART_PALETTE: readonly string[] = [
   'var(--chart-series-1, var(--accent-brass-bright, var(--accent)))',
@@ -117,7 +132,7 @@ function PieChartSvg({
   block,
   onHover,
 }: {
-  readonly block: ChatChartBlock
+  readonly block: PlotBlock
   readonly onHover: (info: HoverReadout | null) => void
 }) {
   // Support either multi-series single-value pie OR single-series multi-slice pie with labels[].
@@ -126,7 +141,7 @@ function PieChartSvg({
     if (block.series.length === 1 && (block.series[0]?.values.length ?? 0) > 1) {
       const only = block.series[0]!
       only.values.forEach((v, idx) => {
-        if (v > 0) {
+        if (v !== null && v > 0) {
           out.push({
             label: block.labels?.[idx] ?? `#${idx + 1}`,
             value: v,
@@ -136,7 +151,7 @@ function PieChartSvg({
       })
     } else {
       block.series.forEach((s, idx) => {
-        const sum = s.values.reduce((acc, v) => acc + Math.max(0, v), 0)
+        const sum = s.values.reduce<number>((acc, v) => acc + Math.max(0, v ?? 0), 0)
         if (sum > 0) {
           out.push({
             label: s.label,
@@ -233,7 +248,10 @@ function PieChartSvg({
   `
 }
 
-export function StructuredChartView({ block }: { readonly block: ChatChartBlock }) {
+export function StructuredChartView({ block, tickLabels }: {
+  readonly block: PlotBlock
+  readonly tickLabels?: readonly string[]
+}) {
   const [hover, setHover] = useState<HoverReadout | null>(null)
   const chartType = normalizeChartType(block.chartType)
 
@@ -254,7 +272,7 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
     `
   }
 
-  const allValues = block.series.flatMap((s) => s.values)
+  const allValues = block.series.flatMap(s => s.values).filter((v): v is number => v !== null)
   const rawMin = allValues.length > 0 ? Math.min(...allValues) : 0
   const rawMax = allValues.length > 0 ? Math.max(...allValues) : 1
   const minVal = chartType === 'bar' ? Math.min(0, rawMin) : Math.min(0, rawMin)
@@ -288,13 +306,10 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
 
   const handlePointHover = (idx: number) => {
     const label = block.labels?.[idx] ?? `#${idx + 1}`
-    const entries = block.series
-      .filter((s) => idx < s.values.length)
-      .map((s, si) => ({
-        name: s.label,
-        value: s.values[idx]!,
-        color: seriesColor(s, si),
-      }))
+    const entries = block.series.flatMap((s, si) => {
+      const value = s.values[idx]
+      return value == null ? [] : [{ name: s.label, value, color: seriesColor(s, si) }]
+    })
     setHover({ label, entries })
   }
 
@@ -378,6 +393,7 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
               return html`
                 <g key=${s.label}>
                   ${s.values.map((v, vi) => {
+                    if (v === null) return null
                     const groupLeft = padL + vi * groupWidth + groupWidth * 0.14
                     const x = groupLeft + si * barSlotWidth
                     const yTop = Math.min(yAt(v), baselineY)
@@ -400,9 +416,9 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
                 </g>
               `
             })
-          : block.series.map((s, si) => {
+          : block.series.flatMap((s, si) => runs(s.values).map(segment => {
               const color = seriesColor(s, si)
-              const coords = s.values.map((v, vi) => ({ x: xAtIndex(vi), y: yAt(v), v, vi }))
+              const coords = segment.map(({ v, vi }) => ({ x: xAtIndex(vi), y: yAt(v), v, vi }))
               const linePts = coords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
               const areaPath = chartType === 'area' && coords.length > 0
                 ? `M ${coords[0]!.x.toFixed(1)} ${baselineY.toFixed(1)} `
@@ -411,7 +427,7 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
                 : null
 
               return html`
-                <g key=${s.label}>
+                <g key=${`${si}-${segment[0]!.vi}`}>
                   ${areaPath && html`
                     <path d=${areaPath} fill=${color} fillOpacity="0.18" />
                   `}
@@ -437,11 +453,11 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
                   `)}
                 </g>
               `
-            })}
+            }))}
 
         ${Array.from({ length: maxPoints }, (_, idx) => {
           if (idx % xStep !== 0 && idx !== maxPoints - 1) return null
-          const lbl = block.labels?.[idx]
+          const lbl = tickLabels?.[idx] ?? block.labels?.[idx]
           if (!lbl) return null
           const x = xAtIndex(idx)
           return html`

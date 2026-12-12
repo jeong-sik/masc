@@ -5,17 +5,22 @@ import { parseUrl } from '../../lib/parse-url'
 export const serviceName = {
   atlassian: 'Atlassian', github: 'GitHub', googledrive: 'Google Drive', googlesheets: 'Google Sheets',
   slack: 'Slack', asana: 'Asana', notion: 'Notion', gmail: 'Gmail', resend: 'Resend',
+  railway: 'Railway', runpod: 'RunPod', cloudflare: 'Cloudflare', aws: 'AWS', sentry: 'Sentry',
+  datadog: 'Datadog', amplitude: 'Amplitude', supabase: 'Supabase',
   microsoft: 'Microsoft', google: 'Google', googledocs: 'Google Docs', googleslides: 'Google Slides',
   googlecalendar: 'Google Calendar', dropbox: 'Dropbox', icloud: 'iCloud', ppt: 'PowerPoint', hwp: '한글', docs: 'Docs',
 }
 export type Service = keyof typeof serviceName
 export type Row = Record<string, unknown>
 export type ResultKind = 'page' | 'issue' | 'pull_request' | 'file' | 'reference'
+  | 'deployment' | 'instance' | 'log' | 'alert' | 'database'
   | 'task' | 'message' | 'mail' | 'event' | 'folder'
 
 export const columnNames = {
   status: '상태', project: '프로젝트', space: '공간', type: '유형', assignee: '담당자',
   author: '작성자', owner: '소유자', updated: '날짜', due: '기한', channel: '채널',
+  service: '서비스', environment: '환경', region: '리전', instance: '사양', rate: '시간당 비용',
+  branch: '브랜치', level: '등급', count: '건수', users: '사용자 수',
   sender: '보낸 사람', recipient: '받는 사람', size: '크기', start: '시작', end: '종료', location: '위치',
 }
 export type Dimension = keyof typeof columnNames
@@ -30,9 +35,16 @@ export interface ConnectorItem {
 }
 
 export type SheetCell = string | number | boolean | null
+export function isSheetCell(value: unknown): value is SheetCell {
+  // The parsed number may already have lost its last digits. Large IDs
+  // represented as strings are safe to show verbatim.
+  return value === null || typeof value === 'string' || typeof value === 'boolean'
+    || (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER)
+}
 export interface SheetResult {
   readonly kind: 'sheet'
   readonly range: string
+  readonly columns?: readonly string[]
   readonly rows: readonly (readonly SheetCell[])[]
 }
 export interface ListResult {
@@ -50,7 +62,16 @@ export interface DocumentResult {
   readonly href: string | null
   readonly pages: readonly DocumentPage[]
 }
-export type Presentation = SheetResult | ListResult | DocumentResult
+export type Measurement = readonly [string, number | null]
+export interface MetricSeries {
+  readonly name: string
+  readonly points: readonly Measurement[]
+}
+export interface MetricsResult {
+  readonly kind: 'metrics'
+  readonly series: readonly MetricSeries[]
+}
+export type Presentation = SheetResult | ListResult | DocumentResult | MetricsResult
 
 export interface Template {
   readonly service: Service

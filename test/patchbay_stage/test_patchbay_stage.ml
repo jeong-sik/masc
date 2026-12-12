@@ -70,6 +70,8 @@ let test_first_class_roundtrip () =
       "keeper:alpha";
       "group:reviewers";
       "goal:goal-42";
+      "goal:release.1 beta";
+      "keeper:dev.one";
       "domain:goals";
       "domain:tasks";
       "domain:verifier";
@@ -96,6 +98,8 @@ let test_first_class_roundtrip () =
       "keeper:alpha.out.turn_closed";
       "group:reviewers.out.all_idle";
       "goal:goal-42.out.completed";
+      "goal:phase.out.one 2.out.completed";
+      "keeper:build.out.out.turn_closed";
       "goal:goal-42.out.executing";
       "domain:goals.out.criterion_reviewed";
       "domain:tasks.out.task_claimed";
@@ -129,6 +133,7 @@ let test_first_class_roundtrip () =
   let in_jacks =
     [
       "keeper:alpha.in.inbox";
+      "keeper:dev.in.one.in.inbox";
       "group:reviewers.in.dispatch_one";
       "group:reviewers.in.route_owner";
       "group:reviewers.in.broadcast";
@@ -159,7 +164,10 @@ let test_strict_rejection_and_authority () =
       "unknown:foo";
       "keeper:";
       "keeper:has space";
-      "keeper:has.dot";
+      "keeper:..";
+      "keeper:a/b";
+      "goal: padded";
+      "goal:padded ";
       "group:BadUpper";
       "group:bad--hyphen";
       "domain:unknown";

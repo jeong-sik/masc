@@ -82,32 +82,33 @@ let split_once ch s =
       let right = String.sub s (idx + 1) (String.length s - idx - 1) in
       Some (left, right)
 
-let split_on_unique_marker ~marker s =
-  let slen = String.length s in
-  let mlen = String.length marker in
-  let rec find_all start acc =
-    if start + mlen > slen then
-      List.rev acc
-    else if String.equal (String.sub s start mlen) marker then
-      find_all (start + mlen) (start :: acc)
-    else
-      find_all (start + 1) acc
+(* Ports never contain dots. Resolve the direction at the final port
+   boundary, even when the module ID itself contains [.out.] or [.in.]. *)
+let split_jack ~marker raw =
+  let error () =
+    Error (Printf.sprintf "endpoint '%s' must end in '%s' and a port" raw marker)
   in
-  match find_all 0 [] with
-  | [ idx ] ->
-      let left = String.sub s 0 idx in
-      let right = String.sub s (idx + mlen) (slen - idx - mlen) in
-      if is_blank left || is_blank right then
-        Error
-          (Printf.sprintf "endpoint '%s' has empty module or port around '%s'" s
-             marker)
-      else
-        Ok (left, right)
-  | [] -> Error (Printf.sprintf "endpoint '%s' must contain '%s'" s marker)
-  | _ :: _ :: _ ->
-      Error
-        (Printf.sprintf "endpoint '%s' contains ambiguous multiple '%s'" s
-           marker)
+  match String.rindex_opt raw '.' with
+  | None -> error ()
+  | Some last ->
+      let start = last + 1 - String.length marker in
+      if start <= 0 || last + 1 = String.length raw
+         || not (String.equal marker (String.sub raw start (String.length marker)))
+      then error ()
+      else Ok (String.sub raw 0 start, String.sub raw (last + 1) (String.length raw - last - 1))
+
+(* A jack identifies a Keeper without checking its registration. The
+   runtime separately checks the recipient's identity before delivery. *)
+let keeper_component name =
+  if is_blank name || has_whitespace name || contains_char '/' name
+     || String.equal name "." || String.equal name ".."
+  then Error "invalid Keeper name"
+  else Ok name
+
+let goal_component id =
+  match Goal_id_rule.validate id with
+  | Ok () -> Ok id
+  | Error error -> Error (Goal_id_rule.error_to_string error)
 
 type goal_scope =
   | All_goals
@@ -183,7 +184,7 @@ let parse_module_addr raw =
   | Some ("keeper", name) ->
       Result.map
         (fun v -> Mod_keeper v)
-        (validate_plain_ident ~context:"keeper name" name)
+        (keeper_component name)
   | Some ("group", gid) ->
       Result.map_error
         (fun e -> "invalid group id: " ^ e)
@@ -191,7 +192,7 @@ let parse_module_addr raw =
   | Some ("goal", gid) ->
       Result.map
         (fun v -> Mod_goal (Specific_goal v))
-        (validate_plain_ident ~context:"goal id" gid)
+        (goal_component gid)
   | Some ("fusion", fid) ->
       Result.map_error
         (fun e -> "invalid fusion profile id: " ^ e)
@@ -821,7 +822,7 @@ let out_jack_to_string (j : out_jack) =
     (out_port_to_string j.port)
 
 let parse_out_jack raw =
-  Result.bind (split_on_unique_marker ~marker:".out." raw)
+  Result.bind (split_jack ~marker:".out." raw)
     (fun (mod_raw, port_raw) ->
       Result.bind (parse_module_addr mod_raw) (fun owner ->
           Result.map
@@ -834,7 +835,7 @@ let in_jack_to_string (j : in_jack) =
     (in_port_to_string j.port)
 
 let parse_in_jack raw =
-  Result.bind (split_on_unique_marker ~marker:".in." raw)
+  Result.bind (split_jack ~marker:".in." raw)
     (fun (mod_raw, port_raw) ->
       Result.bind (parse_module_addr mod_raw) (fun target ->
           Result.map
@@ -895,10 +896,15 @@ let validate_plain_ident_err ~context ?(forbid_slash = false) raw =
   else
     []
 
+let component_errors ~context check value =
+  match check value with
+  | Ok _ -> []
+  | Error _ when is_blank value -> [ Empty_identifier { context } ]
+  | Error reason -> [ Invalid_identifier { context; value; reason } ]
+
 let validate_addr_idents = function
-  | Mod_keeper name -> validate_plain_ident_err ~context:"keeper name" name
-  | Mod_goal (Specific_goal gid) ->
-      validate_plain_ident_err ~context:"goal id" gid
+  | Mod_keeper name -> component_errors ~context:"keeper name" keeper_component name
+  | Mod_goal (Specific_goal gid) -> component_errors ~context:"goal id" goal_component gid
   | Mod_schedule sid -> validate_plain_ident_err ~context:"schedule id" sid
   | Mod_addon { run_id; installation_id } ->
       validate_plain_ident_err ~context:"addon run_id" ~forbid_slash:true run_id

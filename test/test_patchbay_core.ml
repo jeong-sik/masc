@@ -2691,10 +2691,11 @@ exclude_actor = true
     "[patch]\nname = \"x\"\noperator_authority = true\n[[cables]]\nid = \"c\"\nfrom = \"tool:masc_transition.out.succeeded\"\nto = \"addon:run1/pub.in.act:\"\n";
   expect_schema "in.act requires operator_authority = true"
     "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"addon:run1/pub.in.act:publish_card\"\n";
-  (* A '.' separates a module from its port, so no identifier inside a jack
-     may hold one, and a utility is named by a slug. *)
-  expect_schema "keeper name with '.'"
-    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"keeper:dev.one.out.turn_closed\"\nto = \"keeper:alice.in.inbox\"\n";
+  ignore
+    (must_parse_patch ~id:"address-boundaries"
+       "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"goal:release.out.one 1.out.completed\"\nto = \"keeper:dev.in.one.in.inbox\"\n");
+  expect_schema "padded Goal id"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"goal:release .out.completed\"\nto = \"keeper:alice.in.inbox\"\n";
   expect_schema "tool name with '.'"
     "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"tool:fs.read.out.succeeded\"\nto = \"keeper:alice.in.inbox\"\n";
   expect_schema "addon output_id with '.'"

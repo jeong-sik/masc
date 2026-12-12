@@ -5,6 +5,7 @@
  (wrapped true)
  (private_modules
   update_action_focus
+  update_back_overlay
   update_action_views
   update_action_exports
   update_action_requests

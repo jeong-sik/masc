@@ -132,6 +132,7 @@ let run_text ~session_dir (head : Head.t) ~from ~through =
   | Error (Head.Segment (Not_read Segment_missing)) -> "segment: missing"
   | Error (Head.Segment (Not_read (Segment_unreadable _))) -> "segment: unreadable"
   | Error (Head.Segment (Not_read (Segment_invalid _))) -> "segment: invalid"
+  | Error (Head.Segment Invalid_segment_count) -> "segment: invalid count"
   | Error (Head.Segment (Does_not_fit _)) -> "segment: does not fit"
 ;;
 

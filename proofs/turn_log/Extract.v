@@ -9,9 +9,14 @@ Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".
 Extract Inlined Constant PeanoNat.Nat.ltb => "(<)".
 Extract Inlined Constant PeanoNat.Nat.max => "Stdlib.Int.max".
 Extract Inlined Constant PeanoNat.Nat.min => "Stdlib.Int.min".
+Extract Inlined Constant Init.Nat.add => "(+)".
+Extract Inlined Constant Init.Nat.sub =>
+  "(fun x y -> if x <= y then 0 else x - y)".
+Extract Inlined Constant List.rev => "Stdlib.List.rev".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "keeper_turn_log_laws.ml"
   replacement named_below split_at
-  advance schedule empty_file.
+  advance schedule empty_file
+  count predecessor slices.

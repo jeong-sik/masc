@@ -17,6 +17,7 @@ import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { markViewSynced } from '../../core/observer'
 import { html } from '../../lib/html'
+import type { PatchbayPractice } from '../../routes/paths'
 import {
   useCallback,
   useEffect,
@@ -141,22 +142,28 @@ import {
   SILENT_JACK_REASON,
   SILENT_JACK_WORD,
 } from './patchbay-model'
+import { PatchbayPracticeBar } from './patchbay-practice'
 import {
   buildPresetPreviewGroups,
   findPatchbayPreset,
+  IT_DEV_PRESET,
   PATCHBAY_PRESET_CATEGORIES,
   resolvePatchbayPresets,
   type PatchbayPreset,
 } from './patchbay-presets'
 import {
   applyWalkthroughStepAutofill,
+  BASIC_HANDOFF_TRACK,
   buildWalkthroughSandboxGroups,
+  createHandoffExample,
   createWalkthroughSandboxPatch,
   evaluateWalkthroughProgress,
   findWalkthroughTrack,
+  HANDOFF_SOURCE,
   mergeWalkthroughTools,
   missingWalkthroughGroupIds,
   PATCHBAY_WALKTHROUGH_TRACKS,
+  type WalkthroughPulseRequest,
   type WalkthroughTrack,
   type WalkthroughTrackId,
   WALKTHROUGH_AI_COVER_NOTE,
@@ -251,6 +258,8 @@ const CABLE_GATE_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedGateKind,
 ]
 
 export interface PatchbayRackProps {
+  /** The host mounts a separate rack for each practice address. */
+  readonly practice?: PatchbayPractice | null
   readonly isAdmin: boolean
   readonly canWrite: boolean
   readonly goals?: readonly GoalItem[]
@@ -736,7 +745,9 @@ function isEditableHookPointKind(raw: string): raw is Exclude<HookPointKind, 'cu
   )
 }
 
-export function PatchbayRack(props: PatchbayRackProps) {
+export function PatchbayRack(input: PatchbayRackProps) {
+  const practice = input.practice ?? null
+  const props = practice === null ? input : { ...input, isAdmin: false, canWrite: false }
   const transport = props.transport ?? defaultPatchbayTransport
   const [chassisEl, setChassisEl] = useState<HTMLDivElement | null>(null)
   const mountedRef = useRef(true)
@@ -771,19 +782,33 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [loadError, setLoadError] = useState<string | null>(null)
 
   // The patch that was being edited when the rack was last left, read once per mount.
-  const [restored] = useState(unsavedPatch)
+  const [restored] = useState(() => practice === null ? unsavedPatch() : undefined)
+  const [activePresetId, setActivePresetId] = useState<string | null>(
+    practice === 'it-studio' ? IT_DEV_PRESET.id : null,
+  )
+  const serverTemplates = snapshot?.templates ?? []
+  const presets = useMemo(() => resolvePatchbayPresets(snapshot?.templates ?? []), [snapshot?.templates])
+  const activePreset = useMemo<PatchbayPreset | null>(
+    () => (activePresetId !== null ? findPatchbayPreset(presets, activePresetId) : null),
+    [activePresetId, presets],
+  )
   // The rack mounts each time the patchbay view opens, so the patch the address names
   // (`#/lanes?view=patchbay&patch=<id>`) is its first selection. A restored draft keeps the rack.
   const askedPatchIdRef = useRef(props.initialSnapshot === undefined ? (props.requestedPatchId ?? null) : null)
   const [selectedPatchId, setSelectedPatchId] = useState<string | null>(
     restored?.patch.id ?? props.requestedPatchId ?? props.initialSnapshot?.patches[0]?.id ?? null,
   )
-  const [draft, setDraft] = useState<PatchbayPatch | null>(() => {
+  const [editableDraft, setDraft] = useState<PatchbayPatch | null>(() => {
+    if (practice === 'course-1') return createWalkthroughSandboxPatch(BASIC_HANDOFF_TRACK, [])
+    if (practice === 'example') return createHandoffExample()
+    if (practice === 'it-studio') return null
     if (restored !== undefined) return clonePatch(restored.patch)
     const first = props.initialSnapshot?.patches.find((p) => p.id === props.requestedPatchId)
       ?? props.initialSnapshot?.patches[0]
     return first ? clonePatch(first) : null
   })
+  // The read-only IT example always follows the server template, including its removal.
+  const draft = practice === 'it-studio' ? activePreset?.patch ?? null : editableDraft
   const [isNewPatch, setIsNewPatch] = useState(restored?.isNew ?? false)
   const [dirty, setDirty] = useState(restored !== undefined)
   const [saving, setSaving] = useState(false)
@@ -887,7 +912,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [pinnedFlowId, setPinnedFlowId] = useState<string | null>(null)
   const [activeWave, setActiveWave] = useState<SignalWave | null>(null)
 
-  const [activePresetId, setActivePresetId] = useState<string | null>(null)
   const [presetSheetOpen, setPresetSheetOpen] = useState(false)
   const presetDialog = useRef<HTMLDialogElement>(null)
   const presetPanel = useRef<HTMLDivElement>(null)
@@ -904,8 +928,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
     readonly isNew: boolean
   } | null>(null)
 
-  const [activeWalkthroughId, setActiveWalkthroughId] = useState<WalkthroughTrackId | null>(null)
-  const [walkthroughPulsed, setWalkthroughPulsed] = useState(false)
+  const [activeWalkthroughId, setActiveWalkthroughId] = useState<WalkthroughTrackId | null>(
+    practice === 'course-1' || practice === 'example' ? BASIC_HANDOFF_TRACK.id : null,
+  )
+  const [pulsedCableIds, setPulsedCableIds] = useState<readonly string[]>([])
   const savedBeforeWalkthroughRef = useRef<{
     readonly patchId: string | null
     readonly draft: PatchbayPatch | null
@@ -988,7 +1014,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     savedBeforeWalkthroughRef.current = null
     setActivePresetId(null)
     setActiveWalkthroughId(null)
-    setWalkthroughPulsed(false)
+    setPulsedCableIds([])
     setPresetSheetOpen(false)
     setPresetConflictMode('new')
     setPresetSheetError(null)
@@ -1054,6 +1080,17 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const rereads = usePatchbayLiveReread(transport, (res) => {
     if (!mountedRef.current) return
     const request = requestedRead.current
+    // Reads supply the port catalogue and templates. They never select a saved patch over a lesson.
+    if (practice !== null) {
+      requestedRead.current = null
+      setLoading(false)
+      setLoadError(res.ok ? null : res.error.message)
+      if (res.ok) {
+        setSnapshot(res.value)
+        if (request === null) markViewSynced()
+      }
+      return
+    }
     // A read between the group writes and the patch write is partial.
     // Never let it tear down the sheet and expose a different editable patch.
     if (presetSheetOpen && saving && (request === null || request === 'refresh')) {
@@ -1096,10 +1133,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   useEffect(() => {
     // A preset preview or a walkthrough shows a sandbox. The patch it set aside stays the one kept.
-    if (activePresetId !== null || activeWalkthroughId !== null) return
+    if (practice !== null || activePresetId !== null || activeWalkthroughId !== null) return
     if (draft !== null && dirty) keepUnsavedPatch(draft, isNewPatch)
     else forgetUnsavedPatch()
-  }, [draft, dirty, isNewPatch, activePresetId, activeWalkthroughId])
+  }, [draft, dirty, isNewPatch, activePresetId, activeWalkthroughId, practice])
 
   useEffect(() => {
     if (restored === undefined) return
@@ -1142,7 +1179,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const prev = savedBeforeWalkthroughRef.current
     savedBeforeWalkthroughRef.current = null
     setActiveWalkthroughId(null)
-    setWalkthroughPulsed(false)
+    setPulsedCableIds([])
     setConfirmDelete(false)
     setHoveredFlowId(null)
     setOpError(null)
@@ -1163,7 +1200,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     if (!props.canWrite || draft === null) return
     savedBeforeWalkthroughRef.current = null
     setActiveWalkthroughId(null)
-    setWalkthroughPulsed(false)
+    setPulsedCableIds([])
     // The coach promises a switched-off draft, and the power switch also works in practice mode.
     setDraft((prev) => {
       if (prev === null) return null
@@ -1211,6 +1248,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
         setNewPatchForm(null)
       } else if (creatingGroup) {
         setGroupForm(null)
+      } else if (practice !== null) {
+        // Escape dismisses selections. Leaving a practice page is a navigation.
+        return
       } else if (activePresetId !== null) {
         exitPresetPreview()
       } else if (activeWalkthroughId !== null) {
@@ -1223,6 +1263,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     return () => window.removeEventListener('keydown', onKey)
   }, [
     openPopover,
+    practice,
     presetSheetOpen,
     closePresetSheet,
     armedOutJack,
@@ -1242,14 +1283,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
     fullscreen,
   ])
 
-  const serverTemplates = snapshot?.templates ?? []
-  const presets = useMemo(() => resolvePatchbayPresets(snapshot?.templates ?? []), [snapshot?.templates])
   const presetIds = new Set(presets.map((preset) => preset.id))
   const otherTemplates = serverTemplates.filter((template) => !presetIds.has(template.templateId))
-  const activePreset = useMemo<PatchbayPreset | null>(
-    () => (activePresetId !== null ? findPatchbayPreset(presets, activePresetId) : null),
-    [activePresetId, presets],
-  )
   const showPresetSheet = presetSheetOpen && activePreset !== null
   useEffect(() => {
     const dialog = presetDialog.current
@@ -1267,11 +1302,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
   useFocusScope({ containerRef: presetPanel, active: showPresetSheet, initialFocus: 'container', restoreFocus: false })
 
   useEffect(() => {
-    if (activePresetId !== null && snapshot !== null && activePreset === null) {
+    if (practice === null && activePresetId !== null && snapshot !== null && activePreset === null) {
       exitPresetPreview()
       setOpError('이 서버가 선택한 프리셋을 더 이상 제공하지 않습니다. 원래 패치로 돌아왔습니다.')
     }
-  }, [activePresetId, snapshot, activePreset, exitPresetPreview, setOpError])
+  }, [practice, activePresetId, snapshot, activePreset, exitPresetPreview, setOpError])
   const activeWalkthrough = useMemo<WalkthroughTrack | null>(
     () => (activeWalkthroughId !== null ? findWalkthroughTrack(activeWalkthroughId) : null),
     [activeWalkthroughId],
@@ -1345,7 +1380,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
     () => ({ key: shownPatchKey, mode: shownDefaultMode }),
   )
   if (chosenMode.key !== shownPatchKey) setChosenMode({ key: shownPatchKey, mode: shownDefaultMode })
-  const rackMode = chosenMode.key === shownPatchKey ? chosenMode.mode : shownDefaultMode
+  const rackMode = practice === 'example' || practice === 'it-studio'
+    ? 'view' : chosenMode.key === shownPatchKey ? chosenMode.mode : shownDefaultMode
   const viewing = rackMode === 'view'
 
   const workspaceKeeperNames = useMemo(() => {
@@ -1402,6 +1438,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const shapeLocked = isReadOnly || viewing
   const editBlockedReason = canBeginCable
     ? null
+    : practice !== null
+      ? '케이블을 선택해 신호 경로를 확인하세요. 코스 1에서 직접 연결할 수 있습니다.'
     : permitsEdit
       ? VIEW_MODE_EDIT_NOTE
       : !props.canWrite && !inWalkthrough
@@ -1570,10 +1608,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
           selectedCableId,
           openPopover,
           expandedStrips,
-          pulsedAfterWiring: walkthroughPulsed,
+          pulsedCableIds,
         })
       : null),
-    [activeWalkthrough, draft, armedOutJack, selectedCableId, openPopover, expandedStrips, walkthroughPulsed],
+    [activeWalkthrough, draft, armedOutJack, selectedCableId, openPopover, expandedStrips, pulsedCableIds],
   )
   const walkthroughTargetTestId = walkthroughProgress?.targetTestId ?? null
   const walkthroughTargetJack =
@@ -1747,40 +1785,41 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }, wave.totalDurationMs + 200)
   }, [])
 
-  const handlePulseJack = useCallback((fromJack: string) => {
-    if (silentJacks.has(fromJack)) {
+  // A preview counts only when the wave actually traversed a lesson cable. The flash
+  // on connecting a new cable is separate and never completes the preview step.
+  const previewSignal = useCallback((request: WalkthroughPulseRequest, nextDraft?: PatchbayPatch | null) => {
+    const lines = nextDraft?.cables ?? goalScope.visibleCables
+    const modules = nextDraft?.utilities ?? utilities
+    const source = request.kind === 'jack' ? request.fromJack : lines.find((c) => c.id === request.cableId)?.fromJack
+    if (source === undefined) return
+    if (silentJacks.has(source)) {
       pushShellToast(SILENT_PULSE_NOTE, 'info')
       return
     }
-    waveSeqRef.current += 1
-    const wave = traceSignalFlow(fromJack, goalScope.visibleCables, utilities, {
-      waveId: waveSeqRef.current,
-      gateContext,
-      silentJacks,
-    })
+    const options = { waveId: ++waveSeqRef.current, gateContext, silentJacks }
+    const wave = request.kind === 'cable'
+      ? traceCablePulse(request.cableId, lines, modules, options)
+      : traceSignalFlow(source, lines, modules, options)
     triggerWave(wave)
-    if (walkthroughProgress?.wiringReadyForPulse) {
-      setWalkthroughPulsed(true)
+    if (walkthroughProgress !== null && !walkthroughProgress.allDone) {
+      const passed = wave.hops.filter((hop) => !hop.blockedByGate)
+      setPulsedCableIds(passed.map((hop) => hop.cableId))
+      if (passed.length !== wave.hops.length) {
+        pushShellToast('통과 조건에서 신호가 멈췄습니다. 케이블의 통과 조건을 확인하세요.', 'info')
+      }
     }
-  }, [silentJacks, goalScope.visibleCables, utilities, gateContext, triggerWave, walkthroughProgress?.wiringReadyForPulse])
+  }, [silentJacks, goalScope.visibleCables, utilities, gateContext, triggerWave, walkthroughProgress])
 
-  const handlePulseCable = useCallback((cableId: string) => {
-    const seed = goalScope.visibleCables.find((c) => c.id === cableId)
-    if (seed !== undefined && silentJacks.has(seed.fromJack)) {
-      pushShellToast(SILENT_PULSE_NOTE, 'info')
-      return
-    }
-    waveSeqRef.current += 1
-    const wave = traceCablePulse(cableId, goalScope.visibleCables, utilities, {
-      waveId: waveSeqRef.current,
-      gateContext,
-      silentJacks,
-    })
-    triggerWave(wave)
-    if (walkthroughProgress?.wiringReadyForPulse) {
-      setWalkthroughPulsed(true)
-    }
-  }, [silentJacks, goalScope.visibleCables, utilities, gateContext, triggerWave, walkthroughProgress?.wiringReadyForPulse])
+  const handlePulseJack = useCallback((fromJack: string) => {
+    previewSignal({ kind: 'jack', fromJack })
+  }, [previewSignal])
+
+  const exampleStarted = useRef(false)
+  useEffect(() => {
+    if (practice !== 'example' || chassisEl === null || exampleStarted.current) return
+    exampleStarted.current = true
+    handlePulseJack(HANDOFF_SOURCE)
+  }, [practice, chassisEl, handlePulseJack])
 
   const mutateDraft = useCallback((updater: (prev: PatchbayPatch) => PatchbayPatch) => {
     setDraft((prev) => {
@@ -1791,7 +1830,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setDirty(true)
     setConfirmDelete(false)
     setOpError(null)
-    setWalkthroughPulsed(false)
+    setPulsedCableIds([])
   }, [])
 
   const handleStartWalkthrough = (track: WalkthroughTrack) => {
@@ -1821,7 +1860,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }
     const sandbox = createWalkthroughSandboxPatch(track, patches.map((p) => p.id))
     setActiveWalkthroughId(track.id)
-    setWalkthroughPulsed(false)
+    setPulsedCableIds([])
     setSelectedPatchId(sandbox.id)
     setDraft(sandbox)
     setIsNewPatch(true)
@@ -1844,7 +1883,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       selectedCableId,
       openPopover,
       expandedStrips,
-      pulsedAfterWiring: walkthroughPulsed,
+      pulsedCableIds,
     })
     if (res.closePopover) setOpenPopover(null)
     if (res.expandStripKey !== undefined) {
@@ -1861,7 +1900,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       setDirty(true)
       setConfirmDelete(false)
       setOpError(null)
-      setWalkthroughPulsed(false)
+      setPulsedCableIds([])
     }
     if (res.armedOutJack !== undefined) {
       setArmedOutJack(res.armedOutJack)
@@ -1872,23 +1911,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       setSelectedCableId(res.selectedCableId)
       setPinnedFlowId(null)
     }
-    if (res.triggerPulse !== undefined) {
-      const targetCables = res.nextDraft?.cables ?? goalScope.visibleCables
-      const targetUtils = res.nextDraft?.utilities ?? utilities
-      waveSeqRef.current += 1
-      const wave =
-        res.triggerPulse.kind === 'cable'
-          ? traceCablePulse(res.triggerPulse.cableId, targetCables, targetUtils, {
-              waveId: waveSeqRef.current,
-              gateContext,
-            })
-          : traceSignalFlow(res.triggerPulse.fromJack, targetCables, targetUtils, {
-              waveId: waveSeqRef.current,
-              gateContext,
-            })
-      triggerWave(wave)
-      setWalkthroughPulsed(true)
-    }
+    if (res.triggerPulse !== undefined) previewSignal(res.triggerPulse, res.nextDraft)
   }
 
   /** Puts a server template on the rack as a patch no one has saved yet. It
@@ -1924,7 +1947,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       const priorWalkthrough = savedBeforeWalkthroughRef.current
       savedBeforeWalkthroughRef.current = null
       setActiveWalkthroughId(null)
-      setWalkthroughPulsed(false)
+      setPulsedCableIds([])
       savedBeforePresetRef.current = priorWalkthrough !== null
         ? {
             patchId: priorWalkthrough.patchId,
@@ -2202,7 +2225,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     savedBeforeWalkthroughRef.current = null
     setActivePresetId(null)
     setActiveWalkthroughId(null)
-    setWalkthroughPulsed(false)
+    setPulsedCableIds([])
     setPresetSheetOpen(false)
     setSelectedPatchId(found.id)
     setDraft(clonePatch(found))
@@ -2266,7 +2289,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     savedBeforeWalkthroughRef.current = null
     setActivePresetId(null)
     setActiveWalkthroughId(null)
-    setWalkthroughPulsed(false)
+    setPulsedCableIds([])
     setSelectedPatchId(patch.id)
     setDraft({ ...patch, toml: renderPatchToml(patch) })
     setIsNewPatch(true)
@@ -2902,8 +2925,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   const showDomain = category === 'all' || category === 'goals'
-  const showTools = category === 'all' || category === 'tools'
-  const showPlugins = category === 'all' || category === 'plugins'
+  const showTools = practice === null && (category === 'all' || category === 'tools')
+  const showPlugins = practice === null && (category === 'all' || category === 'plugins')
   const showGroups = category === 'all' || category === 'groups' || category === 'goals'
 
   // The modules each shelf draws: every one in 편집, the cables' ends in 보기.
@@ -2975,7 +2998,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // In 편집 the tools card stays when no tool matches the search, to say so.
   const toolsOnShelf = showTools && (!viewing || shelfTools.length > 0)
   const renderKeepers =
-    (category === 'all' || category === 'groups')
+    practice === null && (category === 'all' || category === 'groups')
     && shelfKeepers.length > 0
   // A card stays open only while its chip is drawn: a member's while the shelves draw its group's card, a Keeper's
   // in no group while the 개인 Keeper card draws it on the shelves. When a refresh, a preview, a hidden module, the
@@ -3185,9 +3208,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
       // The server says nothing rings this jack: a cable from it waits for a signal that does not come.
       const canWire = canBeginCable && !inactiveOutput(port.jack, producedByJack)
       const isSilent = silentJacks.has(port.jack)
+      const previewOnly = practice !== null && viewing && !isSilent && port.wired
       const silentNote = isSilent ? ` · ${SILENT_JACK_REASON}` : ''
       const pulseHint = isSilent ? '' : ', Shift+클릭 또는 더블클릭으로 통과 미리보기'
-      const tip = canWire
+      const tip = previewOnly
+        ? `내보냄 · ${name} · 통과 미리보기`
+        : canWire
         ? `내보냄 · ${name}${silentNote} · 받음 잭으로 끌거나 눌러 연결${pulseHint}`
         : `내보냄 · ${name}${silentNote}${isSilent ? '' : ' · Shift+클릭 또는 더블클릭으로 통과 미리보기'}`
       const isWalkthroughTarget = walkthroughTargetTestId === `pb-jack-${port.jack}`
@@ -3205,18 +3231,18 @@ export function PatchbayRack(props: PatchbayRackProps) {
           data-silent=${isSilent ? 'true' : 'false'}
           data-flashing=${isFlashing ? 'true' : 'false'}
           data-focused=${isSocketFocused ? 'true' : 'false'}
-          data-readonly=${canWire ? 'false' : 'true'}
+          data-readonly=${canWire || previewOnly ? 'false' : 'true'}
           data-walkthrough-target=${isWalkthroughTarget ? 'true' : undefined}
-          aria-disabled=${canWire ? undefined : 'true'}
-          aria-pressed=${isArmed}
-          aria-label=${isSilent ? `내보냄 ${name}, ${SILENT_JACK_WORD}` : `내보냄 ${name}`}
+          aria-disabled=${canWire || previewOnly ? undefined : 'true'}
+          aria-pressed=${previewOnly ? undefined : isArmed}
+          aria-label=${previewOnly ? tip : isSilent ? `내보냄 ${name}, ${SILENT_JACK_WORD}` : `내보냄 ${name}`}
           title=${tip}
-          onPointerDown=${(e: ReactPointerEvent<HTMLButtonElement>) => jackDrag.press(port.jack, e)}
+          onPointerDown=${previewOnly ? undefined : (e: ReactPointerEvent<HTMLButtonElement>) => jackDrag.press(port.jack, e)}
           onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
             e.stopPropagation()
-            handleClickOutJack(port.jack, e.shiftKey)
+            handleClickOutJack(port.jack, previewOnly || e.shiftKey)
           }}
-          onDoubleClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+          onDoubleClick=${previewOnly ? undefined : (e: ReactMouseEvent<HTMLButtonElement>) => {
             e.stopPropagation()
             handlePulseJack(port.jack)
           }}
@@ -4676,7 +4702,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               className="pb-btn pb-btn--sm pb-btn--pulse"
               data-testid="pb-cable-pulse"
               data-walkthrough-target=${walkthroughTargetTestId === 'pb-cable-pulse' ? 'true' : undefined}
-              onClick=${() => handlePulseCable(selectedCable.id)}
+              onClick=${() => previewSignal({ kind: 'cable', cableId: selectedCable.id })}
             >
               통과 미리보기
             </button>
@@ -4790,7 +4816,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           ${hoveredActivity && html`
             <span className="pb-activity-meta" data-testid="pb-flow-activity">${hoveredActivity}</span>
           `}
-          ${activePreset !== null && html`
+          ${activePreset !== null && practice === null && html`
             ${props.canWrite && !viewing && html`
               <button
                 type="button"
@@ -4919,6 +4945,23 @@ export function PatchbayRack(props: PatchbayRackProps) {
     `}
   `
 
+  const practiceReady = snapshot !== null && draft !== null
+  const practiceBar = practice === null ? null : html`
+    <${PatchbayPracticeBar} practice=${practice} cableCount=${cables.length} ready=${practiceReady} />
+  `
+  if (practice !== null && !practiceReady) {
+    return html`
+      <section className="pb-root" aria-label="패치베이 실습">
+        ${practiceBar}
+        ${loading ? html`<p role="status">실습을 불러오는 중입니다.</p>` : html`
+          <p className="pb-alert" role="alert" data-testid="patchbay-error">
+            ${loadError ?? '이 서버에서 IT 개발·배포 프리셋을 제공하지 않습니다.'}
+          </p>
+        `}
+      </section>
+    `
+  }
+
   return html`
     <section
       className="pb-root"
@@ -4929,6 +4972,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         if (openPopover !== null) setOpenPopover(null)
       }}
     >
+      ${practiceBar ?? html`
       <header className="pb-header" data-testid="patchbay-efficiency-strip">
         <div className="pb-header-state" role="group" aria-label="상태" data-testid="pb-bar-state">
           <div className="pb-header-line">
@@ -5548,6 +5592,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           </div>
         </div>
       </header>
+      `}
 
       ${renderBar2()}
 
@@ -5776,6 +5821,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             ? activeWalkthrough.steps[walkthroughProgress.activeStepIndex] ?? null
             : null
         const doneCount = walkthroughProgress.completedSteps.filter(Boolean).length
+        const replay = practice === 'example' || (practice === 'course-1' && walkthroughProgress.allDone)
         return html`
           <section
             className="pb-walkthrough-coach"
@@ -5786,7 +5832,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           >
             <div className="pb-wt-top">
               <div className="pb-wt-head">
-                <span className="pb-wt-tag">연습 · 미저장</span>
+                ${practice === null && html`<span className="pb-wt-tag">연습 · 미저장</span>`}
                 <strong className="pb-wt-title">${activeWalkthrough.title}</strong>
                 <span className="pb-wt-count mono tnum">${doneCount}/${activeWalkthrough.steps.length}</span>
               </div>
@@ -5801,6 +5847,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       className="pb-wt-pill"
                       data-testid=${`pb-wt-step-${idx + 1}`}
                       data-state=${state}
+                      aria-current=${isCurrent ? 'step' : undefined}
                     >
                       <span className="pb-wt-pill-num" aria-hidden="true">${isDone ? '✓' : idx + 1}</span>
                       <span>${step.title}</span>
@@ -5809,14 +5856,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 })}
               </ol>
               <div className="pb-wt-actions">
-                ${!walkthroughProgress.allDone && html`
+                ${(replay || !walkthroughProgress.allDone) && html`
                   <button
                     type="button"
-                    className="pb-btn pb-btn--sm pb-btn--primary"
-                    data-testid="pb-walkthrough-autofill"
-                    onClick=${handleWalkthroughAutofill}
+                    className=${`pb-btn pb-btn--sm ${replay ? 'pb-btn--pulse' : 'pb-btn--primary'}`}
+                    data-testid=${replay ? 'pb-practice-pulse' : 'pb-walkthrough-autofill'}
+                    onClick=${replay ? () => handlePulseJack(HANDOFF_SOURCE) : handleWalkthroughAutofill}
                   >
-                    이 단계 자동 실행
+                    ${replay ? '신호 다시 보기' : '이 단계 자동 실행'}
                   </button>
                 `}
                 ${walkthroughProgress.allDone && props.canWrite && html`
@@ -5830,18 +5877,24 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     연습 패치 남기기
                   </button>
                 `}
-                <button
+                ${practice === null && html`<button
                   type="button"
                   className="pb-btn pb-btn--sm pb-btn--quiet"
                   data-testid="pb-walkthrough-exit"
                   onClick=${exitWalkthrough}
                 >
                   연습 종료
-                </button>
+                </button>`}
               </div>
             </div>
-            <div className="pb-wt-copy">
-              ${activeStep !== null
+            <div className="pb-wt-copy" role="status" aria-atomic="true">
+              ${practice === 'example'
+                ? html`
+                    <p className="pb-wt-instr" data-testid="pb-wt-instruction">
+                      <strong>완성 예시</strong> 새 작업은 구현 그룹으로 갑니다. 구현자가 결과를 제출하면 작성자를 제외한 리뷰어에게 전달됩니다.
+                    </p>
+                  `
+                : activeStep !== null
                 ? html`
                     <p className="pb-wt-instr" data-testid="pb-wt-instruction">
                       <strong>${(walkthroughProgress.activeStepIndex ?? 0) + 1}단계.</strong> ${activeStep.instruction}
@@ -5850,13 +5903,15 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   `
                 : html`
                     <p className="pb-wt-instr" data-testid="pb-wt-instruction">
-                      <strong>완료!</strong> ${activeWalkthrough.shortLabel} 케이블을 직접 잇고 신호가 어디로 통과하는지 확인했습니다.
+                      <strong>완료!</strong> ${activeWalkthrough.shortLabel} 배선과 신호 경로를 확인했습니다.
                     </p>
                     <p
                       className="pb-wt-why"
                       data-testid=${props.canWrite && missingGroupIds.length > 0 ? 'pb-walkthrough-keep-blocked' : undefined}
                     >
-                      ${props.canWrite
+                      ${practice === 'course-1'
+                        ? '「신호 다시 보기」로 경로를 확인하거나 「IT 개발·배포」에서 더 많은 그룹을 잇는 방법을 살펴보세요.'
+                        : props.canWrite
                         ? missingGroupIds.length > 0
                           ? walkthroughKeepBlockedCopy(missingGroupIds, props.isAdmin)
                           : '「연습 패치 남기기」를 누르면 꺼진 채로 저장 전 초안에 남고, 「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다.'
@@ -5946,7 +6001,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             </div>
           `}
 
-          ${(!viewing || shelfUtilities.length > 0) && html`
+          ${((practice === null && !viewing) || shelfUtilities.length > 0) && html`
           <div className="pb-zone pb-zone--top pb-zone--logic" data-testid="pb-zone-logic">
             <div className="pb-zone-head">
               <span>논리 제어</span>
@@ -5967,7 +6022,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           </div>
           `}
 
-          ${faultsCount > 0 && html`
+          ${practice === null && faultsCount > 0 && html`
             <div className="pb-zone pb-zone--top pb-zone--fault" data-testid="pb-zone-faults">
               <div className="pb-zone-head">
                 <span>설정 점검</span>

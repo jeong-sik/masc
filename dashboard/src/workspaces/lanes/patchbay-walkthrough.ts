@@ -59,7 +59,7 @@ export interface WalkthroughEvalInput {
   readonly selectedCableId: string | null
   readonly openPopover: string | null
   readonly expandedStrips: ReadonlySet<string>
-  readonly pulsedAfterWiring: boolean
+  readonly pulsedCableIds: readonly string[]
 }
 
 export interface WalkthroughProgress {
@@ -67,7 +67,6 @@ export interface WalkthroughProgress {
   readonly activeStepIndex: number | null
   readonly allDone: boolean
   readonly targetTestId: string | null
-  readonly wiringReadyForPulse: boolean
 }
 
 export type WalkthroughPulseRequest =
@@ -83,18 +82,18 @@ export interface WalkthroughAutofillResult {
   readonly triggerPulse?: WalkthroughPulseRequest
 }
 
-const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
+export const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
   id: 'track-basic-handoff',
   code: '01',
   title: '코스 1 · 첫 그룹 바통 터치 꽂기',
   shortLabel: '첫 그룹 바통 터치',
   durationLabel: '약 2분 · 4단계',
-  summary: '도구 지정 없이 작업 제출 신호를 구현 그룹 → 리뷰 그룹으로 넘기고 본인 제외와 신호가 어디로 통과하는지 확인합니다.',
+  summary: '새 작업은 구현 그룹으로, 구현자가 제출한 결과는 리뷰 그룹으로 연결하고 작성자 본인을 제외합니다.',
   archetype: 'pipeline',
   cover: 'design-atelier',
   patchId: 'walkthrough-basic-handoff',
   patchName: '연습 · 첫 그룹 바통 터치',
-  patchDescription: 'Task submitted -> builders -> reviewers handoff with exclude_actor',
+  patchDescription: 'Task creation wakes a builder. A builder submission wakes a reviewer. Both exclude the actor.',
   groups: [
     {
       id: 'builders',
@@ -114,9 +113,9 @@ const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
   sandboxTools: [],
   steps: [
     {
-      id: 'arm-task-submitted',
+      id: 'arm-task-created',
       title: '내보냄 잭 집기',
-      instruction: '상단「기본 이벤트」카드의 작업 제출 내보냄(↑) 잭을 누른 채 끌기 시작하세요. 눌렀다 떼면 잭이 집힙니다.',
+      instruction: '「기본 이벤트」에서 작업 생성(↑) 잭을 누르거나 끌어 보세요.',
       rationale: '패치 케이블은 항상 내보냄(↑) 잭에서 시작해 받음(↓) 잭으로 연결됩니다.',
     },
     {
@@ -134,8 +133,8 @@ const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
     {
       id: 'pulse-basic',
       title: '통과 미리보기',
-      instruction: '상단 두 번째 바의「통과 미리보기」를 누르거나 작업 제출(↑)을 Shift+클릭하세요.',
-      rationale: '실제 Keeper를 깨우지 않고도 어느 케이블과 그룹으로 신호가 통과하는지 즉시 시뮬레이션합니다.',
+      instruction: '「통과 미리보기」를 누르거나 작업 생성(↑) 잭을 Shift+클릭하세요.',
+      rationale: '실제 Keeper를 깨우지 않고 경로를 표시합니다. 리뷰는 구현자가 결과를 제출할 때 시작됩니다.',
     },
   ],
 }
@@ -434,7 +433,7 @@ function appendCable(
   return { nextDraft: { ...updated, toml: renderPatchToml(updated) }, cableId: id }
 }
 
-/** The builders' task submission: course 3's first JOIN slot. */
+/** A builder submission feeds course 1's reviewer and course 3's first JOIN slot. */
 const BUILDERS_SUBMITTED = 'group:builders.out.task_submitted'
 /**
  * The approval of a builders' Task: course 3's second slot. A verdict is heard at the groups of the
@@ -472,27 +471,48 @@ function findWiredJoinSlotCables(
   return { submittedCable, approvedCable, slot0, slot1 }
 }
 
+// The example, the step buttons and the progress check all teach the same two connections.
+const toBuilders = {
+  // A builder submission also rings the domain's submission jack. It must not start another build.
+  fromJack: 'domain:tasks.out.task_created',
+  toJack: 'group:builders.in.dispatch_one',
+  wake: 'NOW',
+  excludeActor: true,
+} as const
+const toReviewers = {
+  fromJack: BUILDERS_SUBMITTED,
+  toJack: 'group:reviewers.in.dispatch_one',
+  wake: 'NOW',
+  excludeActor: true,
+} as const
+
+export const HANDOFF_SOURCE = toBuilders.fromJack
+
+export function createHandoffExample(): PatchbayPatch {
+  const blank = createWalkthroughSandboxPatch(BASIC_HANDOFF_TRACK, [])
+  const first = appendCable(blank, toBuilders).nextDraft
+  return appendCable(first, toReviewers).nextDraft
+}
+
 export function evaluateWalkthroughProgress(
   track: WalkthroughTrack,
   input: WalkthroughEvalInput,
 ): WalkthroughProgress {
   const cables = input.draft?.cables ?? []
   const utilities = input.draft?.utilities ?? []
+  const previewed = (cable: PatchbayCable | undefined) => cable !== undefined && input.pulsedCableIds.includes(cable.id)
 
   switch (track.id) {
     case 'track-basic-handoff': {
-      const src1 = 'domain:tasks.out.task_submitted'
-      const dst1 = 'group:builders.in.dispatch_one'
-      const src2 = 'group:builders.out.task_submitted'
-      const dst2 = 'group:reviewers.in.dispatch_one'
+      const { fromJack: src1, toJack: dst1 } = toBuilders
+      const { fromJack: src2, toJack: dst2 } = toReviewers
       const c1 = findCable(cables, src1, dst1)
       const c2 = findCable(cables, src2, dst2)
 
       const s1 = c1 !== undefined || input.armedOutJack === src1
       const s2 = c1 !== undefined
       const s3 = c2 !== undefined && c2.excludeActor === true
-      const wiringReadyForPulse = s2 && s3
-      const s4 = wiringReadyForPulse && input.pulsedAfterWiring
+      const s4 = s2 && s3 && previewed(c2)
 
       const completedSteps = [s1, s2, s3, s4] as const
       const activeIdx = completedSteps.findIndex((done) => !done)
@@ -510,7 +530,8 @@ export function evaluateWalkthroughProgress(
           targetTestId = input.selectedCableId === c2.id ? 'pb-cable-excl' : `pb-jack-${src2}`
         }
       } else if (activeStepIndex === 3) {
-        targetTestId = input.selectedCableId !== null ? 'pb-cable-pulse' : `pb-jack-${src1}`
+        targetTestId = input.selectedCableId === c2?.id || input.selectedCableId === c1?.id
+          ? 'pb-cable-pulse' : `pb-jack-${src1}`
       }
 
       return {
@@ -518,7 +539,6 @@ export function evaluateWalkthroughProgress(
         activeStepIndex,
         allDone: activeStepIndex === null,
         targetTestId,
-        wiringReadyForPulse,
       }
     }
 
@@ -534,8 +554,7 @@ export function evaluateWalkthroughProgress(
       const s1 = toolsExpanded || cFail !== undefined || cOk !== undefined
       const s2 = cFail !== undefined
       const s3 = cOk !== undefined && cOk.wake === 'CARRY'
-      const wiringReadyForPulse = s2 && s3
-      const s4 = wiringReadyForPulse && input.pulsedAfterWiring
+      const s4 = s2 && s3 && (previewed(cFail) || previewed(cOk))
 
       const completedSteps = [s1, s2, s3, s4] as const
       const activeIdx = completedSteps.findIndex((done) => !done)
@@ -553,7 +572,8 @@ export function evaluateWalkthroughProgress(
           targetTestId = input.selectedCableId === cOk.id ? 'pb-wake-CARRY' : `pb-jack-${srcOk}`
         }
       } else if (activeStepIndex === 3) {
-        targetTestId = input.selectedCableId !== null ? 'pb-cable-pulse' : `pb-jack-${srcFail}`
+        targetTestId = input.selectedCableId === cFail?.id || input.selectedCableId === cOk?.id
+          ? 'pb-cable-pulse' : `pb-jack-${srcFail}`
       }
 
       return {
@@ -561,7 +581,6 @@ export function evaluateWalkthroughProgress(
         activeStepIndex,
         allDone: activeStepIndex === null,
         targetTestId,
-        wiringReadyForPulse,
       }
     }
 
@@ -575,8 +594,7 @@ export function evaluateWalkthroughProgress(
       const fireJack = joinUtil ? `utility:${joinUtil.id}.out.fire` : null
       const releaseIn = 'group:release-group.in.dispatch_one'
       const cFire = fireJack !== null ? findCable(cables, fireJack, releaseIn) : undefined
-      const wiringReadyForPulse = s1 && s2 && cFire !== undefined
-      const s3 = wiringReadyForPulse && input.pulsedAfterWiring
+      const s3 = s1 && s2 && previewed(cFire)
 
       const completedSteps = [s1, s2, s3] as const
       const activeIdx = completedSteps.findIndex((done) => !done)
@@ -608,7 +626,7 @@ export function evaluateWalkthroughProgress(
             ? `pb-jack-${releaseIn}`
             : `pb-jack-${fireJack}`
         } else {
-          targetTestId = input.selectedCableId !== null ? 'pb-cable-pulse' : `pb-jack-${fireJack}`
+          targetTestId = input.selectedCableId === cFire.id ? 'pb-cable-pulse' : `pb-jack-${fireJack}`
         }
       }
 
@@ -617,7 +635,6 @@ export function evaluateWalkthroughProgress(
         activeStepIndex,
         allDone: activeStepIndex === null,
         targetTestId,
-        wiringReadyForPulse,
       }
     }
   }
@@ -634,39 +651,16 @@ export function applyWalkthroughStepAutofill(
 
   switch (track.id) {
     case 'track-basic-handoff': {
-      const src1 = 'domain:tasks.out.task_submitted'
-      const dst1 = 'group:builders.in.dispatch_one'
-      const src2 = 'group:builders.out.task_submitted'
-      const dst2 = 'group:reviewers.in.dispatch_one'
       if (progress.activeStepIndex === 0) {
         return {
           nextDraft: null,
-          armedOutJack: src1,
+          armedOutJack: HANDOFF_SOURCE,
           selectedCableId: null,
           closePopover: true,
         }
       }
-      if (progress.activeStepIndex === 1) {
-        const { nextDraft, cableId } = appendCable(draft, {
-          fromJack: src1,
-          toJack: dst1,
-          wake: 'NOW',
-          excludeActor: true,
-        })
-        return {
-          nextDraft,
-          armedOutJack: null,
-          selectedCableId: cableId,
-          closePopover: true,
-        }
-      }
-      if (progress.activeStepIndex === 2) {
-        const { nextDraft, cableId } = appendCable(draft, {
-          fromJack: src2,
-          toJack: dst2,
-          wake: 'NOW',
-          excludeActor: true,
-        })
+      if (progress.activeStepIndex === 1 || progress.activeStepIndex === 2) {
+        const { nextDraft, cableId } = appendCable(draft, progress.activeStepIndex === 1 ? toBuilders : toReviewers)
         return {
           nextDraft,
           armedOutJack: null,
@@ -676,7 +670,7 @@ export function applyWalkthroughStepAutofill(
       }
       return {
         nextDraft: null,
-        triggerPulse: { kind: 'jack', fromJack: src1 },
+        triggerPulse: { kind: 'jack', fromJack: HANDOFF_SOURCE },
       }
     }
 

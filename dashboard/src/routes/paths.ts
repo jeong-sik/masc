@@ -43,6 +43,28 @@ export const ROUTE = {
 
 export const LANES_VIEW_QUERY = 'view'
 export const LANES_PATCH_QUERY = 'patch'
+export const LANES_PRACTICE_QUERY = 'practice'
+
+export type PatchbayPractice = 'course-1' | 'example' | 'it-studio'
+
+export function patchbayPracticePath(practice: PatchbayPractice): string {
+  return `${patchbayPath()}&${LANES_PRACTICE_QUERY}=${practice}`
+}
+
+/** A practice link never selects a saved patch, even when the link is malformed. */
+export function patchbayPracticeOf(query: Readonly<Record<string, string>>): PatchbayPractice | 'invalid' | null {
+  const practice = query[LANES_PRACTICE_QUERY]
+  if (practice === undefined) return null
+  if (query[LANES_PATCH_QUERY] !== undefined) return 'invalid'
+  switch (practice) {
+    case 'course-1':
+    case 'example':
+    case 'it-studio':
+      return practice
+    default:
+      return 'invalid'
+  }
+}
 
 export function patchbayPath(patchId?: string): string {
   const params = new URLSearchParams({ [LANES_VIEW_QUERY]: 'patchbay' })

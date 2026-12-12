@@ -8851,10 +8851,10 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect((container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement).disabled).toBe(true)
     expect(container.querySelector('[data-testid="patchbay-new-patch-btn"]')).toBeNull()
 
-    const src1 =container.querySelector('[data-testid="pb-jack-domain:tasks.out.task_submitted"]') as HTMLButtonElement
+    const src1 = container.querySelector('[data-testid="pb-jack-domain:tasks.out.task_created"]') as HTMLButtonElement
     expect(src1.getAttribute('data-walkthrough-target')).toBe('true')
 
-    // Step 1: arm `domain:tasks.out.task_submitted`.
+    // Step 1: a new Task starts work. A builder submission should go only to review.
     await act(async () => {
       fireEvent.click(src1)
     })

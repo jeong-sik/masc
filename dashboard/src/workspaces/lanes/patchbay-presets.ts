@@ -226,13 +226,13 @@ const WATCH_RADAR_PRESET: PatchbayPresetMetadata = {
   ],
 }
 
-const IT_DEV_PRESET: PatchbayPresetMetadata = {
+export const IT_DEV_PRESET: PatchbayPresetMetadata = {
   id: 'preset-it-studio',
   code: '08',
   category: 'pipeline',
   shortLabel: 'IT 개발·배포',
   name: 'IT 제품 개발·리뷰·배포',
-  summary: '리뷰 그룹이 제출을 받습니다. 배포 그룹은 같은 작업이 검증을 통과하고 완료됐을 때, 또는 같은 제출이 반복돼 리뷰가 막혔을 때 알림을 받습니다.',
+  summary: '같은 작업의 승인과 완료가 모두 오고 배포 그룹에 쉬는 Keeper가 있으면 배포를 요청합니다. 같은 제출이 반복돼 리뷰가 막혀도 배포 그룹에 알립니다.',
   archetype: 'pipeline',
   cover: 'it-studio',
   groups: [

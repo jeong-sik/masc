@@ -4,13 +4,13 @@ import { h } from '../../lib/html'
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
-import { forgetUnsavedPatch } from './patchbay-drafts'
+import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-drafts'
 import * as observer from '../../core/observer'
 import { markViewSnapshot, resetObserverStateForTests, viewProvenance } from '../../core/observer'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { observedAbsent, observedValue, resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { keeperPath, ROUTE } from '../../routes/paths'
+import { keeperPath, patchbayPath, patchbayPracticePath, ROUTE } from '../../routes/paths'
 import { currentRoute, initAPlusRouter, navigate, resetRouterForTests } from '../../routes/router'
 import { decodeWaitingSummary, startReasonLabel } from '../keepers/turn-context'
 import type { KeeperRosterItem } from '../keepers/types'
@@ -771,6 +771,7 @@ function relayPatch(
 
 function patchbayResponse(patches: readonly ReturnType<typeof relayPatch>[], over: {
   readonly groups?: readonly unknown[]
+  readonly templates?: readonly { templateId: string; patch: ReturnType<typeof relayPatch> }[]
   readonly configuredKeeperNames?: readonly string[]
 } = {}): Response {
   return jsonResponse({
@@ -781,7 +782,7 @@ function patchbayResponse(patches: readonly ReturnType<typeof relayPatch>[], ove
         unresolvedKeepers: [],
         patches,
         refusedPatches: [],
-        templates: [],
+        templates: over.templates ?? [],
         refusedTemplates: [],
         availableTools: [],
         availableAddons: [],
@@ -1868,6 +1869,91 @@ describe('WorkflowsTab DOM integration', () => {
     } finally {
       stopRouter()
       forgetUnsavedPatch()
+    }
+  })
+
+  it('keeps practice separate from the editor across first read, refresh, lesson changes and return', async () => {
+    const first = heldBack()
+    const prior = patchOf('mine', { enabled: false, cables: [
+      cableOf('existing', 'domain:tasks.out.task_done', 'group:builders.in.dispatch_one'),
+    ] })
+    keepUnsavedPatch(prior, true)
+    stubServer({ patchbay: async () => {
+      await first.passed
+      return patchbayResponse([relayPatch('stored')], { groups: [relayGroup('builders', [['maker', 'BUSY']])] })
+    } })
+    const go = (path: string) => act(async () => { navigate(path) })
+    const click = (id: string) => act(async () => { fireEvent.click(q(id) as HTMLButtonElement) })
+    const done = () => q('pb-walkthrough-coach')?.getAttribute('data-done')
+    navigate(patchbayPracticePath('course-1'))
+    await mount()
+    expect(q('patchbay-patch-select')).toBeNull()
+    expect(unsavedPatch()?.patch).toEqual(prior)
+    first.open()
+    await waitFor(() => expect(done()).toBe('false'))
+    await click('pb-walkthrough-autofill')
+    await click('pb-walkthrough-autofill')
+    await pressRefresh()
+    await refreshSettled()
+    expect(q('pb-wt-step-3')?.getAttribute('aria-current')).toBe('step')
+    await click('pb-walkthrough-autofill')
+    // Neither a review blocked by a busy group nor an unrelated empty pulse completes the lesson.
+    const gate = (value: string) => act(async () => {
+      fireEvent.change(q('pb-cable-gate-kind') as HTMLSelectElement, { target: { value } })
+    })
+    await gate('group_has_idle')
+    await click('pb-cable-pulse')
+    expect(done()).toBe('false')
+    await gate('always_open')
+    await click('pb-expand-domain')
+    await act(async () => {
+      fireEvent.click(q('pb-jack-domain:tasks.out.task_done') as HTMLButtonElement, { shiftKey: true })
+    })
+    expect(done()).toBe('false')
+    await click('pb-walkthrough-autofill')
+    expect(done()).toBe('true')
+    expect(q('pb-walkthrough-keep')).toBeNull()
+    expect(q('patchbay-save-btn')).toBeNull()
+    await go(patchbayPracticePath('example'))
+    await waitFor(() => expect(done()).toBe('true'))
+    expect(q('pb-jack-domain:tasks.out.task_created')).not.toBeNull()
+    expect(q('pb-jack-group:builders.out.task_submitted')).not.toBeNull()
+    await click('pb-jack-domain:tasks.out.task_created')
+    expect(q('patchbay-armed-strip')).toBeNull()
+    expect(unsavedPatch()?.patch).toEqual(prior)
+    await go(patchbayPath())
+    await waitFor(() => expect((q('patchbay-patch-select') as HTMLSelectElement)?.value).toBe('mine'))
+    expect(unsavedPatch()?.patch.cables).toEqual(prior.cables)
+    forgetUnsavedPatch()
+  })
+
+  it('takes the IT wiring from this server and never falls through to a saved patch on missing or invalid lessons', async () => {
+    const id = 'preset-it-studio'
+    const template = relayPatch(id, { enabled: false, cables: [
+      { from: 'domain:tasks.out.task_cancelled', to: 'group:sre-release.in.dispatch_one', route: [0, 1] },
+    ] })
+    let supplied = true
+    stubServer({ patchbay: () => patchbayResponse([relayPatch(id)], {
+      templates: supplied ? [{ templateId: id, patch: template }] : [],
+    }) })
+    navigate(patchbayPracticePath('it-studio'))
+    await mount()
+    const source = () => q('pb-jack-domain:tasks.out.task_cancelled')
+    await waitFor(() => expect(source()).not.toBeNull())
+    expect(q('pb-preset-apply')).toBeNull()
+    supplied = false
+    await pressRefresh()
+    await waitFor(() => expect(q('patchbay-error')).not.toBeNull())
+    expect(source()).toBeNull()
+    expect(q('patchbay-patch-select')).toBeNull()
+    await refreshSettled()
+    supplied = true
+    await pressRefresh()
+    await waitFor(() => expect(source()).not.toBeNull())
+    for (const path of [`${patchbayPath()}&practice=unknown`, `${patchbayPracticePath('example')}&patch=${id}`]) {
+      await act(async () => { navigate(path) })
+      expect(q('patchbay-rack-root')).toBeNull()
+      expect(container.querySelector('[role="alert"]')).not.toBeNull()
     }
   })
 

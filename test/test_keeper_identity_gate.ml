@@ -561,32 +561,58 @@ let test_a_call_that_was_never_sent_reaches_the_observers_as_pre_effect () =
        failure.Tool_result.effect_disposition)
 
 let test_a_deferral_reaches_the_observers_as_deferred () =
+  let module Log = Masc.Keeper_tool_call_log in
   let base_path = temp_base () in
   install_queue ~base_path;
+  let owner = invocation () in
+  let fixture = offered "addCommentToJiraIssue" in
+  let input = `Assoc [ "key", `String "PK-1" ] in
   let answer, observed =
     observed_calls (fun () ->
-        execute ~post:(unreachable_transport ()) ~base_path
-          (offered "addCommentToJiraIssue")
-          (`Assoc [ ("key", `String "PK-1") ]))
+        execute ~post:(unreachable_transport ()) ~invocation:owner ~base_path fixture input)
   in
-  (match answer with
-   | Ok _ -> ()
-   | Error error ->
-       Alcotest.failf "a deferral is an answer, not a failure: %s"
-         error.Agent_core.Types.message);
+  let result_bytes = match answer with
+    | Ok output -> String.length output.Agent_core.Types.content
+    | Error error ->
+      Alcotest.failf "a deferral is an answer, not a failure: %s"
+        error.Agent_core.Types.message
+  in
   let call = the_one_observed_call observed in
   check str "under the name the model calls it by" "atlassian_addCommentToJiraIssue"
     (Tool_result.tool_name call);
-  check str "as deferred" "deferred" (Tool_result.string_of_disposition call)
+  check str "as deferred" "deferred" (Tool_result.string_of_disposition call);
+  Fun.protect ~finally:(fun () ->
+    Log.reset_for_testing ();
+    Masc.Keeper_execution_join.For_testing.clear ();
+    Fs_compat.clear_fs ()) (fun () ->
+    Eio_main.run @@ fun env ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    Log.init ~base_path ();
+    check Alcotest.bool "a sibling with the same tool-use ID cannot take the decision" true
+      (Option.is_none (Log.consume_disposition ~invocation:(invocation ()) ()));
+    let hooks = Masc.Keeper_hooks_agent_core.make_hooks
+      ~config:(Masc.Workspace.default_config base_path) ~meta_ref:(ref (meta ()))
+      ~turn_ctx_cell:(Log.create_turn_ctx_cell ()) ~trace_id:"identity-approval" ~keeper_turn_id:1 () in
+    ignore ((Option.get hooks.Agent_core.Hooks.post_tool_use)
+      (Agent_core.Hooks.PostToolUse { invocation=owner; tool_name=fixture.schema.name; input;
+        output=answer; result_bytes; duration_ms=1. }));
+    let row = Option.get (Log.read_latest ~keeper_name ()) in
+    check Alcotest.bool "the model received the approval request" true
+      (member "wire_outcome" row = Some (`String "ok"));
+    check Alcotest.bool "the recorded service call is still deferred" true
+      (Tool_result.recorded_call_outcome row = Tool_result.Recorded_deferred);
+    check Alcotest.bool "the hook consumed this invocation's decision" true
+      (Option.is_none (Log.consume_disposition ~invocation:owner ())))
 
 (* A Gate that cannot record its decision runs nothing; that is a dependency
    being down, not a fault in the call. A workspace whose approval queue was
    never installed is such a Gate: a deferral has nowhere to be written. *)
 let test_an_unavailable_gate_reaches_the_observers_as_a_dependency_failure () =
   let base_path = temp_base () in
+  let owner = invocation () in
   let answer, observed =
     observed_calls (fun () ->
-        execute ~post:(unreachable_transport ()) ~base_path
+        execute ~post:(unreachable_transport ()) ~invocation:owner ~base_path
           (offered ~read_only:true "getJiraIssue")
           (`Assoc [ ("key", `String "PK-1") ]))
   in
@@ -596,6 +622,9 @@ let test_an_unavailable_gate_reaches_the_observers_as_a_dependency_failure () =
          output.Agent_core.Types.content
    | Error _ -> ());
   let failure = failure_of (the_one_observed_call observed) in
+  check Alcotest.bool "the log receives the same failure class" true
+    (Masc.Keeper_tool_call_log.consume_disposition ~invocation:owner ()
+     = Some (Tool_result.Failed failure.Tool_result.class_));
   check str "as a dependency failure"
     (Tool_result.tool_failure_class_to_string Tool_result.Dependency_unavailable)
     (Tool_result.tool_failure_class_to_string failure.Tool_result.class_);
@@ -1081,6 +1110,8 @@ let test_shared_images_are_retained_for_one_call () =
       (Agent_core.Hooks.PostToolUse { invocation=owner; tool_name=fixture.schema.name; input=arguments;
         output=Ok normal; result_bytes=String.length normal.content; duration_ms=1. }));
     let row = Option.get (Log.read_latest ~keeper_name ()) in
+    check Alcotest.bool "a successful connector call is recorded as completed" true
+      (member "disposition" row = Some (`String "completed"));
     check Alcotest.bool "only host content addresses reach the preview field" true
       (member "mcp_images" row = Some (`List [Tool_output.normalized_artifact_ref_to_json meta_image]));
     let status = Option.get (Masc.Keeper_runtime_trust_timeline.latest_tool_call_json ~keeper_name) in

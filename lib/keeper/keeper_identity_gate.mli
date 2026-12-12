@@ -90,6 +90,10 @@ val agent_tool :
     the cycle's one-shot resolution, threaded so a byte-identical re-emission
     inside the woken cycle can also spend it.
 
+    Dispatch observers and the tool-call log receive the same disposition for
+    this invocation. A successful answer carrying an approval request therefore
+    records a deferred call even though Agent Core received [Ok].
+
     The service's text is held to [inline_ceiling_bytes] by
     {!Keeper_identity_tools.tool_result_of_call}; admitted images stay typed,
     and other media become individually readable byte references.

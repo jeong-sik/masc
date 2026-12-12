@@ -21,7 +21,7 @@ import { routedScheduleScope, schedulesRoute, type ScheduleViewScope } from '../
 import type { WorkspaceViewProps } from '../types'
 import { ShellIcon } from '../../shell/icons'
 import { pushShellToast } from '../../shell/shell-state'
-import { ScheduleActionDialog, type ScheduleDialog } from './schedule-editor'
+import { ScheduleActionDialog, useScheduleReturnFocus, type ScheduleDialog } from './schedule-editor'
 import {
   loadSchedulePage, schedulePageKey, scheduleReadTopics, SCHEDULE_READ_TTL_MS,
 } from './schedule-read'
@@ -106,6 +106,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
     }
   }
   const [scheduleDialog, setScheduleDialog] = useState<ScheduleDialog | null>(null)
+  const rememberPane = useScheduleReturnFocus(scheduleDialog !== null)
   const [scheduleActionError, setScheduleActionError] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const scheduleActionOwnerRef = useRef<{ readonly epoch: number; readonly action: string } | null>(null)
@@ -193,6 +194,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
     const current = authSession.peek()
     const removesHistory = dialog.kind === 'delete' || dialog.kind === 'prune'
     if (removesHistory ? !canAccessAdmin(current) : !canWriteWorkspaceContent(current)) return
+    rememberPane()
     setScheduleActionError(null)
     setScheduleDialog(dialog)
   }

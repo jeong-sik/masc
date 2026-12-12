@@ -25,7 +25,7 @@ import { RETAINED_VALUE_NOTE, resourceCache, type Observed } from '../../core/re
 import { navigate } from '../../routes/router'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import { pushShellToast } from '../../shell/shell-state'
-import { ScheduleActionDialog } from '../work/schedule-editor'
+import { ScheduleActionDialog, useScheduleReturnFocus } from '../work/schedule-editor'
 import {
   scheduleKey, schedulePagePath, scheduleStatus, type ScheduleProjection, type ScheduleRow,
 } from '../work/schedule-observation'
@@ -217,7 +217,11 @@ export function KeeperSchedulesCard({ keeperName }: { readonly keeperName: strin
   }, [])
 
   const url = keeperSchedulesUrl(keeperName)
-  const open = (dialog: OpenDialog) => setHeld({ epoch, dialog, busy: false, error: null })
+  const rememberPane = useScheduleReturnFocus(editing !== null)
+  const open = (dialog: OpenDialog) => {
+    rememberPane()
+    setHeld({ epoch, dialog, busy: false, error: null })
+  }
 
   const submit = async (args: Record<string, unknown>) => {
     if (editing === null || editing.busy || !canWriteWorkspaceContent(authSession.peek())) return
@@ -246,7 +250,7 @@ export function KeeperSchedulesCard({ keeperName }: { readonly keeperName: strin
   const count = page.kind === 'value' && page.data.state === 'available' ? page.data.totalCount : null
 
   return html`
-    <section className="kp-card" aria-label="이 Keeper의 예약" data-testid="keeper-schedules-card">
+    <section className="kp-card" tabIndex="-1" aria-label="이 Keeper의 예약" data-testid="keeper-schedules-card">
       <div className="kp-card-head">
         <h3>예약</h3>
         <div className="kp-pill-row">

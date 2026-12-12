@@ -226,7 +226,9 @@ describe('Keeper schedules card', () => {
 
     fireEvent.click(button(document.body, '닫기'))
     await waitFor(() => expect(button(view.container, '예약 취소').disabled).toBe(false))
-    fireEvent.click(button(view.container, '예약 취소'))
+    const cancel = button(view.container, '예약 취소')
+    cancel.focus()
+    fireEvent.click(cancel)
     fireEvent.change(field('reason'), { target: { value: 'No longer needed.' } })
     answerPage(listing([]))
     vi.mocked(apiMutate).mockResolvedValue(ok({ ok: true, data: {} }) as never)
@@ -238,6 +240,7 @@ describe('Keeper schedules card', () => {
       expected_schedule_instance_id: 'edited-instance',
     }])
     await waitFor(() => expect(titles(view.container)).toEqual([]))
+    expect(document.activeElement).toBe(view.getByRole('region', { name: '이 Keeper의 예약' }))
   })
 
   it('edits a schedule through the update tool, naming its id and the instance it expects', async () => {
@@ -299,7 +302,11 @@ describe('Keeper schedules card', () => {
     let answer!: (reply: unknown) => void
     vi.mocked(apiMutate).mockReturnValue(new Promise((resolve) => { answer = resolve }) as never)
     submitDialog()
-    await waitFor(() => expect(button(document.body, '저장 중…').disabled).toBe(true))
+    const saving = button(document.body, '저장 중…')
+    expect(document.activeElement).toBe(saving)
+    expect(saving.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(saving)
+    expect(apiMutate).toHaveBeenCalledTimes(1)
 
     act(() => { bumpSessionEpoch() })
     await waitFor(() => expect(document.querySelector('.wk-schedule-form')).toBeNull())

@@ -664,6 +664,21 @@
   padding: clamp(var(--sp-4), 4vw, var(--sp-6));
 }
 
+.wk-schedule-form fieldset {
+  display: grid;
+  min-width: 0;
+  gap: var(--sp-3);
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.wk-schedule-form [hidden] { display: none; }
+
+.wk-schedule-form button[aria-disabled="true"] {
+  cursor: wait;
+}
+
 .wk-schedule-form h2 {
   margin: 0;
   color: var(--fg-1);
@@ -679,8 +694,11 @@
 }
 
 .wk-schedule-form header p { margin-top: var(--sp-1); }
+.wk-schedule-form .wk-schedule-field-error,
 .wk-schedule-form .wk-notice--err { color: var(--err-fg); }
 .wk-schedule-form .wk-input { width: 100%; min-width: 0; }
+.wk-schedule-form [aria-invalid="true"] { border-color: var(--err-border); }
+.wk-schedule-form [aria-invalid="true"]:focus { box-shadow: var(--focus-ring-err); }
 .wk-schedule-form .wk-actions { justify-content: end; }
 
 .wk-schedule-timing-toggle {

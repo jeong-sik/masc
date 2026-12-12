@@ -1,0 +1,138 @@
+import { asRecord, asString } from '../../lib/json-coerce'
+import {
+  collection, date, hasError, list, meta, operations, serviceLink, single,
+  type ConnectorItem, type Registration, type Row, type Template,
+} from './connector-model'
+
+function slackMessage(row: Row, envelope: Row | null): ConnectorItem | null {
+  const text = asString(row.text)
+  const author = asString(row.username) ?? asString(asRecord(row.user_profile)?.display_name) ?? asString(row.user)
+  const room = row.channel ?? envelope?.channel
+  const channel = asString(asRecord(room)?.name) ?? asString(room)
+  if (!text || !(author || channel || asString(row.ts))) return null
+  return {
+    kind: 'message', title: author ?? '메시지', href: serviceLink(row.permalink, '.slack.com'),
+    metadata: meta({ channel: channel && '#' + channel.replace(/^#/, ''), updated: date(row.timestamp) }),
+    excerpt: text,
+  }
+}
+
+const slackMessages: Template['decode'] = (value, envelope) => {
+  const messages = asRecord(envelope?.messages)
+  if (hasError(messages)) return null
+  return list(Array.isArray(value) ? value : messages?.matches ?? envelope?.messages ?? envelope?.matches, slackMessage, envelope)
+}
+
+function task(row: Row): ConnectorItem | null {
+  const title = asString(row.name)
+  if (!title || !asString(row.gid)) return null
+  return {
+    kind: 'task', title, href: serviceLink(row.permalink_url, 'app.asana.com'),
+    metadata: meta({
+      status: typeof row.completed === 'boolean' ? row.completed ? '완료' : '미완료' : undefined,
+      assignee: asRecord(row.assignee)?.name, due: date(row.due_on ?? row.due_at), updated: date(row.modified_at),
+    }),
+    excerpt: asString(row.notes),
+  }
+}
+
+function notionPage(row: Row): ConnectorItem | null {
+  const props = Object.values(asRecord(row.properties) ?? {})
+  const titleField = props.map(asRecord).find(field => field?.type === 'title')
+  const parts = row.title ?? titleField?.title
+  const title = asString(parts) ?? (Array.isArray(parts)
+    ? asString(parts.map(part => asString(asRecord(part)?.plain_text, '')).join('')) : undefined)
+  const href = serviceLink(row.url, 'notion.so', '.notion.so', '.notion.site')
+  if (!title || !(asString(row.id) || href)) return null
+  return {
+    kind: 'page', title, href,
+    metadata: meta({ type: row.object ?? row.type, updated: date(row.last_edited_time ?? row.timestamp) }),
+    excerpt: asString(row.highlight) ?? asString(row.text),
+  }
+}
+
+function messageHeader(row: Row, name: string) {
+  const headers = asRecord(row.payload)?.headers
+  if (!Array.isArray(headers)) return undefined
+  const match = headers.find(raw => asString(asRecord(raw)?.name)?.toLowerCase() === name)
+  return asString(asRecord(match)?.value)
+}
+
+function email(service: 'gmail' | 'resend' | 'microsoft') {
+  return (row: Row, envelope: Row | null): ConnectorItem | null => {
+    const from = asRecord(asRecord(row.from)?.emailAddress)
+    const subject = asString(row.subject) ?? messageHeader(row, 'subject')
+    const excerpt = asString(row.snippet) ?? asString(row.plaintextBody) ?? asString(row.bodyPreview) ?? asString(row.text)
+    const sender = asString(row.sender) ?? asString(row.from) ?? asString(from?.name)
+      ?? asString(from?.address) ?? messageHeader(row, 'from')
+    if (!asString(row.id) || !(subject || sender || excerpt)) return null
+    const href = service === 'gmail' ? serviceLink(row.viewUrl ?? envelope?.viewUrl, 'mail.google.com')
+      : service === 'microsoft' ? serviceLink(row.webLink, 'outlook.office.com', 'outlook.office365.com', 'outlook.live.com')
+        : serviceLink(row.url, 'resend.com')
+    return {
+      kind: 'mail', title: subject ?? '제목 없음', href, excerpt,
+      metadata: meta({
+        sender, recipient: Array.isArray(row.to) ? row.to.map(to => asString(to)).filter(Boolean).join(', ') : row.to,
+        status: row.last_event ?? (typeof row.isRead === 'boolean' ? row.isRead ? '읽음' : '읽지 않음' : undefined),
+        updated: date(row.date ?? row.created_at ?? row.receivedDateTime) ?? messageHeader(row, 'date'),
+      }),
+    }
+  }
+}
+
+const gmail = email('gmail')
+const threadSearch: Template['decode'] = (_, envelope) => {
+  if (!Array.isArray(envelope?.threads)) return null
+  const items: ConnectorItem[] = []
+  for (const raw of envelope.threads) {
+    const thread = asRecord(raw)
+    if (!thread || hasError(thread)) return null
+    const messages = list(thread.messages, gmail, thread)
+    if (!messages?.items.length) return null
+    for (const message of messages.items) items.push(message)
+  }
+  return { kind: 'list', items }
+}
+
+function event(row: Row): ConnectorItem | null {
+  const title = asString(row.summary)
+  const start = asRecord(row.start)
+  const end = asRecord(row.end)
+  if (!title || !asString(row.id) || !asString(start?.date ?? start?.dateTime)) return null
+  return {
+    kind: 'event', title, href: serviceLink(row.htmlLink, 'calendar.google.com', 'www.google.com'),
+    metadata: meta({ start: start?.date ?? start?.dateTime, end: end?.date ?? end?.dateTime, location: row.location }),
+    excerpt: asString(row.description),
+  }
+}
+
+function searchHit(row: Row): ConnectorItem | null {
+  const title = asString(row.title)
+  const url = asString(row.link)
+  if (!title || !url) return null
+  return {
+    kind: 'reference', title, href: serviceLink(url, 'www.google.com', 'docs.google.com', 'drive.google.com'),
+    metadata: meta({ space: row.displayLink }), excerpt: asString(row.snippet),
+  }
+}
+
+export const workspaceTemplates: Registration[] = [
+  ...operations('slack', ['search_messages', 'slack_search_public', 'slack_search_public_and_private',
+    'slack_read_channel', 'slack_read_thread', 'conversations_history', 'conversations_replies'], '메시지', slackMessages),
+  ...operations('asana', ['get_tasks', 'get_my_tasks', 'search_tasks', 'list_tasks', 'asana_search_tasks'], '작업',
+    (value, envelope) => list(envelope?.data ?? envelope?.tasks ?? value, task)),
+  ...operations('asana', ['get_task', 'asana_get_task'], '작업 상세', (value, envelope) => list([envelope?.data ?? value], task)),
+  ...operations('notion', ['notion-search', 'search', 'API-post-search'], '검색', collection('results', notionPage)),
+  ...operations('notion', ['notion-fetch', 'get_page', 'API-retrieve-a-page'], '페이지', single(notionPage)),
+  ...operations('gmail', ['get_message'], '메일', single(gmail)),
+  ...operations('gmail', ['list_messages', 'search_messages', 'get_thread'], '메일 목록', collection('messages', gmail)),
+  ...operations('gmail', ['search_threads'], '대화 검색', threadSearch),
+  ...operations('resend', ['list_emails'], '발송 내역', collection('data', email('resend'))),
+  ...operations('resend', ['get_email'], '발송 메일', single(email('resend'))),
+  ...operations('microsoft', ['list_messages', 'search_messages'], 'Outlook', collection('value', email('microsoft'))),
+  ...operations('microsoft', ['get_message'], 'Outlook', single(email('microsoft'))),
+  ...operations('googlecalendar', ['list_events', 'search_events'], '일정',
+    (value, envelope) => list(envelope?.items ?? envelope?.events ?? value, event)),
+  ...operations('googlecalendar', ['get_event'], '일정 상세', single(event)),
+  ...operations('google', ['search', 'custom_search'], '검색', collection('items', searchHit)),
+]

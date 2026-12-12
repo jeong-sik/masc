@@ -3,7 +3,7 @@ import { ChartBar, LayoutList, Table2 } from 'lucide-react'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { html } from '../../lib/html'
-import { columnNames, type ConnectorItem, type Dimension } from './connector-results'
+import { columnNames, type ConnectorItem, type Dimension } from './connector-model'
 
 export const tableChoice = { value: 'table', label: '표', icon: html`<${Table2} size=${14} aria-hidden="true" />` }
 export const chartChoice = { value: 'chart', label: '차트', icon: html`<${ChartBar} size=${14} aria-hidden="true" />` }

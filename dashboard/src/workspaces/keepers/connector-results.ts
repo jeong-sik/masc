@@ -1,107 +1,51 @@
 import { asRecord, asString } from '../../lib/json-coerce'
-import { parseUrl } from '../../lib/parse-url'
+import {
+  collection, date, hasError, meta, operations, serviceLink, single,
+  type ConnectorItem, type ConnectorResult, type Row, type SheetResult, type Template,
+} from './connector-model'
+import { documentTemplates } from './connector-documents'
+import { workspaceTemplates } from './connector-workspace'
 
-type Row = Record<string, unknown>
+export type { ConnectorResult } from './connector-model'
 
-export type ResultKind = 'page' | 'issue' | 'pull_request' | 'file' | 'reference'
-
-export const columnNames = {
-  status: '상태', project: '프로젝트', space: '공간', type: '유형', assignee: '담당자',
-  author: '작성자', owner: '소유자', updated: '날짜',
-}
-export type Dimension = keyof typeof columnNames
-
-export interface ConnectorItem {
-  readonly kind: ResultKind
-  readonly title: string
-  readonly href: string | null
-  readonly metadata: Readonly<Partial<Record<Dimension, string>>>
-  readonly excerpt?: string
-}
-
-type Service = 'atlassian' | 'github' | 'googledrive' | 'googlesheets'
-
-interface Template {
-  readonly service: Exclude<Service, 'googlesheets'>
-  readonly operation: string
-  readonly collection?: 'results' | 'issues' | 'items' | 'files'
-  readonly decode: (row: Row, envelope: Row | null) => ConnectorItem | null
-}
-
-export type SheetCell = string | number | boolean | null
-interface SheetTemplate {
-  readonly service: 'googlesheets'
-  readonly operation: '범위 조회'
-}
-export type SheetResult = SheetTemplate & {
-  readonly range: string
-  readonly rows: readonly (readonly SheetCell[])[]
-}
-export type ConnectorResult = SheetResult
-  | (Pick<Template, 'service' | 'operation'> & { readonly items: readonly ConnectorItem[] })
-
-export const serviceName: Record<Service, string> = {
-  atlassian: 'Atlassian', github: 'GitHub', googledrive: 'Google Drive', googlesheets: 'Google Sheets',
-}
-
-// These are the complete names recorded by Keeper_identity_tools.model_tool_name.
-// Match a declared operation before inspecting any remote content. A similarly
-// shaped result from an unrelated tool must keep the ordinary result viewer.
-const confluence: Template = { service: 'atlassian', operation: 'Confluence 검색', collection: 'results', decode: page }
-const jira: Template = { service: 'atlassian', operation: 'Jira 검색', collection: 'issues', decode: issue }
-const githubIssues: Template = { service: 'github', operation: '이슈 검색', collection: 'items', decode: githubIssue }
-const githubPulls: Template = { service: 'github', operation: 'PR 검색', collection: 'items', decode: githubPull }
-const templates = new Map<string, Template | SheetTemplate>([
-  ['googlesheets_get_values', { service: 'googlesheets', operation: '범위 조회' }],
-  ['atlassian_searchConfluenceUsingCql', confluence],
-  ['atlassian_searchConfluence', confluence],
-  ['atlassian_getConfluencePage', { service: 'atlassian', operation: 'Confluence 페이지', decode: page }],
-  ['atlassian_getConfluenceContent', { service: 'atlassian', operation: 'Confluence 콘텐츠', decode: page }],
-  ['atlassian_searchJiraIssuesUsingJql', jira],
-  ['atlassian_getJiraIssue', { service: 'atlassian', operation: 'Jira 이슈', decode: issue }],
-  ['atlassian_search', { service: 'atlassian', operation: 'Rovo 검색', collection: 'results', decode: reference }],
-  ['atlassian_fetch', { service: 'atlassian', operation: 'Rovo 조회', decode: reference }],
-  ['github_search_issues', githubIssues],
-  ['github_list_issues', { ...githubIssues, operation: '이슈 목록' }],
-  ['github_issue_read', { service: 'github', operation: '이슈 조회', decode: githubIssue }],
-  ['github_search_pull_requests', githubPulls],
-  ['github_list_pull_requests', { ...githubPulls, operation: 'PR 목록' }],
-  ['github_pull_request_read', { service: 'github', operation: 'PR 조회', decode: githubPull }],
-  ['googledrive_search_files', { service: 'googledrive', operation: '파일 검색', collection: 'files', decode: driveFile }],
-  ['googledrive_get_file_metadata', { service: 'googledrive', operation: '파일 정보', decode: driveFile }],
+const templates = new Map<string, Template>([
+  ...operations('googlesheets', ['get_values'], '범위 조회', sheet),
+  ...operations('atlassian', ['searchConfluenceUsingCql', 'searchConfluence'], 'Confluence 검색', collection('results', page)),
+  ...operations('atlassian', ['getConfluencePage'], 'Confluence 페이지', single(page)),
+  ...operations('atlassian', ['getConfluenceContent'], 'Confluence 콘텐츠', single(page)),
+  ...operations('atlassian', ['searchJiraIssuesUsingJql'], 'Jira 검색', collection('issues', issue)),
+  ...operations('atlassian', ['getJiraIssue'], 'Jira 이슈', single(issue)),
+  ...operations('atlassian', ['search'], 'Rovo 검색', collection('results', reference)),
+  ...operations('atlassian', ['fetch'], 'Rovo 조회', single(reference)),
+  ...operations('github', ['search_issues'], '이슈 검색', collection('items', githubIssue)),
+  ...operations('github', ['list_issues'], '이슈 목록', collection('items', githubIssue)),
+  ...operations('github', ['issue_read'], '이슈 조회', single(githubIssue)),
+  ...operations('github', ['search_pull_requests'], 'PR 검색', collection('items', githubPull)),
+  ...operations('github', ['list_pull_requests'], 'PR 목록', collection('items', githubPull)),
+  ...operations('github', ['pull_request_read'], 'PR 조회', single(githubPull)),
+  ...operations('googledrive', ['search_files', 'list_recent_files'], '파일 검색', collection('files', driveFile)),
+  ...operations('googledrive', ['get_file_metadata'], '파일 정보', single(driveFile)),
+  ...workspaceTemplates,
+  ...documentTemplates,
 ])
 
 export function connectorTemplate(name: string) {
   return templates.get(name)
 }
 
-function meta(fields: Partial<Record<Dimension, unknown>>): ConnectorItem['metadata'] {
-  return Object.fromEntries(Object.entries(fields).flatMap(([key, raw]) => {
-    const value = asString(raw)
-    return value === undefined ? [] : [[key, value]]
-  }))
+function sheet(_: unknown, envelope: Row | null): SheetResult | null {
+  const range = asString(envelope?.range)
+  const rows = envelope?.values
+  if (!range || !Array.isArray(rows)
+    || (envelope?.majorDimension !== undefined && envelope.majorDimension !== 'ROWS')
+    || !rows.every(row => Array.isArray(row) && row.every(cell =>
+      cell === null || typeof cell === 'string' || typeof cell === 'boolean'
+        || (typeof cell === 'number' && Number.isFinite(cell) && Math.abs(cell) <= Number.MAX_SAFE_INTEGER)))) return null
+  return { kind: 'sheet', range, rows }
 }
 
-function date(value: unknown): string | undefined {
-  const text = asString(value)
-  if (!text || !Number.isFinite(Date.parse(text))) return undefined
-  // Keep the date as supplied by the service, including its original time zone.
-  return text.split('T', 1)[0]
-}
-
-// No remote icons, HTML or URL handlers. Links leave the app only for
-// HTTPS destinations owned by the service that produced this result.
-function link(service: Template['service'], raw: unknown): string | null {
-  const url = typeof raw === 'string' ? parseUrl(raw) : null
-  if (!url || url.protocol !== 'https:' || url.username || url.password || url.port) return null
-  switch (service) {
-    case 'atlassian':
-      return url.hostname.endsWith('.atlassian.net') || url.hostname === 'www.atlassian.com' ? url.href : null
-    case 'github':
-      return url.hostname === 'github.com' ? url.href : null
-    case 'googledrive':
-      return url.hostname === 'drive.google.com' || url.hostname === 'docs.google.com' ? url.href : null
-  }
+function atlassian(raw: unknown) {
+  return serviceLink(raw, '.atlassian.net', 'www.atlassian.com')
 }
 
 function page(row: Row, envelope: Row | null): ConnectorItem | null {
@@ -109,7 +53,7 @@ function page(row: Row, envelope: Row | null): ConnectorItem | null {
   const title = asString(doc.title) ?? asString(row.title)
   const links = asRecord(doc._links)
   if (!title || !(asString(doc.id) || asString(row.url) || asString(links?.webui))) return null
-  const base = link('atlassian', links?.base ?? asRecord(envelope?._links)?.base)
+  const base = atlassian(links?.base ?? asRecord(envelope?._links)?.base)
   const target = asString(links?.webui) ?? asString(row.url)
   const relative = base && target?.startsWith('/') && !target.startsWith('//')
     ? target.startsWith('/wiki/') ? new URL(target, base).href : base.replace(/\/$/, '') + target
@@ -118,7 +62,7 @@ function page(row: Row, envelope: Row | null): ConnectorItem | null {
   const space = asRecord(doc.space)
   const author = asRecord(version?.by) ?? asRecord(doc.author) ?? asRecord(asRecord(doc.history)?.createdBy)
   return {
-    kind: 'page', title, href: link('atlassian', relative),
+    kind: 'page', title, href: atlassian(relative),
     metadata: meta({
       space: space?.name ?? asRecord(row.resultGlobalContainer)?.title ?? space?.key,
       author: author?.displayName ?? asString(doc.author),
@@ -130,9 +74,9 @@ function page(row: Row, envelope: Row | null): ConnectorItem | null {
 }
 
 function jiraLink(row: Row, key: string): string | null {
-  const direct = link('atlassian', row.url)
+  const direct = atlassian(row.url)
   if (direct) return direct
-  const self = link('atlassian', row.self)
+  const self = atlassian(row.self)
   if (!self) return null
   try {
     return new URL('/browse/' + encodeURIComponent(key), self).href
@@ -160,7 +104,7 @@ function issue(row: Row): ConnectorItem | null {
 
 function reference(row: Row): ConnectorItem | null {
   const title = asString(row.title)
-  const href = link('atlassian', row.url)
+  const href = atlassian(row.url)
   if (!title || !href) return null
   const metadata = asRecord(row.metadata)
   return {
@@ -173,7 +117,7 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request'): ConnectorItem | n
   const title = asString(row.title)
   if (!title || !Number.isSafeInteger(row.number) || Number(row.number) <= 0) return null
   return {
-    kind, title: '#' + row.number + ' · ' + title, href: link('github', row.html_url ?? row.url),
+    kind, title: '#' + row.number + ' · ' + title, href: serviceLink(row.html_url ?? row.url, 'github.com'),
     metadata: meta({
       status: row.state, author: asRecord(row.user)?.login ?? asRecord(row.author)?.login,
       updated: date(row.updated_at ?? row.updatedAt),
@@ -195,7 +139,7 @@ function driveFile(row: Row): ConnectorItem | null {
   if (!title || !asString(row.id)) return null
   const owner = Array.isArray(row.owners) ? asRecord(row.owners[0]) : null
   return {
-    kind: 'file', title, href: link('googledrive', row.webViewLink),
+    kind: 'file', title, href: serviceLink(row.webViewLink, 'drive.google.com', 'docs.google.com'),
     metadata: meta({ owner: owner?.displayName, updated: date(row.modifiedTime), type: row.mimeType }),
     excerpt: asString(row.description),
   }
@@ -229,11 +173,6 @@ function projectedValue(text: string): unknown {
   }
 }
 
-function hasError(row: Row | null) {
-  return !!row && ((Object.hasOwn(row, 'isError') && row.isError !== false)
-    || row.error != null || (row.errors != null && (!Array.isArray(row.errors) || row.errors.length > 0)))
-}
-
 export function connectorResult(name: string, content: string): ConnectorResult | null {
   const template = connectorTemplate(name)
   if (!template) return null
@@ -243,27 +182,6 @@ export function connectorResult(name: string, content: string): ConnectorResult 
   const value = wrapper && Object.hasOwn(wrapper, 'structuredContent') ? wrapper.structuredContent : projected
   const envelope = asRecord(value)
   if (hasError(envelope)) return null
-  if (template.service === 'googlesheets') {
-    const range = asString(envelope?.range)
-    const rows = envelope?.values
-    if (!range || !Array.isArray(rows)
-      || (envelope?.majorDimension !== undefined && envelope.majorDimension !== 'ROWS')
-      || !rows.every(row => Array.isArray(row) && row.every(cell =>
-        cell === null || typeof cell === 'string' || typeof cell === 'boolean'
-        || (typeof cell === 'number' && Number.isFinite(cell) && Math.abs(cell) <= Number.MAX_SAFE_INTEGER)))) return null
-    return { ...template, range, rows }
-  }
-  const rows = template.collection
-    ? (Array.isArray(value) ? value : envelope?.[template.collection])
-    : [value]
-  if (!Array.isArray(rows)) return null
-  const items: ConnectorItem[] = []
-  for (const raw of rows) {
-    const row = asRecord(raw)
-    if (!row || hasError(row)) return null
-    const item = template.decode(row, envelope)
-    if (!item) return null
-    items.push(item)
-  }
-  return { service: template.service, operation: template.operation, items }
+  const view = template.decode(value, envelope)
+  return view ? { service: template.service, operation: template.operation, ...view } : null
 }

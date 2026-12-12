@@ -1104,6 +1104,52 @@ let test_visible_commit_requires_confirmation () =
   check string "no duplicate" written (file_bytes path)
 ;;
 
+(* The two physical interruptions in Ledger.lost_receipts. A complete
+   row exists without an acknowledgement and the file replacement
+   becomes visible just before its directory sync fails. *)
+let test_two_interrupted_publications () =
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let initial = booted place in
+  let journal = log_path place and snapshot = snapshot_path place in
+  let before = file_bytes snapshot in
+  let old_log = file_bytes journal in
+  let _, first = committed initial ~at:201. (remember port) in
+  let after = file_bytes snapshot in
+  let row = encoded (Log.Committed first) ^ "\n" in
+  let fail_sync _ = raise (Unix.Unix_error (Unix.EIO, "fsync", "not confirmed")) in
+  let append_io : Fs_compat.durable_append_io_for_testing =
+    { write = Unix.write; fsync = fail_sync; ftruncate = (fun fd _ -> fail_sync fd) }
+  in
+  write_file snapshot before;
+  write_file journal old_log;
+  (match Fs_compat.reconcile_private_file_durable_locked_with_append_io_for_testing
+           ~append_io journal (fun _ -> Fs_compat.Append_confirmed (row, ())) with
+   | Private_file_failed { rollback_failures = [ _; _ ]; _ } -> ()
+   | _ -> fail "lost receipt was not reproduced");
+  let recovered, replay = match Log_store.confirmed_tail journal with
+    | Ok (Written { last = Committed c; _ }) ->
+      (match Envelope.after ~previous:(Store.memory initial) c with
+       | Ok (Rewritten { snapshot; bytes }) -> snapshot, bytes
+       | _ -> fail "unable to replay the confirmed line")
+    | _ -> fail "expected one confirmed commit"
+  in
+  check int "a single revision" first.revision recovered.revision;
+  check string "deterministic replay" after replay;
+  (match Fs_compat.Atomic_replace_for_testing.save_file_atomic_strict_staged
+           ~sync_parent:fail_sync snapshot replay with
+   | Error { stage = After_rename; _ } -> ()
+   | _ -> fail "parent sync did not fail after replacement");
+  let opened = booted place in
+  check (list string) "the fact was published once" [port] (claims (Store.memory opened));
+  check string "no second journal entry" (old_log ^ row) (file_bytes journal);
+  let _, second = committed opened ~at:202. (remember owner) in
+  check int "next serial" (first.seq + 1) second.seq;
+  check string "basis after both interruptions" (hex first.after) (hex second.basis)
+;;
+
 let test_uncertain_append_belongs_to_one_slot () =
   let place = started_place () in
   let initial = booted place in
@@ -1386,6 +1432,7 @@ let () =
         ; test_case "dangling journal" `Quick test_dangling_journal_is_not_absence
         ; test_case "a visible commit needs sync" `Quick test_visible_commit_requires_confirmation
         ; test_case "an ambiguous append" `Quick test_uncertain_append_belongs_to_one_slot
+        ; test_case "lost append and snapshot confirmations" `Quick test_two_interrupted_publications
         ; test_case "an uncertain checkpoint" `Quick test_checkpoint_lost_acknowledgement
         ; test_case "inconsistent row" `Quick test_inconsistent_row
         ; test_case "invalid snapshots cannot commit" `Quick test_undecodable_snapshot_is_never_committed

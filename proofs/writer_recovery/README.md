@@ -1,0 +1,73 @@
+# One Keeper's journal and Memory snapshot
+
+The Writer owns the store lock while it opens the journal, reads its
+snapshot and handles a mailbox event. The commit point is the durable
+journal append. Updating the snapshot can still fail after that point.
+The Writer stops on uncertainty. An operator can reopen it with
+`resume`. The resulting state tells whether recovery succeeded.
+
+## Decisions used in the product
+
+| Decision in `WriterRecoveryLaws.v` | Product path | Condition |
+| --- | --- | --- |
+| `Opening.boot` | `Librarian_store.boot` | Only the absence of a complete journal row permits first boot. Start at the turn log's initial mark even when turns have already closed. |
+| `recover`, `matches` | `Librarian_store.recover` | Reuse requires the named revision and bytes. Replay requires the exact basis and next revision. Rebuilt bytes must identify the named snapshot. |
+| `Snapshot.read`, `Snapshot.confirm` | `Librarian_store.read_snapshot_bytes` and `confirm_snapshot` | A dangling link cannot create an empty snapshot. Before importing, reusing or adopting a snapshot, sync its file and parent and recheck its original digest. |
+| `Row.check` and `Row.position` | `Librarian_log_store.decode` | Check the sequence, cursor, cause, permitted effects and digests. Reopen the proposed encoding before writing. Full and bounded history and formation capture use this decoder too. |
+| `Tail.accepts` | `Librarian_log_store.append` and `rewrite_compacted` | The expected end and the digest of the last complete row must still match. Validate the raw bytes before cutting a torn suffix. |
+| `Receipt.check` | `Librarian_store.reconcile` | To acknowledge an ambiguous append, confirm its slot, decoded row and the preceding raw row under a single data lock. The slot and candidate checks use `TurnDeliveryLaws.reconcile`. |
+| `Receipt.baseline` | `Librarian_log_store.confirm_checkpoint` | After an uncertain rename, require the exact intended checkpoint at byte zero. On failure, the machine can continue only after confirming the old snapshot and journal. |
+| `Opening.permitted`, `inspect`, `adopt` | `Librarian_machine.adopt` and `Librarian_store.adopt` | Only log divergence and an unreadable log permit adoption. Require the operator's exact digest and a decodable snapshot. The newly confirmed row determines the position. |
+
+A repaired position is carried forward, including its working state.
+A missing or undecodable position starts over. The damaged row stays in
+the journal. A failure to read or sync stops the operation. See the
+[operator guide](../../docs/guides/KEEPER-MEMORY-RECOVERY.md).
+
+## What the trace proof covers
+
+`Ledger` starts with an initialized or imported image and no rows.
+A state records logical history, the observed snapshot, the owner phase
+and whether the image is still trusted. Entries are newest first.
+A change is computed from a held store. The trace proof must establish
+that the store is attached to the latest line. Checkpoint replacement
+retains logical history. Journal deletion starts a new sequence.
+An adoption after damage can start a new sequence inside the same file.
+
+- `chain_all` binds adjacent commits by digest and consecutive sequence.
+  A fresh start after damage has no basis and has the initial position.
+- `running_has_line` ties a ready Writer to its row and, while trusted, to
+  the exact snapshot. `snapshot_lag` proves a trusted snapshot is either
+  current or precisely one replayable revision behind.
+- `lost_ack_does_not_allow_retry` and `publication_cannot_advance_twice`
+  cover the interval from an uncertain result to the next boot.
+- `recover_without_append` constructs a successful recovery in one or
+  two model steps once the required operations succeed. It gives no
+  deadline for I/O. `lost_receipts` exhibits an append with a lost
+  acknowledgement, a crash and a second interruption after rename.
+
+A trace branches on whether a complete row survives a failed append.
+A fragment or rollback leaves the old logical history. An unknown
+receipt with a surviving row leaves the owner stopped. No further
+commit can run until recovery. A failed sync after a rename may leave
+the new bytes visible. The model separates this case from failure
+before the rename.
+
+## Boundaries
+
+The trace uses arbitrary positions and byte identities. It assumes one
+Writer, stable codec and replay semantics, collision-free digest comparison,
+and the process-restart contract of the filesystem. Rebuilding a different
+image or failing a codec check withholds recovery. The external-edit step
+removes the trusted-snapshot guarantee. Concurrent external modification
+during a transaction, hardware power loss and corruption of a historical
+prefix with an unchanged tail are outside this argument. The predecessor
+hash is held in memory and is not persisted in legacy journal rows.
+
+The extraction covers the decisions above. File operations, JSON codecs,
+fact support, locking, scheduling and the projection from concrete records
+to proof inputs remain OCaml responsibilities. The journal, envelope,
+machine, history, startup sweep and durable file tests exercise those
+boundaries. A new snapshot incurs a validation decode before publication.
+An ordinary append reads its predecessor, and an uncertain receipt may
+also read the preceding row. Whole history is unnecessary for either.

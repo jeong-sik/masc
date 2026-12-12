@@ -79,12 +79,20 @@ module Completion :
 
 module Advance :
  sig
-  type action =
+  type 'v attempt =
+  | Initial
+  | Checking of 'v option
+
+  type 'v action =
   | Caught_up
-  | Ask of bool
+  | Ask of 'v attempt
   | Rest
 
-  val probe : bool option -> bool -> action
+  val repeats : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
+
+  val probe :
+    ('a1 -> 'a1 -> bool) -> 'a1 attempt option -> 'a1 option -> bool -> 'a1
+    action
 
   val take : ('a1 -> bool) -> 'a1 list -> ('a1 * 'a1 list) option
  end

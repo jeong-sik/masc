@@ -48,3 +48,5 @@ Print Assumptions Advance.strictly_fewer.
 Print Assumptions Advance.no_second_turn.
 Print Assumptions Advance.finite_pass.
 Print Assumptions Advance.nonduplicating.
+Print Assumptions Advance.newly_observed.
+Print Assumptions Advance.unresolved_read.

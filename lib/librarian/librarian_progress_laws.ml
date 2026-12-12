@@ -196,18 +196,40 @@ module Completion =
 
 module Advance =
  struct
-  type action =
+  type 'v attempt =
+  | Initial
+  | Checking of 'v option
+
+  type 'v action =
   | Caught_up
-  | Ask of bool
+  | Ask of 'v attempt
   | Rest
 
-  (** val probe : bool option -> bool -> action **)
+  (** val repeats :
+      ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool **)
 
-  let probe after_empty = function
+  let repeats same before now =
+    match before with
+    | Some a -> (match now with
+                 | Some b -> same a b
+                 | None -> false)
+    | None -> (match now with
+               | Some _ -> false
+               | None -> true)
+
+  (** val probe :
+      ('a1 -> 'a1 -> bool) -> 'a1 attempt option -> 'a1 option -> bool -> 'a1
+      action **)
+
+  let probe same previous0 now = function
   | true ->
-    (match after_empty with
-     | Some b -> if b then Rest else Ask true
-     | None -> Ask false)
+    (match previous0 with
+     | Some a ->
+       (match a with
+        | Initial -> Ask (Checking now)
+        | Checking old ->
+          if repeats same old now then Rest else Ask (Checking now))
+     | None -> Ask Initial)
   | false -> Caught_up
 
   (** val take : ('a1 -> bool) -> 'a1 list -> ('a1 * 'a1 list) option **)

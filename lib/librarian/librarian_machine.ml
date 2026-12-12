@@ -36,19 +36,19 @@ module Ticket = struct
   let same (a : t) (b : t) = a == b
 end
 
+type turn_version =
+  { file : File_version_cache.version
+  ; changed_at : float
+  }
+
 type asking =
   { ask : Ticket.t
   ; since : float
   ; lane : declared
   ; removed_rev : (string * int) list
   ; asked : asked
-  ; checking_empty : bool
+  ; checking_empty : turn_version Librarian_progress_laws.Advance.attempt
   ; bottom : Librarian_bottom.t
-  }
-
-type turn_version =
-  { file : File_version_cache.version
-  ; changed_at : float
   }
 
 type state =
@@ -194,7 +194,7 @@ let start_molt t ~at store ~(declared : declared) trigger =
           ; molt_trigger = Some trigger
           ; category_filter = None
           }
-    ; checking_empty = false
+    ; checking_empty = Initial
     ; bottom = t.bottom
     }
   in
@@ -220,7 +220,7 @@ let start_chunked_room t ~at store ~(declared : declared) ~molt_trigger ~trace ~
     ; lane = declared
     ; removed_rev = []
     ; asked = Room { trace = chunk_trace; molt_trigger; category_filter = Some category }
-    ; checking_empty = false
+    ; checking_empty = Initial
     ; bottom = t.bottom
     }
   in
@@ -294,7 +294,7 @@ let ask ?after_empty place t ~at store ~asked =
       Librarian_unread.read ~turns_path:(turns_path place) ~until:(First_with_items 1)
         (Store.tail store)
     in
-    match Advance.probe after_empty (Librarian_unread.has_unread reading) with
+    match Advance.probe same_turn_version after_empty seen_turns (Librarian_unread.has_unread reading) with
     | Caught_up -> idle
     | Rest -> { t with state = Resting store; last_read = Some (Last.Ask_failed Read_failed) }
     | Ask checking_empty ->
@@ -332,7 +332,7 @@ let ask_room t ~at store ~(declared : declared) ~trace =
             ; lane = declared
             ; removed_rev = []
             ; asked = Room { trace; molt_trigger = None; category_filter = None }
-            ; checking_empty = false
+            ; checking_empty = Initial
             ; bottom = t.bottom
             }
         }

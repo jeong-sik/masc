@@ -108,6 +108,9 @@ module Ticket : sig
   val number : t -> int
 end
 
+(** A hint for an idle pulse, never authority to consume a turn. *)
+type turn_version
+
 (** The ask that is out. *)
 type asking =
   { ask : Ticket.t
@@ -120,16 +123,14 @@ type asking =
       the commit that removed it, newest first. The read plan
       receives the chronological list. *)
   ; asked : asked
-  ; checking_empty : bool
-  (** This read follows a [Nothing_to_ask] that disagreed with a fresh
-      scan. A second empty reply with unread work yields to the pulse. *)
+  ; checking_empty : turn_version Librarian_progress_laws.Advance.attempt
+  (** [Checking version] records the observation before a read that
+      rechecks [Nothing_to_ask]. Yield on a second empty reply with work
+      still seen on the same or twice unobservable version. *)
   ; bottom : Librarian_bottom.t
   (** The head item's size facts when it started. The ask calls no slot
       that has one under its question's id. *)
   }
-
-(** A hint for an idle pulse, never authority to consume a turn. *)
-type turn_version
 
 type state =
   | Idle of
@@ -319,9 +320,9 @@ type event =
                       question that makes room at once, when no fact was removed and
                       the lane value is the one the item was asked with; otherwise
                       the next ask
-    Nothing_to_ask    the next ask. When the immediate retry also reports
-                      nothing and a new scan still has work, rest with
-                      [Ask_failed Read_failed] until a pulse.
+    Nothing_to_ask    the next ask. When a retry also reports nothing
+                      and the same (or still unknown) version has work,
+                      rest with [Ask_failed Read_failed] until a pulse.
     No_answer         Mismatched requests, unreadable offers and ranges
                       beyond the issued limit are read failures. Only outcomes from the
                       original walk count. Judge them over the lane declared now.

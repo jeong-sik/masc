@@ -851,7 +851,7 @@ let test_returned_group_preserves_its_private_goal_input () = with_workspace (fu
   let event = Patchbay_producer.envelope (Goal_recorded {event_id=signal.event_id;goal_id;move=signal.fact;
       revision_digest=signal.revision_digest;actor=signal.actor}) in
   let patch_id = "private-group" and cable_id = "choose" in
-  let visit : Patchbay_signal.cable_visit = {patch_id;cable_id;recipient="a"} in
+  let visit : Patchbay_signal.cable_visit = {patch_id;cable_id;recipient=Keeper_visit "a"} in
   let root : Patchbay_signal.causal_root = {root_event_id=event.event_id;revision_digest=signal.revision_digest;visits=[visit]} in
   let event = { event with causes=[root] } in
   let input = Patchbay_goal_input.make ~event ~row:raw |> unwrap in

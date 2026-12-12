@@ -8,7 +8,7 @@ let check = Alcotest.(check bool)
 let turn = Ids.Turn_ref.make ~trace_id:"patchbay-board-worker" ~absolute_turn:7
 let prior_root : Patchbay_task_input.causal_root =
   {root_event_id="admitted-occurrence"; revision_digest="incoming-v1";
-   visits=[{patch_id="patch"; cable_id="wake"; recipient="worker"}]}
+   visits=[{patch_id="patch"; cable_id="wake"; recipient=Keeper_visit "worker"}]}
 
 let stamp ~author ~content =
   let json = `List (List.map (fun s -> `String s) content) in

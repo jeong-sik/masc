@@ -319,17 +319,17 @@ let test_memory_os_structural_molt_and_lock_free_reads () =
    | Ok _ -> fail "negative current_bytes must fail closed");
   (* Memory OS soft-molt evaluation past facts_max_bytes succeeds AND emits non-blocking molt signal! *)
   let received_triggers = ref [] in
-  Render.set_on_molt_requested
-    (Some
-       (fun ~keeper_id:kid (budget : Render.facts_budget) ->
-          received_triggers :=
-            ( kid
-            , Lifecycle.Memory_growth_molt_requested
-                { current_bytes = budget.total_bytes
-                ; threshold_bytes = budget.maximum_bytes
-                } )
-            :: !received_triggers));
-  Fun.protect ~finally:(fun () -> Render.set_on_molt_requested None) @@ fun () ->
+  let location : Render.location = { base_path; keepers_dir } in
+  let request _ ~keeper_id (budget : Render.facts_budget) =
+    received_triggers :=
+      ( keeper_id
+      , Lifecycle.Memory_growth_molt_requested
+          { current_bytes = budget.total_bytes; threshold_bytes = budget.maximum_bytes } )
+      :: !received_triggers;
+    true
+  in
+  Render.set_molt_receiver (Some { unavailable = (fun _ ~keeper_id:_ -> None); request });
+  Fun.protect ~finally:(fun () -> Render.set_molt_receiver None) @@ fun () ->
   with_env Env_config.KeeperMemoryOs.facts_max_bytes_env_key "400" @@ fun () ->
   let write_snapshot ~revision ~now ~trace_id ~facts =
     let snapshot : Current.t =
@@ -353,7 +353,7 @@ let test_memory_os_structural_molt_and_lock_free_reads () =
   in
   let f1 = mk_fact "small baseline fact" in
   let budget1 =
-    Render.evaluate_facts_budget
+    Render.evaluate_facts_budget ~origin:(Source_proposal location)
       ~keeper_id
       ~previous_bytes:0
       ~ordinary_facts:[ f1 ]
@@ -363,7 +363,7 @@ let test_memory_os_structural_molt_and_lock_free_reads () =
    | Render.Within_threshold _ -> ()
    | Render.Molt_recommended _ | Render.Backstop_exceeded _ ->
      fail "baseline below soft threshold should be Within_threshold");
-  Render.notify_molt_if_recommended ~keeper_id budget1;
+  Render.notify_molt_if_recommended ~location ~keeper_id budget1;
   let snap1 = write_snapshot ~revision:1 ~now:200.0 ~trace_id:"seed" ~facts:[ f1 ] in
   check int "rev 1 committed" 1 snap1.revision;
   check int "baseline below threshold emits no molt" 0 (List.length !received_triggers);
@@ -371,7 +371,7 @@ let test_memory_os_structural_molt_and_lock_free_reads () =
   let f2 = mk_fact (String.make 550 'm') in
   let prev_bytes = Render.facts_payload_bytes ~ordinary_facts:[ f1 ] ~source_lines:[] in
   let budget2 =
-    Render.evaluate_facts_budget
+    Render.evaluate_facts_budget ~origin:(Source_proposal location)
       ~keeper_id
       ~previous_bytes:prev_bytes
       ~ordinary_facts:[ f1; f2 ]
@@ -382,7 +382,7 @@ let test_memory_os_structural_molt_and_lock_free_reads () =
    | Render.Within_threshold _ | Render.Backstop_exceeded _ ->
      fail "growth past soft threshold with healthy receiver must recommend molt");
   let snap2 = write_snapshot ~revision:2 ~now:210.0 ~trace_id:"grow" ~facts:[ f1; f2 ] in
-  Render.notify_molt_if_recommended ~keeper_id budget2;
+  Render.notify_molt_if_recommended ~location ~keeper_id budget2;
   check int "rev 2 committed past soft threshold" 2 snap2.revision;
   check int "both facts persisted" 2 (List.length snap2.facts);
   (match !received_triggers with
@@ -657,21 +657,23 @@ let test_live_librarian_writers_molt_latch_and_wire_protocol () =
         the already-latched unconditional compaction trigger (even though
         current Memory is below 400 bytes!). *)
   for i = 1 to 50 do
-    Masc.Librarian_writers.request_molt
+    if not (Masc.Librarian_writers.request_molt
       writers
       keeper_id
       ~trigger:
         (Lifecycle.Memory_growth_molt_requested
-           { current_bytes = 410 + i; threshold_bytes = 400 })
+           { current_bytes = 410 + i; threshold_bytes = 400 }))
+    then fail "the writer did not receive growth"
   done;
   Masc.Librarian_writers.compaction_epoch_advanced writers keeper_id ~epoch_id:8;
   for i = 1 to 50 do
-    Masc.Librarian_writers.request_molt
+    if not (Masc.Librarian_writers.request_molt
       writers
       keeper_id
       ~trigger:
         (Lifecycle.Memory_growth_molt_requested
-           { current_bytes = 500 + i; threshold_bytes = 400 })
+           { current_bytes = 500 + i; threshold_bytes = 400 }))
+    then fail "the writer did not receive growth"
   done;
   Eio.Time.sleep clock 0.02;
   check int "still only 2 calls while call #2 is in flight" 2 (List.length !room_calls);
@@ -928,6 +930,7 @@ let test_backstop_when_stopped_or_uninstalled_and_stopped_resume_latch () =
   let turns_dir = Filename.concat base_path "turns" in
   Fs_compat.mkdir_p keepers_dir;
   Fs_compat.mkdir_p turns_dir;
+  let location : Render.location = { base_path; keepers_dir } in
   let keeper_id = "keeper-backstop" in
   let mk_fact ~now claim =
     Memory_types.observed
@@ -943,17 +946,15 @@ let test_backstop_when_stopped_or_uninstalled_and_stopped_resume_latch () =
   with_env Env_config.KeeperMemoryOs.facts_max_bytes_env_key "200" @@ fun () ->
   Fun.protect
     ~finally:(fun () ->
-      Render.set_on_molt_requested None;
-      Render.set_is_molt_receiver_stopped None)
+      Render.set_molt_receiver None)
     (fun () ->
        (* (a) Receiver UNINSTALLED: soft growth between 200..800 bytes succeeds with warning;
               growth past 800 bytes fails closed with Backstop_exceeded. *)
-       Render.set_on_molt_requested None;
-       Render.set_is_molt_receiver_stopped None;
+       Render.set_molt_receiver None;
        let f_soft = mk_fact ~now:10.0 (String.make 220 'a') in
        let soft_bytes = Render.facts_payload_bytes ~ordinary_facts:[ f_soft ] ~source_lines:[] in
        (match
-          Render.evaluate_facts_budget
+          Render.evaluate_facts_budget ~origin:(Source_proposal location)
             ~keeper_id
             ~previous_bytes:0
             ~ordinary_facts:[ f_soft ]
@@ -964,7 +965,7 @@ let test_backstop_when_stopped_or_uninstalled_and_stopped_resume_latch () =
           fail "uninstalled receiver must allow growth within 1x..4x soft cushion");
        let f_past_4x = mk_fact ~now:20.0 (String.make 700 'b') in
        (match
-          Render.evaluate_facts_budget
+          Render.evaluate_facts_budget ~origin:(Source_proposal location)
             ~keeper_id
             ~previous_bytes:soft_bytes
             ~ordinary_facts:[ f_soft; f_past_4x ]
@@ -984,10 +985,10 @@ let test_backstop_when_stopped_or_uninstalled_and_stopped_resume_latch () =
           fail "expected 4x backstop rejection when molt receiver is uninstalled");
        (* (b) Receiver ACTIVE & NOT stopped: growth past 4x SUCCEEDS and fires Molt_recommended! *)
        let notified = ref 0 in
-       Render.set_on_molt_requested (Some (fun ~keeper_id:_ _ -> incr notified));
-       Render.set_is_molt_receiver_stopped (Some (fun ~keeper_id:_ -> false));
+       let request _ ~keeper_id:_ _ = incr notified; true in
+       Render.set_molt_receiver (Some { unavailable = (fun _ ~keeper_id:_ -> None); request });
        let past_4x_outcome =
-         Render.evaluate_facts_budget
+         Render.evaluate_facts_budget ~origin:(Source_proposal location)
            ~keeper_id
            ~previous_bytes:soft_bytes
            ~ordinary_facts:[ f_soft; f_past_4x ]
@@ -997,16 +998,17 @@ let test_backstop_when_stopped_or_uninstalled_and_stopped_resume_latch () =
         | Render.Molt_recommended _ -> ()
         | Render.Within_threshold _ | Render.Backstop_exceeded _ ->
           fail "active healthy receiver must allow growth past 4x (non-blocking soft molt)");
-       Render.notify_molt_if_recommended ~keeper_id past_4x_outcome;
+       Render.notify_molt_if_recommended ~location ~keeper_id past_4x_outcome;
        check int "active healthy receiver received molt notification" 1 !notified;
        (* (c) Receiver STOPPED: further growth past 4x fails closed, while retraction succeeds! *)
-       Render.set_is_molt_receiver_stopped (Some (fun ~keeper_id:_ -> true));
+       Render.set_molt_receiver
+         (Some { unavailable = (fun _ ~keeper_id:_ -> Some Receiver_stopped); request });
        let two_fact_bytes =
          Render.facts_payload_bytes ~ordinary_facts:[ f_soft; f_past_4x ] ~source_lines:[]
        in
        let f_more = mk_fact ~now:40.0 (String.make 150 'c') in
        (match
-          Render.evaluate_facts_budget
+          Render.evaluate_facts_budget ~origin:(Source_proposal location)
             ~keeper_id
             ~previous_bytes:two_fact_bytes
             ~ordinary_facts:[ f_soft; f_past_4x; f_more ]
@@ -1026,7 +1028,7 @@ let test_backstop_when_stopped_or_uninstalled_and_stopped_resume_latch () =
           fail "expected 4x backstop rejection when Librarian writer is Stopped");
        (* Shrinking retraction MUST succeed even while Stopped and above 4x backstop. *)
        (match
-          Render.evaluate_facts_budget
+          Render.evaluate_facts_budget ~origin:(Source_proposal location)
             ~keeper_id
             ~previous_bytes:two_fact_bytes
             ~ordinary_facts:[ f_soft ]

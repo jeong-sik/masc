@@ -4,7 +4,7 @@
     1. Held molt requests form a join semilattice: no request overwrites
        another, in the machine state and in any arrival order.
     2. Without a molt receiver, a run of growing commits logs the
-       uninstalled-receiver warning once per (keeper_id, maximum_bytes).
+       uninstalled-receiver warning once per (location, keeper_id, maximum_bytes).
     3. Compaction keeps per-id counters, so add -> retract -> add counts stay
        exact after the detail rows are folded. *)
 
@@ -109,23 +109,28 @@ let over_budget ~maximum_bytes =
     ~source_lines:[]
 ;;
 
+let location : Render.location = { base_path = "first"; keepers_dir = "first/keepers" }
+
 let test_uninstalled_receiver_warns_once () =
-  Render.set_on_molt_requested None;
+  Render.set_molt_receiver None;
   Render.reset_uninstalled_receiver_warnings_for_testing ();
   let budget = over_budget ~maximum_bytes:200 in
   check bool "the payload is past the threshold" false (Render.facts_budget_fits budget);
-  Render.notify_molt_if_recommended ~keeper_id:"k-a" (Render.Molt_recommended budget);
-  Render.notify_molt_if_recommended ~keeper_id:"k-a" (Render.Molt_recommended budget);
+  Render.notify_molt_if_recommended ~location ~keeper_id:"k-a" (Render.Molt_recommended budget);
+  Render.notify_molt_if_recommended ~location ~keeper_id:"k-a" (Render.Molt_recommended budget);
   check int "two consecutive excesses of one (keeper, budget) warn once" 1
     (Render.uninstalled_receiver_warning_count ());
-  Render.notify_molt_if_recommended ~keeper_id:"k-b" (Render.Molt_recommended budget);
+  Render.notify_molt_if_recommended ~location ~keeper_id:"k-b" (Render.Molt_recommended budget);
   check int "another keeper is its own combination" 2 (Render.uninstalled_receiver_warning_count ());
-  Render.notify_molt_if_recommended ~keeper_id:"k-a"
+  Render.notify_molt_if_recommended ~location ~keeper_id:"k-a"
     (Render.Molt_recommended (over_budget ~maximum_bytes:300));
   check int "another threshold is its own combination" 3 (Render.uninstalled_receiver_warning_count ());
-  Render.set_on_molt_requested None;
-  Render.notify_molt_if_recommended ~keeper_id:"k-a" (Render.Molt_recommended budget);
+  Render.set_molt_receiver None;
+  Render.notify_molt_if_recommended ~location ~keeper_id:"k-a" (Render.Molt_recommended budget);
   check int "a new uninstall episode warns again" 4 (Render.uninstalled_receiver_warning_count ());
+  Render.notify_molt_if_recommended ~location:{ base_path = "second"; keepers_dir = "second/keepers" }
+    ~keeper_id:"k-a" (Render.Molt_recommended budget);
+  check int "another workspace is its own receiver" 5 (Render.uninstalled_receiver_warning_count ());
   Render.reset_uninstalled_receiver_warnings_for_testing ()
 ;;
 
@@ -139,11 +144,11 @@ let test_backstop_edges () =
 let test_evaluate_is_silent () =
   (* The decision itself no longer reports: a backstop past 4x with no
      receiver comes back as a value and changes no warning state. *)
-  Render.set_on_molt_requested None;
+  Render.set_molt_receiver None;
   Render.reset_uninstalled_receiver_warnings_for_testing ();
   let facts = [ mk_fact (String.make 4000 'y') ] in
   (match
-     Render.evaluate_facts_budget ~keeper_id:"k-silent" ~previous_bytes:0 ~ordinary_facts:facts
+     Render.evaluate_facts_budget ~origin:(Source_proposal location) ~keeper_id:"k-silent" ~previous_bytes:0 ~ordinary_facts:facts
        ~source_lines:[]
    with
    | Render.Within_threshold _ | Render.Molt_recommended _ | Render.Backstop_exceeded _ -> ());

@@ -16,4 +16,5 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "keeper_memory_budget_laws.ml"
-  hard_limit classify.
+  hard_limit classify
+  Routing.select.

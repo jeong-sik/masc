@@ -4342,10 +4342,16 @@ let test_source_snapshot_commit_notifications () =
 
 let with_molt_observer f =
   let signals = ref [] in
-  Render.set_on_molt_requested
-    (Some (fun ~keeper_id budget -> signals := (keeper_id, budget) :: !signals));
+  Render.set_molt_receiver
+    (Some
+       { unavailable = (fun _ ~keeper_id:_ -> None)
+       ; request =
+           (fun _ ~keeper_id budget ->
+             signals := (keeper_id, budget) :: !signals;
+             true)
+       });
   Fun.protect
-    ~finally:(fun () -> Render.set_on_molt_requested None)
+    ~finally:(fun () -> Render.set_molt_receiver None)
     (fun () -> f signals)
 ;;
 
@@ -4353,23 +4359,24 @@ let test_ordinary_commit_budget_preserves_store_on_rejection () =
   with_temp_dir @@ fun keepers_dir ->
   with_env Env_config.KeeperMemoryOs.facts_max_bytes_env_key "500" @@ fun () ->
   with_molt_observer @@ fun signals ->
+  let location : Render.location = { base_path = keepers_dir; keepers_dir } in
   let keeper_id = "ordinary-budget" in
   let initial = [ fact "small current fact" ] in
   let initial_budget =
-    Render.evaluate_facts_budget
+    Render.evaluate_facts_budget ~origin:(Source_proposal location)
       ~keeper_id ~previous_bytes:0 ~ordinary_facts:initial ~source_lines:[]
   in
   (match initial_budget with
    | Render.Within_threshold _ -> ()
    | Render.Molt_recommended _ | Render.Backstop_exceeded _ ->
      Alcotest.fail "small initial fact should be within threshold");
-  Render.notify_molt_if_recommended ~keeper_id initial_budget;
+  Render.notify_molt_if_recommended ~location ~keeper_id initial_budget;
   replace_current_facts ~keepers_dir ~keeper_id initial;
   Alcotest.(check int) "within-threshold commit emits no molt signal" 0 (List.length !signals);
   let prev_bytes = Render.facts_payload_bytes ~ordinary_facts:initial ~source_lines:[] in
   let proposed = current_facts ~keepers_dir ~keeper_id @ [ fact (String.make 600 'x') ] in
   let outcome =
-    Render.evaluate_facts_budget
+    Render.evaluate_facts_budget ~origin:(Source_proposal location)
       ~keeper_id ~previous_bytes:prev_bytes ~ordinary_facts:proposed ~source_lines:[]
   in
   (match outcome with
@@ -4383,7 +4390,7 @@ let test_ordinary_commit_budget_preserves_store_on_rejection () =
       ~source:{ Current.kind = Current.Librarian; trace_id = "oversize" }
       ~facts:proposed ()
   in
-  Render.notify_molt_if_recommended ~keeper_id outcome;
+  Render.notify_molt_if_recommended ~location ~keeper_id outcome;
   Alcotest.(check int) "commit succeeds without hard budget refusal" 2 snapshot.revision;
   Alcotest.(check int) "all proposed facts persisted" 2 (List.length snapshot.facts);
   (match !signals with
@@ -4398,30 +4405,31 @@ let test_ordinary_commit_budget_preserves_store_on_rejection () =
 let test_over_budget_retraction_recovers_incrementally () =
   with_temp_dir @@ fun keepers_dir ->
   with_molt_observer @@ fun signals ->
+  let location : Render.location = { base_path = keepers_dir; keepers_dir } in
   let keeper_id = "retraction-budget" in
   let first = fact (String.make 300 'a') in
   let second = fact (String.make 300 'b') in
   with_env Env_config.KeeperMemoryOs.facts_max_bytes_env_key "1000" @@ fun () ->
   let seed_facts = [ first; second ] in
   let seed_outcome =
-    Render.evaluate_facts_budget
+    Render.evaluate_facts_budget ~origin:(Source_proposal location)
       ~keeper_id ~previous_bytes:0 ~ordinary_facts:seed_facts ~source_lines:[]
   in
-  Render.notify_molt_if_recommended ~keeper_id seed_outcome;
+  Render.notify_molt_if_recommended ~location ~keeper_id seed_outcome;
   replace_current_facts ~keepers_dir ~keeper_id seed_facts;
   Alcotest.(check int) "seed within threshold emits no molt" 0 (List.length !signals);
   with_env Env_config.KeeperMemoryOs.facts_max_bytes_env_key "200" @@ fun () ->
   let prev_bytes = Render.facts_payload_bytes ~ordinary_facts:seed_facts ~source_lines:[] in
   let after_retract = [ second ] in
   let retract_outcome =
-    Render.evaluate_facts_budget
+    Render.evaluate_facts_budget ~origin:(Source_proposal location)
       ~keeper_id ~previous_bytes:prev_bytes ~ordinary_facts:after_retract ~source_lines:[]
   in
   (match retract_outcome with
    | Render.Within_threshold _ -> ()
    | Render.Molt_recommended _ | Render.Backstop_exceeded _ ->
      Alcotest.fail "a reducing over-budget retraction was rejected");
-  Render.notify_molt_if_recommended ~keeper_id retract_outcome;
+  Render.notify_molt_if_recommended ~location ~keeper_id retract_outcome;
   replace_current_facts ~expected_revision:1 ~keepers_dir ~keeper_id after_retract;
   Alcotest.(check int) "shrinking commit emits no new molt signal" 0 (List.length !signals);
   let remaining = current_facts ~keepers_dir ~keeper_id in
@@ -4434,7 +4442,7 @@ let test_over_budget_retraction_recovers_incrementally () =
   (* Growth past threshold commits cleanly and notifies the Librarian to molt. *)
   let grown = remaining @ [ fact "new fact" ] in
   let grow_outcome =
-    Render.evaluate_facts_budget
+    Render.evaluate_facts_budget ~origin:(Source_proposal location)
       ~keeper_id ~previous_bytes:remaining_bytes ~ordinary_facts:grown ~source_lines:[]
   in
   (match grow_outcome with
@@ -4442,14 +4450,14 @@ let test_over_budget_retraction_recovers_incrementally () =
    | Render.Within_threshold _ | Render.Backstop_exceeded _ ->
      Alcotest.fail "growth should commit and signal molt");
   replace_current_facts ~expected_revision:2 ~keepers_dir ~keeper_id grown;
-  Render.notify_molt_if_recommended ~keeper_id grow_outcome;
+  Render.notify_molt_if_recommended ~location ~keeper_id grow_outcome;
   Alcotest.(check int) "growth commit succeeded" 2
     (List.length (current_facts ~keepers_dir ~keeper_id));
   Alcotest.(check int) "growth past threshold fired molt signal" 1 (List.length !signals);
   let grown_bytes = Render.facts_payload_bytes ~ordinary_facts:grown ~source_lines:[] in
   let recovered = List.filter (fun (f : Masc.Keeper_memory_os_types.fact) -> not (String.equal f.claim second.claim)) grown in
   let recover_outcome =
-    Render.evaluate_facts_budget
+    Render.evaluate_facts_budget ~origin:(Source_proposal location)
       ~keeper_id ~previous_bytes:grown_bytes ~ordinary_facts:recovered ~source_lines:[]
   in
   (match recover_outcome with
@@ -4532,9 +4540,10 @@ let test_ordinary_commit_budget_counts_source_facts () =
     | Error detail -> Alcotest.fail detail
   in
   let previous_bytes = Render.facts_payload_bytes ~ordinary_facts:[] ~source_lines in
+  let location : Render.location = { base_path = config.base_path; keepers_dir } in
   let ordinary_facts = [ fact (String.make 180 'o') ] in
   let outcome =
-    Render.evaluate_facts_budget
+    Render.evaluate_facts_budget ~origin:(Source_proposal location)
       ~keeper_id:meta.name ~previous_bytes ~ordinary_facts ~source_lines
   in
   (match outcome with
@@ -4548,7 +4557,7 @@ let test_ordinary_commit_budget_counts_source_facts () =
       ~source:{ Current.kind = Current.Librarian; trace_id = "oversize" }
       ~facts:ordinary_facts ()
   in
-  Render.notify_molt_if_recommended ~keeper_id:meta.name outcome;
+  Render.notify_molt_if_recommended ~location ~keeper_id:meta.name outcome;
   Alcotest.(check int) "ordinary fact committed without hard refusal" 1
     (List.length snapshot.facts);
   (match !signals with

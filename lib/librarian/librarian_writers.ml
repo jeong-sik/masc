@@ -297,8 +297,14 @@ let compaction_epoch_advanced t keeper ~epoch_id =
   Result.iter (fun w -> Writer.compaction_epoch_advanced w ~epoch_id) (ensure t keeper)
 ;;
 
+let accepts_molt t keeper = not (is_closed t) && t.registered keeper
+
 let request_molt t keeper ~trigger =
-  Result.iter (fun w -> Writer.request_molt w ~trigger) (ensure t keeper)
+  match ensure t keeper with
+  | Error _ -> false
+  | Ok writer ->
+    Writer.request_molt writer ~trigger;
+    true
 ;;
 
 let is_stopped t keeper =

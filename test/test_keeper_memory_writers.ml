@@ -282,10 +282,120 @@ let test_a_closed_turn_is_told_to_the_writer () =
       check (list string) "its closed line made the Keeper's writer" [ "keeper-a" ] (writers ())))
 ;;
 
+module Source = Masc.Keeper_memory_source_current
+
+let with_writer_pair body =
+  let root = Unix.realpath (Filename.temp_dir "writer-pair" "") in
+  Fun.protect ~finally:(fun () ->
+    Registry.For_testing.clear ();
+    Fs_compat.remove_tree root)
+  @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None @@ fun () ->
+  Masc_test_deps.with_file_owned_values
+    [ Env_config.KeeperMemoryOs.facts_max_bytes_env_key, "500" ]
+  @@ fun () ->
+  Eio_main.run @@ fun (_ : Eio_unix.Stdenv.base) ->
+  Eio.Switch.run @@ fun sw ->
+  let keeper_id = "shared-name" in
+  let make name start_turn_log =
+    let dir = Filename.concat root name in
+    Fs_compat.mkdir_p dir;
+    let config = Masc.Workspace.default_config dir in
+    let writers =
+      Host.start ~sw ~ask:Masc_test_deps.never_asks ~ask_room:Masc_test_deps.never_makes_room
+        ~start_turn_log ~config
+    in
+    register config keeper_id;
+    config, writers
+  in
+  let left, active = make "left" (fun _ -> Ok ()) in
+  let right, stopped = make "right" (fun _ -> Error "unavailable fixture") in
+  let directory (config : Masc.Workspace.config) =
+    Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path
+  in
+  check bool "independent stores" false (String.equal (directory left) (directory right));
+  start_turn_log left keeper_id;
+  let meta =
+    match Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String keeper_id; "trace_id", `String "trace-pair" ])
+    with
+    | Ok meta -> meta
+    | Error detail -> fail detail
+  in
+  let save config size =
+    let root = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
+    Fs_compat.mkdir_p root;
+    let source_path = "source.txt" in
+    Fs_compat.save_file (Filename.concat root source_path) "source\n";
+    Source.upsert_file_fact ~ordinary_facts:(fun () -> Ok []) ~config ~meta
+      ~keepers_dir:(directory config) ~now:100.0 ~claim:(String.make size 'v') ~source_path ()
+  in
+  body ~keeper_id ~left ~right ~active ~stopped ~save
+;;
+
+let must_save = function
+  | Ok snapshot -> snapshot
+  | Error why -> fail (Source.write_error_to_string why)
+;;
+
+let test_source_notifies_only_its_workspace () =
+  with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped ~save ->
+  let snapshot = must_save (save left 600) in
+  let bytes =
+    Masc.Keeper_memory_os_render.facts_payload_bytes ~ordinary_facts:[]
+      ~source_lines:(Source.budget_lines (Some snapshot))
+  in
+  check (list string) "no reservation in the other workspace" [] (List.map fst (Writers.statuses stopped));
+  (* The queued operator act is a barrier after the source wake. *)
+  let _ = Writers.resume active keeper_id in
+  match List.assoc_opt keeper_id (Writers.held active) with
+  | Some (Held { pending_molt = { growth = Some { current_bytes; threshold_bytes }; _ }; _ }) ->
+    check (pair int int) "only the source writer holds this work" (bytes, 500)
+      (current_bytes, threshold_bytes)
+  | _ -> fail "source growth was not latched"
+;;
+
+let test_backstop_is_local () =
+  with_writer_pair @@ fun ~keeper_id ~left ~right ~active:_ ~stopped ~save ->
+  check string "other writer cannot open" "store stopped" (write right keeper_id "unavailable");
+  check bool "stopped" true (Writers.is_stopped stopped keeper_id);
+  let _ = must_save (save left 2100) in
+  (match save right 2100 with
+   | Error (Store_write_failed _) -> ()
+   | _ -> fail "a different workspace cannot stand in for the stopped receiver");
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:right.base_path in
+  match Source.read_for_keepers_dir ~keepers_dir ~keeper_id with
+  | Ok None -> ()
+  | _ -> fail "a refused source write reached the store"
+;;
+
+let test_source_location_required () =
+  let module Render = Masc.Keeper_memory_os_render in
+  with_writer_pair @@ fun ~keeper_id ~left ~right ~active ~stopped ~save:_ ->
+  let directory (config : Masc.Workspace.config) =
+    Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path
+  in
+  let check_unavailable location name =
+    match Render.evaluate_facts_budget ~origin:(Source_proposal location) ~keeper_id:name
+            ~previous_bytes:0 ~ordinary_facts:[] ~source_lines:[ String.make 2001 'x' ] with
+    | Backstop_exceeded { reason = Receiver_uninstalled; _ } -> ()
+    | _ -> fail "a table for a different address granted a live allowance"
+  in
+  check_unavailable { base_path = left.base_path; keepers_dir = directory right } keeper_id;
+  check_unavailable { base_path = left.base_path; keepers_dir = directory left } "not-registered";
+  check_unavailable { base_path = Filename.concat left.base_path "other"; keepers_dir = directory left }
+    keeper_id;
+  check bool "admission never creates a writer" true
+    (List.is_empty (Writers.statuses active) && List.is_empty (Writers.statuses stopped))
+;;
+
 let () =
   run "keeper_memory_writers"
     [ ( "table"
       , [ test_case "lives with its switch" `Quick test_table_lives_with_its_switch
+        ; test_case "one growth receiver" `Quick test_source_notifies_only_its_workspace
+        ; test_case "source location required" `Quick test_source_location_required
+        ; test_case "local backstop" `Quick test_backstop_is_local
         ; test_case "a second start replaces it" `Quick test_a_second_start_replaces_the_table
         ] )
     ; ( "writers"

@@ -10,6 +10,7 @@
   server_full_health_observation
   keeper_stream_media_state
   server_provider_usage_history_projection
+  server_dashboard_schedule_evidence
   server_dashboard_runtime_declaration_projection
   server_dashboard_fusion_run_projection
   server_dashboard_runtime_request

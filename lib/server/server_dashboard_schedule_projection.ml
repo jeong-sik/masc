@@ -153,8 +153,8 @@ let schedule_dispatch_receipt_dashboard_json
          ]))
 ;;
 
-module String_set = Set.Make (String)
-module String_map = Map.Make (String)
+module Evidence = Server_dashboard_schedule_evidence
+
 module Occurrence_map = Map.Make (struct
     type t = string * string
 
@@ -162,156 +162,6 @@ module Occurrence_map = Map.Make (struct
       let cmp = String.compare ka kb in
       if cmp <> 0 then cmp else String.compare sa sb
   end)
-
-type keeper_reaction_evidence_batch =
-  ( Keeper_reaction_ledger.event_queue_reaction_evidence_outcome String_map.t
-  , Keeper_reaction_ledger.event_queue_reaction_evidence_error )
-  result
-
-type schedule_evidence_snapshot =
-  { queue_by_keeper :
-      (Keeper_event_queue_state.t,
-       Keeper_event_queue_persistence.snapshot_read_error list) result String_map.t
-  ; disposition_by_occurrence :
-      (Server_schedule_consumers.resolved_occurrence_disposition, string) result Occurrence_map.t
-  ; reaction_by_keeper : keeper_reaction_evidence_batch String_map.t
-  }
-
-let schedule_keeper_receipt_identity (wake : Schedule_domain.wake_record option) =
-  match wake with
-  | None -> None
-  | Some wake ->
-    (match wake.Schedule_domain.detail with
-     | None -> None
-     | Some detail ->
-       (match Server_schedule_consumers.dispatch_receipt_of_detail detail with
-        | Error _
-        | Ok
-            ( Server_schedule_consumers.Lane_act_handed_over _
-            | Server_schedule_consumers.Keeper_receipt_delivered _
-            | Server_schedule_consumers.Patchbay_tick_emitted _ ) -> None
-        | Ok
-            (Server_schedule_consumers.Keeper_wake_enqueued
-              { keeper_name; stimulus_id; _ }) ->
-          Some (keeper_name, stimulus_id)))
-;;
-
-let schedule_reaction_owner disposition_by_occurrence ~keeper_name ~stimulus_id =
-  match Occurrence_map.find_opt (keeper_name, stimulus_id) disposition_by_occurrence with
-  | Some
-      (Ok
-        ( Server_schedule_consumers.Pending_at (owner, _)
-        | Server_schedule_consumers.Transfer_projecting_at (owner, _, _)
-        | Server_schedule_consumers.Terminal_completed_at (owner, _, _)
-        | Server_schedule_consumers.Terminal_cancelled_at (owner, _, _, _) )) ->
-    owner
-  | None | Some (Error _ | Ok (Server_schedule_consumers.Absent_at _)) -> keeper_name
-;;
-
-let schedule_evidence_snapshot ~config wakes =
-  let requested_stimulus_ids =
-    List.fold_left
-      (fun acc wake ->
-         match schedule_keeper_receipt_identity wake with
-         | None -> acc
-         | Some (keeper_name, stimulus_id) ->
-           let existing =
-             match String_map.find_opt keeper_name acc with
-             | Some existing -> existing
-             | None -> String_set.empty
-           in
-           let requested =
-             match stimulus_id with
-             | None -> existing
-             | Some stimulus_id -> String_set.add stimulus_id existing
-           in
-           String_map.add keeper_name requested acc)
-      String_map.empty wakes
-  in
-  let queue_by_keeper = ref String_map.empty in
-  (* Resolve queue authority before ledger projection. Every callback reads
-     fresh bytes, so an owner enters the resolver cache at the same instant as
-     its observation. Pre-capturing a target outside that cache could conceal
-     a transfer-followed stale absence from the resolver's refresh rule. *)
-  let read_state ~base_path keeper_name =
-    let observed = Keeper_event_queue_persistence.observe_state_result ~base_path ~keeper_name in
-    queue_by_keeper := String_map.add keeper_name observed !queue_by_keeper;
-    Result.map_error
-      (fun errors -> String.concat "; "
-          (List.map (fun (error : Keeper_event_queue_persistence.snapshot_read_error) ->
-               error.message) errors))
-      observed
-  in
-  let occurrences =
-    String_map.fold (fun keeper_name ids acc ->
-        List.fold_left (fun acc id -> (keeper_name, id) :: acc)
-          acc (String_set.elements ids)) requested_stimulus_ids []
-  in
-  let disposition_by_occurrence =
-    Server_schedule_consumers.resolve_keeper_wake_occurrences_with
-      ~read_state ~base_path:config.Workspace_utils.base_path occurrences
-    |> List.fold_left
-         (fun acc (keeper_name, stimulus_id, result) ->
-            Occurrence_map.add (keeper_name, stimulus_id) result acc)
-         Occurrence_map.empty
-  in
-  (* Legacy receipts without an identity still get explicit queue read
-     errors, but cannot be resolved to an occurrence. *)
-  String_map.iter (fun keeper_name _ ->
-      if not (String_map.mem keeper_name !queue_by_keeper) then
-        ignore (read_state ~base_path:config.Workspace_utils.base_path keeper_name))
-    requested_stimulus_ids;
-  (* Transfers preserve the occurrence ID. Read the ledger of the durable
-     owner, including any transfers of the retained history rows. *)
-  let reaction_stimulus_ids =
-    Occurrence_map.fold
-      (fun (keeper_name, stimulus_id) _ acc ->
-         let owner = schedule_reaction_owner disposition_by_occurrence ~keeper_name ~stimulus_id in
-         String_map.update owner (fun ids ->
-           Some (String_set.add stimulus_id (Option.value ~default:String_set.empty ids))) acc)
-      disposition_by_occurrence
-      String_map.empty
-  in
-  let reaction_by_keeper =
-    String_map.fold
-      (fun keeper_name stimulus_ids acc ->
-         let batch =
-           Keeper_reaction_ledger.event_queue_reaction_evidence_batch_result
-             ~base_path:config.Workspace_utils.base_path
-             ~keeper_name
-             ~stimulus_ids:(String_set.elements stimulus_ids)
-           |> Result.map (fun pairs ->
-                List.fold_left
-                  (fun map (id, outcome) ->
-                     if String_map.mem id map
-                     then map
-                     else String_map.add id outcome map)
-                  String_map.empty
-                  pairs)
-         in
-         String_map.add keeper_name batch acc)
-      reaction_stimulus_ids
-      String_map.empty
-  in
-  { queue_by_keeper = !queue_by_keeper; disposition_by_occurrence; reaction_by_keeper }
-;;
-
-type schedule_reaction_evidence_lookup =
-  | Reaction_evidence_observed of
-      Keeper_reaction_ledger.event_queue_reaction_evidence_outcome
-  | Reaction_evidence_failed of
-      Keeper_reaction_ledger.event_queue_reaction_evidence_error
-  | Reaction_evidence_not_captured
-
-let schedule_reaction_evidence_lookup snapshot ~keeper_name ~stimulus_id =
-  match String_map.find_opt keeper_name snapshot.reaction_by_keeper with
-  | None -> Reaction_evidence_not_captured
-  | Some (Error error) -> Reaction_evidence_failed error
-  | Some (Ok evidence_by_id) ->
-    (match String_map.find_opt stimulus_id evidence_by_id with
-     | Some evidence -> Reaction_evidence_observed evidence
-     | None -> Reaction_evidence_not_captured)
-;;
 
 let schedule_queue_read_error_dashboard_json
   (error : Keeper_event_queue_persistence.snapshot_read_error)
@@ -466,24 +316,7 @@ let schedule_keeper_queue_evidence_dashboard_json
               }) ->
           let due_at = wake.Schedule_domain.due_at in
           let payload_digest = wake.Schedule_domain.payload_digest in
-          let snapshot =
-            match String_map.find_opt keeper_name evidence_snapshot.queue_by_keeper with
-            | Some (Ok state) ->
-              { Keeper_event_queue_persistence.pending = Keeper_event_queue_state.pending state
-              ; read_errors = [] }
-            | Some (Error read_errors) ->
-              { Keeper_event_queue_persistence.pending = Keeper_event_queue.empty; read_errors }
-            | None ->
-              { Keeper_event_queue_persistence.pending = Keeper_event_queue.empty
-              ; read_errors =
-                  [ { kind = Keeper_event_queue_persistence.Read_failed
-                    ; path = None
-                    ; message =
-                        "queue evidence was not captured in the request snapshot"
-                    }
-                  ]
-              }
-          in
+          let snapshot = Evidence.queue evidence_snapshot ~keeper_name in
           let pending_match =
             schedule_queue_match
               ~schedule_instance_id:wake.schedule_instance_id
@@ -562,10 +395,7 @@ let schedule_keeper_queue_evidence_dashboard_json
           in
           let disposition = match stimulus_id with
             | None -> Error "dispatch receipt has no exact stimulus identity"
-            | Some id ->
-              (match Occurrence_map.find_opt (keeper_name, id) evidence_snapshot.disposition_by_occurrence with
-               | Some result -> result
-               | None -> Error "durable occurrence was not captured in the request snapshot")
+            | Some stimulus_id -> Evidence.disposition evidence_snapshot ~keeper_name ~stimulus_id
           in
           let terminal owner source evidence ~status outcome reason =
             match source_matches source with
@@ -663,12 +493,10 @@ let schedule_keeper_reaction_evidence_dashboard_json
               ; occurrence_status = _
               ; activation_outcome = _
               }) ->
-          let keeper_name =
+          let keeper_name, reaction =
             match stimulus_id with
-            | None -> keeper_name
-            | Some stimulus_id ->
-              schedule_reaction_owner
-                evidence_snapshot.disposition_by_occurrence ~keeper_name ~stimulus_id
+            | None -> keeper_name, Evidence.Not_captured
+            | Some stimulus_id -> Evidence.reaction evidence_snapshot ~keeper_name ~stimulus_id
           in
           let status_field status =
             ( "projection_status"
@@ -769,13 +597,8 @@ let schedule_keeper_reaction_evidence_dashboard_json
                   @ reason_fields
                   @ extra_fields)
              in
-             (match
-                schedule_reaction_evidence_lookup
-                  evidence_snapshot
-                  ~keeper_name
-                  ~stimulus_id
-              with
-              | Reaction_evidence_failed
+             (match reaction with
+              | Evidence.Failed
                   Keeper_reaction_ledger.Evidence_invalid_stimulus_id ->
                 let error =
                   Keeper_reaction_ledger.Evidence_invalid_stimulus_id
@@ -789,7 +612,7 @@ let schedule_keeper_reaction_evidence_dashboard_json
                              error) )
                    :: base_fields
                    @ [ "stimulus_id", `String stimulus_id ])
-              | Reaction_evidence_failed
+              | Evidence.Failed
                   (Keeper_reaction_ledger.Evidence_read_error _ as error) ->
                 `Assoc
                   (status_field Schedule_contract_values.Reaction_read_error
@@ -800,7 +623,7 @@ let schedule_keeper_reaction_evidence_dashboard_json
                              error) )
                    :: base_fields
                    @ [ "stimulus_id", `String stimulus_id ])
-              | Reaction_evidence_not_captured ->
+              | Evidence.Not_captured ->
                 `Assoc
                   (status_field Schedule_contract_values.Reaction_read_error
                    :: ( "reason"
@@ -808,14 +631,14 @@ let schedule_keeper_reaction_evidence_dashboard_json
                           "reaction evidence was not captured in the request snapshot" )
                    :: base_fields
                    @ [ "stimulus_id", `String stimulus_id ])
-              | Reaction_evidence_observed
+              | Evidence.Observed
                   (Keeper_reaction_ledger.Evidence_complete evidence) ->
                 projection_json
                   (Schedule_occurrence_consumption.reaction_reading_to_status
                      (Schedule_occurrence_consumption.reaction_reading_of_evidence
                         evidence))
                   evidence
-              | Reaction_evidence_observed
+              | Evidence.Observed
                   (Keeper_reaction_ledger.Evidence_quarantined
                     { evidence; first_reason }) ->
                 projection_json
@@ -1251,9 +1074,7 @@ let schedule_request_rows_dashboard_json ~config ~now ~runner_status state reque
       request_rows
   in
   let evidence_snapshot =
-    schedule_evidence_snapshot
-      ~config
-      (List.map snd request_rows_with_wakes)
+    Evidence.capture ~config (List.filter_map snd request_rows_with_wakes)
   in
   List.map
     (fun (request, last_wake) ->
@@ -1633,8 +1454,7 @@ let scheduled_automation_exact_lookup_json config ~now ~schedule_id:raw_schedule
                     Float.compare b.started_at a.started_at)
           in
           let evidence_snapshot =
-            schedule_evidence_snapshot ~config
-              (List.map Option.some (wakes @ prior_wakes))
+            Evidence.capture ~config (wakes @ prior_wakes)
           in
           let request_json =
             schedule_request_dashboard_json

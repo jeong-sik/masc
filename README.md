@@ -30,8 +30,8 @@ For routine updates, leave a note for the next turn without waking the agent.
 - **Pick up where you left off.** Keepers, people and external MCP clients work
   from the same Tasks, Board discussions and published artifacts. Reopen a turn
   to see what the Keeper knew and which tools it used.
-- **Decide what deserves a turn.** Connect a tool failure, schedule or Add-on
-  output to a particular Keeper or an available member of a group.
+- **Decide what deserves a turn.** Route tool failures and Add-on events to one
+  Keeper or an idle group member. A schedule wakes its designated Keeper.
 - **Choose models per job.** Assign a CLI subscription, API or local model
   server to each Keeper. Set a fallback order or send one question to a Fusion
   panel for several independent answers and a judgement.
@@ -49,8 +49,8 @@ should be able to follow a decision back to the work behind it.
 
 ## Dashboard
 
-Run this on the host of an existing workspace. For a new workspace,
-[install MASC first](#start-here).
+[Install MASC](#start-here), then open the dashboard on the workspace host.
+If the server is stopped, run `masc start --base-path /path/to/your/workspace` first.
 
 ```sh
 masc dashboard --base-path /path/to/your/workspace
@@ -103,8 +103,10 @@ returned HTTP 409. This measures receipt and routing only. No model ran.
 
 Use an Apple Silicon Mac with macOS 15 or later, or Linux on x86_64 or ARM64.
 The [binary release](https://github.com/jeong-sik/masc/releases/latest)
-includes the dashboard. You need a model connection and a supported sandbox
-for Keeper work. See [platforms and prerequisites](docs/INSTALL.md#platforms-and-prerequisites).
+includes the dashboard, Add-on launcher and browser worker.
+[Install the Webhook Add-on](docs/guides/lane-webhooks.md#install-the-webhook-lane)
+separately to receive or send webhooks. Keepers need a model connection and
+a supported sandbox. See [platforms and prerequisites](docs/INSTALL.md#platforms-and-prerequisites).
 
 ```bash
 curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/install.sh \
@@ -244,7 +246,6 @@ The server attaches them when it starts. Pass `--no-browser-addon` to leave the
 Add-ons out: the programs are not built or installed, the workspace's
 declarations are left as they are, and no browser route works. See
 [Browser Addon setup](addons/browser/README.md).
-Release downloads do not include these programs.
 
 `./quickstart.sh` seeds a workspace under `~/masc-quickstart`, starts the
 server, and writes an MCP bearer to `.masc/config/mcp-client.env`. It starts

@@ -30,8 +30,8 @@ Keeper를 깨울 수 있습니다. 아침에 **Lanes**를 열어 신호를 따�
 
 - **이어서 일합니다.** 사람과 Keeper, 외부 MCP 클라이언트가 같은 작업과 토론, 산출물을 봅니다.
   지난 턴에 어떤 맥락을 읽고 어떤 도구를 썼는지 다시 살펴볼 수 있습니다.
-- **언제 누구를 깨울지 정합니다.** 도구 실패, 예약 시각, Add-on 출력을 특정 Keeper나
-  그룹에서 쉬고 있는 한 명에게 연결합니다.
+- **언제 누구를 깨울지 정합니다.** 도구 실패나 Add-on 이벤트를 특정 Keeper나
+  그룹에서 쉬고 있는 한 명에게 보냅니다. 예약은 지정된 Keeper만 깨웁니다.
 - **일에 따라 모델을 고릅니다.** CLI 구독, API, 로컬 모델 서버를 Keeper마다 다르게 배정하고
   대체 순서를 정합니다. Fusion으로 한 질문에 여러 모델의 답을 받아 판정할 수도 있습니다.
 - **결과를 확인합니다.** Keeper는 작업(Task)을 증거와 함께 검증에 제출합니다.
@@ -47,8 +47,8 @@ Keeper를 깨울 수 있습니다. 아침에 **Lanes**를 열어 신호를 따�
 
 ## 대시보드
 
-이미 작업 공간이 있다면 서버를 실행하는 컴퓨터에서 아래 명령을 실행하세요.
-처음이라면 [설치](#시작하기)부터 시작합니다.
+[설치](#시작하기) 후 작업 공간이 있는 컴퓨터에서 대시보드를 여세요.
+서버가 꺼져 있으면 먼저 `masc start --base-path /path/to/your/workspace`를 실행합니다.
 
 ```sh
 masc dashboard --base-path /path/to/your/workspace
@@ -99,7 +99,8 @@ Keeper에게 전달할 때 `now`는 즉시 실행을 요청하고, `at_tick`은 
 ### 설치
 
 Apple Silicon Mac(macOS 15 이상)과 Linux(x86_64·ARM64)를 지원합니다.
-[바이너리 릴리스](https://github.com/jeong-sik/masc/releases/latest)에 대시보드가 포함됩니다.
+[바이너리 릴리스](https://github.com/jeong-sik/masc/releases/latest)에 대시보드와 Add-on 실행기, 브라우저 워커가 포함됩니다.
+웹훅을 주고받으려면 [웹훅 Add-on](docs/guides/lane-webhooks.md#install-the-webhook-lane)을 따로 설치하세요.
 Keeper가 일하려면 모델 연결과 샌드박스가 필요합니다. [플랫폼과 준비물](docs/INSTALL.ko.md#플랫폼과-준비물)을 확인하세요.
 
 ```bash

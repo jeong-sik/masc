@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -20,6 +21,8 @@ class SynthesisError(ValueError):
 
 
 class SpeechProcess(subprocess.Popen):
+    stop_signal = signal.SIGKILL
+
     def __init__(self, command, speech, log, *, output=None):
         # afplay owns the same PID after exec, so its exit code cannot identify
         # the phase that failed. Only the synthesis helper can write this file.

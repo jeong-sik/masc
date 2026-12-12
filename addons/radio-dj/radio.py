@@ -319,7 +319,8 @@ class Playback:
                 self.speech.prepare(cue)
 
     def apply(self, control):
-        if self.closing or self.control in (Control.STOP, Control.INTERRUPT):
+        if self.closing or self.control in (Control.STOP, Control.INTERRUPT) or (
+                self.speech is not None and self.speech.failed):
             return
         self.control = control
         if control is not Control.SKIP and self.speech is not None:
@@ -726,7 +727,7 @@ class Radio:
             exit_code = await asyncio.to_thread(child.wait)
             playback.child = None
             control = playback.control
-            stop_signal = child.stop_signal if isinstance(child, RuntimeVoiceProcess) else signal.SIGKILL
+            stop_signal = child.stop_signal if isinstance(child, SpeechProcess) else signal.SIGKILL
             if exit_code == 0:
                 self.receipts.advance(request, skipped=False,
                                       mail_seq=segment.mail_seq if isinstance(segment, Speech) else None)

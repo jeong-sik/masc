@@ -43,20 +43,23 @@ class SpeechQueue:
             clip = tempfile.TemporaryFile()
             try:
                 with tempfile.TemporaryFile() as log:
-                    self.renderer = self.player.render(speech, log, output=clip)
+                    renderer = self.player.render(speech, log, output=clip)
+                    self.renderer = renderer
                     self.rendering = asyncio.current_task()
                     try:
-                        status = await asyncio.to_thread(self.renderer.wait)
-                        error = self.renderer.synthesis_error
+                        status = await asyncio.to_thread(renderer.wait)
                     finally:
                         self.rendering = None
                         self.renderer = None
+                    # A late stop may race with a provider failure already
+                    # observed by wait(). Only our own signal cancels an error.
+                    if status and not (self.stopped and status == -renderer.stop_signal):
+                        log.seek(0)
+                        code = renderer.synthesis_error or f"audio_exit_{status}"
+                        raise SynthesisError(code, log.read().decode("utf-8", "replace"))
                     if self.stopped:
                         clip.close()
                         return None
-                    if status:
-                        log.seek(0)
-                        raise SynthesisError(error or f"audio_exit_{status}", log.read().decode("utf-8", "replace"))
                 clip.seek(0)
                 return clip
             except BaseException:
@@ -71,8 +74,6 @@ class SpeechQueue:
             self.foreground = self.jobs.pop(speech)
             clip = await self.foreground
         except SynthesisError as failure:
-            if self.stopped:
-                return None
             with suppress(OSError):
                 self.log_path.write_text(str(failure), encoding="utf-8")
             raise

@@ -491,10 +491,12 @@ RuntimeVoiceProcess.wait = hold_result
             self.assertEqual((view["active"], view["pending_control"]), (True, "interrupt"))
             self.operator("media_message", {"request_id": "show", "message": {
                 "message_id": "late", "kind": "opinion", "text": "hello"}}, failure="show_not_live")
+            self.call("radio_control", {"request_id": "show", "command": "stop"})
         finally:
             (self.root / "resume").touch()
         failed = self.wait_for(lambda row: row["phase"] == "failed")
         self.assertEqual((failed["played"], failed["error"]), (0, "runtime_tts_provider_http_429"))
+        self.assertIn("provider_http_429", (self.root / "speech.log").read_text())
 
     def test_prefetch_preserves_the_next_intro_when_listener_answers_take_its_place(self):
         self.launch_prefetch()

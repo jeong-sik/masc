@@ -292,3 +292,19 @@ let inherit_origin known_before first_line empty_origin =
 let may_vanish current kept unreadable prior_changes_known observed_exit =
   (&&) ((&&) ((&&) (negb current) (negb kept)) (negb unreadable))
     ((||) prior_changes_known observed_exit)
+
+(** val witnessed : bool -> int option -> 'a1 list -> 'a1 list **)
+
+let witnessed restarted count backwards =
+  match count with
+  | Some n ->
+    if (&&) (negb restarted) ((<=) n (Stdlib.List.length backwards))
+    then Stdlib.List.rev (Stdlib.List.take n backwards)
+    else []
+  | None -> []
+
+(** val covered_after : int -> int option -> int **)
+
+let covered_after through = function
+| Some first -> Stdlib.Int.max through first
+| None -> through

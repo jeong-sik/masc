@@ -69,5 +69,13 @@ val read_with_journal
   -> current:Keeper_memory_os_types.fact list
   -> (t * Librarian_archive.journal, string) result
 
+(** Resolve successor chains using only the removals whose journal
+    is known to the ledger. *)
+val read_for_ledger
+  :  keepers_dir:string
+  -> keeper_id:string
+  -> current:Keeper_memory_os_types.fact list
+  -> (t * Librarian_archive.journal, string) result
+
 val absorbed_to_json : absorbed -> Yojson.Safe.t
 val dropped_to_json : dropped -> Yojson.Safe.t

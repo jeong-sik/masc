@@ -62,15 +62,21 @@ let identity t =
     memory.revision, Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ digest) t.snapshot
 ;;
 
-let finish ?journal t =
-  let matches (_, (line : Librarian_log.line)) =
-    let revision =
-      match line with Started { revision; _ } -> revision | Committed c -> c.revision
-    in
-    Laws.checked (fun (a : Digest.digest) b -> String.equal (a :> string) (b :> string))
-      revision (Librarian_log.snapshot_after line) (identity t)
+let matches snapshot (_, (line : Librarian_log.line)) =
+  let revision =
+    match line with Started { revision; _ } -> revision | Committed c -> c.revision
   in
-  let verdict = Laws.decide same matches t.watch.before (t.watch.sample ()) in
+  Laws.checked (fun (a : Digest.digest) b -> String.equal (a :> string) (b :> string))
+    revision (Librarian_log.snapshot_after line) (snapshot ())
+;;
+
+let confirms_snapshot watch file =
+  let verdict = Laws.decide same (matches (fun () -> file)) watch.before (watch.sample ()) in
+  not verdict.incomplete
+;;
+
+let finish ?journal t =
+  let verdict = Laws.decide same (matches (fun () -> identity t)) t.watch.before (t.watch.sample ()) in
   match journal with
   | None -> verdict
   | Some (scan : Librarian_archive.journal) ->

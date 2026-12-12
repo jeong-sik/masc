@@ -6,6 +6,7 @@ module By_id = Map.Make (String)
 module By_seq = Map.Make (Int)
 module Seqs = Set.Make (Int)
 module Change = Librarian_memory_change
+module Laws = Librarian_observation_laws
 
 type left =
   { fact : Types.fact
@@ -51,6 +52,8 @@ end)
 
 type live_damage = { rows : int; max_after_seq : int }
 
+type cut = { since : int; witness_count : int; digest : string }
+
 type coverage =
   { detail_rows : int
   ; unsequenced_rows : int
@@ -60,6 +63,7 @@ type coverage =
   ; conflicting_sequences : int
   ; last_seq : int
   ; folded_detail : folded option
+  ; cut : cut option
   }
 
 let combine_folded a b =
@@ -100,14 +104,21 @@ let coverage_json c =
       ~some:(fun (lo, hi) -> `List [`Float lo; `Float hi]) c.unsequenced_time in
   let live_damage = Option.fold ~none:`Null
       ~some:(fun s -> `List [`Int s.rows; `Int s.max_after_seq]) c.live_damage in
-  `List [`String "librarian.coverage.v1"; `Int c.detail_rows; `Int c.unsequenced_rows;
+  let base = `List [`String "librarian.coverage.v1"; `Int c.detail_rows; `Int c.unsequenced_rows;
          unsequenced_time; `Int c.unreadable_rows; live_damage; `Int c.conflicting_sequences; `Int c.last_seq;
-         Option.fold ~none:`Null ~some:folded_json c.folded_detail]
+         Option.fold ~none:`Null ~some:folded_json c.folded_detail] in
+  match c.cut with
+  | None -> base
+  | Some { since; witness_count = rows; digest } ->
+    `List [`String "librarian.coverage.v2"; `Int since; `Int rows; `String digest; base]
 
 type retained =
   { opaque : Opaque_rows.t
   ; conflicts : Change.t list
   ; counts_match : bool
+  ; since : int option
+  ; detached : bool
+  ; witnessed : left list
   }
 
 type history =
@@ -161,15 +172,7 @@ type cold_row =
   | Opaque of damage
   | Invalid
 
-let cold_row raw =
-  match Yojson.Safe.from_string raw with
-  | exception Yojson.Json_error _ -> Invalid
-  | `List (`String "librarian.folded.v1" :: _) as json ->
-    (match folded_of_json json with Some f -> Folded f | None -> Invalid)
-  | `List (`String ("librarian.id_counts.v1" | "librarian.id_count.v1") :: _) as json ->
-    (match Memory_id_clset.row_of_json json with
-     | Some (Header counts | Id_row counts) -> Id_counts counts
-     | None -> Invalid)
+let decode_coverage cut = function
   | `List [`String "librarian.coverage.v1"; `Int detail_rows; `Int unsequenced_rows;
            time; `Int unreadable_rows; damage; `Int conflicting_sequences; `Int last_seq; folded]
     when detail_rows >= 0 && detail_rows <= max_detailed_rows && unsequenced_rows >= 0
@@ -182,9 +185,23 @@ let cold_row raw =
             && Option.fold ~none:true ~some:(fun s -> s.rows <= unreadable_rows) live_damage
             && Option.fold ~none:true ~some:(fun f -> f.through_seq <= last_seq
                  && detail_rows <= last_seq - f.through_seq) folded_detail ->
-       Coverage { detail_rows; unsequenced_rows; unsequenced_time; unreadable_rows; live_damage;
+       Coverage { cut; detail_rows; unsequenced_rows; unsequenced_time; unreadable_rows; live_damage;
                   conflicting_sequences; last_seq; folded_detail }
      | _ -> Invalid)
+  | _ -> Invalid
+
+let cold_row raw =
+  match Yojson.Safe.from_string raw with
+  | exception Yojson.Json_error _ -> Invalid
+  | `List [`String "librarian.coverage.v2"; `Int since; `Int rows; `String digest; base]
+    when since >= 0 && rows >= 0 -> decode_coverage (Some { since; witness_count = rows; digest }) base
+  | `List (`String "librarian.coverage.v1" :: _) as base -> decode_coverage None base
+  | `List (`String "librarian.folded.v1" :: _) as json ->
+    (match folded_of_json json with Some f -> Folded f | None -> Invalid)
+  | `List (`String ("librarian.id_counts.v1" | "librarian.id_count.v1") :: _) as json ->
+    (match Memory_id_clset.row_of_json json with
+     | Some (Header counts | Id_row counts) -> Id_counts counts
+     | None -> Invalid)
   | `List [`String "librarian.unreadable.v1"; `String origin; `Int offset;
            `Int after_seq; `String bytes] as marker
     when offset >= 0 && after_seq >= 0 ->
@@ -260,12 +277,24 @@ let id_counts_through (history : history) old =
 
 let memory_id_counts (history : history) =
   let counts = id_counts_through history history.changes in
-  if history.unreadable = 0 && history.retained.counts_match then counts
+  if history.unreadable = 0 && history.retained.counts_match && not history.retained.detached
+  then counts
   else Memory_id_clset.mark_lower_bound counts
 ;;
 
 let through_seq = Option.fold ~none:0 ~some:(fun f -> f.through_seq)
 let sequence (c : Change.t) = c.seq
+
+(* [left_of_history] emits surviving older removals first, then
+   the last new removal of each still absent fact. Binding the count
+   to these rows also catches a moved boundary or a reordered sidecar. *)
+let witness_digest since rows =
+  let hash json = Agent_core_sha256.(digest_string (Yojson.Safe.to_string json) |> to_hex) in
+  List.fold_left (fun prior row -> hash (`List [`String prior; left_to_json row]))
+    (hash (`Int since)) rows
+;;
+
+let frontier history folded = Laws.covered_after (through_seq folded) history.retained.since
 
 let compact_details (history : history) =
   let excess = max 0 (List.length history.changes - max_detailed_rows) in
@@ -287,17 +316,25 @@ let compact_details (history : history) =
   in
   let retained = history.retained in
   let damage =
-    Option.fold ~none:false ~some:(fun c -> c.Memory_id_clset.lower_bound) id_counts
-    || not (Opaque_rows.is_empty retained.opaque && List.is_empty retained.conflicts)
+    not (Opaque_rows.is_empty retained.opaque && List.is_empty retained.conflicts)
   in
-  if not (Librarian_observation_laws.may_fold sequence (through_seq history.folded)
-            (through_seq folded) old retained.counts_match damage)
+  if retained.detached then Error "checkpoint would overwrite a different Memory journal"
+  else if not (Laws.may_fold sequence (frontier history history.folded)
+            (frontier history folded) old retained.counts_match damage)
   then Error "checkpoint would hide a gap in Memory history"
   else if excess = 0 then Ok history
   else
     let changes = List.drop excess history.changes in
     let unsequenced = (left_of_history { history with changes = old } ~current:[]).left in
-    Ok { history with unsequenced; changes; folded; id_counts }
+    let witnessed =
+      match retained.since with
+      | None -> []
+      | Some _ ->
+        (left_of_history { history with unsequenced = retained.witnessed; changes = old }
+           ~current:[]).left
+    in
+    Ok { history with unsequenced; changes; folded; id_counts;
+                      retained = { retained with witnessed } }
 ;;
 
 let coverage_of_history (history : history) =
@@ -316,7 +353,11 @@ let coverage_of_history (history : history) =
         | None -> { rows = 1; max_after_seq = damage.after_seq }
         | Some prior -> { rows = prior.rows + 1; max_after_seq = max prior.max_after_seq damage.after_seq }))
       history.retained.opaque None in
-  { detail_rows = List.length history.changes; unsequenced_rows = List.length history.unsequenced;
+  let cut = Option.map (fun since ->
+    let rows = history.retained.witnessed in
+    { since; witness_count = List.length rows; digest = witness_digest since rows })
+    history.retained.since in
+  { cut; detail_rows = List.length history.changes; unsequenced_rows = List.length history.unsequenced;
     unsequenced_time; unreadable_rows = Opaque_rows.cardinal history.retained.opaque; live_damage;
     conflicting_sequences = Seqs.cardinal conflict_seqs; last_seq; folded_detail = history.folded }
 
@@ -406,12 +447,16 @@ let scan_unlocked path =
      therefore sees either copy of every committed sequence, including when
      another process is between the two atomic renames. *)
   let origin_known = ref true in
+  let started = ref false in
+  let broken_origin = ref false in
+  let checkpoint_first = ref false in
   let* live, live_opaque, live_lines, _, last =
     Log_store.fold_with_raw path ~init:([], Opaque_rows.empty, 0, 0, None)
       ~f:(fun (changes, opaque, count, after_seq, _) row raw ->
         let past = row.Log_store.at + String.length raw + 1 in
         match row.Log_store.line with
         | Ok (Log.Started { at; turn_log; revision; snapshot; _ } as line) ->
+          if count = 0 then started := true else broken_origin := true;
           let empty = Librarian_envelope.empty ~at ~turn_log in
           let fresh = revision = empty.revision && snapshot = Librarian_envelope.digest empty in
           origin_known :=
@@ -420,9 +465,9 @@ let scan_unlocked path =
         | Ok (Committed commit as line) ->
           (if count = 0 then
              match commit.cause with
-             | Checkpoint _ -> ()
+             | Checkpoint _ -> checkpoint_first := true
              | Direct _ | Read _ | Make_room _ | Skip _ | Adopt _ | Molt_and_synthesize _ ->
-               origin_known := false);
+               origin_known := false; broken_origin := true);
           Change.of_commit ~line_at:row.at commit :: changes, opaque, count + 1, commit.seq,
           Some (past, line)
         | Error _ ->
@@ -504,6 +549,22 @@ let scan_unlocked path =
       && coverage.conflicting_sequences = conflicts
       && coverage.detail_rows = By_seq.cardinal versions - conflicts
   in
+  let cut = Option.bind !footer (fun (coverage, _) -> coverage.cut) in
+  (* After a Started, cold sequences can only be copies published
+     before the live rename. Never fill a hole or mask a new commit
+     using the sequence numbers of a different incarnation. *)
+  let copies =
+    if not !started then true
+    else
+      let unmatched =
+        List.fold_left (fun cold (row : Change.t) ->
+          match By_seq.find_opt row.seq cold with
+          | Some [copy] when Change.same_event row copy -> By_seq.remove row.seq cold
+          | Some _ | None -> cold) versions live
+      in
+      By_seq.is_empty unmatched
+      && (Option.is_none folded || not (By_seq.is_empty versions))
+  in
   let opaque = Opaque_rows.union live_opaque opaque in
   let versions = List.fold_left add_change versions live in
   let changes, conflicts, unreadable = By_seq.fold (fun _ copies (changes, conflicts, n) ->
@@ -521,22 +582,71 @@ let scan_unlocked path =
   List.iter (fun (c : Change.t) ->
     List.iter (fun (fact, removal) -> Hashtbl.replace known (Types.memory_id fact, removal, c.at) ())
       c.removed) changes;
-  let unsequenced = List.rev old |> List.filter (fun (e : left) ->
-    not (Hashtbl.mem known (Types.memory_id e.fact, e.removal, e.at))) in
-  let retained = { opaque; conflicts; counts_match } in
+  let not_copied (e : left) =
+    not (Hashtbl.mem known (Types.memory_id e.fact, e.removal, e.at))
+  in
+  let unsequenced = List.rev old |> List.filter not_copied in
+  let exact_prefix =
+    match id_counts with
+    | Some counts -> Memory_id_clset.has_exact_coverage counts ~through_seq:(through_seq folded)
+    | None -> Option.is_none folded && List.is_empty unsequenced
+  in
+  let since =
+    match cut, changes with
+    | _, _ when !started ->
+      if !origin_known && exact_prefix && Option.is_none cut && copies then None else Some 0
+    | Some cut, _ -> Some cut.since
+    | None, _ when !checkpoint_first && Option.is_none !footer && Option.is_none folded
+                   && (match changes with first :: _ -> first.seq = 1 | [] -> false) ->
+      (* The first checkpoint can follow an import directly. A missing
+         archive can no longer tell that origin from an empty start. *)
+      Some 0
+    | None, first :: _ when !checkpoint_first && Option.is_none folded && first.seq > 1 ->
+      (* Older checkpoints may have only the unsequenced removal
+         sidecar. Its missing prefix must not hide later withdrawals. *)
+      Some (first.seq - 1)
+    | None, _ -> if !origin_known && exact_prefix then None else Some 0
+  in
+  let witnessed, counts_match =
+    match cut with
+    | None -> [], counts_match
+    | Some { since; witness_count = rows; digest } ->
+      let stated = Laws.witnessed false (Some rows) old in
+      let valid = List.length stated = rows && String.equal digest (witness_digest since stated) in
+      List.filter not_copied stated, counts_match && valid
+  in
+  let retained = { opaque; conflicts; counts_match; since; witnessed; detached = false } in
   let history = { unsequenced; changes; unreadable; live_lines; folded; id_counts; retained } in
   (* A new Started row may name an imported snapshot or the last file
-     that survived log loss. A subsequent checkpoint replaces this row,
-     so retain the cut in the counters even before the first fold. *)
+     that survived log loss. A subsequent checkpoint replaces this row.
+     Carry the cut independently of the lower-bound counter header. *)
   let history =
-    if !origin_known then history
-    else { history with id_counts = Some (Memory_id_clset.mark_lower_bound
-                                           (id_counts_through history [])) }
+    match since with
+    | None -> history
+    | Some _ -> { history with id_counts = Some (Memory_id_clset.mark_lower_bound
+                                                 (id_counts_through history [])) }
   in
-  Ok (history, last)
+  (* A process may have stopped between publishing a fold and
+     replacing live. Replay the original rows to verify every folded
+     removal, even past the 2,000-row detail limit. Incompatible
+     archives remain intact. The live journal still speaks for new
+     exits but cannot certify the missing prefix. *)
+  let current, detached =
+    if not !started || !broken_origin then None, !broken_origin
+    else
+      let rows = List.rev live in
+      let boundary = through_seq folded in
+      let prefix = List.take_while (fun (c : Change.t) -> c.seq <= boundary) rows in
+      let implied = (left_of_history { history with unsequenced = []; changes = prefix } ~current:[]).left in
+      let prior = if Option.is_some since then witnessed else unsequenced in
+      let matched = Laws.covers sequence 0 boundary prefix && prior = implied in
+      Some (rows, Opaque_rows.cardinal live_opaque), not (copies && matched)
+  in
+  let retained = { retained with detached } in
+  Ok ({ history with retained }, last, current)
 ;;
 
-let history_unlocked path = Result.map fst (scan_unlocked path)
+let history_unlocked path = Result.map (fun (history, _, _) -> history) (scan_unlocked path)
 
 let history path = with_path_lock ~log_path:path (fun () -> history_unlocked path)
 
@@ -544,24 +654,32 @@ let read path ~current =
   Result.map (fun history -> left_of_history history ~current) (history path)
 ;;
 
-let read_with_journal path ~current =
+let read_projection ~ledger path ~current =
   let open Result.Syntax in
-  let* history, live = with_path_lock ~log_path:path (fun () -> scan_unlocked path) in
+  let* history, live, current_rows = with_path_lock ~log_path:path (fun () -> scan_unlocked path) in
   let last_seq =
     match live with
     | None | Some (_, Log.Started _) -> 0
     | Some (_, Committed c) -> c.seq
   in
-  let prefix_known =
-    match history.id_counts with
-    | Some counts -> Memory_id_clset.has_exact_coverage counts ~through_seq:(through_seq history.folded)
-    | None -> Option.is_none history.folded && List.is_empty history.unsequenced
-  in
   let suffix_covered =
     history.retained.counts_match
-    && Librarian_observation_laws.covers sequence (through_seq history.folded) last_seq
-         history.changes
+    && Laws.covers sequence (frontier history history.folded) last_seq history.changes
   in
-  Ok (left_of_history history ~current,
-      { live; suffix_covered; continuous = prefix_known && suffix_covered })
+  let continuous = not history.retained.detached
+                   && Option.is_none history.retained.since && suffix_covered in
+  let projection, suffix_covered =
+    match ledger, current_rows with
+    | true, Some (rows, unreadable) ->
+      { history with unsequenced = []; changes = rows; unreadable },
+      Laws.covers sequence 0 last_seq rows
+    | true, None when not continuous ->
+      { history with unsequenced = history.retained.witnessed },
+      suffix_covered && not history.retained.detached
+    | true, None | false, _ -> history, suffix_covered
+  in
+  Ok (left_of_history projection ~current, { live; suffix_covered; continuous })
 ;;
+
+let read_with_journal = read_projection ~ledger:false
+let read_for_ledger = read_projection ~ledger:true

@@ -39,6 +39,11 @@ type damage =
 
 type live_damage = { rows : int; max_after_seq : int }
 
+type cut = { since : int; witness_count : int; digest : string }
+(** Sequences through [since] are unknown. The final [witness_count]
+    folded removals are from the surviving suffix. The digest binds
+    this boundary to the ordered removals. *)
+
 type coverage =
   { detail_rows : int
   ; unsequenced_rows : int
@@ -48,6 +53,7 @@ type coverage =
   ; conflicting_sequences : int
   ; last_seq : int
   ; folded_detail : folded option
+  ; cut : cut option
   }
 (** Counts for one published archive. Its [detail_rows] immediately precede
     this footer. [unsequenced_time] bounds the retained rows with no revision. *)
@@ -89,7 +95,9 @@ val memory_id_counts : history -> Memory_id_clset.t
 val left_of_history : history -> current:fact list -> t
 
 (** Refuses a checkpoint before either file is replaced when folding a
-    gap or publishing new counts would erase the last evidence of loss. *)
+    gap or publishing new counts would erase the last evidence of loss.
+    A new Started cannot overwrite another journal's detailed archive.
+    The caller keeps both until recovery. *)
 val write_history : archive_path:string -> history -> (unit, string) result
 
 (** [current] is the Memory the snapshot holds now. Reads the live commit log
@@ -113,6 +121,14 @@ type journal =
 (** The evidence comes from the same scan as the removed facts.
     Reopening the journal afterwards could hide a file replacement. *)
 val read_with_journal
+  :  string
+  -> current:fact list
+  -> (t * journal, Private_jsonl_scan.error) result
+
+(** As [read_with_journal], but only expose inherited removals when
+    the entire prefix is known or their fold witnessed them after
+    the most recent cut. Apply this filter before successor walks. *)
+val read_for_ledger
   :  string
   -> current:fact list
   -> (t * journal, Private_jsonl_scan.error) result

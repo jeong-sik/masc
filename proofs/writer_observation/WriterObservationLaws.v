@@ -554,3 +554,46 @@ Theorem loss_and_later_retraction events :
   may_vanish false false false known false = false /\
   may_vanish false false false known true = true.
 Proof. cbn. rewrite lost_origin_stays_unknown. split; reflexivity. Qed.
+
+(** A compacted sidecar has older inherited removals followed by
+    removals witnessed in this journal. The scanner accumulates rows
+    newest first. Losing the boundary never authorizes an older exit. *)
+Definition witnessed {A} (restarted : bool) (count : option nat)
+    (backwards : list A) :=
+  match count with
+  | Some n =>
+    if negb restarted && Nat.leb n (length backwards)
+    then rev (firstn n backwards)
+    else []
+  | None => []
+  end.
+
+Theorem discard_old_exits {A} (prior recent : list A) :
+  witnessed false (Some (length recent)) (rev (prior ++ recent)) = recent.
+Proof.
+  unfold witnessed. rewrite rev_app_distr, length_app, !length_rev.
+  assert (B : Nat.leb (length recent) (length recent + length prior) = true)
+    by (apply Nat.leb_le; lia).
+  rewrite B. cbn. rewrite <- (length_rev recent) at 1.
+  now rewrite firstn_app, Nat.sub_diag, firstn_all, app_nil_r, rev_involutive.
+Qed.
+
+Theorem restart_forgets_removals {A} count (rows : list A) :
+  witnessed true count rows = [] /\ witnessed false None rows = [].
+Proof. destruct count; split; reflexivity. Qed.
+
+Theorem short_sidecar_withholds_exits {A} n (rows : list A) :
+  length rows < n -> witnessed false (Some n) rows = [].
+Proof. intro H. apply Nat.leb_gt in H. unfold witnessed. now rewrite H. Qed.
+
+Definition covered_after (through : nat) (cut : option nat) :=
+  match cut with None => through | Some first => Nat.max through first end.
+
+Theorem surviving_sequence {A} (number : A -> nat) through cut last (rows : list A) :
+  covers number (covered_after through (Some cut)) last rows = true ->
+  cut <= last /\ through <= last /\
+  map number rows = seq (Nat.max through cut + 1) (last - Nat.max through cut).
+Proof.
+  unfold covered_after. rewrite whole_suffix. intros [M H].
+  split; [lia|]. split; [lia|]. rewrite M. f_equal; lia.
+Qed.

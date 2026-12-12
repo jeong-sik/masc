@@ -142,11 +142,20 @@ let departures ~complete (left : Keeper_memory_left.t) =
           | Molted _ -> None
           | Dropped _ | Retracted _ | Support_lost _ ->
             Some (claim_sha256 row.left.fact.claim)) left.dropped in
+      let ended =
+        List.fold_left (fun ids (row : Keeper_memory_left.dropped) ->
+          match row.why with
+          | Molted _ -> ids
+          | Dropped _ | Retracted _ | Support_lost _ ->
+            String_set.add (Keeper_memory_os_types.memory_id row.left.fact) ids)
+          String_set.empty left.dropped in
       let absorbed =
         List.filter_map (fun (row : Keeper_memory_left.absorbed) ->
           match row.how, row.into_current with
           | Superseded, _ | (Merged | Revised), true -> Some (claim_sha256 row.left.fact.claim)
-          | (Merged | Revised), false -> None) left.absorbed in
+          | (Merged | Revised), false ->
+            if String_set.mem row.into ended then Some (claim_sha256 row.left.fact.claim)
+            else None) left.absorbed in
       Since_start (List.sort_uniq String.compare (exited @ absorbed))
   in
   Available { molted; absorbed; extent }
@@ -155,8 +164,13 @@ let departures ~complete (left : Keeper_memory_left.t) =
 let read_ordinary ~base_path ~keepers_dir ~keeper_id ~had_journal =
   let watch = Keeper_memory_observation.watch ~base_path ~keeper_id in
   let read current file ordinary =
-    match Keeper_memory_left.read_with_journal ~keepers_dir ~keeper_id ~current with
-    | Error detail -> ordinary, Unavailable detail
+    match Keeper_memory_left.read_for_ledger ~keepers_dir ~keeper_id ~current with
+    | Error detail ->
+      let current =
+        if Keeper_memory_observation.confirms_snapshot watch file then ordinary
+        else Unavailable "The Memory writer could not confirm the snapshot."
+      in
+      current, Unavailable detail
     | Ok (_, journal) when not (Keeper_memory_observation.confirms watch journal) ->
       let detail = "The Memory writer could not confirm the scanned journal." in
       Unavailable detail, Unavailable detail

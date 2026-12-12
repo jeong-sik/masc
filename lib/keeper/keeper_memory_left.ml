@@ -60,11 +60,11 @@ let rec walk ~current ~named ~passed id =
     | Some next -> walk ~current ~named ~passed:(StringSet.add id passed) next)
 ;;
 
-let read_with_journal ~keepers_dir ~keeper_id ~current =
+let read_using lookup ~keepers_dir ~keeper_id ~current =
   let path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
-  match Librarian_archive.read_with_journal path ~current with
+  match lookup path ~current with
   | Error error -> Error (Private_jsonl_scan.error_to_string error)
-  | Ok ({ left; unreadable }, journal) ->
+  | Ok ({ Librarian_archive.left; unreadable }, journal) ->
     let sorted =
       List.filter_map (fun (entry : Librarian_archive.left) ->
         if Types.is_ordinary entry.fact then Some (entry, sort_removal entry.removal) else None) left
@@ -103,6 +103,9 @@ let read_with_journal ~keepers_dir ~keeper_id ~current =
     in
     Ok ({ absorbed; dropped; unreadable }, journal)
 ;;
+
+let read_with_journal = read_using Librarian_archive.read_with_journal
+let read_for_ledger = read_using Librarian_archive.read_for_ledger
 
 let read ~keepers_dir ~keeper_id ~current =
   Result.map fst (read_with_journal ~keepers_dir ~keeper_id ~current)

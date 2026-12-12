@@ -179,7 +179,6 @@ interface PackageCatalogPayload {
 const WHOLE_RACK_KEY = ''
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
-const declaredRunKey = (epoch: number, sourcePath: string): string => `${epoch}:${sourcePath}`
 
 interface CreateDeclarationDraft {
   readonly id: string
@@ -497,9 +496,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
           ?? modules.find((module) => module.live)
           ?? modules[0]
           ?? null)
-  const selectedDeclaredRun = selectedModule === null || selectedModule.sourcePath === null
-    ? null
-    : declaredRuns.get(declaredRunKey(epoch, selectedModule.sourcePath)) ?? null
+  // A late read made in file-editing mode must not populate a settings link.
+  const declarationKey = selectedModule?.sourcePath
+    ? JSON.stringify([epoch, selectedModule.id, selectedModule.sourcePath, settingsLink]) : null
+  const selectedDeclaredRun = declarationKey === null ? null : declaredRuns.get(declarationKey) ?? null
   const selectedInstance = showPast
     ? past.find((i) => i.instance_id === selectedId)
       ?? past.find((i) => i.instance_id === addressedInstanceId)
@@ -1053,7 +1053,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const settingsFirst = settingsLink && selectedModule === linkedModule
   const declarationCard = selectedModule !== null && rack !== null && selectedModule.sourcePath !== null && selectedModule.enabled !== null && canAdminAddons && html`
     <${AddonDeclarationCard}
-      key=${JSON.stringify([epoch, selectedModule.id, selectedModule.sourcePath])}
+      key=${declarationKey}
       sourcePath=${selectedModule.sourcePath}
       settingsId=${settingsLink ? selectedModule.installationId ?? undefined : undefined}
       enabled=${selectedModule.enabled}
@@ -1064,9 +1064,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
         known: knownRunIds,
         moveOf: (targetRun: string, fileRun: string | null) => runMoveOf(selectedModule, targetRun, rack, fileRun),
         onRead: (run: string | null) => {
-          if (selectedModule.sourcePath === null) return
-          const key = declaredRunKey(epoch, selectedModule.sourcePath)
-          setDeclaredRuns((held) => (held.has(key) && held.get(key) === run ? held : new Map(held).set(key, run)))
+          if (declarationKey === null) return
+          setDeclaredRuns((held) => (held.get(declarationKey) === run ? held : new Map(held).set(declarationKey, run)))
         },
         subscribers: subscribedKeepers((subscriptions ?? []).filter((link) => link.moduleId === selectedModule.id && !link.runUnknown)),
       }}

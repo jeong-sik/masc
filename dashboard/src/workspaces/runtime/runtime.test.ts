@@ -2363,6 +2363,7 @@ describe('workspaces/runtime', () => {
       text: initialText,
       applied: initialText,
       installationId: 'quiz' as string | undefined,
+      readHold: null as Promise<void> | null,
       /** A save waits for this before it is answered. */
       hold: null as Promise<void> | null,
       /** The list answers 500 while this is set. */
@@ -2407,6 +2408,7 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/lane-addons/declaration')) {
         if (init?.method !== 'POST') {
           reads.push(url)
+          if (server.readHold) await server.readHold
           if (server.readFails) return jsonResponse({ error: 'declaration file is unreadable' }, 500)
           return jsonResponse(url.includes('other.toml') ? documentOf(otherPath, otherText) : documentOf(quizPath, server.text))
         }
@@ -2506,6 +2508,47 @@ describe('workspaces/runtime', () => {
       await vi.waitFor(() => expect(container.textContent).toContain('모듈 목록을 갱신하지 못해'))
       expect(container.textContent).not.toContain('설정은 관리자만')
       expect(container.querySelector('[data-testid="addon-declaration"]')).toBeNull()
+    } finally { restore() }
+  })
+
+  it('keeps a late file read out of a settings link to the same module', async () => {
+    const restore = keepRoute()
+    let release = () => {}
+    try {
+      const { card, button, server, reads } = await mountDeclarationCard(declarationOn)
+      await vi.waitFor(() => expect(card().textContent).toContain('quiz'))
+      server.readHold = new Promise<void>(resolve => { release = resolve })
+      await act(() => button('열기').click())
+      await vi.waitFor(() => expect(reads).toHaveLength(2))
+      server.installationId = 'replacement'
+      server.text = 'id = "replacement"\n'
+      resetRouterForTests('/lanes/addons/quiz?view=settings')
+      render(html`<${RuntimeWorkspace} subroute="addons" entityId="quiz" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await act(async () => { release() })
+      await vi.waitFor(() => expect(card().querySelector('[role="alert"]')?.textContent).toContain('설치'))
+      expect(card().querySelector('textarea')).toBeNull()
+      expect(card().textContent).not.toContain('replacement')
+    } finally {
+      release()
+      restore()
+    }
+  })
+
+  it.each(['renamed', undefined])('ends a settings edit when a saved file can no longer be attributed to this installation (%s)', async (id) => {
+    const restore = keepRoute()
+    try {
+      const { card, button, server, saves } = await mountDeclarationCard(declarationOn, false, { settings: true })
+      if (id === undefined) server.installationId = undefined
+      await act(() => button('열기').click())
+      await vi.waitFor(() => expect(card().querySelector('textarea')).not.toBeNull())
+      const field = card().querySelector('textarea')!
+      field.value = 'id = "renamed"\n'
+      fireEvent.input(field)
+      server.installationId = id
+      await act(() => button('저장').click())
+      await vi.waitFor(() => expect(saves).toHaveLength(1))
+      await vi.waitFor(() => expect(card().querySelector('textarea')).toBeNull())
+      expect(card().textContent).toContain('저장했어요')
     } finally { restore() }
   })
 

@@ -167,6 +167,13 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const targetRun = runTarget.trim()
   const move = targetRun === '' || targetRun === runNow ? null : props.run.moveOf(targetRun, declaredRun)
 
+  // A legacy server has no parsed ID. Only the revision named by the list
+  // can then be attributed to the installation behind a settings link.
+  const matchesSettings = (file: DeclarationDocument) => props.settingsId === undefined
+    || (file.sourcePath === props.sourcePath && (file.installationId === undefined
+      ? file.sourceRevision === props.listedRevision
+      : file.installationId === props.settingsId))
+
   const fetchDocument = async (quiet = false): Promise<DeclarationDocument | null> => {
     const startEpoch = currentSessionEpoch()
     const res = await apiGet<DeclarationDocument>(`${DECLARATION_PATH}?source_path=${encodeURIComponent(props.sourcePath)}`, {
@@ -175,10 +182,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     if (!isEpochCurrent(startEpoch)) return null
     if (res.ok) {
       const file = res.value
-      // Before the loader exposed the parsed ID, only the very revision
-      // identified in the list could be attributed to this installation.
-      if (props.settingsId !== undefined && (file.sourcePath !== props.sourcePath
-        || (file.installationId === undefined ? file.sourceRevision !== props.listedRevision : file.installationId !== props.settingsId))) {
+      if (!matchesSettings(file)) {
         setNotice(wrongInstallation)
         return null
       }
@@ -234,13 +238,13 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       setNotice({ tone: 'err', text: `선언 저장 실패: ${res.error.message}${changedElsewhere}` })
       return false
     }
-    const saved = res.value.document
-    const renamed = props.settingsId !== undefined && saved.installationId !== undefined && saved.installationId !== props.settingsId
-    if (renamed) setOpen(false)
-    setRead(renamed ? null : saved)
-    setDraft(renamed ? '' : saved.sourceText)
-    see(renamed ? null : saved)
-    setNotice({ tone: 'ok', text: savedText(res.value) })
+    const saved = matchesSettings(res.value.document) ? res.value.document : null
+    if (saved === null) setOpen(false)
+    setRead(saved)
+    setDraft(saved?.sourceText ?? '')
+    see(saved)
+    const next = saved === null ? ' 목록에서 설치를 다시 확인하세요.' : ''
+    setNotice({ tone: 'ok', text: savedText(res.value) + next })
     pushShellToast(`${res.value.document.fileName} ${res.value.state === 'unchanged' ? '변경 없음' : '저장'}`, 'success')
     props.onSaved(!drawn.current)
     return true

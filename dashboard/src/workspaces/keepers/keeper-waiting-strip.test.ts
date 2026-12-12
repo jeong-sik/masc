@@ -118,6 +118,39 @@ describe('KeeperWaitingStrip', () => {
     return host
   }
 
+  it('separates unread records from actual waits and keeps each failure available on expansion', () => {
+    const root = mount([
+      row('read_error', 'owner', 'owner lookup failed', null),
+      row('read_error', 'approval', 'approval lookup failed', null),
+      row('event_queue_pending', 'message', '신규 업무', 2),
+    ])
+    const preview = root.querySelector('summary')!
+    expect(preview.textContent).toContain('조회 오류 2건')
+    expect(preview.textContent).toContain('대기 1건')
+    expect(preview.textContent).toContain('신규 업무')
+    expect(preview.textContent).not.toContain('lookup failed')
+    root.querySelector('details')!.open = true
+    const list = root.querySelector('[role=region]')!
+    expect(list.textContent).toContain('owner lookup failed')
+    expect(list.textContent).toContain('approval lookup failed')
+  })
+
+  it('keeps unavailable observations out of the queue and exposes the explanation on demand', () => {
+    const root = mount([row('observation_unavailable', 'operator_pending_confirm_observer', '초기화 중', null)])
+    const preview = root.querySelector('summary')!
+    expect(preview.textContent).toContain('관측 불가')
+    expect(preview.textContent).not.toMatch(/대기 [01]건/)
+    expect(preview.textContent).not.toContain('초기화 중')
+    expect(root.querySelector('[role=region]')!.textContent).toContain('초기화 중')
+  })
+
+  it('does not infer a backlog of zero from an unread inventory', () => {
+    const root = mount([row('read_error', 'owner', 'owner lookup failed', null)])
+    const preview = root.querySelector('summary')!
+    expect(preview.textContent).toContain('조회 오류 1건')
+    expect(preview.textContent).not.toMatch(/대기 [01]건/)
+  })
+
   it('shows the reason of every row in a group of two', () => {
     const root = mount([
       row('event_queue_pending', 'completion_authority_rejected', '완료 거절됨', 1, { detail_lines: ['거절 이유: 시험 없음'] }),
@@ -133,6 +166,8 @@ describe('KeeperWaitingStrip', () => {
       row('schedule_waiting', 'keeper_wake', '예약 실행 · weekly', null, { due_at: 20_000 }),
     ])
     expect(root.querySelector('.kp-waiting-age')).toBeNull()
+    expect(root.querySelector('summary')?.textContent).toContain('예약 1건')
+    expect(root.querySelector('summary')?.textContent).not.toContain('대기 1건')
   })
 
   it('makes the scrolling list a named region the keyboard can focus', () => {

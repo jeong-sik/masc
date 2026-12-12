@@ -144,6 +144,24 @@ function decodeWaitingHead(raw: unknown): KeeperWaitingHead | null {
   return { source, what, next_action: nextAction, due_at: unixToIso(raw.due_at) }
 }
 
+function waitingDiagnostics(
+  sources: unknown, count: number, holding: number,
+): KeeperWaitingSummary['diagnostics'] {
+  if (sources === undefined) return undefined
+  if (!isRecord(sources)) return null
+  let sum = 0
+  for (const value of Object.values(sources)) {
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) return null
+    sum += value
+  }
+  const errors = Number(sources.read_error ?? 0)
+  const unavailable = Number(sources.observation_unavailable ?? 0)
+  // The schedule source also includes due and running jobs.
+  if (sum !== count || errors + unavailable > holding
+    || count - holding > Number(sources.schedule_waiting ?? 0)) return null
+  return { read_error: errors, observation_unavailable: unavailable }
+}
+
 /** Server `keeper_turns_json`. `null` for a Keeper the read did not cover or
  *  a body this dashboard cannot read. */
 export function decodeWaitingSummary(raw: unknown): KeeperWaitingSummary | null {
@@ -156,6 +174,7 @@ export function decodeWaitingSummary(raw: unknown): KeeperWaitingSummary | null 
     typeof stateHoldingCount !== 'number' || !Number.isInteger(stateHoldingCount)
     || stateHoldingCount < 0 || stateHoldingCount > count
   )) return null
+  const diagnostics = waitingDiagnostics(raw.sources, count, stateHoldingCount ?? count)
   const heads: KeeperWaitingHead[] = []
   for (const entry of raw.waiting_heads) {
     const head = decodeWaitingHead(entry)
@@ -166,10 +185,33 @@ export function decodeWaitingSummary(raw: unknown): KeeperWaitingSummary | null 
     state,
     count,
     ...(stateHoldingCount === undefined ? {} : { state_holding_count: stateHoldingCount }),
+    ...(diagnostics === undefined ? {} : { diagnostics }),
     primary_reason: heads[0]?.what ?? null,
     due_at: unixToIso(raw.due_at),
     heads,
   }
+}
+
+// Only the server knows how many rows are future reservations. Older
+// responses carry no such split, and heads are examples, not individual rows.
+export function waitingCounts(summary: KeeperWaitingSummary): string | null {
+  const holding = summary.state_holding_count ?? (summary.state === 'idle' ? 0 : summary.count)
+  const scheduled = summary.state_holding_count === undefined ? 0 : summary.count - holding
+  const errors = summary.diagnostics?.read_error ?? 0
+  const unavailable = summary.diagnostics?.observation_unavailable ?? 0
+  const pending = holding - errors - unavailable
+  const unread = !errors && summary.heads.some(head => head.source === 'read_error')
+  const unobserved = !unavailable && summary.heads.some(head => head.source === 'observation_unavailable')
+  const words: string[] = []
+  if (errors || unread) words.push(errors ? `조회 오류 ${errors}` : '조회 오류')
+  if (unavailable || unobserved) words.push(unavailable ? `관측 불가 ${unavailable}` : '관측 불가')
+  if (summary.diagnostics === null) {
+    if (summary.count) words.push(`목록 ${summary.count}건`)
+  } else {
+    if (pending > 0 && !unread && !unobserved) words.push(`대기 ${pending}`)
+    if (scheduled > 0) words.push(`예약 ${scheduled}`)
+  }
+  return words.length === 0 ? null : words.join(' · ')
 }
 
 /** The turns read's `waiting_errors`: when it is not empty, no Keeper's

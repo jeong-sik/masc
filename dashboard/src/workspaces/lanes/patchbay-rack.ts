@@ -3591,7 +3591,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               </button>
             `}
           </div>
-          <details className="pb-tool-info">
+          <details className="pb-tool-info" onClick=${(e: ReactMouseEvent<HTMLDetailsElement>) => e.stopPropagation()}>
             <summary>연결 ${wiredToolCount}/${allTools.length}<span className="sr-only"> · 도구 설명</span></summary>
             <p>도구 선택은 Keeper 자율입니다. 연결한 출력에서 실행 결과만 받습니다.</p>
           </details>

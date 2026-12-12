@@ -1584,6 +1584,10 @@
 }
 
 .pb-tool-info {
+  /* A wider tool card moves the jacks without necessarily resizing the
+     whole shelf. Give open and closed disclosures the same intrinsic width. */
+  contain: inline-size;
+  contain-intrinsic-inline-size: 5rem;
   font-size: var(--fs-12);
   color: var(--pb-muted);
   line-height: var(--lh-body);

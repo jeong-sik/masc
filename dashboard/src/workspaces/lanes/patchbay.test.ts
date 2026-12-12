@@ -1168,6 +1168,10 @@ describe('PatchbayRack DOM integration', () => {
       fireEvent.click(outJack)
     })
     expect(outJack.dataset.armed).toBe('true')
+    const info = container.querySelector<HTMLDetailsElement>('[data-testid="pb-mod-tools"] details')!
+    await act(async () => { fireEvent.click(info.querySelector('summary')!) })
+    expect(info.open).toBe(true)
+    expect(outJack.dataset.armed).toBe('true')
     const inActJack = container.querySelector('[data-testid="pb-jack-addon:run1/wkbl.in.act:publish_card"]') as HTMLButtonElement
     expect(inActJack).not.toBeNull()
     expect(inActJack.dataset.compat).toBe('yes')

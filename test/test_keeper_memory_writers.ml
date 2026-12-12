@@ -103,7 +103,9 @@ let with_workspace body =
     Filename.concat (Common.masc_dir_from_base_path ~base_path:root) Config_dir_resolver.config_dirname
   in
   Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some config_root) (fun () ->
-    Fun.protect ~finally:Registry.For_testing.clear (fun () ->
+    Fun.protect ~finally:(fun () ->
+      Registry.For_testing.clear ();
+      Fs_compat.remove_tree root) (fun () ->
       Eio_main.run (fun (_ : Eio_unix.Stdenv.base) ->
         body (Masc.Workspace.default_config root))))
 ;;
@@ -327,7 +329,7 @@ let with_writer_pair body =
     Fs_compat.mkdir_p root;
     let source_path = "source.txt" in
     Fs_compat.save_file (Filename.concat root source_path) "source\n";
-    Source.upsert_file_fact ~ordinary_facts:(fun () -> Ok []) ~config ~meta
+    Source.upsert_file_fact ~ordinary_facts:(fun ~keepers_dir:_ -> Ok []) ~config ~meta
       ~keepers_dir:(directory config) ~now:100.0 ~claim:(String.make size 'v') ~source_path ()
   in
   body ~keeper_id ~left ~right ~active ~stopped ~save
@@ -387,6 +389,77 @@ let test_source_wake_survives_callback_failure () =
   exercise true
 ;;
 
+type change = New | Same | Link_only
+
+let test_retargeted_directory () =
+  let exercise replace =
+    with_workspace @@ fun config ->
+    Eio.Switch.run @@ fun sw ->
+    let keeper_id = "relocated" in
+    let base_path = config.Masc.Workspace.base_path in
+    let link = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+    let a = Filename.concat base_path "a" in
+    let b = Filename.concat base_path "b" in
+    List.iter Fs_compat.mkdir_p [ a; b; Filename.dirname link ];
+    if Sys.file_exists link then fail "test needs a fresh Keeper directory";
+    Unix.symlink a link;
+    let start () =
+      Host.start ~sw ~ask:Masc_test_deps.never_asks ~ask_room:Masc_test_deps.never_makes_room
+        ~start_turn_log:(fun _ -> Ok ()) ~config
+    in
+    register config keeper_id;
+    start_turn_log config keeper_id;
+    let original = start () in
+    let meta =
+      match Masc_test_deps.meta_of_json_fixture
+        (`Assoc [ "name", `String keeper_id; "trace_id", `String "trace-pin" ])
+      with
+      | Ok meta -> meta
+      | Error detail -> fail detail
+    in
+    let sandbox = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
+    Fs_compat.mkdir_p sandbox;
+    let source_path = "source.txt" in
+    Fs_compat.save_file (Filename.concat sandbox source_path) "data";
+    let module Events = Masc.Keeper_memory_commit_notifications in
+    let changed = ref false in
+    let unsubscribe =
+      Events.subscribe (fun event ->
+        if event.store = Source_bound && String.equal event.keeper_id keeper_id then (
+          Unix.unlink link;
+          Unix.symlink (match replace with Same -> a | New | Link_only -> b) link;
+          (match replace with Link_only -> () | Same | New -> ignore (start ()));
+          changed := true))
+    in
+    Fun.protect ~finally:unsubscribe @@ fun () ->
+    let _ =
+      Masc_test_deps.with_file_owned_values
+        [ Env_config.KeeperMemoryOs.facts_max_bytes_env_key, "500" ] @@ fun () ->
+      let ordinary_facts ~keepers_dir =
+        check string "source and ordinary share A" a keepers_dir;
+        Ok []
+      in
+      must_save (Source.upsert_file_fact ~ordinary_facts ~config ~meta
+        ~keepers_dir:link ~now:100.0 ~claim:(String.make 600 'v') ~source_path ())
+    in
+    check bool "link changed before dispatch" true !changed;
+    let current = table config in
+    match replace with
+    | New ->
+      check bool "a new address cannot receive the old wake" true
+        (List.is_empty (Writers.statuses current) && List.is_empty (Writers.statuses original))
+    | Same | Link_only ->
+      check (list string) "the current table for A owns the request"
+        [ keeper_id ] (List.map fst (Writers.statuses current));
+      check bool "table identity follows replacement" (replace = Link_only) (original == current);
+      let _ = Writers.resume current keeper_id in
+      let has_log keepers_dir = Sys.file_exists (Log_store.path_for_keepers_dir ~keepers_dir ~keeper_id) in
+      check bool "writer opened the recorded target" true (has_log a);
+      check bool "no other journal was created" false (has_log b)
+  in
+  List.iter exercise [ New; Same; Link_only ]
+;;
+
 let test_backstop_is_local () =
   with_writer_pair @@ fun ~keeper_id ~left ~right ~active:_ ~stopped ~save ->
   check string "other writer cannot open" "store stopped" (write right keeper_id "unavailable");
@@ -428,6 +501,7 @@ let () =
         ; test_case "one growth receiver" `Quick test_source_notifies_only_its_workspace
         ; test_case "source wake on callback failure" `Quick test_source_wake_survives_callback_failure
         ; test_case "source location required" `Quick test_source_location_required
+        ; test_case "directory pin" `Quick test_retargeted_directory
         ; test_case "local backstop" `Quick test_backstop_is_local
         ; test_case "a second start replaces it" `Quick test_a_second_start_replaces_the_table
         ] )

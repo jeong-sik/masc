@@ -4,7 +4,7 @@ module Runtime = Masc.Keeper_tool_memory_runtime
 module Current = Masc.Keeper_memory_os_current
 module Render = Masc.Keeper_memory_os_render
 
-let ordinary_facts_for ~keepers_dir ~keeper_id () =
+let ordinary_facts_for ~keeper_id ~keepers_dir =
   match Current.read_for_keepers_dir ~keepers_dir ~keeper_id with
   | Ok None -> Ok []
   | Ok (Some snapshot) -> Ok snapshot.Current.facts
@@ -1862,7 +1862,7 @@ let test_unreadable_source_keeps_its_fact_marked_unverified () =
    | Ok () -> ()
    | Error detail -> Alcotest.fail detail);
   (match
-     Source.upsert_file_fact ~ordinary_facts:(ordinary_facts_for ~keepers_dir ~keeper_id:meta.name)
+     Source.upsert_file_fact ~ordinary_facts:(ordinary_facts_for ~keeper_id:meta.name)
        ~config ~meta ~keepers_dir ~now:100.0 ~claim:"the value is set" ~source_path ()
    with
    | Ok _ -> ()
@@ -1908,7 +1908,7 @@ let test_one_unreadable_source_does_not_stop_the_pass () =
   in
   let record_fact path =
     match
-      Source.upsert_file_fact ~ordinary_facts:(ordinary_facts_for ~keepers_dir ~keeper_id:meta.name)
+      Source.upsert_file_fact ~ordinary_facts:(ordinary_facts_for ~keeper_id:meta.name)
         ~config ~meta ~keepers_dir ~now:100.0 ~claim:("claim about " ^ path)
         ~source_path:path ()
     with
@@ -2130,7 +2130,7 @@ let test_source_bound_rewrite_renews_first_seen () =
    | Error detail -> Alcotest.fail detail);
   let write ~now ~claim =
     match
-      Masc.Keeper_memory_source_current.upsert_file_fact ~ordinary_facts:(ordinary_facts_for ~keepers_dir ~keeper_id:meta.name)
+      Masc.Keeper_memory_source_current.upsert_file_fact ~ordinary_facts:(ordinary_facts_for ~keeper_id:meta.name)
         ~config
         ~meta
         ~keepers_dir
@@ -2905,7 +2905,7 @@ let test_all_ranks_complete_queries_before_fragments_across_stores () =
    | Ok () -> ()
    | Error detail -> Alcotest.fail detail);
   (match
-     Masc.Keeper_memory_source_current.upsert_file_fact ~ordinary_facts:(ordinary_facts_for ~keepers_dir ~keeper_id:meta.name)
+     Masc.Keeper_memory_source_current.upsert_file_fact ~ordinary_facts:(ordinary_facts_for ~keeper_id:meta.name)
        ~config
        ~meta
        ~keepers_dir
@@ -4268,7 +4268,7 @@ let test_source_snapshot_commit_notifications () =
     Source.upsert_file_fact ~ordinary_facts ~config ~meta ~keepers_dir
       ~now:100. ~claim:"source-backed fact" ~source_path ()
   in
-  let write () = match upsert ~ordinary_facts:(ordinary_facts_for ~keepers_dir ~keeper_id:meta.name) with
+  let write () = match upsert ~ordinary_facts:(ordinary_facts_for ~keeper_id:meta.name) with
     | Ok _ -> ()
     | Error failure -> Alcotest.fail (Source.write_error_to_string failure)
   in
@@ -4286,13 +4286,13 @@ let test_source_snapshot_commit_notifications () =
     ignore (revalidate ());
     Alcotest.(check int) "absent revalidation is not a write" 0 (List.length !observed);
     write_bytes "first source\n";
-    (match upsert ~ordinary_facts:(fun () -> Error "ordinary facts unavailable") with
+    (match upsert ~ordinary_facts:(fun ~keepers_dir:_ -> Error "ordinary facts unavailable") with
      | Error (Source.Store_write_failed detail) ->
        Alcotest.(check string) "rejected write" "ordinary facts unavailable" detail
      | Ok _ | Error (Source.Source_read_failed _ | Source.Source_changed_since_read) -> Alcotest.fail "expected a rejected write");
     let cancelled = Eio.Cancel.Cancelled Exit in
     Alcotest.check_raises "interrupted write" cancelled (fun () ->
-      ignore (upsert ~ordinary_facts:(fun () -> raise cancelled)));
+      ignore (upsert ~ordinary_facts:(fun ~keepers_dir:_ -> raise cancelled)));
     write ();
     ignore (revalidate ());
     Alcotest.(check int) "unchanged revalidation emits nothing" 1 (List.length !observed);
@@ -4322,7 +4322,7 @@ let test_source_snapshot_commit_notifications () =
     write ();
     Sys.remove absolute;
     ignore (revalidate ());
-    (match Source.upsert_file_fact ~ordinary_facts:(ordinary_facts_for ~keepers_dir ~keeper_id:meta.name) ~config ~meta ~keepers_dir ~now:300.
+    (match Source.upsert_file_fact ~ordinary_facts:(ordinary_facts_for ~keeper_id:meta.name) ~config ~meta ~keepers_dir ~now:300.
       ~claim:"missing source" ~source_path () with
      | Error (Source.Source_read_failed _) -> ()
      | Error failure -> Alcotest.fail (Source.write_error_to_string failure)
@@ -4491,7 +4491,7 @@ let test_source_commit_budget_counts_ordinary_facts () =
    | Error detail -> Alcotest.fail detail);
   (match
      Source.upsert_file_fact
-       ~ordinary_facts:(ordinary_facts_for ~keepers_dir ~keeper_id:meta.name)
+       ~ordinary_facts:(ordinary_facts_for ~keeper_id:meta.name)
        ~config ~meta ~keepers_dir ~now:(Time_compat.now ())
        ~claim:(String.make 180 's') ~source_path ()
    with
@@ -4527,7 +4527,7 @@ let test_ordinary_commit_budget_counts_source_facts () =
    | Error detail -> Alcotest.fail detail);
   (match
      Source.upsert_file_fact
-       ~ordinary_facts:(ordinary_facts_for ~keepers_dir ~keeper_id:meta.name)
+       ~ordinary_facts:(ordinary_facts_for ~keeper_id:meta.name)
        ~config ~meta ~keepers_dir ~now:(Time_compat.now ())
        ~claim:(String.make 180 's') ~source_path ()
    with
@@ -4590,7 +4590,7 @@ let test_source_invalidation_committed_turn_retirement () =
   let upsert ~now claim =
     match
       Source.upsert_file_fact
-        ~ordinary_facts:(ordinary_facts_for ~keepers_dir ~keeper_id:meta.name)
+        ~ordinary_facts:(ordinary_facts_for ~keeper_id:meta.name)
         ~config ~meta ~keepers_dir ~now ~claim ~source_path ()
     with
     | Ok _ -> ()

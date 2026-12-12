@@ -82,7 +82,8 @@ val backstop_rejection_message
   -> string
 
 (** The workspace and the actual store receiving a source-bound write.
-    Both must match the live table. *)
+    [keepers_dir] is the canonical directory chosen before acquiring
+    the lock. Both fields must match the live table. *)
 type location =
   { base_path : string
   ; keepers_dir : string

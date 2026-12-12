@@ -152,7 +152,8 @@ val read_for_keepers_dir :
     a mismatch returns [Source_changed_since_read] before changing memory. A
     successful replacement clears the pending invalidation for that path.
 
-    The source-store lock covers one observation of [ordinary_facts] and the
+    [ordinary_facts] receives the canonical directory used by the locked
+    update. The source-store lock covers one observation of the facts and the
     proposed and previous aggregate payloads. The ordinary writer can advance
     independently. Only growth above the emergency limit without a healthy
     receiver is refused. A confirmed save owns its growth notification even
@@ -161,7 +162,7 @@ val read_for_keepers_dir :
 val upsert_file_fact :
   ?clock:float Eio.Time.clock_ty Eio.Resource.t
   -> ?expected_sha256:Keeper_memory_file.digest
-  -> ordinary_facts:(unit -> (Keeper_memory_os_types.fact list, string) result)
+  -> ordinary_facts:(keepers_dir:string -> (Keeper_memory_os_types.fact list, string) result)
   -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
   -> keepers_dir:string

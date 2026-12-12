@@ -18,7 +18,9 @@ val start
 (** The table of [config]'s workspace. Its writers run on [sw], in the
     domain that calls this, and stamp their lines with the wall clock. A
     Keeper's snapshot and commit log are in the workspace's Keeper config
-    directory, its turn log in the Keeper runtime directory, and the
+    directory resolved when this table starts. Changing a directory
+    alias does not retarget a running table. Start a fresh table to
+    use the new location. Its turn log is in the Keeper runtime directory, and the
     content of its turns in its session directories and the workspace's
     chat and external stores. [ask] asks one question: the server passes
     {!Librarian_ask.run} with its own network and clock. [start_turn_log]

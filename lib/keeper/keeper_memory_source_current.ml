@@ -614,7 +614,7 @@ let upsert_file_fact
       (Store_write_failed
          "source-bound memory timestamp must be finite and non-negative")
   else
-      let propose location incoming_source (previous : t option) =
+      let propose (location : Keeper_memory_os_render.location) incoming_source (previous : t option) =
         let previous_facts, previous_invalidations, revision, first_seen =
           match previous with
           | None -> [], [], 1, now
@@ -644,7 +644,7 @@ let upsert_file_fact
             (fun invalidation -> not (String.equal invalidation.source_path source_path))
             previous_invalidations
         in
-        let* ordinary = ordinary_facts () in
+        let* ordinary = ordinary_facts ~keepers_dir:location.keepers_dir in
         let source_lines = budget_lines_of ~facts ~invalidations in
         let previous_bytes =
           Keeper_memory_os_render.facts_payload_bytes

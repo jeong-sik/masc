@@ -30,7 +30,7 @@ module Render = Keeper_memory_os_render
 
 let molt_table (location : Render.location) keeper_id =
   let workspace = workspace_key ~base_path:location.base_path in
-  let directory = canonicalize_path location.keepers_dir in
+  let directory = location.keepers_dir in
   let lookup key =
     Option.map (fun entry -> entry.memory_dir, entry.writers)
       (By_workspace.find_opt key (Atomic.get tables))
@@ -63,8 +63,9 @@ let request location ~keeper_id (budget : Render.facts_budget) =
 let start ~sw ~ask ~ask_room ~start_turn_log ~(config : Workspace.config) =
   let base_path = config.base_path in
   let key = workspace_key ~base_path in
-  let memory_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let canonical_memory_dir = canonicalize_path memory_dir in
+  let memory_dir =
+    canonicalize_path (Config_dir_resolver.keepers_dir_for_base_path ~base_path)
+  in
   let turns_dir = Workspace.keepers_runtime_dir config in
   let table =
     Librarian_writers.create
@@ -86,7 +87,7 @@ let start ~sw ~ask ~ask_room ~start_turn_log ~(config : Workspace.config) =
        (fun ~keeper_id promotions ->
           World_memory.promote_from_librarian ~base_path ~keeper_id promotions));
   Stdlib.Mutex.protect lifecycle_mutex (fun () ->
-    update (By_workspace.add key { memory_dir = canonical_memory_dir; writers = table });
+    update (By_workspace.add key { memory_dir; writers = table });
     Keeper_compaction.set_on_epoch_committed
       (Some
          (fun ~keepers_dir ~keeper_id (anchor : Keeper_compaction.compaction_anchor) ->

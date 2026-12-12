@@ -1535,9 +1535,9 @@ export function fetchKeeperToolResultApi(
     execution_id: executionId,
     max_bytes: String(maxBytes),
   })
-  if (opts?.offset !== undefined && Number.isFinite(opts.offset) && opts.offset >= 0) {
-    params.set('offset', String(Math.trunc(opts.offset)))
-  }
+  const requestedOffset = opts?.offset !== undefined && Number.isFinite(opts.offset) && opts.offset >= 0
+    ? Math.trunc(opts.offset) : undefined
+  if (requestedOffset !== undefined) params.set('offset', String(requestedOffset))
   if (opts?.sourceId && opts.sourceId.trim().length > 0) {
     params.set('source_id', opts.sourceId.trim())
   }
@@ -1549,14 +1549,16 @@ export function fetchKeeperToolResultApi(
         const body = isRecord(raw) && isRecord(raw.data) ? raw.data : raw
         if (!isRecord(body)) throw new Error('Invalid tool-result payload')
         const state = asStr(body.state)
-        const execId = asStr(body.execution_id) ?? executionId
+        if (body.keeper !== keeper || body.execution_id !== executionId) {
+          throw new Error('다른 Keeper 또는 실행의 결과가 반환되었습니다.')
+        }
         if (state === 'pending') {
-          return { state: 'pending', executionId: execId }
+          return { state: 'pending', executionId }
         }
         if (state === 'unavailable') {
           return {
             state: 'unavailable',
-            executionId: execId,
+            executionId,
             reason: asStr(body.reason) ?? 'unavailable',
           }
         }
@@ -1564,14 +1566,18 @@ export function fetchKeeperToolResultApi(
           if (body.page.ok === false) {
             return {
               state: 'unavailable',
-              executionId: execId,
+              executionId,
               reason: asStr(body.page.error) ?? 'page_read_failed',
             }
           }
           const rawContent = typeof body.page.content === 'string' ? body.page.content : ''
           const encoding = asStr(body.page.encoding) ?? 'utf-8'
           const recordedBytes = asNum(body.recorded_bytes) ?? rawContent.length
-          const offset = asNum(body.page.offset) ?? 0
+          const offset = body.page.offset
+          if (offset !== (requestedOffset ?? 0)) throw new Error('요청한 결과 페이지의 위치가 다릅니다.')
+          if (params.has('source_id') && body.source_id !== opts?.sourceId) {
+            throw new Error('요청한 원본 결과가 변경되었습니다.')
+          }
           const totalBytes = asNum(body.page.total_bytes) ?? recordedBytes
           const nextOffset = asNum(body.page.next_offset) ?? (offset + rawContent.length)
           const sourceId = asStr(body.source_id) ?? undefined
@@ -1582,7 +1588,7 @@ export function fetchKeeperToolResultApi(
               : rawContent
           return {
             state: 'page',
-            executionId: execId,
+            executionId,
             sourceId,
             bodySha256,
             imagePage: decodeToolImagePage(body, keeper, executionId, epoch, opts?.offset ?? 0),
@@ -2846,7 +2852,9 @@ function decodeToolSource(raw: Record<string, unknown>): KeeperToolSource {
   return { ...freshness, health: freshness.health ?? 'unknown', retained: retainedProjection(raw) }
 }
 
-export function fetchKeeperToolCallsApi(keeper: string, limit = 50, signal?: AbortSignal): Promise<Result<KeeperToolCallsData, ApiError>> {
+export function fetchKeeperToolCallsApi(
+  keeper: string, limit = 50, signal?: AbortSignal, scope: 'single' | 'workspace' = 'single',
+): Promise<Result<KeeperToolCallsData, ApiError>> {
   return apiGet<KeeperToolCallsData>(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/tool-calls?limit=${limit}`,
     {
@@ -2855,6 +2863,13 @@ export function fetchKeeperToolCallsApi(keeper: string, limit = 50, signal?: Abo
         if (!isRecord(raw) || !Array.isArray(raw.entries)) throw new Error('도구 호출 응답에 entries가 없습니다.')
         const rec = raw
         const list = raw.entries
+        // A combined history must not assign a missing owner to the Keeper
+        // it happened to request. Keep older single-Keeper previews readable.
+        if (scope === 'workspace' && (rec.keeper !== keeper || list.some(item =>
+          !isRecord(item) || item.keeper !== keeper ||
+          (item.record_kind !== 'tool_call' && item.record_kind !== 'composition_run' && item.record_kind !== 'lifecycle_event')))) {
+          throw new Error('Keeper 또는 도구 기록의 출처가 일치하지 않습니다.')
+        }
         const entries: KeeperToolCallEntry[] = []
         for (const item of list) {
           if (!isRecord(item)) continue

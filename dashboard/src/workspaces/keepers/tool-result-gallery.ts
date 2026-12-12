@@ -40,15 +40,51 @@ interface LoadedGallery {
   readonly retry: () => void
 }
 
-export function ToolResultGallery({ gallery, label }: {
+export function ToolResultGallery({ gallery, label, inTimeline = false }: {
   readonly gallery: ToolImagePage
   readonly label?: ReactNode
+  readonly inTimeline?: boolean
 }) {
   const [host, inView] = useInViewOnce<HTMLDivElement>()
-  const [loaded, setLoaded] = useState<LoadedGallery | null>(null)
+  const [near, setNear] = useState(true)
+  const [open, setOpen] = useState(false)
   const active = sessionEpoch.value === gallery.epoch && canAccessAdmin(authSession.value)
   useEffect(() => {
-    if (!active || !inView) return
+    const element = host.current
+    if (!inTimeline || !active || !inView || !element || typeof IntersectionObserver !== 'function') return
+    // Preserve the scroll position while releasing previously seen rasters.
+    const observer = new IntersectionObserver(entries => {
+      const latest = entries.at(-1)
+      if (!latest) return
+      if (!latest.isIntersecting) element.style.minHeight = `${latest.boundingClientRect.height}px`
+      setNear(latest.isIntersecting)
+    }, { rootMargin: '420px 0px' })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [host, active, inView, inTimeline])
+  if (!active) return null
+  return html`
+    <div ref=${host} className="connector-results" role="group" aria-label="도구 이미지">
+      ${label ?? html`
+        <span className="connector-label">
+          <${Images} size=${16} aria-hidden="true" />
+          <strong>도구 이미지</strong>
+          <span>${gallery.images.length}장</span>
+        </span>
+      `}
+      ${inView && (!inTimeline || near || open) && html`
+        <${GalleryImages} gallery=${gallery} onOpenChange=${inTimeline ? setOpen : undefined} />
+      `}
+    </div>
+  `
+}
+
+function GalleryImages({ gallery, onOpenChange }: {
+  readonly gallery: ToolImagePage
+  readonly onOpenChange?: (open: boolean) => void
+}) {
+  const [loaded, setLoaded] = useState<LoadedGallery | null>(null)
+  useEffect(() => {
     const controller = new AbortController()
     const slots: InlineImage[] = []
     const current = () => !controller.signal.aborted && isEpochCurrent(gallery.epoch)
@@ -75,20 +111,11 @@ export function ToolResultGallery({ gallery, label }: {
       controller.abort()
       slots.forEach(image => URL.revokeObjectURL(image.src))
     }
-  }, [active, gallery, inView])
+  }, [gallery])
 
-  if (!active) return null
   const state = loaded?.page === gallery ? loaded : null
   return html`
-    <div ref=${host} className="connector-results" role="group" aria-label="도구 이미지">
-      ${label ?? html`
-        <span className="connector-label">
-          <${Images} size=${16} aria-hidden="true" />
-          <strong>도구 이미지</strong>
-          <span>${gallery.images.length}장</span>
-        </span>
-      `}
-      ${state && state.images.length > 0 && html`<${ConnectorGallery} images=${state.images} />`}
+      ${state && state.images.length > 0 && html`<${ConnectorGallery} images=${state.images} onOpenChange=${onOpenChange} />`}
       ${(!state || state.loading) && html`<span role="status">이미지를 불러오는 중…</span>`}
       ${state && !state.loading && state.images.length < gallery.images.length && html`
         <div role="status">
@@ -96,6 +123,5 @@ export function ToolResultGallery({ gallery, label }: {
           <button type="button" className="btn btn-sm" onClick=${state.retry}>다시 시도</button>
         </div>
       `}
-    </div>
   `
 }

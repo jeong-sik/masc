@@ -10,7 +10,7 @@
   font-family: var(--font-mono);
   font-size: var(--fs-13);
 }
-.connector-row[data-kind="log"]:has([data-value="error" i]) > p { border-color: var(--bad-fg); }
+.connector-row[data-kind="log"]:has([data-value="error" i]) > p { border-color: var(--err-fg); }
 .connector-row[data-kind="log"]:has([data-value="warning" i]) > p { border-color: var(--warn-fg); }
 .connector-row[data-kind="log"] .connector-meta [data-field="updated"] {
   font: var(--fs-12) var(--font-mono);

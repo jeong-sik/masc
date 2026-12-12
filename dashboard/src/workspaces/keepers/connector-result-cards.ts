@@ -288,29 +288,33 @@ function ConnectorResultCards({ result, showLabel = true, attachments }: {
   return html`<${ConnectorWideView} title=${label}>${view}<//>`
 }
 
-export function ConnectorOutput({ result, inChat = false, attachments, gallery, template, children }: {
+export function ConnectorOutput({ result, inChat = false, inTimeline = false, attachments, gallery, template, children }: {
   readonly result: ConnectorResult | null
   readonly gallery?: ToolImagePage
   readonly template?: Pick<ConnectorResult, 'service' | 'operation'>
   readonly inChat?: boolean
+  readonly inTimeline?: boolean
   readonly attachments?: readonly AttachmentRef[]
   readonly children: ReactNode
 }) {
+  const [readOriginal, setReadOriginal] = useState(false)
   return html`
     ${result && !(gallery && result.kind === 'images') && html`
-      <${ConnectorResultCards} result=${result} showLabel=${!inChat} attachments=${attachments} />
+      <${ConnectorResultCards} result=${result} showLabel=${!inChat && !inTimeline} attachments=${attachments} />
     `}
     ${gallery && html`
-      <${ToolResultGallery} gallery=${gallery} label=${
-        !inChat && template && (!result || result.kind === 'images')
+      <${ToolResultGallery} gallery=${gallery} inTimeline=${inTimeline} label=${
+        !inChat && !inTimeline && template && (!result || result.kind === 'images')
           ? html`<${ConnectorLabel} service=${template.service}
               operation=${`${template.operation} · ${gallery.images.length}장`} />`
           : undefined
       } />
     `}
-    <details className="connector-original">
+    <details className="connector-original" onToggle=${inTimeline
+      ? (event: { currentTarget: HTMLDetailsElement }) => setReadOriginal(event.currentTarget.open)
+      : undefined}>
       <summary>${inChat ? '입력과 결과 원문' : '결과 원문'}</summary>
-      ${children}
+      ${(!inTimeline || readOriginal) && children}
     </details>
   `
 }

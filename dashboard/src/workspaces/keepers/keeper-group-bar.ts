@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { compareKeeperGroupNames, keeperGroupLabel, keeperGroupName, type KeeperGroupObservation } from '../../lib/keeper-group'
@@ -36,6 +36,7 @@ export interface KeeperGroupBarProps {
   readonly activeKeeper: KeeperRosterItem | null
   readonly onSelectKeeper?: (name: string) => void
   readonly onGroupAssigned?: () => void
+  readonly connectorAction?: ReactNode
   /** Test seam. Assignments go through the dashboard's Patchbay transport by default. */
   readonly assignTransport?: GroupAssignmentTransport
   /** Test seam. Group settings go through the config API by default. */
@@ -265,6 +266,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
     >
       <div className="kgb-head">
         <div className="kgb-head-left">
+          ${props.connectorAction}
           <button
             type="button"
             className="btn-ghost btn-compact"

@@ -68,6 +68,7 @@ import { clampSplitSize, SplitHandle, useSplitSize } from '../../components/prim
 import { loadSetupInventory } from '../runtime/setup-inventory-read'
 import { useKeeperAddonSubscriptions } from './keeper-addon-subscriptions'
 import { useKeeperChannelBindings } from './keeper-channel-bindings'
+import type { KeeperConnectorTimelineProps } from './keeper-connector-timeline'
 import { useKeeperIdentityConnections } from './keeper-identity-connections'
 import type { KeeperOwnership, KeeperRosterItem } from './types'
 import './keepers.css'
@@ -84,6 +85,9 @@ function parseKeepersScope(raw: string | undefined): KeepersScope | null {
   return null
 }
 
+const connectorTimeline = createPreloadableLazy<KeeperConnectorTimelineProps>(
+  async () => (await import('./keeper-connector-timeline')).KeeperConnectorTimeline,
+)
 const keeperMemoryTab = createPreloadableLazy<{
   readonly keeperName: string
   readonly ownership?: KeeperOwnership
@@ -178,6 +182,8 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     ? 'personal'
     : 'operator'
   const isOperatorScope = isMember && scope === 'operator'
+  const timelineOpen = isOperatorScope && route.query.view === 'connectors' && canAccessAdmin(session)
+  const [openingTimeline, setOpeningTimeline] = useState(false)
   const epoch = sessionEpoch.value
   const mobile = isMobileViewport.value
   const workspaceRef = useRef<HTMLDivElement>(null)
@@ -273,7 +279,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     const observer = new ResizeObserver(measure)
     observer.observe(root)
     return () => observer.disconnect()
-  }, [isOperatorScope, mobile])
+  }, [isOperatorScope, mobile, timelineOpen])
   const { size: rosterWidth, setSize: setRosterWidth } = useSplitSize({
     id: 'keepers-roster',
     defaultSize: 260,
@@ -589,6 +595,40 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     `
   }
 
+  // Resolve the optional timeline chunk on intent. The regular roster
+  // remains interactive while the first navigation loads its component.
+  const openTimeline = async () => {
+    const origin = currentRoute.peek()
+    setOpeningTimeline(true)
+    try {
+      await connectorTimeline.preload()
+    } catch {
+      // Normal navigation gives the workspace error boundary its retry path.
+    } finally {
+      setOpeningTimeline(false)
+    }
+    if (origin === currentRoute.peek() && epoch === currentSessionEpoch() && canAccessAdmin(authSession.peek())) {
+      props.onNavigate(ROUTE.keepers + '?view=connectors')
+    }
+  }
+
+  if (timelineOpen) {
+    return html`
+      <div ref=${workspaceRef} className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="operator">
+        <section className="kp-scroll-pane ct-pane" aria-label="워크스페이스 커넥터">
+          <${Suspense} fallback=${html`<p role="status">커넥터 타임라인 여는 중…</p>`}>
+            <${connectorTimeline.Component}
+              key=${listing.kind === 'value' ? JSON.stringify(listing.data.observerInstance ?? null) : 'pending'}
+              roster=${rosterItems} loading=${roster.kind === 'loading'} error=${rosterReadError}
+              retryRoster=${() => void refreshRoster('manual')}
+              back=${() => props.onNavigate(ROUTE.keepers)}
+              onKeeper=${(name: string) => props.onNavigate(keeperPath(name, 'chat'))} />
+          <//>
+        </section>
+      </div>
+    `
+  }
+
   return html`
     <div ref=${workspaceRef} className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="operator" data-keeper-pane=${props.entityId ? 'detail' : 'list'}>
       <${KeeperGroupBar}
@@ -599,6 +639,14 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         activeKeeper=${activeKeeper}
         onSelectKeeper=${handleSelectKeeper}
         onGroupAssigned=${refreshGroupMembership}
+        connectorAction=${canAccessAdmin(session) && html`
+          <button type="button" className="btn-ghost btn-compact" disabled=${openingTimeline}
+            onPointerEnter=${() => void connectorTimeline.preload().catch(() => {})}
+            onFocus=${() => void connectorTimeline.preload().catch(() => {})}
+            onClick=${openTimeline}>
+            ${openingTimeline ? '타임라인 여는 중…' : '커넥터 타임라인'}
+          </button>
+        `}
       />
       <div
         ref=${kpRootRef}

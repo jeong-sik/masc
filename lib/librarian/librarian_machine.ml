@@ -547,17 +547,20 @@ let no_answer place t ~at store (asking : asking) ~asked (question : Read_result
 (* The envelope, echoed ask and the question must agree. In particular a
    matching ask number is insufficient authority for a size skip. *)
 let consistent_read (outstanding : Read_result.asked) reported (question : Read_result.question) =
-  let kind : Read_result.asked -> Bottom.which = function
-    | Read_range _ -> With_memory
-    | Read_item_alone -> Alone
+  let request : Read_result.asked -> Bottom_laws.request = function
+    | Read_range All -> Unbounded
+    | Read_range (Units n) -> Unit_limit (n :> int)
+    | Read_range (Items n) -> Item_limit (n :> int)
+    | Read_item_alone -> Item_alone
   in
   let shown : Bottom.which =
     match question.shown with
     | Range _ -> With_memory
     | Item_alone _ -> Alone
   in
-  let one = Int.equal question.offered.units 1 && Int.equal question.offered.head_items 1 in
-  Bottom_laws.consistent (kind outstanding) (kind reported) shown one
+  let { Librarian_width.units; head_items } = question.offered in
+  units >= 0 && head_items >= 0
+  && Bottom_laws.fits (request outstanding) (request reported) shown units head_items
 ;;
 
 (* After an item read alone, making room is asked at once, unless a direct

@@ -37,3 +37,11 @@ Print Assumptions e4_ends.
 Print Assumptions descends_exact.
 Print Assumptions sizing_exact.
 Print Assumptions missing_never_counts.
+Print Assumptions echo_exact.
+Print Assumptions can_show.
+Print Assumptions fits_issued.
+Print Assumptions bottom_shape.
+Print Assumptions alone_shape.
+Print Assumptions item_bound.
+Print Assumptions unit_bound.
+Print Assumptions missing_head.

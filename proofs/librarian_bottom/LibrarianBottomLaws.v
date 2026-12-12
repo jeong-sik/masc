@@ -467,3 +467,80 @@ Proof.
   discriminate.
 Qed.
 End Guard.
+
+(** The ask carries its own limit. On a slots-only change the in-flight
+    ask survives even though the writer has reset its narrowing memory. *)
+Inductive request :=
+  | Unbounded | Unit_limit (n : nat) | Item_limit (n : nat) | Item_alone.
+
+Definition request_kind r := match r with Item_alone => Alone | _ => With_memory end.
+Definition same_request r s :=
+  match r,s with
+  | Unbounded, Unbounded | Item_alone, Item_alone => true
+  | Unit_limit n, Unit_limit m | Item_limit n, Item_limit m => Nat.eqb n m
+  | _,_ => false
+  end.
+
+Definition within r u h :=
+  match r with
+  | Unbounded => true
+  | Unit_limit n => u <=? n
+  | Item_limit n => (u =? 1) && (h <=? n)
+  | Item_alone => (u =? 1) && (h =? 1)
+  end.
+
+Definition readable u h := (1 <? u) || ((u =? 1) && (0 <? h)).
+Definition fits r s shown u h :=
+  same_request r s && readable u h && within r u h &&
+  consistent (request_kind r) (request_kind s) shown ((u =? 1) && (h =? 1)).
+
+Theorem echo_exact r s : same_request r s = true <-> r = s.
+Proof. destruct r,s; cbn; try rewrite Nat.eqb_eq; intuition congruence. Qed.
+
+Theorem can_show u h :
+  readable u h = true <-> 1 < u \/ (u = 1 /\ 0 < h).
+Proof.
+  unfold readable. rewrite orb_true_iff, andb_true_iff, Nat.eqb_eq, !Nat.ltb_lt. tauto.
+Qed.
+
+Theorem fits_issued r s shown u h :
+  fits r s shown u h = true ->
+  r = s /\ shown = request_kind r /\ within r u h = true /\
+  (1 < u \/ (u = 1 /\ 0 < h)).
+Proof.
+  unfold fits. rewrite !andb_true_iff, echo_exact, can_show, consistent_exact.
+  intros [[[<- R] W] [_ [<- _]]]. auto.
+Qed.
+
+Theorem bottom_shape r s shown u h :
+  fits r s shown u h = true ->
+  ~ (1 < u \/ (u = 1 /\ 1 < h)) -> u = 1 /\ h = 1.
+Proof. intro E. apply fits_issued in E. lia. Qed.
+
+Theorem alone_shape s shown u h :
+  fits Item_alone s shown u h = true ->
+  s = Item_alone /\ shown = Alone /\ u = 1 /\ h = 1.
+Proof.
+  intro H. apply fits_issued in H as [E [V [A _]]].
+  unfold within in A. rewrite andb_true_iff, !Nat.eqb_eq in A. now subst.
+Qed.
+
+Theorem item_bound n s shown u h :
+  fits (Item_limit n) s shown u h = true -> u = 1 /\ 1 <= h <= n.
+Proof.
+  intro H. apply fits_issued in H as [_ [_ [A R]]].
+  unfold within in A. rewrite andb_true_iff, Nat.eqb_eq, Nat.leb_le in A. lia.
+Qed.
+
+Theorem unit_bound n s shown u h :
+  fits (Unit_limit n) s shown u h = true -> 1 <= u <= n.
+Proof.
+  intro H. apply fits_issued in H as [_ [_ [A R]]].
+  unfold within in A. rewrite Nat.leb_le in A. lia.
+Qed.
+
+Theorem missing_head n :
+  1 < n -> fits Unbounded Unbounded With_memory n 0 = true.
+Proof.
+  intro H. unfold fits. rewrite (proj2 (can_show n 0) (or_introl H)). reflexivity.
+Qed.

@@ -92,9 +92,12 @@ val get_rate_limit_status :
 (** Max notification queue size per session. *)
 val max_notification_queue : int
 
-(** Push a broadcast/direct message to matching session queues.
-    Returns the list of target agent names that received the message. *)
+(** Push once per matching session, excluding the sender. The primary
+    mention stays on the message. Additional names select exact session
+    keys, independent of the Keeper alias resolver. No names selects all
+    peers. Returns the target agent names that received the message. *)
 val push_message :
+  ?request_id:string -> ?context_mentions:string list ->
   registry -> from_agent:string -> content:string ->
   mention:string option -> string list
 

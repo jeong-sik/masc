@@ -6,8 +6,8 @@
 let session_registry : (Yojson.Safe.t -> int) option Atomic.t = Atomic.make None
 
 (** One-shot gate for the "registry not wired" message below. Keeps the
-    log from flooding when callers on a hot path (Task.Tool,
-    mcp_tool_runtime_comm) invoke push_event_to_sessions before
+   log from flooding when callers on a hot path (such as Task.Tool)
+   invoke push_event_to_sessions before
     bootstrap wires the bridge — or in test harnesses that never wire
     it at all. *)
 let unwired_warned = Atomic.make false

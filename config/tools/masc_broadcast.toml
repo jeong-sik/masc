@@ -1,13 +1,13 @@
 name = "masc_broadcast"
 title = "Broadcast Message"
 description = """
-Workspace notice to all by default (@name limits context, @@all overrides names, masc_keeper_msg for requests).
+Public log only by default (@name adds context, @@all overrides names to reach all, masc_keeper_msg for requests).
 
-Check masc_status first. Record routine Task results in masc_transition.
-The log and stream stay public within the workspace. Only the first address
-can trigger a wake and has a receipt. Single-word aliases like @리뷰어 work.
-An unknown name stays in the log. @@all skips individual wakes. Other
-@@selectors or no usable name after @ prevent publication."""
+Check masc_status. Put Task results in masc_transition. The log and stream
+stay public. No address sets workspace_only=true. Only the first name can
+wake and gets a receipt. Aliases like @리뷰어 work. Unknown names stay in
+the log. @@all skips individual wakes. Other @@selectors or no usable name
+after @ prevent publication."""
 
 [[params]]
 name = "agent_name"
@@ -36,7 +36,7 @@ Optional typed cache signal: task ID observed as active in the subject agent \
 cache. Must be supplied together with task_cache_subject_agent."""
 
 [agent_core_projection]
-description = "Public workspace notice to all (@name limits context unless @@all is present). Only the first name can wake and gets a receipt. Aliases like @리뷰어 work. Other @@selectors fail."
+description = "Public log only by default (@name adds context, @@all overrides names to reach all). Only the first name can wake and gets a receipt. Aliases like @리뷰어 work. Other @@selectors fail."
 
 [[agent_core_projection.params]]
 name = "content"

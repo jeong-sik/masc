@@ -98,10 +98,17 @@ let handle_broadcast ~tool_name ~start_time ~sender_origin (ctx : context) : too
             delivery.request_id
             (Printexc.to_string exn)
       in
+      (* The subscription bridge would put a second, unfiltered event in
+         the same inbox. Keep the public copy on the workspace stream. *)
       if not delivery.workspace_only then
         project_auxiliary "session" (fun () ->
+          let context_mentions = match delivery.routing with
+            | Masc_domain.Resolve_mentions names -> names
+            | Routing_unrecorded | Exact_keeper -> []
+          in
           let recipients =
-            Session.push_message registry ~from_agent ~content:message ~mention
+            Session.push_message ~request_id:delivery.request_id ~context_mentions
+              registry ~from_agent ~content:message ~mention
           in
           Log.Mcp.debug
             "broadcast session push delivered to %d recipient(s) request_id=%s"
@@ -126,9 +133,6 @@ let handle_broadcast ~tool_name ~start_time ~sender_origin (ctx : context) : too
       project_auxiliary "sse" (fun () ->
         (* masc/broadcast is a message to the workspace. *)
         Mcp_server.sse_broadcast state ~about:Sse_about.Workspace notification);
-      if not delivery.workspace_only then
-        project_auxiliary "subscriptions" (fun () ->
-          Subscriptions.push_event_to_sessions notification);
       project_auxiliary "notification" (fun () ->
         match mention with
         | Some target ->

@@ -212,8 +212,9 @@ For a routine Task result, submit the evidence once with
 any PR link on the Task. In `handoff_context.evidence_refs`, use `note:<URL>`
 for a public PR link. Check the verification state before submitting again.
 If a specific Keeper needs to act, send that Keeper the Task ID and the next
-step. A separate unaddressed broadcast copies the report into the whole fleet's
-context. Reserve it for news everyone needs, such as a shared build outage.
+step. External `masc_broadcast` calls without an address publish to the workspace
+log and stream only. Reserve `@@all` for news everyone needs, such as a shared
+build outage.
 
 ## 4. Validate and request CI
 
@@ -308,18 +309,23 @@ Check the returned `audience` and `unresolved`, then read the post back. Record
 the target and receipt. Check existing effects before retrying. A post or a
 queued operation proves submission only. Verify the review on GitHub.
 
-Reserve Broadcast for workspace-visible announcements. Addresses narrow
-Keeper context only. The log and stream remain shared. With `@alpha @beta`,
+Reserve Broadcast for workspace-visible announcements. The log and stream
+remain shared. For external MCP and HTTP requests, no address means
+`workspace_only=true`. No Keeper transcript or MCP session inbox gets a copy.
+Use `@@all` for a fleet announcement. Keeper-originated notices and confirmed
+browser administrator announcements keep their fleet default. With `@alpha @beta`,
 only the first address owns the wake and `mention_delivery` receipt. Other
-registered addressees see a pending mention on their next observation. With
-no address or with `@@all`, the announcement enters fleet context. In
+registered addressees see a pending mention on their next observation.
+The dashboard's `primary_mention` names the owner of the receipt even in a
+secondary recipient's inbox. MCP inboxes match exact session names and get
+at most one copy per call. In
 `@alpha @@all`, the selector overrides the name, so there is no individual
 wake or mention receipt. Separate names with spaces. Use ASCII letters,
 digits, `_` and `-` or a configured single-word
 alias such as `@리뷰어`. An unmatched name stays in the workspace log without
 falling back to the fleet. An unsupported selector like `@@리뷰어` or a lone
 malformed address like `@alpha/path` prevents publication. Put literal `@text`
-in backticks. Record `request_id`, `seq`, `mention`, `mention_delivery`
+in backticks. Record `request_id`, `seq`, `workspace_only`, `mention`, `mention_delivery`
 and `fanout_state`. Only `accepted` or `already_accepted` counts for the exact
 target. Keep passive, pending, deferred and rejected outcomes distinct.
 `fanout_state=finished` alone proves no individual acceptance.

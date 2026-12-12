@@ -78,6 +78,53 @@ let test_workspace_projection_includes_messages_and_mentions () =
   Alcotest.(check string) "inbox sender" "operator" (string_field "sender" inbox_item)
 ;;
 
+let test_workspace_inbox_uses_committed_addresses () =
+  with_workspace @@ fun config ->
+  let publish content =
+    match Workspace.broadcast ~audience:Workspace_broadcast.Fleet_conversation
+            ~sender_origin:Masc_domain.External_request config ~from_agent:"source" ~content with
+    | Ok receipt -> receipt.request_id
+    | Error err -> Alcotest.fail (Workspace.broadcast_error_to_string err)
+  in
+  let example = "example `@beta`" in
+  let public = publish example in
+  let announcement = publish "@alpha @@all maintenance" in
+  let targeted =
+    let previous = Workspace_broadcast.For_testing.replace_on_broadcast_mention
+        (fun _ -> Workspace_broadcast.Rejected Workspace_broadcast.Target_not_configured) in
+    Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention previous)
+      (fun () -> publish "@missing @beta @missing please check `@gamma`")
+  in
+  let json = Dashboard_workspace.json ~config ~limit:10 () in
+  let row id =
+    list_field "messages" json
+    |> List.find (fun message -> String.equal id (string_field "request_id" message))
+  in
+  Alcotest.(check string) "the public entry keeps its text" example
+    (string_field "body" (row public));
+  Alcotest.(check bool) "public entry is identified" true
+    (Yojson.Safe.Util.member "workspace_only" (row public) = `Bool true);
+  Alcotest.(check (list string)) "literal name" [] (string_list_field "mentions" (row public));
+  Alcotest.(check (list string)) "selector supersedes names" []
+    (string_list_field "mentions" (row announcement));
+  Alcotest.(check (list string)) "deduplicated primary and secondary" [ "missing"; "beta" ]
+    (string_list_field "mentions" (row targeted));
+  let inbox me =
+    Dashboard_workspace.json ~config ~me ~limit:10 ()
+    |> list_field "mentions_inbox"
+  in
+  (match inbox "beta" with
+   | [ item ] ->
+     Alcotest.(check string) "secondary inbox" targeted (string_field "request_id" item);
+     Alcotest.(check string) "the rejection belongs to the first address" "missing"
+       (string_field "primary_mention" item);
+     Alcotest.(check string) "the original receipt survives"
+       (Masc_domain.message_mention_delivery_to_string Masc_domain.Mention_rejected)
+       (string_field "mention_delivery" item)
+   | items -> Alcotest.failf "expected one addressed message, got %d" (List.length items));
+  Alcotest.(check int) "quoted names have no inbox item" 0 (List.length (inbox "gamma"))
+;;
+
 let test_mentions_without_me_returns_all_mentions () =
   with_workspace
   @@ fun config ->
@@ -120,6 +167,10 @@ let () =
             "workspace projection includes messages and mentions"
             `Quick
             test_workspace_projection_includes_messages_and_mentions
+        ; Alcotest.test_case
+            "workspace inbox uses committed addresses"
+            `Quick
+            test_workspace_inbox_uses_committed_addresses
         ; Alcotest.test_case
             "mentions without me returns all mentions"
             `Quick

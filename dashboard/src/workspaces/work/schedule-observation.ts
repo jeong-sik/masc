@@ -333,13 +333,18 @@ export function decodeScheduleFailures(raw: unknown): ScheduleFailureItem[] {
       || raw.truncated === true || raw.next_cursor != null) {
     throw new Error('전체 예약 실패 목록을 확인할 수 없습니다.')
   }
-  return raw.requests.flatMap((value: unknown) => {
+  // Every row is a failure. Dropping even one would make a partial read
+  // look complete, including when a successful dispatch lost its turn evidence.
+  return raw.requests.map((value: unknown) => {
     const row = readSchedule(value)
-    if (!row?.scheduleInstanceId || !row.lastWake) throw new Error('예약 실패 기록의 식별자 또는 회차가 없습니다.')
-    if (row.status === 'cancelled') return []
+    const wakeStatus = row?.lastWake?.status
+    if (!row?.scheduleInstanceId || typeof row.status !== 'string' || row.status === 'cancelled'
+        || !row.lastWake || (wakeStatus !== 'running' && wakeStatus !== 'succeeded' && wakeStatus !== 'failed')) {
+      throw new Error('예약 실패 기록의 식별자 또는 상태를 확인할 수 없습니다.')
+    }
     const failure = scheduleRunFailure(row.lastWake)
-    if (failure === null) return []
-    return [{
+    if (failure === null) throw new Error('예약 실패의 근거를 확인할 수 없습니다.')
+    return {
       scheduleId: row.scheduleId,
       scheduleInstanceId: row.scheduleInstanceId,
       attemptId: row.lastWake.attemptId,
@@ -348,7 +353,7 @@ export function decodeScheduleFailures(raw: unknown): ScheduleFailureItem[] {
       error: failure.reason ?? failure.label,
       failedAt: failure.at,
       failureLabel: failure.label,
-    }]
+    }
   })
 }
 

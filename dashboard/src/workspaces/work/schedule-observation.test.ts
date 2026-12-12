@@ -111,39 +111,33 @@ describe('schedule observations', () => {
 
   it('projects the newest failed dispatch with its schedule id and error sentence', () => {
     const failed = {
-      ...lookup.request,
       schedule_id: 'operator-quiz-0830',
       schedule_instance_id: 'quiz-instance',
+      status: 'scheduled',
       payload_summary: 'Operator quiz',
       payload_target: 'lane:operator-quiz',
       last_wake: {
-        ...lookup.request.last_wake,
-        schedule_id: 'operator-quiz-0830',
-        schedule_instance_id: 'quiz-instance',
+        attempt_id: lookup.request.last_wake.attempt_id,
         status: 'failed',
+        settlement_kind: 'retryable_failure',
         error: 'lane_act declaration_missing',
         finished_at_iso: '2026-12-03T08:30:00Z',
       },
+      keeper_reaction_evidence: null,
     }
-    const cancelled = {
-      ...failed,
-      schedule_id: 'cancelled-quiz',
-      last_wake: { ...failed.last_wake, settlement_kind: 'cancelled_schedule' },
+    const envelope = { schema: 'masc.dashboard.schedule_failures.v1', status: 'ok', schedule_store_known: true }
+    for (const bad of [
+      { status: 'cancelled' }, { status: 'future' }, { last_wake: {} },
+      { last_wake: { status: 'succeeded' } }, { last_wake: { status: 'unexpected' } },
+      { last_wake: { ...failed.last_wake, settlement_kind: 'cancelled_schedule' } },
+      { last_wake: { ...failed.last_wake, settlement_kind: 'orphaned_attempt' } },
+    ]) {
+      const invalid = { ...failed, schedule_id: 'invalid', ...bad }
+      expect(() => decodeScheduleFailures({ ...envelope, requests: [failed, invalid] })).toThrow()
     }
-    const cancelledAfterFailure = {
-      ...failed,
-      schedule_id: 'cancelled-after-failure',
-      status: 'cancelled',
-    }
-    const succeeded = {
-      ...failed,
-      schedule_id: 'successful-quiz',
-      last_wake: { ...failed.last_wake, status: 'succeeded', error: null },
-    }
-    expect(decodeScheduleFailures({
-      schema: 'masc.dashboard.schedule_failures.v1', status: 'ok', schedule_store_known: true,
-      requests: [failed, cancelled, cancelledAfterFailure, succeeded],
-    })).toEqual([{
+    expect(decodeScheduleFailures({ ...envelope, requests: [{ ...failed, last_wake: { status: 'failed' } }] }))
+      .toMatchObject([{ attemptId: null, failedAt: null, failureLabel: '전달 실패' }])
+    expect(decodeScheduleFailures({ ...envelope, requests: [failed] })).toEqual([{
       scheduleId: 'operator-quiz-0830',
       scheduleInstanceId: 'quiz-instance',
       attemptId: lookup.request.last_wake.attempt_id,

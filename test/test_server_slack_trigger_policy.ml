@@ -975,21 +975,26 @@ let test_a_thread_reply_is_a_turn_only_in_a_joined_thread () =
 
 let test_a_joined_thread_is_read_back_from_the_attention_log () =
   with_bound_slack @@ fun env sw base ->
-  let record ~route ~urgency ts =
+  let record ?thread_ts ~route ~urgency ts =
     G.For_testing.record_external_attention ~base_dir:base ~keeper_name:"luna"
-      ~team_id:(Some "T123") ~channel_id:"C123" ~channel_name:None ~thread_ts:None ~ts
+      ~team_id:(Some "T123") ~channel_id:"C123" ~channel_name:None ~thread_ts ~ts
       ~user_id:"U123" ~user_name:(Some "operator") ~content:"wake the keeper"
       ~mentions_bot:true ~route ~urgency
     |> expect_value |> ignore in
   (* Rows a previous process wrote; this process has seen no turn. *)
   record ~route:"triggered" ~urgency:Keeper_external_attention.Mention "1710000400.000001";
   record ~route:"ambient" ~urgency:Keeper_external_attention.Ambient "1710000401.000001";
+  (* A mention made inside a thread: its root is the thread, not itself. *)
+  record ~thread_ts:"1710000402.000001" ~route:"triggered" ~urgency:Keeper_external_attention.Mention
+    "1710000402.000005";
   let dispatched = ref 0 in
   let reply, _ = thread_lanes env sw base ~dispatched in
   expect_ingress (reply (thread_reply ~thread_ts:"1710000400.000001" "1710000400.000002"));
   check int "a thread with a recorded turn is a turn" 1 !dispatched;
   expect_ingress (reply (thread_reply ~thread_ts:"1710000401.000001" "1710000401.000002"));
-  check int "a thread with only ambient rows is not joined" 1 !dispatched
+  check int "a thread with only ambient rows is not joined" 1 !dispatched;
+  expect_ingress (reply (thread_reply ~thread_ts:"1710000402.000001" "1710000402.000006"));
+  check int "a mention inside a thread joins that thread" 2 !dispatched
 
 let test_an_unreadable_attention_log_withholds_the_thread_ack () =
   with_bound_slack @@ fun env sw base ->
@@ -999,6 +1004,7 @@ let test_an_unreadable_attention_log_withholds_the_thread_ack () =
     ~mentions_bot:true ~route:"triggered" ~urgency:Keeper_external_attention.Mention |> expect_value in
   let path = Keeper_external_attention.attention_path ~base_path:base ~keeper_name:"luna" in
   Fs_compat.save_file path (Fs_compat.load_file path ^ "{invalid-complete-row}\n");
+  let log_before = Fs_compat.load_file path in
   let dispatched = ref 0 in
   let reply, _ = thread_lanes env sw base ~dispatched in
   let acks = ref [] in
@@ -1010,6 +1016,9 @@ let test_an_unreadable_attention_log_withholds_the_thread_ack () =
    | Ok _ -> fail "an unreadable attention log decided the thread");
   check (list string) "no ACK" [] !acks;
   check int "no turn" 0 !dispatched;
+  (* Either lane would append its own row before refusing; the refusal comes
+     before both. *)
+  check string "the log is left as it was" log_before (Fs_compat.load_file path);
   check int "no ambient admission" 0 (List.length (pending_queue base))
 
 (* #28401: the workspace calls the bot "KinoBot", the channel is bound to

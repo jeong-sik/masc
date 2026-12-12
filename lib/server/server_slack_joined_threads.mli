@@ -4,7 +4,8 @@
     The Keeper's attention log is the authority: a [triggered] Slack row whose
     channel and thread root match. This table is derived from it and only
     saves reading the log again. The first question about a Keeper reads its
-    whole log; afterwards every turn the gateway accepts is added here. The
+    whole log; afterwards every triggered row the gateway writes is added
+    here. The
     key includes the workspace base path, so two workspaces in one process
     never share an answer. *)
 
@@ -27,4 +28,6 @@ val joined : base_dir:string -> keeper_name:string -> thread -> (bool, string) r
     cached then, so the next question reads it again. *)
 
 val remember_turn : base_dir:string -> keeper_name:string -> thread -> unit
-(** Record a turn the gateway has durably accepted in [thread]. *)
+(** Record that a [triggered] row for [thread] is now in the Keeper's
+    attention log, whatever became of the turn. Call it after the row is
+    written. *)

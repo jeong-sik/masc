@@ -703,7 +703,7 @@ let stop_agent_session ~base_dir ~channel_id ~thread_ts ~pressed_at ~event_team_
          resolution.State.keeper_name channel_id thread_ts interrupted cancelled;
        Ok Gw.Durable_accepted)
 
-(* A turn in a thread makes the Keeper a member of it (RFC
+(* A triggered row in a thread makes the Keeper a member of it (RFC
    a-keeper-has-its-own-slack-app §3.5): later replies there are turns too. *)
 let remember_joined_thread ~base_dir ~keeper_name (ev : Gw.slack_event) =
   match ev with
@@ -749,7 +749,11 @@ let submit_event ?deliver ?binding ?team_id ?user_directory ?bot_user_id ingress
           | Ok original ->
             let* route = original_route original in
             match route with
-            | Triggered_route -> accepted_receipt accepted
+            | Triggered_route ->
+              (* The triggered row is in the log now, whatever the receipt
+                 below says, so the joined-thread table takes it now too. *)
+              remember_joined_thread ~base_dir ~keeper_name:accepted.keeper_name ev;
+              accepted_receipt accepted
             | Ambient_route ->
               (match ev with
                | Gw.Message_create {user_id;thread_ts;_} | Gw.App_mention {user_id;thread_ts;_} ->
@@ -768,7 +772,6 @@ let submit_event ?deliver ?binding ?team_id ?user_directory ?bot_user_id ingress
               (match original_route original with
                | Ok Ambient_route | Error _ -> ()
                | Ok Triggered_route ->
-           remember_joined_thread ~base_dir ~keeper_name:accepted.keeper_name ev;
            let lane = Connector_ingress_lane.Keeper_lane accepted.keeper_name in
            let ingress_event_id = Connector_ingress_lane.{source="slack_triggered"; opaque_id=event_id} in
            let delivery = match deliver with Some deliver -> deliver
@@ -919,7 +922,8 @@ let submit_ambient_event ?binding ?team_id ?user_directory ?bot_user_id ingress
         text=original.content_preview; ts=message.message_id; parent_user_id;
         mentioned_user_ids; mentions_bot; bot_id=None; files=[]; conversation;
         team_id=event_team_id} in
-      submit_event ?team_id:surface.team_id ingress ~dispatch_for_delivery ~clock ~base_dir original_event
+      submit_event ?binding ?team_id:surface.team_id ingress ~dispatch_for_delivery ~clock ~base_dir
+        original_event
     | (Surface_ref.Slack _ | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
       | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _), (Some _ | None), (Some _ | None) ->
       ingress_refusal "original triggered source has no complete Slack route"

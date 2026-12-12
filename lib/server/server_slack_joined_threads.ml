@@ -48,11 +48,24 @@ module Thread_set = Set.Make (struct
 end)
 
 (* (base path, Keeper) -> threads, present only once the Keeper's log has been
-   read in full. Turns accepted before that read wait in [pending] so the read
-   cannot drop them. No I/O runs while [lock] is held. *)
+   read in full. A row written while a read is in flight may be missed by it,
+   so [remember_turn] holds it in [pending] until that read lands. With no read
+   in flight and nothing loaded, the next read finds the row in the log. No
+   I/O runs while [lock] is held. *)
 let loaded : (string * string, Thread_set.t) Hashtbl.t = Hashtbl.create 16
 let pending : (string * string, Thread_set.t) Hashtbl.t = Hashtbl.create 16
+let reads_in_flight : (string * string, int) Hashtbl.t = Hashtbl.create 16
 let lock = Mutex.create ()
+
+let reads_of key = Option.value (Hashtbl.find_opt reads_in_flight key) ~default:0
+
+(* Call with [lock] held. *)
+let end_read key =
+  match reads_of key - 1 with
+  | 0 ->
+    Hashtbl.remove reads_in_flight key;
+    Hashtbl.remove pending key
+  | left -> Hashtbl.replace reads_in_flight key left
 
 let set_in table key = Option.value (Hashtbl.find_opt table key) ~default:Thread_set.empty
 
@@ -70,21 +83,31 @@ let read_log ~base_dir ~keeper_name =
 
 let joined ~base_dir ~keeper_name thread =
   let key = (base_dir, keeper_name) in
-  match Mutex.protect lock (fun () -> Hashtbl.find_opt loaded key) with
+  let known =
+    Mutex.protect lock (fun () ->
+      match Hashtbl.find_opt loaded key with
+      | Some _ as threads -> threads
+      | None ->
+        Hashtbl.replace reads_in_flight key (reads_of key + 1);
+        None)
+  in
+  match known with
   | Some threads -> Ok (Thread_set.mem thread threads)
   | None -> (
     match read_log ~base_dir ~keeper_name with
-    | Error _ as error -> error
+    | Error _ as error ->
+      Mutex.protect lock (fun () -> end_read key);
+      error
     | Ok from_log ->
       let threads =
         Mutex.protect lock (fun () ->
-          (* Another reader may have loaded the Keeper meanwhile and turns
-             may have joined since; the set only grows, so merge. *)
+          (* Another reader may have loaded the Keeper meanwhile and rows may
+             have been written since; the set only grows, so merge. *)
           let threads =
             Thread_set.union from_log (Thread_set.union (set_in pending key) (set_in loaded key))
           in
-          Hashtbl.remove pending key;
           Hashtbl.replace loaded key threads;
+          end_read key;
           threads)
       in
       Ok (Thread_set.mem thread threads))
@@ -92,6 +115,7 @@ let joined ~base_dir ~keeper_name thread =
 let remember_turn ~base_dir ~keeper_name thread =
   let key = (base_dir, keeper_name) in
   Mutex.protect lock (fun () ->
-    match Hashtbl.find_opt loaded key with
-    | Some threads -> Hashtbl.replace loaded key (Thread_set.add thread threads)
-    | None -> Hashtbl.replace pending key (Thread_set.add thread (set_in pending key)))
+    match Hashtbl.find_opt loaded key, reads_of key with
+    | Some threads, _ -> Hashtbl.replace loaded key (Thread_set.add thread threads)
+    | None, 0 -> ()
+    | None, _ -> Hashtbl.replace pending key (Thread_set.add thread (set_in pending key)))

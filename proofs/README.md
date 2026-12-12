@@ -37,7 +37,7 @@ OCaml via `ExtrOcamlBasic`.
 | `keeper_heartbeat` | `proofs/keeper_heartbeat/KeeperHeartbeatLaws.v` | `lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}` | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 19 |
 | `server_state_product` | `proofs/server_state_product/ServerStateProductLaws.v` | `lib/server_state_product_laws/server_state_product_laws.{ml,mli}` | `lib/server_state_product.ml` | 23 |
 | `tool_dispatch` | `proofs/tool_dispatch/ToolDispatchLaws.v` | `lib/tool_dispatch_laws/tool_dispatch_laws.{ml,mli}` | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml` | 15 |
-| `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 22 |
+| `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 34 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 24 |
 | `patchbay_wake` | `proofs/patchbay_wake/PatchbayWakeLaws.v` | `lib/patchbay/patchbay_wake_laws.{ml,mli}` | `lib/patchbay/patchbay_engine.ml` (`check_sample_hold` calls `decide` with the actual recipient and persisted announcement state) | 21 |
 | `patchbay_heard_at` | `proofs/patchbay_heard_at/PatchbayHeardAtLaws.v` | `lib/patchbay_heard_at_laws/patchbay_heard_at_laws.{ml,mli}` | `lib/patchbay/patchbay_signal.ml` | 8 |

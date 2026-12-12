@@ -120,3 +120,41 @@ let decide_stale_restore origin unfinished =
      | Uk_raised -> Sra_expire_immediately)
   | So_computed -> Sra_keep_with_backoff
   | So_timeout -> Sra_keep_with_backoff
+
+type claim_source =
+| Owner_start
+| Worker_lookup
+| Fiber_lookup
+
+(** val claim_at : claim_source -> claim_holder -> claim_holder option **)
+
+let claim_at source cur =
+  match source with
+  | Owner_start -> try_claim_holder cur Ca_owner
+  | Worker_lookup -> try_claim_holder cur Ca_waiter
+  | Fiber_lookup -> None
+
+type ('a, 'e) claim_outcome =
+| Published of 'a
+| Failed of 'e
+| Released
+
+(** val claim_raised : bool -> 'a2 -> ('a1, 'a2) claim_outcome **)
+
+let claim_raised cancelled error =
+  if cancelled then Released else Failed error
+
+type 'a slot_effect =
+| Install of 'a
+| Evict
+| Preserve
+
+(** val settle_slot : bool -> ('a1, 'a2) claim_outcome -> 'a1 slot_effect **)
+
+let settle_slot current outcome =
+  if current
+  then (match outcome with
+        | Published value -> Install value
+        | Failed _ -> Evict
+        | Released -> Evict)
+  else Preserve

@@ -6,24 +6,10 @@
       while a background fiber recomputes.  After [stale_until], block on
       recomputation.
 
-    Per-key locking prevents deadlock from nested [get_or_compute] calls while
-    still guarding against stampede (multiple fibers computing the same key).
-
-    The single [Eio.Mutex] guards only [Hashtbl] access.  [compute] functions
-    execute without holding the lock, so nested calls for different keys
-    proceed without blocking.
-
-    When no stale data is available, waiters use a bounded poll-retry loop
-    instead of [Condition.await] inside [Mutex.use_rw ~protect:true] to
-    prevent the cancellation-immune deadlock: [protect:true] disables Eio
-    cancellation, so a waiter blocked on [Condition.await] inside that
-    section can never be timed out or cancelled.  The poll loop sleeps
-    outside the mutex, remaining cancellable.
-
-    Ownership: each compute action carries its [cond] as an ownership
-    token.  Before writing back, the fiber checks via physical equality
-    that the table still holds its [cond].  This prevents an evicted
-    fiber from clobbering a replacement slot. *)
+    A map CAS installs a per-key token. Work and promise resolution stay
+    outside the retry loop. With no stale value a pool worker may take an
+    unclaimed compute rather than poll for a job queued behind that worker.
+    A runner publishes or clears only while its token is still current. *)
 
 module SMap = Set_util.StringMap
 
@@ -165,9 +151,7 @@ type entry = {
 type holder = Runtime_concurrency_laws.claim_holder
 
 type claim_outcome =
-  | Published of entry
-  | Failed of exn * Printexc.raw_backtrace
-  | Released  (** The runner was cancelled or its window closed; the slot is clear. *)
+  (entry, exn * Printexc.raw_backtrace) Runtime_concurrency_laws.claim_outcome
 
 type claim = {
   holder : holder Atomic.t;
@@ -254,7 +238,7 @@ let max_entries =
 (** Make room before an absent [incoming_key] would exceed [max_entries], or
     shrink an already overfull table. Prefer expired or stale entries, then
     the fresh entry closest to expiry. Active computations stay owned.
-    Must be called inside the mutex-guarded section. *)
+    Apply to the current map inside [atomic_update]. *)
 let maybe_evict ~incoming_key map =
   let size = SMap.cardinal map in
   if size > max_entries || (size = max_entries && not (SMap.mem incoming_key map)) then begin
@@ -605,7 +589,7 @@ let inc_cache_miss () =
   Otel_metric_store.inc_counter Otel_metric_store.metric_cache_misses_total
     ~labels:cache_metric_label ()
 
-(** Eio path: per-key locking with stampede protection + stale-while-revalidate.
+(** Eio cache lookup with per-key tokens and stale-while-revalidate.
 
     Three cases on cache lookup:
     1. Fresh ([now < expires_at]) — return immediately.
@@ -613,18 +597,10 @@ let inc_cache_miss () =
        background recompute if not already running.
     3. Expired ([now >= stale_until]) or absent — block on compute.
 
-    When no stale data is available (case 3 or [Computing { stale = None }]),
-    waiters use bounded poll-retry instead of [Condition.await] to avoid
-    the cancellation-immune deadlock.  If a [Computing] slot is stuck beyond
-    [max_wait_sec ()], waiters evict it and recompute — but the primary
-    cleanup path is [release_on_cancel] inside the compute fiber's
-    [Eio.Cancel.Cancelled] handler, which releases the slot the moment
-    the caller's switch is cancelled.  The watchdog is a floor protection
-    that emits [masc_cache_stuck_evictions_total] when it fires.
-
-    Waiter budget is reset when the watched [Computing] slot is replaced
-    (detected via [cond] physical identity change), preventing cascading
-    eviction of fresh slots.
+    A caller that cannot claim waits by polling outside the CAS loop.
+    A replacement token resets the wait for that slot. If the runner does
+    not settle, the watchdog can evict a stuck slot. A late runner still
+    answers its promise and leaves the new map entry untouched.
 
     A pool job that would wait on a compute whose owner's job has not started
     claims that compute and runs its own instead of holding its worker idle;
@@ -651,34 +627,47 @@ let get_or_compute_eio : type closed.
       | Some (Computing { token = c; _ }) when c = token -> ((), SMap.remove key map)
       | Some (Ready _) | None | Some (Computing _) -> ((), map))
   in
-  (* Run a claimed compute, publish it under [token] and settle the claim. A
-     claim exists only without a stale value, so failure clears the slot and
-     later lookups recompute, as after any owner's failure. *)
-  let run_claimed ~token claim run =
-    match run () with
-    | Ok payload ->
-      let ts = now () in
-      let entry = {
-        payload;
-        expires_at = ts +. jittered_ttl ~key ttl;
-        stale_until = ts +. jittered_ttl ~key ttl +. stale_grace;
-      } in
-      atomic_update table (fun map ->
+  (* The holder can leave Unclaimed only once. A lost CAS therefore means
+     another job won or the owner abandoned this epoch. *)
+  let take_claim claim source =
+    let before = Atomic.get claim.holder in
+    match Runtime_concurrency_laws.claim_at source before with
+    | None -> false
+    | Some holder -> Atomic.compare_and_set claim.holder before holder
+  in
+  (* Recheck the epoch inside the map CAS. Even a superseded computation
+     must settle its own promise, exactly once and outside the CAS retry. *)
+  let settle ~token claim outcome =
+    let open Runtime_concurrency_laws in
+    atomic_update table (fun map ->
+      let current =
         match SMap.find_opt key map with
-        | Some (Computing { token = c; _ }) when c = token ->
-          ((), SMap.add key (Ready entry) map)
-        | Some (Ready _) | None | Some (Computing _) -> ((), map));
-      Eio.Promise.resolve claim.settle (Published entry);
+        | Some (Computing { token = c; _ }) -> c = token
+        | Some (Ready _) | None -> false
+      in
+      match settle_slot current outcome with
+      | Install entry -> ((), SMap.add key (Ready entry) map)
+      | Evict -> ((), SMap.remove key map)
+      | Preserve -> ((), map));
+    Eio.Promise.resolve claim.settle outcome
+  in
+  let run_claimed ~token claim run =
+    let prepare payload =
+      let ts = now () in
+      let expires_at = ts +. jittered_ttl ~key ttl in
+      { payload; expires_at; stale_until = expires_at +. stale_grace }
+    in
+    match Result.map prepare (run ()) with
+    | Ok entry ->
+      settle ~token claim (Runtime_concurrency_laws.Published entry);
       Ok entry
     | Error closed ->
-      clear_claimed ~token;
-      Eio.Promise.resolve claim.settle Released;
+      settle ~token claim Runtime_concurrency_laws.Released;
       Error closed
     | exception exn ->
       let backtrace = Printexc.get_raw_backtrace () in
-      clear_claimed ~token;
-      Eio.Promise.resolve claim.settle
-        (if runner_gave_up () then Released else Failed (exn, backtrace));
+      settle ~token claim
+        (Runtime_concurrency_laws.claim_raised (runner_gave_up ()) (exn, backtrace));
       Printexc.raise_with_backtrace exn backtrace
   in
   (* The owner of a claimable slot. Its job runs the compute only if it claims
@@ -690,10 +679,7 @@ let get_or_compute_eio : type closed.
     (* The job has no window of its own: the owner's window bounds the wait. *)
     let job =
       Pool_work.wrap produce (fun body ->
-        if Atomic.compare_and_set claim.holder
-             Runtime_concurrency_laws.Ch_unclaimed
-             (Runtime_concurrency_laws.holder_of_actor Runtime_concurrency_laws.Ca_owner)
-        then
+        if take_claim claim Runtime_concurrency_laws.Owner_start then
           match run_claimed ~token claim (fun () -> (Ok (body ()) : (cached_value, no_window) result)) with
           | Ok _entry -> ()
           | exception (Eio.Cancel.Cancelled _ as cancelled) when runner_gave_up () ->
@@ -712,6 +698,7 @@ let get_or_compute_eio : type closed.
         then clear_claimed ~token
       | Runtime_concurrency_laws.Ad_keep_for_runner -> ()
     in
+    let open Runtime_concurrency_laws in
     match
       within_window window (fun () ->
         Eio.Fiber.first
@@ -793,10 +780,10 @@ let get_or_compute_eio : type closed.
     | `Timed_out closed -> Error closed
     (* The guard claims: only the job whose CAS succeeds computes. *)
     | `Wait (token, Some claim)
-      when Executor_pool_ref.in_worker_context ()
-           && Atomic.compare_and_set claim.holder
-                Runtime_concurrency_laws.Ch_unclaimed
-                (Runtime_concurrency_laws.holder_of_actor Runtime_concurrency_laws.Ca_waiter) ->
+      when take_claim claim
+             (if Executor_pool_ref.in_worker_context ()
+              then Runtime_concurrency_laws.Worker_lookup
+              else Runtime_concurrency_laws.Fiber_lookup) ->
       inc_cache_miss ();
       run_claimed ~token claim compute
     | `Wait (token, (Some _ | None)) ->

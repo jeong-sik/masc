@@ -22,3 +22,16 @@ Print Assumptions sse_clean_no_permanent_block.
 Print Assumptions bug_sse_blocking_push_causes_permanent_block.
 Print Assumptions slot_sched_never_stuck_and_fifo_nodup.
 Print Assumptions bug_slot_sched_timeout_causes_permanent_stuck.
+
+Print Assumptions cache_claim_sources.
+Print Assumptions cache_settlement.
+Print Assumptions CacheClaim.invariant.
+Print Assumptions CacheClaim.no_inversion_single_runner.
+Print Assumptions CacheClaim.claim_settles.
+Print Assumptions CacheClaim.owner_returns.
+Print Assumptions CacheClaim.waiter_can_win.
+Print Assumptions CacheClaim.polling_without_claim_inverts.
+Print Assumptions CacheClaim.ignoring_claim_doubles_runners.
+Print Assumptions CacheClaim.failed_runner_must_settle.
+Print Assumptions CacheClaim.owner_cannot_evict_claimant.
+Print Assumptions CacheClaim.late_poll_after_abandon.

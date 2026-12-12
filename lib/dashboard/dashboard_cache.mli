@@ -1,9 +1,8 @@
 (** Dashboard response cache — time-bounded memoization with stale-while-revalidate.
 
-    Per-key locking prevents deadlock from nested [get_or_compute] calls while
-    still guarding against stampede (multiple fibers computing the same key).
-    [compute] functions execute without holding the lock, so nested calls for
-    different keys proceed without blocking.
+    Each miss installs a token in the atomic cache map. On a claimable miss
+    the owner job or an executor worker looking up that key takes the claim.
+    A superseded runner settles its promise without changing the new slot.
 
     After a cached value expires, it is still served as stale data for
     [ttl * 3] additional seconds while a background fiber recomputes.
@@ -44,9 +43,9 @@ val get_or_compute :
     the stale value is returned immediately and [work] runs in a background
     fiber (requires [Eio_context.set_switch] to have been called).
 
-    Safe to nest: [work] may call [get_or_compute] for a different key without
-    deadlocking.  Concurrent requests for the same key are serialised — only
-    one [work] runs; others wait for the result (stampede protection).
+    A nested lookup on a worker can claim a queued computation for another
+    key. Only one caller runs the work per claim. Invalidation or watchdog
+    eviction allows a new epoch while earlier work is still finishing.
     JSON-only fills retain the AST without serializing or hashing it. *)
 
 val get_or_compute_payload :

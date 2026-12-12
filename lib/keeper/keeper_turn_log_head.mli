@@ -21,7 +21,8 @@ val empty : t
 
 val of_history : Objects.history -> t
 
-(** The saved history of [session_id].
+(** The saved history of [session_id]. A copied head whose header names
+    another session is refused before its messages can enter a mark.
 
     A history this build does not interpret is read as {!empty}, the way the
     turn that starts from it sees it

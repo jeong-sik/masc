@@ -33,6 +33,9 @@ val first : covered -> int
 type 'error segment_error =
   | Nothing_before (** The covered turns already start at message 0. *)
   | Not_read of 'error (** What [load] answered. *)
+  | Segment_chain_mismatch
+  (** The last turn of the directly referenced segment ends at a different
+      message chain than the head names. *)
   | Invalid_segment_count
   (** A turn has a nonpositive size or the total exceeds [Int.max_int]. *)
   | Does_not_fit of

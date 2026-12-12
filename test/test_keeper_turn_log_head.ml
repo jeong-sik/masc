@@ -132,6 +132,7 @@ let run_text ~session_dir (head : Head.t) ~from ~through =
   | Error (Head.Segment (Not_read Segment_missing)) -> "segment: missing"
   | Error (Head.Segment (Not_read (Segment_unreadable _))) -> "segment: unreadable"
   | Error (Head.Segment (Not_read (Segment_invalid _))) -> "segment: invalid"
+  | Error (Head.Segment Segment_chain_mismatch) -> "segment: chain mismatch"
   | Error (Head.Segment Invalid_segment_count) -> "segment: invalid count"
   | Error (Head.Segment (Does_not_fit _)) -> "segment: does not fit"
 ;;
@@ -192,6 +193,8 @@ let test_run_into_a_segment =
     | Ok (Some _) | Ok None -> fail "the head names no segment"
     | Error error -> fail (unread_text error)
   in
+  let bytes = In_channel.with_open_bin segment In_channel.input_all in
+  let expected = Objects.digest_of_bytes bytes in
   Unix.unlink segment;
   check string "a missing segment is not an empty one" "segment: missing"
     (run_text ~session_dir head ~from:0 ~through:2);
@@ -199,7 +202,32 @@ let test_run_into_a_segment =
     (run_text ~session_dir head ~from:in_segment ~through:(in_segment + 2));
   Fs_compat.save_file segment "{}";
   check string "other bytes under the segment's name" "segment: invalid"
-    (run_text ~session_dir head ~from:0 ~through:2)
+    (run_text ~session_dir head ~from:0 ~through:2);
+  (* A well-formed segment with equal counts but two bundles reversed
+     would otherwise name another turn's messages under the old digest. *)
+  let swapped =
+    match Yojson.Safe.from_string bytes with
+    | `Assoc fields ->
+      (match List.assoc "turns" fields with
+       | `List (a :: b :: rest) ->
+         Yojson.Safe.to_string (`Assoc (("turns", `List (b :: a :: rest)) :: List.remove_assoc "turns" fields))
+       | _ -> fail "need two turns")
+    | _ -> fail "expected a segment object"
+  in
+  let actual = Objects.digest_of_bytes swapped in
+  check bool "the segment changed" true (expected <> actual);
+  check bool "the replacement still decodes" true
+    (Result.is_ok (Objects.segment_of_string ~digest:actual swapped));
+  Fs_compat.save_file segment swapped;
+  match
+    Head.with_segments_as_needed ~session_dir head.covered (fun covered ->
+      Marks.slices covered ~from:0 ~through:2)
+  with
+  | Error (Head.Segment (Not_read (Segment_invalid (Object_digest_mismatch mismatch)))) ->
+    check bool "the head still names the original bytes" true (mismatch.expected = expected);
+    check bool "the replacement is reported" true (mismatch.actual = actual)
+  | Error _ -> fail "the segment was refused for a different reason"
+  | Ok _ -> fail "the log would name messages from the wrong bundle"
 ;;
 
 (* What the turn that starts from this state sees. *)
@@ -270,12 +298,31 @@ let test_same_judgement_as_the_turn =
   agrees ~session_dir "not a head"
 ;;
 
+let test_copied_session =
+  in_session
+  @@ fun ~session_dir ->
+  let (_ : Agent_core.Types.message list) = save_closed_turns ~session_dir 1 in
+  let path session_id = Store.agent_core_checkpoint_path ~session_dir ~session_id in
+  Fs_compat.save_file (path "other") (Fs_compat.load_file (path session_id));
+  Unix.chmod (path "other") 0o600;
+  let refused id =
+    match Head.read ~session_dir ~session_id:id with
+    | Ok _ -> fail "the head cannot be counted for this session"
+    | Error (Store_error _) -> ()
+    | Error error -> fail (unread_text error)
+  in
+  refused "other";
+  refused "";
+  check (pair int int) "the original session still reads" (2, 0) (counts (read ~session_dir))
+;;
+
 let () =
   run "keeper_turn_log_head"
     [ ( "head"
       , [ test_case "no checkpoint" `Quick test_no_checkpoint
         ; test_case "closed and open messages of saved turns" `Quick test_closed_and_open
         ; test_case "a run that starts in a segment" `Quick test_run_into_a_segment
+        ; test_case "refuse a copied session" `Quick test_copied_session
         ; test_case "empty exactly when the turn starts fresh" `Quick
             test_same_judgement_as_the_turn
         ] )

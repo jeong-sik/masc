@@ -17,12 +17,15 @@ let of_history (history : Objects.history) =
 
 let empty = of_history { segment = None; turns = []; open_messages = [] }
 
-let read ~session_dir ~session_id =
+let read_session ~session_dir ~session_id =
   let canonical_path =
     Keeper_checkpoint_store_history_files.agent_core_checkpoint_path ~session_dir ~session_id
   in
   match Keeper_checkpoint_store_canonical.known_canonical ~canonical_path with
-  | Ok (Some known) -> Ok (of_history known.known_head.history)
+  | Ok (Some known) ->
+    if String.equal known.known_session_id session_id
+    then Ok (of_history known.known_head.history)
+    else Error (Decode.Store_error "the checkpoint head belongs to another session")
   (* The two a turn starts fresh from. *)
   | Ok None | Error Decode.Not_found | Error (Decode.Superseded_version _) -> Ok empty
   | Error
@@ -33,6 +36,12 @@ let read ~session_dir ~session_id =
        | Decode.Read_failed _
        | Decode.Agent_core_error _
        | Decode.Objects_invalid _ ) as error) -> Error error
+;;
+
+let read ~session_dir ~session_id =
+  if Keeper_checkpoint_store_history_files.leaf_is_real_segment session_id
+  then read_session ~session_dir ~session_id
+  else Error (Decode.Store_error "session_id is not a real path segment")
 ;;
 
 type segment_unread =
@@ -51,9 +60,15 @@ let load_segment ~session_dir digest =
   | Error detail -> Error (Segment_unreadable detail)
   | Ok None -> Error Segment_missing
   | Ok (Some bytes) ->
-    Result.map_error
-      (fun error -> Segment_invalid error)
-      (Objects.segment_of_string ~digest bytes)
+    (* [segment_of_string] parses bytes and labels errors with the
+       supplied digest. Check the name before trusting the bundle order. *)
+    let actual = Objects.digest_of_bytes bytes in
+    if String.equal (actual :> string) (digest :> string)
+    then
+      Result.map_error
+        (fun error -> Segment_invalid error)
+        (Objects.segment_of_string ~digest bytes)
+    else Error (Segment_invalid (Objects.Object_digest_mismatch { expected = digest; actual }))
 ;;
 
 type covering_error =

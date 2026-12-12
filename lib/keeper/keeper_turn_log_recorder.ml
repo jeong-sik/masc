@@ -26,6 +26,7 @@ let covering_error_to_string : Head.covering_error -> string = function
     Printf.sprintf "the run goes from message %d back to %d" from through
   | Segment Nothing_before -> "the run starts before message 0"
   | Segment (Not_read unread) -> Head.segment_unread_to_string unread
+  | Segment Segment_chain_mismatch -> "the segment ends at a different chain from the head"
   | Segment Invalid_segment_count -> "the segment has invalid or overflowing message counts"
   | Segment (Does_not_fit { first; segment_messages; has_previous }) ->
     Printf.sprintf "the segment before message %d holds %d messages and names %s before it"

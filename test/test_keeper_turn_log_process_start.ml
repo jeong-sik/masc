@@ -652,7 +652,11 @@ let test_closing_refuses_a_head_of_another_session =
      -> ()
    | Nothing_open | Closed_open _ | Not_closed _ ->
      fail "a head naming another session is refused as another session's");
-  check int "the copied head is still open" 1 (open_messages other);
+  check int "the copied head is still open" 1
+    (List.length (known other).known_head.history.open_messages);
+  (match Keeper_turn_log_recorder.now other with
+   | Error (Head_unread (Store_error _)) -> ()
+   | Error _ | Ok _ -> fail "a copied head cannot supply a mark to the new session");
   check int "the owner's head is still open" 1 (open_messages owner)
 ;;
 

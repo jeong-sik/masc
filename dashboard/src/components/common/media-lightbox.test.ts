@@ -88,6 +88,36 @@ describe('MediaLightbox', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
+  it('turns the stage and pin together, paginates by keyboard, and resets without changing the image', async () => {
+    const select = vi.fn()
+    const view = render(html`
+      <${MediaLightbox} title="Diagram" onClose=${vi.fn()} gallery=${{ index: 0, count: 2, select }}
+        content=${{ kind: 'image', src: 'blob:diagram', alt: 'First', hotspots: [
+          { id: 'one', xPercent: 10, yPercent: 25, label: 'Room' },
+        ] }} />
+    `)
+    await lightboxDrawn()
+    const image = view.getByRole('img', { name: 'First' })
+    Object.defineProperty(image, 'naturalWidth', { value: 400 })
+    Object.defineProperty(image, 'naturalHeight', { value: 200 })
+    fireEvent.load(image)
+    fireEvent.click(view.getByRole('button', { name: '확대' }))
+    fireEvent.click(view.getByRole('button', { name: '오른쪽으로 90도 회전' }))
+    expect(view.getByTestId('lightbox-stage').style.width).toBe('300px')
+    expect(view.getByRole('button', { name: 'Room' }).style.left).toBe('75%')
+    expect(view.getByRole('button', { name: 'Room' }).style.top).toBe('10%')
+    fireEvent.keyDown(window, { key: 'R', shiftKey: true })
+    expect(view.getByTestId('lightbox-stage').style.width).toBe('600px')
+    fireEvent.keyDown(window, { key: 'r' })
+    fireEvent.keyDown(window, { key: '0' })
+    expect(view.getByRole('button', { name: 'Room' }).style.left).toBe('10%')
+    expect(image.getAttribute('src')).toBe('blob:diagram')
+    fireEvent.keyDown(window, { key: 'ArrowLeft' })
+    expect(select).not.toHaveBeenCalled()
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    expect(select).toHaveBeenCalledWith(1)
+  })
+
   it('renders loading, error, and video content modes cleanly', async () => {
     const onClose = vi.fn()
     const loadingView = render(html`

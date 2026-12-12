@@ -3,6 +3,7 @@ import {
   collection, date, hasError, isSheetCell, meta, operations, serviceLink, single,
   type ConnectorItem, type ConnectorResult, type Row, type SheetResult, type Template,
 } from './connector-model'
+import { mediaTemplates } from './connector-media'
 import { studioTemplates } from './connector-studio'
 import { developmentTemplates } from './connector-development'
 import { operationsTemplates } from './connector-operations'
@@ -34,6 +35,7 @@ const templates = new Map<string, Template>([
   ...operationsTemplates,
   ...metricTemplates,
   ...studioTemplates,
+  ...mediaTemplates,
   ...developmentTemplates,
 ])
 

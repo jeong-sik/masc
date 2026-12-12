@@ -9,7 +9,7 @@
  */
 
 import { html } from '../../lib/html'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   dedupeAttachments,
   documentFormatOfFilename,
@@ -50,20 +50,29 @@ export function AttachmentGallery({
   onHwpSaved,
   renderDocumentPreview,
 }: AttachmentGalleryProps) {
+  const [selected, setSelected] = useState<{ id: string; epoch: number } | null>(null)
   const unique = dedupeAttachments(attachments)
   if (unique.length === 0) return null
 
   const images = unique.filter((a) => a.kind === 'image' || isWorkspaceRasterMime(a.mime_type))
+  const select = (index: number) => {
+    const image = images[index]
+    setSelected(image ? { id: image.attachment_id || image.url, epoch: workspaceEpoch } : null)
+  }
   const others = unique.filter((a) => a.kind !== 'image' && !isWorkspaceRasterMime(a.mime_type))
 
   return html`
     <div className=${`att-gallery${compact ? ' att-gallery--compact' : ''}`} data-testid="attachment-gallery">
       ${images.length > 0 && html`
         <div className=${`att-image-grid${images.length === 1 ? ' att-image-grid--single' : ''}`}>
-          ${images.map((att) => html`
+          ${images.map((att, index) => html`
             <${WorkspaceChatImage}
               key=${att.attachment_id || att.url}
               path=${att.url}
+              gallery=${images.length > 1 ? {
+                count: images.length, index, select,
+                open: selected?.epoch === workspaceEpoch && selected.id === (att.attachment_id || att.url),
+              } : undefined}
               caption=${att.caption ?? undefined}
               attachment=${att}
               workspaceEpoch=${workspaceEpoch}

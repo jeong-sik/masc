@@ -292,3 +292,39 @@
 .connector-row[data-kind="video"] .connector-meta { margin-block-start: var(--sp-2); }
 .connector-row[data-kind="video"] .att-card-head,
 .connector-row[data-kind="video"] .att-card-actions { flex-wrap: wrap; }
+
+.connector-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  gap: var(--sp-2);
+}
+.connector-thumb {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--fg-1);
+  background: var(--bg-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  cursor: zoom-in;
+}
+.connector-thumb:disabled { cursor: default; }
+.connector-thumb:hover { border-color: var(--info-fg); }
+.connector-thumb:focus-visible { outline: 2px solid var(--focus); }
+.connector-thumb img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 19rem;
+  object-fit: contain;
+  background: var(--bg-1);
+}
+.connector-thumb:only-child img { aspect-ratio: auto; max-height: min(50dvh, 26rem); }
+.connector-thumb > span {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+}
+.connector-thumb bdi { margin-inline-end: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.connector-thumb small, .connector-thumb svg { flex: none; color: var(--fg-2); }

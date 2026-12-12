@@ -1,3 +1,5 @@
+import type { AttachmentRef } from '../../api/attachments'
+import type { WorkspaceRasterMime } from '../../lib/keeper-media'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { parseUrl } from '../../lib/parse-url'
 
@@ -88,7 +90,21 @@ export interface MetricsResult {
   readonly kind: 'metrics'
   readonly series: readonly MetricSeries[]
 }
-export type Presentation = SheetResult | ListResult | DocumentResult | MetricsResult
+export interface InlineImage {
+  readonly src: string
+  readonly mime: WorkspaceRasterMime
+  readonly title: string
+}
+export interface ImageResult {
+  readonly kind: 'images'
+  readonly images: readonly InlineImage[]
+}
+export interface AttachmentResult {
+  readonly kind: 'attachments'
+  readonly title?: string
+  readonly attachments: readonly AttachmentRef[]
+}
+export type Presentation = SheetResult | ListResult | DocumentResult | MetricsResult | ImageResult | AttachmentResult
 
 export interface Template {
   readonly service: Service
@@ -107,7 +123,7 @@ export function operations(service: Service, names: readonly string[], operation
 
 export function hasError(row: Row | null) {
   return !!row && ((Object.hasOwn(row, 'isError') && row.isError !== false)
-    || row.ok === false || row.success === false || row.error != null
+    || row.partial === true || row.ok === false || row.success === false || row.error != null
     || (row.errors != null && (!Array.isArray(row.errors) || row.errors.length > 0)))
 }
 

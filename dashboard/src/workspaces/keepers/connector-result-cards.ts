@@ -4,6 +4,9 @@ import {
   GitPullRequest, Link2, ListTodo, Mail, MessageSquare, Monitor, Music, Palette,
   Rocket, Server, Smartphone, TestTube2, TriangleAlert, Video,
 } from 'lucide-react'
+import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
+import type { AttachmentRef } from '../../api/attachments'
+import { ConnectorGallery } from './connector-gallery'
 import { YoutubeEmbedCard } from '../../components/attachments/attachment-cards'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { html } from '../../lib/html'
@@ -135,15 +138,21 @@ function Cards({ items }: { readonly items: readonly ConnectorItem[] }) {
   `
 }
 
-function ConnectorResultCards({ result, showLabel = true }: {
+function ConnectorResultCards({ result, showLabel = true, attachments }: {
   readonly result: ConnectorResult
   readonly showLabel?: boolean
+  readonly attachments?: readonly AttachmentRef[]
 }) {
   const { service, operation } = result
   const label = serviceName[service] + ' ' + operation
   return html`
     <section className="connector-results" aria-label=${label}>
       ${showLabel && html`<${ConnectorLabel} service=${service} operation=${operation} />`}
+      ${result.kind === 'images' && html`<${ConnectorGallery} images=${result.images} />`}
+      ${result.kind === 'attachments' && html`
+        ${result.title && html`<strong dir="auto">${result.title}</strong>`}
+        <${AttachmentGallery} attachments=${[...(attachments ?? []), ...result.attachments]} compact=${!showLabel} />
+      `}
       ${result.kind === 'metrics' && html`<${ConnectorMetrics} result=${result} />`}
       ${result.kind === 'sheet' && html`<${ConnectorSheet} sheet=${result} />`}
       ${result.kind === 'document' && html`<${ConnectorReader} doc=${result} />`}
@@ -156,13 +165,14 @@ function ConnectorResultCards({ result, showLabel = true }: {
   `
 }
 
-export function ConnectorOutput({ result, inChat = false, children }: {
+export function ConnectorOutput({ result, inChat = false, attachments, children }: {
   readonly result: ConnectorResult
   readonly inChat?: boolean
+  readonly attachments?: readonly AttachmentRef[]
   readonly children: ReactNode
 }) {
   return html`
-    <${ConnectorResultCards} result=${result} showLabel=${!inChat} />
+    <${ConnectorResultCards} result=${result} showLabel=${!inChat} attachments=${attachments} />
     <details className="connector-original">
       <summary>${inChat ? '입력과 결과 원문' : '결과 원문'}</summary>
       ${children}

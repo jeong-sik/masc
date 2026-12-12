@@ -1,4 +1,5 @@
 From MascWriterRecovery Require Import WriterRecoveryLaws.
+From MascWriterRecovery Require Composition.
 
 Print Assumptions matches_iff.
 Print Assumptions current_iff.
@@ -78,3 +79,17 @@ Print Assumptions Ledger.no_write_into_gap.
 Print Assumptions Ledger.adopt_after_loss.
 Print Assumptions Ledger.adoption_rollback.
 Print Assumptions Ledger.undecodable_cannot_continue.
+Print Assumptions Composition.receipt_iff.
+Print Assumptions Composition.unconfirmed_if_prior_changed.
+Print Assumptions Composition.end_unchanged.
+Print Assumptions Composition.same_size_swap.
+Print Assumptions Composition.adopt_uses_new_position.
+Print Assumptions Composition.reencoding_blocks_adoption.
+Print Assumptions Composition.mailbox_agrees.
+Print Assumptions Composition.ledger_agrees.
+Print Assumptions Composition.simultaneous.
+Print Assumptions Composition.confirmed_receipt.
+Print Assumptions Composition.reported_failure_blocks.
+Print Assumptions Composition.unknown_has_two_histories.
+Print Assumptions Composition.boot_after_effect.
+Print Assumptions Composition.sync_to_caller.

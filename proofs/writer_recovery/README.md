@@ -63,6 +63,30 @@ commit can run until recovery. A failed sync after a rename may leave
 the new bytes visible. The model separates this case from failure
 before the rename.
 
+## Confirmation and the caller
+
+`Composition.v` uses the verified append resolution in
+[Turn delivery](../turn_delivery/README.md), the Writer's mailbox in
+[Writer registry](../writer_registry/WriterRegistryLaws.v) and this ledger.
+
+- `receipt_iff` requires a complete synced candidate at the expected slot,
+  the previously held raw hash immediately before it, and a positive row
+  length. `same_size_swap` treats a journal with an unchanged end
+  separately. The original append cannot even cut a fragment. Decoding a
+  different row gives a conflict. Seeing a re-encoding of the same row
+  requires a fresh boot.
+- `adopt_uses_new_position` uses the external replacement's sequence,
+  basis and cursor after conflict, with the operator's authorisation.
+  At the first observation of a readable replacement the model begins a
+  new logical segment containing the observed line. It draws no conclusion
+  about the older, externally supplied prefix.
+- `simultaneous` couples the effect count of a taken direct write to the
+  change in logical journal length. `sync_to_caller` ties re-confirmation to
+  the caller's journal receipt, position and stopped owner across both
+  snapshot failure points. `boot_after_effect` shows how to recover without
+  reissuing the write. `unknown_has_two_histories` keeps both outcomes of
+  an unconfirmed I/O failure possible.
+
 ## Boundaries
 
 The trace uses arbitrary positions and byte identities. It assumes one

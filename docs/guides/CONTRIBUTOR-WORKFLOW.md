@@ -207,6 +207,13 @@ Use the live session's tool schemas: `masc_goal_upsert`, `masc_add_task`,
 provide a second payload schema. Include IDs in public/private updates so readers
 can follow the relationship. Treat a Board plan as a plan until it has evidence.
 
+For a routine Task result, submit the evidence once with
+`masc_transition(action="submit_for_verification")`. Include the summary and
+any PR link on the Task. Check its verification state before submitting again.
+If a specific Keeper needs to act, send that Keeper the Task ID and the next
+step. A separate unaddressed broadcast copies the report into the whole fleet's
+context. Reserve it for news everyone needs, such as a shared build outage.
+
 ## 4. Validate and request CI
 
 For existing shell and dashboard fixture checks, see [focused manual checks](FOCUSED-MANUAL-CHECKS.md). Choose the check for the changed boundary and preserve its stated evidence limits.

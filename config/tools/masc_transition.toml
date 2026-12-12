@@ -20,9 +20,9 @@ name = "action"
 type = "string"
 required = true
 description = """
-Which transition to apply. claim takes an unclaimed Task; start moves your \
-claim into progress; release hands it back; cancel ends it. Completion goes \
-through submit_for_verification with evidence in notes."""
+Use claim, then start. Use release to hand back a Task or cancel to end it. \
+For submit_for_verification, summarize evidence in notes or handoff_context.summary. \
+Routine results need no broadcast."""
 enum = ["claim", "start", "cancel", "release", "submit_for_verification"]
 
 [[params]]

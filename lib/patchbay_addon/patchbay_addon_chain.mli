@@ -68,6 +68,10 @@ val request_id_prefix : string
 (** Validates ["patchbay:<64-lowercase-hex>"] and returns the 64-char hex
     stem used for the colon-free receipt filename. *)
 val hex_digest_of_request_id : string -> (string, string) result
+val request_of_receipt_file : string -> (string, string) result
+(** The native request named by a canonical receipt filename. This does
+    not attest to the contents or phase of the file. *)
+
 val completed_event_id : request_id:string -> (string, string) result
 val request_of_completed_event : event_id:string -> (string, string) result
 
@@ -151,6 +155,8 @@ type chain_receipt = private
   ; subject_ref : Patchbay_first_class.payload_ref option
       (** The input event's pointer to [subject_key], kept so the completion
           signal carries it. Its id is [subject_key]. *)
+  ; subject_inputs : Patchbay_frozen_input.t list
+      (** Private evidence for [subject_ref] only. Never part of the worker's Act request. *)
   ; input_revision_digest : string
   ; input_causes : Patchbay_causes.causal_root list option
       (** The original input roots at dispatch. Receipts written before this
@@ -205,6 +211,7 @@ val acquire_dispatch :
   action_id:string ->
   subject_key:string ->
   subject_ref:Patchbay_first_class.payload_ref option ->
+  subject_inputs:Patchbay_frozen_input.t list ->
   input_revision_digest:string ->
   input_causes:Patchbay_causes.causal_root list ->
   (dispatch_admission, string) result

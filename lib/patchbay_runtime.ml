@@ -1585,7 +1585,7 @@ let rec offer_delivery ~changed ~ended ~config ~config_root id =
            | Ok (O.Terminal { O.phase = O.Queued | O.Calling _; _ }) ->
                finish (Some (E.Awaiting_receipt ("named observation " ^ request_id ^ " has not finished"))))
       | E.Addon_act { authority = E.Operator_declared; executor; run_id; installation_id; action_id; request_id; revision_digest } ->
-          (match Patchbay_addon_host.accept_act ~event:item.event ~executor ~config
+          (match Patchbay_addon_host.accept_act ~inputs ~event:item.event ~executor ~config
              { Patchbay_addon_driver.patch_id; cable_id; run_id; installation_id; action_id; request_id;
                subject_key = item.event.subject_key;
                subject_ref = Patchbay_engine.subject_pointer item.event;
@@ -1780,19 +1780,6 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
   |> publish_routing ~config ~config_root ~enabled_patches
   with Routing_input_unavailable detail -> Error (refused Routing_inputs_unavailable detail)
 
-(* Named worker observations use the ordinary event routing entry. *)
-let emit_for_addon_host ~config envelope =
-  match route_trigger ~config ~subject_owner:Owner_in_backlog envelope with
-  | Ok _ -> Ok ()
-  | Error error when equal_emit_refusal error.refusal Routing_inputs_unavailable ->
-      (* The engine takes custody of the source before the native producer
-         releases its receipt. *)
-      let now = Time_compat.now () in
-      change_delivery ~config_root:(config_root_of config) (fun state ->
-        Patchbay_engine.enqueue_source state ~now ~owner:Owner_in_backlog envelope, ())
-      |> Result.map_error emit_error_to_string
-  | Error error -> Error (emit_error_to_string error)
-
 let task_envelope ~goal_ids (row : Patchbay_task_input.committed) =
   let i = row.input in
   let event = Patchbay_producer.task_event ~event_id:i.event_id ~task_id:i.task_id
@@ -1980,20 +1967,36 @@ let drain_sources_with ~config =
 let drain_sources ~config =
   Result.bind (drain_sources_with ~config) (source_drain_result ?event_id:None)
 
-let receive_terminal ~config event =
+(* Commit the private coordinates alongside the source, before routing can
+   release a Join or defer delivery on unavailable recipient information. *)
+let emit_for_addon_host ~config ~instance_id ~seq envelope =
+  let open Result.Syntax in
+  let observed_at = Time_compat.now () in
+  let offer =
+    let* () = change_delivery ~config_root:(config_root_of config) (fun state ->
+      match Patchbay_engine.enqueue_addon_observation state ~instance_id ~sequence:seq ~observed_at envelope with
+      | Ok next -> next,Ok ()
+      | Error detail -> state,Error (refused Addon_output_unavailable detail)) |> Result.join in
+    let* report = drain_sources_with ~config in
+    source_drain_result ~event_id:envelope.event_id report in
+  Result.map_error emit_error_to_string offer
+
+let receive_terminal ~config ~subject_inputs event =
   let open Result.Syntax in
   let config_root = config_root_of config in
   let result =
-    let* () = with_state_lock ~config_root (fun () ->
+    let* previous = with_state_lock ~config_root (fun () ->
       let* prior = load_state_unlocked ~config_root in
-      let* next = Patchbay_engine.retain_terminal_source prior ~now:(Time_compat.now ()) event
+      let* next = Patchbay_engine.retain_terminal_source ~subject_inputs prior ~now:(Time_compat.now ()) event
         |> Result.map_error (refused State_malformed) in
-      if next == prior then Ok () else save_state_unlocked ~config_root (Patchbay_engine.state_to_yojson next)) in
+      let+ () = if next == prior then Ok ()
+        else save_state_unlocked ~config_root (Patchbay_engine.state_to_yojson next) in
+      Patchbay_engine.terminal_source_deliveries prior ~event_id:event.event_id) in
     let* report = drain_sources_with ~config in
     let* () = source_drain_result ~event_id:event.Patchbay_signal.event_id report in
-    let* snapshot = load_state_unlocked ~config_root in
-    let* () = offer_deliveries ~config ~config_root
-      (Patchbay_engine.terminal_source_deliveries snapshot ~event_id:event.Patchbay_signal.event_id) in
+    (* The routing pass offers every new delivery. Only an earlier pass can
+       have outstanding receivers that the current producer must reoffer. *)
+    let* () = offer_deliveries ~config ~config_root previous in
     let+ state = load_state_unlocked ~config_root in
     Patchbay_engine.terminal_source_ready state ~event_id:event.event_id in
   Result.map_error emit_error_to_string result
@@ -2495,8 +2498,8 @@ let fork_for_addon ~base_path (work : Workspace.config -> unit) =
       with Eio.Cancel.Cancelled _ -> ())
   | Some _, None | None, Some _ | None, None -> ()
 
-(* A settle that does not run leaves the receipt owing it until
-   [recover_addon_acts]. *)
+(* The callback speeds up the ordinary receipt reconciliation in
+   [retry_pending_deliveries]. Startup restores it from the same ledger. *)
 let on_addon_action_settled ~base_path ~instance_id:_ ~request_id ~requester =
   if String.equal requester Patchbay_addon_host.requester then
     fork_for_addon ~base_path (fun config ->
@@ -2536,7 +2539,7 @@ let on_addon_observation_committed ~base_path ~run_id ~installation_id
       | [] -> ()
       | _ :: _ as output_ids ->
           Patchbay_addon_host.publish_outputs
-            ~emit:(emit_for_addon_host ~config) ~run_id ~installation_id
+            ~emit:(emit_for_addon_host ~config ~instance_id ~seq) ~run_id ~installation_id
             ~instance_id ~seq ~output_ids)
 
 let resume_requested_outputs ~config ?instance_id () =

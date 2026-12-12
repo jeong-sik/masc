@@ -129,6 +129,10 @@ type receipt =
     (** Retained at enqueue through terminal ACK. Existing v1 Queued records
         recover it from their event. Older dispatched/terminal records have
         no observed provenance; their result does not claim a typed subject. *)
+  ; subject_inputs : Patchbay_frozen_input.t list
+    (** Once dispatched, retain only private inputs for the exact original
+        subject until the terminal output is acknowledged. Queued requests
+        keep all their inputs in [Queued] and emitted receipts keep none. *)
   ; phase : receipt_phase
   }
 

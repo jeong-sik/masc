@@ -94,6 +94,7 @@ type dispatch_result =
     the request for another selection. All other recorded attempts can
     only query their recorded instance. *)
 val dispatch :
+  ?inputs:Patchbay_frozen_input.t list ->
   masc_dir:string -> lane:lane -> request -> (dispatch_result, string) result
 
 (** Moves the receipt of [request_id] as far as the worker's current answer

@@ -553,6 +553,7 @@ type chain_receipt =
   ; action_id : string
   ; subject_key : string
   ; subject_ref : FC.payload_ref option
+  ; subject_inputs : Patchbay_frozen_input.t list
   ; input_revision_digest : string
   ; input_causes : Patchbay_causes.causal_root list option
   ; phase : chain_phase
@@ -570,6 +571,7 @@ let make_receipt
     ~action_id
     ~subject_key
     ~subject_ref
+    ~subject_inputs
     ~input_revision_digest
     ~input_causes
     ~phase
@@ -595,6 +597,12 @@ let make_receipt
              pointer.id
              subject_key)
   in
+  let* subject_inputs = Patchbay_frozen_input.merge subject_inputs in
+  let* () =
+    if List.for_all (fun input ->
+        Option.fold ~none:false ~some:(Patchbay_frozen_input.matches_ref input) subject_ref)
+        subject_inputs
+    then Ok () else Error "an Add-on receipt contains evidence for another subject" in
   let* () =
     require_non_blank ~field:"input_revision_digest" input_revision_digest
   in
@@ -613,6 +621,7 @@ let make_receipt
      ; action_id
      ; subject_key
      ; subject_ref
+     ; subject_inputs
      ; input_revision_digest
      ; input_causes
      ; phase
@@ -629,6 +638,7 @@ let equal_chain_receipt (a : chain_receipt) (b : chain_receipt) =
   && String.equal a.action_id b.action_id
   && String.equal a.subject_key b.subject_key
   && Option.equal FC.equal_payload_ref a.subject_ref b.subject_ref
+  && List.equal Patchbay_frozen_input.equal a.subject_inputs b.subject_inputs
   && String.equal a.input_revision_digest b.input_revision_digest
   && a.input_causes = b.input_causes
   && equal_chain_phase a.phase b.phase
@@ -650,7 +660,10 @@ let chain_receipt_to_yojson (r : chain_receipt) =
         | Some pointer -> payload_ref_to_yojson pointer )
     ; ("input_revision_digest", `String r.input_revision_digest)
     ; ("phase", chain_phase_to_yojson r.phase)
-    ] @ Option.fold ~none:[] ~some:(fun roots -> ["input_causes", Patchbay_causes.roots_to_yojson roots]) r.input_causes)
+    ] @ Option.fold ~none:[] ~some:(fun roots -> ["input_causes", Patchbay_causes.roots_to_yojson roots]) r.input_causes
+      @ (match r.subject_inputs with
+         | [] -> []
+         | rows -> ["subject_inputs", `List (List.map Patchbay_frozen_input.to_yojson rows)]))
 
 let chain_receipt_of_yojson json =
   let context = "addon_chain_receipt" in
@@ -668,6 +681,7 @@ let chain_receipt_of_yojson json =
         ; "action_id"
         ; "subject_key"
         ; "subject_ref"
+        ; "subject_inputs"
         ; "input_revision_digest"
         ; "input_causes"
         ; "phase"
@@ -702,6 +716,14 @@ let chain_receipt_of_yojson json =
     | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       Error (Printf.sprintf "%s.subject_ref must be null or a payload ref" context)
   in
+  let* subject_inputs = match List.assoc_opt "subject_inputs" fields with
+    | None -> Ok []
+    | Some (`List (_ :: _ as rows)) ->
+        List.fold_left (fun prior json ->
+            let* inputs = prior in
+            let* input = Patchbay_frozen_input.of_yojson json in
+            Ok (input :: inputs)) (Ok []) rows
+    | Some _ -> Error "subject_inputs must contain the original private evidence" in
   let* input_revision_digest =
     req_string ~context fields "input_revision_digest"
   in
@@ -722,6 +744,7 @@ let chain_receipt_of_yojson json =
        ~action_id
        ~subject_key
        ~subject_ref
+       ~subject_inputs
        ~input_revision_digest
        ~input_causes
        ~phase)
@@ -832,6 +855,7 @@ let acquire_dispatch
     ~action_id
     ~subject_key
     ~subject_ref
+    ~subject_inputs
     ~input_revision_digest
     ~input_causes
   =
@@ -847,6 +871,7 @@ let acquire_dispatch
       ~action_id
       ~subject_key
       ~subject_ref
+      ~subject_inputs
       ~input_revision_digest
       ~input_causes:(Some input_causes)
       ~phase:Preparing_dispatch
@@ -1070,9 +1095,14 @@ let owed_step (receipt : chain_receipt) =
   | Settled_pending_emit (Action_aborted _) ->
     Ok (Some (Finalize_aborted receipt))
 
+let request_of_receipt_file file =
+  if not (is_receipt_json_file file) then Error "expected an Add-on receipt filename"
+  else
+    let request_id = request_id_prefix ^ Filename.chop_suffix file ".json" in
+    Result.map (fun _ -> request_id) (hex_digest_of_request_id request_id)
+
 let recover_file ~masc_dir file =
-  let stem = Filename.chop_suffix file ".json" in
-  let request_id = request_id_prefix ^ stem in
+  let* request_id = request_of_receipt_file file in
   let* receipt = require_existing_receipt ~masc_dir ~request_id in
   owed_step receipt
 

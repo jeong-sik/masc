@@ -182,6 +182,7 @@ let acquire_receipt
     ~action_id:"verify"
     ~subject_key
     ~subject_ref:None
+    ~subject_inputs:[]
     ~input_revision_digest:"rev-1"
     ~input_causes
 

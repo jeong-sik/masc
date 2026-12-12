@@ -247,6 +247,20 @@ let phase_of_json = function
 let output_selection_to_json = function
   | All_lanes -> `Assoc ["all_lanes", `Bool true]
   | Selected_lanes lanes -> `Assoc ["lanes", strings lanes]
+let output_selection_of_json = function
+  | `Assoc ["all_lanes", `Bool true] -> Ok All_lanes
+  | `Assoc ["lanes", values] ->
+      let* lanes = list (text "lane") values in
+      if lanes = [] || List.compare_lengths lanes (List.sort_uniq String.compare lanes) <> 0
+      then Error "a named output requires nonempty distinct lanes"
+      else Ok (Selected_lanes lanes)
+  | _ -> Error "invalid named output selection"
+let select_output ~instance_id selection (output : output) =
+  match selection with
+  | All_lanes -> output
+  | Selected_lanes lanes ->
+      let identities = List.map (fun lane -> instance_id ^ "/" ^ lane) lanes in
+      {output with rows=List.filter (fun (row:row) -> List.mem row.lane_id identities) output.rows}
 let output_ports_to_json ports =
   `Assoc (List.map (fun (id, selection) -> id, output_selection_to_json selection) ports)
 let package_to_json (p : package) =

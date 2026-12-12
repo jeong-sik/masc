@@ -76,14 +76,93 @@ let addon_action_input ~config ~event_id (pointer : FC.payload_ref) =
         match json with
         | None -> Error (Unresolvable "the native worker result is absent")
         | Some json ->
-            (* The store returned these bytes whole; a decode failure is the
-               record, not the read. *)
+            (* The publisher hashes the canonical result returned by Lane's
+               retained-action decoder. A worker can write object keys in a
+               different order. Verify its input and requester the same way. *)
+            let* receipt = unresolvable (Lane_addon_action.of_json json) in
+            let* () = if receipt.requester = Lane_addon_runtime.patchbay_action_requester then Ok ()
+              else Error (Unresolvable "the worker receipt belongs to another requester") in
             let* state = unresolvable (A.decode_lane_action_receipt ~expected_instance_id:r.instance_id
-              ~expected_request_id:request_id json) in
+              ~expected_request_id:request_id (Lane_addon_action.to_json receipt)) in
             (match state with
              | A.Worker_confirmed {result_json; result_revision_digest} when result_revision_digest = pointer.revision_digest -> Ok result_json
              | Worker_confirmed _ | Worker_queued | Worker_running | Worker_failed_before_effect _ | Worker_outcome_unknown _ ->
                  Error (Unresolvable "the worker has no confirmed result with this revision"))
+
+(* The binding is the commit boundary and defines the selected lanes. Read
+   the named immutable sequence, even when a newer observation is available.
+   Sources can include private worker arguments and never enter the prompt. *)
+let observation_input ~config ~instance_id ~sequence ~output_id (pointer : FC.payload_ref) =
+  let module Store = Lane_addon_store in
+  let module Types = Lane_addon_types in
+  let store = Store.of_config config in
+  (* Select the canonical file and authorize that same snapshot. A failed
+     read of this binding or its directory leaves the request queued. *)
+  let root = Store.root store in
+  let path = Filename.concat root (Store.binding_path instance_id) in
+  let inventory = Store.binding_inventory ~root in
+  let* binding = match List.assoc_opt path inventory.issues,
+                       List.assoc_opt (Filename.dirname path) inventory.issues with
+    | Some detail, _ | None, Some detail -> Error (Unreadable detail)
+    | None, None ->
+        Option.to_result ~none:(Unresolvable "the observation has no Lane binding")
+          (List.assoc_opt path inventory.records) in
+  let* id,through,fields = unreadable (Store.binding_sequence binding) in
+  let* () = if id = instance_id && sequence <= through then Ok ()
+    else Error (Unresolvable "the Lane binding did not commit this observation") in
+  let* () = unresolvable (Lane_addon_runtime.authorize_retained_read ~bindings:(List.map snd inventory.records)
+      ~access:Lane_addon_sources.Operator_configuration binding) in
+  let field fields key =
+    match List.filter (fun (name,_) -> name = key) fields with
+    | [_,value] -> Ok value
+    | _ -> Error (Unresolvable ("missing or duplicate Lane binding field " ^ key)) in
+  let object_field fields key =
+    let* value = field fields key in
+    match value with `Assoc obj -> Ok obj
+    | _ -> Error (Unresolvable ("invalid Lane binding object " ^ key)) in
+  let string_field fields key =
+    let* value = field fields key in
+    match value with `String text -> Ok text
+    | _ -> Error (Unresolvable ("invalid Lane binding identifier " ^ key)) in
+  let* run_id = string_field fields "run_id" in
+  let* owner = object_field fields "configuration" in
+  let* installation_id = string_field owner "id" in
+  let* expected = unresolvable (Patchbay_addon_chain.make_observation_output_ref
+      ~run_id ~installation_id ~output_id ~revision_digest:pointer.revision_digest) in
+  let* () = if FC.equal_payload_ref expected pointer then Ok ()
+    else Error (Unresolvable "the observation belongs to another Add-on output") in
+  let* package = object_field fields "package" in
+  let* ports = object_field package "outputs" in
+  let* selection = field ports output_id in
+  let* selection = unresolvable (Types.output_selection_of_json selection) in
+  let* resources = object_field package "resources" in
+  let* limit = field resources "max_reply_bytes" in
+  let* max_bytes = match limit with
+    | `Int bytes when bytes > 0 -> Ok bytes
+    | _ -> Error (Unresolvable "invalid retained Lane output byte limit") in
+  let* output = unreadable (Store.read_observation ~instance_id ~seq:sequence ~max_bytes store) in
+  Ok (Types.output_to_json (Types.select_output ~instance_id selection output))
+
+let addon_output_input ~config ~inputs ~(event:Patchbay_signal.trigger_envelope) pointer =
+  let resolve (row : Patchbay_addon_input.t) =
+    if row.event_id <> event.event_id && not (List.exists (fun (root:Patchbay_signal.causal_root) ->
+        root.root_event_id = row.event_id) event.causes)
+    then Error (Unresolvable "the Add-on occurrence is not an input of this event")
+    else Eio_guard.run_in_systhread ~label:"patchbay-fusion-addon-input" (fun () ->
+      match row.origin with
+      | Completion -> addon_action_input ~config ~event_id:row.event_id pointer
+      | Observation {instance_id;sequence;output_id} ->
+          observation_input ~config ~instance_id ~sequence ~output_id pointer) in
+  let matching = Patchbay_frozen_input.addons inputs |> List.filter
+      (fun (row : Patchbay_addon_input.t) -> FC.equal_payload_ref row.pointer pointer) in
+  match matching with
+  | [] -> Error (Unresolvable "no original Add-on occurrence matches this reference")
+  | [row] -> resolve row
+  | rows ->
+      let+ records = Lane_addon_json.traverse (fun (row : Patchbay_addon_input.t) ->
+          let+ record = resolve row in
+          `Assoc ["event_id",`String row.event_id; "record",record]) rows in
+      `Assoc ["occurrences",`List records]
 
 let verification_record ~config id =
   if String.trim id = "" || Filename.basename id <> id || id = "." || id = ".."
@@ -149,6 +228,20 @@ let verification_history ~config ~(request:Verification.verification_request) ~e
 
 (* The Task commit precedes its activity and audit projections. A receiver
    already holding the decision must never depend on either projection. *)
+let retained_decision ~(request:Verification.verification_request) ~expected
+    (row:Patchbay_task_input.evidence) =
+  let agrees producer verdict =
+    String.equal producer request.worker
+    && Option.fold ~none:true ~some:(Patchbay_signal.equal_verdict verdict) expected in
+  let matches = match row.work with
+    | Approved producer -> agrees producer Verdict_approved
+    | Rejected producer -> agrees producer Verdict_rejected
+    | Created | Claimed | Started | Submitted | Cancelled | Released | Completed -> false in
+  if matches && row.task = request.task_id && row.occurrence = request.id && row.revision = request.id
+  then Ok (`Assoc ["request",Verification.request_to_yojson request;
+                   "verdict",Patchbay_task_input.contents row])
+  else Error (Unresolvable "the retained verdict disagrees with its verification request")
+
 let verification_input ~config ~inputs (pointer : FC.payload_ref) =
   let* request = verification_record ~config pointer.id in
   let* expected = Option.to_result ~none:(Unresolvable "unrecognized verification revision")
@@ -156,16 +249,7 @@ let verification_input ~config ~inputs (pointer : FC.payload_ref) =
   match List.find_opt (fun (row:Patchbay_task_input.evidence) -> row.occurrence = request.id)
       (Patchbay_frozen_input.tasks inputs) with
   | None -> verification_history ~config ~request ~expected pointer
-  | Some row ->
-      let agrees = match row.work, expected with
-        | Approved producer, Patchbay_signal.Verdict_approved
-        | Rejected producer, Verdict_rejected -> String.equal producer request.worker
-        | Approved _, Verdict_rejected | Rejected _, Verdict_approved
-        | (Created | Claimed | Started | Submitted | Cancelled | Released | Completed), _ -> false in
-      if agrees && String.equal row.task request.task_id then
-        Ok (`Assoc ["request",Verification.request_to_yojson request;
-                    "verdict",Patchbay_task_input.contents row])
-      else Error (Unresolvable "the retained verdict disagrees with its verification request")
+  | Some row -> retained_decision ~request ~expected:(Some expected) row
 
 (* What a [task] pointer's revision names, read back from the forms
    [Patchbay_revision] writes: a verdict points to its immutable submission,
@@ -195,19 +279,27 @@ let task_input ~config ~(event:Patchbay_signal.trigger_envelope) ~inputs (pointe
     | [] -> Ok None
     | first :: rest ->
         if List.for_all (fun (other:Patchbay_task_input.evidence) -> other.details=first.details) rest
-        then Ok (Some (Patchbay_task_input.contents first))
+        then Ok (Some first)
         else Error (Unresolvable "one Task revision has conflicting canonical evidence") in
   match revision with
   | Submission verification_id ->
       let* request = verification_record ~config verification_id in
-      if request.task_id = pointer.id then Ok (Verification.request_to_yojson request)
-      else Error (Unresolvable "the immutable submission belongs to another Task")
+      if request.task_id <> pointer.id then
+        Error (Unresolvable "the immutable submission belongs to another Task")
+      else
+        (* A completed action carries just its Task subject. A direct verdict
+           has a separate verification pointer that resolves the decision. *)
+        let separate = List.exists (fun (p:FC.payload_ref) ->
+            FC.equal_payload_ref_kind p.kind Verification_ref && p.id = verification_id) event.refs in
+        (match retained with
+         | Some row when not separate -> retained_decision ~request ~expected:None row
+         | Some _ | None -> Ok (Verification.request_to_yojson request))
   | Creation ->
       if not (String.equal pointer.revision_digest
                 (Patchbay_revision.task_created_revision_digest ~task_id:pointer.id))
       then Error (Unresolvable "the creation revision names another Task")
       else (match retained with
-      | Some created -> Ok (`Assoc ["task_id", `String pointer.id; "created", created])
+      | Some created -> Ok (`Assoc ["task_id", `String pointer.id; "created", Patchbay_task_input.contents created])
       | None ->
         let field = Json_util.assoc_member_opt in
         let created = `String (Event_kind.Task.to_string Event_kind.Task.Created) in
@@ -217,7 +309,7 @@ let task_input ~config ~(event:Patchbay_signal.trigger_envelope) ~inputs (pointe
           then Some (`Assoc ["task_id",`String pointer.id;"created",source]) else None))
   | Transition action ->
       (match retained with
-       | Some record -> Ok record
+       | Some record -> Ok (Patchbay_task_input.contents record)
        | None ->
            let action_tag = Masc_domain.task_action_to_string action in
            let accept details = Patchbay_revision.task_transition_revision_digest ~task_id:pointer.id
@@ -259,7 +351,7 @@ let resolve ~config ~(event:Patchbay_signal.trigger_envelope) ~inputs (pointer :
         ~decode:Lane_webhook_wire.payload ~config ~event pointer) in
       (match webhook with
        | Some record -> Ok (item record)
-       | None -> Result.map item (addon_action_input ~config ~event_id pointer))
+       | None -> Result.map item (addon_output_input ~config ~inputs ~event pointer))
   | FC.Board_post_ref | FC.Schedule_occurrence_ref ->
       Error (Unresolvable (Printf.sprintf "the %s source exposes no retained content verified at revision %s"
         kind pointer.revision_digest))
@@ -304,13 +396,14 @@ let graph_compute_key : graph_compute Eio.Fiber.key = Eio.Fiber.create_key ()
 
 
 type terminal_receiver = {
-  receive : config:Workspace.config -> Patchbay_signal.trigger_envelope -> (bool,string) result;
+  receive : config:Workspace.config -> subject_inputs:Patchbay_frozen_input.t list ->
+    Patchbay_signal.trigger_envelope -> (bool,string) result;
   forget : config:Workspace.config -> event_id:string -> (unit,string) result;
   after_release : config:Workspace.config -> event_id:string -> (unit,string) result;
 }
 
 let terminal_receiver = Atomic.make {
-  receive=(fun ~config:_ _ -> Error "Fusion terminal receiver is not installed");
+  receive=(fun ~config:_ ~subject_inputs:_ _ -> Error "Fusion terminal receiver is not installed");
   forget=(fun ~config:_ ~event_id:_ -> Error "Fusion terminal receiver is not installed");
   after_release=(fun ~config:_ ~event_id:_ -> Error "Fusion terminal receiver is not installed");
 }
@@ -376,7 +469,7 @@ let publish_terminal ~config ~masc_dir ~request_id =
         subject_ref;output_ref;
         causes=Patchbay_signal.derived_output_causes ~parents:original_causes
           ~event_id ~revision_digest:terminal.evidence_revision_digest}) in
-      let* acknowledged = receiver.receive ~config event in
+      let* acknowledged = receiver.receive ~config ~subject_inputs:row.subject_inputs event in
       let* () = observe_terminal_ack acknowledged in
       if not acknowledged then Ok () else
       let* _ = R.mark_emitted ~masc_dir ~request_id in

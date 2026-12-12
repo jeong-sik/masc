@@ -482,7 +482,6 @@ function QuickPeekHost(): ReactElement | null {
         <${LazyQuickPeekDrawer}
           open=${true}
           title="Queue & Context"
-          subtitle="⌘T Read-Only Quick-Peek"
           onClose=${closeActiveOverlay}
         >
           <${LazyQueueContextOverlayBody} />
@@ -648,7 +647,7 @@ export function App(): ReactElement {
       if (commandPaletteOpen.peek()) return
       if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) return
 
-      if (!event.shiftKey && lower === 'b') {
+      if (!event.shiftKey && lower === 'b' && !isMobileViewport.peek()) {
         event.preventDefault()
         toggleRail()
         return

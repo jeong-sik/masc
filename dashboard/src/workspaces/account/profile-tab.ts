@@ -153,12 +153,7 @@ export function ProfileSessionsTab({
     <div className="ap-acct-stack" data-testid="account-profile-tab">
       <section className="ap-card">
         <header className="ap-card-head">
-          <div>
-            <h2 className="ap-card-title">프로필과 현재 브라우저 세션</h2>
-            <p className="ap-card-sub">
-              쿠키로 인증하는 같은 출처 세션이에요. CSRF 헤더로 보호하고, 토큰은 Web Storage 에 두지 않아요.
-            </p>
-          </div>
+          <h2 className="ap-card-title">내 프로필</h2>
           <button
             type="button"
             className="btn-ghost"
@@ -178,7 +173,8 @@ export function ProfileSessionsTab({
         </dl>
 
         <details className="ap-advanced">
-          <summary>세션 기술 정보</summary>
+          <summary>브라우저 세션 정보</summary>
+          <p className="ap-card-sub">쿠키로 로그인하며 토큰은 브라우저의 Web Storage에 저장하지 않습니다.</p>
           <dl className="ap-kv-grid mono">
             <div><dt>세션 epoch</dt><dd className="tnum">${String(epoch)}</dd></div>
             <div><dt>CSRF 보호</dt><dd>${session.csrfToken ? '켜짐' : '없음'}</dd></div>
@@ -194,12 +190,7 @@ export function ProfileSessionsTab({
 
       <section className="ap-card">
         <header className="ap-card-head">
-          <div>
-            <h2 className="ap-card-title">연결된 워크스페이스 (${targets.length})</h2>
-            <p className="ap-card-sub">
-              워크스페이스를 바꾸면 세션 epoch 가 올라가고, 아직 오는 중인 옛 요청은 버려요.
-            </p>
-          </div>
+          <h2 className="ap-card-title">워크스페이스 (${targets.length})</h2>
         </header>
 
         <ul className="ap-acct-list">
@@ -268,12 +259,7 @@ export function ProfileSessionsTab({
 
       <section className="ap-card" data-testid="account-user-prefs">
         <header className="ap-card-head">
-          <div>
-            <h2 className="ap-card-title">화면과 마이크</h2>
-            <p className="ap-card-sub">
-              이 브라우저의 테마, 글꼴 크기, 레이아웃 밀도, 마이크 설정이에요.
-            </p>
-          </div>
+          <h2 className="ap-card-title">이 브라우저의 화면과 마이크</h2>
           <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
             ${prefsOpen && html`
               <div className="up-tabs" ...${preferenceTabs.list} aria-label="개인 환경설정 탭">

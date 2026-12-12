@@ -867,7 +867,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       ${storageSelected ? html`
         <header className="ov-head set-full">
           <div>
-            <span className="ov-eyebrow">SETTINGS · STORAGE</span>
             <h1 ref=${storageHeading} tabIndex=${-1}>공유 폴더</h1>
             <p className="ov-sub">Keeper와 Lane Add-on이 샌드박스 마운트 없이 서버의 로컬 폴더로 파일을 주고받습니다.</p>
           </div>

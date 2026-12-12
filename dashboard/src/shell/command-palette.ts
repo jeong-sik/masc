@@ -3,17 +3,12 @@
  *
  * Lazily loaded on first `⌘K` open so `@leeoniya/ufuzzy` and command execution
  * schemas stay out of the critical first-load JS chunk.
- *
- * Indexes:
- * - All Proposal A+ routes (`ROUTE_MANIFEST`)
- * - Explicit `Account:` commands (Operator identity & workspace access)
- * - Explicit `Provider:` commands (LLM providers, quotas, failover lanes — zero conflation!)
- * - Explicit `Setting:` keys (Schema-driven runtime config categories)
- * - Theme (`dark | light`) & Static High-Contrast (`data-contrast="high"`) toggles
- * - Direct Shell & Operator actions
  */
 
 import { html } from '../lib/html'
+import { patchbayPath, ROUTE } from '../routes/paths'
+import { SETTINGS_CATEGORY_COPY, resolveCopy, type SettingsCategoryKey } from '../lib/copy'
+import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/keyboard'
 import {
   type ReactElement,
   useEffect,
@@ -41,6 +36,7 @@ import {
 } from '../components/primitives/command-search'
 import {
   ROUTE_MANIFEST,
+  WORKSPACE_NAV_BY_ID,
   isRouteLockedForSession,
   navigate,
 } from '../routes/router'
@@ -57,6 +53,7 @@ import {
 import {
   closeCommandPalette,
   commandPaletteOpen,
+  isMobileViewport,
   pushShellToast,
   recordIncident,
   refreshPendingHitl,
@@ -71,143 +68,92 @@ export type CommandGroup = 'Route' | 'Account' | 'Provider' | 'Setting' | 'Theme
 
 export interface PaletteCommand extends CommandSearchItem {
   readonly group: CommandGroup
-  readonly subtitle: string
+  readonly subtitle?: string
+  readonly destination?: string
   readonly shortcut?: string
   readonly locked?: boolean
   readonly run: () => unknown
 }
 
-import { ROUTE } from '../routes/paths'
-import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/keyboard'
+// Destinations are indexed once. Older provider and account queries remain
+// search aliases for the same screens exposed by the workspace tabs.
+const providerPaths: ReadonlySet<string> = new Set([ROUTE.runtimeQuotas, ROUTE.runtimeEfficiency, ROUTE.runtimeLanes])
 
-export function buildPaletteCommands(session: AuthSession): readonly PaletteCommand[] {
+const settingShortcuts: readonly [SettingsCategoryKey, readonly string[]][] = [
+  ['routing', ['routing', 'failover', 'lane', '라우팅', '페일오버']],
+  ['keepers', ['keeper', 'compaction', '키퍼', '자율']],
+  ['sandbox', ['sandbox', 'microvm', 'docker', 'ssh', '보안']],
+  ['board_memory_candle', ['board', 'memory', 'search', '보드', '기억', '검색']],
+]
+
+export function buildPaletteCommands(session: AuthSession, mobile = false): readonly PaletteCommand[] {
   const cmds: PaletteCommand[] = []
+  const adminLocked = isRouteLockedForSession('admin', session)
 
-  // 1. All A+ routes (excluding Account routes duplicated under explicit Account: namespace)
   for (const entry of ROUTE_MANIFEST) {
-    if (entry.workspace === 'account') continue
     const locked = isRouteLockedForSession(entry.access, session)
+    const group = entry.workspace === 'account' ? 'Account'
+      : entry.workspace === 'settings' ? 'Setting'
+        : providerPaths.has(entry.path) ? 'Provider' : 'Route'
+    const workspace = WORKSPACE_NAV_BY_ID[entry.workspace].label
     cmds.push({
-      id: `route:${entry.id}`,
+      id: group === 'Account' ? `account:${entry.subroute}` : `route:${entry.id}`,
       label: entry.label,
-      category: entry.workspace,
-      keywords: [...entry.keywords, entry.path],
-      group: 'Route',
-      subtitle: locked
-        ? `${entry.path} · ${entry.access === 'admin' ? 'Admin only' : 'Restricted'}`
-        : entry.path,
+      category: workspace,
+      keywords: [...entry.keywords, entry.path, `${group}:`],
+      group,
+      destination: entry.path,
       locked,
       run: () => navigate(entry.path),
     })
   }
 
-  // 2. Account: namespace (Operator Identity, Workspace Access and the person's own provider accounts)
-  const adminLocked = isRouteLockedForSession('admin', session)
-  const memberLocked = isRouteLockedForSession('member', session)
-  const operatorDigestLocked = adminLocked
-  cmds.push(
-    {
-      id: 'account:profile',
-      label: 'Account: Profile, Sessions & Workspaces',
-      category: 'Account',
-      keywords: ['account', 'whoami', 'login', 'workspace', 'local-operator', '계정', '프로필'],
-      group: 'Account',
-      subtitle: ROUTE.accountProfile,
-      run: () => navigate(ROUTE.accountProfile),
-    },
-    {
-      id: 'account:pats',
-      label: 'Account: Personal Access Tokens (PATs)',
-      category: 'Account',
-      keywords: ['account', 'pat', 'token', 'mcp', '토큰'],
-      group: 'Account',
-      subtitle: memberLocked ? `${ROUTE.accountPats} · Restricted` : ROUTE.accountPats,
-      locked: memberLocked,
-      run: () => navigate(ROUTE.accountPats),
-    },
-    {
-      id: 'account:providers',
-      label: 'Account: Provider Accounts (제공자 계정)',
-      category: 'Account',
-      keywords: ['account', 'provider', 'api key', 'oauth', 'login', 'subscription', '제공자', '구독'],
-      group: 'Account',
-      subtitle: memberLocked ? `${ROUTE.accountProviders} · Restricted` : ROUTE.accountProviders,
-      locked: memberLocked,
-      run: () => navigate(ROUTE.accountProviders),
-    },
-    {
-      id: 'account:members',
-      label: 'Account: Members & Admin Lifecycle',
-      category: 'Account',
-      keywords: ['account', 'member', 'admin', 'disable', 'revoke', '구성원'],
-      group: 'Account',
-      subtitle: adminLocked ? `${ROUTE.accountMembers} · Admin only` : ROUTE.accountMembers,
+  const rack = patchbayPath()
+  cmds.push({
+    id: 'route:patchbay',
+    label: '패치베이',
+    category: 'Lanes',
+    keywords: ['patchbay', 'patch', 'cable', 'wake', 'trigger', '케이블', '깨우기', '연결', '트리거'],
+    group: 'Route',
+    destination: rack,
+    locked: isRouteLockedForSession('member', session),
+    run: () => navigate(rack),
+  })
+  for (const [section, keywords] of settingShortcuts) {
+    const path = `${ROUTE.settings}?section=${section}`
+    const copy = SETTINGS_CATEGORY_COPY[section]
+    cmds.push({
+      id: `setting:${section}`,
+      label: resolveCopy(copy),
+      category: 'Setting',
+      keywords: ['setting:', '설정', copy.ko, copy.en, ...keywords],
+      group: 'Setting',
+      destination: path,
       locked: adminLocked,
-      run: () => navigate(ROUTE.accountMembers),
+      run: () => navigate(path),
+    })
+  }
+
+  cmds.push({
+    id: 'account:reload-session',
+    label: '세션 새로고침',
+    category: 'Account',
+    keywords: ['account', 'session', 'refresh', 'auth', 'csrf', '재조회'],
+    group: 'Account',
+    run: async () => {
+      await bootstrapAuthSession()
+      void startObserverStream()
+      pushShellToast('세션 상태를 다시 확인했습니다.', 'info')
     },
-    {
-      id: 'account:permission-sets',
-      label: 'Account: Permission Sets',
-      category: 'Account',
-      keywords: ['account', 'permission', 'permission set', 'boundary', 'rbac', '권한 묶음'],
-      group: 'Account',
-      subtitle: adminLocked ? `${ROUTE.accountPermissionSets} · Admin only` : ROUTE.accountPermissionSets,
-      locked: adminLocked,
-      run: () => navigate(ROUTE.accountPermissionSets),
-    },
-    {
-      id: 'account:invites',
-      label: 'Account: Invitations',
-      category: 'Account',
-      keywords: ['account', 'invite', '초대'],
-      group: 'Account',
-      subtitle: adminLocked ? `${ROUTE.accountInvites} · Admin only` : ROUTE.accountInvites,
-      locked: adminLocked,
-      run: () => navigate(ROUTE.accountInvites),
-    },
-    {
-      id: 'account:allowlist',
-      label: 'Account: Sign-In Allowlist',
-      category: 'Account',
-      keywords: ['account', 'allowlist', 'google', 'github', '허용'],
-      group: 'Account',
-      subtitle: adminLocked ? `${ROUTE.accountAllowlist} · Admin only` : ROUTE.accountAllowlist,
-      locked: adminLocked,
-      run: () => navigate(ROUTE.accountAllowlist),
-    },
-    {
-      id: 'account:changes',
-      label: 'Account: Access Changes (활동 기록)',
-      category: 'Account',
-      keywords: ['account', 'changes', 'activity', 'audit', 'log', '활동 기록', '변경'],
-      group: 'Account',
-      subtitle: adminLocked ? `${ROUTE.accountChanges} · Admin only` : ROUTE.accountChanges,
-      locked: adminLocked,
-      run: () => navigate(ROUTE.accountChanges),
-    },
-    {
-      id: 'account:reload-session',
-      label: 'Account: Refresh Auth Session',
-      category: 'Account',
-      keywords: ['account', 'session', 'refresh', 'csrf', '재조회'],
-      group: 'Account',
-      subtitle: 'Re-read /health & session state',
-      run: async () => {
-        await bootstrapAuthSession()
-        void startObserverStream()
-        pushShellToast('세션 상태를 다시 확인했습니다.', 'info')
-      },
-    },
-  )
+  })
 
   if (session.kind === 'signed_in') {
     cmds.push({
       id: 'account:sign-out',
-      label: 'Account: Sign Out',
+      label: '로그아웃',
       category: 'Account',
-      keywords: ['account', 'logout', 'signout', '로그아웃'],
+      keywords: ['account', 'sign out', 'logout', 'signout', '로그아웃'],
       group: 'Account',
-      subtitle: 'POST /auth/logout',
       run: async () => {
         const res = await apiMutate('POST', '/auth/logout')
         if (!res.ok && res.error.kind !== 'unauthorized') {
@@ -221,85 +167,7 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
     })
   }
 
-  // 3. Provider: namespace (usage, limits and spend of the providers; keys live under Account and Settings)
-  cmds.push(
-    {
-      id: 'provider:quotas',
-      label: 'Provider: Quotas & Rate Limits',
-      category: 'Provider',
-      keywords: ['provider', 'quota', 'codex', 'claude', 'antigravity', 'glm', 'kimi', '429', '할당량'],
-      group: 'Provider',
-      subtitle: memberLocked ? `${ROUTE.runtimeQuotas} · Restricted` : `${ROUTE.runtimeQuotas} — Provider usage, limits and paused accounts`,
-      locked: memberLocked,
-      run: () => navigate(ROUTE.runtimeQuotas),
-    },
-    {
-      id: 'provider:efficiency',
-      label: 'Provider: Prompt Cache & Spend Efficiency',
-      category: 'Provider',
-      keywords: ['provider', 'cache', 'spend', 'cost', 'token', '캐시'],
-      group: 'Provider',
-      subtitle: memberLocked ? `${ROUTE.runtimeEfficiency} · Restricted` : ROUTE.runtimeEfficiency,
-      locked: memberLocked,
-      run: () => navigate(ROUTE.runtimeEfficiency),
-    },
-    {
-      id: 'provider:lanes',
-      label: 'Provider: Failover Lanes & Exact Output',
-      category: 'Provider',
-      keywords: ['provider', 'lane', 'failover', 'exact', 'fusion', 'model', '레인'],
-      group: 'Provider',
-      subtitle: memberLocked ? `${ROUTE.runtimeLanes} · Restricted` : ROUTE.runtimeLanes,
-      locked: memberLocked,
-      run: () => navigate(ROUTE.runtimeLanes),
-    },
-  )
-
-  // 4. Setting: namespace (Schema-Driven Config Keys)
-  cmds.push(
-    {
-      id: 'setting:runtime',
-      label: 'Setting: runtime.toml Schema & Diff',
-      category: 'Setting',
-      keywords: ['setting', 'config', 'runtime', 'toml', '설정'],
-      group: 'Setting',
-      subtitle: adminLocked ? `${ROUTE.settings} · Admin only` : ROUTE.settings,
-      locked: adminLocked,
-      run: () => navigate(ROUTE.settings),
-    },
-    {
-      id: 'setting:candle-halflife',
-      label: 'Setting: candle.half_life_hours & Pricing Mode',
-      category: 'Setting',
-      keywords: ['setting', 'candle', 'half_life', 'pricing', '캔들'],
-      group: 'Setting',
-      subtitle: adminLocked ? `${ROUTE.settings}?section=candle · Admin only` : `${ROUTE.settings}?section=candle`,
-      locked: adminLocked,
-      run: () => navigate(`${ROUTE.settings}?section=candle`),
-    },
-    {
-      id: 'setting:sandbox-policy',
-      label: 'Setting: sandbox.microvm & Execution Policy',
-      category: 'Setting',
-      keywords: ['setting', 'sandbox', 'microvm', 'docker', 'ssh', '보안'],
-      group: 'Setting',
-      subtitle: adminLocked ? `${ROUTE.settings}?section=sandbox · Admin only` : `${ROUTE.settings}?section=sandbox`,
-      locked: adminLocked,
-      run: () => navigate(`${ROUTE.settings}?section=sandbox`),
-    },
-    {
-      id: 'setting:keeper-defaults',
-      label: 'Setting: keeper.default_lane & Compaction',
-      category: 'Setting',
-      keywords: ['setting', 'keeper', 'lane', 'compaction', '키퍼'],
-      group: 'Setting',
-      subtitle: adminLocked ? `${ROUTE.settings}?section=keeper · Admin only` : `${ROUTE.settings}?section=keeper`,
-      locked: adminLocked,
-      run: () => navigate(`${ROUTE.settings}?section=keeper`),
-    },
-  )
-
-  // 5. Theme and personal preferences
+  // Theme and personal preferences
   const currentTheme = activeTheme.peek()
   const currentContrast = activeContrast.peek()
   const currentPrefs = userPrefs.peek()
@@ -312,12 +180,11 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
     {
       id: 'theme:toggle',
       label: currentTheme === 'dark'
-        ? 'Theme: Switch to Warm Archival Paper (Light)'
-        : 'Theme: Switch to Tempered Slate (Dark)',
+        ? '밝은 테마로 전환'
+        : '어두운 테마로 전환',
       category: 'Theme',
-      keywords: ['theme', 'dark', 'light', 'paper', 'slate', '테마', '라이트', '다크'],
+      keywords: ['theme', 'switch', 'dark', 'light', 'paper', 'slate', '테마', '라이트', '다크'],
       group: 'Theme',
-      subtitle: `Current: ${currentTheme}`,
       run: () => {
         const next = toggleThemeMode()
         pushShellToast(`테마 변경: ${next === 'light' ? 'Warm Archival Paper (Light)' : 'Tempered Slate (Dark)'}`, 'info')
@@ -325,79 +192,78 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
     },
     {
       id: 'theme:preset-system',
-      label: 'Theme: System Auto (OS Color Scheme)',
+      label: '시스템 테마 따르기',
       category: 'Theme',
       keywords: ['theme', 'system', 'auto', 'os', '테마', '시스템'],
       group: 'Theme',
-      subtitle: currentPrefs.theme === 'system' ? 'Active' : 'Follow OS light/dark preference',
+      subtitle: currentPrefs.theme === 'system' ? '사용 중' : undefined,
       run: () => applyPresetFromPalette('system', 'System Auto'),
     },
     {
       id: 'theme:preset-dark',
-      label: 'Theme: Dark · Tempered Slate',
+      label: 'Dark · Tempered Slate',
       category: 'Theme',
       keywords: ['theme', 'dark', 'slate', 'default', '다크'],
       group: 'Theme',
-      subtitle: currentPrefs.theme === 'dark' ? 'Active' : 'Default OKLCH dark palette',
+      subtitle: currentPrefs.theme === 'dark' ? '사용 중' : undefined,
       run: () => applyPresetFromPalette('dark', 'Dark · Tempered Slate'),
     },
     {
       id: 'theme:preset-midnight',
-      label: 'Theme: Midnight · OLED',
+      label: 'Midnight · OLED',
       category: 'Theme',
       keywords: ['theme', 'midnight', 'oled', 'black', '미드나잇'],
       group: 'Theme',
-      subtitle: currentPrefs.theme === 'midnight' ? 'Active' : 'Deep OLED black palette',
+      subtitle: currentPrefs.theme === 'midnight' ? '사용 중' : undefined,
       run: () => applyPresetFromPalette('midnight', 'Midnight · OLED'),
     },
     {
       id: 'theme:preset-ash',
-      label: 'Theme: Ash · Cool Slate',
+      label: 'Ash · Cool Slate',
       category: 'Theme',
       keywords: ['theme', 'ash', 'cool', 'slate', '애쉬'],
       group: 'Theme',
-      subtitle: currentPrefs.theme === 'ash' ? 'Active' : 'Soft cool slate palette',
+      subtitle: currentPrefs.theme === 'ash' ? '사용 중' : undefined,
       run: () => applyPresetFromPalette('ash', 'Ash · Cool Slate'),
     },
     {
       id: 'theme:preset-light',
-      label: 'Theme: Light · Warm Paper',
+      label: 'Light · Warm Paper',
       category: 'Theme',
       keywords: ['theme', 'light', 'paper', 'archival', '라이트'],
       group: 'Theme',
-      subtitle: currentPrefs.theme === 'light' ? 'Active' : 'Warm Archival Paper',
+      subtitle: currentPrefs.theme === 'light' ? '사용 중' : undefined,
       run: () => applyPresetFromPalette('light', 'Light · Warm Paper'),
     },
     {
       id: 'theme:preset-paper-sepia',
-      label: 'Theme: Paper · Sepia Parchment',
+      label: 'Paper · Sepia',
       category: 'Theme',
       keywords: ['theme', 'sepia', 'parchment', 'warm', '세피아'],
       group: 'Theme',
-      subtitle: currentPrefs.theme === 'paper-sepia' ? 'Active' : 'Warm sepia parchment',
+      subtitle: currentPrefs.theme === 'paper-sepia' ? '사용 중' : undefined,
       run: () => applyPresetFromPalette('paper-sepia', 'Paper · Sepia'),
     },
     {
       id: 'theme:high-contrast',
       label: currentContrast === 'high'
-        ? 'Theme: Disable High-Contrast Mode'
-        : 'Theme: Enable High-Contrast Mode (APCA Lc ≥ 90)',
+        ? '고대비 끄기'
+        : '고대비 켜기',
       category: 'Theme',
-      keywords: ['contrast', 'hc', 'high contrast', 'accessibility', 'a11y', '고대비'],
+      keywords: ['high-contrast', 'contrast', 'hc', 'high contrast', 'accessibility', 'a11y', '고대비'],
       group: 'Theme',
-      subtitle: `data-contrast="${currentContrast === 'high' ? 'high' : 'normal'}"`,
       run: () => {
         const next = toggleHighContrast()
-        pushShellToast(`고대비 모드: ${next === 'high' ? '켜짐 (Lc ≥ 90)' : '기본'}`, 'info')
+        pushShellToast(`고대비 모드: ${next === 'high' ? '켜짐' : '기본'}`, 'info')
       },
     },
     {
       id: 'theme:cycle-density',
-      label: `Theme: Cycle UI Density (${currentPrefs.density})`,
+      label: `화면 밀도 변경 (${currentPrefs.density})`,
       category: 'Theme',
       keywords: ['density', 'compact', 'normal', 'comfortable', 'spacing', '밀도'],
       group: 'Theme',
-      subtitle: 'compact → normal → comfortable',
+      subtitle: '좁게 → 기본 → 넓게',
       run: () => {
         const next = cycleDensityPref()
         pushShellToast(`UI 밀도 변경: ${next}`, 'info')
@@ -405,11 +271,11 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
     },
     {
       id: 'theme:zoom-in',
-      label: `Theme: Zoom UI Scale In (${Math.round(currentPrefs.uiScale * 100)}%)`,
+      label: `화면 확대 (${Math.round(currentPrefs.uiScale * 100)}%)`,
       category: 'Theme',
       keywords: ['zoom', 'scale', 'font', 'bigger', '확대', '글꼴'],
       group: 'Theme',
-      subtitle: '+5% UI scale (max 135%)',
+      subtitle: '+5% (최대 135%)',
       run: () => {
         const next = stepUiScale(0.05)
         pushShellToast(`UI 배율: ${Math.round(next * 100)}%`, 'info')
@@ -417,11 +283,11 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
     },
     {
       id: 'theme:zoom-out',
-      label: `Theme: Zoom UI Scale Out (${Math.round(currentPrefs.uiScale * 100)}%)`,
+      label: `화면 축소 (${Math.round(currentPrefs.uiScale * 100)}%)`,
       category: 'Theme',
       keywords: ['zoom', 'scale', 'font', 'smaller', '축소', '글꼴'],
       group: 'Theme',
-      subtitle: '-5% UI scale (min 85%)',
+      subtitle: '-5% (최소 85%)',
       run: () => {
         const next = stepUiScale(-0.05)
         pushShellToast(`UI 배율: ${Math.round(next * 100)}%`, 'info')
@@ -429,38 +295,40 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
     },
     {
       id: 'theme:zoom-reset',
-      label: 'Theme: Reset UI Scale to 100%',
+      label: '화면 배율 초기화',
       category: 'Theme',
       keywords: ['zoom', 'scale', 'reset', '100%', '초기화'],
       group: 'Theme',
-      subtitle: `Current: ${Math.round(currentPrefs.uiScale * 100)}%`,
+      subtitle: `현재 ${Math.round(currentPrefs.uiScale * 100)}%`,
       run: () => {
         updateUserPrefs({ uiScale: 1 })
         pushShellToast('UI 배율: 100%', 'info')
       },
     },
-    {
-      id: 'setting:appearance-microphone-prefs',
-      label: 'Setting: Open Appearance & Microphone Preferences',
-      category: 'Setting',
-      keywords: ['appearance', 'microphone', 'theme', 'font', 'density', '화면', '마이크', '설정'],
-      group: 'Setting',
-      subtitle: `${ROUTE.accountProfile} — Available to all roles`,
-      run: () => navigate(ROUTE.accountProfile),
-    },
   )
 
-  // 6. Direct Actions
+  // The rail is replaced by bottom navigation on mobile.
+  if (!mobile) {
+    cmds.push({
+      id: 'action:toggle-rail',
+      label: '사이드바 접기·펼치기',
+      category: 'Action',
+      keywords: ['navigation', 'sidebar', 'rail', 'collapse', 'expand', '사이드바'],
+      group: 'Action',
+      shortcut: 'B',
+      run: () => toggleRail(),
+    })
+  }
+
+  // Direct actions
   cmds.push(
     ...(canAccessMemberWorkspace(session)
       ? [{
           id: 'action:queue-context',
-          label: 'Action: Toggle Queue & Context Quick-Peek',
+          label: '대기열과 컨텍스트',
           category: 'Action',
-          keywords: ['queue', 'context', 'ctx', 'peek', '큐', '컨텍스트'],
+          keywords: ['quick-peek', 'queue', 'context', 'ctx', 'peek', '큐', '컨텍스트'],
           group: 'Action' as const,
-          subtitle: 'Read-only live queue & context overview',
-          shortcut: '⌘T',
           run: () => {
             if (!canAccessMemberWorkspace(authSession.peek())) return
             toggleQueueContextOverlay()
@@ -469,32 +337,20 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
       : []),
     {
       id: 'action:incidents',
-      label: 'Action: Toggle Historical Incidents (Ch3)',
+      label: '장애 기록',
       category: 'Action',
-      keywords: ['incident', 'error', 'alert', 'ch3', '장애', '이력'],
+      keywords: ['incidents', 'incident', 'error', 'alert', 'ch3', '장애', '이력'],
       group: 'Action',
-      subtitle: 'Read-only Channel 3 historical incidents',
       shortcut: 'I',
       run: () => toggleIncidentsOverlay(),
-    },
-    {
-      id: 'action:toggle-rail',
-      label: 'Action: Toggle Navigation Rail',
-      category: 'Action',
-      keywords: ['sidebar', 'rail', 'collapse', 'expand', '사이드바'],
-      group: 'Action',
-      subtitle: '208px expanded ↔ 56px collapsed',
-      shortcut: 'B',
-      run: () => toggleRail(),
     },
     ...(canAccessMemberWorkspace(session)
       ? [{
           id: 'action:refresh-hitl',
-          label: 'Action: Refresh Pending Approvals & Asks',
+          label: '승인과 질문 새로고침',
           category: 'Action',
-          keywords: ['refresh', 'approval', 'ask', 'inbox', '승인', '새로고침'],
+          keywords: ['pending', 'refresh', 'approval', 'ask', 'inbox', '승인', '새로고침'],
           group: 'Action' as const,
-          subtitle: 'Fetch Query.keeperToolApprovals & /api/v1/keepers/asks',
           run: async () => {
             if (!canAccessMemberWorkspace(authSession.peek())) {
               pushShellToast('로그인된 멤버 세션에서만 승인 대기열을 새로고침할 수 있습니다.', 'info')
@@ -508,11 +364,10 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
     ...(canAccessMemberWorkspace(session)
       ? [{
           id: 'action:reconnect-observer',
-          label: 'Action: Reconnect Observer SSE Stream',
+          label: '실시간 관측 다시 연결',
           category: 'Action',
           keywords: ['sse', 'observer', 'reconnect', 'live', '재연결'],
           group: 'Action' as const,
-          subtitle: 'Restart shared observer stream',
           run: () => {
             if (!canAccessMemberWorkspace(authSession.peek())) {
               pushShellToast('로그인된 세션에서만 Observer SSE를 재연결할 수 있습니다.', 'info')
@@ -525,14 +380,11 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
       : []),
     {
       id: 'action:operator-snapshot-check',
-      label: 'Action: Read Operator Digest Snapshot',
+      label: '운영 요약 조회',
       category: 'Action',
       keywords: ['operator', 'digest', 'probe', 'health', '운영자'],
       group: 'Action',
-      subtitle: operatorDigestLocked
-        ? 'GET /api/v1/operator/digest · Admin only'
-        : 'GET /api/v1/operator/digest (read-only)',
-      locked: operatorDigestLocked,
+      locked: adminLocked,
       run: async () => {
         if (!canAccessAdmin(authSession.peek())) {
           pushShellToast('운영자 다이제스트 조회는 관리자 전용입니다.', 'info')
@@ -560,11 +412,10 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
     ...(canAccessMemberWorkspace(session)
       ? [{
           id: 'action:runtime-defaults-check',
-          label: 'Action: Inspect Resolved Runtime Defaults',
+          label: '기본 런타임 확인',
           category: 'Action',
           keywords: ['runtime', 'defaults', 'model', 'routing', '런타임'],
           group: 'Action' as const,
-          subtitle: 'GraphQL Query.runtimeDefaults (read-only)',
           run: async () => {
             if (!canAccessMemberWorkspace(authSession.peek())) {
               pushShellToast('로그인된 세션에서만 런타임 기본값을 조회할 수 있습니다.', 'info')
@@ -594,7 +445,9 @@ function renderHighlightedLabel(label: string, ranges: readonly [number, number]
   if (ranges.length === 0) return html`<span>${label}</span>`
   const parts: (string | ReactElement)[] = []
   let cursor = 0
-  for (const [start, end] of ranges) {
+  // Repeated or overlapping search terms must not repeat the matched text.
+  for (const [from, end] of ranges) {
+    const start = Math.max(from, cursor)
     if (start > cursor) parts.push(label.slice(cursor, start))
     if (end > start) {
       parts.push(html`<mark key=${start} className="ap-cmdk-mark">${label.slice(start, end)}</mark>`)
@@ -608,6 +461,7 @@ function renderHighlightedLabel(label: string, ranges: readonly [number, number]
 export function CommandPalette(): ReactElement | null {
   const open = commandPaletteOpen.value
   const session = authSession.value
+  const mobile = isMobileViewport.value
   const [query, setQuery] = useState('')
   const [selectedIdx, setSelectedIdx] = useState(0)
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -621,16 +475,16 @@ export function CommandPalette(): ReactElement | null {
   })
 
   const commands = useMemo(
-    () => buildPaletteCommands(session),
+    () => buildPaletteCommands(session, mobile),
     // Recompute on any AuthSession change or theme/contrast/userPrefs changes.
-    [session, activeTheme.value, activeContrast.value, userPrefs.value],
+    [session, mobile, activeTheme.value, activeContrast.value, userPrefs.value],
   )
   const searcher = useMemo(() => createCommandSearcher(commands), [commands])
   const results = useMemo(() => searcher.search(query, 30), [searcher, query])
 
   useEffect(() => {
     setSelectedIdx(0)
-  }, [query, open])
+  }, [query, open, commands])
 
   useEffect(() => {
     if (!open) return
@@ -685,7 +539,7 @@ export function CommandPalette(): ReactElement | null {
   if (!open) return null
 
   const execute = (cmd: PaletteCommand | undefined) => {
-    if (!cmd) return
+    if (!cmd || cmd.locked) return
     closeCommandPalette()
     void cmd.run()
   }
@@ -763,6 +617,8 @@ export function CommandPalette(): ReactElement | null {
                     tabIndex=${-1}
                     aria-selected=${selected ? 'true' : 'false'}
                     className=${`ap-cmdk-item${selected ? ' is-selected' : ''}${item.locked ? ' is-locked' : ''}`}
+                    aria-disabled=${item.locked || undefined}
+                    title=${item.destination}
                     data-command-id=${item.id}
                     onMouseDown=${(event: ReactMouseEvent) => {
                       if (event.button === 0) event.preventDefault()
@@ -771,16 +627,20 @@ export function CommandPalette(): ReactElement | null {
                     onClick=${() => execute(item)}
                   >
                     <div className="ap-cmdk-item-main">
-                      <span className="ap-cmdk-group">${item.group}</span>
+                      <span className="ap-cmdk-group">${item.group === 'Route' ? item.category : item.group}</span>
                       <span className="ap-cmdk-label">
                         ${renderHighlightedLabel(item.label, labelRanges)}
                       </span>
                       ${item.locked && html`<${ShellIcon} name="lock" size=${12} />`}
                     </div>
-                    <div className="ap-cmdk-item-meta">
-                      <span className="ap-cmdk-sub mono">${item.subtitle}</span>
-                      ${item.shortcut && html`<kbd className="ap-kbd">${item.shortcut}</kbd>`}
-                    </div>
+                    ${(item.locked || item.shortcut || item.subtitle) && html`
+                      <div className="ap-cmdk-item-meta">
+                        ${(item.locked || item.subtitle) && html`
+                          <span className="ap-cmdk-sub">${item.locked ? '권한 필요' : item.subtitle}</span>
+                        `}
+                        ${item.shortcut && html`<kbd className="ap-kbd">${item.shortcut}</kbd>`}
+                      </div>
+                    `}
                   </button>
                 `
               })}
@@ -788,7 +648,6 @@ export function CommandPalette(): ReactElement | null {
 
         <footer className="ap-cmdk-foot">
           <span id="ap-cmdk-keys">↑↓ 이동 · Enter 실행 · Esc 닫기</span>
-          <span className="mono">Account: · Provider: · Setting:</span>
         </footer>
       </div>
     </div>

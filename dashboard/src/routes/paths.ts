@@ -41,6 +41,12 @@ export const ROUTE = {
   accountChanges: '/account/changes',
 } as const
 
+export function patchbayPath(patchId?: string): string {
+  const params = new URLSearchParams({ view: 'patchbay' })
+  if (patchId) params.set('patch', patchId)
+  return `${ROUTE.lanes}?${params}`
+}
+
 /** The tabs of one Keeper's page, in the order the page shows them. */
 export const KEEPER_ENTITY_TABS = [
   'chat',

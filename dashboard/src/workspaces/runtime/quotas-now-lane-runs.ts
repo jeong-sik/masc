@@ -65,7 +65,7 @@ export function NowLaneRuns(props: NowLaneRunsProps) {
   return html`
     <section className="qo-section qo-now-lane-runs" data-testid="qo-now-lane-runs" aria-label="지금 도는 Exact lane run">
       <header className="qo-head">
-        <h4>Exact lane run</h4>
+        <h2>Exact lane run</h2>
         ${view !== null && html`
           <div className="qo-aside">
             <span className="qo-now-running-head tnum" data-testid="qo-now-lane-runs-head">도는 것 ${view.total}</span>

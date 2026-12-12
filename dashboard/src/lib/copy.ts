@@ -70,13 +70,13 @@ export const WORKSPACE_COPY = Object.freeze({
 export type WorkspaceCopyKey = keyof typeof WORKSPACE_COPY
 
 export const SETTINGS_CATEGORY_COPY = Object.freeze({
-  general: { ko: '일반 · UI', en: 'General & UI' },
+  general: { ko: '일반 · 화면 · 관측', en: 'General, UI & Monitoring' },
   providers: { ko: '프로바이더 · 모델', en: 'Providers & Models' },
   routing: { ko: '라우팅 · 페일오버', en: 'Routing & Failover' },
-  keepers: { ko: '키퍼 · 회사', en: 'Keepers & Companies' },
+  keepers: { ko: 'Keeper · 자율 실행', en: 'Keepers & Autonomy' },
   sandbox: { ko: '샌드박스 · SSH', en: 'Sandbox & SSH' },
-  voice: { ko: '음성 · 연동', en: 'Voice & Integrations' },
-  board_memory_candle: { ko: '보드 · 기억 · 캔들', en: 'Board, Memory & Candle' },
+  voice: { ko: '음성 · 미디어 · 연동', en: 'Voice, Media & Integrations' },
+  board_memory_candle: { ko: '보드 · 기억 · 검색', en: 'Board, Memory & Search' },
 } as const satisfies Record<string, BilingualCopy>)
 
 export type SettingsCategoryKey = keyof typeof SETTINGS_CATEGORY_COPY

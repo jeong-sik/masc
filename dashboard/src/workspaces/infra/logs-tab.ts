@@ -527,8 +527,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
     <div className="v2-logs-surface" data-testid="infra-logs-tab">
       <header className="ov-head">
         <div>
-          <span className="ov-eyebrow">6 INFRA · ACTIVITY & LOGS</span>
-          <h1>통합 활동 · 로그 타임라인 (LOG + EVT)</h1>
+          <h1>활동 로그</h1>
         </div>
         <div className="v2-logs-head-actions">
           <span

@@ -2,6 +2,7 @@ import { observerHeaders } from '../../fixtures/observer/headers'
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from '../lib/html'
+import { createCommandSearcher } from '../components/primitives/command-search'
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import {
   activeWorkspaceId,
@@ -388,13 +389,40 @@ describe('Proposal A+ Shell components', () => {
     expect(approveBtn.disabled).toBe(true)
   })
 
-  it('CommandPalette indexes all A+ routes, Account:/Provider:/Setting: namespaces, and Theme/HC toggles', async () => {
-    const cmds = buildPaletteCommands(authSession.value)
-    expect(cmds.some((c) => c.label.startsWith('Account:'))).toBe(true)
-    expect(cmds.some((c) => c.label.startsWith('Provider:'))).toBe(true)
-    expect(cmds.some((c) => c.label.startsWith('Setting:'))).toBe(true)
-    expect(cmds.some((c) => c.id === 'theme:high-contrast')).toBe(true)
+  it('finds a single destination by a route or its provider and preference aliases', () => {
+    const commands = buildPaletteCommands(makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS }))
+    const destinations = commands.flatMap(c => c.destination ? [c.destination] : [])
+    expect(new Set(destinations).size).toBe(destinations.length)
+    const search = createCommandSearcher(commands)
+    for (const [term, path] of [
+      ['provider quota', '/observability/quotas'],
+      ['microphone', '/account/profile'],
+      ['패치베이', '/lanes?view=patchbay'],
+      ['설정 페일오버', '/settings?section=routing'],
+    ] as const) {
+      const result = search.search(term).find(match => match.item.destination === path)
+      expect(result?.item.locked).toBe(false)
+      result!.item.run()
+      expect(window.location.hash).toBe(`#${path}`)
+    }
+  })
 
+  it('leaves the palette open and the route unchanged when a restricted command is chosen', async () => {
+    authSession.value = makePlayerSession()
+    navigate('/account/profile')
+    commandPaletteOpen.value = true
+    await act(async () => { render(h(CommandPalette, {}), { container }) })
+    const input = container.querySelector('.ap-cmdk-input')!
+    fireEvent.input(input, { target: { value: '권한 묶음' } })
+    const item = container.querySelector('[data-command-id="account:permission-sets"]')!
+    expect(item.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.click(item)
+    expect(currentRoute.value.path).toBe('/account/profile')
+    expect(commandPaletteOpen.value).toBe(true)
+  })
+
+  it('toggles high contrast from a palette search', async () => {
     commandPaletteOpen.value = true
     await act(async () => {
       render(h(CommandPalette, {}), { container })
@@ -1778,13 +1806,13 @@ describe('Proposal A+ Shell components', () => {
       await act(async () => {
         fireEvent.input(input, { target: { value: 'queue' } })
       })
-      expect(container.textContent).not.toContain('Toggle Queue & Context Quick-Peek')
+      expect(container.querySelector('[data-command-id="action:queue-context"]')).toBeNull()
 
       authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
       await act(async () => {
         render(h(CommandPalette, {}), { container })
       })
-      expect(container.textContent).toContain('Toggle Queue & Context Quick-Peek')
+      expect(container.querySelector('[data-command-id="action:queue-context"]')).not.toBeNull()
     } finally {
       commandPaletteOpen.value = false
       vi.unstubAllGlobals()

@@ -335,8 +335,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
     <div className="ov" data-testid="infra-sandboxes-tab">
       <header className="ov-head">
         <div>
-          <span className="ov-eyebrow">6 INFRA · SANDBOXES</span>
-          <h1>MicroVM · SSH 풀 · Docker · 볼륨 스토리지</h1>
+          <h1>샌드박스와 스토리지</h1>
           <p className="ov-sub">
             ${fleet ? `마지막 측정: ${formatUnixTs(fleet.probe.measuredAt)}` : '샌드박스 관측 대기 중'}
           </p>
@@ -350,7 +349,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
               data-testid="sandbox-settings-btn"
               onClick=${() => props.onNavigate(`${ROUTE.settings}?section=sandbox`)}
             >
-              Sandbox & SSH 설정 →
+              샌드박스 설정 →
             </button>
             <button type="button" className="btn-primary v2-probe-btn" disabled=${probing} onClick=${handleTriggerProbe}>
               ${probing ? '프로브 실행 중…' : '지금 프로브 실행'}

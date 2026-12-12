@@ -170,7 +170,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
   const master = html`
     <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', height: '100%', minHeight: 0 }}>
       <div className="wka-h">
-        <h3>프롬프트 (${catalog === null ? '—' : `${rows.length} / ${catalog.prompts.length}`})</h3>
+        <h2>목록 (${catalog === null ? '—' : `${rows.length} / ${catalog.prompts.length}`})</h2>
         <${RefreshButton} onRefresh=${() => loadPromptCatalog('manual')} />
       </div>
       <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -261,8 +261,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
       <div className="ov ov--split" data-testid="runtime-prompts-tab">
         <header className="ov-head" style=${{ flexShrink: 0 }}>
           <div>
-            <span className="ov-eyebrow">5 RUNTIME · PROMPTS</span>
-            <h1>공유 프롬프트 · World · 프리셋</h1>
+            <h1>공유 프롬프트</h1>
           </div>
         </header>
         <div className="wka-card" role="status" data-testid="prompts-mode-notice" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
@@ -276,8 +275,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
     <div className="ov ov--split" data-testid="runtime-prompts-tab">
       <header className="ov-head" style=${{ flexShrink: 0 }}>
         <div>
-          <span className="ov-eyebrow">5 RUNTIME · PROMPTS</span>
-          <h1>공유 프롬프트 · World · 프리셋</h1>
+          <h1>공유 프롬프트</h1>
         </div>
         <div className="ap-viewseg" role="group" aria-label="프롬프트 화면 선택">
           ${SECTIONS.map(([id, label]) => html`

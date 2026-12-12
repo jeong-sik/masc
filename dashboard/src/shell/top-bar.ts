@@ -7,7 +7,7 @@
  *         (visible on telemetry routes `/pulse`, `/runtime/*`, `/knowledge/memory`, `/work/candle`).
  * Right:  TUI Top Rail parity pills: `[⌘K]`, honest Provenance pill (`● LIVE SSE | ◐ SYNCED | ○ SNAPSHOT | STREAM_GAP`
  *         with a connection and build-source popover, in place of a permanent amber top banner), `[Inbox (N)]`,
- *         `[⌘T Queue&Ctx]`, `[I Incidents]`, `[알림 (N)]` (Board·Task verdict·Ask answer·schedule events).
+ *         `[Queue&Ctx]`, `[I Incidents]`, `[알림 (N)]` (Board·Task verdict·Ask answer·schedule events).
  */
 
 import { html } from '../lib/html'
@@ -679,8 +679,8 @@ export function TopBar(): ReactElement {
             type="button"
             className=${`ap-pill${overlay?.kind === 'queue_context' ? ' is-active' : ''}`}
             aria-pressed=${overlay?.kind === 'queue_context' ? 'true' : 'false'}
-            aria-label="Queue & Context 빠른 보기 (⌘T)"
-            title="Queue & Context 빠른 보기 (⌘T)"
+            aria-label="대기열과 컨텍스트"
+            title="대기열과 컨텍스트"
             data-testid="queue-ctx-pill"
             onClick=${toggleQueueContextOverlay}
           >

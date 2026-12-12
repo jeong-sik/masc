@@ -44,6 +44,7 @@ export interface UPlotBrushRange {
 export interface UPlotChartProps {
   readonly id?: string
   readonly title?: string
+  readonly heading?: 'h2' | 'h3'
   readonly subtitle?: ReactNode
   /** uPlot columnar aligned data: [timestampsInSeconds, ...seriesValues] */
   readonly data: uPlot.AlignedData
@@ -650,11 +651,12 @@ export function UPlotChart(props: UPlotChartProps) {
     }
   }
 
+  const Heading = props.heading ?? 'h3'
   return html`
     <section className=${`uplot-host ${props.className ?? ''}`.trim()} aria-label=${props.title ?? 'Telemetry chart'}>
       ${(props.title || props.subtitle || props.brushRange || brushingEnabled || isZoomed) && html`
         <header className="uplot-header">
-          ${props.title && html`<h3 className="uplot-title">${props.title}</h3>`}
+          ${props.title && html`<${Heading} className="uplot-title">${props.title}<//>`}
           <div className="uplot-header-meta">
             ${isZoomed && html`
               <span className="uplot-zoom-pill" data-testid="uplot-zoom-active">

@@ -34,8 +34,8 @@ import { resourceCache, RETAINED_VALUE_NOTE, type FetchReason, type Observed } f
 import { getRelayEnvironment } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
-import { keeperPath, ROUTE } from '../../routes/paths'
-import { currentRoute, navigate, routeAddress } from '../../routes/router'
+import { patchbayPath, keeperPath, ROUTE } from '../../routes/paths'
+import { currentRoute, navigate } from '../../routes/router'
 import {
   NO_FLEET_TURN_PREVIEWS,
   retainFleetTurnPreview,
@@ -506,18 +506,10 @@ function lanesViewOfQuery(query: Readonly<Record<string, string>>): LanesViewMod
   return query[LANES_VIEW_QUERY] === 'patchbay' ? 'patchbay' : 'flows'
 }
 
-function lanesViewPath(view: LanesViewMode): string {
-  return routeAddress({ path: ROUTE.lanes, query: view === 'patchbay' ? { [LANES_VIEW_QUERY]: 'patchbay' } : {} })
-}
-
 /** `?patch=` with nothing after it asks for no patch. */
 function nonEmptyQueryValue(query: Readonly<Record<string, string>>, key: string): string | null {
   const value = query[key]
   return value === undefined || value === '' ? null : value
-}
-
-function patchbayPatchPath(patchId: string): string {
-  return routeAddress({ path: ROUTE.lanes, query: { [LANES_VIEW_QUERY]: 'patchbay', [LANES_PATCH_QUERY]: patchId } })
 }
 
 export interface WorkflowsTabProps extends WorkspaceViewProps {
@@ -567,7 +559,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     const route = currentRoute.peek()
     if (route.path !== ROUTE.lanes || lanesViewOfQuery(route.query) !== 'patchbay') return
     if (nonEmptyQueryValue(route.query, LANES_PATCH_QUERY) === patchId) return
-    navigate(patchId === null ? lanesViewPath('patchbay') : patchbayPatchPath(patchId), { replace: true })
+    navigate(patchbayPath(patchId ?? undefined), { replace: true })
   }, [rackShown])
   const [patchbayRefreshToken, setPatchbayRefreshToken] = useState(0)
   const sessionResetRanRef = useRef(false)
@@ -746,7 +738,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const isAnswered =
     isMember && preparation.kind === 'answered' && preparation.environment === environment
 
-  const openPatch = useCallback((patchId: string) => onNavigate(patchbayPatchPath(patchId)), [onNavigate])
+  const openPatch = useCallback((patchId: string) => onNavigate(patchbayPath(patchId)), [onNavigate])
   const flowsAnswered = flowAnswered >= flowAsks.bar
 
   const renderBoard = useCallback(
@@ -802,7 +794,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 className="ln-view-btn"
                 data-testid="lanes-view-patchbay"
                 aria-pressed=${isPatchbayView}
-                onClick=${() => onNavigate(lanesViewPath('patchbay'))}
+                onClick=${() => onNavigate(patchbayPath())}
               >
                 <span className="ln-view-dot" aria-hidden="true"></span>
                 패치베이
@@ -812,7 +804,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 className="ln-view-btn"
                 data-testid="lanes-view-flows"
                 aria-pressed=${!isPatchbayView}
-                onClick=${() => onNavigate(lanesViewPath('flows'))}
+                onClick=${() => onNavigate(ROUTE.lanes)}
               >
                 목록
               </button>
@@ -974,7 +966,7 @@ function WorkflowsTabBoard(props: {
       onOffOpenChange=${props.onOffFlowsOpenChange}
       onOpenPatch=${props.onOpenPatch}
       onOpenKeeper=${(name: string) => onNavigate(keeperPath(name, 'chat'))}
-      onOpenPatchbay=${() => onNavigate(lanesViewPath('patchbay'))}
+      onOpenPatchbay=${() => onNavigate(patchbayPath())}
     />
   `
 }

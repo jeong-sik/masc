@@ -243,13 +243,13 @@ function EfficiencyTabCacheStatsBody(props: {
         </div>
       `}
       ${stats.entryDetails.length > 0 && html`
-        <details className="ap-disclosure" data-testid="efficiency-cache-entries-details" open>
+        <details className="ap-disclosure" data-testid="efficiency-cache-entries-details">
           <summary className="ap-disclosure-trigger">
             <span>캐시 항목 상세 (${stats.entryDetails.length}개 표시 · 상한 ${stats.entriesTruncatedTo})</span>
             <span aria-hidden="true">▸</span>
           </summary>
           <div className="ap-disclosure-body">
-            <div className="dtable-scroll ap-scroll-shadow" style=${{ maxHeight: '240px' }}>
+            <div className="dtable-scroll ap-scroll-shadow" style=${{ maxHeight: '240px' }} role="region" aria-label="캐시 항목" tabIndex=${0}>
               <table className="dtable" aria-label="대시보드 캐시 항목" data-testid="efficiency-cache-entries-table">
                 <thead>
                   <tr>
@@ -878,11 +878,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     <div className="ov" data-testid="runtime-efficiency-tab">
       <header className="ov-head">
         <div>
-          <span className="ov-eyebrow">5 RUNTIME · EFFICIENCY & CACHE</span>
-          <h1>프롬프트 캐시 · 토큰 속도 · 4패널 상관 피드백 루프</h1>
-          <p className="ov-sub">
-            공유 크로스헤어 (<span className="mono">masc-telemetry</span>) · 2+1 SSE 규율 준수
-          </p>
+          <h1>모델 비용과 효율</h1>
         </div>
         <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
           <${RefreshButton} onRefresh=${() => loadSnapshots('manual')} />
@@ -895,9 +891,9 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
 
       <section className="ov-kpis" aria-label="효율성 핵심 지표">
         <div className="ov-kpi">
-          <div className="ov-kpi-k">프롬프트 캐시 적중률 (paired 입력)</div>
+          <div className="ov-kpi-k">프롬프트 캐시 적중률 (대응 표본)</div>
           <div className="ov-kpi-v ok">${formatObserved(kpis.cacheHitObs, (v) => formatPercent(v))}</div>
-          ${kpis.cacheCoverage.expectedSamples > 0 && html`<div className="ov-sub" data-testid="efficiency-cache-coverage">캐시 telemetry ${kpis.cacheCoverage.reportedSamples}/${kpis.cacheCoverage.expectedSamples} 샘플</div>`}
+          ${kpis.cacheCoverage.expectedSamples > 0 && html`<div className="ov-sub" data-testid="efficiency-cache-coverage">적중률 보고 ${kpis.cacheCoverage.reportedSamples}/${kpis.cacheCoverage.expectedSamples} 샘플</div>`}
         </div>
         <div className="ov-kpi">
           <div className="ov-kpi-k">보고된 비용 합계 (${modelsWindowLabel})</div>
@@ -925,6 +921,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
       >
         <!-- Panel 1: Prompt Cache Hit % & Savings -->
         <${UPlotChart}
+          heading="h2"
           id="eff-panel-1-cache"
           title="1. Prompt Cache Hit % & 대시보드 캐시"
           subtitle=${cacheSummary
@@ -943,6 +940,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
 
         <!-- Panel 2: Token Velocity vs Spend -->
         <${UPlotChart}
+          heading="h2"
           id="eff-panel-2-velocity"
           title="2. Token Velocity vs Spend"
           subtitle=${html`<span
@@ -963,6 +961,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
 
         <!-- Panel 3: 429 / Quota Cooldown Pressure -->
         <${UPlotChart}
+          heading="h2"
           id="eff-panel-3-cooldown"
           title="3. 429 / Quota Cooldown Pressure"
           subtitle=${html`<button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}>
@@ -985,6 +984,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
 
         <!-- Panel 4: Tool Error Rate & Call Volume -->
         <${UPlotChart}
+          heading="h2"
           id="eff-panel-4-tools-exact"
           title="4. Tool Error Rate & Call Volume"
           subtitle=${html`
@@ -1014,9 +1014,9 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
       <!-- Virtualized Keeper Spend & Prompt Cache Outcomes Table -->
       <section style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
         <div className="wka-h">
-          <h3>Keeper별 24h 비용 · 월간 프롬프트 캐시 성과 (${joinedKeepers.length})</h3>
+          <h2>Keeper별 24시간 비용과 월간 캐시 효율 (${joinedKeepers.length})</h2>
           <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-            비용은 24h 상한 창 · 미보고 구독 비용은 0이 아닌 "미보고"로 표기
+            구독 비용을 알 수 없으면 ‘미보고’로 표시합니다.
           </span>
         </div>
         ${(costsObs.kind === 'failed' || effObs.kind === 'failed') && html`

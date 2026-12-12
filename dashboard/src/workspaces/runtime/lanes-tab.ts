@@ -1315,8 +1315,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     <div className="ov" data-testid="runtime-lanes-tab">
       <header className="ov-head">
         <div>
-          <span className="ov-eyebrow">5 RUNTIME · LANES & EXACT OUTPUT</span>
-          <h1>페일오버 레인 · Exact Output · Fusion 패널</h1>
+          <h1>모델 라우팅</h1>
         </div>
         <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
           <div className="ap-viewseg" ...${viewTabs.list} aria-label="레인 모드 선택">

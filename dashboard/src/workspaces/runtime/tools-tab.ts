@@ -1262,8 +1262,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     <div className="ov" data-testid="runtime-tools-tab">
       <header className="ov-head">
         <div>
-          <span className="ov-eyebrow">5 RUNTIME · TOOLS, SKILLS & PLUG-INS</span>
-          <h1>도구 시계열 · 스킬(SKILL.md) · 커넥터 · OAuth · MCP</h1>
+          <h1>도구 · 스킬 · 연결</h1>
         </div>
         <span
           className="mono"
@@ -1294,6 +1293,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
       <!-- 24h Tool Call & Failure Rate Chart -->
       <${UPlotChart}
+        heading="h2"
         id="runtime-tools-series"
         title="도구 호출 & 실패 시계열"
         subtitle=${activeSeries?.total

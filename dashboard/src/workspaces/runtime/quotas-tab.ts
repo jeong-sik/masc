@@ -372,7 +372,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
     <div className="ov" data-testid="runtime-quotas-tab">
       <header className="ov-head">
         <div>
-          <span className="ov-eyebrow">5 RUNTIME · USAGE & BALANCES</span>
           <h1>런타임 사용량 및 한도</h1>
           <p
             className=${freshness.kind === 'failed' ? 'ov-sub qo-note-failed' : 'ov-sub'}

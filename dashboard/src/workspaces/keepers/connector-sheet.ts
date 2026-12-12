@@ -4,7 +4,7 @@ import { StructuredChartView } from '../../components/common/structured-chart'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { chartChoice, tableChoice } from './connector-item-views'
-import type { SheetCell, SheetResult } from './connector-results'
+import type { SheetCell, SheetResult } from './connector-model'
 
 type Cells = readonly SheetCell[]
 

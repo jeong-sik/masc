@@ -1,0 +1,119 @@
+import { asRecord, asString } from '../../lib/json-coerce'
+import { parseUrl } from '../../lib/parse-url'
+
+// A service here names a result schema, never an account or a grant.
+export const serviceName = {
+  atlassian: 'Atlassian', github: 'GitHub', googledrive: 'Google Drive', googlesheets: 'Google Sheets',
+  slack: 'Slack', asana: 'Asana', notion: 'Notion', gmail: 'Gmail', resend: 'Resend',
+  microsoft: 'Microsoft', google: 'Google', googledocs: 'Google Docs', googleslides: 'Google Slides',
+  googlecalendar: 'Google Calendar', dropbox: 'Dropbox', icloud: 'iCloud', ppt: 'PowerPoint', hwp: '한글', docs: 'Docs',
+}
+export type Service = keyof typeof serviceName
+export type Row = Record<string, unknown>
+export type ResultKind = 'page' | 'issue' | 'pull_request' | 'file' | 'reference'
+  | 'task' | 'message' | 'mail' | 'event' | 'folder'
+
+export const columnNames = {
+  status: '상태', project: '프로젝트', space: '공간', type: '유형', assignee: '담당자',
+  author: '작성자', owner: '소유자', updated: '날짜', due: '기한', channel: '채널',
+  sender: '보낸 사람', recipient: '받는 사람', size: '크기', start: '시작', end: '종료', location: '위치',
+}
+export type Dimension = keyof typeof columnNames
+
+export interface ConnectorItem {
+  readonly kind: ResultKind
+  readonly title: string
+  readonly href: string | null
+  readonly metadata: Readonly<Partial<Record<Dimension, string>>>
+  readonly excerpt?: string
+  readonly timestamp?: string
+}
+
+export type SheetCell = string | number | boolean | null
+export interface SheetResult {
+  readonly kind: 'sheet'
+  readonly range: string
+  readonly rows: readonly (readonly SheetCell[])[]
+}
+export interface ListResult {
+  readonly kind: 'list'
+  readonly items: readonly ConnectorItem[]
+}
+export interface DocumentPage {
+  readonly title: string
+  readonly text: string
+}
+export interface DocumentResult {
+  readonly kind: 'document'
+  readonly layout: 'slides' | 'document'
+  readonly title: string
+  readonly href: string | null
+  readonly pages: readonly DocumentPage[]
+}
+export type Presentation = SheetResult | ListResult | DocumentResult
+
+export interface Template {
+  readonly service: Service
+  readonly operation: string
+  readonly decode: (value: unknown, envelope: Row | null) => Presentation | null
+}
+export type ConnectorResult = Pick<Template, 'service' | 'operation'> & Presentation
+export type Registration = readonly [string, Template]
+
+// Exact names from Keeper_identity_tools.model_tool_name. Only the host's
+// recorded tool name chooses a renderer. Results cannot nominate one.
+export function operations(service: Service, names: readonly string[], operation: string,
+  decode: Template['decode']): Registration[] {
+  return names.map(name => [`${service}_${name}`, { service, operation, decode }])
+}
+
+export function hasError(row: Row | null) {
+  return !!row && ((Object.hasOwn(row, 'isError') && row.isError !== false)
+    || row.ok === false || row.success === false || row.error != null
+    || (row.errors != null && (!Array.isArray(row.errors) || row.errors.length > 0)))
+}
+
+export type ItemDecoder = (row: Row, envelope: Row | null, index: number) => ConnectorItem | null
+
+export function list(raw: unknown, decode: ItemDecoder, envelope: Row | null = null): ListResult | null {
+  if (!Array.isArray(raw)) return null
+  const items: ConnectorItem[] = []
+  for (const entry of raw) {
+    const row = asRecord(entry)
+    if (!row || hasError(row)) return null
+    const item = decode(row, envelope, items.length)
+    if (!item) return null
+    items.push(item)
+  }
+  return { kind: 'list', items }
+}
+
+export function collection(key: string, decode: ItemDecoder): Template['decode'] {
+  return (value, envelope) => list(Array.isArray(value) ? value : envelope?.[key], decode, envelope)
+}
+
+export function single(decode: ItemDecoder): Template['decode'] {
+  return (value, envelope) => list([value], decode, envelope)
+}
+
+export function meta(fields: Partial<Record<Dimension, unknown>>): ConnectorItem['metadata'] {
+  return Object.fromEntries(Object.entries(fields).flatMap(([key, raw]) => {
+    const value = asString(raw)
+    return value === undefined ? [] : [[key, value]]
+  }))
+}
+
+export function date(value: unknown): string | undefined {
+  const text = asString(value)
+  if (!text || !Number.isFinite(Date.parse(text))) return undefined
+  return text.split('T', 1)[0]
+}
+
+// Link to an explicitly named service host. A leading dot permits tenant
+// subdomains. Never fetch content or load remote icons as a side effect.
+export function serviceLink(raw: unknown, ...hosts: string[]): string | null {
+  const url = typeof raw === 'string' ? parseUrl(raw) : null
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.port) return null
+  return hosts.some(host => host.startsWith('.') ? url.hostname.endsWith(host) : url.hostname === host)
+    ? url.href : null
+}

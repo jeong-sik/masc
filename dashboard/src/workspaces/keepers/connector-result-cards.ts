@@ -1,13 +1,17 @@
-import type { ReactNode } from 'react'
-import { File, FileText, GitPullRequest, CircleDot, ExternalLink, Link2 } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { File, FileText, GitPullRequest, CircleDot, ExternalLink, Link2, CalendarDays, Folder, ListTodo, Mail, MessageSquare } from 'lucide-react'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { html } from '../../lib/html'
-import { serviceName, type ConnectorItem, type ConnectorResult } from './connector-results'
+import { ConnectorReader } from './connector-reader'
+import { columnNames, serviceName, type Dimension, type ConnectorItem, type ConnectorResult } from './connector-model'
 import { ConnectorItemViews } from './connector-item-views'
 import { ConnectorSheet } from './connector-sheet'
 import './connector-result-cards.css'
 
-const iconFor = { page: FileText, issue: CircleDot, pull_request: GitPullRequest, file: File, reference: Link2 }
+const iconFor = {
+  page: FileText, issue: CircleDot, pull_request: GitPullRequest, file: File, reference: Link2,
+  task: ListTodo, mail: Mail, message: MessageSquare, event: CalendarDays, folder: Folder,
+}
 
 // Keep long searches compact, with the rest of the received rows available locally.
 const PREVIEW_ROWS = 3
@@ -24,9 +28,9 @@ export function ConnectorLabel({ service, operation }: Pick<ConnectorResult, 'se
 
 function resultRow(item: ConnectorItem, index: number) {
   const Icon = iconFor[item.kind]
-  const metadata = Object.values(item.metadata)
+  const metadata = Object.keys(item.metadata) as Dimension[]
   return html`
-    <li className="connector-row" key=${index}>
+    <li className="connector-row" key=${index} data-kind=${item.kind}>
       <span className="connector-icon"><${Icon} size=${17} aria-hidden="true" /></span>
       <div className="connector-entry">
         ${item.href ? html`
@@ -35,14 +39,34 @@ function resultRow(item: ConnectorItem, index: number) {
             <${ExternalLink} size=${14} aria-hidden="true" />
           </a>
         ` : html`<strong><bdi>${item.title}</bdi></strong>`}
-        ${metadata.length > 0 && html`
+        ${(metadata.length > 0 || item.timestamp) && html`
           <div className="connector-meta">
-            ${metadata.map((text, i) => html`<bdi key=${i}>${text}</bdi>`)}
+            ${item.timestamp && html`<time dateTime=${item.timestamp}>${item.timestamp}</time>`}
+            ${metadata.map(field => html`
+              <bdi key=${field} data-field=${field} title=${columnNames[field]}>${item.metadata[field]}</bdi>
+            `)}
           </div>
         `}
       </div>
       ${item.excerpt && html`<p dir="auto">${item.excerpt}</p>`}
     </li>
+  `
+}
+
+function Cards({ items }: { readonly items: readonly ConnectorItem[] }) {
+  const [visible, setVisible] = useState(PREVIEW_ROWS)
+  if (!items.length) return html`<p>검색 결과가 없습니다.</p>`
+  return html`
+    <ul>${items.slice(0, visible).map(resultRow)}</ul>
+    ${items.length > PREVIEW_ROWS && html`
+      <div className="connector-controls">
+        ${items.length > visible && html`<button type="button" className="btn-ghost"
+          onClick=${() => setVisible(visible + PREVIEW_ROWS)}>${items.length - visible <= PREVIEW_ROWS
+            ? `나머지 ${items.length - visible}건 보기` : `${PREVIEW_ROWS}건 더 보기 · ${items.length - visible}건 남음`}</button>`}
+        ${visible > PREVIEW_ROWS && html`<button type="button" className="btn-ghost"
+          onClick=${() => setVisible(PREVIEW_ROWS)}>접기</button>`}
+      </div>
+    `}
   `
 }
 
@@ -55,21 +79,13 @@ function ConnectorResultCards({ result, showLabel = true }: {
   return html`
     <section className="connector-results" aria-label=${label}>
       ${showLabel && html`<${ConnectorLabel} service=${service} operation=${operation} />`}
-      ${result.service === 'googlesheets'
-        ? html`<${ConnectorSheet} sheet=${result} />`
-        : html`
-          <${ConnectorItemViews} items=${result.items}>
-            ${result.items.length === 0
-              ? html`<p>검색 결과가 없습니다.</p>`
-              : html`<ul>${result.items.slice(0, PREVIEW_ROWS).map(resultRow)}</ul>`}
-            ${result.items.length > PREVIEW_ROWS && html`
-              <details>
-                <summary>나머지 ${result.items.length - PREVIEW_ROWS}건 보기</summary>
-                <ul>${result.items.slice(PREVIEW_ROWS).map(resultRow)}</ul>
-              </details>
-            `}
-          <//>
-        `}
+      ${result.kind === 'sheet' && html`<${ConnectorSheet} sheet=${result} />`}
+      ${result.kind === 'document' && html`<${ConnectorReader} doc=${result} />`}
+      ${result.kind === 'list' && html`
+        <${ConnectorItemViews} items=${result.items}>
+          <${Cards} items=${result.items} />
+        <//>
+      `}
     </section>
   `
 }

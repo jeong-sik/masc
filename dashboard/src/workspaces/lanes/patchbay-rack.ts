@@ -1970,9 +1970,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setPresetSheetOpen(true)
   }
 
-  const roster = showPresetSheet && props.isAdmin
-    ? presetRoster(liveGroups, activePreset.groups, workspaceKeeperNames, canJoinGroup, presetChoices)
+  const roster = showPresetSheet && props.isAdmin && snapshot !== null
+    ? presetRoster(liveGroups, snapshot.refusedGroups, activePreset.groups, workspaceKeeperNames, canJoinGroup, presetChoices)
     : null
+  const groupReadBlocked = props.isAdmin && (roster === null || roster.unread.length > 0)
 
   const applyGroupAndRoleProgressToSnapshot = (
     createdGroups: readonly PatchbayGroup[],
@@ -1985,7 +1986,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   const executeApplyPreset = async (assignKeepers: boolean) => {
-    if (activePreset === null || !props.canWrite || saving) return
+    if (activePreset === null || !props.canWrite || saving || groupReadBlocked) return
     if (assignKeepers && roster?.invalid.length) return
     // All the sheet's controls become disabled during a write.
     presetPanel.current?.focus({ preventScroll: true })
@@ -2030,9 +2031,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
       }
     }
 
-    if (props.isAdmin) {
-      const existingIds = new Set(liveGroups.map((g) => g.id))
-      const missingSpecs = activePreset.groups.filter((s) => !existingIds.has(s.id))
+    if (roster !== null) {
+      const missingSpecs = roster.creating
       for (let i = 0; i < missingSpecs.length; i += 1) {
         const spec = missingSpecs[i]!
         setPresetProgress(`그룹 생성 중 (${i + 1}/${missingSpecs.length})…`)
@@ -2053,10 +2053,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
           return
         }
         createdGroups.push(gRes.value.group)
-        existingIds.add(spec.id)
       }
 
-      if (assignKeepers && roster !== null) {
+      if (assignKeepers) {
         const toAssign = roster.moves
         for (let i = 0; i < toAssign.length; i += 1) {
           const [keeperName, groupId] = toAssign[i]!
@@ -5637,8 +5636,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   <div className="pb-sheet-title-row">
                     <h2 className="pb-sheet-title">${activePreset.shortLabel} 적용</h2>
                     <span className="pb-pop-badge" data-archetype=${activePreset.archetype}>
-                      ${roster && roster.groups.length
-                        ? roster.creating ? `그룹 ${roster.creating}개 생성` : '기존 그룹 사용'
+                      ${groupReadBlocked ? '그룹 확인 필요' : roster && roster.groups.length
+                        ? roster.creating.length ? `그룹 ${roster.creating.length}개 생성` : '기존 그룹 사용'
                         : LANE_ARCHETYPE_META[activePreset.archetype].label}
                     </span>
                   </div>
@@ -5743,7 +5742,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     type="button"
                     className="pb-btn"
                     data-testid="pb-preset-sheet-skip"
-                    disabled=${saving}
+                    disabled=${saving || groupReadBlocked}
                     onClick=${() => void executeApplyPreset(false)}
                   >
                     배정 없이 적용
@@ -5753,7 +5752,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   type="button"
                   className="pb-btn pb-btn--primary"
                   data-testid="pb-preset-sheet-submit"
-                  disabled=${saving || (roster !== null && roster.invalid.length > 0)}
+                  disabled=${saving || groupReadBlocked || (roster !== null && roster.invalid.length > 0)}
                   onClick=${() => void executeApplyPreset(props.isAdmin)}
                 >
                   ${saving ? '적용 중…' : (roster !== null && roster.moves.length > 0 ? `${roster.moves.length}명 배정 후 적용` : '패치 적용')}

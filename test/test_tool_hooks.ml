@@ -139,6 +139,37 @@ let test_dispatch_observer_observes () =
   | Some r -> Alcotest.(check bool) "success" true (Tool_result.is_success r)
   | None -> Alcotest.fail "expected Some"
 
+let test_direct_completion_is_per_registration () =
+  setup ();
+  let observe _ _ = log_call "source" in
+  Tool_dispatch.register_dispatch_observer (fun _ _ -> log_call "audit");
+  let id = Tool_dispatch.register_identified_observer observe in
+  Tool_dispatch.register_dispatch_observer observe;
+  let dispatch ?already_observed_by result =
+    reset_log ();
+    Tool_dispatch.run_dispatch_observers ?already_observed_by
+      Dispatch_outcome.Handled (Some result);
+    !call_log
+  in
+  let tool_name = "__hook_direct" in
+  let result = tool_ok ~tool_name "done" in
+  let all = [ "audit"; "source"; "source" ] in
+  Alcotest.(check (list string)) "only the notified registration is skipped"
+    [ "audit"; "source" ] (dispatch ~already_observed_by:id result);
+  Alcotest.(check (list string)) "the next identical result reaches everyone"
+    all (dispatch result);
+  Alcotest.(check (list string)) "a failure always reaches everyone" all
+    (dispatch ~already_observed_by:id
+       (Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure
+          ~start_time:(Tool_timing.start ()) "failed"));
+  Alcotest.(check (list string)) "a deferred call always reaches everyone" all
+    (dispatch ~already_observed_by:id
+       (Tool_result.make_deferred ~tool_name ~start_time:(Tool_timing.start ()) ()));
+  Tool_dispatch.clear_hooks ();
+  Tool_dispatch.register_dispatch_observer observe;
+  Alcotest.(check (list string)) "old identity cannot skip a new registration"
+    [ "source" ] (dispatch ~already_observed_by:id result)
+
 let test_dispatch_observers_chain () =
   setup ();
   register_test_tool
@@ -219,6 +250,7 @@ let () =
     ];
     "dispatch_observer", [
       Alcotest.test_case "observe" `Quick test_dispatch_observer_observes;
+      Alcotest.test_case "direct success per registration" `Quick test_direct_completion_is_per_registration;
       Alcotest.test_case "chain order" `Quick test_dispatch_observers_chain;
     ];
     "lifecycle", [

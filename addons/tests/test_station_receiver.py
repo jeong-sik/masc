@@ -1,8 +1,9 @@
 """Listen through a station replacement without changing airtime evidence."""
 
 from collections import deque
-from contextlib import closing
+from contextlib import closing, redirect_stderr
 from http.client import HTTPConnection
+import io
 import json
 from pathlib import Path
 import shutil
@@ -90,9 +91,49 @@ class TestReceiver(unittest.TestCase):
         state = {"second": 211, "source": "show", "label": "DJ", "rate": RATE}
         self.receiver.frames.append((packet, state))
         self.assertEqual(self.receiver.output(211), packet)
-        for second in (209, 210, 211):
-            self.assertIsNone(self.receiver.output(second))
-            self.assertEqual(self.receiver.dial.now, state)
+        with redirect_stderr(io.StringIO()) as notices:
+            self.assertIsNone(self.receiver.output(211))
+            self.assertFalse(notices.getvalue())
+            for second in (209, 210, 211):
+                self.assertIsNone(self.receiver.output(second))
+                self.assertEqual(self.receiver.dial.now, state)
+            self.assertEqual(len(notices.getvalue().splitlines()), 1)
+            self.assertIn("212", notices.getvalue())
+            self.assertEqual(self.receiver.output(212).source, Source.MEMORY)
+            self.assertIsNone(self.receiver.output(210))
+            self.assertEqual(len(notices.getvalue().splitlines()), 2)
+
+    def test_new_listener_waits_for_fresh_audio_during_a_clock_pause(self):
+        receiver = self.receiver
+        dial = receiver.dial
+        receiver.output(211)
+        receiver.output(209)
+        dial.thread.start()
+        endpoint = Endpoint.local(dial.url)
+        with closing(HTTPConnection("127.0.0.1", endpoint.port, timeout=2)) as client:
+            client.request("GET", "/now", headers={"Authorization": "Bearer " + endpoint.token})
+            with client.getresponse() as response:
+                self.assertEqual(json.load(response)["resume_at"], 212)
+        waiting = Event()
+        wait = dial.condition.wait
+
+        def wait_for_packet(*args, **kwargs):
+            waiting.set()
+            return wait(*args, **kwargs)
+
+        received = []
+
+        def first():
+            with closing(endpoint.frames()) as frames:
+                received.append(next(frames)[0].second)
+
+        with patch.object(dial.condition, "wait", side_effect=wait_for_packet):
+            reader = Thread(target=first, daemon=True)
+            reader.start()
+            self.assertTrue(waiting.wait(2))
+            receiver.output(212)
+            reader.join(3)
+        self.assertEqual(received, [212])
 
     def test_old_worker_is_rejected_before_launch(self):
         dial = Dial(0)

@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
+import json
+import sqlite3
 
 from lineup import SLOT_SECONDS
 from newsroom import Feed, Page
@@ -44,6 +46,45 @@ class Transmitter:
         """)
         self.cursor = self.room.db.execute("SELECT until FROM transmissions ORDER BY first DESC LIMIT 1").fetchone()
         self.cursor = self.cursor[0] if self.cursor else None
+        self.pending_pauses = {}
+        # The pause can name a packet newer than the last saved receipt.
+        # Keep the receipt cursor intact so the missing coverage stays visible.
+        pause = self.room.db.execute(
+            "SELECT body FROM history WHERE actor='clock' AND action='clock_rollback' "
+            "ORDER BY seq DESC LIMIT 1").fetchone()
+        self.resume_at = json.loads(pause["body"])["resume_at"] if pause else None
+        if self.cursor is not None and self.resume_at is not None and self.cursor > self.resume_at:
+            self.resume_at = None
+
+    @property
+    def last_second(self):
+        # A packet can have reached listeners even when its receipt failed.
+        if self.resume_at is not None:
+            return self.resume_at - 1
+        if self.latest is not None:
+            return self.latest.second
+        return None if self.cursor is None else self.cursor - 1
+
+    def record_pauses(self):
+        # A backwards jump is not a missing range of broadcast timestamps.
+        # Retry a blocked journal separately, never via emergency publication.
+        for resume_at, observed in list(self.pending_pauses.items()):
+            try:
+                with self.room.db:
+                    ticket = f"clock_rollback:{resume_at}"
+                    if not self.room.db.execute("SELECT 1 FROM history WHERE ticket=?", (ticket,)).fetchone():
+                        start = self.room.lineup.start(resume_at - 1)
+                        if self.room.lookup(start) is None:
+                            # A storage failure may have left only an emergency
+                            # packet in memory. Use the next real edition.
+                            if self.start is None or self.start < start:
+                                continue
+                            start = self.start
+                        self.room.record(start, observed, "clock", "clock_rollback",
+                                         {"resume_at": resume_at}, ticket)
+            except sqlite3.Error:
+                return
+            del self.pending_pauses[resume_at]
 
     def handover(self, second):
         row = self.room.take(second)
@@ -111,9 +152,15 @@ class Transmitter:
         # Publishing and storing its receipt are separate effects. Even if SQLite
         # refuses the receipt, do not publish this packet twice in this process.
         # Leave cursor at the last committed end so the gap remains observable.
-        if ((self.latest is not None and second <= self.latest.second)
-                or (self.cursor is not None and second < self.cursor)):
+        last = self.last_second
+        if last is not None and second <= last:
+            # Multiple wakes in one second are normal. Once the clock moves
+            # backwards, remain paused until the first *new* second.
+            if second < last and self.resume_at is None:
+                self.resume_at = last + 1
+                self.pending_pauses[self.resume_at] = second
             return
+        self.resume_at = None
         packet = self.packet(second)
         publish(packet)
         self.latest = packet

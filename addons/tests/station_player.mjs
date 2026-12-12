@@ -57,10 +57,12 @@ const state = second => ({
   listener_backup: second < 106,
 })
 let send
+let latest = 100
 async function fetch(path) {
-  if (path === '/now') return { ok: true, json: async () => state(now) }
+  if (path === '/now') return { ok: true, json: async () => state(latest) }
   const body = new ReadableStream({ start(controller) {
     send = seconds => {
+      latest = seconds.at(-1)
       const packets = seconds.map(second => {
         const pcm = Buffer.alloc(rate * 4)
         pcm.writeInt16LE(second)
@@ -108,7 +110,7 @@ assert.equal(starts.at(-1).offset, 0.25)
 assert.equal(starts.at(-1).at, 110.25)
 
 // Wall time can be corrected independently of the running audio clock.
-// After a rollback the station waits for a fresh second before publishing.
+// Once the relay has caught up, it can send 110 after 108.
 now = 116
 correction = -5
 send([110])
@@ -125,4 +127,49 @@ assert.ok(stops.includes(110))
 assert.equal(starts.at(-1).at, 117)
 await tick(117)
 assert.equal(element('cue').textContent, '음원 120')
+element('listen').click()
+
+// A direct monitor has emitted 120. Nothing, not even a spare, can be
+// published while the station clock is behind the emitted second.
+correction = 0
+now = 120
+element('listen').click()
+await settle()
+send([120])
+await settle()
+const scheduled = starts.length
+correction = -60
+await tick(121)
+assert.ok(stops.includes(120))
+assert.ok(element('problem').textContent)
+await tick(122)
+assert.notEqual(element('cue').textContent, '음원 120')
+await tick(180)
+assert.equal(starts.length, scheduled)
+assert.ok(element('problem').textContent)
+now = 181
+send([121])
+await tick(183)
+assert.equal(starts.at(-1).sample, 121)
+assert.equal(starts.at(-1).at, 183)
+assert.equal(element('cue').textContent, '음원 121')
+assert.equal(element('problem').textContent, '')
+
+// During another rollback a newly connected stream starts with the
+// buffered packet from the future. It must not be queued an hour ahead.
+element('listen').click()
+correction = -3660
+element('listen').click()
+await settle()
+send([121])
+await settle()
+assert.equal(starts.length, scheduled + 1)
+assert.ok(element('problem').textContent)
+await tick(3781)
+now = 3782
+send([122])
+await tick(3784)
+assert.equal(starts.length, scheduled + 2)
+assert.equal(element('cue').textContent, '음원 122')
+assert.equal(element('problem').textContent, '')
 element('listen').click()

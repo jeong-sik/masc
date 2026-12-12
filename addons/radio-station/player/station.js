@@ -6,6 +6,7 @@ const local = instant => instant.slice(11, 16)
 const hhmm = show => local(show.local) + ' – ' + local(show.end)
 const button = element('listen')
 let rate
+let displayedSecond = null
 let playing
 let context
 let gain
@@ -18,11 +19,23 @@ async function read(path, signal) {
   return response
 }
 
+function clockPaused() {
+  online = false
+  set('connection', '시각 보정 대기')
+  set('badge', '송출 대기')
+  set('problem', '시스템 시계가 뒤로 갔습니다. 마지막 송출 시각을 지나면 방송이 다시 나옵니다.')
+  set('cue', '—')
+  set('mode', playing ? '송출 대기 중' : '실시간 듣기')
+  document.body.classList.remove('playing')
+  button.disabled = !playing
+}
+
 function display(state) {
   const { edition, next, second, elapsed, duration, source } = state
   if (!online) set('problem', '')
   online = true
   rate = state.rate
+  displayedSecond = second
   document.body.dataset.feed = source
   set('name', state.name)
   set('connection', '방송국 연결됨')
@@ -59,7 +72,9 @@ async function refresh() {
     // before the click can still finish after listening begins.
     if (playing) return
     const state = await (await read('/now')).json()
-    if (!playing && state.rate) display(state)
+    if (playing) return
+    if (state.resume_at != null || state.second > Math.floor(Date.now() / 1000)) clockPaused()
+    else if (state.rate) display(state)
   } catch {
     if (playing) return
     set('connection', '연결 끊김')
@@ -181,6 +196,28 @@ async function listen() {
     }
     let origin = Date.now() / 1000 - context.currentTime
     const queued = new Set()
+    let latest = displayedSecond
+    function syncClock() {
+      const wall = Date.now() / 1000
+      const clock = wall - context.currentTime
+      // The first packet on a new connection can be the last buffered
+      // second before a rollback. Never reserve it for a future play.
+      const waiting = latest !== null && latest > Math.floor(wall)
+      if (waiting || Math.abs(clock - origin) >= 1) {
+        for (const cue of queued) cue.stop()
+        queued.clear()
+        origin = clock
+      }
+      if (waiting) clockPaused()
+      return !waiting
+    }
+    // The transmitter sends no packets while the clock catches up.
+    function watchClock() {
+      if (playing !== session) return
+      syncClock()
+      setTimeout(watchClock, 1000)
+    }
+    watchClock()
     const response = await read('/frames', session.signal)
     if (playing !== session) return
     element('playIcon').setAttribute('d', 'M5 4h5v16H5zm9 0h5v16h-5z')
@@ -192,15 +229,8 @@ async function listen() {
         stop()
         return
       }
-      // Keep contiguous frames on one audio timeline, but rebuild it if a
-      // wall-clock correction shifts the mapping by a whole packet or more.
-      const clock = Date.now() / 1000 - context.currentTime
-      if (Math.abs(clock - origin) >= 1) {
-        for (const cue of queued) cue.stop()
-        queued.clear()
-        origin = clock
-      }
-      schedule(session, queued, state, pcm, state.second + playbackDelay - origin)
+      latest = state.second
+      if (syncClock()) schedule(session, queued, state, pcm, state.second + playbackDelay - origin)
     }
   } catch {
     if (playing !== session) return

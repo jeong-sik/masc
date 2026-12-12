@@ -30,7 +30,8 @@ class Station:
 
     async def start(self):
         now = self.clock()
-        self.room.tick(now)
+        # Prepare the schedule only after the saved transmission cursor
+        # accepts this clock. A restart must not open past editions.
         current = self.room.lineup.start(now)
         ready = [r[0] for r in self.room.db.execute(
             "SELECT reel FROM editions WHERE start>=? AND reel IS NOT NULL", (current,))]
@@ -47,6 +48,9 @@ class Station:
         try:
             packet = self.air.emit(second, self.dial.publish)
             if packet is None:
+                if self.air.resume_at is not None and self.fault != "station_clock_rollback":
+                    self.fault = "station_clock_rollback"
+                    self.dial.pause_until(self.air.resume_at)
                 return
             self.room.tick(second)
             following = self.room.grid(start + SLOT_SECONDS)[0]
@@ -54,6 +58,9 @@ class Station:
         except sqlite3.Error:
             self.fault = "station_storage_unavailable"
             packet = self.air.recover_output(second, self.dial.publish)
+        finally:
+            if self.air.pending_pauses:
+                self.air.record_pauses()
         self.dial.describe(packet, {
             "name": self.room.lineup.name, "rate": RATE, "second": second, "source": packet.source,
             "label": packet.label, "edition": self.air.edition if self.air.start == start else None,

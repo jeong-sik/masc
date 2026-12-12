@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import secrets
+import select
+import sys
 from threading import Condition, Thread
 import tomllib
 
@@ -22,6 +24,7 @@ class Dial:
         self.frames = deque(maxlen=self.buffer.maxlen)
         self.condition = Condition()
         self.now = {}
+        self.resume_at = None
         self.closed = False
         self.token = secrets.token_urlsafe(32)
         self.http = ThreadingHTTPServer(("127.0.0.1", port), self.handler())
@@ -29,10 +32,22 @@ class Dial:
         self.url = f"http://{self.host}/#{self.token}"
         self.thread = Thread(target=self.http.serve_forever, daemon=True)
 
+    def pause_until(self, second):
+        with self.condition:
+            self.resume_at = second
+            # Preserve the last description, but do not send an old packet
+            # on a new subscription, even between publish and describe.
+            self.buffer.clear()
+            self.frames.clear()
+        print(f"System clock moved backwards. Check the time. Audio resumes with Unix second {second}.",
+              file=sys.stderr, flush=True)
+
     def publish(self, packet):
         with self.condition:
-            if self.buffer and packet.second <= self.buffer[-1][0].second:
+            if ((self.resume_at is not None and packet.second < self.resume_at)
+                    or (self.buffer and packet.second <= self.buffer[-1][0].second)):
                 return False
+            self.resume_at = None
             self.buffer.append((packet, None))
             self.condition.notify_all()
             return True
@@ -100,7 +115,9 @@ class Dial:
                     if self.path != "/now":
                         return self.send_error(404)
                     mime = "application/json"
-                    data = json.dumps(dial.now, ensure_ascii=False).encode()
+                    with dial.condition:
+                        state = dial.now if dial.resume_at is None else {"resume_at": dial.resume_at}
+                    data = json.dumps(state, ensure_ascii=False).encode()
                 self.headers_for(mime, len(data))
                 self.wfile.write(data)
 
@@ -109,12 +126,21 @@ class Dial:
                 last = None
                 while True:
                     with dial.condition:
-                        dial.condition.wait_for(lambda: dial.closed or (
-                            buffer and (last is None or buffer[-1][0].second > last)))
+                        ready = dial.condition.wait_for(lambda: dial.closed or (
+                            buffer and (last is None or buffer[-1][0].second > last)),
+                            timeout=1)
                         if dial.closed:
                             return
-                        packet, state = next((p for p in buffer if last is not None and p[0].second > last), buffer[-1])
+                        if ready:
+                            packet, state = next((p for p in buffer if last is not None and p[0].second > last),
+                                                 buffer[-1])
                     try:
+                        if not ready:
+                            # During a clock pause there may be no write for
+                            # hours. A relay that timed out has closed its GET.
+                            if select.select([self.connection], [], [], 0)[0]:
+                                return
+                            continue
                         if state is not None:
                             header = json.dumps(state, ensure_ascii=False).encode("utf-8")
                             if len(header) > METADATA_BYTES:

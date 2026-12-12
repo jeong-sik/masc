@@ -138,6 +138,17 @@ class TestLocalOperator(unittest.TestCase):
         with self.assertRaisesRegex(cli.StationUnavailable, "masc login"):
             cli.Operator(self.base, 1234)
 
+    def test_unavailable_cli_and_unreadable_session_have_safe_instructions(self):
+        self.owner.side_effect = FileNotFoundError(self.cookie)
+        with self.assertRaisesRegex(cli.StationUnavailable, "masc") as missing:
+            cli.Operator(self.base, 1234)
+        self.assertNotIn(self.cookie, str(missing.exception))
+        self.owner.side_effect = None
+        with patch.object(cli, "session_cookie", side_effect=PermissionError(self.cookie)):
+            with self.assertRaisesRegex(cli.StationUnavailable, "permission") as denied:
+                cli.Operator(self.base, 1234)
+            self.assertNotIn(self.cookie, str(denied.exception))
+
     def test_workspace_probe_timeout_has_an_operator_message(self):
         self.owner.side_effect = cli.subprocess.TimeoutExpired("masc", 10)
         with self.assertRaisesRegex(cli.StationUnavailable, "timed out"):
@@ -154,6 +165,8 @@ class TestLocalOperator(unittest.TestCase):
 
         with patch.object(cli.Operator, "http") as http:
             self.owner.return_value = json.dumps({"status": "same_workspace", "server_answers": False})
+            with self.assertRaisesRegex(cli.StationUnavailable, "Waiting for MASC"):
+                cli.Operator(self.base, 1234)
             run()
             self.owner.return_value = json.dumps({"status": "same_workspace", "server_answers": True})
             self.session.write_text("invalid\n" + self.cookie)

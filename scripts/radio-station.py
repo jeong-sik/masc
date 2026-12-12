@@ -121,15 +121,23 @@ class Operator:
         args = ["masc", "setup-server", "--base-path", str(base), "--port", str(port)]
         try:
             owner = json.loads(subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=OPERATOR_TIMEOUT))
+        except FileNotFoundError:
+            raise StationUnavailable("Install masc or add it to PATH to reconnect") from None
+        except PermissionError:
+            raise StationUnavailable("Check permission to run masc") from None
         except subprocess.TimeoutExpired:
             raise StationUnavailable("Workspace check timed out. Check the MASC server and port") from None
-        if owner.get("status") != "same_workspace" or owner.get("server_answers") is not True:
+        if owner.get("server_answers") is not True:
+            raise StationUnavailable("Waiting for MASC. If this continues, check the server and port")
+        if owner.get("status") != "same_workspace":
             raise StationUnavailable("Select the port of the running workspace")
         self.port = port
         try:
             self.headers = {"Cookie": "__Host-masc_session=" + session_cookie(base)}
         except FileNotFoundError:
             raise StationUnavailable("Use masc login to refresh the local operator session") from None
+        except PermissionError:
+            raise StationUnavailable("Check permission to read the local operator session") from None
         if self.http("/health?full=1")["paths"]["effective_base_path"] != str(base):
             raise StationUnavailable("Server workspace changed")
         csrf = self.http("/auth/session")["csrf_token"]

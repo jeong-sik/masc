@@ -155,6 +155,13 @@ class Receiver:
             self.stop.wait(1)
 
     def output(self, second):
+        last = self.dial.now.get("second")
+        if last is not None and second <= last:
+            if second < last and self.dial.resume_at is None:
+                with self.lock:
+                    self.frames.clear()
+                self.dial.pause_until(last + 1)
+            return
         with self.lock:
             live = next((frame for frame in reversed(self.frames) if frame[0].second == second), None)
             lineup, backup = self.lineup, self.backup
@@ -189,7 +196,9 @@ class Receiver:
             while not self.stop.is_set():
                 now = self.clock()
                 self.output(int(now) - 1)
-                self.stop.wait(max(0, int(now) + 1 - self.clock()))
+                # A correction between these reads must not turn one tick
+                # into a sleep for the entire rollback.
+                self.stop.wait(min(1, max(0, int(now) + 1 - self.clock())))
         finally:
             self.stop.set()
             self.dial.close()

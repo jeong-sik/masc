@@ -165,10 +165,9 @@ let submit_inline_modal ~now (m : Model.t) =
             |> Model.with_toast ~now ~level:Model.Toast_info msg
           in
           let skill_write_reference reference =
-            match Runtime_store.skill_mutation_target ~reference m.runtime with
-            | Some (Runtime_store.Loaded_skill { access = Wire_runtime.Skill_read_write; reference_json; _ }
-                   | Catalog_skill reference_json) -> Some reference_json
-            | Some (Loaded_skill { access = Skill_read_only; _ }) | None -> None
+            match modal.skill_target_at_open, Runtime_store.skill_write_reference ~reference m.runtime with
+            | Some opened, Some current when Yojson.Safe.equal opened current -> Some opened
+            | (Some _ | None), (Some _ | None) -> None
           in
           let set_modal_error err =
             ({ m with inline_modal = Some { modal with error = Some err } }, [])
@@ -1774,7 +1773,7 @@ let submit_inline_modal ~now (m : Model.t) =
                 match skill_write_reference reference with
                 | None ->
                     set_modal_error
-                      "Exact Skill reference JSON unavailable; refresh Skills first"
+                      "Skill source unavailable or changed. Refresh Skills and reopen the form."
                 | Some reference_json ->
                     let modal_submission_id, next = Model.modal_mark_submitting_with_id modal m in
                     ( next
@@ -1797,7 +1796,7 @@ let submit_inline_modal ~now (m : Model.t) =
                 match skill_write_reference reference with
                 | None ->
                     set_modal_error
-                      "Exact Skill reference JSON unavailable; refresh Skills first"
+                      "Skill source unavailable or changed. Refresh Skills and reopen the form."
                 | Some reference_json ->
                     let modal_submission_id, next = Model.modal_mark_submitting_with_id modal m in
                     ( next

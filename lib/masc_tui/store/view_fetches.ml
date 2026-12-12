@@ -1849,14 +1849,6 @@ let fetches_for_workspace ~force (m : Model.t) =
                (Cmd.Get_activity_events { limit = Some 200; after_seq = Some 0 })
           |> add_if (needs_fetch ~force m.fleet.turns) Cmd.Get_keeper_turns)
 
-(* Replacing the loaded reference under a draft would let the old edit
-   or delete confirmation apply to a different source or revision. *)
-let skill_draft_open ~reference (m : Model.t) =
-  Option.exists (fun (modal : Model.inline_modal_state) ->
-      Nav.equal_inline_action_kind modal.kind (Nav.Skill_edit_form { reference })
-      || Nav.equal_inline_action_kind modal.kind (Nav.Skill_delete_confirm { reference }))
-    m.inline_modal
-
 let fetches_for_current_view ?(force = false) (m : Model.t) =
   let reqs =
     fetches_for_workspace ~force m
@@ -1956,8 +1948,6 @@ let fetches_for_current_view ?(force = false) (m : Model.t) =
           skills_fresh
           &&
           match m.runtime.skill_editor_loaded with
-          | Observed.Value { data = _, loaded; _ }
-            when skill_draft_open ~reference:loaded.reference m -> false
           | Observed.Value { data = r, _; freshness = Observed.Fresh; _ }
             when String.equal r ref_s ->
               force

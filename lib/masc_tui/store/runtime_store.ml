@@ -1026,6 +1026,12 @@ let skill_mutation_target ~reference t =
     | [ { reference_json = Some actual; _ } ], None -> Some (Catalog_skill actual)
     | ([] | [ { reference_json = None; _ } ]), None -> None
 
+let skill_write_reference ~reference t =
+  match skill_mutation_target ~reference t with
+  | Some (Loaded_skill { access = Wire_runtime.Skill_read_write; reference_json; _ }
+         | Catalog_skill reference_json) -> Some reference_json
+  | Some (Loaded_skill { access = Skill_read_only; _ }) | None -> None
+
 let apply_skill_editor_preview ~observed_at preview t =
   {
     t with

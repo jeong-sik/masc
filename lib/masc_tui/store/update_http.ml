@@ -6128,24 +6128,7 @@ let apply_http_reply ~now (m : Model.t) reply =
             ~source:Health.Source_client_http ~ko:"스킬 작성 도구 목록 조회"
             ~en:"Skill authoring tools fetch" err)
   | Msg.Reply_skill_editor_loaded { reference; result = Ok loaded } ->
-      let matches_dive =
-        match Model.active_inspector m with
-        | Some (Nav.Skill_inspector cur) ->
-            String.equal cur reference || String.equal cur loaded.reference
-        | Some
-            ( Nav.Verification_inspector _
-            | Nav.Tool_inspector _
-            | Nav.Exact_run_inspector _ | Nav.File_inspector _ )
-        | None ->
-            false
-      in
-      if not matches_dive then (m, [])
-      else
-        let runtime =
-          Runtime_store.apply_skill_editor_loaded ~observed_at:now ~reference
-            loaded m.runtime
-        in
-        ({ m with runtime }, [])
+      Update_reply_editor.loaded ~now ~reference loaded m
   | Msg.Reply_skill_editor_loaded { reference; result = Error err } -> (
       let matches_dive =
         match Model.active_inspector m with

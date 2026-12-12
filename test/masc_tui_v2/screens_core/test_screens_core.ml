@@ -2435,6 +2435,7 @@ let test_setup_key_inline_modal_masks_secret () =
       submission_id = 0;
       board_attachments = Drafts.empty_board_attachments;
       setup_key_scope_id = None;
+      skill_target_at_open = None;
       note_prefill_id = None;
       error = None;
     }
@@ -2781,6 +2782,7 @@ let test_pr54557_form_cursor_insertion_and_settings_secret_mask () =
         submission_id = 0;
         board_attachments = Drafts.empty_board_attachments;
         setup_key_scope_id = None;
+        skill_target_at_open = None;
         note_prefill_id = None;
         error = None;
       }

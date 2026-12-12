@@ -193,6 +193,7 @@ let test_created_source_takes_precedence () =
   in
   let m = { m with runtime =
       Runtime_store.apply_skill_editor_loaded ~observed_at:now ~reference loaded m.runtime }
+          |> with_preview (Some reference)
   in
   let check_source ~status ~first ~second expected =
     let next, _ =
@@ -219,6 +220,8 @@ let test_created_source_takes_precedence () =
       if expected = [] then seen
       else fst (receive seen (Msg.Reply_skill_editor_loaded { reference; result = Ok fresh }))
     in
+    check bool "an earlier source cannot validate the new one" (expected = [])
+      (Observed.is_value final.runtime.skill_editor_preview);
     check bool "inspector keeps the winning source" true
       (Runtime_store.skill_editor_loaded_for ~reference final.runtime =
          Some (if expected = [] then loaded else fresh))
@@ -227,30 +230,66 @@ let test_created_source_takes_precedence () =
     [ reference, ref_json "workspace" ];
   check_source ~status:"created_but_shadowed" ~first:"late" ~second:"workspace" []
 
-let test_open_draft_does_not_follow_a_new_revision () =
-  let reference = "alpha" in
-  let m = loaded_skill ~requested:reference ~reference in
+let reference = "alpha"
+let later_revision = `Assoc ["content_revision", `String "later"]
+
+let update_catalog m =
   let surface : Wire_runtime.skill_surface_entry =
-    { reference; reference_json = Some (`Assoc ["content_revision", `String "later"]);
-      kind = Skill_instruction; summary = None; error = None }
+    { reference; reference_json = Some later_revision; kind = Skill_instruction;
+      summary = None; error = None }
   in
+  fst (receive m (Msg.Reply_skills (Ok { state = "ready"; snapshot_revision = Some "r4";
+                                        surfaces = [surface]; shadows = []; rejections = [] })))
+
+let read_later_revision m =
+  let loaded : Wire_runtime.skill_editor_loaded =
+    { reference; reference_json = later_revision; snapshot_revision = "r4";
+      source_text = "different"; access = Skill_read_write }
+  in
+  fst (receive m (Msg.Reply_skill_editor_loaded { reference; result = Ok loaded }))
+
+let draft m kind text =
+  let opened, _ = Update_nav.open_inline_modal m kind in
+  match opened.inline_modal with
+  | None -> fail "expected an open draft"
+  | Some modal ->
+      { opened with inline_modal = Some (Model.modal_update_active_field (fun _ -> text) modal) }
+
+let expect_no_write (m : Model.t) =
+  let next, cmds = Update_nav_submit.submit_inline_modal ~now m in
+  check bool "a changed or unresolved target cannot authorize a write" true
+    (Cmd.flatten cmds = [] &&
+     Option.exists (fun (modal : Model.inline_modal_state) -> Option.is_some modal.error)
+       next.inline_modal)
+
+let test_open_draft_does_not_follow_a_new_revision () =
+  let m = loaded_skill ~requested:reference ~reference in
   let check_draft (kind, text) =
-    let opened, _ = Update_nav.open_inline_modal m kind in
-    let modal = Option.map (Model.modal_update_active_field (fun _ -> text)) opened.inline_modal in
-    let next, cmds =
-      receive { opened with inline_modal = modal }
-        (Msg.Reply_skills (Ok { state = "ready"; snapshot_revision = Some "r4";
-                               surfaces = [surface]; shadows = []; rejections = [] }))
-    in
-    check bool "do not substitute the draft's source" true
-      (not (List.exists (function
-        | Cmd.Http_post { req = Cmd.Post_skill_editor_read _; _ } -> true
-        | _ -> false) (Cmd.flatten cmds)));
-    let _, writes = Update_nav_submit.submit_inline_modal ~now next in
-    check bool "a changed revision blocks submission" true (Cmd.flatten writes = [])
+    let opened = draft m kind text in
+    let changed = update_catalog opened in
+    expect_no_write changed;
+    expect_no_write (read_later_revision changed);
+    (* The catalog changed and a read is already in flight at open time. *)
+    let unresolved = draft (update_catalog m) kind text in
+    expect_no_write (read_later_revision unresolved)
   in
   List.iter check_draft [Nav.Skill_edit_form { reference }, "local edit";
                          Nav.Skill_delete_confirm { reference }, "DELETE"]
+
+let test_reopened_delete_keeps_source () =
+  let m = loaded_skill ~requested:reference ~reference in
+  let confirm m = draft m (Nav.Skill_delete_confirm { reference }) "DELETE" in
+  let first, cmds = Update_nav_submit.submit_inline_modal ~now (confirm m) in
+  let id = match Cmd.flatten cmds with
+    | [ Cmd.Http_delete { req = Cmd.Delete_skill_editor { modal_submission_id; _ }; _ } ] ->
+        modal_submission_id
+    | _ -> fail "first delete was not sent"
+  in
+  let closed, _ = Update.execute_action ~now first Masc_tui_keymap.Keymap.Pop_back_or_close in
+  let reopened = confirm closed in
+  let seen, _ = receive reopened (success ~action:`Delete ~reference id) in
+  check bool "the newer confirmation remains open" true (seen.inline_modal = reopened.inline_modal);
+  expect_no_write (update_catalog seen)
 
 let test_new_skill_preview () =
   let m = loaded_skill ~requested:"alpha" ~reference:"alpha" in
@@ -258,7 +297,15 @@ let test_new_skill_preview () =
   let m = with_preview None m in
   let next, _ = receive m (success ~action:`Save ~reference:"alpha" m.modal_submission_seq) in
   check bool "a previous save cannot clear a new skill's preview" true
-    (next.runtime.skill_editor_preview = m.runtime.skill_editor_preview)
+    (next.runtime.skill_editor_preview = m.runtime.skill_editor_preview);
+  let reference = "alpha" in
+  let source : Wire_runtime.skill_editor_loaded =
+    { reference; reference_json = `Assoc ["content_revision", `String "changed"];
+      snapshot_revision = "changed"; source_text = "new"; access = Skill_read_write }
+  in
+  let after, _ = receive m (Msg.Reply_skill_editor_loaded { reference; result = Ok source }) in
+  check bool "an inspector reload cannot clear a create preview" true
+    (after.runtime.skill_editor_preview = m.runtime.skill_editor_preview)
 
 let () =
   run "editor replies" [ "submission", [
@@ -275,6 +322,7 @@ let () =
     test_case "failed read of a different skill" `Quick test_failed_other_source;
     test_case "higher-priority skill source" `Quick test_created_source_takes_precedence;
     test_case "retain draft target on a catalog change" `Quick test_open_draft_does_not_follow_a_new_revision;
+    test_case "late delete cannot retarget the next confirmation" `Quick test_reopened_delete_keeps_source;
     test_case "preview for a new skill" `Quick test_new_skill_preview;
     test_case "skill create" `Quick (check_skill `Create Nav.Skill_create_form);
     test_case "skill save" `Quick (check_skill `Save (Nav.Skill_edit_form { reference = "alpha" }));

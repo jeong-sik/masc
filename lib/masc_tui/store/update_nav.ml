@@ -1473,6 +1473,8 @@ let open_inline_modal (m : Model.t) kind =
   let modal = Model.inline_modal_for kind in
   let modal =
     match kind with
+    | Nav.Skill_edit_form { reference } | Nav.Skill_delete_confirm { reference } ->
+        { modal with skill_target_at_open = Runtime_store.skill_write_reference ~reference m.runtime }
     | Nav.Discord_reply_form _ ->
         { modal with fields = discord_reply_fields (discord_reply_attempt m kind) modal }
     | Nav.Ma_keeper_turn_form { keeper_id; _ } -> (
@@ -1603,8 +1605,6 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Keeper_operator_note_form _
     | Nav.Tool_execute_form _
     | Nav.Skill_create_form
-    | Nav.Skill_edit_form _
-    | Nav.Skill_delete_confirm _
     | Nav.Prompt_override_form _
     | Nav.Preset_create_form
     | Nav.Runtime_param_set_form _

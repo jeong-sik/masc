@@ -190,6 +190,26 @@ let editing_new_skill (m : Model.t) =
       Nav.equal_inline_action_kind modal.kind Nav.Skill_create_form)
     m.inline_modal
 
+let loaded ~now ~reference (source : Wire_runtime.skill_editor_loaded) (m : Model.t) =
+  match Model.active_inspector m with
+  | Some (Nav.Skill_inspector current)
+    when String.equal current reference || String.equal current source.reference ->
+      let runtime =
+        Runtime_store.apply_skill_editor_loaded ~observed_at:now ~reference source m.runtime
+      in
+      let runtime =
+        match Observed.to_option m.runtime.skill_editor_loaded with
+        | Some (_, old)
+          when not (Yojson.Safe.equal old.reference_json source.reference_json)
+               && not (editing_new_skill m) ->
+            { runtime with skill_editor_preview = Observed.absent }
+        | Some _ | None -> runtime
+      in
+      ({ m with runtime }, [])
+  | Some (Nav.Skill_inspector _ | Nav.Verification_inspector _ | Nav.Tool_inspector _
+         | Nav.Exact_run_inspector _ | Nav.File_inspector _)
+  | None -> (m, [])
+
 let after_skill_write ~owned ~action ~reference ~inspected (m : Model.t) =
   let runtime = m.runtime in
   let same = String.equal reference in

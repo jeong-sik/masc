@@ -19,6 +19,12 @@ elsewhere it is `$XDG_STATE_HOME/masc/vst/snapshot.json` (default
 `~/.local/state/masc/vst/snapshot.json`). `--state-dir` overrides the companion's
 directory. Point the installation at the same path explicitly.
 
+The worker projects only the supplied snapshot. On automatic refresh the host
+reads the file and skips the worker when the captured input matches the last
+committed observation. This keeps unrelated Keeper activity from publishing
+the same playback state repeatedly. A changed snapshot or an explicit
+**관측** request still runs the worker. See [source refresh](../../docs/guides/lane-addon-refresh.md).
+
 The output preserves instrument/preset selection, exact MIDI/WAV hashes, retained
 file references, failure detail and source coordinates. Coverage describes the
 supplied latest state, not a complete history. Playback events identify the

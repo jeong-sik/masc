@@ -194,8 +194,8 @@ val check_preflight : ?force:bool -> ?access:access -> t -> (unit, string) resul
     leaves out the free-disk floor and nothing else: a host under the floor
     still answers a read. A [Read_write] call keeps the floor even when its
     command deletes, because the preflight cannot tell a delete from a write.
-    One pass fills the cache for both. Concurrent misses for the same
-    endpoint, Keeper and environment share the refresh. A forced caller
+    One pass fills the cache for both. With caching enabled, concurrent misses
+    for the same endpoint, Keeper and environment share the refresh. A forced caller
     can reuse a pass only if its probe began after that caller requested
     the check. *)
 

@@ -268,9 +268,10 @@ let test_ready_ttl_and_force () =
 
 (* Hold the first pass at its last command. Later commands see a repaired disk,
    so a duplicate pass, stale cache write or lost write refusal is observable. *)
-let with_pending_disk_check f =
+let with_pending_disk_check ?(ttl = "60") f =
   with_eio_env @@ fun env ->
-  with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" "60" @@ fun () ->
+  with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" ttl @@ fun () ->
+  with_env "MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB" "1024" @@ fun () ->
   let base_path = temp_dir () in
   let ssh_bin, mode_path = make_switchable_stub ~dir:base_path in
   let count_path = Filename.concat base_path "switchable.count" in
@@ -329,6 +330,14 @@ let test_invalidation_detaches_a_pending_pass () =
   finish ();
   check (result unit string) "old refusal cannot overwrite the repair" (Ok ()) (write ());
   check int "repair remains cached" 12 (count ())
+;;
+
+let test_disabled_cache_keeps_checks_independent () =
+  with_pending_disk_check ~ttl:"0" @@ fun ~state ~start:_ ~finish ~count ->
+  check (result unit string) "a separate check finishes before the paused pass" (Ok ())
+    (Keeper_sandbox_remote.check_preflight (state ()));
+  finish ();
+  check int "each check ran its commands" 12 (count ())
 ;;
 
 let test_cancelled_waiter_leaves_the_pass_running () =
@@ -624,6 +633,8 @@ let () =
               test_forced_waiters_need_a_new_pass
           ; test_case "invalidation detaches a pending pass" `Quick
               test_invalidation_detaches_a_pending_pass
+          ; test_case "disabled cache keeps checks independent" `Quick
+              test_disabled_cache_keeps_checks_independent
           ; test_case "cancelled waiter leaves the pass running" `Quick
               test_cancelled_waiter_leaves_the_pass_running
           ; test_case "reconfigured endpoint has independent readiness" `Quick

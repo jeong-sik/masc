@@ -109,6 +109,9 @@ val measurement_content_revision :
   goal_id:string -> criterion_revision:string -> observed_value:string -> evidence:string -> string
 (** Content identity shared by the writer and ledger consumers; recorded time and row identity are excluded. *)
 
+val measurement_evidence_reference : string -> (string, string) result
+(** Trim and validate the reference used by the measurement writer, snapshot and ledger. *)
+
 val phase_changed :
   previous:Goal_document.goal -> Goal_document.goal -> cause ->
   (Goal_document.event_kind * Yojson.Safe.t) option
@@ -204,14 +207,24 @@ val is_row_id : string -> bool
 (** The rule {!ledger_row_of_line} holds a row's [event_id] and [goal_id]
     to. *)
 
+type measurement_commit = {
+  criterion_revision : string;
+  observed_value : string;
+  evidence : string;
+  by : caller;
+  recorded_at : string;
+  work : measurement_work option;
+  previous_bound : int option;
+}
+
 type commit_evidence =
   | Other_goal_write
-  | Measurement_write of { work : measurement_work option; previous_bound : int option }
+  | Measurement_write of measurement_commit
 
 val commit_evidence : Goal_document.pending_event -> (commit_evidence, string) result
-(** Validate the writer's identity and payload before using a competing
-    transaction as proof. A measurement can also attest to the preceding
-    stretch of revisions in which no measurement was committed. *)
+(** Decode the committed payload for both snapshot delivery and recovery.
+    [work = None] names no Keeper turn. A [previous_bound] certifies the
+    intervening revisions, with [None] making no such claim. *)
 
 val ledger_row_of_line : string -> (ledger_row, string) result
 (** One complete line, without its line break. [Error] says why the line is

@@ -227,6 +227,29 @@ if line in ["one.wav", "test-dj/summary"]:
         self.launch(("--prefetch-speech", "--runtime-tts", str(renderer), "--runtime-base-path", str(self.root),
                      "--panel-voices", str(voices)), wrapper=MAC_PLAYER_WRAPPER)
 
+    def test_listener_cannot_repeat_a_guest_message_reserved_for_the_closing(self):
+        self.host_with_prefetch()
+        plan = self.plan()
+        invite = {"speaker": "critic", "operation_id": "closing"}
+        self.call("radio_panel_plan", {"request_id": "show", "plan": {
+            **{k: plan[k] for k in ("title", "tracks", "closing")}, "guests": ["critic"]}})
+        self.call("radio_panel_plan", {"request_id": "show", "invite": invite})
+        closing = {"text": "Until next time.", "message_id": "closing-reply"}
+        self.call("radio_start", {**plan, "closing_panel": [{**invite, **closing}]})
+        self.wait_for(lambda _: "one.wav" in self.events())
+        self.operator("media_message", {"request_id": "show", "message": {
+            "kind": "question", "text": "Bass?", "message_id": "q"}})
+        self.call("radio_dialogue", self.ask("turn", "critic", "What about bass?", message="q"))
+        self.call("radio_dialogue", {"operation_id": "turn", "reply": closing}, error="answer_conflict")
+        self.assertEqual(self.call("radio_dialogue", {"operation_id": "turn"})["state"], "awaiting_reply")
+        self.call("radio_dialogue", self.reply("turn", "A great sound."))
+        self.call("radio_reply", {"request_id": "show", "message_id": "q", "answer": "Thanks.",
+                                  "delivery": "on_air", "last_operation_id": "turn"})
+        (self.root / "done-song").touch()
+        self.wait_for(lambda s: s["phase"] == "completed")
+        self.assertEqual([event for event in self.events() if event.startswith("critic/")],
+                         ["critic/A great sound.", "critic/Until next time."])
+
     def test_listener_conversation_after_song_finishes_only_after_host_wrap(self):
         self.host_with_prefetch()
         self.call("radio_start", self.plan(with_closing=False))

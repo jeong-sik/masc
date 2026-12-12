@@ -329,6 +329,7 @@ class Receipts:
 class Playback:
     request_id: str
     segments: list[Segment]
+    panel_messages: frozenset[tuple[str, str]]
     task: asyncio.Task | None = None
     child: subprocess.Popen | None = None
     control: Control | None = None
@@ -424,7 +425,7 @@ class Radio:
             raise Refusal("receipt_unavailable", "Recover the playback receipt first")
         return self.dialogues.handle(args, self.check_dialogue, ensure_readable)
 
-    def check_dialogue(self, place, speaker, *, inviting):
+    def check_dialogue(self, place, speaker, *, inviting, reply_id=None):
         if inviting and (speaker not in self.panel or speaker == self.mail.keeper):
             raise Refusal("panel_voice_missing", "Choose another Keeper from radio_panel")
         if place.message_id is not None:
@@ -432,6 +433,8 @@ class Radio:
             if entry is None or entry["answer"] is not None:
                 raise Refusal("message_not_pending", "Choose an unanswered question in this episode")
             self.after_song(place.request_id)
+            if reply_id is not None and (speaker, reply_id) in self.active.panel_messages:
+                raise Refusal("answer_conflict", "This guest message already belongs to the show's panel")
             return
         draft = self.receipts.panel_draft(place.request_id)
         if draft is None or speaker not in draft["plan"]["guests"]:
@@ -641,16 +644,14 @@ class Radio:
         included = {guest["speaker"] for guest in guests} | {turn["speaker"] for turn in turns}
         if not self.panel.issuperset(included):
             raise Refusal("panel_voice_missing", "Read radio_panel before selecting a guest speaker")
+        panel_messages = frozenset((guest["speaker"], guest["message_id"]) for guest in guests)
         if guests:
             invites = {(invite["speaker"], invite["operation_id"]) for invite in draft["invites"]} if draft else set()
             if any((guest["speaker"], guest["operation_id"]) not in invites for guest in guests):
                 raise Refusal("panel_invite_missing", "Use a recorded panel invite for each guest reply")
-            replies = {(turn["speaker"], turn["reply_id"]) for turn in turns}
-            for guest in guests:
-                key = (guest["speaker"], guest["message_id"])
-                if key in replies:
-                    raise Refusal("answer_conflict", "Use each guest message only once in the show")
-                replies.add(key)
+            if len(panel_messages) != len(guests) or any(
+                    (turn["speaker"], turn["reply_id"]) in panel_messages for turn in turns):
+                raise Refusal("answer_conflict", "Use each guest message only once in the show")
         if draft is not None:
             saved = {key: value for key, value in draft["plan"].items() if key != "guests"}
             show = {"title": title, "tracks": [{key: value for key, value in entry.items()
@@ -709,7 +710,7 @@ class Radio:
             if program_id != selected:
                 raise Refusal("program_changed",
                               "The catalog changed. Check the new sources and prepare the show with a new request_id")
-        playback = Playback(request, segments)
+        playback = Playback(request, segments, panel_messages)
         if browser_at is not None:
             playback.listener_url = self.open_listener(request, title)
         else:

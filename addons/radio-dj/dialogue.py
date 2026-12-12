@@ -108,7 +108,8 @@ class Dialogues:
                 if (row["reply_id"], row["words"]) != (reply_id, words):
                     raise Refusal("answer_conflict", "This delegation already has a different result")
                 return self._view(row)
-            check(Place(row["request_id"], row["track_index"], row["message_id"]), row["speaker"], inviting=False)
+            check(Place(row["request_id"], row["track_index"], row["message_id"]), row["speaker"],
+                  inviting=False, reply_id=reply_id)
             try:
                 self.db.execute("UPDATE radio_turns SET reply_id = ?, words = ?, unavailable = ? WHERE operation_id = ?",
                                 (reply_id, words, int(reply_id is None), operation))

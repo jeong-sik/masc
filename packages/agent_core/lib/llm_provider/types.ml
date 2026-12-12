@@ -801,13 +801,20 @@ module Message_value_with = struct
   ;;
 
   let hash ~source_hint (message : _ message_with) =
-    List.fold_left
-      (fun accumulator block -> mix accumulator (block_hint ~source_hint block))
-      (mix
-         (mix (mix (role_hint message.role) (Hashtbl.hash message.origin))
-            (optional_string_hint message.name))
-         (optional_string_hint message.tool_call_id))
-      message.content
+    let content_hash =
+      List.fold_left
+        (fun accumulator block -> mix accumulator (block_hint ~source_hint block))
+        (mix
+           (mix (mix (role_hint message.role) (Hashtbl.hash message.origin))
+              (optional_string_hint message.name))
+           (optional_string_hint message.tool_call_id))
+        message.content
+    in
+    (* Repeated content can differ only by its occurrence metadata. Read
+       one string, never the whole list or an arbitrary JSON subtree. *)
+    match message.metadata with
+    | (_, `String stamp) :: _ -> mix content_hash (string_hint stamp)
+    | _ -> content_hash
   ;;
 end
 

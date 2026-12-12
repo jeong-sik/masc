@@ -611,8 +611,9 @@ type message = media_source message_with [@@deriving show]
     the exact bytes of its key pairs [hash] with physical equality instead.
 
     [hash] reads the role, [name], [tool_call_id], and each content block's
-    strings. Each sampled string contributes its length and a bounded
-    number of bytes from both ends and at regular intervals.
+    strings. If the first metadata value is a string it contributes too.
+    Each sampled string contributes its length and a bounded number of
+    bytes from both ends and at regular intervals.
     Both [equal left right] and [left == right] imply
     [hash left = hash right]. *)
 module Message_value : sig

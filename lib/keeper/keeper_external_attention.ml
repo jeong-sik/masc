@@ -439,28 +439,33 @@ type 'a snapshot =
   ; incomplete_tail : (int * int) option
   }
 
-let fold_rows ~check ~path ~init ~f rows =
-  rows
-  |> String.split_on_char '\n'
-  |> List.fold_left
-       (fun state line ->
-          let open Result.Syntax in
-          let* acc, line_no = state in
-          check ();
-          let line_no = line_no + 1 in
-          let line = String.trim line in
-          if String.equal line ""
-          then Ok (acc, line_no)
-          else
-            let* event = parse_line_result ~file_path:path ~line_no line in
-            Ok (f acc event, line_no))
-       (Ok (init, 0))
-  |> Result.map fst
+(* [offset] follows [line_no] complete lines, including blank ones. *)
+let fold_rows ~check ~path ~offset ~line_no ~init ~f rows =
+  let length = String.length rows in
+  let rec loop acc start line_no =
+    if start >= length then Ok (acc, line_no)
+    else (
+      check ();
+      let stop =
+        match String.index_from_opt rows start '\n' with
+        | Some stop -> stop
+        | None -> length
+      in
+      let line = String.sub rows start (stop - start) |> String.trim in
+      let line_no = line_no + 1 in
+      if String.equal line "" then loop acc (stop + 1) line_no
+      else
+        match parse_line_result ~file_path:path ~line_no line with
+        | Error _ as error -> error
+        | Ok event -> loop (f acc event) (stop + 1) line_no)
+  in
+  loop init offset line_no
 ;;
 
 let events_of_rows ~path rows =
-  fold_rows ~check:ignore ~path ~init:[] ~f:(fun events event -> event :: events) rows
-  |> Result.map List.rev
+  fold_rows ~check:ignore ~path ~offset:0 ~line_no:0 ~init:[]
+    ~f:(fun events event -> event :: events) rows
+  |> Result.map (fun (events, _) -> List.rev events)
 ;;
 
 let read_snapshot ~path ~missing ~decode =
@@ -667,33 +672,53 @@ let store_read_error ~base_path ~keeper_name =
   | Ok _ -> None
   | Error error -> Some (read_error_to_string error)
 
-(* Only a successful decode of these bytes is reusable. No paths, payloads
-   or decoded events survive the scan. Competing inventories may replace
-   this set, which costs a decode on a miss. Every lookup follows a fresh
-   locked read and every incomplete tail still fails [read_complete]. *)
-let last_validated = Atomic.make String_set.empty
+type validated_prefix =
+  { length : int
+  ; line_no : int
+  ; digest : Agent_core_sha256.t
+  }
+
+(* The path digest selects a candidate, never evidence. Rehash the bytes
+   from the fresh locked read before skipping any row. Remember only the
+   last scan's successful prefixes. Concurrent scans can only displace a
+   hint and cause more parsing. *)
+let last_validated = Atomic.make String_map.empty
+
+let validate_rows ~known ~check ~path rows =
+  let length = String.length rows in
+  if length = 0 then Ok None
+  else
+    let open Agent_core_sha256 in
+    let key = to_raw_string (digest_string path) in
+    let digest = digest_string rows in
+    let matches prefix =
+      if prefix.length = length then equal prefix.digest digest
+      else
+        prefix.length < length
+        && equal prefix.digest (digest_string ~len:prefix.length rows)
+    in
+    let offset, line_no =
+      match String_map.find_opt key known with
+      | Some prefix when matches prefix -> prefix.length, prefix.line_no
+      | Some _ | None -> 0, 0
+    in
+    let* (), line_no =
+      fold_rows ~check ~path ~offset ~line_no ~init:() ~f:(fun () _ -> ()) rows
+    in
+    Ok (Some (key, { length; line_no; digest }))
+;;
 
 let validate_stores ~check ~base_path names =
-  let known = Atomic.get last_validated in
-  let decode ~path rows =
-    if String.equal rows "" then Ok None
-    else
-      let digest = Agent_core_sha256.(to_raw_string (digest_string rows)) in
-      let* () =
-        if String_set.mem digest known then Ok ()
-        else fold_rows ~check ~path ~init:() ~f:(fun () _ -> ()) rows
-      in
-      Ok (Some digest)
-  in
+  let decode = validate_rows ~known:(Atomic.get last_validated) ~check in
   let observe valid keeper_name =
     check ();
     let path = attention_path ~base_path ~keeper_name in
     match read_complete ~path ~missing:None ~decode with
     | Ok None -> valid, (keeper_name, None)
-    | Ok (Some digest) -> String_set.add digest valid, (keeper_name, None)
+    | Ok (Some (key, prefix)) -> String_map.add key prefix valid, (keeper_name, None)
     | Error err -> valid, (keeper_name, Some (read_error_to_string err))
   in
-  let valid, results = List.fold_left_map observe String_set.empty names in
+  let valid, results = List.fold_left_map observe String_map.empty names in
   check ();
   Atomic.set last_validated valid;
   results

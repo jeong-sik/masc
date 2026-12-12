@@ -14,6 +14,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { fireEvent, render } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { DialogOverlay } from './dialog'
+import { ChatPreviewModal } from '../primitives/chat-preview-modal'
 
 // Macrotask turns with the microtask queue drained between them, rather than a
 // fixed window. A render scheduled from an effect scheduled from a render has
@@ -166,6 +167,7 @@ describe('DialogOverlay behavior', () => {
 
   it('keeps body locked while a nested dialog is still open', async () => {
     document.body.style.overflow = 'auto'
+    outsideButton.focus()
     const inner = document.createElement('div')
     document.body.appendChild(inner)
     render(
@@ -182,10 +184,69 @@ describe('DialogOverlay behavior', () => {
     // Outer closes first: page stays locked because the inner dialog lives.
     render(null, { container })
     expect(document.body.style.overflow).toBe('hidden')
+    expect(inner.contains(document.activeElement)).toBe(true)
 
     render(null, { container: inner })
     expect(document.body.style.overflow).toBe('auto')
+    expect(document.activeElement).toBe(outsideButton)
     inner.remove()
+  })
+
+  it('dismisses only the newest dialog even when its parent receives new props', async () => {
+    const oldClose = vi.fn()
+    const newClose = vi.fn()
+    const innerClose = vi.fn()
+    const outer = (close: () => void) => html`
+      <${DialogOverlay} labelledBy="outer" onClose=${close}>
+        <h2 id="outer">Outer</h2><button id="child-trigger">Preview</button>
+      <//>
+    `
+    const view = render(outer(oldClose), { container })
+    const trigger = container.querySelector<HTMLElement>('#child-trigger')!
+    trigger.focus()
+    const inner = render(html`
+      <${DialogOverlay} labelledBy="inner" onClose=${innerClose}>
+        <h2 id="inner">Inner</h2><button id="inner-action">Copy</button>
+      <//>
+    `)
+    const escape = (target: EventTarget, repeat = false) => target.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, repeat }),
+    )
+    const action = inner.container.querySelector<HTMLElement>('#inner-action')!
+    action.focus()
+    escape(action)
+    expect(innerClose).toHaveBeenCalledTimes(1)
+    expect(oldClose).not.toHaveBeenCalled()
+    view.rerender(outer(newClose))
+    escape(document)
+    expect(innerClose).toHaveBeenCalledTimes(2)
+    expect(newClose).not.toHaveBeenCalled()
+    inner.unmount()
+    expect(document.activeElement).toBe(trigger)
+    escape(trigger, true)
+    expect(newClose).not.toHaveBeenCalled()
+    escape(trigger)
+    expect(newClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('allows a control in a chat preview to handle Escape before the dialog', () => {
+    const close = vi.fn()
+    outsideButton.focus()
+    const view = render(html`
+      <${ChatPreviewModal} title="Diagram" onClose=${close}>
+        <input aria-label="Find" onKeyDown=${(event: KeyboardEvent) => event.preventDefault()} />
+      <//>
+    `, { container, baseElement: document.body })
+    const input = view.getByRole('textbox')
+    input.focus()
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(close).not.toHaveBeenCalled()
+    const button = view.getByRole('button', { name: '닫기' })
+    button.focus()
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(close).toHaveBeenCalledTimes(1)
+    view.rerender(null)
+    expect(document.activeElement).toBe(outsideButton)
   })
 
   it('initialFocusRef target is focused on mount', async () => {

@@ -1,6 +1,6 @@
 import { isDismissEscape } from '../../lib/keyboard'
 import { html } from '../../lib/html'
-import { type ReactNode, useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState, type SyntheticEvent } from 'react'
 import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
 
 interface DialogOverlayProps {
@@ -26,27 +26,33 @@ const PANEL_BASE =
   'data-[state=closed]:opacity-0 data-[state=closed]:scale-95 ' +
   'data-[state=open]:opacity-100 data-[state=open]:scale-100'
 
-// Body scroll lock is shared across all mounted dialogs. A per-instance
-// save/restore breaks with nested dialogs: unmounting the outer dialog
-// first would unlock the page while the inner dialog is still open (and
-// the inner restore would then leave the page locked forever). The depth
-// counter restores the pre-lock overflow exactly once the last dialog goes.
-let scrollLockDepth = 0
-let scrollLockPreviousOverflow: string | null = null
+// A parent can disappear while its preview is still open. Hand the
+// parent's return target to the preview instead of focusing the background.
+const dialogs: { panel: HTMLElement; opener: HTMLElement | null }[] = []
+let previousOverflow = ''
 
-function acquireScrollLock(): void {
-  if (scrollLockDepth === 0) {
-    scrollLockPreviousOverflow = document.body.style.overflow
+function registerDialog(panel: HTMLElement) {
+  if (!dialogs.length) {
+    previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
   }
-  scrollLockDepth++
-}
+  const opener = document.activeElement
+  const entry = { panel, opener: opener instanceof HTMLElement ? opener : null }
+  dialogs.push(entry)
+  return () => {
+    const index = dialogs.indexOf(entry)
+    if (index < 0) return
+    dialogs.splice(index, 1)
+    const child = dialogs[index]
+    if (child) {
+      child.opener = entry.opener
+      return
+    }
 
-function releaseScrollLock(): void {
-  scrollLockDepth = Math.max(0, scrollLockDepth - 1)
-  if (scrollLockDepth === 0 && scrollLockPreviousOverflow !== null) {
-    document.body.style.overflow = scrollLockPreviousOverflow
-    scrollLockPreviousOverflow = null
+    const parent = dialogs.at(-1)?.panel
+    if (!parent) document.body.style.overflow = previousOverflow
+    if (entry.opener?.isConnected && (!parent || parent.contains(entry.opener))) entry.opener.focus()
+    if (parent && !parent.contains(document.activeElement)) parent.focus()
   }
 }
 
@@ -77,35 +83,33 @@ export function DialogOverlay({
     }
   }, [])
 
-  // Focus trap + restore: delegated to headless-core via useFocusScope.
-  // Replaces the inline FOCUSABLE_SELECTOR + focusableElements + trapFocus
-  // helpers that lived here pre-migration.
-  useFocusScope({
-    containerRef: panelRef,
-    active: true,
-    initialFocus: () => initialFocusRef?.current ?? panelRef.current,
-  })
-
-  // Scroll lock + ESC-to-close are out of scope for FocusScope (it only
-  // manages focus). Kept inline in the consumer so each dialog can opt
-  // in/out of body-overflow behavior independently in the future.
+  // Updating the parent's close callback must not move it above its child.
+  const dismiss = useEffectEvent(onClose)
   useEffect(() => {
-    acquireScrollLock()
-
+    const panel = panelRef.current
+    if (!panel) return
+    const unregister = registerDialog(panel)
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isDismissEscape(event)) {
-        event.preventDefault()
-        onClose()
-      }
+      if (dialogs.at(-1)?.panel !== panel || !isDismissEscape(event)) return
+      const target = event.target instanceof Element ? event.target : document.activeElement
+      const owner = target?.closest('[role="dialog"][aria-modal="true"], dialog[open]')
+      if (owner && owner !== panel) return
+      event.preventDefault()
+      if (!event.repeat) dismiss()
     }
-
     document.addEventListener('keydown', onKeyDown)
-
     return () => {
       document.removeEventListener('keydown', onKeyDown)
-      releaseScrollLock()
+      unregister()
     }
-  }, [onClose])
+  }, [])
+
+  // Capture the return target above before the scope moves focus inside.
+  useFocusScope({
+    containerRef: panelRef,
+    restoreFocus: false,
+    initialFocus: () => initialFocusRef?.current ?? panelRef.current,
+  })
 
   const overlayCls = `${OVERLAY_BASE}${overlayClass ? ` ${overlayClass}` : ''}`
   const panelCls = `${PANEL_BASE}${panelClass ? ` ${panelClass}` : ''}`

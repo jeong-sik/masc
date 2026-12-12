@@ -1,58 +1,65 @@
-# MASC 패치베이(Patchbay) 따라해보기 및 예제 가이드
+# 패치베이에서 사건과 Keeper 연결하기
 
-패치베이는 **작업(Task), 목표(Goal), 추가 상태(Additional State) 각각에 훅(Hook)을 연결하는 기능**입니다. 작업이 제출되거나, 작업 판정이 반려되거나, 도구 실행이 실패하는 등 상태가 바뀌면 연결해 둔 훅이 실행됩니다. 훅은 Keeper 나 그룹을 깨우고, 필요하면 `JOIN` · `GATE` · `SWITCH` 논리를 거쳐 다음 신호를 보냅니다.
+**Lanes → Workflows → 패치베이**에서 사건을 내보내는 출력과 이를 받을 입력을 잇습니다.
+예를 들어 빌드 알림을 웹훅으로 받아 Keeper의 다음 턴에 남기거나, 도구 실패를 대응 그룹에
+바로 알릴 수 있습니다. **목록**에서는 최근 신호를 확인하고, 패치베이의 **전체 전달 대기**에서는 아직 접수되지 않은 연결을 찾습니다.
 
-연결은 대시보드의 **Lanes → 패치베이**에서 하고, 그 내용은 패치 TOML 파일 하나에 적힙니다.
+| 출력 | 연결할 수 있는 사건 |
+| --- | --- |
+| 작업 | 생성, 담당 지정, 시작, 제출, 완료, 취소 |
+| 작업 판정 | 승인, 반려 |
+| 목표 | 단계 변경, 검증, 사람 확인 대기, 완료, 막힘, 일시 정지, 기준 검토, 중단 |
+| Keeper와 그룹 | 턴 종료, 그룹 전체 유휴, 진전 없는 반복 |
+| 도구 | 실행 성공, 실행 실패 |
+| Add-on | 설치된 모듈의 출력과 동작 완료. [서명 웹훅 연결](lane-webhooks.md) |
+| 예약 | `delivery = "patchbay"`로 설정한 일정의 회차 도래 |
+| Fusion | 패치에서 시작한 심의의 확정 또는 저하 결과 |
 
-아래 표에서 케이블을 꽂을 수 있는 사건과 그 생산자를 확인할 수 있습니다. 입력 사건은 `Patchbay_producer.t`에, 엔진이 만드는 신호는 `Patchbay_engine`에 정의돼 있습니다.
+알람처럼 쓰려면 `schedule:radio-clock.out.tick`을 그 일정을 맡은
+`keeper:radio-dj.in.inbox`에 연결합니다. 당장 받을 수 없으면 전달 대기 상태를
+기록하고 같은 회차를 다시 전달합니다.
 
-| 상태 | 훅을 부르는 일 | 지금 울립니까 |
-|---|---|---|
-| 작업(Task) | 생성, 제출, 찾아감(claim), 시작, 완료, 취소 | 모두 울립니다 |
-| 작업 판정 | 승인, 반려 | 모두 울립니다 |
-| 목표(Goal) | 단계 변경, 검증 시작, 사람 확인 대기, 완료, 막힘, 일시정지, 기준 검토, Drop | Goal 원장 생산자가 해당 행을 읽을 때 울립니다 |
-| 추가 상태(Additional State) | 도구 실행 성공·실패, 턴 종료, Add-on 출력·완료, 그룹 유휴, 진전 없음(정체) | 모두 울립니다 |
-| 일정(Schedule) | `delivery = "patchbay"` 일정의 회차 도래 | `schedule:<id>.out.tick` 또는 `.out.all`을 그 일정의 Keeper 받은함에 연결하면 울립니다 |
-| Fusion | 심의 확정(`settled`) 및 저하(`degraded`) | 패치로 시작한 심의의 결과와 근거 참조가 해당 잭을 울립니다 |
-| 추가 상태(Additional State) | 도구 호출, 보드(글·댓글·추천) | 아직 울리지 않습니다 |
+보드의 모든 글·댓글·추천이나 도구 호출 시작을 알리는 신호는 없습니다.
+보드 게시 도구의 **성공**을 연결하면 해당 도구가 실행된 경우에만 알림을 받습니다.
 
-"아직 울리지 않습니다"는 잭이 있어서 케이블을 꽂을 수는 있지만, 그 상태가 바뀌어도 신호를 보내는 곳이 아직 없다는 뜻입니다. 꽂은 케이블은 대기합니다. 작업 판정은 `domain:verifier`와 작업을 제출한 Keeper 및 소속 그룹의 판정 잭에서 들립니다. 분석팀의 일만 처리하려면 제출자가 속한 그룹에 연결하세요. 커넥터·Candle·산출물 게시 주소를 사용한 저장 파일은 거절된 패치 목록에서 확인할 수 있습니다.
+작업 판정은 `domain:verifier`와 제출한 Keeper 및 소속 그룹에서 받습니다.
+분석팀이 제출한 작업만 처리하려면 분석팀의 판정 출력에 연결하세요.
+커넥터·Candle·산출물 게시 주소를 쓴 기존 파일은 거절된 패치 목록에서 확인할 수 있습니다.
 
-예를 들어 `schedule:radio-clock.out.tick → keeper:radio-dj.in.inbox`는 라디오 편성 회차를 진행 Keeper에게 전달합니다. 패치베이는 회차와 전달 대기 상태를 기록하므로 Keeper가 당장 받을 수 없으면 같은 회차를 다시 전달합니다.
+## 1. 출력, 입력과 전달 시점
 
-일정 ID에 점이나 공백이 있으면 예약 모듈에서 일정을 선택하세요. 화면에는 원래 이름이 보이고 TOML에는 변환된 주소가 저장됩니다. 예를 들어 `radio.am`은 `schedule:.radio%2Eam.out.tick`으로 연결합니다.
+도구는 출력만 제공합니다. `tool:masc_lane_act.out.failed`를
+`group:incident-group.in.dispatch_one`에 연결하면 해당 도구의 실행이 실패했을 때
+대응 그룹에서 한 명을 깨웁니다. 어떤 도구를 실행할지는 Keeper가 정합니다.
 
-원래 대화에 답할 수 있도록 만든 일정은 `now` 또는 `at_tick`으로 연결하세요. 연결이 없거나 `carry`만 있으면 실행기가 같은 회차를 다시 시도합니다. 답장 주소는 지정한 Keeper의 예약에만 전달됩니다. 외부 대화에 답장을 게시하려면 해당 Keeper가 전송 도구를 사용해야 합니다.
+<details>
+<summary>예약 ID에 점이나 공백이 있거나 원래 대화에 회신해야 할 때</summary>
 
-훅을 받는 쪽은 Keeper, 키퍼 그룹(`group:*`), Add-on, 논리 유틸리티, Fusion 입니다. 아래 장들은 이 연결을 종류별로 따라 해 보는 예입니다.
+예약 모듈에서 일정을 선택하세요. 화면에는 원래 이름이 보이고 TOML에는 변환된 주소가 저장됩니다.
+예를 들어 `radio.am`의 주소는 `schedule:.radio%2Eam.out.tick`입니다.
 
----
+원래 대화에 답할 수 있는 일정은 `now` 또는 `at_tick`으로 연결하세요.
+연결이 없거나 `carry`만 있으면 실행기가 같은 회차를 다시 시도합니다.
+답장 주소는 지정한 Keeper의 예약에만 전달됩니다. 외부 대화에 답장을 게시하려면
+해당 Keeper가 전송 도구를 사용해야 합니다.
 
-## 1. 먼저 알아둘 핵심 멘탈 모델
+</details>
 
-### Tools(`tool:*`) 패치는 도구 선택을 강제하지 않습니다
+### 저장 권한
 
-패치베이의 **「도구 실행」(`tool:*`) 스트립은 출력 전용(`↑`) 이벤트 탭아웃(tap-out)**입니다.
+쓰기 권한이 있으면 Keeper·그룹으로 보내는 케이블과 Add-on 출력, 관측 새로고침
+연결을 저장할 수 있습니다. Add-on 동작 실행(`in.act:<action>`)과 Fusion 심의
+시작(`in.deliberate`)에는 운영자 권한과 `operator_authority = true`가 필요합니다.
 
-- **키퍼가 어떤 도구를 고를지는 전적으로 키퍼 자율**입니다. 패치 케이블은 `tool:*`을 **대상(`to`)으로 꽂을 수 없습니다**. 화면은 연결할 때 「출력 전용 모듈」이라며 막고, 서버는 저장할 때 `tool:<이름> is output-only and has no In jacks` 로 거절합니다.
-- 즉, `tool:masc_lane_act.out.failed → group:incident-group.in.dispatch_one`은 “키퍼에게 `masc_lane_act`를 쓰라”는 지시가 아니라, **“키퍼가 자율적으로 실행하다 실패했을 때만 장애 구조 그룹을 깨운다”**는 선택적 감지선입니다.
-- 도구 이벤트를 감지할 필요가 없다면 **「도구 실행」카드는 한 줄도 연결하지 않고 비워 두면 됩니다.**
+<details>
+<summary>기존 파일에 중간 훅이 있을 때</summary>
 
-### 일반 패치 vs 운영자 전용 패치(`operator_authority`)
+서버는 `[[inserts]]`를 실행하지 않으며 해당 항목이 있는 패치의 저장을 거절합니다.
+랙에서 훅을 선택하고 **훅 제거**를 누른 뒤 저장하세요. 기존 연결을 검토한 뒤 사용 여부를 정하세요.
 
-| 구분 | `operator_authority` | 허용되는 구성 | 저장 권한 |
-| :--- | :--- | :--- | :--- |
-| **일반 패치** | `false` | `domain:*`, `tool:*`, `addon:*.out.*`, `addon:*.in.refresh`, `utility:*`, `group:*`, `keeper:*` 케이블 | 쓰기 권한(`canWrite`) |
-| **운영자 전용 패치** | `true` | `[[inserts]]` 중간 훅(`before_turn`, `before_transition`, `before_tool`, `after_tool`, RFC Stage 3 전까지 저장되지 않음), `addon:*.in.act:<action>` 실행 케이블 또는 `fusion:*.in.deliberate` 케이블 | 운영자(`CanAdmin`) |
+</details>
 
-- `[[inserts]]`를 1개 이상 선언하거나 `in.act:<action>` 또는 `in.deliberate` 케이블을 두면 `[patch].operator_authority = true`가 필수입니다.
-- 지금은 도구 실행이나 턴 앞뒤에서 `[[inserts]]` 훅을 실행하지 않습니다. 그래서 서버는 `[[inserts]]`를 적은 패치를 저장하지 않습니다. 훅을 실행하는 단계(RFC Stage 3)가 생기면 저장을 다시 엽니다.
-  - 운영자가 저장하면 `PatchValidationFailure`를 받습니다.
-  - 운영자가 아니면 그 전에 권한 검사에서 막혀 `PatchAuthorityDenied`를 받습니다. 단, `operator_authority = true`가 없으면 TOML 해석에서 먼저 막혀 `PatchValidationFailure`를 받습니다.
-- 이미 파일에 `[[inserts]]`가 있는 패치는 읽혀서 화면에 보이지만, 훅은 실행되지 않습니다. 그 패치를 고쳐 저장하거나 끄려면(`enabled = false`) `[[inserts]]`를 지워야 합니다. 랙은 훅이 있는 동안 저장 단추를 끄고, 훅을 골라 「훅 제거」를 누르면 다시 켭니다. 운영자는 그 패치를 통째로 지울 수 있습니다.
-- 랙에는 중간 훅을 새로 만드는 메뉴가 없습니다. 서버가 저장하지 않는 훅만 만들던 화면이라 지웠고, Stage 3 에서 훅 실행과 함께 다시 만듭니다.
-
-### 전달 시점(`wake`) 3가지
+### Keeper에게 전달하는 시점
 
 - **`now` (즉시)**: 신호가 도착하자마자 대상 그룹/키퍼 턴을 즉시 깨웁니다. (장애 대응, 긴급 리뷰 바통 터치)
 - **`at_tick` (다음 틱)**: 대상 키퍼의 다음 틱 경계에 대상 그룹/키퍼 턴을 예약합니다. 틱 길이는 `runtime.toml` 의 `heartbeat.turn_tick_sec` 가 정합니다. 출하값은 300초이고 키퍼마다 경계 초가 다릅니다. 값을 `"off"` 로 두면 기다리지 않고 바로 예약합니다. (게시판 순찰)
@@ -88,7 +95,7 @@
 
 ## 2. 대시보드에서 바로 따라해보기 (3개 실습 코스)
 
-대시보드 **Lanes → 패치베이** 상단 바에서 **`따라해보기 ▾`** 버튼을 누르면 **미저장 · 비활성(`enabled = false`) 샌드박스**가 열립니다. 기존 서버 패치나 그룹 설정을 전혀 건드리지 않고, 빈 워크스페이스에서도 가상 그룹/도구 슬롯으로 즉시 실습할 수 있습니다. 각 단계의 **`이 단계 자동 실행`** 버튼으로 동작을 확인하거나, 완료 후 **`연습 패치 남기기`**(초안 유지) / **`연습 종료`**(이전 상태 완전 복원)를 선택할 수 있습니다.
+대시보드 **Lanes → Workflows → 패치베이** 상단 바에서 **`따라해보기 ▾`** 버튼을 누르면 **미저장 · 비활성(`enabled = false`) 샌드박스**가 열립니다. 기존 서버 패치나 그룹 설정을 전혀 건드리지 않고, 빈 워크스페이스에서도 가상 그룹/도구 슬롯으로 즉시 실습할 수 있습니다. 각 단계의 **`이 단계 자동 실행`** 버튼으로 동작을 확인하거나, 완료 후 **`연습 패치 남기기`**(초안 유지) / **`연습 종료`**(이전 상태 완전 복원)를 선택할 수 있습니다.
 
 `연습 패치 남기기`는 연습에 쓴 그룹이 이 작업공간에 **이미 있을 때만** 눌립니다. 서버는 저장할 때 그룹이 있는지 확인하지 않아서, 그룹 없이 남기면 아무에게도 닿지 않는 패치가 저장되고 화면에서도 그 케이블이 그려지지 않기 때문입니다. 그룹이 없으면 `연습 종료` 뒤 관리자가 **새 그룹**으로 그룹을 만들고 다시 연습하세요. 연습 중에는 AI 커버도 만들 수 없습니다.
 
@@ -132,31 +139,20 @@
 
 ---
 
-## 3. 바로 복사해 쓰는 TOML 예제 6종
+## 3. TOML 예제
 
-아래 6개 파일은 모두 서버 `Patchbay_toml.parse_toml`과 클라이언트 `renderPatchToml`의 정규(canonical) 형식과 정확히 일치합니다. `[patch]` 테이블 안에는 `id` 키를 넣지 않으며, 패치 ID는 파일명(`<id>.toml`) 또는 GraphQL `savePatch` 인자로 결정됩니다.
-
-예제는 모두 `enabled = false` 로 시작합니다. 예제가 부르는 그룹(`group:*`)을 먼저 만든 뒤 `enabled = true` 로 바꾸세요. 그룹이 없으면 신호를 받을 사람이 없습니다. 예제 03 은 빼고 따라 하세요.
-
-예제 03 은 `[[inserts]]`를 적어서 RFC Stage 3 전까지 `savePatch`로 저장되지 않습니다. 화면에서는 `enabled = true` 로 바꿔 저장할 수 없습니다. 파일을 손으로 고쳐 `enabled = true` 로 두면, 훅은 실행되지 않고 `c-fail-audit` 케이블만 신호를 보냅니다.
+예제는 모두 꺼진 상태(`enabled = false`)입니다. 실제 그룹이나 Keeper의 이름과
+Add-on 설치 ID를 확인한 뒤 켜세요. 패치 ID는 파일 이름이나 `savePatch` 인자로
+지정합니다. `[patch]` 안에는 `id`를 넣지 않습니다.
 
 | # | 파일 | 종류 | 권한 | 핵심 패턴 |
 | :--- | :--- | :--- | :--- | :--- |
 | 01 | [`01-starter-group-handoff.toml`](../examples/patches/01-starter-group-handoff.toml) | `pipeline` | 일반 (`false`) | Task 생성 → 구현 그룹, 구현 그룹의 제출 → 리뷰 그룹. 두 케이블 모두 작성자를 제외합니다. |
 | 02 | [`02-tool-failure-tapout-and-carry.toml`](../examples/patches/02-tool-failure-tapout-and-carry.toml) | `watch` | 일반 (`false`) | `tool:*` 실패 → `GATE(group_has_idle)` → 구조 그룹(그룹이 모두 바쁘면 게이트가 닫혀 신호를 버림) + 성공은 `carry` 로 다음 턴에 동봉 |
-| 03 | [`03-operator-before-tool-hook.toml`](../examples/patches/03-operator-before-tool-hook.toml) | `watch` | 운영자 (`true`) | `[[inserts]]` 전역 `scope = "all"` · `point = "before_tool"` 및 그룹별 `before_tool:<tool>` 훅 선언 (읽어서 보여 주기만 함, 서버는 저장하지 않음) |
+| 03 | [웹훅 알림](../examples/patches/03-webhook-receipt.toml) | `watch` | 일반 (`false`) | [웹훅 Add-on](lane-webhooks.md#check-a-retry)의 `received` 출력을 `reporter`의 다음 턴에 동봉 |
 | 04 | [`04-addon-bidirectional-loop.toml`](../examples/patches/04-addon-bidirectional-loop.toml) | `watch` | 일반 (`false`) | Add-on 이상 감지 → 분석 그룹 → 해당 그룹이 제출한 작업의 `SWITCH` 판정 분기 → `in.refresh` / `route_owner` |
 | 05 | [`05-goal-campaign-join-and-gate.toml`](../examples/patches/05-goal-campaign-join-and-gate.toml) | `pipeline` | 일반 (`false`) | `group:builders.out.task_submitted`(impl)와 `domain:verifier.out.verdict_approved`(verify)를 `JOIN(["impl", "verify"])` 으로 기다린 뒤 `GATE("approval_clear")` 배포 관문. verify 슬롯은 모든 Task 의 승인을 들어서, 구현 그룹이 내지 않은 Task 의 승인은 짝 없이 남습니다 |
 | 06 | [`06-watch-radar-idle-and-stall.toml`](../examples/patches/06-watch-radar-idle-and-stall.toml) | `pipeline` | 일반 (`false`) | 작업 제출(`domain:tasks.out.task_submitted`)을 `at_tick` 으로 순찰 그룹에 전달(작성자 본인 제외) + 그룹이 모두 쉬면(`all_idle`) Add-on 갱신 + `stalled` 즉시 에스컬레이션 |
-
-### 훅(`[[inserts]]`) 작성 시 자주 실수하는 4가지
-
-1. **`scope`에 `"workspace"`를 쓰지 마세요.** 서버는 `"all"`, `"group:<id>"`, `"keeper:<name>"`만 허용합니다.
-2. **`point`에 `:*`를 붙이지 마세요.** 모든 도구 대상은 `"before_tool"` / `"after_tool"`이며, 특정 도구만 걸 때 `"before_tool:<tool>"` / `"after_tool:<tool>"`을 씁니다. (`"after_turn"`은 서버에서 거부됩니다.)
-3. **`addon` 참조는 `<run_id>/<installation_id>:<tool_name>` 형식**이어야 합니다. `:<tool_name>`이 빠지면 거부됩니다.
-4. **`addon`과 `gate` 중 최소 하나는 필수**입니다. 둘 다 비어 있으면 서버가 스키마 오류를 반환합니다.
-
----
 
 ## 4. 파일 배치 및 적용 방법
 

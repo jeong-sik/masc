@@ -1,12 +1,14 @@
 <p align="center">
-  <img src="docs/assets/candle.svg" alt="MASC candle: a little ivory candle with crimson horns and a warm flame" width="200" height="200">
+  <img src="docs/assets/candle.svg" alt="" width="96" height="96">
 </p>
 
 <h1 align="center">MASC</h1>
 <p align="center">
   <a href="README.ko.md">한국어</a> ·
-  <a href="#start-here">Get started</a> ·
-  <a href="docs/TUI-GUIDE.md">TUI guide</a> ·
+  <a href="#start-here">Install</a> ·
+  <a href="#dashboard">Dashboard</a> ·
+  <a href="#patchbay">Patchbay</a> ·
+  <a href="docs/TUI-GUIDE.md">Terminal</a> ·
   <a href="https://github.com/jeong-sik/masc/releases">Releases</a>
 </p>
 <p align="center">
@@ -14,49 +16,95 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT license"></a>
 </p>
 
-MASC (**Multi-Agent Shared Context**) runs persistent agents (**Keepers**) and
-external MCP clients against a shared workspace. Keepers retain turn history and
-working memory, coordinate through Goals, Tasks, and the Board, and submit
-completed work for verification. You configure models and sandboxes, follow
-turns in the terminal UI, and approve gated actions when needed.
+**Connect events to AI agents that remember their work.** MASC (Multi-Agent
+Shared Context) runs on your own machine. Each persistent agent, called a
+**Keeper**, has a history, instructions, a model assignment and a sandbox.
 
-> **Pre-1.0.** Built for local, trusted workspaces. APIs and configuration can
-> change. See [Limits](#limits) before running unattended or exposing a server.
-> This README describes `main`; use your release tag's docs for installed behavior.
+Suppose a build fails overnight. A signed webhook can wake the Keeper that
+investigates failures. Open **Lanes** in the morning, follow the signal to that
+Keeper's chat, then open **Work** to see what it submitted and who verified it.
+For routine updates, leave a note for the next turn without waking the agent.
 
 ## Why MASC?
 
-MASC provides shared workspace state so agents can inspect current goals, prior
-turns, and active tasks before deciding what to do.
+- **Pick up where you left off.** Keepers, people and external MCP clients work
+  from the same Tasks, Board discussions and published artifacts. Reopen a turn
+  to see what the Keeper knew and which tools it used.
+- **Decide what deserves a turn.** Connect a tool failure, schedule or Add-on
+  output to a particular Keeper or an available member of a group.
+- **Choose models per job.** Assign a CLI subscription, API or local model
+  server to each Keeper. Set a fallback order or send one question to a Fusion
+  panel for several independent answers and a judgement.
+- **Check the result.** A Keeper submits a Task with evidence. A shared Goal
+  has its own success criterion, verification and final human confirmation.
 
-- **Keep the work between conversations.** Keeper records, memory, tasks and
-  decisions live in the workspace, with tools to inspect what went into a turn.
-- **Give agents shared ground.** Goals describe the outcome, Tasks record who
-  is doing what, and the Board holds discussion across Keepers and MCP clients.
-- **Choose the runtime.** Configure model providers, authenticated CLIs or local
-  model servers, then assign primary and fallback connections to Keepers.
-- **Connect external events.** [Webhook Lane](docs/guides/lane-webhooks.md) binds signed input and HTTP delivery to named Patchbay ports.
-- **Stay involved.** Read tool calls, inspect changes, answer questions and
-  approve gated actions from the TUI. Task completion goes through verification;
-  Goal completion also requires a person's final confirmation.
+This is a personal, opinionated tool. Its author's taste shows in the
+keyboard-driven terminal, the modular patchbay and the insistence that you
+should be able to follow a decision back to the work behind it.
 
-The development goal is to carry requested work through verification, recover
-from interruptions, and keep those properties as concurrent work grows.
-The [reliable-change roadmap](docs/RELIABLE-CHANGE-ROADMAP.md) separates existing
-capabilities from guarantees still to be demonstrated.
+> **Pre-1.0.** Designed for a trusted local workspace. This page describes
+> `main`. Check your release tag and the [limits](#limits) before running unattended.
+
+<a id="how-the-workspace-fits-together"></a>
+
+## Dashboard
+
+Run this on the host of an existing workspace. For a new workspace,
+[install MASC first](#start-here).
+
+```sh
+masc dashboard --base-path /path/to/your/workspace
+```
+
+The command signs you in as the local operator. If the browser stays closed,
+open the single-use link in the terminal within two minutes.
+
+| I want to… | Open |
+| --- | --- |
+| Find out who is working and where an event stopped | **Lanes → Workflows**. Open a patch to inspect its cables, or a Keeper to enter chat. |
+| Connect a service or inspect its inputs and outputs | **Lanes → Add-ons** |
+| Read a conversation, inspect memory or change a Keeper's runtime | **Keepers → Chat, Memory or Config** |
+| Answer a question, review a submission or follow a Goal | **Work → Inbox, Tasks or Goals** |
+| Read the discussion or reopen a [published revision](docs/design/report-artifacts.md#user-flow) | **Knowledge → Board, Wiki or Artifacts** |
+| Check quota, usage, model routing and logs | **Observability** |
+
+Use **⌘K** or **Ctrl+K** to find a screen. **Settings** holds workspace defaults.
+**Account** holds your own model connections and access tokens.
+
+## Patchbay
+
+Think of a Eurorack patch cable. One end goes into an event output, the other
+into the input that should react. In **Lanes → Workflows → Patchbay (패치베이)**, choose
+the two ports, preview the route and save it. The **List (목록)** view shows the last
+signal and any pending handoff.
+
+| Output | Input | Result |
+| --- | --- | --- |
+| A signed [Webhook Add-on](docs/guides/lane-webhooks.md) event | Keeper inbox | Read the event now or carry it into the next turn. |
+| A Task submitted by the builders | An idle reviewer in a group | Hand off the work and exclude the author. |
+| A [tool failure](docs/examples/patches/02-tool-failure-tapout-and-carry.toml) | A gate checking for an idle responder | Wake a responder when one is available. |
+| A schedule tick with `delivery = "patchbay"` | The schedule owner's inbox | Route a recurring alarm through a visible cable. |
+| A Task submission or a Fusion result | Webhook Add-on's `send` action | Deliver to the operator-configured HTTPS receiver. |
+
+For a Keeper, `now` requests an immediate turn, `at_tick` waits for its next
+tick, and `carry` adds context to the next turn without scheduling one.
+Event hooks observe what happened. A tool output cannot force a Keeper to run
+that tool. [Routing examples and supported events (Korean)](docs/guides/patchbay-walkthrough.md)
+
+**What happens on a retry?** In an isolated MASC 0.83.60 workspace, sending the
+same signed webhook **10 times** produced **one event ID and one `carry` entry**.
+Nine responses reported `already_retained`. Changing the payload under that ID
+returned HTTP 409. This measures receipt and routing only. No model ran.
+[Repeat the check](docs/guides/lane-webhooks.md#check-a-retry)
 
 ## Start here
 
 ### Install
 
-Binary releases support Apple Silicon Macs with macOS 15 or later and Linux
-(x86_64 and ARM64). Intel Macs are unsupported. No OCaml or Node.js toolchain is
-required for a binary install.
-See the [first-install sequence](docs/INSTALL.md#first-install-sequence),
-[platform requirements](docs/INSTALL.md#platforms-and-prerequisites), and [release assets](https://github.com/jeong-sik/masc/releases/latest).
-Model access is separate: bring a supported CLI login, an API credential, or a
-reachable local model server. The setup screen helps you choose and prepare a
-sandbox; Docker is one option, alongside supported microVM and remote SSH backends.
+Use an Apple Silicon Mac with macOS 15 or later, or Linux on x86_64 or ARM64.
+The [binary release](https://github.com/jeong-sik/masc/releases/latest)
+includes the dashboard. You need a model connection and a supported sandbox
+for Keeper work. See [platforms and prerequisites](docs/INSTALL.md#platforms-and-prerequisites).
 
 ```bash
 curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/install.sh \
@@ -64,61 +112,22 @@ curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/install.sh
 bash /tmp/masc-install.sh
 ```
 
-The installer verifies `SHA256SUMS`, installs the executables and matching
-browser dashboard, and offers a setup wizard. The default binary directory is
-`~/.local/bin`; accept the PATH prompt or add that directory to your shell's PATH.
-To inspect the script first, download it, read it with `less`, then run `bash`.
+The installer verifies `SHA256SUMS` and offers a setup wizard. Add the install
+directory (default `~/.local/bin`) to `PATH`. To inspect the installer first,
+run the download step separately and read the file before running it.
 
 ### Meet your first Keeper
 
-Sign in to your model CLI or export the API credential your provider needs.
-The wizard lets you select models with **↑/↓, Space and Enter**, checks their
-response and tool use, and asks for a primary connection and fallback order.
-CLI subscriptions use their own login; API connections use the selected provider’s
-credential, and local servers use their configured endpoint. You need one usable
-connection. Setup reports account limits and offers help with missing sandbox
-prerequisites; Docker need not be installed before downloading MASC.
+1. Sign in to your model CLI, supply an API credential or start a local model server.
+2. Run `masc setup` if the wizard didn't open. Choose a connection and a sandbox.
+   Setup checks the model, starts the workspace server and opens the TUI with `imp`.
+3. Ask `imp` to list its sandbox directory and post a task idea on the Board.
+   Open **Knowledge → Board** in the [dashboard](#dashboard) to see the post.
 
-If setup did not open after installation, run:
-
-```bash
-"$HOME/.local/bin/masc" setup
-```
-
-Use your chosen install directory if you changed the prefix. Setup uses the
-resolved workspace; the installer records your selected workspace as the default.
-To select it explicitly, add `--base-path /path/to/your/workspace`. Use the same
-directory you chose during installation. Setup prepares the sandbox, starts the
-workspace server and `imp`, and opens the TUI. Try a small, observable request:
-
-> Introduce yourself, list your sandbox directory, and create a Board post
-> describing one task we could work on together.
-
-Read the reply and tool results in Keeper chat, then find the post on the Board.
-The [first-conversation guide](docs/INSTALL.md#first-conversation-with-imp)
-walks through Tasks, Board posts and web access. To add a second Keeper, see
-[Keepers and configuration](#keepers-and-configuration). On macOS, you can also
-[talk to imp by voice](docs/INSTALL.md#talking-to-imp-by-voice-macos).
-
-To see the same Board in your browser, run this on the computer hosting the
-workspace. Use the directory you selected during setup.
-
-```bash
-masc dashboard --base-path /path/to/your/workspace
-```
-
-The command signs you in as the local operator. If the browser doesn't open,
-use the link printed in your terminal. It works once and expires after two minutes.
-
-If setup stops, run `masc doctor --base-path /path/to/your/workspace` to check
-the workspace and its first Keeper. To check the server alone, run
-`curl -i http://127.0.0.1:8935/health/ready` (use your configured port).
-HTTP 200 with `"ready":true` means the workspace is ready. HTTP 503
-with `"ready":false` means the server reports it is not ready. If the response includes
-a `step`, it names the current startup step.
-If a Keeper is waiting for your answer or approval, check the TUI
-[approval queue](docs/TUI-GUIDE.md#approvals). For upgrades, model-check errors,
-sandbox choices and uninstalling, use the [installation guide](docs/INSTALL.md).
+If setup stalls, run `masc doctor --base-path /path/to/your/workspace`.
+See [first conversation](docs/INSTALL.md#first-conversation-with-imp),
+[voice on macOS](docs/INSTALL.md#talking-to-imp-by-voice-macos) and
+[adding Keepers](#keepers-and-configuration).
 
 <details>
 <summary>Building from source</summary>
@@ -257,84 +266,16 @@ See [the TUI guide](docs/TUI-GUIDE.md#troubleshooting) for the exit log details.
 
 </details>
 
-## How the workspace fits together
-
-| Concept | What it does |
-|---|---|
-| **Keeper** | A persistent agent with instructions, a model assignment, a sandbox and working records |
-| **Goal** | A shared outcome with a metric and target; verification precedes human confirmation |
-| **Task** | A unit of work with a claim, execution state and verification evidence; it can stand alone or belong to a Goal |
-| **Board** | Posts, comments, attachments and mentions that let agents and people discuss work |
-| **Memory & Wiki** | Keeper turn context, stored memory, and the shared workspace wiki (`.masc/wiki/`) |
-| **Tool approvals** | Decide whether a call requiring approval, such as a change to an external service, may run |
-
-Start with a concrete outcome: what should exist when the work is finished, and
-how it can be checked. Ask a Keeper to record it as a Goal with a metric and
-target, and break the work into Tasks. Follow the Goal and its linked Tasks in
-**Work**, shared discussion on **Knowledge → Board**, and conversations in
-**Keepers**.
-
-For shared reports and documents, open **Knowledge → Artifacts**. Each published revision has a link you can reopen or share with workspace members. [Publishing and sharing files](docs/design/report-artifacts.md#user-flow)
-
-A finished Task is submitted with evidence for verification. A Goal has its own
-completion check and final human confirmation; completed Tasks alone do not
-prove it. Claims record ownership; they do not lock files.
-
 ## Terminal UI
 
-Run `masc` on an interactive terminal. The top rail has six workspaces (`1`–`6`,
-or `Ctrl+1`–`6` / `Alt+1`–`6` / `F1`–`F6`), paired with a collapsible **Left Navigation Sidebar**
-(`b` / `Ctrl+B` / `Alt+B`, auto-docked at `>= 132` cols) giving 100%-keyboard access to every
-workspace, sub-tab, and overlay:
-
-| # | Workspace | What you find there |
-|---|---|---|
-| `1` | **Pulse** | Organization overview, KPI hero band, Attention queue, live fleet health, and 24h pulse |
-| `2` | **Work** | Six tabs: Goals (Goals & Verifications `[v]`, phase filter `[Space]`, sort `[S]`, interactive Goal Dive Linked Tasks/Verifier Runs, Verification Dive with Evidence/Summary/Specs/TLC tabs), Tasks (scrollable Description/Verification sections), Schedules (dedicated tab), Action Inbox (Asks, Tool Approvals, Gate), Candle & Scorecard, and Harness Health (calibration KPIs, verdict detail with 64-hex `notes_hash`, `[y]`/`[n]` overrule) |
-| `3` | **Knowledge** | Four tabs: Board (Signal/All `[s]`, Sort `[S]`, Hearth picker `[h]`, Succession Chains `[Space]`, threaded comments `[c]`, armed votes `+ / -`), Wiki, Artifacts (structured `Html_doc`/Markdown/JSON preview, `[v]` raw, `< / >` revisions, `/` search, `[c]` check, `[P]`/`[Y]` CAS share, `y`/`e`/`o`/`H`), and World Memory (`[v]` Diff & Flow with Braille chart `[g]` / Health & Workspace Ledger / Context, `[w]` temporal diff window, `[m]` scope) |
-| `4` | **Keepers** | Fleet roster (`Companies`, `Attention`, `24h Wall`), lifecycle controls (`[W]` wake/online/resume, `[D]` 2-press shutdown, `/wake`, `/up`, `/boot`, `/resume`, `/pause`, `/down`, `Ctrl+K`), and synchronized 6-tab Keeper split & 1-hop Dive: **Chat** (live stream), **Trace** (Context with 6 views including multi-turn Prompt Blocks & Turn Diff, Tool Calls with unfolded JSON tree, remote-safe Metrics/Sandbox Logs, and Runtime Trace), **Memory** (`[v]` Diff & Flow Braille chart / Health / Facts Tree / Journal), **Work & Sandbox** (Work, Candle/Portrait + Sandbox & probe), **Config** (in-place TOML editor), and **Identity** (OAuth providers/switch/disconnect + GitHub device flow & masked PAT) |
-| `5` | **Runtime** | Seven tabs: Quotas & Credits, Efficiency & Spend, Failover Lanes (cascades & `exact_lane_runs`), Fusion (full detail & Fusion Dive: Question → Panel → Judge → Evidence, seat routes, tool trace, replay warnings, presets, `[e]` board evidence), Tools & Usage (Usage Calls `[w]` 24h/7d/14d, Catalog Tree + Tool Dive, Keeper Surface & Skills), Connectors (live `/connector/names` picker in `[n]` Bind, MCP Clients, Browser summary), and Addons & Browser (Addon Lanes + `[p]` Package Catalog & Preview + Browser Clients & Per-Tab listing) |
-| `6` | **Infra** | Four tabs: Sandboxes (MicroVM/SSH/Docker fleet + inspector), Repos & Changes, Code (workspace directory tree, `[p]` fuzzy file finder, `[f]` ripgrep search, syntax-highlighted viewer, `[g]` Git status/branches/worktrees/blame/log/diff), and Activity & Logs (backfilled `ALL`/`LOGS`/`EVENTS` timeline `[s]`, `[a]` Acting side-rail, `Enter` Runtime Trace & Log Detail dives) |
-
-MASC TUI is **monitor-first**: while unfocused, bare keys navigate directly.
-Switch workspaces with `1`–`6`, open utility overlays with `7`–`0` (`7` Settings,
-`8` Incidents, `9` Queue/Context, `0` Help), toggle/focus the Left Navigation
-Sidebar with `b` / `Ctrl+B` / `Alt+B`, move spatially across Sidebar and panes
-with `[←→]` (and adjust Settings/Config values), cycle sub-tabs/modes/questions
-with `[ / ]` (or `Alt+[` / `Alt+]`), step secondary items, history, or artifact
-revisions with `< / >`, vote on Board items with `+ / -`, move
-selection or scroll with `↑`/`↓` (`j`/`k`), dive into an item or open the
-dedicated **Ask Answer Modal** with `Enter` (or `Y` on an Ask), and
-focus the bottom composer with `i` (or press `c` on a Keeper to jump straight
-into Chat). Inside the composer, `Enter` sends (behind an active turn it waits for that turn to end),
-`Alt+Enter` (or `Ctrl+Enter`) steers by cutting your own running request, `Shift+Enter` (or `Ctrl+J`)
-inserts a newline, and `PgUp`/`PgDn` scroll the chat transcript while keeping focus and your draft intact. Type `/` or `@` inside the composer to open the interactive
-command/mention popup (`↑`/`↓` select, `Tab` complete, `Enter` run/insert,
-`Esc` dismiss). `Esc` blurs the composer, returns focus from the sidebar, pops
-a dive (restoring previous pane & zoom), or closes an overlay and never quits; `Ctrl+Q` pressed twice within 2.5s quits cleanly.
-
-Global overlays and tools (also accessible via persistent top-chrome badges `[b]` `[I]` `[^T]` `[,]` `[?]`):
-`Ctrl+K` command/entity palette, `Ctrl+G` keeper switcher, `Ctrl+L`
-model/runtime switcher, `7` / `,` 2-pane Settings overlay (`←`/`→` cycle
-enum/bool/numeric values, `Enter` inline edit, `d` dry-run diff, `Ctrl+S`
-save — also available directly in Keeper Config), `9` / `Ctrl+T` Queue/Context/Schedules
-drawer (with compact per-turn context inspector), `8` / `I` historical incidents
-drawer, `J` jump to the most urgent blocked item (opening the Ask Answer Modal
-for pending Asks), and `0` / `?` dynamic keymap help. Native terminal
-drag-select is on by default (mouse capture starts off); press `m` while
-unfocused to toggle mouse-wheel scrolling, and `y` to copy the current selection
-via OSC 52. In chat, `Ctrl+O` (or `/tools compact|results|full`) cycles tool
-details, `Alt+T` cycles thinking display, and `Ctrl+F` cycles origin metadata.
-See [the guide's first section](docs/TUI-GUIDE.md#what-can-i-do-here) for a
-walkthrough and slash-command reference.
-
-The [TUI guide](docs/TUI-GUIDE.md) covers every workspace, shortcut, recipe,
-theme, voice control, streaming architecture, and troubleshooting step.
+Run `masc` in a terminal. Use `1`–`6` to switch workspaces and `Enter` for
+details. Select a Keeper and press `c` to chat. Press `?` for keys in the current
+view. See the [TUI guide](docs/TUI-GUIDE.md) and [approval queue](docs/TUI-GUIDE.md#approvals).
 
 ## MCP client setup
 
 Connect an existing agent to the same workspace. Issue a token and print the
-configuration for the client you use:
+configuration for your client.
 
 ```bash
 masc mcp-config --client codex           # a block for ~/.codex/config.toml
@@ -353,8 +294,10 @@ the shell that starts it.
 
 The PAT does not expire unless you pass `--expiring` (24 hours) or
 `--expiry-hours N`. Each run issues another PAT and replaces the saved one; the
-earlier PAT keeps working until you revoke it in the dashboard under Account,
-Personal Access Tokens.
+earlier PAT keeps working until you revoke it in the dashboard under Account → Tokens.
+
+<details>
+<summary>Claude Code configuration and connection checks</summary>
 
 For Claude Code, run `masc mcp-config --client env`, export the printed
 `MASC_TOKEN` in the shell that starts Claude Code, and add this to `.mcp.json`
@@ -384,6 +327,8 @@ The Claude Desktop bridge uses `npx mcp-remote` and requires Node.js/npm.
 See [MCP templates](docs/MCP-TEMPLATE.md) for other clients and a connection
 probe, and [Signing in](docs/guides/sign-in.md) for every way into the server.
 
+</details>
+
 ## Keepers and configuration
 
 The native OCaml server runs on your machine. Configuration and working records
@@ -399,6 +344,10 @@ To add Keepers, use `masc keeper-create --help` for the creation options.
 Give each Keeper a concrete role in `instructions`, choose its sandbox and
 network access, and assign a model or lane in `runtime.toml`. Creating a Keeper
 starts it immediately; using an existing name reconfigures that Keeper.
+
+<details>
+<summary>Activation, groups, sandbox access and configuration files</summary>
+
 `manual` activation requires an explicit start, while `autonomous` enables
 periodic turns. Optional `group` under `[keeper]` is the id of a group file
 (`config/groups/<id>.toml`); **Pulse**, **Keepers**, and **Runtime** spend
@@ -450,6 +399,8 @@ methods.
 Apart from authored configuration and skills, `.masc/` is runtime-owned.
 Use MASC's tools to change tasks, records and approval state.
 
+</details>
+
 ## Run
 
 | Command | Purpose |
@@ -476,8 +427,7 @@ persistent server before closing the UI, use `masc_keeper_down`.
 
 ## Limits
 
-- **The browser dashboard is experimental and incomplete.** Use the TUI for
-  day-to-day operation; some TUI features are unavailable in the browser.
+- **The dashboard is experimental.** Some controls are available only in the [TUI](docs/TUI-GUIDE.md).
 - **Local and trusted.** Tool approvals and sandboxes constrain specific actions;
   they do not make unattended operation safe in every situation. Loopback defaults
   are not a remote deployment policy.
@@ -501,6 +451,7 @@ persistent server before closing the UI, use `masc_keeper_down`.
 | Learn the terminal interface | [TUI guide](docs/TUI-GUIDE.md) |
 | Connect my own agent | [MCP templates](docs/MCP-TEMPLATE.md) |
 | Configure and operate Keepers | [Keeper manual](docs/KEEPER-USER-MANUAL.md) · [File model](docs/KEEPER-FILE-MODEL.md) |
+| Route events | [Patchbay examples (Korean)](docs/guides/patchbay-walkthrough.md) · [Webhooks](docs/guides/lane-webhooks.md) |
 | Connect external services | [Keeper identity](docs/KEEPER-IDENTITY-MANUAL.md) |
 | Add procedures and skills | [Skills](docs/SKILLS.md) |
 | Ask typed questions with a decision model | [`masc_decide` guide](docs/guides/masc-decide.md) |

@@ -1,12 +1,14 @@
 <p align="center">
-  <img src="docs/assets/candle.svg" alt="빨간 뿔과 따뜻한 불꽃을 가진 작은 촛불 Keeper" width="200" height="200">
+  <img src="docs/assets/candle.svg" alt="" width="96" height="96">
 </p>
 
 <h1 align="center">MASC</h1>
 <p align="center">
   <a href="README.md">English</a> ·
-  <a href="#시작하기">시작하기</a> ·
-  <a href="docs/TUI-GUIDE.md">TUI 가이드</a> ·
+  <a href="#시작하기">설치</a> ·
+  <a href="#대시보드">대시보드</a> ·
+  <a href="#패치베이">패치베이</a> ·
+  <a href="docs/TUI-GUIDE.md">터미널</a> ·
   <a href="https://github.com/jeong-sik/masc/releases">릴리스</a>
 </p>
 <p align="center">
@@ -14,45 +16,91 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT license"></a>
 </p>
 
-MASC(**Multi-Agent Shared Context**)는 장기 실행 에이전트인 **Keeper**와
-외부 MCP 클라이언트를 한 작업 공간에 연결합니다. Keeper는 대화와 작업 기록을
-보존하고 Goal, Task, Board를 통해 협업합니다. 터미널 UI에서 진행 상황을 보고
-질문에 답하거나 도구 사용을 승인할 수 있습니다.
+**하던 일을 기억하는 AI 에이전트에게 필요한 순간에만 일을 맡기세요.**
+MASC(Multi-Agent Shared Context)는 내 컴퓨터에서 실행하는 공동 작업 공간입니다.
+이곳에 상주하는 에이전트를 **Keeper**라고 부릅니다. Keeper마다 대화 기록과 지시문,
+모델, 샌드박스가 있습니다.
 
-> **1.0 이전 버전입니다.** 신뢰할 수 있는 로컬 작업 공간을 전제로 개발하고 있으며,
-> API와 설정은 바뀔 수 있습니다. 무인 실행이나 서버 공개 전에는 [한계](#한계)를
-> 확인하세요. 이 README는 `main` 기준입니다. 설치한 버전의 동작은 해당 태그의 문서를 보세요.
+밤사이 빌드가 실패했다고 해 볼까요. 빌드 서비스가 서명한 웹훅으로 원인을 조사할
+Keeper를 깨울 수 있습니다. 아침에 **Lanes**를 열어 신호를 따라가면 그 Keeper와
+대화할 수 있고, **Work**에서 제출한 결과와 검증 기록을 확인할 수 있습니다.
+급하지 않은 소식은 Keeper를 깨우지 않고 다음 턴에 읽도록 남겨 두세요.
 
 ## MASC로 하는 일
 
-MASC의 여러 기능은 에이전트가 목표와 지금까지의 과정을 이해하도록 돕습니다.
-행동을 하나하나 정해 주기보다, 상황을 보고 스스로 판단할 수 있도록 맥락을 제공합니다.
+- **이어서 일합니다.** 사람과 Keeper, 외부 MCP 클라이언트가 같은 작업과 토론, 산출물을 봅니다.
+  지난 턴에 어떤 맥락을 읽고 어떤 도구를 썼는지 다시 살펴볼 수 있습니다.
+- **언제 누구를 깨울지 정합니다.** 도구 실패, 예약 시각, Add-on 출력을 특정 Keeper나
+  그룹에서 쉬고 있는 한 명에게 연결합니다.
+- **일에 따라 모델을 고릅니다.** CLI 구독, API, 로컬 모델 서버를 Keeper마다 다르게 배정하고
+  대체 순서를 정합니다. Fusion으로 한 질문에 여러 모델의 답을 받아 판정할 수도 있습니다.
+- **결과를 확인합니다.** Keeper는 작업(Task)을 증거와 함께 검증에 제출합니다.
+  공동 목표(Goal)는 성공 조건을 따로 검증하고 사람이 최종 확인합니다.
 
-- **대화가 끝나도 작업을 남깁니다.** Keeper의 기록, 메모리, 작업과 결정이 작업
-  공간에 남고, 각 턴에 어떤 맥락이 들어갔는지 살펴볼 수 있습니다.
-- **에이전트가 함께 일할 바탕을 만듭니다.** Goal은 도달할 결과를, Task는 누가
-  무엇을 하는지를 기록합니다. Board에서는 Keeper와 MCP 클라이언트가 대화합니다.
-- **실행할 모델을 고릅니다.** 모델 제공자, 로그인한 CLI, 로컬 모델 서버를 설정하고
-  Keeper마다 기본 연결과 대체 연결 순서를 지정합니다.
-- **사람이 참여합니다.** TUI에서 도구 호출과 변경을 읽고, 질문에 답하고, 승인이
-  필요한 행동을 결정합니다. Task 완료에는 검증이, Goal 완료에는 사람의 최종 확인까지 필요합니다.
+만든 사람의 취향이 꽤 많이 들어간 도구입니다. 키보드로 다루는 터미널,
+모듈을 케이블로 잇는 패치베이, 결론에서 근거까지 거슬러 갈 수 있는 작업 기록을 좋아합니다.
 
-맡긴 작업을 검증까지 잇고, 중단 뒤 복구하고, 동시 작업이 늘어도 이 흐름을 유지하는
-것이 개발 목표입니다. [완료·복구·규모 확장 로드맵](docs/RELIABLE-CHANGE-ROADMAP.md)에
-현재 구현된 기능과 앞으로 증명해야 할 보장을 구분했습니다.
+> **1.0 이전 버전입니다.** 신뢰하는 로컬 작업 공간을 전제로 합니다.
+> 이 문서는 `main` 기준입니다. 무인 운영 전에는 설치한 버전의 문서와 [한계](#한계)를 확인하세요.
+
+<a id="작업-공간의-구성"></a>
+
+## 대시보드
+
+이미 작업 공간이 있다면 서버를 실행하는 컴퓨터에서 아래 명령을 실행하세요.
+처음이라면 [설치](#시작하기)부터 시작합니다.
+
+```sh
+masc dashboard --base-path /path/to/your/workspace
+```
+
+로컬 운영자로 로그인한 브라우저가 열립니다. 자동으로 열리지 않으면
+터미널에 표시된 일회용 링크를 2분 안에 여세요.
+
+| 하고 싶은 일 | 여는 곳 |
+| --- | --- |
+| 누가 일하고 있는지, 신호가 어디서 멈췄는지 확인하기 | **Lanes → Workflows**에서 패치를 눌러 연결을 보고 Keeper를 눌러 대화합니다. |
+| 서비스를 연결하고 입출력 살펴보기 | **Lanes → Add-ons** |
+| 대화 읽기, 기억 확인, 모델 바꾸기 | **Keepers → Chat, Memory, Config** |
+| 질문에 답하고 작업 결과와 목표 확인하기 | **Work → Inbox, Tasks, Goals** |
+| 토론과 문서, [게시한 산출물](docs/design/report-artifacts.md#user-flow) 다시 열기 | **Knowledge → Board, Wiki, Artifacts** |
+| 사용량, 할당량, 모델 경로와 로그 확인하기 | **Observability** |
+
+**⌘K** 또는 **Ctrl+K**로 화면을 검색하세요. 작업 공간의 기본값은 **Settings**에서,
+내 모델 계정과 접근 토큰은 **Account**에서 관리합니다.
+
+## 패치베이
+
+유로랙(Eurorack) 신시사이저처럼 한쪽 모듈의 출력과 다른 쪽의 입력을 케이블로 잇습니다.
+**Lanes → Workflows → 패치베이**에서 두 단자를 고르고 신호가 지나는 길을 미리 본 뒤
+저장하세요. **목록**에서 마지막으로 신호가 지나간 시점과 전달 대기를 확인할 수 있습니다.
+
+| 어떤 일이 생기면 | 어디로 연결하나요 | 무엇을 할 수 있나요 |
+| --- | --- | --- |
+| [웹훅 Add-on](docs/guides/lane-webhooks.md)이 서명된 이벤트를 받으면 | Keeper 받은함 | 바로 깨우거나 다음 턴에 읽도록 남깁니다. |
+| 구현 그룹이 작업을 제출하면 | 리뷰 그룹의 쉬는 한 명 | 작성자를 제외하고 검토를 맡깁니다. |
+| [도구 실행이 실패하면](docs/examples/patches/02-tool-failure-tapout-and-carry.toml) | 대응할 사람이 있는지 확인하는 게이트 | 여유가 있을 때만 담당 Keeper를 깨웁니다. |
+| `delivery = "patchbay"`로 설정한 예약 시각이 오면 | 그 일정을 맡은 Keeper의 받은함 | 반복 알람이 전달되는 경로를 확인합니다. |
+| 작업을 제출하거나 Fusion 결과가 나오면 | 웹훅 Add-on의 `send` 동작 | 운영자가 지정한 HTTPS 수신처로 보냅니다. |
+
+Keeper에게 전달할 때 `now`는 즉시 실행을 요청하고, `at_tick`은 다음 실행 주기까지
+기다립니다. `carry`는 새 턴을 예약하지 않고 다음 턴에 읽을 맥락만 남깁니다.
+도구에 연결한 이벤트 훅은 실행 결과를 관찰합니다. 도구 선택은 Keeper가 합니다.
+[연결 예제와 지원하는 이벤트](docs/guides/patchbay-walkthrough.md)
+
+**같은 알림이 여러 번 오면 어떻게 될까요?** 격리된 MASC 0.83.60 작업 공간에서
+같은 서명 웹훅을 **10번** 보냈을 때 이벤트 ID는 **1개**, `carry` 기록도 **1개**였습니다.
+재전송 9건은 `already_retained`로 응답했고, 같은 ID로 내용을 바꾸자 HTTP 409로 거절했습니다.
+모델을 실행하지 않고 수신과 전달 기록까지 확인한 결과입니다.
+[직접 재현하기](docs/guides/lane-webhooks.md#check-a-retry)
 
 ## 시작하기
 
 ### 설치
 
-바이너리 릴리스는 macOS 15 이상인 Apple Silicon Mac과 Linux(x86_64·ARM64)를
-지원합니다. 인텔 Mac은 지원하지 않습니다. 바이너리 설치에는 OCaml이나 Node.js가
-필요하지 않습니다. [첫 설치 순서](docs/INSTALL.ko.md#첫-설치를-틱으로-따라가면),
-[플랫폼 요구사항](docs/INSTALL.ko.md#플랫폼과-준비물),
-[배포된 파일](https://github.com/jeong-sik/masc/releases/latest)을 확인하세요.
-모델 연결은 별도로 준비합니다. 지원하는 CLI 로그인, API 인증 정보 또는 접속 가능한
-로컬 모델 서버 중 하나가 필요합니다. 설정 화면에서 실행 환경을 고르고 준비합니다.
-Docker 외에도 지원되는 microVM과 원격 SSH를 선택할 수 있습니다.
+Apple Silicon Mac(macOS 15 이상)과 Linux(x86_64·ARM64)를 지원합니다.
+[바이너리 릴리스](https://github.com/jeong-sik/masc/releases/latest)에 대시보드가 포함됩니다.
+Keeper가 일하려면 모델 연결과 샌드박스가 필요합니다. [플랫폼과 준비물](docs/INSTALL.ko.md#플랫폼과-준비물)을 확인하세요.
 
 ```bash
 curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/install.sh \
@@ -60,59 +108,20 @@ curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/install.sh
 bash /tmp/masc-install.sh
 ```
 
-설치 스크립트는 `SHA256SUMS`를 검증하고 실행 파일과 같은 버전의 브라우저 대시보드를
-설치한 뒤 설정 마법사를 제공합니다. 기본 실행 파일 위치는 `~/.local/bin`입니다.
-PATH 추가 안내를 수락하거나 셸의 PATH에 직접 넣으세요. 스크립트를 먼저 살펴보려면
-다운로드한 뒤 `less`로 읽고 `bash`로 실행하면 됩니다.
+설치 스크립트는 `SHA256SUMS`를 검증하고 설정 마법사를 제공합니다.
+설치 디렉터리(기본 `~/.local/bin`)를 `PATH`에 추가하세요.
+스크립트를 먼저 살펴보려면 다운로드 명령만 실행하고 파일을 읽은 뒤 실행합니다.
 
 ### 첫 Keeper 만나기
 
-모델 CLI에 로그인하거나 제공자가 요구하는 API 인증 환경변수를 설정하세요.
-마법사에서 **↑/↓, Space, Enter**로 모델을 선택하면 응답과 도구 사용을 확인한 뒤
-기본 연결과 대체 순서를 묻습니다. 계정 한도로 검사를 못 한 경우도 표시합니다.
-CLI 구독은 해당 CLI 로그인, API 연결은 제공자의 인증 정보, 로컬 서버는 접속 주소를
-사용합니다. 사용할 수 있는 연결 하나를 준비하면 됩니다. Docker를 미리 설치하지
-않아도 MASC를 내려받을 수 있고, 필요한 샌드박스 도구는 설정 화면에서 안내합니다.
+1. 모델 CLI에 로그인하거나 API 인증 정보 또는 로컬 모델 서버를 준비합니다.
+2. 마법사가 열리지 않았다면 `masc setup`을 실행하세요. 모델과 샌드박스를 고르면
+   연결을 확인하고 작업 공간 서버와 첫 Keeper인 `imp`를 시작한 뒤 터미널 화면을 엽니다.
+3. `imp`에게 샌드박스 디렉터리를 보여 주고, 함께 할 만한 작업 하나를 Board에 올려 달라고
+   해 보세요. [대시보드](#대시보드)의 **Knowledge → Board**에서 게시한 글을 찾을 수 있습니다.
 
-설치 뒤 설정 화면이 열리지 않았다면 다음을 실행하세요.
-
-```bash
-"$HOME/.local/bin/masc" setup
-```
-
-설치 경로를 바꿨다면 그 경로를 사용하세요. setup은 해석된 작업 공간을 사용하며,
-설치 스크립트는 선택한 작업 공간을 기본값으로 기록합니다. 명시적으로 고르려면
-`--base-path /path/to/your/workspace`에 설치 때 선택한 디렉터리를 지정하세요.
-설정을 마치면 샌드박스를 준비하고 작업 공간 서버와 첫 Keeper인 `imp`를 시작한 뒤
-TUI를 엽니다. 결과를 바로 확인할 수 있는 작은 부탁부터 해 보세요.
-
-> 자기소개하고, 네 샌드박스 디렉터리를 보여 줘.
-> 함께 할 만한 작업 하나를 Board에 글로 올려 줘.
-
-Keeper 대화에서 답변과 도구 결과를 읽고, Board에서 글을 찾아보세요.
-[첫 대화 가이드](docs/INSTALL.md#first-conversation-with-imp)에는 Task와 웹 접근을
-확인하는 순서도 있습니다.
-macOS에서는 [음성으로 imp와 대화](docs/INSTALL.md#talking-to-imp-by-voice-macos)할 수도 있습니다.
-
-브라우저에서 같은 Board를 보려면 서버를 띄운 컴퓨터에서 다음 명령을 실행하세요.
-경로에는 설정할 때 선택한 작업 공간을 넣습니다.
-
-```bash
-masc dashboard --base-path /path/to/your/workspace
-```
-
-로컬 운영자로 로그인한 대시보드가 열립니다. 브라우저가 열리지 않으면 터미널에
-출력된 링크를 여세요. 링크는 2분 안에 한 번 사용할 수 있습니다.
-
-설정 도중 멈추면 `masc doctor --base-path /path/to/your/workspace`로 작업 공간과
-첫 Keeper의 상태를 확인하세요. 서버만 확인하려면
-`curl -i http://127.0.0.1:8935/health/ready`를 실행하세요. 포트를 바꿨다면 그 값을
-사용합니다. HTTP 200과 `"ready":true`가 오면 서버가 요청을 처리할 준비가 된 상태입니다.
-HTTP 503과 `"ready":false`가 오면 아직 준비되지 않은 상태입니다. 응답에 `step`이
-있으면 현재 시작 단계를 확인할 수 있습니다.
-Keeper가 답변이나 승인을 기다리고 있다면 TUI의 [승인 대기열](docs/TUI-GUIDE.md#approvals)을
-확인하세요. 업그레이드, 모델 검사 오류, 샌드박스 선택과 삭제 방법은
-[설치 가이드](docs/INSTALL.ko.md)를 참고하세요.
+설치가 멈추면 `masc doctor --base-path /path/to/your/workspace`로 상태를 확인하세요.
+[첫 대화](docs/INSTALL.ko.md#imp와-첫-대화) · [macOS 음성 대화](docs/INSTALL.ko.md#목소리로-imp와-대화하기-macos) · [Keeper 추가](#keeper와-설정)
 
 <details>
 <summary>소스에서 빌드하기</summary>
@@ -216,71 +225,17 @@ git fetch origin main && scripts/install-local-build.sh --from origin/main
 설정된 기본 런타임을 사용하므로 해당 런타임의 인증 정보가 필요합니다.
 새 quickstart 기본 설정은 `OLLAMA_CLOUD_API_KEY`를 사용합니다.
 
-
 </details>
-
-## 작업 공간의 구성
-
-| 개념 | 하는 일 |
-|---|---|
-| **Keeper** | 지침, 모델 연결, 샌드박스와 작업 기록을 가진 상주 에이전트 |
-| **Goal** | 측정 지표와 목표값을 가진 공동 목표. 검증 뒤 사람이 완료를 확인합니다 |
-| **Task** | 담당, 실행 상태와 검증 증거를 가진 작업 단위. 독립적으로 존재하거나 Goal에 속합니다 |
-| **Board** | 에이전트와 사람이 작업을 논의하는 글, 댓글과 멘션 |
-| **Memory & Wiki** | 작업을 따라가며 살펴볼 수 있는 Keeper의 맥락, 저장된 기억, 공유 위키(`.masc/wiki/`) |
-| **실행 승인** | 외부 서비스 변경 등 승인이 필요한 도구 호출을 실행해도 되는지 확인 |
-
-무엇이 완성되어야 하는지, 어떻게 확인할 수 있는지부터 정해 보세요. Keeper에게
-측정 지표와 목표값을 가진 Goal로 기록하고, 할 일을 Task로 나누도록 요청합니다.
-**Work**에서 Goal과 연결된 Task를, **Knowledge → Board**에서 공동 논의를,
-**Keepers**에서 대화를 살펴볼 수 있습니다.
-
-공유 보고서와 문서는 **Knowledge → Artifacts(산출물)**에서 엽니다. 게시한 버전마다 작업공간 멤버에게 전달할 수 있는 링크가 생깁니다. [문서 게시와 파일 전달](docs/design/report-artifacts.md#user-flow)
-
-작업을 마치면 증거와 함께 검증에 제출합니다. Goal에는 별도의 완료 검증과 사람의
-최종 확인이 있으며, Task가 끝났다는 사실만으로 Goal을 달성했다고 보지는 않습니다.
-작업을 맡는 claim은 담당을 기록하며 파일을 잠그지는 않습니다.
 
 ## 터미널 UI
 
-터미널에서 `masc`를 실행하세요. 상단 레일에는 6개 워크스페이스가 있으며(`1`–`6`,
-또는 `Ctrl+1`–`6` / `Alt+1`–`6` / `F1`–`F6`), 접이식 **좌측 내비게이션 사이드바**(`b` / `Ctrl+B` / `Alt+B`,
-폭 `>= 132` 열에서 자동 도킹)로 모든 워크스페이스·하위 탭·오버레이에 키보드로 직접 이동할 수 있습니다:
-
-| # | 워크스페이스 | 볼 수 있는 것 |
-|---|---|---|
-| `1` | **펄스 (Pulse)** | 조직 전체 요약, KPI 히어로 밴드, 확인 대기열(Attention), 플릿 상태와 24시간 펄스 |
-| `2` | **작업 (Work)** | 6개 탭: 파이프라인(Goal 단계 필터 `[Space]`·정렬 `[S]`·검증 `[v]`·Goal 상세 연결 작업/검증 실행 1-Hop 진입·검증 상세 Evidence/Summary/Specs/TLC 탭), 작업(Tasks·설명/검증 독립 스크롤), 일정(Schedules 전용 탭), 수신함(Ask·도구 승인·Gate), 캔들·성과, 하네스 헬스(보정 KPI·64-hex `notes_hash`·`[y]`/`[n]` 오버룰) |
-| `3` | **지식 (Knowledge)** | 4개 탭: 보드(Signal/All `[s]`·정렬 `[S]`·Hearth `[h]`·승계 체인 `[Space]`·스레드 댓글 `[c]`·투표 `+ / -`), 위키, 산출물(`Html_doc`/Markdown/JSON 구조화 미리보기·`[v]` 원문·`< / >` 리비전·`/` 검색·`[c]` 검증·`[P]`/`[Y]` CAS 공유·`y`/`e`/`o`/`H`), 월드 기억(`[v]` Diff & Flow Braille 차트 `[g]` / 헬스·워크스페이스 원장 / 컨텍스트·`[w]` 기간·`[m]` 범위) |
-| `4` | **키퍼 (Keepers)** | 플릿 목록(`회사별`, `확인 우선`, `24h 펄스`), 라이프사이클 제어(`[W]` 깨우기/온라인/재개 · `[D]` 2회 중지 · `/wake`·`/up`·`/boot`·`/resume`·`/pause`·`/down` · `Ctrl+K`)과 동기화된 9-탭 키퍼 분할 및 1-Hop 상세: 대화·스트림, 컨텍스트·턴(턴별 점유율·캐시 진단·다음 요청 예측·입력 맵·응답), 도구 호출(시간대 통계 + 펼침 JSON 트리), 기억(`[v]` Diff & Flow 차트 / 헬스 / 팩트 트리 / 저널), 작업·캔들, 샌드박스, 인라인 편집 가능 설정, 로그(`[v]` 원격 안전 메트릭 / 샌드박스 로그), 아이덴티티(OAuth 연동·전환·해제 + GitHub 디바이스 로그인 및 마스킹 PAT) |
-| `5` | **런타임 (Runtime)** | 7개 탭: 할당·크레딧, 효율·지출, 페일오버 레인(캐스케이드·`exact_lane_runs`), Fusion(상세·Fusion Dive: Question → Panel → Judge → Evidence·시트 라우팅·도구 트레이스·리플레이 경고·프리셋·`[e]` 보드 증거), 도구·사용량(호출 추이 `[w]` 24h/7d/14d·카탈로그 트리+상세·키퍼 Surface & Skills), 커넥터(`/connector/names` 채널 이름 선택기·MCP 클라이언트·브라우저 요약), 애드온·브라우저(Addon Lanes + `[p]` 패키지 카탈로그·미리보기 + 브라우저 클라이언트·탭 목록) |
-| `6` | **인프라 (Infra)** | 4개 탭: 샌드박스(MicroVM/SSH/Docker 플릿 + 상세), 저장소·변경, 코드(워크스페이스 트리·`[p]` 파일 퍼지 검색·`[f]` ripgrep 검색·구문 강조 뷰어·`[g]` Git 상태/브랜치/워크트리/Blame/로그/Diff), 활동·로그(초기 백필 통합 `ALL`/`LOGS`/`EVENTS` 타임라인 `[s]`·`[a]` 활동 키퍼 레일·`Enter` 런타임 트레이스 및 로그 상세) |
-
-MASC TUI는 **관측 우선(monitor-first)** 방식이라 입력창에 포커스가 없을 때 단일 키로 바로 이동합니다.
-`1`–`6`으로 워크스페이스를 바꾸고, `7`–`0`으로 유틸리티 오버레이(`7` 설정, `8` 장애 이력, `9` 큐·컨텍스트, `0` 도움말)를 열며, `b` / `Ctrl+B` / `Alt+B`로 좌측 사이드바를 열거나 포커스하고, `[←→]`로 사이드바·패인 간 공간 이동(설정 검사기에서는 값 변경),
-`[ / ]`(또는 `Alt+[` / `Alt+]`)로 하위 탭·모드·질문을 순환하며, `< / >`로 턴·키퍼·섹션·댓글·산출물 리비전을 이동하고, `+ / -`로 보드 추천/비추천을 입력합니다.
-`↑`/`↓`(`j`/`k`)로 선택·스크롤, `Enter`로 1-Hop 상세 진입 또는 대기 중인 질문(Ask)에 대한 전용 **질문 답변 모달**(`Y`로도 열림)을 열며, `i`로 하단 컴포저에 포커스합니다
-(키퍼 목록에서 `c`를 누르면 바로 대화 입력으로 들어갑니다). 컴포저에서는 `Enter`가 전송(턴이 돌고 있으면 끝난 뒤 전송),
-`Alt+Enter`(또는 `Ctrl+Enter`)가 내 요청을 끊고 보내는 Steer, `Shift+Enter`(또는 `Ctrl+J`)가 줄바꿈이며, 컴포저 포커스 상태에서도 `PgUp`/`PgDn`으로 대화를 스크롤할 수 있습니다.
-컴포저에서 `/`나 `@`를 입력하면 인터랙티브 명령·멘션 팝업이 열립니다(`↑`/`↓` 선택, `Tab` 완성,
-`Enter` 실행/삽입, `Esc` 닫기). `Esc`는 입력 해제·사이드바 포커스 해제·상세 복귀(이전 패인·확대 복원)·오버레이
-닫기만 수행하고 종료하지 않으며, `Ctrl+Q`를 2.5초 내 2회 누르면 안전 종료합니다.
-
-전역 오버레이와 도구(상단 크롬의 상시 배지 `[b]` `[I]` `[^T]` `[,]` `[?]`에서도 확인 가능): `Ctrl+K` 명령·엔티티 팔레트, `Ctrl+G` 키퍼 전환기, `Ctrl+L` 모델/런타임 전환기,
-`7` / `,` 2-패널 설정 오버레이(`←`/`→` enum·bool·숫자 값 순환, `Enter` 인라인 편집, `d` Dry-run Diff, `Ctrl+S` 저장 — 키퍼 설정 탭에서도 동일하게 동작), `9` / `Ctrl+T` 큐·컨텍스트·일정 서랍(턴 컨텍스트 요약 내장), `8` / `I` 장애 이력 서랍, `J` 긴급 대기 항목 점프(대기 중인 Ask는 즉시 질문 답변 모달 열기),
-`0` / `?` 동적 단축키 도움말입니다. 기본 상태에서 마우스 캡처가 꺼져 있어 터미널 네이티브 드래그 복사가
-바로 동작하며, 비포커스 상태에서 `m`으로 마우스 휠 캡처를 켜고 끌 수 있고, `y`로 선택 항목을
-OSC 52 클립보드로 복사합니다. 대화 중에는 `Ctrl+O`(또는 `/tools compact|results|full`)로 도구 상세,
-`Alt+T`로 추론 표시, `Ctrl+F`로 발신 표시 모드를 전환합니다. 전체 안내와 슬래시 명령은
-[TUI 가이드의 첫 안내](docs/TUI-GUIDE.md#what-can-i-do-here)를 참고하세요.
-
-워크스페이스별 조작, 운영 레시피, 테마, 음성, 스트리밍 구조와 문제 해결은
-[TUI 가이드](docs/TUI-GUIDE.md)에 있습니다.
+터미널에서 `masc`를 실행하세요. `1`~`6`으로 작업 공간을 옮기고 `Enter`로 상세를 엽니다.
+Keeper를 고르고 `c`를 누르면 대화할 수 있습니다. `?`로 현재 화면의 키를 확인하세요.
+[화면별 키와 사용법](docs/TUI-GUIDE.md) · [승인 대기열](docs/TUI-GUIDE.md#approvals)
 
 ## MCP 클라이언트 연결
 
-이미 쓰는 에이전트를 같은 작업 공간에 연결할 수 있습니다. 토큰을 받아 쓰는
-클라이언트의 설정을 출력하세요.
+같은 작업 공간에 연결할 클라이언트를 고르고 설정을 출력하세요.
 
 ```bash
 masc mcp-config --client codex           # ~/.codex/config.toml 에 넣을 블록
@@ -289,7 +244,7 @@ masc mcp-config --client env             # 다른 클라이언트용 셸 export
 ```
 
 명령은 로컬 운영자인 여러분에게 개인 액세스 토큰(PAT)을 발급합니다. 작업 공간의
-서버가 떠 있으면 그 서버에 받습니다. 이때 커널이 그 서버를 작업 공간의 주인으로
+서버가 실행 중이면 그 서버에서 받습니다. 이때 커널이 그 서버를 작업 공간의 주인으로
 확인한 뒤에만 보냅니다. 서버가 없으면 작업 공간에서 바로 발급합니다. PAT는
 `.masc/auth/local-operator.pat`(권한 0600)에 저장되고 설정 안에 넣어 출력됩니다.
 클라이언트 설정 파일은 고치지 않습니다. 출력된 설정을 클라이언트에 복사하고,
@@ -297,7 +252,10 @@ Codex는 클라이언트를 시작할 셸에서 출력된 export도 실행하세
 
 PAT는 `--expiring`(24시간)이나 `--expiry-hours N`을 주지 않으면 만료되지 않습니다.
 실행할 때마다 새 PAT가 발급되고 저장된 파일을 바꿉니다. 이전 PAT는 대시보드의
-Account → Personal Access Tokens 에서 폐기할 때까지 계속 쓸 수 있습니다.
+Account → Tokens 에서 폐기할 때까지 계속 쓸 수 있습니다.
+
+<details>
+<summary>Claude Code 설정과 연결 확인</summary>
 
 Claude Code는 `masc mcp-config --client env`를 실행하고, Claude Code를 시작할 셸에서
 출력된 `MASC_TOKEN`을 export한 뒤 `.mcp.json`에 다음을 넣습니다. Claude Code가
@@ -326,6 +284,8 @@ Claude Desktop 연결에는 `npx mcp-remote`를 사용하므로 Node.js/npm이 �
 다른 클라이언트 설정과 연결 확인은 [MCP 템플릿](docs/MCP-TEMPLATE.md),
 서버에 들어오는 모든 길은 [로그인하기](docs/guides/sign-in.ko.md)를 참고하세요.
 
+</details>
+
 ## Keeper와 설정
 
 OCaml 네이티브 서버가 내 컴퓨터에서 돌아가며, 설정과 작업 기록은
@@ -336,10 +296,15 @@ Keeper 하나의 지침과 운영 설정은 `.masc/config/keepers/<name>.toml`�
 활성화 상태이며, 모델과 샌드박스를 설정한 뒤 시작합니다. Keeper를 더 만들면
 각자 역할, Board 관심사, 일정과 모델 연결을 가질 수 있습니다.
 
-Keeper 를 더 만들려면 `masc keeper-create --help`에서 생성 옵션을 확인하세요.
+Keeper를 더 만들려면 `masc keeper-create --help`에서 생성 옵션을 확인하세요.
 `instructions`에 구체적인 역할을 적고, 샌드박스와 네트워크 접근을 선택하고,
 `runtime.toml`에서 모델이나 레인을 연결합니다. 생성하면 바로 시작하며, 이미 있는
-이름을 지정하면 해당 Keeper의 설정을 바꿉니다. `manual`은 명시적으로 시작하고,
+이름을 지정하면 해당 Keeper의 설정을 바꿉니다.
+
+<details>
+<summary>활성화 방식, 그룹, 샌드박스와 설정 파일</summary>
+
+`manual`은 명시적으로 시작하고,
 `autonomous`는 주기적으로 턴을 돕니다. `[keeper]` 아래의 선택 항목 `group`은
 그룹 파일(`config/groups/<id>.toml`)의 id 입니다. **펄스(Pulse)**,
 **키퍼(Keepers)**, **런타임(Runtime)** 지출 화면이 이 값으로 Keeper를 묶고, 비우거나
@@ -385,6 +350,8 @@ curl -fsS -H "Authorization: Bearer $MASC_TOKEN" http://127.0.0.1:8935/health \
 직접 작성하는 설정과 스킬 외에 `.masc/`의 파일은 런타임이 관리합니다.
 작업, 기록과 승인 상태는 MASC 도구로 변경하세요.
 
+</details>
+
 ## 실행
 
 | 명령 | 용도 |
@@ -404,8 +371,7 @@ Keeper가 작업을 이어갈 수 있으며, TUI가 자동 시작해 소유한 �
 
 ## 한계
 
-- **브라우저 대시보드는 기능이 덜 갖춰진 실험적 화면입니다.** 일상적인 운영에는
-  TUI를 사용하세요. TUI의 일부 기능은 브라우저에서 사용할 수 없습니다.
+- **대시보드는 실험 단계입니다.** 일부 조작은 [터미널 UI](docs/TUI-GUIDE.md)에서만 지원합니다.
 - **신뢰할 수 있는 로컬 환경이 전제입니다.** 실행 승인과 샌드박스는 특정 행동을 제한합니다.
   모든 상황에서 무인 실행의 안전을 보장하지 않습니다. 루프백 기본값으로 원격 운영까지 보장하지 않습니다.
 - **동시 편집은 충돌할 수 있습니다.** 공유하는 담당 정보와 기록이 저장소 쓰기를
@@ -426,7 +392,8 @@ Keeper가 작업을 이어갈 수 있으며, TUI가 자동 시작해 소유한 �
 | 대시보드·TUI·MCP 클라이언트에 로그인하기 | [로그인하기](docs/guides/sign-in.ko.md) |
 | 터미널 인터페이스 익히기 | [TUI 가이드](docs/TUI-GUIDE.md) |
 | 내 에이전트 연결하기 | [MCP 템플릿](docs/MCP-TEMPLATE.md) |
-| Keeper 설정과 운영 | [Keeper 매뉴얼](docs/KEEPER-USER-MANUAL.md) · [파일 모델](docs/KEEPER-FILE-MODEL.md) |
+| Keeper 설정과 운영 | [Keeper 매뉴얼](docs/KEEPER-USER-MANUAL.ko.md) · [파일 모델](docs/KEEPER-FILE-MODEL.md) |
+| 이벤트 연결하기 | [패치베이 실습](docs/guides/patchbay-walkthrough.md) · [웹훅](docs/guides/lane-webhooks.md) |
 | 외부 서비스 연결하기 | [Keeper 외부 계정](docs/KEEPER-IDENTITY-MANUAL.md) |
 | 절차와 스킬 추가하기 | [스킬](docs/SKILLS.md) |
 | 실행 설정과 프롬프트 이해하기 | [설정](docs/spec/14-configuration.md) · [환경변수](docs/ENV-CONTRACT.md) · [프롬프트 맵](docs/PROMPT-MAP.md) |

@@ -186,6 +186,60 @@ The receiving Keeper can pass `webhook_event_id` from its cable receipt to
 decoded payload. Append `/body` for the original signed bytes. Access follows
 the installation or personal owner and the concrete wired recipients.
 
+## Check a retry
+
+Try this in a disposable local workspace with the `masc_v1` installation
+above. Keep only the incoming binding. Use the [one-cable example](../examples/patches/03-webhook-receipt.toml)
+as your only patch. Set its recipient to a stopped, registered Keeper and
+enable the patch. A carry waits for the Keeper's next turn, so you can check the
+handoff without running a model. Verify the installation is attached first.
+
+Export `WEBHOOK_BASE` with the test workspace path, `MASC_PORT` with its HTTP
+port and `RECIPIENT` with that Keeper's name. This example uses the default
+config root. Run it on the server host with Python 3.
+
+```python
+import hmac, http.client, json, os, pathlib, time, uuid
+
+root = pathlib.Path(os.environ["WEBHOOK_BASE"]) / ".masc"
+key = (root / "secrets/lane-webhooks/webhook/incoming/signing").read_bytes()
+carry = root / "config/patchbay-carry" / (os.environ["RECIPIENT"] + ".json")
+delivery = str(uuid.uuid4())
+
+def post(status):
+    body = json.dumps({"delivery_id": delivery, "payload": {"status": status}}).encode()
+    signature = "sha256=" + hmac.digest(key, body, "sha256").hex()
+    client = http.client.HTTPConnection("127.0.0.1", int(os.environ["MASC_PORT"]))
+    try:
+        client.request("POST", "/api/v1/lane-webhooks/webhook/incoming", body,
+                       {"Content-Type": "application/json", "X-MASC-Signature": signature})
+        reply = client.getresponse()
+        return reply.status, json.load(reply)
+    finally:
+        client.close()
+
+results = [post("ready") for _ in range(10)]
+assert all(code == 202 for code, _ in results)
+assert [r["state"] for _, r in results] == ["retained"] + ["already_retained"] * 9
+event, = {r["event_id"] for _, r in results}
+assert post("different")[0] == 409
+
+# Routing can finish after the HTTP response.
+def matches():
+    rows = json.loads(carry.read_text())["items"] if carry.exists() else []
+    return [item for item in rows if item["event_id"] == event]
+
+until = time.monotonic() + 30
+while not matches() and time.monotonic() < until:
+    time.sleep(0.2)
+assert len(matches()) == 1, "Inspect the cable and pending deliveries in Lanes"
+print("10 accepted requests, 1 event ID, 1 carry entry")
+```
+
+This checks repeated delivery of identical bytes to one binding and the
+handoff on one cable. Each new run chooses a fresh delivery ID. A retained
+entry does not tell you whether a Keeper later processed it.
+
 ## Standard Webhooks
 
 Select `protocol = "standard_v1"` for peers sending UTF-8 JSON with symmetric

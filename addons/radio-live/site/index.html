@@ -29,6 +29,7 @@
           <button type="button" class="primary" id="tune" hidden>지금 듣기</button>
           <a class="primary" href="#requests" id="leave">신청곡 남기기 <span aria-hidden="true">↘</span></a>
         </div>
+        <button id="pop" type="button" hidden>작은 창으로 듣기 ↗</button>
         <p id="notice" role="status">현재 방송 상태를 확인하고 있습니다.</p>
         <noscript>편성표와 실시간 청취에는 자바스크립트가 필요합니다.</noscript>
       </section>
@@ -41,7 +42,13 @@
             <div class="label"><small>주파수</small><strong>24</strong><span>RADIO</span></div>
           </div>
         </div>
-        <div id="video" hidden></div>
+        <div id="dock">
+          <div id="video" hidden></div>
+          <div id="soundBar" hidden>
+            <span id="sound" role="status"></span>
+            <button type="button" id="hear">소리 켜고 듣기</button>
+          </div>
+        </div>
         <div class="monitor-foot"><span id="concept">주파수 24</span><span id="genre"></span></div>
       </div>
     </div>

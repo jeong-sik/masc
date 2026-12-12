@@ -57,6 +57,10 @@ class Voice:
         async with asyncio.timeout(45):
             wav = await pipe(self.speak, words.encode())
             audio = await pipe(self.encode, wav)
+        return self.check(audio)
+
+    @staticmethod
+    def check(audio):
         # 64 kbit/s CBR at 24 kHz. MPEG-2 Layer III frames span 24 ms.
         if (not audio or len(audio) % 192
                 or any(audio[i:i+2] != b"\xff\xf3" or audio[i+2] & 0xfe != 0x84

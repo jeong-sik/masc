@@ -24,9 +24,9 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "Content-Security-Policy": (
-        "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; "
+        "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'self'; "
         "script-src 'self' https://www.youtube.com https://s.ytimg.com; "
-        "style-src 'self' 'unsafe-inline'; frame-src https://www.youtube.com; "
+        "style-src 'self' 'unsafe-inline'; frame-src 'self' https://www.youtube.com; "
         "connect-src 'self' https://www.youtube.com; img-src 'self' data:; form-action 'self'"
     ),
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
@@ -172,8 +172,10 @@ def application(radio, origin):
         return web.json_response({"status": "recorded"})
 
     async def played(request):
-        form = exact(json.loads(await request.read()), ("id", "outcome"))
-        if radio.engine is None or not radio.engine.report(token(form["id"]), form["outcome"], radio.clock()):
+        form = json.loads(await request.read())
+        receipt = token(form["receipt"]) if isinstance(form, dict) and "receipt" in form else None
+        exact(form, ("id", "outcome", "receipt") if receipt else ("id", "outcome"))
+        if radio.engine is None or not radio.engine.report(token(form["id"]), form["outcome"], radio.clock(), receipt):
             raise web.HTTPConflict()
         return web.json_response({"status": "recorded"})
 

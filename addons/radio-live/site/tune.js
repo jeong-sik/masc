@@ -26,7 +26,7 @@ const time = s => hm.format(s*1000)
 const range = show => time(show.start) + ' – ' + time(show.end)
 const clockNow = () => performance.now() / 1000 + offset
 let offset = (Date.now()-performance.now())/1000
-let nextHistory, historyVersion=0, current, seenGrid='', picked=false, refresh
+let lastSong, nextHistory, historyVersion=0, current, seenGrid='', picked=false, refresh
 for (let i=0; i<120; i++) {
   const tick = node('i')
   tick.style.setProperty('--tick', (3*i)+'deg')
@@ -48,12 +48,12 @@ function programme(show) {
     node('p',show.aim),node('p',show.lens))
   const pick = node('a','이 프로그램에 곡 신청하기 ↗')
   pick.href = '#requests'
-  pick.addEventListener('click', () => { $('programme').value=String(show.start); picked=true })
+  pick.addEventListener('click', () => { $('programme').value=String(show.start); picked=true; reenable() })
   more.append(pick)
   item.append(row,more)
   return item
 }
-$('programme').addEventListener('change', () => { picked=true })
+$('programme').addEventListener('change', () => { picked=true; reenable() })
 function timetable(shows) {
   const version = JSON.stringify(shows)
   if (seenGrid === version) return
@@ -68,27 +68,41 @@ function timetable(shows) {
   $('programme').replaceChildren(...choices)
   if (picked && Number.isFinite(previous)) $('programme').value = String(shows.find(s=>s.index===previous).start)
   $('shows').replaceChildren(...shows.map(programme))
+  if ($('matches').childElementCount) reenable()
 }
 
 let searchVersion=0
+function reenable() {
+  for (const button of $('matches').querySelectorAll('button')) button.refresh?.()
+  message('result','')
+}
 function option(song) {
   const row=node('li'), label=node('div',song.title), choose=node('button','신청')
   label.append(node('span',song.artist+' · '+song.channel))
-  let ticket = null, submittedFor = null
+  const issued=new Map(), saved=new Set(), pending=new Set()
+  choose.refresh=()=>{
+    const start=Number($('programme').value)
+    choose.disabled=saved.has(start) || pending.has(start)
+    choose.textContent=saved.has(start) ? '접수됨' : pending.has(start) ? '접수 중' : '신청'
+  }
   choose.type='button'
   choose.addEventListener('click',async()=>{
     const start = Number($('programme').value)
     const show = current?.shows.find(s=>s.start===start)
     if (!show) return
-    if (submittedFor !== start) { ticket=key(); submittedFor=start }
-    choose.disabled=true
+    if (!issued.has(start)) issued.set(start,key())
+    const ticket=issued.get(start)
+    pending.add(start)
+    choose.refresh()
     try {
       await access('/request',{ id:ticket, start, video:song.video })
       message('result',show.title+'에 '+song.artist+' 〈'+song.title+'〉 신청을 받았어요.')
-      choose.textContent='접수됨'
+      saved.add(start)
     } catch {
       message('result','신청을 확인하지 못했습니다. 프로그램 시간을 보고 다시 시도해 주세요.')
-      choose.disabled=false
+    } finally {
+      pending.delete(start)
+      choose.refresh()
     }
   })
   row.append(label,choose)
@@ -150,6 +164,45 @@ document.querySelectorAll('[data-vote]').forEach(button=>button.addEventListener
 
 const receiver=new Receiver(access,historyPage)
 $('tune').addEventListener('click',()=>receiver.toggle())
+const compact=new URLSearchParams(location.search).get('player')==='1'
+const pip=window.documentPictureInPicture
+let mini=null
+if (compact) document.body.classList.add('compact')
+if (pip) message('pop','항상 위 미니 플레이어 ↗')
+$('pop').addEventListener('click',async()=>{
+  if (mini && !mini.closed) { mini.focus(); return }
+  if (!pip) {
+    const popup=window.open('/?player=1','radio24Player','popup,width=490,height=780,resizable=yes')
+    if (popup) { receiver.stop(); popup.focus() }
+    else message('notice','작은 창을 열려면 이 사이트에 팝업을 허용해 주세요.')
+    return
+  }
+  try {
+    const panel=await pip.requestWindow({width:490,height:640})
+    const doc=panel.document
+    doc.title='주파수 24 • 미니 라디오'
+    doc.documentElement.lang='ko'
+    doc.body.style.cssText='background:#181c20;margin:0;width:100vw;height:100vh'
+    const frame=doc.createElement('iframe')
+    frame.title='주파수 24 · 생방송'
+    frame.allow='autoplay; encrypted-media; fullscreen; picture-in-picture'
+    frame.dataset.radioPlayer='listen'
+    frame.src=new URL('/?player=1',location.href).href
+    frame.style.cssText='display:block;border:0;width:100%;height:100%'
+    panel.addEventListener('pagehide',()=>{
+      mini=null
+      $('tune').hidden=current?.mode==='off'
+      message('pop','항상 위 미니 플레이어 ↗')
+    },{once:true})
+    receiver.stop()
+    mini=panel
+    $('tune').hidden=true
+    message('pop','미니 창에서 지금 듣기를 눌러 주세요 ↗')
+    doc.body.append(frame)
+  } catch {
+    message('notice','브라우저에서 미니 창을 열지 못했습니다. 이 창을 화면에 띄워 두면 청취할 수 있어요.')
+  }
+})
 function show(data, air) {
   current=data
   const first=data.shows[0], off=data.mode==='off', rehearsal=data.mode==='rehearsal'
@@ -166,8 +219,9 @@ function show(data, air) {
   message('lamp',off ? '방송 중지' : rehearsal ? '비공개 리허설' : broadcasting ? '생방송' : 'DJ 연결 중')
   $('lamp').classList.toggle('active',!off && broadcasting)
   message('notice',off ? '지금은 방송을 쉬고 있습니다. 편성표와 신청곡 접수는 열려 있어요.'
-    : '실시간 AI 진행과 YouTube 음악을 함께 듣습니다. 재생 중에는 플레이어를 화면에 띄워 주세요.')
-  $('tune').hidden=off
+    : '다른 작업을 할 때는 미니 창에서 ‘지금 듣기’를 눌러 주세요. 탭을 숨기면 YouTube 음악이 멈추고 돌아오면 방송 시점에 맞춰요.')
+  $('tune').hidden=off || !!mini
+  $('pop').hidden=off || compact
   $('reactions').hidden=off
   if (off) receiver.stop()
   timetable(data.shows)
@@ -181,7 +235,9 @@ async function update() {
     const air=data.mode==='off' ? {kind:'off'} : await access('/on-air')
     if (data.mode!=='off' && air.start!==data.shows[0].start) { period=500; return }
     if (data.mode!=='off' && !['voice','song'].includes(air.kind)) period=3000
-    if (current?.mode!==data.mode) historyPage()
+    const song=air.kind==='song' ? air.id : null
+    if (current?.mode!==data.mode || song!==lastSong) historyPage()
+    lastSong=song
     show(data,air)
   } catch {
     message('lamp','연결 확인 중')

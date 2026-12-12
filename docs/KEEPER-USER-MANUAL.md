@@ -634,7 +634,8 @@ the last part of `path`. `from_storage` writes through the usual sandbox
 writer and can replace a file there. Pass the `sha256` returned by
 `to_storage` to require those exact bytes. Sending the same bytes again is
 safe. To publish different bytes, choose another name. There is no delete
-operation on shared files.
+operation on shared files. In chat, the Auto tool approval hook asks before
+`to_storage`. Grant checks still apply when chat approval is skipped.
 
 Use existing directories and regular files owned by the service account,
 with no group or other write permission. Links, special files and files over

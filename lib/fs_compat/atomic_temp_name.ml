@@ -41,6 +41,16 @@ let is_name name =
   is_atomic_tmp_name name || is_private_jsonl_stage_name name
 ;;
 
+(* Uuidm accepts trailing input. Rebuild the whole name with the writer's
+   formatter so that only actual stage names and their case aliases match. *)
+let is_publication_stage name =
+  let module Record = Capability_recovery_record in
+  match Uuidm.of_string ~pos:(String.length Record.stage_prefix) name with
+  | None -> false
+  | Some id -> String.equal (Record.stage_name id) (String.lowercase_ascii name)
+;;
+
 let is_unpublished_write_name name =
   is_name name || is_atomic_prep_name name || is_private_jsonl_prep_name name
+  || is_publication_stage name
 ;;

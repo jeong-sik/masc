@@ -9,6 +9,10 @@ type error =
   | Unsupported_file
   | Too_large
   | Different_file
+  | Publication_incomplete
+      (** The file was created but synchronization or cleanup failed. *)
+  | Publication_uncertain
+      (** Publication cannot be confirmed at the requested location. *)
   | Storage_error of Keeper_storage.error
 
 val valid_leaf : string -> bool

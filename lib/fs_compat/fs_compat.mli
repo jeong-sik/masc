@@ -1189,10 +1189,10 @@ val sync_directory_capability
     Exposed for tests and recovery sweeps. *)
 val is_atomic_orphan_name : string -> bool
 
-(** [true] iff [name] matches any unpublished staging or pre-lock temp basename
-    produced by this module ([.atomic_*.tmp], [.prep_atomic_*.tmp],
-    [.private_jsonl_*.stage], or [.private_jsonl_prep_*.prep]). Use for
-    read-only directory scanners and blob scope classification. *)
+(** Recognize unpublished staging files, pre-lock basenames and capability
+    publication directories, including ASCII case aliases of the latter.
+    Use for read-only directory scanners and blob scope classification.
+    Orphan cleanup uses {!is_atomic_orphan_name}. *)
 val is_unpublished_write_name : string -> bool
 
 (** Acquire a non-blocking exclusive stage [flock] on [fd]. Test-only. *)

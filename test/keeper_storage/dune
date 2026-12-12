@@ -1,3 +1,4 @@
 (test
  (name test_keeper_storage)
- (libraries masc masc.keeper_registry masc.fs_compat masc.masc_core alcotest eio eio_main unix))
+ (libraries masc masc.keeper_registry masc.fs_compat masc.masc_core masc.masc_process
+  fs_compat_test_support alcotest eio eio_main unix uuidm))

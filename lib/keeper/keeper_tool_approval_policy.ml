@@ -17,20 +17,27 @@ let descriptor_for tool_name =
   | [] -> Descriptor.find_public tool_name
 ;;
 
-let producer_authorizes descriptor =
+let producer_authorizes descriptor ~input =
   match descriptor.Descriptor.runtime_handler with
   | Descriptor.Tool_execute
   | Descriptor.Tool_write_file
   | Descriptor.Tool_edit_file
   | Descriptor.Tool_web_search
   | Descriptor.Tool_web_fetch -> true
+  | Descriptor.Tool_peer_artifact ->
+      (* A registered share can deliver a new file to other people. The
+         operator's Auto approval precedes, and never replaces, its grant.
+         Incoming writes still go through the sandbox writer. *)
+      (match Keeper_peer_artifact_request.of_json input with
+       | Ok (To_host {folder = Shared _; _}) | Error _ -> false
+       | Ok (Storage_list | Host_list _ | To_host {folder = Private; _}
+            | From_host _ | Export _ | Materialize _) -> true)
   | Descriptor.Tool_search_files
   | Descriptor.Tool_read_file
   | Descriptor.Tool_lane_status
   | Descriptor.Tool_tools_list
   | Descriptor.Tool_capability_search
   | Descriptor.Tool_context_status
-  | Descriptor.Tool_peer_artifact
   | Descriptor.Tool_artifact_read
   | Descriptor.Tool_skill_validate
   | Descriptor.Tool_artifact_draft
@@ -101,7 +108,7 @@ let verdict_for ~identity_tool_index ~tool_name ~input =
      | Control | Attached_service -> Run
      | Unknown -> Ask { because = unclassifiable_because })
   | Some descriptor ->
-    if producer_authorizes descriptor
+    if producer_authorizes descriptor ~input
     then Run
     else
       (match Descriptor.readonly_for_input descriptor ~input with

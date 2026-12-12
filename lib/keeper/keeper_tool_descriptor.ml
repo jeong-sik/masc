@@ -1861,7 +1861,7 @@ let internal_descriptors : t list =
       ~name:Keeper_runtime_schemas_toml.peer_artifact.name
       ~description:Keeper_runtime_schemas_toml.peer_artifact.description
       ~input_schema:Keeper_runtime_schemas_toml.peer_artifact.input_schema
-      ~policy:(write_in_process_policy ())
+      ~policy:(policy ~readonly:false ~leaves_masc:true ())
       ~handler:Tool_peer_artifact
       ()
   ; (in_process_descriptor_with_schema_source

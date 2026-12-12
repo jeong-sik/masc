@@ -145,7 +145,19 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
       run room in
     match result with
     | Ok execution -> execution
-    | Error reason -> fail Tool_result.Workflow_rejection (Keeper_host_exchange.error_message reason) in
+    | Error reason ->
+        let class_, effect_disposition =
+          match reason with
+          | Keeper_host_exchange.Publication_incomplete ->
+              Tool_result.Runtime_failure, Tool_result.Proven_post_effect
+          | Publication_uncertain -> Runtime_failure, Effect_outcome_unknown
+          | Storage_error Denied -> Policy_rejection, Proven_pre_effect
+          | Storage_error (Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable
+                          | Change_unconfirmed | Folder_unavailable)
+          | Invalid_name | Unavailable | Unsupported_file | Too_large | Different_file ->
+              Workflow_rejection, Proven_pre_effect
+        in
+        Keeper_tool_execution.failure ~class_ ~effect_disposition (Keeper_host_exchange.error_message reason) in
   let describe (entry : Keeper_host_exchange.entry) =
     `Assoc ["name", `String entry.name; "bytes", `Int entry.bytes; "sha256", `String entry.sha256] in
   match Keeper_peer_artifact_request.of_json args with

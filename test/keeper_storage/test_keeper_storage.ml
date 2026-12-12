@@ -125,6 +125,7 @@ let test_config_mount ~base_path ~root ~path =
 ;;
 
 module Exchange = Masc.Keeper_host_exchange
+module Recovery = Fs_compat_test_support.Publication_recovery_for_testing
 
 let transferred = function
   | Ok result -> result
@@ -215,6 +216,72 @@ let test_storage_requests () =
     ["/absolute"; "a/../b"; "a//b"; "."; ""; "a\\b"; "a\000b"]
 ;;
 
+let test_hidden_stage ~base_path ~root:_ ~path =
+  let writer = grant "writer" Read_write in
+  ok (Storage.set ~base_path ~name:"team" ~path ~grants:[writer]);
+  let folder = share ~base_path ~directory:[] writer in
+  let stage = Recovery.stage_name Uuidm.nil in
+  let dir = Filename.concat path stage in
+  Unix.mkdir dir 0o700;
+  Fs_compat.save_file (Filename.concat dir "payload") "unpublished";
+  let visible = stage ^ ".txt" in
+  Fs_compat.save_file (Filename.concat path visible) "ordinary";
+  let listing = transferred (Exchange.incoming folder ~max_bytes:32) in
+  Alcotest.(check (list string)) "hides stage names" [] (listing.directories @ listing.unavailable);
+  Alcotest.(check (list string)) "keeps ordinary names" [visible] (List.map fst listing.files);
+  List.iter (fun name ->
+    let open_stage = Exchange.select ~base_path ~keeper:"writer" ~uid:(Some writer.uid)
+        ~access:Read_write (Shared {storage = "team"; directory = [name]}) in
+    Alcotest.(check bool) "stage payload cannot be addressed" true (open_stage = Error Exchange.Invalid_name))
+    [stage; String.uppercase_ascii stage]
+;;
+
+let test_moving_parent ~base_path ~root:_ ~path =
+  let writer = grant "writer" Read_write in
+  ok (Storage.set ~base_path ~name:"team" ~path ~grants:[writer]);
+  let sub = Filename.concat path "sub" in
+  Unix.mkdir sub 0o700;
+  let folder = share ~base_path ~directory:["sub"] writer in
+  let send () = Exchange.send folder ~name:"take" ~content:"new" in
+  let st = Unix.stat sub in
+  let lock_path = Filename.concat Filename.dir_sep
+      (Printf.sprintf "keeper-storage:%d:%d" st.st_dev st.st_ino) in
+  let move outside = Unix.rename sub outside; Unix.mkdir sub 0o700 in
+  Eio.Switch.run @@ fun sw ->
+  let outside = Filename.concat base_path "moved" in
+  let pending = File_lock_eio.with_mutex_canonical lock_path @@ fun () ->
+    let pending = Eio.Fiber.fork_promise ~sw send in
+    while File_lock_eio.For_testing.holders_and_waiters ~lock_path < 2 do
+      if Eio.Promise.is_resolved pending then Alcotest.fail "a competing writer did not queue";
+      Eio.Fiber.yield ()
+    done;
+    move outside;
+    pending
+  in
+  Alcotest.(check bool) "refuse the stale parent" true (Result.is_error (Eio.Promise.await_exn pending));
+  List.iter (fun dir ->
+    Alcotest.(check bool) "neither directory received the file" false
+      (Sys.file_exists (Filename.concat dir "take"))) [sub; outside];
+  let before_sync () = move (Filename.concat base_path "moved-after") in
+  let fault = Recovery.before_parent_sync_dispatch ~before_sync in
+  let outcome = Recovery.with_replace_dispatch_fault fault send in
+  Alcotest.(check bool) "a detached publication is not success" true
+    (outcome = Error Exchange.Publication_uncertain)
+;;
+
+let test_failed_sync ~base_path ~root:_ ~path =
+  let writer = grant "writer" Read_write in
+  ok (Storage.set ~base_path ~name:"team" ~path ~grants:[writer]);
+  let folder = share ~base_path ~directory:[] writer in
+  let fault = Recovery.before_parent_sync_dispatch
+      ~before_sync:(fun () -> raise (Unix.Unix_error (Unix.EIO, "fsync", "parent"))) in
+  let outcome = Recovery.with_replace_dispatch_fault fault (fun () ->
+    Exchange.send folder ~name:"take" ~content:"new") in
+  Alcotest.(check string) "the file was created" "new" (Fs_compat.load_file (Filename.concat path "take"));
+  Alcotest.(check bool) "sync failure cannot be a successful retry" true
+    (outcome = Error Exchange.Publication_incomplete)
+;;
+
 let test_no_escape ~base_path ~root ~path =
   let a = grant "writer" Read_write in
   ok (Storage.set ~base_path ~name:"team" ~path ~grants:[a]);
@@ -263,6 +330,9 @@ let () =
       [ Alcotest.test_case "invalid selectors fail before transfer" `Quick test_storage_requests
       ; Alcotest.test_case "two Keepers share bytes and preserve conflicts" `Quick (with_workspace fs test_transfer)
       ; Alcotest.test_case "simultaneous publications" `Quick (with_workspace fs test_concurrent)
+      ; Alcotest.test_case "unpublished payloads remain private" `Quick (with_workspace fs test_hidden_stage)
+      ; Alcotest.test_case "a synced directory moves during publication" `Quick (with_workspace fs test_moving_parent)
+      ; Alcotest.test_case "failure after creation" `Quick (with_workspace fs test_failed_sync)
       ; Alcotest.test_case "confine names and pin the selected directory" `Quick (with_workspace fs test_no_escape)
       ]
     ]

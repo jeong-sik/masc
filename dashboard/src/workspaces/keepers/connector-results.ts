@@ -94,6 +94,10 @@ function page(row: Row, envelope: Row | null): ConnectorItem | null {
   if (!title || !(asString(doc.id) || asString(row.url) || asString(links?.webui) || href)) return null
   const body = asRecord(doc.body)
   if (hasError(doc) || hasError(body)) return null
+  const bodyText = asString(doc.body)
+    ?? (body?.representation === 'markdown' || body?.format === 'markdown' ? asString(body.value) : undefined)
+  const snippet = asString(row.excerpt)?.replaceAll('@@@hl@@@', '').replaceAll('@@@endhl@@@', '')
+  const summary = asString(asRecord(doc.summary)?.excerpt)
   const metadata = asRecord(doc.metadata)
   const version = asRecord(doc.version) ?? asRecord(metadata?.version)
   const space = asRecord(doc.space)
@@ -108,10 +112,8 @@ function page(row: Row, envelope: Row | null): ConnectorItem | null {
       updated: date(row.lastModified ?? version?.when ?? version?.createdAt ?? doc.createdAt),
       version: nonnegativeInt(version?.number),
     }),
-    excerpt: asString(row.excerpt)?.replaceAll('@@@hl@@@', '').replaceAll('@@@endhl@@@', '')
-      ?? asString(asRecord(doc.summary)?.excerpt) ?? asString(doc.body)
-      ?? (body?.representation === 'markdown' || body?.format === 'markdown' ? asString(body.value) : undefined)
-      ?? asString(doc.description),
+    excerpt: snippet ?? summary ?? bodyText ?? asString(doc.description), bodyText,
+    textLabel: bodyText ? '문서 본문' : snippet ? '검색 발췌' : summary ? '문서 요약' : '설명',
   }
 }
 
@@ -221,10 +223,12 @@ function driveFile(row: Row): ConnectorItem | null {
       owner: row.ownerName ?? owners?.displayName ?? row.owner,
       updated: date(row.modifiedTime), type: folder ? '폴더' : row.mimeType,
       size: size && size + ' B', access: row.readOnly === true ? '읽기 전용' : undefined,
-      editor: row.lastModifyingUserName,
+      editor: row.lastModifyingUserName ?? asRecord(row.lastModifyingUser)?.displayName,
     }),
     excerpt: asString(row.contentSnippet) ?? asString(row.description),
-    bodyText: [asString(row.description), asString(row.contentSnippet)].filter(Boolean).join('\n\n') || undefined,
+    textLabel: asString(row.description) && asString(row.contentSnippet) ? '파일 설명과 검색 발췌'
+      : asString(row.description) ? '파일 설명' : '검색 발췌',
+    bodyText: [...new Set([asString(row.description), asString(row.contentSnippet)])].filter(Boolean).join('\n\n') || undefined,
   }
 }
 

@@ -193,7 +193,10 @@ function ResultRow({ item, service, index }: {
         </button>
         ${open && html`
           <div className="connector-detail">
-            ${(item.bodyText || item.excerpt) && html`<p dir="auto">${item.bodyText ?? item.excerpt}</p>`}
+            ${(item.bodyText || item.excerpt) && html`
+              ${item.textLabel && html`<small>${item.textLabel}</small>`}
+              <p dir="auto">${item.bodyText ?? item.excerpt}</p>
+            `}
             <dl>
               ${item.timestamp && html`<div><dt>시각 (UTC)</dt><dd>${item.timestamp}</dd></div>`}
               ${metadata.map(field => html`<div key=${field}><dt>${columnNames[field]}</dt>

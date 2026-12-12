@@ -63,6 +63,52 @@ describe('Local and external reading', () => {
     expect(view.container.querySelector('img')).toBeNull()
   })
 
+  it('shows a Confluence excerpt first and reads the returned body locally when both exist', () => {
+    const page = open('atlassian_getConfluenceContent', { data: {
+      id: '4', title: 'Invitation', summary: { excerpt: 'Highlights' },
+      body: { representation: 'markdown', value: 'Full invitation notes' },
+    } })
+    expect(page.getByText('Highlights')).toBeTruthy()
+    expect(page.queryByText('Full invitation notes')).toBeNull()
+    fireEvent.click(page.getByRole('button', { name: /여기서 보기/ }))
+    expect(page.getByText('Full invitation notes')).toBeTruthy()
+    expect(page.queryByRole('link')).toBeNull()
+  })
+
+  it('reads the text associated with a Notion search highlight', () => {
+    const page = open('notion_notion-search', { results: [
+      { id: 'c1', title: 'Venue', highlight: 'Location', text: 'Use the north entrance.' },
+    ] })
+    expect(page.getByText('Location')).toBeTruthy()
+    fireEvent.click(page.getByRole('button', { name: /여기서 보기/ }))
+    expect(page.getByText('Use the north entrance.')).toBeTruthy()
+    fireEvent.click(page.getByRole('button', { name: /접기/ }))
+    expect(page.getByText('Location')).toBeTruthy()
+  })
+
+  it('leaves HTML out of the local view and identifies the available summary', () => {
+    const page = open('atlassian_getConfluenceContent', { data: {
+      id: '4', title: 'Summary', summary: { excerpt: 'Short overview' },
+      body: { representation: 'storage', value: '<img src="https://example.org/pixel">' },
+    } })
+    fireEvent.click(page.getByRole('button', { name: /여기서 보기/ }))
+    expect(page.getByText('Short overview')).toBeTruthy()
+    expect(page.getByText('문서 요약')).toBeTruthy()
+    expect(page.queryByText(/pixel/)).toBeNull()
+  })
+
+  it('recovers the recipient and last editor from the corresponding REST records', () => {
+    const mail = open('gmail_get_message', { id: 'm', payload: { headers: [
+      { name: 'Subject', value: 'Reminder' }, { name: 'To', value: 'Taylor' },
+    ] } })
+    expect(mail.getByText('Taylor')).toBeTruthy()
+    mail.unmount()
+    const drive = open('googledrive_get_file_metadata', {
+      id: 'f', name: 'Abstract', lastModifyingUser: { displayName: 'Harper' },
+    })
+    expect(drive.getByText('Harper')).toBeTruthy()
+  })
+
   it('preserves a chosen page through wide mode, Escape and unmount', () => {
     const view = open('hwp_read_document', { title: 'Workshop', pages: [{ text: 'Intro' }, { text: 'Notes' }] })
     fireEvent.click(view.getByRole('button', { name: '다음 페이지' }))

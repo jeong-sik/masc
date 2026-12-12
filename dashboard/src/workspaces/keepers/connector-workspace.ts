@@ -90,7 +90,8 @@ function notionPage(row: Row): ConnectorItem | null {
   return {
     kind: 'page', title, href,
     metadata: meta({ type: row.object ?? row.type, updated: date(row.last_edited_time ?? row.timestamp) }),
-    excerpt: asString(row.highlight) ?? asString(row.text),
+    excerpt: asString(row.highlight) ?? asString(row.text), bodyText: asString(row.text),
+    textLabel: asString(row.text) ? '문서 내용' : '검색 발췌',
   }
 }
 
@@ -123,8 +124,9 @@ function email(service: 'gmail' | 'resend' | 'microsoft') {
         : serviceLink(row.url, 'resend.com')
     return {
       kind: 'mail', title: subject ?? '제목 없음', href, excerpt, bodyText: plain,
+      textLabel: plain ? '메일 본문' : '메일 미리보기',
       metadata: meta({
-        sender, recipient: recipients(row.toRecipients ?? row.to),
+        sender, recipient: recipients(row.toRecipients ?? row.to) || messageHeader(row, 'to'),
         messages: nonnegativeInt(envelope?.messageCount),
         attachments: Array.isArray(row.attachments) && row.attachments.length
           ? String(row.attachments.length) : undefined,

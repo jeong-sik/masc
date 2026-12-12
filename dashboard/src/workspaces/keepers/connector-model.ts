@@ -54,6 +54,7 @@ export interface ConnectorItem {
   readonly metadata: Readonly<Partial<Record<Dimension, string>>>
   readonly excerpt?: string
   readonly bodyText?: string
+  readonly textLabel?: string
   readonly timestamp?: string
   readonly preview?: ItemPreview
 }

@@ -19,6 +19,9 @@ type document = private {
   (** The current manifest opts in to shared storage. Independent of the
       declaration text revision and used only by host authorization. *)
   messages : string list;
+  webhooks : Lane_webhook_config.t list option;
+  (** [None] when parsing failed, [Some []] for a file without webhooks.
+      The editor summary includes only binding IDs, directions and ports. *)
 }
 type error_code = Invalid_request | Not_found | Revision_conflict | Invalid_declaration | Io_error
 type error = { code : error_code; message : string; current : document option }

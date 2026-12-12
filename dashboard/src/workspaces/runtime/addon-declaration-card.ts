@@ -15,6 +15,7 @@
 
 import { html } from '../../lib/html'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { Webhook } from 'lucide-react'
 import { apiGet, apiMutate, currentSessionEpoch, isEpochCurrent } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -23,6 +24,7 @@ import {
   enabledToGoBy,
   type DeclarationDocument,
   type DeclarationReceipt,
+  type WebhookPort,
 } from './addon-declaration'
 import {
   fileEntryOf,
@@ -94,6 +96,24 @@ function savedText(receipt: DeclarationReceipt): string {
     ? '파일이 이미 같은 내용이에요.'
     : '저장했어요. 서버가 설정을 다시 읽으면 반영돼요.'
   return receipt.unconfirmed === null ? written : `${written} 디스크에 남았는지는 확인하지 못했어요: ${receipt.unconfirmed}`
+}
+
+function SavedWebhooks({ ports }: { ports: readonly WebhookPort[] }) {
+  const incoming = ports.filter((hook) => hook.direction === 'inbound').length
+  return html`
+    <div className="rack-webhooks">
+      <div>선언 파일 기준 · 수신 ${incoming} · 발신 ${ports.length - incoming}</div>
+      <ul aria-label="저장된 Webhook 연결">
+        ${ports.map(({ id, direction, port }) => html`
+          <li key=${id}>
+            <span>${direction === 'inbound' ? '수신' : '발신'}</span>
+            <bdi className="mono">${id}</bdi>
+            <span>${direction === 'inbound' ? '출력' : '동작'} <bdi className="mono">${port}</bdi></span>
+          </li>
+        `)}
+      </ul>
+    </div>
+  `
 }
 
 export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
@@ -329,20 +349,23 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   }
 
   const rows = Math.min(MAX_ROWS, Math.max(MIN_ROWS, draft.split('\n').length + 1))
+  const ports = (open ? read : seen?.document)?.webhookPorts
+  const hasWebhooks = ports != null && ports.length > 0
+  const heading = hasWebhooks ? 'Webhook 설정' : '선언 파일'
   return html`
-    <section ref=${card} className="wka-card rack-declaration" aria-label="선언 파일" data-testid="addon-declaration">
+    <section ref=${card} className="wka-card rack-declaration" aria-label=${heading} data-testid="addon-declaration">
       <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
-        <h3>선언 파일</h3>
+        <h3>${hasWebhooks && html`<${Webhook} size=${16} aria-hidden="true" />`}${heading}</h3>
         <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
           <button type="button" className="btn-ghost" data-testid="addon-declaration-power" disabled=${busy || dirty}
             title=${dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : undefined}
             onClick=${() => void switchPower()}>${enabledNow ? '끄기' : '켜기'}</button>
-          <button type="button" className="btn-ghost" aria-disabled=${busy} aria-expanded=${open}
+          <button type="button" className=${hasWebhooks && !open ? 'btn-primary' : 'btn-ghost'} aria-disabled=${busy} aria-expanded=${open}
             aria-controls=${open ? editorId : undefined} onClick=${(e: SyntheticEvent<HTMLButtonElement>) => {
               if (busy) return
               if (open) { setOpen(false); setNotice(null) }
               else void openEditor(e.currentTarget)
-            }}>${open ? '닫기' : '열기'}</button>
+            }}>${hasWebhooks ? 'TOML ' : ''}${open ? '닫기' : '열기'}</button>
         </div>
       </div>
       ${notice !== null && html`
@@ -353,6 +376,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
           파일은 ${enabledNow ? '켜짐' : '꺼짐'}이고, 서버는 아직 ${props.enabled ? '켜짐' : '꺼짐'}으로 알고 있어요. 서버가 설정을 다시 읽으면 바뀌어요.
         </div>
       `}
+      ${!open && hasWebhooks && html`<${SavedWebhooks} ports=${ports} />`}
       ${open && read !== null && html`
         <textarea id=${editorId} className="rack-declaration-text mono" aria-label="선언 TOML" spellCheck=${false} rows=${rows} readOnly=${busy}
           value=${draft} onInput=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}></textarea>

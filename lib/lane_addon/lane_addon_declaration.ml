@@ -3,6 +3,7 @@ type document = {
   source_revision : string; desired_revision : string option;
   enabled : bool option; run_id : string option; binding : Yojson.Safe.t option;
   storage_private : bool; messages : string list;
+  webhooks : Lane_webhook_config.t list option;
 }
 type error_code = Invalid_request | Not_found | Revision_conflict | Invalid_declaration | Io_error
 type error = { code : error_code; message : string; current : document option }
@@ -17,11 +18,18 @@ let digest text = Agent_core_sha256.(to_hex (digest_string text))
 let code = function Invalid_request -> "invalid_request" | Not_found -> "not_found"
   | Revision_conflict -> "revision_conflict" | Invalid_declaration -> "invalid_declaration" | Io_error -> "io_error"
 let nullable = function None -> `Null | Some text -> `String text
+let webhook_port (hook : Lane_webhook_config.t) =
+  let direction, port = match hook.direction with
+    | Inbound {output_id} -> "inbound", output_id
+    | Outbound {action_id; destination = _} -> "outbound", action_id in
+  `Assoc ["id",`String hook.id; "direction",`String direction; "port",`String port]
+
 let document_to_json (d : document) = `Assoc ["file_name",`String d.file_name;
   "source_path",`String d.source_path; "source_text",`String d.source_text;
   "source_revision",`String d.source_revision; "desired_revision",nullable d.desired_revision;
   "enabled",(match d.enabled with None -> `Null | Some flag -> `Bool flag);
   "run_id",nullable d.run_id; "binding",Option.value d.binding ~default:`Null;
+  "webhook_ports",(match d.webhooks with None -> `Null | Some ports -> `List (List.map webhook_port ports));
   "validation",`Assoc ["valid",`Bool (d.messages=[]);
     "messages",`List (List.map (fun text -> `String text) d.messages)]]
 let error_to_json error = `Assoc ["error",`String error.message;"code",`String (code error.code);
@@ -97,12 +105,12 @@ let describe ~packages ~workspace ~snapshot ~path source_text =
         (if collision then "another declaration has the same installation id" :: messages else messages) in
   let messages = if snapshot.complete then messages
     else "configuration inventory is incomplete" :: messages in
-  let enabled, run_id, binding, storage_private = match parsed with
-    | Error _ -> None, None, None, false
+  let enabled, run_id, binding, storage_private, webhooks = match parsed with
+    | Error _ -> None, None, None, false, None
     | Ok declaration -> Some declaration.enabled, Some declaration.run_id, Some declaration.binding,
-        declaration.package.shared_storage in
+        declaration.package.shared_storage, Some declaration.webhooks in
   {file_name=Filename.basename path;source_path=path;source_text;source_revision=digest source_text;
-   desired_revision;enabled;run_id;binding;storage_private;messages}
+   desired_revision;enabled;run_id;binding;storage_private;messages;webhooks}
 
 let read ~packages ~workspace ~directory ~source_path =
   let* name = file_name (Filename.basename source_path) in

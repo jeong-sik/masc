@@ -2337,7 +2337,7 @@ describe('workspaces/runtime', () => {
    * holds. `applied` is the text the server last read: the list speaks of that, and a save does not change it.
    * The card reads the file when it is drawn, so `reads` has that read before any the switch or the editor makes.
    */
-  const mountDeclarationCard = async (initialText: string, readFails = false) => {
+  const mountDeclarationCard = async (initialText: string, readFails = false, webhookPorts: unknown[] = []) => {
     const quizPath = '/cfg/lane-addons/quiz.toml'
     const otherPath = '/cfg/lane-addons/other.toml'
     const otherText = 'id = "other"\n'
@@ -2354,6 +2354,7 @@ describe('workspaces/runtime', () => {
         desired_revision: 'rev', validation: { valid: true, messages: [] },
         enabled: enabledMatch === null ? true : enabledMatch[1] === 'true',
         run_id: runMatch === null ? null : runMatch[1],
+        webhook_ports: path === quizPath ? webhookPorts : [],
         binding: null,
       }
     }
@@ -2454,6 +2455,28 @@ describe('workspaces/runtime', () => {
   }
   const declarationOn = 'id = "quiz"\nenabled = true\nrun_id = "quiz"\n'
   const declarationOff = 'id = "quiz"\nenabled = false\nrun_id = "quiz"\n'
+
+  it('identifies Webhook settings by the saved ports and opens the right declaration without writing', async () => {
+    const text = declarationOn + '[[webhooks]]\nid = "alerts"\n'
+    const { card, button, reads, saves, pick } = await mountDeclarationCard(text, false, [
+      { id: 'alerts', direction: 'inbound', port: 'received' },
+      { id: 'report', direction: 'outbound', port: 'send' },
+    ])
+    await vi.waitFor(() => expect(card().querySelector('h3')?.textContent).toBe('Webhook 설정'))
+    expect(card().textContent).toContain('수신 1')
+    expect(card().textContent).toContain('발신 1')
+    expect(card().textContent).toMatch(/alerts\s*출력\s*received/)
+    expect(card().textContent).toMatch(/report\s*동작\s*send/)
+    expect(card().querySelector('textarea')).toBeNull()
+    expect(reads).toHaveLength(1)
+    await act(() => button('TOML 열기').click())
+    await vi.waitFor(() => expect(card().querySelector('textarea')?.value).toBe(text))
+    expect(button('TOML 닫기').getAttribute('aria-expanded')).toBe('true')
+    expect(saves).toHaveLength(0)
+    await pick('other')
+    expect(card().querySelector('h3')?.textContent).toBe('선언 파일')
+    expect(card().textContent).not.toContain('alerts')
+  })
 
   it('switches a declaration by its file while the list still shows what the server applied', async () => {
     const { card, power, pressPower, awaitsServer, refreshList, server, reads, saves, revisionOf } = await mountDeclarationCard(declarationOn)

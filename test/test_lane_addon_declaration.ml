@@ -1159,6 +1159,61 @@ run_id = "scope-run-b"
       (`Assoc ["sources", `List [`Assoc ["source_id", `String "fusion"; "kind", `String "fusion_run"]]])
       (member "binding" ka_own))
 
+let test_webhook_editor_ports () =
+  let workspace = Filename.temp_dir "declaration-ports-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree workspace) @@ fun () ->
+  let packages = Filename.concat workspace "packages" in
+  let directory = Filename.concat workspace "lane-addons" in
+  Fs_compat.mkdir_p directory;
+  let source_path = Filename.concat directory "studio.toml" in
+  let ports source =
+    write source_path source;
+    Editor.read ~packages ~workspace ~directory ~source_path |> unwrap
+    |> Editor.document_to_json |> member "webhook_ports" in
+  write (Filename.concat workspace "lane.toml") {|id="events"
+revision="1"
+title="Events"
+contributions=["observe","act"]
+runtime="host_process"
+command=["python3","server.py"]
+[world.outputs.received]
+all_lanes=true
+[world.actions]
+tool="send"
+[resources]
+max_reply_bytes=4096
+|};
+  let source = {|id="studio"
+run_id="dispatch"
+manifest_path="../lane.toml"
+operator_authority=true
+[binding]
+sources=[]
+|} in
+  let connections = {|[[webhooks]]
+id="incoming"
+direction="inbound"
+output_id="received"
+protocol="masc_v1"
+secret_name="first"
+identity={kind="installation"}
+[[webhooks]]
+id="deploy"
+direction="outbound"
+action_id="send"
+destination="https://example.test/events"
+protocol="masc_v1"
+secret_name="second"
+identity={kind="installation"}
+|} in
+  let row id direction port =
+    `Assoc ["id", `String id; "direction", `String direction; "port", `String port] in
+  check bool "the editor gets both directions without receiver addresses or key names" true
+    (Yojson.Safe.equal (ports (source ^ connections))
+       (`List [row "incoming" "inbound" "received"; row "deploy" "outbound" "send"]));
+  check bool "no bindings" true (ports source = `List []);
+  check bool "an unreadable declaration is not reported as empty" true (ports "id = [" = `Null)
+
 let webhook protocol () =
   with_fixture (fun clock config directory base_path _ ->
     Lane_webhook_ingress_cases.check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path)
@@ -1170,6 +1225,7 @@ let () = match Array.to_list Sys.argv with
     test_case "MASC signed route survives source custody cuts" `Quick (webhook Lane_webhook_config.Masc_v1);
     test_case "Standard Webhooks signed route on a distinct installed port survives custody cuts" `Quick (webhook Lane_webhook_config.Standard_v1)
   ]; "shared TOML owner",[
+  test_case "webhook settings come from the loaded declaration" `Quick test_webhook_editor_ports;
   test_case "declaration list exposes wiring and enforces read scope" `Quick
       test_declaration_list_wiring_and_read_scope;
   test_case "unmarked manifest outside the workspace is not opened" `Quick

@@ -16,6 +16,12 @@ import {
   isJsonRecord,
 } from '../../lib/wire-decode'
 
+export interface WebhookPort {
+  readonly id: string
+  readonly direction: 'inbound' | 'outbound'
+  readonly port: string
+}
+
 export interface DeclarationDocument {
   readonly fileName: string
   readonly sourcePath: string
@@ -33,6 +39,23 @@ export interface DeclarationDocument {
    * the loader refuses the text. It is what the file declares, which the worker may not run with yet.
    */
   readonly binding: Readonly<Record<string, unknown>> | null
+  /** Saved bindings only. Null for an unreadable declaration or a server without this projection. */
+  readonly webhookPorts: readonly WebhookPort[] | null
+}
+
+function webhookPortsOf(record: Record<string, unknown>, context: string): readonly WebhookPort[] | null {
+  if (record.webhook_ports === null || record.webhook_ports === undefined) return null
+  return expectRequiredArrayField<unknown>(record, 'webhook_ports', context).map((value, index) => {
+    const path = `${context} webhook_ports[${index}]`
+    const binding = expectWireRecord(value, path)
+    const direction = expectRequiredStringField(binding, 'direction', path)
+    if (direction !== 'inbound' && direction !== 'outbound') throw new Error(`${path}: 알 수 없는 Webhook 방향입니다.`)
+    return {
+      id: expectRequiredStringField(binding, 'id', path),
+      direction,
+      port: expectRequiredStringField(binding, 'port', path),
+    }
+  })
 }
 
 /** A field the server always writes, as a value or as null. */
@@ -69,6 +92,7 @@ export function decodeDeclarationDocument(raw: unknown, context: string): Declar
     enabled: nullable(record, 'enabled', context, isBoolean, '불리언'),
     runId: nullable(record, 'run_id', context, isString, '문자열'),
     binding: nullable(record, 'binding', context, isJsonRecord, '객체'),
+    webhookPorts: webhookPortsOf(record, context),
   }
 }
 

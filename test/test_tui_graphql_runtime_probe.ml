@@ -307,10 +307,10 @@ let test_every_server_enum_value_reads () =
 let decode body = Wire_runtime.decode_runtime_probe (Yojson.Safe.from_string body)
 
 let probe_json ?(refresh_state = {|"FRESH"|}) ?(summary_skipped = {|"skipped":0,|})
-    () =
+    ?(cache_hit = "false") ?(providers = "[]") () =
   Printf.sprintf
-    {|{"data":{"runtimeProbe":{"generatedAt":"t","cacheTtlSec":30.0,"cacheAgeSec":null,"cacheHit":false,"refreshState":%s,"probe":{"status":"OK","summary":{"runtimes":0,"probed":0,"reachable":0,"failed":0,%s"defaultRuntimeId":null},"providers":[],"errors":[],"observations":[],"limitations":[]}}}}|}
-    refresh_state summary_skipped
+    {|{"data":{"runtimeProbe":{"generatedAt":"t","cacheTtlSec":30.0,"cacheAgeSec":null,"cacheHit":%s,"refreshState":%s,"probe":{"status":"OK","summary":{"runtimes":0,"probed":0,"reachable":0,"failed":0,%s"defaultRuntimeId":null},"providers":%s,"errors":[],"observations":[],"limitations":[]}}}}|}
+    cache_hit refresh_state summary_skipped providers
 
 (* An answer the TUI cannot read is an error, never an empty probe. *)
 let test_unreadable_answers_are_errors () =
@@ -328,7 +328,22 @@ let test_unreadable_answers_are_errors () =
   is_error "a refresh state the TUI does not know"
     (probe_json ~refresh_state:{|"STALE_ISH"|} ());
   is_error "a refresh state of another type" (probe_json ~refresh_state:"3" ());
-  is_error "a count missing" (probe_json ~summary_skipped:"" ())
+  is_error "a count missing" (probe_json ~summary_skipped:"" ());
+  is_error "a negative count" (probe_json ~summary_skipped:{|"skipped":-1,|} ());
+  is_error "a quoted count" (probe_json ~summary_skipped:{|"skipped":"3",|} ());
+  is_error "a quoted cache hit" (probe_json ~cache_hit:{|"false"|} ());
+  let row reachable latency =
+    let providers =
+      Printf.sprintf
+        {|[{"runtimeId":"rt","transport":"HTTP","status":"REACHABLE","reachable":%s,"httpStatus":200,"latencyMs":%s,"error":null,"checkedAt":"t"}]|}
+        reachable latency
+    in
+    probe_json ~providers ()
+  in
+  ignore (decode_ok "provider with integral latency"
+            (Yojson.Safe.from_string (row "true" "0")));
+  is_error "quoted reachability" (row {|"false"|} "0");
+  is_error "quoted nonfinite latency" (row "true" {|"NaN"|})
 
 let () =
   Alcotest.run "TUI GraphQL runtime probe"

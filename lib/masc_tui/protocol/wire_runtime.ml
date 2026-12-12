@@ -2008,8 +2008,36 @@ let provider_probe_row_of_graphql (p : Probe_gql.provider) : provider_probe_row 
     checked_at = p.checked_at;
   }
 
+(* atdgen accepts quoted numbers and booleans. Check the JSON scalars
+   before coercion so a malformed reading cannot look like probe data.
+   The generated reader still owns field presence, enums and the record. *)
+let validate_probe_scalars data =
+  let* envelope = required_object_field data "runtimeProbe" in
+  let* _ = required_nonblank_string envelope "generatedAt" in
+  let* _ = required_nonnegative_float envelope "cacheTtlSec" in
+  let* _ = optional_finite_float envelope "cacheAgeSec" in
+  let* _ = required_bool_field envelope "cacheHit" in
+  let* probe = required_object_field envelope "probe" in
+  let* summary = required_object_field probe "summary" in
+  let* _ =
+    decode_list "summary" (required_nonnegative_int_field summary)
+      [ "runtimes"; "probed"; "reachable"; "failed"; "skipped" ]
+  in
+  let check_provider row =
+    let* _ = required_nonblank_string row "runtimeId" in
+    let* _ = required_nonblank_string row "checkedAt" in
+    let* _ = required_nullable_bool_field row "reachable" in
+    let* _ = required_nullable_int_field row "httpStatus" in
+    let* _ = optional_finite_float row "latencyMs" in
+    Ok ()
+  in
+  let* providers = required_list_field probe "providers" in
+  let* _ = decode_list "providers" check_provider providers in
+  Ok ()
+
 let decode_runtime_probe json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* () = validate_probe_scalars data in
   let* (root : Probe_gql.query_root) =
     try Ok (Runtime_probe_graphql_j.query_root_of_string (Yojson.Safe.to_string data))
     with

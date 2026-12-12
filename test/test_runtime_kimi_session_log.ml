@@ -497,6 +497,12 @@ for line in sys.stdin:
         if "weekly" in text:
             answer_then_record(mid, WEEKLY_LIMIT)
             continue
+        if "throttle" in text:
+            # Identical 429 and human-readable message, no named quota failure.
+            ending = json.loads(WEEKLY_LIMIT)
+            del ending["error"]["name"]
+            answer_then_record(mid, json.dumps(ending) + "\n")
+            continue
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": SESSION,
             "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "pong"}}
@@ -620,7 +626,7 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
                  (Runtime_acp_client.Host_turn_failed
                     { code
                     ; message
-                    ; refusal = Some (Llm_provider.Retry.Signal_rate_limited _)
+                    ; refusal = Some (Llm_provider.Retry.Signal_hard_quota { retry_after = None; _ })
                     }) ->
                check string "the host's code" "provider.api_error" code;
                check
@@ -630,8 +636,7 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
                  message
              | Error err ->
                failf
-                 "a prompt the host recorded as failed with status 429 must be a rate-limited \
-                  Host_turn_failed, got %s"
+                 "expected a hard quota without a stated reset, got %s"
                  (Runtime_acp_client.error_to_string err)
              | Ok _ -> fail "a prompt the host recorded as failed was read as an answer");
             check
@@ -644,6 +649,20 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
               "the prompt after that counts only its own records"
               "not compacted"
               (compaction_name (prompt ~prior:31000 "carry on used=32000"));
+            (match
+               Runtime_acp_client.prompt
+                 client
+                 ~session_id:session.session_id
+                 ~blocks:[ Runtime_acp_client.Text_block "throttle" ]
+                 ~prior_context_used:32000
+                 ()
+             with
+             | Error
+                 (Runtime_acp_client.Host_turn_failed
+                    { refusal = Some (Llm_provider.Retry.Signal_rate_limited _); _ }) -> ()
+             | Error err ->
+               failf "expected an ordinary throttle, got %s" (Runtime_acp_client.error_to_string err)
+             | Ok _ -> fail "the host's throttle was read as an answer");
             remove_tree (Filename.concat home "sessions");
             (match prompt ~prior:32000 "carry on used=40000" with
              | Runtime_acp_client.Compaction_unknown

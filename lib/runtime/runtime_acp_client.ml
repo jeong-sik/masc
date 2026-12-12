@@ -4813,13 +4813,18 @@ let prompt
   in
   match result, host_record with
   | Error err, _ -> Error err
-  | Ok _, Host_recorded_failure { code; message; status; _ } ->
+  | Ok _, Host_recorded_failure { code; message; status; quota_evidence } ->
     (* The answer said [end_turn]; the record says the prompt failed. *)
     let refusal =
-      Llm_provider.Retry.classify_structured_json
-        ?http_status:status
-        ~fallback_message:message
-        (`Assoc [ "code", `String code; "message", `String message ])
+      match quota_evidence with
+      | Runtime_kimi_session_log.Non_retryable_quota ->
+        (* No reset was stated. Leave the duration to the quota policy. *)
+        Some (Llm_provider.Retry.Signal_hard_quota { message; retry_after = None })
+      | Runtime_kimi_session_log.No_quota_evidence ->
+        Llm_provider.Retry.classify_structured_json
+          ?http_status:status
+          ~fallback_message:message
+          (`Assoc [ "code", `String code; "message", `String message ])
     in
     let err = Host_turn_failed { code; message; refusal } in
     log_host_error t err;

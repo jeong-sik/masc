@@ -1028,13 +1028,13 @@ let of_yojson json =
     make ~causes ~envelope payload
 ;;
 
-let to_json_string event = Yojson.Safe.to_string (to_yojson event)
+let to_json_string event = Llm_provider.Compact_json.to_string (to_yojson event)
 
 let of_json_string encoded =
   (* The Util exceptions are unreachable while the of_yojson path stays
      assoc-based; catching them keeps the (t, string) result total if a
      future decoder edit introduces a Yojson.Safe.Util accessor. *)
-  try Yojson.Safe.from_string encoded |> of_yojson with
+  try Llm_provider.Compact_json.from_string encoded |> of_yojson with
   | Yojson.Json_error detail -> Error ("invalid execution event JSON: " ^ detail)
   | Yojson.Safe.Util.Type_error (detail, _) | Yojson.Safe.Util.Undefined (detail, _) ->
     Error ("invalid execution event JSON: " ^ detail)

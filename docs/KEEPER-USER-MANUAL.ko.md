@@ -47,7 +47,7 @@ MASC는 출처가 유효한 이전 모델의 이력을 임시로 복원한 뒤, 
 <base-path>/.masc/config/keepers/reviewer.toml
 ```
 
-두 번째 파일은 없습니다. 프롬프트는 이 TOML 안 `keeper.instructions` 에 들어갑니다.
+개별 지시문은 이 TOML 안 `keeper.instructions` 에 들어갑니다.
 `instructions` 가 비어 있으면 빈 프롬프트로 시작하는 게 아니라
 `lib/keeper/keeper_types_profile.ml` 이 로드 단계에서 **거부**합니다.
 
@@ -56,6 +56,7 @@ MASC는 출처가 유효한 이전 모델의 이력을 임시로 복원한 뒤, 
 group = "platform"          # 선택 항목. `groups/platform.toml` 이 있어야 한다
 activation_mode = "autonomous"
 sandbox_profile = "docker"
+sandbox_image = "base"
 mention_targets = ["reviewer", "리뷰어"]
 board_interests = []
 
@@ -65,6 +66,23 @@ instructions = """
 재현 조건, 추정 원인까지 같이 적어 주세요.
 """
 ```
+
+### 대시보드에서 한 Keeper의 설정 바꾸기
+
+관리자는 **Keepers → Operator → Keeper 선택 → Config → Keeper 설정 (TOML)** 에서
+항목을 고칩니다. 탭 옆 숫자는 표시할 항목 수입니다. 여러 탭을 오가며 고친 내용을
+**변경분 Diff 미리보기**에서 함께 확인하고 **설정 적용**으로 저장하세요.
+
+| 탭 | 여기에서 정하는 것 |
+|---|---|
+| 런타임 · 레인 | **바꾸기**로 런타임 하나 또는 페일오버 레인을 선택합니다. 배정은 `runtime.toml`의 `[runtime.assignments]`에 저장됩니다. 레인의 후보와 순서는 워크스페이스 라우팅 설정에서 관리합니다. 컨텍스트 크기는 비우면 런타임 설정을 따릅니다. |
+| 기본 동작 | 그룹, 활성화 방식, 지시문, 멘션 이름, 보드 관심 주제와 스킬을 정합니다. 이 Keeper의 관심 주제는 `keeper.board_interests`입니다. 보드와 기억의 공통 설정은 **Settings → Board, Memory & Candle**에서 확인하세요. |
+| 샌드박스 · 도구 | 실행 환경과 도구 접근 범위를 정합니다. Docker와 microVM은 이미지 이름이, 원격 SSH는 등록된 연결 이름이 필요합니다. macOS 외 서버에서 microVM을 쓰려면 백엔드도 지정하세요. |
+| 음성 승인 | `keeper.voice_always_allow`를 켜면 이 Keeper가 음성을 출력할 때 별도 승인을 생략합니다. 꺼도 공통 승인 정책은 적용됩니다. 마이크 권한은 바뀌지 않습니다. |
+| 추론 통계 | `keeper.telemetry_feedback_enabled`를 켜면 최근 모델 호출의 오류율, 지연, 토큰 사용량 요약을 다음 턴의 컨텍스트에 넣습니다. 집계 기간은 기본 24시간입니다. |
+
+스킬과 연동 도구에서 **목록으로 제한**을 끄면 사용 가능한 항목 전체가 대상입니다.
+켜고 목록을 비워 저장하면 해당 종류의 항목을 하나도 사용하지 않습니다.
 
 ### 실제로 필요한 항목
 

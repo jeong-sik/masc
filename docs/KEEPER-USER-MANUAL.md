@@ -62,6 +62,7 @@ non-empty `instructions` is rejected at load by `lib/keeper/keeper_types_profile
 group = "platform"          # optional group name
 activation_mode = "autonomous"
 sandbox_profile = "docker"
+sandbox_image = "base"
 mention_targets = ["reviewer", "리뷰어"]
 board_interests = []
 
@@ -71,6 +72,23 @@ it. When a signature changed, check every call site. Report each finding with
 file:line, how to reproduce it, and what you think causes it.
 """
 ```
+
+### Edit one Keeper in the dashboard
+
+As an admin, open **Keepers → Operator**, choose a Keeper and open **Config**.
+The number beside each TOML tab counts the fields it shows. Preview the combined
+diff from all edited tabs before applying the changes.
+
+| Tab | What it controls |
+|---|---|
+| Runtime & lanes | Pick one runtime or a failover lane. The assignment goes into `[runtime.assignments]` in `runtime.toml`. Manage lane candidates and their order in workspace routing settings. Clear the context size to follow the runtime setting. |
+| Behavior | Set the group, activation mode, instructions, mention names, board interests and skills. This Keeper's discovery topics live in `keeper.board_interests`. See **Settings → Board, Memory & Candle** for shared board and memory settings. |
+| Sandbox & tools | Choose the execution environment and tool access. Docker and microVM require an image name. Specify a microVM backend on servers outside macOS. Remote SSH requires a registered endpoint name. |
+| Voice approval | Enable `keeper.voice_always_allow` to let this Keeper speak without a separate approval. When off, the shared approval policy still applies. Microphone permissions stay unchanged. |
+| Inference stats | Enable `keeper.telemetry_feedback_enabled` to include recent model error rates, latency and token use in the next turn's context. The default window is 24 hours. |
+
+For skills and attached tools, leave **Limit to a list** off to include all
+available items. Turn it on and save an empty list to include none.
 
 ### Which fields you actually need
 

@@ -46,6 +46,15 @@ function fieldReloadNotice(scope: ConfigReloadScope): ReturnType<typeof reloadSc
   }
 }
 
+function unsetLabel(field: ConfigFieldSpec): string {
+  if (!optionalKeeperScalar(field)) return resolveCopy({ ko: '선택 필요', en: 'Select a value' })
+  switch (field.full_key) {
+    case 'keeper.network_mode': return resolveCopy({ ko: '실행 환경 기본값', en: 'Profile default' })
+    case 'keeper.microvm_backend': return resolveCopy({ ko: '미지정 (macOS만 기본값 제공)', en: 'Not set (default on macOS only)' })
+    default: return resolveCopy({ ko: '미지정', en: 'Not set' })
+  }
+}
+
 function renderFieldEditor(
   field: ConfigFieldSpec,
   draft: KeeperFieldDraft | undefined,
@@ -79,12 +88,7 @@ function renderFieldEditor(
           onChange=${(e: SyntheticEvent) => edit((e.currentTarget as HTMLSelectElement).value)}
         >
           ${(optional || value === null) && html`
-            <option value="" disabled=${!optional}>
-              ${!optional ? resolveCopy({ ko: '선택 필요', en: 'Select a value' })
-                : field.full_key === 'keeper.network_mode'
-                  ? resolveCopy({ ko: '실행 환경 기본값', en: 'Profile default' })
-                  : resolveCopy({ ko: '미지정', en: 'Not set' })}
-            </option>
+            <option value="" disabled=${!optional}>${unsetLabel(field)}</option>
           `}
           ${value !== null && !kind.values.includes(value) && html`<option disabled value=${value}>${value}</option>`}
           ${kind.values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
@@ -220,10 +224,14 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, o
                   </div>
                   ${copy.description && html`<${MarkdownContent} class="kp-config-description" text=${copy.description} />`}
                   ${key === 'runtime.assignments.runtime' && html`
-                    <a href=${`#${ROUTE.settings}?section=routing`} target="_blank" rel="noopener">워크스페이스 라우팅 설정 ↗</a>
+                    <a href=${`#${ROUTE.settings}?section=routing`} target="_blank" rel="noopener">
+                      ${resolveCopy({ ko: '워크스페이스 라우팅 설정 ↗', en: 'Workspace routing settings ↗' })}
+                    </a>
                   `}
                   ${key === 'keeper.board_interests' && html`
-                    <a href=${`#${ROUTE.settings}?section=board`} target="_blank" rel="noopener">보드 · 기억 · 캔들 설정 ↗</a>
+                    <a href=${`#${ROUTE.settings}?section=board`} target="_blank" rel="noopener">
+                      ${resolveCopy({ ko: '보드 · 기억 공통 설정 ↗', en: 'Workspace board and memory settings ↗' })}
+                    </a>
                   `}
                   ${sourceNote && html`<div className="kp-config-source">${sourceNote}</div>`}
                   ${reloadNotice && html`

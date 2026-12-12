@@ -8,18 +8,14 @@
 
     The value is what decides whether an answer or a size fact still holds:
     the question side (prompt, answer schemas, output reserve, thinking) and
-    every admitted slot resolved to its key. Two publications that declare
-    the same slots in the same order give equal values: the order is the
-    order the lane walks, so a reorder gives a different value, and so does
-    a slot whose resolved window changes. *)
+    every admitted slot resolved to its key. The order is the order the lane walks. A
+    change of order, execution target or effective window changes the lane.
+    Republishing the same bindings under new display names does not. *)
 
-(** Process-local identity of the materialized CLI binding. A catalog
-    publication reuses it for the same configuration and account. Changing
-    the executable, client protocol or model yields a fresh binding.
-    Backpressure observations never enter the comparison or the printer. *)
-type cli_binding
-
-val cli_binding : Runtime_candidate_backpressure.candidate -> cli_binding
+(** Opaque SHA-256 of the resolved client, command, account location,
+    model, schema channel and applicable execution settings. The digest
+    excludes display labels, credentials and mutable backpressure. *)
+type cli_binding = Agent_core.Checkpoint_objects.digest
 
 (** What a slot calls. *)
 type target =
@@ -58,8 +54,8 @@ type slot_key =
             target and the window come from one materialization. A CLI slot
             reads {!Runtime_instance.resolve_max_context_of_runtime} of the
             runtime table active when {!resolve} runs (binding, then
-            provider, then model, then the capability catalog), which is the
-            binding checked before the lane walk. Config load refuses a [slots] id on
+            provider, then model, then the capability catalog). The walk
+            checks both the binding and the window again. Config load refuses a [slots] id on
             this lane that names no runtime ([Runtime.runtime_slot_references]). *)
   }
 [@@deriving eq, show]

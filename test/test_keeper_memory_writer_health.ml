@@ -9,10 +9,7 @@ module Writers = Masc.Librarian_writers
 module Writer = Masc.Librarian_writer
 module Deps = Masc_test_deps
 
-let cli_binding =
-  Masc.Librarian_memory_lane.cli_binding
-    (Runtime_candidate_backpressure.create_candidate ~binding:Official_client_binding)
-;;
+let cli_binding = Agent_core.Checkpoint_objects.digest_of_bytes "fixture client"
 
 let keeper = "health-keeper"
 

@@ -16,10 +16,7 @@ module Turn_log = Masc.Keeper_turn_log
 module Turn_store = Masc.Keeper_turn_log_store
 module Digest = Agent_core.Checkpoint_objects
 
-let cli_binding =
-  Masc.Librarian_memory_lane.cli_binding
-    (Runtime_candidate_backpressure.create_candidate ~binding:Official_client_binding)
-;;
+let cli_binding = Agent_core.Checkpoint_objects.digest_of_bytes "fixture client"
 
 let turn_log =
   match Turn_log.Log_id.of_string (String.make 32 'a') with

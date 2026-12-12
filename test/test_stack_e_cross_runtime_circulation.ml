@@ -20,10 +20,7 @@ module Render = Masc.Keeper_memory_os_render
 module Lifecycle = Masc.Librarian_lifecycle
 module Transcript_rows = Masc.Keeper_chat_store_transcript_rows
 
-let cli_binding =
-  Masc.Librarian_memory_lane.cli_binding
-    (Runtime_candidate_backpressure.create_candidate ~binding:Official_client_binding)
-;;
+let cli_binding = Agent_core.Checkpoint_objects.digest_of_bytes "fixture client"
 
 let rec rm_rf path =
   if Sys.file_exists path

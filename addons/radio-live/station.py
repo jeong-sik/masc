@@ -6,6 +6,7 @@ import logging
 import os
 from pathlib import Path
 import sys
+import time
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -24,7 +25,8 @@ from selection import Library
 def local_receiver(radio, port):
     """Serve the same clock on this machine without widening the public origin."""
     async def serve(_app):
-        local = application(radio, f"http://127.0.0.1:{port}")
+        origin = "http://127.0.0.1" if port == 80 else f"http://127.0.0.1:{port}"
+        local = application(radio, origin)
         runner = web.AppRunner(local, access_log=None, shutdown_timeout=5)
         await runner.setup()
         try:
@@ -40,12 +42,13 @@ def local_receiver(radio, port):
     return serve
 
 
-def build(args):
+def build(args, *, clock=time.time):
     if args.local_port is not None and (args.local_port == args.port or not 1 <= args.local_port <= 65535):
         raise ValueError("Use a separate local TCP port")
     home = directory(args.home)
     archive = "rehearsal" if args.mode == "rehearsal" else "live"
-    radio = Radio(Plan.load(), directory(home / "exchange"), Library(), Journal(directory(home / "records"), archive))
+    radio = Radio(Plan.load(), directory(home / "exchange"), Library(),
+                  Journal(directory(home / "records"), archive), clock=clock)
     if args.mode != "off":
         radio.engine = Link(radio.journal, radio.plan, radio.folder, radio.library)
     app = application(radio, args.origin)

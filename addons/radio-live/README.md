@@ -129,7 +129,7 @@ origin=http://127.0.0.1:19424
 공개 도메인을 쓰려면 `origin`을 해당 HTTPS 원점으로 바꿉니다. 주소 끝에 슬래시를 붙이지 않습니다. 공개 방송을 이 컴퓨터에서도 직접 들으려면 위의 `station.py` 명령을 아래 한 줄로 바꿉니다.
 
 ```sh
-"$web" -I -B "$release/station.py" --home "$home" --port 19424 --origin https://radio.example.org --local-port 19425 --mode live
+"$web" -I -B "$release/station.py" --home "$home" --port 19424 --origin "$origin" --local-port 19425 --mode live
 ```
 
 - 프록시는 기존 19424 포트에만 연결합니다. 방송국 컴퓨터에서 `http://127.0.0.1:19425/`를 열면 프록시를 거치지 않고 방송 시각과 안내 음성을 받습니다. 두 주소는 진행자, 선곡, 신청함과 녹음을 공유합니다. 송출기를 추가로 실행할 필요가 없습니다.

@@ -9,13 +9,14 @@ import subprocess
 import sys
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from addons.tests.test_live_selection import Harness, HOST, START
 from journal import Journal
-from radio_plan import DAY, SLOT, identity, slot
+from radio_plan import DAY, SLOT, identity
 
 try:
-    from aiohttp import ClientSession
+    from aiohttp import ClientSession, web
     from aiohttp.test_utils import TestClient, TestServer, unused_port
     from listener import application, Radio
 except ModuleNotFoundError as error:
@@ -111,11 +112,12 @@ class LocalReceiverTests(Harness, unittest.IsolatedAsyncioTestCase):
         build = runpy.run_path(str(path))["build"]
         args = SimpleNamespace(home=self.root, mode="live", port=primary,
                                origin="https://radio.example.org", local_port=port)
-        client = TestClient(TestServer(build(args)))
+        client = TestClient(TestServer(build(args, clock=lambda: self.now)))
         self.addAsyncCleanup(client.close)
         return client
 
     async def test_two_addresses_one_request_book_and_separate_origins(self):
+        self.share.rename(self.root / "exchange")
         port = unused_port()
         local = f"http://127.0.0.1:{port}"
         public = "https://radio.example.org"
@@ -130,10 +132,15 @@ class LocalReceiverTests(Harness, unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await desk.get("/", headers=headers)).status, 404)
             self.assertEqual((await desk.get("/", headers={"Forwarded": "for=proxy"})).status, 404)
             self.assertEqual((await client.get("/", headers={"Host": f"127.0.0.1:{port}"})).status, 404)
-            start = slot(station["now"]) + SLOT
+            show = station["shows"][1]
+            start = show["start"]
+            self.assertEqual((start, show["host"], show["booking_status"]), (START + SLOT, HOST, "accepted"))
             form = {"id": identity("local-choice"), "video": self.track.video, "start": start}
             self.assertEqual((await desk.post("/request", json=form, headers={"Origin": public})).status, 403)
             self.assertEqual((await desk.post("/request", json=form, headers={"Origin": local})).status, 200)
+            with closing(Journal(self.root / "records", "live")) as book:
+                self.assertEqual(book.requests(START + SLOT), {self.track.video: 1})
+                self.assertEqual(book.requests(START), {})
             self.assertEqual((await client.post("/request", json=form, headers=headers)).status, 200)
             other = {**form, "id": identity("public-choice")}
             self.assertEqual((await client.post("/request", json=other, headers=headers)).status, 200)
@@ -143,6 +150,19 @@ class LocalReceiverTests(Harness, unittest.IsolatedAsyncioTestCase):
         with socket.socket() as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(("127.0.0.1", port))
+
+    async def test_standard_http_port_uses_the_browser_origin(self):
+        # Keep the real HTTP headers while binding an unprivileged temporary socket.
+        free = unused_port()
+        site = web.TCPSite
+        client = self.receiver(80)
+        with patch.object(web, "TCPSite", lambda runner, host, port: site(runner, host, free if port == 80 else port)):
+            await client.start_server()
+        headers = {"Host": "127.0.0.1", "Origin": "http://127.0.0.1"}
+        async with ClientSession(base_url=f"http://127.0.0.1:{free}", headers=headers) as desk:
+            self.assertEqual((await desk.get("/station")).status, 200)
+            form = {"id": identity("choice"), "video": self.track.video, "start": START}
+            self.assertEqual((await desk.post("/request", json=form)).status, 200)
 
     async def test_busy_local_port_keeps_public_receiver_available(self):
         with socket.socket() as busy:

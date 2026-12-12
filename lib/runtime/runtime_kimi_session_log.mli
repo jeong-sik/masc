@@ -82,6 +82,19 @@ type mark
     open file. Call it before [session/prompt] is sent. *)
 val mark : root -> session_id:string -> (mark, error) result
 
+(** Only the named, non-retryable quota error on a provider 429 establishes
+    that the plan is spent. The host supplies no reset in these fields. *)
+type quota_evidence =
+  | Non_retryable_quota
+  | No_quota_evidence
+
+type turn_failure = private
+  { code : string  (** The host's own code, such as [provider.api_error]. *)
+  ; message : string
+  ; status : int option  (** [error.details.statusCode] when recorded. *)
+  ; quota_evidence : quota_evidence
+  }
+
 (** How the host ended a prompt, from its [turn.ended] record.
 
     Over ACP a prompt the host could not run still answers
@@ -94,13 +107,7 @@ val mark : root -> session_id:string -> (mark, error) result
 type turn_end =
   | Turn_completed
   | Turn_cancelled
-  | Turn_failed of
-      { code : string  (** The host's own code, such as [provider.api_error]. *)
-      ; message : string
-      ; status : int option
-          (** [error.details.statusCode]: the provider's HTTP status, when the
-              host recorded one. *)
-      }
+  | Turn_failed of turn_failure
 
 type prompt_record =
   { compactions : int

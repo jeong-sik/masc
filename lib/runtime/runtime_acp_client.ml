@@ -2655,11 +2655,7 @@ type host_record_count =
 
 type host_record_reading =
   | Host_record_counted of host_record_count
-  | Host_recorded_failure of
-      { code : string
-      ; message : string
-      ; status : int option
-      }
+  | Host_recorded_failure of Runtime_kimi_session_log.turn_failure
 
 type activity_mark =
   { seen : agent_activity
@@ -4800,12 +4796,12 @@ let prompt
       (match Result.bind marked (read_kimi_prompt_until_it_ends ~clock:t.clock) with
        | Ok ({ Runtime_kimi_session_log.turn_end; compactions }, next) ->
          (match turn_end with
-          | Some (Runtime_kimi_session_log.Turn_failed { code; message; status }) ->
+          | Some (Runtime_kimi_session_log.Turn_failed failure) ->
             (* A failed prompt keeps its mark, like one answered with an
                error: the next prompt counts its compactions again. The
                reader starts each prompt with no ending, so this failure is
                not read as the next prompt's. *)
-            Host_recorded_failure { code; message; status }
+            Host_recorded_failure failure
           | Some (Runtime_kimi_session_log.Turn_completed | Runtime_kimi_session_log.Turn_cancelled)
           | None ->
             Hashtbl.replace counted_to session_id next;
@@ -4817,7 +4813,7 @@ let prompt
   in
   match result, host_record with
   | Error err, _ -> Error err
-  | Ok _, Host_recorded_failure { code; message; status } ->
+  | Ok _, Host_recorded_failure { code; message; status; _ } ->
     (* The answer said [end_turn]; the record says the prompt failed. *)
     let refusal =
       Llm_provider.Retry.classify_structured_json

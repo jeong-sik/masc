@@ -373,6 +373,7 @@ let test_orphan_receipts_are_not_replayed () = with_fixture (fun clock fixture -
 
 let test_result_survives_failed_parent_sync () = with_fixture (fun clock fixture ->
   let inject = Atomic.make true in
+  let repairs = Atomic.make 0 in
   let renamed_result = Atomic.make None in
   let after_rename = Atomic.make false in
   let failed_path = Atomic.make None in
@@ -407,7 +408,12 @@ let test_result_survives_failed_parent_sync () = with_fixture (fun clock fixture
            while not !released do Condition.wait release_condition release_mutex done;
            Stdlib.Mutex.unlock release_mutex;
            Error message))
-    else Store.save_action store ~instance_id ~request_id json in
+    else (
+      if receipt.state = Action.Outcome_unknown then ignore (Atomic.fetch_and_add repairs 1 : int);
+      Store.save_action store ~instance_id ~request_id json) in
+  let settled = ref false in
+  Runtime.For_testing.with_action_settled_observer
+    (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> settled := true) @@ fun () ->
   Runtime.For_testing.with_action_writer writer (fun () ->
     (* This finalizer only signals a synchronous OS condition. It must also run
        when the test fails before its reader releases the non-cancellable writer. *)
@@ -426,6 +432,8 @@ let test_result_survives_failed_parent_sync () = with_fixture (fun clock fixture
       Eio.Promise.await_exn reader) in
     check string "first reader after failed publication never sees confirmed" "outcome_unknown"
       (text "state" uncertain);
+    await clock (fun () -> !settled);
+    check int "reader and worker cleanup share a single repair" 1 (Atomic.get repairs);
     check bool "fault happened after the terminal JSON became visible" true (Atomic.get after_rename);
     let visible = match Atomic.get renamed_result with Some json -> json | None -> fail "missing renamed receipt" in
     check string "package confirmation was visible before fsync failed" "confirmed" (text "state" visible);
@@ -446,6 +454,36 @@ let test_result_survives_failed_parent_sync () = with_fixture (fun clock fixture
     ignore (act fixture id request_id (`Int 1) |> unwrap);
     check int "uncertain durable publication never repeats the action" 1 !(fixture.calls);
     detach clock fixture id)))
+
+let test_poll_during_action_output_publication () = with_fixture (fun clock fixture ->
+  let armed = Atomic.make false and publishing = Atomic.make false in
+  let mutex = Stdlib.Mutex.create () and condition = Condition.create () in
+  let released = ref false in
+  let release () = Stdlib.Mutex.protect mutex (fun () ->
+    released := true;
+    Condition.broadcast condition) in
+  let writer ~store ~instance_id ~seq ~sources output =
+    if Atomic.compare_and_set armed true false then
+      Stdlib.Mutex.protect mutex (fun () ->
+        Atomic.set publishing true;
+        while not !released do Condition.wait condition mutex done);
+    Store.append_observation store ~instance_id ~seq ~sources output in
+  Runtime.For_testing.with_observation_writer writer (fun () ->
+    let id = attach clock fixture ~acting:true in
+    let request_id = "poll-during-evidence" in
+    Fun.protect ~finally:release (fun () ->
+      Atomic.set armed true;
+      ignore (act fixture id request_id (`Int 1) |> unwrap);
+      await clock (fun () -> Atomic.get publishing);
+      let receipt = Runtime.retained_action ~config:fixture.config ~instance_id:id ~request_id
+                    |> unwrap |> Option.get in
+      check bool "the worker still owns the unpublished result" true (receipt.state = Action.Running);
+      check string "a status read cannot commit provisional uncertainty" "running"
+        (text "state" (status fixture id request_id)));
+    let final = await_state clock fixture id request_id "confirmed" in
+    check int "the actual answer survived a concurrent poll" 1 (number "calls" (member "result" final));
+    check int "the action ran once" 1 !(fixture.calls);
+    detach clock fixture id))
 
 let test_observation_publication_keeps_sequence_and_action_uncertainty () =
   List.iter (fun (before,unreadable) -> with_fixture (fun clock fixture ->
@@ -703,10 +741,11 @@ let test_confirmed_receipt_requires_result () = with_fixture (fun clock fixture 
   check int "restoring exact receipt bytes does not replay the effect" 1 !(fixture.calls);
   detach clock fixture id)
 
-let test_failed_terminal_and_fallback_keep_hot_uncertainty () = with_fixture (fun clock fixture ->
+let test_failed_terminal_and_fallback_keep_hot_uncertainty ~detach_first () = with_fixture (fun clock fixture ->
   let armed = Atomic.make true in
   let terminal_failures = Atomic.make 0 in
   let fallback_failures = Atomic.make 0 in
+  let repairs = Atomic.make 0 in
   let path_seen = Atomic.make None in
   let writer ~store ~instance_id ~request_id json =
     let receipt = Action.of_json json |> unwrap in
@@ -735,7 +774,9 @@ let test_failed_terminal_and_fallback_keep_hot_uncertainty () = with_fixture (fu
           else Fs_compat.Before_rename in
         if failure.stage <> expected then fail "receipt fault crossed the wrong publication boundary";
         Error (Fs_compat.atomic_replace_failure_to_string failure))
-    else Store.save_action store ~instance_id ~request_id json in
+    else (
+      if receipt.state = Action.Outcome_unknown then ignore (Atomic.fetch_and_add repairs 1 : int);
+      Store.save_action store ~instance_id ~request_id json) in
   Runtime.For_testing.with_action_writer writer (fun () ->
     let id = attach clock fixture ~acting:true in
     let request_id = "terminal-and-fallback-sync-failure" in
@@ -748,6 +789,16 @@ let test_failed_terminal_and_fallback_keep_hot_uncertainty () = with_fixture (fu
     let visible = Fs_compat.load_file path in
     check string "failed finalizer left the visible terminal file" "confirmed"
       (text "state" (Yojson.Safe.from_string visible));
+    if detach_first then (
+      detach clock fixture id;
+      await clock (fun () -> (Runtime.inventory_live ~config:fixture.config).instances = []);
+      let replacement = attach clock fixture ~acting:true in
+      let untouched instance_id request_id =
+        check bool "repair belongs to one instance and request" true
+          (Runtime.retained_action ~config:fixture.config ~instance_id ~request_id = Ok None) in
+      untouched replacement request_id;
+      untouched id "unrelated";
+      detach clock fixture replacement);
     List.iter (fun () ->
       let before = Atomic.get fallback_failures in
       rejects "hot status cannot expose an unconfirmed terminal receipt"
@@ -760,7 +811,12 @@ let test_failed_terminal_and_fallback_keep_hot_uncertainty () = with_fixture (fu
       (act fixture id request_id (`Int 1));
     check int "a duplicate during failed persistence has no effect" 1 !(fixture.calls);
     Atomic.set armed false;
-    let recovered = status fixture id request_id in
+    let recovered, retained = Eio.Fiber.pair
+      (fun () -> status fixture id request_id)
+      (fun () -> Runtime.retained_action ~config:fixture.config ~instance_id:id ~request_id
+        |> unwrap |> Option.get) in
+    check bool "recovery observes the same uncertainty" true (retained.state = Action.Outcome_unknown);
+    check int "concurrent readers share one repair" 1 (Atomic.get repairs);
     check string "repair retains uncertainty instead of upgrading confirmation" "outcome_unknown"
       (text "state" recovered);
     check int "repair keeps the received package result" 1 (number "calls" (member "result" recovered));
@@ -775,7 +831,7 @@ let test_failed_terminal_and_fallback_keep_hot_uncertainty () = with_fixture (fu
     check int "repaired reads and duplicates never rewrite the receipt"
       writes_before (Atomic.get fallback_failures);
     check int "a repaired receipt never replays the external action" 1 !(fixture.calls);
-    detach clock fixture id))
+    if not detach_first then detach clock fixture id))
 
 let test_first_action_requires_durable_directory () = with_fixture (fun clock fixture ->
   let id = attach clock fixture ~acting:true in
@@ -1177,8 +1233,12 @@ let () = run "Lane action workflow" ["canonical request identity",[
   test_case "action creation stays below workspace anchor" `Quick test_action_creates_only_owned_hierarchy;
   test_case "durable directory caches steady-state writes and re-syncs on failure, fresh store, or replacement" `Quick test_durable_directory_caches_steady_state_and_detects_replacement;
   test_case "first action directory must be durable before dispatch and on retry" `Quick test_first_action_requires_durable_directory;
-  test_case "terminal and fallback publication failures keep hot uncertainty without replay" `Quick test_failed_terminal_and_fallback_keep_hot_uncertainty;
+  test_case "terminal and fallback publication failures keep hot uncertainty without replay" `Quick
+    (test_failed_terminal_and_fallback_keep_hot_uncertainty ~detach_first:false);
+  test_case "detaching before repair preserves the original action uncertainty" `Quick
+    (test_failed_terminal_and_fallback_keep_hot_uncertainty ~detach_first:true);
   test_case "cold terminal receipt requires file and parent sync and exact identity" `Quick test_cold_receipt_requires_sync_and_same_file_identity;
+  test_case "polling during evidence publication keeps the running action" `Quick test_poll_during_action_output_publication;
   test_case "observation rename failure preserves sequence and unknown action without replay" `Quick test_observation_publication_keeps_sequence_and_action_uncertainty;
   test_case "binding publication commits the held observation without rewriting it" `Quick test_binding_publication_commits_the_held_observation;
   test_case "a worker ending during the commit's binding write stays failed" `Quick test_worker_ending_during_the_commit_stays_failed;

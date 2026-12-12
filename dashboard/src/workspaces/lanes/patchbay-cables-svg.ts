@@ -16,13 +16,14 @@ import {
   SILENT_JACK_REASON,
   describeCableFlow,
   formatLastActivityKo,
-  WAKE_OPTIONS,
+  cableDelivery,
   type GateEvalContext,
   type PatchbayCable,
   type PatchbayGroup,
   type PatchbaySignalKind,
   type PatchbayUtility,
 } from './patchbay-model'
+import { wakeModeText } from './patchbay-keeper-card'
 import { drawnCableState, type CableDrawContext } from './patchbay-rack-status'
 import type { SignalHop, SignalWave } from './patchbay-signal-flow'
 
@@ -285,10 +286,6 @@ function cableColorTone(
   return 'orange'
 }
 
-function wakeLabel(mode: PatchbayCable['wake']): string {
-  return WAKE_OPTIONS.find((w) => w.mode === mode)?.label ?? mode
-}
-
 export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
   const layout = useMeasuredSockets(props.chassisEl, props.layoutSignature)
   const hasFocus = props.selectedCableId !== null
@@ -453,10 +450,14 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
         const beadDurSec = item.tone === 'ochre' ? 2.4 : 2.0
         const beadDur = `${beadDurSec}s`
         const beadHalfBegin = `-${(beadDurSec / 2).toFixed(2)}s`
-        const tagText = wakeLabel(item.cable.wake)
+        const delivery = cableDelivery(item.cable)
+        const wake = delivery?.kind === 'keeper' ? wakeModeText(item.cable.wake) : null
+        const tagText = delivery?.kind === 'port' ? delivery.label : wake ?? '잘못된 연결'
         const tagW = Math.max(54, tagText.replace(/\s+/g, '').length * 11 + 20)
         const silentReason = flowState === 'silent' ? SILENT_JACK_REASON : null
-        const titleParts = [humanLabel, tagText, stateLabel, silentReason, activityText]
+        // The human label already includes the destination operation.
+        const summary = wake === null ? stateLabel : `${wake}, ${stateLabel}`
+        const titleParts = [humanLabel, wake, stateLabel, silentReason, activityText]
           .filter((s): s is string => s !== null && s.length > 0)
 
         return html`
@@ -569,7 +570,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
               d=${item.pathD}
               role="button"
               tabIndex=${0}
-              aria-label=${`${humanLabel} (${tagText}, ${stateLabel})`}
+              aria-label=${`${humanLabel} (${summary})`}
               aria-pressed=${item.isSelected}
               onMouseEnter=${() => props.onHoverCable(item.cable.id)}
               onMouseLeave=${() => props.onHoverCable(null)}

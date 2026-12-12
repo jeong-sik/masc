@@ -339,7 +339,7 @@ let test_planning_snapshot_and_node_roundtrip () =
       version = 4;
       updated_at = g3.updated_at;
       goals = [ g1; paused_g2; g3 ];
-      pending_events = [];
+      pending_events = []; measurement_revision_bound = None;
     };
   ignore
     (Workspace.add_task config ~title:"GraphQL backlog task" ~priority:2
@@ -6607,7 +6607,7 @@ let test_patchbay_pending_deliveries () =
       exec_ok ~config ~caller ~allow_mutations:false
         {|{ patchbay {
               state { __typename ... on PatchbayStateMalformed { detail } }
-              pendingDeliveries { deliveryId patchId cableId eventId target status detail }
+              pendingDeliveries { deliveryId patchId cableId fromJack toJack plannedAt eventId target status detail }
            } }|}
       |> gql_member "data" |> gql_member "patchbay"
     in
@@ -6627,6 +6627,8 @@ let test_patchbay_pending_deliveries () =
         move = Submitted; goal_ids = []; revision_digest = "private-revision"; actor = None }) in
   let state, rows = E.stage_deliveries ~now:1. ~due_for:(fun _ -> None) E.empty_state
       [E.Trigger_addon_refresh {patch_id = "triage"; cable_id = "notify";
+         endpoints = (Result.get_ok (Patchbay_first_class.parse_out_jack "domain:tasks.out.task_submitted"),
+                      Result.get_ok (Patchbay_first_class.parse_in_jack "addon:ops/probe.in.refresh"));
          run_id = "ops"; installation_id = "probe"; envelope}] in
   let only = function
     | [row] -> row
@@ -6635,6 +6637,11 @@ let test_patchbay_pending_deliveries () =
   let check_row (expected : E.pending_delivery) status =
     let row = read "PatchbayStateLoaded" |> gql_list |> only in
     let text field = gql_string (gql_member field row) in
+    Alcotest.(check (list string)) "selection survives a state read and refresh fan-out"
+      ["domain:tasks.out.task_submitted"; "addon:ops/probe.in.refresh"]
+      (List.map text ["fromJack";"toJack"]);
+    Alcotest.(check bool) "time belongs to the original selection" true
+      (Yojson.Safe.Util.to_number (gql_member "plannedAt" row) = 1.);
     Alcotest.(check (list string)) "delivery and primary cable identify the receiver"
       [string_of_int expected.id; "triage"; "notify"; "submit-1"; "addon:ops/probe.in.refresh"; status]
       (List.map text ["deliveryId"; "patchId"; "cableId"; "eventId"; "target"; "status"]);
@@ -6673,6 +6680,60 @@ let test_patchbay_pending_deliveries () =
   write (E.settle_delivery waiting ~id:instance.id None);
   Alcotest.(check bool) "acknowledged delivery disappears" true
     (read "PatchbayStateLoaded" = `List []);
+  let patch = Patchbay_toml.parse_toml ~id:"ops" {|[patch]
+name = "Publish"
+operator_authority = true
+[[cables]]
+id = "publish"
+from = "domain:tasks.out.task_submitted"
+to = "addon:ops/probe.in.act:send"
+|} |> Result.get_ok in
+  let patches = Filename.concat root "patches" in
+  Fs_compat.mkdir_p patches;
+  write_raw (Filename.concat patches "ops.toml") (Patchbay_toml.to_toml_string patch);
+  let selected,effects = E.step_trigger ~patches:[patch] ~rosters:[]
+      ~eval_gate:(fun _ -> true) ~owner_of_subject:(fun ~subject_key:_ -> None) E.empty_state envelope in
+  let fingerprint = Agent_core_sha256.(digest_string "private grant" |> to_hex) in
+  List.iter (fun (reason,word) ->
+    let addon_executor_for ~run_id:_ ~installation_id:_ ~action_id:_ =
+      if reason = E.Authority_unverified then E.Unverified_action else E.Webhook_action fingerprint in
+    let state, queued = E.stage_deliveries ~addon_executor_for ~now:2. ~due_for:(fun _ -> None) selected effects in
+    let delivery = only queued in
+    write (E.settle_delivery state ~id:delivery.id (Some (E.Addon_act_held reason)));
+    let snapshot =
+      exec_ok ~config ~caller:admin ~allow_mutations:false
+        {|{ patchbay {
+              state { __typename }
+              patches {
+                id name description enabled operatorAuthority toml
+                utilities { id kind } inserts { id }
+                cables { id fromJack toJack fromJackProduced wake whenFilter excludeActor gate }
+              }
+              pendingDeliveries { deliveryId patchId cableId fromJack toJack plannedAt eventId target status detail }
+           } }|}
+      |> gql_member "data" |> gql_member "patchbay" in
+    Alcotest.(check string) "operator loaded the queued request" "PatchbayStateLoaded"
+      (snapshot |> gql_member "state" |> gql_member "__typename" |> gql_string);
+    let row = snapshot |> gql_member "pendingDeliveries" |> gql_list |> only in
+    let saved = snapshot |> gql_member "patches" |> gql_list |> only in
+    let cable = saved |> gql_member "cables" |> gql_list |> only in
+    let value obj key = gql_member key obj |> gql_string in
+    Alcotest.(check (list string)) "a held action opens its saved cable"
+      [value saved "id"; value cable "id"; value cable "fromJack"; value cable "toJack"]
+      (List.map (value row) ["patchId"; "cableId"; "fromJack"; "toJack"]);
+    Alcotest.(check string) "typed action hold" word (gql_member "status" row |> gql_string);
+    Alcotest.(check bool) "safe action guidance" true (Option.is_some (gql_string_opt (gql_member "detail" row)));
+    (* The browser can replay the operator's actual GraphQL response from
+       this isolated workspace. Emit only the checked, public fixture. *)
+    let wire = Yojson.Safe.to_string snapshot in
+    List.iter (fun secret ->
+      Alcotest.(check bool) "no private input or grant in the reading" false
+        (String_util.contains_substring wire secret))
+      [fingerprint; "private-task"; "private-revision"; base_path; "provider-secret"];
+    Printf.printf "Patchbay delivery fixture %s\n%!" wire)
+    [ E.Authority_unverified, "AUTHORITY_UNVERIFIED"; E.Authority_unavailable, "AUTHORITY_UNAVAILABLE";
+      E.Authority_changed, "AUTHORITY_CHANGED"; E.Worker_not_ready, "WORKER_NOT_READY";
+      E.Request_target_conflict, "REQUEST_TARGET_CONFLICT" ];
   List.iter (fun contents ->
     write_raw path contents;
     List.iter (fun caller ->

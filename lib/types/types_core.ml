@@ -171,9 +171,11 @@ let completion_authority_actor = function
   | Human_operator { operator_id } -> operator_id
   | System_llm_agent { agent_run_id } -> agent_run_id
 
-let completion_authority_kind = function
-  | Human_operator _ -> "human_operator"
-  | System_llm_agent _ -> "system_llm_agent"
+let completion_authority_kind authority =
+  let module Kind = Shared_types.Completion_authority_kind in
+  match authority with
+  | Human_operator _ -> Kind.to_string Kind.Human_operator
+  | System_llm_agent _ -> Kind.to_string Kind.System_llm_agent
 
 let completion_authority_has_identity authority =
   not (String.equal (String.trim (completion_authority_actor authority)) "")

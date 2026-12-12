@@ -17,8 +17,12 @@ type group_roster = {
   members : (string * member_status) list;
 }
 
+type cable_endpoints = Patchbay_first_class.out_jack * Patchbay_first_class.in_jack
+(** The two jacks at selection, independent of later edits to either end. *)
+
 type group_inbox_item = {
   item_id : string;
+  endpoints : cable_endpoints option;
   patch_id : string;
   group_id : Patchbay_first_class.slug;
   envelope : Patchbay_signal.trigger_envelope;
@@ -50,6 +54,7 @@ val wake_cables_of_yojson : ctx:string -> Yojson.Safe.t -> (cable_ref * cable_re
 (** The cable list must be nonempty and each patch/cable pair must be distinct. *)
 
 type keeper_wake = {
+  endpoints : cable_endpoints option;
   keeper_name : string;
   wake : Patchbay_first_class.wake_mode;
   envelope : Patchbay_signal.trigger_envelope;
@@ -83,6 +88,7 @@ type dispatched_effect =
       run_id : string;
       installation_id : string;
       envelope : Patchbay_signal.trigger_envelope;
+      endpoints : cable_endpoints;
       cable_id : string;
     }
   | Trigger_addon_act of {
@@ -95,6 +101,7 @@ type dispatched_effect =
       revision_digest : string;
       request_id : string;
       envelope : Patchbay_signal.trigger_envelope;
+      endpoints : cable_endpoints;
       cable_id : string;
     }
   | Trigger_fusion_deliberate of {
@@ -108,12 +115,28 @@ type dispatched_effect =
       subject_key : string;
       revision_digest : string;
       envelope : Patchbay_signal.trigger_envelope;
+      endpoints : cable_endpoints;
       cable_id : string;
     }
 
 type state
 
 type evidence_recipient = Public_input | Unregistered_recipient | Recipient of string
+
+type addon_executor = Package_action of string | Webhook_action of string | Unverified_action
+(** [Package_action] pins the Lane execution revision. [Webhook_action]
+    holds only the private authority digest at selection.
+    [Unverified_action] can reconcile an existing receipt but cannot acquire
+    new authority, even if the installation later has a valid grant. *)
+
+type addon_act_hold =
+  | Authority_unverified
+  | Authority_unavailable
+  | Authority_changed
+  | Worker_not_ready
+  | Request_target_conflict
+      (** The original operation already belongs to a different port or
+          immutable input. Retrying this conflicting plan cannot authorize it. *)
 
 type delivery_target =
   | Keeper of {
@@ -124,12 +147,13 @@ type delivery_target =
   | Addon_observation of { run_id : string; installation_id : string; instance_id : string }
   | Addon_act of {
       authority : act_authority; run_id : string; installation_id : string;
-      action_id : string; request_id : string; revision_digest : string;
+      action_id : string; request_id : string; revision_digest : string; executor : addon_executor;
     }
   | Fusion of { authority : act_authority; preset : Patchbay_first_class.slug; graph : Fusion_seat_graph.t option; revision_digest : string }
 
 type delivery_status =
   | Ready
+  | Addon_act_held of addon_act_hold
   | Receiver_refused of string
   | Awaiting_receipt of string
   | Outcome_unknown of string
@@ -140,6 +164,7 @@ type delivery_status =
 type pending_delivery = private {
   id : int;
   planned_at : float;
+  endpoints : cable_endpoints option;
   primary : cable_ref;
   event : Patchbay_signal.trigger_envelope;
   target : delivery_target;
@@ -152,7 +177,12 @@ type group_idle_check = {
   group : Patchbay_first_class.slug;
 }
 type source_owner = Owner_in_backlog | Owner_at_event of string option
-type source_order = Independent_source | Requested_addon_output | Commits_task of int | Follows_task of int
+type source_order =
+  | Independent_source
+  | Requested_addon_output
+  | Commits_task of int
+  | Commits_turn_task of { revision : int; turn_ref : string }
+  | Follows_task of int
 type pending_source = private {
   sequence : int;
   order : source_order;
@@ -187,6 +217,10 @@ val enqueue_source : ?required_measurements:Patchbay_causes.Measurement.t list -
     close and pending source obligations determine the receipt lifetime. *)
 
 val addon_observation_checkpoint : state -> instance_id:string -> (int * string) option
+val enqueue_addon_observation : state -> instance_id:string -> sequence:int -> observed_at:float ->
+  Patchbay_signal.trigger_envelope -> (state,string) result
+(** Retain the exact native observation coordinates with an independent source. *)
+
 val accept_addon_observation : state -> instance_id:string -> previous:int option -> sequence:int ->
   digest:string -> observed_at:float -> Patchbay_signal.trigger_envelope list -> (state,string) result
 (** Transfer one binding commit and all of its named outputs in the same state write. *)
@@ -196,13 +230,21 @@ val accept_webhook_source : state -> previous:string option -> receipt:string ->
 (** Transfer an immutable receipt into the real source FIFO in the same state
     change as its predecessor checkpoint. An absent checkpoint means this
     workspace has never accepted an authenticated webhook source. *)
+
 val accept_task_input : state -> Patchbay_task_input.committed -> Patchbay_signal.trigger_envelope -> (state, string) result
+(** Checkpoint creations separately so a blocked move can still be accepted
+    after an unrelated creation. Neither stream can overwrite the other's
+    pending acknowledgement or advance the other's routing watermark. *)
+
 val first_source : state -> pending_source option
 val first_ready_source : ?deferred:int list -> state -> pending_source option
 val take_source : ?deferred:int list -> state -> int -> state option
 (** Sources held for routing inputs or signed occurrence authority remain durable.
-    Later Task commits cannot pass the earliest unsettled Task commit. Selection
-    and removal use the same deferred set for this drain pass. *)
+    Creation, moves and decisions keep their order per Task. Moves also
+    keep their order within a turn. A move without a turn reference may
+    belong to any turn by its actor. A dependent source waits for its own
+    revision and earlier unscoped moves that may belong to that turn.
+    Selection and removal use the same deferred set for this drain pass. *)
 
 type goal_replay = New_event | Already_routed | Identity_conflict
 
@@ -213,7 +255,7 @@ val retain_goal_input : state -> event:Patchbay_signal.trigger_envelope -> Patch
 val retain_task_input : state -> event:Patchbay_signal.trigger_envelope -> Patchbay_task_input.evidence -> (state,string) result
 val frozen_inputs_for_event : state -> event_id:string -> Patchbay_frozen_input.t list
 val goal_inputs_for_event : state -> event_id:string -> Patchbay_goal_input.t list
-(** Private custody for the last Goal checkpoint and live Task and Goal references.
+(** Private custody for the last Goal checkpoint and live domain references.
     Never serialize these rows through envelope or wake codecs. *)
 val goal_replay : state -> Patchbay_signal.trigger_envelope -> goal_replay
 val schedule_already_routed : state -> schedule_id:string -> occurrence_id:string -> bool
@@ -222,15 +264,19 @@ val note_schedule_routed : state -> schedule_id:string -> occurrence_id:string -
     occurrence. Save its last routing decision alongside any deliveries. *)
 
 val stage_deliveries :
-  ?goal_event:Patchbay_signal.trigger_envelope -> ?recipient_for:(keeper_wake -> evidence_recipient) -> now:float ->
+  ?goal_event:Patchbay_signal.trigger_envelope -> ?recipient_for:(keeper_wake -> evidence_recipient) ->
+  ?addon_executor_for:(run_id:string -> installation_id:string -> action_id:string -> addon_executor) ->
+  now:float ->
   due_for:(keeper_wake -> float option) ->
   state -> dispatched_effect list -> state * pending_delivery list
-(** Allocate an identity and freeze the recipient and timing of each external
-    delivery. Engine-local effects already belong to the same state write. *)
+(** Allocate an identity and freeze the recipient, executor and timing of each
+    external delivery. An Act without a selection remains unverified. A
+    repeated request ID can only recover the same port and input. *)
 
 (** Live producer custody: retain/enqueue atomically, record staged receiver IDs
     with routing, and release only after their durable ACK and producer ACK. *)
-val retain_terminal_source : state -> now:float -> Patchbay_signal.trigger_envelope -> (state,string) result
+val retain_terminal_source : ?subject_inputs:Patchbay_frozen_input.t list ->
+  state -> now:float -> Patchbay_signal.trigger_envelope -> (state,string) result
 val note_terminal_source_routed : state -> event:Patchbay_signal.trigger_envelope -> deliveries:pending_delivery list -> state
 val terminal_source_deliveries : state -> event_id:string -> pending_delivery list
 val terminal_source_ready : state -> event_id:string -> bool
@@ -262,21 +308,29 @@ val empty_state : state
 
 type join_subject =
   | Referenced_subject of Patchbay_first_class.payload_ref_kind * string
+  | Output_revision of { output_id : string; revision_digest : string }
   | Named_subject of string
   | Event_occurrence of { event_id : string; subject_key : string }
 
 val subject_pointer :
   Patchbay_signal.trigger_envelope -> Patchbay_first_class.payload_ref option
-(** The pointer in the event's [refs] that names its [subject_key]: the Task
-    pointer for a Task or verdict fact, the Goal pointer for a Goal fact, and
-    any pointer with that id otherwise. An add-on act keeps it and its
-    completion carries it, so the completion fills Join slots under the same
-    typed work as the event the act answered. *)
+(** The business pointer identifying [subject_key]. Typed correlation
+    survives Fusion, Join and stall derivations independently of the
+    payload refs that these producers publish to recipients. An action's
+    own output is distinct from the optional subject it answered. *)
+
+val input_matches_subject : Patchbay_signal.trigger_envelope -> Patchbay_frozen_input.t -> bool
+(** An exact typed match to the original business subject and its revision. *)
+
+val input_matches_event : Patchbay_signal.trigger_envelope -> Patchbay_frozen_input.t -> bool
+(** A public reference or the private subject retained for a later action.
+    A subject alone never adds a public reference to an envelope. *)
 
 val join_subject : Patchbay_signal.trigger_envelope -> join_subject
-(** A Task or Goal keeps its own typed identity. Another fact takes the kind
-    of its {!subject_pointer}. A pulse with no business reference can fill
-    slots only while routing that occurrence. *)
+(** Tasks and Goals keep their business identity across revisions. An
+    Add-on output names a port, so only its specific revision and answers
+    carrying that same pointer can fill a round together. A pulse without
+    a reference can fill slots only while routing that occurrence. *)
 
 val active_joins : state -> (string * string * string * string list) list
 (** Patch, utility, subject label and arrived slots for each waiting subject. *)
@@ -304,8 +358,10 @@ val last_sample_hold_digest :
   cable_id:string ->
   subject_key:string ->
   string option
-(** The latest revision dispatched for this subject across all Goal phases,
-    or [None] before its first dispatch. Routing retains each phase separately. *)
+(** The latest envelope revision dispatched for this subject across all Goal
+    phases, or [None] before its first dispatch. An active wake can follow a
+    causal root and still establish the revision for an independent resubmission.
+    Routing retains each Goal phase separately. *)
 
 val wake_target_kind :
   Patchbay_first_class.module_addr -> Patchbay_wake_laws.target_kind
@@ -403,6 +459,8 @@ val state_version : int
 
 val state_to_yojson : state -> Yojson.Safe.t
 val state_of_yojson : Yojson.Safe.t -> (state, string) result
+(** Recorded endpoints must form a valid pair. A group inbox must belong to
+    that group and a direct recipient must match the saved destination. *)
 
 type pending_code_source = {
   source_event_id : string;

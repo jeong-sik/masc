@@ -1,5 +1,6 @@
 module AC = Patchbay_addon_chain
 module AD = Patchbay_addon_driver
+module E = Patchbay_engine
 
 let ( let* ) = Result.bind
 
@@ -18,29 +19,30 @@ let with_request ~config ~masc_dir ~request_id f =
   let* path = AC.receipt_path ~masc_dir ~request_id in
   Workspace_utils.with_file_lock config path (fun () -> with_ledger f)
 
-let lane ?request ?terminal ?prepared ~(config : Workspace.config) () : AD.lane =
-  let call operation body =
-    Lane_addon_runtime.dispatch ~caller:requester
-      ~access:Lane_addon_sources.Operator_configuration ~config ~operation body
-  in
-  { inspect =
-      (fun () ->
-        call Lane_addon_runtime.Inspect (`Assoc [])
-        |> Result.map_error Lane_addon_runtime.error_to_string)
+let before_act_admission : (unit -> unit) Eio.Fiber.key = Eio.Fiber.create_key ()
+
+let ready_instances ~config ~executor (req : AD.request) =
+  Lane_addon_runtime.ready_patchbay_instances ~config ~run_id:req.run_id
+    ~installation_id:req.installation_id ~action_id:req.action_id ~executor
+
+let lane ?selection ~(config : Workspace.config) () : AD.lane =
+  { ready_instances =
+      (fun () -> match selection with
+        | None -> []
+        | Some (req, Lane_addon_runtime.Package_at_revision revision) ->
+            ready_instances ~config ~executor:(Package_at_revision revision) req
+        | Some (req, Host_webhook _) -> ready_instances ~config ~executor:(Host_webhook ()) req)
   ; act =
       (fun body ->
-        let dispatch = match request with
+        let dispatch = match selection with
           | None -> Error (Lane_addon_runtime.Request_rejected "receipt recovery cannot submit an action")
-          | Some (req : AD.request) ->
-              let prepare_host () = match prepared with
-                | Some action -> Ok action
-                | None -> Patchbay_webhook_outbound.prepare ~config ?terminal req
-                  |> Result.map_error (fun error -> Lane_addon_runtime.Policy_rejected
-                      (Patchbay_webhook_outbound.error_to_string error)) in
+          | Some ((req : AD.request), executor) ->
+              Option.iter (fun hook -> hook ()) (Eio.Fiber.get before_act_admission);
               Lane_addon_runtime.dispatch_patchbay_act ~config ~run_id:req.run_id
-                ~installation_id:req.installation_id ~action_id:req.action_id ~prepare_host body in
+                ~installation_id:req.installation_id ~action_id:req.action_id ~executor body in
         match dispatch with
-        | Ok json -> Ok json
+        | Ok (Lane_addon_runtime.Admitted json) -> Ok json
+        | Ok Lane_addon_runtime.Worker_unavailable -> Error AD.Worker_unavailable
         | Error (Lane_addon_runtime.Request_rejected detail)
         | Error (Lane_addon_runtime.Policy_rejected detail) ->
             Error (AD.Act_refused detail)
@@ -82,18 +84,19 @@ let log_closed (receipt : AC.chain_receipt) =
         receipt.patch_id receipt.cable_id receipt.run_id receipt.installation_id
         receipt.action_id receipt.request_id reason
   | AC.Emitted (AC.Action_confirmed _)
-  | AC.Preparing_dispatch | AC.Dispatched_to_worker
+  | AC.Waiting_for_worker | AC.Preparing_dispatch | AC.Dispatched_to_worker
   | AC.Settled_pending_emit _ ->
       ()
 
 type terminal_receiver = {
-  receive : config:Workspace.config -> Patchbay_signal.trigger_envelope -> (bool, string) result;
+  receive : config:Workspace.config -> subject_inputs:Patchbay_frozen_input.t list ->
+    Patchbay_signal.trigger_envelope -> (bool, string) result;
   forget : config:Workspace.config -> event_id:string -> (unit, string) result;
   after_release : config:Workspace.config -> event_id:string -> (unit, string) result;
 }
 
 let terminal_receiver = Atomic.make {
-  receive = (fun ~config:_ _ -> Error "Add-on terminal receiver is not installed");
+  receive = (fun ~config:_ ~subject_inputs:_ _ -> Error "Add-on terminal receiver is not installed");
   forget = (fun ~config:_ ~event_id:_ -> Error "Add-on terminal receiver is not installed");
   after_release = (fun ~config:_ ~event_id:_ -> Error "Add-on terminal receiver is not installed");
 }
@@ -114,19 +117,27 @@ let with_publication ~masc_dir ~request_id f =
   | Ok Held_elsewhere -> Ok None
   | Ok (Claimed result) -> result
 
-(* A failed first transfer has no engine entry yet. Retry only those live
-   requests here; after process exit [recover] finds them in the native ledger. *)
+(* Engine delivery ends when the native ledger owns the action. Until
+   the engine accepts the result, the worker notification can only speed up
+   reconciliation. Recovery rebuilds this index from the durable receipts. *)
+type retry = Scan_receipts | Worker_result of string | Terminal_transfer of string
+
 module Publications = Set.Make (struct
-  type t = string * string
+  type t = string * retry
   let compare = Stdlib.compare
 end)
 
 let transfer_retries = Atomic.make Publications.empty
+let remember key = Atomic_util.update transfer_retries (Publications.add key)
+let release key = Atomic_util.update transfer_retries (Publications.remove key)
+let pending key = Publications.mem key (Atomic.get transfer_retries)
 
 let publish_terminal ~config ~request_id ~acknowledged_event =
   let masc_dir = Workspace.masc_dir config in
-  let key = masc_dir, request_id in
-  if Option.is_none acknowledged_event then Atomic_util.update transfer_retries (Publications.add key);
+  let key = masc_dir, Terminal_transfer request_id in
+  if Option.is_none acknowledged_event then
+    Atomic_util.update transfer_retries (fun retries ->
+      Publications.add key (Publications.remove (masc_dir, Worker_result request_id) retries));
   let receiver = Atomic.get terminal_receiver in
   let* pending = with_publication ~masc_dir ~request_id (fun () ->
     let* current = AC.read_receipt ~masc_dir ~request_id in
@@ -134,7 +145,7 @@ let publish_terminal ~config ~request_id ~acknowledged_event =
     let* emitted, revision_digest = match row.phase with
       | AC.Emitted (AC.Action_confirmed {result_revision_digest}) -> Ok (true, result_revision_digest)
       | AC.Settled_pending_emit (AC.Action_confirmed {result_revision_digest}) -> Ok (false, result_revision_digest)
-      | AC.Preparing_dispatch | AC.Dispatched_to_worker
+      | AC.Waiting_for_worker | AC.Preparing_dispatch | AC.Dispatched_to_worker
       | AC.Settled_pending_emit (AC.Action_aborted _) | AC.Emitted (AC.Action_aborted _) ->
           Error "Add-on terminal does not have a confirmed native result" in
     let* output_ref = AC.make_action_completed_ref ~run_id:row.run_id
@@ -147,7 +158,7 @@ let publish_terminal ~config ~request_id ~acknowledged_event =
     let* pending = if emitted then forget () else
       let* ready = match acknowledged_event with
         | Some _ -> Ok true
-        | None -> receiver.receive ~config event in
+        | None -> receiver.receive ~config ~subject_inputs:row.subject_inputs event in
       if not ready then begin
         Option.iter (fun hook -> hook ()) (Eio.Fiber.get terminal_pending);
         Ok (Some event.event_id)
@@ -157,7 +168,7 @@ let publish_terminal ~config ~request_id ~acknowledged_event =
       let* _ = with_request ~config ~masc_dir ~request_id (fun () ->
         AC.mark_emitted ~masc_dir ~request_id) in
       forget () in
-    Atomic_util.update transfer_retries (Publications.remove key);
+    release key;
     Ok pending) in
   (* A different fiber or process may have completed the last receiver just
      after our snapshot, while its ACK could only see the held claim. Now
@@ -171,19 +182,22 @@ let acknowledge_terminal ~config (event : Patchbay_signal.trigger_envelope) =
   publish_terminal ~config ~request_id ~acknowledged_event:(Some event)
 
 module For_testing = struct
+  let with_before_act_admission hook f = Eio.Fiber.with_binding before_act_admission hook f
   let with_before_terminal_ack hook f = Eio.Fiber.with_binding before_terminal_ack hook f
   let with_pending_terminal hook f = Eio.Fiber.with_binding terminal_pending hook f
 end
 
 let conclude ~config ~request_id (step : (AD.progress option, string) result) =
-  let result =
-    let* progress = step in
-    match progress with
-    | None | Some (AD.Waiting_on_worker _) -> Ok ()
-    | Some (AD.Closed receipt) ->
+  let key = Workspace.masc_dir config, Worker_result request_id in
+  let result = match step with
+    | Error detail -> remember key; Error detail
+    | Ok None -> Ok ()
+    | Ok (Some (AD.Waiting_on_worker _)) -> remember key; Ok ()
+    | Ok (Some (AD.Closed receipt)) ->
+        release key;
         log_closed receipt;
         Ok ()
-    | Some (AD.Owes_completed_signal _) ->
+    | Ok (Some (AD.Owes_completed_signal _)) ->
         publish_terminal ~config ~request_id ~acknowledged_event:None
   in
   match result with
@@ -201,63 +215,73 @@ let guarded ~what f =
       Log.Keeper.warn "patchbay_addon_host: %s raised: %s" what
         (Printexc.to_string exn)
 
-let retry_publications ~config =
-  let masc_dir = Workspace.masc_dir config in
-  Publications.iter (fun (origin, request_id) ->
-    if String.equal origin masc_dir then
-      guarded ~what:("Add-on terminal transfer " ^ request_id) (fun () ->
-        match publish_terminal ~config ~request_id ~acknowledged_event:None with
-        | Ok () -> ()
-        | Error detail -> Log.Keeper.warn "Add-on terminal %s still pending: %s" request_id detail))
-    (Atomic.get transfer_retries)
-
 let advance ~(config : Workspace.config) ~masc_dir ~request_id =
   with_request ~config ~masc_dir ~request_id (fun () ->
-      AD.advance_request ~masc_dir ~lane:(lane ~config ()) ~request_id)
+    let key = masc_dir, Worker_result request_id in
+    let* progress = AD.advance_request ~masc_dir ~lane:(lane ~config ()) ~request_id in
+    match progress with
+    | Some _ -> Ok progress
+    | None when not (pending key) -> Ok None
+    | None ->
+        (* A temporarily missing ledger cannot release a known request.
+           Only explicit non-admission transfers that work back to the engine. *)
+        let* receipt = AC.read_receipt ~masc_dir ~request_id in
+        match receipt with
+        | Some { phase = AC.Waiting_for_worker; _ } -> release key; Ok None
+        | None | Some {phase=AC.Preparing_dispatch | Dispatched_to_worker
+                             | Settled_pending_emit _ | Emitted _;_} ->
+            Error "the pending Add-on receipt is unavailable")
 
-let accept_act ?event ~(config : Workspace.config) (req : AD.request) =
+type act_error = Held of E.addon_act_hold | Refused of string
+
+let prepare_lane ~config ~executor ~terminal (req : AD.request) =
+  let module W = Patchbay_webhook_outbound in
+  match executor with
+  | E.Unverified_action -> Error (Held Authority_unverified)
+  | E.Package_action _ | E.Webhook_action _ ->
+      (match W.prepare ~config ~executor ?terminal req with
+       | Ok prepared -> Ok (lane ~selection:(req, prepared) ~config ())
+       | Error (W.Fusion_evidence _ as error) -> Error (Refused (W.error_to_string error))
+       | Error (W.Binding Identity_unavailable) when ready_instances ~config ~executor:(Host_webhook ()) req = [] ->
+           Error (Held Worker_not_ready)
+       | Error (W.Binding (Authority_changed | Owner_mismatch | Direction_mismatch
+                         | Operator_authority_required | Protocol_mismatch)) -> Error (Held Authority_changed)
+       | Error (W.Binding (Identity_unavailable | Binding_unavailable | Configuration_unavailable
+                         | Credential_unavailable | Invalid_signature)) -> Error (Held Authority_unavailable))
+
+let accept_act ?inputs ?event ~executor ~(config : Workspace.config) (req : AD.request) =
   let masc_dir = Workspace.masc_dir config in
   let request_id = req.request_id in
   let terminal = Option.bind event Patchbay_webhook_outbound.terminal_of_event in
-  let* prepared = match terminal with
-    | None -> Ok None
-    | Some terminal ->
-        let* existing = AC.read_receipt ~masc_dir ~request_id in
-        (match existing with
-        | Some _ -> Ok None
-        | None -> Patchbay_webhook_outbound.preflight ~config ~terminal req
-                 |> Result.map_error Patchbay_webhook_outbound.error_to_string) in
+  (* Once the ledger has custody only reconcile its recorded worker. A
+     changed or missing grant cannot suppress an existing confirmation. *)
+  let* existing = AC.read_receipt ~masc_dir ~request_id |> Result.map_error (fun s -> Refused s) in
+  let* selected = match existing with
+    | Some receipt when not (AD.matches_receipt req receipt) ->
+        Error (Held Request_target_conflict)
+    | Some {phase=AC.Preparing_dispatch | Dispatched_to_worker | Settled_pending_emit _ | Emitted _; _} ->
+        Ok (lane ~config ())
+    | Some {phase=AC.Waiting_for_worker; _} | None -> prepare_lane ~config ~executor ~terminal req in
   match with_request ~config ~masc_dir ~request_id (fun () ->
-          AD.dispatch ~masc_dir ~lane:(lane ~request:req ?terminal ?prepared ~config ()) req) with
-  | Ok (AD.Not_dispatched AD.No_live_instance) -> Error "no live add-on instance"
+          AD.dispatch ?inputs ~masc_dir ~lane:selected req) with
+  | Ok (AD.Not_dispatched AD.No_live_instance) -> Error (Held Worker_not_ready)
+  | Ok (AD.Not_dispatched AD.Request_target_conflict) -> Error (Held Request_target_conflict)
   | Ok (AD.Not_dispatched (AD.Ambiguous_instances ids)) ->
-      Error ("several live add-on instances: " ^ String.concat ", " ids)
+      Error (Refused ("several live add-on instances: " ^ String.concat ", " ids))
   | Ok (AD.Dispatched progress) ->
       conclude ~config ~request_id (Ok (Some progress));
       Ok ()
   | Error detail ->
       (* A worker may already hold the action. Reconcile its durable request
-         on retry; the driver never sends Act again for an existing receipt. *)
+         on retry. An uncertain outcome cannot release the worker selection. *)
       conclude ~config ~request_id (advance ~config ~masc_dir ~request_id);
-      Error detail
-
-let dispatch_act ~(config : Workspace.config) (req : AD.request) =
-  guarded ~what:("addon act dispatch request_id=" ^ req.request_id) (fun () ->
-      match accept_act ~config req with
-      | Ok () -> ()
-      | Error detail -> Log.Keeper.warn "patchbay_addon_host: addon act request_id=%s: %s" req.request_id detail)
+      Error (Refused detail)
 
 let settle ~(config : Workspace.config) ~request_id =
   let masc_dir = Workspace.masc_dir config in
   guarded ~what:("addon act settle request_id=" ^ request_id) (fun () ->
       conclude ~config ~request_id
         (advance ~config ~masc_dir ~request_id))
-
-(* Length-prefixed, so two different lists of parts never give the same bytes. *)
-let digest_of_parts parts =
-  AC.sha256_hex
-    (String.concat ""
-       (List.map (fun part -> Printf.sprintf "%d:%s" (String.length part) part) parts))
 
 (* One commit of one instance is one revision, and one commit of one output is
    one event. An output whose name no jack can hold gives [None]: no cable
@@ -269,22 +293,20 @@ let output_envelope ~parents ~run_id ~installation_id ~instance_id ~seq ~output_
     ; port = Patchbay_first_class.Out_addon_output output_id
     }
   in
-  let sequence = string_of_int seq in
   match Patchbay_first_class.validate_out_jack jack with
   | Error _ -> None
   | Ok () -> (
+      let event_id,revision_digest =
+        Patchbay_addon_input.observation_identity ~instance_id ~sequence:seq ~output_id in
       match
-        AC.make_observation_output_ref ~run_id ~installation_id ~output_id
-          ~revision_digest:(digest_of_parts [ instance_id; sequence ])
+        AC.make_observation_output_ref ~run_id ~installation_id ~output_id ~revision_digest
       with
       | Error _ -> None
       | Ok output_ref ->
           Some
             (Patchbay_producer.envelope
                (Patchbay_producer.Addon_output_committed
-                  { parents; event_id =
-                      "pb-addon-out-"
-                      ^ digest_of_parts [ instance_id; sequence; output_id ]
+                  { parents; event_id
                   ; run_id
                   ; installation_id
                   ; output_id
@@ -356,14 +378,19 @@ let publish_outputs ~(emit : emit) ~run_id ~installation_id ~instance_id ~seq
 let recover ~(config : Workspace.config) =
   let masc_dir = Workspace.masc_dir config in
   guarded ~what:"addon act recovery" (fun () ->
+      remember (masc_dir, Scan_receipts);
       match AC.recover_all ~masc_dir with
       | Error detail ->
           Log.Keeper.warn
             "patchbay_addon_host: addon act receipts not read: %s" detail
       | Ok owed ->
+          release (masc_dir, Scan_receipts);
           List.iter
             (function
               | AC.Unreadable_receipt { file; reason } ->
+                  (match AC.request_of_receipt_file file with
+                   | Ok request_id -> remember (masc_dir, Worker_result request_id)
+                   | Error _ -> ());
                   Log.Keeper.warn
                     "patchbay_addon_host: addon act receipt %s unreadable: %s"
                     file reason
@@ -372,5 +399,20 @@ let recover ~(config : Workspace.config) =
               | AC.Finalize_aborted receipt
               | AC.Reemit_action_completed
                   { receipt; out_jack = _; output_ref = _ } ->
+                  remember (masc_dir, Worker_result receipt.request_id);
                   settle ~config ~request_id:receipt.request_id)
             owed)
+
+let retry_publications ~config =
+  let masc_dir = Workspace.masc_dir config in
+  Publications.iter (fun ((origin, work) as key) ->
+    if String.equal origin masc_dir && pending key then
+      match work with
+      | Scan_receipts -> recover ~config
+      | Worker_result request_id -> settle ~config ~request_id
+      | Terminal_transfer request_id ->
+          guarded ~what:("Add-on terminal transfer " ^ request_id) (fun () ->
+            match publish_terminal ~config ~request_id ~acknowledged_event:None with
+            | Ok () -> ()
+            | Error detail -> Log.Keeper.warn "Add-on terminal %s still pending: %s" request_id detail))
+    (Atomic.get transfer_retries)

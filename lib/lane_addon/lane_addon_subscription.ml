@@ -240,14 +240,10 @@ let producer ?keeper_caller ~access bindings s =
       let* package = field "package" value in
       let* outputs = field "outputs" package in
       let* selection = field s.output_id outputs in
-      let* lanes = match selection with
-        | `Assoc ["all_lanes",`Bool true] -> Ok None
-        | `Assoc ["lanes",value] -> let* lanes = array text value in
-            Ok (Some (List.map (fun lane -> instance ^ "/" ^ lane) lanes))
-        | _ -> Error "invalid named output selection" in
+      let* selection = Types.output_selection_of_json selection in
       let* resources = field "resources" package in
       let* max_bytes = get "max_reply_bytes" integer resources in
-      Ok (instance,sequence,lanes,max_bytes)
+      Ok (instance,sequence,selection,max_bytes)
   | [] -> Error "subscribed installation unavailable"
   | _ -> Error "subscribed installation has multiple owners"
 let notice ~io ?keeper_caller ~access config bindings s =
@@ -459,7 +455,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
     in
     let store=Store.of_config config in
     let* bindings=Store.bindings store in
-    let* instance,latest,lanes,max_bytes=producer ~keeper_caller:effective_caller ~access bindings s in
+    let* instance,latest,selection,max_bytes=producer ~keeper_caller:effective_caller ~access bindings s in
     let* prior=cursor ~io ~verification:Durable config s in
     let after=match prior with Some prior when prior.instance_id=instance -> prior.sequence | _ -> 0 in
     let* request=request () in
@@ -473,13 +469,12 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
       | None when after>=latest -> Error "no unread completed observation"
       | None -> Ok (after+1) in
     let* output=Store.read_observation ~instance_id:instance ~seq:sequence ~max_bytes store in
-    let selected=List.filter (fun (row:Types.row) ->
-      match lanes with None->true|Some lanes->List.mem row.lane_id lanes) output.rows in
+    let selected=Types.select_output ~instance_id:instance selection output in
     let receipt=`Assoc ["subscription",identity_json s;"instance_id",`String instance;"sequence",`Int sequence;
       "output_sha256",`String (Store.digest (Yojson.Safe.to_string (Types.output_to_json output)))] in
     let acknowledged ()=Ok (`Assoc ["acknowledged",`Bool true;"receipt",receipt]) in
     match request with
-    | Reading -> Ok (`Assoc ["receipt",receipt;"output",Types.output_to_json {output with rows=selected};
+    | Reading -> Ok (`Assoc ["receipt",receipt;"output",Types.output_to_json selected;
         "complete",`Bool (List.for_all (fun (c:Types.coverage)->c.complete) output.coverage)])
     | Acknowledging supplied ->
         if not (equal supplied receipt) then Error "receipt no longer identifies the next unread observation"

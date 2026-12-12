@@ -23,6 +23,28 @@ let measurement_content_revision ~goal_id ~criterion_revision ~observed_value ~e
       [goal_id; criterion_revision; observed_value; evidence]) in
   Agent_core_sha256.(digest_string (Yojson.Safe.to_string content) |> to_hex)
 
+(* Evidence the verification store can read: its reference classifier, plus
+   the artifact path check its snapshotter applies (an [artifact:] path that
+   is empty, absolute, or has [.]/[..]/empty segments snapshots as an invalid
+   reference). Both are calls into Workspace_verification_store, not copies.
+   A row is only built after this passes, when a request records it and when
+   the store is read. *)
+let measurement_evidence_reference value =
+  let reference = String.trim value in
+  let refused () =
+    Error
+      ("goal_measurement: evidence must be one of "
+       ^ String.concat ", " Workspace_verification_store.resolvable_reference_forms)
+  in
+  match Workspace_verification_store.classify_evidence_reference reference with
+  | Workspace_verification_store.Artifact_reference path ->
+      if Workspace_verification_store.valid_producer_relative_path path
+      then Ok reference
+      else refused ()
+  | Workspace_verification_store.Note_reference _
+  | Workspace_verification_store.Collaboration_reference _ -> Ok reference
+  | Workspace_verification_store.Unresolvable_reference -> refused ()
+
 let caller_id = function Person id | Keeper id | Service id -> id
 
 (* Who acted, as a row records it. *)
@@ -143,11 +165,11 @@ let cause_details = function
       ; "verification_run_id", `String verification_run_id
       ]
 
-let phase_payload ~(previous : Goal_document.goal) (goal : Goal_document.goal) cause =
+let phase_payload ~previous_phase ~phase ~criterion_revision cause =
   `Assoc
-    ([ "phase", Goal_phase.to_yojson goal.phase
-     ; "previous_phase", Goal_phase.to_yojson previous.phase
-     ; "criterion_revision", `String goal.criterion_revision
+    ([ "phase", Goal_phase.to_yojson phase
+     ; "previous_phase", Goal_phase.to_yojson previous_phase
+     ; "criterion_revision", `String criterion_revision
      ; "actor", actor_to_yojson (actor cause)
      ; "cause", `String (cause_to_string cause)
      ]
@@ -184,16 +206,47 @@ let verdict_fields verdict =
       | Viable { reason } | Needs_revision { reason } -> [ "reason", `String reason ]
       | Deferred | Superseded -> [])
 
+let review_payload ~phase ~request_id ~criterion_revision verdict =
+  `Assoc ([ "phase", Goal_phase.to_yojson phase
+          ; "criterion_revision", `String criterion_revision
+          ; "request_id", `String request_id
+          ; "actor", actor_to_yojson (Criterion_review request_id) ]
+          @ verdict_fields verdict)
+
 let phase_changed ~(previous : Goal_document.goal) (goal : Goal_document.goal) cause =
   if previous.phase = goal.phase then None
-  else Some (Goal_document.Phase, phase_payload ~previous goal cause)
+  else Some (Goal_document.Phase,
+             phase_payload ~previous_phase:previous.phase ~phase:goal.phase
+               ~criterion_revision:goal.criterion_revision cause)
 
 let measurement_work_to_yojson work =
   `Assoc ["keeper", `String work.origin.keeper; "turn", Ids.Turn_ref.to_yojson work.origin.turn;
           "prior_roots", Patchbay_causes.roots_to_yojson work.origin.prior_roots;
           "content_revision", `String work.revision; "changed_content", `Bool work.changed_content]
 
-let encode ~(previous : Goal_document.goal) (goal : Goal_document.goal) = function
+type measurement_commit = {
+  criterion_revision : string;
+  observed_value : string;
+  evidence : string;
+  by : caller;
+  recorded_at : string;
+  work : measurement_work option;
+  previous_bound : int option;
+}
+
+let measured_payload ~measurement_id ~goal_id measurement =
+  `Assoc (["measurement_id", `String measurement_id]
+    @ Option.to_list (Option.map (fun bound -> "previous_measurement_bound", `Int bound)
+        measurement.previous_bound)
+    @ [ "goal_id", `String goal_id
+      ; "criterion_revision", `String measurement.criterion_revision
+      ; "observed_value", `String measurement.observed_value
+      ; "evidence", `String measurement.evidence
+      ; "actor", actor_to_yojson (Caller measurement.by)
+      ; "recorded_at", `String measurement.recorded_at ]
+    @ Option.to_list (Option.map (fun w -> "turn_work", measurement_work_to_yojson w) measurement.work))
+
+let encode ~previous_measurement_bound ~(previous : Goal_document.goal) (goal : Goal_document.goal) = function
   | Phase_changed cause ->
       (match phase_changed ~previous goal cause with
        | Some row -> Ok row
@@ -210,27 +263,12 @@ let encode ~(previous : Goal_document.goal) (goal : Goal_document.goal) = functi
             ; "previous_completion", previous_completion
             ] )
   | Criterion_reviewed { request_id; criterion_revision; verdict } ->
-      Ok
-        ( Goal_document.Criterion_reviewed
-        , `Assoc
-            ([ "phase", Goal_phase.to_yojson goal.phase
-             ; "criterion_revision", `String criterion_revision
-             ; "request_id", `String request_id
-             ; "actor", actor_to_yojson (Criterion_review request_id)
-             ]
-             @ verdict_fields verdict) )
+      Ok (Goal_document.Criterion_reviewed,
+          review_payload ~phase:goal.phase ~request_id ~criterion_revision verdict)
   | Measured { measurement_id; criterion_revision; observed_value; evidence; by; recorded_at; work } ->
-      Ok
-        ( Goal_document.Measured
-        , `Assoc
-            ([ "measurement_id", `String measurement_id
-            ; "goal_id", `String goal.id
-            ; "criterion_revision", `String criterion_revision
-            ; "observed_value", `String observed_value
-            ; "evidence", `String evidence
-            ; "actor", actor_to_yojson (Caller by)
-            ; "recorded_at", `String recorded_at
-            ] @ Option.to_list (Option.map (fun w -> "turn_work", measurement_work_to_yojson w) work)) )
+      let measurement = {criterion_revision; observed_value; evidence; by; recorded_at;
+                         work; previous_bound=Some previous_measurement_bound} in
+      Ok (Goal_document.Measured, measured_payload ~measurement_id ~goal_id:goal.id measurement)
 
 (* A snapshot row: the Goal as committed, who wrote it and the store version
    the write took. *)
@@ -359,6 +397,149 @@ let outcome_field payload =
 
 let is_row_id = Goal_document.is_pending_event_id
 
+(* The ledger and the latest-value projection read exactly what the
+   writer encoded, including the optional turn and predecessor certificate. *)
+let measurement_of_event (event : Goal_document.pending_event) =
+  let open Result.Syntax in
+  let payload = event.payload in
+  let* by = caller_of_payload payload in
+  let* recorded_at = text_field payload "recorded_at" in
+  let* criterion_revision = text_field payload "criterion_revision" in
+  let* observed_value = text_field payload "observed_value" in
+  let* evidence = Result.bind (text_field payload "evidence") measurement_evidence_reference in
+  let* work = measurement_work_of_payload payload in
+  let* previous_bound = match Json_util.assoc_member_opt "previous_measurement_bound" payload with
+    | None -> Ok None
+    | Some (`Int n) when n >= 0 && n < event.store_revision -> Ok (Some n)
+    | Some _ -> Error "invalid previous measurement bound" in
+  let measurement = {criterion_revision; observed_value; evidence; by; recorded_at; work; previous_bound} in
+  let expected = measured_payload ~measurement_id:event.event_id ~goal_id:event.goal_id measurement in
+  if is_text_value event.event_id && is_text_value event.goal_id && Yojson.Safe.equal expected payload
+  then Ok measurement
+  else Error "measured payload differs from its committed identity or fields"
+
+let review_of_payload payload =
+  let open Result.Syntax in
+  let* phase = phase_field payload in
+  let* criterion_revision = text_field payload "criterion_revision" in
+  let* request_id = text_field payload "request_id" in
+  let* outcome = outcome_field payload in
+  let* verdict = match outcome with
+    | Review_viable -> let+ reason = text_field payload "reason" in Viable {reason}
+    | Review_needs_revision -> let+ reason = text_field payload "reason" in Needs_revision {reason}
+    | Review_deferred -> Ok Deferred
+    | Review_superseded -> Ok Superseded in
+  if Yojson.Safe.equal payload (review_payload ~phase ~request_id ~criterion_revision verdict)
+  then Ok (Criterion_reviewed_recorded {phase; criterion_revision; outcome})
+  else Error "criterion review differs from its committed verdict or actor"
+
+let ledger_row_of_event (event : Goal_document.pending_event) =
+  let open Result.Syntax in
+  let* recorded, measurement_work =
+    Result.map_error (fun detail -> Printf.sprintf "Goal event %s: %s" event.event_id detail)
+    @@
+    match event.kind with
+    | Goal_document.Created -> Ok (Created_recorded, None)
+    | Goal_document.Updated -> Ok (Updated_recorded, None)
+    | Goal_document.Edited -> Ok (Edited_recorded, None)
+    | Goal_document.Proof_reopened -> Ok (Proof_reopened_recorded, None)
+    | Goal_document.Measured ->
+        let+ {criterion_revision; observed_value; evidence; work; _} = measurement_of_event event in
+        Measured_recorded {criterion_revision; observed_value; evidence}, work
+    | Goal_document.Phase ->
+        let* phase = phase_field event.payload in
+        let* criterion_revision = text_field event.payload "criterion_revision" in
+        let+ actor_kind, actor_id = actor_field event.payload in
+        Phase_recorded { phase; criterion_revision; actor_kind; actor_id }, None
+    | Goal_document.Criterion_reviewed ->
+        let+ review = review_of_payload event.payload in
+        review, None
+  in
+  Ok { event_id = event.event_id; goal_id = event.goal_id; recorded; measurement_work }
+
+type commit_evidence =
+  | Supporting_row
+  | Other_goal_write
+  | Measurement_write of measurement_commit
+
+let phase_commit payload =
+  let open Result.Syntax in
+  let member key = Option.to_result ~none:("missing Goal phase field " ^ key)
+      (Json_util.assoc_member_opt key payload) in
+  let* previous_phase = Result.bind (member "previous_phase") Goal_phase.of_yojson in
+  let* criterion_revision = text_field payload "criterion_revision" in
+  let* name = text_field payload "cause" in
+  let* phase,cause =
+    if String.equal name criterion_edit_cause then
+      let+ by = caller_of_payload payload in
+      Goal_phase.criterion_changed previous_phase, Criterion_edit {by}
+    else
+      let* action = Option.to_result ~none:"unknown Goal phase cause" (Goal_phase.action_of_string name) in
+      let* transition = Goal_phase.decide_transition ~phase:previous_phase ~action in
+      let* phase = match transition with
+        | Goal_phase.Move_to next -> Ok next
+        | Already _ -> Error "Goal action did not move the phase" in
+      let+ cause = match action with
+        | Request_complete | Drop | Reopen | Pause | Resume | Block | Unblock ->
+            let* action = Option.to_result ~none:"invalid public action" (Goal_phase.Public_action.of_string name) in
+            let+ by = caller_of_payload payload in
+            Public_action {action;by}
+        | Confirm_completion ->
+            let* kind,operator_id = actor_field payload in
+            let* () = if kind = Person_actor then Ok () else Error "confirmation requires a person" in
+            let* request_id = text_field payload "request_id" in
+            let+ verification_run_id = text_field payload "verification_run_id" in
+            Completion_confirmed {operator_id; request_id; verification_run_id}
+        | Record_proof_proven | Record_proof_refuted ->
+            let* verification_run_id = text_field payload "verification_run_id" in
+            let* request_id = text_field payload "request_id" in
+            let* criterion = Result.bind (member "criterion") Goal_document.criterion_of_yojson in
+            let (Goal_document.Criterion {revision;_}) = criterion in
+            let* () = if String.equal revision criterion_revision then Ok ()
+              else Error "proof names another criterion revision" in
+            let* evidence = text_field payload "evidence" in
+            let* recorded_at = text_field payload "recorded_at" in
+            let+ outcome = if action = Record_proof_proven then Ok Proven
+              else let+ reason = text_field payload "reason" in Refuted {reason} in
+            Proof_recorded {verification_run_id; request_id; criterion; evidence; recorded_at; outcome} in
+      phase,cause in
+  if previous_phase <> phase
+     && Yojson.Safe.equal payload (phase_payload ~previous_phase ~phase ~criterion_revision cause)
+  then Ok Other_goal_write
+  else Error "Goal phase receipt disagrees with its transition"
+
+(* Reading a ledger projection only needs a subset of some payloads. Proving
+   that a different writer owned a reserved revision needs its commit data. *)
+let commit_evidence (event : Goal_document.pending_event) =
+  let open Result.Syntax in
+  let invalid () = Error ("invalid Goal commit evidence: " ^ event.event_id) in
+  let payload = event.payload in
+  match event.kind with
+  | Measured ->
+      let+ measurement = measurement_of_event event in
+      Measurement_write measurement
+  | Created | Updated ->
+      let* fields = match payload with
+        | `Assoc fields when List.compare_lengths fields
+              (List.sort_uniq (fun (a,_) (b,_) -> String.compare a b) fields) = 0 -> Ok fields
+        | _ -> invalid () in
+      let* by = caller_of_payload payload in
+      let goal_fields = List.remove_assoc "actor" (List.remove_assoc "store_version" fields) in
+      let* goal = Goal_document.goal_of_yojson (`Assoc goal_fields)
+        |> Result.map_error (fun (rejection : Goal_document.schema_rejection) -> rejection.detail) in
+      (match List.assoc_opt "store_version" fields with
+       | Some (`Int version) when String.equal goal.id event.goal_id
+                                   && version = event.store_revision
+                                   && Yojson.Safe.equal payload (snapshot ~by ~store_version:version goal) ->
+           Ok Other_goal_write
+       | Some _ | None -> invalid ())
+  | Criterion_reviewed ->
+      let+ _ = review_of_payload payload in Other_goal_write
+  | Phase -> phase_commit payload
+  (* An edit is written with its Updated snapshot. A proof archive is
+     written with its Reopen transition. Only those full rows prove a write. *)
+  | Proof_reopened | Edited -> Ok Supporting_row
+
 let ledger_row_of_line line =
   let open Result.Syntax in
   let* json =
@@ -371,39 +552,4 @@ let ledger_row_of_line line =
       (fun (rejection : Goal_document.schema_rejection) -> "not a Goal event: " ^ rejection.detail)
       (Goal_document.pending_event_of_yojson json)
   in
-  let* recorded =
-    Result.map_error (fun detail -> Printf.sprintf "Goal event %s: %s" event.event_id detail)
-    @@
-    match event.kind with
-    | Goal_document.Created -> Ok Created_recorded
-    | Goal_document.Updated -> Ok Updated_recorded
-    | Goal_document.Edited -> Ok Edited_recorded
-    | Goal_document.Proof_reopened -> Ok Proof_reopened_recorded
-    | Goal_document.Measured ->
-        let* criterion_revision = text_field event.payload "criterion_revision" in
-        let* observed_value = text_field event.payload "observed_value" in
-        let* evidence = text_field event.payload "evidence" in
-        Ok (Measured_recorded { criterion_revision; observed_value; evidence })
-    | Goal_document.Phase ->
-        let* phase = phase_field event.payload in
-        let* criterion_revision = text_field event.payload "criterion_revision" in
-        let* actor_kind, actor_id = actor_field event.payload in
-        Ok (Phase_recorded { phase; criterion_revision; actor_kind; actor_id })
-    | Goal_document.Criterion_reviewed ->
-        let* phase = phase_field event.payload in
-        let* criterion_revision = text_field event.payload "criterion_revision" in
-        let* outcome = outcome_field event.payload in
-        Ok (Criterion_reviewed_recorded { phase; criterion_revision; outcome })
-  in
-  let* measurement_work = match event.kind with
-    | Goal_document.Measured ->
-        let* work = measurement_work_of_payload event.payload in
-        (match work with
-         | None -> Ok None
-         | Some _ ->
-             let* measurement_id = text_field event.payload "measurement_id" in
-             let* goal_id = text_field event.payload "goal_id" in
-             if String.equal measurement_id event.event_id && String.equal goal_id event.goal_id
-             then Ok work else Error "measurement identity conflicts with the recorded work")
-    | Created | Updated | Phase | Edited | Proof_reopened | Criterion_reviewed -> Ok None in
-  Ok { event_id = event.event_id; goal_id = event.goal_id; recorded; measurement_work }
+  ledger_row_of_event event

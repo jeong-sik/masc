@@ -10,11 +10,9 @@
 #   group:workers       일꾼 그룹
 # 역할 이름 그대로는 아무도 깨우지 않게 꺼진 채로 나가요.
 #
-# 나중에 더할 케이블:
-# - 진척 없이 도는 고리를 조정자에게 알리는 stalled 케이블.
-#   지금 엔진은 이 패치에서 막힘을 내지 않아요. 판정마다 검증 id 가 새로 생겨요.
-# - Goal 증명이 통과하면 조정자를 깨우는 케이블. Goal 잭은 아직 울리지 않아요.
-#   goal:<id>.out.awaiting_confirmation -> keeper:coordinator.in.inbox
+# 이 예제는 생성과 승인만 듣습니다. 일꾼의 반복 제출을 따로 알리려면
+# 제출을 받는 그룹의 out.stalled를 조정자에게 연결하세요.
+# Goal의 확인 대기도 goal:<id>.out.awaiting_confirmation에서 연결할 수 있습니다.
 
 [patch]
 name = "만들고 검수하기 (조정자와 일꾼)"

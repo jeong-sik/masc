@@ -1,5 +1,5 @@
 ; Standalone alcotest for masc.patchbay_addon.
-; Links only masc.patchbay_addon and masc.patchbay_stage, not the main masc lib.
+; Exercises the Add-on receipt ledger without the main masc lib.
 
 (tests
  (names test_patchbay_addon)
@@ -10,4 +10,5 @@
   fs_compat
   masc.patchbay_causes
   masc.patchbay_stage
+  masc.patchbay
   masc.patchbay_addon))

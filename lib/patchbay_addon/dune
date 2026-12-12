@@ -1,7 +1,7 @@
 ; Patchbay_addon — standalone RFC §2.3 & multi-stage Add-on chain adapter:
 ; exact Lane_addon_runtime Act/Action_status/Inspect JSON wire builders and
-; decoders, colon-free 4-phase crash-safe chain receipt ledger keyed by the
-; engine's request_id and fixed to one worker instance, and canonical
+; decoders, colon-free crash-safe chain receipt ledger keyed by the
+; engine's request_id and fixed to one worker after admission, and canonical
 ; Addon_output_ref constructors.
 ; Patchbay_addon_driver carries one in.act dispatch through that ledger, given
 ; the three Lane add-on runtime calls as closures.
@@ -15,4 +15,4 @@
  (flags
   (:standard -w +4 -w +27 -w +32 -w +33 -w +37 -w +69))
  (modules patchbay_addon_chain patchbay_addon_driver)
- (libraries unix yojson fs_compat masc.agent_core.digest masc.patchbay_stage masc.patchbay_causes))
+ (libraries unix yojson fs_compat masc.agent_core.digest masc.patchbay_stage masc.patchbay_causes masc.patchbay))

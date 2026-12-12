@@ -45,6 +45,7 @@ type state = {
   updated_at : string;
   goals : goal list;
   pending_events : pending_event list;
+  measurement_revision_bound : int option;
 }
 
 type schema_rejection = { field : string; detail : string }
@@ -62,10 +63,12 @@ val is_pending_event_id : string -> bool
 (** Whether a string may stand as a pending event's [event_id] or [goal_id]:
     it is not empty. {!pending_event_of_yojson} reads these ids by it, and a
     reader that keeps them must take back every id it was given. *)
+
 val goal_fields : goal -> (string * Yojson.Safe.t) list
 (** The members of {!goal_to_yojson}, in order. *)
 
 val goal_to_yojson : goal -> Yojson.Safe.t
+val goal_of_yojson : Yojson.Safe.t -> (goal, schema_rejection) result
 
 val state_to_yojson : state -> Yojson.Safe.t
 val state_of_yojson : Yojson.Safe.t -> (state, schema_rejection) result

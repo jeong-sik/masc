@@ -205,4 +205,8 @@ val same_execution_package : package -> package -> bool
     revision cannot tell apart are the same package. Callers retain their
     original owner, configuration and invocation checks; this is not admission. *)
 val output_selection_to_json : output_selection -> Yojson.Safe.t
+val output_selection_of_json : Yojson.Safe.t -> (output_selection,string) result
+val select_output : instance_id:string -> output_selection -> output -> output
+(** Select namespaced rows for a declared port. Coverage describes the whole producer. *)
+
 val output_ports_to_json : output_ports -> Yojson.Safe.t

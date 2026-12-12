@@ -314,7 +314,7 @@ async function startEditing(root: ParentNode): Promise<void> {
 
 describe('server jack grammar in the rack', () => {
   it('accepts each Goal phase on the Goal and workspace stream and refuses other facts and inputs', () => {
-    for (const owner of ['goal:release', 'domain:goals']) {
+    for (const owner of ['goal:release', 'goal:release.out.1 beta', 'domain:goals']) {
       for (const port of ['phase_changed', 'criterion_reviewed', ...GOAL_PHASE_OPTIONS.map((phase) => phase.value)]) {
         const output = `${owner}.out.${port}`
         expect(canConnectJacks(output, 'keeper:reader.in.inbox', [], [], 'has_ref:goal')).toEqual({ ok: true })
@@ -323,6 +323,11 @@ describe('server jack grammar in the rack', () => {
       expect(canConnectJacks(`${owner}.out.task_done`, 'keeper:reader.in.inbox').ok).toBe(false)
       expect(canConnectJacks('domain:tasks.out.task_done', `${owner}.in.inbox`).ok).toBe(false)
     }
+  })
+
+  it('connects dotted Keeper IDs and refuses padded Goal IDs', () => {
+    expect(canConnectJacks('keeper:dev.out.one.out.turn_closed', 'keeper:ops.in.one.in.inbox')).toEqual({ ok: true })
+    expect(canConnectJacks('goal: draft.out.completed', 'keeper:ops.in.inbox').ok).toBe(false)
   })
 
   it('accepts Task transition ports on their domain and refuses removed sources', () => {
@@ -1155,13 +1160,13 @@ describe('PatchbayRack DOM integration', () => {
     // New unsaved cable renders with dashed unsaved marker until saved.
     expect(container.querySelector('[data-testid="patchbay-cable-cable-1"]')?.getAttribute('data-unsaved')).toBe('true')
 
-    // Cable strip opens immediately; switch wake mode to AT_TICK and save.
+    // An Add-on action does not schedule a Keeper wake or exclude an actor.
     await waitFor(() => {
       expect(container.querySelector('[data-testid="patchbay-cable-strip"]')).not.toBeNull()
     })
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-wake-AT_TICK"]') as HTMLButtonElement)
-    })
+    expect(container.querySelector('[data-testid="pb-wake-AT_TICK"]')).toBeNull()
+    expect(container.querySelector('[data-testid="pb-cable-excl"]')).toBeNull()
+    expect(container.querySelector('[data-testid="pb-cable-when-kind"]')).not.toBeNull()
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement)
     })
@@ -1173,7 +1178,6 @@ describe('PatchbayRack DOM integration', () => {
     expect(savedCalls[0]!.toml).toContain('operator_authority = true')
     expect(savedCalls[0]!.toml).toContain('from = "tool:masc_lane_act.out.failed"')
     expect(savedCalls[0]!.toml).toContain('to = "addon:run1/wkbl.in.act:publish_card"')
-    expect(savedCalls[0]!.toml).toContain('wake = "at_tick"')
 
     // Trigger PULSE via Shift+click on group:builders.out.task_submitted -> pulsing classes cascade across cables & sockets.
     const buildersSub = container.querySelector('[data-testid="pb-jack-group:builders.out.task_submitted"]') as HTMLButtonElement
@@ -1627,6 +1631,7 @@ describe('PatchbayRack DOM integration', () => {
     })
     expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(7)
     expect(container.querySelector('[data-testid="pb-mod-group-stem-synths"]')?.textContent).toContain('작곡·신스')
+    expect(container.querySelector('[data-testid="pb-mod-group-studio-leads"]')?.textContent).toContain('제작 책임자')
 
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
@@ -2972,6 +2977,11 @@ describe('PatchbayRack DOM integration', () => {
     await click('[data-testid="pb-template-fusion-workshop"]')
     expect(container.querySelector('[data-testid="pb-mod-util-judge-1"]')?.textContent).toContain('left (review-judge)')
     expect(container.querySelector('[data-testid="pb-mod-util-panel-2"]')?.textContent).toContain('review-two')
+    const fusionHit = '[data-testid="patchbay-cable-task-submitted"] .pb-cable-hit'
+    await click(fusionHit)
+    expect(container.querySelector('.pb-cable--selected .pb-cable-tag')?.textContent).toBe('심의 요청')
+    expect(container.querySelector(fusionHit)?.getAttribute('aria-label')).not.toContain('즉시 깨움')
+    expect(container.querySelector('[data-testid="pb-wake-NOW"]')).toBeNull()
     await click('[data-testid="patchbay-cable-b-first"] .pb-cable-hit')
     expect(container.querySelector('[data-testid="pb-wake-AT_TICK"]')).toBeNull()
     await click('[data-testid="pb-cable-unplug"]')
@@ -3312,6 +3322,7 @@ describe('PatchbayRack DOM integration', () => {
     ...storedWithCable(),
     pendingDeliveries: [{
       deliveryId: '12', patchId: 'review', cableId: 'notify', eventId: 'submit-42',
+      fromJack: null, toJack: null, plannedAt: 1_700_000_000,
       target: 'keeper:reader', status: 'RECEIVER_REFUSED', detail: 'Check access',
     }],
   })
@@ -3390,6 +3401,144 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('.pb-deliveries')).toBeNull()
     expect(cableCount()).toBe(1)
     expect(saveButton().disabled).toBe(false)
+  })
+
+  const pendingGroup = (): PatchbaySnapshot => {
+    const first = blankRackSnapshot()
+    const patch = { ...storedWithCable().patches[0]!, id: 'triage', name: '검토 팀' }
+    const delivery = {
+      ...refusedDelivery().pendingDeliveries![0]!,
+      patchId: patch.id, cableId: 'stored-cable', fromJack: OUT_JACK, toJack: IN_JACK,
+    }
+    return { ...first, patches: [first.patches[0]!, patch], pendingDeliveries: [
+      { ...delivery, status: 'AWAITING_RECEIPT', deliveryId: '13', eventId: 'submit-43', target: 'keeper:sol', detail: null },
+      delivery,
+    ] }
+  }
+
+  async function openDeliveryList() {
+    await act(async () => { fireEvent.click(container.querySelector('.pb-deliveries summary')!) })
+    await waitFor(() => expect(container.querySelector('.pb-deliveries li')).not.toBeNull())
+  }
+
+  const inspectFirst = async () => {
+    if (!container.querySelector('.pb-deliveries[open]')) await openDeliveryList()
+    await act(async () => { fireEvent.click(container.querySelector('.pb-deliveries li button')!) })
+  }
+
+  it('opens the original group cable for its selected recipient and clears the receipt after ACK', async () => {
+    const input = pendingGroup()
+    const next = { current: input }
+    const { send } = await mountListening(input, next)
+    await openDeliveryList()
+    const list = container.querySelector('.pb-deliveries')!
+    expect(list.querySelector('li')?.textContent).toContain('submit-42')
+    await act(async () => { fireEvent.click(within(list as HTMLElement).getByRole('button', { name: /확인 필요/ })) })
+    expect(list.querySelectorAll('li')).toHaveLength(1)
+    await inspectFirst()
+    expect(patchSelect().value).toBe('triage')
+    expect(document.activeElement).toBe(q('patchbay-cable-strip'))
+    expect(q('patchbay-cable-strip')?.textContent).toContain('Check access')
+    expect(q('pb-wake-AT_TICK')).not.toBeNull()
+    expect(leavePage()).toBe(false)
+    next.current = { ...input, pendingDeliveries: [] }
+    await send(patchbayChanged())
+    await waitFor(() => expect(container.querySelector('.pb-delivery-note')).toBeNull())
+    expect(q('patchbay-cable-strip')).not.toBeNull()
+  })
+
+  it('tracks the chosen recipient through sibling ACKs and closes the inspector on a live rewire', async () => {
+    const input = pendingGroup()
+    const next = { current: input }
+    const { send } = await mountListening(input, next)
+    await openDeliveryList()
+    await act(async () => { fireEvent.click(container.querySelector('[aria-label$="전달 #13"]')!) })
+    const note = () => container.querySelector('.pb-delivery-note')?.textContent
+    expect(note()).toContain('keeper:sol')
+    expect(note()).not.toContain('Check access')
+    await waitFor(() => expect(container.querySelector('.pb-deliveries[open]')).toBeNull())
+    next.current = { ...input, pendingDeliveries: input.pendingDeliveries!.filter((row) => row.deliveryId !== '13') }
+    await send(patchbayChanged())
+    await waitFor(() => expect(note()).not.toContain('keeper:sol'))
+    expect(note()).not.toContain('keeper:reader')
+    expect(q('patchbay-cable-strip')).not.toBeNull()
+    next.current = { ...next.current, patches: input.patches.map((patch) => ({ ...patch,
+      cables: patch.cables.map((c) => ({ ...c, toJack: 'keeper:reader.in.inbox' })),
+    })) }
+    await send(patchbayChanged())
+    await waitFor(() => expect(q('patchbay-cable-strip')).toBeNull())
+    expect(q('patchbay-error')).not.toBeNull()
+  })
+
+  it('preserves edits while inspecting another patch and when reselecting a changed wake', async () => {
+    await mountRack(pendingGroup())
+    await connectByDrag()
+    await openDeliveryList()
+    await inspectFirst()
+    expect(q('patchbay-unsaved-ask')).not.toBeNull()
+    await act(async () => { fireEvent.click(q('patchbay-unsaved-cancel')!) })
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(leavePage()).toBe(true)
+    await inspectFirst()
+    await act(async () => { fireEvent.click(q('patchbay-unsaved-discard')!) })
+    expect(patchSelect().value).toBe('triage')
+    await startEditing(container)
+    await inspectFirst()
+    await act(async () => { fireEvent.click(q('pb-wake-AT_TICK')!) })
+    await inspectFirst()
+    expect(q('pb-wake-AT_TICK')?.getAttribute('aria-pressed')).toBe('true')
+    expect(saveButton().disabled).toBe(false)
+    expect(leavePage()).toBe(true)
+  })
+
+  it('does not attach an old receipt to a reused cable ID, a missing patch or an unknown jack pair', async () => {
+    const input = pendingGroup()
+    const row = input.pendingDeliveries![0]!
+    await mountRack({ ...input, pendingDeliveries: [
+      { ...row, fromJack: 'domain:tasks.out.task_created' },
+      { ...row, deliveryId: '15', toJack: 'keeper:reader.in.inbox' },
+      { ...row, deliveryId: '16', patchId: 'removed' },
+      { ...row, deliveryId: '17', fromJack: null, toJack: null },
+    ] })
+    await openDeliveryList()
+    expect(container.querySelectorAll('.pb-deliveries li button')).toHaveLength(0)
+    const originals = Array.from(container.querySelectorAll('.pb-delivery-original .mono'), (node) => node.textContent)
+    expect(originals).toEqual([
+      `domain:tasks.out.task_created → ${IN_JACK}`,
+      `${OUT_JACK} → keeper:reader.in.inbox`,
+      `${OUT_JACK} → ${IN_JACK}`,
+    ])
+  })
+
+  it('keeps edits if a receipt disappears before confirming the move', async () => {
+    const input = pendingGroup()
+    const next = { current: input }
+    const { send } = await mountListening(input, next)
+    await connectByDrag()
+    await openDeliveryList()
+    await inspectFirst()
+    expect(q('patchbay-unsaved-ask')).not.toBeNull()
+    next.current = { ...input, pendingDeliveries: null }
+    await send(patchbayChanged())
+    await waitFor(() => expect(q('patchbay-unsaved-ask')).toBeNull())
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(leavePage()).toBe(true)
+  })
+
+  it('distinguishes an unadmitted worker from holds requiring operator attention', async () => {
+    const input = pendingGroup()
+    const selected = input.pendingDeliveries![0]!
+    const statuses = ['WORKER_NOT_READY', 'AUTHORITY_UNAVAILABLE', 'AUTHORITY_UNVERIFIED',
+      'AUTHORITY_CHANGED', 'REQUEST_TARGET_CONFLICT'] as const
+    await mountRack({ ...input, pendingDeliveries: statuses.map((status, i) => ({
+      ...selected, deliveryId: String(i), status, detail: null,
+    })) })
+    await openDeliveryList()
+    const queue = container.querySelector<HTMLElement>('.pb-deliveries')!
+    expect(queue.querySelector('[data-status="WORKER_NOT_READY"]')).not.toBeNull()
+    await act(async () => { fireEvent.click(within(queue).getByRole('button', { name: /확인 필요/ })) })
+    expect(queue.querySelector('[data-status="WORKER_NOT_READY"]')).toBeNull()
+    for (const status of statuses.slice(1)) expect(queue.querySelector(`[data-status="${status}"]`)).not.toBeNull()
   })
 
   it('retires receiver details after an acknowledgement or loss of visibility', async () => {
@@ -5988,6 +6137,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
               state: { __typename: 'PatchbayStateLoaded', loaded: true },
               pendingDeliveries: [{
                 deliveryId: '342', patchId: 'patch-b', cableId: 'shared-c',
+                fromJack: 'domain:tasks.out.task_submitted', toJack: 'keeper:b-1.in.inbox', plannedAt: 1_700_000_090,
                 eventId: 'submit-42', target: 'keeper:b-1', status: 'RECEIVER_REFUSED', detail: 'Check access',
               }],
               configuredKeeperNames: ['b-1', 'b-2', 'stray'],
@@ -6006,6 +6156,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(calls[0]?.url).toContain('operationName=PatchbayRelayQuery')
     expect(res.value.pendingDeliveries).toEqual([{
       deliveryId: '342', patchId: 'patch-b', cableId: 'shared-c',
+      fromJack: 'domain:tasks.out.task_submitted', toJack: 'keeper:b-1.in.inbox', plannedAt: 1_700_000_090,
       eventId: 'submit-42', target: 'keeper:b-1', status: 'RECEIVER_REFUSED', detail: 'Check access',
     }])
     // The editor draws neither yet; it must still read them to write them back on save.

@@ -70,6 +70,9 @@ let set_task_goal config ~task_id ~goal_id : (unit, set_task_goal_error) result 
            if Masc_domain.task_status_is_terminal task.task_status then
              Error (Task_finished { task_id; status = task.task_status })
            else
+             let open Result.Syntax in
+             let* () = Workspace_patchbay_task_outbox.freeze_links config prepared.backlog ~task_id
+               |> Result.map_error (fun message -> Link_write_failed message) in
              (match Workspace_goal_index.link_goalless_task_to_goal config ~goal_id ~task_id with
               | Ok () -> Ok ()
               | Error (Workspace_goal_index.Already_linked_to_goals existing_goal_ids) ->

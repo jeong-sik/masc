@@ -142,16 +142,6 @@ val on_keeper_idle :
     group are [Member_idle], emits [Group_all_idle] on [group:<id>.out.all_idle].
     Non-fatal on error (logs a warning). *)
 
-val chain_task_transition :
-  (Workspace.config -> Workspace_hooks.task_observation -> unit) ->
-  Workspace.config ->
-  Workspace_hooks.task_observation ->
-  unit
-(** [chain_task_transition prev] observes a committed move, runs [prev], then
-    offers its durable routing obligations. A cable into a
-    group's [route_owner] jack goes to the performer the move's [to_status]
-    names, not to the one the backlog names when the move is observed. *)
-
 val chain_task_created :
   (Workspace.config ->
   created_by:string option ->
@@ -164,7 +154,7 @@ val chain_task_created :
   goal_id:string option ->
   unit
 (** [chain_task_created prev] is the task-creation hook {!install} puts in
-    place of [prev]: it runs [prev], then routes the creation. *)
+    place of [prev]. It runs [prev], then drains the primary Task outbox. *)
 
 val install : unit -> unit
 (** Idempotently chain workspace lifecycle hooks

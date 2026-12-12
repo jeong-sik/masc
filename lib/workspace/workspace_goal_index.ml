@@ -323,6 +323,21 @@ let read_goal_task_links_observed_r config =
         prepared.link_ambiguity
 ;;
 
+let task_goals_authoritative_r config ~task_id =
+  let ( let* ) = Result.bind in
+  let* registry = read_authoritative_link_registry config in
+  match registry with
+  | None -> Ok []
+  | Some registry ->
+      let* ambiguity = registry.link_ambiguity in
+      if ambiguity.has_padded_key then
+        Error "goal_task_links contains padded identifiers; exact Task membership is unavailable"
+      else
+        match Task_id_map.find_opt task_id registry.goals_by_task_id with
+        | None -> Ok []
+        | Some ids -> Ok (List.sort_uniq String.compare ids)
+;;
+
 let task_membership_for_goal_r config ~goal_id =
   let ( let* ) = Result.bind in
   let* registry = read_authoritative_link_registry config in
@@ -594,20 +609,39 @@ let read_goal_task_links_for_mutation config =
     Error (Printf.sprintf "goal_task_links read failed before mutation: %s" msg)
 ;;
 
+(* Both leases are held. A waiting source belongs to the links that
+   preceded the prune, including any other Goals shared by that Task.
+   Commit all affected rows together before removing the registry entry. *)
+let freeze_before_goal_prune config ~goal_id links =
+  let open Result.Syntax in
+  if not (List.mem_assoc goal_id links) then Ok ()
+  else
+    let* backlog = Workspace_backlog.read_backlog_r config in
+    let by_task = lazy (build_task_goal_map ~goal_task_links:links ()) in
+    let lookup ~task_id =
+      match Task_id_map.find_opt task_id (Lazy.force by_task) with
+      | Some ids when List.mem goal_id ids -> Some (List.sort_uniq String.compare ids)
+      | Some _ | None -> None in
+    match Patchbay_task_input.freeze_pending_links backlog.patchbay_task_inputs ~lookup with
+    | None -> Ok ()
+    | Some patchbay_task_inputs ->
+        let+ _ = Workspace_backlog.write_backlog_result config {backlog with patchbay_task_inputs} in ()
+;;
+
 let prune_links_for_goal_result config ~goal_id =
   let goal_id = normalize_link_id goal_id in
   if String.equal goal_id "" then Ok ()
   else
-    with_file_lock config (goal_task_links_lock_path config) (fun () ->
-      match read_goal_task_links_for_mutation config with
-      | Error _ as error -> error
-      | Ok links ->
+    let open Result.Syntax in
+    let locked path f =
+      with_file_lock_r config path f |> Result.map_error masc_error_to_string |> Result.join in
+    locked (Workspace_backlog.backlog_lock_path config) (fun () ->
+      locked (goal_task_links_lock_path config) (fun () ->
+        let* links = read_goal_task_links_for_mutation config in
+        let* () = freeze_before_goal_prune config ~goal_id links in
         let new_links = List.filter (fun (gid, _) -> not (String.equal gid goal_id)) links in
-        write_goal_task_links_result
-          config
-          ~rollback_on_recovery_failure:false
-          ~previous_links:links
-          new_links)
+        write_goal_task_links_result config ~rollback_on_recovery_failure:false
+          ~previous_links:links new_links))
 ;;
 
 let prune_links_for_task_result config ~task_id =

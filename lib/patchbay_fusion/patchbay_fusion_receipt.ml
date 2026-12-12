@@ -248,6 +248,13 @@ let receipt_phase_to_yojson = function
       ; ("evidence_revision_digest", `String evidence_revision_digest)
       ]
 
+let decode_inputs rows =
+  let* inputs = List.fold_left (fun result raw ->
+    let* inputs = result in
+    let* input = Patchbay_frozen_input.of_yojson raw in
+    Ok (input :: inputs)) (Ok []) rows in
+  Patchbay_frozen_input.merge inputs
+
 let receipt_phase_of_yojson json =
   let context = "receipt.phase" in
   let* fields = as_assoc ~context json in
@@ -258,10 +265,8 @@ let receipt_phase_of_yojson json =
       let* json = req_field ~context fields "event" in
       let* event = Patchbay_engine.envelope_of_yojson ~ctx:"queued Fusion input" json in
       let* rows = req_list ~context fields "goal_inputs" in
-      let* inputs = List.fold_left (fun result raw ->
-        let* inputs = result in let* input = Patchbay_frozen_input.of_yojson raw in Ok (input::inputs)) (Ok []) rows in
-      let* inputs = Patchbay_frozen_input.merge inputs in
-      if List.for_all (fun input -> List.exists (Patchbay_frozen_input.matches_ref input) event.refs) inputs
+      let* inputs = decode_inputs rows in
+      if List.for_all (Patchbay_engine.input_matches_event event) inputs
       then Ok (Queued {event;inputs}) else Error "queued Fusion input does not match its references"
   | "dispatched" ->
     let* () = check_allowed_keys ~context ~allowed_keys:[ "state" ] fields in
@@ -303,6 +308,7 @@ type receipt =
   ; input_revision_digest : string
   ; graph : Fusion_seat_graph.t option
   ; source_event : Patchbay_signal.trigger_envelope option
+  ; subject_inputs : Patchbay_frozen_input.t list
   ; phase : receipt_phase
   }
 
@@ -315,6 +321,7 @@ let equal_receipt (a : receipt) (b : receipt) =
   && String.equal a.input_revision_digest b.input_revision_digest
   && a.graph = b.graph
   && Option.equal equal_input a.source_event b.source_event
+  && List.equal Patchbay_frozen_input.equal a.subject_inputs b.subject_inputs
   && equal_receipt_phase a.phase b.phase
 
 let receipt_to_yojson (r : receipt) =
@@ -330,7 +337,10 @@ let receipt_to_yojson (r : receipt) =
     ] @ Option.fold ~none:[] ~some:(fun graph ->
       ["graph", Fusion_seat_graph.to_yojson graph]) r.graph
       @ Option.fold ~none:[] ~some:(fun event ->
-        ["source_event", Patchbay_engine.envelope_to_yojson event]) r.source_event)
+        ["source_event", Patchbay_engine.envelope_to_yojson event]) r.source_event
+      @ (match r.subject_inputs with
+         | [] -> []
+         | inputs -> ["subject_inputs", `List (List.map Patchbay_frozen_input.to_yojson inputs)]))
 
 let receipt_of_yojson json =
   let context = "fusion_receipt" in
@@ -347,6 +357,7 @@ let receipt_of_yojson json =
         ; "input_revision_digest"
         ; "graph"
         ; "source_event"
+        ; "subject_inputs"
         ; "phase"
         ]
       json
@@ -414,6 +425,17 @@ let receipt_of_yojson json =
     | Queued {event;_} when event.subject_key = subject_key && Option.exists (equal_input event) source_event -> Ok ()
     | Queued _ -> Error "queued Fusion envelope disagrees with its receipt"
     | Dispatched | Terminal_pending_emit _ | Emitted _ -> Ok () in
+  let* subject_inputs = match List.assoc_opt "subject_inputs" fields with
+    | None -> Ok []
+    | Some (`List (_ :: _ as raw)) ->
+        (match phase, source_event with
+         | (Dispatched | Terminal_pending_emit _), Some event ->
+             let* inputs = decode_inputs raw in
+             if List.for_all (Patchbay_engine.input_matches_subject event) inputs then Ok inputs
+             else Error "Fusion terminal inputs disagree with the original subject"
+         | (Queued _ | Emitted _), _ | (Dispatched | Terminal_pending_emit _), None ->
+             Error "Fusion subject inputs require a live dispatched source")
+    | Some _ -> Error "expected a nonempty list of Fusion subject inputs" in
   Ok
     ({ request_id
      ; patch_id
@@ -423,6 +445,7 @@ let receipt_of_yojson json =
      ; input_revision_digest
      ; graph
      ; source_event
+     ; subject_inputs
      ; phase
      }
      : receipt)
@@ -548,7 +571,7 @@ let enqueue_for_graph ~graph ~masc_dir ~patch_id ~cable_id ~preset_slug ~subject
         if String.equal expected input_revision_digest then Ok ()
         else Error "the saved Fusion wiring does not match its source revision" in
   let* inputs = Patchbay_frozen_input.merge inputs in
-  let* () = if List.for_all (fun input -> List.exists (Patchbay_frozen_input.matches_ref input) event.refs) inputs
+  let* () = if List.for_all (Patchbay_engine.input_matches_event event) inputs
     then Ok () else Error "Fusion input does not match the offered references" in
   let* request_id = make_request_id ~patch_id ~cable_id ~preset_slug ~subject_key ~input_revision_digest in
   with_run_claim ~masc_dir ~request_id (fun () ->
@@ -571,7 +594,7 @@ let enqueue_for_graph ~graph ~masc_dir ~patch_id ~cable_id ~preset_slug ~subject
     | Some _ -> Error ("Fusion request identity is occupied: " ^ request_id)
     | None ->
         let r = {request_id; patch_id; cable_id; preset_slug; subject_key; input_revision_digest; graph;
-                 source_event=Some event; phase=Queued {event;inputs}} in
+                 source_event=Some event; subject_inputs=[]; phase=Queued {event;inputs}} in
         let* () = write_receipt_atomic ~masc_dir r in Ok r)
 
 let enqueue = enqueue_for_graph ~graph:None
@@ -605,6 +628,7 @@ let acquire_dispatch
       ; input_revision_digest
       ; graph = None
       ; source_event = None
+      ; subject_inputs = []
       ; phase = Dispatched
       }
     in
@@ -626,8 +650,9 @@ let acquire_dispatch
            request_id)
     else
       (match existing.phase with
-       | Queued _ ->
-           let receipt = {existing with phase = Dispatched} in
+       | Queued {event; inputs} ->
+           let subject_inputs = List.filter (Patchbay_engine.input_matches_subject event) inputs in
+           let receipt = {existing with subject_inputs; phase = Dispatched} in
            let* () = write_receipt_atomic ~masc_dir receipt in
            Ok (Admit_new_dispatch receipt)
        | Emitted _ -> Ok (Skip_already_emitted existing)
@@ -722,7 +747,7 @@ let mark_emitted ~masc_dir ~request_id =
            ~expected_digest:evidence_revision_digest
        in
        let (updated : receipt) =
-         { existing with phase = Emitted { port; evidence_revision_digest } }
+         { existing with subject_inputs = []; phase = Emitted { port; evidence_revision_digest } }
        in
        let* () = write_receipt_atomic ~masc_dir updated in
        Ok updated

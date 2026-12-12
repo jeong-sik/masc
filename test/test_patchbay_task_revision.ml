@@ -5,11 +5,9 @@
     not fire. The digest held only the two statuses and the notes, so both
     submissions left the same Sample & Hold value.
 
-    The first two tests drive the real transition path into an installed
-    patchbay runtime. A [wake = "carry"] cable leaves one receipt per delivery
-    and none when Sample & Hold holds the event back, so the receipt count
-    says which transitions passed. The last one reads the details themselves,
-    which the task log and the audit log write too. *)
+    Drive the real transition path into an installed patchbay runtime.
+    Count durable schedule requests for active wakes and carry receipts for
+    passive delivery. The last test reads the details the Task log records. *)
 
 module Patchbay_runtime = Masc.Patchbay_runtime
 module Workspace = Masc.Workspace
@@ -227,6 +225,54 @@ let test_resubmission_digest_follows_result_evidence_and_notes () =
     "every delivered submission carries its own revision digest" 4
     (List.length (List.sort_uniq String.compare digests))
 
+(* The first committed revision creates a causal root. A resubmission
+   outside a Keeper turn has no incoming roots. The schedules and escalation
+   receipts are both read from disk after each Task transition. *)
+let test_active_revision_after_rejection wake () =
+  with_installed_runtime @@ fun ~config_root ~config ->
+  write_raw (Filename.concat (Filename.concat config_root "patches") "review.toml")
+    (Printf.sprintf {|
+[patch]
+name = "Review"
+enabled = true
+[[cables]]
+id = "review"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:reviewer.in.inbox"
+wake = %S
+[[cables]]
+id = "escalate"
+from = "keeper:reviewer.out.stalled"
+to = "keeper:lead.in.inbox"
+wake = "carry"
+|} (Patchbay_first_class.wake_mode_to_string wake));
+  let task_id = add_task config in
+  check_ok "claim" (transition config ~agent_name:producer ~task_id ~action:D.Claim ());
+  check_ok "start" (transition config ~agent_name:producer ~task_id ~action:D.Start ());
+  let submit result wakes notices =
+    let handoff_context = submission ~result ~evidence_refs:[first_run]
+        ~updated_at:"2026-12-09T01:00:00Z" in
+    check_ok "submit"
+      (transition config ~agent_name:producer ~task_id ~action:D.Submit_for_verification
+         ~handoff_context ());
+    let requests = match Schedule_store.read_state_result config with
+      | Ok state -> state.schedules
+      | Error error -> Alcotest.fail (Schedule_store.read_error_to_string error) in
+    Alcotest.(check (pair int int)) "reviewer requests and lead receipts"
+      (wakes, notices)
+      (List.length requests, List.length (receipts ~config_root ~keeper_name:"lead"))
+  in
+  let resubmit result wakes notices =
+    reject config ~task_id;
+    submit result wakes notices
+  in
+  submit "A" 1 0;
+  resubmit "A" 1 1;
+  resubmit "A" 1 1;
+  resubmit "B" 2 1;
+  resubmit "A" 3 1;
+  resubmit "A" 3 2
+
 let test_claim_digest_follows_who_claimed () =
   with_installed_runtime @@ fun ~config_root ~config ->
   let task_id = add_task config in
@@ -317,6 +363,10 @@ let () =
           Alcotest.test_case
             "a resubmission is new when its result, evidence or notes change"
             `Quick test_resubmission_digest_follows_result_evidence_and_notes;
+          Alcotest.test_case "now holds the first identical resubmission" `Quick
+            (test_active_revision_after_rejection Patchbay_first_class.Wake_now);
+          Alcotest.test_case "at_tick holds the first identical resubmission" `Quick
+            (test_active_revision_after_rejection Patchbay_first_class.Wake_at_tick);
           Alcotest.test_case "a claim is new when another Keeper claims" `Quick
             test_claim_digest_follows_who_claimed;
           Alcotest.test_case "the details name the handoff by its digest"

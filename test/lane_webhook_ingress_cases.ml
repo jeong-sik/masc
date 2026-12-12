@@ -401,7 +401,7 @@ sources=[]
          let admitted = Patchbay_engine.admitted_causes ~keeper_name:"active-target" ~active:true receipt in
          let expected : Patchbay_signal.causal_root =
            {root_event_id=event_id;revision_digest=Patchbay_signal.envelope_revision_digest event;
-            visits=[{patch_id="inbound";cable_id="active";recipient="active-target"}]} in
+            visits=[{patch_id="inbound";cable_id="active";recipient=Keeper_visit "active-target"}]} in
          check bool "scheduled admission visits only its actual primary and recipient" true (admitted=[expected])
      | _ -> fail "the configured active Keeper did not receive exactly the original scheduled event");
     check int "one actual Keeper receipt after two recoveries" 1 (count target);

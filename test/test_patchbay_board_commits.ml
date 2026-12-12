@@ -8,7 +8,7 @@ let check = Alcotest.(check bool)
 let turn = Ids.Turn_ref.make ~trace_id:"patchbay-board-worker" ~absolute_turn:7
 let prior_root : Patchbay_task_input.causal_root =
   {root_event_id="admitted-occurrence"; revision_digest="incoming-v1";
-   visits=[{patch_id="patch"; cable_id="wake"; recipient="worker"}]}
+   visits=[{patch_id="patch"; cable_id="wake"; recipient=Keeper_visit "worker"}]}
 
 let stamp ~author ~content =
   let json = `List (List.map (fun s -> `String s) content) in
@@ -151,6 +151,7 @@ let competing_writer_child cut base =
   run_eio (fun () ->
     let s = store base in
     let parent = post s "parent" in
+    let competing_commit, committed = Eio.Promise.create () in
     Dispatch.set_work_capture stamp;
     Dispatch.set_work_resolution_observer (fun w -> function
       | Work.Awaiting_confirmation ->
@@ -162,7 +163,8 @@ let competing_writer_child cut base =
           let other = require (comment (store base) parent "independent reply") in
           if cut = `Blocked then Unix.mkdir (rejection_path s) 0o700;
           Yojson.Safe.to_file (Filename.concat base "other.json")
-            (`String (Board.Comment_id.to_string other.id))
+            (`String (Board.Comment_id.to_string other.id));
+          Eio.Promise.resolve committed ()
       | Work.Rejected when w = get_ref base -> Unix._exit 26
       | Work.Rejected | Work.Confirmed -> failwith "unexpected Board resolution");
     let confirm () =
@@ -177,7 +179,12 @@ let competing_writer_child cut base =
         if Fs_compat.Owned_private_jsonl_for_testing.path_mutex_available path
         then (Eio.Fiber.yield (); signal_wait ())
         else print_endline "W" in
-      Eio.Fiber.both confirm signal_wait)
+      Eio.Fiber.both confirm (fun () ->
+        (* The rejection is impossible before the competing commit. Repeated
+           path probes during setup keep the Eio run queue busy while the
+           filesystem worker is returning the earlier transactions. *)
+        Eio.Promise.await competing_commit;
+        signal_wait ()))
 
 let wait_for_writer read =
   (* The pipe controls the cut. Bound only a deadlock in the test. *)
@@ -293,12 +300,12 @@ let verify_pending mode code () =
     let module Task = Patchbay_task_input in
     let task_id = "unrelated-task" and event_id = "unrelated-claim" in
     let work = Task.Claimed and actor = Some "another-keeper" in
-    let action = Task.action work in
+    let action = Option.get (Task.action work) in
     let details = `Assoc ["from_status", `String "todo"; "to_status", `String "claimed"] in
     let revision_digest = Task.Revision.task_transition_revision_digest ~task_id
         ~action_tag:(Task.Action.to_string action) ~details in
     let _, row = Task.record ~sequence:1 {event_id; task_id; observed_at=3.; work; actor; owner=actor;
-        goal_ids=[]; revision_digest; canonical_details=Some (Yojson.Safe.to_string details);
+        goal_ids=Known []; revision_digest; canonical_details=Some (Yojson.Safe.to_string details);
         causes=[]; turn_ref=None} Task.empty in
     let claim = Patchbay_producer.envelope (Task_moved {event_id;task_id;actor;goal_ids=[];
         revision_digest;move=Patchbay_producer.task_move_of_action action}) in

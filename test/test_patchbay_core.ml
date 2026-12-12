@@ -595,11 +595,11 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
   Alcotest.(check bool)
     "Out_all rejects Patch_stalled" false
     (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_all
-       Patchbay_signal.Patch_stalled);
+       (Patchbay_signal.Patch_stalled None));
   Alcotest.(check bool)
     "Out_stalled matches Patch_stalled" true
     (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_stalled
-       Patchbay_signal.Patch_stalled);
+       (Patchbay_signal.Patch_stalled None));
   Alcotest.(check bool)
     "Out_all matches non-stall fact" true
     (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_all f_ok);
@@ -1650,6 +1650,24 @@ exclude_actor = true
         restored
     | Error msg -> Alcotest.failf "inbox state_of_yojson failed: %s" msg
   in
+  let rec replace_receiver name (json : Yojson.Safe.t) =
+    match json with
+    | `Assoc fields -> `Assoc (List.map (fun (key, value) ->
+        key, if String.equal key "to_jack" then `String name else replace_receiver name value) fields)
+    | `List rows -> `List (List.map (replace_receiver name) rows)
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> json
+  in
+  let refuses label target json =
+    Alcotest.(check bool) label true
+      (Result.is_error (Patchbay_engine.state_of_yojson (replace_receiver target json))) in
+  refuses "the original input must address this queue"
+    "group:others.in.dispatch_one" st3_json;
+  let staged, _ = Patchbay_engine.stage_deliveries ~now:1. ~due_for:(fun _ -> Some 1.) st1 fx1 in
+  let wire = Patchbay_engine.state_to_yojson staged in
+  Alcotest.(check bool) "a selected group member survives restoration" true
+    (Result.is_ok (Patchbay_engine.state_of_yojson wire));
+  refuses "another direct recipient cannot claim a group's receipt" "keeper:other.in.inbox" wire;
+  refuses "an Add-on jack cannot describe a Keeper delivery" "addon:ops/notify.in.refresh" wire;
   (* Excluded author r1 turning idle must NOT steal own review *)
   let st3b, drained_author =
     Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
@@ -1664,7 +1682,11 @@ exclude_actor = true
   (match drained_r3 with
   | Some
       (Patchbay_engine.Wake_keeper
-        { keeper_name = "r3"; cable_id = "submit-to-review"; envelope; _ }) ->
+        { keeper_name = "r3"; cable_id = "submit-to-review"; envelope; endpoints; _ }) ->
+      Alcotest.(check (option (pair string string))) "the saved group cable is independent of its chosen Keeper"
+        (Some ("group:builders.out.task_submitted", "group:reviewers.in.dispatch_one"))
+        (Option.map (fun (source,target) ->
+           Patchbay_first_class.out_jack_to_string source, Patchbay_first_class.in_jack_to_string target) endpoints);
       Alcotest.(check string) "stole task-3" "task-3" envelope.subject_key
   | _ -> Alcotest.fail "expected Wake_keeper for r3");
   Alcotest.(check int)
@@ -1909,7 +1931,7 @@ exclude_actor = false
     List.exists
       (function
         | Patchbay_engine.Emit_derived_trigger
-            { fact = Patchbay_signal.Patch_stalled; _ } ->
+            { fact = Patchbay_signal.Patch_stalled _; _ } ->
             true
         | _ -> false)
       fx2
@@ -1947,7 +1969,7 @@ let admitted_wake keeper effects =
 
 let feedback_stalls effects =
   List.filter_map (function
-    | Patchbay_engine.Emit_derived_trigger { fact = Patchbay_signal.Patch_stalled; source; _ } ->
+    | Patchbay_engine.Emit_derived_trigger { fact = Patchbay_signal.Patch_stalled _; source; _ } ->
         Some (Patchbay_first_class.module_addr_to_string source)
     | _ -> None) effects
 
@@ -1988,6 +2010,69 @@ to = "keeper:a.in.inbox"
   ignore (admitted_wake "b" forwarded);
   Alcotest.(check (list string)) "a new committed revision crosses the same cable"
     [] (feedback_stalls forwarded)
+
+(* A report may use a real asynchronous receiver. Its answer is new
+   evidence but cannot announce the very same stall back to that receiver. *)
+let test_stall_feedback_through_fusion () =
+  let module E = Patchbay_engine in
+  let module S = Patchbay_signal in
+  let patch = must_parse_patch ~id:"feedback" {|[patch]
+name="Degraded result and its stall report"
+operator_authority=true
+[[cables]]
+id="return"
+from="fusion:review.out.degraded"
+to="keeper:worker.in.inbox"
+wake="now"
+exclude_actor=false
+[[cables]]
+id="report"
+from="keeper:worker.out.stalled"
+to="fusion:review.in.deliberate"
+[[cables]]
+id="watch"
+from="keeper:worker.out.stalled"
+to="keeper:monitor.in.inbox"
+wake="carry"
+|} in
+  let step = E.step_trigger ~patches:[patch] ~rosters:[] ~eval_gate:(fun _ -> true)
+    ~owner_of_subject:(fun ~subject_key:_ -> None) in
+  let degraded id parents =
+    let event_id = "terminal-" ^ id in
+    let revision_digest = "evidence-" ^ id in
+    Patchbay_producer.envelope (Fusion_finished {
+      event_id; preset=must_id "review"; result=Fusion_degraded;
+      output_ref={kind=Fusion_run_ref;id;revision_digest};
+      subject_key="run/webhook:received";
+      subject_ref=Some {kind=Addon_output_ref;id="run/webhook:received";revision_digest="receipt-a"};
+      causes=S.derived_output_causes ~parents ~event_id ~revision_digest }) in
+  let st, initial = step E.empty_state (degraded "initial" []) in
+  let parents = admitted_wake "worker" initial in
+  let st, held = step st (degraded "after-close" parents) in
+  Alcotest.(check (list string)) "the monitor receives one report" ["monitor"] (woke_keepers held);
+  let report = match List.filter_map (function
+    | E.Trigger_fusion_deliberate {envelope;_} -> Some envelope
+    | _ -> None) held with
+    | [event] -> event
+    | _ -> Alcotest.fail "the report must reach its Fusion receiver once" in
+  let read = function Ok v -> v | Error reason -> Alcotest.fail reason in
+  let st = E.state_of_yojson (E.state_to_yojson st) |> read in
+  let report = E.envelope_of_yojson ~ctx:"report" (E.envelope_to_yojson report) |> read in
+  Alcotest.(check bool) "the saved stall retains its private subject separately from the result" true
+    (E.subject_pointer report = Some {kind=Addon_output_ref;id="run/webhook:received";revision_digest="receipt-a"}
+     && List.length report.refs = 1);
+  let predecessors = report.causes in
+  let reply = degraded "answer-to-report" predecessors in
+  let st, stopped = step st reply in
+  Alcotest.(check int) "a new receipt cannot reopen the same report" 0 (List.length stopped);
+  let changed = Patchbay_producer.envelope (Task_moved {
+      event_id="new-task";task_id="task-b";move=Submitted;goal_ids=[];
+      revision_digest="new-revision"; actor=Some "worker"}) in
+  let st, independent = step st (degraded "productive" (reply.causes @ E.roots_of_event changed)) in
+  let parents = admitted_wake "worker" independent in
+  let _, held_again = step st (degraded "another-close" parents) in
+  Alcotest.(check (list string)) "a different input is allowed its own stall" ["keeper:worker"]
+    (feedback_stalls held_again)
 
 let test_code_publications_reserve_each_real_recipient () =
   let module E = Patchbay_engine in
@@ -2134,7 +2219,8 @@ exclude_actor = false
   let persisted = reconcile ~rosters:survivors ~unreadable_members:[] persisted persisted in
   let stall = Option.get (first_source persisted) in
   Alcotest.(check bool) "durable stall belongs to the actual group" true
-    (stall.envelope.fact = Patchbay_signal.Patch_stalled && stall.envelope.source = Patchbay_first_class.Mod_group gid);
+    (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_stalled stall.envelope.fact
+     && stall.envelope.source = Patchbay_first_class.Mod_group gid);
   let after = Option.get (take_source persisted stall.sequence) in
   let idle = Option.get (first_source after) in
   Alcotest.(check bool) "retiring the last pending input releases all_idle with its roots" true
@@ -2255,6 +2341,11 @@ slots=["submitted","tested"]
         output_ref = { Patchbay_first_class.kind = Patchbay_first_class.Addon_output_ref;
                        id = "run1/tester:act:test"; revision_digest = "out-1" };
         subject_ref; parents = Patchbay_engine.roots_of_event submitted }) in
+  let collision = "run1/tester:act:test" in
+  let goal = Some {Patchbay_first_class.kind = Goal_ref; id=collision; revision_digest="criterion"} in
+  let answer = { (completed goal) with subject_key=collision } in
+  Alcotest.(check bool) "the original Goal can have the same ID as the new action output" true
+    (Patchbay_engine.subject_pointer answer = goal);
   let state, effects = step Patchbay_engine.empty_state submitted in
   Alcotest.(check (list string)) "the submission alone waits" [] (woke_keepers effects);
   let _, unkeyed = step state (completed None) in
@@ -2264,6 +2355,76 @@ slots=["submitted","tested"]
   Alcotest.(check (list string)) "the completion under the same Task releases the Join once"
     ["reviewer"] (woke_keepers effects)
 ;;
+
+let test_two_outputs_in_flight_on_one_port () =
+  let module E = Patchbay_engine in
+  let module P = Patchbay_producer in
+  let module FC = Patchbay_first_class in
+  let patch = must_parse_patch ~id:"hook-pairs" {|[patch]
+name="Join each receipt with its answer"
+[[utilities]]
+id="relay"
+kind="join"
+slots=["answer"]
+[[utilities]]
+id="pair"
+kind="join"
+slots=["input","result"]
+[[cables]]
+id="open"
+from="addon:run/webhook.out.received"
+to="utility:pair.in.slot:input"
+[[cables]]
+id="reviewed"
+from="fusion:review.out.degraded"
+to="utility:relay.in.slot:answer"
+[[cables]]
+id="relayed"
+from="utility:relay.out.fire"
+to="utility:pair.in.slot:result"
+[[cables]]
+id="sent"
+from="addon:run/notify.out.action_completed:send"
+to="utility:pair.in.slot:result"
+[[cables]]
+id="read"
+from="utility:pair.out.fire"
+to="keeper:reader.in.inbox"
+wake="now"
+|} in
+  let port = "run/webhook:received" in
+  let input token = P.envelope (Addon_output_committed {
+    event_id = "receipt-" ^ token; run_id="run"; installation_id="webhook";
+    parents=None; output_id="received";
+    output_ref={FC.kind=Addon_output_ref; id=port; revision_digest=token} }) in
+  let a = input "a" and b = input "b" in
+  let review token receipt = P.envelope (Fusion_finished {
+    event_id="review-" ^ token; preset=must_id "review"; subject_key=port;
+    result=Fusion_degraded; subject_ref=E.subject_pointer receipt;
+    output_ref={FC.kind=Fusion_run_ref;id="review-" ^ token;revision_digest="reviewed-" ^ token};
+    causes=E.roots_of_event receipt }) in
+  let reviewed = review "a" a in
+  let sent = P.envelope (Addon_action_completed {
+    event_id="send-b"; run_id="run";installation_id="notify";action_id="send";
+    subject_key=port; subject_ref=E.subject_pointer b;parents=E.roots_of_event b;
+    output_ref={FC.kind=Addon_output_ref;id="run/notify:act:send";revision_digest="sent-b"} }) in
+  let step state (event,expected) =
+    let state, effects = E.step_trigger ~patches:[patch] ~rosters:[]
+        ~eval_gate:(fun _ -> true) ~owner_of_subject:(fun ~subject_key:_ -> None)
+        state event in
+    let delivered = List.filter_map (function
+      | E.Wake_keeper wake ->
+          Some (List.map (fun (p:FC.payload_ref) -> p.revision_digest) wake.envelope.refs)
+      | _ -> None) effects in
+    Alcotest.(check (list (list string))) "each answer meets its original receipt" expected delivered;
+    match E.state_of_yojson (E.state_to_yojson state) with
+    | Ok reopened -> reopened | Error detail -> Alcotest.fail detail in
+  let verify order =
+    let state = List.fold_left step E.empty_state order in
+    Alcotest.(check int) "neither reply is stranded" 0 (List.length (E.active_joins state)) in
+  verify [a,[];b,[];reviewed,[["a";"reviewed-a"]];sent,[["b";"sent-b"]]];
+  verify [reviewed,[];sent,[];b,[["b";"sent-b"]];a,[["a";"reviewed-a"]]];
+  verify [reviewed,[];review "b" b,[];a,[["a";"reviewed-a"]];b,[["b";"reviewed-b"]]]
 
 let test_join_slot_receives_each_occurrence_once () =
   let cable id source target =
@@ -2595,7 +2756,7 @@ wake = "now"
     List.find_map
       (function
         | Patchbay_engine.Emit_derived_trigger
-            { fact = Patchbay_signal.Barrier_released; refs; _ } ->
+            { fact = Patchbay_signal.Barrier_released _; refs; _ } ->
             Some (List.map (fun (r : Patchbay_first_class.payload_ref) -> r.id) refs)
         | _ -> None)
       fx3
@@ -2691,10 +2852,11 @@ exclude_actor = true
     "[patch]\nname = \"x\"\noperator_authority = true\n[[cables]]\nid = \"c\"\nfrom = \"tool:masc_transition.out.succeeded\"\nto = \"addon:run1/pub.in.act:\"\n";
   expect_schema "in.act requires operator_authority = true"
     "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"addon:run1/pub.in.act:publish_card\"\n";
-  (* A '.' separates a module from its port, so no identifier inside a jack
-     may hold one, and a utility is named by a slug. *)
-  expect_schema "keeper name with '.'"
-    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"keeper:dev.one.out.turn_closed\"\nto = \"keeper:alice.in.inbox\"\n";
+  ignore
+    (must_parse_patch ~id:"address-boundaries"
+       "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"goal:release.out.one 1.out.completed\"\nto = \"keeper:dev.in.one.in.inbox\"\n");
+  expect_schema "padded Goal id"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"goal:release .out.completed\"\nto = \"keeper:alice.in.inbox\"\n";
   expect_schema "tool name with '.'"
     "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"tool:fs.read.out.succeeded\"\nto = \"keeper:alice.in.inbox\"\n";
   expect_schema "addon output_id with '.'"
@@ -2864,7 +3026,7 @@ exclude_actor = false
     List.exists
       (function
         | Patchbay_engine.Emit_derived_trigger
-            { fact = Patchbay_signal.Patch_stalled; _ } ->
+            { fact = Patchbay_signal.Patch_stalled _; _ } ->
             true
         | _ -> false)
       fx
@@ -2908,6 +3070,7 @@ exclude_actor = false
               revision_digest;
               request_id;
               cable_id;
+              endpoints = _;
               envelope = _;
             } ->
             Some
@@ -3030,7 +3193,7 @@ wake = "now"
         source =
           Patchbay_first_class.Mod_addon { run_id = "run1"; installation_id = "wkbl" };
         subject_key = "card-7";
-        fact = Patchbay_signal.Patch_stalled;
+        fact = Patchbay_signal.Patch_stalled None;
         refs = [ task_ref "card-7" "sha-1" ];
         actor = None;
       }
@@ -3045,7 +3208,7 @@ wake = "now"
         event_id = "st-group";
         source = Patchbay_first_class.Mod_group builders;
         subject_key = "card-7";
-        fact = Patchbay_signal.Patch_stalled;
+        fact = Patchbay_signal.Patch_stalled None;
         refs = [ task_ref "card-7" "sha-1" ];
         actor = None;
       }
@@ -4381,6 +4544,8 @@ let test_first_class_modules_parse_route_and_persist () =
               patch_id;
               authority = Patchbay_engine.Operator_declared;
               preset;
+              graph = _;
+              endpoints = _;
               subject_key;
               revision_digest;
               envelope = _;
@@ -4448,7 +4613,7 @@ let test_first_class_modules_parse_route_and_persist () =
     (List.exists
        (function
          | Patchbay_engine.Emit_derived_trigger
-             { fact = Patchbay_signal.Patch_stalled; _ } ->
+             { fact = Patchbay_signal.Patch_stalled _; _ } ->
              true
          | _ -> false)
        fx2);
@@ -4615,7 +4780,7 @@ to = "%s"
   in
   let stall state task_id revision occurrence =
     match submit state task_id revision occurrence with
-    | next, [E.Emit_derived_trigger { fact = Patchbay_signal.Patch_stalled; _ }] -> next
+    | next, [E.Emit_derived_trigger { fact = Patchbay_signal.Patch_stalled _; _ }] -> next
     | _ -> Alcotest.failf "%s did not announce the first hold" target
   in
   let quiet state occurrence =
@@ -4686,7 +4851,7 @@ exclude_actor = false
     (List.exists
        (function
          | Patchbay_engine.Emit_derived_trigger
-             { fact = Patchbay_signal.Patch_stalled; _ } ->
+             { fact = Patchbay_signal.Patch_stalled _; _ } ->
              true
          | _ -> false)
        fx2);
@@ -4835,7 +5000,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
       event_id = "e-stall";
       source = FC.Mod_keeper "alice";
       subject_key = "t-1";
-      fact = Patchbay_signal.Patch_stalled;
+      fact = Patchbay_signal.Patch_stalled None;
       refs = [];
       actor = Some "alice";
     }
@@ -5289,8 +5454,8 @@ let group_fact_samples : Patchbay_signal.trigger_fact list =
       Fusion_finished {result=Fusion_settled;subject=None};
       Fusion_finished {result=Fusion_degraded;subject=None};
       Group_all_idle;
-      Patch_stalled;
-      Barrier_released;
+      Patch_stalled None;
+      Barrier_released None;
 
     ]
 
@@ -5314,8 +5479,8 @@ let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
   | Patchbay_signal.Addon_output_committed _ -> 10
   | Patchbay_signal.Addon_action_completed _ -> 11
   | Patchbay_signal.Group_all_idle -> 12
-  | Patchbay_signal.Patch_stalled -> 13
-  | Patchbay_signal.Barrier_released -> 14
+  | Patchbay_signal.Patch_stalled _ -> 13
+  | Patchbay_signal.Barrier_released _ -> 14
   | Patchbay_signal.Fusion_finished _ -> 15
   | Patchbay_signal.Schedule_tick _ -> 16
 
@@ -5331,41 +5496,22 @@ let test_every_fact_constructor_has_a_sample () =
    inbox, and the state written and read back holds the same envelopes. *)
 let test_every_queued_fact_survives_the_state_file () =
   let workers = must_id "workers" in
-  let cable id port : Patchbay_signal.cable =
-    {
-      id;
-      from_jack = { owner = Patchbay_first_class.Mod_tasks; port };
-      to_jack =
-        {
-          target = Patchbay_first_class.Mod_group workers;
-          port = Patchbay_first_class.In_group_dispatch_one;
-        };
-      wake = Patchbay_first_class.Wake_now;
-      filter = Patchbay_signal.Filter_any;
-      exclude_actor = false;
-      gate = None;
-    }
-  in
-  let patch : Patchbay_toml.patch_doc =
-    {
-      id = "queue-every-fact";
-      name = "Queue every fact";
-      description = "";
-      enabled = true;
-      operator_authority = false;
-      archetype = None;
-      cover = None;
-      mounted = [];
-      bays = [];
-      utilities = [];
-      cables =
-        [
-          cable "c-all" Patchbay_first_class.Out_all;
-          cable "c-stalled" Patchbay_first_class.Out_stalled;
-        ];
-      inserts = [];
-    }
-  in
+  (* A synthetic upstream group exposes both ports. Parse the actual cables
+     so the persisted endpoints obey the same grammar as a saved patch. *)
+  let senders = Patchbay_first_class.Mod_group (must_id "senders") in
+  let patch = must_parse_patch ~id:"queue-every-fact" {|
+[patch]
+name = "Queue every fact"
+enabled = true
+[[cables]]
+id = "c-all"
+from = "group:senders.out.all"
+to = "group:workers.in.dispatch_one"
+[[cables]]
+id = "c-stalled"
+from = "group:senders.out.stalled"
+to = "group:workers.in.dispatch_one"
+|} in
   let rosters : Patchbay_engine.group_roster list =
     [ { group_id = workers; members = [ ("w1", Patchbay_engine.Member_busy) ] } ]
   in
@@ -5375,7 +5521,7 @@ let test_every_queued_fact_survives_the_state_file () =
         let env : Patchbay_signal.trigger_envelope =
           { causes = [];
             event_id = Printf.sprintf "e%d" index;
-            source = Patchbay_first_class.Mod_tasks;
+            source = senders;
             subject_key = Printf.sprintf "s%d" index;
             fact;
             refs = [];
@@ -5471,6 +5617,8 @@ let () =
             test_engine_sample_and_hold;
           Alcotest.test_case "A1 direct wake terminates and productive revision passes" `Quick
             test_causal_direct_loop;
+          Alcotest.test_case "an answer to a stalled report cannot keep Fusion running" `Quick
+            test_stall_feedback_through_fusion;
           Alcotest.test_case "code output survives between tool and close across receiver acknowledgement" `Quick
             test_code_publications_reserve_each_real_recipient;
           Alcotest.test_case "A2 common tool cannot alternate historical work" `Quick
@@ -5517,6 +5665,8 @@ let () =
             `Quick test_engine_carry_repeat_is_quiet;
           Alcotest.test_case "a Join correlates committed business identities across producers"
             `Quick test_join_business_identity;
+          Alcotest.test_case "simultaneous webhooks join only their own answer across restart"
+            `Quick test_two_outputs_in_flight_on_one_port;
           Alcotest.test_case "Fusion terminal custody waits for instance ACKs and joins its business subject" `Quick
             test_fusion_terminal_custody_and_join;
           Alcotest.test_case "an add-on act's completion joins the Task it answered"

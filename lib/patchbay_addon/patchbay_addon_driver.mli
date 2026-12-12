@@ -9,6 +9,8 @@
 
 (** Why [Act] returned no worker receipt. *)
 type act_error =
+  | Worker_unavailable
+      (** The worker retired before admission. Lane still has no receipt. *)
   | Act_refused of string
       (** The worker does not hold the request: the Lane add-on runtime turned
           it down before storing it. *)
@@ -17,8 +19,9 @@ type act_error =
 
 (** The Lane add-on runtime as this module uses it. *)
 type lane =
-  { inspect : unit -> (Yojson.Safe.t, string) result
-      (** The [Inspect] snapshot of every instance. *)
+  { ready_instances : unit -> string list
+      (** Selected for the requested port by the Lane owner. An initializing
+          worker cannot accept an Act, even while present in inventory. *)
   ; act : Yojson.Safe.t -> (Yojson.Safe.t, act_error) result
       (** Sends the closed [Act] argument object and returns the worker's
           receipt JSON. *)
@@ -63,10 +66,17 @@ type progress =
       (** The receipt is [Emitted]: its signal went out, or the dispatch was
           aborted and nothing is published. *)
 
-(** Why no receipt was written and no [Act] was sent (RFC rule 3). *)
+(** Why the engine still owns the request. *)
 type refusal =
   | No_live_instance
+      (** No worker is ready for this executor yet. A starting instance
+          does not acquire a dispatch receipt. *)
   | Ambiguous_instances of string list
+  | Request_target_conflict
+
+val matches_receipt : request -> Patchbay_addon_chain.chain_receipt -> bool
+(** The receipt under the request ID must also name this operation's target
+    and input. The initial worker can be replaced only before admission. *)
 
 type dispatch_result =
   | Dispatched of progress
@@ -74,19 +84,21 @@ type dispatch_result =
 
 (** Starts the dispatch, or continues the one its [request_id] already names.
 
-    With no receipt, reads [Inspect] and goes ahead only when exactly one live
+    With no receipt, asks [ready_instances] and goes ahead only when exactly one ready
     instance belongs to the add-on: the receipt is written fixed to that
     instance, then [Act] is sent. A refused [Act], or a request body that could
     not be built, closes the receipt as aborted. [Act_failed] is an [Error] and
     leaves the receipt [Preparing_dispatch] for {!advance_request}.
 
-    With a receipt, [Inspect] and [Act] are not called again: the recorded
-    instance is asked for its status. *)
+    If Lane confirms [Worker_unavailable], [Waiting_for_worker] preserves
+    the request for another selection. All other recorded attempts can
+    only query their recorded instance. *)
 val dispatch :
+  ?inputs:Patchbay_frozen_input.t list ->
   masc_dir:string -> lane:lane -> request -> (dispatch_result, string) result
 
 (** Moves the receipt of [request_id] as far as the worker's current answer
-    allows. [Ok None] when no receipt exists.
+    allows. [Ok None] when absent or still awaiting admission.
 
     A worker that holds no such request closes the receipt as aborted: before
     the worker answered, because the request never reached it; after, because

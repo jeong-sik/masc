@@ -297,12 +297,17 @@ export type PatchbayQueuedWakesRead =
   | { readonly kind: 'failed'; readonly message: string }
 
 export interface PatchbayPendingDelivery {
+  /** Captured during selection, before a group chose its Keeper. */
+  readonly fromJack: string | null
+  readonly toJack: string | null
+  readonly plannedAt: number
   readonly deliveryId: string
   readonly patchId: string
   readonly cableId: string
   readonly eventId: string
   readonly target: string
   readonly status: 'READY' | 'RECEIVER_REFUSED' | 'AWAITING_RECEIPT' | 'OUTCOME_UNKNOWN'
+    | 'AUTHORITY_UNVERIFIED' | 'AUTHORITY_UNAVAILABLE' | 'AUTHORITY_CHANGED' | 'WORKER_NOT_READY' | 'REQUEST_TARGET_CONFLICT'
   readonly detail: string | null
 }
 
@@ -490,13 +495,14 @@ export function parseModuleAddr(raw: string): ParsedModuleAddr | null {
   if (isBlank(rest)) return null
   switch (prefix) {
     case 'keeper':
-      return { kind: 'keeper', name: rest }
+      return rest === '.' || rest === '..' || /[ \t\r\n/]/.test(rest)
+        ? null : { kind: 'keeper', name: rest }
     case 'fusion':
       return validatePatchSlug(rest) ? { kind: 'fusion', id: rest } : null
     case 'group':
       return validatePatchSlug(rest) ? { kind: 'group', id: rest } : null
     case 'goal':
-      return /[. \t\r\n]/.test(rest) ? null : { kind: 'goal', id: rest }
+      return /^[ \t\r\n\f]|[ \t\r\n\f]$/.test(rest) ? null : { kind: 'goal', id: rest }
     case 'addon': {
       const slash = rest.indexOf('/')
       if (slash <= 0 || rest.indexOf('/', slash + 1) >= 0) return null
@@ -709,6 +715,29 @@ export function parseInJack(raw: string): ParsedInJack | null {
     return isBlank(actionId) ? null : { raw, target, port: { kind: 'addon_act', actionId } }
   }
   return null
+}
+
+/** Only a Keeper or a group interprets wake timing. Use this same decision
+ * on the wire, in the editor and when opening a cable's wake log. */
+export function cableDelivery(cable: Pick<PatchbayCable, 'toJack'>):
+  | { kind: 'keeper' }
+  | { kind: 'port'; label: string }
+  | null {
+  const jack = parseInJack(cable.toJack)
+  if (jack === null) return null
+  switch (jack.port.kind) {
+    case 'keeper_inbox':
+    case 'group_dispatch_one':
+    case 'group_route_owner':
+    case 'group_broadcast':
+    case 'group_quorum':
+      return { kind: 'keeper' }
+    case 'utility_slot': return { kind: 'port', label: '합류 입력' }
+    case 'utility_trigger': return { kind: 'port', label: '신호 입력' }
+    case 'fusion_deliberate': return { kind: 'port', label: shortPortLabel('deliberate') }
+    case 'addon_refresh': return { kind: 'port', label: shortPortLabel('refresh') }
+    case 'addon_act': return { kind: 'port', label: '실행 요청' }
+  }
 }
 
 export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadRefKind[] {

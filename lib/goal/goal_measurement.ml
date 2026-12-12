@@ -129,6 +129,14 @@ let content_revision (item : t) =
   Goal_event_row.measurement_content_revision ~goal_id:item.goal_id ~criterion_revision:item.criterion_revision
     ~observed_value:item.observed_value ~evidence:item.evidence
 
+(* A complete matching receipt proves a measurement. Exclusions from the
+   primary, a rival transaction or a later measurement remain provisional
+   until the ledger has been checked for that exact occurrence. *)
+type work_proof =
+  | Proven of Patchbay_causes.Measurement.resolution
+  | Unreadable_interval of string
+  | Conflict_in_history of string
+
 let resolve_work config (witnesses : Patchbay_causes.Measurement.t list) =
   let module M = Patchbay_causes.Measurement in
   if witnesses = [] then [],None else
@@ -136,92 +144,121 @@ let resolve_work config (witnesses : Patchbay_causes.Measurement.t list) =
   let by_id = Hashtbl.create (List.length witnesses) in
   List.iter (fun (w : M.t) ->
     Hashtbl.replace by_id w.measurement_id w;
-    let same = Hashtbl.find_opt by_revision w.store_revision |> Option.value ~default:[] in
-    Hashtbl.replace by_revision w.store_revision (w :: same)) witnesses;
-  let add_result answers w result =
-    match List.assoc_opt w answers with
-    | None -> Ok ((w,result) :: answers)
-    | Some existing when existing = result -> Ok answers
-    | Some _ -> Error ("contradictory Goal measurement history " ^ w.M.measurement_id) in
-  let observe answers (row : Goal_store.pending_event) =
-    let* () = match Hashtbl.find_opt by_id row.event_id with
-      | Some (w : M.t) when row.store_revision <> w.store_revision -> Error ("Goal measurement revision conflicts: " ^ row.event_id)
-      | Some _ | None -> Ok () in
-    match Hashtbl.find_opt by_revision row.store_revision with
-    | None -> Ok answers
-    | Some candidates ->
-      List.fold_left (fun result (w : M.t) ->
-        let* result = result in
-        if String.equal row.event_id w.measurement_id then
-          let* work = Goal_event_row.measurement_work_of_payload row.payload in
-          (match row.kind,work with
-           | Measured,Some work when String.equal row.goal_id w.goal_id && String.equal work.origin.keeper w.keeper
-                    && Ids.Turn_ref.equal work.origin.turn w.turn && String.equal work.revision w.revision
-                    && work.origin.prior_roots=w.prior_roots && work.changed_content
-                    && Json_util.assoc_member_opt "measurement_id" row.payload=Some (`String row.event_id) ->
-              add_result result w M.Recorded
-           | ( Measured | Created | Updated | Phase | Edited | Proof_reopened | Criterion_reviewed ),
-             (Some _ | None) ->
-              Error ("conflicting Goal work receipt " ^ row.event_id))
-        else
-          (* A measurement is a one-row Goal transaction. A different real
-             measured row owning the very same primary revision excludes it. *)
-          match row.kind with
-          | Measured when Json_util.assoc_member_opt "measurement_id" row.payload=Some (`String row.event_id) ->
-              let* _ = Goal_event_row.measurement_work_of_payload row.payload in
-              add_result result w M.Aborted
-          | Measured | Created | Updated | Phase | Edited | Proof_reopened | Criterion_reviewed -> Ok result)
-        (Ok answers) candidates in
+    Hashtbl.add by_revision w.store_revision w) witnesses;
+  let add answers (w : M.t) proof =
+    let next = match List.assoc_opt w answers,proof with
+      | None,_ -> proof
+      | Some (Conflict_in_history _ as prior),_ -> prior
+      | Some _,Conflict_in_history _ -> proof
+      | Some (Proven prior),Proven current when prior <> current ->
+          Conflict_in_history ("contradictory Goal measurement history " ^ w.measurement_id)
+      | Some (Proven _),Proven _ -> proof
+      | Some (Proven Recorded),Unreadable_interval _
+      | Some (Unreadable_interval _),Proven Recorded -> Proven Recorded
+      | Some (Unreadable_interval _),Unreadable_interval _ -> proof
+      | Some (Unreadable_interval why),Proven Aborted
+      | Some (Proven Aborted),Unreadable_interval why -> Conflict_in_history why in
+    (w,next) :: List.remove_assoc w answers in
+  let interval ~after ~through =
+    List.filter (fun (w:M.t) -> after < w.store_revision && w.store_revision <= through) witnesses in
+  let mark answers candidates proof =
+    List.fold_left (fun acc w -> add acc w proof) answers candidates in
+  let observe ~current_revision answers (row : Goal_store.pending_event) =
+    let answers = match Hashtbl.find_opt by_id row.event_id with
+      | Some (w:M.t) when row.store_revision <> w.store_revision ->
+          add answers w (Conflict_in_history ("Goal measurement revision conflicts: " ^ row.event_id))
+      | Some _ | None -> answers in
+    let direct = Hashtbl.find_all by_revision row.store_revision in
+    (* This inexpensive check selects potentially relevant rows. Only the
+       validated commit below can actually certify a gap. *)
+    let preceding =
+      if row.kind <> Measured || row.store_revision > current_revision then [] else
+      match Json_util.assoc_member_opt "previous_measurement_bound" row.payload with
+      | Some (`Int after) -> interval ~after ~through:(row.store_revision - 1)
+      | Some _ | None -> [] in
+    if direct = [] && preceding = [] then answers
+    else if row.store_revision > current_revision then
+      mark answers direct (Conflict_in_history ("Goal receipt ahead of the primary: " ^ row.event_id))
+    else match Goal_event_row.commit_evidence row with
+    | Error reason ->
+        let answers = mark answers direct (Conflict_in_history reason) in
+        mark answers preceding (Unreadable_interval reason)
+    | Ok evidence ->
+        let answers = match evidence with
+          | Measurement_write {previous_bound=Some _;_} -> mark answers preceding (Proven M.Aborted)
+          | Measurement_write {previous_bound=None;_} | Other_goal_write | Supporting_row -> answers in
+        List.fold_left (fun acc (w:M.t) ->
+          match evidence,String.equal row.event_id w.measurement_id with
+          | Supporting_row,false -> acc
+          | (Other_goal_write | Measurement_write _),false -> add acc w (Proven M.Aborted)
+          | Measurement_write {work=Some work;_},true
+            when String.equal row.goal_id w.goal_id && String.equal work.origin.keeper w.keeper
+                 && Ids.Turn_ref.equal work.origin.turn w.turn && String.equal work.revision w.revision
+                 && work.origin.prior_roots=w.prior_roots && work.changed_content -> add acc w (Proven M.Recorded)
+          | (Measurement_write _ | Other_goal_write | Supporting_row),true ->
+              add acc w (Conflict_in_history ("conflicting Goal work receipt " ^ row.event_id))) answers direct in
   let primary () = match Goal_store.load_source config with
-    | Available state -> Ok (state.version,state.pending_events)
+    | Available state -> Ok (state.version,state.pending_events,state.measurement_revision_bound)
     | Uninitialized -> Error "original Goal primary is missing"
     | Unavailable why -> Error (Goal_store.unavailable_to_string why) in
   match Workspace_utils.with_file_lock_r config (Goal_store.goals_path config) primary with
   | Error issue -> [],Some (Masc_domain.masc_error_to_string issue)
   | Ok (Error reason) -> [],Some reason
-  | Ok (Ok (current_revision,pending)) ->
-    let primary = List.fold_left (fun result row -> let* result = result in observe result row) (Ok []) pending in
-    match primary with
-    | Error reason -> [],Some reason
-    | Ok answers when List.length answers = List.length witnesses -> answers,None
-    | Ok primary_answers ->
-      let fold result line =
-        let* answers = result in
-        if String.trim line = "" then Ok answers else
+  | Ok (Ok (current_revision,pending,bound)) ->
+    let certified = match bound with
+      | Some after -> mark [] (interval ~after ~through:current_revision) (Proven M.Aborted)
+      | None -> [] in
+    let observe = observe ~current_revision in
+    let primary = List.fold_left observe certified pending in
+    let finish answers ~can_abort issue =
+      List.fold_left (fun (results,issue) (w:M.t) ->
+        match List.assoc_opt w answers with
+        | Some (Proven Recorded) -> (w,M.Recorded) :: results,issue
+        | Some (Conflict_in_history why | Unreadable_interval why) -> results,Some why
+        | Some (Proven Aborted) when can_abort w -> (w,M.Aborted) :: results,issue
+        | None when current_revision=w.store_revision - 1 && can_abort w -> (w,M.Aborted) :: results,issue
+        | None when current_revision >= w.store_revision && Option.is_none issue ->
+            results,Some ("missing Goal commit evidence for " ^ w.measurement_id)
+        | Some (Proven Aborted) | None -> results,issue) ([],issue) witnesses in
+    let fold ((answers,issue,has_rows) as state) line =
+      if String.trim line = "" then state else
+      let decoded =
         let* json = try Ok (Yojson.Safe.from_string line) with Yojson.Json_error msg -> Error msg in
-        let* row = Goal_document.pending_event_of_yojson json
-          |> Result.map_error (fun (r : Goal_document.schema_rejection) -> r.detail) in
-        observe answers row in
-      let path = Goal_store.goal_events_path config in
-      let outcome = Fs_compat.fold_private_jsonl_locked_result path ~init:(Ok primary_answers) ~f:fold in
-      let completed answers ~can_abort detail =
-        let answers =
-          (* Preparing was issued while the writer owned the same Goal lock.
-             An authoritative pre-write revision still current after acquiring
-             it proves this candidate never committed. A later version without
-             its original or exclusive rival evidence cannot prove a refusal. *)
-          List.fold_left (fun acc (w : M.t) ->
-            if can_abort w && not (List.mem_assoc w acc) && current_revision=w.store_revision - 1
-            then (w,M.Aborted) :: acc else acc) answers witnesses in
-        answers,detail in
-      let reply = function
-        | Fs_compat.Private_jsonl_fold.Missing ->
-            let awaiting_predecessor (w : M.t) = List.exists (fun (row : Goal_store.pending_event) ->
-                row.store_revision=current_revision && String.equal row.goal_id w.goal_id) pending in
-            completed primary_answers ~can_abort:awaiting_predecessor (Some "Goal ledger is missing")
-        | Present {value=Ok answers;rows_end;end_offset} ->
-            completed answers ~can_abort:(fun _ -> rows_end=end_offset)
-              (if rows_end=end_offset then None else Some "Goal ledger ends in an uncommitted partial line")
-        | Present {value=Error reason;_} -> primary_answers,Some reason in
-      match outcome with
-      | Private_file_succeeded value -> reply value
-      | Private_file_succeeded_with_cleanup_failure {value;cleanup_failure} ->
-          let answers,_ = reply value in answers,Some (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure)
-      | Private_file_failed (Read_error error)
-      | Private_file_failed_with_cleanup_failure {error=Read_error error;_} ->
-          primary_answers,Some (Fs_compat.Private_jsonl_rows.error_to_string error)
-      | Private_file_failed Snapshot_changed | Private_file_failed_with_cleanup_failure {error=Snapshot_changed;_} ->
-          primary_answers,Some "Goal ledger changed during recovery"
+        Goal_document.pending_event_of_yojson json
+        |> Result.map_error (fun (r : Goal_document.schema_rejection) -> r.detail) in
+      match decoded with
+      | Ok row -> observe answers row,issue,true
+      | Error reason -> answers,Some reason,has_rows in
+    let path = Goal_store.goal_events_path config in
+    let outcome = Fs_compat.fold_private_jsonl_locked_result path ~init:(primary,None,false) ~f:fold in
+    let reply = function
+      | Fs_compat.Private_jsonl_fold.Missing ->
+          (* The very first Goal may itself still be in the outbox. Only the
+             pre-write primary with its intact predecessor can exclude this
+             attempt without a ledger. *)
+          let awaiting_predecessor (w : M.t) =
+            current_revision=w.store_revision - 1 &&
+            List.exists (fun (row : Goal_store.pending_event) ->
+              row.store_revision=current_revision && String.equal row.goal_id w.goal_id
+              && (match Goal_event_row.commit_evidence row with
+                  | Ok (Other_goal_write | Measurement_write _) -> true
+                  | Ok Supporting_row | Error _ -> false)) pending in
+          finish primary ~can_abort:awaiting_predecessor (Some "Goal ledger is missing")
+      | Present {value=(answers,issue,has_rows);rows_end;end_offset} ->
+          let issue =
+            if rows_end <> end_offset then Some "Goal ledger ends in an uncommitted partial line"
+            else if not has_rows then Some "Goal ledger has no complete receipts"
+            else issue in
+          finish answers ~can_abort:(fun _ -> Option.is_none issue) issue in
+    match outcome with
+    | Private_file_succeeded value -> reply value
+    | Private_file_succeeded_with_cleanup_failure {value;cleanup_failure} ->
+        let answers,_ = reply value in answers,Some (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure)
+    | Private_file_failed (Read_error error)
+    | Private_file_failed_with_cleanup_failure {error=Read_error error;_} ->
+        finish primary ~can_abort:(fun _ -> false) (Some (Fs_compat.Private_jsonl_rows.error_to_string error))
+    | Private_file_failed Snapshot_changed | Private_file_failed_with_cleanup_failure {error=Snapshot_changed;_} ->
+        finish primary ~can_abort:(fun _ -> false) (Some "Goal ledger changed during recovery")
 
 let record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor =
   let blank value = String.trim value = "" in

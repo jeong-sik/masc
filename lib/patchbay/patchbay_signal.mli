@@ -69,8 +69,8 @@ type trigger_fact =
   | Fusion_finished of { result : fusion_result; subject : Patchbay_first_class.payload_ref option }
   | Schedule_tick of { keeper_name : string; message : string }
   | Group_all_idle
-  | Patch_stalled
-  | Barrier_released
+  | Patch_stalled of Patchbay_first_class.payload_ref option
+  | Barrier_released of Patchbay_first_class.payload_ref option
 
 val schedule_tick_of_fact : trigger_fact -> (string * string) option
 (** [(keeper_name, message)] of a schedule tick; [None] for every other fact. *)
@@ -81,16 +81,17 @@ val trigger_fact_to_string : trigger_fact -> string
 
 val trigger_fact_of_string : string -> trigger_fact option
 (** Reads back a label {!trigger_fact_to_string} wrote. The label leaves out
-    a verdict's producer and a Fusion result's typed subject, so these read
+    a verdict's producer and a derived event's typed subject, so these read
     back with [None]. Schedule ticks read back with empty target and message.
     Durable envelopes use the full typed codec. Any other
     string is [None]. *)
 
-type cable_visit = Patchbay_task_input.cable_visit = { patch_id : string; cable_id : string; recipient : string }
+type visit_recipient = Patchbay_task_input.visit_recipient = Keeper_visit of string | Stall_visit of string
+type cable_visit = Patchbay_task_input.cable_visit = { patch_id : string; cable_id : string; recipient : visit_recipient }
 type causal_root = Patchbay_task_input.causal_root = { root_event_id : string; revision_digest : string; visits : cable_visit list }
-(** The committed upstream occurrence and revision. A visit names a cable and
-    an actual Keeper reached by an active wake. A carried receipt has no
-    active visit of its own. Distinct input paths may share the same root. *)
+(** The committed upstream occurrence and revision. A traversal names a
+    cable and its admitted Keeper or its stalled destination. Carry creates
+    no active Keeper visit. Distinct input paths may share the same root. *)
 
 type trigger_envelope = {
   event_id : string;

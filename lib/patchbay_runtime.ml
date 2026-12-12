@@ -577,7 +577,7 @@ let make_owner_of_subject ~task_owners :
 (* The observers read [Query.patchbay] again. The frame names no cable and
    counts no effect: the reader takes both from its own read. A failed
    broadcast is counted and logged by [Workspace_dataset_event.announce]. *)
-let broadcast_patchbay_updated () =
+let broadcast_patchbay_updated ~effect_count:_ =
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
 let build_wake_payload_parts ~keeper_name ~receipt ~title ~message =
@@ -1573,7 +1573,7 @@ and offer_batch ~changed ~ended ~config ~config_root rows =
 let offer_deliveries ?(routing_changed = false) ~config ~config_root rows =
   let changed = ref routing_changed in
   Fun.protect
-    ~finally:(fun () -> if !changed then broadcast_patchbay_updated ())
+    ~finally:(fun () -> if !changed then broadcast_patchbay_updated ~effect_count:(List.length rows))
     (fun () -> offer_batch ~changed ~ended:[] ~config ~config_root rows)
 
 (* ------------------------------------------------------------------------- *)

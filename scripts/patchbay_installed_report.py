@@ -90,7 +90,8 @@ def badge(ok, positive, negative):
 
 
 def observation(label, row, *checks):
-    failed = row is not None and row.get('failure', {}).get('check') in checks
+    failure = row.get('failure', {}) if row else {}
+    failed = failure.get('check') in checks or failure.get('stage') in checks
     confirmed = row is not None and not failed and all(check in row['checks'] for check in checks)
     result = badge(confirmed, '확인', '실패') if failed or confirmed else '미확인'
     return f'<li>{label}{result}</li>', confirmed

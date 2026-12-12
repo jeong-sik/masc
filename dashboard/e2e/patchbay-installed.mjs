@@ -157,6 +157,7 @@ try {
           && el.scrollWidth <= el.clientWidth
       })
       verify(check, () => assert.ok(fits))
+      check = `narrow-${item}-focus`
       await page.keyboard.press(item === 'filter' ? 'Tab' : 'End')
       const reachable = await menu.evaluate((el) => {
         const target = document.activeElement
@@ -166,7 +167,7 @@ try {
         const { x, y, width, height } = target.getBoundingClientRect()
         return target.contains(document.elementFromPoint(x + width / 2, y + height / 2))
       })
-      verify(`narrow-${item}-focus`, () => assert.ok(reachable))
+      verify(check, () => assert.ok(reachable))
       await capture(`menu-${item}`)
       check = `narrow-${item}-return`
       await page.keyboard.press('Escape')
@@ -186,7 +187,8 @@ try {
     verify('schedule-probe-disabled', () => assert.equal(scheduled.enabled, false))
     const expected = ['schedule does not expose out.failed', "unknown module address prefix 'connector'",
       "unknown domain source 'candle'", "unknown domain source 'artifacts'"]
-    verify('unsupported-sources-refused', () => expected.forEach((detail, index) => {
+    stage = 'unsupported-sources-refused'
+    verify(stage, () => expected.forEach((detail, index) => {
       const refusal = result.refusedPatches.find(item => item.idOrFile === `removed-${index}`)
       verify(`retired-${index}-refused`, () => assert.ok(refusal))
       verify(`retired-${index}-invalid-schema`, () => assert.equal(refusal.reason, 'invalid_schema'))
@@ -195,6 +197,7 @@ try {
     }))
     // This is a fresh browser after the server restart. Compare to what this
     // installation actually saved, even when a rewire preserves the count.
+    stage = 'restarted-patch'
     check = 'read-saved-preset'
     const { saved } = JSON.parse(readFileSync(`${output}/preset-readback.json`, 'utf8'))
     const original = saved.patches.find(patch => patch.id === 'preset-it-studio')

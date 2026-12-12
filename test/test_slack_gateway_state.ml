@@ -46,8 +46,8 @@ let policy_equal a b =
   | S.User_only x, S.User_only y -> String.equal x y
   | _ -> false
 
-let cfg ?(policy = S.All) ?bot_user_id () : S.config =
-  { trigger_policy = policy; bot_user_id }
+let cfg ?(policy = S.All) ?bot_user_id ?(retry_rule = S.Always_retry) () : S.config =
+  { trigger_policy = policy; bot_user_id; retry_rule }
 
 let mk_event_message ?(channel = "C1") ?(ts = "1700000000.000100")
     ?(user = "U1") ?(text = "hi") ?thread_ts ?(mentions = false) () =
@@ -127,21 +127,21 @@ let test_open_url_after_fetch () =
 let test_hello_completes_handshake () =
   let t = S.create ~config:(cfg ()) in
   let (t, _) = S.step t ~now_mono:0.0 S.Connect_requested in
-  let hello = { S.kind = S.Hello_env; envelope_id = None; event = None } in
+  let hello = { S.kind = S.Hello_env { app_id = None }; envelope_id = None; event = None } in
   check string "state -> connected" "connected"
     (state_of t (S.Envelope_received hello))
 
 let full_connect () =
   let t = S.create ~config:(cfg ()) in
   let (t, _) = S.step t ~now_mono:0.0 S.Connect_requested in
-  let hello = { S.kind = S.Hello_env; envelope_id = None; event = None } in
+  let hello = { S.kind = S.Hello_env { app_id = None }; envelope_id = None; event = None } in
   let (t, _) = S.step t ~now_mono:0.0 (S.Envelope_received hello) in
   t
 
 let full_connect_config config =
   let t = S.create ~config in
   let (t, _) = S.step t ~now_mono:0.0 S.Connect_requested in
-  let hello = { S.kind = S.Hello_env; envelope_id = None; event = None } in
+  let hello = { S.kind = S.Hello_env { app_id = None }; envelope_id = None; event = None } in
   let (t, _) = S.step t ~now_mono:0.0 (S.Envelope_received hello) in
   t
 
@@ -188,7 +188,7 @@ let test_mention_only_suppresses_non_mention () =
       ~config:(cfg ~policy:S.Mention_only ~bot_user_id:"UBOT" ())
   in
   let (t, _) = S.step t ~now_mono:0.0 S.Connect_requested in
-  let hello = { S.kind = S.Hello_env; envelope_id = None; event = None } in
+  let hello = { S.kind = S.Hello_env { app_id = None }; envelope_id = None; event = None } in
   let (t, _) = S.step t ~now_mono:0.0 (S.Envelope_received hello) in
   let env =
     env_events_api ~envelope_id:"E2" (mk_event_message ~mentions:false ())
@@ -203,7 +203,7 @@ let test_app_mention_always_emits () =
       ~config:(cfg ~policy:S.Mention_only ~bot_user_id:"UBOT" ())
   in
   let (t, _) = S.step t ~now_mono:0.0 S.Connect_requested in
-  let hello = { S.kind = S.Hello_env; envelope_id = None; event = None } in
+  let hello = { S.kind = S.Hello_env { app_id = None }; envelope_id = None; event = None } in
   let (t, _) = S.step t ~now_mono:0.0 (S.Envelope_received hello) in
   let ev =
     S.App_mention
@@ -341,16 +341,75 @@ let test_wss_closed_in_awaiting_hello_reconnects () =
   let effects = effects_of t (S.Wss_closed { reason = "tls handshake" }) in
   check bool "schedules backoff" true (List.mem "schedule_backoff" effects)
 
+(* RFC a-keeper-has-its-own-slack-app §3.3: a Keeper's own app does not
+   retry a refusal forever; the shared app still does. *)
+let test_refused_open_closes_only_under_close_on_rejection () =
+  let opening retry_rule =
+    let t = S.create ~config:(cfg ~retry_rule ()) in
+    fst (S.step t ~now_mono:0.0 S.Connect_requested)
+  in
+  let refused error = S.Apps_connections_open_failed { error } in
+  let revoked = Slack_app.Slack_api (Slack_app.slack_api_error_of_string "token_revoked") in
+  let keeper_app = opening S.Close_on_rejection in
+  check string "a revoked token closes a Keeper's app" "failed"
+    (state_of keeper_app (refused revoked));
+  check (list string) "and drops any connect in flight, without a backoff"
+    [ "close_wss"; "log" ] (effects_of keeper_app (refused revoked));
+  check string "an unknown status closes it too" "failed"
+    (state_of keeper_app (refused (Slack_app.Http_status { code = 404; body = "" })));
+  check string "a rate limit still retries" "reconnect_pending"
+    (state_of keeper_app (refused Slack_app.Rate_limited));
+  check string "the shared app retries a revoked token" "reconnect_pending"
+    (state_of (opening S.Always_retry) (refused revoked));
+  check (list string) "with a backoff and one warning, as before"
+    [ "schedule_backoff"; "log" ] (effects_of (opening S.Always_retry) (refused revoked))
+
+(* RFC a-keeper-has-its-own-slack-app §3.3: a wrong app id closes the app
+   from any live phase, and what is still queued is neither delivered nor
+   ACKed. Nothing leaves [Failed]. *)
+let test_identity_rejection_closes_and_drops_the_rest () =
+  let rejected = S.Identity_rejected Slack_app.App_id_mismatch in
+  let connected = full_connect () in
+  let closed, effects = S.step connected ~now_mono:0.0 rejected in
+  check string "connected -> failed" "failed" (state_kind (S.state closed));
+  check (list string) "closes the socket" [ "close_wss"; "log" ]
+    (List.map effect_summary effects);
+  let queued = env_events_api ~envelope_id:"E9" (mk_event_message ()) in
+  let after = effects_of closed (S.Envelope_received queued) in
+  check (list string) "a queued envelope is only logged: not ACKed, not delivered" [ "log" ] after;
+  check string "a backoff does not reopen it" "failed" (state_of closed S.Backoff_elapsed);
+  check string "nor a connect request" "failed" (state_of closed S.Connect_requested);
+  let pending, _ =
+    S.step connected ~now_mono:0.0 (S.Wss_closed { reason = "refresh" })
+  in
+  check string "reconnect pending -> failed" "failed" (state_of pending rejected);
+  let opening, _ = S.step (S.create ~config:(cfg ())) ~now_mono:0.0 S.Connect_requested in
+  check string "awaiting hello -> failed" "failed"
+    (state_of opening (S.Identity_rejected Slack_app.Hello_without_app_id));
+  check string "a gateway not started stays disconnected" "disconnected"
+    (state_of (S.create ~config:(cfg ())) rejected)
+
 (* ---------------------------------------------------------------- *)
 (* parse_envelope / decode_event                                     *)
 (* ---------------------------------------------------------------- *)
 
+(* RFC a-keeper-has-its-own-slack-app §3.3: the hello names the app the
+   app-level token belongs to. A hello without one is still a hello. *)
 let test_parse_envelope_hello () =
-  let json = `Assoc [ ("type", `String "hello") ] in
-  match S.parse_envelope ~bot_user_id:None json with
-  | Ok { S.kind = S.Hello_env; _ } -> ()
-  | Ok _ -> fail "hello parsed to wrong kind"
-  | Error e -> failf "hello parse error: %s" e
+  let app_id_of json =
+    match S.parse_envelope ~bot_user_id:None json with
+    | Ok { S.kind = S.Hello_env { app_id }; _ } -> app_id
+    | Ok _ -> fail "hello parsed to wrong kind"
+    | Error e -> failf "hello parse error: %s" e
+  in
+  let hello connection_info =
+    `Assoc (("type", `String "hello") :: connection_info)
+  in
+  check (option string) "connection_info.app_id" (Some "A0APP")
+    (app_id_of (hello [ ("connection_info", `Assoc [ ("app_id", `String "A0APP") ]) ]));
+  check (option string) "no connection_info" None (app_id_of (hello []));
+  check (option string) "an empty app id is none" None
+    (app_id_of (hello [ ("connection_info", `Assoc [ ("app_id", `String "") ]) ]))
 
 let test_parse_envelope_events_api_message () =
   let json =
@@ -928,10 +987,13 @@ let test_same_phase_ignores_retry_details () =
   check bool "a new retry reason is the same phase" true
     (S.same_phase (pending "first") (pending "second"));
   check bool "connecting is another phase" false (S.same_phase S.Awaiting_hello S.Connected);
+  let refused body = S.Failed (Slack_app.Rejected (Slack_app.Http_status { code = 404; body })) in
   check bool "another failure reason is another phase" false
-    (S.same_phase (S.Failed "first") (S.Failed "second"));
+    (S.same_phase (refused "first") (S.Failed (Slack_app.Identity Slack_app.App_id_mismatch)));
+  check bool "another refusal is another phase" false
+    (S.same_phase (refused "first") (refused "second"));
   check bool "the same failure is the same phase" true
-    (S.same_phase (S.Failed "first") (S.Failed "first"))
+    (S.same_phase (refused "first") (refused "first"))
 
 let () =
   run "Slack_gateway_state"
@@ -1002,6 +1064,10 @@ let () =
             test_backoff_elapsed_reopens_url
         ; test_case "wss_closed in Awaiting_hello reconnects" `Quick
             test_wss_closed_in_awaiting_hello_reconnects
+        ; test_case "a refused open closes only under Close_on_rejection" `Quick
+            test_refused_open_closes_only_under_close_on_rejection
+        ; test_case "an identity rejection closes and drops the rest" `Quick
+            test_identity_rejection_closes_and_drops_the_rest
         ]
     ; "parse"
       , [ test_case "parse hello" `Quick test_parse_envelope_hello

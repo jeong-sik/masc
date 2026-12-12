@@ -81,7 +81,7 @@ DM 연결 행은 워크스페이스마다 하나라서, 한 워크스페이스�
   - 준비 시각, workspace id, 시작 오류: `lib/gate/channel_gate_slack_state.ml:131-133`
   - workspace id 는 시작할 때(`server_slack_in_process_gateway.ml:975`)와 이벤트마다(`:326`, `:853`) 쓴다.
   - 전역 workspace id 를 읽는 곳: `keeper_surface_post` 가 team id 를 모를 때 대신 쓰는 값(`lib/keeper/keeper_tool_in_process_runtime.ml:1610`), 커넥터 이름 목록(`lib/server/server_routes_http_routes_channel_gate.ml:340`)
-- 상태 기계의 `hello` 봉투에는 내용이 없다(`lib/gate/slack_gateway_state.ml:592`). `hello` 를 받으면 `Connected` 로 간다(`:257-258`). `Failed` 상태는 있지만 그리로 가는 입력이 없다(`:101`, `:332`).
+- 상태 기계의 `hello` 봉투에는 내용이 없었다. `hello` 를 받으면 `Connected` 로 간다. `Failed` 상태는 있었지만 그리로 가는 입력이 없었다. 층 3a 의 둘째 조각이 `hello` 에 앱 id 를 싣고, `Failed` 로 가는 두 입력(거절된 `apps.connections.open`, `Identity_rejected`)을 더했다.
 - 소켓은 봉투를 미리 읽어 64칸 우편함에 쌓는다(`lib/gate/slack_socket_client.ml:179`). 정책은 step 마다 지금 값을 읽지만(`step_with_current_policy`, `:145`), 봇 user id 는 `run` 이 시작할 때 한 번 잡는다.
 
 토큰을 Keeper 와 상관없이 고르는 곳
@@ -210,11 +210,11 @@ and slack_call_error =
   | Network of string  (** 다시 시도 *)
   | Rate_limited  (** HTTP 429. 연결과 같은 backoff 로 다시 시도 *)
   | Server_error of int  (** HTTP 5xx. 다시 시도 *)
-  | Http_status of int  (** 그 밖의 HTTP 상태. 닫기 *)
+  | Http_status of { code : int; body : string }  (** 그 밖의 HTTP 상태. 닫기. 본문은 로그에 싣는다 *)
   | Slack_api of slack_api_error  (** ok=false *)
   | Malformed_response of string  (** JSON 이 아니거나 필요한 칸(url 등)이 없다. 닫기 *)
 
-and slack_api_error =
+and slack_api_error = private  (* 갈래와 이름은 늘 slack_api_error_of_string 이 만든다 *)
   | Auth_rejected of string  (** 닫기. 값은 Slack 이 보낸 오류 이름 *)
   | Missing_scope  (** 닫기 *)
   | Transient of string  (** 다시 시도. 값은 Slack 이 보낸 오류 이름 *)
@@ -280,8 +280,8 @@ Keeper 앱을 여는 순서
    - 공유 앱은 닫지 않는다. 공유 앱의 `hello` 가 늦게 와서 겹침이 걸려도 닫는 쪽은 그 Keeper 앱이다.
 6. 닫는 법
    - 상태 기계에 새 입력 `Identity_rejected of identity_rejection` 을 넣는다. `Awaiting_hello`, `Connected`, `Reconnect_pending` 에서 받는다. 상태 기계는 `Failed` 로 가고 `Close_wss` 를 낸다. 앱 상태는 `Closed (Identity _)` 다.
-   - `hello` 를 받은 그 앱이면 `hello` 를 처리하는 자리에서 넣는다. 우편함에 이미 쌓인 봉투(§2)는 `Failed` 에서 버려진다. Keeper 에게 가지 않고 ACK 도 하지 않는다(`slack_gateway_state.ml:332-335`).
-   - 상대 앱이면 앱 표의 그 앱 상태를 `Closed` 로 바꾼다. `run` 은 "다른 앱이 닫았는가" 를 묻는 함수(`unit -> identity_rejection option`)를 인자로 받고, 우편함에서 입력을 하나 꺼낼 때마다(`slack_socket_client.ml:342-346`) 묻는다. `Some reason` 이면 그 입력 대신 그 이유로 `Identity_rejected` 를 스스로 넣는다. 다른 앱이 닫는 까닭은 늘 `Identity _` 라서 이 함수는 그것만 돌려준다. `Rejected _` 는 그 앱이 제 상태 기계 안에서 닫힌 것이라 이미 `Failed` 다.
+   - `hello` 를 받은 그 앱이면 `hello` 를 처리하는 자리에서 넣는다. 우편함에 이미 쌓인 봉투(§2)는 `Failed` 에서 버려진다. Keeper 에게 가지 않고 ACK 도 하지 않는다(`slack_gateway_state.ml:369-375`).
+   - 상대 앱이면 앱 표의 그 앱 상태를 `Closed` 로 바꾼다. `run` 은 "다른 앱이 닫았는가" 를 묻는 함수(`unit -> identity_rejection option`)를 인자로 받고, 우편함에서 입력을 하나 꺼낼 때마다(`slack_socket_client.ml:337-341`) 묻는다. `Some reason` 이면 그 입력 대신 그 이유로 `Identity_rejected` 를 스스로 넣는다. 다른 앱이 닫는 까닭은 늘 `Identity _` 라서 이 함수는 그것만 돌려준다. `Rejected _` 는 그 앱이 제 상태 기계 안에서 닫힌 것이라 이미 `Failed` 다.
      - 우편함에 넣지 않으므로 앞에 쌓인 봉투 뒤로 밀리지 않고, 우편함이 차서 막히지도 않는다.
      - 그 뒤에 꺼낸 봉투는 Keeper 에게 가지 않고 ACK 도 하지 않는다. ACK 받지 못한 이벤트는 Slack 이 남은 연결로 다시 보낸다.
      - 이미 Keeper 에게 넘긴 봉투는 그대로 둔다.
@@ -297,14 +297,14 @@ Keeper 앱을 여는 순서
 실패와 다시 시도
 
 - 2(`auth.test`, `bots.info`)와 그 다시 시도는 앱마다의 fiber 안에서 `run` 전에 한다. 3 은 `run` 안의 상태 기계가 한다(`slack_socket_client.ml:246-265`). `start` 는 서버 시작 순서 안에서 차례로 돈다(`lib/server/server_auxiliary_startup.ml:124-145`). 다시 시도가 fiber 밖에 있으면 뒤의 시작이 모두 멈춘다. 층 3a 의 첫 조각이 공유 앱 게이트웨이와 폴링 lane 의 `auth.test` 를 각자의 fiber 안으로 옮겼다.
-- 2·3 의 Slack 호출은 같은 오류 타입 `slack_call_error` 를 돌려준다. 새 타입이다. `Slack_rest_client.error` 는 바꾸지 않고, 여는 길에서만 그 값을 이 타입으로 바꾼다. 다른 호출처(`keeper_chat_slack.ml:425` 등)는 그대로다. `apps.connections.open` 을 부르는 `fetch_wss_url`(`slack_socket_client.ml:101-133`, 부르는 곳은 `:257` 하나)은 문자열 대신 이 타입을 바로 돌려준다. 만든 문자열을 다시 풀지 않는다.
+- 2·3 의 Slack 호출은 같은 오류 타입 `slack_call_error` 를 돌려준다. 새 타입이다. `Slack_rest_client.error` 는 바꾸지 않고, 여는 길에서만 그 값을 이 타입으로 바꾼다. 다른 호출처(`keeper_chat_slack.ml:425` 등)는 그대로다. `apps.connections.open` 을 부르는 `fetch_wss_url`(`slack_socket_client.ml:113-122`, 부르는 곳은 `:254` 하나, 답 읽기는 `wss_url_of_response` `:88`)은 문자열 대신 이 타입을 바로 돌려준다. 만든 문자열을 다시 풀지 않는다.
 - Slack 의 `error` 값은 REST 경계에서 `slack_api_error`(§3.2)로 푼다. 문서의 오류 이름과 똑같을 때만 그 갈래다. 세 메서드의 Errors 표(2026-12-12 읽음)는 같은 이름 목록을 쓴다. 이름 목록은 `lib/gate/slack_app.mli` 에 적었다.
 - 다시 시도: `Network`, `Rate_limited`, `Server_error`, `Slack_api (Transient _)`. 연결과 같은 backoff 를 쓴다. 처음 열 때는 그동안 `Verifying` 이다. 한 번 `Open` 이 된 앱은 다시 연결하는 동안 `Open { connected = false }` 로 남는다. 그래서 Slack 이 연결을 새로 바꿀 때마다 `bot_token_for` 가 실패하지 않는다. 서버를 켤 때 네트워크나 Slack 이 잠깐 끊겨도 앱이 닫힌 채로 남지 않는다.
 - 닫기: 그 밖의 모든 갈래. `Closed (Rejected _)` 로 두고 다시 시도하지 않는다. 상태 줄에 오류 이름이 보인다.
-- `apps.connections.open` 의 거절: 상태 기계 입력 `Apps_connections_open_failed` 는 지금 문자열을 싣고 늘 `Reconnect_pending` 으로 간다(`slack_gateway_state.ml:254-256`). 이 입력은 `Awaiting_hello` 에서 온다. 처음 열 때도, 다시 연결할 때도 같다.
+- `apps.connections.open` 의 거절: 상태 기계 입력 `Apps_connections_open_failed` 는 문자열을 싣고 늘 `Reconnect_pending` 으로 갔다. 이 입력은 `Awaiting_hello` 에서 온다. 처음 열 때도, 다시 연결할 때도 같다. 층 3a 의 둘째 조각이 아래처럼 바꿨다.
   - 이 입력이 `slack_call_error` 를 싣게 바꾼다.
   - 상태 기계 설정에 다시 시도 규칙(`Always_retry` | `Close_on_rejection`)을 더한다. 상태 기계는 순수해서 어느 앱인지 모르므로, 게이트웨이가 앱 종류로 정해 넘긴다.
-  - `Close_on_rejection`(Keeper 앱)이면 다시 시도하지 않는 오류에서 `Failed` 로 간다. `Failed of string`(`:101`)은 `Failed of close_reason` 으로 바꾼다. 단계를 견주는 `same_phase` 는 지금 `String.equal` 을 쓰니(`:110`) `close_reason` 의 같음 함수를 쓴다. 앱 상태는 `Closed (Rejected _)` 다. 처음 열 때 틀린 `xapp-` 도, 실행 중에 취소된 앱 수준 토큰도 끝없이 다시 시도하지 않는다.
+  - `Close_on_rejection`(Keeper 앱)이면 다시 시도하지 않는 오류에서 `Failed` 로 간다. `Failed of string` 은 `Failed of close_reason` 으로 바꾼다. 단계를 견주는 `same_phase` 는 `close_reason` 의 같음 함수(`Slack_app.close_reason_equal`)를 쓴다. 규칙은 `Slack_socket_client` 가 앱 종류로 고른다. 앱 상태는 `Closed (Rejected _)` 다. 처음 열 때 틀린 `xapp-` 도, 실행 중에 취소된 앱 수준 토큰도 끝없이 다시 시도하지 않는다.
   - `Always_retry`(공유 앱)는 지금처럼 늘 다시 시도한다.
 - 공유 앱은 `auth.test` 가 일시 실패면 연결을 열기 전에 그 fiber 안에서 같은 규칙으로 다시 시도한다. 그 밖의 실패면 지금처럼 봇 user id 없이 연다(§2). 공유 앱의 폴링 lane 도 자기 `auth.test` 를 같은 규칙으로 다시 시도하고, 그 밖의 실패면 지금처럼 lane 을 띄우지 않는다. 다시 시도하는 함수는 `lib/server/server_slack_open_call.ml` 하나다.
   - 그래서 공유 앱의 봇 user id 는 연결을 열 때 정해지고, `run` 이 한 번 잡는 지금 모양(§2)을 바꾸지 않아도 된다.

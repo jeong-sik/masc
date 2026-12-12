@@ -80,13 +80,38 @@ let reader_should_continue_after_input = function
   | Slack_gateway_state.Apps_connections_open_failed _
   | Slack_gateway_state.Envelope_received _
   | Slack_gateway_state.Envelope_parse_error _
-  | Slack_gateway_state.Backoff_elapsed -> true
+  | Slack_gateway_state.Backoff_elapsed
+  | Slack_gateway_state.Identity_rejected _ -> true
+
+(* RFC a-keeper-has-its-own-slack-app §3.3: what this returns decides whether
+   a Keeper's own app closes for good. *)
+let wss_url_of_response ~status ~body : (string, Slack_app.slack_call_error) result =
+  match status with
+  | 200 -> (
+      match Yojson.Safe.from_string body with
+      | exception Yojson.Json_error msg -> Error (Slack_app.Malformed_response ("json: " ^ msg))
+      | `Assoc fields -> (
+        match List.assoc_opt "ok" fields with
+        | Some (`Bool true) -> (
+          match List.assoc_opt "url" fields with
+          | Some (`String u) -> Ok u
+          | _ -> Error (Slack_app.Malformed_response "ok=true without a url"))
+        | Some (`Bool false) -> (
+          match List.assoc_opt "error" fields with
+          | Some (`String name) ->
+            Error (Slack_app.Slack_api (Slack_app.slack_api_error_of_string name))
+          | _ -> Error (Slack_app.Malformed_response "ok=false without an error name"))
+        | _ -> Error (Slack_app.Malformed_response "no boolean ok"))
+      | _ -> Error (Slack_app.Malformed_response "not a JSON object"))
+  | code -> Error (Slack_app.call_error_of_rest (Slack_rest_client.Http_status { code; body }))
 
 (* apps.connections.open → fresh WSS URL. POST with the app-level token
-   ([xapp-...]). Returns [Ok url] on Slack [{ok:true,url:"..."}], [Error
-   reason] otherwise. The app token leaves the process only in this one
-   Authorization header. *)
-let fetch_wss_url ?clock ?(timeout_sec = 10.0) ~app_token () =
+   ([xapp-...]). Returns [Ok url] on Slack [{ok:true,url:"..."}]. A failure is
+   the typed error the state machine's retry rule reads (RFC
+   a-keeper-has-its-own-slack-app §3.3). The app token leaves the process
+   only in this one Authorization header. *)
+let fetch_wss_url ?clock ?(timeout_sec = 10.0) ~app_token () :
+    (string, Slack_app.slack_call_error) result =
   let url = "https://slack.com/api/apps.connections.open" in
   let headers =
     [ ("Authorization", "Bearer " ^ app_token)
@@ -94,31 +119,15 @@ let fetch_wss_url ?clock ?(timeout_sec = 10.0) ~app_token () =
     ]
   in
   match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body:"" () with
-  | Error e -> Error ("apps.connections.open transport: " ^ e)
-  | Ok (200, body) -> (
-      match Yojson.Safe.from_string body with
-      | exception Yojson.Json_error msg ->
-        Error ("apps.connections.open json: " ^ msg)
-      | `Assoc fields ->
-        let ok =
-          match List.assoc_opt "ok" fields with
-          | Some (`Bool b) -> b
-          | _ -> false
-        in
-        if ok then
-          (match List.assoc_opt "url" fields with
-           | Some (`String u) -> Ok u
-           | _ -> Error "apps.connections.open: missing url field")
-        else
-          let err =
-            match List.assoc_opt "error" fields with
-            | Some (`String e) -> e
-            | _ -> "unknown"
-          in
-          Error ("apps.connections.open: slack error: " ^ err)
-      | _ -> Error "apps.connections.open: response not an object")
-  | Ok (code, body) ->
-    Error (Printf.sprintf "apps.connections.open status %d: %s" code body)
+  | Error e -> Error (Slack_app.call_error_of_rest (Slack_rest_client.Network e))
+  | Ok (status, body) -> wss_url_of_response ~status ~body
+
+(* RFC a-keeper-has-its-own-slack-app §3.3: the shared app reconnects after
+   every failure, as before; a Keeper's own app closes on one that does not
+   pass. *)
+let retry_rule_of_app : Slack_app.t -> Slack_gateway_state.retry_rule = function
+  | Slack_app.Shared -> Slack_gateway_state.Always_retry
+  | Slack_app.Keeper_app _ -> Slack_gateway_state.Close_on_rejection
 
 (* Ack an envelope. Built with Yojson so an envelope id containing
    JSON-special characters (none in practice — they are UUIDs) cannot break
@@ -159,7 +168,7 @@ let run ~sw ~env ~app ~bot_user_id ~app_token ~trigger_policy ~on_event ~on_ambi
     Log.Slack.info "slack socket mode disabled (empty app token)"
   else
     let config : Slack_gateway_state.config =
-      { trigger_policy = trigger_policy (); bot_user_id }
+      { trigger_policy = trigger_policy (); bot_user_id; retry_rule = retry_rule_of_app app }
     in
     let state = ref (Slack_gateway_state.create ~config) in
     let conn_ref : Discord_wss_connection.conn option ref = ref None in
@@ -246,11 +255,9 @@ let run ~sw ~env ~app ~bot_user_id ~app_token ~trigger_policy ~on_event ~on_ambi
             | Ok url ->
               Eio.Stream.add input_mailbox
                 (Slack_gateway_state.Apps_connections_open_succeeded { url })
-            | Error reason ->
-              log_effect `Warn
-                (Printf.sprintf "apps.connections.open failed: %s" reason);
+            | Error error ->
               Eio.Stream.add input_mailbox
-                (Slack_gateway_state.Apps_connections_open_failed { reason }))
+                (Slack_gateway_state.Apps_connections_open_failed { error }))
       | Slack_gateway_state.Open_wss { url } ->
         let gen = Atomic.fetch_and_add connect_gen 1 + 1 in
         (match !conn_ref with
@@ -338,4 +345,5 @@ let run ~sw ~env ~app ~bot_user_id ~app_token ~trigger_policy ~on_event ~on_ambi
 module For_testing = struct
   let deliver = deliver
   let step_with_current_policy = step_with_current_policy
+  let wss_url_of_response = wss_url_of_response
 end

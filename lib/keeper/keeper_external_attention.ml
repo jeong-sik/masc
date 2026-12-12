@@ -434,8 +434,8 @@ let parse_line ~file_path line =
         (read_error_to_string error);
       None
 
-type loaded_events =
-  { events : event list
+type 'a snapshot =
+  { value : 'a
   ; incomplete_tail : (int * int) option
   }
 
@@ -457,15 +457,14 @@ let events_of_rows ~path rows =
   |> Result.map (fun (events_rev, _line_no) -> List.rev events_rev)
 ;;
 
-let load_events_snapshot ~base_path ~keeper_name =
-  let path = attention_path ~base_path ~keeper_name in
+let read_snapshot ~path ~missing ~decode =
   let of_rows = function
     | Fs_compat.Private_jsonl_rows.Rows_missing ->
-      Ok { events = []; incomplete_tail = None }
+      Ok { value = missing; incomplete_tail = None }
     | Fs_compat.Private_jsonl_rows.Rows_present { rows; rows_end; end_offset } ->
-      events_of_rows ~path rows
-      |> Result.map (fun events ->
-        { events
+      decode ~path rows
+      |> Result.map (fun value ->
+        { value
         ; incomplete_tail =
             (if rows_end < end_offset
              then Some (rows_end, end_offset)
@@ -510,12 +509,10 @@ let load_events_snapshot ~base_path ~keeper_name =
     settlement_failed ~primary_cause:cause cleanup_failure
 ;;
 
-let load_events_result ~base_path ~keeper_name =
-  let path = attention_path ~base_path ~keeper_name in
-  let open Result.Syntax in
-  let* loaded = load_events_snapshot ~base_path ~keeper_name in
+let read_complete ~path ~missing ~decode =
+  let* loaded = read_snapshot ~path ~missing ~decode in
   match loaded.incomplete_tail with
-  | None -> Ok loaded.events
+  | None -> Ok loaded.value
   | Some (rows_end, end_offset) ->
     let error = Incomplete_tail { path; rows_end; end_offset } in
     report_read_drop
@@ -524,9 +521,14 @@ let load_events_result ~base_path ~keeper_name =
       ~detail:(read_error_to_string error);
     Error error
 
+let load_events_result ~base_path ~keeper_name =
+  let path = attention_path ~base_path ~keeper_name in
+  read_complete ~path ~missing:[] ~decode:events_of_rows
+
 let load_events ~base_path ~keeper_name =
-  match load_events_snapshot ~base_path ~keeper_name with
-  | Ok loaded -> loaded.events
+  let path = attention_path ~base_path ~keeper_name in
+  match read_snapshot ~path ~missing:[] ~decode:events_of_rows with
+  | Ok loaded -> loaded.value
   | Error error ->
       Log.Keeper.warn
         "keeper_external_attention: %s"

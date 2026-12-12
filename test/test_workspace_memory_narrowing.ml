@@ -400,6 +400,16 @@ let test_unique_pending () =
   check_batches "one position per pending identity, in first-seen order" [ [ 2; 1; 3 ] ] sent
 ;;
 
+let test_reconcile_without_a_walk () =
+  let memory, pass = start (fresh ()) [ 1; 2; 3; 4 ] in
+  let memory, _ = run memory pass ~reply:(refuse_over_two N.Sized) in
+  let memory, pass = start memory [ 5; 6 ] in
+  let refreshed = N.reconcile_pending memory ~pending:[] in
+  Alcotest.check size "a quiet ledger preserves the lane's cap" (Request.Up_to 2) (N.size refreshed);
+  Alcotest.(check bool) "an earlier request no longer owns a revision" false (N.live refreshed pass);
+  Alcotest.(check bool) "stop also bars a current answer" false (N.live ~stopped:true memory pass)
+;;
+
 let test_tick_wins () =
   Alcotest.(check bool) "tick with commit" true (N.combine_wake N.Commit N.Tick = N.Tick);
   Alcotest.(check bool) "commit with commit" true (N.combine_wake N.Commit N.Commit = N.Commit)
@@ -431,6 +441,7 @@ let () =
         ; Alcotest.test_case "sent cannot exceed size" `Quick test_sent_cannot_exceed_size
         ; Alcotest.test_case "unique pending" `Quick test_unique_pending
         ; Alcotest.test_case "tick wins" `Quick test_tick_wins
+        ; Alcotest.test_case "reconcile without a walk" `Quick test_reconcile_without_a_walk
         ] )
     ]
 ;;

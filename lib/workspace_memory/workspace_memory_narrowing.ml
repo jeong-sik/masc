@@ -153,7 +153,9 @@ let holds memory ~generation ~slots =
 
 (* A fresh allocation identifies the one outstanding request. No counter
    can wrap and a generation reset never reuses an old token. *)
-let live memory pass = memory.revision == pass.issued_for
+let live ?(stopped = false) memory pass =
+  Laws.may_publish ( == ) stopped pass.issued_for memory.revision
+;;
 
 let issue memory todo =
   let revision = ref () in
@@ -184,9 +186,7 @@ let fresh_item = function
   | _ :: _ as members -> [ { group = { members; chain = Fresh }; as_is = false } ]
 ;;
 
-let start memory ~generation ~slots ~wake ~pending =
-  let memory = if holds memory ~generation ~slots then memory else empty generation ~slots in
-  let pending_set, pending = unique_pending pending in
+let retain memory pending_set =
   let still fact = Fact_set.mem fact pending_set in
   let places =
     Fact_map.fold
@@ -196,13 +196,23 @@ let start memory ~generation ~slots ~wake ~pending =
       memory.places
       Fact_map.empty
   in
-  let memory =
-    { memory with
-      places
-    ; refused = Fact_map.filter (fun fact _ -> still fact) memory.refused
-    ; quiet = Fact_set.filter still memory.quiet
-    }
-  in
+  { memory with
+    places
+  ; refused = Fact_map.filter (fun fact _ -> still fact) memory.refused
+  ; quiet = Fact_set.filter still memory.quiet
+  }
+;;
+
+let reconcile_pending memory ~pending =
+  let memory = retain memory (Fact_set.of_list pending) in
+  { memory with revision = ref () }
+;;
+
+let start memory ~generation ~slots ~wake ~pending =
+  let memory = if holds memory ~generation ~slots then memory else empty generation ~slots in
+  let pending_set, pending = unique_pending pending in
+  let memory = retain memory pending_set in
+  let places = memory.places in
   let placed =
     Fact_map.fold
       (fun _ item set -> List.fold_left (fun acc fact -> Fact_set.add fact acc) set item.group.members)

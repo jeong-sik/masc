@@ -465,6 +465,10 @@ type pass =
    refused it. [requests] counts the asks to start over the owner took. *)
 type owner =
   { mutex : Stdlib.Mutex.t
+  (* Hold this guard across durable answer publication or reset only.
+     Acquire it before [mutex]. No system mutex spans I/O or a lane walk. *)
+  ; publication : Cross_context_mutex.t
+  ; mutable epoch : unit ref
   ; mutable pending : Narrowing.wake option
   ; mutable in_flight : bool
   ; mutable stopped : bool
@@ -483,6 +487,19 @@ type owner =
 
 let set_activity (owner : owner) activity =
   Stdlib.Mutex.protect owner.mutex (fun () -> owner.activity <- activity)
+;;
+
+(* Read under [owner.mutex]. *)
+let current_epoch (owner : owner) epoch =
+  Workspace_memory_narrowing_laws.may_publish ( == ) owner.stopped epoch owner.epoch
+;;
+
+let publish_if_current (owner : owner) ~epoch write =
+  Cross_context_mutex.with_durable_lock owner.publication (fun () ->
+    let current =
+      Stdlib.Mutex.protect owner.mutex (fun () -> current_epoch owner epoch)
+    in
+    if current then Some (write ()) else None)
 ;;
 
 (* How a briefing pass ended (RFC curator §4.5). *)
@@ -554,6 +571,30 @@ let record_answer ~base_path ~(batch : Request.batch) assignments =
             |> Result.map_error Ledger.apply_error_to_string)
         in
         Ok (applied_ledger, log_entries_of_assignments ~ledger:applied_ledger assignments)))
+;;
+
+(* Validate the exact prefix and the issued revision before preparing
+   even the first log record. Admission is atomic with respect to a prompt
+   reset. Install the new memory only after durable publication succeeds. *)
+let record_current_answer ~base_path ~(owner : owner) ~pass ~sent ~batch assignments =
+  Cross_context_mutex.with_durable_lock owner.publication (fun () ->
+    let* proposed =
+      Stdlib.Mutex.protect owner.mutex (fun () ->
+        if not (Narrowing.live ~stopped:owner.stopped owner.memory pass) then Ok None
+        else
+          Narrowing.answered owner.memory pass ~sent
+          |> Result.map Option.some
+          |> Result.map_error (fun err -> Deciding, Narrowing.error_to_string err))
+    in
+    match proposed with
+    | None -> Ok None
+    | Some (memory, continuation) ->
+      let* ledger =
+        record_answer ~base_path ~batch assignments
+        |> Result.map_error (fun detail -> Recording, detail)
+      in
+      Stdlib.Mutex.protect owner.mutex (fun () -> owner.memory <- memory);
+      Ok (Some (ledger, continuation)))
 ;;
 
 (* One classification pass (RFC curator §4.1 to §4.4). The owner's memory
@@ -673,13 +714,13 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context
             in
             set_activity owner
               (Recording_answer { since = Time_compat.now (); facts = List.length assignments });
-            (match record_answer ~base_path ~batch assignments with
-             | Error detail -> Error (Recording, detail)
-             | Ok ledger ->
+            let* result = record_current_answer ~base_path ~owner ~pass ~sent ~batch assignments in
+            (match result with
+             | None -> Ok ()
+             | Some (ledger, continuation) ->
                Mcp_server_eio_resource.notify_world_memory_updated ();
                World_memory.fold_shared_claims ~base_path;
-               let* pass = decide (fun memory -> Narrowing.answered memory pass ~sent) in
-               ask ledger pass)
+               ask ledger continuation)
           | Ok (Exhausted { passed; standing }) ->
             (match heard ~word passed with
              | Error stopped -> Error (Walking, flow_detail stopped)
@@ -706,11 +747,19 @@ let run_classification ~base_path ~(owner : owner) ~woken_by =
   match run_reconciliation ~base_path with
   | Error detail -> Host_failed (Reading, detail)
   | Ok (context, reconciliation) ->
+    (* A successful observation can retire old refusals even if this pass
+       cannot issue a request. A read error gives no such evidence. *)
+    let without_walk result =
+      let pending = List.map (fun (f : Ledger.pending_fact) -> f.fact) reconciliation.new_facts in
+      Stdlib.Mutex.protect owner.mutex (fun () ->
+        owner.memory <- Narrowing.reconcile_pending owner.memory ~pending);
+      result
+    in
     (match reconciliation.new_facts with
-     | [] -> Nothing_pending
+     | [] -> without_walk Nothing_pending
      | _ :: _ ->
        (match resolve_lane_execution () with
-        | Lane_unready standing -> Not_asked standing
+        | Lane_unready standing -> without_walk (Not_asked standing)
         | Lane_ready lane -> classify ~base_path ~owner ~woken_by ~context ~reconciliation lane))
 ;;
 
@@ -752,30 +801,33 @@ let publish ~base_path ~directory batch ~text =
    narrow it as the slots say, until a slot answers or the briefing waits
    (RFC curator §4.5). A failure of masc's own ends the pass and writes
    nothing into the memory. *)
-let brief ~base_path ~(owner : owner) ~woken_by ~directory ~render
+let brief ~base_path ~(owner : owner) ~epoch ~woken_by ~directory ~render
     (lane : resolved_lane_execution) prepared =
   let slots = Slots.of_resolved_lane lane.resolved in
   let ids = List.map Slots.id slots in
   let generation, first =
     Stdlib.Mutex.protect owner.mutex (fun () ->
       let generation = { Narrowing.lane = lane.generation; requests = owner.requests } in
-      let memory, first =
-        Briefing_narrowing.start
-          owner.briefing
-          ~generation
-          ~slots:ids
-          ~wake:woken_by
-          ~keys:(Briefing.selected_keys prepared)
-      in
-      owner.briefing <- memory;
-      generation, first)
+      if not (current_epoch owner epoch) then generation, None
+      else (
+        let memory, first =
+          Briefing_narrowing.start
+            owner.briefing
+            ~generation
+            ~slots:ids
+            ~wake:woken_by
+            ~keys:(Briefing.selected_keys prepared)
+        in
+        owner.briefing <- memory;
+        generation, Some first))
   in
   let validate json =
     Briefing.decode_output json |> Result.map_error (fun reason -> Briefing_refused reason)
   in
   let decide sent said =
     Stdlib.Mutex.protect owner.mutex (fun () ->
-      match Briefing_narrowing.unanswered owner.briefing ~generation ~sent ~heard:said with
+      if not (current_epoch owner epoch) then Ok Briefing_narrowing.Moved
+      else match Briefing_narrowing.unanswered owner.briefing ~generation ~sent ~heard:said with
       | Error err -> Error err
       | Ok (memory, decided) ->
         owner.briefing <- memory;
@@ -797,9 +849,15 @@ let brief ~base_path ~(owner : owner) ~woken_by ~directory ~render
         | Http_answered { slot_id = _; success } -> success.accepted
         | Cli_answered { runtime_id = _; accepted } -> accepted
       in
-      Stdlib.Mutex.protect owner.mutex (fun () ->
-        owner.briefing <- Briefing_narrowing.answered owner.briefing ~generation);
-      publish ~base_path ~directory batch ~text
+      publish_if_current owner ~epoch (fun () ->
+          let result = publish ~base_path ~directory batch ~text in
+          (match result with
+           | Briefing_moved ->
+             Stdlib.Mutex.protect owner.mutex (fun () ->
+               owner.briefing <- Briefing_narrowing.answered owner.briefing ~generation)
+           | Briefing_idle | Briefing_waits | Briefing_stands | Briefing_failed _ -> ());
+          result)
+      |> Option.value ~default:Briefing_idle
     | Ok (Exhausted { passed; standing = _ }) ->
       (match heard ~word:briefing_word passed with
        | Error stopped -> Briefing_failed (flow_detail stopped)
@@ -821,15 +879,17 @@ let brief ~base_path ~(owner : owner) ~woken_by ~directory ~render
     | Ok (Stopped { slot = _; stop; passed = _ }) -> Briefing_failed (stop_detail stop)
   in
   match first with
-  | Briefing_narrowing.Stand -> Briefing_stands
-  | Briefing_narrowing.Wait -> Briefing_waits
-  | Briefing_narrowing.Ask { count; slots = asked } ->
+  | None -> Briefing_idle
+  | Some Briefing_narrowing.Stand -> Briefing_stands
+  | Some Briefing_narrowing.Wait -> Briefing_waits
+  | Some (Briefing_narrowing.Ask { count; slots = asked }) ->
     (match Briefing.select ~render prepared ~count with
      | Error detail -> Briefing_failed detail
      | Ok batch -> ask batch asked)
 ;;
 
-let run_briefing ~base_path ~owner ~woken_by =
+let run_briefing ~base_path ~(owner : owner) ~woken_by =
+  let epoch = Stdlib.Mutex.protect owner.mutex (fun () -> owner.epoch) in
   let directory = Ledger.directory ~base_path in
   match
     io (fun () ->
@@ -852,7 +912,7 @@ let run_briefing ~base_path ~owner ~woken_by =
        later pass is asked again. *)
     let no_pass () =
       Stdlib.Mutex.protect owner.mutex (fun () ->
-        owner.briefing <- Briefing_narrowing.forget owner.briefing)
+        if current_epoch owner epoch then owner.briefing <- Briefing_narrowing.forget owner.briefing)
     in
     (match Briefing.prepare ~sources ~contract ~render state with
      | Error detail -> Briefing_failed detail
@@ -862,17 +922,19 @@ let run_briefing ~base_path ~owner ~woken_by =
      | Ok (Briefing.Cleanup _ | Briefing.Prepared _) ->
        let step = ref None in
        (match
-          io (fun () ->
-            Briefing.update ~directory (fun current ->
-              let* prep = Briefing.prepare ~sources ~contract ~render current in
-              step := Some prep;
-              match prep with
-              | Briefing.Unchanged -> Ok current
-              | Briefing.Cleanup cleaned -> Ok cleaned
-              | Briefing.Prepared batch -> Ok (Briefing.prepared_state batch)))
+          publish_if_current owner ~epoch (fun () ->
+            io (fun () ->
+              Briefing.update ~directory (fun current ->
+                let* prep = Briefing.prepare ~sources ~contract ~render current in
+                step := Some prep;
+                match prep with
+                | Briefing.Unchanged -> Ok current
+                | Briefing.Cleanup cleaned -> Ok cleaned
+                | Briefing.Prepared batch -> Ok (Briefing.prepared_state batch))))
         with
-        | Error detail -> Briefing_failed detail
-        | Ok _ ->
+        | None -> Briefing_idle
+        | Some (Error detail) -> Briefing_failed detail
+        | Some (Ok _) ->
           (match !step with
            | None | Some Briefing.Unchanged ->
              no_pass ();
@@ -893,7 +955,7 @@ let run_briefing ~base_path ~owner ~woken_by =
                   "workspace curator briefing lane unavailable: %s"
                   (lane_standing_to_string standing);
                 Briefing_idle
-              | Lane_ready lane -> brief ~base_path ~owner ~woken_by ~directory ~render lane batch))))
+              | Lane_ready lane -> brief ~base_path ~owner ~epoch ~woken_by ~directory ~render lane batch))))
 ;;
 
 (* One pass: classification, then the briefing. Gives whether the briefing
@@ -1032,10 +1094,12 @@ let request ~base_path =
      | Some owner ->
        (* A new generation (RFC curator §4.3): both memories start empty, and
           a pass in flight writes nothing more. *)
-       Stdlib.Mutex.protect owner.mutex (fun () ->
-         owner.requests <- owner.requests + 1;
-         owner.memory <- Narrowing.restart owner.memory ~requests:owner.requests;
-         owner.briefing <- Briefing_narrowing.restart owner.briefing ~requests:owner.requests);
+       Cross_context_mutex.with_lock owner.publication (fun () ->
+         Stdlib.Mutex.protect owner.mutex (fun () ->
+           owner.epoch <- ref ();
+           owner.requests <- owner.requests + 1;
+           owner.memory <- Narrowing.restart owner.memory ~requests:owner.requests;
+           owner.briefing <- Briefing_narrowing.restart owner.briefing ~requests:owner.requests));
        wake owner Narrowing.Commit)
   | exception Unix.Unix_error (error, operation, _) ->
     Unavailable (operation ^ ": " ^ Unix.error_message error)
@@ -1195,6 +1259,8 @@ let start ~sw ~config =
   in
   let owner =
     { mutex = Stdlib.Mutex.create ()
+    ; publication = Cross_context_mutex.create ()
+    ; epoch = ref ()
     ; pending = Some Narrowing.Commit
     ; in_flight = false
     ; stopped = false

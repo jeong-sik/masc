@@ -14,11 +14,12 @@ import signal
 import sqlite3
 import sys
 import time
+from typing import NamedTuple
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from air_link import (IDENT_LEAD, INTERVAL_TICK, LEASE, MUSIC_OPENING, SHORT_IDENT,
-                      SWITCH_MARGIN, Link, audio_file, cue)
+                      SWITCH_MARGIN, Gap, Link, audio_file, cue)
 from exchange import directory, packet, token
 from journal import Journal
 from radio_plan import KST, SLOT, Plan, exact, identity, plain
@@ -28,6 +29,19 @@ from stage import exclusive
 
 LOG = logging.getLogger("intervals")
 NOTICE_LEAD = 25
+OPENING_LEAD = 15
+
+
+class Opening(NamedTuple):
+    closing: Gap
+    invitation: str
+    task: asyncio.Task
+
+
+def discard(task):
+    if task:
+        task.cancel()
+        task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
 
 
 def track_stamp(info):
@@ -43,6 +57,7 @@ class Intervals:
         self.voices = voices
         self.link = Link(journal, plan, folder, None)
         self.cover = None
+        self.opening = None
         self.upcoming = None
         self.expected = None
         self.too_short = None
@@ -56,8 +71,18 @@ class Intervals:
           size INTEGER NOT NULL,retired INTEGER,played REAL,ended REAL)""")
         self.db.execute("CREATE INDEX IF NOT EXISTS by_interlude ON intervals(played) WHERE played IS NOT NULL")
 
-    def gap(self, now):
-        return self.link.gap(now)
+    def observed_gap(self, now, **options):
+        gap = self.link.gap(now, **options)
+        if not gap and (self.cover or self.upcoming or self.opening):
+            # A studio refresh can land between the timestamp and the read.
+            # Never accept a future stamp, recheck the entire grant once.
+            fresh = time.time()
+            if fresh > now:
+                return fresh, self.link.gap(fresh, **options)
+        return now, gap
+
+    def gap(self, now, **options):
+        return self.observed_gap(now, **options)[1]
 
     def continuous(self, now):
         last = self.link.last
@@ -93,14 +118,20 @@ class Intervals:
         self.rejected.pop(digest, None)
         return stamp
 
-    def pick(self):
+    def pick(self, *, cover=0):
         choices = self.catalogue()
         used = [r[0] for r in self.db.execute("SELECT track FROM intervals ORDER BY announced DESC LIMIT ?",
                                               (max(0, len(choices) - 1),))]
         while choices:
-            # Relax rotation when a corrupt candidate leaves fewer playable songs.
-            recent = set(used[:len(choices) - 1])
-            song = secrets.choice([row for key, row in choices.items() if key not in recent])
+            pool = choices
+            if cover:
+                # One closing track should reach the hour. The announcement
+                # may cover the remaining seconds even if none is long enough.
+                eligible = {k: track for k, track in choices.items() if k not in used[:1]} or choices
+                needed = min(cover, max(row["seconds"] for row in eligible.values()))
+                pool = {k: track for k, track in eligible.items() if track["seconds"] >= needed}
+            recent = set([key for key in used if key in pool][:len(pool) - 1])
+            song = secrets.choice([row for key, row in pool.items() if key not in recent])
             try:
                 self.verify_track(song)
                 return song
@@ -109,10 +140,10 @@ class Intervals:
         raise ValueError("No playable station originals are installed")
 
     def stop(self, now):
-        task, self.upcoming, self.expected = self.upcoming, None, None
-        if task:
-            task.cancel()
-            task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+        discard(self.upcoming)
+        if self.opening:
+            discard(self.opening.task)
+        self.upcoming = self.expected = self.opening = None
         try:
             self.finish(now)
         finally:
@@ -132,11 +163,12 @@ class Intervals:
                 self.db.execute("UPDATE intervals SET ended=MAX(announced,coalesce(played,announced),?) WHERE ticket=?",
                                 (ended, previous["ticket"]))
 
-    async def prepare(self, gap):
-        if self.link.gap(time.time(), preparing=True) != gap:
+    async def prepare(self, gap, *, opening=False):
+        if self.gap(time.time(), preparing=True) != gap:
             return None
-        start, closing = gap.start, gap.closing
-        song = self.pick()
+        start, closing = (gap.deadline, False) if opening else (gap.start, gap.closing)
+        earliest = max(time.time(), self.item["until"] if self.item else 0)
+        song = self.pick(cover=max(0, gap.deadline - earliest) if closing else 0)
         show = self.plan.brief(start + SLOT if closing else start)
         title = song["title"]
         lead = ""
@@ -149,6 +181,9 @@ class Intervals:
                 lead = f'{next_up}{show["title"]}에 만나요. '
             intro = (f'다음 방송은 {next_up}{show["title"]}입니다.' if source[-1]
                      else "이번 방송 함께해 주셔서 감사합니다.")
+        elif opening:
+            hour = datetime.fromtimestamp(start, KST).strftime("%H시")
+            intro = f'{hour}, {show["title"]}입니다.'
         else:
             intro = f'{show["title"]}, 잠시 뒤에 이야기를 이어갑니다.'
         count, = self.db.execute("SELECT count(*) FROM intervals WHERE start=?", (start,)).fetchone()
@@ -158,14 +193,24 @@ class Intervals:
             f'여러분은 주파수 이십사를 듣고 계십니다. {intro} 먼저 방송국 자작곡, {title}입니다.',
             f'{intro} 주파수 이십사에서 직접 만든 연주곡 한 곡 들려드릴게요. {title}.',
         )[count % 4]
-        if gap.deadline - time.time() <= 15 + IDENT_LEAD:
+        if opening:
+            words = f'여기는 주파수 이십사. {intro} 먼저 방송국 자작곡, {title} 들려드릴게요.'
+        elif gap.deadline - time.time() <= 15 + IDENT_LEAD:
             words = f'{lead}방송국 자작곡, {title}입니다.'
 
         task = asyncio.current_task()
 
         def authorized():
-            return (self.upcoming is task and self.expected == gap
-                    and self.link.gap(time.time(), worker=True, preparing=True) == gap)
+            now = time.time()
+            if opening:
+                if not 0 < gap.deadline - now <= OPENING_LEAD:
+                    return False
+                held = self.opening
+                if not held or held.task is not task or held.closing != gap:
+                    return False
+            elif self.upcoming is not task or self.expected != gap:
+                return False
+            return self.gap(now, worker=True, preparing=True) == gap
 
         if not authorized():
             return None
@@ -173,7 +218,49 @@ class Intervals:
             recording = await self.voices.produce("station", words, live=authorized)
         else:
             recording = await self.voices.produce("station", words)
+        if opening and not authorized():
+            return None
         return (song, words, recording) if recording else None
+
+    def prepare_opening(self, gap):
+        # Only a completed close and an already accepted next show qualify.
+        # No new microphone, file, or journal row until the new studio grant.
+        now = time.time()
+        if (not gap.closing or self.opening or self.upcoming
+                or not 0 < gap.deadline - now <= OPENING_LEAD):
+            return
+        if self.item and self.track:
+            end = self.item["until"]
+            if self.item["interval"] == "notice":
+                end += self.track["seconds"]
+            # When there is a choice, wait for the final closing selection.
+            # Otherwise the same original can start again on the hour.
+            if end + SHORT_IDENT < gap.deadline and len(self.catalogue()) > 1:
+                return
+        source = self.link.source(now, closing=True)
+        if source and source[-1] and self.gap(now) == gap:
+            task = asyncio.create_task(self.prepare(gap, opening=True))
+            self.opening = Opening(gap, source[-1], task)
+
+    def take_opening(self, now, gap):
+        held = self.opening
+        if not held or held.closing == gap:
+            return False
+        elapsed = now - held.closing.deadline
+        ready = (0 <= elapsed < SWITCH_MARGIN and held.task.done() and not held.task.cancelled()
+                 and held.task.exception() is None and held.task.result() is not None)
+        if ready and gap is None:
+            # The interval process may tick just before the studio. It cannot
+            # publish or extend anything until the new clock is visible.
+            return True
+        self.opening = None
+        if (ready and gap and not gap.closing and gap.start == held.closing.deadline
+                and gap.invitation == held.invitation and gap.opening_from == held.closing.generation):
+            self.stop(now)
+            self.upcoming, self.expected = held.task, gap
+        else:
+            discard(held.task)
+        return False
 
     async def announce(self, gap):
         task = self.upcoming
@@ -280,14 +367,16 @@ class Intervals:
         LOG.info("station original %s", track["title"])
 
     async def tick(self, now):
-        gap = self.gap(now)
+        now, gap = self.observed_gap(now)
+        if self.take_opening(now, gap):
+            return
         if (self.cover and gap != self.cover) or (self.item and not self.continuous(now)):
             self.stop(now)
             return
         if not gap:
-            standby = self.link.gap(now, preparing=True)
+            standby = self.gap(now, preparing=True)
             if (not standby and self.upcoming and self.upcoming.done()
-                    and self.link.gap(now, retaining=True) == self.expected):
+                    and self.gap(now, retaining=True) == self.expected):
                 return
             if not standby or self.expected != standby:
                 self.stop(now)
@@ -311,12 +400,14 @@ class Intervals:
             if gap.deadline - now > SHORT_IDENT and self.too_short != gap:
                 await self.announce(gap)
             elif self.upcoming:
-                self.stop(now)
-            return
-        if (self.item["interval"] == "music" and self.upcoming is None
-                and self.item["until"] - now <= NOTICE_LEAD and gap.deadline - self.item["until"] > 15):
+                # A too-late ID belongs to the ending slot alone.
+                discard(self.upcoming)
+                self.upcoming = self.expected = None
+        elif (self.item["interval"] == "music" and self.upcoming is None
+              and self.item["until"] - now <= NOTICE_LEAD and gap.deadline - self.item["until"] > OPENING_LEAD):
             self.expected = gap
             self.upcoming = asyncio.create_task(self.prepare(gap))
+        self.prepare_opening(gap)
 
     async def run(self):
         self.link.send(time.time(), None)
@@ -330,12 +421,12 @@ class Intervals:
                     await asyncio.sleep(3)
                 await asyncio.sleep(INTERVAL_TICK)
         finally:
-            task = self.upcoming
+            tasks = [task for task in (self.upcoming, self.opening and self.opening.task) if task]
             try:
                 self.stop(time.time())
             finally:
-                if task:
-                    await asyncio.gather(task, return_exceptions=True)
+                if tasks:
+                    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def run(args):

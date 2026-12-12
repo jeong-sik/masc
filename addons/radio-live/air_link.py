@@ -29,6 +29,7 @@ class Gap(NamedTuple):
     closing: bool
     deadline: int
     generation: str
+    opening_from: str | None = None
 
 
 @contextmanager
@@ -79,8 +80,24 @@ class Link:
             ticket, deadline = call["ticket"], call["deadline"]
         return (start, host["host"], host["invitation"], closing, deadline, ticket)
 
+    def opening_origin(self, now):
+        """Identify the exact previous close while its studio is still running."""
+        last = self.last
+        if (not last or not last.get("closing") or last["item"] is not None
+                or not 0 <= now - last["updated"] < LEASE
+                or slot(last["updated"]) + SLOT != slot(now)):
+            return None
+        try:
+            prior = self.gap(last["updated"])
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, sqlite3.Error):
+            # A damaged previous clock cannot delay a fresh live microphone.
+            return None
+        if prior and prior.closing and prior.generation == last["generation"]:
+            return prior.generation
+        return None
+
     def send(self, now, item, *, stopped=False, closing=False, transfer_end=None, prepare=False,
-             before_replace=None):
+             before_replace=None, opening_from=None):
         record = {"updated": now, "format": self.plan.revision, "item": item}
         if transfer_end is not None:
             if not item or item["kind"] != "song" or not now < transfer_end <= now + LEASE:
@@ -113,6 +130,12 @@ class Link:
                        and now >= self.last["item"]["until"] and 0 <= now - self.last["updated"] < LEASE
                        and packet(self.path) == self.last)
             record["generation"] = self.last["generation"] if same or handoff else secrets.token_hex(32)
+            # This hint can accompany only the first gap of the new programme.
+            # The previous permission itself always ends on the hour.
+            if item is None and not closing:
+                origin = self.last.get("opening_from") if same else opening_from
+                if origin:
+                    record["opening_from"] = token(origin)
         # A stopped clock must also turn off receivers that predate gap grants.
         inactive = primary and item is None and "scope" not in record
         try:
@@ -159,7 +182,8 @@ class Link:
         latest = packet(path)
         if not isinstance(latest, dict) or latest.get("generation") != doc["generation"]:
             return None
-        return Gap(*source[:-1], token(doc["generation"]))
+        origin = token(doc["opening_from"]) if "opening_from" in doc else None
+        return Gap(*source[:-1], token(doc["generation"]), origin)
 
     def interlude_until(self, now):
         """Protect only the current announcement and its first bars, never a stale grant."""

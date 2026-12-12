@@ -223,6 +223,15 @@ val store_read_error : base_path:string -> keeper_name:string -> string option
     which no other surface reports; the operator inventory raises a row on it.
     Reading is all-or-nothing by line, so one bad row fails the whole load. *)
 
+val store_read_errors :
+  base_path:string -> string list -> (string * string option) list
+(** Check stores in input order, preserving duplicate names. Every file is
+    read under the same lock as {!store_read_error}. A successful syntax and
+    event validation may be reused only for the same complete row bytes.
+    Errors, incomplete tails and transaction failures are always checked
+    again. Multi-store scans check cancellation between stores and decoded
+    rows. Single-store calls use {!store_read_error} directly. *)
+
 module For_testing : sig
   val record_with_clock : now:(unit -> float) -> base_path:string -> item -> record_result
 end

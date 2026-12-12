@@ -439,22 +439,28 @@ type 'a snapshot =
   ; incomplete_tail : (int * int) option
   }
 
-let events_of_rows ~path rows =
+let fold_rows ~check ~path ~init ~f rows =
   rows
   |> String.split_on_char '\n'
   |> List.fold_left
        (fun state line ->
           let open Result.Syntax in
-          let* events_rev, line_no = state in
+          let* acc, line_no = state in
+          check ();
           let line_no = line_no + 1 in
           let line = String.trim line in
           if String.equal line ""
-          then Ok (events_rev, line_no)
+          then Ok (acc, line_no)
           else
             let* event = parse_line_result ~file_path:path ~line_no line in
-            Ok (event :: events_rev, line_no))
-       (Ok ([], 0))
-  |> Result.map (fun (events_rev, _line_no) -> List.rev events_rev)
+            Ok (f acc event, line_no))
+       (Ok (init, 0))
+  |> Result.map fst
+;;
+
+let events_of_rows ~path rows =
+  fold_rows ~check:ignore ~path ~init:[] ~f:(fun events event -> event :: events) rows
+  |> Result.map List.rev
 ;;
 
 let read_snapshot ~path ~missing ~decode =
@@ -660,3 +666,41 @@ let store_read_error ~base_path ~keeper_name =
   match load_events_result ~base_path ~keeper_name with
   | Ok _ -> None
   | Error error -> Some (read_error_to_string error)
+
+(* Only a successful decode of these bytes is reusable. No paths, payloads
+   or decoded events survive the scan. Competing inventories may replace
+   this set, which costs a decode on a miss. Every lookup follows a fresh
+   locked read and every incomplete tail still fails [read_complete]. *)
+let last_validated = Atomic.make String_set.empty
+
+let validate_stores ~check ~base_path names =
+  let known = Atomic.get last_validated in
+  let decode ~path rows =
+    if String.equal rows "" then Ok None
+    else
+      let digest = Agent_core_sha256.(to_raw_string (digest_string rows)) in
+      let* () =
+        if String_set.mem digest known then Ok ()
+        else fold_rows ~check ~path ~init:() ~f:(fun () _ -> ()) rows
+      in
+      Ok (Some digest)
+  in
+  let observe valid keeper_name =
+    check ();
+    let path = attention_path ~base_path ~keeper_name in
+    match read_complete ~path ~missing:None ~decode with
+    | Ok None -> valid, (keeper_name, None)
+    | Ok (Some digest) -> String_set.add digest valid, (keeper_name, None)
+    | Error err -> valid, (keeper_name, Some (read_error_to_string err))
+  in
+  let valid, results = List.fold_left_map observe String_set.empty names in
+  check ();
+  Atomic.set last_validated valid;
+  results
+
+let store_read_errors ~base_path = function
+  | [] -> []
+  | [ keeper_name ] -> [ keeper_name, store_read_error ~base_path ~keeper_name ]
+  | _ :: _ :: _ as names ->
+    Eio_guard.run_in_systhread_with_cancel_check ~label:__FUNCTION__
+      (fun ~check -> validate_stores ~check ~base_path names)

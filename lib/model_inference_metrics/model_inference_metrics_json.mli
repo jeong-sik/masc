@@ -2,6 +2,7 @@
 
 open Model_inference_metrics_entry
 
+val public_runtime_lane_label : string -> string
 val to_json : aggregate -> Yojson.Safe.t
 val render_keeper_prompt_feedback : aggregate -> string
 (** Redacted planning feedback. Pricing and billing fields are excluded. *)

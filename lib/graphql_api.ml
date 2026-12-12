@@ -113,6 +113,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "keeperCosts", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeProbe", Holds Masc_domain.CanReadState)
   ; ("Query", "toolSeries", Holds Masc_domain.CanReadState)
+  ; ("Query", "modelsMetrics", Holds Masc_domain.CanReadState)
   ; ("Query", "tasks", Holds Masc_domain.CanReadState)
   ; ("Query", "repositoryPulls", Holds Masc_domain.CanReadState)
   ; ("Query", "tuiPreferences", Holds Masc_domain.CanReadState)
@@ -768,6 +769,15 @@ type live_ctx = {
      width:Tool_metrics_series.width ->
      (Tool_metrics_series.t, string) result)
     option;
+  (* The per-model inference metrics for the last [window_minutes] minutes in
+     buckets of [bucket_minutes], refused when either is out of bounds. [None]
+     when the entry point did not supply one; a field that reads it then fails
+     instead of answering no models. *)
+  models_metrics :
+    (window_minutes:int ->
+     bucket_minutes:int ->
+     (Model_inference_metrics.aggregate, string) result)
+    option;
   (* Whether the caller may read one Keeper's private records. [None] when the
      entry point did not supply a judge; a field that lists per-Keeper rows
      then fails instead of listing every Keeper's. *)
@@ -1359,8 +1369,8 @@ let project_goal_activity config goal_links_lookup =
       Ok lookup
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
-    ?keeper_costs ?runtime_probe ?tool_series ?reads_keeper ?board_reader
-    ?authz_state () =
+    ?keeper_costs ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
+    ?board_reader ?authz_state () =
   let tasks_cache = ref None in
   let load_tasks () =
     memoize "tasks" tasks_cache (fun () -> load_tasks_uncached config)
@@ -1384,6 +1394,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       keeper_costs;
       runtime_probe;
       tool_series;
+      models_metrics;
       reads_keeper;
       board_reader;
       authz_state;
@@ -11952,6 +11963,109 @@ let tool_series_typ =
 (* The REST route reads the last 24 hours when no span is given. *)
 let tool_series_default_since_hours = 24
 
+(* The per-model inference metrics as [Model_inference_metrics.aggregate] holds
+   them. Only the fields the TUI Models view reads are listed; the dashboard
+   reads the REST body, which carries the rest. A model is named by its public
+   runtime-lane label, as the REST body names it: the concrete model identifier
+   stays internal. The buckets and the cached-input pair are the types
+   [Query.runtimeMetrics] already answers. *)
+let models_metrics_model_typ =
+  Schema.obj "ModelsMetricsModel"
+    ~fields:
+      [ Schema.field "modelId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
+            Model_inference_metrics.public_runtime_lane_label s.model_id)
+      ; Schema.field "entryCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
+            s.entry_count)
+      ; Schema.field "successCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
+            s.success_count)
+      ; Schema.field "errorCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
+            s.error_count)
+      ; Schema.field "avgTokPerSec" ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
+            s.avg_tok_per_sec)
+      ; Schema.field "p50LatencyMs" ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
+            s.p50_latency_ms)
+      ; Schema.field "p95LatencyMs" ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
+            s.p95_latency_ms)
+      ; Schema.field "totalInputTokens" ~typ:Schema.int ~args:Arg.[]
+          ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
+            s.total_input_tokens)
+      ; Schema.field "totalOutputTokens" ~typ:Schema.int ~args:Arg.[]
+          ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
+            s.total_output_tokens)
+      ; Schema.field "totalCacheReadTokens" ~typ:Schema.int ~args:Arg.[]
+          ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
+            s.total_cache_read_tokens)
+      ; Schema.field "totalCacheCreationTokens" ~typ:Schema.int ~args:Arg.[]
+          ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
+            s.total_cache_creation_tokens)
+      ; Schema.field "cachedInput"
+          ~typ:runtime_metrics_cached_input_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
+            s.cached_input)
+      ; Schema.field "totalCostUsd" ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
+            s.total_cost_usd)
+      ; Schema.field "totalToolCalls"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
+            s.total_tool_calls)
+      ; Schema.field "buckets"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null runtime_metrics_bucket_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
+            s.buckets)
+      ]
+
+let models_metrics_typ =
+  Schema.obj "ModelsMetrics"
+    ~fields:
+      [ Schema.field "windowMinutes"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Model_inference_metrics.aggregate) ->
+            a.window_minutes)
+      ; Schema.field "bucketMinutes"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Model_inference_metrics.aggregate) ->
+            a.bucket_minutes)
+      ; Schema.field "totalEntries"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Model_inference_metrics.aggregate) ->
+            a.total_entries)
+      ; Schema.field "totalErrorEntries"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Model_inference_metrics.aggregate) ->
+            a.total_error_entries)
+      ; Schema.field "models"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null models_metrics_model_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Model_inference_metrics.aggregate) -> a.models)
+      ]
+
 let keeper_cost_window_typ =
   Schema.obj "KeeperCostWindow"
     ~fields:
@@ -15576,6 +15690,24 @@ let schema : ctx Schema.schema =
                           (Option.value since_hours
                              ~default:tool_series_default_since_hours))
                      ~width))
+    ; Schema.io_field "modelsMetrics"
+        ~typ:(Schema.non_null models_metrics_typ)
+        ~args:
+          Arg.
+            [ Arg.arg "windowMinutes" ~typ:(Arg.non_null Arg.int)
+            ; Arg.arg "bucketMinutes" ~typ:Arg.int
+            ]
+        ~resolve:(fun info () window_minutes bucket_minutes ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"modelsMetrics"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (match live.models_metrics with
+               | None -> Error "Models metrics reader is not configured"
+               | Some read ->
+                   read ~window_minutes
+                     ~bucket_minutes:(Option.value bucket_minutes ~default:0)))
     ; Schema.io_field "tasks"
         ~typ:(Schema.non_null tasks_result_typ)
         ~args:Arg.[]
@@ -15779,7 +15911,7 @@ let parse_query_safe query =
   with Failure msg -> Error ("Invalid query literal: " ^ msg)
 
 let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
-    ?tool_series ?reads_keeper
+    ?tool_series ?models_metrics ?reads_keeper
     ?board_reader ?authz_state ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     response =
   let operation_name = normalize_operation_name operation_name in
@@ -15803,8 +15935,9 @@ let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
                  | Ok variables ->
                      let ctx =
                        make_live_ctx ~config ~caller ?read_cache_stats
-                         ?keeper_costs ?runtime_probe ?tool_series ?reads_keeper
-                         ?board_reader ?authz_state ()
+                         ?keeper_costs ?runtime_probe ?tool_series
+                         ?models_metrics ?reads_keeper ?board_reader
+                         ?authz_state ()
                      in
                      let result =
                        match variables with
@@ -15829,7 +15962,7 @@ let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
                           }))))
 
 let handle_request ~config ~caller ?read_cache_stats ?keeper_costs
-    ?runtime_probe ?tool_series ?reads_keeper
+    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
     ?board_reader ?authz_state body_str :
     response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
@@ -15858,7 +15991,7 @@ let handle_request ~config ~caller ?read_cache_stats ?keeper_costs
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
                 handle_query ~config ~caller ?read_cache_stats ?keeper_costs
-                  ?runtime_probe ?tool_series ?reads_keeper ?board_reader ?authz_state ~allow_mutations:true ?variables_json ?operation_name ~query
+                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?board_reader ?authz_state ~allow_mutations:true ?variables_json ?operation_name ~query
                   ())
        | Some _ ->
            {

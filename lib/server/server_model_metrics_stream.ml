@@ -6,6 +6,16 @@ let cost_24h_window_minutes = 24 * 60
 
 type request = { window_minutes : int; bucket_minutes : int }
 
+let request_of_ints ~window_minutes ~bucket_minutes =
+  if window_minutes <= 0 || window_minutes > max_window_minutes
+  then
+    Error
+      (Printf.sprintf "window must be between 1 and %d minutes" max_window_minutes)
+  else if bucket_minutes < 0 || bucket_minutes > max_int / 60
+  then Error "bucket width must be a non-negative number of minutes"
+  else Ok { window_minutes; bucket_minutes }
+;;
+
 let request req =
   let open Result.Syntax in
   let integer name default = match Server_utils.query_param req name with
@@ -15,17 +25,12 @@ let request req =
       | None -> Error (name ^ " must be an integer")) in
   let* window_minutes = integer "window" 30 in
   let* bucket_minutes = integer "bucket_min" 0 in
-  if window_minutes <= 0 || window_minutes > max_window_minutes
-  then
-    Error
-      (Printf.sprintf "window must be between 1 and %d minutes" max_window_minutes)
-  else if bucket_minutes < 0 || bucket_minutes > max_int / 60
-  then Error "bucket_min must be a non-negative duration in minutes"
-  else Ok { window_minutes; bucket_minutes }
+  request_of_ints ~window_minutes ~bucket_minutes
 ;;
 
 type snapshot = {
   json : Yojson.Safe.t;
+  aggregate : Model_inference_metrics.aggregate;
   next_change_at : float option;
   retry_read : bool;
 }
@@ -58,6 +63,7 @@ let read_snapshot_with_cost ~base_path ~(request : request) ~now kept =
   in
   let snapshot = Result.map (fun aggregate ->
     { json = Model_inference_metrics.to_json aggregate
+    ; aggregate
     ; next_change_at = Model_inference_metrics_kept.next_change next
         ~window_minutes:request.window_minutes ~after:now
     ; retry_read = (match reading.cost_read with Ok _ -> false | Error _ -> true)
@@ -193,6 +199,19 @@ let read_cached_snapshot ~base_path ~(request : request) ~now =
       ?cost_usd
       next;
   result
+;;
+
+(* The value [Query.modelsMetrics] reads: the aggregate behind
+   GET /api/v1/models/metrics, read through the same retained-row cursor. It
+   arms no 24 h cost deadline: that registration belongs to the response writer
+   of the REST route, and a GraphQL answer has none. *)
+let models_metrics_view ~base_path ~window_minutes ~bucket_minutes =
+  match request_of_ints ~window_minutes ~bucket_minutes with
+  | Error detail -> Error detail
+  | Ok request ->
+    Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+      read_cached_snapshot ~base_path ~request ~now:(Time_compat.now ())))
+    |> Result.map (fun (snapshot : snapshot) -> snapshot.aggregate)
 ;;
 
 type rest_snapshot =

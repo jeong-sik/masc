@@ -188,6 +188,10 @@ val handle_query :
     (since_hours:float ->
      width:Tool_metrics_series.width ->
      (Tool_metrics_series.t, string) result) ->
+  ?models_metrics:
+    (window_minutes:int ->
+     bucket_minutes:int ->
+     (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?authz_state:Authz_state.t ->
@@ -214,6 +218,10 @@ val handle_query :
     in buckets of [width], every tool and the clock at offset 0, and refuses a
     window it cannot build; when it is omitted, queries selecting
     [Query.toolSeries] fail closed with a GraphQL error.
+    [models_metrics] reads the per-model inference metrics for the last
+    [window_minutes] minutes in buckets of [bucket_minutes] and refuses a
+    window or bucket it cannot build; when it is omitted, queries selecting
+    [Query.modelsMetrics] fail closed with a GraphQL error.
     [reads_keeper keeper] says whether the
     caller may read that Keeper's private records. When it is omitted, queries
     selecting [Query.keeperToolApprovals], [Query.keeperIdentityConnections],
@@ -240,6 +248,10 @@ val handle_request :
     (since_hours:float ->
      width:Tool_metrics_series.width ->
      (Tool_metrics_series.t, string) result) ->
+  ?models_metrics:
+    (window_minutes:int ->
+     bucket_minutes:int ->
+     (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?authz_state:Authz_state.t ->

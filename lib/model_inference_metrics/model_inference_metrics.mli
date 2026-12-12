@@ -219,6 +219,11 @@ val aggregate_buckets :
     - Decision and cost-store read failures are returned instead of being
       projected as successful partial or empty samples. *)
 
+val public_runtime_lane_label : string -> string
+(** The label that stands for a model key in every emitted value: a digest of
+    the key, so the same key keeps its label across windows and the concrete
+    model identifier stays internal. *)
+
 val to_json : aggregate -> Yojson.Safe.t
 (** Serialize [aggregate] to JSON for API responses. [model_id] is a public
     runtime-lens label only: concrete model identifiers stay internal to the

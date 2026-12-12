@@ -257,6 +257,19 @@ let test_typed_query_and_invalidation () =
   Alcotest.(check bool) "unbounded window above max refused" true
     (Result.is_error (parse (Printf.sprintf "/?window=%d" (Stream.max_window_minutes + 1))));
   Alcotest.(check bool) "malformed query refused" true (Result.is_error (parse "/?bucket_min=NaN"));
+  (* The GraphQL field holds the two integers already and applies the same bounds. *)
+  let ints ~window_minutes ~bucket_minutes = Stream.request_of_ints ~window_minutes ~bucket_minutes in
+  Alcotest.(check bool) "the bounds of the query parameters hold for held integers" true
+    (Result.is_error (ints ~window_minutes:0 ~bucket_minutes:0)
+     && Result.is_error (ints ~window_minutes:(Stream.max_window_minutes + 1) ~bucket_minutes:0)
+     && Result.is_error (ints ~window_minutes:60 ~bucket_minutes:(-1))
+     && Result.is_ok (ints ~window_minutes:1 ~bucket_minutes:0)
+     && Result.is_ok (ints ~window_minutes:Stream.max_window_minutes ~bucket_minutes:60));
+  (match ints ~window_minutes:60 ~bucket_minutes:(-1) with
+   | Error msg ->
+     Alcotest.(check string) "a refused bucket width names no query parameter"
+       "bucket width must be a non-negative number of minutes" msg
+   | Ok _ -> Alcotest.fail "a negative bucket width must be refused");
   Alcotest.(check bool) "model input wakes model query" true (Stream.is_invalidation (event `Model_metrics));
   Alcotest.(check bool) "unrelated input does no aggregate work" false (Stream.is_invalidation (event `Health))
 

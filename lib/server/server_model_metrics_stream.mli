@@ -15,10 +15,18 @@ type request = {
 }
 
 val request : Httpun.Request.t -> (request, string) result
+
+val request_of_ints :
+  window_minutes:int -> bucket_minutes:int -> (request, string) result
+(** The bounds {!request} applies to the [window] and [bucket_min] query
+    parameters, for a caller that already holds the two integers. *)
+
 val stream_path : string
 
 type snapshot = {
   json : Yojson.Safe.t;
+  aggregate : Model_inference_metrics.aggregate;
+      (** The value [json] serializes. *)
   next_change_at : float option;
   retry_read : bool;
 }
@@ -39,6 +47,14 @@ val read_cached_snapshot :
     [(base_path, window_minutes)] retained-row LRU. Call it on an existing pool
     lane; atomic CAS state updates touch only the in-memory table, never disk
     I/O. *)
+
+val models_metrics_view :
+  base_path:string -> window_minutes:int -> bucket_minutes:int ->
+  (Model_inference_metrics.aggregate, string) result
+(** The aggregate [Query.modelsMetrics] reads, for the bounds {!request_of_ints}
+    accepts. It runs on the executor pool through the shared retained-row
+    cursor. Unlike the REST route it registers no 24h cost deadline: that
+    belongs to the response writer. *)
 
 type rest_snapshot
 

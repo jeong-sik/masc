@@ -1427,6 +1427,32 @@ type McpClientsSnapshot {
   readFailures: [String!]!
 }
 
+type ModelsMetrics {
+  windowMinutes: Int!
+  bucketMinutes: Int!
+  totalEntries: Int!
+  totalErrorEntries: Int!
+  models: [ModelsMetricsModel!]!
+}
+
+type ModelsMetricsModel {
+  modelId: String!
+  entryCount: Int!
+  successCount: Int!
+  errorCount: Int!
+  avgTokPerSec: Float
+  p50LatencyMs: Float
+  p95LatencyMs: Float
+  totalInputTokens: Int
+  totalOutputTokens: Int
+  totalCacheReadTokens: Int
+  totalCacheCreationTokens: Int
+  cachedInput: RuntimeMetricsCachedInput
+  totalCostUsd: Float
+  totalToolCalls: Int!
+  buckets: [RuntimeMetricsBucket!]!
+}
+
 type Mutation {
   savePatch(createOnly: Boolean, id: String!, toml: String!): SavePatchResult!
   deletePatch(id: String!): DeletePatchResult!
@@ -2525,6 +2551,7 @@ type Query {
   keeperCosts(windowMinutes: Int!): KeeperCostWindow!
   runtimeProbe(force: Boolean): RuntimeProbe!
   toolSeries(bucket: ToolSeriesWidth!, sinceHours: Int): ToolSeries!
+  modelsMetrics(bucketMinutes: Int, windowMinutes: Int!): ModelsMetrics!
   tasks: TasksResult!
   repositoryPulls: RepositoryPulls!
   wikiIndex: WikiIndex!

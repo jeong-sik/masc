@@ -1200,14 +1200,18 @@ let encoded_message_json message =
 let test_measure_history_envelope () =
   let module Codec = Keeper_official_client_context_codec in
   let payload = String.make 32768 'x' ^ "한글\n\000\127\"\\" in
+  let result =
+    Agent_core.Types.tool_result_msg ~tool_use_id:"id" ~content:payload
+      ~json:(`List [ `Int 0; `String payload ]) ()
+  in
   let messages =
     [ msg Agent_core.Types.User [ text payload; text "" ]
     ; msg Agent_core.Types.Assistant
         [ Agent_core.Types.ToolUse
             { id = "id"; name = "search"
             ; input = `Assoc [ "q", `String payload; "q", `Float (-0.) ] } ]
-    ; Agent_core.Types.tool_result_msg ~tool_use_id:"id" ~content:payload
-        ~json:(`List [ `Int 0; `String payload ]) () ]
+    ; { result with
+        metadata = [ Agent_core.Types.Tool_results_appended_at.entry ~appended_at:700. ] } ]
   in
   List.iter
     (fun message ->
@@ -1216,7 +1220,9 @@ let test_measure_history_envelope () =
        check int "measured canonical bytes" (String.length expected)
          (Host.measure_message_bytes message);
        let start = Codec.Session_start { started_at = 1000. } in
-       check int "measured start bytes" (String.length (Codec.encode start message))
+       let start_text = Codec.to_json start message |> Yojson.Safe.to_string in
+       check string "start bytes" start_text (Codec.encode start message);
+       check int "measured start bytes" (String.length start_text)
          (Codec.encoded_length start message))
     messages
 ;;

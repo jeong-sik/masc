@@ -607,6 +607,7 @@ let call_error_to_string = function
 type call_projection =
   { tool_result : Agent_core.Types.tool_result
   ; model_artifact : Tool_output.artifact_ref option
+  ; shared_images : Keeper_mcp_content.shared_image list
   }
 
 let external_blob_mime declared =
@@ -622,6 +623,7 @@ let external_blob_mime declared =
 let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~retain_artifacts answer =
   let roots = ref [] in
   let model_artifact = ref None in
+  let shared_images = ref [] in
   let store ~mime bytes =
     Cancel_safe.protect
       ~on_exn:(fun exn -> Error (Printexc.to_string exn))
@@ -758,6 +760,7 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
                        then Some (Llm_provider.Types.Text content :: native)
                        else Some (blocks @ [Llm_provider.Types.Text content])
                    in
+                   shared_images := projection.shared_images;
                    Ok { Agent_core.Types.content; content_blocks; _meta = None })))
   | Error (Precondition message) ->
     failed_with ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
@@ -848,7 +851,7 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
              detail)
          detail)
   in
-  { tool_result; model_artifact = !model_artifact }
+  { tool_result; model_artifact = !model_artifact; shared_images = !shared_images }
 ;;
 
 let store_tokens ~base_path ~keeper_name ~(provider : Provider.t)

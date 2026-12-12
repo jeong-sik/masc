@@ -276,6 +276,9 @@ type call_projection = private
   ; model_artifact : Tool_output.artifact_ref option
       (** Complete model-visible result, already durable. [None] means the
           result is inline. Private received envelopes never enter this field. *)
+  ; shared_images : Keeper_mcp_content.shared_image list
+      (** Native images jointly addressed to the assistant and the user,
+          only after a successful call and complete model projection. *)
   }
 
 val tool_result_of_call :

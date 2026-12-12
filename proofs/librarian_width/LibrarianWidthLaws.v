@@ -1119,37 +1119,11 @@ Theorem remembered_tail :
   In (Range 5 3) (item_ranges (remembered partly_paid)) /\
   next (remembered (reject 0 partly_paid)) = Items 1 /\
   In (Range 1 1) (unit_ranges (remembered partly_paid)) /\
-  units (offer (next empty) (pending partly_paid)) > 1 /\
-  ~ scheduled 0 small_lane partly_paid Silence (reject 0 partly_paid).
+  units (offer (next empty) (pending partly_paid)) > 1.
 Proof.
   split.
   - eapply Next; [exact (proj1 reaches_both_levels)|apply Answer; discriminate].
   - vm_compute. intuition (discriminate || lia).
-Qed.
-
-Definition skip_when_remaining s :=
-  match item_ranges (remembered s) with
-  | e :: _ => Nat.eqb (remaining e) (head_items (question s))
-  | [] => false
-  end.
-
-Inductive broken_reply (forget : bool) : snapshot -> snapshot -> Prop :=
-  | Stuck s : small_lane s = false -> wider (question s) = true ->
-      forget || skip_when_remaining s = true -> broken_reply forget s s.
-
-Theorem wrong_push_never_drains :
-  forall forget, exists run : nat -> snapshot,
-    history 0 (run 0) /\
-    (forall i, broken_reply forget (run i) (run (S i))) /\
-    (forall i, pending (run i) <> []) /\
-    (forall i, amount 0 (run i) = amount 0 (run (S i))).
-Proof.
-  intros [|].
-  - exists (fun _ => example_start). split.
-    + constructor. repeat constructor.
-    + split; [intros; apply Stuck; reflexivity|]. split; intros; discriminate || reflexivity.
-  - exists (fun _ => partly_paid). split; [exact (proj1 remembered_tail)|].
-    split; [intros; apply Stuck; reflexivity|]. split; intros; discriminate || reflexivity.
 Qed.
 
 Theorem sparse_spans :
@@ -1160,4 +1134,202 @@ Proof.
   split.
   - apply (@Next 1 (State [1;0] empty 0 [])); [apply Initial; repeat constructor|apply Refuse; [discriminate|reflexivity]].
   - vm_compute. split; [reflexivity|lia].
+Qed.
+
+(** Replay each former mutant against the original weights. Keep the
+    immediate width separate from the saved memory. A refusal halves
+    the offer now, while silence consults memory at the next pulse. *)
+Inductive change := Correct | Forget | Lose_on_commit | By_remaining | Cut_silence.
+Record replay := Replay
+  { data : snapshot
+  ; reference : memory
+  ; issued : width
+  ; last : option event
+  }.
+Definition start xs := Replay (State xs empty 0 []) empty All None.
+Definition request r := offer (issued r) (pending (data r)).
+Definition sent r := mass 0 (shown (issued r) (pending (data r))).
+Definition fits_lane weight cap r :=
+  cost weight (position (data r)) (sent r) <=? cap.
+
+Definition flawed_push c level n :=
+  match c, level with
+  | By_remaining, e :: _ =>
+      if remaining e =? n then level else push level n
+  | _, _ => push level n
+  end.
+
+Definition altered_refusal c m w q :=
+  match c with
+  | Forget => m
+  | _ =>
+      Memory
+        (match w with
+         | Items _ => unit_ranges m
+         | _ => flawed_push c (unit_ranges m) (units q)
+         end)
+        (if units q =? 1 then flawed_push c (item_ranges m) (head_items q)
+         else item_ranges m)
+  end.
+
+Definition add_once pos n seen :=
+  if existsb (fun p => (fst p =? pos) && (snd p =? n)) seen
+  then seen else (pos,n) :: seen.
+
+Definition enact c r ev :=
+  let s := data r in
+  let w := issued r in
+  let m := remembered s in
+  let g := reference r in
+  let xs := pending s in
+  let p := position s in
+  let f := refusals s in
+  match ev with
+  | Append h => Replay (arrive s h) g w (Some ev)
+  | Speak true =>
+      let paid := bill w xs in
+      let k := match c with Lose_on_commit => empty | _ => committed m paid end in
+      Replay (State (drop_paid xs paid) k (p + sent r) f)
+             (reference_commit g paid) (next k) (Some ev)
+  | Speak false =>
+      let k := altered_refusal c m w (request r) in
+      Replay (State xs k p (add_once p (sent r) f))
+             (reference_push g w (request r))
+             (match c with Forget => next m | _ => smaller (request r) end) (Some ev)
+  | Silence =>
+      match c with
+      | Cut_silence =>
+          if wider (request r) then
+            Replay (State xs (refused m w (request r)) p f) g (smaller (request r)) (Some ev)
+          else Replay s g (next m) (Some ev)
+      | _ => Replay s g (next m) (Some ev)
+      end
+  end.
+
+Definition permitted weight cap r ev :=
+  match ev with
+  | Append n => 0 < n
+  | Silence => pending (data r) <> []
+  | Speak yes =>
+      pending (data r) <> [] /\ fits_lane weight cap r = yes /\
+      (yes = false -> wider (request r) = true)
+  end.
+
+Fixpoint follows c weight cap r steps :=
+  match steps with
+  | [] => True
+  | ev :: rest => permitted weight cap r ev /\
+      follows c weight cap (enact c r ev) rest
+  end.
+
+Definition run_steps c r steps := fold_left (enact c) steps r.
+Definition backlog_a := start [3;1;2;1].
+Definition backlog_b := start [1;1;1;1;1;1;1;1].
+Definition backlog_c := start [5;2].
+Definition heavy i := if i =? 0 then 2 else 1.
+Definition plain (_ : nat) := 1.
+Definition refusal := Speak false.
+Definition payment := Speak true.
+
+Theorem item_and_unit_paths :
+  let a := [refusal;refusal;refusal] in
+  let b := [refusal;refusal] in
+  follows Correct heavy 2 backlog_a a /\
+  issued (run_steps Correct backlog_a a) = Items 1 /\
+  follows Correct plain 2 backlog_b b /\
+  unit_ranges (remembered (data (run_steps Correct backlog_b b))) =
+    [Range 4 4; Range 8 8].
+Proof. vm_compute. intuition discriminate. Qed.
+
+Theorem silence_and_release_witnesses :
+  let rest := enact Cut_silence backlog_a Silence in
+  let path := [refusal;refusal;refusal;payment] in
+  let lost := run_steps Lose_on_commit backlog_a path in
+  permitted heavy 2 backlog_a Silence /\
+  position (data rest) = position (data backlog_a) /\
+  pending (data rest) = pending (data backlog_a) /\
+  refusals (data rest) = refusals (data backlog_a) /\
+  issued rest = Units 2 /\ issued rest <> issued backlog_a /\
+  remembered (data rest) <> remembered (data backlog_a) /\
+  follows Lose_on_commit heavy 2 backlog_a path /\
+  In (Range 1 1) (unit_ranges (reference lost)) /\ units (request lost) > 1.
+Proof. vm_compute. intuition (discriminate || lia). Qed.
+
+Definition c_prefix := [Append 2;refusal;refusal;payment;payment].
+Definition c_tail := run_steps By_remaining backlog_c c_prefix.
+Definition c_half := enact By_remaining c_tail refusal.
+Definition c_again := enact By_remaining c_half Silence.
+
+Theorem nonempty_tail_must_push :
+  follows By_remaining plain 3 backlog_c (c_prefix ++ [refusal; Silence]) /\
+  unit_ranges (remembered (data c_tail)) = [Range 3 2] /\
+  position (data c_tail) = 5 /\ sent c_tail = 4 /\
+  issued c_half = Units 1 /\ issued c_again = Units 2 /\
+  unit_ranges (reference c_again) = [Range 2 2; Range 3 2] /\
+  In (position (data c_again), sent c_again) (refusals (data c_again)) /\
+  issued (run_steps Correct backlog_c (c_prefix ++ [refusal; Silence])) = Units 1.
+Proof. vm_compute. intuition (discriminate || lia). Qed.
+
+(** A two-state cycle must change the state even on the silence edge.
+    Answer is disabled at every wide phase, and Refuse actually occurs
+    there. Alternating states therefore satisfy both weak fairness rules. *)
+Definition fair_loop weight cap (r : nat -> replay) (ev : nat -> event) b :=
+  forall i, exists j, i <= j /\
+    (~ permitted weight cap (r j) (Speak b) \/
+        (ev j = Speak b /\ r j <> r (S j))).
+
+Definition stuck_run c weight cap r ev :=
+  (forall i, permitted weight cap (r i) (ev i) /\
+        enact c (r i) (ev i) = r (S i) /\ r i <> r (S i) /\
+        pending (data (r i)) <> []) /\
+  fair_loop weight cap r ev true /\ fair_loop weight cap r ev false /\
+  ~ (exists i, forall j, i <= j -> pending (data (r j)) = []).
+
+Lemma alternating c weight cap wide narrow :
+  permitted weight cap wide refusal -> permitted weight cap narrow Silence ->
+  enact c wide refusal = narrow -> enact c narrow Silence = wide ->
+  wide <> narrow ->
+  exists r ev, r 0 = wide /\ stuck_run c weight cap r ev.
+Proof.
+  intros R S1 F B N.
+  set (r := fun i => if Nat.even i then wide else narrow).
+  set (ev := fun i => if Nat.even i then refusal else Silence).
+  assert (NextParity : forall i, Nat.even (S i) = negb (Nat.even i)).
+  { intro i. rewrite Nat.even_succ. apply Nat.negb_even. }
+  assert (Visit : forall i, exists j, i <= j /\ r j = wide /\ r (S j) = narrow /\ ev j = refusal).
+  { intro i. unfold r, ev. destruct (Nat.even i) eqn:E.
+    - exists i. rewrite NextParity, E. auto.
+    - exists (S i). rewrite !NextParity, E. cbn. auto. }
+  assert (D : forall i, permitted weight cap (r i) (ev i) /\
+        enact c (r i) (ev i) = r (S i) /\ r i <> r (S i) /\
+        pending (data (r i)) <> []).
+  { intro i. unfold r, ev. rewrite NextParity. destruct (Nat.even i); cbn [negb].
+    - split; [exact R|]. split; [exact F|]. split; [exact N|exact (proj1 R)].
+    - split; [exact S1|]. split; [exact B|]. split; [congruence|exact S1]. }
+  exists r,ev. split; [reflexivity|]. split; [exact D|]. split.
+  - intro i. destruct (Visit i) as [j [L [J _]]]. exists j. split; [auto|].
+    left. rewrite J. intros [_ [Y _]]. destruct R as [_ [X _]]. congruence.
+  - split.
+    + intro i. destruct (Visit i) as [j [L [J [K E]]]]. exists j.
+      split; [auto|]. right. rewrite J,K,E. auto.
+    + intros [i A]. apply (proj2 (proj2 (proj2 (D i)))). apply A. auto.
+Qed.
+
+Theorem wrong_push_never_drains :
+  exists r ev, r 0 = c_again /\ stuck_run By_remaining plain 3 r ev.
+Proof.
+  apply (@alternating By_remaining plain 3 c_again c_half);
+    vm_compute; intuition (discriminate || lia).
+Qed.
+
+Definition forgotten := enact Forget backlog_a refusal.
+Definition forgotten_rest := enact Forget forgotten Silence.
+
+Theorem no_carry_never_drains :
+  follows Forget heavy 2 backlog_a [refusal; Silence] /\
+  exists r ev, r 0 = forgotten_rest /\ stuck_run Forget heavy 2 r ev.
+Proof.
+  split; [vm_compute; intuition discriminate|].
+  apply (@alternating Forget heavy 2 forgotten_rest forgotten);
+    vm_compute; intuition (discriminate || lia).
 Qed.

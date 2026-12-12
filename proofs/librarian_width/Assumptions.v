@@ -46,3 +46,7 @@ Print Assumptions reaches_both_levels.
 Print Assumptions remembered_tail.
 Print Assumptions wrong_push_never_drains.
 Print Assumptions sparse_spans.
+Print Assumptions item_and_unit_paths.
+Print Assumptions silence_and_release_witnesses.
+Print Assumptions nonempty_tail_must_push.
+Print Assumptions no_carry_never_drains.

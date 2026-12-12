@@ -1,5 +1,5 @@
 (** Runtime write replies. Lane replies identify an operation and a lane.
-    Other replies identify only a family of forms. *)
+    Other forms are matched by family. *)
 
 open Masc_tui_core
 open Masc_tui_protocol

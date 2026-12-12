@@ -7,6 +7,7 @@ import { test } from 'node:test'
 const source = readFileSync(new URL('../radio-live/site/player.js', import.meta.url), 'utf8')
 function scenario(width=400) {
   const handlers={}, elements={}, scripts=[], starts=[], plays=[], seeks=[]
+  const timers=new Set()
   let now=0, observe
   function element(id) {
     return elements[id] ??= {
@@ -21,8 +22,12 @@ function scenario(width=400) {
     head:{append:node=>scripts.push(node)}, navigator:{onLine:true},
     URL,location:{origin:'https://radio.test'}, performance:{now:()=>now*1000}, innerHeight:400,
     setInterval(){}, clearInterval(){},
-    setTimeout(fn,delay){ return {fn,at:now+delay/1000} },
-    clearTimeout(timer){ if (timer) timer.cleared=true },
+    setTimeout(fn,delay){
+      const timer={fn,at:now+delay/1000}
+      timers.add(timer)
+      return timer
+    },
+    clearTimeout(timer){ if (timer) timer.cleared=true; timers.delete(timer) },
     IntersectionObserver:class {
       constructor(callback) { observe=callback }
       disconnect(){}
@@ -41,7 +46,16 @@ function scenario(width=400) {
     ready() { receiver.player.events.onReady({target:receiver.player}) },
     intersect(ratio) { observe([{target:receiver.player.getIframe(),intersectionRatio:ratio}]) },
     advance(t) { now=t },
-    fire(timer) { assert.ok(!timer.cleared); now=timer.at; timer.fn() },
+    fire(timer) { assert.ok(!timer.cleared); timers.delete(timer); now=timer.at; timer.fn() },
+    async through(t) {
+      while (timers.size) {
+        const next=[...timers].sort((a,b)=>a.at-b.at)[0]
+        if (next.at>t) break
+        this.fire(next)
+        await new Promise(setImmediate)
+      }
+      now=t
+    },
     async tick(t) { now=t; await receiver.poll(receiver.generation) },
     async fail() { scripts.at(-1).onerror(); await Promise.resolve() },
     async loaded() {
@@ -420,6 +434,69 @@ async function playingSong() {
   return {s,player,reports}
 }
 
+// Run network arrivals and the actual player timers on the same simulated clock.
+// The first 100 ms read renews the original song until about 56.1 seconds.
+async function slowReads(first,second) {
+  const {s,player,reports}=await playingSong()
+  const responses=[[100],first,second], arrivals=[]
+  let calls=0
+  s.receiver.access=()=>{
+    const timeout=9000
+    const index=calls++
+    const [delay,result]=responses[index] ?? [Infinity]
+    return new Promise((resolve,reject)=>s.context.setTimeout(()=>{
+      if (delay>timeout) return reject(Object.assign(new Error('timeout'),{name:'TimeoutError'}))
+      arrivals.push(index)
+      if (result==='error') return reject(new Error('offline'))
+      if (result==='off') return resolve({mode:'off'})
+      const now=s.context.performance.now()/1000
+      resolve({...s.air,now,valid_until:now+10})
+    },Math.min(delay,timeout)))
+  }
+  await s.through(56.8)
+  assert.deepEqual(s.starts,[['one',45]])
+  assert.deepEqual(s.plays,[[45,false]])
+  assert.deepEqual(reports,['started'])
+  return {player,arrivals}
+}
+
+test('a 3.2 second clock reply still carries the song while the next read takes six seconds',async()=>{
+  const {player,arrivals}=await slowReads([3200],[6000])
+  assert.equal(player.getPlayerState(),1)
+  assert.ok(!player.destroyed)
+  assert.deepEqual(arrivals.slice(0,2),[0,1])
+})
+
+for (const late of ['off','error']) {
+  test('a newer clock wins when the earlier read eventually returns '+late,async()=>{
+    const {player,arrivals}=await slowReads([7000,late],[100])
+    assert.deepEqual(arrivals,[0,2,1])
+    assert.equal(player.getPlayerState(),1)
+    assert.ok(!player.destroyed)
+  })
+}
+
+test('two slow reads without a timely reply cannot extend playback',async()=>{
+  const {player,arrivals}=await slowReads([10000],[10000])
+  assert.deepEqual(arrivals,[0])
+  assert.equal(player.getPlayerState(),2)
+})
+
+for (const failed of [0,1]) test('expired playback stops when pending read '+failed+' fails first',async()=>{
+  const {s,player}=await playingSong()
+  const pending=[]
+  s.receiver.access=()=>new Promise((resolve,reject)=>pending.push(reject))
+  await s.through(54.9)
+  assert.equal(pending.length,2)
+  assert.equal(player.getPlayerState(),1)
+  // A suspended tab handles the network failure before its delayed 55 s timer.
+  s.advance(55.1)
+  pending[failed](new Error('offline'))
+  await new Promise(setImmediate)
+  assert.equal(player.getPlayerState(),2)
+  assert.equal(s.element('video').hidden,true)
+})
+
 test('an expired clock immediately silences the confirmed frame until the latest foreground check',async()=>{
   const {s,player,reports}=await playingSong()
   const access=s.receiver.access
@@ -600,4 +677,18 @@ test('unconfirmed, paused and blocked frames expire normally and stopping cancel
     }
     assert.deepEqual(s.seeks,[])
   }
+})
+
+test('a late retry timer silences expired playback before the pending network reply',async()=>{
+  const {s,player}=await playingSong()
+  let retry, reads=0
+  s.receiver.access=()=>{ reads++; return new Promise(()=>{}) }
+  s.context.setTimeout=fn=>{ retry=fn; return {} }
+  const reading=s.tick(46)
+  s.advance(55.1)
+  retry()
+  await new Promise(setImmediate)
+  assert.equal(reads,1)
+  assert.equal(player.getPlayerState(),2)
+  await reading
 })

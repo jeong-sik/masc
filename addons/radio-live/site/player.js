@@ -298,6 +298,36 @@ export class Receiver {
     $('resume').hidden=$('soundBar').hidden=$('external').hidden=true
     tell('방송 시각을 다시 확인하고 있습니다.')
   }
+  async readClock(latest) {
+    const read=async()=>{
+      const sent=seconds()
+      try {
+        return {sent,air:await this.access('/on-air')}
+      } catch (error) {
+        // A delayed timer may have missed expiry. Finish this poll on
+        // that first callback so its finally block silences the player.
+        if (!latest() || (this.current && !this.valid())) return null
+        throw error
+      }
+    }
+    const first=read()
+    const left=this.deadline-seconds()
+    if (!this.current || !this.quickClock || left<4) return first
+
+    // One stalled GET can outlast the previous clock. Leave it a chance
+    // to answer even if the whole link slowed down, and try one more GET
+    // while the current clock is still valid. Each uses its own send time.
+    let timer
+    try {
+      const delay=new Promise(resolve=>{ timer=setTimeout(resolve,Math.min(3000,left*500)) })
+      const early=await Promise.race([first,delay])
+      if (early!==undefined) return early
+      if (!latest() || !this.valid()) return null
+      return Promise.any([first,read()])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
   async poll(gen) {
     if (gen!==this.generation || !this.running) return
     if (this.current && !this.valid()) this.expire()
@@ -305,9 +335,9 @@ export class Receiver {
     const latest=()=>gen===this.generation && request===this.request && this.running
     let ms=1100
     try {
-      const sent=seconds()
-      const air=await this.access('/on-air')
-      if (!latest()) return
+      const sample=await this.readClock(latest)
+      if (!sample || !latest()) return
+      const {sent,air}=sample
       // A suspended tab can deliver an old response before its expiry timer.
       if (this.current && !this.valid() && (!this.parked || seconds()>=this.end)) {
         this.expire()
@@ -374,6 +404,7 @@ export class Receiver {
         $('sound').textContent='지금 시점부터 재생할 수 있습니다.'
         this.hint('재생을 누르거나 YouTube에서 열어 주세요. 다음 멘트는 자동으로 이어집니다.')
       }
+      this.quickClock=received-sent<=1
       this.clockFloor=offset
       this.end=Math.min(air.until-offset,received+(air.until-air.now)-(received-sent)/2)
       this.length=air.until-air.started

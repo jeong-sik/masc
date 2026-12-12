@@ -448,13 +448,13 @@ type range_reads =
   ; seed : Keeper_carried_front.seed option Lazy.t
   }
 
-let read_range ~config ~keeper_name ~trace_id history =
+let read_range ~config ~keeper_name ~trace_id ~first_message history =
   let wake, (_ : int) = wake_line () in
   let messages = history @ [ wake ] in
-  let openings = Runtime_model_input_tail_window.openings messages in
+  let openings = Runtime_model_input_tail_window.openings_from ~first_message messages in
   (* The turn log and the Memory read end count messages of the stored
      history, as the driver reads them before the wake line joins it. *)
-  let history_openings = Runtime_model_input_tail_window.openings history in
+  let history_openings = Runtime_model_input_tail_window.openings_from ~first_message history in
   let atom_count = Runtime_model_input_tail_window.openings_atom_count openings in
   let digest_at = Runtime_model_input_tail_window.opening_digest openings in
   (* The read end every candidate of the turn starts from, as the driver
@@ -640,7 +640,8 @@ let forecast ~config ~keeper_name =
          | Keeper_checkpoint_store.Saved_history_superseded _ -> []
        in
        let (_ : Agent_core.Types.message), wake_line_bytes = wake_line () in
-       let reads = read_range ~config ~keeper_name ~trace_id history in
+       (* The whole history was read, so its first message is message 0. *)
+       let reads = read_range ~config ~keeper_name ~trace_id ~first_message:0 history in
        let history_atoms = reads.atom_count in
        let assignment_id = Keeper_meta_contract.runtime_id_of_meta meta in
        (* NDT-OK: one wall-clock read at the boundary, compared with stored expiries. *)

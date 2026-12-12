@@ -298,6 +298,11 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
 - S3e 에서 Keeper 저장 경로가 pinned 로 놓일 메시지를 typed error 로 거절한다. 그러면 base 앞에 pinned 메시지가 생기지 않는다.
 - v1 anchor 를 쓰는 곳은 없다. `masc.compaction_anchor.v1` 을 찾으면 읽는 쪽(`runtime_model_input_tail_window.ml:47-66`)만 나온다. S3e 에서 v1 읽기를 지운다. 앞 판은 이것을 꼬리와 전체가 달라서라고 적었는데, `for_compaction_replay` 자체는 메시지마다 바꾼다. 달라지는 까닭은 v1 anchor 가 pinned 라는 데 있다.
 - head 에 pinned 색인을 두지 않는다. 그 색인은 purge 와 clear 가 같이 맞춰야 하는 두 번째 정본이 된다.
+- 요청마다 앞에 붙는 pinned 행은 `openings` 와 용량 격자가 다르게 센다(S3d2 에서 찾음, S3d 전부터 그렇다).
+  - Codex 와 Claude Code 는 task reference 를 이력 앞에 붙인다(`keeper_codex_runtime.ml:1271`, `keeper_claude_code_runtime.ml:1194`).
+  - 격자는 고정되지 않은 메시지만 센다(`grid_cuts`). `openings` 는 모든 자리를 센다.
+  - 그래서 그 목록에서 `openings` 가 주는 메시지 번호는 저장된 번호보다 하나 크다. digest 없이 저장된 개수(Librarian 닫힌 메시지, 턴 로그)를 atom 으로 바꾸면 한 atom 앞에서 열 수 있다. seed 와 ledger 는 여는 메시지 digest 를 보므로 어긋나면 버려진다. `sends_from` 은 0번 atom 에서 시작하지 않을 때 하나 크게 적힌다.
+  - S3e 에서 `openings` 의 번호도 고정되지 않은 메시지만 세게 할지 정한다.
 
 #### 턴 경로 밖의 소비자 (S3d)
 
@@ -317,6 +322,7 @@ Keeper_turn_history.t =
 
 - `first_message` 는 Full 이면 0, Tail 이면 `base_messages` 다. working context 도 이 값을 든다. 그래서 그 `message_count` 는 `first_message + 꼬리 길이` 다.
 - 저장은 한 함수(`Keeper_turn_history.save`)다. Full 은 지금 저장, Tail 은 `save_agent_core_tail_for_keeper` 로 간다. `Turn_closes_before` 의 `open_from` 은 둘 다 메모리 목록 안 번호다(`plan_after_base` 도 꼬리 목록 안에서 자른다).
+- writer 의 `sink` 는 Agent Core 의 메시지 목록을 그대로 넘긴다. Agent Core 는 `initial_messages` 뒤에 붙이기만 하므로, Tail 이면 그 목록은 꼬리와 이번 턴 메시지다. base 앞 메시지는 메모리에 없어 다시 쓰이지 않는다. S3f 는 `initial_messages` 가 꼬리이고 `sink` 값이 그 꼬리로 시작하는지 시험으로 고정한다(#58533 리뷰).
 - 앞 판은 Full 에 출처(`Loaded_for_save`, `Rewritten`, `Fresh`), Tail 에 증명과 head 를 더 붙였다. 읽는 곳이 생기는 단계에서 붙인다. 증명은 S3d3 의 턴 자기 증명, 출처는 S3d5 에서 `Full_required` 이유를 셀 때다.
 - `exact_reference` 는 Tail 이면 턴 자기 증명으로 만든다. 전역 증명 표에 기대지 않는다. 기대면 증명이 없을 때 꼬리만의 digest 가 조용히 나온다(`keeper_checkpoint_store_exact_snapshot.ml:53`).
 - `full_view` 는 필요한 곳에서만 전체를 읽는다.
@@ -385,7 +391,7 @@ S3d 는 여덟 PR 로 나눈다. 턴이 전체를 읽는 동안 S3d4 와 S3d8 �
 | 단계 | 하는 일 |
 |---|---|
 | S3d1 | `Keeper_turn_history` 와 저장 함수. 턴 writer 가 history 로 저장한다. working context 가 `first_message` 를 들고, manifest·Session·memory 상태는 `first_message + 길이`, post-turn 은 디스크 head 에서 센다 |
-| S3d2 | `first_message` 를 forecast `read_range` 와 요청 `openings` 로 넘긴다 |
+| S3d2 | `first_message` 를 forecast `read_range` 와 요청 `openings` 로 넘긴다. driver, try_provider, official host(Codex, Claude Code), ACP 가 받는다. ACP 는 Start 목록이 canonical handoff 이면 0, 턴 자기 목록(handoff 가 비었거나 못 읽은 경우 포함)이면 턴의 번호다. 단독 forecast 는 전체를 읽으니 0 이다 |
 | S3d3 | 저장 결과가 content digest 를 든다. `saved_tool_boundary_is_current` 는 head 만 견준다. `exact_reference` 와 꼬리 retain 은 턴 자기 증명으로만 만든다 |
 | S3d4 | agent_core `chain_at`·`head_chain`. 입력 producer 와 direct continuation 의 앞부분 검사를 chain 으로. 지금 걸리는 매 턴 전체 decode 가 여기서 사라진다 |
 | S3d5 | `Full_required` 처리(턴 시작 전체 로드). bridge, hydrate, admission 을 꼬리로. base 앞 열린 묶음을 막는 방법을 정한다 |
@@ -406,7 +412,7 @@ S3d 는 여덟 PR 로 나눈다. 턴이 전체를 읽는 동안 S3d4 와 S3d8 �
 | S3c2c | 용량 자르기 격자가 메시지 번호로 센다 | #58459 병합 |
 | S3c2d | demotion 계획이 요청이 보내는 첫 atom 부터만 잰다. 운영 실측(2026-12-12, 메시지 2만 넘는 이력의 요청 353개): 계획 중앙값 4.5초·최대 32초, 계획이 다룬 메시지의 98.8% 가 첫 atom 앞이었다 | #58463(측정) 병합, 고침 #58491 |
 | S3c3 | 운영 anchor 를 꼬리와 전체로 풀어 견준다. 코드 없음: 생산자의 `Full` 은 S3d, 꼬리 읽기는 S3f | 측정 통과(위) |
-| S3d | 턴 경로 밖의 소비자가 꼬리를 받거나 `Full` 을 명시한다. 여덟 PR(S3d1~S3d8, 위). 먼저 턴 로드 시간을 운영에서 잰다 | #58475(측정) |
+| S3d | 턴 경로 밖의 소비자가 꼬리를 받거나 `Full` 을 명시한다. 여덟 PR(S3d1~S3d8, 위). 먼저 턴 로드 시간을 운영에서 잰다 | #58475(측정), S3d1 #58533, S3d2 #58549 |
 | S3e | pinned 메시지 저장을 거절하고 v1 anchor 읽기를 지운다 | |
 | S3f | 턴 경로가 꼬리를 읽는다. base 를 고르는 로더가 anchor 이름이 꼬리에서 맞지 않으면 물러난다(위 규칙). base 는 마지막 닫힌 turn 의 시작과 pending bridged turn 의 닫힌 개수 이하이고, 열린 도구 묶음 뒤에 두지 않는다. 로드 시간 줄(#58475)로 전후를 잰다 | |
 

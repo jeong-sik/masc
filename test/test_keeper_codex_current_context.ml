@@ -238,7 +238,7 @@ default = "codex.%s"
       ~composed_context:(fun () -> !composed_context)
         ~accepts_image_input:(Runtime_agent.runtime_accepts_image_input
           ~runtime) ~runtime_id:"codex.context" ~keeper_name:"context-fixture"
-      ~turn_start
+      ~turn_start ~first_message:0
       ?carried_front_seed ?librarian_front
       ?on_model_input_window_observation
       ~pre_tool_rejects:(ref []) ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root) ~goal ?official_task_reference ?official_client_continuation

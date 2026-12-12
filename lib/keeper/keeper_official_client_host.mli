@@ -705,6 +705,7 @@ val start_range_projection :
   ?librarian_front:Keeper_turn_driver_try_provider.continuity ->
   ?on_carried_front:carried_front_observer ->
   turn_start:Keeper_carried_front.turn_start ->
+  first_message:int ->
   base_path:string ->
   keeper_name:string ->
   runtime_id:string ->
@@ -719,6 +720,10 @@ val start_range_projection :
     and where the request starts in the history
     ({!Runtime_model_input_tail_window.sends_from}).
     Without [librarian_front] the turn has no read end.
+
+    [first_message] is the message number of the list's first unpinned
+    message: 0 for a whole history, the base for a checkpoint tail
+    ({!Runtime_model_input_tail_window.openings_from}).
 
     [finish] is the rest of the lane's input: its rollover anchor, its
     overflow step and its source projection. It runs on the selected range,

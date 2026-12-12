@@ -219,9 +219,12 @@ val read_range :
   config:Workspace.config ->
   keeper_name:string ->
   trace_id:string ->
+  first_message:int ->
   Agent_core.Types.message list ->
   range_reads
-(** The reads over the trace's saved history. The seed is not read yet. *)
+(** The reads over the trace's saved history, whose first message is message
+    number [first_message]: 0 for a whole history, a checkpoint tail's base
+    for a tail. The seed is not read yet. *)
 
 type first_request =
   { carried : carried

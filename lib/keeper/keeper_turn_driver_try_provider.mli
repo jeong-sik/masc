@@ -439,6 +439,10 @@ type try_provider_ctx =
             ({!turn_starts}). Rule 8 resends from it, and rule 7 bounds the
             front rule 8 held by it (RFC librarian-lifecycle §4.10). [None]
             when the log names no start for this history. *)
+  ; first_message : int
+        (** The message number of the first message of the list a request
+            is built from: 0 for a whole history, a checkpoint tail's base
+            for a tail. The list only grows at its end during a turn. *)
   ; carried_front_after_refusal : unit -> Keeper_carried_front.seed option
         (** The latest refusal's front, shared by every Agent Core candidate
             of this turn. A valid later front takes precedence over the

@@ -248,6 +248,7 @@ let carried_model_input_projection ~input_source
     ?librarian_front
     ?on_carried_front
     ~turn_start
+    ~first_message
     ~base_path
     ~keeper_name
     ~runtime_id
@@ -303,6 +304,7 @@ let carried_model_input_projection ~input_source
       ?librarian_front
       ?on_carried_front
       ~turn_start
+      ~first_message
       ~base_path
       ~keeper_name
       ~runtime_id
@@ -2307,6 +2309,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
     ?librarian_front
     ?on_carried_front
     ~turn_start
+    ~first_message
     ?on_official_client_tool_boundary
     ?on_tool_execution
     ?(on_official_client_result_handoff = fun ~invocation:_ ~content:_ -> ())
@@ -2479,6 +2482,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
               ?librarian_front
               ?on_carried_front:(observed on_carried_front)
               ~turn_start
+              ~first_message
               ~base_path
               ~keeper_name
               ~runtime_id
@@ -2543,6 +2547,7 @@ module For_testing = struct
       ?librarian_front
       ?on_carried_front
       ~turn_start
+      ~first_message:0
       ~base_path:Keeper_registry.For_testing.unregistered_base_path
       ~keeper_name
       ~runtime_id

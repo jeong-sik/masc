@@ -141,7 +141,19 @@ let is_non_carried_message (m : Agent_core.Types.message) =
   m.role <> Agent_core.Types.System && not (Host.is_carried_on_resume m)
 ;;
 
-let hydrate_start_messages ?(appended_nudges = []) ~keepers_dir ~keeper_id ~prefer_handoff messages =
+(* The list a Start composes from. The turn's own list, with any canonical
+   turns it lacks appended, keeps the turn's message numbers, so it starts at
+   the turn's first message. A handoff list comes from the canonical turn
+   store, not the checkpoint, and is numbered from 0. *)
+type start_list =
+  | Start_from_handoff of Agent_core.Types.message list
+  | Start_from_turn of Agent_core.Types.message list
+
+let start_list_messages = function
+  | Start_from_handoff messages | Start_from_turn messages -> messages
+;;
+
+let hydrate_start_list ?(appended_nudges = []) ~keepers_dir ~keeper_id ~prefer_handoff messages =
   if prefer_handoff
   then (
     match Keeper_canonical_turn_store.load_handoff_context ~keepers_dir ~keeper_id with
@@ -153,7 +165,7 @@ let hydrate_start_messages ?(appended_nudges = []) ~keepers_dir ~keeper_id ~pref
           messages
       in
       let safe_nudges = List.filter is_non_carried_message appended_nudges in
-      carried_system @ handoff.messages @ safe_nudges
+      Start_from_handoff (carried_system @ handoff.messages @ safe_nudges)
     | Ok _ | Error _ ->
       (match
          Keeper_canonical_turn_store.hydrate_missing_turns
@@ -161,9 +173,9 @@ let hydrate_start_messages ?(appended_nudges = []) ~keepers_dir ~keeper_id ~pref
            ~keeper_id
            ~existing_messages:messages
        with
-       | Ok [] -> messages
-       | Ok extra_msgs -> messages @ extra_msgs
-       | Error _ -> messages))
+       | Ok [] -> Start_from_turn messages
+       | Ok extra_msgs -> Start_from_turn (messages @ extra_msgs)
+       | Error _ -> Start_from_turn messages))
   else (
     match
       Keeper_canonical_turn_store.hydrate_missing_turns
@@ -171,14 +183,14 @@ let hydrate_start_messages ?(appended_nudges = []) ~keepers_dir ~keeper_id ~pref
         ~keeper_id
         ~existing_messages:messages
     with
-    | Ok [] -> messages
-    | Ok extra_msgs -> messages @ extra_msgs
+    | Ok [] -> Start_from_turn messages
+    | Ok extra_msgs -> Start_from_turn (messages @ extra_msgs)
     | Error err ->
       Log.Keeper.warn
         ~keeper_name:keeper_id
         "canonical handoff context load skipped for ACP start: %s"
         (Keeper_canonical_turn_store.store_error_to_string err);
-      messages)
+      Start_from_turn messages)
 ;;
 
 let runtime_label_of_driver driver =
@@ -1928,7 +1940,7 @@ let first_atom_with_row
 (* What the fresh session after a rollover or an overflow retry starts from
    decides the list both ACP producers compact. That start sends the handoff
    list when it holds anything, else the run's message history
-   ({!hydrate_start_messages}). The history is [initial_messages], never a
+   ({!hydrate_start_list}). The history is [initial_messages], never a
    projected start window: a boundary covers everything before it, so the
    turns in front of the window would count as archived and the watermark
    would prune their rows. *)
@@ -2509,6 +2521,7 @@ let run_without_lifecycle
       ~librarian_front
       ~on_carried_front
       ~turn_start
+      ~first_message
       ~pre_tool_rejects
       ~base_path
       ~goal
@@ -2761,17 +2774,23 @@ let run_without_lifecycle
   in
   let message_budget_binds history_budget = reserved_bytes + history_budget < capacity_bytes in
   let project_start_messages ?history_budget ~prefer_handoff messages =
-    let hydrated =
-      hydrate_start_messages
+    let start =
+      hydrate_start_list
         ~appended_nudges:before_turn_nudges
         ~keepers_dir
         ~keeper_id:keeper_name
         ~prefer_handoff
         messages
     in
+    let hydrated = start_list_messages start in
+    let first_message =
+      match start with
+      | Start_from_turn _ -> first_message
+      | Start_from_handoff _ -> 0
+    in
     (* The same list the host composes from, so atom positions agree. *)
     let source_messages = Runtime_model_input_tail_window.for_compaction_replay hydrated in
-    let openings = Runtime_model_input_tail_window.openings source_messages in
+    let openings = Runtime_model_input_tail_window.openings_from ~first_message source_messages in
     let carried_front_seed =
       match Keeper_request_source.trace_id input_source with
       | None -> carried_front_seed
@@ -2815,6 +2834,7 @@ let run_without_lifecycle
         ?librarian_front
         ~on_carried_front
         ~turn_start
+        ~first_message
         ~base_path
         ~keeper_name
         ~runtime_id
@@ -4340,6 +4360,7 @@ let run
       ?librarian_front
       ?on_carried_front
       ~turn_start
+      ~first_message
       ?on_official_client_tool_boundary
       ?(on_official_client_result_handoff = fun ~invocation:_ ~content:_ -> ())
       ?on_native_tool_completion
@@ -4461,6 +4482,7 @@ let run
              ~librarian_front
              ~on_carried_front:(Some on_carried_front)
              ~turn_start
+             ~first_message
              ~pre_tool_rejects
              ~base_path
              ~goal
@@ -4549,7 +4571,10 @@ module For_testing = struct
   ;;
   let prefer_handoff_for_start = prefer_handoff_for_start
   let start_unless_stopped = start_unless_stopped
-  let hydrate_start_messages = hydrate_start_messages
+  let hydrate_start_messages ?appended_nudges ~keepers_dir ~keeper_id ~prefer_handoff messages =
+    start_list_messages
+      (hydrate_start_list ?appended_nudges ~keepers_dir ~keeper_id ~prefer_handoff messages)
+  ;;
   let compact_once_for_overflow = compact_once_for_overflow
   let overflow_trigger = overflow_trigger
 

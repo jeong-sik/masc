@@ -78,7 +78,7 @@ let build_base_system_prompt
    runtime is the head of the walk a fresh turn takes, as the turn driver
    orders it; the range is the one the driver composes over [history] before
    the turn's input is appended, read the way the forecast reads it. *)
-let first_request_lane ~config ~(meta : keeper_meta) ~runtime_id history =
+let first_request_lane ~config ~(meta : keeper_meta) ~runtime_id ~first_message history =
   (* NDT-OK: one wall-clock read at the boundary, compared with stored expiries. *)
   let now = Unix.gettimeofday () in
   let walk =
@@ -95,7 +95,10 @@ let first_request_lane ~config ~(meta : keeper_meta) ~runtime_id history =
      | Keeper_carried_front.Composes_from_the_history ->
        let keeper_name = meta.name in
        let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
-       let reads = Keeper_next_request_forecast.read_range ~config ~keeper_name ~trace_id history in
+       let reads =
+         Keeper_next_request_forecast.read_range ~config ~keeper_name ~trace_id ~first_message
+           history
+       in
        let { Keeper_next_request_forecast.carried; ledger_front } =
          Keeper_next_request_forecast.first_request ~keeper_name ~trace_id ~runtime_id:head reads
        in
@@ -114,7 +117,7 @@ let first_request_lane ~config ~(meta : keeper_meta) ~runtime_id history =
    {!Keeper_turn_system.resend} gives them. [held] is what the loaded
    checkpoint's session context recorded. *)
 let issue_system ~config ~profile_defaults ~(meta : keeper_meta) ~runtime_id ~held
-      ?recorded_system history =
+      ?recorded_system ~first_message history =
   let open Result.Syntax in
   let* workspace_root =
     Keeper_workspace_namespace.resolve ~config ~meta ~profile_defaults
@@ -142,7 +145,7 @@ let issue_system ~config ~profile_defaults ~(meta : keeper_meta) ~runtime_id ~he
          Keeper_turn_system.with_current_norms current system, held)
      | None ->
        Keeper_turn_system.issue ~held
-         ~lane:(first_request_lane ~config ~meta ~runtime_id history)
+         ~lane:(first_request_lane ~config ~meta ~runtime_id ~first_message history)
          ~render:
            (Keeper_unified_prompt.render_system_prompt ~workspace_root ~meta ~profile_defaults
               ~group:(Keeper_unified_prompt.member_group ~config ~profile_defaults ()))
@@ -291,6 +294,7 @@ let prepare_run_context
        fails to render; that is a typed refusal here, not a crashed cycle. *)
     (try
        issue_system ~config ~profile_defaults ~meta ~runtime_id ~held ?recorded_system
+         ~first_message:(Option.fold ~none:0 ~some:Keeper_turn_history.first_message loaded_history)
          (existing_history_messages @ bridged_messages)
        |> Result.map_error (fun error -> Base_prompt_unavailable error)
      with Invalid_argument detail -> Error (Prompt_unrenderable detail))

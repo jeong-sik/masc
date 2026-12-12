@@ -2026,6 +2026,7 @@ let run_named
     ?(tool_requirement = Keeper_required_tools.Optional)
     ?required_native_posture
     ?(initial_messages = [])
+    ?(first_message = 0)
     ?argument_demotion_seed
     ?(this_turn_opening = Keeper_turn_driver_try_provider.Opened_after_its_input)
     ?model_input_projection
@@ -2157,7 +2158,7 @@ let run_named
          count into an atom. *)
       let initial_openings = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
         Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-          Runtime_model_input_tail_window.openings initial_messages)) in
+          Runtime_model_input_tail_window.openings_from ~first_message initial_messages)) in
       (* The end of the last completed turn on this history: where a request
          with no absorbed point starts (RFC keeper-context-window-in-tokens
          §13.4) and the boundary before which completed arguments bind. With
@@ -3119,7 +3120,7 @@ let run_named
             ~carried_front_seed:official_client_carried_front_seed
             ~librarian_front:(official_client_continuity ())
             ~on_carried_front:record_official_client_start
-            ~turn_start:(Eio.Lazy.force official_client_turn_boundary)
+            ~turn_start:(Eio.Lazy.force official_client_turn_boundary) ~first_message
             ~pre_tool_rejects
             ~base_path
             ~outbox_viewer ~read_retained_media
@@ -3308,7 +3309,7 @@ let run_named
               ~carried_front_seed:official_client_carried_front_seed
               ~librarian_front:(official_client_continuity ())
               ~on_carried_front:record_official_client_start
-              ~turn_start:(Eio.Lazy.force official_client_turn_boundary)
+              ~turn_start:(Eio.Lazy.force official_client_turn_boundary) ~first_message
               ?on_model_input_window_observation
               ~pre_tool_rejects
               ~base_path
@@ -3464,7 +3465,7 @@ let run_named
             ~carried_front_seed:official_client_carried_front_seed
             ~librarian_front:(official_client_continuity ())
             ~on_carried_front:record_official_client_start
-            ~turn_start:(Eio.Lazy.force official_client_turn_boundary)
+            ~turn_start:(Eio.Lazy.force official_client_turn_boundary) ~first_message
             ~pre_tool_rejects
             ~base_path
             ~outbox_viewer ~read_retained_media
@@ -3730,6 +3731,7 @@ let run_named
                  | Keeper_turn_driver_try_provider.Opened_before_its_input ->
                    (Eio.Lazy.force turn_starts).Keeper_turn_driver_try_provider.this_turn
                  | Keeper_turn_driver_try_provider.Opened_after_its_input -> None)
+            ; first_message
             ; argument_demotion_seed
             ; argument_replay_prefix = replay_prefix_projection
             ; prepare_request_media =

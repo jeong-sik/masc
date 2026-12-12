@@ -75,6 +75,7 @@ val run :
   ?librarian_front:Keeper_turn_driver_try_provider.continuity ->
   ?on_carried_front:Keeper_official_client_host.carried_front_observer ->
   turn_start:Keeper_carried_front.turn_start ->
+  first_message:int ->
   ?on_official_client_tool_boundary:
     (tool_name:string -> (Keeper_official_client_host.host_stop option, Agent_core.Error.t) result) ->
   ?on_tool_execution:

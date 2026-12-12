@@ -283,3 +283,60 @@ Proof.
 Qed.
 End Verify.
 End Envelope.
+
+Module Refusal.
+(** Only a complete unit with no visible item in the head can end a
+    range as Nothing_readable. A single legitimate hole may span several
+    units. The missing-parts list itself need not be nonempty. *)
+Definition missing same within units items whole :=
+  same && within && (0 <? units) && (items =? 0) && whole.
+
+Theorem missing_exact same within units items whole :
+  missing same within units items whole = true <->
+  same = true /\ within = true /\ 0 < units /\ items = 0 /\ whole = true.
+Proof. unfold missing. rewrite !andb_true_iff, Nat.ltb_lt, Nat.eqb_eq. tauto. Qed.
+
+Theorem no_partial_skip same within units items :
+  missing same within units items false = false.
+Proof. apply andb_false_r. Qed.
+
+(** There are two different decisions. The information left for E5
+    describes the issued walk. Retrying one category at a time concerns
+    the lane available now and the current snapshot. *)
+Section Room.
+Context {Lane : Type} (all_inputs : Lane -> bool).
+Definition room (issued : Lane) (now : option Lane) whole current :=
+  (all_inputs issued,
+    match now with
+    | None => None
+    | Some lane => if whole && current && all_inputs lane then Some lane else None
+    end).
+
+Theorem issued_only issued now whole current :
+  fst (room issued now whole current) = all_inputs issued.
+Proof. reflexivity. Qed.
+
+Theorem chunks_now issued now whole current lane :
+  snd (room issued now whole current) = Some lane <->
+  now = Some lane /\ whole = true /\ current = true /\ all_inputs lane = true.
+Proof.
+  destruct now as [v|]; cbn; [|intuition discriminate].
+  destruct (_ && _) eqn:E.
+  - rewrite !andb_true_iff in E. intuition congruence.
+  - split; [discriminate|]. intros [N [-> [-> B]]]. injection N as ->. now rewrite B in E.
+Qed.
+
+Theorem no_second_split issued now current :
+  snd (room issued now false current) = None.
+Proof. destruct now; reflexivity. Qed.
+
+Theorem changed_snapshot issued now whole :
+  snd (room issued now whole false) = None.
+Proof. destruct now, whole; reflexivity. Qed.
+End Room.
+
+Theorem lane_narrowed :
+  room (fun x => x) false (Some true) true true = (false, Some true) /\
+  room (fun x => x) true (Some false) true true = (true, None).
+Proof. split; reflexivity. Qed.
+End Refusal.

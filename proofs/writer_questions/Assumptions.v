@@ -22,3 +22,10 @@ Print Assumptions Envelope.wrong_shape.
 Print Assumptions Envelope.new_slot_not_authorized.
 Print Assumptions Envelope.original_slot_still_authorized.
 Print Assumptions Envelope.stale_answer_after_commit.
+Print Assumptions Refusal.missing_exact.
+Print Assumptions Refusal.no_partial_skip.
+Print Assumptions Refusal.issued_only.
+Print Assumptions Refusal.chunks_now.
+Print Assumptions Refusal.no_second_split.
+Print Assumptions Refusal.changed_snapshot.
+Print Assumptions Refusal.lane_narrowed.

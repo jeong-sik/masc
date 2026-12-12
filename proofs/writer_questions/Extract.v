@@ -16,4 +16,5 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_question_laws.ml"
   number current follow
-  Envelope.route Envelope.verified.
+  Envelope.route Envelope.verified
+  Refusal.missing Refusal.room.

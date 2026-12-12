@@ -1001,6 +1001,7 @@ let test_a_slot_without_a_size_keeps_the_writer_above () =
 let test_nothing_readable () =
   let place, value = asking_place () in
   let ({ reach; offered; _ } : Read_result.question) = question place value in
+  let offered = { offered with head_items = 0 } in
   let value =
     step "a unit with nothing to read" place value
       (ended value 1
@@ -1087,7 +1088,8 @@ let test_an_answer_from_before_reading_moved () =
   let first = question place value in
   let value =
     Machine.decide place value ~at:200.0
-      (ended value 1 (Nothing_readable { reach = first.reach; missing = []; offered = first.offered }))
+      (ended value 1 (Nothing_readable { reach = first.reach; missing = [];
+                                        offered = { first.offered with head_items = 0 } }))
   in
   let log = file_bytes (log_path place) in
   let counted = late_answers () in
@@ -1199,6 +1201,24 @@ let test_checks_the_current_result () =
   read_case (fun v q reply ->
     ended v 1 (Answered { question = alone_of q; answer = reply; slot = fast.id }));
   read_case (fun v _ _ -> room_ended (ticket v 1) (Room_failed Raised));
+  read_case (fun v q _ ->
+    ended v 1 (Nothing_readable { reach = q.reach; missing = []; offered = q.offered }));
+  read_case (fun v q _ ->
+    let reach =
+      { q.reach with
+        within = Item { store = External; at = 0 }
+      ; turn_log_offset = q.reach.line }
+    in
+    ended v 1 (Nothing_readable { reach; missing = [];
+                                  offered = { q.offered with head_items = 0 } }));
+  read_case (fun v q _ ->
+    let reach =
+      { q.reach with
+        within = Bound_item ({ store = External; at = 0 }, Digest.digest_of_bytes "partition")
+      ; turn_log_offset = q.reach.line }
+    in
+    ended v 1 (Nothing_readable { reach; missing = [];
+                                  offered = { q.offered with head_items = 0 } }));
   let room_case case =
     let place, room = making_room () in
     let q = room_question room in
@@ -1930,6 +1950,77 @@ let test_changed_slots_during_walk () =
   in
   check string "a new slot cannot speak for a previous request" "not judged" (last_room_text after);
   check string "nothing committed for a refusal" before (file_bytes (log_path place))
+;;
+
+(* The lane that made the room question is the lane named by E5.
+   An intervening declaration can change what should be tried next. *)
+let test_room_requires_all_original_slots () =
+  let all = declared [ fast; wide ] in
+  let change place value lane =
+    Machine.decide place value ~at:320. (Declaration_changed (Some lane))
+  in
+  let run ~molt ~all_refused =
+    let place = started_place () in
+    Fun.protect ~finally:(fun () ->
+      Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+    @@ fun () ->
+    if not molt then close_turn place ~from:0 ~until:64;
+    let initial = booted place ~lane:all ~at:100. in
+    let input = Masc.Librarian_slot_outcome.Refused (Sized Input_too_large) in
+    let room =
+      if molt then (
+        let current, _ = write place initial ~at:101. (remember port) in
+        Machine.decide place current ~at:102. (compaction_molt 9))
+      else (
+        let q = question place initial in
+        let alone = Machine.decide place initial ~at:101.
+          (ended initial 1 (No_answer { question = q; slots = [ fast,input; wide,input ] })) in
+        Machine.decide place alone ~at:102.
+          (ended alone 2 (answered (alone_of q) [ Add (stated owner) ])))
+    in
+    let issued = room_question room in
+    let now = change place room (declared [ fast ]) in
+    let slots = [ fast, input; wide, (if all_refused then input else Silent Busy) ] in
+    let after = Machine.decide place now ~at:321.
+      (room_ended (ticket room room.last_ask) (Room_not_answered { question = issued; slots })) in
+    check bool "a different lane cannot show E5" false (List.mem "E5" (alarms_of after));
+    let back = change place after all in
+    check bool "restored lane needs both refusals" all_refused (List.mem "E5" (alarms_of back))
+  in
+  List.iter (fun molt -> List.iter (fun all_refused -> run ~molt ~all_refused)
+                [ false; true ]) [ false; true ]
+;;
+
+let test_chunks_use_current_snapshot () =
+  let check_split ~issued ~now ~rewrite ~expect =
+    let place = started_place () in
+    Fun.protect ~finally:(fun () ->
+      Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+    @@ fun () ->
+    let initial = booted place ~lane:(declared issued) ~at:100. in
+    let v, _ = write place initial ~at:101. (remember port) in
+    let v, _ = write place v ~at:102. (remember ~category:Types.Fact owner) in
+    let original = Machine.decide place v ~at:103. (compaction_molt 12) in
+    let question = room_question original in
+    let held = Machine.decide place original ~at:104.
+      (Declaration_changed (Some (declared now))) in
+    let ready =
+      if rewrite then fst (write place held ~at:105. (remember "updated before the refusal"))
+      else held
+    in
+    let slots = [ fast, Masc.Librarian_slot_outcome.Refused (Sized Input_too_large) ] in
+    let result : Masc.Librarian_room_result.t = Room_not_answered { question; slots } in
+    let after = Machine.decide place ready ~at:106.
+      (room_ended (ticket original original.last_ask) result) in
+    check bool "the current lane and bytes determine whether to split" expect
+      (match after.state with
+       | Asking { asking = { asked = Room { category_filter = Some _; _ }; _ }; _ } -> true
+       | Idle _ -> false
+       | _ -> fail "expected a category or normal reading")
+  in
+  check_split ~issued:[fast; wide] ~now:[fast] ~rewrite:false ~expect:true;
+  check_split ~issued:[fast] ~now:[fast; wide] ~rewrite:false ~expect:false;
+  check_split ~issued:[fast] ~now:[fast] ~rewrite:true ~expect:false
 ;;
 
 (* Each other end of a room ask is kept as it ended. *)
@@ -2700,6 +2791,8 @@ let () =
             test_a_one_item_rest_says_whether_a_slot_was_silent
         ; test_case "an item every slot sized is not the refusal E4 reads" `Quick
             test_an_item_every_slot_sized_is_not_the_refusal_e4_reads
+        ; test_case "chunks require current refusal evidence" `Quick test_chunks_use_current_snapshot
+        ; test_case "E5 needs all original slots" `Quick test_room_requires_all_original_slots
         ; test_case "slots changing during a walk" `Quick test_changed_slots_during_walk
         ; test_case "only issued slots can speak" `Quick test_only_issued_slots_can_speak
         ; test_case "E4 on the lane judged at completion" `Quick test_e4_reads_the_judged_lane

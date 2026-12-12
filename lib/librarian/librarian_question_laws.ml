@@ -70,3 +70,23 @@ module Envelope =
     then if check () then Deliver else Reject
     else Late
  end
+
+module Refusal =
+ struct
+  (** val missing : bool -> bool -> int -> int -> bool -> bool **)
+
+  let missing same within units items whole =
+    (&&) ((&&) ((&&) ((&&) same within) ((<) 0 units)) ((=) items 0)) whole
+
+  (** val room :
+      ('a1 -> bool) -> 'a1 -> 'a1 option -> bool -> bool -> bool * 'a1 option **)
+
+  let room all_inputs issued now whole current0 =
+    ((all_inputs issued),
+      (match now with
+       | Some lane ->
+         if (&&) ((&&) whole current0) (all_inputs lane)
+         then Some lane
+         else None
+       | None -> None))
+ end

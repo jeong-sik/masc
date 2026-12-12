@@ -35,3 +35,11 @@ module Envelope :
 
   val route : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> (unit -> bool) -> verdict
  end
+
+module Refusal :
+ sig
+  val missing : bool -> bool -> int -> int -> bool -> bool
+
+  val room :
+    ('a1 -> bool) -> 'a1 -> 'a1 option -> bool -> bool -> bool * 'a1 option
+ end

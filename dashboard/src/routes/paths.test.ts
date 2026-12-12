@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { entityPath, KEEPER_ENTITY_TABS, keeperPath, ROUTE, settingsSectionPath } from './paths'
+import { entityPath, KEEPER_ENTITY_TABS, keeperPath, patchbayPath, ROUTE, settingsSectionPath } from './paths'
 import { resolveRoute, ROUTE_MANIFEST, WORKSPACE_NAV } from './router'
 
 describe('routes/paths', () => {
@@ -32,6 +32,12 @@ describe('routes/paths', () => {
     expect(resolved.entityId).toBe('task 1/2')
     expect(resolveRoute(entityPath(ROUTE.knowledgeWiki, 'home')).entityId).toBe('home')
     expect(resolveRoute(entityPath(ROUTE.lanesAddons, 'install-1')).entityId).toBe('install-1')
+  })
+
+  it('opens the Patchbay with or without a selected patch', () => {
+    expect(resolveRoute(patchbayPath('daily-review')).query).toEqual({ view: 'patchbay', patch: 'daily-review' })
+    expect(resolveRoute(patchbayPath()).query).toEqual({ view: 'patchbay' })
+    expect(resolveRoute(patchbayPath('')).query).toEqual({ view: 'patchbay' })
   })
 
   it('builds a Keeper tab path the resolver reads back, for every tab', () => {

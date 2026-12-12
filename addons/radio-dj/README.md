@@ -50,7 +50,9 @@ ElevenLabs에서 목소리의 **Voice ID**를 복사하고 TTS 권한이 있는 
 
 `voice-render`를 지원하는 MASC 서버를 실행하고, 같은 버전의 실행 파일을 설치 옵션 `--runtime-tts "$(command -v masc)"`로 지정합니다. 서버가 워크스페이스의 `[voice.tts]`에 연결된 HTTP TTS로 합성하고 애드온에 오디오를 보냅니다. OpenAI 호환 TTS와 ElevenLabs에서 Keeper별 목소리 설정을 사용합니다.
 
-런타임 HTTP TTS를 직접 운영한다면 합성 성공 시 `Content-Type`을 `audio/mpeg` 등 `audio/*` 또는 `application/octet-stream`으로 보내세요. 헤더가 빠지거나 `application/json`이면 [음성 브리지](../../docs/VOICE-RUNBOOK.md#http-speech-responses)가 오디오로 받지 않습니다.
+런타임 HTTP TTS를 직접 운영한다면 합성 결과를 **MP3**로 인코딩하세요. 성공 응답은 HTTP 2xx이고 본문은 100바이트를 넘어야 합니다. `Content-Type`은 `audio/mpeg` 등 `audio/*` 또는 `application/octet-stream`으로 보내세요.
+
+[음성 브리지](../../docs/VOICE-RUNBOOK.md#http-speech-responses)는 파일 앞부분도 검사합니다. WAV나 Opus를 보내면서 `Content-Type`만 `audio/mpeg`로 바꾸면 해당 응답은 거절됩니다. 이 조건은 카탈로그에 등록한 로컬 음원에는 적용되지 않습니다.
 
 이 방식의 패널 설정 파일에는 Keeper 이름을 `keepers = ["guest-keeper"]`로 적습니다. 패널마다 해당 Keeper에 지정된 런타임 음성으로 답변을 읽습니다.
 

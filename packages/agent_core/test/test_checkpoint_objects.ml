@@ -2169,6 +2169,64 @@ let test_a_save_onto_a_tail_plans_what_a_whole_save_plans () =
     [ 0; segment + 3; closed - 5; closed; closed + 1 ]
 ;;
 
+let rec take count = function
+  | message :: messages when count > 0 -> message :: take (count - 1) messages
+  | [] | (_ : Types.message) :: _ -> []
+;;
+
+(* A proof names the chain at every position of the head it proves, before
+   and after its base, as the chain over that many of the messages: before
+   the first message, at and inside turns of the segments and of the head,
+   in the open turn and at its end. Only a bundle of a turn the position is
+   inside is read, and a position outside the head is refused. *)
+let test_a_proof_names_the_chain_at_every_position () =
+  let store, _plans, messages, plan = tail_fixture () in
+  let head = head_of plan in
+  let total = List.length messages in
+  let closed = 2 * tail_closed_turns in
+  let expected position =
+    match O.chain_of_messages (take position messages) with
+    | Ok chain -> (chain :> string)
+    | Error error -> Alcotest.fail (Error.to_string error)
+  in
+  let chain_at ~read_object proof position =
+    match O.chain_at ~read_object proof position with
+    | Ok chain -> (chain :> string)
+    | Error error -> Alcotest.fail (O.chain_at_error_to_string error)
+  in
+  let (_ : Checkpoint.t), whole = load_proven_ok store head in
+  let (_ : Checkpoint.t), tail = tail_proven_ok ~read_object:(read store) ~from:(closed - 7) head in
+  List.iter
+    (fun (label, proof) ->
+       for position = 0 to total do
+         Alcotest.(check string) (Printf.sprintf "%s at %d" label position) (expected position)
+           (chain_at ~read_object:(read store) proof position)
+       done;
+       List.iter
+         (fun position ->
+            match O.chain_at ~read_object:(read store) proof position with
+            | Error (O.Position_outside _) -> ()
+            | Error (O.Chain_unreadable error) -> Alcotest.fail (O.load_error_to_string error)
+            | Ok (_ : O.chain) -> Alcotest.failf "%s: position %d outside the head has a chain" label position)
+         [ -1; total + 1 ])
+    [ "the whole history's proof", whole; "a tail's proof", tail ];
+  Alcotest.(check (pair int string)) "the head's own count and chain" (total, expected total)
+    (let count, chain = O.head_chain head in
+     count, (chain :> string));
+  let nothing_read digest = Alcotest.failf "read %s" (digest : O.digest :> string) in
+  Alcotest.(check string) "the open turn needs no read" (expected (closed + 1))
+    (chain_at ~read_object:nothing_read tail (closed + 1));
+  let oldest_head_turn = List.hd head.history.turns in
+  let head_start = closed - (2 * List.length head.history.turns) in
+  Hashtbl.remove store (oldest_head_turn.bundle :> string);
+  Alcotest.(check string) "a boundary needs no bundle" (expected head_start)
+    (chain_at ~read_object:(read store) tail head_start);
+  match O.chain_at ~read_object:(read store) tail (head_start + 1) with
+  | Error (O.Chain_unreadable (O.Object_missing (_ : O.digest))) -> ()
+  | Error error -> Alcotest.fail (O.chain_at_error_to_string error)
+  | Ok (_ : O.chain) -> Alcotest.fail "a position inside a missing bundle has a chain"
+;;
+
 (* A tail's proof is over stored bytes, so a digest onto it waits for its
    confirmation. Confirmed, it gives the whole history's content digest,
    and a digest onto it of the tail and more is the whole history and more's. *)
@@ -2608,6 +2666,8 @@ let () =
             test_a_tail_refuses_only_damage_it_reads
         ; Alcotest.test_case "it matches the whole load for any turn sizes" `Quick
             test_a_tail_matches_the_whole_load_for_any_turn_sizes
+        ; Alcotest.test_case "a proof names the chain at every position" `Quick
+            test_a_proof_names_the_chain_at_every_position
         ] )
     ; ( "saving onto a tail"
       , [ Alcotest.test_case "it plans what a whole save plans" `Quick

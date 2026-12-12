@@ -451,13 +451,17 @@ type proof =
   ; decoded_encoding : decoded_encoding
   ; proof_base : tail_base
   ; proof_messages : Types.message Weak.t
+  ; proof_history : history
+      (** The proven head's: where its closed turns end and their chains, so
+          a chain before the base can be read without the head. *)
   }
 
-let proof_of ~content ~chain ~encoding ~decoded_encoding ~base (messages : Types.message array) =
+let proof_of ~content ~chain ~history ~encoding ~decoded_encoding ~base (messages : Types.message array) =
   let held = Weak.create (Array.length messages) in
   Array.iteri (fun index message -> Weak.set held index (Some message)) messages;
   { proof_content = content
   ; proof_chain = chain
+  ; proof_history = history
   ; proof_encoding = encoding
   ; decoded_encoding
   ; proof_base = base
@@ -733,7 +737,9 @@ let plan_save memo ?previous ?(absent = []) boundary (cp : Checkpoint_types.t) =
     ; head_bytes = Yojson.Safe.to_string (head_json head)
     ; head
     ; content
-    ; written = proof_of ~content ~chain:chains.(length) ~encoding ~decoded_encoding ~base:whole messages
+    ; written =
+        proof_of ~content ~chain:chains.(length) ~history:head.history ~encoding ~decoded_encoding
+          ~base:whole messages
     }
 ;;
 
@@ -753,6 +759,18 @@ let content_digest memo (cp : Checkpoint_types.t) =
     (content_digest_of
        ~header_bytes:(content_header_bytes ~header_json ~header_objects)
        ~chain:chains.(Array.length messages))
+;;
+
+(* [from] stepped by [messages] as this build encodes them, each entry as
+   {!entries_and_chains} gets it with a fresh memo. *)
+let chain_of_messages ?(from = chain_start) (messages : Types.message list) =
+  let rec step chain = function
+    | [] -> Ok chain
+    | message :: messages ->
+      let* entry = encoded_entry message in
+      step (chain_step chain entry.digest) messages
+  in
+  step from messages
 ;;
 
 (* ── Loading ────────────────────────────────────────────── *)
@@ -1326,7 +1344,7 @@ let load_read_only ~read_object head =
 let load_proven ~read_object head =
   let+ checkpoint = load_read_only ~read_object head in
   checkpoint,
-  proof_of ~content:(head_content_digest head) ~chain:(history_chain head.history)
+  proof_of ~content:(head_content_digest head) ~chain:(history_chain head.history) ~history:head.history
     ~encoding:Stored_bytes ~decoded_encoding:Same_as_held ~base:whole (Array.of_list checkpoint.messages)
 ;;
 
@@ -1421,8 +1439,7 @@ type tail_turns =
    must hold the messages the head counts in them, so the base is the number
    of messages the head and its segments name before the boundary; the
    bundles before the boundary are not read. *)
-let tail_turns ~read_object ~from head =
-  let history = head.history in
+let tail_turns ~read_object ~from (history : history) =
   let closed = message_count history - List.length history.open_messages in
   let around ~start ~before_segment ~older ~after =
     let before_turns = List.rev older in
@@ -1514,7 +1531,7 @@ let rec step_turns ~read_object (chain, rev_messages) = function
    and its segments for them. *)
 let load_tail ~read_object ~from head =
   let* { base; before_segment = (_ : segment_ref option); before_turns = (_ : turn list); segment_turns; head_turns } =
-    tail_turns ~read_object ~from head
+    tail_turns ~read_object ~from head.history
   in
   let* system_prompt = header_object ~read_object head.header_objects.system_prompt in
   let* tools = header_object ~read_object head.header_objects.tools in
@@ -1541,8 +1558,75 @@ let load_tail ~read_object ~from head =
   let+ header = decode_header ~system_prompt ~tools head in
   let messages = List.rev_append rev_messages open_messages in
   ( { header with messages }
-  , proof_of ~content:(head_content_digest head) ~chain:(history_chain head.history)
+  , proof_of ~content:(head_content_digest head) ~chain:(history_chain head.history) ~history:head.history
       ~encoding:Stored_bytes ~decoded_encoding:Same_as_held ~base (Array.of_list messages) )
+;;
+
+(* ── Chains at a position ─────────────────────────────── *)
+
+let head_chain head = message_count head.history, history_chain head.history
+
+type chain_at_error =
+  | Position_outside of
+      { position : int
+      ; messages : int
+      }
+  | Chain_unreadable of load_error
+
+let chain_at_error_to_string = function
+  | Position_outside { position; messages } ->
+    Printf.sprintf "position %d is outside a head of %d messages" position messages
+  | Chain_unreadable error -> load_error_to_string error
+;;
+
+(* The digests a bundle names for its messages, each slice checked against
+   its digest; no message is decoded. *)
+let bundle_digests ~bundle bytes =
+  bundle_entries_with ~bundle bytes ~decode_slice:(fun ~digest (_ : string) ~off:_ ~len:_ -> Ok digest)
+;;
+
+let rec take_chain chain steps = function
+  | digest :: digests when steps > 0 -> take_chain (chain_step chain digest) (steps - 1) digests
+  | [] | _ :: _ -> chain
+;;
+
+(* Past the closed messages the head names every digest. Before them the
+   latest turn boundary at or before [position] comes from the segments, and
+   a position inside a turn steps its bundle's digests, the bundle checked
+   against its turn's count and chain as {!load} checks it. *)
+let chain_at ~read_object proof position =
+  let history = proof.proof_history in
+  let messages = message_count history in
+  let closed = messages - List.length history.open_messages in
+  if position < 0 || position > messages
+  then Error (Position_outside { position; messages })
+  else if position >= closed
+  then
+    Ok (take_chain (closed_chain history.segment history.turns) (position - closed) history.open_messages)
+  else
+    Result.map_error
+      (fun error -> Chain_unreadable error)
+      (let* { base; segment_turns; head_turns; _ } = tail_turns ~read_object ~from:position history in
+       if base.base_messages = position
+       then Ok base.base_chain
+       else
+         match (match segment_turns with Some (turns, _) -> turns | None -> []) @ head_turns with
+         | [] ->
+           Error (Head_invalid (Printf.sprintf "no closed turn holds message %d" position))
+         | (turn : turn) :: (_ : turn list) ->
+           let* bytes = read_checked ~read_object turn.bundle in
+           let* digests = bundle_digests ~bundle:turn.bundle bytes in
+           if List.length digests <> turn.messages
+           then
+             Error
+               (Turn_mismatch
+                  { bundle = turn.bundle
+                  ; detail =
+                      Printf.sprintf "it holds %d messages, the turn names %d" (List.length digests) turn.messages
+                  })
+           else if not (String.equal (List.fold_left chain_step base.base_chain digests) turn.chain)
+           then Error (Turn_mismatch { bundle = turn.bundle; detail = "its messages give another chain than the turn names" })
+           else Ok (take_chain base.base_chain (position - base.base_messages) digests))
 ;;
 
 (* ── Closing the open turn ──────────────────────────────── *)
@@ -1668,6 +1752,8 @@ let after_proven proof messages =
   in
   if held = 0 && proof.proof_base.base_messages > 0 then None else walk 0 messages
 ;;
+
+let covers proof (cp : Checkpoint_types.t) = Option.is_some (after_proven proof cp.messages)
 
 (* The content digest of a head with [cp]'s header whose history is [chain]
    stepped over [messages]: only those messages are encoded. *)
@@ -1938,8 +2024,8 @@ let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_
         ; head
         ; content
         ; written =
-            proof_of ~content ~chain ~encoding:proof.proof_encoding ~decoded_encoding
-              ~base:proof.proof_base messages
+            proof_of ~content ~chain ~history:head.history ~encoding:proof.proof_encoding
+              ~decoded_encoding ~base:proof.proof_base messages
         })
 ;;
 
@@ -1974,7 +2060,7 @@ type at_base =
   }
 
 let at_base ~read_object ~(base : tail_base) head =
-  let+ found = tail_turns ~read_object ~from:base.base_messages head in
+  let+ found = tail_turns ~read_object ~from:base.base_messages head.history in
   if found.base.base_messages = base.base_messages
      && String.equal found.base.base_chain base.base_chain
   then
@@ -2071,7 +2157,9 @@ let plan_after_base ~read_object ~onto ?(absent = []) ~(base : tail_base) bounda
         ; head_bytes = Yojson.Safe.to_string (head_json head)
         ; head
         ; content
-        ; written = proof_of ~content ~chain:chains.(length) ~encoding ~decoded_encoding ~base messages
+        ; written =
+            proof_of ~content ~chain:chains.(length) ~history:head.history ~encoding ~decoded_encoding
+              ~base messages
         }
     | Ok (Some { kept_segment = (_ : segment_ref option); kept = (_ : turn list); after = (_ : turn list) }) ->
       refused Base_objects_absent)

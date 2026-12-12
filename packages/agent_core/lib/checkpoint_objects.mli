@@ -154,7 +154,8 @@ type tail_base =
     names or the source of those bytes.
 
     A proof holds its messages weakly. It keeps none of them, or the fields
-    a writer drops from them, alive: it costs a word per message. *)
+    a writer drops from them, alive: it costs a word per message, and the
+    proven head's turns and open message digests ({!chain_at}). *)
 type proof
 
 (** The number of messages the proven head holds, those before the base
@@ -234,6 +235,17 @@ type digest_onto_error =
           do not pass the checkpoint codec's checks, as for {!plan_save}. *)
 
 val digest_onto_error_to_string : digest_onto_error -> string
+
+(** Whether [checkpoint] begins with every message [proof] holds, by
+    identity ([==]), as {!content_digest_onto} requires. A tail's proof that
+    holds no message covers no checkpoint. *)
+val covers : proof -> Checkpoint_types.t -> bool
+
+(** [from] ({!chain_start} by default) stepped by [messages] as this build
+    encodes them: [chain k] of a history that begins with them, when its
+    stored bytes are this build's. Fails as {!plan_save} does for a message
+    the codec refuses. *)
+val chain_of_messages : ?from:chain -> Types.message list -> (chain, Error.t) result
 
 (** [content_digest_onto proof checkpoint] is the content digest of a head
     with [checkpoint]'s header whose messages are the proven head's before
@@ -395,6 +407,39 @@ val load_tail
   -> from:int
   -> head
   -> (Checkpoint_types.t * proof, load_error) result
+
+(** {1 Chains at a position} *)
+
+(** The number of messages [head] holds and the chain over all of them.
+    Nothing is read. *)
+val head_chain : head -> int * chain
+
+type chain_at_error =
+  | Position_outside of
+      { position : int
+      ; messages : int
+      }
+      (** The position is negative or past the proven head's messages. *)
+  | Chain_unreadable of load_error
+
+val chain_at_error_to_string : chain_at_error -> string
+
+(** [chain_at ~read_object proof position] is [chain position] over the
+    messages of the head [proof] proves, as stored: before and after the
+    proof's base. Two heads with the same chain at a position hold the same
+    first messages up to it ({!chain_step}).
+
+    No message is decoded. Past the head's closed messages nothing is read:
+    the head names each open message's digest. Before them every turn
+    segment is read, as {!load_tail} reads them for a base at [position],
+    and a position inside a closed turn reads that turn's bundle for its
+    message digests, checked against its digest, its turn's count and its
+    turn's chain. *)
+val chain_at
+  :  read_object:(digest -> (string option, string) result)
+  -> proof
+  -> int
+  -> (chain, chain_at_error) result
 
 (** Validate the complete header with its actual system-prompt and tools
     objects, reading and digest-checking those two objects in that order.

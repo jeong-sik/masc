@@ -439,7 +439,9 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
       const url = String(input)
       if (url.includes('/chat/history/page')) return jsonResponse({
         messages: source === 'tool'
-          ? [{ id: 'read', role: 'tool', tool_call_name: tool, execution_id: execution, content: '{"pageId":"12"}', ts: 100 }]
+          ? [{ id: 'read', role: 'tool', tool_call_name: tool, execution_id: execution,
+              content: JSON.stringify({ pageId: '12', tool: 'sample', status: 'completed',
+                result: { id: '9', title: 'Example', url: 'https://demo.atlassian.net/wiki/p/9' } }), ts: 100 }]
           : [{ id: 'read', role: 'assistant', ts: 100, content: 'Fetched', blocks: [
               { t: 'trace', trace: [{ kind: 'tool', name: tool, execution_id: execution, status: 'ok',
                 args: { pageId: '12' }, result: '{"id":"12","title":"Clipped...' }] },
@@ -462,6 +464,7 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
     const card = await view.findByTestId('chat-tool-card') as HTMLDetailsElement
     expect(calls).toHaveLength(0)
     expect(card.open).toBe(false)
+    expect(card.querySelector('.connector-results')).toBeNull()
     card.open = true
     fireEvent(card, new Event('toggle'))
     if (role === 'admin') {

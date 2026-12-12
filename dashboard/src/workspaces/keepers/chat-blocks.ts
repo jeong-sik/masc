@@ -315,7 +315,7 @@ function parseChatMessageBlocksUncached(msg: ChatTranscriptEntry): ParsedChatBlo
     let resVal: unknown
     let statusStr: string | undefined
 
-    if (msg.role === 'tool' && !isExplicitWrapper) {
+    if (msg.role === 'tool' && (msg.toolName || !isExplicitWrapper)) {
       if (jsonObj !== null) {
         argsVal = jsonObj
       } else if (cleanedBody) {

@@ -43,5 +43,10 @@ type boundary =
 (** On success return the last sequence and events in reverse scan order. *)
 val finish : t -> boundary -> (int * Execution_event.t list, failure) result
 
+(** Construct the footer described by a begin frame, for writing or
+    comparison only. Callers must validate the sequence range and the
+    digest of the actual events independently. *)
+val footer_of_header : Execution_batch_validation.header -> Execution_batch_validation.footer
+
 val batch_begin_to_string : Execution_batch_validation.header -> string
 val batch_commit_to_string : Execution_batch_validation.footer -> string

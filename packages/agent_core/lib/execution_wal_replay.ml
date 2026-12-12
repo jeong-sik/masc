@@ -70,6 +70,15 @@ let batch_begin_of_string ~offset payload =
       else corrupt ~offset "batch begin bytes are not canonical")
 ;;
 
+let footer_of_header (header : Batch.header) : Batch.footer =
+  { batch_id = header.batch_id
+  ; first_seq = header.expected_next_seq
+  ; last_seq = header.expected_next_seq + (header.count - 1)
+  ; count = header.count
+  ; events_sha256 = header.events_sha256
+  }
+;;
+
 let batch_commit_to_string (footer : Batch.footer) =
   Yojson.Safe.to_string
     (`Assoc
@@ -101,9 +110,20 @@ let batch_commit_of_string ~offset payload =
   else corrupt ~offset "batch commit bytes are not canonical"
 ;;
 
+type batch =
+  { progress : Batch.in_progress
+  ; footer : Batch.footer
+  ; context : Sha256.ctx
+  }
+
 type phase =
   | Between_batches of int
-  | In_batch of Batch.in_progress * Sha256.ctx
+  | In_batch of batch
+  | Awaiting_footer of
+      { progress : Batch.in_progress
+      ; expected : Batch.footer
+      ; digest : string
+      }
 
 type t =
   { correlation_id : Event.Correlation_id.t
@@ -115,8 +135,7 @@ type t =
 type pending_event =
   { before : t
   ; frame : Frame.t
-  ; progress : Batch.in_progress
-  ; digest : Sha256.ctx
+  ; batch : batch
   }
 
 let start ~correlation_id ~first_offset ~committed_seq =
@@ -144,37 +163,49 @@ let step t (frame : Frame.t) =
        let+ progress =
          Batch.start ~offset ~committed_seq ~correlation_id:t.correlation_id header
        in
-       advance (In_batch (progress, Sha256.empty))
+       let footer = footer_of_header header in
+       advance (In_batch { progress; footer; context = Sha256.empty })
      | Metadata | Event_record | Batch_commit ->
        corrupt ~offset "expected a batch begin frame")
-  | In_batch (progress, digest) ->
-    if Batch.remaining progress = 0
-    then (
-      match frame.kind with
-      | Batch_commit ->
-        let* footer = batch_commit_of_string ~offset frame.payload in
-        let digest = Frame.finish_payload_digest digest in
-        let+ validated = Batch.finish progress ~offset ~digest footer in
-        advance (Between_batches (Batch.last_seq validated))
-      | Metadata | Batch_begin | Event_record ->
-        corrupt ~offset "batch is missing its commit frame")
-    else (
-      match frame.kind with
-      | Event_record -> Ok (Decode { before = t; frame; progress; digest })
-      | Metadata | Batch_begin | Batch_commit ->
-        corrupt ~offset "batch contains a non-event frame")
+  | In_batch batch ->
+    (match frame.kind with
+     | Event_record -> Ok (Decode { before = t; frame; batch })
+     | Metadata | Batch_begin | Batch_commit ->
+       corrupt ~offset "batch contains a non-event frame")
+  | Awaiting_footer { progress; expected; digest } ->
+    (match frame.kind with
+     | Batch_commit ->
+       (* Only a byte-exact footer can skip parsing. Never re-encode an
+          unbounded ID from an earlier window to check a short footer.
+          Both paths still check the actual event digest in [Batch.finish]. *)
+       let* footer =
+         if String.length frame.payload <= Sys.io_buffer_size
+            && String.length expected.batch_id <= String.length frame.payload
+            && String.equal frame.payload (batch_commit_to_string expected)
+         then Ok expected
+         else batch_commit_of_string ~offset frame.payload
+       in
+       let+ validated = Batch.finish progress ~offset ~digest footer in
+       advance (Between_batches (Batch.last_seq validated))
+     | Metadata | Batch_begin | Event_record ->
+       corrupt ~offset "batch is missing its commit frame")
 ;;
 
 let payload pending = pending.frame.payload
 
-let accept { before; frame; progress; digest } event =
-  let+ progress = Batch.accept_event progress ~offset:before.offset event in
-  let digest = Frame.feed_payload_digest digest frame.payload in
-  { before with
-    offset = frame.next_offset
-  ; phase = In_batch (progress, digest)
-  ; events_rev = event :: before.events_rev
-  }
+let accept { before; frame; batch } event =
+  let+ progress = Batch.accept_event batch.progress ~offset:before.offset event in
+  let finish digest = Awaiting_footer { progress; expected = batch.footer; digest } in
+  let phase =
+    if batch.footer.count = 1
+    then finish (Frame.single_payload_digest frame.payload)
+    else (
+      let context = Frame.feed_payload_digest batch.context frame.payload in
+      if Batch.remaining progress = 0
+      then finish (Frame.finish_payload_digest context)
+      else In_batch { batch with progress; context })
+  in
+  { before with offset = frame.next_offset; phase; events_rev = event :: before.events_rev }
 ;;
 
 let decode_window first ~following ~check ~decode =
@@ -222,8 +253,8 @@ let finish t boundary =
   | Between_batches seq, End_of_store -> Ok (seq, t.events_rev)
   | Between_batches _, Incomplete_frame ->
     corrupt ~offset "committed batch begin frame is incomplete"
-  | In_batch (progress, _), (End_of_store | Incomplete_frame) ->
-    if Batch.remaining progress = 0
-    then corrupt ~offset "committed batch commit frame is incomplete"
-    else corrupt ~offset "committed event frame is incomplete"
+  | In_batch _, (End_of_store | Incomplete_frame) ->
+    corrupt ~offset "committed event frame is incomplete"
+  | Awaiting_footer _, (End_of_store | Incomplete_frame) ->
+    corrupt ~offset "committed batch commit frame is incomplete"
 ;;

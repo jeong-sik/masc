@@ -39,3 +39,7 @@ val encode : kind -> string -> string
 (** Feed the length-prefixed payload into the enclosing batch's digest. *)
 val feed_payload_digest : Agent_core_sha256.ctx -> string -> Agent_core_sha256.ctx
 val finish_payload_digest : Agent_core_sha256.ctx -> string
+
+(** Hash the same length-prefixed bytes for a batch containing one event.
+    A payload larger than one input window retains its cooperative yields. *)
+val single_payload_digest : string -> string

@@ -163,6 +163,8 @@ import {
   compareChatFramePosition,
 } from '../../lib/keeper-chat-frame-position'
 import { turnDoing, turnDoingBesideRows } from './turn-doing'
+import { connectorTemplate } from './connector-results'
+import { ConnectorLabel, ConnectorOutput } from './connector-result-cards'
 import {
   TOOL_RESULT_MAX_PAGES_PER_BURST,
   TOOL_RESULT_PAGE_BYTES,
@@ -1588,9 +1590,11 @@ function KeeperChatView(props: KeeperChatTabProps) {
         const matchedBlock = liveTools[slotIdx]
         const cardKey = `${assistantId}:tool:${matchedBlock?.streamKey ?? slotIdx}`
         const explicitOpen = expandedCardKeysRef.current[cardKey]
-        const isCardOpen = explicitOpen !== undefined
-          ? explicitOpen
-          : blockPrefsRef.current.tools === 'full'
+        // A new connector result is part of this live conversation. History
+        // without a result still waits for an explicit open in summary mode.
+        const liveConnector = matchedBlock && connectorTemplate(matchedBlock.name)
+          && isError !== true && matchedBlock.status !== 'error'
+        const isCardOpen = explicitOpen ?? (blockPrefsRef.current.tools === 'full' || liveConnector)
         if (explicitOpen !== undefined) {
           setCardExpanded(cardKey, explicitOpen, executionId)
         }
@@ -3439,13 +3443,17 @@ function KeeperChatView(props: KeeperChatTabProps) {
     `}
   `
 
+  const hasConnectorResult = (tb: ChatToolBlock) =>
+    canReadPrivateContent && connectorTemplate(tb.name) !== undefined
+      && (!!tb.result || (!!tb.executionId && toolResultCache[tb.executionId]?.status === 'loaded'))
+
   const renderToolCard = (tb: ChatToolBlock, idx: number, keyPrefix: string) => {
     const cachedRes = tb.executionId ? toolResultCache[tb.executionId] : undefined
     const cardKey = `${keyPrefix}:tool:${tb.streamKey ?? idx}`
     const isExpanded =
       expandedCardKeys[cardKey]
       ?? (tb.executionId ? expandedCardKeys[`exec:${tb.executionId}`] : undefined)
-      ?? (blockPrefs.tools === 'full')
+      ?? (blockPrefs.tools === 'full' || hasConnectorResult(tb))
     renderedOpenRef.current.set(cardKey, isExpanded)
     const displayArgs = tb.args ? (isExpanded ? prettyFormatPayload(tb.args) : tb.args) : undefined
     const displayResult = tb.result ?? (cachedRes?.status === 'loaded' ? cachedRes.displayContent : undefined)
@@ -3598,6 +3606,17 @@ function KeeperChatView(props: KeeperChatTabProps) {
       `
     }
 
+    const template = canReadPrivateContent ? connectorTemplate(tb.name) : undefined
+    const showCards = template && isExpanded && statusMeta.tone === 'ok'
+      && toolStatusMeta(tb.status).tone !== 'bad'
+      && (!cachedRes || (cachedRes.status === 'loaded' && cachedRes.eof && !cachedRes.isBinary))
+    const original = html`
+      ${displayArgs && renderToolPreSection('args', '입력 (Args)', displayArgs, `${cardKey}:args`)}
+      ${displayResult && renderToolPreSection('result', '결과 (Result)', displayResult, `${cardKey}:result`, {
+        cachedRes,
+        executionId: tb.executionId,
+      })}
+    `
     const rawPreviewSource = displayArgs ?? displayResult ?? tb.progressLabel ?? statusMeta.label
     const previewText = summarizeCompact(
       typeof rawPreviewSource === 'string' && rawPreviewSource.length > 512
@@ -3614,18 +3633,18 @@ function KeeperChatView(props: KeeperChatTabProps) {
         onToggle=${handleToggle}
       >
         <summary className="kp-block-summary">
-          <span className="kp-pill" data-tone=${statusMeta.tone}>도구 · ${tb.name}</span>
+          ${template
+            ? html`<${ConnectorLabel} service=${template.service} operation=${template.operation} />`
+            : html`<span className="kp-pill" data-tone=${statusMeta.tone}>도구 · ${tb.name}</span>`}
           <span className="kp-pill" data-tone=${statusMeta.tone}>
             ${tb.progressLabel ?? statusMeta.label}${tb.duration ? ` · ${tb.duration}` : ''}
           </span>
-          <span className="kp-block-preview">${previewText}</span>
+          <span className="kp-block-preview">${template ? tb.name : previewText}</span>
         </summary>
         <div className="kp-block-content">
-          ${displayArgs && renderToolPreSection('args', '입력 (Args)', displayArgs, `${cardKey}:args`)}
-          ${displayResult && renderToolPreSection('result', '결과 (Result)', displayResult, `${cardKey}:result`, {
-            cachedRes,
-            executionId: tb.executionId,
-          })}
+          ${showCards && displayResult
+            ? html`<${ConnectorOutput} tool=${tb.name} text=${displayResult} inChat=${true}>${original}<//>`
+            : original}
           ${tb.attachments && tb.attachments.length > 0 && html`
             <${AttachmentGallery}
               attachments=${tb.attachments}
@@ -3792,7 +3811,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
                           </div>
                         `
                       }
-                      const isGroupExpanded = expandedCardKeys[item.id] ?? (blockPrefs.tools === 'full')
+                      const isGroupExpanded = expandedCardKeys[item.id]
+                        ?? (blockPrefs.tools === 'full' || item.toolBlocks.some(hasConnectorResult))
                       renderedOpenRef.current.set(item.id, isGroupExpanded)
                       return html`
                         <div
@@ -3863,7 +3883,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
                     if (hasInFlightTool) autoOpenedGroupsRef.current.add(turnGroupKey)
                     const isTurnGroupOpen =
                       expandedCardKeys[turnGroupKey]
-                      ?? (blockPrefs.tools === 'full' || autoOpenedGroupsRef.current.has(turnGroupKey))
+                      ?? (blockPrefs.tools === 'full' || autoOpenedGroupsRef.current.has(turnGroupKey)
+                        || blocks.toolBlocks.some(hasConnectorResult))
                     renderedOpenRef.current.set(turnGroupKey, isTurnGroupOpen)
 
                     const deliveryLabel = deliveryBadgeLabel(msg.deliveryState)

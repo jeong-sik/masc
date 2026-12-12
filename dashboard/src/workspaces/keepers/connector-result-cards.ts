@@ -1,7 +1,8 @@
+import { useMemo, type ReactNode } from 'react'
 import { File, FileText, GitPullRequest, CircleDot, ExternalLink, Link2 } from 'lucide-react'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { html } from '../../lib/html'
-import { serviceName, type ConnectorItem, type ConnectorResult } from './connector-results'
+import { connectorResult, serviceName, type ConnectorItem, type ConnectorResult } from './connector-results'
 import './connector-result-cards.css'
 
 const iconFor = { page: FileText, issue: CircleDot, pull_request: GitPullRequest, file: File, reference: Link2 }
@@ -42,7 +43,7 @@ function resultRow(item: ConnectorItem, index: number) {
   `
 }
 
-export function ConnectorResultCards({ result, showLabel = true }: {
+function ConnectorResultCards({ result, showLabel = true }: {
   readonly result: ConnectorResult
   readonly showLabel?: boolean
 }) {
@@ -61,5 +62,22 @@ export function ConnectorResultCards({ result, showLabel = true }: {
         </details>
       `}
     </section>
+  `
+}
+
+export function ConnectorOutput({ tool, text, inChat = false, children }: {
+  readonly tool: string
+  readonly text: string
+  readonly inChat?: boolean
+  readonly children: ReactNode
+}) {
+  const result = useMemo(() => connectorResult(tool, text), [tool, text])
+  if (!result) return children
+  return html`
+    <${ConnectorResultCards} result=${result} showLabel=${!inChat} />
+    <details className="connector-original">
+      <summary>${inChat ? '입력과 결과 원문' : '결과 원문'}</summary>
+      ${children}
+    </details>
   `
 }

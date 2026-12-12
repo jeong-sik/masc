@@ -33,6 +33,7 @@ export interface StageRoster {
   readonly turnsObservation: KeeperTurnsObservation | null
   /** The key of the Keeper whose card is open: a member's or a Keeper's in no group. */
   readonly openKeeperKey: string | null
+  readonly keeperCardId: string
   readonly onToggleKeeper: (key: string) => void
   /** The cables of the patch on the rack that end at a module, by the module's address: a member's
    *  group, or a Keeper in no group. */
@@ -109,6 +110,7 @@ export function StageKeeperTitle(props: {
       data-testid=${testId}
       data-status=${dot}
       aria-expanded=${props.open}
+      aria-controls=${props.open ? roster.keeperCardId : undefined}
       aria-label=${title}
       title=${title}
       onClick=${() => roster.onToggleKeeper(seatedKey(roster, seated))}
@@ -135,6 +137,7 @@ export function StageCardMembers(props: {
             const key = roster.memberKeyOf(group, member)
             return html`
               <${KeeperChip}
+                keeperCardId=${roster.keeperCardId}
                 key=${member.name}
                 name=${member.name}
                 testId=${`pb-stage-member-${key}`}
@@ -157,6 +160,7 @@ export function StageCardKeeper(props: { readonly roster: StageRoster; readonly 
   return html`
     <div className="pb-stage-keeper">
       <${KeeperNowCard}
+        id=${roster.keeperCardId}
         name=${name}
         facts=${keeperCardFacts(name, roster.keeperNow)}
         turn=${seatedTurn(open)}

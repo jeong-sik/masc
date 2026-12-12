@@ -211,23 +211,32 @@ export function useModuleSummary(hidden: boolean): {
   const [focused, setFocused] = useState<SummaryAnchor | null>(null)
   const shown = hidden ? null : hovered ?? focused
   const unless = (key: string) => (cur: SummaryAnchor | null) => (cur?.key === key ? null : cur)
+  const dismiss = useCallback(() => {
+    setHovered(null)
+    setFocused(null)
+  }, [])
+  // Keeper buttons open their own details. A group tooltip over the
+  // details would also intercept the first Escape meant for the Keeper.
+  const inKeeper = (target: EventTarget) =>
+    target instanceof Element && target.closest('.pb-member, .pb-keeper-card') !== null
   const triggerProps = (key: string, shelf: JackShelf): SummaryTriggerProps => ({
     tabIndex: 0,
     // Only a card that is drawn describes the module.
     'aria-describedby': shown?.key === key ? MODULE_SUMMARY_ID : undefined,
-    onMouseEnter: (e) => setHovered({ key, shelf, el: e.currentTarget }),
+    onMouseEnter: (e) => {
+      if (!inKeeper(e.target)) setHovered({ key, shelf, el: e.currentTarget })
+    },
     onMouseLeave: () => setHovered(unless(key)),
-    onFocus: (e) => setFocused({ key, shelf, el: e.currentTarget }),
+    onFocus: (e) => {
+      if (inKeeper(e.target)) return dismiss()
+      setFocused({ key, shelf, el: e.currentTarget })
+    },
     onBlur: (e) => {
       // Focus moving to a jack inside the same module keeps the card open.
       if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return
       setFocused(unless(key))
     },
   })
-  const dismiss = useCallback(() => {
-    setHovered(null)
-    setFocused(null)
-  }, [])
   return { shown, triggerProps, dismiss }
 }
 

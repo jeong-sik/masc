@@ -20,6 +20,7 @@ import { html } from '../../lib/html'
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -837,7 +838,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const creatingGroup = newGroup !== null
   // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
   const [fullscreen, setFullscreen] = useState(false)
-  // The member whose status card is open, as `<group id>:<member name>`; one card at a time.
+  // Both rack views show at most one Keeper status card.
+  const keeperCardId = useId()
   const [openKeeperKey, setOpenKeeperKey] = useState<string | null>(null)
 
   // These fields have not yet reached the patch or its dirty flag. Only the
@@ -3773,6 +3775,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // selection. A popover is still an outside click for it, so close it.
   const toggleKeeperCard = (e: ReactMouseEvent<HTMLButtonElement>, key: string) => {
     e.stopPropagation()
+    moduleSummary.dismiss()
     if (openPopover !== null) setOpenPopover(null)
     setOpenKeeperKey((open) => (open === key ? null : key))
   }
@@ -3810,6 +3813,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     keeperNow: props.keeperNow,
     turnsObservation: props.turnsObservation ?? null,
     openKeeperKey,
+    keeperCardId,
     onToggleKeeper: (key: string) => {
       if (openPopover !== null) setOpenPopover(null)
       setOpenKeeperKey((open) => (open === key ? null : key))
@@ -4018,6 +4022,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   const memberKey = memberCardKey(group.id, member.name)
                   return html`
                     <${KeeperChip}
+                      keeperCardId=${keeperCardId}
                       key=${member.name}
                       name=${member.name}
                       testId=${`pb-member-${memberKey}`}
@@ -4033,6 +4038,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
           ${openMember !== null && html`
             <${KeeperNowCard}
+              id=${keeperCardId}
               name=${openMember.name}
               facts=${keeperCardFacts(openMember.name, props.keeperNow)}
               turn=${openMember.status}
@@ -4140,6 +4146,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             <div className="pb-member-list" aria-label="이 패치가 부르는 개인 Keeper">
               ${wiredShelfKeepers.map((k) => html`
                 <${KeeperChip}
+                  keeperCardId=${keeperCardId}
                   key=${k.name}
                   name=${k.name}
                   testId=${`pb-direct-keeper-${k.name}`}
@@ -4154,6 +4161,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           `}
           ${openDirectKeeper !== undefined && html`
             <${KeeperNowCard}
+              id=${keeperCardId}
               name=${openDirectKeeper.name}
               facts=${keeperCardFacts(openDirectKeeper.name, props.keeperNow)}
               turn=${memberTurnByName.get(openDirectKeeper.name) ?? null}

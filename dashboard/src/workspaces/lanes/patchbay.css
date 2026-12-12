@@ -1848,6 +1848,10 @@
   min-width: 0;
 }
 
+.ap-shell[data-mobile="true"] .pb-root[data-fullscreen="false"] .pb-keeper-card {
+  scroll-margin-block-end: calc(var(--mobile-touch-target-min) + var(--sp-3) + env(safe-area-inset-bottom, 0px));
+}
+
 .pb-keeper-card-head {
   display: flex;
   align-items: center;

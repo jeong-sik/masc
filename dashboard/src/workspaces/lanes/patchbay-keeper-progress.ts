@@ -74,6 +74,7 @@ export function KeeperProgressTag(props: {
 }
 
 export interface KeeperChipProps {
+  readonly keeperCardId: string
   readonly name: string
   readonly testId: string
   readonly facts: KeeperCardFacts
@@ -95,6 +96,7 @@ export function KeeperChip(props: KeeperChipProps) {
       data-status=${dot}
       data-testid=${props.testId}
       aria-expanded=${props.expanded}
+      aria-controls=${props.expanded ? props.keeperCardId : undefined}
       aria-label=${title}
       title=${title}
       onClick=${props.onClick}

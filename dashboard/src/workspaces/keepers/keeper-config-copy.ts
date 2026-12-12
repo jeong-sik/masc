@@ -43,8 +43,11 @@ const keeperFields = new Map<string, FieldCopy>([
   ['keeper.skills.names', { label: '스킬', description: '사용할 스킬 패키지 이름을 쉼표로 구분해 입력하세요.' }],
   ['keeper.sandbox_profile', { label: '실행 환경', description: '명령을 실행할 Docker, microVM 또는 원격 SSH 환경을 골라요.' }],
   ['keeper.network_mode', { label: '네트워크 접근', description: '외부 통신을 차단하거나 호스트 설정 또는 허용 정책을 따라요. 원격 SSH에는 inherit을 사용하세요.' }],
-  ['keeper.sandbox_image', { label: '샌드박스 이미지', description: 'Docker 또는 microVM에서 시작할 이미지 이름이에요.' }],
-  ['keeper.microvm_backend', { label: 'microVM 백엔드', description: '실행 환경이 microvm일 때만 지정하세요.' }],
+  ['keeper.sandbox_image', { label: '샌드박스 이미지', description: 'Docker와 microVM을 시작하려면 등록한 이미지 이름이 필요해요.' }],
+  ['keeper.microvm_backend', {
+    label: 'microVM 백엔드',
+    description: 'microvm에서만 지정하세요. macOS 서버에서는 비워 두면 apple_container를 사용해요. 다른 서버에서는 백엔드를 지정해야 시작할 수 있어요.',
+  }],
   ['keeper.remote_endpoint', { label: '원격 SSH 연결', description: 'remote_ssh에서 사용할 연결 이름이에요. runtime.toml에 등록된 이름을 입력하세요.' }],
   ['keeper.tools.native', { label: 'CLI 내장 도구', description: '공식 CLI의 내장 도구를 끄거나 읽기 전용 또는 전체 사용으로 설정해요.' }],
   ['keeper.tools.masc_enabled', { label: 'MASC 도구 사용', description: '이 Keeper가 워크스페이스의 MASC 도구를 사용할 수 있게 해요.' }],
@@ -56,7 +59,7 @@ const keeperFields = new Map<string, FieldCopy>([
   }],
   ['keeper.telemetry_feedback_enabled', {
     label: '추론 통계를 다음 턴에 포함',
-    description: '최근 모델 호출의 오류율, 응답 지연, 토큰 사용량을 요약해 이 Keeper의 컨텍스트에 넣어요. 기본 집계 기간은 24시간이에요.',
+    description: '워크스페이스의 최근 모델 호출에서 오류율, 응답 지연, 토큰 사용량을 요약해 이 Keeper의 컨텍스트에 넣어요. 기본 집계 기간은 24시간이에요.',
   }],
 ])
 
@@ -64,6 +67,20 @@ export function keeperFieldCopy(field: ConfigFieldSpec): FieldCopy {
   const copy = currentUiLang() === 'ko' ? keeperFields.get(field.full_key) : undefined
   return {
     label: field.label ?? copy?.label ?? field.full_key,
-    description: copy?.description ?? field.description,
+    description: copy?.description ?? keeperFieldDescription(field),
+  }
+}
+
+function keeperFieldDescription(field: ConfigFieldSpec): string {
+  switch (field.full_key) {
+    case 'keeper.microvm_backend':
+      return 'For microVM only. macOS servers default to apple_container. Other servers require a backend to start.'
+    case 'keeper.voice_always_allow':
+      return 'Skip approval for speech output. Shared approvals still apply when off. Microphone permissions stay unchanged.'
+    case 'keeper.telemetry_feedback_enabled':
+      return 'Include recent workspace inference error rates, latency and token usage in the next turn. The default window is 24 hours.'
+    case 'keeper.board_interests':
+      return 'Topics for discovering Board posts without a direct mention. Leave empty to turn off topic discovery.'
+    default: return field.description
   }
 }

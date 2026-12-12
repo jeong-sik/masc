@@ -23,7 +23,8 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
         raise ValueError("Radio DJ requires macOS and Python 3.11 or later")
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(PACKAGE), str(SOURCE)]
-    from radio import Catalog, MacPlayer, Soloist, panel_voices, speech_voice, text
+    from radio import Catalog, MacPlayer, Soloist, panel_voices, speech_voice
+    from inputs import text
     from elevenlabs_player import ElevenLabsVoice
     from runtime_voice_player import RuntimeVoice
     from media import ProviderTrack
@@ -83,7 +84,8 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
         command += ["--spotify-soloist-dir", str(spotify_soloist_dir)]
     manifest = "\n".join("command = " + json.dumps(command, ensure_ascii=False)
                          if line.startswith("command = ") else line for line in manifest.splitlines()) + "\n"
-    package_files = ("radio.py", "server.py", "listener.py", "media.py", "elevenlabs_player.py", "runtime_voice_player.py",
+    package_files = ("radio.py", "server.py", "listener.py", "media.py", "audience.py", "inputs.py",
+                     "elevenlabs_player.py", "runtime_voice_player.py",
                      "skills/radio-dj/SKILL.md",
                      "player/index.html", "player/player.js", "player/player.css")
     files = {name: (PACKAGE / name).read_bytes() for name in package_files}

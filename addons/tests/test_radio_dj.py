@@ -114,9 +114,9 @@ released_on = 2026-12-11
         self.addCleanup(self.close)
         self.launch()
 
-    def launch(self, extra=(), *, wrapper=WRAPPER):
+    def launch(self, extra=(), *, wrapper=WRAPPER, keeper=KEEPER):
         self.worker = subprocess.Popen(
-            [sys.executable, "-B", "-c", wrapper, str(PACKAGE), str(self.log), "--keeper", KEEPER,
+            [sys.executable, "-B", "-c", wrapper, str(PACKAGE), str(self.log), "--keeper", keeper,
              "--state-dir", str(self.root), "--catalog", str(self.catalog),
              "--max-reply-bytes", "65536", *extra],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
@@ -178,6 +178,120 @@ released_on = 2026-12-11
 
     def events(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def operator(self, tool, arguments, *, failure=None):
+        result = self.rpc("tools/call", name="lane_operator", arguments={"tool": tool, "arguments": arguments})
+        self.assertFalse(result["isError"], result)
+        reply = result["structuredContent"]
+        if failure:
+            self.assertEqual(reply["status"], "failed_before_effect")
+            self.assertEqual(reply["result"]["code"], failure)
+        else:
+            self.assertEqual(reply["status"], "confirmed", reply)
+        return reply["result"]
+
+    def test_listener_answers_wait_for_the_song_and_settle_once(self):
+        self.one.write_text("30 0")
+        plan = self.plan()
+        self.call("radio_start", plan)
+        song = self.wait_for(lambda s: s["track_id"] == "one" and "begin one" in self.events())
+        message = {"kind": "question", "text": "오늘 첫 곡은요?", "message_id": "q1"}
+        item = {"request_id": "show", "message": message}
+        key = {"request_id": "show", "message_id": "q1"}
+        self.call("media_message", item, error="invalid_request")
+        self.call("radio_inbox", keeper="other", error="forbidden")
+        self.operator("media_message", {**item, "request_id": "other"}, failure="show_not_live")
+        first = self.operator("media_message", item)
+        self.assertEqual(first, self.operator("media_message", item))
+        self.operator("media_message", {**item, "message": {**message, "text": "different"}}, failure="message_conflict")
+        self.assertEqual(self.call("radio_inbox")["item"], first)
+        self.operator("media_message", {**item, "message": {"kind": "opinion", "text": "좋아요", "message_id": "o2"}})
+        reply = {**key, "answer": "밴드의 Older입니다.", "delivery": "on_air"}
+        self.call("radio_reply", reply, keeper="other", error="forbidden")
+        queued = self.call("radio_reply", reply)
+        self.assertEqual(queued["state"], "queued")
+        self.assertEqual(self.call("radio_reply", reply), queued)
+        self.call("radio_reply", {**reply, "answer": "new"}, error="answer_conflict")
+        self.assertEqual(self.call("radio_inbox")["item"]["message_id"], "o2")
+        self.call("radio_reply", {**reply, "message_id": "o2", "answer": "저도 좋아해요."})
+        self.assertIsNone(self.call("radio_inbox")["item"])
+        observation = self.rpc("tools/call", name="lane_observe", arguments={"binding": {"sources": []}, "sources": []})
+        for private in (message["text"], reply["answer"], "q1"):
+            self.assertNotIn(private, json.dumps(observation, ensure_ascii=False))
+        self.call("radio_control", {"request_id": "show", "command": "skip", "segment_index": song["segment_index"]})
+        done = self.wait_for(lambda s: s["phase"] == "completed")
+        self.assertEqual((done["played"], done["skipped"], done["segments_total"]), (6, 1, 7))
+        self.assertEqual([e for e in self.events() if e.startswith("begin ")],
+                         ["begin hello", "begin one", "begin 밴드의 Older입니다.", "begin 저도 좋아해요.",
+                          "begin next", "begin two", "begin goodnight"])
+        self.assertEqual(self.call("radio_start", plan), done)
+        self.close()
+        self.launch()
+        self.assertEqual(self.call("radio_inbox", key)["item"]["state"], "spoken")
+        self.assertEqual(self.call("radio_reply", reply)["state"], "spoken")
+        self.assertEqual(self.events().count("begin 밴드의 Older입니다."), 1)
+
+    def test_listener_mail_survives_restart_without_replaying_speech(self):
+        self.one.write_text("30 0")
+        self.call("radio_start", self.plan())
+        self.wait_for(lambda s: s["track_id"] == "one")
+        key = {"request_id": "show", "message_id": "listening"}
+        item = {"kind": "opinion", "message_id": "listening", "text": "keep this private"}
+        for bad in ({"kind": "control"}, {"text": "  "}, {"text": "가" * 501}, {"speaker": "host"}):
+            self.operator("media_message", {"request_id": "show", "message": {**item, **bad}}, failure="invalid_request")
+        self.operator("media_message", {"request_id": "show", "message": item})
+        self.operator("media_message", {"request_id": "show", "message": {**item, "message_id": "pending"}})
+        reply = {**key, "answer": "Thanks", "delivery": "on_air"}
+        self.call("radio_reply", reply)
+        self.close()
+        self.launch(keeper="other")
+        self.assertIsNone(self.call("radio_inbox", keeper="other")["item"])
+        self.assertIsNone(self.call("radio_inbox", key, keeper="other")["item"])
+        self.call("radio_reply", reply, keeper="other", error="message_not_found")
+        self.close()
+        self.launch()
+        self.assertEqual(self.call("radio_inbox", key)["item"]["state"], "unconfirmed")
+        self.assertEqual(self.call("radio_inbox")["item"]["message_id"], "pending")
+        late = {**reply, "message_id": "pending"}
+        self.call("radio_reply", late, error="no_song_remaining")
+        self.call("radio_reply", {**late, "delivery": "invalid"}, error="invalid_request")
+        self.assertEqual(self.call("radio_reply", {**late, "delivery": "screen"})["state"], "answered")
+        self.assertIsNone(self.call("radio_inbox")["item"])
+        self.assertNotIn("begin Thanks", self.events())
+
+    def test_mail_failure_does_not_disable_stop_or_air_the_next_answer(self):
+        self.one.write_text("30 0")
+        self.call("radio_start", self.plan())
+        self.wait_for(lambda s: s["track_id"] == "one")
+        for message_id in ("first", "second"):
+            self.operator("media_message", {"request_id": "show", "message": {
+                "message_id": message_id, "kind": "question", "text": "song?"}})
+        reply = {"request_id": "show", "message_id": "first", "answer": "after song", "delivery": "on_air"}
+        self.call("radio_reply", reply)
+        with closing(sqlite3.connect(self.root / "radio.sqlite3")) as db:
+            db.execute("""CREATE TRIGGER reject_mail BEFORE UPDATE OF answer ON listener_mail
+                          BEGIN SELECT RAISE(ABORT, 'mail failure'); END""")
+        self.call("radio_reply", {**reply, "message_id": "second"}, error="mail_unavailable")
+        self.assertEqual(self.call("radio_status")["segments_total"], 6)
+        self.assertEqual(self.call("radio_inbox")["item"]["message_id"], "second")
+        self.call("radio_control", {"request_id": "other", "command": "stop"})
+        self.assertIsNone(self.call("radio_status")["pending_control"])
+        self.call("radio_control", {"request_id": "show", "command": "stop"})
+        self.wait_for(lambda s: s["phase"] == "stopped")
+        self.assertNotIn("begin after song", self.events())
+
+    def test_stop_still_reaches_the_exact_player_when_receipts_fail(self):
+        self.one.write_text("30 0")
+        self.call("radio_start", self.plan())
+        self.wait_for(lambda s: s["track_id"] == "one")
+        with closing(sqlite3.connect(self.root / "radio.sqlite3")) as db:
+            db.execute("ALTER TABLE shows RENAME TO inaccessible")
+        self.call("radio_status", error="receipt_unavailable")
+        self.call("radio_control", {"request_id": "other", "command": "stop"}, error="receipt_unavailable")
+        result = self.call("radio_control", {"request_id": "show", "command": "stop"})
+        self.assertEqual((result["phase"], result["error"]), ("stop_requested", "receipt_unavailable"))
+        self.close()
+        self.assertNotIn("begin next", self.events())
 
     def test_stop_runtime_voice_during_render_and_playback(self):
         self.close()

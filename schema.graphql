@@ -2522,6 +2522,7 @@ type Query {
   toolQuality(n: Int, windowHours: Float): ToolQuality!
   keeperEfficiency: KeeperEfficiencyMonth!
   keeperCosts(windowMinutes: Int!): KeeperCostWindow!
+  runtimeProbe(force: Boolean): RuntimeProbe!
   tasks: TasksResult!
   repositoryPulls: RepositoryPulls!
   wikiIndex: WikiIndex!
@@ -2844,6 +2845,81 @@ type RuntimePoolMetrics {
   evictTotal: Int
   evictFailureTotal: Int
   createTotal: Int
+}
+
+type RuntimeProbe {
+  generatedAt: String!
+  cacheTtlSec: Float!
+  cacheAgeSec: Float
+  cacheHit: Boolean!
+  refreshState: RuntimeProbeRefreshState!
+  probe: RuntimeProbeFindings!
+}
+
+type RuntimeProbeFindings {
+  status: RuntimeProbeStatus!
+  probeOk: Boolean!
+  summary: RuntimeProbeSummary!
+  providers: [RuntimeProviderProbe!]!
+  errors: [String!]!
+  observations: [String!]!
+  limitations: [String!]!
+}
+
+enum RuntimeProbeRefreshState {
+  FRESH
+  RECENT
+  SERVED_STALE
+  WARMING_UP
+}
+
+enum RuntimeProbeStatus {
+  OK
+  IDLE
+  DEGRADED
+  UNAVAILABLE
+  UNREACHABLE
+  WARMING_UP
+}
+
+type RuntimeProbeSummary {
+  runtimes: Int!
+  probed: Int!
+  reachable: Int!
+  failed: Int!
+  skipped: Int!
+  defaultRuntimeId: String
+}
+
+enum RuntimeProbeTransport {
+  HTTP
+  CLI
+}
+
+type RuntimeProviderProbe {
+  runtimeId: String!
+  transport: RuntimeProbeTransport!
+  status: RuntimeProviderProbeStatus!
+  reachable: Boolean
+  httpStatus: Int
+  latencyMs: Float
+  error: String
+  checkedAt: String!
+}
+
+enum RuntimeProviderProbeStatus {
+  REACHABLE
+  AUTH_FAILED
+  ENDPOINT_NOT_FOUND
+  SERVER_ERROR
+  HTTP_ERROR
+  SKIPPED_CLI
+  SKIPPED_NATIVE_AUTH
+  REFUSED
+  INVALID_EXECUTION_TRANSPORT
+  INVALID_ENDPOINT
+  MISSING_AUTH
+  NETWORK_ERROR
 }
 
 type RuntimeResolved {

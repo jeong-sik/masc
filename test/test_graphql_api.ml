@@ -5,6 +5,7 @@ module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
 module Keeper_cost_view = Masc.Keeper_cost_view
+module Runtime_probe_view = Masc.Runtime_probe_view
 
 let temp_dir () =
   let dir = Filename.temp_file "test_graphql_api_" "" in
@@ -69,11 +70,11 @@ let read_schema_file () =
 (* A case that tests who calls names its caller; the rest run as the
    operator. *)
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
-    ?read_cache_stats ?keeper_costs ?allow_mutations ?variables_json
-    ?operation_name query =
+    ?read_cache_stats ?keeper_costs ?runtime_probe ?allow_mutations
+    ?variables_json ?operation_name query =
   let response =
     Graphql_api.handle_query ~config ~caller ?read_cache_stats ?keeper_costs
-      ?allow_mutations ?variables_json ?operation_name ~query ()
+      ?runtime_probe ?allow_mutations ?variables_json ?operation_name ~query ()
   in
   (match response.status with
    | `OK -> ()
@@ -2469,6 +2470,198 @@ let test_keeper_costs_query () =
     (List.exists
        (fun e -> to_string_option (member "message" e) = Some refusal)
        (errors refused))
+
+(* Query.runtimeProbe hands the probe the server's loop last found over as
+   typed fields: the refresh state, the overall status, each provider's outcome
+   and its transport are enum values, a provider that was not asked says
+   reachable null, the value's age is null before a probe has landed, and
+   [force] reaches the reader as the caller wrote it (inline, as a variable, or
+   left out, which is false). A caller without CanReadState, and an entry point
+   that supplied no reader, get an error and the reader is never asked. *)
+let test_runtime_probe_query () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let provider runtime_id ~transport ~status ~http_status ~latency_ms ~error :
+      Runtime_probe_view.provider =
+    { runtime_id
+    ; provider_id = "p-" ^ runtime_id
+    ; provider_display_name = "Provider"
+    ; model_id = "m"
+    ; model_api_name = "m-api"
+    ; protocol = "openai"
+    ; runtime_kind = "http"
+    ; transport
+    ; auth_kind = "env"
+    ; credential_required = true
+    ; auth_present = true
+    ; status
+    ; http_status
+    ; latency_ms
+    ; model_count = None
+    ; content_type = None
+    ; downloaded_bytes = None
+    ; endpoint_url = None
+    ; probe_url = None
+    ; error
+    ; checked_at = "2026-12-12T00:00:00Z"
+    }
+  in
+  let probe =
+    Runtime_probe_view.probe_of_providers
+      ~source:"runtime.toml"
+      ~checked_at:"2026-12-12T00:00:00Z"
+      ~default_runtime_id:(Some "rt-up")
+      [ provider "rt-up" ~transport:Runtime_probe_view.Http
+          ~status:Runtime_probe_view.Reachable
+          ~http_status:(Some 200) ~latency_ms:(Some 12.5) ~error:None
+      ; provider "rt-down" ~transport:Runtime_probe_view.Http
+          ~status:Runtime_probe_view.Network_error
+          ~http_status:None ~latency_ms:(Some 5000.0)
+          ~error:(Some "connection refused")
+      ; provider "rt-cli" ~transport:Runtime_probe_view.Cli
+          ~status:Runtime_probe_view.Skipped_cli
+          ~http_status:None ~latency_ms:None ~error:None
+      ]
+  in
+  let asked = ref [] in
+  let reader ~force : Runtime_probe_view.envelope =
+    asked := force :: !asked;
+    { generated_at = "2026-12-12T00:00:01Z"
+    ; refreshed_at_unix = Some 1790000000.0
+    ; cache_ttl_sec = 30.0
+    ; cache_age_sec = (if force then None else Some 12.5)
+    ; cache_hit = not force
+    ; refresh_state =
+        (if force then Runtime_probe_view.Refresh_warming_up
+         else Runtime_probe_view.Refresh_fresh)
+    ; probe
+    }
+  in
+  let selection =
+    "generatedAt cacheTtlSec cacheAgeSec cacheHit refreshState probe { status \
+     probeOk summary { runtimes probed reachable failed skipped \
+     defaultRuntimeId } providers { runtimeId transport status reachable \
+     httpStatus latencyMs error checkedAt } errors observations limitations }"
+  in
+  let errors json =
+    match json |> member "errors" with `Null -> [] | e -> to_list e
+  in
+  let answered =
+    exec_ok ~config ~runtime_probe:reader
+      (Printf.sprintf "{ runtimeProbe { %s } }" selection)
+  in
+  Alcotest.(check int) "an answered read has no errors" 0
+    (List.length (errors answered));
+  let read = answered |> member "data" |> member "runtimeProbe" in
+  let found = read |> member "probe" in
+  Alcotest.(check (list bool)) "a read that does not say force is not forced"
+    [ false ] !asked;
+  Alcotest.(check string) "the refresh state is an enum value" "FRESH"
+    (read |> member "refreshState" |> to_string);
+  Alcotest.(check (float 0.0)) "the age is the reader's" 12.5
+    (read |> member "cacheAgeSec" |> to_float);
+  Alcotest.(check bool) "cacheHit is the reader's" true
+    (read |> member "cacheHit" |> to_bool);
+  Alcotest.(check string) "some failed and one answered is degraded" "DEGRADED"
+    (found |> member "status" |> to_string);
+  Alcotest.(check bool) "a failure clears probeOk" false
+    (found |> member "probeOk" |> to_bool);
+  let summary = found |> member "summary" in
+  Alcotest.(check (list int)) "the counts the view derived"
+    [ 3; 2; 1; 1; 1 ]
+    (List.map
+       (fun k -> summary |> member k |> to_int)
+       [ "runtimes"; "probed"; "reachable"; "failed"; "skipped" ]);
+  Alcotest.(check string) "the default runtime" "rt-up"
+    (summary |> member "defaultRuntimeId" |> to_string);
+  let by_id id =
+    List.find
+      (fun p -> p |> member "runtimeId" |> to_string = id)
+      (found |> member "providers" |> to_list)
+  in
+  let up = by_id "rt-up" and down = by_id "rt-down" and cli = by_id "rt-cli" in
+  Alcotest.(check string) "a provider's outcome is an enum value" "REACHABLE"
+    (up |> member "status" |> to_string);
+  Alcotest.(check int) "its http status" 200 (up |> member "httpStatus" |> to_int);
+  Alcotest.(check string) "a refused connection" "NETWORK_ERROR"
+    (down |> member "status" |> to_string);
+  Alcotest.(check bool) "a failed provider says reachable false" true
+    (down |> member "reachable" = `Bool false);
+  Alcotest.(check string) "the error text" "connection refused"
+    (down |> member "error" |> to_string);
+  Alcotest.(check string) "the transport is an enum value" "CLI"
+    (cli |> member "transport" |> to_string);
+  Alcotest.(check string) "a provider the probe did not call" "SKIPPED_CLI"
+    (cli |> member "status" |> to_string);
+  Alcotest.(check bool) "a provider that was not asked says reachable null"
+    true
+    (cli |> member "reachable" = `Null);
+  Alcotest.(check bool) "and has no http status" true
+    (cli |> member "httpStatus" = `Null);
+  asked := [];
+  let forced =
+    exec_ok ~config ~runtime_probe:reader
+      (Printf.sprintf "{ runtimeProbe(force: true) { %s } }" selection)
+  in
+  Alcotest.(check (list bool)) "force: true reaches the reader" [ true ] !asked;
+  let warming = forced |> member "data" |> member "runtimeProbe" in
+  Alcotest.(check string) "the refresh state before a probe landed" "WARMING_UP"
+    (warming |> member "refreshState" |> to_string);
+  Alcotest.(check bool) "no value yet has no age" true
+    (warming |> member "cacheAgeSec" = `Null);
+  asked := [];
+  let by_variable =
+    exec_ok ~config ~runtime_probe:reader
+      ~variables_json:(`Assoc [ ("f", `Bool true) ])
+      (Printf.sprintf "query Q($f: Boolean) { runtimeProbe(force: $f) { %s } }"
+         selection)
+  in
+  Alcotest.(check int) "a force given as a variable answers" 0
+    (List.length (errors by_variable));
+  ignore
+    (exec_ok ~config ~runtime_probe:reader
+       (Printf.sprintf "{ runtimeProbe(force: false) { %s } }" selection));
+  Alcotest.(check (list bool)) "a variable and an explicit false reach the reader"
+    [ true; false ] (List.rev !asked);
+  let messages json =
+    List.filter_map (fun e -> to_string_option (member "message" e)) (errors json)
+  in
+  Alcotest.(check (list string))
+    "an entry point that supplied no reader fails closed"
+    [ "Runtime probe reader is not configured" ]
+    (messages
+       (exec_ok ~config (Printf.sprintf "{ runtimeProbe { %s } }" selection)));
+  (* A forced read wakes the probe loop, so a caller the gate turns away must
+     not reach the reader even when the entry point supplied one. *)
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let player = { worker with Auth_gate.role = Masc_domain.Player } in
+  let ps_id =
+    id_or_fail "ps_id" (Authz_types.Permission_set_id.of_string "ps-no-read-state")
+  in
+  let narrowed =
+    make_worker_caller
+      ~narrowing:
+        (Auth.Narrowed_by
+           { permission_set_id = ps_id
+           ; name = "tasks-write-only"
+           ; permissions =
+               Authz_permission_set_event.Permissions.of_list
+                 [ Masc_domain.CanAddTask ]
+           })
+      ()
+  in
+  asked := [];
+  List.iter
+    (fun (label, caller) ->
+      let denied =
+        exec_ok ~config ~caller ~runtime_probe:reader
+          (Printf.sprintf "{ runtimeProbe(force: true) { %s } }" selection)
+      in
+      Alcotest.(check bool) (label ^ " is refused") true
+        (List.length (errors denied) >= 1);
+      Alcotest.(check (list bool)) (label ^ " never reaches the reader") []
+        !asked)
+    [ ("a player", player); ("a worker narrowed away from CanReadState", narrowed) ]
 
 (* Query.runtimeAccounts renders the operator's accounts typed: the accounts
    and their order are the view's, an account that reported carries its
@@ -8409,6 +8602,10 @@ let () =
     ; ( "keeperCosts"
       , [ test_case "hands the reader's window over typed, fails closed without a reader and carries its refusal"
             `Quick test_keeper_costs_query
+        ] )
+    ; ( "runtimeProbe"
+      , [ test_case "hands the loop's probe over typed, passes force through and fails closed without a reader"
+            `Quick test_runtime_probe_query
         ] )
     ; ( "personIntegrations"
       , [ test_case "answers a member and refuses a Player and a service"

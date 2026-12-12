@@ -13,6 +13,7 @@
 type transport =
   | Http
   | Cli
+[@@deriving enumerate]
 
 val transport_to_string : transport -> string
 
@@ -33,6 +34,7 @@ type provider_status =
   | Invalid_endpoint
   | Missing_auth
   | Network_error
+[@@deriving enumerate]
 
 val provider_status_to_string : provider_status -> string
 
@@ -70,6 +72,7 @@ type probe_status =
   | Unavailable
   | Unreachable
   | Warming_up
+[@@deriving enumerate]
 
 val probe_status_to_string : probe_status -> string
 
@@ -134,6 +137,7 @@ type refresh_state =
   | Refresh_recent
   | Refresh_served_stale
   | Refresh_warming_up
+[@@deriving enumerate]
 
 val refresh_state_to_string : refresh_state -> string
 

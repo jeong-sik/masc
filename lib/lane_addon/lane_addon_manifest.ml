@@ -174,8 +174,8 @@ let load ~path =
       | Some (Otoml.TomlTable fields | Otoml.TomlInlineTable fields) ->
           let names = List.map fst fields in
           if List.length names <> List.length (List.sort_uniq String.compare names)
-             || List.exists (fun key -> not (List.mem key ["skills"; "actions"; "outputs"; "tools"; "state"; "exact_outputs"; "exact_protocol"; "asks"; "web_search"; "host_request_pages"])) names
-          then Error "world accepts skills, actions, outputs, tools, state, exact_outputs, exact_protocol, asks, web_search and host_request_pages" else Ok fields
+             || List.exists (fun key -> not (List.mem key ["skills"; "actions"; "outputs"; "tools"; "state"; "exact_outputs"; "exact_protocol"; "asks"; "web_search"; "shared_storage"; "host_request_pages"])) names
+          then Error "world accepts skills, actions, outputs, tools, state, exact_outputs, exact_protocol, asks, web_search, shared_storage and host_request_pages" else Ok fields
       | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
       | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
       | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _)
@@ -281,14 +281,16 @@ let load ~path =
              | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _
              | Otoml.TomlArray _ | Otoml.TomlTable _ | Otoml.TomlInlineTable _
              | Otoml.TomlTableArray _ ), _ -> Error "world.exact_protocol requires an integer" in
-    let* web_search = match List.assoc_opt "web_search" world with
+    let world_flag key = match List.assoc_opt key world with
       | None -> Ok false
-      | Some (Otoml.TomlBoolean web_search) -> Ok web_search
+      | Some (Otoml.TomlBoolean enabled) -> Ok enabled
       | Some ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
              | Otoml.TomlOffsetDateTime _
              | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _
              | Otoml.TomlArray _ | Otoml.TomlTable _ | Otoml.TomlInlineTable _
-             | Otoml.TomlTableArray _ ) -> Error "world.web_search requires true or false" in
+             | Otoml.TomlTableArray _ ) -> Error ("world." ^ key ^ " requires true or false") in
+    let* web_search = world_flag "web_search" in
+    let* shared_storage = world_flag "shared_storage" in
     let* host_request_listing = match List.assoc_opt "host_request_pages" world with
       | None | Some (Otoml.TomlBoolean false) -> Ok One_answer
       | Some (Otoml.TomlBoolean true) -> Ok Pages
@@ -453,10 +455,10 @@ let load ~path =
       let package = { id; revision; title; ui_category; contributions = List.rev contributions; execution; worker_service; command;
         directory = Filename.dirname path; skills_directory; action_tool; state_storage;
         tool_invocation; exported_tools; tool_hooks; outputs; refresh_policy; model_access;
-        binding_schema; presentation; exact_outputs; operator_asks; web_search; host_request_listing } in
+        binding_schema; presentation; exact_outputs; operator_asks; web_search; shared_storage; host_request_listing } in
       match host_request_listing with
       | Pages when not (uses_host_requests package) ->
-          Error "world.host_request_pages requires exact_outputs, asks or web_search"
+          Error "world.host_request_pages requires exact_outputs, asks, web_search or shared_storage"
       | One_answer | Pages -> Ok package
   in
   try Result.map_error (fun detail -> Invalid_manifest detail) (parse ()) with

@@ -1,0 +1,19 @@
+id = "shared-folders"
+revision = "0.1.0"
+title = "Shared folders"
+ui_category = "external_communications"
+contributions = ["observe", "act"]
+image = "masc-lane-shared-folders:0.1.0"
+command = ["python3", "server.py"]
+
+[world]
+shared_storage = true
+
+[world.actions]
+tool = "lane_act"
+
+[resources]
+cpus = 0.5
+memory_bytes = 134217728
+pids = 16
+max_reply_bytes = 4194304

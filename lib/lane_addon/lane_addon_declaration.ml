@@ -2,7 +2,7 @@ type document = {
   file_name : string; source_path : string; source_text : string;
   source_revision : string; desired_revision : string option;
   enabled : bool option; run_id : string option; binding : Yojson.Safe.t option;
-  messages : string list;
+  storage_private : bool; messages : string list;
 }
 type error_code = Invalid_request | Not_found | Revision_conflict | Invalid_declaration | Io_error
 type error = { code : error_code; message : string; current : document option }
@@ -97,11 +97,12 @@ let describe ~packages ~workspace ~snapshot ~path source_text =
         (if collision then "another declaration has the same installation id" :: messages else messages) in
   let messages = if snapshot.complete then messages
     else "configuration inventory is incomplete" :: messages in
-  let enabled, run_id, binding = match parsed with
-    | Error _ -> None, None, None
-    | Ok declaration -> Some declaration.enabled, Some declaration.run_id, Some declaration.binding in
+  let enabled, run_id, binding, storage_private = match parsed with
+    | Error _ -> None, None, None, false
+    | Ok declaration -> Some declaration.enabled, Some declaration.run_id, Some declaration.binding,
+        declaration.package.shared_storage in
   {file_name=Filename.basename path;source_path=path;source_text;source_revision=digest source_text;
-   desired_revision;enabled;run_id;binding;messages}
+   desired_revision;enabled;run_id;binding;storage_private;messages}
 
 let read ~packages ~workspace ~directory ~source_path =
   let* name = file_name (Filename.basename source_path) in

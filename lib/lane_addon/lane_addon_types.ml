@@ -79,14 +79,14 @@ type package = {
   presentation : Lane_addon_presentation.t;
   skills_directory : Skill_resource_path.t option;
   exact_outputs : exact_output list; operator_asks : bool; web_search : bool;
-  host_request_listing : host_request_listing;
+  shared_storage : bool; host_request_listing : host_request_listing;
 }
 let host_requests_tool = "lane_host_requests"
 let operator_tool = "lane_operator"
 let host_result_tool = "lane_host_result"
 let exact_protocol = 1
 let uses_host_requests package = package.exact_outputs <> [] || package.operator_asks
-  || package.web_search
+  || package.web_search || package.shared_storage
 let max_reply_bytes (package : package) = match package.execution with
   | Container container -> container.resources.max_reply_bytes
   | Host_process specification -> specification.max_reply_bytes
@@ -272,7 +272,7 @@ let package_to_json (p : package) =
          tool_invocation = _; exported_tools = _; tool_hooks = _; outputs = _;
          refresh_policy = _; model_access = _; binding_schema = _; presentation = _;
          skills_directory = _; exact_outputs = _; operator_asks = _; web_search = _;
-         host_request_listing = _ } : package) = p in
+         shared_storage = _; host_request_listing = _ } : package) = p in
   (* runtime, image_label, exact_outputs, operator_asks and host_request_pages are written
      only when they differ from what a package without the key means, so such a package
      keeps its revision. *)
@@ -305,6 +305,7 @@ let package_to_json (p : package) =
             | Package_schema_only -> false | Consumer_request_schema -> true)]) outputs)])
     @ (if p.operator_asks then ["operator_asks", `Bool true] else [])
     @ (if p.web_search then ["web_search", `Bool true] else [])
+    @ (if p.shared_storage then ["shared_storage", `Bool true] else [])
     @ (match p.host_request_listing with
        | One_answer -> []
        | Pages -> ["host_request_pages", `Bool true])

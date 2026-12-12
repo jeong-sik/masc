@@ -443,8 +443,8 @@ let test_a_failure_is_explained_only_to_the_operator () =
 let test_a_document_source_reads_only_its_named_browser_that_covers_its_output () =
   let module T = Runtime.For_testing in
   let module O = Lane_addon_tool_request_owner in
-  let choose ?(named="browser") visibility candidate =
-    T.choose_document_service ~visibility ~installation_id:named candidate in
+  let choose ?(named="browser") ?(shared_storage=false) visibility candidate =
+    T.choose_document_service ~shared_storage ~visibility ~installation_id:named candidate in
   let browser ?(installation=O.Configuration "browser") visibility = Some ("browser", installation, visibility) in
   check bool "a shared browser serves a shared consumer" true
     (choose T.Shared (browser T.Shared) = T.Document_service "browser");
@@ -454,6 +454,10 @@ let test_a_document_source_reads_only_its_named_browser_that_covers_its_output (
     (choose T.Shared (browser (T.Keeper_only "a")) = T.Browser_narrower_than_consumer);
   check bool "an operator-only browser serves an operator-only consumer" true
     (choose T.Operator_only (browser T.Operator_only) = T.Document_service "browser");
+  check bool "a storage worker cannot take a Keeper browser as an input" true
+    (choose ~shared_storage:true T.Operator_only (browser (T.Keeper_only "a")) = T.Browser_narrower_than_consumer);
+  check bool "a storage worker can read an operator browser" true
+    (choose ~shared_storage:true T.Operator_only (browser T.Operator_only) = T.Document_service "browser");
   check bool "another Keeper's browser does not serve a Keeper's consumer" true
     (choose (T.Keeper_only "a") (browser (T.Keeper_only "b")) = T.Browser_narrower_than_consumer);
   check bool "a browser of another declaration is not read for the named one" true
@@ -488,7 +492,7 @@ let test_a_document_read_goes_to_the_service_of_its_source () =
     | "ego" -> Lane_addon_tool_request_owner.Configuration "browser-a"
     | _ -> Lane_addon_tool_request_owner.Configuration "browser-b" in
   let source ~named client = match read all (route client) with
-    | Ok service -> T.choose_document_service ~visibility:T.Shared ~installation_id:named
+    | Ok service -> T.choose_document_service ~shared_storage:false ~visibility:T.Shared ~installation_id:named
         (Option.map (fun name -> name, declared name, T.Shared) service)
     | Error detail -> fail detail in
   check bool "the named browser of two is read" true

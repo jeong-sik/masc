@@ -28,6 +28,8 @@ type t =
       (** One secret-free web search (task-2527 E11): the host runs its
           existing provider chain and delivers the search envelope; no
           credential, cache key or provider plan crosses the port. *)
+  | Storage of Lane_addon_storage.request
+      (** Inline list, read and add operations on separately granted folders. *)
 
 val request_id : t -> string
 val to_json : t -> Yojson.Safe.t

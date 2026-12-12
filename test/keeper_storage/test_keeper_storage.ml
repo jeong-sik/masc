@@ -179,6 +179,65 @@ let share ~base_path ~directory (g : Storage.grant) =
     ~access:g.access (Shared {storage = "team"; directory}) |> transferred
 ;;
 
+let test_lane_grants ~base_path ~root:_ ~path =
+  let check = Alcotest.(check bool) and name = "team" in
+  let keeper = grant "publisher" Read in
+  let lane = Storage.{installation_id="publisher"; worker_revision=String.make 64 'a'} in
+  let other = {lane with installation_id="listener"} in
+  let changed = {lane with worker_revision=String.make 64 'b'} in
+  let set () = ok (Storage.set ~base_path ~name ~path ~grants:[keeper]) in
+  let snapshot () =
+    match ok (Storage.inspect ~base_path ~reads_keeper:(Fun.const false)) with
+    | [folder] -> folder
+    | _ -> Alcotest.fail "expected one shared folder"
+  in
+  let visible lane = ok (Storage.visible_to_lane ~base_path ~lane) in
+  let allow lane permission = Storage.Allow_lane {lane; permission} in
+  let edit change = Storage.change_lane ~base_path ~name ~expected_revision:(snapshot ()).revision change in
+  let open_lane lane access = Exchange.select_lane ~base_path ~lane ~storage:name ~directory:[] ~access in
+  set ();
+  let initial = snapshot () in
+  check "a matching Keeper name grants nothing to a Lane" true (visible lane = []);
+  expect_error "incomplete installation" Invalid_grants
+    (edit (allow {lane with worker_revision="bad"} Read));
+  ok (edit (allow lane Read_write));
+  expect_error "stale operator edit" Registration_changed
+    (Storage.change_lane ~base_path ~name ~expected_revision:initial.revision (allow other Read));
+  ok (edit (allow other Read));
+  check "a changed worker has no inherited folders" true (visible changed = []);
+  expect_error "no silent replacement" Registration_changed (edit (allow changed Read));
+  check "an unassigned revision cannot resolve a known name" true
+    (open_lane changed Read = Error (Exchange.Storage_error Denied));
+  let writer = transferred (open_lane lane Read_write) in
+  let reader = transferred (open_lane other Read) in
+  let file = "data.bin" and content = "\000\255" in
+  ignore (transferred (Exchange.send writer ~name:file ~content));
+  let read folder = Exchange.receive folder ~name:file ~max_bytes:8 |> transferred in
+  Alcotest.(check string) "Lane sees bytes" content (read reader);
+  Alcotest.(check string) "Keeper still sees bytes" content
+    (read (share ~base_path ~directory:[] keeper));
+  check "read-only handle cannot add" true
+    (Exchange.send reader ~name:"another" ~content = Error (Exchange.Storage_error Denied));
+  ok (edit (allow lane Read));
+  check "downgrade takes effect on next request" true
+    (open_lane lane Read_write = Error (Exchange.Storage_error Denied));
+  ok (Storage.change_grant ~base_path ~name ~expected_revision:(snapshot ()).revision
+      ~reads_keeper:(Fun.const false) ~keeper:keeper.keeper Revoke);
+  check "Keeper revocation preserves both Lanes" true (List.length (snapshot ()).lane_grants = 2);
+  ok (edit (Revoke_lane lane.installation_id));
+  ok (edit (allow changed Read_write));
+  check "only the explicitly reassigned worker can use it" true
+    (visible lane = [] && visible changed = [name, Read_write]);
+  Unix.rename path (path ^ ".old");
+  Unix.mkdir path 0o700;
+  expect_error "replaced directory" Folder_unavailable (edit (allow changed Read));
+  ok (edit (Revoke_lane changed.installation_id));
+  check "offline revoke only affects its target" true
+    (visible changed = [] && visible other = [name, Read]);
+  set ();
+  check "re-registration clears Lane grants" true (visible other = [])
+;;
+
 let test_transfer ~base_path ~root ~path =
   let a = grant "editor" Read_write and b = grant "reviewer" Read in
   ok (Storage.set ~base_path ~name:"team" ~path ~grants:[a; b]);
@@ -369,6 +428,7 @@ let () =
           (with_workspace fs test_concurrent_revoke)
       ; Alcotest.test_case "refuse unsafe or ambiguous declarations" `Quick (with_workspace fs test_authority)
       ; Alcotest.test_case "keep shares and registry outside mounted config" `Quick (with_workspace fs test_config_mount)
+      ; Alcotest.test_case "bind Lane grants to one installation revision" `Quick (with_workspace fs test_lane_grants)
       ]
     ; "transfer",
       [ Alcotest.test_case "invalid selectors fail before transfer" `Quick test_storage_requests

@@ -9,14 +9,17 @@ type t =
   | Ask of { request_id : string; questions : Keeper_ask.question list; context : string option }
   | Withdraw_ask of { request_id : string; ask_id : string; reason : string }
   | Web_search of Lane_addon_search_result.request
+  | Storage of Lane_addon_storage.request
 
 let request_id = function
+  | Storage request -> Lane_addon_storage.request_id request
   | Exact_output request -> request.Lane_addon_exact.request_id
   | Read_records { request_id; _ } | Read_file { request_id; _ }
   | Read_result { request_id; _ } | Ask { request_id; _ }
   | Withdraw_ask { request_id; _ } | Web_search { request_id; _ } -> request_id
 
 let to_json = function
+  | Storage request -> Lane_addon_storage.request_to_json request
   | Exact_output request -> Lane_addon_exact.request_to_json request
   | Read_records {request_id; source_id; start} ->
       (* The two older shapes keep their exact JSON: it is the identity a
@@ -142,6 +145,8 @@ let request_of_json = function
      | Some (`String "read_result") -> read_result fields
      | Some (`String "ask") -> ask fields
      | Some (`String "withdraw_ask") -> withdraw_ask fields
+     | Some (`String ("storage_list" | "storage_files" | "storage_read" | "storage_add")) ->
+       Lane_addon_storage.request_of_json json |> Result.map (fun request -> Storage request)
      | Some (`String "web_search") ->
        Lane_addon_search_result.request_of_json json
        |> Result.map (fun request -> Web_search request)

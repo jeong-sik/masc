@@ -15,6 +15,9 @@ type error =
       (** Publication cannot be confirmed at the requested location. *)
   | Storage_error of Keeper_storage.error
 
+val valid_component : string -> bool
+(** Single file name syntax. The transfer operations also reject names
+    reserved by the host for unpublished writes. *)
 val valid_leaf : string -> bool
 val prepare : base_path:string -> keeper:string -> (t, error) result
 val host_directory : t -> string
@@ -36,6 +39,12 @@ type listing =
 val select :
   base_path:string -> keeper:string -> uid:Keeper_id.Uid.t option ->
   access:Keeper_storage.access -> location -> (folder, error) result
+
+(** Resolve a single registered folder for one applied Lane installation.
+    Does not admit a private exchange or an absolute path. *)
+val select_lane :
+  base_path:string -> lane:Keeper_storage.lane -> storage:string ->
+  directory:string list -> access:Keeper_storage.access -> (folder, error) result
 
 val incoming : folder -> max_bytes:int -> (listing, error) result
 val receive : folder -> name:string -> max_bytes:int -> (string, error) result

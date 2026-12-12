@@ -136,6 +136,31 @@ let test_a_result_read_is_request_bound () =
      ("offset", `Int 0) :: fields;
      ("max_bytes", `Int 1) :: fields]
 
+let test_storage_requests () =
+  let list fields =
+    Host.listing_of_json (`Assoc ["requests", `List [`Assoc (("request_id", `String "s1") :: fields)]])
+  in
+  let location = ["storage", `String "team"; "directory", `List [`String "초안"]] in
+  let file = ("name", `String "take.bin") :: location in
+  let add = ("kind", `String "storage_add") :: file in
+  List.iter (fun fields -> match list fields with
+    | Ok [Host.Storage _ as request] ->
+        check bool "round trip" true
+          (Host.listing_of_json (`Assoc ["requests", `List [Host.to_json request]]) = Ok [request])
+    | Ok _ | Error _ -> fail "valid storage request was rejected")
+    [["kind", `String "storage_list"]; ("kind", `String "storage_files") :: location;
+     ("kind", `String "storage_read") :: file;
+     ("content_base64", `String "AP8=") :: add; ("content_base64", `String "") :: add];
+  List.iter (fun fields -> check bool "refuse invalid location, identity or content"
+    true (Result.is_error (list fields)))
+    [add; ("content_base64", `String "not bytes") :: add;
+     ["kind", `String "storage_list"; "installation_id", `String "another"];
+     ["kind", `String "storage_files"; "storage", `String "/tmp"];
+     ("kind", `String "storage_files") :: ("storage", `String "other") :: location;
+     ["kind", `String "storage_files"; "storage", `String "team"; "directory", `List [`String ".."]];
+     ("kind", `String "storage_read") :: ("name", `String "x/y") :: location;
+     ("kind", `String "storage_read") :: ("path", `String "/file") :: file]
+
 let test_a_package_cannot_export_the_host_tools () =
   List.iter (fun name ->
       check bool name true (Result.is_error (Types.validate_exported_tools ~action_tool:None [ name ])))
@@ -149,6 +174,7 @@ let () =
         ; test_case "a page rises above its cursor" `Quick test_a_page_rises_above_its_cursor
         ; test_case "a read request is strict" `Quick test_a_read_request_is_strict
         ; test_case "a file request is strict" `Quick test_a_file_request_is_strict
+        ; test_case "shared folders accept only scoped file operations" `Quick test_storage_requests
         ; test_case "question requests are strict" `Quick test_question_requests_are_strict
         ; test_case "question identities roundtrip through retention" `Quick test_question_request_identity_roundtrips
         ; test_case "the answer is strict" `Quick test_the_answer_is_strict

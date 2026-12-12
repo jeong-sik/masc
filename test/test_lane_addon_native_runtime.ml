@@ -570,12 +570,103 @@ when="any"
       (dispatch config R.Inspect ["instance_id",`String instance_id] |> member "instances"
        |> Yojson.Safe.Util.to_list |> List.hd |> member "phase" |> text "kind")))))
 
+let storage_connection ~worker ~protocol ~manifest_file () = with_fixture (fun clock root config ->
+  let module Storage = Keeper_storage in
+  let storage result = require (Result.map_error Storage.error_message result) in
+  let read path = In_channel.with_open_bin path In_channel.input_all in
+  let pkg = Filename.concat root "shared-folders" in
+  Unix.mkdir pkg 0o700;
+  write (Filename.concat pkg "server.py") (read worker);
+  write (Filename.concat pkg "lane.toml") (read manifest_file);
+  write (Filename.concat root "protocol.py") (read protocol);
+  let directory = Filename.concat root "declarations" in
+  Unix.mkdir directory 0o700;
+  let source = Filename.concat directory "connection.toml" in
+  let configure enabled = write source (Printf.sprintf {|id = "transfer"
+enabled = %b
+operator_authority = true
+run_id = "file-exchange"
+manifest_path = "../shared-folders/native.toml"
+[binding]
+sources = []
+|} enabled) in
+  (* Exercise the shipped worker over the real stdio transport, without a
+     Docker daemon or host bind mounts. Only the launch specification differs. *)
+  let native storage_flag = write (Filename.concat pkg "native.toml") (Printf.sprintf {|id = "shared-folders"
+revision = "0.1.0"
+title = "Shared folders"
+runtime = "host_process"
+command = ["python3", "-B", "server.py", "{state_dir}"]
+contributions = ["observe", "act"]
+[world]
+shared_storage = %b
+[world.state]
+mode = "persistent"
+[world.actions]
+tool = "lane_act"
+[resources]
+max_reply_bytes = 4194304
+|} storage_flag) in
+  let reconcile () = require (R.reconcile_configuration ~config ~directory) in
+  let folder name =
+    let path = Filename.concat root name in
+    Unix.mkdir path 0o700;
+    storage (Storage.set ~base_path:root ~name ~path ~grants:[]);
+    path in
+  let src = Filename.concat (folder "input") "original.bin" in
+  let dst = Filename.concat (folder "output") "복사본 1.bin" in
+  let bytes = "\000\255\001" in
+  write src bytes;
+  native true;
+  configure true;
+  let report = reconcile () in
+  if member "issues" report <> `List [] then fail (Yojson.Safe.to_string report);
+  wait clock (fun () -> R.storage_installations ~config <> []);
+  let lane = List.hd (R.storage_installations ~config) in
+  let instance = List.hd (R.inventory_live ~config).instances in
+  let grant name permission =
+    let folder = storage (Storage.inspect ~base_path:root ~reads_keeper:(Fun.const false))
+      |> List.find (fun (f : Storage.inspection) -> f.name = name) in
+    storage (Storage.change_lane ~base_path:root ~name ~expected_revision:folder.revision
+      (Allow_lane {lane; permission})) in
+  let copy request_id expected =
+    let target = ["instance_id", `String instance.instance_id; "request_id", `String request_id] in
+    let action = `Assoc ["kind", `String "copy"; "source", `String "input"; "name", `String (Filename.basename src);
+                        "destination", `String "output"; "new_name", `String (Filename.basename dst)] in
+    ignore (dispatch config R.Act (("expected_incarnation", `String instance.incarnation) :: ("action", action) :: target));
+    wait clock (fun () ->
+      let rows = dispatch config R.Slice ["run_id", `String "file-exchange"] |> member "rows" |> Yojson.Safe.Util.to_list in
+      List.exists (fun row -> member "subject_id" row = `String request_id
+        && member "status" (member "fields" row) = `String expected) rows)
+  in
+  grant "input" Read;
+  grant "output" Read;
+  copy "denied-copy" "not_allowed";
+  check bool "no publication" false (Sys.file_exists dst);
+  grant "output" Read_write;
+  copy "new-copy" "ok";
+  check string "copied bytes" bytes (read dst);
+  write src "changed";
+  copy "conflict" "different_file";
+  check string "preserve original" bytes (read dst);
+  configure false;
+  ignore (reconcile ());
+  wait clock (fun () -> (R.inventory_live ~config).instances = []);
+  native false;
+  configure true;
+  check bool "native persistent state stays private after detach" true
+    (member "issues" (reconcile ()) |> Yojson.Safe.Util.to_list |> List.exists (fun issue ->
+       member "message" issue = `String "Persistent state has a more restrictive owner; use a new installation id"));
+  check bool "no shared successor" true ((R.inventory_live ~config).instances = []))
+
 let () =
-  if Array.length Sys.argv<>5 then fail "expected native launcher and three shipped Webhook package files";
+  if Array.length Sys.argv<>7 then fail "expected native launcher, Webhook and shared folder package files";
   launcher := Unix.realpath Sys.argv.(1);
   webhook_files := List.mapi (fun index name -> name, Unix.realpath Sys.argv.(index+2))
     ["lane.toml";"server.py";"protocol.py"];
   run ~argv:[|Sys.argv.(0)|] "lane_addon_native_runtime" ["installation",[
+    test_case "shipped shared folders worker copies bytes only after an operator grant" `Quick
+      (storage_connection ~worker:Sys.argv.(5) ~protocol:Sys.argv.(4) ~manifest_file:Sys.argv.(6));
     test_case "shipped Webhook native installation receives signed HTTP into Keeper carry" `Quick shipped_webhook_connection;
     test_case "actual installation action detach retained recovery reattach" `Quick native_installation;
     test_case "a persistent native worker is handed one directory across attaches" `Quick persistent_state_directory;

@@ -17,6 +17,11 @@ type error =
           to [Policy_rejection] and HTTP to 403 exactly here. *)
   | Runtime_failed of string
 val error_to_string : error -> string
+
+(** Live operator-only declarations that opted in to shared folders. Use
+    only on administrator paths, never as a worker-supplied identity. *)
+val storage_installations : config:Workspace.config -> Keeper_storage.lane list
+
 val register_delivery_handler :
   (config:Workspace.config -> caller:string -> keeper_caller:Keeper_access.caller ->
     keeper_name:Keeper_id.Keeper_name.t -> prompt:string ->
@@ -867,7 +872,7 @@ module For_testing : sig
       not an empty client list, and prevents an Ego document read. Owned
       backend reads remain independent. *)
   val choose_document_service :
-    visibility:visibility -> installation_id:string ->
+    shared_storage:bool -> visibility:visibility -> installation_id:string ->
     ('service * Lane_addon_tool_request_owner.installation * visibility) option ->
     'service document_service
   (** Whether a [browser_document] source reads the route's service: only when

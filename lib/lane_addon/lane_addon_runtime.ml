@@ -451,9 +451,13 @@ let judge_keeper_visibility ~caller ~scope ~keeper =
        Error
          (Policy_rejected
             (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)))
-let judge_operator_only_visibility ~caller ~scope =
+let judge_operator_only_visibility ~access ~caller ~scope =
   match caller with
-  | Keeper_access.Operator_keeper_turn -> Ok ()
+  (* An operator-owned Keeper retains its own Lane identity. Apply the
+     Inspect/Slice boundary on replay and to downstream installations
+     that inherit operator visibility. *)
+  | Keeper_access.Operator_keeper_turn when can_read access Operator_only -> Ok ()
+  | Keeper_access.Operator_keeper_turn
   | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
   | Keeper_access.Unresolved_turn ->
     Error (Policy_rejected "caller is not authorized for this Keeper")
@@ -495,7 +499,7 @@ let require_visibility_for_caller ~access ~keeper_caller ~scope visibility =
   | Runtime_account_access.Multi_account_zone _ ->
     (match visibility with
      | Shared -> Ok ()
-     | Operator_only -> judge_operator_only_visibility ~caller:keeper_caller ~scope
+     | Operator_only -> judge_operator_only_visibility ~access ~caller:keeper_caller ~scope
      | Keeper_only keeper -> judge_keeper_visibility ~caller:keeper_caller ~scope ~keeper)
 let rec unique_json = function
   | `Assoc fields ->
@@ -878,11 +882,17 @@ let resolve_machine_output m ~consumer_id machine =
           else "machine worker observation is refreshing")
   | [] -> Error "no shared machine worker is attached"
   | _ -> Error "multiple shared workers provide the machine"
-let resolve_lane_output m ~access ~visibility ~run_id ~installation_id =
+let storage_input_allowed ~shared_storage = function
+  | Keeper_only _ -> not shared_storage
+  | Operator_only | Shared -> true
+let storage_input_error = "shared storage conflicts with a Keeper-owned binding"
+
+let resolve_lane_output m ~access ~visibility ~shared_storage ~run_id ~installation_id =
   let producers = entries m |> List.filter_map (fun e -> match e.configuration with
     | Some owner when owner.id = installation_id -> Some (e, owner) | Some _ | None -> None) in
   match producers with
   | [e, _] when not (can_read access e.visibility) -> Error "upstream installation is unavailable to this caller"
+  | [e, _] when not (storage_input_allowed ~shared_storage e.visibility) -> Error storage_input_error
   | [e, _] when not (visibility_covers visibility e.visibility) ->
       Error "upstream read visibility changed; reattach this consumer before capturing new output"
   | [e, _] when e.run_id <> run_id -> Error "upstream installation belongs to another run"
@@ -1458,6 +1468,13 @@ let operator_owned ~configuration ~source_access = match configuration, source_a
   | Some _, Lane_addon_sources.Operator_configuration -> true
   | Some _, (Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated) | None, _ -> false
 
+let storage_identity (e : entry) =
+  match e.configuration with
+  | Some owner when e.package.shared_storage && e.running && e.started && not e.stopping
+      && e.visibility = Operator_only && e.source_access = Lane_addon_sources.Operator_configuration ->
+      Some Keeper_storage.{installation_id=owner.id; worker_revision=owner.revision}
+  | Some _ | None -> None
+
 let host_issue_to_json = function
   | Listing_failed detail -> `Assoc ["kind", `String "listing_failed"; "detail", `String detail]
   | Listing_refused detail -> `Assoc ["kind", `String "listing_refused"; "detail", `String detail]
@@ -1673,6 +1690,16 @@ let run_host_cycle m e (port : host_port) =
          | Ok grants ->
              read_answer (Lane_addon_records.read_file ~base_path:m.base_path ~store:m.store ~grants
                ~source_id ~commit ~path))
+    | Lane_addon_host_request.Storage request ->
+        (match storage_identity e with
+         | None -> Ok (not_allowed "shared storage requires an operator installation with world.shared_storage")
+         | Some lane ->
+             let request_id = Lane_addon_storage.request_id request in
+             let fits result =
+               let arguments = Lane_addon_host_request.result_arguments ~request_id ~result in
+               Lane_addon_host_delivery.arguments_bytes arguments <= Lane_addon_types.max_reply_bytes e.package
+             in
+             Ok (Deliver (Lane_addon_storage.perform ~base_path:m.base_path ~lane ~fits request)))
     | Lane_addon_host_request.Read_result {request_id; original_request_id; source_id; sha256; offset} ->
         (match offload (fun () -> Lane_addon_host_delivery.read ~store:m.store ~owner ~request_id
             ~original_request_id ~source_id ~sha256 ~offset ~max_bytes:(Lane_addon_types.max_reply_bytes e.package)) with
@@ -1712,7 +1739,7 @@ let run_host_cycle m e (port : host_port) =
         publish_owner_event ~root:(Lane_addon_store.root m.store) ~package_id:e.package.id
           (Exact_result_delivered {installation_id=installation_id e;instance_id=e.instance_id;request_id})
       | Lane_addon_host_request.Read_records _ | Read_file _ | Read_result _ | Ask _
-      | Lane_addon_host_request.Withdraw_ask _ | Lane_addon_host_request.Web_search _ -> ());
+      | Lane_addon_host_request.Withdraw_ask _ | Lane_addon_host_request.Web_search _ | Storage _ -> ());
     Ok () in
   (* The package's [max_reply_bytes] bounds the arguments object sent to the
      worker. Its JSON-RPC envelope is outside that bound. *)
@@ -1762,7 +1789,7 @@ let run_host_cycle m e (port : host_port) =
       | Lane_addon_host_request.Exact_output _ ->
           Lane_addon_host_walk.Beside (run_request ~position request)
       | Lane_addon_host_request.Read_records _ | Read_file _ | Read_result _ | Ask _
-      | Lane_addon_host_request.Withdraw_ask _ | Lane_addon_host_request.Web_search _ ->
+      | Lane_addon_host_request.Withdraw_ask _ | Lane_addon_host_request.Web_search _ | Storage _ ->
           Lane_addon_host_walk.Here (run_request ~position request) in
   let rec pass () =
     check_live ();
@@ -1904,9 +1931,10 @@ let run ~sw ~read_browser_document backend m e =
               if request=Observe_now then observing m e;
               let* sources = backend.acquire ~access:e.source_access ~store:m.store ~package:e.package ~binding:e.binding
                 ~resolve_machine_output:(resolve_machine_output m ~consumer_id:e.instance_id)
-                ~resolve_lane_output:(resolve_lane_output m ~access:e.source_access ~visibility:e.visibility ~run_id:e.run_id)
+                ~resolve_lane_output:(resolve_lane_output m ~access:e.source_access ~visibility:e.visibility
+                  ~shared_storage:e.package.shared_storage ~run_id:e.run_id)
                 ~read_browser_document:(read_browser_document ~access:e.source_access
-                  ~visibility:e.visibility) in
+                  ~visibility:e.visibility ~shared_storage:e.package.shared_storage) in
               if e.stopping then Ok () else
               let* fingerprint = match e.package.refresh_policy with
                 | Source_changes -> Lane_addon_sources.refresh_fingerprint e.refresh_interest sources
@@ -2794,14 +2822,15 @@ type 'service document_service =
   | No_browser_service
   | Another_installation_serves
   | Browser_narrower_than_consumer
-let choose_document_service ~visibility ~installation_id = function
+let choose_document_service ~shared_storage ~visibility ~installation_id = function
   | None -> No_browser_service
   | Some (service, (installation : Lane_addon_tool_request_owner.installation), producer) ->
       let named = match installation with
         | Configuration id -> String.equal id installation_id
         | Manual _ -> false in
       if not named then Another_installation_serves
-      else if visibility_covers visibility producer then Document_service service
+      else if storage_input_allowed ~shared_storage producer && visibility_covers visibility producer
+      then Document_service service
       else Browser_narrower_than_consumer
 (* A live document read uses the exact observed publisher. The same native
    identity conflict policy is used by public discovery and Page dispatch.
@@ -2860,7 +2889,7 @@ let named_browser_absence m (reading : browser_reading) ~installation_id =
       if List.exists (fun (service : browser_service) -> named service.instance_id) reading.services
       then "browser Add-on installation " ^ installation_id ^ " does not serve the bound browser client"
       else "browser Add-on installation " ^ installation_id ^ " is not attached"
-let read_browser_document m ~access ~visibility ~installation_id ~route ~tab_id =
+let read_browser_document m ~access ~visibility ~shared_storage ~installation_id ~route ~tab_id =
   with_tool_call_owner (fun () ->
     let reading=browser_reading (live_reading m access) in
     match document_services m reading route with
@@ -2869,7 +2898,7 @@ let read_browser_document m ~access ~visibility ~installation_id ~route ~tab_id 
     let candidate=Option.bind service (fun (service:browser_service) ->
       Hashtbl.find_opt m.entries service.instance_id
       |> Option.map (fun (browser:entry) -> service, service.installation, browser.visibility)) in
-    match choose_document_service ~visibility ~installation_id candidate with
+    match choose_document_service ~shared_storage ~visibility ~installation_id candidate with
     | Document_service service ->
         (* The existing transport deadline; the worker never creates a
            session, selects another document or waits for a primary action. *)
@@ -2895,6 +2924,7 @@ let read_browser_document m ~access ~visibility ~installation_id ~route ~tab_id 
     | No_browser_service -> Error (named_browser_absence m reading ~installation_id)
     | Another_installation_serves ->
         Error ("the bound browser client is served by a browser Add-on installation other than " ^ installation_id)
+    | Browser_narrower_than_consumer when shared_storage -> Error storage_input_error
     | Browser_narrower_than_consumer ->
         Error "the attached browser Add-on is visible to fewer readers than this installation's output, so its document is not read")
 
@@ -3387,6 +3417,11 @@ let inventory ~config = Eio_context.run_on_owner_domain (fun () ->
           reading.snapshot.declarations in
   {inventory with applications})
 
+let storage_installations ~config = Eio_context.run_on_owner_domain (fun () ->
+  match Hashtbl.find_opt managers (store_directory config) with
+  | None -> []
+  | Some m -> entries m |> List.filter_map storage_identity |> List.sort_uniq Stdlib.compare)
+
 let inventory_live ~config = Eio_context.run_on_owner_domain (fun () ->
   let root = store_directory config in
   match Hashtbl.find_opt managers root with
@@ -3716,7 +3751,7 @@ let configuration_json m ~access =
       let nullable = function None -> `Null | Some value -> `String value in
       let declaration (d : Lane_addon_config.declaration) =
         let live = entries m |> List.filter (fun e -> match e.configuration with
-          | Some owner -> owner.id = d.id | None -> false) in
+          | Some owner -> owner.id = d.id && can_read access e.visibility | None -> false) in
         let active = match live with [e] -> Some e | [] | _ :: _ -> None in
         let application = configuration_application m ~reading ~inventory d in
         let visibility = match List.assoc_opt d.id m.configuration_visibility with
@@ -3891,7 +3926,7 @@ let validate_live_connections m candidate =
       Hashtbl.add complete node.instance_id (); Ok () in
   List.fold_left (fun result node -> let* () = result in visit [] node) (Ok ()) nodes
 
-let binding_visibility_with ~access ~resolve_visibility binding =
+let binding_visibility_with ~access ~resolve_visibility ~shared_storage binding =
   let* sources = Lane_addon_sources.parse binding in
   let merge left right = match left, right with
     | Shared, value | value, Shared -> value
@@ -3909,7 +3944,10 @@ let binding_visibility_with ~access ~resolve_visibility binding =
           Ok visibility
       | Lane_addon_sources.Snapshot_file _ | Lane_addon_sources.Msx_capture _
       | Lane_addon_sources.Dos_capture _ | Lane_addon_sources.Browser_document _ -> Ok Shared in
-    Ok (merge current restriction)) (Ok Shared) sources
+    (* Two different Keeper owners fold to Operator_only. Check each source
+       first so combining them cannot admit a disallowed input. *)
+    if storage_input_allowed ~shared_storage restriction then Ok (merge current restriction)
+    else Error storage_input_error) (Ok Shared) sources
 
 let binding_visibility m ~access ?resolve_visibility binding =
   let resolve_visibility = match resolve_visibility with
@@ -3922,9 +3960,16 @@ let binding_visibility m ~access ?resolve_visibility binding =
               | Some visibility -> Ok visibility
               | None -> Error "upstream installation is unavailable to this caller")
           | _ -> Error "upstream installation identity is ambiguous") in
-  binding_visibility_with ~access ~resolve_visibility binding
+  binding_visibility_with ~access ~resolve_visibility ~shared_storage:false binding
 
-let webhook_visibility (d:Lane_addon_config.declaration) inherited =
+let installation_visibility (d:Lane_addon_config.declaration) inherited =
+  (* A worker may include what it reads in its observation, state or output.
+     Keep the entire installation private even before the first grant. *)
+  let* inherited = match d.package.shared_storage, inherited with
+    | false, any -> Ok any
+    | true, (Shared | Operator_only) -> Ok Operator_only
+    | true, Keeper_only _ -> Error storage_input_error
+  in
   let* owner = Lane_webhook_config.keeper_owner d.webhooks in
   match owner,inherited with
   | None,visibility -> Ok visibility
@@ -3938,6 +3983,7 @@ let rec declaration_desired_visibility declarations visiting (d : Lane_addon_con
      is below: the declaration that reports the cycle may stand outside it. *)
   then Error ("Lane output connection cycle: " ^ String.concat " -> " (List.rev (d.id :: visiting)))
   else let* inherited = binding_visibility_with ~access:Lane_addon_sources.Operator_configuration
+    ~shared_storage:d.package.shared_storage
     ~resolve_visibility:(fun id ->
       match List.filter (fun (candidate : Lane_addon_config.declaration) -> String.equal candidate.id id)
         declarations with
@@ -3946,7 +3992,7 @@ let rec declaration_desired_visibility declarations visiting (d : Lane_addon_con
          missing one through another that is off and reports nothing. *)
       | [] -> Error (Printf.sprintf "upstream installation %s is unavailable" id)
       | _ -> Error "upstream installation identity is ambiguous") d.binding in
-  webhook_visibility d inherited
+  installation_visibility d inherited
 
 let declaration_visibilities declarations =
   List.filter_map (fun (d : Lane_addon_config.declaration) ->
@@ -3967,7 +4013,7 @@ let filter_visible_declarations ~access declarations =
         List.exists (fun (known, visibility) ->
           String.equal known d.id && can_read access visibility) visibilities)
         declarations
-let preserve_state_runtime ~configuration ~(package : package) bindings =
+let preserve_state_owner ~configuration ~visibility ~(package : package) bindings =
   match configuration, package.state_storage with
   | None, _ | Some _, Ephemeral -> Ok ()
   | Some (owner : configuration_owner), Persistent ->
@@ -3985,12 +4031,18 @@ let preserve_state_runtime ~configuration ~(package : package) bindings =
             then Ok ()
             else
               let* previous_runtime = retained_runtime previous_package in
-              if previous_runtime = Lane_addon_types.container_runtime package then Ok ()
-              else Error "Persistent state belongs to a different runtime; use a new installation id"
+              (* A package can retain bytes from its folders or from another
+                 private producer. The durable state outlives this revision. *)
+              let* previous_visibility = visibility_of_fields fields in
+              if previous_runtime <> Lane_addon_types.container_runtime package then
+                Error "Persistent state belongs to a different runtime; use a new installation id"
+              else if not (visibility_covers visibility previous_visibility) then
+                Error "Persistent state has a more restrictive owner; use a new installation id"
+              else Ok ()
         | None | Some _ -> Ok ()) (Ok ()) bindings
 
 (* A terminal fault holds no worker, but its own fields still say which
-   runtime wrote persistent state, so [preserve_state_runtime] reads them. *)
+   runtime wrote persistent state, so [preserve_state_owner] reads them. *)
 let fault_is_terminal fault = owner_is_terminal fault.fault_owner fault.fault_fields
 (* Unreadable records that may hold this declaration's worker or its privacy
    owner and cannot be checked. *)
@@ -4297,6 +4349,11 @@ let log_observe_requested (e : entry) =
     (Printf.sprintf "observe requested for %s instance %s" e.package.id e.instance_id)
 
 let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_actions ~webhook_outputs ~source_access ~visibility ~max_exact_in_flight ~caller_opened =
+  let* () =
+    if package.shared_storage && not (visibility = Operator_only && operator_owned ~configuration ~source_access)
+    then Error "shared storage requires an operator-only declaration with operator_authority = true"
+    else Ok ()
+  in
   (* An image that is not on the host is not a worker that failed. Creating one
      would fail the same way on every attempt and leave an instance behind each
      time (#37897). Every caller looks first, so a declaration and a direct
@@ -4313,7 +4370,7 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
         let* () = match blocking_faults ~id:owner.id ~source_path:owner.source_path reading.faults with
           | [] -> Ok ()
           | _ :: _ -> Error "Persistent state cannot be checked while this installation has unreadable retained bindings" in
-        preserve_state_runtime ~configuration ~package
+        preserve_state_owner ~configuration ~visibility ~package
           (List.map (fun (binding : retained_binding) -> `Assoc binding.binding_fields) reading.readable
            @ terminal_fault_records ~id:owner.id ~source_path:owner.source_path reading.faults) in
   let* refresh_interest = Lane_addon_sources.refresh_interest binding in
@@ -4837,6 +4894,9 @@ let edit_directory config =
 let authorize_document m ~workspace ~access (document : Lane_addon_declaration.document) =
   match access with
   | Lane_addon_sources.Operator_configuration -> Ok ()
+  | (Keeper _ | Unauthenticated) when document.storage_private ->
+      Error {Lane_addon_declaration.code=Invalid_request;
+        message="Lane declaration is unavailable to this caller";current=None}
   | Keeper _ | Unauthenticated ->
       let* ownership = offload (fun () -> Lane_addon_document_owner.read
         ~root:(Lane_addon_store.root m.store) ~source_path:document.source_path)
@@ -4850,14 +4910,12 @@ let authorize_document m ~workspace ~access (document : Lane_addon_declaration.d
                Error {Lane_addon_declaration.code=Invalid_request;
                  message="Lane declaration is unavailable to this caller";current=None})
       | None ->
-      let* declaration = offload (fun () -> Lane_addon_config.load_source ~packages:(carried_packages m)
-        ~manifest_scope:(Lane_addon_config.Declared_authority workspace)
-        ~source_path:document.source_path ~source_text:document.source_text)
-        |> Result.map_error (fun _ -> {Lane_addon_declaration.code=Invalid_request;
-            message="Lane declaration is unavailable to this caller";current=None}) in
-      let* () = Lane_addon_sources.authorize ~workspace ~access declaration.binding
+      let* binding = document.binding |> Option.to_result
+        ~none:{Lane_addon_declaration.code=Invalid_request;
+          message="Lane declaration is unavailable to this caller";current=None} in
+      let* () = Lane_addon_sources.authorize ~workspace ~access binding
         |> Result.map_error (fun message -> {Lane_addon_declaration.code=Invalid_request;message;current=None}) in
-      let* visibility = binding_visibility m ~access declaration.binding
+      let* visibility = binding_visibility m ~access binding
         |> Result.map_error (fun message -> {Lane_addon_declaration.code=Invalid_request;message;current=None}) in
       require_read access visibility
         |> Result.map_error (fun message -> {Lane_addon_declaration.code=Invalid_request;message;current=None})
@@ -4897,7 +4955,8 @@ let save_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json
                   ~root:(Lane_addon_store.root m.store) ~source_path:current.source_path)
                   |> Result.map_error (fun message -> {Lane_addon_declaration.code=Io_error;message;current=None}) in
                 (match ownership with
-                 | Some owner when Lane_addon_document_owner.repair_permits owner ~keeper -> Ok ()
+                 | Some owner when not current.storage_private
+                     && Lane_addon_document_owner.repair_permits owner ~keeper -> Ok ()
                  | Some _ | None -> authorize_document m ~workspace:config.Workspace.base_path ~access current)
             | Operator_configuration | Unauthenticated ->
                 authorize_document m ~workspace:config.Workspace.base_path ~access current in
@@ -4921,6 +4980,10 @@ let save_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json
             | Lane_addon_config.Unmarked -> Ok ()
             | Operator_marked -> Error {Lane_addon_declaration.code=Invalid_request;
                 message=operator_authority_is_operator_only;current=None} in
+          let* () = if declaration.package.shared_storage then
+              Error {Lane_addon_declaration.code=Invalid_request;
+                message="shared storage requires operator_authority = true";current=None}
+            else Ok () in
           let* () = authorize_execution ~access declaration.package
             |> Result.map_error (fun message -> {Lane_addon_declaration.code=Invalid_request;message;current=None}) in
           let* () = Lane_addon_sources.authorize ~workspace:config.Workspace.base_path ~access declaration.binding
@@ -6325,13 +6388,20 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
              then Error (Records_unsettled "declaration retains a binding whose read visibility cannot be read")
              else
              match List.sort_uniq Stdlib.compare (live @ past @ unreadable) with
-             | [visibility] -> Ok visibility
+             | [visibility] ->
+                 let* () =
+                   if d.package.shared_storage then
+                     desired_visibility [] d |> Result.map (Fun.const ())
+                     |> Result.map_error (fun message -> Connection_unresolved message)
+                   else Ok ()
+                 in
+                 Ok visibility
              | [] -> desired_visibility [] d
                  |> Result.map_error (fun message -> Connection_unresolved message)
              | _ -> Error (Records_unsettled "declaration has ambiguous retained ownership") in
            let document_owner =
              let* visibility = retained_visibility in
-             let* visibility = webhook_visibility d visibility
+             let* visibility = installation_visibility d visibility
                  |> Result.map_error (fun message -> Connection_unresolved message) in
              let* () = retain_configured_document_owner m d visibility
                |> Result.map_error (fun message -> Owner_write_failed message) in
@@ -6365,7 +6435,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
            else
            let admitted =
              let* visibility = document_owner |> Result.map_error document_owner_fault_message in
-             let* () = preserve_state_runtime
+             let* () = preserve_state_owner ~visibility
                ~configuration:(Some {id=d.id; source_path=d.source_path; revision=d.revision})
                ~package:d.package
                (List.map entry_json (entries m) @ List.map (fun (_,fields) -> `Assoc fields) histories
@@ -6373,7 +6443,11 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
              let* _ = validate_connection m ~run_id:d.run_id ~configuration_id:d.id ~binding:d.binding in
              Ok visibility in
            match admitted with
-           | Error message -> add_issue ~id:d.id d.source_path message
+           | Error message ->
+               add_issue ~id:d.id d.source_path message;
+               (* Do not leave a previously granted worker active through a
+                  refused change to its private owner or inputs. *)
+               List.iter (fun e -> if e.package.shared_storage then retire sw e) (live_for d.id)
            | Ok visibility -> match declared_authority ~binding:d.binding d.authority visibility with
            | Error message ->
                (* A worker this declaration no longer

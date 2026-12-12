@@ -1,6 +1,9 @@
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
-import { useEffect, useLayoutEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
+import {
+  useEffect, useId, useLayoutEffect, useRef, useState,
+  type MouseEvent as ReactMouseEvent, type SyntheticEvent,
+} from 'react'
 import { confirmOperatorBroadcast, previewOperatorBroadcast } from '../../api/operator-broadcast'
 import type { BroadcastMentionRejectionReason } from '../../api/schemas/operator-action'
 import { DialogOverlay } from '../../components/common/dialog'
@@ -164,7 +167,11 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
         <h2 id=${titleId} className="text-base font-semibold">Keeper 방송</h2>
         <p id=${descriptionId} className="mt-1 text-sm text-[var(--fg-2)]">이 작업공간의 Keeper에게 운영자 이름으로 보냅니다.</p>
         ${preview ? html`
-          <p ref=${previewText} tabIndex=${-1} className="my-3 whitespace-pre-wrap">${preview.message}</p>
+          ${!result && html`<p className="mt-3">보낼 내용</p>`}
+          <p ref=${previewText} tabIndex=${-1} className=${result
+            ? 'mt-3 whitespace-pre-wrap'
+            : 'mt-1 min-h-[6.5rem] whitespace-pre-wrap rounded-[var(--r-1)] bg-[var(--bg-2)] px-3 py-2'
+          }>${preview.message}</p>
         ` : html`
           <label className="mt-3 block" htmlFor=${messageId}>메시지</label>
           <textarea
@@ -182,13 +189,24 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
           <p ref=${feedback} tabIndex=${-1} className=${error ? 'mt-3 ap-error' : 'mt-3'}
             role=${pending || result?.kind === 'recorded' ? 'status' : 'alert'}>${notice}</p>
         `}
-        <div className="mt-4 flex flex-wrap justify-end gap-2" aria-busy=${busy} onKeyDown=${preventRepeatedEnter}>
-          <button type="button" className="btn-ghost" disabled=${busy} onClick=${close}>
+        <div className="mt-4 grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)] gap-2"
+          aria-busy=${busy} onKeyDown=${preventRepeatedEnter}>
+          <button type="button" className=${result ? 'btn-ghost col-span-3 justify-self-end' : 'btn-ghost'}
+            disabled=${busy} onClick=${close}>
             ${result ? '닫기' : '취소'}
           </button>
-          ${!result && (preview
-            ? html`<button type="button" className="btn-primary" disabled=${busy} onClick=${() => void act('confirm')}>방송 보내기</button>`
-            : html`<button type="button" className="btn-primary" disabled=${busy || !message} onClick=${() => void act('preview')}>미리보기</button>`)}
+          ${!preview && !result && html`
+            <button type="button" className="btn-primary min-w-0 justify-self-start"
+              disabled=${busy || !message} onClick=${() => void act('preview')}>미리보기</button>
+          `}
+          ${preview && !result && html`
+            <button type="button" className="btn-primary col-start-3 min-w-0 justify-self-end"
+              disabled=${busy} onClick=${(event: ReactMouseEvent) => {
+                // The preview occupies a different column. Also ignore the
+                // second click if a fast response arrives mid-double-click.
+                if (event.detail <= 1) void act('confirm')
+              }}>방송 보내기</button>
+          `}
         </div>
       <//>
     `}

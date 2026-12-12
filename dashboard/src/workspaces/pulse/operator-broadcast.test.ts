@@ -74,7 +74,9 @@ describe('Operator broadcast in Fleet Pulse', () => {
       payload: { message: 'Fleet update' },
     })
     expect(screen.getByText('Fleet update')).toBeInTheDocument()
-    fireEvent.click(confirm)
+    fireEvent.click(confirm, { detail: 2 })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    fireEvent.click(confirm, { detail: 1 })
     expect(await screen.findByText('방송이 저장됐습니다. 수신 Keeper의 대화에서 확인할 수 있습니다.')).toBeInTheDocument()
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(fetch.mock.calls[1]?.[0]).toBe('/api/v1/operator/confirm')

@@ -66,6 +66,112 @@ class StudioTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.room.tick()
         self.assertNotIn("next_show", self.stage.call["context"])
 
+    def book(self, index, request):
+        ticket = self.office.invite(None, HOST, [index], START, request, self.now)["ticket"]
+        self.office.respond(HOST, ticket, "accept", "진행합니다.", self.now)
+        return ticket
+
+    def queue_close(self):
+        self.office.revoke(None, self.invite, self.now)
+        self.invite = self.book(0, "this")
+        following = self.book(1, "next")
+        self.advance(START + SLOT - 180 - self.now)
+        self.room.tick()
+        call = self.stage.call
+        self.assertEqual(call["context"]["next_invitation"], following)
+        words = "잠시 뒤 " + call["context"]["next_show"]["title"] + "에서 만나요."
+        self.mic.answer(HOST, call["ticket"], {"kind": "close", "story": words, "consent": True}, self.now)
+        self.room.tick()
+        return following, call["ticket"], words
+
+    async def test_withdrawn_next_show_requires_new_words_before_synthesis(self):
+        following, ticket, words = self.queue_close()
+        self.office.revoke(None, following, self.now)
+        await self.room.render
+        self.room.tick()
+        self.assertFalse(self.produced)
+        original = next(b for b in self.journal.archive(START)["breaks"] if b["ticket"] == ticket)
+        self.assertEqual((original["words"], original["status"]), (words, "cancelled"))
+        fresh = self.stage.call
+        self.assertNotEqual(fresh["ticket"], ticket)
+        self.assertEqual(fresh["context"]["allow"], ["close"])
+        self.assertNotIn("next_show", fresh["context"])
+        new_words = "오늘은 여기서 인사드릴게요."
+        self.mic.answer(HOST, fresh["ticket"], {"kind": "close", "story": new_words, "consent": True}, self.now)
+        self.room.tick()
+        await self.room.render
+        self.room.tick()
+        self.assertEqual(self.link.public(self.now)["words"], new_words)
+        self.advance(self.voice_seconds)
+        self.room.tick()
+        self.assertTrue(self.journal.closed_show(START))
+
+    async def test_rebooking_same_next_host_does_not_authorize_a_saved_close(self):
+        following, ticket, _ = self.queue_close()
+        await self.room.render
+        self.office.revoke(None, following, self.now)
+        replacement = self.book(1, "replacement")
+        self.room.tick()
+        self.assertEqual(self.link.public(self.now)["kind"], "waiting")
+        self.assertNotEqual(self.stage.call["ticket"], ticket)
+        self.assertEqual(self.stage.call["context"]["next_invitation"], replacement)
+        self.assertFalse((self.journal.audio / (ticket + ".mp3")).exists())
+
+    async def test_next_booking_withdrawal_cuts_a_live_signoff_before_the_next_tick(self):
+        following, ticket, words = self.queue_close()
+        await self.room.render
+        self.room.tick()
+        item = self.link.public(self.now)
+        self.assertEqual(item["words"], words)
+        self.assertNotIn("next_invitation", item)
+        self.advance(1)
+        self.office.revoke(None, following, self.now)
+        self.assertEqual(self.link.public(self.now)["kind"], "waiting")
+        self.assertIsNone(self.link.speech(item["id"], self.now))
+        self.room.tick()
+        self.assertFalse(self.journal.closed_show(START))
+        self.assertNotEqual(self.stage.call["ticket"], ticket)
+        self.assertNotIn("next_show", self.stage.call["context"])
+
+    def late_selection(self, *, longer, queued=False):
+        self.advance(START + SLOT - 245 - self.now)
+        self.room.tick()
+        call = self.stage.call
+        tracks = sorted(call["context"]["songs"], key=lambda row: row["seconds"])
+        self.assertLess(tracks[0]["seconds"], 173)
+        self.assertGreater(tracks[-1]["seconds"], 173)
+        song = self.library.songs[tracks[-1 if longer else 0]["id"]]
+        if not queued:
+            self.advance(72)
+        self.reply(call, song)
+        self.room.tick()
+        return call, song
+
+    async def test_impossible_requested_record_is_replaced_by_a_closing_question(self):
+        call, song = self.late_selection(longer=True)
+        await asyncio.sleep(0)
+        self.assertFalse(self.produced)
+        self.assertNotEqual(call["ticket"], self.stage.call["ticket"])
+        self.assertEqual(self.stage.call["context"]["allow"], ["close"])
+        original = self.journal.archive(START)["breaks"][0]
+        self.assertEqual((original["next_song"], original["status"]), (song.video, "cancelled"))
+
+    async def test_time_can_run_out_before_a_queued_introduction_starts(self):
+        self.late_selection(longer=True, queued=True)
+        self.advance(72)
+        await self.room.render
+        self.assertFalse(self.produced)
+        self.room.tick()
+        self.assertEqual(self.stage.call["context"]["allow"], ["close"])
+
+    async def test_shorter_selected_record_still_fits(self):
+        _, song = self.late_selection(longer=False)
+        await self.room.render
+        self.room.tick()
+        self.advance(self.voice_seconds)
+        self.room.tick()
+        self.assertEqual(self.link.public(self.now)["song"]["video"], song.video)
+
     def answer(self):
         self.journal.request(self.now, identity("listener"), self.track.video)
         self.room.tick()

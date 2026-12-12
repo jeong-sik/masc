@@ -133,12 +133,32 @@ class Studio:
                    "kst": datetime.fromtimestamp(now, KST).strftime("%m월 %d일 %H시 %M분"),
                    "pending_requests": pending, "recent": recent, "reactions": self.j.votes(now),
                    "songs": songs, "direction": instruction}
-        if closing and self.stage.offered(start + SLOT):
+        if closing and (booking := self.stage.offered(start + SLOT)):
             following = self.plan.brief(start + SLOT)
+            context["next_invitation"] = booking["invitation"]
             context["next_show"] = {"title": following["title"], "start": following["start"],
                                     "kst": datetime.fromtimestamp(following["start"], KST).strftime("%H시")}
             context["direction"] += " 끝인사 전에 next_show의 시작 시각과 제목을 안내하세요."
         return context
+
+    def next_booked(self, start, context):
+        if "next_invitation" not in context:
+            return True
+        following = self.stage.offered(start + SLOT)
+        return following is not None and following["invitation"] == context["next_invitation"]
+
+    def record_fits(self, call, reply, panel_seconds=0):
+        # Until the DJ answers, any offered song can still work. After that
+        # only the selected recording counts, including the current turn's tail.
+        if reply is None:
+            seconds = min((row["seconds"] for row in call["context"]["songs"]), default=0)
+        else:
+            seconds = reply["next"]["seconds"] if reply["next"] else 0
+        current = self.on
+        earliest = max(self.clock(), current["until"] if current else 0)
+        if self.panel.offer is not None:
+            earliest += panel_seconds
+        return not seconds or earliest + seconds + 1 < call["start"] + SLOT
 
     def ask(self, now, start):
         if self.signed_off or now < self.retry or self.pending or not self.stage.offered(start):
@@ -181,6 +201,9 @@ class Studio:
         item, previous = self.on, self.link.last
         waiting = self.pending is not None and self.answer is None and self.panel.offer is None
         closing = bool(item and item.get("sign_off"))
+        if closing and not self.next_booked(item["start"], item):
+            self.cut("next_booking_changed")
+            return
         self.link.send(self.clock(), item, prepare=waiting or closing, closing=closing)
         if not item or item["kind"] != "voice":
             return
@@ -232,7 +255,7 @@ class Studio:
                 self.panel.flush()
                 LOG.info("song %s %s for %ds", song.artist, song.title, song.seconds)
 
-    async def synthesize(self, call, reply):
+    async def synthesize(self, call, reply, panel_seconds=0):
         def authorized():
             if self.pending is not call or self.answer is not reply:
                 return False
@@ -245,7 +268,8 @@ class Studio:
                 if not agreement or agreement["ticket"] != current["ticket"]:
                     return False
             return (reply["mode"] == self.j.mode and self.clock() >= self.latest
-                    and self.stage.matches(call, reply) and self.pending is call and self.answer is reply)
+                    and self.stage.matches(call, reply) and self.next_booked(call["start"], call["context"])
+                    and self.record_fits(call, reply, panel_seconds) and self.pending is call and self.answer is reply)
 
         if not authorized():
             return None
@@ -258,6 +282,18 @@ class Studio:
             return
         if not self.stage.authorized():
             self.cancel("microphone_closed")
+            return
+        if not self.next_booked(self.pending["start"], self.pending["context"]):
+            self.cancel("next_booking_changed")
+            return
+        if self.answer is None:
+            reply = self.stage.receive()
+            if reply is not None:
+                self.j.submit(reply)
+                self.answer = reply
+                LOG.info("answer %s %s after %.1fs", reply["host"], reply["kind"], now-reply["issued"])
+        if not self.record_fits(self.pending, self.answer):
+            self.cancel("no_record_fits")
             return
         if self.panel.offer is not None:
             try:
@@ -273,16 +309,12 @@ class Studio:
             # Once the guest's live render is ready, the DJ can synthesize the
             # answer during the last seconds of the record. Neither can air early.
         if self.answer is None:
-            reply = self.stage.receive()
-            if reply is None:
-                return
-            self.j.submit(reply)
-            self.answer = reply
-            LOG.info("answer %s %s after %.1fs", reply["host"], reply["kind"], now-reply["issued"])
+            return
         if self.render is None:
             if self.on and self.on["until"] - now > VOICE_LEAD:
                 return
-            self.render = asyncio.create_task(self.synthesize(self.pending, self.answer))
+            panel_seconds = self.panel.job.result().seconds if self.panel.offer else 0
+            self.render = asyncio.create_task(self.synthesize(self.pending, self.answer, panel_seconds))
         if not self.render.done() or self.on or self.panel.offer is not None:
             return
         recording = None if self.render.cancelled() else self.render.result()
@@ -302,7 +334,8 @@ class Studio:
         announced = False
         try:
             recording.save(self.j.audio, key)
-            if not self.stage.authorized() or self.stage.receive() != reply:
+            if (not self.stage.authorized() or self.stage.receive() != reply
+                    or not self.next_booked(self.pending["start"], self.pending["context"])):
                 self.cancel("late_render")
                 return
             now = self.clock()
@@ -315,6 +348,8 @@ class Studio:
                       reply["invitation"], host, reply["words"], song, recording)
         if reply["kind"] == "close":
             self.on["sign_off"] = True
+            if "next_invitation" in self.pending["context"]:
+                self.on["next_invitation"] = self.pending["context"]["next_invitation"]
         self.pending = self.answer = self.render = None
         self.stage.close()
         self.j.note(now, "voice_" + self.voices.provider, key)
@@ -339,14 +374,11 @@ class Studio:
             host = self.stage.offered(start)
             if not host or host["invitation"] != self.on["invitation"] or host["host"] != self.on["host"]:
                 self.cut("booking_withdrawn")
+            elif not self.next_booked(start, self.on):
+                self.cut("next_booking_changed")
             else:
                 self.advance(now)
         panel_turn = self.panel.offer is not None
-        if not self.on and self.pending and not panel_turn:
-            choices = self.pending["context"]["songs"]
-            if choices and all(now + song["seconds"] >= start + SLOT for song in choices):
-                # Waiting longer cannot make a complete song fit this show.
-                self.cancel("no_record_fits")
         self.take(now)
         if self.on:
             self.publish()

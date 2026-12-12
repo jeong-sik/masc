@@ -171,7 +171,12 @@ class Link:
                     return None
             if not item or item["kind"] not in ("voice", "song"):
                 return None
-            host = assignment(roster(self.folder, self.plan), slot(now))
+            bookings = roster(self.folder, self.plan)
+            host = assignment(bookings, slot(now))
+            if "next_invitation" in item:
+                following = assignment(bookings, slot(now) + SLOT)
+                if not following or following["accepted"] > now or following["invitation"] != item["next_invitation"]:
+                    return None
             if (not host or host["invitation"] != item["invitation"] or host["host"] != item["host"]
                     or item["mode"] != self.mode or item["start"] != slot(now)
                     or not item["started"] <= now < item["until"]

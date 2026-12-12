@@ -16,7 +16,7 @@ from journal import Journal
 from handover import request, resume
 from panel_link import (PANEL_LEASE, PANEL_REFRESH, START_REPLY, START_REQUEST, START_WINDOW,
                         appearance_id, confirmation, current_panel, panel_path, result_path)
-from radio_plan import SLOT
+from radio_plan import SLOT, identity
 from stage import Stage
 from studio import Studio
 from voice_output import Recording
@@ -129,6 +129,54 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("ticket", public)
         self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["state"], "accepted")
         return ask, key
+
+    async def test_impossible_dj_song_does_not_cut_or_replay_a_speaking_panel(self):
+        self.studio.cut("new_turn")
+        self.advance(START + SLOT - 245 - 3 - self.track.seconds - self.now)
+        self.live.request(self.now, identity("listener"), self.track.video)
+        self.studio.tick()
+        self.offer = self.call(HOST, "live_radio_desk")["microphone"]
+        self.form.update(ticket=self.offer["ticket"], track=self.track.video)
+        ask = await self.invite_panel()
+        agreement = self.answer(ask)
+        self.advance(self.studio.on["until"] - self.now - 70)
+        self.sync()
+        self.studio.tick()
+        mic = self.call(HOST, "live_radio_desk")["microphone"]
+        selected = max(mic["context"]["songs"], key=lambda s: s["seconds"])
+        self.assertGreater(selected["seconds"], 173)
+
+        async def panel_voice(actor, words, *, panel=False, live=None):
+            self.assertTrue(panel and live())
+            self.voiced.append((actor, words, panel))
+            return Recording(b"g" * (72 * 8000), 72)
+
+        with patch.object(self, "produce", panel_voice):
+            self.advance(55)
+            self.sync()
+            self.studio.tick()
+            await asyncio.sleep(0)
+            self.advance(15)
+            self.sync()
+            self.studio.tick()
+            self.sync()
+            self.studio.tick()
+        self.assertEqual(self.studio.on["ticket"], agreement)
+        self.call(HOST, "live_radio_speak", **dict(self.form, ticket=mic["ticket"], track=selected["id"],
+                  story="말씀 잘 들었습니다. 신청하신 {song} 함께 듣죠."))
+        self.studio.tick()
+        self.assertIsNone(self.studio.pending)
+        self.assertEqual(self.studio.on["ticket"], agreement)
+        for _ in range(18):
+            self.advance(4)
+            self.sync()
+            self.studio.tick()
+        self.sync()
+        self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["state"], "performed")
+        self.assertEqual(self.stage.call["context"]["allow"], ["close"])
+        self.assertNotIn("panel_reply", self.stage.call["context"])
+        self.assertEqual([actor for actor, _, _ in self.voiced], [HOST, GUEST])
+        self.assertEqual(len(self.live.archive(START)["panels"]), 1)
 
     async def test_live_question_consent_voice_host_and_history(self):
         ask, key = await self.guest_live()

@@ -140,11 +140,8 @@ let keeper_board_own_recent_max_rp =
 let keeper_board_own_recent_max () : int =
   Runtime_params.get keeper_board_own_recent_max_rp
 
-(* Fleet-message context layer. A keeper broadcast is projected into every
-   other keeper's transcript, but the pending-message lanes admit only rows
-   that mention this keeper or that the Owner authored, so a projected row
-   reaches the dashboard and never the prompt. This layer carries the newest
-   projected rows as raw observation data.
+(* Unaddressed workspace announcements provide standing fleet context.
+   A directed broadcast belongs to its recipients' pending messages.
 
    [max] bounds how many rows the world observation carries per turn. The
    layer is cursor-independent standing context, like own recent board posts:

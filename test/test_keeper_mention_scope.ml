@@ -675,24 +675,37 @@ let test_index_preserves_historical_answers_and_first_ack () =
 ;;
 
 let test_fleet_before_ack_and_changed_targets () =
-  let broadcast =
-    msg ~role:Store.Role.User ~id:"broadcast" ~surface:(Some Masc.Surface_ref.Broadcast)
-      ~speaker:keeper_speaker "@bob deployment completed"
-  in
+  let surface = Some Masc.Surface_ref.Broadcast in
+  let broadcast = msg ~role:Store.Role.User ~id:"broadcast" ~surface
+      ~speaker:keeper_speaker "deployment completed" in
+  let directed = msg ~role:Store.Role.User ~id:"directed" ~surface
+      ~speaker:keeper_speaker "@bob please check the deployment" in
+  let direct = msg ~role:Store.Role.User ~id:"direct" ~surface:agent_surface
+      ~speaker:owner "what is next?" in
   let ack = msg ~role:Store.Role.System ~id:"ack" "checkpoint" in
-  let messages = [ broadcast; ack ] in
-  check (list string) "fleet context survives acknowledgement of later rows"
-    [ broadcast.content ] (fleet_contents (MS.fleet_messages_of_messages ~limit:1 ~targets messages));
-  check (list string) "the fleet row carries its source message id"
-    [ broadcast.id ]
-    (List.map
-       (fun (f : MS.fleet_message) -> f.fleet_message_id)
-       (MS.fleet_messages_of_messages ~limit:1 ~targets messages));
-  check (list string) "new targets reclassify that same broadcast before the limit"
-    [] (fleet_contents (MS.fleet_messages_of_messages ~limit:1 ~targets:[ "bob" ] messages));
-  check (list string) "ack still controls the reactive lane independently"
-    [] (List.map (fun (m : MS.pending_message) -> m.message_id)
-      (MS.pending_messages_of_messages ~ack_id:"ack" ~targets:[ "bob" ] messages))
+  let primary = { directed with id = "primary"; surface = agent_surface; speaker = external_ } in
+  let messages = [ broadcast; direct; directed; ack ] in
+  check (list string) "a primary mention remains addressed after its alias changes"
+    [] (fleet_contents (fleet ~limit:1 [ primary ]));
+  let fleet_ids targets =
+    MS.fleet_messages_of_messages ~limit:1 ~targets messages
+    |> List.map (fun (f : MS.fleet_message) -> f.fleet_message_id)
+  in
+  check (list string) "a stored copy for another Keeper cannot displace an announcement"
+    [ broadcast.id ] (fleet_ids targets);
+  check (list string) "changing aliases never turns a mention into fleet context"
+    [ broadcast.id ] (fleet_ids [ "bob" ]);
+  check (list string) "the named recipient still sees the pending request"
+    [ directed.content ]
+    (MS.pending_messages_of_messages ~targets:[ "bob" ] [ directed ]
+     |> MS.pairs_of_kind MS.Mention |> contents);
+  check (list string) "ack still controls the reactive lane independently" []
+    (MS.pending_messages_of_messages ~ack_id:"ack" ~targets:[ "bob" ] messages
+     |> MS.pairs_of_kind MS.Mention |> contents);
+  check (list string) "broadcast copies cannot crowd direct-chat continuity"
+    [ direct.content ]
+    (MS.recent_direct_conversation_of_messages ~limit:1 messages
+     |> List.map (fun (line : MS.recent_direct_line) -> line.content))
 ;;
 
 let () =

@@ -57,7 +57,10 @@ let utterance_spoke (message : chat_message) =
 
 let is_fleet_candidate (message : chat_message) =
   match message.surface with
-  | Some (Surface_ref.Agent | Surface_ref.Broadcast) -> true
+  | Some (Surface_ref.Agent | Surface_ref.Broadcast) ->
+    (* Changing the receiving Keeper's aliases must never turn a message
+       addressed to somebody else into standing fleet context. *)
+    message.mentions = []
   | Some (Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Slack _
          | Surface_ref.Webhook _ | Surface_ref.Gate _) | None -> false
 ;;

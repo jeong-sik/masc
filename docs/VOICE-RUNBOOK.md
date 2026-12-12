@@ -653,6 +653,21 @@ HTTP requests still check account access and resolve credentials when sent.
 See [attachment reading identity](KEEPER-MEDIA-FALLBACK-H5.md#readings-and-their-identity)
 for cache matching and the limits of that declaration identity.
 
+### HTTP speech responses
+
+For the workspace HTTP TTS bridge, configure the provider or reverse proxy to
+return a 2xx response, more than 100 bytes of audio and a `Content-Type` of
+`audio/*` (such as `audio/mpeg`) or `application/octet-stream`. Parameters
+after the media type are ignored. A missing media type, `binary/octet-stream`
+or `application/json` fails the check even on HTTP 200. The bridge checks the
+header and size. A mislabeled body can still fail at playback. This applies to
+both the dashboard and `masc voice-render`.
+
+Check the provider's logs for its explanation of an HTTP rejection. The bridge
+reports the status code and keeps the provider response body out of diagnostics.
+[Radio DJ recovery](../addons/radio-dj/README.md#방송이-중단됐을-때) describes how to
+find the relevant show and track.
+
 ### There is no retry count
 
 No reader consumes one. `call_voice_mcp_endpoint` runs a single attempt, and

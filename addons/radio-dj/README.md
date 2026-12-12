@@ -50,6 +50,8 @@ ElevenLabs에서 목소리의 **Voice ID**를 복사하고 TTS 권한이 있는 
 
 `voice-render`를 지원하는 MASC 서버를 실행하고, 같은 버전의 실행 파일을 설치 옵션 `--runtime-tts "$(command -v masc)"`로 지정합니다. 서버가 워크스페이스의 `[voice.tts]`에 연결된 HTTP TTS로 합성하고 애드온에 오디오를 보냅니다. OpenAI 호환 TTS와 ElevenLabs에서 Keeper별 목소리 설정을 사용합니다.
 
+런타임 HTTP TTS를 직접 운영한다면 합성 성공 시 `Content-Type`을 `audio/mpeg` 등 `audio/*` 또는 `application/octet-stream`으로 보내세요. 헤더가 빠지거나 `application/json`이면 [음성 브리지](../../docs/VOICE-RUNBOOK.md#http-speech-responses)가 오디오로 받지 않습니다.
+
 이 방식의 패널 설정 파일에는 Keeper 이름을 `keepers = ["guest-keeper"]`로 적습니다. 패널마다 해당 Keeper에 지정된 런타임 음성으로 답변을 읽습니다.
 
 `radio_status.error`와 애드온 상태 디렉터리의 `speech.log`에서 합성 실패 원인을 확인합니다. `runtime_tts_server_not_running`이면 워크스페이스 서버를 시작하고, `runtime_tts_no_tts_configured`이면 활성 HTTP TTS 엔드포인트와 모델을 확인하세요. `runtime_tts_session_unavailable`이면 로컬 운영자 세션을 확인합니다. `runtime_tts_http_403`은 워크스페이스의 권한 거절이고 `runtime_tts_provider_http_429`는 음성 공급자의 요청 제한입니다. 합성이 끝난 뒤 로컬 재생기가 실패하면 `audio_exit_숫자`로 기록됩니다.
@@ -86,6 +88,12 @@ mkdir -p "$soloist_dir/data"
 - “다음 곡 틀어 줘.” 또는 “방송 끝내 줘.”
 
 Keeper 채팅에서 **마이크**를 누르고 브라우저의 마이크 권한을 허용하세요. 말한 뒤 **녹음 완료**를 누르면 전사된 텍스트가 채팅 입력란에 들어갑니다. 내용을 확인한 뒤 전송하세요. 이미 녹음한 파일은 **음성 파일 전사**로 열 수 있습니다. Keeper의 대화 답변은 `keeper_voice_speak`를 사용합니다. 채팅에 도구 승인 카드가 나타나면 승인 후 대화가 이어집니다. [Voice Runbook](../../docs/VOICE-RUNBOOK.md)
+
+### 방송이 중단됐을 때
+
+`radio_status`에 해당 방송의 `request_id`를 넣어 멈춘 순서와 오류 코드를 확인합니다. 런타임 TTS와 ElevenLabs의 `speech.log`는 멘트마다, `soloist.log`는 Spotify 곡마다 교체됩니다. 로컬 `say`는 `speech.log`를 쓰지 않습니다. 진단에 필요한 정보는 다음 시도 전에 확인하세요.
+
+편성이 거절되면 `radio_start`의 응답을 확인하세요. 방송 기록을 만들기 전에 돌려주는 `mixed_streaming_providers`의 두 번호는 선곡표의 첫 곡을 1로 센 위치입니다. Spotify와 브라우저로 듣는 곡을 두 방송으로 나누세요.
 
 ### 패널 초대
 
@@ -146,7 +154,11 @@ wake = "now"
 when = "any"
 ```
 
+첫 회차 전에 두 케이블을 모두 연결하고 패치를 켜서 저장하세요. 영수증에 `masc.patchbay.tick_emitted`가 남아도 편성 케이블이 그때 없었다면 그 회차는 Keeper에게 전달되지 않습니다. 나중에 연결해도 지난 회차는 다시 울리지 않습니다. 다음 회차를 기다리거나 DJ에게 별도 방송을 요청하세요.
+
 `radio_start`는 선곡과 멘트, 패널 답변을 저장하고 정확한 방송표 ID를 신호로 보냅니다. 재생 케이블은 그 방송표를 열고 멘트가 끝날 때마다 곡을 재생합니다. 패치가 저장되지 않았거나 케이블이 꺼져 있으면 방송표는 `prepared` 상태로 남습니다. 재생을 연결한 뒤 DJ에게 `radio_start`에 기존 `request_id`만 넣어 다시 신호를 보내도록 요청하세요. 이미 저장된 방송에 패널을 추가하려면 새 요청 ID로 편성하세요.
+
+재생 액션이 `program_changed`를 반환하면 준비할 때 기록한 곡 ID·제목·아티스트·파일 경로 또는 URL이 현재 카탈로그와 달라 재생을 시작하지 않은 것입니다. 같은 경로에 있는 파일의 바이트는 비교하지 않습니다. `radio_status`에는 `prepared`로 남습니다. 기존 `request_id`만 다시 보내면 같은 방송표가 선택됩니다. 새 음원을 확인한 뒤 기존 방송표를 `radio_control`의 `stop`으로 취소하고 새 `request_id`로 다시 편성하세요.
 
 `out.action_completed:radio_start`는 재생을 인수했다는 신호입니다. 특정 회차가 끝났는지는 그 회차의 `request_id`로 `radio_status`를 조회하고, 현재 재생 상태는 `out.playback`에서 봅니다. `--runtime-tts`로 설치하면 DJ와 패널 각각의 런타임 목소리를 사용합니다.
 

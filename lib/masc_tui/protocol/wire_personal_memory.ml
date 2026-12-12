@@ -61,7 +61,12 @@ type unconfirmed =
   | Unreadable_receipt of string
   | Unsettled_write of string
 
+type recovery =
+  | Snapshot_pending of { commit_seq : int; revision : int }
+  | Append_unconfirmed
+
 type retraction_outcome =
+  | Recovery_required of recovery
   | Retracted of retracted
   | Not_current
   | Rejected of int
@@ -277,14 +282,23 @@ let receipt_of_json ~request json =
   | [ row ] -> row_outcome ~request row
   | [] | _ :: _ :: _ -> Error "the receipt does not hold exactly one row"
 
-(* One fact was sent, so a writer that stopped at it answered none before
-   it. *)
-let unwritable_of_json ~request json =
-  let* () =
-    Fields.require_exact_object_fields "unwritable answer"
-      [ "ok"; "code"; "unwritable"; "keeper"; "plan_id"
-      ; "stopped_at_memory_id"; "retractions" ]
-      json
+(* One fact was sent, so a writer that stopped at it answered none
+   before it. Only the two matching recovery receipts have more fields.
+   Prose is never interpreted as evidence. *)
+let unwritable_of_json ~request ~status json =
+  let* code = text json "unwritable" in
+  let base =
+    [ "ok"; "code"; "unwritable"; "keeper"; "plan_id"
+    ; "stopped_at_memory_id"; "retractions" ]
+  in
+  let exact extra =
+    Fields.require_exact_object_fields "unwritable answer" (base @ extra) json
+  in
+  let recovery disposition extra =
+    let* () = exact ("effect_disposition" :: "what_committed" :: extra) in
+    let* () = exactly json "effect_disposition" disposition in
+    let* _ = text json "what_committed" in
+    if status = 503 then Ok () else Error "unexpected recovery status"
   in
   let* () = ok_flag json false in
   let* () = exactly json "code" "memory_unwritable" in
@@ -292,18 +306,25 @@ let unwritable_of_json ~request json =
   let* () = echoes json "stopped_at_memory_id" request.memory_id in
   let* rows = Fields.required_list_field json "retractions" in
   match rows with
-  | [] -> text json "unwritable"
   | _ :: _ -> Error "the writer answered a row before the one it stopped at"
-
-(* The server answers these two codes when it has no Memory writer to give the
-   write to. Under every other code, one it does not have yet included, the
-   line may be on disk: a writer that raised, or that could not read back its
-   own append, answers [memory_unwritable] too. So only a whole code named
-   here says nothing was written. *)
-let outcome_of_unwritable_code = function
-  | "keeper_not_registered" -> Not_taken Keeper_not_registered
-  | "no_writer_in_process" -> Not_taken No_writer_in_process
-  | code -> Unconfirmed (Unsettled_write code)
+  | [] ->
+      match code with
+      | "snapshot_pending" ->
+          let* () = recovery "proven_post_effect" [ "commit_seq"; "revision" ] in
+          let* commit_seq = Fields.required_nonnegative_int_field json "commit_seq" in
+          let* revision = Fields.required_nonnegative_int_field json "revision" in
+          if commit_seq = 0 || revision = 0 then Error "invalid commit identity"
+          else Ok (Recovery_required (Snapshot_pending { commit_seq; revision }))
+      | "append_unconfirmed" ->
+          let* () = recovery "effect_outcome_unknown" [] in
+          Ok (Recovery_required Append_unconfirmed)
+      | other ->
+          let* () = exact [] in
+          (* Legacy stopped-writer codes could follow an append. *)
+          Ok (match other with
+              | "keeper_not_registered" -> Not_taken Keeper_not_registered
+              | "no_writer_in_process" -> Not_taken No_writer_in_process
+              | _ -> Unconfirmed (Unsettled_write other))
 
 let retraction_of_response request ~status ~body =
   let read decode =
@@ -317,6 +338,6 @@ let retraction_of_response request ~status ~body =
       | Error message -> Unconfirmed (Unreadable_receipt message))
   | (400 | 401 | 403 | 404 | 409 | 413 | 429) as rejected -> Rejected rejected
   | other -> (
-      match read unwritable_of_json with
-      | Ok code -> outcome_of_unwritable_code code
+      match read (unwritable_of_json ~status) with
+      | Ok outcome -> outcome
       | Error _not_an_unwritable_answer -> Unconfirmed (Unexpected_status other))

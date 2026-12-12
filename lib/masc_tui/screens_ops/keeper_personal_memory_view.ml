@@ -175,6 +175,19 @@ let listing_rows model ~theme ~width (view : S.view) =
   let quiet text = wrapped ~width (Typography.structure theme) text in
   let nothing = ([], None) in
   match view.listing with
+  | S.Awaiting_recovery (W.Snapshot_pending { commit_seq; revision }) ->
+      ( wrapped ~width (attention theme)
+          (Printf.sprintf
+             (match model.Model.lang with
+              | Say.Lang_ko -> "저널 %d에 철회가 기록됐어요. 스냅샷 버전 %d 복구 후 r로 다시 읽으세요"
+              | Say.Lang_en -> "Retraction committed at %d. Read again with r after snapshot revision %d is restored")
+             commit_seq revision)
+      , nothing )
+  | S.Awaiting_recovery W.Append_unconfirmed ->
+      ( wrapped ~width (attention theme)
+          (say ~ko:"철회 여부를 확인하지 못했어요. 복구 후 저널을 확인하고 r로 다시 읽으세요"
+             ~en:"Retraction unconfirmed. Check the journal after recovery and press r to read again")
+      , nothing )
   | S.Reading ->
       (quiet (say ~ko:"개인 기억을 읽는 중…" ~en:"Reading personal memory…"), nothing)
   | S.Not_sent reason ->
@@ -281,6 +294,15 @@ let outcome_rows model ~theme ~width (view : S.view) ~memory_id
   let line style text = wrapped ~width style text in
   let answer =
     match outcome with
+    | W.Recovery_required wait ->
+        (match view.listing, wait with
+         | S.Awaiting_recovery _, _ -> []
+         | (S.Reading | S.Not_sent _ | S.Failed _ | S.Loaded _), W.Snapshot_pending _ ->
+             line (attention theme)
+               (say ~ko:"철회가 저널에 기록됐어요" ~en:"Retraction committed in the journal")
+         | (S.Reading | S.Not_sent _ | S.Failed _ | S.Loaded _), W.Append_unconfirmed ->
+             line (attention theme)
+               (say ~ko:"철회 결과는 저널에서 확인해야 합니다" ~en:"Verify the retraction in the journal"))
     | W.Retracted { revision; removed_memory_ids; support_invalidations } ->
         line
           (Typography.status theme Theme.Status_ok)

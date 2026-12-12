@@ -16,4 +16,5 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_recovery_laws.ml"
   matches recover
-  Tail.accepts.
+  Tail.accepts
+  Receipt.check Receipt.baseline.

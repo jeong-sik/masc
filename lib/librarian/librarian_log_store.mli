@@ -60,8 +60,13 @@ val read_tail : string -> (tail, read_error) result
 
 (** Recover a journal for use by a writer or collector. A returned
     complete row was synced with its parent under the data lock.
-    A failed sync must not release roots or authorize replay. *)
-val confirmed_tail : string -> (tail, read_error) result
+    A failed sync must not release roots or authorize replay.
+    When resolving an uncertain append, [predecessor] binds a candidate
+    at the named offset to its previous raw row under that same lock. *)
+val confirmed_tail
+  :  ?predecessor:(int * Agent_core.Checkpoint_objects.digest)
+  -> string
+  -> (tail, read_error) result
 
 type scanned =
   { at : int (** Byte offset of the line. *)
@@ -130,3 +135,7 @@ val rewrite_compacted
   -> at_end:int
   -> Librarian_log.line
   -> (appended, append_error) result
+
+(** After an uncertain replacement, accept only the exact encoded
+    checkpoint at byte zero, reconfirmed with its parent directory. *)
+val confirm_checkpoint : path:string -> Librarian_log.line -> appended option

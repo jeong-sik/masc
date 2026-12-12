@@ -14,3 +14,9 @@ Print Assumptions Tail.held_slot.
 Print Assumptions Tail.no_cut_on_replacement.
 Print Assumptions Tail.fresh_only_at_zero.
 Print Assumptions Tail.refused_then_restored.
+Print Assumptions Receipt.same_slot.
+Print Assumptions Receipt.other_slot.
+Print Assumptions Receipt.confirmed_predecessor.
+Print Assumptions Receipt.exact_baseline.
+Print Assumptions Receipt.suffix_is_not_a_checkpoint.
+Print Assumptions Receipt.no_false_receipt.

@@ -129,9 +129,10 @@ module Journal = Librarian_delivery_laws
 (* Rollback can fail after a complete but unsynced row was written.
    Only a confirmed tail can acknowledge this position. A first boot
    or an adoption past a corrupt line has no decodable predecessor. *)
-let reconcile ~path ~at_end ~previous ~observed candidate =
+let reconcile ~path ~at_end ~previous ~row_sha ~observed candidate =
+  let predecessor = Option.map (fun sha -> at_end, sha) row_sha in
   let (evidence, recorded) : Log.line Journal.observation * Digest.digest option =
-    match Log_store.confirmed_tail path with
+    match Log_store.confirmed_tail ?predecessor path with
     | Error (Log_store.Tail_undecodable _) -> Unreadable, None
     | Error (Read_failed _ | Moved_while_reading) -> Unconfirmed, None
     | Ok Nothing_written -> Empty, None
@@ -154,7 +155,7 @@ let append_at ~path ~at_end ~previous ~row_sha ~observed line =
   match Log_store.append ~path ~at_end ?previous:row_sha line with
   | Ok { new_end; row_sha; at = (_ : int) } -> Ok (new_end, row_sha)
   | Error (Log_store.End_moved _ | Directory_unavailable _ | Write_failed _) ->
-    reconcile ~path ~at_end ~previous ~observed line
+    reconcile ~path ~at_end ~previous ~row_sha ~observed line
 ;;
 
 let first_boot ~location ~log_path ~snapshot_path ~turn_log_path ~at =
@@ -544,6 +545,17 @@ let commit_molt
     ~effects:plan.effects ~reading:(Stays_with plan.working_state)
 ;;
 
+let confirm_journal t =
+  match Log_store.confirmed_tail t.log_path with
+  | Ok (Written { rows_end; row_sha; _ })
+    when Recovery.matches same (t.log_end, t.row_sha) (rows_end, row_sha) -> Ok ()
+  | Ok (Nothing_written | Written _) | Error _ -> Error Store_unwritable
+;;
+
+let confirm t =
+  Result.bind (snapshot_held t) (fun () -> confirm_journal t)
+;;
+
 let compact_log t ~at =
   match snapshot_held t with
   | Error stop -> Error stop
@@ -553,12 +565,7 @@ let compact_log t ~at =
       let* make = prepare t.tail Stays in
       (* Reject stale handles before publishing even the cold copy.
          The final replacement checks again under its write lock. *)
-      let* () =
-        match Log_store.confirmed_tail t.log_path with
-        | Ok (Written { rows_end; row_sha; _ })
-          when rows_end = t.log_end && same row_sha t.row_sha -> Ok ()
-        | Ok (Nothing_written | Written _) | Error _ -> Error Store_unwritable
-      in
+      let* () = confirm_journal t in
       let* history = Librarian_archive.history_unlocked t.log_path
         |> Result.map_error (fun _ -> Store_unwritable) in
       let compacted_lines = history.live_lines in
@@ -583,8 +590,13 @@ let compact_log t ~at =
       in
       let tail = Log.Committed baseline in
       let* { new_end; row_sha; at = _ } =
-        Log_store.rewrite_compacted ~previous:t.row_sha ~path:t.log_path ~at_end:t.log_end tail
-        |> Result.map_error (fun _ -> Store_unwritable) in
+        match Log_store.rewrite_compacted ~previous:t.row_sha ~path:t.log_path ~at_end:t.log_end tail with
+        | Ok written -> Ok written
+        | Error _ ->
+          (match Log_store.confirm_checkpoint ~path:t.log_path tail with
+           | Some installed -> Ok installed
+           | None -> Error Store_unwritable)
+      in
       Ok ({ t with log_end = new_end; row_sha; tail }, compacted_lines))
 ;;
 

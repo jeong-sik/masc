@@ -516,7 +516,7 @@ let read_private_jsonl_window_if_prefix_locked_result
 (* A writer can lose both the append fsync and its rollback. A readable
    row alone is then insufficient evidence to publish a snapshot or to
    drop an unread bundle. Use the same locked descriptor throughout. *)
-let confirm_private_jsonl_tail_locked ~before_sync_file ~before_sync_parent path =
+let confirm_private_jsonl_tail_locked ?validate_previous_row ~before_sync_file ~before_sync_parent path =
   let operation_failed (failure : private_jsonl_operation_failure) =
     Private_jsonl_rows.Io_failed failure.exception_
   in
@@ -541,26 +541,37 @@ let confirm_private_jsonl_tail_locked ~before_sync_file ~before_sync_parent path
        validate ();
        let chunk = Bytes.create private_jsonl_read_chunk_bytes in
        let newline ~until = private_jsonl_newline_before fd ~chunk ~until ~floor:0 in
-       match newline ~until:before.st_size with
-       | None -> validate (); None
-       | Some stop ->
+       let row stop =
          let at = match newline ~until:stop with None -> 0 | Some prior -> prior + 1 in
          let length = stop - at in
          let bytes = Bytes.create length in
          private_jsonl_read_at fd ~offset:at bytes ~length;
+         at, Bytes.unsafe_to_string bytes
+       in
+       match newline ~until:before.st_size with
+       | None -> validate (); None
+       | Some stop ->
+         let at, bytes = row stop in
+         Option.iter (fun check ->
+           let previous = if at = 0 then None else Some (snd (row (at - 1))) in
+           match check ~at previous with
+           | Ok () -> ()
+           | Error detail -> raise (Sys_error detail)) validate_previous_row;
          before_sync_file ();
          Unix.fsync fd;
          before_sync_parent ();
          fsync_parent_directory (Filename.dirname path);
          validate ();
-         Some (at, Bytes.unsafe_to_string bytes))
+         Some (at, bytes))
 ;;
 
-let confirm_private_jsonl_tail_locked_result path =
-  confirm_private_jsonl_tail_locked ~before_sync_file:ignore ~before_sync_parent:ignore path
+let confirm_private_jsonl_tail_locked_result ?validate_previous_row path =
+  confirm_private_jsonl_tail_locked ?validate_previous_row ~before_sync_file:ignore ~before_sync_parent:ignore path
 ;;
 
-let confirm_private_jsonl_tail_locked_for_testing = confirm_private_jsonl_tail_locked
+let confirm_private_jsonl_tail_locked_for_testing ~before_sync_file ~before_sync_parent path =
+  confirm_private_jsonl_tail_locked ~before_sync_file ~before_sync_parent path
+;;
 
 module Private_jsonl_tail = struct
   type t =

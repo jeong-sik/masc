@@ -852,18 +852,21 @@ let ended_molt place t ~at store (asking : asking) ~trigger : Room_result.t -> t
             room_not_committed place Snapshot_refused
               (Printf.sprintf "the molt answer of %s: %s" slot (envelope_refusal_text refusal)));
          settled t store committed ~after:(fun store ->
-           let store =
-             match Store.compact_log store ~at with
-             | Ok (compacted_store, compacted_lines) ->
-               Log.Keeper.info ~keeper_name:place.keeper_id
-                 "librarian log compacted after molt: %d lines -> 1 checkpoint" compacted_lines;
-               compacted_store
-             | Error (_ : Store.stop) ->
-               Log.Keeper.warn ~keeper_name:place.keeper_id
-                 "librarian post-molt log compaction skipped; retaining committed store";
-               store
-           in
-           next_ask place { t with last_room = Some Last.Made } ~at store))
+           let continue current = next_ask place { t with last_room = Some Last.Made } ~at current in
+           match Store.compact_log store ~at with
+           | Ok (compacted_store, compacted_lines) ->
+             Log.Keeper.info ~keeper_name:place.keeper_id
+               "librarian log compacted after molt: %d lines -> 1 checkpoint" compacted_lines;
+             continue compacted_store
+           | Error _ ->
+             (* A failure may follow the atomic rename. The old store is
+                usable only if its exact snapshot and tail still hold. *)
+             (match Store.confirm store with
+              | Ok () ->
+                Log.Keeper.warn ~keeper_name:place.keeper_id
+                  "librarian post-molt compaction skipped, original store confirmed";
+                continue store
+              | Error stop -> stop_machine t stop)))
        else (
          (match plan.effects.not_applied with
           | [] -> room_not_committed place Proposed_nothing ("the molt answer of " ^ slot)

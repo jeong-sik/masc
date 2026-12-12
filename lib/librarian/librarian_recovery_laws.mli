@@ -24,3 +24,10 @@ module Tail :
  sig
   val accepts : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool
  end
+
+module Receipt :
+ sig
+  val check : ('a1 -> 'a1 -> bool) -> int -> 'a1 -> int -> 'a1 option -> bool
+
+  val baseline : ('a1 -> 'a1 -> bool) -> 'a1 image -> int -> 'a1 image -> bool
+ end

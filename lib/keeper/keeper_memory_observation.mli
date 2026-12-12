@@ -21,4 +21,12 @@ val snapshot : t -> snapshot option
     requires a single open interval and matching revision and digest. *)
 val finish : t -> assessment
 
+(** A selection reads ordinary memory before and after the external
+    evaluation. The two reads need equal snapshot identities even when
+    their ordinary projections compare equal. *)
+type sample
+
+val sample : t -> sample
+val reconcile : sample -> sample -> assessment
+
 val fields : assessment -> (string * Yojson.Safe.t) list

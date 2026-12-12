@@ -26,3 +26,5 @@ val decide :
   'a2) observation -> 'a1 assessment
 
 val checked : ('a1 -> 'a1 -> bool) -> int -> 'a1 -> (int * 'a1) option -> bool
+
+val reconcile : 'a1 assessment -> 'a1 assessment -> bool -> 'a1 assessment

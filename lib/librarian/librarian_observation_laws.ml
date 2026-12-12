@@ -164,3 +164,17 @@ let checked same revision expected = function
   let (read_revision, actual) = p in
   (&&) ((=) revision read_revision) (same expected actual)
 | None -> false
+
+(** val reconcile :
+    'a1 assessment -> 'a1 assessment -> bool -> 'a1 assessment **)
+
+let reconcile first last same_file =
+  if last.incomplete
+  then last
+  else if first.incomplete
+       then first
+       else if same_file
+            then (match first.warning with
+                  | Some _ -> first
+                  | None -> last)
+            else warn Changed

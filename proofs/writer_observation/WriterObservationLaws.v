@@ -258,3 +258,35 @@ Theorem missing_writer_marked n line :
   inspect stopped loaded (Some line) = warn (Stopped 1).
 Proof. repeat split. Qed.
 End Window.
+
+(** The evaluator runs outside the writer. Each of its two reads
+    has its own interval. Events in between are immaterial provided
+    the exact snapshot is still current and both reads were sound. *)
+Definition reconcile {S} (first last : assessment S) (same_file : bool) :=
+  if incomplete last then last else
+  if incomplete first then first else
+  if same_file then
+    match warning first with Some _ => first | None => last end
+  else warn Changed.
+
+Theorem two_reads_required {S} (a b : assessment S) same :
+  incomplete (reconcile a b same) = false <->
+  incomplete a = false /\ incomplete b = false /\ same = true.
+Proof.
+  destruct a as [[u|] []],b as [[v|] []],same; unfold reconcile; cbn; unfold warn; intuition congruence.
+Qed.
+
+Theorem both_checked {S} (a b : assessment S) same :
+  reconcile a b same = Assess None false <->
+  a = Assess None false /\ b = Assess None false /\ same = true.
+Proof.
+  destruct a as [[u|] []],b as [[v|] []],same; unfold reconcile; cbn; unfold warn; intuition congruence.
+Qed.
+
+Theorem restored_after_mismatch {S} :
+  @reconcile S (warn Mismatch) (Assess None false) false = warn Mismatch /\
+  @reconcile S (Assess None false) (warn Mismatch) false = warn Mismatch /\
+  @reconcile S (Assess None false) (Assess None false) false = warn Changed /\
+  @reconcile S (Assess (Some Offline) false) (Assess None false) true =
+    Assess (Some Offline) false.
+Proof. repeat split. Qed.

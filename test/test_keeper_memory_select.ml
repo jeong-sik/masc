@@ -49,7 +49,7 @@ let response ~choose body =
   `OK,Yojson.Safe.to_string (`Assoc ["model",`String "fixture";
     "answers",`Assoc (List.map (fun (id,_) -> id,answer (choose id))
       (member "questions" request |> Json.to_assoc))])
-let with_fixture ?(enabled=true) ?(excluded=false) test =
+let with_fixture ?(writer=false) ?(enabled=true) ?(excluded=false) test =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   let net=Eio.Stdenv.net env and clock=Eio.Stdenv.clock env in
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -68,6 +68,9 @@ let with_fixture ?(enabled=true) ?(excluded=false) test =
   let config=Masc.Workspace.default_config base_path in
   let keepers_dir=Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   restore ~keepers_dir ~keeper_id capture;
+  if writer then
+    ignore (Masc_test_deps.booted_memory_writer_view ~sw ~config keeper_id
+            : Masc.Librarian_writer.view);
   let observed=ref [] in
   let reply=ref (response ~choose:(fun _ -> "not_needed")) in
   let server=Fixture.start_server ~sw ~net ~clock (Fixture.Reply_with (fun _ body ->
@@ -270,6 +273,36 @@ let test_negative_or_readded_evidence_changes ~readd () =
   check int "changed negative is not reported as not needed" 0 (integer "not_needed_count" output);
   check int "all old witnesses remain unresolved" 3 (List.length (rows "deferred" output));
   check bool "changed evidence is explicit" true (member "incomplete" output=`Bool true)
+let test_writer_not_started () =
+  with_fixture @@ fun ~config ~meta:_ ~keepers_dir:_ ~keeper_id:_ ~observed:_ ~reply:_ ~dispatch ->
+  let output = dispatch () in
+  check string "standalone result is marked" "none_in_process"
+    (text "state" (member "memory_writer" output));
+  check bool "selection has not started a writer" true
+    (Option.is_none (Masc.Keeper_memory_writers.find ~base_path:config.base_path));
+  check bool "local verdicts are available" false (Json.to_bool (member "incomplete" output))
+
+let test_writer_same_revision ~before () =
+  with_fixture ~writer:true @@ fun ~config:_ ~meta:_ ~keepers_dir ~keeper_id ~observed:_ ~reply ~dispatch ->
+  let path = Current.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  let bytes = In_channel.with_open_bin path In_channel.input_all in
+  let replace content = Fs_compat.save_file_atomic_strict path content |> require in
+  let mismatch = bytes ^ " " in
+  let clean = dispatch () in
+  check bool "journal confirmed the selection" true (member "memory_writer" clean = `Null);
+  check bool "fixture exercises negative verdicts" true (integer "not_needed_count" clean > 0);
+  if before then replace mismatch;
+  reply := (fun body ->
+    replace (if before then bytes else mismatch);
+    response ~choose:(fun _ -> if before then "current_decision" else "not_needed") body);
+  let output = dispatch () in
+  check string "both reads must match the journal" "snapshot_mismatch"
+    (text "state" (member "memory_writer" output));
+  check bool "deferred ordinary verdicts" true (rows "deferred" output <> []);
+  check bool "no stale positive" true (rows "selected" output = []);
+  check int "no stale negative" 0 (integer "not_needed_count" output);
+  check bool "cannot infer absence" true (Json.to_bool (member "incomplete" output))
+
 let test_unavailable ~enabled ~excluded () =
   with_fixture ~enabled ~excluded @@ fun ~config:_ ~meta:_ ~keepers_dir:_ ~keeper_id:_ ~observed ~reply:_ ~dispatch ->
   let output=dispatch () in
@@ -459,6 +492,9 @@ let () = run "personal memory select descriptor HTTP"
     test_case "result limit follows semantic selection" `Quick (test_grouped_sources_and_compact_results ~limited:true);
     test_case "negative verdict invalidated by current retirement" `Quick (test_negative_or_readded_evidence_changes ~readd:false);
     test_case "identical readd cannot reuse selected incarnation" `Quick (test_negative_or_readded_evidence_changes ~readd:true);
+    test_case "standalone selection is marked" `Quick test_writer_not_started;
+    test_case "restoring bytes cannot certify the first read" `Quick (test_writer_same_revision ~before:true);
+    test_case "a changed file invalidates negative verdicts" `Quick (test_writer_same_revision ~before:false);
     test_case "selection opt-in off never dispatches" `Quick (test_unavailable ~enabled:false ~excluded:false);
     test_case "Keeper exclusion never dispatches" `Quick (test_unavailable ~enabled:true ~excluded:true);
     test_case "verified file-bound claim preserves its source identity" `Quick (test_source_freshness Unchanged);

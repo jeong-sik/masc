@@ -35,21 +35,28 @@ let read ~(config : Workspace.config) ~keepers_dir ~keeper_id =
 
 let snapshot t = t.snapshot
 
+let identity t =
+  Option.map (fun ((memory : Current.t), digest) ->
+    memory.revision, Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ digest) t.snapshot
+;;
+
 let finish t =
   let same (left, _) (right, _) = Writer.same_interval left right in
   let matches (_, (line : Librarian_log.line)) =
     let revision =
       match line with Started { revision; _ } -> revision | Committed c -> c.revision
     in
-    let observed =
-      Option.map (fun ((memory : Current.t), digest) ->
-        memory.revision, Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ digest) t.snapshot
-    in
     Laws.checked (fun (a : Digest.digest) b -> String.equal (a :> string) (b :> string))
-      revision (Librarian_log.snapshot_after line) observed
+      revision (Librarian_log.snapshot_after line) (identity t)
   in
   Laws.decide same matches t.before (t.sample ())
 ;;
+
+type sample = assessment * (int * Digest.digest) option
+
+let sample t = finish t, identity t
+
+let reconcile (a, first) (b, last) = Laws.reconcile a b (first = last)
 
 let fields ({ warning; _ } : assessment) =
   let report state guidance details =
@@ -65,7 +72,7 @@ let fields ({ warning; _ } : assessment) =
   | Some Booting -> unchecked "booting"
   | Some Retired -> unchecked "retired"
   | Some Busy | Some Changed ->
-    report "writer_changed" "A writer event overlapped this read. Read again before relying on the result." []
+    report "writer_changed" "Memory or its writer changed during this read. Read again before relying on the result." []
   | Some Mismatch ->
     report "snapshot_mismatch" "The snapshot is missing or differs from the journal. Check the store before relying on it." []
   | Some (Stopped stop) ->

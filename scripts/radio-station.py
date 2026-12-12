@@ -258,7 +258,7 @@ def play(operator, base, port, *, print_url):
     """Keep audio available in the foreground while the MASC host restarts."""
     addons = Path(__file__).resolve().parents[1] / "addons"
     sys.path[:0] = [str(addons / "radio-station"), str(addons / "radio-dj"), str(addons)]
-    from receiver import Endpoint, Receiver
+    from receiver import Endpoint, IncompatibleStation, Receiver
 
     def source(current):
         url = current.call("station_listen")["listener_url"]
@@ -283,7 +283,10 @@ def play(operator, base, port, *, print_url):
         print("Receiver running. Press Ctrl+C to close the local player.", file=sys.stderr, flush=True)
 
     endpoint, directory = source(operator)
-    Receiver(reconnect, directory).play(endpoint, launch)
+    try:
+        Receiver(reconnect, directory).play(endpoint, launch)
+    except IncompatibleStation as error:
+        raise StationUnavailable(str(error)) from None
 
 
 def main():

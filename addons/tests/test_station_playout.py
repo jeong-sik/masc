@@ -173,6 +173,10 @@ class TestOutput(StationFixture):
             def publish(self, packet):
                 self.received.append(packet)
 
+            def describe(self, packet, state):
+                if self.received[-1] is packet:
+                    self.now = state
+
         station = Station(self.room, self.studio, Monitor(), self.root, 0, clock=lambda: self.now)
         station.air = self.transmitter
         return station

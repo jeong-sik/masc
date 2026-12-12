@@ -54,12 +54,12 @@ class Station:
         except sqlite3.Error:
             self.fault = "station_storage_unavailable"
             packet = self.air.recover_output(second, self.dial.publish)
-        self.dial.now = {
+        self.dial.describe(packet, {
             "name": self.room.lineup.name, "rate": RATE, "second": second, "source": packet.source,
             "label": packet.label, "edition": self.air.edition if self.air.start == start else None,
             "next": following, "elapsed": second - start, "duration": SLOT_SECONDS,
             "reason": self.fault or self.air.reason,
-        }
+        })
 
     async def produce(self, row):
         try:

@@ -6,14 +6,22 @@ from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException
 import json
 from pathlib import Path
+import sys
 from threading import Event, Lock, Thread
 import time
 from urllib.parse import urlsplit
 
-from dial import Dial
+from dial import Dial, FRAME_MIME, METADATA_BYTES
 from lineup import Lineup, SLOT_SECONDS
 from reel import AudioError, Bank, Clip, FRAME_BYTES, RATE
 from transmitter import Packet, Source, memory_packet
+
+
+class IncompatibleStation(Exception):
+    """The selected worker cannot deliver timestamped audio."""
+
+
+UNAVAILABLE = (HTTPException, OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError)
 
 
 @dataclass(frozen=True)
@@ -30,46 +38,33 @@ class Endpoint:
             raise ValueError("Expected a private loopback broadcast address")
         return cls(parsed.port, parsed.fragment)
 
-    def open(self, connection, path):
-        connection.request("GET", path, headers={"Authorization": "Bearer " + self.token})
-        response = connection.getresponse()
-        if response.status != 200:
-            response.close()
-            raise OSError("Broadcast endpoint was replaced")
-        return response
-
-    def current(self):
-        with closing(HTTPConnection("127.0.0.1", self.port, timeout=2)) as status:
-            with self.open(status, "/now") as response:
-                data = json.load(response)
-        if data["rate"] != RATE or type(data["second"]) is not int:
-            raise ValueError("Unexpected broadcast format")
-        return data
-
     def frames(self):
-        # The native stream retains two one-second packets. A stalled socket
-        # beyond that window must rejoin at the live edge.
+        # A slow socket rejoins at the live edge. Never infer a packet's clock
+        # from a separate status request, even on the first frame.
         size = FRAME_BYTES * RATE
         with closing(HTTPConnection("127.0.0.1", self.port, timeout=2)) as conn:
-            with self.open(conn, "/stream") as stream:
+            conn.request("GET", "/frames", headers={"Authorization": "Bearer " + self.token})
+            with conn.getresponse() as stream:
+                if stream.status == 404 or (stream.status == 200 and stream.headers.get_content_type() != FRAME_MIME):
+                    raise IncompatibleStation("Update the station worker to use timestamped /frames audio")
+                if stream.status != 200:
+                    raise OSError("Broadcast endpoint was replaced")
                 previous = None
                 while True:
+                    header = stream.readline(METADATA_BYTES + 1)
+                    if not header.endswith(b"\n"):
+                        raise OSError("Incomplete station frame metadata")
+                    data = json.loads(header.decode("utf-8"))
+                    if (not isinstance(data, dict) or data.get("rate") != RATE
+                            or type(data.get("second")) is not int or not isinstance(data.get("label"), str)
+                            or (previous is not None and data["second"] <= previous)):
+                        raise ValueError("Invalid station frame metadata")
+                    source = Source(data["source"])
                     pcm = stream.read(size)
                     if len(pcm) != size:
                         raise OSError("Broadcast stream closed")
-                    # The source publishes sound, commits its receipt, then
-                    # exposes the new metadata. A quick local client can race
-                    # that commit. Do not overwrite the previous second.
-                    deadline = int(time.time()) + 1
-                    data = self.current()
-                    while previous is not None and data["second"] <= previous:
-                        remaining = deadline - time.time()
-                        if remaining <= 0:
-                            raise OSError("No fresh packet metadata")
-                        time.sleep(min(0.01, remaining))
-                        data = self.current()
                     previous = data["second"]
-                    yield Packet(data["second"], Source(data["source"]), data["label"], pcm), data
+                    yield Packet(previous, source, data["label"], pcm), data
 
 
 def reserve(directory):
@@ -100,23 +95,55 @@ class Receiver:
         self.lock = Lock()
         self.stop = Event()
         self.dial = Dial(0)
+        self.requested = self.directory
+        self.loading = False
 
-    def receive(self, endpoint):
+    def refresh_spare(self):
+        # Loading a replacement can block on storage. Neither the live reader
+        # nor the listener clock waits for it. Coalesce successive upgrades.
+        while True:
+            with self.lock:
+                directory = self.requested
+                if self.stop.is_set() or directory == self.directory:
+                    self.loading = False
+                    return
+            try:
+                replacement = reserve(directory)
+            except UNAVAILABLE:
+                replacement = None
+            with self.lock:
+                if self.requested != directory:
+                    continue
+                if replacement is not None:
+                    self.lineup, self.backup = replacement
+                    self.directory = directory
+                self.loading = False
+                return
+
+    def receive(self, endpoint, stream=None):
+        warned = False
         while not self.stop.is_set():
             try:
                 if endpoint is None:
                     endpoint, directory = self.connect()
-                    if Path(directory) != self.directory:
-                        lineup, backup = reserve(Path(directory))
-                        with self.lock:
-                            self.directory, self.lineup, self.backup = Path(directory), lineup, backup
-                with closing(endpoint.frames()) as frames:
+                    with self.lock:
+                        self.requested = Path(directory)
+                        if self.requested != self.directory and not self.loading:
+                            self.loading = True
+                            Thread(target=self.refresh_spare, daemon=True).start()
+                with closing(endpoint.frames() if stream is None else stream) as frames:
+                    stream = None
                     for packet, state in frames:
+                        warned = False
                         if self.stop.is_set():
                             return
                         with self.lock:
                             self.frames.append((packet, state))
-            except (HTTPException, OSError, ValueError, KeyError, TypeError, AttributeError):
+            except IncompatibleStation as error:
+                if not warned:
+                    print(str(error), file=sys.stderr, flush=True)
+                    warned = True
+            except UNAVAILABLE:
                 pass
             endpoint = None
             self.stop.wait(1)
@@ -136,13 +163,20 @@ class Receiver:
             state = {"name": lineup.name, "rate": RATE, "second": second, "source": packet.source,
                      "label": label, "edition": lineup.brief(start), "next": lineup.brief(start + SLOT_SECONDS),
                      "elapsed": second - start, "duration": SLOT_SECONDS, "listener_backup": True}
-        self.dial.now = state
-        self.dial.publish(packet)
-        return packet
+        if self.dial.publish(packet):
+            self.dial.describe(packet, state)
+            return packet
 
     def play(self, endpoint, launch):
-        reader = Thread(target=self.receive, args=(endpoint,), daemon=True)
         try:
+            stream = endpoint.frames()
+            try:
+                # Reject incompatible installations before opening the browser.
+                self.frames.append(next(stream))
+            except UNAVAILABLE:
+                # A transient outage at startup still has a verified local spare.
+                endpoint = stream = None
+            reader = Thread(target=self.receive, args=(endpoint, stream), daemon=True)
             reader.start()
             self.dial.thread.start()
             launch(self.dial.url)

@@ -96,8 +96,7 @@ function LastProviderRequest({ keeper }: { readonly keeper: KeeperRosterItem }) 
     <div className="kp-meta-row" data-testid="keeper-last-provider-request">
       <span className="kp-meta-key">직전 턴</span>
       <span className="kp-meta-val">
-        ${reason}
-        ${last.runtime !== keeper.runtime_id && html`<span> · ${last.runtime}</span>`}
+        ${reason} · ${last.runtime}
         <br />
         <time dateTime=${last.endedAt}>${formatDueAt(last.endedAt)}</time>
       </span>
@@ -120,7 +119,7 @@ function AttemptDiagnostic({ failure }: { readonly failure: KeeperLaneFailure })
   const title = [
     failure.runtime_id ?? 'lane',
     failure.dispatch,
-    failure.attempt != null ? `시도 ${failure.attempt}` : null,
+    failure.attempt != null && failure.attempt >= 0 ? `후보 ${failure.attempt + 1}` : null,
     failure.fault_kind,
   ].filter(Boolean).join(' · ')
   const details = [
@@ -296,6 +295,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const healthLabel = failing ? '막힘' : retrying ? KEEPER_RETRYING_LABEL : keeper.health
   // The turn in the Chat progress line's words. The server's own sentence stays behind the pill.
   const turnPreview = keeper.active_turn?.preview ?? null
+  const turnCandidate = turnPreview?.runtime_id
   const turnIsDoing = turnPreview ? turnDoing(turnPreview) : null
   const waitingUnavailable = isWaitingUnavailable(keeper.waiting_summary) ? keeper.waiting_summary : null
   const waitingSummary = keeper.waiting_summary && !isWaitingUnavailable(keeper.waiting_summary)
@@ -493,9 +493,15 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   <p className="kp-status-next" data-testid="keeper-status-next">${status.next}</p>
                 `}
                 <div className="kp-meta-row">
-                  <span className="kp-meta-key">현재 런타임</span>
+                  <span className="kp-meta-key">${turnCandidate === keeper.runtime_id ? '배정 경로 · 이번 턴 후보' : '배정 경로'}</span>
                   <span className="kp-meta-val">${runtimeWithAccount(setupInventory, keeper.runtime_id)}</span>
                 </div>
+                ${turnCandidate && turnCandidate !== keeper.runtime_id && html`
+                  <div className="kp-meta-row">
+                    <span className="kp-meta-key">이번 턴 후보</span>
+                    <span className="kp-meta-val">${turnCandidate}</span>
+                  </div>
+                `}
                 <${LastProviderRequest} keeper=${keeper} />
                 ${approvalMode !== null && html`
                   <div className="kp-meta-row">

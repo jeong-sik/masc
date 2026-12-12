@@ -363,6 +363,30 @@ let test_a_replaced_history_that_is_longer =
   | turns -> failf "the head holds %d turns" (List.length turns)
 ;;
 
+(* The last unit covered 2 messages but the opening already observed 6.
+   A replacement with 4 messages must protect both new bundles from a
+   purge, then name both without attributing them to the old turn. *)
+let test_shrink_below_opening =
+  in_workspace
+  @@ fun place ->
+  let first = save_turns place ~first:1 ~last:1 [] in
+  must "process start" (record place Writer.Process_start);
+  let (_ : Agent_core.Types.message list) = save_turns place ~first:2 ~last:3 first in
+  let turn = admitted place 4 in
+  wipe_session place;
+  let (_ : Agent_core.Types.message list) = save_turns ~who:"replacement" place ~first:1 ~last:2 [] in
+  let named = Recorder.named place in
+  finish place turn Writer.Completed;
+  check string "the loss is explicit and every surviving bundle is named"
+    "started at 2\nopened 4 at 6\nreset unannounced 2 to 0 []\nclosed completed at 4, before [0+2,0+2], own []"
+    (log_text place);
+  check bool "the bundles belong to the new head" true
+    (named_bundles place = List.map (fun (turn : Objects.turn) -> turn.bundle) (head_turns place));
+  match named with
+  | Ok (Writer.Named_below n) -> check int "nothing may be purged" 0 n
+  | Ok No_log | Error _ -> fail "the log or checkpoint could not be read"
+;;
+
 let test_what_is_not_written =
   in_workspace
   @@ fun place ->
@@ -404,6 +428,7 @@ let () =
             test_a_replaced_history_that_is_shorter
         ; test_case "a replaced history that is longer" `Quick
             test_a_replaced_history_that_is_longer
+        ; test_case "head shrinks below the opening" `Quick test_shrink_below_opening
         ; test_case "what is not written" `Quick test_what_is_not_written
         ] )
     ]

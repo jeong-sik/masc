@@ -1,3 +1,4 @@
+module Laws = Keeper_turn_log_laws
 module Log = Keeper_turn_log
 module Marks = Keeper_turn_log_marks
 module Store = Keeper_turn_log_store
@@ -40,10 +41,14 @@ let outcome_of_ending : ending -> Log.outcome = function
   | Rolled_over -> Rolled_over
 ;;
 
-(* Only the history decides: the head's trace and how many closed messages
-   it holds. *)
-let head_was_replaced ~(point : Log.mark) ~trace ~closed_messages =
-  (not (String.equal trace point.trace)) || closed_messages < point.closed_messages
+(* Opened observes the head without moving the unit boundary. Once a
+   reset intervenes the opening belongs to a different history. The
+   planner and the purge must use the same evidence. *)
+let opening ~trace (turn : Store.open_turn option) =
+  match turn with
+  | Some { baseline; reset_since = false; _ } ->
+    Some (String.equal baseline.trace trace, baseline.closed_messages)
+  | Some { reset_since = true; _ } | None -> None
 ;;
 
 (* Where the next unit starts once a replaced head's reset is in: the empty
@@ -61,18 +66,8 @@ let closed ~at ~covered ~(point : Log.mark) ~(now : Log.mark) ~(open_turn : Stor
   =
   let from = point.closed_messages in
   let through = now.closed_messages in
-  (* What was closed before the turn was admitted is not the turn's. After a
-     reset none of it is: the baseline counts another head.
-
-     The baseline is clamped into the range. It lies outside only when a
-     head was replaced by one that had already grown past the last mark,
-     which a count cannot see. Without the clamp such a turn could never be
-     closed, and neither could any turn after it. *)
-  let split =
-    if reset_since
-    then through
-    else Int.max from (Int.min open_turn.baseline.closed_messages through)
-  in
+  (* After any reset none of the current messages belong to this turn. *)
+  let split = Laws.split_at reset_since from open_turn.baseline.closed_messages through in
   let* unattributed = Marks.slices covered ~from ~through:split in
   let* own = Marks.slices covered ~from:split ~through in
   Ok (Log.Closed { turn = open_turn.opened; at; outcome; after = now; unattributed; own })
@@ -97,7 +92,8 @@ let plan ~at ~new_log_id ~(tail : Store.tail) ~(now : Log.mark) ~covered event =
        -> Ok [])
   | Written { point; open_turn; rows_end = (_ : int); last = (_ : Log.line) } ->
     let replaced =
-      head_was_replaced ~point ~trace:now.trace ~closed_messages:now.closed_messages
+      Laws.replacement (String.equal point.trace now.trace) point.closed_messages
+        (opening ~trace:now.trace open_turn) now.closed_messages
     in
     (* The reset goes in front of this event's own line, in the same append. *)
     let reset, point =
@@ -146,15 +142,13 @@ type named =
 let named ~(tail : Store.tail) ~trace ~closed_messages =
   match tail with
   | Nothing_written -> Ok No_log
-  | Written { point; open_turn = (_ : Store.open_turn option); rows_end = (_ : int); last = (_ : Log.line) }
-    ->
+  | Written { point; open_turn; _ } ->
     let* closed_messages = closed_messages () in
-    let next =
-      if head_was_replaced ~point ~trace ~closed_messages
-      then replaced_start ~point ~trace
-      else point
+    let count =
+      Laws.named_below (String.equal point.trace trace) point.closed_messages
+        (opening ~trace open_turn) closed_messages
     in
-    Ok (Named_below next.closed_messages)
+    Ok (Named_below count)
 ;;
 
 let drop ~at ~new_log_id ~(tail : Store.tail) ~(now : Log.mark) ~after =

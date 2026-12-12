@@ -78,13 +78,15 @@ type event =
     not the open one in the log ends without a line, and what it closed
     belongs to the next unit.
 
-    {b A replaced head.} When the head is on another trace than the last
-    line saw, or holds fewer closed messages, what was closed in between is
-    not known. The plan then starts with an [Unannounced] reset whose
+    {b A replaced head.} Compare the head with the last unit and, until
+    the next reset, with the open turn's baseline. A different trace or
+    fewer closed messages than either observation leaves a gap. The plan then starts with an [Unannounced] reset whose
     [after] is the empty mark of the head's trace. So the next unit names
     every closed message the head holds, from the first one: nothing a turn
     closed on the new head is skipped. The price is that a head that was cut
-    short, with its front kept, has that front named a second time.
+    short, with its front kept, has that front named a second time. A
+    replacement on the same trace that already reaches both counts
+    is indistinguishable from an append by these observations alone.
 
     With [now] and [covered] taken from one head the only error is
     [Starts_before_covered]: read the segment before and ask again. *)

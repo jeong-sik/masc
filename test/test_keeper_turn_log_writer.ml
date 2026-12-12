@@ -255,6 +255,12 @@ let test_named () =
     (named_text ~tail:Nothing_written (fun () -> fail "the head was read"));
   check string "the head grew past the last unit: what that unit counts" "named below 3"
     (named_text ~tail:(written ~open_turn:(open_at 40 (mark 5)) (mark 3)) (holds 9));
+  check string "a shrink visible only at the opening: protect every bundle" "named below 0"
+    (named_text ~tail:(written ~open_turn:(open_at 40 (mark 6)) (mark 3)) (holds 4));
+  check string "equality with the opening is not a shrink" "named below 3"
+    (named_text ~tail:(written ~open_turn:(open_at 40 (mark 6)) (mark 3)) (holds 6));
+  check string "a reset retired the earlier baseline" "named below 3"
+    (named_text ~tail:(written ~open_turn:(open_at ~reset_since:true 40 (mark 6)) (mark 3)) (holds 4));
   check string "another trace: none" "named below 0"
     (named_text ~trace:"b" ~tail:(written (mark 9)) (holds 2));
   check string "fewer closed messages on the same trace: none" "named below 0"
@@ -289,9 +295,8 @@ let test_ranges () =
        ~tail:(written ~open_turn:(open_at 40 (mark 5)) (mark 3))
        ~now:(mark 9)
        (finish (Recorded { opened = 40 })));
-  (* The head was replaced by one that had already grown past the last mark.
-     A count cannot see it. The turn is still closed. *)
-  check string "a baseline past the end" "closed 40 completed to a:9/chat 0 before [c+0:4] own []"
+  check string "a baseline past the end reveals a replacement"
+    "reset unannounced a:5/chat 0 -> a:0/chat 0 [] | closed 40 completed to a:9/chat 0 before [a+0:3 b+0:2 c+0:4] own []"
     (plan_text
        ~tail:(written ~open_turn:(open_at 40 (mark 12)) (mark 5))
        ~now:(mark 9)
@@ -646,11 +651,15 @@ let append ?(dropping = false) state ~now lines =
   (match state.tail, lines with
    | Nothing_written, _ | Written _, [] -> ()
    | Written _, _ :: _ when dropping -> ()
-   | Written { point; _ }, first :: _ ->
+   | Written { point; open_turn; _ }, first :: _ ->
      let replaced = state.head.generation <> state.point_generation in
      let visible =
        (not (String.equal now.Log.trace point.trace))
        || now.closed_messages < point.closed_messages
+       || (match open_turn with
+           | None | Some { reset_since = true; _ } -> false
+           | Some { baseline; reset_since = false; _ } ->
+             now.trace <> baseline.trace || now.closed_messages < baseline.closed_messages)
      in
      (match first, replaced with
       | Log.Reset { cause = Unannounced; _ }, true -> ()

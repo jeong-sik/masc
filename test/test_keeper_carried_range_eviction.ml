@@ -614,7 +614,7 @@ let window_ledger ?(demote_before = 0) ~history ~first_atom counts =
        in
        Some
          (Ledger.observe ~digest_at ledger request
-            (Ledger.usage_of_counts ~input_tokens ~cache_read_input_tokens:0))
+            (Ledger.usage_of_counts ~input_tokens ~cache_read_input_tokens:None))
            .ledger)
     None counts
 ;;

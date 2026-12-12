@@ -3846,7 +3846,8 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                        (fun (u : Agent_core.Types.api_usage) ->
                           Keeper_model_input_ledger.usage_of_counts
                             ~input_tokens:u.input_tokens
-                            ~cache_read_input_tokens:u.cache_read_input_tokens)
+                            ~cache_read_input_tokens:
+                              (Agent_core.Types.reported_cache_read_input_tokens response))
                    in
                    let observation =
                      Keeper_model_input_ledger.Table.observe

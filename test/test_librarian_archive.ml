@@ -66,7 +66,7 @@ let write place state ~at w =
   match Machine.write place state ~at ~by:Effects.Keeper ~trace:"turn" w with
   | state, Written (_ : Masc.Librarian_log.commit) -> state
   | ( (_ : Machine.t)
-    , (Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Unavailable _)
+    , (Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Recovery_required _ | Unavailable _)
     ) -> fail "the write of the fixture was not committed"
 ;;
 
@@ -597,7 +597,7 @@ let test_compact_log_preserves_promotions_across_reboot_and_archive_read () =
       Store.commit_molt store ~at:210.0 ~question ~slot:"slot-1" ~trigger plan
     with
     | Store.Committed { store; line } -> store, line
-    | Store.Committed_without_snapshot _ | Store.Stopped _ | Store.Not_a_snapshot _ ->
+    | Store.Recovery_required _ | Store.Stopped _ | Store.Not_a_snapshot _ ->
       fail "expected committed molt with promotion"
   in
   let _compacted_store, compacted_lines =

@@ -90,6 +90,7 @@ let write_text : Machine.write_answer Writer.asked -> string = function
   | Answered (Written line) -> Printf.sprintf "written as commit %d" line.seq
   | Answered Already_held -> "already held"
   | Answered Already_done -> "already done"
+  | Answered (Recovery_required _) -> "needs recovery"
   | Answered Already_absent -> "already absent"
   | Answered (Refused refusal) -> "refused: " ^ Direct.refusal_kind refusal
   | Answered (Not_a_snapshot (_ : Envelope.refusal)) -> "not a snapshot"
@@ -204,7 +205,7 @@ let test_taken_request_is_not_retryable () =
     let taken = Writer.write writer ~by:Keeper ~trace:"turn" (remember "the owner is the release team") in
     Eio.Promise.await terminated;
     (match taken with
-     | Answered (Unavailable (Store_stopped (Raised _))) -> ()
+     | Answered (Recovery_required (Append_unconfirmed (Raised _))) -> ()
      | Answered _ | Ended -> failf "an interrupted write was reported as %s" (write_text taken));
     check string "an untouched later write can be retried" ended (write writer "the probe runs"))
 ;;

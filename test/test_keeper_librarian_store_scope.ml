@@ -102,7 +102,7 @@ let keeper_remembers config claim =
          })
   with
   | Written (_ : Masc.Librarian_log.commit) -> ()
-  | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Unavailable _ ->
+  | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Recovery_required _ | Unavailable _ ->
     fail "the claim of the fixture was not written"
 ;;
 
@@ -176,7 +176,7 @@ let test_operator_retractions_go_through_the_writer () =
            (Retract { id = memory_id_of owner; reason = "moved" })
    with
    | Written (_ : Masc.Librarian_log.commit) -> ()
-   | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Unavailable _ ->
+   | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Recovery_required _ | Unavailable _ ->
      fail "the Keeper's writer did not go on after the operator's retraction");
   let again = retract (request [ memory_id_of port; never_written ]) in
   check (list string) "the same request again finds neither"
@@ -249,7 +249,7 @@ let test_operator_retracts_a_personal_fact () =
           })
    with
    | Written (_ : Masc.Librarian_log.commit) -> ()
-   | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Unavailable _ ->
+   | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Recovery_required _ | Unavailable _ ->
      fail "the personal fixture was not written");
   let personal_id =
     match held () with
@@ -261,7 +261,7 @@ let test_operator_retracts_a_personal_fact () =
        (Retract { id = personal_id; reason = "wrong" })
    with
    | Already_absent -> ()
-   | Written _ | Already_held | Already_done | Refused _ | Not_a_snapshot _ | Unavailable _ ->
+   | Written _ | Already_held | Already_done | Refused _ | Not_a_snapshot _ | Recovery_required _ | Unavailable _ ->
      fail "the Keeper's retraction reached a personal fact");
   check int "the Keeper removed nothing" 1 (List.length (held ()));
   let outcome =
@@ -579,7 +579,7 @@ let test_operator_resumes_and_adopts () =
        (Retract { id = memory_id_of owner; reason = "moved" })
    with
    | Unavailable (Store_stopped (Log_diverged _)) -> ()
-   | Written _ | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _
+   | Written _ | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Recovery_required _
    | Unavailable (Store_stopped (Memory_unreadable | Log_unreadable | Store_unwritable | Raised _))
    | Unavailable (Writers_closed | Keeper_retired) ->
      fail "a write on a snapshot the log does not name did not stop the store");

@@ -38,3 +38,7 @@ Print Assumptions Mailbox.retry_never_observes_an_answer.
 Print Assumptions Mailbox.ended_during_boot.
 Print Assumptions missing_while_open.
 Print Assumptions refused_start.
+Print Assumptions exact_journal_receipt.
+Print Assumptions recovery_retains_reason.
+Print Assumptions journaled_is_post_effect.
+Print Assumptions unconfirmed_is_ambiguous.

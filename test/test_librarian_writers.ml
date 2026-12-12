@@ -125,6 +125,8 @@ let write_text : Machine.write_answer -> string = function
   | Written line -> Printf.sprintf "written as commit %d" line.seq
   | Already_held -> "already held"
   | Already_done -> "already done"
+  | Recovery_required (Append_unconfirmed stop) -> "unconfirmed: " ^ stop_text stop
+  | Recovery_required (Snapshot_pending _) -> "committed in journal"
   | Already_absent -> "already absent"
   | Refused refusal -> "refused: " ^ Direct.refusal_kind refusal
   | Not_a_snapshot (_ : Envelope.refusal) -> "not a snapshot"
@@ -250,12 +252,14 @@ let test_closed_table_is_not_retirement () =
    first has published its candidate but has not confirmed membership.
    The other has already sent a request to that pending candidate. *)
 let test_closed_during_reservation () =
-  with_switch (fun outer ->
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10.0 @@ fun () ->
+  Eio.Switch.run (fun outer ->
     let ready, publish = Eio.Promise.create () in
     let pending, notify = Eio.Promise.create () in
     let exited, exit = Eio.Promise.create () in
     let shutdown, finish = Eio.Promise.create () in
-    let boots = ref 0 in
+    let boots = Atomic.make 0 in
     Eio.Fiber.fork ~sw:outer (fun () ->
       Eio.Switch.run (fun sw ->
         let reserved = ref (fun () -> false) in
@@ -264,22 +268,27 @@ let test_closed_during_reservation () =
             Eio.Promise.resolve notify ();
             Eio.Promise.await exited)
         in
-        let store_start _ = incr boots; Ok () in
+        let store_start _ = Atomic.incr boots; Ok () in
         let f = fixture ~sw ~before_lookup ~store_start [ "keeper-a" ] in
         reserved := (fun () -> statuses f <> []);
         Eio.Promise.resolve publish f;
         Eio.Promise.await shutdown);
       Eio.Promise.resolve exit ());
     let f = Eio.Promise.await ready in
-    let first = Eio.Fiber.fork_promise ~sw:outer (fun () -> write f "keeper-a" port) in
+    let first =
+      Eio.Fiber.fork_promise ~sw:outer (fun () ->
+        Eio.Domain_manager.run (Eio.Stdenv.domain_mgr env) (fun () ->
+          Domain.self (), write f "keeper-a" port))
+    in
     Eio.Promise.await pending;
     let queued = Eio.Fiber.fork_promise ~sw:outer (fun () -> write f "keeper-a" owner) in
     Eio.Promise.resolve finish ();
-    check string "owner cannot enqueue after shutdown" "writers closed"
-      (Eio.Promise.await_exn first);
+    let domain, answer = Eio.Promise.await_exn first in
+    check bool "the owner is on a separate domain" true (domain <> Domain.self ());
+    check string "owner cannot enqueue after shutdown" "writers closed" answer;
     check string "untouched retry also sees shutdown" "writers closed"
       (Eio.Promise.await_exn queued);
-    check int "no boot" 0 !boots;
+    check int "no boot" 0 (Atomic.get boots);
     check int "no files touched" 0 (Array.length (Sys.readdir f.memory_dir)))
 ;;
 
@@ -558,7 +567,7 @@ let test_an_event_that_raises_answers_its_caller () =
     check string "a write before" "written as commit 1" (write f "keeper-a" port);
     raising := true;
     check string "the write whose event raised"
-      "the store is stopped: raised: Failure(\"the clock raised\")" (write f "keeper-a" owner);
+      "unconfirmed: raised: Failure(\"the clock raised\")" (write f "keeper-a" owner);
     raising := false;
     check string "another Keeper's writer goes on" "written as commit 1" (write f "keeper-b" port);
     check string "a resume" "done" (act_text (Writers.resume f.writers "keeper-a"));

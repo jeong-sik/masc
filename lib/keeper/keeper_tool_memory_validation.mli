@@ -34,6 +34,8 @@ type derivation_rejection =
     confirmation stops the writer. Recovery determines whether the
     write reached the journal. *)
 type memory_unwritable =
+  | Recovery_required of Librarian_store.recovery
+  (** The writer took this call. Check its commit evidence before retrying. *)
   | Store_stopped of Librarian_store.stop
   (** The Keeper's store is stopped. An operator resumes or adopts it. *)
   | Keeper_not_registered
@@ -110,6 +112,10 @@ val memory_write_error_kind_to_string : memory_write_error_kind -> string
 
 (** Which of the reasons it was, as a token for a receipt. *)
 val memory_unwritable_to_string : memory_unwritable -> string
+
+(** Shared write and retract evidence. A confirmed pending snapshot
+    names the durable sequence and target revision. *)
+val recovery_fields : Librarian_store.recovery -> (string * Yojson.Safe.t) list
 
 val class_of_memory_write_error_kind : memory_write_error_kind -> Tool_result.tool_failure_class
 val memory_write_failure_effect : memory_write_error_kind -> Tool_result.failure_effect_disposition * string

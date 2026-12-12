@@ -741,7 +741,7 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
     | state, Machine.Written commit -> state, commit
     | ( (_ : Machine.t)
       , ( Machine.Already_held | Machine.Already_done | Machine.Already_absent | Machine.Refused _
-        | Machine.Not_a_snapshot _ | Machine.Unavailable _ ) ) ->
+        | Machine.Not_a_snapshot _ | Machine.Recovery_required _ | Machine.Unavailable _ ) ) ->
       Alcotest.fail "the write of the fixture was not committed"
   in
   let molted_claim = "Release notes list every fragment"

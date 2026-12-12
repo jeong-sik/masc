@@ -426,7 +426,7 @@ let test_promotion_only_plan_commits_without_fact_change () =
        check int "last_promotions seq matches commit line" line.seq seq;
        check string "promoted scope" "workspace" promo.scope
      | _ -> fail "expected committed promotion in Store.last_promotions")
-  | Committed_without_snapshot _ | Not_a_snapshot _ | Stopped _ ->
+  | Recovery_required _ | Not_a_snapshot _ | Stopped _ ->
     fail "promotion-only commit_molt failed"
 ;;
 

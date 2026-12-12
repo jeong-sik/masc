@@ -7,7 +7,10 @@
     librarian-call-only-proposes §8.5). The answer lists what each one did:
     [retracted], with the facts that left Memory, or [not_current].
 
-    The first retraction the writer does not take ends the request. The
+    The first retraction without a confirmed current snapshot ends the
+    request. [append_unconfirmed] requires checking the journal after
+    recovery. [snapshot_pending] names a durable commit that must not
+    be repeated. The
     answer is then [ok=false] with [code=memory_unwritable], the reason in
     [unwritable], the id it stopped at, and the retractions answered before
     it, which are committed. Sending the request again answers those as
@@ -58,8 +61,7 @@ type retractions_outcome =
   { answered : (retraction * retraction_result) list
   (** In the order of the request. *)
   ; stopped : (retraction * Keeper_tool_memory_validation.memory_unwritable) option
-  (** The retraction the writer did not take, and why. The ones after it
-      were not sent. *)
+  (** The first failure and its evidence. Later requests were not sent. *)
   }
 
 (** What {!handle_post} does with a parsed Memory request. [actor] is the

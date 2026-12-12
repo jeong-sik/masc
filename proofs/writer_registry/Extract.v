@@ -17,4 +17,5 @@ Extraction Language OCaml.
 Extraction "librarian_registry_laws.ml"
   route start detach removal
   first_answer
-  explain.
+  explain
+  recovery_stop recovered_line.

@@ -1620,6 +1620,12 @@ let keeper_memory_write_with_outcome
             (( Write_receipt_key.missing_premise_ids
              , `List (List.map (fun premise_id -> `String premise_id) missing) )
              :: named_supersedes)
+        | Some (Recovery_required evidence) ->
+          let reason = Recovery_required evidence in
+          respond ~ok:false ~error_kind:(Memory_unwritable reason)
+            ([ Write_receipt_key.unwritable, `String (memory_unwritable_to_string reason)
+             ; Write_receipt_key.memory_id, `String memory_id ]
+             @ named_supersedes @ recovery_fields evidence)
         | Some (Not_a_snapshot refusal) -> unwritable (Not_a_snapshot refusal)
         | Some (Unavailable (Store_stopped stop)) -> unwritable (Store_stopped stop)
         | Some (Unavailable Writers_closed) -> unwritable No_writer_in_process
@@ -1714,6 +1720,12 @@ let keeper_memory_retract_with_outcome
      | Some Already_absent ->
        respond ~ok:false ~error_kind:Fact_not_found [ "memory_id", `String memory_id ]
      | Some (Already_held | Already_done) -> unwritable Answer_of_another_write
+     | Some (Recovery_required evidence) ->
+       let why = Recovery_required evidence in
+       respond ~ok:false ~error_kind:(Retract_unwritable why)
+         ([ "unwritable", `String (memory_unwritable_to_string why)
+          ; "memory_id", `String memory_id ]
+          @ recovery_fields evidence)
      | Some (Refused refusal) -> unwritable (Refused_past_validation refusal)
      | Some (Not_a_snapshot refusal) -> unwritable (Not_a_snapshot refusal)
      | Some (Unavailable (Store_stopped stop)) -> unwritable (Store_stopped stop)

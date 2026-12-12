@@ -248,12 +248,14 @@ let boot ~memory_dir ~turns_dir ~keeper_id ~at =
     recover ~location ~log_path ~snapshot_path ~log_end:rows_end ~tail:last
 ;;
 
+type recovery = (stop, Log.commit) Librarian_registry_laws.recovery
+
 type committed =
   | Committed of
       { store : t
       ; line : Log.commit
       }
-  | Committed_without_snapshot of Log.commit
+  | Recovery_required of recovery
   | Stopped of stop
   | Not_a_snapshot of Envelope.refusal
 
@@ -475,7 +477,7 @@ let commit ?promotion t ~at ~cause ~effects ~reading =
          |> stamp_promotions t.location promotion
        in
        (match append t line with
-        | Error stop -> Stopped stop
+        | Error stop -> Recovery_required (Append_unconfirmed stop)
         | Ok log_end ->
           let last_promotions =
             match line.effects.promotions with
@@ -488,7 +490,7 @@ let commit ?promotion t ~at ~cause ~effects ~reading =
            | Rewritten { snapshot; bytes } ->
              (match write_snapshot t.snapshot_path bytes with
               | Ok () -> Committed { store = { store with memory = snapshot; digest = after }; line }
-              | Error () -> Committed_without_snapshot line))))
+              | Error () -> Recovery_required (Snapshot_pending line)))))
 ;;
 
 let commit_direct t ~at ~by ~trace write effects =

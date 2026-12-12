@@ -1383,7 +1383,7 @@ let commit_memory_read
   in
   match Masc.Librarian_store.commit_read store ~at:11. ~question ~slot:"fixture.librarian" plan with
   | Masc.Librarian_store.Committed _ -> ()
-  | Masc.Librarian_store.Committed_without_snapshot _
+  | Masc.Librarian_store.Recovery_required _
   | Masc.Librarian_store.Stopped _
   | Masc.Librarian_store.Not_a_snapshot _ -> failwith "commit_memory_read: the read was not committed"
 ;;

@@ -63,9 +63,9 @@ val view
 
     [Unavailable Keeper_retired] is the answer for a Keeper that is not
     registered. [Unavailable Writers_closed] reports a closed table,
-    including when it closed before a queued write ran. A writer that ended before it took the
-    write did nothing with it, so the write goes to the Keeper's next
-    writer. *)
+    including when it closed before a queued write ran. A writer that
+    ended before it took the write did nothing with it, so the write
+    goes to the Keeper's next writer. *)
 val write
   :  t
   -> string

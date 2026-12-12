@@ -135,7 +135,7 @@ let test_memory_log () =
    with
    | (_ : Machine.t), Written (_ : Masc.Librarian_log.commit) -> ()
    | ( (_ : Machine.t)
-     , (Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Unavailable _)
+     , (Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Recovery_required _ | Unavailable _)
      ) -> fail "the write of the fixture was not committed");
   check outcome "the line that starts the log and one commit" ((2, 0), None)
     (checked D.Id.Memory_log ~base_path);
@@ -191,7 +191,7 @@ let test_formation_uses_only_the_captured_generation () =
   in
   let committed = function
     | Store.Committed { store; _ } -> store
-    | Store.Committed_without_snapshot _ | Store.Stopped _ | Store.Not_a_snapshot _ ->
+    | Store.Recovery_required _ | Store.Stopped _ | Store.Not_a_snapshot _ ->
       fail "the fixture did not publish its commit"
   in
   let direct at store write =
@@ -383,7 +383,7 @@ let test_formation_uses_only_the_captured_generation () =
                |> Ids.Turn_ref.to_string) [ 1; 3 ])
            (List.map Ids.Turn_ref.to_string source.turn_refs)
        | [] | [ _ ] | _ :: _ :: _ -> fail "expected the promotion's original source proof")
-    | Store.Committed_without_snapshot _ | Store.Stopped _ | Store.Not_a_snapshot _ ->
+    | Store.Recovery_required _ | Store.Stopped _ | Store.Not_a_snapshot _ ->
       fail "the fixture promotion did not commit");
   let journal_path = log_path place in
   let complete_journal = file_bytes journal_path in
@@ -473,7 +473,7 @@ let test_the_blob_sweep_has_a_rule_for_each_file () =
       with
       | Answered (Written (_ : Masc.Librarian_log.commit)) -> ()
       | Answered
-          (Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Unavailable _)
+          (Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Recovery_required _ | Unavailable _)
       | Ended -> fail "the write of the fixture was not committed"));
   check bool "the commit log is there" true (Sys.file_exists (log_path place));
   check bool "the writer's lock is there" true

@@ -270,7 +270,7 @@ let answer_stopped event (stop : Store.stop) =
   let tell reply answer = ignore (Eio.Promise.try_resolve reply answer : bool) in
   match event with
   | Turn_closed | Pulse | Declaration_changed | Molt_wake | Ask_ended _ -> ()
-  | Write { reply; _ } -> tell reply (Machine.Unavailable (Store_stopped stop))
+  | Write { reply; _ } -> tell reply (Machine.Recovery_required (Append_unconfirmed stop))
   | Resume reply
   | Adopt { reply; _ }
   | Restart_reading { reply; _ }

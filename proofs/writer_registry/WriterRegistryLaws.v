@@ -318,7 +318,7 @@ Module Mailbox.
     to refuse a request or perform a Resume. *)
 Inductive predecessor := Ordinary | Retire.
 Inductive mode := Booting | Running | Stopped.
-Inductive result := Refused | Unchanged | Committed | Unknown.
+Inductive result := Refused | Unchanged | Committed | Journaled | Unknown.
 Inductive phase :=
 | Looking
 | Waiting (m : mode) (ahead : list predecessor)
@@ -364,6 +364,7 @@ Inductive step (registered : bool) : event -> phase -> phase -> Prop :=
 | Refuse m : step registered Respond (Taken m) (Answer Refused)
 | Same : step registered Respond (Taken Running) (Answer Unchanged)
 | Acknowledge : step registered Respond Changed (Answer Committed)
+| Snapshot_failure : step registered Respond Changed (Answer Journaled)
 | Fail m : step registered Interrupt (Taken m) (Answer Unknown)
 | After_line : step registered Interrupt Changed (Answer Unknown)
 | Observe r won :
@@ -385,7 +386,8 @@ Definition counts s n k :=
   match s with
   | Looking | Waiting _ _ => n = 0 /\ k = 0
   | Taken m => m <> Booting /\ n = 1 /\ k = 0
-  | Changed | Answer Committed | Done Committed => n = 1 /\ k = 1
+  | Changed | Answer Committed | Done Committed | Answer Journaled | Done Journaled =>
+    n = 1 /\ k = 1
   | Done Refused => n <= 1 /\ k = 0
   | Answer Refused | Answer Unchanged | Done Unchanged => n = 1 /\ k = 0
   | Answer Unknown | Done Unknown => n = 1 /\ k <= 1
@@ -607,3 +609,56 @@ Proof.
     rewrite P in T. inversion T; subst. right. eexists. reflexivity.
 Qed.
 End Pulse.
+
+(** "The store stopped" describes the next request's precondition.
+    The request that caused the stop also needs evidence about its
+    own append, to decide whether the caller can retry. *)
+Inductive recovery (Stop Line : Type) :=
+| Append_unconfirmed (reason : Stop)
+| Snapshot_pending (durable : Line).
+Arguments Append_unconfirmed {Stop Line} _.
+Arguments Snapshot_pending {Stop Line} _.
+
+Definition recovery_stop {S L} (unwritable : S) (r : recovery S L) :=
+  match r with
+  | Append_unconfirmed reason => reason
+  | Snapshot_pending _ => unwritable
+  end.
+
+Definition recovered_line {S L} (r : recovery S L) :=
+  match r with
+  | Append_unconfirmed _ => None
+  | Snapshot_pending line => Some line
+  end.
+
+Theorem exact_journal_receipt {S L} (r : recovery S L) line :
+  recovered_line r = Some line <-> r = Snapshot_pending line.
+Proof. destruct r; cbn; intuition congruence. Qed.
+
+Theorem recovery_retains_reason {S L} (r : recovery S L) failure :
+  recovered_line r = None ->
+  r = Append_unconfirmed (recovery_stop failure r).
+Proof. destruct r; cbn; intuition congruence. Qed.
+
+Definition result_of {S L} (r : recovery S L) :=
+  match recovered_line r with
+  | None => Mailbox.Unknown
+  | Some _ => Mailbox.Journaled
+  end.
+
+Theorem journaled_is_post_effect {S L} (r : recovery S L) n k line :
+  Mailbox.trace (Mailbox.Done (result_of r)) n k ->
+  recovered_line r = Some line -> k = 1 /\ n = 1.
+Proof.
+  unfold result_of. intros T E. rewrite E in T. apply Mailbox.exact_effect in T.
+  cbn in T. tauto.
+Qed.
+
+Theorem unconfirmed_is_ambiguous {S L} (r : recovery S L) :
+  recovered_line r = None ->
+  Mailbox.trace (Mailbox.Done (result_of r)) 1 0 /\
+  Mailbox.trace (Mailbox.Done (result_of r)) 1 1.
+Proof.
+  unfold result_of. intros E. rewrite E.
+  pose proof Mailbox.interrupted_after_commit as H. tauto.
+Qed.

@@ -359,7 +359,10 @@ type unavailable =
       Keeper's writer finds none. *)
 
 type write_answer =
-  | Written of Librarian_log.commit (** The line that was committed. *)
+  | Written of Librarian_log.commit (** Journal and snapshot acknowledged. *)
+  | Recovery_required of Librarian_store.recovery
+  (** This request reached the writer. Recovery distinguishes an unknown
+      append from a known commit awaiting snapshot publication. *)
   | Already_held
   | Already_done
   | Already_absent
@@ -379,11 +382,11 @@ type write_answer =
       asked.
     - [Refused_at_bottom]: a commit is followed by the next ask. Memory
       changed, so the head item with Memory is another question (§9.3).
-    - A commit that finds the snapshot or the log other than it left them
-      stops the store, and the write is [Unavailable (Store_stopped _)].
-    - A commit whose line is on disk and whose snapshot is not is answered
-      [Written]: it is committed. The store stops as [Store_unwritable] and
-      the next boot writes the snapshot from the line.
+    - A failed check before the append stops the store and answers
+      [Unavailable (Store_stopped _)]. Once an append is attempted, a
+      failure to confirm the line or to publish its snapshot answers
+      [Recovery_required]. A later boot checks the tail and recovers
+      the snapshot when possible.
     - [Stopped s]: [Unavailable (Store_stopped s)]. *)
 val write
   :  place

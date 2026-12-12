@@ -11,6 +11,7 @@
  * - 1-step Preset Keeper Role Assignment Sheet (`saveKeeperGroup -> setKeeperGroup -> savePatch`).
  */
 
+import { markViewSynced } from '../../core/observer'
 import { html } from '../../lib/html'
 import {
   useCallback,
@@ -57,6 +58,7 @@ import {
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
 import { KeeperChip } from './patchbay-keeper-progress'
 import { ShelfMoreCue } from './patchbay-shelf-cue'
+import { PendingDeliveries } from './patchbay-pending-deliveries'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-drafts'
 import { usePatchbayLiveReread } from './patchbay-live'
 import { useJackDrag } from './patchbay-jack-drag'
@@ -867,7 +869,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const draftHeldRef = useRef(false)
   const selectedPatchIdRef = useRef(selectedPatchId)
   selectedPatchIdRef.current = selectedPatchId
-  const syncFromSnapshot = useCallback((next: PatchbaySnapshot, preferredPatchId?: string | null) => {
+  const syncFromSnapshot = useCallback((next: PatchbaySnapshot) => {
     const asked = askedPatchIdRef.current
     askedPatchIdRef.current = null
     if (restoredAwaitsFirstLoadRef.current) {
@@ -905,7 +907,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setSnapshot(next)
     setLoadError(null)
     const setAside = priorBeforePreset ?? priorBeforeWalkthrough
-    if ((preferredPatchId ?? null) === null && setAside !== null && setAside.dirty && setAside.draft !== null) {
+    if (setAside !== null && setAside.dirty && setAside.draft !== null) {
       // The refresh ends the preview. The edited patch it set aside comes back as it was.
       setSelectedPatchId(setAside.patchId)
       setDraft(setAside.draft)
@@ -917,7 +919,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       return
     }
     const targetId =
-      preferredPatchId ?? priorBeforePreset?.patchId ?? priorBeforeWalkthrough?.patchId ?? selectedPatchId
+      priorBeforePreset?.patchId ?? priorBeforeWalkthrough?.patchId ?? selectedPatchId
     const matched = (targetId !== null ? next.patches.find((p) => p.id === targetId) : undefined)
       ?? next.patches[0]
       ?? null
@@ -928,30 +930,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setConfirmDelete(false)
     clearBar2Modes()
   }, [selectedPatchId, clearBar2Modes, setSnapshot])
-
-  const loadSnapshot = useCallback(async (signal: AbortSignal, preferredPatchId?: string | null) => {
-    setLoading(true)
-    const res = await transport.loadSnapshot(signal)
-    if (!mountedRef.current || signal.aborted) return
-    setLoading(false)
-    if (!res.ok) {
-      setLoadError(res.error.message)
-      return
-    }
-    syncFromSnapshot(res.value, preferredPatchId)
-  }, [syncFromSnapshot, transport])
-
-  const skipInitialFetchRef = useRef(props.initialSnapshot !== undefined)
-  useEffect(() => {
-    if (skipInitialFetchRef.current) {
-      skipInitialFetchRef.current = false
-      return undefined
-    }
-    const controller = new AbortController()
-    void loadSnapshot(controller.signal)
-    return () => controller.abort()
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional refresh trigger on token/transport change
-  }, [props.refreshToken, transport])
 
   // A change the server announces is read without a click. Unlike the
   // button, it leaves the rack as the reader has it and says nothing: a draft
@@ -978,11 +956,36 @@ export function PatchbayRack(props: PatchbayRackProps) {
     clearBar2Modes()
   }, [clearBar2Modes, setSnapshot])
 
-  usePatchbayLiveReread(transport, (res) => {
+  // Use one reader for mount, manual refresh and observer frames. Otherwise
+  // Relay can join a read after a receipt to a request sent before it.
+  const requestedRead = useRef<'refresh' | { readonly takenId: string } | null>(null)
+  const rereads = usePatchbayLiveReread(transport, (res) => {
     if (!mountedRef.current) return
-    if (res.ok) syncFromAnnouncedChange(res.value)
-    else setLoadError(res.error.message)
-  })
+    const request = requestedRead.current
+    if (request !== null) {
+      requestedRead.current = null
+      setLoading(false)
+      if (request !== 'refresh') takeFreeId(request.takenId, res.ok ? res.value : null)
+      else if (res.ok) syncFromSnapshot(res.value)
+      else setLoadError(res.error.message)
+      return
+    }
+    if (res.ok) {
+      syncFromAnnouncedChange(res.value)
+      markViewSynced()
+    } else setLoadError(res.error.message)
+  }, false)
+
+  const skipInitialFetchRef = useRef(props.initialSnapshot !== undefined)
+  useEffect(() => {
+    if (skipInitialFetchRef.current) {
+      skipInitialFetchRef.current = false
+      return
+    }
+    requestedRead.current ??= 'refresh'
+    setLoading(true)
+    rereads.restart(0)
+  }, [props.refreshToken, transport, rereads])
 
   useEffect(() => {
     // A preset preview or a walkthrough shows a sandbox. The patch it set aside stays the one kept.
@@ -2136,6 +2139,24 @@ export function PatchbayRack(props: PatchbayRackProps) {
     hiddenModulesByPatch.value = withOnlyWired(hiddenModulesByPatch.peek(), saved.id, rackScopeOf(saved.cables))
   }
 
+  function takeFreeId(takenId: string, listed: PatchbaySnapshot | null) {
+    setSaving(false)
+    const usedIds = listed !== null
+      ? [...listed.patches.map((p) => p.id), ...listed.refusedPatches.map((f) => f.idOrFile)]
+      : takenPatchIds
+    if (listed !== null) setSnapshot(listed)
+    const freeId = nextFreePatchId(takenId, usedIds)
+    setDraft((prev) => {
+      if (prev === null) return prev
+      const renamed = { ...prev, id: freeId, name: prev.name === takenId ? freeId : prev.name }
+      return { ...renamed, toml: renderPatchToml(renamed) }
+    })
+    setSelectedPatchId(freeId)
+    const notice = `${takenId} 은 이미 저장돼 있어 덮어쓰지 않았습니다. 초안 ID 를 ${freeId} 로 바꿨습니다. 저장을 다시 눌러 주세요.`
+    setOpError(notice)
+    pushShellToast(notice, 'error')
+  }
+
   /** Resolves to true when the patch on the rack was written. A preset
    *  preview does not get here: its save button is off, and 「이 프리셋 적용」
    *  writes it together with the groups it needs. */
@@ -2161,25 +2182,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
         // The id was taken after this screen last listed the patches, or by a
         // file it could not read. Nothing was written. The draft stays and
         // takes a free id, read from a fresh list.
-        const takenId = res.value.id
         setSaving(true)
-        const listed = await transport.loadSnapshot(new AbortController().signal)
-        if (!mountedRef.current) return false
-        setSaving(false)
-        const usedIds = listed.ok
-          ? [...listed.value.patches.map((p) => p.id), ...listed.value.refusedPatches.map((f) => f.idOrFile)]
-          : takenPatchIds
-        if (listed.ok) setSnapshot(listed.value)
-        const freeId = nextFreePatchId(takenId, usedIds)
-        setDraft((prev) => {
-          if (prev === null) return prev
-          const renamed = { ...prev, id: freeId, name: prev.name === takenId ? freeId : prev.name }
-          return { ...renamed, toml: renderPatchToml(renamed) }
-        })
-        setSelectedPatchId(freeId)
-        const notice = `${takenId} 은 이미 저장돼 있어 덮어쓰지 않았습니다. 초안 ID 를 ${freeId} 로 바꿨습니다. 저장을 다시 눌러 주세요.`
-        setOpError(notice)
-        pushShellToast(notice, 'error')
+        requestedRead.current = { takenId: res.value.id }
+        rereads.restart(0)
         return false
       }
       case 'saved': {
@@ -5298,6 +5303,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
             <button type="button" className="pb-icon-x" aria-label="닫기" onClick=${() => setNotice(null)}>×</button>
           `}
         </div>
+      `}
+
+      ${props.isAdmin && snapshot?.pendingDeliveries != null && snapshot.pendingDeliveries.length > 0 && html`
+        <${PendingDeliveries} rows=${snapshot.pendingDeliveries} />
       `}
 
       ${showToml && draft !== null && html`

@@ -2698,3 +2698,53 @@
     transition: none;
   }
 }
+
+/* Workspace-wide queue, independent of the patch being edited. */
+.pb-deliveries {
+  background: var(--pb-surface);
+  border: 1px solid var(--pb-hairline);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.pb-deliveries summary {
+  cursor: pointer;
+  padding: 6px 10px;
+}
+
+.pb-deliveries summary span,
+.pb-deliveries strong[data-status="RECEIVER_REFUSED"],
+.pb-deliveries strong[data-status="OUTCOME_UNKNOWN"] {
+  color: var(--pb-ink);
+  text-decoration: underline var(--pb-ochre) 2px;
+  text-underline-offset: 3px;
+}
+
+.pb-deliveries ul {
+  margin: 0;
+  padding: 0;
+  max-height: min(36vh, 320px);
+  overflow-y: auto;
+  background: var(--pb-surface-subtle);
+}
+
+.pb-deliveries li {
+  display: grid;
+  grid-template-columns: 7em minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--pb-hairline);
+  overflow-wrap: anywhere;
+  color: var(--pb-ink-soft);
+}
+
+.pb-deliveries .mono { color: var(--pb-ink); }
+.pb-delivery-ids { font-size: 11px; }
+
+@media (max-width: 540px) {
+  .pb-deliveries li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}

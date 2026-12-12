@@ -211,6 +211,7 @@ function snapshotOf(patches: readonly PatchbayPatch[], queuedWakes?: PatchbayQue
     outJacks: [],
     goalThroughput: { linkedGoalIds: [] },
     stateError: null,
+    pendingDeliveries: null,
     ...(queuedWakes === undefined ? {} : { queuedWakes }),
   }
 }

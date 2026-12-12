@@ -25,8 +25,9 @@ val run_voice_status
   -> string list
   -> Unix.process_status * string
 
-(** Only this classification may cross the renderer boundary. The diagnostic
-    paired with it can contain a provider response and stays local. *)
+(** Only this classification may cross the renderer boundary. The local
+    diagnostic reports HTTP status or transport details. It omits response
+    bodies, including those returned with a successful HTTP status. *)
 type tts_failure =
   | Http_rejected of int
   | Timed_out

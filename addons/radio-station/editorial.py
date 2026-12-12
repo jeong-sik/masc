@@ -39,10 +39,12 @@ SPOKEN = {
 }
 REQUEST = {
     Step.SCHEDULE: {"commission": "이 날짜와 시간대, 청취자에 맞춘 이번 회차의 편성 목적"},
-    Step.GRID: {"dj": "순번에 있는 DJ의 이름. 결원 시 대체 DJ 이름", "reason": "배정 또는 교체 근거"},
+    Step.GRID: {"dj": "순번에 있는 DJ의 이름. 결원 시 대체 DJ 이름과 함께 absent_dj에 원래 DJ 이름을 추가",
+                "reason": "배정 또는 결원 근거"},
     Step.TOPIC: {"topic": "이번 방송에서 서로 다른 입장으로 토론할 구체적인 질문",
                  "sources": "확인한 근거의 HTTP(S) 주소 배열. 가상 쟁점이면 빈 배열"},
-    Step.BOOK: {"guests": "서로 다른 관점의 패널 두 명의 이름 배열", "reason": "두 입장을 섭외한 이유"},
+    Step.BOOK: {"guests": "서로 다른 관점의 패널 두 명의 이름 배열. 편성표와 다르면 change_reason에 변경 사유도 추가",
+                "reason": "두 입장을 섭외한 이유"},
     Step.SCRIPT: {"questions": "쟁점, 사례, 반례, 해법 순서로 네 코너의 질문"},
     Step.OPEN: {"openings": "네 코너의 도입 멘트. 질문을 직접 읽고 두 패널을 소개",
                 "tracks": "선호 장르에서 고른 로컬 곡 ID 배열. 순서대로 순환"},
@@ -92,8 +94,9 @@ def voices(lineup, brief, draft):
     return [asdict(people[name]) for name in (host, *panel)]
 
 
-def validate(lineup, step, draft, data, library):
-    fields(data, REQUEST[step].keys())
+def validate(lineup, brief, step, draft, data, library):
+    optional = {Step.GRID: ("absent_dj",), Step.BOOK: ("change_reason",)}
+    fields(data, REQUEST[step].keys(), optional.get(step, ()))
     for key, value in data.items():
         if key == SPOKEN.get(step):
             if not isinstance(value, list) or len(value) != ROUNDS:
@@ -116,13 +119,21 @@ def validate(lineup, step, draft, data, library):
         else:
             text(value, key)
 
-    if step == Step.GRID and data["dj"] not in {p.name for p in lineup.hosts}:
-        raise Refusal("unknown_dj", "Choose a DJ in the rotation")
+    if step == Step.GRID:
+        if data["dj"] not in {p.name for p in lineup.hosts}:
+            raise Refusal("unknown_dj", "Choose a DJ in the rotation")
+        if data["dj"] == brief["dj"]:
+            if "absent_dj" in data:
+                raise InvalidInput("The scheduled DJ cannot be both confirmed and absent")
+        elif data.get("absent_dj") != brief["dj"]:
+            raise Refusal("rotation_required", "Give the absent scheduled DJ in absent_dj and explain why in reason")
     if step == Step.BOOK:
         roster = {p.name: p.perspective for p in lineup.guests}
         if (len(data["guests"]) != 2 or not set(data["guests"]) <= roster.keys()
                 or len({roster[k] for k in data["guests"]}) != 2):
             raise Refusal("invalid_panel", "Book two different panel perspectives from the roster")
+        if data["guests"] != brief["panel"] and "change_reason" not in data:
+            raise Refusal("panel_change", "Explain the change from the scheduled panel in change_reason")
     if step == Step.OPEN:
         by_id = {track["track_id"]: track for track in library}
         genres = next(p.genres for p in lineup.hosts if p.name == draft[Step.GRID]["dj"])

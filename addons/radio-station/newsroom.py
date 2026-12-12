@@ -42,7 +42,7 @@ def connect(path):
     db.execute("PRAGMA foreign_keys=ON")
     db.executescript("""
       CREATE TABLE IF NOT EXISTS editions(
-        start INTEGER PRIMARY KEY, brief TEXT NOT NULL, draft TEXT NOT NULL,
+        start INTEGER PRIMARY KEY, configuration TEXT NOT NULL, brief TEXT NOT NULL, draft TEXT NOT NULL,
         revision INTEGER NOT NULL, phase TEXT NOT NULL, note TEXT, error TEXT,
         reel TEXT, feed TEXT, taken_at REAL);
       CREATE TABLE IF NOT EXISTS history(
@@ -64,9 +64,14 @@ class Newsroom:
 
     def __init__(self, db, lineup, library):
         self.db, self.lineup, self.library = db, lineup, library
+        self.configuration = stable_id({**asdict(lineup), "zone": lineup.zone.key},
+                                       sorted(library, key=lambda track: track["track_id"]))
 
     def get(self, start):
-        self.lineup.brief(start)
+        # Historical slots remain readable if the operator changes the clock alignment.
+        if type(start) is not int:
+            raise InvalidInput("Use the exact slot start returned by station_grid")
+        self.lineup.local(start)
         row = self.db.execute("SELECT * FROM editions WHERE start=?", (start,)).fetchone()
         if row is None:
             raise Refusal("unknown_edition", "Use an edition in station_desk or station_grid")
@@ -75,7 +80,8 @@ class Newsroom:
     def pending(self, now):
         horizon = self.lineup.start(now + self.lineup.prepare_minutes * 60)
         return self.db.execute("""SELECT * FROM editions WHERE start>? AND start<=?
-                                   AND feed IS NULL ORDER BY start""", (now, horizon)).fetchall()
+                                   AND feed IS NULL AND configuration=? ORDER BY start""",
+                               (now, horizon, self.configuration)).fetchall()
 
     def record(self, start, now, actor, action, body, ticket=None):
         self.db.execute("INSERT INTO history(start,at,actor,action,ticket,body) VALUES(?,?,?,?,?,?)",
@@ -87,9 +93,11 @@ class Newsroom:
                            VALUES(?,?,?,?,?,?,?) ON CONFLICT(delivery) DO NOTHING""",
                         (key, row["start"], row["revision"], keeper, purpose, checkpoint, now))
 
-    def alert(self, row, now, purpose, checkpoint):
+    def alert(self, row, now, purpose, checkpoint, *, assigned=None):
         for role in ("scheduler", "director"):
-            self.page(row, now, self.lineup.desks[role], purpose, checkpoint)
+            keeper = self.lineup.desks[role]
+            if keeper != assigned:
+                self.page(row, now, keeper, purpose, checkpoint)
 
     def dispatch(self, row, now, *, new=False):
         start = row["start"]
@@ -103,33 +111,51 @@ class Newsroom:
                 "SELECT 1 FROM pages WHERE start=? AND revision=? AND checkpoint=?",
                 (start, row["revision"], minute)).fetchone():
             return
+        keeper = None
         if phase == Phase.WRITING:
             draft = json.loads(row["draft"])
             keeper = owner(self.lineup, current(draft), draft)
             self.page(row, now, keeper, Page.ASSIGN if new else Page.REMINDER, minute)
         if phase == Phase.FAILED:
             self.alert(row, now, Page.FAILURE, minute)
-        elif not new and minute != self.lineup.prepare_minutes:
-            self.alert(row, now, Page.ESCALATE, minute)
+        elif ((not new and minute != self.lineup.prepare_minutes)
+              or (keeper == self.lineup.desks["scheduler"] and minute == self.lineup.reminders[-1])):
+            # Booting in the final window leaves no later reminder before air time.
+            self.alert(row, now, Page.ESCALATE, minute, assigned=keeper)
+
+    def ensure_edition(self, start, now):
+        """A retained worker volume may contain drafts from a different installation revision."""
+        brief = encode(self.lineup.brief(start))
+        added = self.db.execute("""INSERT INTO editions(start,configuration,brief,draft,revision,phase)
+                                   VALUES(?,?,?,'{}',0,?) ON CONFLICT(start) DO NOTHING""",
+                                (start, self.configuration, brief, Phase.WRITING)).rowcount
+        row = self.get(start)
+        if row["feed"] is None and row["configuration"] != self.configuration:
+            previous = {key: row[key] for key in ("configuration", "revision", "note", "phase", "reel", "error")}
+            previous.update(brief=json.loads(row["brief"]), draft=json.loads(row["draft"]))
+            self.record(start, now, "clock", "replan", {"previous": previous, "configuration": self.configuration})
+            self.db.execute("""UPDATE editions SET configuration=?,brief=?,draft='{}',revision=revision+1,
+                               phase=?,note=NULL,error=NULL,reel=NULL WHERE start=?""",
+                            (self.configuration, brief, Phase.WRITING, start))
+            return self.get(start), True
+        return row, bool(added)
 
     def tick(self, now):
         """Persist the work first. A delayed tick opens only the actual lookahead window."""
         with self.db:
             for start in self.lineup.preparation(now):
-                added = self.db.execute("""INSERT INTO editions(start,brief,draft,revision,phase)
-                                           VALUES(?,?,'{}',0,?) ON CONFLICT(start) DO NOTHING""",
-                                        (start, encode(self.lineup.brief(start)), Phase.WRITING)).rowcount
-                row = self.get(start)
+                row, opened = self.ensure_edition(start, now)
                 if row["feed"] is None:
-                    self.dispatch(row, now, new=bool(added))
+                    self.dispatch(row, now, new=opened)
 
     def outbound(self, now):
         # Superseded and overtaken requests stay in the journal but are no longer actionable.
         rows = self.db.execute("""
             SELECT p.* FROM pages p JOIN editions e ON e.start=p.start AND e.revision=p.revision
-            WHERE p.event IS NULL AND (
+            WHERE p.event IS NULL AND e.configuration=? AND (
               (e.feed IS NULL AND e.start>? AND e.phase<>?) OR (p.purpose=? AND e.start+?>?))
-            ORDER BY p.start,p.created""", (now, Phase.READY, Page.SUBSTITUTE, SLOT_SECONDS, now)).fetchall()
+            ORDER BY p.start,p.created""",
+            (self.configuration, now, Phase.READY, Page.SUBSTITUTE, SLOT_SECONDS, now)).fetchall()
         return [p for p in rows if p["checkpoint"] == 0
                 or p["checkpoint"] == self.lineup.checkpoint(p["start"], now)]
 
@@ -142,18 +168,22 @@ class Newsroom:
         draft = json.loads(row["draft"])
         brief = json.loads(row["brief"])
         step = current(draft)
+        active = row["feed"] is None and row["configuration"] == self.configuration
         return {**brief, "dj": draft.get(Step.GRID, brief)["dj"],
                 "panel": draft[Step.BOOK]["guests"] if Step.BOOK in draft else brief["panel"],
                 "topic": draft.get(Step.TOPIC, {}).get("topic"), "phase": row["phase"], "step": step,
-                "waiting_for": owner(self.lineup, step, draft) if step and row["feed"] is None else None,
+                "waiting_for": owner(self.lineup, step, draft) if step and active else None,
                 "revision": row["revision"], "feed": row["feed"], "taken_at": row["taken_at"],
                 "error": row["error"]}
 
     def grid(self, timestamp):
         start = self.lineup.start(timestamp)
         end = start + SLOTS_PER_DAY * SLOT_SECONDS
+        self.lineup.local(start)
+        self.lineup.local(end)
         rows = {r["start"]: self.summary(r) for r in self.db.execute(
-            "SELECT * FROM editions WHERE start>=? AND start<? ORDER BY start", (start, end))}
+            """SELECT * FROM editions WHERE start>=? AND start<?
+               AND (feed IS NOT NULL OR configuration=?) ORDER BY start""", (start, end, self.configuration))}
         return [rows[t] if t in rows else {**self.lineup.brief(t), "phase": "scheduled"}
                 for t in range(start, end, SLOT_SECONDS)]
 
@@ -175,13 +205,21 @@ class Newsroom:
                 task["rotation"] = [asdict(person) for person in self.lineup.hosts]
             if step == Step.BOOK:
                 task["roster"] = [asdict(person) for person in self.lineup.guests]
+                previous = self.db.execute("""SELECT start,draft FROM editions WHERE start<?
+                                             AND (configuration=? OR feed=?) AND json_type(draft,'$.book')='object'
+                                             ORDER BY start DESC LIMIT 1""",
+                                           (row["start"], self.configuration, Feed.SHOW)).fetchone()
+                if previous:
+                    task["previous_booking"] = {"start": previous["start"],
+                                                "guests": json.loads(previous["draft"])[Step.BOOK]["guests"]}
             if step == Step.OPEN:
                 task["music"] = [t for t in self.library if t["genre"] in task["speakers"][0]["genres"]]
             tasks.append(task)
         result = {"assignments": tasks}
         if keeper in (self.lineup.desks["scheduler"], self.lineup.desks["director"]):
             result["control_room"] = [self.summary(r) for r in self.db.execute(
-                "SELECT * FROM editions WHERE start>=? ORDER BY start", (self.lineup.start(now),))]
+                """SELECT * FROM editions WHERE start>=? AND (feed IS NOT NULL OR configuration=?) ORDER BY start""",
+                (self.lineup.start(now), self.configuration))]
         return result
 
     def transition(self, row, draft, phase, note, now):
@@ -206,9 +244,10 @@ class Newsroom:
             step = current(draft)
             if now >= row["start"] or row["feed"] is not None:
                 raise Refusal("on_air", "The transmission decision is frozen")
-            if not step or keeper != owner(self.lineup, step, draft) or ticket != self.ticket(row, step, keeper):
+            if (row["configuration"] != self.configuration or not step
+                    or keeper != owner(self.lineup, step, draft) or ticket != self.ticket(row, step, keeper)):
                 raise Refusal("not_assigned", "Read station_desk for a current assignment")
-            validate(self.lineup, step, draft, args["content"], self.library)
+            validate(self.lineup, json.loads(row["brief"]), step, draft, args["content"], self.library)
             draft[step] = args["content"]
             self.record(row["start"], now, keeper, step, args["content"], ticket)
             phase = Phase.APPROVED if current(draft) is None else Phase.WRITING
@@ -227,7 +266,8 @@ class Newsroom:
         with self.db:
             row = self.get(args["start"])
             draft = json.loads(row["draft"])
-            if (type(args["revision"]) is not int or args["revision"] != row["revision"]
+            if (row["configuration"] != self.configuration
+                    or type(args["revision"]) is not int or args["revision"] != row["revision"]
                     or now >= row["start"] or row["feed"] is not None or step not in draft):
                 raise Refusal("cannot_recall", "Select an existing step and current pre-air revision")
             # A new casting invalidates every answer and the earlier sign-off, for example.
@@ -244,7 +284,8 @@ class Newsroom:
             raise ValueError("A render has one outcome")
         with self.db:
             row = self.get(start)
-            if (row["revision"] != revision or Phase(row["phase"]) != Phase.APPROVED
+            if (row["configuration"] != self.configuration
+                    or row["revision"] != revision or Phase(row["phase"]) != Phase.APPROVED
                     or row["feed"] is not None or now >= start):
                 self.record(start, now, "renderer", "late_render", {"revision": revision, "error": error})
                 return False
@@ -258,10 +299,7 @@ class Newsroom:
         """Freeze the choice before any listener receives audio, including after a restart."""
         start = self.lineup.start(now)
         with self.db:
-            self.db.execute("""INSERT INTO editions(start,brief,draft,revision,phase)
-                               VALUES(?,?,'{}',0,?) ON CONFLICT(start) DO NOTHING""",
-                            (start, encode(self.lineup.brief(start)), Phase.WRITING))
-            row = self.get(start)
+            row, _ = self.ensure_edition(start, now)
             if row["feed"] is not None:
                 return row
             feed = Feed.SHOW if Phase(row["phase"]) == Phase.READY else Feed.RESERVE

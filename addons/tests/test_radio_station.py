@@ -1,5 +1,6 @@
 """Full editorial handoffs, dispatch recovery, and hard two-hour boundaries."""
 
+from dataclasses import replace
 import json
 from pathlib import Path
 import sys
@@ -98,6 +99,91 @@ class TestStation(StationFixture):
             with self.assertRaises(InvalidInput):
                 Lineup.load(path)
 
+    def test_new_lineup_reissues_pending_assignments_without_losing_previous_drafts(self):
+        self.advance(Step.OPEN)
+        old_actor, task = self.task()
+        old_log = self.room.log(self.start)
+        hosts = (replace(self.lineup.hosts[0], name="fm-morning"), *self.lineup.hosts[1:])
+        self.lineup = replace(self.lineup, hosts=hosts, desks={**self.lineup.desks, "scheduler": "fm-new"})
+        self.restart()
+        actor, first = self.task()
+        self.assertEqual((actor, first["step"], first["draft"]), ("fm-new", "schedule", {}))
+        self.assertEqual(first["speakers"][0]["name"], "fm-morning")
+        self.assertEqual([p["keeper"] for p in self.outbound()], ["fm-new"])
+        with self.assertRaises(Refusal):
+            self.room.submit(old_actor, submission(task), self.now)
+        log = self.room.log(self.start)
+        self.assertEqual(log["history"][:-1], old_log["history"])
+        self.assertEqual(log["history"][-1]["body"]["previous"]["draft"], old_log["draft"])
+        self.assertEqual(log["edition"]["revision"], old_log["edition"]["revision"] + 1)
+        self.restart()
+        self.assertEqual(self.task(), (actor, first))
+        self.advance(Step.OPEN)
+        self.assertEqual(self.task()[0], "fm-morning")
+
+    def test_reconfigured_library_retires_old_signoff_but_cannot_change_a_frozen_feed(self):
+        row = self.advance()
+        self.room.rendered(self.start, row["revision"], self.now, reel="original")
+        self.library.reverse()
+        self.restart()
+        self.assertEqual(self.room.get(self.start)["reel"], "original")
+        self.library[0]["sha256"] = "1" * 64
+        self.restart()
+        self.assertIsNone(self.room.get(self.start)["reel"])
+        row = self.advance()
+        self.room.rendered(self.start, row["revision"], self.now, reel="replacement")
+        self.now = self.start + 1
+        self.assertEqual(self.room.take(self.now)["reel"], "replacement")
+        log = self.room.log(self.start)
+        self.lineup = replace(self.lineup, hosts=tuple(reversed(self.lineup.hosts)))
+        self.restart()
+        self.assertEqual(self.room.take(self.now)["reel"], "replacement")
+        self.assertEqual(self.room.log(self.start), log)
+        self.lineup = replace(self.lineup, epoch=self.lineup.epoch + 3600)
+        self.restart()
+        self.assertEqual(self.room.log(self.start), log)
+
+    def test_slot_outside_the_calendar_is_refused(self):
+        for bad in (self.start + 7200 * 10**16, self.start - 7200 * 10**16, "today", True):
+            with self.assertRaises(InvalidInput):
+                self.room.log(bad)
+            with self.assertRaises(InvalidInput):
+                self.room.grid(bad)
+        self.assertEqual(self.task()[0], "fm-calendar")
+
+    def test_scheduler_gets_only_one_notice_and_late_boot_still_notifies_director(self):
+        self.now = self.start - 60 * 60
+        self.room.tick(self.now)
+        self.assertEqual(sorted((p["keeper"], p["purpose"]) for p in self.outbound()),
+                         [("fm-calendar", "reminder"), ("fm-chief", "escalate")])
+        self.start += 24 * 3600
+        self.now = self.start - 120
+        self.restart()
+        self.room.tick(self.now)
+        self.assertEqual(sorted((p["keeper"], p["purpose"]) for p in self.outbound()),
+                         [("fm-calendar", "assign"), ("fm-chief", "escalate")])
+
+    def test_rotation_substitution_requires_the_absent_dj_and_a_reason(self):
+        self.advance(Step.GRID)
+        actor, task = self.task()
+        args = submission(task)
+        for invalid in ({"absent_dj": "fm-dawn"}, {"dj": "fm-night"},
+                        {"dj": "fm-night", "absent_dj": "fm-market"},
+                        {"dj": "fm-night", "absent_dj": "fm-dawn", "reason": ""}):
+            with self.assertRaises(InvalidInput):
+                self.room.submit(actor, {**args, "content": {**args["content"], **invalid}}, self.now)
+        args["content"] = {"dj": "fm-night", "absent_dj": "fm-dawn", "reason": "정규 진행자 휴무"}
+        self.room.submit(actor, args, self.now)
+        self.advance(Step.OPEN)
+        self.assertEqual(self.task()[0], "fm-night")
+        self.assertEqual(self.room.log(self.start)["draft"]["grid"], args["content"])
+        self.now += 7200
+        self.start += 7200
+        self.room.tick(self.now)
+        self.advance(Step.BOOK)
+        self.assertEqual(self.task()[1]["previous_booking"], {"start": self.start - 7200,
+                                                             "guests": ["fm-union", "fm-shop"]})
+
     def test_every_voice_can_only_write_its_part_and_retries_restore_receipts(self):
         actor, task = self.task()
         args = submission(task)
@@ -160,6 +246,9 @@ class TestStation(StationFixture):
         actor, task = self.task()
         changed = submission(task)
         changed["content"]["guests"] = ["fm-union", "fm-lab"]
+        with self.assertRaises(Refusal):
+            self.room.submit(actor, changed, self.now)
+        changed["content"]["change_reason"] = "둘째 패널 대신 실증 자료를 검토할 패널을 초대합니다."
         self.room.submit(actor, changed, self.now)
         self.advance(Step.REPLY_B)
         self.assertEqual(self.task()[0], "fm-lab")

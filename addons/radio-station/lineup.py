@@ -108,10 +108,18 @@ class Lineup:
         return lineup
 
     def start(self, timestamp):
-        return self.epoch + int((timestamp - self.epoch) // SLOT_SECONDS) * SLOT_SECONDS
+        if type(timestamp) not in (int, float):
+            raise InvalidInput("Use a numeric station timestamp")
+        try:
+            return self.epoch + int((timestamp - self.epoch) // SLOT_SECONDS) * SLOT_SECONDS
+        except (OverflowError, ValueError) as error:
+            raise InvalidInput("Use a finite station timestamp") from error
 
     def local(self, stamp):
-        return datetime.fromtimestamp(stamp, self.zone).isoformat()
+        try:
+            return datetime.fromtimestamp(stamp, self.zone).isoformat()
+        except (OverflowError, OSError, ValueError) as error:
+            raise InvalidInput("Station timestamp is outside the calendar") from error
 
     def brief(self, start):
         if type(start) is not int or start != self.start(start):

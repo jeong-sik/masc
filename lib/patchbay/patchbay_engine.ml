@@ -195,6 +195,7 @@ module Group_map = Map.Make (Group_key)
 
 type join_subject =
   | Referenced_subject of Patchbay_first_class.payload_ref_kind * string
+  | Output_revision of { output_id : string; revision_digest : string }
   | Named_subject of string
   | Event_occurrence of { event_id : string; subject_key : string }
 
@@ -222,7 +223,15 @@ let join_subject (env : Patchbay_signal.trigger_envelope) =
   let open Patchbay_signal in
   let reference kind = Referenced_subject (kind, env.subject_key) in
   let pointed () =
-    Option.map (fun (pointer : Patchbay_first_class.payload_ref) -> reference pointer.kind)
+    Option.map (fun (pointer : Patchbay_first_class.payload_ref) ->
+      match pointer.kind with
+      | Addon_output_ref ->
+          (* A webhook's revision includes the authenticated occurrence ID.
+             Its asynchronous answer carries this pointer independently of
+             the new result ID, including after a restart. *)
+          Output_revision { output_id = pointer.id; revision_digest = pointer.revision_digest }
+      | Task_ref | Goal_ref | Verification_ref | Board_post_ref | Fusion_run_ref
+      | Schedule_occurrence_ref -> reference pointer.kind)
       (subject_pointer env)
   in
   match env.fact with
@@ -241,6 +250,8 @@ let join_subject (env : Patchbay_signal.trigger_envelope) =
 
 let subject_label = function
   | Referenced_subject (kind, id) -> Patchbay_first_class.payload_ref_kind_to_string kind ^ ":" ^ id
+  | Output_revision {output_id; revision_digest} ->
+      Printf.sprintf "addon_output:%s@%s" output_id revision_digest
   | Named_subject name -> name
   | Event_occurrence { event_id; _ } -> "event:" ^ event_id
 
@@ -1353,7 +1364,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
   in
   let arrivals_for st ((_, _, subject) as key) =
     match subject with
-    | Referenced_subject _ | Named_subject _ -> Join_map.find_opt key st.join_arrivals
+    | Referenced_subject _ | Output_revision _ | Named_subject _ -> Join_map.find_opt key st.join_arrivals
     | Event_occurrence _ ->
         (match Join_map.find_opt key !occurrence_joins with
          | Some _ as found -> found
@@ -1368,7 +1379,7 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
     | Event_occurrence _ ->
         occurrence_joins := update !occurrence_joins;
         { st with join_arrivals = Join_map.remove key st.join_arrivals }
-    | Referenced_subject _ | Named_subject _ ->
+    | Referenced_subject _ | Output_revision _ | Named_subject _ ->
         { st with join_arrivals = update st.join_arrivals }
   in
   let fired_at = sanitize_now_unix now_unix in
@@ -3115,6 +3126,7 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
     |> List.map (fun ((patch_id, utility_id, subject), slots) ->
            let subject_key = match subject with
              | Referenced_subject (_, id) | Named_subject id -> id
+             | Output_revision {output_id; _} -> output_id
              | Event_occurrence { subject_key; _ } -> subject_key in
            `Assoc
              [

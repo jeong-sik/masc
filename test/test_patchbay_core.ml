@@ -2265,6 +2265,66 @@ slots=["submitted","tested"]
     ["reviewer"] (woke_keepers effects)
 ;;
 
+let test_two_outputs_in_flight_on_one_port () =
+  let module E = Patchbay_engine in
+  let module P = Patchbay_producer in
+  let module FC = Patchbay_first_class in
+  let patch = must_parse_patch ~id:"hook-pairs" {|[patch]
+name="Join each receipt with its answer"
+[[utilities]]
+id="pair"
+kind="join"
+slots=["input","result"]
+[[cables]]
+id="open"
+from="addon:run/webhook.out.received"
+to="utility:pair.in.slot:input"
+[[cables]]
+id="reviewed"
+from="fusion:review.out.degraded"
+to="utility:pair.in.slot:result"
+[[cables]]
+id="sent"
+from="addon:run/notify.out.action_completed:send"
+to="utility:pair.in.slot:result"
+[[cables]]
+id="read"
+from="utility:pair.out.fire"
+to="keeper:reader.in.inbox"
+wake="now"
+|} in
+  let port = "run/webhook:received" in
+  let input token = P.envelope (Addon_output_committed {
+    event_id = "receipt-" ^ token; run_id="run"; installation_id="webhook";
+    parents=None; output_id="received";
+    output_ref={FC.kind=Addon_output_ref; id=port; revision_digest=token} }) in
+  let a = input "a" and b = input "b" in
+  let reviewed = P.envelope (Fusion_finished {
+    event_id="review-a"; preset=must_id "review"; subject_key=port;
+    result=Fusion_degraded; subject_ref=E.subject_pointer a;
+    output_ref={FC.kind=Fusion_run_ref;id="review-a";revision_digest="reviewed-a"};
+    causes=E.roots_of_event a }) in
+  let sent = P.envelope (Addon_action_completed {
+    event_id="send-b"; run_id="run";installation_id="notify";action_id="send";
+    subject_key=port; subject_ref=E.subject_pointer b;parents=E.roots_of_event b;
+    output_ref={FC.kind=Addon_output_ref;id="run/notify:act:send";revision_digest="sent-b"} }) in
+  let step state (event,expected) =
+    let state, effects = E.step_trigger ~patches:[patch] ~rosters:[]
+        ~eval_gate:(fun _ -> true) ~owner_of_subject:(fun ~subject_key:_ -> None)
+        state event in
+    let delivered = List.filter_map (function
+      | E.Wake_keeper wake ->
+          Some (List.map (fun (p:FC.payload_ref) -> p.revision_digest) wake.envelope.refs)
+      | _ -> None) effects in
+    Alcotest.(check (list (list string))) "each answer meets its original receipt" expected delivered;
+    match E.state_of_yojson (E.state_to_yojson state) with
+    | Ok reopened -> reopened | Error detail -> Alcotest.fail detail in
+  let verify order =
+    let state = List.fold_left step E.empty_state order in
+    Alcotest.(check int) "neither reply is stranded" 0 (List.length (E.active_joins state)) in
+  verify [a,[];b,[];reviewed,[["a";"reviewed-a"]];sent,[["b";"sent-b"]]];
+  verify [reviewed,[];sent,[];b,[["b";"sent-b"]];a,[["a";"reviewed-a"]]]
+
 let test_join_slot_receives_each_occurrence_once () =
   let cable id source target =
     Printf.sprintf "[[cables]]\nid=%S\nfrom=%S\nto=%S\n" id source target in
@@ -5518,6 +5578,8 @@ let () =
             `Quick test_engine_carry_repeat_is_quiet;
           Alcotest.test_case "a Join correlates committed business identities across producers"
             `Quick test_join_business_identity;
+          Alcotest.test_case "simultaneous webhooks join only their own answer across restart"
+            `Quick test_two_outputs_in_flight_on_one_port;
           Alcotest.test_case "Fusion terminal custody waits for instance ACKs and joins its business subject" `Quick
             test_fusion_terminal_custody_and_join;
           Alcotest.test_case "an add-on act's completion joins the Task it answered"

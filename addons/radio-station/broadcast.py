@@ -141,4 +141,5 @@ class Station:
                 "outstanding_signals": len(self.room.outbound(now))}
 
     def log(self, start):
-        return {**self.room.log(start), "coverage": self.air.coverage(start, self.clock())}
+        now = self.clock()
+        return {**self.room.log(start, now=now), "coverage": self.air.coverage(start, now)}

@@ -147,7 +147,7 @@ class Transmitter:
                 "full_show_emitted": primary == SLOT_SECONDS, "spans": spans}
 
     def grid(self, stamp, now):
-        editions = self.room.grid(stamp)
+        editions = self.room.grid(stamp, now=now)
         for edition in editions:
             coverage = self.coverage(edition["start"], now)
             edition["emitted_seconds"] = coverage["emitted_seconds"]

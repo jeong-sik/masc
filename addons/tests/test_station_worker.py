@@ -38,6 +38,59 @@ def form(task):
 
 
 class TestDesk(StationFixture):
+    def test_unobserved_date_has_no_invented_programme_or_outage(self):
+        station = Station(self.room, None, None, None, None, clock=lambda: self.now)
+        station.air = Transmitter(self.room, None, None)
+        worker = Worker(station, 32768)
+        day = self.start - 2 * 86400
+        changes = self.room.db.total_changes
+        grid = worker.dispatch("fm-chief", "station_grid", {"at": day})["editions"]
+        for slot in grid:
+            log = worker.dispatch("fm-chief", "station_log", {"start": slot["start"]})
+            self.assertEqual(log["edition"]["phase"], "unobserved")
+            self.assertNotIn("programme", slot)
+            self.assertNotIn("dj", log["edition"])
+            self.assertEqual(log["coverage"]["outages"], [])
+            self.assertEqual(log["coverage"]["unobserved_seconds"], 7200)
+        self.assertEqual(self.room.db.total_changes, changes)
+
+    def test_only_closed_aligned_slots_allow_a_log_without_an_edition(self):
+        station = Station(self.room, None, None, None, None, clock=lambda: self.now)
+        station.air = Transmitter(self.room, None, None)
+        worker = Worker(station, 32768)
+        past = self.now - 7200
+        future = self.start + 86400
+        self.assertEqual(worker.dispatch(None, "station_grid", {"at": future})["editions"][0]["phase"], "scheduled")
+        for start in (self.now, future, past - 1, True, str(past), -10**30):
+            with self.subTest(start=start), self.assertRaises(InvalidInput):
+                worker.dispatch(None, "station_log", {"start": start})
+        with self.assertRaises(InvalidInput):
+            worker.dispatch(None, "station_log", {"start": past, "cursor": {"history": 0, "pages": 0}})
+
+    def test_skipped_draft_keeps_history_but_stops_waiting_at_airtime(self):
+        actor, task = self.task()
+        self.room.submit(actor, submission(task), self.now)
+        before = self.room.log(self.start)
+        self.assertEqual(before["edition"]["waiting_for"], "fm-grid")
+        self.now = self.start
+        self.assertIsNone(self.room.submit(actor, submission(task), self.now)["edition"]["waiting_for"])
+        self.now += 7200
+        for name in (self.lineup.name, "새 방송국"):
+            self.lineup = replace(self.lineup, name=name)
+            self.restart()
+            station = Station(self.room, None, None, None, None, clock=lambda: self.now)
+            station.air = Transmitter(self.room, None, None)
+            worker = Worker(station, 32768)
+            changes = self.room.db.total_changes
+            grid = worker.dispatch(None, "station_grid", {"at": self.start})["editions"]
+            self.assertEqual(grid[0]["step"], "grid")
+            self.assertIsNone(grid[0]["waiting_for"])
+            log = worker.dispatch(None, "station_log", {"start": self.start})
+            self.assertEqual(log["edition"], {**before["edition"], "waiting_for": None})
+            for key in ("draft", "history", "pages"):
+                self.assertEqual(log[key], before[key])
+            self.assertEqual(self.room.db.total_changes, changes)
+
     def test_emergency_status_and_role_forms(self):
         dial = SimpleNamespace(now={"edition": None, "next": None, "source": "memory"})
         station = Station(self.room, None, dial, None, None, clock=lambda: self.now)

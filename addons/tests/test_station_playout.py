@@ -18,6 +18,7 @@ from editorial import script
 from inputs import Refusal
 from newsroom import Newsroom
 from reel import AudioError, Clip, FRAME_BYTES, RATE, ROUND_FRAMES, Reel
+from station_worker import Worker
 from studio import Studio
 from transmitter import Transmitter
 
@@ -106,6 +107,29 @@ class TestOutput(StationFixture):
         self.assertEqual(resumed.coverage(self.start + 7200, self.now)["outages"],
                          [{"first": self.start + 7200, "until": self.start + 14400}])
         self.assertFalse(resumed.coverage(self.start, self.now)["full_show_emitted"])
+
+    def test_restart_across_an_unopened_slot_has_a_read_only_log(self):
+        missed = self.start + 7200
+        self.transmitter.emit(self.start, lambda _: None)
+        self.now = missed + 7200
+        self.restart()
+        self.transmitter = Transmitter(self.room, self.studio, self.studio.warm())
+        self.transmitter.emit(self.now, lambda _: None)
+        station = self.station()
+        worker = Worker(station, 32768)
+        self.assertIsNone(self.room.lookup(missed))
+        changes = self.room.db.total_changes
+        grid = worker.dispatch(None, "station_grid", {"at": missed})["editions"]
+        self.assertEqual(grid[0]["phase"], "unobserved")
+        self.assertEqual(grid[0]["unobserved_seconds"], 7200)
+        log = worker.dispatch(None, "station_log", {"start": missed})
+        self.assertEqual(log, station.log(missed))
+        self.assertEqual(log["edition"]["phase"], "unobserved")
+        self.assertIsNone(log["edition"]["feed"])
+        self.assertEqual((log["draft"], log["history"], log["pages"]), ({}, [], []))
+        self.assertEqual(log["coverage"]["outages"], [{"first": missed, "until": self.now}])
+        self.assertEqual(log["coverage"]["spans"], [])
+        self.assertEqual(self.room.db.total_changes, changes)
 
     def test_recovery_pages_only_current_management_for_an_old_missing_reel(self):
         heard = []

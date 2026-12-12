@@ -27,6 +27,7 @@ import {
 import { copyToClipboard } from '../common/copyable-code'
 import {
   MediaLightbox,
+  type GalleryNavigation,
   type ImageHotspot,
   type MediaLightboxContent,
 } from '../common/media-lightbox'
@@ -37,6 +38,7 @@ const DEFAULT_THUMBNAIL_MAX_PX = 640
 
 export interface WorkspaceChatImageProps {
   readonly path: string
+  readonly gallery?: GalleryNavigation & { readonly open: boolean }
   readonly caption?: string
   readonly workspaceEpoch: number
   readonly attachment?: AttachmentRef
@@ -55,6 +57,7 @@ interface LoadedImageState {
 
 export function WorkspaceChatImage({
   path,
+  gallery,
   caption,
   workspaceEpoch,
   attachment,
@@ -92,7 +95,12 @@ export function WorkspaceChatImage({
     | { readonly kind: 'ready'; readonly path: string; readonly epoch: number; readonly src: string }
     | { readonly kind: 'error' }
   >({ kind: 'idle' })
-  const [zoomed, setZoomed] = useState(false)
+  const [localZoom, setLocalZoom] = useState(false)
+  const zoomed = gallery ? gallery.open : localZoom
+  const setZoomed = (open: boolean) => {
+    if (gallery) gallery.select(open ? gallery.index : -1)
+    else setLocalZoom(open)
+  }
   const [naturalDims, setNaturalDims] = useState<{ readonly width: number; readonly height: number } | null>(null)
   const [downloading, setDownloading] = useState(false)
   const [downloadError, setDownloadError] = useState<string | null>(null)
@@ -133,7 +141,7 @@ export function WorkspaceChatImage({
   }, [currentWorkspace])
 
   useEffect(() => {
-    if (!visible || !currentWorkspace || sessionEpoch.peek() !== epoch || !isWorkspaceMediaPath(path)) return
+    if ((!visible && !zoomed) || !currentWorkspace || sessionEpoch.peek() !== epoch || !isWorkspaceMediaPath(path)) return
     // Reuse an already-held lease for the exact same thumbPath + epoch when not retrying.
     if (
       attempt === 0
@@ -163,11 +171,15 @@ export function WorkspaceChatImage({
       setLoaded({ path, epoch, src: res.value.url, contentType: res.value.mime })
     })
     return () => controller.abort()
-  }, [attempt, currentWorkspace, epoch, path, releaseThumbLease, thumbPath, visible])
+  }, [attempt, currentWorkspace, epoch, path, releaseThumbLease, thumbPath, visible, zoomed])
 
   // Upgrade lightbox image to full resolution via shared LRU cache when a downscaled thumbnail was loaded.
   useEffect(() => {
-    if (!zoomed || !currentWorkspace || effectiveThumbPx === null) return
+    if (!zoomed || !currentWorkspace || effectiveThumbPx === null) {
+      releaseFullLease()
+      setFullState(prev => prev.kind === 'idle' ? prev : { kind: 'idle' })
+      return
+    }
     if (fullLeaseRef.current && fullLeaseRef.current.path === path && fullLeaseRef.current.epoch === epoch) {
       return
     }
@@ -241,9 +253,10 @@ export function WorkspaceChatImage({
     }
   }
 
-  const lightboxContent: MediaLightboxContent | null = lightboxSrc
-    ? { kind: 'image', src: lightboxSrc, alt: displayName, hotspots }
-    : null
+  const lightboxContent: MediaLightboxContent = lightboxSrc
+    ? { kind: 'image', imageKey: `${epoch}:${path}`, src: lightboxSrc, alt: displayName, hotspots }
+    : current?.src === null && (effectiveThumbPx === null || fullState.kind === 'error')
+      ? { kind: 'error' } : { kind: 'loading' }
 
   return html`
     <figure className=${`img-out${compact ? ' img-out--compact' : ''}`} ref=${ref} data-attachment-id=${attachmentId}>
@@ -277,7 +290,7 @@ export function WorkspaceChatImage({
               }
             }}
             onError=${() => {
-              setZoomed(false)
+              if (zoomed && !gallery) setZoomed(false)
               releaseThumbLease()
               invalidateWorkspaceMediaObjectUrl(thumbPath, epoch)
               setLoaded({ path, epoch, src: null, contentType: null })
@@ -303,8 +316,9 @@ export function WorkspaceChatImage({
           ${metaParts.length > 0 && html`<span className="mono att-meta-inline">${metaParts.join(' · ')}</span>`}
         </figcaption>
       `}
-      ${zoomed && lightboxContent && html`
+      ${zoomed && html`
         <${MediaLightbox}
+          gallery=${gallery}
           title=${displayName}
           subtitle=${metaParts.join(' · ') || undefined}
           content=${lightboxContent}

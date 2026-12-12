@@ -10,10 +10,13 @@
  * - Download, Copy ID/URL, and metadata footer (`lightbox-meta-*`)
  */
 
+import { ChevronLeft, ChevronRight, RotateCcw, RotateCw } from 'lucide-react'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { html } from '../../lib/html'
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -39,6 +42,8 @@ export type MediaLightboxContent =
   | { readonly kind: 'error'; readonly message?: string }
   | {
       readonly kind: 'image'
+      /** A thumbnail and its high-resolution replacement share this key. */
+      readonly imageKey?: string
       readonly src: string
       readonly alt: string
       readonly hotspots?: readonly ImageHotspot[]
@@ -72,7 +77,37 @@ function clampPercent(value: number): number {
   return Math.min(100, Math.max(0, value))
 }
 
+export interface GalleryNavigation {
+  readonly index: number
+  readonly count: number
+  readonly select: (index: number) => void
+}
+
+function pinPosition({ xPercent, yPercent }: ImageHotspot, angle: number) {
+  let x = clampPercent(xPercent)
+  let y = clampPercent(yPercent)
+  for (let i = 0; i < angle; i += 90) [x, y] = [100 - y, x]
+  return { left: `${x}%`, top: `${y}%` }
+}
+
+function stageStyle(size: { width: number; height: number } | null, angle: number, zoom: LightboxZoomMode) {
+  if (!size) return undefined
+  const swapped = angle === 90 || angle === 270
+  const width = swapped ? size.height : size.width
+  const height = swapped ? size.width : size.height
+  return {
+    aspectRatio: `${width} / ${height}`,
+    width: zoom.kind === 'fit'
+      ? `min(100%, ${width}px, ${100 * width / height}cqh)`
+      : `${Math.max(1, Math.round(width * zoom.value / 100))}px`,
+    '--art-width': swapped ? `${100 * height / width}%` : '100%',
+    '--art-height': swapped ? `${100 * width / height}%` : '100%',
+    '--art-angle': `${angle}deg`,
+  }
+}
+
 export interface MediaLightboxProps {
+  readonly gallery?: GalleryNavigation
   readonly title: string
   readonly subtitle?: string
   readonly content: MediaLightboxContent
@@ -88,6 +123,7 @@ function LightboxBody({
   title,
   subtitle,
   labelledBy,
+  gallery,
   content,
   actions,
   footer,
@@ -95,20 +131,38 @@ function LightboxBody({
   onClose,
 }: MediaLightboxProps & { readonly labelledBy: string }) {
   const [zoom, setZoom] = useState<LightboxZoomMode>({ kind: 'fit' })
+  const [angle, setAngle] = useState(0)
+  const [failed, setFailed] = useState(false)
   const [activeHotspotId, setActiveHotspotId] = useState<string | null>(null)
   const [naturalSize, setNaturalSize] = useState<{ readonly width: number; readonly height: number } | null>(null)
   const isImage = content.kind === 'image'
+  const imageKey = isImage ? content.imageKey ?? content.src : undefined
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setZoom({ kind: 'fit' })
+    setAngle(0)
     setActiveHotspotId(null)
+  }, [gallery?.index, imageKey])
+
+  useLayoutEffect(() => {
+    setFailed(false)
     setNaturalSize(null)
-  }, [content.kind, content.kind === 'image' ? content.src : content.kind === 'video' ? content.src : ''])
+  }, [gallery?.index, isImage ? content.src : undefined])
 
   useEffect(() => {
-    if (!isImage) return undefined
+    if (!isImage && !gallery) return undefined
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+      if (isImeComposing(event) || isEditableTarget(event.target)) return
+      const panel = document.getElementById(labelledBy)?.closest('.media-lightbox-panel')
+      if (!panel || (event.target instanceof Element && !panel.contains(event.target))) return
+      if (gallery && gallery.count > 1 && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+        event.preventDefault()
+        const next = gallery.index + (event.key === 'ArrowLeft' ? -1 : 1)
+        if (next >= 0 && next < gallery.count) gallery.select(next)
+        return
+      }
+      if (!isImage) return
       if (event.key === '+' || event.key === '=') {
         event.preventDefault()
         setZoom((cur) => stepLightboxZoom(cur, 'in'))
@@ -118,11 +172,15 @@ function LightboxBody({
       } else if (event.key === '0') {
         event.preventDefault()
         setZoom({ kind: 'fit' })
+        setAngle(0)
+      } else if (event.key === 'r' || event.key === 'R') {
+        event.preventDefault()
+        setAngle(a => (a + (event.shiftKey ? 270 : 90)) % 360)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isImage])
+  }, [isImage, gallery, labelledBy])
 
   const isActual = zoom.kind === 'percent' && zoom.value === 100
   const zoomLabel = zoom.kind === 'fit' ? '맞춤' : `${zoom.value}%`
@@ -142,7 +200,22 @@ function LightboxBody({
           ${subtitle && html`<span className="media-lightbox-subtitle mono">${subtitle}</span>`}
         </div>
         <div className="media-lightbox-actions">
-          ${isImage && html`
+          ${gallery && gallery.count > 1 && html`
+            <div className="media-lightbox-zoom" role="group" aria-label="갤러리">
+              <button type="button" className="btn-ghost btn-compact" aria-label="이전 이미지"
+                aria-disabled=${gallery.index === 0}
+                onClick=${() => { if (gallery.index > 0) gallery.select(gallery.index - 1) }}>
+                <${ChevronLeft} size=${16} aria-hidden="true" />
+              </button>
+              <span className="tnum" role="status">${gallery.index + 1} / ${gallery.count}</span>
+              <button type="button" className="btn-ghost btn-compact" aria-label="다음 이미지"
+                aria-disabled=${gallery.index + 1 === gallery.count}
+                onClick=${() => { if (gallery.index + 1 < gallery.count) gallery.select(gallery.index + 1) }}>
+                <${ChevronRight} size=${16} aria-hidden="true" />
+              </button>
+            </div>
+          `}
+          ${isImage && !failed && html`
             <div className="media-lightbox-zoom" role="group" aria-label="확대/축소">
               <button
                 type="button"
@@ -175,6 +248,19 @@ function LightboxBody({
               </button>
             </div>
           `}
+          ${isImage && !failed && html`
+            <div className="media-lightbox-zoom" role="group" aria-label="이미지 회전">
+              <button type="button" className="btn-ghost btn-compact" aria-label="왼쪽으로 90도 회전"
+                title="왼쪽 회전 (Shift+R)" onClick=${() => setAngle(a => (a + 270) % 360)}>
+                <${RotateCcw} size=${16} aria-hidden="true" />
+              </button>
+              <span role="status" className="mono">${angle}°</span>
+              <button type="button" className="btn-ghost btn-compact" aria-label="오른쪽으로 90도 회전"
+                title="오른쪽 회전 (R)" onClick=${() => setAngle(a => (a + 90) % 360)}>
+                <${RotateCw} size=${16} aria-hidden="true" />
+              </button>
+            </div>
+          `}
           ${actions}
           <button
             type="button"
@@ -187,22 +273,22 @@ function LightboxBody({
         </div>
       </div>
 
-      <div className="media-lightbox-body chat-preview-modal-body">
+      <div className="media-lightbox-body chat-preview-modal-body" data-image=${isImage || undefined}>
+        ${failed && html`<p role="alert">이미지를 표시할 수 없습니다.</p>`}
         ${content.kind === 'image'
           ? html`
               <div
                 className=${zoom.kind === 'fit' ? 'media-lightbox-stage is-fit' : 'media-lightbox-stage is-zoomed'}
                 data-testid="lightbox-stage"
-                style=${zoom.kind === 'percent'
-                  ? {
-                      width: naturalSize
-                        ? `${Math.max(1, Math.round((naturalSize.width * zoom.value) / 100))}px`
-                        : `${zoom.value}%`,
-                    }
-                  : undefined}
+                style=${stageStyle(naturalSize, angle, zoom)}
+                data-sized=${Boolean(naturalSize)}
+                hidden=${failed}
               >
+                <div className="media-lightbox-art">
                 <img
+                  key=${gallery?.index}
                   src=${content.src}
+                  onError=${() => setFailed(true)}
                   alt=${content.alt}
                   decoding="async"
                   className=${zoom.kind === 'fit' ? 'media-lightbox-img is-fit' : 'media-lightbox-img is-zoomed'}
@@ -213,6 +299,7 @@ function LightboxBody({
                     }
                   }}
                 />
+                </div>
                 ${hotspots.map((spot, idx) => {
                   const selected = spot.id === activeHotspotId
                   return html`
@@ -220,7 +307,7 @@ function LightboxBody({
                       key=${spot.id}
                       type="button"
                       className=${selected ? 'media-hotspot-pin is-active' : 'media-hotspot-pin'}
-                      style=${{ left: `${clampPercent(spot.xPercent)}%`, top: `${clampPercent(spot.yPercent)}%` }}
+                      style=${pinPosition(spot, angle)}
                       aria-label=${spot.label}
                       aria-pressed=${selected ? 'true' : 'false'}
                       data-testid=${`lightbox-hotspot-${spot.id}`}
@@ -328,6 +415,7 @@ export function MediaLightbox(props: MediaLightboxProps) {
           title=${props.title}
           subtitle=${props.subtitle}
           labelledBy=${titleIdRef.current ?? 'masc-media-lightbox-title'}
+          gallery=${props.gallery}
           content=${props.content}
           actions=${props.actions}
           footer=${props.footer}
@@ -336,7 +424,7 @@ export function MediaLightbox(props: MediaLightboxProps) {
         />
       `,
     )
-  }, [props.actions, props.content, props.errorBanner, props.footer, props.subtitle, props.title, stableOnClose])
+  }, [props.actions, props.gallery, props.content, props.errorBanner, props.footer, props.subtitle, props.title, stableOnClose])
 
   return null
 }

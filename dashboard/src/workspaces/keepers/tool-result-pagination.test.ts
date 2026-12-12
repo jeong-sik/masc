@@ -480,6 +480,51 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
     }
   })
 
+  it.each(['admin', 'worker'] as const)('gates a historical screenshot gallery on authorized, complete output (%s)', async role => {
+    authSession.value = makeSignedInSession({ role })
+    const calls: string[] = []
+    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII='
+    const content = JSON.stringify({ content: ['Page', 'Detail'].map(name =>
+      ({ name, type: 'image', mimeType: 'image/png', data })) })
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) return jsonResponse({
+        messages: [{ id: 'shot', role: 'assistant', ts: 1, content: 'Captured', blocks: [
+          { t: 'trace', trace: [{ kind: 'tool', name: 'playwright_browser_take_screenshot',
+            execution_id: 'snap', status: 'ok', result: 'Preview' }] },
+        ] }],
+        has_more: false, next_cursor: null,
+      })
+      if (url.includes('/chat/operations')) return jsonResponse({ operations: [] })
+      if (url.includes('/tool-result')) {
+        calls.push(url)
+        return jsonResponse({
+          keeper: 'code-reviewer-sister', execution_id: 'snap', state: 'page', source_id: 'b'.repeat(64),
+          recorded_bytes: content.length, is_error: false, page: { ok: true, offset: 0,
+            next_offset: content.length, total_bytes: content.length, eof: true, content, encoding: 'utf-8' },
+        })
+      }
+      return jsonResponse({})
+    })
+    const view = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const card = await view.findByTestId('chat-tool-card') as HTMLDetailsElement
+    expect(calls).toHaveLength(0)
+    card.open = true
+    fireEvent(card, new Event('toggle'))
+    if (role === 'admin') {
+      fireEvent.click(await view.findByRole('button', { name: 'Detail 크게 보기' }))
+      await view.findByRole('dialog')
+      expect(view.getByText('2 / 2')).toBeTruthy()
+      fireEvent.keyDown(window, { key: 'ArrowLeft' })
+      await view.findByText('1 / 2')
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(calls).toHaveLength(1)
+    } else {
+      expect(calls).toHaveLength(0)
+      expect(card.querySelector('.connector-gallery')).toBeNull()
+    }
+  })
+
   it('does not brand a JSON example in an assistant message as an authenticated service result', async () => {
     const example = { tool: 'atlassian_getConfluencePage', status: 'completed', result: {
       id: '12', title: 'Example', url: 'https://demo.atlassian.net/wiki/p/12',

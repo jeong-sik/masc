@@ -3685,9 +3685,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
         </summary>
         <div className="kp-block-content">
           ${cards && isExpanded
-            ? html`<${ConnectorOutput} result=${cards} inChat=${true}>${original}<//>`
+            ? html`<${ConnectorOutput} result=${cards} inChat=${true} attachments=${tb.attachments}>${original}<//>`
             : original}
-          ${tb.attachments && tb.attachments.length > 0 && html`
+          ${!(cards?.kind === 'attachments' && isExpanded) && tb.attachments && tb.attachments.length > 0 && html`
             <${AttachmentGallery}
               attachments=${tb.attachments}
               workspaceEpoch=${currentSessionEpoch()}

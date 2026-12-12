@@ -88,6 +88,67 @@ describe('MediaLightbox', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
+  it('turns the stage and pin together, paginates by keyboard, and resets without changing the image', async () => {
+    const select = vi.fn()
+    const view = render(html`
+      <${MediaLightbox} title="Diagram" onClose=${vi.fn()} gallery=${{ index: 0, count: 2, select }}
+        content=${{ kind: 'image', src: 'blob:diagram', alt: 'First', hotspots: [
+          { id: 'one', xPercent: 10, yPercent: 25, label: 'Room' },
+        ] }} />
+    `)
+    await lightboxDrawn()
+    const image = view.getByRole('img', { name: 'First' })
+    Object.defineProperty(image, 'naturalWidth', { value: 400 })
+    Object.defineProperty(image, 'naturalHeight', { value: 200 })
+    fireEvent.load(image)
+    fireEvent.click(view.getByRole('button', { name: '확대' }))
+    fireEvent.click(view.getByRole('button', { name: '오른쪽으로 90도 회전' }))
+    expect(view.getByTestId('lightbox-stage').style.width).toBe('300px')
+    expect(view.getByRole('button', { name: 'Room' }).style.left).toBe('75%')
+    expect(view.getByRole('button', { name: 'Room' }).style.top).toBe('10%')
+    fireEvent.keyDown(window, { key: 'R', shiftKey: true })
+    expect(view.getByTestId('lightbox-stage').style.width).toBe('600px')
+    fireEvent.keyDown(window, { key: 'r' })
+    fireEvent.keyDown(window, { key: '0' })
+    expect(view.getByRole('button', { name: 'Room' }).style.left).toBe('10%')
+    expect(image.getAttribute('src')).toBe('blob:diagram')
+    const previous = view.getByRole('button', { name: '이전 이미지' })
+    previous.focus()
+    fireEvent.click(previous)
+    expect(previous).toBe(document.activeElement)
+    fireEvent.keyDown(previous, { key: 'ArrowLeft' })
+    expect(select).not.toHaveBeenCalled()
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    expect(select).toHaveBeenCalledWith(1)
+  })
+
+  it('preserves interaction through a full-size upgrade and leaves shortcuts to other dialogs and IME', async () => {
+    const select = vi.fn()
+    const show = (src: string, imageKey: string) => html`
+      <input aria-label="검색" />
+      <${MediaLightbox} title="Map" onClose=${vi.fn()} gallery=${{ index: 0, count: 2, select }}
+        content=${{ kind: 'image', src, alt: 'Map', imageKey }} />
+    `
+    const view = render(show('blob:thumb', 'file'))
+    await lightboxDrawn()
+    const input = view.getByRole('textbox')
+    expect(fireEvent.keyDown(input, { key: 'r' })).toBe(true)
+    fireEvent.keyDown(input, { key: 'ArrowRight' })
+    fireEvent.keyDown(window, { key: 'ArrowRight', isComposing: true })
+    expect(select).not.toHaveBeenCalled()
+    const button = view.getByRole('button', { name: '확대' })
+    fireEvent.keyDown(button, { key: 'r' })
+    fireEvent.click(button)
+    view.rerender(show('blob:full', 'file'))
+    await lightboxDrawn()
+    expect(view.getByText('90°')).toBeTruthy()
+    expect(view.getByText('150%')).toBeTruthy()
+    view.rerender(show('blob:other', 'file2'))
+    await lightboxDrawn()
+    expect(view.getByText('0°')).toBeTruthy()
+    expect(view.getByText('맞춤')).toBeTruthy()
+  })
+
   it('renders loading, error, and video content modes cleanly', async () => {
     const onClose = vi.fn()
     const loadingView = render(html`

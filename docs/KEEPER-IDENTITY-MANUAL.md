@@ -136,6 +136,32 @@ Open a tool in chat history to load its recorded result. For paginated results,
 load the final page to see the cards. Failed or unrecognized results keep the
 original viewer. Viewing a result never runs the remote tool again.
 
+### Exploring returned results
+
+| Result | In the Dashboard |
+| --- | --- |
+| Jira, GitHub and Asana work, Slack messages, Gmail or Resend mail, Notion pages | Sort multiple items in **표** (table). When a grouping field such as status, assignee or channel is available, choose **차트** (chart). Select a bar to inspect that group in the table. **필터 해제** clears the filter. |
+| Google Sheets ranges and Supabase SQL rows | For Sheets, select **첫 행을 열 이름으로** if row one contains headers. Choose category and numeric columns, then a bar or line chart. Page across wide ranges. |
+| Datadog metrics and logs, Amplitude series | Choose a series and switch between table, bars and lines. Missing observations leave gaps in the line. Log rows include the message and level. |
+| Railway deployments, Cloudflare Workers, Sentry issues, GitHub Actions | Compare returned statuses, environments or error counts. |
+| Google Docs, Slides, Drive, Dropbox, Figma | Page through extracted text, browse file lists or inspect frame dimensions and solid fills. |
+| Images and Keeper attachments | Open a thumbnail. Use the arrow keys to navigate, `+` and `-` to zoom, `R` and `Shift+R` to rotate, `0` to reset and fit, and `Esc` to close. The original stays unchanged. |
+
+Counts use the rows returned in this result. Charts keep missing measurements
+distinct from zero. Images require PNG, JPEG, GIF or WebP data or a verified MASC
+attachment. A path, remote image URL or textual image description alone never
+triggers a download.
+
+The recorded tool name and response shape must both match. Separately configured
+tools can also supply matching results. For example, `aws_ec2_describe_instances`
+shows EC2 instances, `runpod_list_pods` shows desired states, `microsoft_list_messages`
+shows mail, `icloud_list_files` shows files and `daw_list_tracks` shows clips in
+seconds. Spotify and Apple Music results show track metadata. YouTube loads only
+after pressing play. Playwright, ego-lite, ADB, VS Code and Xcode can supply tab,
+screenshot, device, test or diagnostic records. PPT, HWP and document readers
+can supply extracted text. Binary document attachments use their own page viewer.
+Displaying a result grants no permissions and connects no accounts.
+
 The tool list is read once, when the service attaches. Nothing re-reads it on
 a timer -- press `도구 새로고침` on the dashboard when a service has added
 tools.

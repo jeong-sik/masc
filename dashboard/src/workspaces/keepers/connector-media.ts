@@ -1,0 +1,114 @@
+import { decodeAttachmentRef, type AttachmentRef } from '../../api/attachments'
+import { asRecord, asString } from '../../lib/json-coerce'
+import {
+  attachmentUrlForId, isWorkspaceAttachmentId, parseWorkspaceRasterMime,
+  WORKSPACE_MEDIA_MAX_BYTES, type WorkspaceRasterMime,
+} from '../../lib/keeper-media'
+import {
+  hasError, operations, type AttachmentResult, type ImageResult, type InlineImage,
+  type Registration, type Row, type Template,
+} from './connector-model'
+
+function matchesHeader(mime: WorkspaceRasterMime, data: string) {
+  switch (mime) {
+    case 'image/png': return data.startsWith('\x89PNG\r\n\x1a\n') && data.slice(12, 16) === 'IHDR'
+    case 'image/jpeg': return data.startsWith('\xff\xd8\xff')
+    case 'image/gif': return data.startsWith('GIF87a') || data.startsWith('GIF89a')
+    case 'image/webp': return data.startsWith('RIFF') && data.slice(8, 12) === 'WEBP'
+  }
+}
+
+// Only accept whole, already delivered raster data. No URL fetches, SVG,
+// private MCP envelopes, artifact dereferences or local path interpretation.
+function inlineImages(entries: unknown[], drive = false): ImageResult | null {
+  const images: InlineImage[] = []
+  let remaining = WORKSPACE_MEDIA_MAX_BYTES
+  for (const raw of entries) {
+    const row = asRecord(raw)
+    if (!row || hasError(row)) return null
+    if (!drive) {
+      if (row.type !== 'image') return null
+      if (row.annotations !== undefined) {
+        const annotations = asRecord(row.annotations)
+        if (!annotations) return null
+        const audience = annotations.audience
+        if (audience !== undefined && (!Array.isArray(audience) || !audience.includes('user')
+          || !audience.every(role => role === 'user' || role === 'assistant'))) return null
+      }
+    }
+    const mime = parseWorkspaceRasterMime(row.mimeType)
+    const data = drive ? row.content : row.data
+    if (!mime || typeof data !== 'string' || !data || data.length > Math.ceil(remaining / 3) * 4) return null
+    try {
+      const decoded = atob(data)
+      if (decoded.length > remaining || !matchesHeader(mime, decoded) || btoa(decoded) !== data) return null
+      remaining -= decoded.length
+    } catch {
+      return null
+    }
+    images.push({
+      src: `data:${mime};base64,${data}`, mime,
+      title: asString(row.title) ?? asString(row.name) ?? `이미지 ${images.length + 1}`,
+    })
+  }
+  return images.length ? { kind: 'images', images } : null
+}
+
+const screenshots: Template['decode'] = (value, envelope) => {
+  const blocks = Array.isArray(value) ? value : envelope?.content ?? envelope?.images
+  return inlineImages(Array.isArray(blocks) ? blocks : [value])
+}
+
+// Only MASC's own attachment producers may reference the authenticated
+// attachment API. Bind every supplied handle and URL to the same digest.
+function attachment(raw: unknown, browser: boolean, music: boolean) {
+  const row = asRecord(raw)
+  if (!row || hasError(row) || !isWorkspaceAttachmentId(row.attachment_id)) return null
+  const id = row.attachment_id
+  const url = browser ? row.attachment_url : row.url
+  if (url !== attachmentUrlForId(id)
+    || (row.id !== undefined && row.id !== id)
+    || (row.sha256 !== undefined && row.sha256 !== id.slice(4))
+    || (row.artifact !== undefined && row.artifact !== id.slice(4) && row.artifact !== id)) return null
+  const ref = decodeAttachmentRef({ ...row, url })
+  if (!ref || ref.bytes <= 0 || ref.bytes > WORKSPACE_MEDIA_MAX_BYTES) return null
+  if (music) {
+    const mime = ref.mime_type.toLowerCase()
+    if (row.output === 'midi' && mime === 'audio/midi') return { ...ref, filename: 'score.mid' }
+    if (row.output === 'audio' && mime === 'audio/wav') return { ...ref, filename: 'score.wav' }
+    if (row.output === 'score' && mime === 'image/png') return { ...ref, filename: 'score.png' }
+    return null
+  }
+  return parseWorkspaceRasterMime(ref.mime_type) ? { ...ref, kind: 'image' as const } : null
+}
+
+function localMedia(source: 'image' | 'generated' | 'music' | 'browser') {
+  return (_: unknown, row: Row | null): AttachmentResult | null => {
+    if (!row) return null
+    const records = source === 'generated' ? row.attachments : source === 'music' ? row.files : [row]
+    if (!Array.isArray(records) || !records.length) return null
+    if (source === 'generated' && row.count !== records.length) return null
+    const attachments: AttachmentRef[] = []
+    for (const raw of records) {
+      const ref = attachment(raw, source === 'browser', source === 'music')
+      if (!ref) return null
+      attachments.push(ref)
+    }
+    return { kind: 'attachments', title: asString(row.title), attachments }
+  }
+}
+
+export const mediaTemplates: Registration[] = [
+  ...operations('googledrive', ['download_file_content'], '파일 미리보기', (_, row) =>
+    asString(row?.id) ? inlineImages([row], true) : null),
+  ...operations('playwright', ['browser_take_screenshot', 'take_screenshot'], '스크린샷', screenshots),
+  ...operations('ego-lite', ['browser_screenshot', 'screenshot'], '스크린샷', screenshots),
+  ...operations('figma', ['get_screenshot'], '스크린샷', screenshots),
+  ...operations('xcode', ['screenshot', 'RenderPreview'], '미리보기', screenshots),
+  ...operations('adb', ['screencap', 'screenshot'], '화면 캡처', screenshots),
+  ['keeper_generate_image', { service: 'masc', operation: '생성 이미지', decode: localMedia('generated') }],
+  ['keeper_image_read', { service: 'masc', operation: '이미지', decode: localMedia('image') }],
+  ['keeper_music_render', { service: 'masc', operation: '렌더링', decode: localMedia('music') }],
+  ['BrowserRead', { service: 'masc', operation: '브라우저', decode: localMedia('browser') }],
+  ['masc_browser_read', { service: 'masc', operation: '브라우저', decode: localMedia('browser') }],
+]

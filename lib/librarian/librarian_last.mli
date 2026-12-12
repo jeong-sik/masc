@@ -71,7 +71,7 @@ type room =
       slot's window (E5). *)
 
 (** [silent lane slots]: a slot [lane] declares said nothing to the
-    question. A slot it walks is not in [slots] or said nothing there, or it
+    question. A slot it walks is missing, ambiguous or silent in [slots], or it
     declares one the registry did not admit: nothing walks that one, so it
     said nothing (§7.2). *)
 val silent

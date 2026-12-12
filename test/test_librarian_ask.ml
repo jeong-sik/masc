@@ -389,7 +389,59 @@ let test_a_slot_with_a_fact_is_not_called () =
   in
   let again = Ask.run fixture.env { (input fixture (tail_of state)) with bottom } in
   check string "the same question again" refused (result_text again);
-  check int "calls nothing" 1 (Fixture.post_count fixture.server)
+  check int "calls nothing" 1 (Fixture.post_count fixture.server);
+  let other_window =
+    match first with
+    | No_answer { question; slots } ->
+      let previous =
+        List.map
+          (fun ((key : Librarian_memory_lane.slot_key), result) ->
+             { key with window = key.window / 2 }, result)
+          slots
+      in
+      Librarian_bottom.learn Librarian_bottom.empty With_memory question.id previous
+    | Answered _ | Nothing_to_ask | Nothing_readable _ | Span_unknown _ | Memory_diverged _
+    | Snapshot_fault _ | Input_fault _ | Ask_failed _ -> fail "expected a refusal"
+  in
+  let again = Ask.run fixture.env { (input fixture (tail_of state)) with bottom = other_window } in
+  check string "new response" refused (result_text again);
+  check int "same name, changed window" 2 (Fixture.post_count fixture.server)
+;;
+
+let test_question_id_and_snapshot_after_a_write () =
+  with_fixture (refuse `Request_entity_too_large)
+  @@ fun fixture ->
+  let state = boot fixture in
+  let ask bottom asked =
+    match Ask.run fixture.env { (input fixture (tail_of state)) with bottom; asked } with
+    | No_answer { question; slots } -> question, slots
+    | Answered _ | Nothing_to_ask | Nothing_readable _ | Span_unknown _ | Memory_diverged _
+    | Snapshot_fault _ | Input_fault _ | Ask_failed _ -> fail "expected a refusal"
+  in
+  let range, slots = ask Librarian_bottom.empty (Read_range All) in
+  let bottom = Librarian_bottom.learn Librarian_bottom.empty With_memory range.id slots in
+  let alone, slots = ask bottom Read_item_alone in
+  let bottom = Librarian_bottom.learn bottom Alone alone.id slots in
+  check int "two questions" 2 (Fixture.post_count fixture.server);
+  let next, result =
+    Machine.write fixture.place !state ~at:write_at ~by:Librarian_effects.Keeper ~trace:session
+      (Librarian_direct.Remember
+         { claim
+         ; category = Keeper_memory_os_types.Constraint
+         ; basis = Keeper_memory_os_types.(Observed Transcript)
+         })
+  in
+  (match result with
+   | Written _ -> state := next
+   | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _
+   | Unavailable _ -> fail "the direct write was not committed");
+  let after, _ = ask bottom Read_item_alone in
+  check bool "the same item alone" true (Librarian_question_id.equal alone.id after.id);
+  check bool "new basis" false (String.equal (alone.basis :> string) (after.basis :> string));
+  check int "the size fact holds for the item alone" 2 (Fixture.post_count fixture.server);
+  let after, _ = ask bottom (Read_range All) in
+  check bool "the new fact is shown" false (Librarian_question_id.equal range.id after.id);
+  check int "the new range is sent" 3 (Fixture.post_count fixture.server)
 ;;
 
 (* §7.4 「항목만 읽기」: the question shows the head item and neither Memory
@@ -562,6 +614,7 @@ let () =
       , [ test_case "a slot answers" `Quick test_a_slot_answers
         ; test_case "a size refusal is the slot's outcome" `Quick test_a_size_refusal_is_the_slots_outcome
         ; test_case "a slot with a fact is not called" `Quick test_a_slot_with_a_fact_is_not_called
+        ; test_case "question ids across a direct write" `Quick test_question_id_and_snapshot_after_a_write
         ; test_case "the item alone is sent without Memory" `Quick
             test_the_item_alone_is_sent_without_memory
         ; test_case "a slot says nothing" `Quick test_a_slot_says_nothing

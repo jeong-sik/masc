@@ -10019,6 +10019,7 @@ supports_tools = true
           let checkpoints =
             Checkpoints.create ~base_path:root ~keeper_name:session_id ~session_dir:place.session_dir
               ~trace_id ~turn_id:1 ~turn_log ~source:Checkpoints.Native_continuation
+              ~history:(Masc.Keeper_turn_history.Full (checkpoint_with_session_id session_id))
               ~working_context:None ()
           in
           Driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = session_id })

@@ -26,6 +26,7 @@ type run_context =
   ; system : Keeper_turn_system.t
   ; workspace_root : string
   ; ctx_work : working_context
+  ; history : Keeper_turn_history.t
   ; resume_agent_core_checkpoint : Agent_core.Checkpoint.t option
   ; start_turn_count : int
   ; receipt_started_at : string

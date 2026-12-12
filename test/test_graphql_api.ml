@@ -6688,6 +6688,9 @@ id = "publish"
 from = "domain:tasks.out.task_submitted"
 to = "addon:ops/probe.in.act:send"
 |} |> Result.get_ok in
+  let patches = Filename.concat root "patches" in
+  Fs_compat.mkdir_p patches;
+  write_raw (Filename.concat patches "ops.toml") (Patchbay_toml.to_toml_string patch);
   let selected,effects = E.step_trigger ~patches:[patch] ~rosters:[]
       ~eval_gate:(fun _ -> true) ~owner_of_subject:(fun ~subject_key:_ -> None) E.empty_state envelope in
   let fingerprint = Agent_core_sha256.(digest_string "private grant" |> to_hex) in
@@ -6697,11 +6700,37 @@ to = "addon:ops/probe.in.act:send"
     let state, queued = E.stage_deliveries ~addon_executor_for ~now:2. ~due_for:(fun _ -> None) selected effects in
     let delivery = only queued in
     write (E.settle_delivery state ~id:delivery.id (Some (E.Addon_act_held reason)));
-    let row = read "PatchbayStateLoaded" |> gql_list |> only in
+    let snapshot =
+      exec_ok ~config ~caller:admin ~allow_mutations:false
+        {|{ patchbay {
+              state { __typename }
+              patches {
+                id name description enabled operatorAuthority toml
+                utilities { id kind } inserts { id }
+                cables { id fromJack toJack fromJackProduced wake whenFilter excludeActor gate }
+              }
+              pendingDeliveries { deliveryId patchId cableId fromJack toJack plannedAt eventId target status detail }
+           } }|}
+      |> gql_member "data" |> gql_member "patchbay" in
+    Alcotest.(check string) "operator loaded the queued request" "PatchbayStateLoaded"
+      (snapshot |> gql_member "state" |> gql_member "__typename" |> gql_string);
+    let row = snapshot |> gql_member "pendingDeliveries" |> gql_list |> only in
+    let saved = snapshot |> gql_member "patches" |> gql_list |> only in
+    let cable = saved |> gql_member "cables" |> gql_list |> only in
+    let value obj key = gql_member key obj |> gql_string in
+    Alcotest.(check (list string)) "a held action opens its saved cable"
+      [value saved "id"; value cable "id"; value cable "fromJack"; value cable "toJack"]
+      (List.map (value row) ["patchId"; "cableId"; "fromJack"; "toJack"]);
     Alcotest.(check string) "typed action hold" word (gql_member "status" row |> gql_string);
     Alcotest.(check bool) "safe action guidance" true (Option.is_some (gql_string_opt (gql_member "detail" row)));
-    Alcotest.(check bool) "no private grant in the reading" false
-      (String_util.contains_substring (Yojson.Safe.to_string row) fingerprint))
+    (* The browser can replay the operator's actual GraphQL response from
+       this isolated workspace. Emit only the checked, public fixture. *)
+    let wire = Yojson.Safe.to_string snapshot in
+    List.iter (fun secret ->
+      Alcotest.(check bool) "no private input or grant in the reading" false
+        (String_util.contains_substring wire secret))
+      [fingerprint; "private-task"; "private-revision"; base_path; "provider-secret"];
+    Printf.printf "Patchbay delivery fixture %s\n%!" wire)
     [ E.Authority_unverified, "AUTHORITY_UNVERIFIED"; E.Authority_unavailable, "AUTHORITY_UNAVAILABLE";
       E.Authority_changed, "AUTHORITY_CHANGED"; E.Worker_not_ready, "WORKER_NOT_READY";
       E.Request_target_conflict, "REQUEST_TARGET_CONFLICT" ];

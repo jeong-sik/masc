@@ -74,7 +74,7 @@ Proof. destruct current; cbn; [rewrite spec|]; intuition congruence. Qed.
 
 
 Module Table.
-Inductive phase := Pending | Launched | Retired.
+Inductive phase := Pending | Launched | Retiring | Retired.
 Definition slot := option (nat * phase).
 
 Record state := State {
@@ -86,11 +86,11 @@ Record state := State {
 
 Definition live (s : slot) :=
   match s with
-  | Some (id,Pending) | Some (id,Launched) => Some id
+  | Some (id,Pending) | Some (id,Launched) | Some (id,Retiring) => Some id
   | _ => None
   end.
 Definition holds (s : slot) :=
-  match s with Some (id,Launched) => [id] | _ => [] end.
+  match s with Some (id,Launched) | Some (id,Retiring) => [id] | _ => [] end.
 Definition replace s item ids := State (registered s) (closed s) item ids.
 Definition membership s b := State b (closed s) (entry s) (owners s).
 Definition change s candidate :=
@@ -100,7 +100,7 @@ Definition change s candidate :=
     waiter stays in the table until the lock is released. Neither a
     stale cleanup nor a competing domain can retire a replacement. *)
 Inductive action :=
-| Registry | Install | Boot | Drop | Ended | Forget | Shutdown | Observe.
+| Registry | Install | Boot | Drop | Decide | Ended | Forget | Shutdown | Observe.
 
 Inductive step : action -> state -> state -> Prop :=
 | Register s b : step Registry s (membership s b)
@@ -115,9 +115,12 @@ Inductive step : action -> state -> state -> Prop :=
 | Abort s id :
     entry s = Some (id,Pending) ->
     step Drop s (replace s (Some (id,Retired)) (owners s))
-| Release_after_lock s id :
+| Decide_retire s id :
     entry s = Some (id,Launched) ->
     registered s = false \/ closed s = true ->
+    step Decide s (replace s (Some (id,Retiring)) (owners s))
+| Release_after_lock s id :
+    entry s = Some (id,Retiring) ->
     step Ended s (replace s (Some (id,Retired)) (remove Nat.eq_dec id (owners s)))
 | Cleanup s id :
     entry s = Some (id,Retired) ->
@@ -145,6 +148,7 @@ Proof.
   destruct H; cbn; auto.
   - apply reserve_only in H. destruct H as [_ [L _]].
     rewrite A,H0. destruct observed as [[id []]|]; auto; discriminate.
+  - now rewrite A,H.
   - now rewrite A,H.
   - now rewrite A,H.
   - rewrite A,H. cbn. now destruct (Nat.eq_dec id id).
@@ -251,5 +255,27 @@ Theorem recheck_after_absence s t u :
 Proof.
   intros A _ B H R G. rewrite A,<- B in R.
   split; [apply (proj2 (release_safe H R))|eapply no_reopening_after_release; eauto].
+Qed.
+
+(** Re-registration can occur during asynchronous cancellation. Until
+    the old switch releases the lock, a queued write still sees the
+    original owner. Once the lock is released it can retry. *)
+Theorem register_during_retirement id :
+  let active := State false false (Some (id,Launched)) [id] in
+  let closing := replace active (Some (id,Retiring)) [id] in
+  let back := membership closing true in
+  let done := replace back (Some (id,Retired)) [] in
+  step Decide active closing /\ step Registry closing back /\
+  route false (live (entry back)) on = Use id /\
+  (forall t, ~step Install back t) /\
+  removal (registered back) (entry back) = Protected /\
+  step Ended back done /\ route false (live (entry done)) on = Reserve.
+Proof.
+  intros a b c d. split; [apply Decide_retire; auto|]. split; [apply Register|].
+  split; [reflexivity|]. split.
+  - intros t H. pose proof (valid_install H). cbn in *. intuition discriminate.
+  - split; [reflexivity|]. split; [|reflexivity].
+    pose proof (@Release_after_lock c id eq_refl) as R. cbn in R.
+    destruct (Nat.eq_dec id id); [exact R|congruence].
 Qed.
 End Table.

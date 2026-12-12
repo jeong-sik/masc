@@ -17,3 +17,4 @@ Print Assumptions retire_after_queue.
 Print Assumptions only_its_own_slot.
 Print Assumptions Table.removal_race.
 Print Assumptions Table.recheck_after_absence.
+Print Assumptions Table.register_during_retirement.

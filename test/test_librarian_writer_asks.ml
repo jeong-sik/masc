@@ -341,11 +341,11 @@ let counted fixture =
 ;;
 
 (* The table the server runs, for the fixture's one Keeper. *)
-let table ?sw fixture ask =
+let table ?sw ?(registered = String.equal keeper_id) fixture ask =
   Writers.create
     ~sw:(Option.value sw ~default:fixture.sw)
     ~now:Unix.gettimeofday
-    ~registered:(String.equal keeper_id)
+    ~registered
     ~place:(fun (_ : string) -> fixture.place)
     ~stores:(fun (_ : string) -> fixture.stores)
     ~ask
@@ -592,6 +592,59 @@ let test_a_restart_during_the_call_asks_once_more () =
   check int "the next writer asks once" 1 (Atomic.get second_calls);
   check int "two calls in all" 2 (Fixture.post_count fixture.server);
   check (list string) "one commit: the second answer" [ "read" ] (causes fixture)
+;;
+
+(* The pulse has already observed an unregistered Keeper. Hold the
+   retiring switch in the ask's finalizer, before it releases the lock. *)
+let test_rejoin_during_retirement () =
+  with_fixture ~reply:echo
+  @@ fun fixture ->
+  ignore (close_turn fixture 1 chat_text : int);
+  let registered = Atomic.make true in
+  let asking, started = Eio.Promise.create () in
+  let closing, retiring = Eio.Promise.create () in
+  let release, finish = Eio.Promise.create () in
+  let ask (_ : Ask.input) =
+    Fun.protect
+      ~finally:(fun () ->
+        Eio.Cancel.protect (fun () ->
+          Eio.Promise.resolve retiring ();
+          Eio.Promise.await release))
+      (fun () ->
+        Eio.Promise.resolve started ();
+        Eio.Fiber.await_cancel ())
+  in
+  let writers = table ~registered:(fun _ -> Atomic.get registered) fixture ask in
+  let await p =
+    match Eio.Time.with_timeout fixture.clock wait_s (fun () -> Ok (Eio.Promise.await p)) with
+    | Ok result -> result
+    | Error `Timeout -> fail "writer did not finish its pending transition"
+  in
+  let queued =
+    Fun.protect
+      ~finally:(fun () -> Eio.Promise.resolve finish ())
+      (fun () ->
+        Writers.declaration_changed writers (Some (declared ()));
+        Writers.pulse writers [ keeper_id ];
+        await asking;
+        Atomic.set registered false;
+        Writers.pulse writers [];
+        await closing;
+        Atomic.set registered true;
+        Writers.declaration_changed writers None;
+        let pending =
+          Eio.Fiber.fork_promise ~sw:fixture.sw (fun () -> write writers "the port is 8935")
+        in
+        Eio.Fiber.yield ();
+        check bool "the old lock still excludes a new writer" true (Option.is_none (Eio.Promise.peek pending));
+        check (list string) "the retiring owner has not taken the write" [] (causes fixture);
+        pending)
+  in
+  (match await queued with Ok () -> () | Error exn -> raise exn);
+  check (list string) "the successor commits the queued write once" [ "direct" ] (causes fixture);
+  write writers "the next event reaches the same new writer";
+  check (list int) "the sequence continues" [ 1; 2 ]
+    (List.map (fun (line : Log_line.commit) -> line.seq) (commits fixture))
 ;;
 
 (* §12.4: an operator's skip of the head is read from the disk while a call
@@ -884,6 +937,8 @@ let () =
             test_a_write_does_not_wait_for_a_ten_minute_call
         ; test_case "a restart during the call asks once more" `Quick
             test_a_restart_during_the_call_asks_once_more
+        ; test_case "re-registration while the old owner releases its lock" `Quick
+            test_rejoin_during_retirement
         ; test_case "a skip during the call passes the head" `Quick
             test_a_skip_during_the_call_passes_the_head
         ; test_case "a skip at the bottom forgets the last read" `Quick

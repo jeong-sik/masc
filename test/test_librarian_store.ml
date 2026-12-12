@@ -931,6 +931,64 @@ let test_adopt_after_an_unreadable_tail () =
   check string "and nothing is appended" log (file_bytes (log_path no_turn_log))
 ;;
 
+let test_no_sequence_wrap () =
+  let place = started_place () in
+  let _, first = committed (booted place) ~at:201.0 (remember port) in
+  append_raw (log_path place) (encoded (Log.Committed { first with seq = Int.max_int - 1 }) ^ "
+");
+  let store, last = committed (booted place) ~at:202.0 (remember owner) in
+  check int "last representable commit" Int.max_int last.seq;
+  let log = file_bytes (log_path place) in
+  let snapshot = file_bytes (snapshot_path place) in
+  let write = remember "read the changelog" in
+  (match commit store ~at:203.0 write (plan store ~at:203.0 write) with
+   | Stopped Store_unwritable -> ()
+   | _ -> fail "wrapped a commit number on disk");
+  check string "no extra line" log (file_bytes (log_path place));
+  check string "the snapshot was not rewritten" snapshot (file_bytes (snapshot_path place));
+  check string "the last commit remains usable" "booted" (boot_text place)
+;;
+
+let test_accepted_cursor_cannot_pass_twice () =
+  let place = started_place () in
+  let initial = booted place in
+  let plan store = answer_plan store ~at:201.0 ~working_state:Keep [] in
+  let store, _ = read_committed initial ~at:201.0 (plan initial) in
+  let log = file_bytes (log_path place) in
+  (match Store.commit_read store ~at:202.0 ~question ~slot:fast (plan store) with
+   | Stopped Store_unwritable -> ()
+   | _ -> fail "passed the same complete row twice");
+  let reject hole reach =
+    match Store.commit_skip store ~at:203.0 ~hole reach with
+    | Error Store_unwritable -> ()
+    | _ -> fail "accepted a hole unrelated to this movement"
+  in
+  reject (Content_missing []) reach;
+  let next = { reach with line = 120; turn_log_offset = 240 } in
+  reject (Line_unreadable { offset = 121; sha = Digest.digest_of_bytes "bad" }) next;
+  reject (Unknown_span { before = mark; after = mark }) next;
+  reject (Position_lost { offset = 120; length = 0 }) next;
+  let start : Turn_store.start = { id = turn_log; at = 203.0; mark } in
+  (match Store.commit_restart store ~at:204.0 ~hole:(Content_missing []) ~start with
+   | Error Store_unwritable -> ()
+   | _ -> fail "a content hole is no reason to start over");
+  check string "all refusals leave the journal alone" log (file_bytes (log_path place));
+  let item = { next with within = Item { store = Chat; at = 64 }; turn_log_offset = 120 } in
+  let pass store reach =
+    match Store.commit_skip store ~at:205.0 ~hole:(Operator_skipped { by = "keeper"; missing = [] }) reach with
+    | Ok { store; _ } -> store
+    | Error _ -> fail "a genuinely new endpoint was refused"
+  in
+  let store = pass store item in
+  (match Store.commit_skip store ~at:206.0 ~hole:(Content_missing []) item with
+   | Error Store_unwritable -> ()
+   | _ -> fail "passed the same item twice");
+  let store = pass store { item with within = Item { store = Chat; at = 72 } } in
+  let finished = pass store next in
+  check string "the final cursor survives reboot" (encoded (Store.tail finished))
+    (encoded (Store.tail (booted place)))
+;;
+
 let () =
   run "librarian_store"
     [ ( "first boot"
@@ -941,6 +999,8 @@ let () =
         ] )
     ; ( "commit"
       , [ test_case "commits chain" `Quick test_commits_chain
+        ; test_case "no sequence wrap" `Quick test_no_sequence_wrap
+        ; test_case "a cursor cannot pass twice" `Quick test_accepted_cursor_cannot_pass_twice
         ; test_case "personal evidence survives replay" `Quick test_personal_evidence_survives_replay
         ; test_case "effects that make no snapshot" `Quick test_effects_that_make_no_snapshot
         ; test_case "the log moved under the store" `Quick test_log_moved_under_the_store

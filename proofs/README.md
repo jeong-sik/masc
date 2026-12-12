@@ -42,7 +42,7 @@ OCaml via `ExtrOcamlBasic`.
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 24 |
 | `patchbay_wake` | `proofs/patchbay_wake/PatchbayWakeLaws.v` | `lib/patchbay/patchbay_wake_laws.{ml,mli}` | `lib/patchbay/patchbay_engine.ml` (`check_sample_hold` calls `decide` with the actual recipient and persisted announcement state) | 21 |
 | `patchbay_heard_at` | `proofs/patchbay_heard_at/PatchbayHeardAtLaws.v` | `lib/patchbay_heard_at_laws/patchbay_heard_at_laws.{ml,mli}` | `lib/patchbay/patchbay_signal.ml` | 8 |
-| `turn_delivery` | `proofs/turn_delivery/TurnDeliveryLaws.v` | `lib/librarian/librarian_delivery_laws.{ml,mli}` | `lib/librarian/librarian_question_units.ml` | 36 |
+| `turn_delivery` | `proofs/turn_delivery/TurnDeliveryLaws.v` | `lib/librarian/librarian_delivery_laws.{ml,mli}` | `lib/librarian/librarian_question_units.ml`, `librarian_unread.ml` and `librarian_store.ml` | 54 |
 | `librarian_bottom` | `proofs/librarian_bottom/LibrarianBottomLaws.v` | `lib/librarian/librarian_bottom_laws.{ml,mli}` | `lib/librarian/librarian_bottom.ml` | 96 |
 | `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 21 |
 | `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml` | 19 |
@@ -251,6 +251,15 @@ partial-unit partition, then samples the first row and file length
 again. Repairing the same file in place can change
 that result without changing its size. A restart records the old loss
 and starts the new read at the first row, so retained items can recur.
+
+Journal preparation checks sequence capacity before writing a line,
+compacting an archive or adopting a snapshot. A content commitment
+cannot rewind. Whole rows end past the row, and partial commits stay on
+it. For the same row and store the item coordinate must increase. The
+content reader orders different stores. A room change may replace the
+working text while keeping the cursor, and a skip keeps that text.
+A gap records its after-mark, a rejected row its byte offset, and a
+restart records the former identity or position.
 
 ### Librarian head item
 

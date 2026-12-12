@@ -228,7 +228,7 @@ type committed =
   | Stopped of stop
   | Not_a_snapshot of Envelope.refusal
 
-let first_seq = 1
+module Journal = Librarian_delivery_laws
 
 (* Where a commit leaves reading. *)
 type reading =
@@ -244,58 +244,73 @@ type reading =
   (* An operator's restart reads the turn log that starts this way from its
      first line (§12.4), as a first boot does. *)
 
-(* The working state a line carries: the plan's when it replaced it,
-   otherwise the line before's. *)
-let working_state_after ~(before : string option) : Librarian_plan.working_state -> string option =
-  function
-  | Kept | Alone (_ : Log.alone_working_state) -> before
+let replacement : Librarian_plan.working_state -> string option = function
+  | Kept | Alone (_ : Log.alone_working_state) -> None
   | Replaced text -> Some text
 ;;
 
-(* A line carries the reading position and the working state of the line
-   before it, unless it moves them. The turn log it reads is the one before
-   it names, unless an operator restarts reading: every other event that
-   finds another file cancels the ask and writes no line. *)
-let line_after (tail : Log.line) ~at ~basis ~after ~revision ~cause ~effects ~reading
-  : Log.commit
-  =
-  let kept : Log.commit =
-    match tail with
-    | Started { turn_log; turn_log_offset; covered; _ } ->
-      { seq = first_seq
-      ; at
-      ; basis
-      ; after
-      ; revision
-      ; cause
-      ; effects
-      ; turn_log
-      ; turn_log_offset
-      ; covers_through = Before_first
-      ; covered
-      ; working_state = None
-      }
-    | Committed previous ->
-      { previous with seq = previous.seq + 1; at; basis; after; revision; cause; effects }
-  in
-  match reading with
-  | Stays -> kept
+type cursor =
+  (Keeper_turn_log.Log_id.t, Keeper_turn_log.mark, Log.within, string) Journal.position
+
+let position (tail : Log.line) : cursor =
+  match tail with
+  | Started { turn_log; turn_log_offset; covered; _ } ->
+    { identity = turn_log; offset = turn_log_offset; through = None; covered; working = None }
+  | Committed { turn_log; turn_log_offset; covered; covers_through; working_state; _ } ->
+    let through =
+      match covers_through with
+      | Before_first -> None
+      | Through { line; within } -> Some (line, within)
+    in
+    { identity = turn_log; offset = turn_log_offset; through; covered; working = working_state }
+;;
+
+let boundary (c : cursor) (reach : Librarian_read_result.reach) : Journal.boundary =
+  match reach.within with
+  | Whole -> Complete
+  | Item item | Bound_item (item, _) ->
+    let fresh =
+      match c.through with
+      | None | Some (_, Whole) -> true
+      | Some (line, (Item previous | Bound_item (previous, _))) ->
+        Journal.item_advanced (Int.equal line reach.line)
+          (Librarian_unit.equal_store previous.store item.store) previous.at item.at
+    in
+    Partial fresh
+;;
+
+let movement c = function
+  | Stays -> Journal.Keep None
+  | Stays_with work -> Keep (replacement work)
+  | Starts_over start -> Restart (start.id, start.mark)
   | Moves { reach; working_state } ->
-    { kept with
-      turn_log_offset = reach.turn_log_offset
-    ; covers_through = Through { line = reach.line; within = reach.within }
-    ; covered = reach.covered
-    ; working_state = working_state_after ~before:kept.working_state working_state
-    }
-  | Stays_with working_state ->
-    { kept with working_state = working_state_after ~before:kept.working_state working_state }
-  | Starts_over start ->
-    { kept with
-      turn_log = start.id
-    ; turn_log_offset = 0
-    ; covers_through = Before_first
-    ; covered = start.mark
-    }
+    Move (reach.line, reach.within, reach.turn_log_offset, reach.covered,
+          boundary c reach, replacement working_state)
+;;
+
+(* Prepare the sequence and reading state before any durable effects,
+   including archiving a checkpoint. Only a restart can rewind. *)
+let prepare (tail : Log.line) reading =
+  let previous = match tail with Started _ -> 0 | Committed c -> c.seq in
+  let cursor = position tail in
+  match Journal.number_after Int.max_int previous, Journal.move cursor (movement cursor reading) with
+  | None, _ | Some _, None -> Error Store_unwritable
+  | Some seq, Some next ->
+    let covers_through : Log.position =
+      match next.through with
+      | None -> Before_first
+      | Some (line, within) -> Through { line; within }
+    in
+    let make ~at ~basis ~after ~revision ~cause ~effects : Log.commit =
+      { seq; at; basis; after; revision; cause; effects
+      ; turn_log = next.identity
+      ; turn_log_offset = next.offset
+      ; covers_through
+      ; covered = next.covered
+      ; working_state = next.working
+      }
+    in
+    Ok make
 ;;
 
 (* The error of an append does not say whether the line is on disk: a write
@@ -429,6 +444,8 @@ let stamp_promotions location question (line : Log.commit) =
    the line follows that one, it is appended and synced, and the snapshot is
    written when the line changes it. *)
 let commit ?promotion t ~at ~cause ~effects ~reading =
+  let ( let* ) result next = match result with Ok x -> next x | Error stop -> Stopped stop in
+  let* make = prepare t.tail reading in
   match snapshot_held t with
   | Error stop -> Stopped stop
   | Ok () ->
@@ -441,7 +458,7 @@ let commit ?promotion t ~at ~cause ~effects ~reading =
          | Rewritten { snapshot; bytes } -> Digest.digest_of_bytes bytes, snapshot.revision
        in
        let line =
-         line_after t.tail ~at ~basis:t.digest ~after ~revision ~cause ~effects ~reading
+         make ~at ~basis:t.digest ~after ~revision ~cause ~effects
          |> stamp_promotions t.location promotion
        in
        (match append t line with
@@ -520,6 +537,7 @@ let compact_log t ~at =
   | Ok () ->
     Librarian_archive.with_path_lock ~log_path:t.log_path (fun () ->
       let ( let* ) = Result.bind in
+      let* make = prepare t.tail Stays in
       let* history = Librarian_archive.history_unlocked t.log_path
         |> Result.map_error (fun _ -> Store_unwritable) in
       let compacted_lines = history.live_lines in
@@ -538,10 +556,9 @@ let compact_log t ~at =
         | None -> []
       in
       let baseline =
-        line_after t.tail ~at ~basis:t.digest ~after:t.digest ~revision:t.memory.revision
+        make ~at ~basis:t.digest ~after:t.digest ~revision:t.memory.revision
           ~cause:(Log.Checkpoint { compacted_lines; archived_entries = List.length archived.left; formation_segment })
           ~effects:{ Librarian_effects.empty with promotions = carried_promotions }
-          ~reading:Stays
       in
       let tail = Log.Committed baseline in
       let* { new_end; at = _ } = Log_store.rewrite_compacted ~path:t.log_path ~at_end:t.log_end tail
@@ -571,7 +588,7 @@ let changes t (plan : Librarian_plan.t) =
   let before = tail_working_state t in
   not
     (Option.equal String.equal (stated before)
-       (stated (working_state_after ~before plan.working_state)))
+       (stated (Journal.update before (replacement plan.working_state))))
 ;;
 
 type skipped =
@@ -583,23 +600,40 @@ type skipped =
    ([Envelope.next] gives [Unchanged] for every Skip): steps 2 to 4 of §8.2,
    and the line on disk is the whole commit. *)
 let skip t ~at ~hole ~reading =
+  let ( let* ) = Result.bind in
+  let* make = prepare t.tail reading in
   match snapshot_held t with
   | Error stop -> Error stop
   | Ok () ->
     let line =
-      line_after t.tail ~at ~basis:t.digest ~after:t.digest ~revision:t.memory.revision
-        ~cause:(Log.Skip { hole }) ~effects:Librarian_effects.empty ~reading
+      make ~at ~basis:t.digest ~after:t.digest ~revision:t.memory.revision
+        ~cause:(Log.Skip { hole }) ~effects:Librarian_effects.empty
     in
     (match append t line with
      | Error stop -> Error stop
      | Ok log_end -> Ok { store = { t with log_end; tail = Committed line }; line })
 ;;
 
-let commit_skip t ~at ~hole reach =
-  skip t ~at ~hole ~reading:(Moves { reach; working_state = Kept })
+let reason : Log.hole -> (Keeper_turn_log.Log_id.t, Keeper_turn_log.mark) Journal.cause = function
+  | Content_missing _ | Operator_skipped _ | Item_exceeds_window _ -> Content
+  | Unknown_span { after; _ } -> Unknown_span after
+  | Line_unreadable { offset; _ } -> Refused_line offset
+  | Turn_log_replaced { from; to_ } -> Replaced (from, to_)
+  | Position_lost { offset; _ } -> Cut offset
 ;;
 
-let commit_restart t ~at ~hole ~start = skip t ~at ~hole ~reading:(Starts_over start)
+let commit_skip t ~at ~hole (reach : Librarian_read_result.reach) =
+  let ending = boundary (position t.tail) reach in
+  if Journal.allows_pass ( = ) (reason hole) reach.line reach.covered ending
+  then skip t ~at ~hole ~reading:(Moves { reach; working_state = Kept })
+  else Error Store_unwritable
+;;
+
+let commit_restart t ~at ~hole ~(start : Turn_store.start) =
+  let c = position t.tail in
+  if Journal.allows_restart Keeper_turn_log.Log_id.equal (reason hole) c.identity c.offset start.id
+  then skip t ~at ~hole ~reading:(Starts_over start)
+  else Error Store_unwritable
 ;;
 
 type adoption_refusal =
@@ -640,12 +674,13 @@ let adopt ~memory_dir ~turns_dir ~keeper_id ~at ~by ~observed =
       -> start_over ~at_end:rows_end
     | Ok Nothing_written -> start_over ~at_end:0
     | Ok (Written { rows_end; last; last_at = (_ : int) }) ->
+      let* make = Result.map_error (fun stop -> Not_adopted stop) (prepare last Stays) in
       Ok
         ( rows_end
         , Log.Committed
-            (line_after last ~at ~basis:(named last) ~after:observed ~revision:memory.revision
+            (make ~at ~basis:(named last) ~after:observed ~revision:memory.revision
                ~cause:(Adopt { by; observed })
-               ~effects:Librarian_effects.empty ~reading:Stays) )
+               ~effects:Librarian_effects.empty) )
   in
   match Log_store.append ~path:log_path ~at_end:log_end line with
   | Ok { new_end; at = (_ : int) } ->

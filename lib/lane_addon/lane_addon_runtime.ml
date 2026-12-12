@@ -1930,7 +1930,7 @@ let run ~sw ~read_browser_document backend m e =
                 ~resolve_lane_output:(resolve_lane_output m ~access:e.source_access ~visibility:e.visibility
                   ~shared_storage:e.package.shared_storage ~run_id:e.run_id)
                 ~read_browser_document:(read_browser_document ~access:e.source_access
-                  ~visibility:e.visibility) in
+                  ~visibility:e.visibility ~shared_storage:e.package.shared_storage) in
               if e.stopping then Ok () else
               let* fingerprint = match e.package.refresh_policy with
                 | Source_changes -> Lane_addon_sources.refresh_fingerprint e.refresh_interest sources
@@ -2818,14 +2818,15 @@ type 'service document_service =
   | No_browser_service
   | Another_installation_serves
   | Browser_narrower_than_consumer
-let choose_document_service ~visibility ~installation_id = function
+let choose_document_service ~shared_storage ~visibility ~installation_id = function
   | None -> No_browser_service
   | Some (service, (installation : Lane_addon_tool_request_owner.installation), producer) ->
       let named = match installation with
         | Configuration id -> String.equal id installation_id
         | Manual _ -> false in
       if not named then Another_installation_serves
-      else if visibility_covers visibility producer then Document_service service
+      else if storage_input_allowed ~shared_storage producer && visibility_covers visibility producer
+      then Document_service service
       else Browser_narrower_than_consumer
 (* A live document read uses the exact observed publisher. The same native
    identity conflict policy is used by public discovery and Page dispatch.
@@ -2884,7 +2885,7 @@ let named_browser_absence m (reading : browser_reading) ~installation_id =
       if List.exists (fun (service : browser_service) -> named service.instance_id) reading.services
       then "browser Add-on installation " ^ installation_id ^ " does not serve the bound browser client"
       else "browser Add-on installation " ^ installation_id ^ " is not attached"
-let read_browser_document m ~access ~visibility ~installation_id ~route ~tab_id =
+let read_browser_document m ~access ~visibility ~shared_storage ~installation_id ~route ~tab_id =
   with_tool_call_owner (fun () ->
     let reading=browser_reading (live_reading m access) in
     match document_services m reading route with
@@ -2893,7 +2894,7 @@ let read_browser_document m ~access ~visibility ~installation_id ~route ~tab_id 
     let candidate=Option.bind service (fun (service:browser_service) ->
       Hashtbl.find_opt m.entries service.instance_id
       |> Option.map (fun (browser:entry) -> service, service.installation, browser.visibility)) in
-    match choose_document_service ~visibility ~installation_id candidate with
+    match choose_document_service ~shared_storage ~visibility ~installation_id candidate with
     | Document_service service ->
         (* The existing transport deadline; the worker never creates a
            session, selects another document or waits for a primary action. *)

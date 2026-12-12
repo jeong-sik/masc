@@ -872,7 +872,7 @@ module For_testing : sig
       not an empty client list, and prevents an Ego document read. Owned
       backend reads remain independent. *)
   val choose_document_service :
-    visibility:visibility -> installation_id:string ->
+    shared_storage:bool -> visibility:visibility -> installation_id:string ->
     ('service * Lane_addon_tool_request_owner.installation * visibility) option ->
     'service document_service
   (** Whether a [browser_document] source reads the route's service: only when

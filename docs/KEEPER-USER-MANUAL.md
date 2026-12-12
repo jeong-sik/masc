@@ -629,15 +629,24 @@ Select the actual folder. Symbolic links are refused. If a replacement or remoun
 changes its device or inode, inspect the folder before running `set` again.
 The list shows the registered names and IDs, including any retired Keepers.
 
-In the Dashboard, admins can open **Settings → Storage** (`#/settings/storage`)
-to check server paths and registered permissions. Follow the shared folders
-link in **Keepers → Files** to see registrations for that Keeper name. A
-replacement Keeper cannot use the previous Keeper's grants. An unverified
-ID means the Dashboard could not confirm whether the grant still applies.
+Use the server CLI to register a folder, change its path or remove it.
+Then refresh **Settings → Storage** (`#/settings/storage`) in the Dashboard.
+Admins with write access can manage one Keeper at a time.
 
-Make changes on the server with the commands above, then refresh the list.
-A verified path means the local directory matches the one registered on
-the server. Check cloud sync progress in the sync app.
+1. Select **Keeper 할당** on the folder. Choose a Keeper that has started at
+   least once and whose operator profile permits `keeper_artifact_transfer`.
+2. Choose **읽기** to list and receive files or **읽기 · 추가** to also add
+   new files. Select **할당 저장**. The Dashboard reads the permissions back.
+3. Use **변경** to change a grant or **회수 → 회수 확인** to revoke it.
+   Revocation works even when the folder is offline. Revoking the last
+   grant keeps the registration. Copies already received stay with the Keeper.
+
+**Keepers → Files → 공유 폴더** filters registrations by Keeper name.
+If the ID changed, revoke the old grant before assigning its replacement.
+If the Dashboard cannot verify the ID, check the Keeper before granting access.
+If another operator edited the registration, check the latest permissions
+and select the change again. A verified path means the server recognizes the
+registered local folder. Check cloud sync progress in the sync app.
 
 The server leaves the folder off every sandbox mount list. Each Keeper uses
 `keeper_artifact_transfer` to copy a file between that folder and its own

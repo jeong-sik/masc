@@ -41,11 +41,16 @@ example, create another and cancel it. The preview uses in-memory responses.
 Reloading resets the examples. It never runs jobs or computes the next
 occurrence of a recurring job.
 
+The same file also works in the dashboard artifact viewer, where scripts
+are disabled. Expand a space or a schedule to inspect its example data.
+The read-only view uses the same examples as the interactive screen.
+
 To exercise these interactions in Chromium, run
 `pnpm --dir dashboard preview:lanes --check`. This needs Playwright Chromium
 (`pnpm --dir dashboard exec playwright install chromium` on first use).
 The check opens the generated file and blocks HTTP requests. It exercises
-the rack refresh and the client UI without connecting to a MASC server.
+the rack refresh, schedule editing and the script-disabled iframe without
+connecting to a MASC server.
 
 To include a link to a real dashboard, pass its public base URL when
 generating the file, for example

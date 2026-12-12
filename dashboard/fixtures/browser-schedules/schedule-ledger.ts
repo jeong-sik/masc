@@ -3,22 +3,13 @@
 import { readInstantMs } from '../../src/lib/format-time'
 import { randomUuid } from '../../src/lib/uuid'
 import { isRecord, asNonEmptyString } from '../../src/workspaces/work/types'
-
-const examples = [
-  ['review', '오늘의 작업 요약', 9, 0],
-  ['release', '릴리스 체크리스트 점검', 11, 30],
-  ['review', '문서 변경 사항 검토', 15, 0],
-  ['planner', '다음 작업 계획', 16, 0],
-  ['review', '지난 주간 보고서', 17, 30],
-] as const
-
-const clock = (h: number, m: number) => [h, m].map(n => String(n).padStart(2, '0')).join(':')
+import { clock, schedules } from './examples'
 
 function initialRows(): Entry[] {
   const now = new Date()
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
-  return examples.map<Entry>(([keeper, title, hour, minute], index) => {
-    const cancelled = index === examples.length - 1
+  return schedules.map<Entry>(([keeper, title, hour, minute, state], index) => {
+    const cancelled = state === 'cancelled'
     const at = new Date(now)
     at.setDate(at.getDate() + (cancelled ? -1 : 1))
     at.setHours(hour, minute, 0, 0)

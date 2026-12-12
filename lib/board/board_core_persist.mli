@@ -183,7 +183,11 @@ val acknowledge_comments_recovery : store -> comments_recovery_receipt -> (unit,
     exceptions. Receive and acknowledge it under persistence, then fully reload
     comments before model authority. Does not replay the interrupted operation. *)
 type comment_append_receipt
+
 val confirm_comment_work : store -> comment_append_receipt -> comment -> (unit, board_error) result
+(** A known nonwrite of the final row releases the pending work witness once
+    its rejection is durable. An uncertain write keeps its witness for recovery. *)
+
 val append_comment : store -> reader:Board_access.reader -> comment -> (comment_append_receipt, board_error) result
 val publish_comment_append : store -> comment_append_receipt -> (unit, board_error) result
 (** Caller retains persistence through append and normal model publication.

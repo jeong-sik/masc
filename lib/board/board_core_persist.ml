@@ -728,7 +728,7 @@ let inspect_posts_source_with_io_for_testing ~workspace_masc_dir ~io =
   Board_posts_inspection.read_with_io_for_testing ~workspace_masc_dir ~io
   |> finish_posts_inspection
 ;;
-let finish_comments_write outcome =
+let finish_comments_write ?(where = "comments source") outcome =
   let diagnostics = Board_comments_source.write_diagnostics outcome in
   match Board_comments_source.reserved_diagnostics diagnostics with
   | Some _ ->
@@ -744,7 +744,7 @@ let finish_comments_write outcome =
           List.iter (fun diagnostic -> record_persist_error ~where:"comments settlement"
             (Board_comments_source.diagnostic_to_string diagnostic)) diagnostics
         | Not_written { failure; _ } | Unknown { failure; _ } ->
-          record_persist_error ~where:"comments source"
+          record_persist_error ~where
             (show_board_error (Board_comments_source.failure_to_board_error failure)));
        result
      with exception_ ->
@@ -771,15 +771,31 @@ let publish_comment_append store receipt =
 (* Mark only the comment just approved by the model. A competing writer moves
    the source cursor and refuses confirmation instead of adopting other bytes. *)
 let confirm_comment_work store receipt (comment : comment) =
+  let reject () =
+    let row = Board_work.New_comment comment in
+    Option.iter (fun witness ->
+      let recorded = Board_comments_source.record_rejection store ~original:receipt witness in
+      match finish_comments_write ~where:"comment rejection" recorded with
+      | Ok () -> Board_work.report_resolution row Rejected
+      | Error _ -> (* The live turn and earlier snapshots must still agree. *) ())
+      (Board_work.reference row)
+  in
   match Board_comments_source.publish_append store receipt with
-  | (Board_comments_source.Not_written _ | Unknown _) as no_receipt -> finish_comments_write no_receipt
+  | Board_comments_source.Not_written _ as no_receipt ->
+    reject ();
+    finish_comments_write no_receipt
+  | Unknown _ as uncertain -> finish_comments_write uncertain
   | Board_comments_source.Written _ as publication ->
     (* The first append is provisional. The final write follows the model's
        post-append acceptance and uses its exact source cursor. Settle the
        original known receipt even if confirmation fails or raises. *)
     let confirmation = Fun.protect ~finally:(fun () -> ignore (finish_comments_write publication)) (fun () ->
       match Board_comments_source.confirm store ~original:receipt comment with
-      | (Board_comments_source.Not_written failure) -> Board_comments_source.Not_written failure
+      | Board_comments_source.Not_written failure ->
+        (* Only the final append decides this. Publication or cleanup can fail
+           after a successful append, and an unknown write may still surface. *)
+        reject ();
+        Board_comments_source.Not_written failure
       | Unknown failure -> Unknown failure
       | Written {value; _} ->
         with_lock store (fun () -> Hashtbl.replace store.comments (Comment_id.to_string comment.id) comment);

@@ -2318,17 +2318,39 @@ let test_dashboard_resolver_refreshes_target_observed_before_transfer () =
 let test_dashboard_cancels_before_next_cached_occurrence () =
   with_workspace @@ fun config ->
   let base_path = config.Workspace_utils.base_path in
-  let exception Stop_read in
-  let cancelled = ref false in
+  let entered, notify = Eio.Promise.create () in
+  let context, bind = Eio.Promise.create () in
+  let release = Semaphore.Binary.make false in
+  let stopped = Atomic.make false in
   let read_state ~base_path:_ _owner =
-    cancelled := true;
+    if Eio_guard.is_eio_fiber () then fail "blocking owner read ran on the scheduler";
+    Eio.Promise.resolve notify ();
+    Semaphore.Binary.acquire release;
     Ok Keeper_event_queue_state.empty
   in
-  let check () = if !cancelled then raise Stop_read in
-  match Server_schedule_consumers.resolve_keeper_wake_occurrences_with
-          ~check ~read_state ~base_path [ "owner", "first"; "owner", "second" ] with
-  | exception Stop_read -> ()
-  | _ -> fail "a cached queue owner hid cancellation between occurrences"
+  Eio.Switch.run @@ fun sw ->
+  let job = Eio.Fiber.fork_promise ~sw (fun () ->
+    Eio.Cancel.sub (fun cc ->
+      Eio.Promise.resolve bind cc;
+      Eio_guard.run_in_systhread_with_cancel_check ~label:__FUNCTION__ (fun ~check ->
+        match Server_schedule_consumers.resolve_keeper_wake_occurrences_with
+                ~check ~read_state ~base_path [ "owner", "first"; "owner", "second" ] with
+        | exception (Eio.Cancel.Cancelled _ as exn) -> Atomic.set stopped true; raise exn
+        | _ -> fail "the second occurrence was read after cancellation")))
+  in
+  let cc = Eio.Promise.await context in
+  Eio.Fiber.first
+    (fun () -> Eio.Promise.await entered)
+    (fun () -> match Eio.Promise.await job with
+       | Error error -> raise error
+       | Ok _ -> fail "resolution returned before reading the first owner");
+  Fun.protect ~finally:(fun () -> Semaphore.Binary.release release)
+    (fun () -> Eio.Cancel.cancel cc Exit);
+  (match Eio.Promise.await job with
+   | Error (Eio.Cancel.Cancelled Exit) -> ()
+   | Error error -> raise error
+   | Ok _ -> fail "cancelled worker returned a partial observation");
+  check bool "the caller waited for the resolver to stop" true (Atomic.get stopped)
 ;;
 
 (* The cancel may run inside the turn the schedule woke: a Keeper cancelling

@@ -85,6 +85,53 @@ val uncheckpointed_official_turns
   -> existing_messages:Agent_core.Types.message list
   -> (Agent_core.Types.message list, bridge_load_error) result
 
+(** Why the turns a tail holds do not tell which pending turns the whole
+    history holds. *)
+type whole_history_required =
+  | Closed_before_base of
+      { turn_ref : Ids.Turn_ref.t
+      ; closed_messages : int
+      (** The closed messages its [Closed] line marked: fewer than the
+          tail's first message, so its lines may be before the tail. *)
+      }
+  | Closed_on_another_trace of
+      { turn_ref : Ids.Turn_ref.t
+      ; trace : string (** The trace its [Closed] line marked. *)
+      }
+  | Recovered_since_close of { turn_ref : Ids.Turn_ref.t }
+  (** A recovering purge, which does not count as a reset, changed the
+      history after it closed and may have moved its lines before the tail. *)
+
+val whole_history_required_to_string : whole_history_required -> string
+
+type tail_bridge =
+  | Bridged of Agent_core.Types.message list
+  | Whole_history_required of whole_history_required
+
+(** {!uncheckpointed_official_turns} for a tail of the history whose first
+    message is message [first_message] of the whole history. A turn's lines
+    are bridged after the whole history a later turn loads, which holds at
+    least the closed messages its [Closed] line marked, and a history that
+    falls below a mark is a counted reset. So a pending turn that marked
+    [first_message] or more closed messages of [trace_id] is bridged when
+    [tail_messages] does not stamp it, as it would be from the whole history.
+    A pending turn that is not stamped there and marked fewer, or another
+    trace, or closed before a recovering purge, gives
+    [Whole_history_required]. With [first_message] 0 it answers as
+    {!uncheckpointed_official_turns}. Read-only.
+
+    The caller passes the tail of a head that is not below the turn log's
+    last mark: a head that fell below it since the last line is a counted
+    reset the log writes only with the next line. *)
+val uncheckpointed_official_turns_after
+  :  base_path:string
+  -> keeper_name:string
+  -> trace_id:string
+  -> session_dir:string
+  -> first_message:int
+  -> tail_messages:Agent_core.Types.message list
+  -> (tail_bridge, bridge_load_error) result
+
 (** Append the ledger line of a turn an official client answered. Called once
     when the turn ends. A blank runtime or session id is refused and nothing
     is written. *)

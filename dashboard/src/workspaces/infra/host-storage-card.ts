@@ -437,37 +437,43 @@ class StoresErrorBoundary extends Component<StoresErrorBoundaryProps, StoresErro
 
 function HostStorageCardStoreRow(props: {
   readonly storeRef: HostStorageCardStoreRow_store$key
-  readonly totalStoreBytes: number | null
+  readonly shareTotal: number | null
   readonly rowIndex: number
 }) {
   const raw = useFragment(hostStorageCardStoreRowFragment, props.storeRef)
   const entry = mapRelayRuntimeObservablesStore(raw, `stores[${props.rowIndex}]`)
-  const share = entry.status === 'complete' && props.totalStoreBytes !== null && props.totalStoreBytes > 0
-    ? (entry.bytes / props.totalStoreBytes) * 100
+  const share = entry.status === 'complete' && props.shareTotal !== null
+    ? (entry.bytes / props.shareTotal) * 100
     : null
   const files = entry.status === 'complete'
     ? entry.files
     : entry.status === 'partial' ? entry.observed_files : null
 
   return html`
-    <tr>
-      <td className="mono hst-store-name" title=${entry.store}>${entry.store}</td>
-      <td className="mono tnum hst-num">
+    <tr role="row">
+      <th scope="row" role="rowheader" className="mono hst-store-name">${entry.store}</th>
+      <td role="cell" className="mono tnum hst-num">
         ${storeSize(entry)}
         ${entry.status === 'partial' && html`
           <div className="hst-meta">${entry.reasons.map((reason) => partialReasonLabels[reason]).join(' · ')}</div>
         `}
       </td>
-      <td className="mono tnum hst-num">${files !== null ? files.toLocaleString() : '—'}</td>
-      <td className="hst-store-bar-cell">
-        ${share === null ? '—' : html`
-          <div className="hst-store-bar-track">
-            <div className="hst-store-bar-fill" style=${{ width: `${share.toFixed(1)}%` }} />
-          </div>
-          <span className="mono tnum hst-store-share">${share.toFixed(0)}%</span>
-        `}
+      <td role="cell" className="mono tnum hst-num hst-files">
+        <span className="hst-compact-label" aria-hidden="true">파일 </span>${files !== null ? files.toLocaleString() : '—'}
       </td>
-      <td className="mono tnum">${formatUnixTs(entry.observed_at)}</td>
+      ${props.shareTotal !== null && html`
+        <td role="cell" className="hst-share">
+          ${share === null ? '—' : html`
+            <div className="hst-store-bar-cell">
+              <div className="hst-store-bar-track" aria-hidden="true">
+                <div className="hst-store-bar-fill" style=${{ width: `${share.toFixed(1)}%` }} />
+              </div>
+              <span className="mono tnum hst-store-share">${share.toFixed(0)}%</span>
+            </div>
+          `}
+        </td>
+      `}
+      <td role="cell" className="mono tnum hst-time">${formatUnixTs(entry.observed_at)}</td>
     </tr>
   `
 }
@@ -494,12 +500,14 @@ function HostStorageCardStoresBody(props: {
 
   const summaries = useMemo(() => sortedItems.map((item) => item.summary), [sortedItems])
   const totalStoreBytes = completeStoreTotal(summaries)
-  const hasIncompleteStores = summaries.some((entry) => entry.status === 'partial' || entry.status === 'unavailable')
+  // A partial or zero total cannot be the denominator for any row.
+  const shareTotal = totalStoreBytes !== null && totalStoreBytes > 0 ? totalStoreBytes : null
+  const incompleteCount = summaries.filter((entry) => entry.status === 'partial' || entry.status === 'unavailable').length
   const summary = totalStoreBytes !== null
-    ? `${formatBinaryBytes(totalStoreBytes)} · ${summaries.length}개 스토어`
-    : hasIncompleteStores
-      ? `전체 크기 미확인 · ${summaries.length}개 스토어`
-      : summaries.length === 0 ? '관측 대기' : '관측한 저장소 경로 없음'
+    ? `${summaries.length}개 · ${formatBinaryBytes(totalStoreBytes)}`
+    : incompleteCount > 0
+      ? `${summaries.length}개 중 ${incompleteCount}개 집계 미완료`
+      : summaries.length === 0 ? '측정 대기' : '경로 없음'
 
   const { onSnapshot } = props
   useLayoutEffect(() => {
@@ -517,22 +525,22 @@ function HostStorageCardStoresBody(props: {
       `}
       ${sortedItems.length > 0
         ? html`
-            <table className="hst-store-table">
-              <thead>
-                <tr>
-                  <th>스토어</th>
-                  <th className="hst-num">크기</th>
-                  <th className="hst-num">파일</th>
-                  <th>비중</th>
-                  <th>관측 시각</th>
+            <table className="hst-store-table" role="table" aria-label="런타임 저장소별 사용량">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">저장소</th>
+                  <th role="columnheader" scope="col" className="hst-num">크기</th>
+                  <th role="columnheader" scope="col" className="hst-num">파일</th>
+                  ${shareTotal !== null && html`<th role="columnheader" scope="col">저장소 내 비중</th>`}
+                  <th role="columnheader" scope="col" className="hst-time">측정 시각</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 ${sortedItems.map((item, idx) => html`
                   <${HostStorageCardStoreRow}
                     key=${item.summary.store}
                     storeRef=${item.storeRef}
-                    totalStoreBytes=${totalStoreBytes}
+                    shareTotal=${shareTotal}
                     rowIndex=${idx}
                   />
                 `)}
@@ -748,45 +756,10 @@ export function HostStorageCard(props: HostStorageCardProps) {
   return html`
     <section className="hst-card" data-testid="sandbox-host-storage" aria-label="호스트 스토리지">
       <div className="hst-head">
-        <div className="hst-head-title">
-          <h2 ref=${props.headingRef} tabIndex=${-1}>호스트 스토리지</h2>
-          <span className="hst-badge" data-tone=${tone} data-testid="host-storage-status-badge">
-            ${pressureBadgeLabel(pressure.level, decoded !== null)}
-          </span>
-        </div>
-        <div className="hst-head-actions">
-          ${fetchObservables && html`
-            <button
-              type="button"
-              className="btn-ghost hst-btn-sm"
-              disabled=${effectiveRefreshing}
-              onClick=${handleRefresh}
-            >
-              저장소 새로고침
-            </button>
-          `}
-          ${onInspect && html`
-            <button
-              type="button"
-              className="btn-ghost hst-btn-sm"
-              onClick=${() => onInspect({
-                title: 'Host Storage',
-                kind: 'host_storage',
-                data: hostStorage,
-                render: () => html`
-                  <${StructuredPayloadView}
-                    value=${hostStorage}
-                    defaultCollapsed=${false}
-                    emptyText="없음"
-                    testId="host-storage-inspect"
-                  />
-                `,
-              })}
-            >
-              [⤢] 원본
-            </button>
-          `}
-        </div>
+        <h2 ref=${props.headingRef} tabIndex=${-1}>호스트 스토리지</h2>
+        <span className="hst-badge" data-tone=${tone} data-testid="host-storage-status-badge">
+          ${pressureBadgeLabel(pressure.level, decoded !== null)}
+        </span>
       </div>
 
       ${exhaustionTotal > 0 && recentEnospc && html`
@@ -834,20 +807,13 @@ export function HostStorageCard(props: HostStorageCardProps) {
                     사용률 ${capacityPct !== null ? `${capacityPct.toFixed(1)}%` : '미보고'}
                   </span>
                 </div>
-                <div
-                  className="hst-bar-track"
-                  role="progressbar"
-                  aria-label="호스트 디스크 사용률"
-                  aria-valuemin=${0}
-                  aria-valuemax=${100}
-                  aria-valuenow=${clampedPct !== null ? Math.round(clampedPct) : 0}
-                >
-                  <div
-                    className="hst-bar-fill"
-                    data-tone=${tone}
-                    style=${{ width: `${clampedPct ?? 0}%` }}
-                  />
-                </div>
+                ${clampedPct !== null && html`
+                  <div className="hst-bar-track" role="meter" aria-label="호스트 디스크 사용률"
+                    aria-valuemin=${0} aria-valuemax=${100} aria-valuenow=${clampedPct}
+                    aria-valuetext=${`${clampedPct.toFixed(1)}%`}>
+                    <div className="hst-bar-fill" data-tone=${tone} style=${{ width: `${clampedPct}%` }} />
+                  </div>
+                `}
               </div>
             `
           : html`
@@ -859,23 +825,35 @@ export function HostStorageCard(props: HostStorageCardProps) {
       <!-- Runtime store observations (Relay 21 Hooks + Suspense + ErrorBoundary) -->
       ${fetchObservables && html`
         <div className="hst-stores" data-testid="host-storage-masc-stores">
-          <button
-            type="button"
-            className="ap-disclosure-trigger hst-stores-trigger"
-            data-testid="host-storage-stores-toggle"
-            aria-expanded=${storesExpanded}
-            onClick=${() => setStoresOpenPref(!storesExpanded)}
-          >
-            <span className="hst-stores-summary">
-              <span>런타임 저장소 관측</span>
-              <span className="mono tnum hst-meta">
-                ${effectiveRefreshError !== null && effectiveHeader.kind === 'ready'
-                  ? `${effectiveHeader.summary} · ${effectiveRefreshError}`
-                  : effectiveHeader.summary}
+          <div className="hst-stores-head">
+            <button
+              type="button"
+              className="ap-disclosure-trigger hst-stores-trigger"
+              data-testid="host-storage-stores-toggle"
+              aria-expanded=${storesExpanded}
+              onClick=${() => setStoresOpenPref(!storesExpanded)}
+            >
+              <span className="hst-stores-summary">
+                <span>런타임 저장소</span>
+                <span className="mono tnum hst-meta">
+                  ${!storesExpanded && effectiveRefreshError !== null && effectiveHeader.kind === 'ready'
+                    ? `${effectiveHeader.summary} · ${effectiveRefreshError}`
+                    : effectiveHeader.summary}
+                </span>
               </span>
-            </span>
-            <span aria-hidden="true">${storesExpanded ? '▾' : '▸'}</span>
-          </button>
+              <span aria-hidden="true">${storesExpanded ? '▾' : '▸'}</span>
+            </button>
+            <button
+              type="button"
+              className="btn-ghost hst-btn-sm"
+              aria-label="런타임 저장소 새로고침"
+              aria-disabled=${effectiveRefreshing}
+              aria-busy=${effectiveRefreshing}
+              onClick=${handleRefresh}
+            >
+              ${effectiveRefreshing ? '갱신 중…' : '새로고침'}
+            </button>
+          </div>
 
           <${RelayEnvironmentProvider} environment=${env}>
             <${StoresErrorBoundary}
@@ -900,30 +878,52 @@ export function HostStorageCard(props: HostStorageCardProps) {
         </div>
       `}
 
-      <!-- Default-collapsed Raw JSON Disclosure -->
-      <div className="ap-disclosure hst-raw-disclosure">
-        <button
-          type="button"
-          className="ap-disclosure-trigger"
-          data-testid="sandbox-host-storage-toggle"
-          aria-expanded=${rawOpen}
-          onClick=${() => setRawOpen((v) => !v)}
-        >
-          <span className="hst-raw-summary">원시 JSON</span>
-          <span aria-hidden="true">${rawOpen ? '▾' : '▸'}</span>
-        </button>
-        ${rawOpen && html`
-          <div className="ap-disclosure-body" data-testid="sandbox-host-storage-body">
-            <${StructuredPayloadView}
-              value=${hostStorage}
-              defaultCollapsed=${false}
-              defaultMode="raw"
-              emptyText="없음"
-              testId="host-storage-raw-payload"
-            />
-          </div>
-        `}
-      </div>
+      ${hostStorage && html`
+        <div className="ap-disclosure hst-raw-disclosure">
+          <button
+            type="button"
+            className="ap-disclosure-trigger"
+            data-testid="sandbox-host-storage-toggle"
+            aria-expanded=${rawOpen}
+            onClick=${() => setRawOpen((v) => !v)}
+          >
+            <span>디스크 원본 데이터</span>
+            <span aria-hidden="true">${rawOpen ? '▾' : '▸'}</span>
+          </button>
+          ${rawOpen && html`
+            <div className="ap-disclosure-body" data-testid="sandbox-host-storage-body">
+              ${onInspect && html`
+                <button
+                  type="button"
+                  className="btn-ghost hst-btn-sm"
+                  onClick=${() => onInspect({
+                    title: '호스트 스토리지',
+                    kind: 'host_storage',
+                    data: hostStorage,
+                    render: () => html`
+                      <${StructuredPayloadView}
+                        value=${hostStorage}
+                        defaultCollapsed=${false}
+                        emptyText="없음"
+                        testId="host-storage-inspect"
+                      />
+                    `,
+                  })}
+                >
+                  패널에서 열기
+                </button>
+              `}
+              <${StructuredPayloadView}
+                value=${hostStorage}
+                defaultCollapsed=${false}
+                defaultMode="raw"
+                emptyText="없음"
+                testId="host-storage-raw-payload"
+              />
+            </div>
+          `}
+        </div>
+      `}
     </section>
   `
 }

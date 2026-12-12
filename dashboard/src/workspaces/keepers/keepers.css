@@ -40,7 +40,8 @@
   background: var(--bg-1);
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
@@ -51,6 +52,7 @@
 
 .kp-roster-head {
   display: flex;
+  flex-shrink: 0;
   flex-direction: column;
   gap: var(--sp-2);
   padding: var(--sp-3);
@@ -213,9 +215,40 @@
 }
 
 .kp-roster-list {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: none;
   min-width: 0;
+}
+
+.vlist.kp-roster-list {
+  flex: 1 1 auto;
+  min-height: clamp(120px, 40dvh, 180px);
+}
+
+/* In landscape the header, group bar and deletion history can exceed the
+   visible height. Let the page move past them while the virtual list keeps
+   its own viewport for measuring rows. */
+@media (max-width: 767px) {
+  .kp-workspace-shell[data-keeper-pane="list"] {
+    overflow-y: auto;
+  }
+
+  .kp-workspace-shell[data-keeper-pane="list"] > .kp-root {
+    container-type: inline-size;
+    flex: 1 0 auto;
+    height: auto;
+  }
+}
+
+@container keeper-roster (min-width: 33rem) {
+  .kp-roster-head {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+  }
+}
+
+.ap-shell[data-mobile="true"] .kp-roster-top .btn-primary {
+  min-height: var(--mobile-touch-target-min);
 }
 
 .kp-roster-row {
@@ -290,10 +323,6 @@
 
 .kp-roster-right {
   flex: none;
-}
-
-[data-keepers-mode="multi_account"] .kp-roster-list {
-  overflow-y: auto;
 }
 
 .kp-roster-line {

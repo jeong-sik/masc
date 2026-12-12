@@ -14,8 +14,10 @@
 
 import { KeeperDetailTabs } from './keeper-detail-tabs'
 import { html } from '../../lib/html'
+import { focusNavigationControl } from '../../lib/keyboard'
 import {
   type ReactNode,
+  type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
   useCallback,
   useEffect,
@@ -591,40 +593,42 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                   </div>
                 `
               : html`
-                  <div className="kp-roster-list" role="list" aria-label="개인 Keeper 목록">
+                  <div className="kp-roster-list" role="list" aria-label="개인 Keeper 목록"
+                    aria-keyshortcuts="ArrowUp ArrowDown Home End"
+                    onKeyDown=${(event: ReactKeyboardEvent) => focusNavigationControl(event, '.kp-roster-row', 'vertical')}>
                     ${filteredKeepers.map((k) => {
                       const selected = activeKeeper?.keeper_id === k.keeper_id
                       const held = heldWords(heldRuntime(k.runtime_id, runtimeView))
                       return html`
-                        <button
-                          key=${k.keeper_id}
-                          type="button"
-                          role="listitem"
-                          className="kp-roster-row"
-                          data-keeper=${k.keeper_id}
-                          data-selected=${selected ? 'true' : 'false'}
-                          aria-current=${selected ? 'true' : undefined}
-                          onClick=${() => handleSelectKeeper(k.keeper_id)}
-                        >
-                          <span className="kp-roster-avatar">
-                            <span className="kp-hero-portrait-sigil kp-ma-roster-sigil" aria-hidden="true">
-                              ${kSigil(k.keeper_id)}
+                        <div key=${k.keeper_id} role="listitem">
+                          <button
+                            type="button"
+                            className="kp-roster-row"
+                            data-keeper=${k.keeper_id}
+                            data-selected=${selected ? 'true' : 'false'}
+                            aria-current=${selected ? 'true' : undefined}
+                            onClick=${() => handleSelectKeeper(k.keeper_id)}
+                          >
+                            <span className="kp-roster-avatar">
+                              <span className="kp-hero-portrait-sigil kp-ma-roster-sigil" aria-hidden="true">
+                                ${kSigil(k.keeper_id)}
+                              </span>
+                              <span
+                                className="kp-status-dot"
+                                data-tone=${held.tone}
+                              />
                             </span>
-                            <span
-                              className="kp-status-dot"
-                              data-tone=${held.tone}
-                            />
-                          </span>
-                          <span className="kp-roster-info">
-                            <span className="kp-roster-name" title=${k.keeper_id}>${k.keeper_id}</span>
-                            <span className="kp-roster-sub" title=${held.line}>${held.line}</span>
-                          </span>
-                          <span className="kp-roster-right">
-                            <span className="kp-pill" data-tone=${held.tone}>
-                              ${held.badge}
+                            <span className="kp-roster-info">
+                              <span className="kp-roster-name" title=${k.keeper_id}>${k.keeper_id}</span>
+                              <span className="kp-roster-sub" title=${held.line}>${held.line}</span>
                             </span>
-                          </span>
-                        </button>
+                            <span className="kp-roster-right">
+                              <span className="kp-pill" data-tone=${held.tone}>
+                                ${held.badge}
+                              </span>
+                            </span>
+                          </button>
+                        </div>
                       `
                     })}
                   </div>

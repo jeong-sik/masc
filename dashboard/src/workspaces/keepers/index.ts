@@ -162,12 +162,18 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const routeScope = parseKeepersScope(route.query.scope)
   const [selectedScope, setSelectedScope] = useState<KeepersScope>(() => routeScope ?? 'operator')
   const prevRouteRef = useRef(route)
+  const scopeRef = useRef<HTMLDivElement>(null)
+  const restoreScopeFocus = useRef(false)
+  const changeScope = useCallback((next: KeepersScope) => {
+    restoreScopeFocus.current = scopeRef.current?.contains(document.activeElement) === true
+    setSelectedScope(next)
+  }, [])
   useEffect(() => {
     if (prevRouteRef.current !== route) {
       prevRouteRef.current = route
-      setSelectedScope(routeScope ?? 'operator')
+      changeScope(routeScope ?? 'operator')
     }
-  }, [route, routeScope])
+  }, [route, routeScope, changeScope])
   const scope: KeepersScope = selectedScope === 'personal' && signedInAccount !== null
     ? 'personal'
     : 'operator'
@@ -177,8 +183,6 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const workspaceRef = useRef<HTMLDivElement>(null)
   const panelId = useId()
   const scopeBar = useToggleToolbar(scope)
-  const scopeRef = useRef<HTMLDivElement>(null)
-  const restoreScopeFocus = useRef(false)
   // The two scopes mount different roster trees. Keep the keyboard on the
   // selected switch when activation replaces the button that held focus.
   useLayoutEffect(() => {
@@ -507,15 +511,14 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   const handleSelectScope = useCallback((nextScope: KeepersScope) => {
     if (nextScope === scope) return
-    restoreScopeFocus.current = scopeRef.current?.contains(document.activeElement) === true
-    setSelectedScope(nextScope)
+    changeScope(nextScope)
     setLocalSelectedName(null)
     if (nextScope === 'personal') {
       props.onNavigate(`${ROUTE.keepers}?scope=personal`)
     } else {
       props.onNavigate(ROUTE.keepers)
     }
-  }, [props, scope])
+  }, [props, scope, changeScope])
 
   if (!isMember) {
     return html`
@@ -534,8 +537,14 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     `
   }
 
-  const scopeSwitcher = signedInAccount !== null
-    ? html`
+  const scopeSwitcher = html`
+    ${!mobile && html`
+      <button type="button" className="sr-only"
+        onClick=${() => workspaceRef.current?.querySelector<HTMLElement>('.kp-stage')?.focus()}>
+        Keeper 목록을 건너뛰고 상세로 이동
+      </button>
+    `}
+    ${signedInAccount !== null && html`
         <div ref=${scopeRef} className="kp-modes kp-scope-modes" ...${scopeBar.list} aria-label="Keeper 소유 범위" data-testid="keepers-scope-switcher">
           <button
             type="button"
@@ -558,8 +567,8 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
             Personal
           </button>
         </div>
-      `
-    : null
+    `}
+  `
 
   if (scope === 'personal' && signedInAccount !== null) {
     return html`

@@ -509,12 +509,17 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const selectedAttached = selectedInstance?.runtime_presence === 'live'
   // The rack can fall back to another module for browsing. Never bind
   // private controls to that fallback when a specific target was lost.
-  const playerTarget = selectedModule !== null && selectedInstance !== null && (
-    selectedModuleId !== null ? selectedModule.id === selectedModuleId
-      : createdSelectSourcePath !== null ? selectedModule.sourcePath === createdSelectSourcePath
-        : attachedSelectId !== null ? selectedInstance.instance_id === attachedSelectId
-          : props.entityId === undefined || (selectedModule.installationId === props.entityId
-            && addressedDeclaration?.instance_id === selectedInstance.instance_id))
+  const explicitTarget = selectedModuleId !== null ? selectedModule?.id === selectedModuleId
+    : createdSelectSourcePath !== null ? selectedModule?.sourcePath === createdSelectSourcePath
+      : attachedSelectId !== null ? selectedInstance?.instance_id === attachedSelectId
+        : null
+  // A stopped declaration can still have grants to revoke. Media controls
+  // additionally require the addressed declaration's current instance.
+  const selectionMatches = explicitTarget ?? (props.entityId === undefined
+    || (addressedDeclared && selectedModule?.installationId === props.entityId))
+  const playerTarget = selectionMatches && selectedModule !== null && selectedInstance !== null
+    && (explicitTarget !== null || props.entityId === undefined
+      || addressedDeclaration?.instance_id === selectedInstance.instance_id)
   const selectedSchema = selectedAttached ? actionSchemaOf(selectedInstance?.action_schema) : null
   const selectedLiveMusicStudio = !rackError && detailVisible && selectedInstance !== null
     && selectedInstance.addon_id === 'music-studio'
@@ -1391,7 +1396,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           </details>`
         : moduleFacts}
 
-      ${canAdminAddons && selectedModule?.installationId && selectedModule.storageRevision && html`
+      ${canAdminAddons && !rackError && selectionMatches && selectedModule?.installationId && selectedModule.storageRevision && html`
         <${SharedStoragePanel} key=${JSON.stringify([epoch, selectedModule.id, selectedModule.storageRevision])}
           workerState=${JSON.stringify([selectedModule.enabled, selectedModule.application,
             selectedModule.live, selectedModule.instance?.incarnation, isRunning(selectedModule)])}

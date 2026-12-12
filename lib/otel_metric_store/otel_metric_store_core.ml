@@ -18,8 +18,8 @@ type metric =
   }
 
 (* Every series, by its key and by its name. The tables are reachable only
-   through this signature. Its two writes, [ensure] and [write], file a series
-   only when no series holds its key, and filing puts it under both tables,
+   through this signature. Each write files a series only when no series
+   holds its key, and filing puts it under both tables,
    so a key holds one series and a total over one name reads all of that
    name's series. The exception is an allocation failure while filing grows
    the key table: the series is then keyed but not named, and totals leave it
@@ -28,6 +28,10 @@ type metric =
    [metrics_mutex] held. *)
 module Series : sig
   val find_opt : string -> metric option
+
+  (** The returned cell belongs to the store. Access it only with the lock
+      held. Its identity stays stable, including across registrations. *)
+  val get_or_create : string -> (unit -> metric) -> metric
 
   (** [ensure key make] files [make ()] under [key] when no series holds
       [key], and leaves a held series as it is. *)
@@ -55,7 +59,16 @@ end = struct
     Hashtbl.replace by_name series.name (series :: named)
   ;;
 
-  let ensure key make = if not (Hashtbl.mem by_key key) then file key (make ())
+  let get_or_create key make =
+    match Hashtbl.find_opt by_key key with
+    | Some series -> series
+    | None ->
+      let series = make () in
+      file key series;
+      series
+  ;;
+
+  let ensure key make = ignore (get_or_create key make : metric)
 
   let write key ~make ~change =
     match Hashtbl.find_opt by_key key with
@@ -174,19 +187,76 @@ let declare_histogram name =
   name
 ;;
 
-let histogram_buckets : (string, float list) Hashtbl.t = Hashtbl.create 16
-
-let register_histogram_buckets name bounds =
-  best_effort (fun () ->
-    with_lock (fun () -> Hashtbl.replace histogram_buckets name bounds))
-;;
-
 let histogram_bound_label bound =
   let label = Float.to_string bound in
   let last = String.length label - 1 in
   if last >= 0 && Char.equal label.[last] '.'
   then String.sub label 0 last
   else label
+;;
+
+(* Registration owns the layout. Replacing it drops all bindings for that
+   name, while the series themselves and their values remain in [Series].
+   One entry per observed label set retains an array of references to those
+   same cells. Registration prepares the layout before taking the lock.
+   Observations share the lock held for updating the sum and count. *)
+module Buckets : sig
+  val register : string -> float list -> unit
+  val observe_locked : string -> key:string -> labels:label list -> float -> unit
+end = struct
+  type layout =
+    { bounds : (float * string) array
+    ; cells : (string, metric array) Hashtbl.t
+    }
+
+  let layouts : (string, layout) Hashtbl.t = Hashtbl.create 16
+
+  let register name bounds =
+    let bounds =
+      List.map (fun limit -> limit, histogram_bound_label limit) bounds
+      @ [ Float.infinity, "+Inf" ]
+      |> Array.of_list
+    in
+    let layout = { bounds; cells = Hashtbl.create 1 } in
+    with_lock (fun () -> Hashtbl.replace layouts name layout)
+  ;;
+
+  let bind layout name key labels =
+    let bucket = name ^ "_bucket" in
+    let help = name ^ " bucket" in
+    let cells =
+      Array.map
+        (fun (_, le) ->
+          let labels = ("le", le) :: labels in
+          Series.get_or_create (metric_key bucket labels) (fun () ->
+            { name = bucket; help; metric_type = Counter; value = 0.; labels }))
+        layout.bounds
+    in
+    Hashtbl.add layout.cells key cells;
+    cells
+  ;;
+
+  let observe_locked name ~key ~labels value =
+    match Hashtbl.find_opt layouts name with
+    | None -> ()
+    | Some layout ->
+      let cells =
+        match Hashtbl.find_opt layout.cells key with
+        | Some cells -> cells
+        | None -> bind layout name key labels
+      in
+      Array.iteri
+        (fun i (limit, _) ->
+          if value <= limit then begin
+            let cell = cells.(i) in
+            cell.value <- cell.value +. 1.
+          end)
+        layout.bounds
+  ;;
+end
+
+let register_histogram_buckets name bounds =
+  best_effort (fun () -> Buckets.register name bounds)
 ;;
 
 let inc_counter name ?(labels = []) ?(delta = 1.0) () =
@@ -280,36 +350,5 @@ let observe_histogram name ?(labels = []) value =
             ; labels
             })
           ~change:(fun m -> m.value <- m.value +. 1.0);
-        (match Hashtbl.find_opt histogram_buckets name with
-         | Some bounds ->
-           List.iter
-             (fun bound ->
-                let hit = value <= bound in
-                let le = histogram_bound_label bound in
-                let bucket_labels = ("le", le) :: labels in
-                let bucket_key = metric_key (name ^ "_bucket") bucket_labels in
-                Series.write
-                  bucket_key
-                  ~make:(fun () ->
-                    { name = name ^ "_bucket"
-                    ; help = name ^ " bucket"
-                    ; metric_type = Counter
-                    ; value = if hit then 1.0 else 0.0
-                    ; labels = bucket_labels
-                    })
-                  ~change:(fun m -> if hit then m.value <- m.value +. 1.0))
-             bounds;
-           let inf_labels = ("le", "+Inf") :: labels in
-           let inf_key = metric_key (name ^ "_bucket") inf_labels in
-           Series.write
-             inf_key
-             ~make:(fun () ->
-               { name = name ^ "_bucket"
-               ; help = name ^ " bucket"
-               ; metric_type = Counter
-               ; value = 1.0
-               ; labels = inf_labels
-               })
-             ~change:(fun m -> m.value <- m.value +. 1.0)
-         | None -> ())))
+        Buckets.observe_locked name ~key ~labels value))
 ;;

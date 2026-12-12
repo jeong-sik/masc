@@ -48,12 +48,18 @@ val set_gauge : string -> ?labels:label list -> float -> unit
 val inc_gauge : string -> ?labels:label list -> ?delta:float -> unit -> unit
 val dec_gauge : string -> ?labels:label list -> ?delta:float -> unit -> unit
 val register_histogram_buckets : string -> float list -> unit
-(** Register histogram bucket upper bounds for a histogram metric.
-    Once registered, [observe_histogram] will automatically increment
-    the corresponding [name_bucket_total] counters with [le] labels
-    alongside the existing [name_count_total] counter. *)
+(** Replace the upper bounds for future observations of this name. Existing
+    series and their counts survive replacement. Each observation creates
+    zero cells for missed bounds and increments every matching bound, including
+    repeated bounds, and the implicit [+Inf] bucket. The bucket name is
+    [name ^ "_bucket"] and [("le", bound)] precedes the original labels.
+    An empty list keeps just [+Inf]. Before registration there are no buckets. *)
 
 val observe_histogram : string -> ?labels:label list -> float -> unit
+(** Record a finite value in the sum, [histogram_count_name name], and any
+    registered buckets under one lock. Label order is significant. Non-finite
+    values do not create or change any series. *)
+
 val get_metric_value : string -> ?labels:label list -> unit -> float option
 val metric_value_or_zero : string -> ?labels:label list -> unit -> float
 val metric_total : string -> float

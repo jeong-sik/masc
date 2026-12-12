@@ -16,15 +16,15 @@ There is no runtime dependency on Rocq.
 
 | Decision | Proof | Calls |
 | --- | --- | --- |
-| Name a range, close an opening, prepare a shrink, protect the unpublished suffix | [TurnLogLaws](../turn_log/TurnLogLaws.v) | [line writer](../../lib/keeper/keeper_turn_log_writer.ml), [recorder](../../lib/keeper/keeper_turn_log_recorder.ml), [purge](../../lib/keeper/keeper_checkpoint_purge.ml) |
+| Name a range, close an opening, prepare a shrink, protect the unpublished suffix | [TurnLogLaws](../turn_log/TurnLogLaws.v) | [line writer](../../lib/keeper/keeper_turn_log_writer.ml), [reset](../../lib/keeper/keeper_turn_log_reset.ml), [purge](../../lib/keeper/keeper_checkpoint_purge.ml) |
 | Resume a partial unit, check its partition, find the first root | [TurnReaderLaws](../turn_reader/TurnReaderLaws.v) | [reader](../../lib/librarian/librarian_unread.ml), [object roots](../../lib/keeper/keeper_unread_turn_bundles.ml) |
-| Select the next input, pass a hole, restart, commit or reconcile | [TurnDeliveryLaws](TurnDeliveryLaws.v) | [question units](../../lib/librarian/librarian_question_units.ml), [store](../../lib/librarian/librarian_store.ml) |
+| Select the next input, pass a hole, restart, commit or reconcile | [TurnDeliveryLaws](TurnDeliveryLaws.v) | [question units](../../lib/librarian/librarian_question_units.ml), [restart](../../lib/librarian/librarian_unread.ml), [store](../../lib/librarian/librarian_store.ml) |
 
 ## Safety configurations
 
 | Former suffix | Checked claims |
 | --- | --- |
-| Default | Typed phases, `order_exact`, `only_written_order`, `own_exact`, `monotone_no_reset`, `Ledger.no_silent_skip`, `no_skip_of_head_message`, `every_closed_in_one_unit`, `no_open_lost`, `head_holds_each_once` and the transition property `shrink_only_named_paths` |
+| Default | Typed phases, `order_exact`, `only_written_order`, `own_exact`, `monotone_no_reset`, `Ledger.no_silent_skip`, `no_skip_of_head_message`, `every_closed_in_one_unit`, `Ledger.no_open_lost`, `head_holds_each_once` and the transition property `shrink_only_named_paths` |
 | `purge` | `Ledger.purge_only_rewrites_named`, `Origin.purge_split`, `published_slices`, `first_named_as_written`, `unread_readable` and `handoff_preserved` |
 | `stop-removes-session` | `stop_must_report`, `stop_accounted`, `Example.repeated_stops`, `Coverage.unknown_recorded` |
 | `file-replaced` | `undelivered_readable`, `Collector.positive_start`, `cut_or_replaced_found`, `replacement_accounts_for_debt` |

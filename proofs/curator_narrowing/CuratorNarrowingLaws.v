@@ -733,3 +733,114 @@ Proof.
       unfold failed_target, decide_unanswered. rewrite E. now destruct previous.
 Qed.
 End Focus.
+
+(** The server serializes publication and reset. Classification uses a
+    fresh revision for every outstanding question. Briefing has one owner
+    and one walk at a time and uses a fresh revision on each reset. The
+    comparison is physical identity in both cases. *)
+Definition may_publish {T} (eq : T -> T -> bool) (stopped : bool) issued current :=
+  if stopped then false else eq issued current.
+
+Theorem admission_exact T (eq : T -> T -> bool)
+    (E : forall x y, eq x y = true <-> x = y) closed issued current :
+  may_publish eq closed issued current = true <->
+  closed = false /\ issued = current.
+Proof. destruct closed; cbn; [intuition discriminate|rewrite E; tauto]. Qed.
+
+Section Evidence.
+Context {F Slot : Type}.
+
+Inductive note :=
+  | Refusal (fact : F) (slot : Slot)
+  | Place (batch : list F)
+  | Retry (fact : F)
+  | Size (n : nat).
+
+Record observation := Observation
+  { question : list F
+  ; votes : list (Slot * word)
+  ; lineage : list (list word)
+  ; answered : bool
+  }.
+
+Definition supports (o : observation) (m : note) :=
+  match m with
+  | Refusal f s =>
+      answered o = false /\ question o = [f] /\ In s (refusal_marks (votes o))
+  | Place batch => batch <> [] /\ incl batch (question o)
+  | Retry f => answered o = false /\ In f (question o)
+  | Size n => answered o = true /\ n = length (question o) /\
+              ancestry (lineage o) Sized_only
+  end.
+
+Record knowledge := Knowledge
+  { generation : nat
+  ; revision : nat
+  ; observed : list (nat * observation)
+  ; held : list note
+  }.
+
+Definition clear gen ticket := Knowledge gen ticket [] [].
+Definition reset m := clear (S (generation m)) (S (revision m)).
+
+Definition grounded m :=
+  forall mark, In mark (held m) ->
+    exists o, In (generation m, o) (observed m) /\ supports o mark.
+
+(** Any earlier notes may be discarded at reconciliation. A new note
+    must have a witness in this particular walk, including actual refusal
+    votes for an individual fact. *)
+Inductive journal : knowledge -> knowledge -> Prop :=
+  | Restart m : journal m (reset m)
+  | Reconcile m kept : incl kept (held m) ->
+      journal m (Knowledge (generation m) (S (revision m)) (observed m) kept)
+  | Record_walk m issued closed o retained learned :
+      may_publish Nat.eqb closed issued (revision m) = true ->
+      incl retained (held m) -> Forall (supports o) learned ->
+      journal m (Knowledge (generation m) (S (revision m))
+                 ((generation m, o) :: observed m) (learned ++ retained))
+  | Discard m issued closed :
+      may_publish Nat.eqb closed issued (revision m) = false -> journal m m.
+
+Theorem reset_empties m :
+  held (reset m) = [] /\ observed (reset m) = [] /\
+  generation (reset m) = S (generation m).
+Proof. repeat split. Qed.
+
+Theorem late_write_cannot_follow_reset m closed :
+  may_publish Nat.eqb closed (revision m) (revision (reset m)) = false.
+Proof. destruct closed; [reflexivity|]. unfold may_publish, reset. cbn.
+  apply Nat.eqb_neq. lia. Qed.
+
+Theorem grounded_step m m' : grounded m -> journal m m' -> grounded m'.
+Proof.
+  intros H J. destruct J; [intros x I; inversion I| | |assumption].
+  - intros x I. apply H. auto.
+  - intros x I. apply in_app_or in I as [L|R].
+    + exists o. split; [now left|]. rewrite Forall_forall in H2. auto.
+    + destruct (H x (H1 x R)) as [prior [V W]]. exists prior. split; [now right|auto].
+Qed.
+
+Inductive journal_trace gen ticket : knowledge -> Prop :=
+  | New_generation : journal_trace gen ticket (clear gen ticket)
+  | Write_memory m m' :
+      journal_trace gen ticket m -> journal m m' -> journal_trace gen ticket m'.
+
+Theorem memory_is_of_this_generation gen ticket m :
+  journal_trace gen ticket m -> grounded m.
+Proof.
+  intro J. induction J; [intros x I; inversion I|eapply grounded_step; eauto].
+Qed.
+
+Theorem aside_witness gen ticket m f slots :
+  journal_trace gen ticket m ->
+  (forall s, In s slots -> In (Refusal f s) (held m)) ->
+  forall s, In s slots ->
+    exists o, In (generation m, o) (observed m) /\ answered o = false /\
+      question o = [f] /\ (In (s, Sized) (votes o) \/ In (s, Unsized) (votes o)).
+Proof.
+  intros J All s I.
+  destruct (memory_is_of_this_generation J _ (All s I)) as [o [K [A [B C]]]].
+  exists o. repeat split; auto. now apply mark_provenance.
+Qed.
+End Evidence.

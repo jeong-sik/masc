@@ -39,3 +39,9 @@ Print Assumptions visits_descend.
 Print Assumptions settles_when_scheduled.
 Print Assumptions always_silent.
 Print Assumptions every_failed_walk_has_a_visit.
+Print Assumptions admission_exact.
+Print Assumptions reset_empties.
+Print Assumptions late_write_cannot_follow_reset.
+Print Assumptions grounded_step.
+Print Assumptions memory_is_of_this_generation.
+Print Assumptions aside_witness.

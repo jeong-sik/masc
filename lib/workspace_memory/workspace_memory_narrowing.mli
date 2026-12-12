@@ -84,10 +84,19 @@ val waiting : memory -> bool
 (** Whether a tick pass has something to ask (model [Waiting]): a waiting
     fact, or a place that is not set aside. *)
 
+val reconcile_pending : memory -> pending:fact list -> memory
+(** Apply a successful ledger observation even when there is no lane to
+    walk or nothing to ask. Retain only pending identities. Keep the
+    generation and learned size and retire any previously issued pass. *)
+
 (** One pass's work list. Each successful decision issues a new work list
     bound to the returned memory. A superseded list cannot apply its answer
     again, even if the lane and slot list did not change. *)
 type pass
+
+val live : ?stopped:bool -> memory -> pass -> bool
+(** The owner checks the issued revision under its publication guard
+    before admitting an answer to the ledger. *)
 
 val start
   :  memory

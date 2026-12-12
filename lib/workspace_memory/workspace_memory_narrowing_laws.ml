@@ -208,3 +208,8 @@ let in_pool w placed quiet =
 
 let request_cap as_is kept batch =
   if as_is then Some (List.length batch) else kept
+
+(** val may_publish : ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> 'a1 -> bool **)
+
+let may_publish eq stopped issued current =
+  if stopped then false else eq issued current

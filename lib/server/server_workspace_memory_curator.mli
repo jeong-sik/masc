@@ -34,7 +34,10 @@ val request : base_path:string -> refresh
     existing owner without running model or storage work in the caller. The
     classification and briefing memories start over in a new generation: the
     facts set aside and the briefing request every slot refused are asked
-    again, and a pass in flight writes nothing more. *)
+    again. Publication and reset are serialized. An admitted state write
+    finishes before reset, and a response reaching the owner afterwards
+    cannot publish under the old generation. Provider calls never hold the
+    publication guard. *)
 
 (** Why a classification pass asked no slot. *)
 type lane_standing =

@@ -848,6 +848,76 @@ let test_transient_retry_and_idle_barrier () =
         (Curator.request ~base_path = Curator.No_owner)))
 ;;
 
+let test_vanished_refusal_is_forgotten () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let first = Atomic.make true in
+    let server, asked = scene_server ~sw ~net ~clock (fun _ body ->
+      if Atomic.exchange first false then bad_request else answered body) in
+    publish_lane base_path [ server.base_url ];
+    let commit = commit_facts ~base_path ~keeper_id:"writer" in
+    commit [ "Fact one" ];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check int "the single fact was refused" 1 (set_aside base_path);
+      after_pass ~clock base_path (fun () -> commit []);
+      check string "the owner saw the removal" "nothing pending" (classification_end base_path);
+      check int "the refusal no longer applies" 0 (set_aside base_path);
+      after_pass ~clock base_path (fun () -> commit [ "Fact one" ]);
+      check (list (list string)) "the same identity can return in the same lane"
+        [ [ "Fact one" ]; [ "Fact one" ] ] (asked ());
+      check int "the returned fact reached the ledger" 1 (claim_count base_path)))
+;;
+
+let test_reconcile_without_lane () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let server, asked = scene_server ~sw ~net ~clock (fun _ _ -> bad_request) in
+    publish_lane base_path [ server.base_url ];
+    commit_facts ~base_path ~keeper_id:"writer" [ "Fact one" ];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check int "one refusal" 1 (set_aside base_path);
+      publish_lane ~lane_id:Librarian_memory_lane.lane_id base_path [ server.base_url ];
+      await_owner clock base_path (fun () -> Curator.For_testing.is_idle ~base_path);
+      after_pass ~clock base_path (fun () ->
+        commit_facts ~base_path ~keeper_id:"writer" [ "Replacement" ]);
+      check string "no curator slot" "not asked" (classification_end base_path);
+      check int "removed while the lane was unavailable" 0 (set_aside base_path);
+      check int "no calls on the other lane" 1 (List.length (asked ()))))
+;;
+
+(* Reset after the provider received a request but before it can return a
+   valid response. The new generation refuses. An old answer must never
+   appear in the ledger or become a published briefing. *)
+let test_late_classification () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let first = Atomic.make true in
+    let server, asked = scene_server ~sw ~net ~clock (fun _ body ->
+      if Atomic.exchange first false then (
+        check bool "queued" true (Curator.request ~base_path = Curator.Queued);
+        answered body)
+      else bad_request) in
+    publish_lane base_path [ server.base_url ];
+    commit_facts ~base_path ~keeper_id:"writer" [ "Fact one" ];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check int "no old classification" 0 (claim_count base_path);
+      check int "one new question" 2 (List.length (asked ()));
+      check int "only the current refusal survives" 1 (set_aside base_path)))
+;;
+
+let test_late_briefing () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let first = Atomic.make true in
+    let server, asked = briefing_server ~sw ~net ~clock (fun _ body ->
+      if Atomic.exchange first false then (
+        check bool "queued" true (Curator.request ~base_path = Curator.Queued);
+        answered body)
+      else bad_request) in
+    publish_lane base_path [ server.base_url ];
+    commit_facts ~base_path ~keeper_id:"writer" [ "Fact one" ];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check int "the earlier classification did commit" 1 (claim_count base_path);
+      check int "no old briefing" 0 (published_entries base_path);
+      check int "the new generation asks again" 2 (asked ())))
+;;
+
 (* The Librarian's Memory lane is another reader's table (#53982). With only
    that lane declared, the first pass finds no curator lane and ends without a
    request. *)
@@ -938,6 +1008,10 @@ let () =
             "transient provider failure retries via observation maintenance and stop clears owner"
             `Quick
             test_transient_retry_and_idle_barrier
+        ; test_case "vanished refusal is forgotten" `Quick test_vanished_refusal_is_forgotten
+        ; test_case "reconcile without lane" `Quick test_reconcile_without_lane
+        ; test_case "late classification" `Quick test_late_classification
+        ; test_case "late briefing" `Quick test_late_briefing
         ; test_case
             "the Librarian's Memory lane alone starts no curator request"
             `Quick

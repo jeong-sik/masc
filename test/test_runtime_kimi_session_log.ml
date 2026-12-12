@@ -505,6 +505,70 @@ let test_mixed_turn_numbers () =
     | Some _ | None -> fail "a missing older end must not suppress a numbered quota")
 ;;
 
+let test_numbered_turn_between_unnumbered_starts () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    write_file path (text_of [ metadata_record ~version:"1.5"; binding_record ]);
+    let submit mark text =
+      match Log.mark_next_prompt mark with
+      | Ok m -> Log.expect_prompt m ~text:(Some text)
+      | Error err -> fail (Log.error_to_string err)
+    in
+    let start text =
+      {|{"type":"turn.prompt","agentId":"main","input":[{"type":"text","text":"|} ^ text ^ {|"}]}|}
+    in
+    let middle = {|{"type":"turn.prompt","agentId":"main","turnId":1,"input":[{"type":"text","text":"middle"}]}|} in
+    let first = Log.expect_prompt (mark_of home) ~text:(Some "first") in
+    append_file path (text_of [ start "first" ]);
+    let second = submit (next_of first) "middle" in
+    append_file path (text_of [ middle; completed_record ]);
+    check string "the numbered prompt can complete" "completed" (read_turn_end second);
+    let third = submit (next_of second) "third" in
+    append_file path (text_of (start "third" :: compaction_records));
+    let waiting = next_of third in
+    check bool "the first prompt is still open" false (Log.can_still_end waiting);
+    append_file path (text_of [ weekly_limit_record; completed_record ]);
+    check string "a late failure cannot reach the third prompt" "none" (read_turn_end waiting);
+    check string "reading both endings with the third start" "none" (read_turn_end third);
+    check_compactions "the overlap still has both compaction records" 2 third;
+    let last = submit (next_of waiting) "last" in
+    append_file path (text_of [ start "last"; completed_record ]);
+    check string "the next isolated prompt completes" "completed" (read_turn_end last);
+    check_compactions "the earlier compaction stays counted" 0 last)
+;;
+
+let test_numbered_quota_with_late_unnumbered_start () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    write_file path (text_of [ metadata_record ~version:"1.5"; binding_record ]);
+    let first = Log.expect_prompt (mark_of home) ~text:(Some "older") in
+    let current =
+      match Log.mark_next_prompt first with
+      | Ok m -> Log.expect_prompt m ~text:(Some "current")
+      | Error err -> fail (Log.error_to_string err)
+    in
+    let numbered = {|{"type":"turn.prompt","agentId":"main","turnId":0,"input":[{"type":"text","text":"current"}]}|} in
+    let late = {|{"type":"turn.prompt","agentId":"main","input":[{"type":"text","text":"older"}]}|} in
+    append_file path (text_of [ numbered; late ]);
+    let waiting = next_of current in
+    check bool "an exact match is still possible" true (Log.can_still_end waiting);
+    append_file path (text_of [ weekly_limit_record; completed_record ]);
+    List.iter (fun mark ->
+      match Log.read_prompt mark with
+      | Ok ({ turn_end = Some (Log.Turn_failed { quota_evidence = Log.Non_retryable_quota; _ }); _ }, _) -> ()
+      | Ok _ -> fail "an unnumbered start hid a numbered quota"
+      | Error err -> fail (Log.error_to_string err))
+      [ current; waiting ];
+    let duplicate = Log.expect_prompt (mark_of home) ~text:(Some "current") in
+    append_file path (text_of [ numbered; numbered; weekly_limit_record ]);
+    check string "two open starts with the same key cannot prove quota"
+      "none" (read_turn_end duplicate);
+    let ambiguous = next_of duplicate in
+    append_file path (text_of [ weekly_limit_record ]);
+    check string "the second ending cannot disambiguate identical keys"
+      "none" (read_turn_end ambiguous))
+;;
+
 let test_input_attribution () =
   with_home (fun home ->
     let path = record_path home ~workspace ~id:session_id in
@@ -641,6 +705,10 @@ def send(obj):
 
 record = None
 delayed = None
+number = 0
+
+def ended(template, turn):
+    return json.dumps(dict(json.loads(template), turnId=turn)) + "\n"
 
 # Kimi Code 2.7.3 writes how a prompt ended after its answer: on 2026-11-27
 # the [turn.ended] record came 100 ms to 1 s after [end_turn] (#55292).
@@ -680,31 +748,33 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": SESSION}})
     elif method == "session/prompt":
         text = json.dumps(msg.get("params"))
-        number = 0 if any(k in text for k in ("weekly", "throttle", "flush-next", "defer-record")) else 1
+        number += 1
         current = json.dumps(dict(json.loads(PROMPT_RECORD), input=msg["params"]["prompt"], turnId=number)) + "\n"
+        refused = ended(WEEKLY_LIMIT, number)
+        completed = ended(COMPLETED, number)
         if delayed is not None:
-            append(delayed + COMPACTION + WEEKLY_LIMIT)
+            append(delayed)
             delayed = None
             if "same-input" in text:
                 send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
                 continue
         if "defer-record" in text:
-            deferred_rpc = current
+            deferred_rpc = current + COMPACTION + refused
             send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32603, "message": "mock failure"}})
             continue
         if "continue-after-defer" in text:
             # The earlier RPC's complete record is flushed only now.
-            append(deferred_rpc + COMPACTION + WEEKLY_LIMIT)
+            append(deferred_rpc)
             if "unrecorded" in text:
                 if "flush-next" in text:
-                    delayed = current
+                    delayed = current + COMPACTION + refused
                 send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             else:
-                answer_then_record(mid, current + COMPLETED)
+                answer_then_record(mid, current + completed)
             continue
         if "late-start" in text:
             # ACP answered before the host flushed even the prompt record.
-            answer_then_record(mid, current + COMPLETED)
+            answer_then_record(mid, current + completed)
             continue
         append(current)
         if "compact" in text:
@@ -715,11 +785,11 @@ for line in sys.stdin:
         # Like Kimi Code 2.7.3 past the weekly limit: no message, end_turn, and
         # the cause only in the record.
         if "weekly" in text:
-            answer_then_record(mid, WEEKLY_LIMIT)
+            answer_then_record(mid, refused)
             continue
         if "throttle" in text:
             # Identical 429 and human-readable message, no named quota failure.
-            ending = json.loads(WEEKLY_LIMIT)
+            ending = json.loads(refused)
             del ending["error"]["name"]
             answer_then_record(mid, json.dumps(ending) + "\n")
             continue
@@ -732,7 +802,7 @@ for line in sys.stdin:
             "sessionId": SESSION,
             "update": {"sessionUpdate": "usage_update", "used": used, "size": 1048576}
         }})
-        answer_then_record(mid, COMPLETED)
+        answer_then_record(mid, completed)
     else:
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
 |}
@@ -967,6 +1037,10 @@ let () =
         ; test_case "a numbered ending must match its start" `Quick test_numbered_endings
         ; test_case "overlapping unnumbered prompts" `Quick test_unnumbered_overlap
         ; test_case "mixed numbered and unnumbered starts" `Quick test_mixed_turn_numbers
+        ; test_case "numbered turn between unnumbered starts" `Quick
+            test_numbered_turn_between_unnumbered_starts
+        ; test_case "numbered quota with late unnumbered start" `Quick
+            test_numbered_quota_with_late_unnumbered_start
         ; test_case "a recorded input identifies a late prompt" `Quick test_input_attribution
         ; test_case "a late prompt start cannot recycle a failure" `Quick
             test_failure_does_not_settle_the_next_prompt

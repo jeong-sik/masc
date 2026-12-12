@@ -192,9 +192,17 @@ let check_protocol path ic =
    can lack the number even when their endings have it. *)
 type turn_key = { agent : string option; turn : int option }
 
-let matches_start start ending =
-  Option.equal String.equal start.agent ending.agent
-  && (Option.is_none start.turn || Option.equal Int.equal start.turn ending.turn)
+module Open_turns = Map.Make (struct
+    type t = turn_key
+    let compare a b =
+      match Option.compare String.compare a.agent b.agent with
+      | 0 -> Option.compare Int.compare a.turn b.turn
+      | order -> order
+  end)
+
+let overlaps current other =
+  Option.equal String.equal current.agent other.agent
+  && (Option.is_none current.turn || Option.equal Int.equal current.turn other.turn)
 ;;
 
 (* A failed RPC may still produce a complete prompt record after a later
@@ -211,19 +219,14 @@ type submission =
   | Indistinguishable of Inputs.key
   | Started
 
-type pending_end =
-  { key : turn_key
-  ; eligible : bool
-  ; remaining : int
-  }
-
 type mark =
   { path : string
   ; device : int
   ; inode : int
   ; offset : int
   ; prompt_offset : int
-  ; awaiting_end : pending_end option
+  ; open_turns : int Open_turns.t
+  ; awaiting_end : turn_key option
   ; earlier : int Inputs.t
   ; submission : submission
   }
@@ -237,7 +240,7 @@ let expect_prompt m ~text =
 let can_still_end m =
   match m.submission with
   | Waiting _ | Indistinguishable _ | Untracked -> true
-  | Started -> Option.exists (fun p -> p.eligible) m.awaiting_end
+  | Started -> Option.is_some m.awaiting_end
 ;;
 
 let mark root ~session_id =
@@ -248,7 +251,7 @@ let mark root ~session_id =
     let offset = stats.Unix.st_size in
     Ok
       { path; device = stats.Unix.st_dev; inode = stats.Unix.st_ino
-      ; offset; prompt_offset = offset; awaiting_end = None
+      ; offset; prompt_offset = offset; open_turns = Open_turns.empty; awaiting_end = None
       ; earlier = Inputs.empty; submission = Untracked
       })
 ;;
@@ -269,14 +272,13 @@ let with_marked_record { path; device; inode; prompt_offset; _ } read =
    however, never belongs to the next call. *)
 let mark_next_prompt m =
   with_marked_record m (fun _ prompt_offset ->
-    let awaiting_end = Option.map (fun p -> { p with eligible = false }) m.awaiting_end in
     let earlier =
       match m.submission with
       | Untracked | Started -> m.earlier
       | Waiting key | Indistinguishable key ->
         Inputs.update key (fun count -> Some (1 + Option.value count ~default:0)) m.earlier
     in
-    Ok { m with prompt_offset; awaiting_end; earlier; submission = Untracked })
+    Ok { m with prompt_offset; awaiting_end = None; earlier; submission = Untracked })
 ;;
 
 (* Returns the file offset of the first byte read and the bytes up to the end
@@ -501,22 +503,44 @@ let attribute_start m ~byte_offset text =
         | Waiting _ | Indistinguishable _ | Started | Untracked -> m, false))
 ;;
 
+(* Each start needs an ending, even after its RPC has stopped waiting.
+   A numbered start owns its exact key. An unnumbered one needs to be
+   the only open turn for this agent for its entire lifetime. *)
 let begin_turn m record ~byte_offset key text =
   let m, eligible = attribute_start m ~byte_offset text in
-  let record = { record with starts = record.starts + 1 } in
   let awaiting_end =
-    match m.awaiting_end with
-    | Some p when Option.equal String.equal key.agent p.key.agent
-                  && (Option.is_none key.turn
-                      || (Option.is_none p.key.turn && not eligible)) ->
-      (* An unnumbered start can take a late ending in either order.
-         A new, attributed numbered start can still match its own end. *)
-      Some { key = { key with turn = None }; eligible = false; remaining = p.remaining + 1 }
-    | Some p when p.eligible && not eligible -> m.awaiting_end
-    | Some _ | None -> Some { key; eligible; remaining = 1 }
+    if eligible then
+      let ambiguous =
+        match key.turn with
+        | Some _ -> Open_turns.mem key m.open_turns
+        | None -> Open_turns.exists (fun other _ -> overlaps key other) m.open_turns
+      in
+      if ambiguous then None else Some key
+    else match m.awaiting_end with
+      | Some current when overlaps current key -> None
+      | waiting -> waiting
   in
-  let record = if eligible then { record with turn_end = None } else record in
-  { m with awaiting_end }, record
+  let open_turns = Open_turns.update key
+      (fun count -> Some (1 + Option.value ~default:0 count)) m.open_turns in
+  { m with open_turns; awaiting_end },
+  { record with starts = record.starts + 1; turn_end = if eligible then None else record.turn_end }
+;;
+
+let end_turn m record key ending =
+  let start =
+    if Open_turns.mem key m.open_turns then key else { key with turn = None }
+  in
+  match Open_turns.find_opt start m.open_turns with
+  | None -> m, record
+  | Some count ->
+    let open_turns =
+      if count = 1 then Open_turns.remove start m.open_turns
+      else Open_turns.add start (count - 1) m.open_turns
+    in
+    (match m.awaiting_end with
+     | Some target when target = start ->
+       { m with open_turns; awaiting_end = None }, { record with turn_end = Some ending }
+     | Some _ | None -> { m with open_turns }, record)
 ;;
 
 let read_prompt m =
@@ -539,15 +563,7 @@ let read_prompt m =
               input too, and counting both costs one more whole World State. *)
            | Compaction_began | Compaction_applied ->
              Ok (m, { record with compactions = record.compactions + 1 })
-           | Turn_ended (key, turn_end) ->
-             (match m.awaiting_end with
-              | Some p when matches_start p.key key ->
-                let awaiting_end =
-                  if p.remaining > 1 then Some { p with remaining = p.remaining - 1 } else None
-                in
-                let record = if p.eligible then { record with turn_end = Some turn_end } else record in
-                Ok ({ m with awaiting_end }, record)
-              | None | Some _ -> Ok state)
+           | Turn_ended (key, turn_end) -> Ok (end_turn m record key turn_end)
            | Other_event -> Ok state))
       (Ok (m, { starts = 0; compactions = 0; turn_end = None }))
       (complete_lines ~start ~offset:m.offset slice)

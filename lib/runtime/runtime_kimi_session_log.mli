@@ -84,8 +84,9 @@ val mark : root -> session_id:string -> (mark, error) result
 
 (** Before the next [session/prompt], mark the current end of the same file
     for the prompt's result. Preserve the offset for uncounted compactions
-    and any submission still missing a start. A [turn.ended] without a new
-    [turn.prompt] cannot settle this prompt. *)
+    and any submission still missing a start. Unclosed starts remain
+    outstanding even after an intervening numbered prompt has ended.
+    A [turn.ended] without a new [turn.prompt] cannot settle this prompt. *)
 val mark_next_prompt : mark -> (mark, error) result
 
 (** Associate this mark with one outgoing ACP submission. Pass [Some text]
@@ -138,7 +139,9 @@ type prompt_record =
       (** The [turn.ended] record of the last prompt that started after the
           mark ([turn.prompt]). A numbered start accepts only the same
           [turnId] and [agentId]. An unrelated end leaves that start pending.
-          Overlapping unnumbered starts cannot establish a result. *)
+          A matching numbered end takes precedence over an unnumbered
+          start in the same agent. An unnumbered start overlapping any
+          other start of that agent cannot establish a result. *)
   }
 
 (** [read_prompt mark] reads the records written after [mark] and returns

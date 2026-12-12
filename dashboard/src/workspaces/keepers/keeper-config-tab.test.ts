@@ -88,7 +88,7 @@ describe('KeeperConfigTab multi-line instructions', () => {
     expect((editor as HTMLTextAreaElement).value).toBe(STORED)
 
     fireEvent.input(editor, { target: { value: EDITED } })
-    fireEvent.click(view.getByRole('button', { name: '변경분 Diff 미리보기' }))
+    fireEvent.click(view.getByRole('button', { name: '변경 미리보기' }))
 
     await waitFor(() => expect(patchBodies).toHaveLength(1))
     expect(patchBodies[0]!.changes).toEqual([
@@ -183,7 +183,7 @@ function renderAlpha() {
     contextInput: () => waitFor(() => view.getByLabelText('keeper.max_context_override')),
     pickRuntime: (value: string) =>
       fireEvent.change(view.getByLabelText('runtime.assignments.runtime'), { target: { value } }),
-    preview: () => fireEvent.click(view.getByRole('button', { name: '변경분 Diff 미리보기' })),
+    preview: () => fireEvent.click(view.getByRole('button', { name: '변경 미리보기' })),
     apply: () => fireEvent.click(view.getByRole('button', { name: '설정 적용' })),
   }
 }
@@ -198,6 +198,117 @@ function keeperField(key: string, type: string, value: unknown, table = 'keeper'
     default_value: null, provenance: 'keeper', reload_scope: 'next_turn', secret: false, writable: true,
   }
 }
+
+describe('Keeper connections', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-keeper-admin' })
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    resetAuthStateForTests()
+  })
+
+  const github = { provider: 'github', provider_label: 'GitHub', attached: true }
+  const slack = { provider: 'slack', provider_label: 'Slack', attached: false }
+  function setup(request: (url: string) => Response | Promise<Response>) {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/config/schema')) return envelope(CONTEXT_AND_RUNTIME_SCHEMA)
+      if (url.includes('/scheduled-automation')) return json({ status: 'ok', requests: [], request_count: 0 })
+      return request(url)
+    })
+    return renderAlpha().view
+  }
+
+  it('locks secret edits and duplicate actions while saving, keeping the draft after rejection', async () => {
+    const writes: string[] = []
+    let answer!: (response: Response) => void
+    const reply = new Promise<Response>(resolve => { answer = resolve })
+    const view = setup(url => {
+      if (!url.endsWith('/secrets')) return json({ providers: [] })
+      writes.push(url)
+      return reply
+    })
+    const name = view.getByLabelText('시크릿 이름') as HTMLInputElement
+    const value = view.getByLabelText('시크릿 값') as HTMLInputElement
+    fireEvent.click(name.closest('details')!.querySelector('summary')!)
+    fireEvent.input(name, { target: { value: 'EXAMPLE_KEY' } })
+    fireEvent.input(value, { target: { value: 'draft' } })
+    const save = view.getByRole('button', { name: '시크릿 저장' })
+    save.focus()
+    fireEvent.click(save)
+    expect(name.readOnly && value.readOnly).toBe(true)
+    expect(view.getByLabelText('시크릿 범위').matches(':disabled')).toBe(true)
+    fireEvent.click(save)
+    fireEvent.click(view.getByRole('button', { name: '시크릿 삭제' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    answer(json({ error: { message: 'blocked' } }, 400))
+    await waitFor(() => expect(value.readOnly).toBe(false))
+    expect(writes).toHaveLength(1)
+    expect(value.value).toBe('draft')
+    expect(document.activeElement).toBe(save)
+  })
+
+  it('maintains a rejected operation when refreshing provider data and keeps problems outside the picker', async () => {
+    let reads = 0
+    const view = setup(url => {
+      if (url.includes('/attached-tools')) {
+        reads++
+        return json({ providers: [github, { ...slack, problem: reads === 1 ? 'expired' : 'needs auth' }] })
+      }
+      return json({ error: { message: 'switch refused' } }, 400)
+    })
+    fireEvent.click(await view.findByRole('button', { name: 'GitHub 끄기' }))
+    expect(await view.findByText(/needs auth/)).toBeTruthy()
+    expect(view.getByText(/switch refused/).closest('[role=alert]')).not.toBeNull()
+  })
+
+  it.each([true, false])('recovers removed focus after disconnect only if it did not move (stay %s)', async stay => {
+    let answer!: (response: Response) => void
+    const reply = new Promise<Response>(resolve => { answer = resolve })
+    let reads = 0
+    const view = setup(url => {
+      if (url.includes('/attached-tools')) return ++reads === 1 ? json({ providers: [github] }) : reply
+      return json({ ok: true })
+    })
+    const disconnect = await view.findByRole('button', { name: 'GitHub 연결 해제' })
+    disconnect.focus()
+    fireEvent.click(disconnect)
+    await waitFor(() => expect(reads).toBe(2))
+    const other = view.getByLabelText('keeper.max_context_override')
+    if (!stay) other.focus()
+    answer(json({ providers: [{ ...github, attached: false }] }))
+    await waitFor(() => expect(disconnect.isConnected).toBe(false))
+    expect(document.activeElement).toBe(stay ? view.getByRole('heading', { name: 'OAuth 연결' }) : other)
+  })
+
+  it('keeps the shared app form accessible after a delayed rejection and an IME Escape', async () => {
+    let answer!: (response: Response) => void
+    const reply = new Promise<Response>(resolve => { answer = resolve })
+    const view = setup(url => url.endsWith('/oauth/client') ? reply : json({ providers: [slack] }))
+    fireEvent.click(await view.findByRole('button', { name: /미연결 서비스/ }))
+    const opener = view.getByRole('button', { name: 'Slack 앱 설정' })
+    fireEvent.click(opener)
+    const client = view.getByLabelText('OAuth Client ID')
+    expect(document.activeElement).toBe(client)
+    fireEvent.keyDown(client, { key: 'Escape', isComposing: true })
+    expect(document.activeElement).toBe(client)
+    fireEvent.input(client, { target: { value: 'demo-client' } })
+    const save = view.getByRole('button', { name: '공용 앱 저장' })
+    expect(view.getByLabelText('OAuth Client Secret').getAttribute('aria-describedby')).toBe(save.getAttribute('aria-describedby'))
+    save.focus()
+    fireEvent.click(save)
+    expect(save.getAttribute('aria-disabled')).toBe('true')
+    answer(json({ error: { message: 'invalid app' } }, 400))
+    await waitFor(() => expect(save.getAttribute('aria-disabled')).toBe('false'))
+    expect(document.activeElement).toBe(save)
+    fireEvent.keyDown(save, { key: 'Escape' })
+    expect(document.activeElement).toBe(opener)
+  })
+})
 
 describe('KeeperConfigTab categories', () => {
   beforeEach(() => {
@@ -453,7 +564,7 @@ describe('KeeperConfigTab Diff preview', () => {
 
     tab.pickRuntime('runtime-b')
     expect(tab.diff()).toBeNull()
-    expect(tab.view.queryByText('Dry-Run 미리보기')).toBeNull()
+    expect(tab.view.queryByText('변경 내용')).toBeNull()
 
     tab.preview()
     await waitFor(() => expect(tab.diff()).toContain('+runtime.assignments.runtime = runtime-b'))
@@ -493,7 +604,7 @@ describe('KeeperConfigTab Diff preview', () => {
     const tab = renderAlpha()
     const input = await tab.contextInput()
     fireEvent.input(input, { target: { value: '32768' } })
-    const preview = tab.view.getByRole('button', { name: '변경분 Diff 미리보기' })
+    const preview = tab.view.getByRole('button', { name: '변경 미리보기' })
     for (const moved of [false, true]) {
       preview.focus()
       tab.preview()
@@ -501,7 +612,7 @@ describe('KeeperConfigTab Diff preview', () => {
       if (moved) input.focus()
       api.releasePatchReplies()
       await waitFor(() => expect(preview.matches(':disabled')).toBe(false))
-      const receipt = tab.view.getByText('Dry-Run 미리보기').closest('[role="status"]')
+      const receipt = tab.view.getByText('변경 내용').closest('[role="status"]')
       expect(document.activeElement).toBe(moved ? input : receipt)
     }
   })
@@ -518,7 +629,7 @@ describe('KeeperConfigTab Diff preview', () => {
     api.releasePatchReplies()
     // The buttons re-enable in the same render that stores the late reply.
     await waitFor(() =>
-      expect((tab.view.getByRole('button', { name: '변경분 Diff 미리보기' }) as HTMLButtonElement).disabled).toBe(false))
+      expect((tab.view.getByRole('button', { name: '변경 미리보기' }) as HTMLButtonElement).disabled).toBe(false))
     expect(tab.diff()).toBeNull()
   })
 

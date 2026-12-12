@@ -1768,3 +1768,54 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
   border-color: var(--warn-border);
   background: var(--warn-soft);
 }
+
+/* OAuth services are available in both Keeper settings and Observability. */
+.ap-service-row,
+.ap-service-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-width: 0;
+}
+
+.ap-service-row {
+  justify-content: space-between;
+  padding-block: var(--sp-2);
+  border-bottom: 1px solid var(--line-1);
+}
+
+.ap-service-row > div {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ap-service-name {
+  color: var(--fg-1);
+  font-weight: 600;
+  font-size: var(--fs-13);
+}
+
+.ap-service-picker [aria-expanded="true"] .ap-icon {
+  transform: rotate(180deg);
+}
+
+.ap-service-note {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.ap-service-picker [role="status"]:empty {
+  position: absolute;
+}
+
+.ap-oauth-form .ap-field {
+  min-width: 0;
+}
+
+.ap-oauth-form button[aria-disabled="true"],
+.kp-config-connections button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: wait;
+}

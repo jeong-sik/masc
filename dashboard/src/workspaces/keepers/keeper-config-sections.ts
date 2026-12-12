@@ -24,9 +24,9 @@ const TEXT_FIELD_ROWS = 8
 // what every Keeper gets, and the field already shows that value.
 function fieldSourceNote(source: ConfigProvenance): string | null {
   switch (source) {
-    case 'unknown': return '이 값이 어디서 왔는지 알 수 없어요'
-    case 'keeper': return '이 Keeper에 따로 지정한 값이에요'
-    case 'env_override': return '환경 변수가 이 값을 덮어쓰고 있어요'
+    case 'unknown': return '출처 미확인'
+    case 'keeper': return 'Keeper 개별 설정'
+    case 'env_override': return '환경 변수가 우선 적용됩니다.'
     case 'default':
     case 'global':
     case 'project':

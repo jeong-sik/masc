@@ -3266,7 +3266,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const select = cfg.getByLabelText('keeper.activation_mode') as HTMLSelectElement
     fireEvent.change(select, { target: { value: 'autonomous' } })
 
-    fireEvent.click(cfg.getByRole('button', { name: '변경분 Diff 미리보기' }))
+    fireEvent.click(cfg.getByRole('button', { name: '변경 미리보기' }))
     await waitFor(() => {
       expect(cfg.container.textContent).toContain('+activation_mode = "autonomous"')
     })
@@ -3860,7 +3860,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent(select, new Event('change', { bubbles: true }))
     expect(cfg.container.textContent).toContain('변경 1건')
 
-    fireEvent.click(cfg.getByRole('button', { name: '끄기' }))
+    fireEvent.click(cfg.getByRole('button', { name: 'GitHub 끄기' }))
     await waitFor(() =>
       expect(shellToasts.value.some((t) => t.tone === 'success' && t.message.includes('GitHub 비활성화'))).toBe(true),
     )
@@ -3868,7 +3868,23 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     // Draft change must still be preserved!
     expect(cfg.container.textContent).toContain('변경 1건')
 
-    fireEvent.click(cfg.getByRole('button', { name: '연결' }))
+    expect(cfg.queryByRole('button', { name: 'Slack 연결' })).toBeNull()
+    fireEvent.click(cfg.getByRole('button', { name: /미연결 서비스/ }))
+    const search = cfg.getByRole('searchbox', { name: '미연결 서비스 검색' })
+    fireEvent.input(search, { target: { value: 'missing' } })
+    expect(cfg.queryByRole('button', { name: 'Slack 연결' })).toBeNull()
+    expect(cfg.getByRole('button', { name: 'GitHub 끄기' })).toBeTruthy()
+    fireEvent.input(search, { target: { value: 'slAcK' } })
+    const settings = cfg.getByRole('button', { name: 'Slack 앱 설정' })
+    fireEvent.click(settings)
+    const client = cfg.getByLabelText('OAuth Client ID')
+    expect(document.activeElement).toBe(client)
+    fireEvent.keyDown(client, { key: 'Escape', isComposing: true })
+    expect(document.activeElement).toBe(client)
+    fireEvent.keyDown(client, { key: 'Escape' })
+    expect(document.activeElement).toBe(settings)
+    expect(select.value).toBe('autonomous')
+    fireEvent.click(cfg.getByRole('button', { name: 'Slack 연결' }))
     await waitFor(() => {
       const link = cfg.getByRole('link', { name: 'OAuth 인증 페이지 열기 ↗' }) as HTMLAnchorElement
       expect(link.href).toBe('https://slack.com/oauth/v2/authorize?client_id=123')

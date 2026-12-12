@@ -146,3 +146,19 @@
   color: var(--fg-1);
   cursor: pointer;
 }
+
+.kp-config-connections {
+  align-items: start;
+}
+
+.kp-config-connections > .kp-card {
+  gap: var(--sp-2);
+}
+
+.kp-config-connections :is(.ap-disclosure-trigger, .ap-disclosure-body) {
+  padding-inline: var(--sp-2);
+}
+
+.kp-config-connections details[open] > summary .ap-icon {
+  transform: rotate(180deg);
+}

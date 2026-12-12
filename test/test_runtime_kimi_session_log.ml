@@ -514,6 +514,17 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": SESSION}})
     elif method == "session/prompt":
         text = json.dumps(msg.get("params"))
+        if "defer-record" in text:
+            send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32603, "message": "mock failure"}})
+            continue
+        if "continue-after-defer" in text:
+            # The earlier RPC's complete record is flushed only now.
+            append(PROMPT_RECORD + COMPACTION + WEEKLY_LIMIT)
+            if "unrecorded" in text:
+                send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            else:
+                answer_then_record(mid, PROMPT_RECORD + COMPLETED)
+            continue
         if "late-start" in text:
             # ACP answered before the host flushed even the prompt record.
             answer_then_record(mid, PROMPT_RECORD + COMPLETED)
@@ -695,6 +706,25 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
              | Error err ->
                failf "expected an ordinary throttle, got %s" (Runtime_acp_client.error_to_string err)
              | Ok _ -> fail "the host's throttle was read as an answer");
+            let defer_failure () =
+              match Runtime_acp_client.prompt client ~session_id:session.session_id
+                      ~blocks:[ Runtime_acp_client.Text_block "defer-record" ] () with
+              | Error _ -> ()
+              | Ok _ -> fail "expected RPC failure for first prompt"
+            in
+            defer_failure ();
+            check string "a delayed pair cannot settle the next prompt"
+              "compacted" (compaction_name (prompt ~prior:32000 "continue-after-defer"));
+            defer_failure ();
+            check string "one pair for two calls cannot establish a quota even at the deadline"
+              "compacted" (compaction_name (prompt ~prior:32000 "continue-after-defer unrecorded"));
+            (match Runtime_acp_client.prompt client ~session_id:session.session_id
+                     ~blocks:[ Runtime_acp_client.Text_block "weekly" ] () with
+             | Error (Runtime_acp_client.Host_turn_failed
+                 { refusal = Some (Llm_provider.Retry.Signal_hard_quota _); _ }) -> ()
+             | Error err -> failf "expected quota on the next distinct prompt: %s"
+                              (Runtime_acp_client.error_to_string err)
+             | Ok _ -> fail "a fresh prompt with its own quota must still fail");
             remove_tree (Filename.concat home "sessions");
             (match prompt ~prior:32000 "carry on used=40000" with
              | Runtime_acp_client.Compaction_unknown

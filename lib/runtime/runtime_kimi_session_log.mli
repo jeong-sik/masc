@@ -115,7 +115,10 @@ type turn_end =
   | Turn_failed of turn_failure
 
 type prompt_record =
-  { compactions : int
+  { starts : int
+      (** Complete [turn.prompt] rows in this slice, including those left
+          uncounted by earlier calls. Only a fresh start can supply an ending. *)
+  ; compactions : int
       (** [full_compaction.begin] and [context.apply_compaction] records. One
           compaction can count twice, or once in each of two prompts when its
           apply record lands after the prompt's response. *)

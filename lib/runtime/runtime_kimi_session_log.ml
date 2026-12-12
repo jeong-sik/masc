@@ -363,7 +363,8 @@ let next_mark m ~start ~awaiting_end slice =
 ;;
 
 type prompt_record =
-  { compactions : int
+  { starts : int
+  ; compactions : int
   ; turn_end : turn_end option
   }
 
@@ -382,7 +383,9 @@ let read_prompt m =
               days to 2026-11-27, 11 of them before the next prompt. Each
               prompt starts with no ending, so an earlier prompt's ending is
               never read as this one's. *)
-           | Prompt_started -> Ok (byte_offset >= m.prompt_offset, { record with turn_end = None })
+           | Prompt_started ->
+             Ok (byte_offset >= m.prompt_offset,
+                 { record with starts = record.starts + 1; turn_end = None })
            (* Kimi compacts after a step without waiting when
               compaction_trigger_ratio is below the block ratio, so the apply
               record can land after the prompt's response and be read with
@@ -393,7 +396,7 @@ let read_prompt m =
              Ok (started, { record with compactions = record.compactions + 1 })
            | Turn_ended turn_end when started -> Ok (false, { record with turn_end = Some turn_end })
            | Turn_ended _ | Other_event -> Ok state))
-      (Ok (m.awaiting_end, { compactions = 0; turn_end = None }))
+      (Ok (m.awaiting_end, { starts = 0; compactions = 0; turn_end = None }))
       (complete_lines ~start ~offset:m.offset slice)
   in
   Ok (record, next_mark m ~start ~awaiting_end slice)

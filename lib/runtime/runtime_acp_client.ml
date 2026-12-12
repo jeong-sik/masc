@@ -2637,6 +2637,11 @@ type usage_journal =
   | Muse_usage_journal of
       (Runtime_muse_session_log.root, Runtime_muse_session_log.error) result
 
+type kimi_prompt_cursor =
+  { since : Runtime_kimi_session_log.mark
+  ; expected_starts : int  (* Starts still owed at this mark, including RPC failures. *)
+  }
+
 (* Where a host that counts usage too rarely to show its compactions records
    them, resolved once from the environment the host was started with, and
    for each session the mark its next prompt counts from. *)
@@ -2644,7 +2649,7 @@ type compaction_journal =
   | No_compaction_journal
   | Kimi_compaction_journal of
       { root : (Runtime_kimi_session_log.root, Runtime_kimi_session_log.error) result
-      ; counted_to : (string, Runtime_kimi_session_log.mark) Hashtbl.t
+      ; counted_to : (string, kimi_prompt_cursor) Hashtbl.t
       }
 
 (* What a prompt's answer leaves to read in the host's own record. *)
@@ -4570,20 +4575,46 @@ let usage_of_muse_turn (acp_usage : usage) (turn : Runtime_muse_session_log.turn
 let kimi_turn_end_wait_s = 3.0
 let kimi_turn_end_poll_s = 0.05
 
-let read_kimi_prompt_until_it_ends ~clock mark =
+let read_kimi_prompt_until_it_ends ~clock { since; expected_starts } =
   let deadline = Eio.Time.now clock +. kimi_turn_end_wait_s in
-  let rec read mark counted =
+  let rec read mark starts counted candidate =
     let* record, next = Runtime_kimi_session_log.read_prompt mark in
+    let starts = starts + record.starts in
     let compactions = counted + record.compactions in
-    match record.turn_end with
-    | None when Eio.Time.now clock < deadline ->
+    (* An RPC can fail before the host writes even its start. Its whole
+       start/end pair may arrive while we wait for this prompt. Keep the
+       latest candidate across empty polls, replacing it on a new start.
+       Some calls leave no record at all, so use the existing deadline. *)
+    let turn_end =
+      match record.turn_end with
+      | None when record.starts = 0 -> candidate
+      | Some _ | None -> record.turn_end
+    in
+    if (starts < expected_starts || Option.is_none turn_end) && Eio.Time.now clock < deadline
+    then (
       Eio.Time.sleep clock kimi_turn_end_poll_s;
-      (* Read only what was appended. The session's committed offset
-         still advances only when the caller accepts the result. *)
-      read next compactions
-    | Some _ | None -> Ok ({ record with compactions }, next)
+      read next starts compactions turn_end)
+    else if starts < expected_starts && Option.is_some turn_end
+    then (
+      (* No request ID ties a lone pair to either call. Treat the ending as
+         missing and resume at the observed boundary. Do not pass this
+         uncertainty on to every future prompt. *)
+      Log.Runtime_agent.warn
+        "ACP Kimi: cannot attribute a prompt ending (%d of %d starts recorded)"
+        starts expected_starts;
+      Ok (None, compactions, { since = next; expected_starts = 0 }))
+    else
+      let cursor =
+        match turn_end with
+        | Some (Runtime_kimi_session_log.Turn_failed _) ->
+          (* Keep the compactions for the next successful count. *)
+          { since; expected_starts = starts }
+        | Some (Turn_completed | Turn_cancelled) -> { since = next; expected_starts = 0 }
+        | None -> { since = next; expected_starts = max 0 (expected_starts - starts) }
+      in
+      Ok (turn_end, compactions, cursor)
   in
-  read mark 0
+  read since 0 0 None
 ;;
 
 let prompt
@@ -4769,13 +4800,18 @@ let prompt
     | No_compaction_journal -> None
     | Kimi_compaction_journal { root; counted_to } ->
       let marked =
-        match Hashtbl.find_opt counted_to session_id with
-        | Some mark -> Runtime_kimi_session_log.mark_next_prompt mark
-        | None ->
-          let* root = root in
-          let* mark = Runtime_kimi_session_log.mark root ~session_id in
-          Hashtbl.replace counted_to session_id mark;
-          Ok mark
+        let* cursor =
+          match Hashtbl.find_opt counted_to session_id with
+          | Some { since; expected_starts } ->
+            let* since = Runtime_kimi_session_log.mark_next_prompt since in
+            Ok { since; expected_starts = expected_starts + 1 }
+          | None ->
+            let* root = root in
+            let* since = Runtime_kimi_session_log.mark root ~session_id in
+            Ok { since; expected_starts = 1 }
+        in
+        Hashtbl.replace counted_to session_id cursor;
+        Ok cursor
       in
       Some (counted_to, marked)
   in
@@ -4797,16 +4833,11 @@ let prompt
     | Error _, (None | Some _) | Ok _, None -> Host_record_counted No_host_record
     | Ok _, Some (counted_to, marked) ->
       (match Result.bind marked (read_kimi_prompt_until_it_ends ~clock:t.clock) with
-       | Ok ({ Runtime_kimi_session_log.turn_end; compactions }, next) ->
+       | Ok (turn_end, compactions, cursor) ->
+         Hashtbl.replace counted_to session_id cursor;
          (match turn_end with
-          | Some (Runtime_kimi_session_log.Turn_failed failure) ->
-            (* A failed prompt keeps its mark, like one answered with an
-               error: the next prompt counts its compactions again. The
-               next call marks its own starting offset for the ending. *)
-            Host_recorded_failure failure
-          | Some (Runtime_kimi_session_log.Turn_completed | Runtime_kimi_session_log.Turn_cancelled)
-          | None ->
-            Hashtbl.replace counted_to session_id next;
+          | Some (Runtime_kimi_session_log.Turn_failed failure) -> Host_recorded_failure failure
+          | Some (Turn_completed | Turn_cancelled) | None ->
             Host_record_counted (Host_record_read { compactions }))
        | Error err ->
          (* A record that could not be read is marked afresh at the next prompt. *)

@@ -1,4 +1,8 @@
 
+val app : 'a1 list -> 'a1 list -> 'a1 list
+
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
 type obligation_state =
 | Obs_pending
 | Obs_in_outbox
@@ -54,3 +58,16 @@ val derive_awaiting : obligation_state list -> awaiting
 val derive_task : op_row_state -> awaiting -> task_state
 
 val step : task_state -> wait_event -> step_outcome
+
+val visible_to : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
+
+type ('scope, 'request) owner_index = 'request -> 'scope option
+
+val first_conflict :
+  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) owner_index -> 'a1 -> 'a2 list -> 'a2
+  option
+
+val register_once : ('a1 -> bool) -> 'a1 -> 'a1 list -> 'a1 list
+
+val resolve_matching :
+  ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a1) -> 'a1 -> 'a1

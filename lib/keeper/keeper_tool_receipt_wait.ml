@@ -147,9 +147,8 @@ let waitable ~base_path ~keeper_name = function
 let not_waited_by_another ~base_path ~keeper_name ~scope request_id =
   match Keeper_receipt_wait_resolution.request_owner ~base_path ~keeper_name ~request_id with
   | Error detail -> Error (Tool_result.Dependency_unavailable, detail)
-  | Ok None -> Ok ()
-  | Ok (Some owner) ->
-    if Keeper_execution_scope_id.equal owner scope
+  | Ok owner ->
+    if Keeper_receipt_wait_state.visible_to ~viewer:(Some scope) ~owner
     then Ok ()
     else
       Error

@@ -1,5 +1,13 @@
 module Laws = Keeper_receipt_wait_state_laws
 
+let visible_to ~viewer ~owner =
+  Laws.visible_to Keeper_execution_scope_id.equal viewer owner
+;;
+
+let first_conflict ~owner ~scope requests =
+  Laws.first_conflict Keeper_execution_scope_id.equal owner scope requests
+;;
+
 type awaiting =
   | No_receipts
   | Receipt_pending

@@ -77,14 +77,23 @@ let claim store ~now =
   | None -> fail "no operation was claimable"
 ;;
 
-let defer store ~now (operation : Chat.t) request_id state =
+let defer_batch store ~now (operation : Chat.t) receipt_waits =
   Store.defer_direct_checkpoint
-    ~receipt_waits:[ obligation request_id state ]
+    ~receipt_waits
     store
     ~now
     ~operation_id:operation.operation_id
     ~execution_digest:operation.execution_digest
     ~checkpoint:(Execution.Agent_core (checkpoint ()))
+;;
+
+let defer store ~now operation request_id state =
+  defer_batch store ~now operation [obligation request_id state]
+;;
+
+let owner_of store request_id =
+  let owners = Store.inspect_receipt_owners ~path:(Store.path store) |> store_ok in
+  Store.receipt_owner owners ~request_id
 ;;
 
 let current_task store (operation : Chat.t) =
@@ -249,6 +258,61 @@ let test_one_request_has_one_owner () =
      | Ok _ -> fail "a request that another task owns was owned twice");
     check string "the second task still runs" "running" (Chat.state_to_string (Option.get (Store.get store second.operation_id |> store_ok)).state);
     check string "the first task still waits" "waiting" (Wait.task_to_string (current_task store first)))
+;;
+
+let test_batch_conflict_and_release () =
+  with_store (fun store ->
+    submit store ~now:1. "first";
+    let first = claim store ~now:2. in
+    let held = obligation awaited Execution.Pending in
+    ignore (defer_batch store ~now:3. first [held] |> store_ok);
+    submit store ~now:4. "second";
+    let second = claim store ~now:5. in
+    let a = Scope.direct_operation first.operation_id in
+    let b = Scope.direct_operation second.operation_id in
+    let batch = [obligation other_request Execution.Pending; held] in
+    let before = Store.semantic_get store b |> semantic_ok in
+    (match defer_batch store ~now:6. second batch with
+     | Error (Store.Invalid_input _) -> ()
+     | Ok _ | Error _ -> fail "a later conflict must refuse the entire wait");
+    check bool "no partial execution commit" true (before = (Store.semantic_get store b |> semantic_ok));
+    check bool "first request of refused batch stays free" true (owner_of store other_request = None);
+    let owner = owner_of store awaited in
+    check bool "patrol cannot take a held receipt" false (Wait.visible_to ~viewer:None ~owner);
+    check bool "owner alone can see it" true (Wait.visible_to ~viewer:(Some a) ~owner);
+    check bool "other execution cannot see it" false (Wait.visible_to ~viewer:(Some b) ~owner);
+    ignore (Store.cancel_queued store ~now:7. ~operation_id:first.operation_id |> store_ok);
+    check bool "cancellation releases the request" true (owner_of store awaited = None);
+    ignore (defer_batch store ~now:8. second batch |> store_ok);
+    List.iter (fun request_id ->
+      check bool "all held by the second execution" true
+        (Option.equal Scope.equal (Some b) (owner_of store request_id))) [other_request; awaited];
+    let resolve now request_id resolution =
+      Store.resolve_receipt store ~now ~request_id ~resolution |> store_ok
+    in
+    check bool "first arrival" true
+      (resolve 9. awaited Execution.Source_lost = Store.Receipt_resolved);
+    check bool "still waiting for other request" true (current_task store second = Wait.Waiting);
+    let after = Store.semantic_get store b |> semantic_ok in
+    check bool "late notice" true
+      (resolve 10. awaited Execution.Receipt_in_outbox = Store.Receipt_already_arrived);
+    check bool "first resolution and revision unchanged" true
+      (after = (Store.semantic_get store b |> semantic_ok));
+    check bool "last one arrives" true
+      (resolve 11. other_request Execution.Receipt_in_outbox = Store.Receipt_resolved);
+    check bool "all receipts ready" true (current_task store second = Wait.Ready);
+    let reclaimed = claim store ~now:12. in
+    check bool "the waiting owner was reclaimed" true
+      (Scope.equal b (Scope.direct_operation reclaimed.operation_id));
+    (* Claim holds the slot. Only resuming the observed checkpoint starts
+       execution, so a crash between the two is still recoverable. *)
+    ignore (Store.resume_direct_checkpoint store ~now:13. ~operation_id:reclaimed.operation_id
+              ~observed:(Execution.Agent_core (checkpoint ())) |> store_ok);
+    ignore (Store.succeed_running store ~now:14. ~operation_id:second.operation_id
+              ~outcome_ref:"done" |> store_ok);
+    List.iter (fun request_id ->
+      check bool "settlement releases each receipt" true (owner_of store request_id = None))
+      [other_request; awaited])
 ;;
 
 let test_a_waiting_task_is_not_claimed_while_another_runs () =
@@ -639,6 +703,8 @@ let () =
     ; ( "invariants"
       , [ test_case "last receipt releases behind waiting input once" `Quick test_last_receipt_releases_behind_waiting_input
         ; test_case "one request has one owner" `Quick test_one_request_has_one_owner
+        ; test_case "conflicting batch, cancellation and late receipts" `Quick
+            test_batch_conflict_and_release
         ; test_case
             "a waiting task is not claimed while another runs"
             `Quick

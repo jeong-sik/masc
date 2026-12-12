@@ -15,6 +15,17 @@ type awaiting =
 
 val awaiting : Keeper_semantic_execution.receipt_obligation list -> awaiting
 
+(** A turn sees free requests and those it owns. [None] is a patrol
+    with no execution. Administrative inspection uses a separate path. *)
+val visible_to :
+  viewer:Keeper_execution_scope_id.t option -> owner:Keeper_execution_scope_id.t option -> bool
+
+(** First request already held by another active execution. A retransmission
+    by the same owner can keep its original receipt state. *)
+val first_conflict :
+  owner:(string -> Keeper_execution_scope_id.t option) ->
+  scope:Keeper_execution_scope_id.t -> string list -> string option
+
 type task =
   | Queued  (** Never waited; claimable. *)
   | Waiting  (** Turn ended and a receipt is pending; not claimable. *)

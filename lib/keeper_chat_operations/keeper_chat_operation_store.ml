@@ -2523,16 +2523,18 @@ let defer_direct_checkpoint ?(receipt_waits = []) store ~now ~operation_id ~exec
         | [] -> Ok execution
         | _ :: _ ->
           let* executions = semantic_rows store.db ~active_only:true in
-          let others = List.filter (fun (other : Semantic.t) ->
-            not (Keeper_execution_scope_id.equal other.id execution.id)) executions in
-          let* owners = receipt_owners_of_executions others in
-          List.fold_left (fun held (wait : Semantic.receipt_obligation) ->
-            let* held = held in
-            match Request_owners.find_opt wait.request_id owners with
-            | Some _ ->
-              Error (Invalid_input ("receipt request is owned by another execution: " ^ wait.request_id))
-            | None -> semantic_transition ~now (Semantic.Await_receipt wait) held)
-            (Ok execution) receipt_waits in
+          let* owners = receipt_owners_of_executions executions in
+          let requests = List.map (fun (wait : Semantic.receipt_obligation) ->
+            wait.request_id) receipt_waits in
+          let owner request_id = receipt_owner owners ~request_id in
+          match Receipt_wait_state.first_conflict ~owner ~scope:execution.id requests with
+          | Some request_id ->
+            Error (Invalid_input ("receipt request is owned by another execution: " ^ request_id))
+          | None ->
+            List.fold_left (fun held wait ->
+              let* held = held in
+              semantic_transition ~now (Semantic.Await_receipt wait) held)
+              (Ok execution) receipt_waits in
       let action = match checkpoint with
         | Semantic.Agent_core checkpoint -> Semantic.Suspend checkpoint
         | Semantic.Official_client checkpoint -> Semantic.Suspend_official_checkpoint checkpoint in

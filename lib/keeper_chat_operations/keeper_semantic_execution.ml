@@ -948,17 +948,15 @@ let apply ~now action current =
     let receipt_obligations = match action with
       | Settle _ -> []
       | Await_receipt obligation ->
-        if List.exists (fun (entry : receipt_obligation) -> String.equal entry.request_id obligation.request_id)
-            current.receipt_obligations
-        then current.receipt_obligations
-        else current.receipt_obligations @ [obligation]
+        Keeper_receipt_wait_state_laws.register_once
+          (fun (entry : receipt_obligation) -> String.equal entry.request_id obligation.request_id)
+          obligation current.receipt_obligations
       | Resolve_receipt {request_id; resolution} ->
-        List.map (fun (entry : receipt_obligation) ->
-          if String.equal entry.request_id request_id
-          then (match entry.state with
-            | Pending -> {entry with state = Arrived resolution}
-            | Arrived _ -> entry)
-          else entry) current.receipt_obligations
+        let resolve = Keeper_receipt_wait_state_laws.resolve_matching
+            (fun (entry : receipt_obligation) -> String.equal entry.request_id request_id)
+            (fun entry -> match entry.state with Pending -> true | Arrived _ -> false)
+            (fun entry -> {entry with state = Arrived resolution}) in
+        List.map resolve current.receipt_obligations
       | Require_reconciliation _ ->
         (* A running execution that a restart interrupted is never resumed
            automatically, so it stops owning its requests as a settled one does. *)

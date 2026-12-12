@@ -29,12 +29,10 @@ type viewer =
   | Every_receipt
 
 let receipt_visible viewer ~owner =
-  match viewer, owner with
-  | Every_receipt, (None | Some _) -> true
-  | Unowned_only, None -> true
-  | Unowned_only, Some _ -> false
-  | Owner_and_unowned _, None -> true
-  | Owner_and_unowned viewer_scope, Some owner -> Keeper_execution_scope_id.equal viewer_scope owner
+  match viewer with
+  | Every_receipt -> true
+  | Unowned_only -> Keeper_receipt_wait_state.visible_to ~viewer:None ~owner
+  | Owner_and_unowned scope -> Keeper_receipt_wait_state.visible_to ~viewer:(Some scope) ~owner
 
 type delivery_frontier = Open of entry Producer_map.t | Closed of entry Producer_map.t
 

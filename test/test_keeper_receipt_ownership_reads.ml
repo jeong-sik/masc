@@ -4,8 +4,8 @@
     A run that completes acknowledges exactly the receipts it read, so another
     run's read would delete the receipt the owner waits for. These tests pin
     the filter through the outbox the runs read, with the owner record in the
-    Keeper's chat operation journal. Nothing creates an owner record yet, so
-    the journal row is patched in. *)
+    Keeper's chat operation journal. A real checkpoint transaction records
+    the owner before a separate reader opens the journal. *)
 
 open Alcotest
 open Masc
@@ -60,88 +60,46 @@ let task_scope name =
   Scope.direct_operation (get (Chat.Operation_id.of_string name))
 ;;
 
-(* The store refuses a record whose text is not the canonical encoding. *)
-let canonical json =
-  match Chat.canonical_json_string json with
-  | Ok text -> text
-  | Error detail -> fail detail
-;;
-
-let pending request_id =
-  `Assoc [ "request_id", `String request_id; "state", `Assoc [ "kind", `String "pending" ] ]
-;;
-
-(* A task that ended its turn on a checkpoint, with [requests] written into its
-   record. The record format has no action that does that yet. *)
 let waiting_task_owning base_path requests =
   let path = store_path base_path in
   let store = Store.open_or_create ~path |> store_ok in
-  let operation_id = get (Chat.Operation_id.of_string "waiting-task") in
-  ignore
-    (Store.submit
-       store
-       ~now:1.
-       ~operation_id
-       ~source:(`Assoc [ "kind", `String "direct" ])
-       ~input:(`Assoc [ "message", `String "wait for a background request" ])
-     |> store_ok);
-  let claimed =
-    match Store.claim_next store ~now:2. |> store_ok with
-    | Some operation -> operation
-    | None -> fail "the submitted task was not claimable"
-  in
-  let checkpoint =
-    let trace_id = get (Keeper_id.Trace_id.of_string "receipt-ownership-trace") in
-    match
-      Keeper_checkpoint_ref.of_persisted
-        ~trace_id
-        ~turn_count:3
-        ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "checkpoint bytes")
-    with
-    | Ok reference -> reference
-    | Error _ -> fail "checkpoint fixture rejected"
-  in
-  ignore
-    (Store.defer_direct_checkpoint
-       store
-       ~now:3.
-       ~operation_id
-       ~execution_digest:claimed.execution_digest
-       ~checkpoint:(Execution.Agent_core checkpoint)
-     |> store_ok);
-  let scope = Scope.direct_operation operation_id in
-  let record =
-    match Store.semantic_get store scope with
-    | Ok (Some record) -> record
-    | Ok None -> fail "the deferred task has no execution record"
-    | Error error -> fail (Store.semantic_error_to_string error)
-  in
-  Store.close store |> store_ok;
-  let patched =
-    match Execution.to_json record with
-    | `Assoc fields ->
-      `Assoc
-        (("receipt_obligations", `List (List.map pending requests))
-         :: List.remove_assoc "receipt_obligations" fields)
-    | _ -> fail "execution JSON is not an object"
-  in
-  let db = Sqlite3.db_open path in
-  Fun.protect
-    ~finally:(fun () -> check bool "journal closed" true (Sqlite3.db_close db))
-    (fun () ->
-       let statement =
-         Sqlite3.prepare db "UPDATE semantic_executions SET record_json=? WHERE phase='suspended'"
-       in
-       Fun.protect
-         ~finally:(fun () -> check bool "statement finalized" true (Sqlite3.finalize statement = Sqlite3.Rc.OK))
-         (fun () ->
-            check
-              bool
-              "record bound"
-              true
-              (Sqlite3.bind_text statement 1 (canonical patched) = Sqlite3.Rc.OK);
-            check bool "record stored" true (Sqlite3.step statement = Sqlite3.Rc.DONE)));
-  scope
+  Fun.protect ~finally:(fun () -> Store.close store |> store_ok) (fun () ->
+    let operation_id = get (Chat.Operation_id.of_string "waiting-task") in
+    ignore
+      (Store.submit
+         store
+         ~now:1.
+         ~operation_id
+         ~source:(`Assoc [ "kind", `String "direct" ])
+         ~input:(`Assoc [ "message", `String "wait for a background request" ])
+       |> store_ok);
+    let claimed =
+      match Store.claim_next store ~now:2. |> store_ok with
+      | Some operation -> operation
+      | None -> fail "the submitted task was not claimable"
+    in
+    let checkpoint =
+      let trace_id = get (Keeper_id.Trace_id.of_string "receipt-ownership-trace") in
+      match
+        Keeper_checkpoint_ref.of_persisted
+          ~trace_id
+          ~turn_count:3
+          ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "checkpoint bytes")
+      with
+      | Ok reference -> reference
+      | Error _ -> fail "checkpoint fixture rejected"
+    in
+    ignore
+      (Store.defer_direct_checkpoint
+         ~receipt_waits:(List.map (fun request_id ->
+           get (Execution.receipt_obligation ~request_id ~state:Execution.Pending)) requests)
+         store
+         ~now:3.
+         ~operation_id
+         ~execution_digest:claimed.execution_digest
+         ~checkpoint:(Execution.Agent_core checkpoint)
+       |> store_ok);
+    Scope.direct_operation operation_id)
 ;;
 
 let holds viewer base_path request_id =

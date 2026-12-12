@@ -1,4 +1,21 @@
 
+(** val app : 'a1 list -> 'a1 list -> 'a1 list **)
+
+let app x =
+  let rec app0 l m =
+    match l with
+    | [] -> m
+    | a :: l1 -> a :: (app0 l1 m)
+  in app0 x
+
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
 type obligation_state =
 | Obs_pending
 | Obs_in_outbox
@@ -191,3 +208,41 @@ let step t ev =
      | Ev_fail -> Out_rejected
      | Ev_cancel -> Out_rejected
      | Ev_restart -> Out_stays)
+
+(** val visible_to :
+    ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool **)
+
+let visible_to same_scope viewer = function
+| Some holder ->
+  (match viewer with
+   | Some reader -> same_scope reader holder
+   | None -> false)
+| None -> true
+
+type ('scope, 'request) owner_index = 'request -> 'scope option
+
+(** val first_conflict :
+    ('a1 -> 'a1 -> bool) -> ('a1, 'a2) owner_index -> 'a1 -> 'a2 list -> 'a2
+    option **)
+
+let first_conflict same_scope =
+  let rec first_conflict0 owners who = function
+  | [] -> None
+  | r :: rest ->
+    if visible_to same_scope (Some who) (owners r)
+    then first_conflict0 owners who rest
+    else Some r
+  in first_conflict0
+
+(** val register_once : ('a1 -> bool) -> 'a1 -> 'a1 list -> 'a1 list **)
+
+let register_once matches entry entries =
+  if existsb matches entries then entries else app entries (entry :: [])
+
+(** val resolve_matching :
+    ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a1) -> 'a1 -> 'a1 **)
+
+let resolve_matching matches pending arrive entry =
+  if matches entry
+  then if pending entry then arrive entry else entry
+  else entry

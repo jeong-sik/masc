@@ -470,11 +470,29 @@ export function parsePayloadRefKind(raw: string): PatchbayPayloadRefKind | null 
   }
 }
 
+// Keep the raw schedule ID in the model. Only the dot-tagged form decodes
+// escapes, so the literal ID "radio%2Eam" cannot alias "radio.am".
+function scheduleComponent(id: string): string {
+  return /[.\x00-\x20\x7f]/.test(id) ? `.${encodeURIComponent(id).replaceAll('.', '%2E')}` : id
+}
+
+function parseScheduleComponent(component: string): ParsedModuleAddr | null {
+  try {
+    const id = component.startsWith('.') ? decodeURIComponent(component.slice(1)) : component
+    if (/^[ \t\r\n\f]*$/.test(id) || scheduleComponent(id) !== component) return null
+    return { kind: 'schedule', id }
+  } catch (error) {
+    if (error instanceof URIError) return null
+    throw error
+  }
+}
+
 export function parseModuleAddr(raw: string): ParsedModuleAddr | null {
   const colon = raw.indexOf(':')
   if (colon <= 0) return null
   const prefix = raw.slice(0, colon)
   const rest = raw.slice(colon + 1)
+  if (prefix === 'schedule') return parseScheduleComponent(rest)
   if (isBlank(rest)) return null
   switch (prefix) {
     case 'keeper':
@@ -501,8 +519,6 @@ export function parseModuleAddr(raw: string): ParsedModuleAddr | null {
       return { kind: 'utility', id: rest }
     case 'tool':
       return { kind: 'tool', name: rest }
-    case 'schedule':
-      return /[. \t\r\n]/.test(rest) ? null : { kind: 'schedule', id: rest }
     default:
       return null
   }
@@ -527,7 +543,7 @@ export function moduleAddrKey(addr: ParsedModuleAddr): string {
     case 'tool':
       return `tool:${addr.name}`
     case 'schedule':
-      return `schedule:${addr.id}`
+      return `schedule:${scheduleComponent(addr.id)}`
   }
 }
 
@@ -933,6 +949,9 @@ export function canConnectJacks(
   const to = parseInJack(toJack)
   if (to === null) {
     return { ok: false, reason: 'invalid_to_jack' }
+  }
+  if (from.owner.kind === 'schedule' && (to.target.kind !== 'keeper' || to.port.kind !== 'keeper_inbox')) {
+    return { ok: false, reason: 'incompatible_module_port' }
   }
 
   const utilById = new Map(utilities.map((u) => [u.id, u]))

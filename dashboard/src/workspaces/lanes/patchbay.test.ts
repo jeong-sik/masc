@@ -62,9 +62,12 @@ import {
   humanHookPointLabel,
   humanHookScopeLabel,
   LIVE_SIGNAL_WINDOW_SEC,
+  moduleAddrKey,
   parseFilterExpr,
   parseGateExpr,
   parseHookPoint,
+  parseModuleAddr,
+  parseOutJack,
   patchRequiresOperatorAuthority,
   removeUtilityFromPatch,
   renderPatchToml,
@@ -339,10 +342,40 @@ describe('server jack grammar in the rack', () => {
 describe('patchbay-model', () => {
   const utils = makeUtilities()
 
-  it('connects a schedule tick and its occurrence reference to a Keeper inbox', () => {
+  it('keeps literal IDs distinct from escaped schedule components in cable endpoints', () => {
+    for (const [id, address] of [
+      ['radio.am', 'schedule:.radio%2Eam'],
+      ['radio%2Eam', 'schedule:radio%2Eam'],
+      ['.radio%2Eam', 'schedule:.%2Eradio%252Eam'],
+      [' DJ.out.밤\n', 'schedule:.%20DJ%2Eout%2E%EB%B0%A4%0A'],
+    ] as const) {
+      const owner = { kind: 'schedule', id } as const
+      expect(moduleAddrKey(owner)).toBe(address)
+      expect(parseOutJack(`${address}.out.tick`)?.owner).toEqual(owner)
+      expect(canConnectJacks(`${address}.out.tick`, 'keeper:radio-dj.in.inbox')).toEqual({ ok: true })
+    }
+    for (const invalid of ['schedule:.radio', 'schedule:.radio%2eam', 'schedule:.%20', 'schedule:.%FF%20']) {
+      expect(parseModuleAddr(invalid)).toBeNull()
+    }
+  })
+
+  it('connects schedule outputs only to direct Keeper inboxes', () => {
+    const otherInputs = [
+      'group:crew.in.broadcast', 'group:crew.in.dispatch_one', 'group:crew.in.route_owner', 'group:crew.in.quorum:2',
+      'addon:run1/player.in.refresh', 'addon:run1/player.in.act:play', 'fusion:show.in.deliberate',
+      'utility:review-gate.in.trigger', 'utility:release-join.in.slot:build',
+    ]
     for (const port of ['tick', 'all']) {
-      expect(canConnectJacks(`schedule:radio-clock.out.${port}`, 'keeper:radio-dj.in.inbox', [], [], 'has_ref:schedule_occurrence'))
-        .toEqual({ ok: true })
+      const source = `schedule:radio-clock.out.${port}`
+      for (const inbox of ['keeper:radio-dj.in.inbox', 'keeper:producer.in.inbox']) {
+        expect(canConnectJacks(source, inbox, [], [], 'has_ref:schedule_occurrence')).toEqual({ ok: true })
+      }
+      for (const target of otherInputs) {
+        expect(canConnectJacks(source, target, utils)).toEqual({ ok: false, reason: 'incompatible_module_port' })
+      }
+    }
+    for (const target of otherInputs) {
+      expect(canConnectJacks('domain:tasks.out.all', target, utils)).toEqual({ ok: true })
     }
     expect(canConnectJacks('schedule:radio-clock.out.tick', 'schedule:another-clock.in.inbox'))
       .toEqual({ ok: false, reason: 'output_only_target' })

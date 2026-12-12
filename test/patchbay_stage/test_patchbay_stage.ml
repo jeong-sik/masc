@@ -64,6 +64,25 @@ let geometry_label = function
 (* 1. First-Class Module kinds round-trip, strict rejection, auth     *)
 (* ------------------------------------------------------------------------- *)
 
+let test_schedule_addresses () =
+  let schedules =
+    [ "radio.am", "schedule:.radio%2Eam";
+      "radio%2Eam", "schedule:radio%2Eam";
+      ".radio%2Eam", "schedule:.%2Eradio%252Eam";
+      " DJ.out.밤\n", "schedule:.%20DJ%2Eout%2E%EB%B0%A4%0A" ]
+  in
+  List.iter (fun (id, address) ->
+    let jack : FC.out_jack = { owner = FC.Mod_schedule id; port = FC.Out_schedule_tick } in
+    Alcotest.(check string) "cable address" (address ^ ".out.tick") (FC.out_jack_to_string jack);
+    let read = out_exn (address ^ ".out.tick") in
+    Alcotest.(check (option string)) "same schedule" (Some id)
+      (FC.schedule_id_of_module_addr read.owner);
+    Alcotest.(check bool) "valid tick" true (Result.is_ok (FC.validate_out_jack read)))
+    schedules;
+  List.iter (fun invalid ->
+    Alcotest.(check bool) invalid true (Result.is_error (FC.parse_module_addr invalid)))
+    [ "schedule:.radio"; "schedule:.radio%2eam"; "schedule:.%20"; "schedule:.%FF%20" ]
+
 let test_first_class_roundtrip () =
   let samples =
     [
@@ -690,6 +709,29 @@ let test_task_created_is_offered_where_task_submitted_is () =
 (* 8. Payload reference kinds and validate_cable_payload_refs               *)
 (* ------------------------------------------------------------------------- *)
 
+let test_schedule_targets () =
+  let targets =
+    [ "group:crew.in.broadcast"; "group:crew.in.dispatch_one";
+      "group:crew.in.route_owner"; "group:crew.in.quorum:2";
+      "addon:run1/player.in.refresh"; "addon:run1/player.in.act:play";
+      "utility:gate.in.trigger"; "utility:join.in.slot:show";
+      "fusion:show.in.deliberate" ]
+  in
+  let accepts source target =
+    Result.is_ok (FC.validate_cable_payload_refs (out_exn source) (in_exn target))
+  in
+  List.iter (fun source ->
+    List.iter (fun target ->
+      Alcotest.(check bool) (source ^ " -> " ^ target) false (accepts source target))
+      targets;
+    List.iter (fun target ->
+      Alcotest.(check bool) (source ^ " -> " ^ target) true (accepts source target))
+      [ "keeper:dj.in.inbox"; "keeper:producer.in.inbox" ])
+    [ "schedule:radio-clock.out.tick"; "schedule:radio-clock.out.all" ];
+  List.iter (fun target ->
+    Alcotest.(check bool) ("other .out.all -> " ^ target) true
+      (accepts "domain:tasks.out.all" target)) targets
+
 let test_payload_ref_kinds_and_cable_validation () =
   Alcotest.(check (list string)) "declared payload ref kinds"
     [
@@ -1099,6 +1141,10 @@ let () =
         [
           Alcotest.test_case "module and jack roundtrip" `Quick
             test_first_class_roundtrip;
+          Alcotest.test_case "distinct schedule IDs in tick cables" `Quick
+            test_schedule_addresses;
+          Alcotest.test_case "schedule outputs require a direct Keeper inbox" `Quick
+            test_schedule_targets;
           Alcotest.test_case "strict rejection & operator authority" `Quick
             test_strict_rejection_and_authority;
           Alcotest.test_case "Tarjan SCC turnless-cycle guard" `Quick

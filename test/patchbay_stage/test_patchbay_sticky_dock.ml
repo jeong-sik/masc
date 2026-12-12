@@ -1177,11 +1177,35 @@ let test_splice_feedback_defaults_and_templates () =
   | Ok _ | Error _ ->
       Alcotest.fail "expected intake for Tpl_group splice onto tick-c"
 
+let test_schedule_targets () =
+  let source = FC.Mod_schedule "daily-radio" in
+  let group = FC.Mod_group (slug_exn "builders") in
+  let ctx = empty_ctx ~cables:[cable "clock" "schedule:daily-radio.out.tick" "keeper:a.in.inbox"] () in
+  let check label subject target expected =
+    Alcotest.(check bool) label expected
+      (Result.is_ok (SD.evaluate_target_compatibility ~ctx ~subject target))
+  in
+  List.iter (fun subject ->
+    check "group broadcast" subject (SD.Snap_in_jack (in_exn "group:builders.in.broadcast")) false;
+    check "group card" subject (SD.Snap_in_card group) false;
+    check "add-on card" subject
+      (SD.Snap_in_card (FC.Mod_addon { run_id = "run1"; installation_id = "player" })) false;
+    check "Keeper card" subject (SD.Snap_in_card (FC.Mod_keeper "b")) true)
+    [ SD.Drag_cable_from_card source;
+      SD.Drag_cable_from_jack (out_exn "schedule:daily-radio.out.tick");
+      SD.Drag_cable_from_jack (out_exn "schedule:daily-radio.out.all") ];
+  let splice = SD.Snap_cable_splice { cable_id = "clock" } in
+  check "bound group splice" (SD.Drag_module_bound group) splice false;
+  check "group template splice" (SD.Drag_module_template SD.Tpl_group) splice false;
+  check "Keeper template splice" (SD.Drag_module_template SD.Tpl_keeper) splice true
+
 let test_schedule_binding_uses_visible_catalog () =
   let ctx = empty_ctx ~is_admin:false () in
+  let id = " DJ.out.밤\n" in
+  let ctx = { ctx with known_schedules = [id; "DJ.out.밤"] } in
   let target = SD.Snap_bay_gap { insert_index = 0 } in
   let hidden = FC.Mod_schedule "private-radio" in
-  let visible = FC.Mod_schedule "daily-radio" in
+  let visible = FC.Mod_schedule id in
   let try_move ctx addr =
     SD.evaluate_target_compatibility ~ctx
       ~subject:(SD.Drag_module_bound addr) target
@@ -1215,10 +1239,15 @@ let test_schedule_binding_uses_visible_catalog () =
   (match submit "private-radio" with
   | Error (_, SD.Invalid_answer { field_id = "schedule_id"; _ }) -> ()
   | Error _ | Ok _ -> Alcotest.fail "unlisted schedule template binding must fail");
-  match submit "daily-radio" with
-  | Ok (_, { SD.focus_module = Some addr; _ }) ->
+  match submit id with
+  | Ok (_, { SD.focus_module = Some addr; bays; _ }) ->
       Alcotest.(check bool) "visible schedule bound" true
-        (FC.equal_module_addr visible addr)
+        (FC.equal_module_addr visible addr);
+      let doc = ok_str ~ctx:"schedule TOML" (Otoml_strings.parse (BL.render_bays_toml bays)) in
+      (match BL.bays_of_toml (Otoml.find doc Otoml.get_value ["bays"]) with
+       | Ok [ { BL.modules = [ stored ]; _ } ] ->
+           Alcotest.(check bool) "preserved ID in pinned bay" true (FC.equal_module_addr visible stored)
+       | Ok _ | Error _ -> Alcotest.fail "missing schedule in pinned bay")
   | Error _ | Ok _ -> Alcotest.fail "visible schedule must bind"
 
 let () =
@@ -1240,6 +1269,8 @@ let () =
         [
           Alcotest.test_case "schedule binding uses the visible catalog" `Quick
             test_schedule_binding_uses_visible_catalog;
+          Alcotest.test_case "schedule targets on jacks, cards and splices" `Quick
+            test_schedule_targets;
           Alcotest.test_case "template drop freezes latch & keeps draft" `Quick
             test_template_sticky_intake_and_preservation;
           Alcotest.test_case "multi-port card drop (Group quorum & Join slot)"

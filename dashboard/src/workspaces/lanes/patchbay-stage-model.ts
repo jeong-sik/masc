@@ -9,6 +9,7 @@
 
 import { err, ok, type Result } from '../../lib/result'
 import {
+  parseModuleAddr,
   utilityKindLabel,
   type PatchbayCable,
   type PatchbayCableGeometry,
@@ -206,13 +207,16 @@ export function stageCardName(
       const slash = name.indexOf('/')
       return slash < 0 ? { title: name, sub: null } : { title: name.slice(slash + 1), sub: name.slice(0, slash) }
     }
+    case 'SCHEDULE': {
+      const addr = parseModuleAddr(card.address)
+      return { title: addr?.kind === 'schedule' ? addr.id : name, sub: null }
+    }
     case 'KEEPER':
     case 'GOAL':
     case 'TASKS':
     case 'VERIFIER':
     case 'FUSION':
     case 'BOARD':
-    case 'SCHEDULE':
     case 'TOOL':
       return { title: name, sub: null }
   }

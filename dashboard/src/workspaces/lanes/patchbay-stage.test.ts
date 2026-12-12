@@ -814,28 +814,30 @@ describe('PatchbayStageView', () => {
     await targetCalls[0]!.answer(allTake(7))
     await click('pb-stage-gap-0')
     expect(dockCalls[0]!.subject).toEqual({ kind: 'template', template: 'SCHEDULE' })
+    const id = ' DJ.out.밤\n'
+    const address = 'schedule:.%20DJ%2Eout%2E%EB%B0%A4%0A'
     await dockCalls[0]!.answer(ok({
       kind: 'needs_answers',
-      questions: [{ kind: 'text', fieldId: 'schedule_id', prompt: '예약 ID', required: true, placeholder: '', suggestions: ['radio-clock'], slug: false }],
+      questions: [{ kind: 'select', fieldId: 'schedule_id', prompt: '예약 ID', required: true, options: [{ key: id, label: id }], defaultKey: null }],
       rejected: null,
     }))
     await act(async () => {
-      fireEvent.input(q('pb-dockq-input-schedule_id')!, { target: { value: 'radio-clock' } })
+      fireEvent.change(q('pb-dockq-input-schedule_id')!, { target: { value: id } })
       fireEvent.submit(q('pb-dock-questions')!)
     })
-    expect(dockCalls[1]!.answers).toEqual([{ kind: 'text', fieldId: 'schedule_id', text: 'radio-clock' }])
+    expect(dockCalls[1]!.answers).toEqual([{ kind: 'text', fieldId: 'schedule_id', text: id }])
 
     const after = patchOf('diamond', DIAMOND_CABLES, {
       ...DIAMOND_LAYOUT,
       bays: [
         ...DIAMOND_LAYOUT.bays,
-        { index: 3, bayId: 'stage-4', title: '4단', pinned: true, modules: [{ address: 'schedule:radio-clock', kind: 'SCHEDULE', slotIndex: 0 }] },
+        { index: 3, bayId: 'stage-4', title: '4단', pinned: true, modules: [{ address, kind: 'SCHEDULE', slotIndex: 0 }] },
       ],
     })
-    await dockCalls[1]!.answer(ok({ kind: 'docked', patch: after, focusModule: 'schedule:radio-clock' }))
+    await dockCalls[1]!.answer(ok({ kind: 'docked', patch: after, focusModule: address }))
     await view.rerender({ patch: after, ...docking })
-    expect(q('pb-stage-card-schedule:radio-clock')?.textContent).toContain('예약')
-    expect(q('pb-stage-card-schedule:radio-clock')?.textContent).toContain('radio-clock')
+    expect(q(`pb-stage-card-${address}`)?.textContent).toContain('예약')
+    expect(q(`pb-stage-card-${address}`)?.textContent).toContain(id)
   })
 
   it('puts a new module on a new stage after the server has its name, and marks the card that arrived', async () => {

@@ -31,6 +31,9 @@ type module_addr =
   | Mod_fusion of slug
   | Mod_board of board_scope
   | Mod_schedule of string
+      (** The exact schedule ID. Only the address encodes dots, spaces and
+          control characters, as [schedule:.] followed by a percent-encoded
+          UTF-8 component with dots escaped too. Plain IDs stay literal. *)
   | Mod_addon of { run_id : string; installation_id : string }
   | Mod_tool of string
   | Mod_utility of slug
@@ -192,6 +195,10 @@ val validate_out_jack :
 
 val validate_in_jack :
   ?utilities:(slug * utility_kind) list -> in_jack -> (unit, jack_error list) result
+
+val requires_keeper_inbox : out_jack -> bool
+(** Both schedule outputs require a direct Keeper inbox. The running schedule
+    supplies the recipient name when it emits an occurrence. *)
 
 val validate_cable_payload_refs :
   out_jack -> in_jack -> (unit, jack_error) result

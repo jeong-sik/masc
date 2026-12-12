@@ -393,11 +393,11 @@ class Playback:
 
 class Radio:
     def __init__(self, catalog, player, receipts, listener: Listener, soloist: Soloist | None = None, panel=(),
-                 *, keeper):
+                 *, keeper, mail_signal=None):
         self.catalog = catalog
         self.player = player
         self.receipts = receipts
-        self.mail = Mailbox(receipts.db, keeper)
+        self.mail = Mailbox(receipts.db, keeper, mail_signal)
         self.listener = listener
         self.soloist = soloist
         self.panel = frozenset(panel)
@@ -771,4 +771,6 @@ class Radio:
             self.listener.request_stop()
             await active.task
         await self.listener.close()
+        if self.mail.signal is not None:
+            await self.mail.signal.close()
         self.receipts.db.close()

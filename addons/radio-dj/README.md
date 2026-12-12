@@ -107,6 +107,26 @@ Keeper 채팅에서 **마이크**를 누르고 브라우저의 마이크 권한�
 
 DJ를 교체해도 이전 DJ의 사연과 답변은 새 Keeper에게 전달되지 않습니다. 사연 저장에 실패하면 해당 메시지 ID로 다시 확인하세요. 방송 기록을 읽을 수 없더라도 현재 방송의 정확한 `request_id`로 정지를 요청할 수 있습니다. 이때 `stop_requested`는 정지를 요청한 상태이며 종료 확인은 별도입니다.
 
+### 질문이 오면 자동으로 DJ 깨우기
+
+설치 명령에 `--listener-wake-port`와 **이 Mac에서 구동 중인 MASC HTTP 포트 번호**를 넣으세요. 청취 페이지 포트(`--listener-port`)와 다릅니다. 설치기는 선언을 준비할 때 워크스페이스의 `.masc/secrets/lane-webhooks/radio-dj/listener/signing`에 전용 키가 없으면 만들고 기존 키는 유지합니다. 키 내용은 선언에 들어가지 않습니다. 선언을 적용하고 **Lanes → Patchbay**에서 다음 케이블을 연결합니다. DJ를 다른 이름으로 설치했다면 받는 Keeper도 바꾸세요.
+
+```toml
+[patch]
+name = "Radio DJ listener mail"
+enabled = true
+operator_authority = false
+
+[[cables]]
+id = "mail-to-host"
+from = "addon:radio-dj/radio-dj.out.mail"
+to = "keeper:radio-dj.in.inbox"
+wake = "now"
+when = "any"
+```
+
+새 사연을 저장한 뒤 [서명한 알림](../../docs/guides/lane-webhooks.md)만 같은 Mac의 MASC로 보냅니다. `notification`이 `retained`이면 호스트에 알림이 기록된 상태입니다. 케이블 연결, Keeper의 실제 응답과 낭독은 따로 확인하세요. 전송을 확인하지 못하면 `unconfirmed`가 남고, 워커가 다시 시작될 때 미답변 사연의 같은 알림을 보냅니다. 케이블을 뒤늦게 연결했다면 DJ에게 받은함 확인을 요청하세요. 이 옵션을 생략하면 수동 확인(`manual`)을 사용합니다. 방송 시작용 `--patchbay`와 독립적으로 선택할 수 있습니다.
+
 ### 패널 초대
 
 ElevenLabs를 설정한 뒤, 패널로 부를 Keeper와 해당 Voice ID를 TOML 파일에 지정합니다. 설치 스크립트에 `--panel-voices "$voices_file"`을 추가하고 준비된 선언을 적용합니다.

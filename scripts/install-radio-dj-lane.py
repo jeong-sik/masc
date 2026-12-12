@@ -18,13 +18,14 @@ PANEL_VOICES_NAME = "panel-voices.toml"
 
 def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_token_file=None,
             spotify_soloist_dir=None, *, elevenlabs_key_file=None, elevenlabs_voice_id=None,
-            panel_voices_file=None, runtime_tts=None, patchbay=False):
+            panel_voices_file=None, runtime_tts=None, patchbay=False, listener_wake_port=None):
     if sys.version_info < (3, 11) or sys.platform != "darwin":
         raise ValueError("Radio DJ requires macOS and Python 3.11 or later")
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(PACKAGE), str(SOURCE)]
     from radio import Catalog, MacPlayer, Soloist, panel_voices, speech_voice
     from inputs import text
+    from mail_signal import listener_key
     from elevenlabs_player import ElevenLabsVoice
     from runtime_voice_player import RuntimeVoice
     from media import ProviderTrack
@@ -68,6 +69,12 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
         command.append("--patchbay")
         manifest = manifest.replace('contributions = ["observe"]', 'contributions = ["observe", "act"]', 1)
         manifest += '\n\n[world.actions]\ntool = "lane_act"\n'
+    if listener_wake_port is not None:
+        if not 1 <= listener_wake_port <= 65535:
+            raise ValueError("Use the local MASC HTTP port for listener notifications")
+        listener_key(workspace, create=True)
+        command += ["--listener-wake-port", str(listener_wake_port), "--listener-workspace", str(workspace)]
+        manifest += '\n\n[world.outputs.mail]\nlanes = ["radio/mail"]\n'
     if voice is not None:
         command += ["--voice", voice]
     if isinstance(selected, ElevenLabsVoice):
@@ -84,7 +91,7 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
         command += ["--spotify-soloist-dir", str(spotify_soloist_dir)]
     manifest = "\n".join("command = " + json.dumps(command, ensure_ascii=False)
                          if line.startswith("command = ") else line for line in manifest.splitlines()) + "\n"
-    package_files = ("radio.py", "server.py", "listener.py", "media.py", "audience.py", "inputs.py",
+    package_files = ("radio.py", "server.py", "listener.py", "media.py", "audience.py", "inputs.py", "mail_signal.py",
                      "elevenlabs_player.py", "runtime_voice_player.py",
                      "skills/radio-dj/SKILL.md",
                      "player/index.html", "player/player.js", "player/player.css")
@@ -120,6 +127,16 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
     declaration = ('id = "radio-dj"\nrun_id = "radio-dj"\noperator_authority = true\n'
                    + "manifest_path = " + json.dumps(str(target / "lane.toml"), ensure_ascii=False)
                    + "\n\n[binding]\nsources = []\n")
+    if listener_wake_port is not None:
+        declaration += """
+[[webhooks]]
+id = "listener"
+direction = "inbound"
+protocol = "masc_v1"
+identity = { kind = "installation" }
+output_id = "mail"
+secret_name = "signing"
+"""
     return config / "lane-addons" / "radio-dj.toml", declaration
 
 
@@ -145,8 +162,10 @@ def main():
     parser.add_argument("--elevenlabs-key-file", type=Path, help="Private file containing a local ElevenLabs API key.")
     parser.add_argument("--elevenlabs-voice-id", help="Voice ID for ElevenLabs broadcast announcements.")
     parser.add_argument("--runtime-tts", type=Path, help="MASC executable used to render speech with runtime TTS.")
-    parser.add_argument("--panel-voices", type=Path, help="TOML file mapping guest Keeper names to ElevenLabs voice IDs.")
+    parser.add_argument("--panel-voices", type=Path, help="TOML file with runtime guest Keeper names or ElevenLabs voice IDs.")
     parser.add_argument("--listener-port", type=int, default=0, help="Loopback player port. Defaults to an available port.")
+    parser.add_argument("--listener-wake-port", type=int, metavar="MASC_HTTP_PORT",
+                        help="Send signed listener notifications to Patchbay on this Mac. Creates a private signing key.")
     parser.add_argument("--apple-music-token-file", type=Path, help="Local file containing a signed MusicKit developer token.")
     parser.add_argument("--spotify-soloist-dir", type=Path, help="Local directory containing Soloist and paired data.")
     parser.add_argument("--write", action="store_true", help="Install a new declaration. Otherwise print it.")
@@ -162,7 +181,8 @@ def main():
                                     args.catalog.expanduser().resolve(strict=True), args.keeper, args.voice,
                                     args.listener_port, token_file, soloist_dir,
                                     elevenlabs_key_file=elevenlabs_key, elevenlabs_voice_id=args.elevenlabs_voice_id,
-                                    panel_voices_file=voices_file, runtime_tts=runtime_tts, patchbay=args.patchbay)
+                                    panel_voices_file=voices_file, runtime_tts=runtime_tts, patchbay=args.patchbay,
+                                    listener_wake_port=args.listener_wake_port)
         if args.write:
             install(path, declaration)
             print(f"Saved {path}", file=sys.stderr)

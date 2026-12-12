@@ -19,6 +19,7 @@ if not (HERE / "protocol.py").is_file():
 from protocol import (INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, decode_json, encode_output,
                       object_value, reply_id, stable_id, validate_json)
 from listener import Listener
+from mail_signal import MailSignal
 from audience import Delivery, MailUnavailable
 from inputs import Refusal, fields, text
 from media import provider_track
@@ -259,6 +260,7 @@ async def serve(worker, limit):
     # The host owns tool input admission. The package envelope bounds its replies.
     reader = asyncio.StreamReader(limit=sys.maxsize)
     try:
+        worker.radio.mail.recover()
         transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer)
         try:
             while line := await reader.readline():
@@ -293,6 +295,8 @@ def main(player_factory=MacPlayer):
     parser.add_argument("--runtime-base-path", type=Path)
     parser.add_argument("--panel-voices", type=Path)
     parser.add_argument("--listener-port", type=int, default=0, metavar="PORT")
+    parser.add_argument("--listener-wake-port", type=int)
+    parser.add_argument("--listener-workspace", type=Path)
     parser.add_argument("--apple-music-token-file", type=Path)
     parser.add_argument("--spotify-soloist-dir", type=Path)
     parser.add_argument("--max-reply-bytes", type=int, required=True)
@@ -310,9 +314,13 @@ def main(player_factory=MacPlayer):
     player = player_factory(voice, panel)
     listener = Listener(options.listener_port, options.apple_music_token_file)
     soloist = Soloist(options.spotify_soloist_dir) if options.spotify_soloist_dir is not None else None
-    worker = Worker(Radio(catalog, player, Receipts(options.state_dir), listener, soloist, panel,
-                          keeper=options.keeper), options.keeper,
-                    patchbay=options.patchbay)
+    if (options.listener_wake_port is None) != (options.listener_workspace is None):
+        parser.error("Listener wake needs the workspace and local MASC HTTP port")
+    receipts = Receipts(options.state_dir)
+    notice = (MailSignal(receipts.db, options.keeper, options.listener_workspace, options.listener_wake_port)
+              if options.listener_wake_port is not None else None)
+    radio = Radio(catalog, player, receipts, listener, soloist, panel, keeper=options.keeper, mail_signal=notice)
+    worker = Worker(radio, options.keeper, patchbay=options.patchbay)
     asyncio.run(serve(worker, options.max_reply_bytes))
 
 

@@ -204,5 +204,68 @@ secret_name = "signing"
         self.assertFalse(signing.exists())
 
 
+    def test_connect_listener_uses_the_installed_run_and_keeper_only(self):
+        original = self.cli(*self.source, "--listener-wake-port", "8935", "--write")
+        changed = original.replace('run_id = "radio-dj"', 'run_id = "evening-show"')
+        self.path.write_text(changed)
+        patches = self.config / "patches"
+        preview = self.cli("--connect", "listener")
+        self.assertFalse(patches.exists())
+        plan = tomllib.loads(preview)
+        self.assertTrue(plan["patch"]["enabled"])
+        self.assertFalse(plan["patch"]["operator_authority"])
+        self.assertEqual([{"id": "mail-to-host", "from": "addon:evening-show/radio-dj.out.mail",
+                           "to": "keeper:evening.in.inbox", "wake": "now", "when": "any"}],
+                         plan["cables"])
+        target = patches / "radio-dj-listener.toml"
+        self.assertEqual(preview, self.cli("--connect", "listener", "--write"))
+        before = target.stat()
+        self.assertEqual(preview, self.cli("--connect", "listener", "--write"))
+        self.assertEqual(before.st_ino, target.stat().st_ino)
+        self.assertEqual(preview, target.read_text())
+        self.assertEqual(changed, self.path.read_text())
+        self.assertNotIn(str(self.base), preview)
+        self.assertNotIn("signing", preview)
+        self.assertIn("--connect", self.cli("--connect", "listener", "--keeper", "other", failed=True))
+
+    def test_connect_listener_preserves_disabled_or_edited_routes(self):
+        self.cli(*self.source, "--listener-wake-port", "8935", "--write")
+        args = ("--connect", "listener")
+        plan = self.cli(*args)
+        patches = self.config / "patches"
+        patches.mkdir()
+        target = patches / "radio-dj-listener.toml"
+        custom = patches / "my-show.toml"
+        for path, body in ((custom, plan), (custom, plan.replace("evening", "moderator")),
+                           (target, plan.replace("enabled = true", "enabled = false")),
+                           (target, "unreadable !!!")):
+            with self.subTest(name=path.name):
+                path.write_text(body)
+                self.assertIn(path.name, self.cli(*args, "--write", failed=True))
+                self.assertEqual(body, path.read_text())
+                path.unlink()
+                self.assertEqual([], list(patches.iterdir()))
+
+    def test_connect_listener_does_not_restore_removed_notifications(self):
+        original = self.cli(*self.source, "--write")
+        args = ("--connect", "listener", "--write")
+        self.assertIn("--listener-wake-port", self.cli(*args, failed=True))
+        fresh = self.cli(*self.reuse, "--listener-wake-port", "8935")
+        self.assertEqual(original, self.path.read_text())
+        self.assertIn("--listener-wake-port", self.cli(*args, failed=True))
+        for source in ('enabled = false\n' + fresh, fresh.split("[[webhooks]]")[0],
+                       fresh.replace('output_id = "mail"', 'output_id = "playback"'),
+                       fresh.replace('run_id = "radio-dj"', 'run_id = "broken/jack"')):
+            self.path.write_text(source)
+            self.cli(*args, failed=True)
+            self.assertEqual(source, self.path.read_text())
+        self.path.write_text(fresh)
+        signing = self.base / ".masc/secrets/lane-webhooks/radio-dj/listener/signing"
+        signing.unlink()
+        self.assertIn("signing", self.cli(*args, failed=True))
+        self.assertFalse(signing.exists())
+        self.assertFalse((self.config / "patches").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

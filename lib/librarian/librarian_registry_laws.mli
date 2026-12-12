@@ -20,3 +20,5 @@ type 'writer retirement =
 | Wait of 'writer
 
 val removal : bool -> 'a1 option -> 'a1 retirement
+
+val first_answer : 'a1 option -> (unit -> 'a1 option) -> 'a1 option

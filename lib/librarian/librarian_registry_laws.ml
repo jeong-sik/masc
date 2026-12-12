@@ -45,3 +45,10 @@ let removal registered entry =
   else (match entry with
         | Some w -> Wait w
         | None -> Release)
+
+(** val first_answer : 'a1 option -> (unit -> 'a1 option) -> 'a1 option **)
+
+let first_answer won peek =
+  match won with
+  | Some a -> Some a
+  | None -> peek ()

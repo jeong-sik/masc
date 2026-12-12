@@ -279,3 +279,288 @@ Proof.
     destruct (Nat.eq_dec id id); [exact R|congruence].
 Qed.
 End Table.
+
+(** The writer answers before declaring the switch gone. Even if
+    Fiber.first chose the end signal, the first answer still wins.
+    [None] is the only permission to resend to another writer. *)
+Definition first_answer {A} (won : option A) (peek : unit -> option A) :=
+  match won with
+  | Some a => Some a
+  | None => peek tt
+  end.
+
+Theorem reply_wins {A} won peek (x : A) :
+  peek tt = Some x -> (won = None \/ won = Some x) ->
+  first_answer won peek = Some x.
+Proof. intros H [->| ->]; exact H || reflexivity. Qed.
+
+Theorem retry_only_without_reply {A} (won : option A) peek :
+  first_answer won peek = None <-> won = None /\ peek tt = None.
+Proof. destruct won; cbn; intuition congruence. Qed.
+
+Module Mailbox.
+(** Project the FIFO onto one caller. An ordinary predecessor may
+    itself be a Write. Boot precedes the whole queue. Events added
+    later cannot enter this prefix. A stopped writer stays available
+    to refuse a request or perform a Resume. *)
+Inductive predecessor := Ordinary | Retire.
+Inductive mode := Booting | Running | Stopped.
+Inductive result := Refused | Unchanged | Committed | Unknown.
+Inductive phase :=
+| Looking
+| Waiting (m : mode) (ahead : list predecessor)
+| Taken (m : mode)
+| Changed
+| Answer (r : result)
+| Done (r : result).
+
+Definition receipt (s : phase) :=
+  match s with
+  | Answer r | Done r => Some r
+  | _ => None
+  end.
+
+Inductive event :=
+| Send | Unregistered | Boot | Handle | Take | Write | Respond
+| Interrupt | Depart | Collect | Other.
+
+Inductive step (registered : bool) : event -> phase -> phase -> Prop :=
+| Queue m ahead : step registered Send Looking (Waiting m ahead)
+| Missing : registered = false -> step registered Unregistered Looking (Done Refused)
+| Open ahead m : m <> Booting -> step registered Boot (Waiting Booting ahead) (Waiting m ahead)
+| Earlier m m' ahead :
+    m <> Booting -> m' <> Booting ->
+    step registered Handle (Waiting m (Ordinary :: ahead)) (Waiting m' ahead)
+| Protected m ahead :
+    m <> Booting -> registered = true ->
+    step registered Handle (Waiting m (Retire :: ahead)) (Waiting m ahead)
+| Gone m ahead :
+    first_answer None (fun _ => receipt (Waiting m ahead)) = None ->
+    step registered Depart (Waiting m ahead) Looking
+| Receive m : m <> Booting -> step registered Take (Waiting m []) (Taken m)
+| Append : step registered Write (Taken Running) Changed
+| Refuse m : step registered Respond (Taken m) (Answer Refused)
+| Same : step registered Respond (Taken Running) (Answer Unchanged)
+| Acknowledge : step registered Respond Changed (Answer Committed)
+| Fail m : step registered Interrupt (Taken m) (Answer Unknown)
+| After_line : step registered Interrupt Changed (Answer Unknown)
+| Observe r won :
+    (won = None \/ won = Some r) ->
+    first_answer won (fun _ => receipt (Answer r)) = Some r ->
+    step registered Collect (Answer r) (Done r)
+| Delay s : step registered Other s s.
+
+ (** Count actual [Take] and [Write] events independently of the
+    answer the caller sees, including on interrupted writes. *)
+Inductive trace : phase -> nat -> nat -> Prop :=
+| Begin : trace Looking 0 0
+| Later s n k b a t :
+    trace s n k -> step b a s t ->
+    trace t (match a with Take => S n | _ => n end)
+            (match a with Write => S k | _ => k end).
+
+Definition counts s n k :=
+  match s with
+  | Looking | Waiting _ _ => n = 0 /\ k = 0
+  | Taken m => m <> Booting /\ n = 1 /\ k = 0
+  | Changed | Answer Committed | Done Committed => n = 1 /\ k = 1
+  | Done Refused => n <= 1 /\ k = 0
+  | Answer Refused | Answer Unchanged | Done Unchanged => n = 1 /\ k = 0
+  | Answer Unknown | Done Unknown => n = 1 /\ k <= 1
+  end.
+
+Theorem exact_effect s n k : trace s n k -> counts s n k.
+Proof.
+  induction 1 as [|s n k b a t R IH T]; [now cbn|].
+  destruct T; try destruct r; cbn in *; intuition (lia || congruence).
+Qed.
+
+Theorem at_most_once s n k : trace s n k -> k <= n /\ n <= 1.
+Proof.
+  intros R. apply exact_effect in R.
+  destruct s; try destruct r; cbn in *; lia.
+Qed.
+
+Theorem no_resend_after_take s n k :
+  trace s n k -> 0 < n ->
+  forall b a t, step b a s t -> a <> Depart /\ a <> Send /\ a <> Take.
+Proof.
+  intros R N b a t T. apply exact_effect in R.
+  destruct T; cbn in *; intuition (discriminate || lia).
+Qed.
+
+Theorem interrupted_after_commit :
+  trace (Done Unknown) 1 1 /\ trace (Done Unknown) 1 0 /\
+  first_answer None (fun _ => receipt Changed) = None.
+Proof.
+  assert (T : trace (Taken Running) 1 0).
+  { exact (Later (Later Begin (Queue true Running [])) (Receive true (m:=Running) ltac:(discriminate))). }
+  assert (E : step true Collect (Answer Unknown) (Done Unknown)).
+  { apply Observe with (won:=None); auto. }
+  split; [exact (Later (Later (Later T (Append true)) (After_line true)) E)|].
+  split; [exact (Later (Later T (Fail true Running)) E)|reflexivity].
+Qed.
+
+
+(** The end of a pending boot releases work. A Retire already
+    in the prefix samples membership at service, after boot. *)
+Theorem retire_waits m ahead b a t :
+  step b a (Waiting m (Retire :: ahead)) t ->
+  a = Handle \/ a = Other \/ a = Boot \/ a = Depart.
+Proof. inversion 1; auto. Qed.
+
+Theorem boot_blocks_service b ahead a t :
+  step b a (Waiting Booting ahead) t ->
+  a = Other \/ a = Boot \/ a = Depart.
+Proof. inversion 1; subst; intuition. Qed.
+
+Theorem registered_rejects_retire m ahead t :
+  step true Handle (Waiting m (Retire :: ahead)) t ->
+  t = Waiting m ahead.
+Proof. inversion 1; auto. Qed.
+
+Theorem stable_member s t :
+  step true Unregistered s t -> False.
+Proof. inversion 1; discriminate. Qed.
+
+Theorem end_is_final r b a t :
+  step b a (Done r) t -> t = Done r.
+Proof. inversion 1; auto. Qed.
+
+Definition left s :=
+  match s with
+  | Looking => 0
+  | Waiting m ahead =>
+    (match m with Booting => 6 | _ => 5 end) + length ahead
+  | Taken _ => 4
+  | Changed => 3
+  | Answer _ => 2
+  | Done _ => 0
+  end.
+
+Lemma decreases s t a b :
+  step b a s t -> a <> Depart -> a <> Other -> s <> Looking ->
+  t <> Looking /\ left t < left s.
+Proof.
+  intros T H D P. destruct T; try congruence;
+  try destruct m; try destruct m'; cbn in *; intuition (discriminate || lia).
+Qed.
+
+Section Fair.
+Variable run : nat -> phase.
+Variable action : nat -> event.
+Variable member : nat -> bool.
+Hypothesis legal : forall i, step (member i) (action i) (run i) (run (S i)).
+
+(** Scheduling and I/O termination, including the waiter itself.
+    If this projection stays pending, eventually its next operation
+    executes. Other keepers, later arrivals and spurious wakeups
+    can take arbitrarily many intervening steps. *)
+Hypothesis fair : forall i,
+  (forall r, run i <> Done r) ->
+  exists j, i <= j /\ action j <> Other.
+
+Lemma next_work i :
+  (forall r, run i <> Done r) ->
+  exists j, i <= j /\ run j = run i /\ action j <> Other.
+Proof.
+  intros P. destruct (@fair i P) as [j [L W]].
+  assert (G : forall n, i <= n ->
+    run n = run i \/ exists j, i <= j /\ run j = run i /\ action j <> Other).
+  { intros n N. induction N as [|n N IH]; [now left|].
+    destruct IH as [E|]; [|auto].
+    pose proof (legal n) as D.
+    destruct (action n) eqn:A; try (right; exists n; intuition congruence).
+    inversion D; subst. left. congruence. }
+  destruct (G j L) as [E|]; [exists j; auto|auto].
+Qed.
+
+Variable stable : nat.
+Hypothesis finite_disruptions : forall i, stable <= i -> action i <> Depart.
+
+Lemma queue_after_send i : stable <= i -> run i <> Looking ->
+  exists j r, i <= j /\ run j = Done r.
+Proof.
+  remember (left (run i)) as n eqn:E.
+  revert i E. induction n using (well_founded_induction lt_wf).
+  intros i E N A.
+  destruct (run i) eqn:S0; try solve [exists i,r; auto]; try contradiction.
+  all: assert (P : forall r, run i <> Done r) by (rewrite S0; discriminate).
+  all: destruct (@next_work i P) as [j [L [R D]]].
+  all: pose proof (decreases (legal j) (@finite_disruptions j ltac:(lia)) D
+          ltac:(rewrite R,S0; discriminate)) as [B C].
+  all: rewrite R,S0 in C.
+  all: destruct (H (left (run (S j))) ltac:(rewrite E; exact C) (S j) eq_refl ltac:(lia) B)
+         as [k [r' [I F]]]; exists k,r'; split; [lia|exact F].
+Qed.
+
+Theorem queued_write_ends prefix :
+  exists j r, prefix <= j /\ run j = Done r.
+Proof.
+  set (i := stable + prefix).
+  assert (G : forall n, i <= n -> run n <> Looking ->
+    exists j r, prefix <= j /\ run j = Done r).
+  { intros n L H. destruct (@queue_after_send n ltac:(unfold i in *; lia) H)
+      as [j [r [J F]]]. exists j,r; unfold i in *; split; [lia|auto]. }
+  destruct (run i) eqn:H; try (apply (G i); [lia|congruence]).
+  destruct (@next_work i ltac:(rewrite H; discriminate)) as [j [L [R D]]].
+  apply (G (S j)); [lia|].
+  pose proof (legal j) as T. rewrite R,H in T. inversion T; subst; congruence.
+Qed.
+End Fair.
+
+(** Writes queued at boot can commit or be refused. The last
+    example also services a Retire that found the Keeper back. *)
+Theorem boot_witnesses :
+  let queued := Waiting Booting [Retire] in
+  trace queued 0 0 /\
+  trace (Done Committed) 1 1 /\ trace (Done Refused) 1 0.
+Proof.
+  intros q.
+  assert (Q : trace q 0 0) by exact (Later Begin (Queue true Booting [Retire])).
+  assert (S : forall m, m <> Booting -> trace (Taken m) 1 0).
+  { intros m H. exact (Later (Later (Later Q (Open true [Retire] H))
+         (Protected [] H eq_refl)) (Receive true H)). }
+  assert (C : forall r, step true Collect (Answer r) (Done r)).
+  { intros r. apply Observe with (won:=None); auto. }
+  split; [exact Q|]. split.
+  - exact (Later (Later (Later (S Running ltac:(discriminate)) (Append true))
+      (Acknowledge true)) (C Committed)).
+  - exact (Later (Later (S Stopped ltac:(discriminate)) (Refuse true Stopped))
+      (C Refused)).
+Qed.
+
+Theorem refused_retired_only_after_unregister
+    (b : nat -> bool) (s : nat -> phase) (a : nat -> event)
+    (legal : forall i, step (b i) (a i) (s i) (s (S i))) i j :
+  i <= j -> (forall n, i <= n <= j -> b n = true) -> a j <> Unregistered.
+Proof.
+  intros L H U. pose proof (legal j) as T. rewrite (H j ltac:(lia)),U in T.
+  exact (stable_member T).
+Qed.
+End Mailbox.
+
+Module Pulse.
+Import Table.
+Definition needs_writer s :=
+  registered s = true /\ live (entry s) = None.
+Definition served s :=
+  registered s = false \/ exists id, live (entry s) = Some id.
+
+(** One registered Keeper in an open registry. A pulse covering it
+    eventually gets a turn at the reservation CAS while needed, or
+    membership / competing callers have already removed the need. *)
+Theorem registered_has_writer (s : nat -> state) (a : nat -> action)
+    (legal : forall i, step (a i) (s i) (s (S i)))
+    (pulse : forall i, needs_writer (s i) ->
+      exists j, i <= j /\ (~ needs_writer (s j) \/ a j = Install)) i :
+  needs_writer (s i) -> exists j, i <= j /\ served (s j).
+Proof.
+  intros H. destruct (pulse i H) as [j [L [P|P]]].
+  - exists j. split; auto.
+    unfold served,needs_writer in *. destruct (registered (s j)), (live (entry (s j))); eauto.
+    exfalso; auto.
+  - exists (S j). split; [lia|]. pose proof (legal j) as T.
+    rewrite P in T. inversion T; subst. right. eexists. reflexivity.
+Qed.
+End Pulse.

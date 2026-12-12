@@ -180,6 +180,34 @@ let test_writes_are_answered_in_the_order_they_came () =
     check string "the one that came second" "written as commit 2" second)
 ;;
 
+(* Catch the interruption outside the writer's own switch. Keeping the
+   caller alive across a failed writer is how another domain sees it. *)
+let test_taken_request_is_not_retryable () =
+  with_switch (fun sw ->
+    let place = started_place () in
+    let clock = ticking () in
+    let interrupt = ref false in
+    let now () = if !interrupt then raise Sys.Break else clock () in
+    let writer =
+      Writer.create ~now ~registered:(fun () -> true) ~declared:(fun () -> None)
+        ~stores:(Masc_test_deps.stores_of_place place) ~ask:Masc_test_deps.never_asks
+        ~ask_room:Masc_test_deps.never_makes_room ~start_turn_log:(fun () -> Ok ()) place
+    in
+    let terminated, finish = Eio.Promise.create () in
+    Eio.Fiber.fork ~sw (fun () ->
+      match Writer.run writer with
+      | () -> fail "the writer swallowed the interruption"
+      | exception Sys.Break -> Eio.Promise.resolve finish ());
+    check string "the writer has booted" "written as commit 1" (write writer "the port is 8935");
+    interrupt := true;
+    let taken = Writer.write writer ~by:Keeper ~trace:"turn" (remember "the owner is the release team") in
+    Eio.Promise.await terminated;
+    (match taken with
+     | Answered (Unavailable (Store_stopped (Raised _))) -> ()
+     | Answered _ | Ended -> failf "an interrupted write was reported as %s" (write_text taken));
+    check string "an untouched later write can be retried" ended (write writer "the probe runs"))
+;;
+
 let test_stopped_until_resumed () =
   with_switch (fun sw ->
     let place = new_place () in
@@ -313,6 +341,8 @@ let () =
       , [ test_case "a write waits for the boot" `Quick test_write_waits_for_the_boot
         ; test_case "writes are answered in the order they came" `Quick
             test_writes_are_answered_in_the_order_they_came
+        ; test_case "an interrupted write already taken is never resent" `Quick
+            test_taken_request_is_not_retryable
         ; test_case "stopped until resumed" `Quick test_stopped_until_resumed
         ; test_case "the first step runs before every boot" `Quick
             test_the_first_step_runs_before_every_boot

@@ -135,6 +135,10 @@ val request_molt : t -> trigger:Librarian_lifecycle.molt_trigger -> unit
 
 type 'answer asked =
   | Answered of 'answer
+  (** An existing answer takes priority when the writer also ends.
+      If an event was taken but interrupted before its answer, the
+      caller receives a stopped-store error. Its effects are uncertain
+      and the registry must not resend it. *)
   | Ended
   (** The writer ended before it took the request. Nothing was done with
       it. Whether the Keeper has another writer is the registry's to say. *)

@@ -431,23 +431,14 @@ type path_rest_part =
 
 let path_rest_parts ~now (runtime : Runtime_instance.t) =
   let rate_limit_rest =
-    match
-      Runtime_candidate_backpressure.candidate_backpressure
-        ~now
-        ~candidate:runtime.candidate_backpressure
-    with
-    | None | Some { Runtime_candidate_backpressure.rate_limit = None; failed_attempt = _ } -> []
-    | Some
-        { Runtime_candidate_backpressure.rate_limit =
-            Some (Runtime_candidate_backpressure.Unknown_scope_rate_limit { noted_at; retry_after })
-        ; failed_attempt = _
-        } ->
+    Runtime_candidate_backpressure.rate_limits ~now ~candidate:runtime.candidate_backpressure
+    |> List.map (fun (Runtime_candidate_backpressure.Unknown_scope_rate_limit { noted_at; retry_after }) ->
       let set_by =
-        match Keeper_runtime_failure_route.usable_retry_after retry_after with
+        match retry_after with
         | Some _ -> Stated_by_provider
         | None -> Bounded_by_masc
       in
-      [ { ends_at = noted_at +. rate_limit_rest_sec ~retry_after; set_by } ]
+      { ends_at = noted_at +. rate_limit_rest_sec ~retry_after; set_by })
   in
   let quota_rest =
     match

@@ -6292,6 +6292,30 @@ let test_a_release_basis_reads_back_from_its_own_spelling () =
     (Driver.release_basis_of_wire "Stated_by_provider" = None)
 ;;
 
+let test_short_provider_wait_does_not_hide_a_later_throttle () =
+  let head = "shared_a.test_model" in
+  with_runtime_config (runtime_toml_quota_lane_of [ head ]) (fun () ->
+    reset_quota_lane_rests ();
+    Fun.protect ~finally:reset_quota_lane_rests (fun () ->
+      let module B = Runtime_candidate_backpressure in
+      let candidate = quota_lane_candidate head in
+      let start = B.mark_attempt_started () in
+      B.note_rate_limit_at ~candidate ~noted_at:start ~retry_after:(Some 10.);
+      B.note_rate_limit_at ~candidate ~noted_at:(start +. 1.) ~retry_after:None;
+      let now = start +. 2. in
+      let stated = Runtime_candidate_standing.stated_until ~now ~quota_scope_of:(fun _ -> None)
+          ~candidate_backpressure_of:(fun _ -> Some candidate) head in
+      Alcotest.(check (option (float 0.))) "only the first refusal dated a reset"
+        (Some (start +. 10.)) stated;
+      match Driver.path_rest ~now head with
+      | Driver.Path_resting { release_at; release_basis = Driver.Bounded_by_masc } ->
+        Alcotest.(check (float 0.)) "Keeper retries after both rests"
+          (start +. 1. +. Env_config_keeper.KeeperKeepalive.rate_limit_backoff_floor_sec)
+          release_at
+      | Driver.Path_resting { release_basis = Driver.Stated_by_provider; _ }
+      | Driver.Path_serving -> Alcotest.fail "the newer throttle was hidden"))
+;;
+
 let test_provider_resets_outlive_the_fallback_cap () =
   with_runtime_config
     (runtime_toml_quota_lane_of [ "shared_a.test_model"; "other.test_model" ])
@@ -10497,6 +10521,8 @@ let () =
             test_a_quota_hint_that_names_no_time_is_recorded_as_observed;
           Alcotest.test_case "a deferred suffix waits only while its walk head rests" `Quick
             test_a_deferred_suffix_waits_only_while_its_walk_head_rests;
+          Alcotest.test_case "short provider wait keeps a later throttle" `Quick
+            test_short_provider_wait_does_not_hide_a_later_throttle;
           Alcotest.test_case "provider resets outlive the fallback cap" `Quick
             test_provider_resets_outlive_the_fallback_cap;
           Alcotest.test_case "a release basis reads back from its own spelling" `Quick

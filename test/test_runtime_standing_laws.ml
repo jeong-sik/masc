@@ -10,9 +10,10 @@
    reaches the sum; with a sum that rounds, the two differ at that one
    instant, and this test does not compare it.
 
-   The dispatcher still runs [Runtime_candidate_backpressure_state] and
-   [Runtime_candidate_standing.demotion_of_backpressure]. The R layer moves it
-   onto the extracted functions and deletes this comparison. *)
+   [Runtime_candidate_backpressure_state] and the extracted transitions
+   describe the latest observation. A materialized candidate also keeps
+   overlapping provider waits. The projection test below compares the
+   evidence it actually publishes with the extracted classification. *)
 open Alcotest
 
 module L = Runtime_standing_laws
@@ -219,6 +220,28 @@ let test_cells_and_classes_agree () =
     (sequences 3);
   check bool "the comparison ran" true (!compared > 10_000_000)
 
+let test_overlapping_wait_classification () =
+  let module B = Runtime_candidate_backpressure in
+  let candidate = B.create_candidate ~binding:(B.Http_binding_unavailable "fixture") in
+  let note at retry_after = B.note_rate_limit_at ~candidate ~noted_at:at ~retry_after in
+  note 10. (Some 300.);
+  note 11. (Some 2.);
+  (* Classify each still-binding refusal with the extracted cell transition.
+     The dispatcher and standing must both see the older wait at t=14. *)
+  let held = laws_apply L.empty_cell (Rate { at = 10.; retry_after = Some 300. }) in
+  List.iter (fun now ->
+    let evidence, _ = B.standing_evidence ~now ~candidate in
+    let expected = L.observe lt now held in
+    check bool "projected provider evidence" true (same_cell evidence expected);
+    List.iter (fun (name, walk, laws_walk) ->
+      let actual = Standing.demotion_of_backpressure ~now ~walk ~rest_sec
+          ~quota_exhausted:false (B.candidate_backpressure ~now ~candidate) in
+      let wanted = laws_class ~now ~walk:laws_walk ~scope_until:None expected in
+      check bool name true (same_demotion actual wanted))
+      walks)
+    [12.; 14.; 309.; 310.]
+;;
+
 let test_the_last_answer_is_kept () =
   let cell =
     List.fold_left laws_apply L.empty_cell
@@ -237,6 +260,8 @@ let () =
       , [ test_case "enumerations" `Quick test_enumerations
         ; test_case "cells and classes agree with the dispatcher" `Quick
             test_cells_and_classes_agree
+        ; test_case "overlapping waits expose the same standing and walk class" `Quick
+            test_overlapping_wait_classification
         ; test_case "the last answer is kept" `Quick test_the_last_answer_is_kept
         ] )
     ]

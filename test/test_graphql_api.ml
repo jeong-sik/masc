@@ -6551,6 +6551,91 @@ let gql_float_opt = function
       Alcotest.failf "expected JSON float/int/null, got %s"
         (Yojson.Safe.to_string other)
 
+let test_patchbay_pending_deliveries () =
+  with_workspace @@ fun ~base_path ~config ->
+  let module E = Patchbay_engine in
+  let root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  Fs_compat.mkdir_p root;
+  let path = Filename.concat root "patchbay-state.json" in
+  let write state = write_raw path (Yojson.Safe.to_string (E.state_to_yojson state)) in
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let read ?(caller = admin) expected_state =
+    let snapshot =
+      exec_ok ~config ~caller ~allow_mutations:false
+        {|{ patchbay {
+              state { __typename }
+              pendingDeliveries { deliveryId patchId cableId eventId target status detail }
+           } }|}
+      |> gql_member "data" |> gql_member "patchbay"
+    in
+    Alcotest.(check string) "same state read" expected_state
+      (snapshot |> gql_member "state" |> gql_member "__typename" |> gql_string);
+    match snapshot with
+    | `Assoc fields when List.mem_assoc "pendingDeliveries" fields ->
+        List.assoc "pendingDeliveries" fields
+    | _ -> Alcotest.fail "missing pendingDeliveries field"
+  in
+  Alcotest.(check bool) "no state file gives no reading" true
+    (read "PatchbayStateAbsent" = `Null);
+  let envelope = Patchbay_producer.envelope
+      (Task_moved { event_id = "submit-1"; task_id = "private-task";
+        move = Submitted; goal_ids = []; revision_digest = "private-revision"; actor = None }) in
+  let state, rows = E.stage_deliveries ~now:1. ~due_for:(fun _ -> None) E.empty_state
+      [E.Trigger_addon_refresh {patch_id = "triage"; cable_id = "notify";
+         run_id = "ops"; installation_id = "probe"; envelope}] in
+  let only = function
+    | [row] -> row
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected a single pending delivery"
+  in
+  let check_row (expected : E.pending_delivery) status =
+    let row = read "PatchbayStateLoaded" |> gql_list |> only in
+    let text field = gql_string (gql_member field row) in
+    Alcotest.(check (list string)) "delivery and primary cable identify the receiver"
+      [string_of_int expected.id; "triage"; "notify"; "submit-1"; "addon:ops/probe.in.refresh"; status]
+      (List.map text ["deliveryId"; "patchId"; "cableId"; "eventId"; "target"; "status"]);
+    List.iter (fun secret ->
+        Alcotest.(check bool) "no payload, instance id, host path or raw receiver error" false
+          (String_util.contains_substring (Yojson.Safe.to_string row) secret))
+      ["private-task"; "private-revision"; "private-instance"; base_path; "provider-secret"];
+    gql_string_opt (gql_member "detail" row)
+  in
+  let refresh = only rows in
+  write state;
+  Alcotest.(check (option string)) "ready needs no recovery advice" None
+    (check_row refresh "READY");
+  let reason = Filename.concat base_path "provider-secret" in
+  let refused = E.settle_delivery state ~id:refresh.id (Some (E.Receiver_refused reason)) in
+  write refused;
+  Alcotest.(check bool) "refusal has a safe recovery hint" true
+    (Option.is_some (check_row refresh "RECEIVER_REFUSED"));
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let admin_pat =
+    { admin with
+      Auth_gate.binding = Auth_gate.Pat (id_or_fail "pat" (Authz_types.Pat_id.of_string "admin-pat"));
+      pat_binding = Authz_types.Pat_binding.Pat
+        {scope = Authz_types.Authorization_scope.all; expires_at = None} }
+  in
+  List.iter (fun caller ->
+      Alcotest.(check bool) "ordinary readers see no delivery metadata" true
+        (read ~caller "PatchbayStateLoaded" = `Null)) [worker; admin_pat];
+  let bound, instances = E.bind_refresh_instances refused ~id:refresh.id ["private-instance"] in
+  let instance = only instances in
+  let waiting = E.settle_delivery bound ~id:instance.id (Some (E.Awaiting_receipt reason)) in
+  write waiting;
+  ignore (check_row instance "AWAITING_RECEIPT" : string option);
+  write (E.settle_delivery waiting ~id:instance.id (Some (E.Outcome_unknown reason)));
+  ignore (check_row instance "OUTCOME_UNKNOWN" : string option);
+  write (E.settle_delivery waiting ~id:instance.id None);
+  Alcotest.(check bool) "acknowledged delivery disappears" true
+    (read "PatchbayStateLoaded" = `List []);
+  write_raw path "{";
+  Alcotest.(check bool) "malformed state does not claim an empty queue" true
+    (read "PatchbayStateMalformed" = `Null);
+  Unix.unlink path;
+  Unix.mkdir path 0o700;
+  Alcotest.(check bool) "unreadable state does not claim an empty queue" true
+    (read "PatchbayStateUnreadable" = `Null)
+
 (* Query.patchbay shows why the Goal ledger producer does not read on: null
    while it reads, the row the engine refused, a ledger it could not read, a
    pass that raised, or that its file cannot be read. *)
@@ -8235,6 +8320,8 @@ let () =
     ; ( "patchbay"
       , [ test_case "Query.patchbay snapshot, unresolved statuses, tools, stateError"
             `Quick test_patchbay_query_and_state_error
+        ; test_case "pending deliveries follow the receiver and stay operator-only"
+            `Quick test_patchbay_pending_deliveries
         ; test_case "patchbay goalProducerHold shows why the Goal producer stopped"
             `Quick test_patchbay_goal_producer_hold
         ; test_case "savePatch and deletePatch validation and 2-tier authority"

@@ -381,6 +381,7 @@ type snapshot_view = {
   state_load : patchbay_state_load;
   goal_producer : Patchbay_goal_producer.stopped option;
   code_sources : code_source_view list;
+  delivery_state : Patchbay_engine.state option;
   configured_keeper_names : string list;
   ai_cover_available : bool;
 }
@@ -1960,6 +1961,13 @@ let load_snapshot ~(config : Workspace_utils.config)
        | Patchbay_state_malformed detail ->
            Patchbay_state_malformed
              (sanitize_host_paths ~base_path ~config_root ~access detail));
+    (* Only the operator may see receiver identities. Enumerate the pending
+       deliveries only if selected, from the same read as the state field. *)
+    delivery_state =
+      (match state_load with
+       | Patchbay_state_loaded when is_operator_access access -> Some state
+       | Patchbay_state_loaded | Patchbay_state_absent
+       | Patchbay_state_unreadable _ | Patchbay_state_malformed _ -> None);
     code_sources =
       (let sanitize = sanitize_host_paths ~base_path ~config_root ~access in
        Patchbay_engine.pending_code_sources state
@@ -3660,6 +3668,7 @@ let make_fields (type ctx)
         ~resolve:(fun _ (row:code_source_view) -> row.code_state);
       Schema.field "reasons" ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string))) ~args:Arg.[]
         ~resolve:(fun _ (row:code_source_view) -> row.code_reasons)] in
+  let pending_delivery_typ = Graphql_patchbay_delivery.make_type () in
   let snapshot_typ =
     Schema.obj "PatchbaySnapshot"
       ~fields:
@@ -3733,6 +3742,11 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null code_source_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (s:snapshot_view) -> s.code_sources)
+        ; Schema.field "pendingDeliveries"
+            ~typ:(Schema.list (Schema.non_null pending_delivery_typ))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) ->
+              Option.map Patchbay_engine.pending_deliveries s.delivery_state)
         ; Schema.field "configuredKeeperNames"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]

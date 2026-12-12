@@ -47,3 +47,12 @@ Print Assumptions legacy_single.
 Print Assumptions legacy_reset.
 Print Assumptions one_store_exact.
 Print Assumptions one_store_resume.
+Print Assumptions Collector.partial_cannot_release.
+Print Assumptions Collector.unconfirmed_all.
+Print Assumptions Collector.positive_start.
+Print Assumptions Collector.all_valid.
+Print Assumptions Collector.partial_file_swapped.
+Print Assumptions Collector.head_only_loses_unread.
+Print Assumptions Collector.unchecked_offset_loses_unread.
+Print Assumptions Collector.all_after_damage.
+Print Assumptions Collector.stopped_on_bad_line.

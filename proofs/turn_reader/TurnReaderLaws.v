@@ -570,3 +570,91 @@ Theorem one_store_resume {A} (items : list A) left right offset :
   skipn offset (firstn left items ++ skipn left items) =
   skipn offset (firstn right items ++ skipn right items).
 Proof. now rewrite !one_store_exact. Qed.
+
+(** The file lock establishes identity and the first usable byte.
+    The content reader can additionally reject a formerly partial
+    position: row alignment alone does not validate its partition.
+    Missing or unconfirmed journals supply no cursor. *)
+Module Collector.
+Definition start {Id I} (same : Id -> Id -> bool) current
+    (cursor : option (Id * nat * coverage I)) (intact : bool) :=
+  match cursor with
+  | None => (0,false)
+  | Some (file,offset,through) =>
+    let from := if usable through offset intact
+                then root_from same current (Some (file,offset))
+                else 0 in
+    (from, (0 <? from) && needs_row through)
+  end.
+
+Theorem partial_cannot_release {Id I} eq (id f : Id) offset row (item : I) :
+  start eq id (Some (f,offset,Inside row item)) false = (0,false).
+Proof. unfold start. now rewrite partial_at_end. Qed.
+
+Theorem unconfirmed_all {Id I} eq (id : Id) intact :
+  @start Id I eq id None intact = (0,false).
+Proof. reflexivity. Qed.
+
+Theorem positive_start {Id I} (eq : Id -> Id -> bool)
+    (spec : forall x y, eq x y = true <-> x = y)
+    id (cursor : option (Id * nat * coverage I)) intact offset check :
+  start eq id cursor intact = (offset,check) -> 0 < offset ->
+  exists through, cursor = Some (id,offset,through) /\
+    usable through offset intact = true /\ check = needs_row through.
+Proof.
+  destruct cursor as [[[file n] through]|]; cbn [start].
+  - destruct (usable through n intact) eqn:U; [|intros H; inversion H; lia].
+    cbn [root_from]. destruct (eq file id) eqn:E; [apply spec in E|intros H; inversion H; lia].
+    intros H L. inversion H; subst. exists through.
+    rewrite (proj2 (Nat.ltb_lt 0 offset) L). cbn. auto.
+  - intros H. inversion H. lia.
+Qed.
+
+Theorem all_valid {Id I} (eq : Id -> Id -> bool)
+    (spec : forall x y, eq x y = true <-> x = y) id n (through : coverage I) intact :
+  0 < n -> usable through n intact = true ->
+  start eq id (Some (id,n,through)) intact = (n,needs_row through).
+Proof.
+  intros P U. unfold start. rewrite U. cbn [root_from].
+  rewrite (proj2 (spec _ _) eq_refl), (proj2 (Nat.ltb_lt _ _) P). reflexivity.
+Qed.
+
+Theorem partial_file_swapped {Id I} (eq : Id -> Id -> bool)
+    (spec : forall x y, eq x y = true <-> x = y) id file n (through : coverage I) intact :
+  id <> file -> start eq id (Some (file,n,through)) intact = (0,false).
+Proof.
+  intro H. unfold start. destruct (usable through n intact); [|reflexivity].
+  rewrite changed_file by (auto || congruence). reflexivity.
+Qed.
+
+(** A retired checkpoint names neither bundle. The two lines are
+    rooted in the old session even after the reset switched sessions. *)
+Definition pair (s b : nat) := (s,b).
+Definition log := [Closed 1 [] [7]; Reset 1 2 [8]].
+
+Theorem head_only_loses_unread :
+  scan pair log [] = Some [(1,8);(1,7)] /\
+  ~preserve pair [] [] (fun _ => True) (1,7) /\
+  preserve pair log [] (fun _ => True) (1,7).
+Proof. cbn. unfold preserve. cbn. tauto. Qed.
+
+Theorem unchecked_offset_loses_unread :
+  let wrong := start Nat.eqb 2 (Some (1,1,Inside 1 4)) true in
+  scan pair (skipn 1 log) [] = Some [(1,8)] /\
+  scan pair (skipn (fst wrong) log) [] = Some [(1,8);(1,7)].
+Proof. repeat split. Qed.
+
+Theorem all_after_damage :
+  let damaged := start Nat.eqb 2 (Some (2,1,Inside 1 4)) false in
+  let intact := start Nat.eqb 2 (Some (2,1,Inside 1 4)) true in
+  scan pair (skipn (fst damaged) log) [] = Some [(1,8);(1,7)] /\
+  scan pair (skipn (fst intact) log) [] = Some [(1,8)].
+Proof. repeat split. Qed.
+
+Theorem stopped_on_bad_line :
+  let failed := start Nat.eqb 2 (Some (1,1,Inside 1 4)) true in
+  let rows := skipn (fst failed) (Invalid :: log) in
+  scan pair rows [] = None /\
+  preserve pair rows [] (fun _ => True) (99,42).
+Proof. repeat split. Qed.
+End Collector.

@@ -23,4 +23,5 @@ Extraction "librarian_reader_laws.ml"
   passed split earlier replay_boundary cut attribute
   check_cursor
   same_partition
-  legacy_turn.
+  legacy_turn
+  Collector.start.

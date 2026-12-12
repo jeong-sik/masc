@@ -682,18 +682,11 @@ let resumed (name : Unit.item_name) =
    can hide a later invalid boundary. The first message of the next segment
    is the checked exclusive end of this one. *)
 let past_messages ~line ~first (record : Unread.record) =
-  let rec advance cursor = function
-    | [] -> Ok cursor
-    | ({ skip; take; _ } : Keeper_turn_log.slice) :: rest ->
-      if skip < 0 || take <= 0 then Error (Unreadable { line })
-      else (
-        match Librarian_width_laws.checked_end max_int cursor take,
-              Librarian_width_laws.checked_end max_int skip take with
-        | Some next, Some _ -> advance next rest
-        | None, _ | Some _, None -> Error (Unreadable { line }))
-  in
   match checkpoint_slices record with
-  | Some slices -> advance first slices
+  | Some slices ->
+    (match Unread.checked_past ~first slices with
+     | Some past -> Ok past
+     | None -> Error (Unreadable { line }))
   | None -> Ok first
 ;;
 

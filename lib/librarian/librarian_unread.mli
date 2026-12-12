@@ -178,6 +178,11 @@ type until =
       with no item before it are read with them. The count is checked after
       a unit with items, so at least one is read. *)
 
+(** Exclusive end of the declared checkpoint interval. The collector
+    validates legacy cursors with exactly the same arithmetic as the
+    content reader, including each offset inside its bundle. *)
+val checked_past : first:int -> Keeper_turn_log.slice list -> int option
+
 (** Whether the unit's line names any item: a slice that takes a message, or
     a store whose range is not empty. Its content is not read. *)
 val has_items : span -> bool
@@ -228,3 +233,9 @@ val restart
   :  interruption
   -> observed:Keeper_turn_log.Log_id.t
   -> (Librarian_log.hole * Keeper_turn_log_store.start, refusal) result
+
+(** [sweep_start reader tail] returns the earliest byte to retain and
+    whether a complete row must still be present there. With no trusted
+    tail, or if its partial position cannot be resumed, keep every row.
+    The caller checks row alignment inside the locked scan. *)
+val sweep_start : Keeper_turn_log_store.reader -> Librarian_log.line option -> int * bool

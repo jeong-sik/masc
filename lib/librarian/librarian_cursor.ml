@@ -21,5 +21,3 @@ let of_tail : Librarian_log.line -> t = function
     in
     { file = turn_log; offset = turn_log_offset; covered; through; partition }
 ;;
-
-let usable t ~present = Laws.usable t.through t.offset present

@@ -54,7 +54,7 @@ type memory =
   { generation : generation
   ; lane_slots : slot list
   ; revision : unit ref
-  ; places : group Fact_map.t
+  ; places : item Fact_map.t
   ; refused : Slot_set.t Fact_map.t
   ; quiet : Fact_set.t
   ; kept_size : Request.size
@@ -130,8 +130,8 @@ let waits memory group =
 
 let set_aside memory =
   Fact_map.fold
-    (fun _ group acc ->
-       match group.members with
+    (fun _ item acc ->
+       match item.group.members with
        | [ fact ] when all_refused memory fact -> fact :: acc
        | [ _ ] | [] | _ :: _ :: _ -> acc)
     memory.places
@@ -139,7 +139,7 @@ let set_aside memory =
 ;;
 
 let waiting memory =
-  not (Fact_set.is_empty memory.quiet) || Fact_map.exists (fun _ -> waits memory) memory.places
+  not (Fact_set.is_empty memory.quiet) || Fact_map.exists (fun _ item -> waits memory item.group) memory.places
 ;;
 
 let same_generation left right =
@@ -162,10 +162,10 @@ let issue memory todo =
 
 (* Different places never overlap. An answered prefix therefore touches
    at most the place keyed by its first member. *)
-let save group places =
-  match group.members with
+let save item places =
+  match item.group.members with
   | [] -> places
-  | first :: _ -> Fact_map.add first group places
+  | first :: _ -> Fact_map.add first item places
 ;;
 
 let unique_pending pending =
@@ -190,7 +190,9 @@ let start memory ~generation ~slots ~wake ~pending =
   let still fact = Fact_set.mem fact pending_set in
   let places =
     Fact_map.fold
-      (fun _ group kept -> save { group with members = List.filter still group.members } kept)
+      (fun _ item kept ->
+        let group = { item.group with members = List.filter still item.group.members } in
+        save { item with group } kept)
       memory.places
       Fact_map.empty
   in
@@ -203,15 +205,14 @@ let start memory ~generation ~slots ~wake ~pending =
   in
   let placed =
     Fact_map.fold
-      (fun _ group set -> List.fold_left (fun acc fact -> Fact_set.add fact acc) set group.members)
+      (fun _ item set -> List.fold_left (fun acc fact -> Fact_set.add fact acc) set item.group.members)
       places
       Fact_set.empty
   in
   let pool =
     List.filter
       (fun fact ->
-         not (Fact_set.mem fact placed)
-         && (match wake with Tick -> true | Commit -> not (Fact_set.mem fact memory.quiet)))
+         Laws.in_pool wake (Fact_set.mem fact placed) (Fact_set.mem fact memory.quiet))
       pending
   in
   let back =
@@ -221,15 +222,19 @@ let start memory ~generation ~slots ~wake ~pending =
       List.filter_map
         (fun fact ->
            match Fact_map.find_opt fact places with
-           | Some group when waits memory group -> Some { group; as_is = true }
+           | Some item when waits memory item.group -> Some item
            | Some _ | None -> None)
         pending
   in
   issue memory (fresh_item pool @ back)
 ;;
 
-let item_size memory item =
-  if item.as_is then Request.Up_to (List.length item.group.members) else memory.kept_size
+let cap_for memory item =
+  let kept = match memory.kept_size with
+    | Request.Fill_frame -> None
+    | Request.Up_to count -> Some count
+  in
+  Laws.request_cap item.as_is kept item.group.members
 ;;
 
 let next memory pass =
@@ -239,7 +244,10 @@ let next memory pass =
     match pass.todo with
     | [] -> None
     | item :: _ ->
-      let size = item_size memory item in
+      let size = match cap_for memory item with
+        | Some count -> Request.Up_to count
+        | None -> Request.Fill_frame
+      in
       Some { facts = item.group.members; size; slots = walked memory item.group.members })
 ;;
 
@@ -250,18 +258,15 @@ let take memory pass ~sent =
   | [], _ -> Error No_item
   | _ :: _, [] -> Error Not_a_prefix_of_the_request
   | item :: later, first :: _ ->
-    let cap = match item_size memory item with
-      | Request.Fill_frame -> None
-      | Request.Up_to count -> Some count
-    in
+    let cap = cap_for memory item in
     let equal x y = Ledger.compare_fact_ref x y = 0 in
     match Laws.take_request equal cap sent item.group.members with
     | None -> Error Not_a_prefix_of_the_request
     | Some rest ->
-      let suffix = { item.group with members = rest } in
+      let suffix = { group = { item.group with members = rest }; as_is = false } in
       let later = match rest with
         | [] -> later
-        | _ :: _ -> { group = suffix; as_is = false } :: later
+        | _ :: _ -> suffix :: later
       in
       let fixed = Fact_map.mem first memory.places in
       let places =
@@ -299,14 +304,14 @@ let word_of heard slot =
    again on its own. *)
 let narrow memory ~asked ~later ~chain =
   let left, right = Laws.halves asked.members in
-  let older = { members = left; chain } and newer = { members = right; chain } in
+  let older = { group = { members = left; chain }; as_is = true }
+  and newer = { group = { members = right; chain }; as_is = false } in
   let places = memory.places |> save older |> save newer in
-  issue { memory with places }
-    ({ group = older; as_is = true } :: { group = newer; as_is = false } :: later)
+  issue { memory with places } (older :: newer :: later)
 ;;
 
 let place memory ~asked ~later ~refused =
-  issue { memory with places = save asked memory.places; refused } later
+  issue { memory with places = save { group = asked; as_is = true } memory.places; refused } later
 ;;
 
 let mark_refusals memory fact words =

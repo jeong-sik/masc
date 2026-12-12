@@ -105,7 +105,8 @@ val start
 
     [Commit]: one batch of the facts that are in no place and do not wait.
     [Tick]: one batch of those facts and the waiting ones together, then each
-    place that is not set aside as it is, oldest first. The waiting facts are
+    place that is not set aside, oldest first. A quiet place is retried as it
+    is. An unsent suffix or newer half still uses the kept size. Waiting facts are
     retained until each request consumes them, so a tick interrupted before
     its first walk does not make them eligible for a commit. Each identity
     occurs once, at its first position in [pending]. *)

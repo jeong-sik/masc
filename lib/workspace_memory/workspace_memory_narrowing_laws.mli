@@ -73,3 +73,7 @@ val take_request :
   option
 
 val halves : 'a1 list -> 'a1 list * 'a1 list
+
+val in_pool : wake -> bool -> bool -> bool
+
+val request_cap : bool -> int option -> 'a1 list -> int option

@@ -21,6 +21,7 @@
 - The voice and Radio DJ guides explain HTTP audio requirements, per-attempt logs and how to recover after a missed schedule or changed program. (#58516)
 - Workspace broadcasts add context only for named Keepers, including single-word Korean aliases like `@리뷰어`. The first address keeps the wake and receipt. Artifact notifications keep their selected Keeper even when another Keeper claims that name as an alias. Unsupported selectors and unusable addresses no longer default to fleet announcements. Use no address or `@@all` for the fleet and backticks for literal handles. Published broadcasts remain visible in the workspace log and stream (#58513).
 - Keeper Config shows only sections with fields, wraps the tabs to fit the editor, and explains individual settings alongside their TOML keys (#58530).
+- Clarify that HTTP speech providers must return MP3 audio for the dashboard and Radio DJ. Local music files keep their existing format support. (#58545)
 
 ### Fixed
 
@@ -40,6 +41,8 @@
 - Keeper actions and status menus stay reachable when the header wraps or the roster leaves little room in the detail pane (#58529).
 - The Keeper editor distinguishes omitted settings from empty lists, protects drafts during saves, and checks required sandbox values when changing the execution environment (#58531).
 - Dashboard requests keep their waiting deadline when a cache entry is replaced. Each replacement gets its own clock for detecting a stuck computation (#58539).
+- Try a configured speech fallback if the HTTP request file cannot be prepared. Keep audio handed to macOS open available when subsequent cleanup fails. (#58547)
+- GraphQL `keeperToolCalls` and `keeperToolCallsByExecutionIds` now reject invalid file line ranges and blank failure classes in indexed calls. The error identifies the call and field. A missing or null failure class is still valid. Both queries require `CanAdmin` and permission to read the Keeper. The REST endpoint keeps its existing access checks and raw rows. (#58550)
 
 ### Documentation
 

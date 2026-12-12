@@ -97,11 +97,14 @@ let contributors ~readable state (request : Schedule_domain.schedule_request) =
       else []
   | Ok (Queue_route | Receipt_route _) ->
       match request.source, request.requested_by.kind, request.prior_instance_ids with
-      | System_request, System, _ when readable request ->
-          List.map (fun id -> id, System_wake) (cable_requester_ids request)
-      | (Operator_request | Automated_request), _, (_ :: _ as prior) when readable request ->
-          scheduled_contributors state request prior
-      | (System_request | Operator_request | Automated_request), _, _ -> []
+      | System_request, System, _ ->
+          if readable request then
+            List.map (fun id -> id, System_wake) (cable_requester_ids request)
+          else []
+      | (Operator_request | Automated_request), _, (_ :: _ as prior) ->
+          if readable request then scheduled_contributors state request prior else []
+      | System_request, (Human_operator | Automated_actor), _
+      | (Operator_request | Automated_request), _, [] -> []
 
 let wakes_of_state ~readable (state : Schedule_store.state) ~patch_id ~cable_id ~limit =
   let requester = Patchbay_runtime.wake_requester_id ~patch_id ~cable_id in

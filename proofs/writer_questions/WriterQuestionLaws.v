@@ -529,3 +529,157 @@ Theorem forgotten_retraction :
   fresh (fold_left record before []) = false.
 Proof. cbn. intuition. Qed.
 End Withdrawal.
+
+(** Consent attaches to the attested observation. Its source stays
+    reserved even if a direct write vetoes the scoped proposal. *)
+Module Personal.
+Inductive key (Id : Type) := Unit (at_unit : nat) | Claim (unscoped : Id).
+Arguments Unit {Id} _.
+Arguments Claim {Id} _.
+Inductive proposal (Id : Type) :=
+  | Scoped (id : Id) (offset : nat) (original stored : Id)
+  | Ordinary (id : Id) (cited : list nat)
+  | Confirmation (cited : list nat)
+  | Unattributed.
+Arguments Scoped {Id} _ _ _ _.
+Arguments Ordinary {Id} _ _.
+Arguments Confirmation {Id} _.
+Arguments Unattributed {Id}.
+
+Inductive verdict := Accept | Reserved | Withdrawn (seq : nat).
+Section Sources.
+Context {Id Bag : Type} (empty : Bag) (put : key Id -> Bag -> Bag)
+        (mem : key Id -> Bag -> bool).
+Hypothesis blank : forall k, mem k empty = false.
+Hypothesis include_key : forall k j s, mem k (put j s) = true <-> k = j \/ mem k s = true.
+
+Definition keys (p : proposal Id) :=
+  match p with
+  | Scoped _ offset original stored => [Unit offset; Claim original; Claim stored]
+  | _ => []
+  end.
+
+Definition reserve (s : option Bag) (p : proposal Id) :=
+  match p with
+  | Scoped _ offset original stored =>
+    let b := match s with Some b => b | None => empty end in
+    Some (put (Unit offset) (put (Claim original) (put (Claim stored) b)))
+  | _ => s
+  end.
+
+Definition collect ps := fold_left reserve ps None.
+Definition reserved s k :=
+  match s with None => false | Some bag => mem k bag end.
+Definition guarded (s : option Bag) :=
+  match s with None => false | Some _ => true end.
+
+Lemma add_keys k p s :
+  reserved (reserve s p) k = true <-> In k (keys p) \/ reserved s k = true.
+Proof.
+  destruct p; cbn; try tauto.
+  destruct s; cbn; rewrite !include_key; [|rewrite blank]; intuition congruence.
+Qed.
+
+Theorem key_exact k ps :
+  reserved (collect ps) k = true <-> exists p, In p ps /\ In k (keys p).
+Proof.
+  assert (H : forall s, reserved (fold_left reserve ps s) k = true <->
+      (exists p, In p ps /\ In k (keys p)) \/ reserved s k = true).
+  { induction ps as [|p tail IH]; cbn; intro s.
+    - firstorder.
+    - rewrite IH, add_keys. firstorder congruence. }
+  unfold collect. rewrite H. cbn. intuition discriminate.
+Qed.
+
+Theorem sources_held ps id offset raw stored :
+  In (Scoped id offset raw stored) ps ->
+  guarded (collect ps) = true /\
+  reserved (collect ps) (Unit offset) = true /\
+  reserved (collect ps) (Claim raw) = true /\
+  reserved (collect ps) (Claim stored) = true.
+Proof.
+  intro I.
+  assert (U : reserved (collect ps) (Unit offset) = true).
+  { apply key_exact. eexists; split; [exact I|now left]. }
+  split; [destruct (collect ps); [reflexivity|discriminate]|].
+  split; [exact U|]. split; apply key_exact; eexists; split; try exact I; cbn; auto.
+Qed.
+
+Context (removed : Id -> option nat).
+
+Definition judge s p :=
+  let reads := fun offsets => existsb (fun n => reserved s (Unit n)) offsets in
+  match p with
+  | Scoped id _ _ _ =>
+    match removed id with Some n => Withdrawn n | None => Accept end
+  | Ordinary id cited =>
+    if reserved s (Claim id) || reads cited then Reserved else Accept
+  | Confirmation cited => if reads cited then Reserved else Accept
+  | Unattributed => if guarded s then Reserved else Accept
+  end.
+
+Theorem scoped_exact s id offset raw stored :
+  judge s (Scoped id offset raw stored) = Accept <-> removed id = None.
+Proof. cbn. destruct (removed id); intuition discriminate. Qed.
+
+Theorem no_ordinary_copy ps id offset raw stored n cites :
+  In (Scoped id offset raw stored) ps -> removed id = Some n ->
+  let s := collect ps in
+  judge s (Scoped id offset raw stored) = Withdrawn n /\
+  judge s (Ordinary raw cites) = Reserved /\
+  judge s (Ordinary stored cites) = Reserved /\
+  judge s Unattributed = Reserved /\ guarded s = true.
+Proof.
+  intros I R. destruct (sources_held _ _ _ _ _ I) as [G [_ [A B]]].
+  cbn. rewrite R, A, B, G. auto.
+Qed.
+
+Theorem no_citation ps id offset raw stored cites other :
+  In (Scoped id offset raw stored) ps -> In offset cites ->
+  judge (collect ps) (Confirmation cites) = Reserved /\
+  judge (collect ps) (Ordinary other cites) = Reserved.
+Proof.
+  intros I C. destruct (sources_held _ _ _ _ _ I) as [_ [U _]].
+  assert (E : existsb (fun n => reserved (collect ps) (Unit n)) cites = true)
+    by (apply existsb_exists; eauto).
+  cbn. now rewrite E, orb_true_r.
+Qed.
+
+Theorem independent_claim ps id cites :
+  judge (collect ps) (Ordinary id cites) = Accept <->
+  (~ exists p, In p ps /\ In (Claim id) (keys p)) /\
+  (forall i, In i cites -> ~ exists p, In p ps /\ In (Unit i) (keys p)).
+Proof.
+  cbn. set (s := collect ps).
+  destruct (reserved s (Claim id) || existsb (fun n => reserved s (Unit n)) cites) eqn:E.
+  - split; [discriminate|]. intros [A U]. exfalso. apply orb_true_iff in E as [C|C].
+    + apply A. now apply key_exact.
+    + apply existsb_exists in C as [i [I P]]. apply (U i I). now apply key_exact.
+  - split; [intro|reflexivity]. apply orb_false_iff in E as [C U]. split.
+    + rewrite <- key_exact. unfold s in C. congruence.
+    + intros i I V. apply key_exact in V.
+      assert (E : existsb (fun n => reserved s (Unit n)) cites = true)
+        by (apply existsb_exists; exists i; auto).
+      congruence.
+Qed.
+
+Definition publish {A} s (body : option A) := if guarded s then None else body.
+
+Theorem withheld_even_if_removed ps id at_unit raw stored n (A : Type) (body : option A) :
+  In (Scoped id at_unit raw stored) ps -> removed id = Some n ->
+  judge (collect ps) (Scoped id at_unit raw stored) = Withdrawn n /\
+  publish (collect ps) body = None.
+Proof.
+  intros I R. destruct (sources_held _ _ _ _ _ I) as [G _].
+  unfold publish. cbn. now rewrite G, R.
+Qed.
+
+Theorem no_attribution ps :
+  (forall p, In p ps -> keys p = []) -> collect ps = None.
+Proof.
+  induction ps as [|p ps IH]; cbn; auto.
+  intro H. specialize (IH (fun q I => H q (or_intror I))).
+  specialize (H p (or_introl eq_refl)). destruct p; try discriminate; exact IH.
+Qed.
+End Sources.
+End Personal.

@@ -294,6 +294,27 @@ describe('workspace-media-cache', () => {
     expect(fetch.mock.calls.map(([, init]) => init?.cache)).toEqual(['default', 'reload', 'default'])
   })
 
+  it('reloads a corrupt response even when pinned images already fill the cache', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => makePngResponse())
+    vi.stubGlobal('fetch', fetch)
+    const pinned = await Promise.all(Array.from({ length: WORKSPACE_MEDIA_CACHE_MAX_ENTRIES },
+      (_, index) => acquireWorkspaceMediaObjectUrl(makePath('a', index))))
+    try {
+      const path = makePath('b')
+      const damaged = await acquireWorkspaceMediaObjectUrl(path)
+      if (!damaged.ok) throw new Error('expected a transient image lease')
+      expect(peekWorkspaceMediaObjectUrl(path)).toBeNull()
+      invalidateWorkspaceMediaObjectUrl(path, damaged.value.epoch, damaged.value.url)
+      damaged.value.release()
+      const fresh = await acquireWorkspaceMediaObjectUrl(path)
+      if (fresh.ok) fresh.value.release()
+      expect(fetch.mock.calls.at(-1)?.[1]?.cache).toBe('reload')
+    } finally {
+      for (const item of pinned) if (item.ok) item.value.release()
+    }
+    expect(getWorkspaceMediaCacheStats().activeLeases).toBe(0)
+  })
+
   it('evicts LRU entries over max count and revokes object URLs only when refCount reaches 0', async () => {
     const fetchMock = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(makePngResponse()))
     vi.stubGlobal('fetch', fetchMock)

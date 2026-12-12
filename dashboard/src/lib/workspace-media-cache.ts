@@ -546,17 +546,19 @@ export function invalidateWorkspaceMediaObjectUrl(
   epoch: number = currentSessionEpoch(),
   failedUrl?: string,
 ): void {
-  const entry = cacheEntries.get(cacheKey(epoch, path))
-  // A late decode error from another viewer must not evict its replacement.
-  if (!entry || (failedUrl !== undefined && entry.objectUrl !== failedUrl)) return
+  const key = cacheKey(epoch, path)
+  const entry = cacheEntries.get(key)
   if (failedUrl !== undefined) {
-    decodeFailures.add(entry.key)
+    // A lease can outlive its LRU entry. A different URL, however, is a
+    // replacement already fetched by another viewer and must stay valid.
+    if (epoch !== currentSessionEpoch() || (entry && entry.objectUrl !== failedUrl)) return
+    decodeFailures.add(key)
     if (decodeFailures.size > WORKSPACE_MEDIA_CACHE_MAX_ENTRIES) {
       const oldest = decodeFailures.values().next().value
       if (oldest !== undefined) decodeFailures.delete(oldest)
     }
   }
-  dropEntryFromMap(entry)
+  if (entry) dropEntryFromMap(entry)
 }
 
 function stripQueryAndFragment(path: string): string {

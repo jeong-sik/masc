@@ -71,6 +71,68 @@ describe('Connected service results in tool details', () => {
     expect(view.getByRole('link', { name: page.title }).getAttribute('href')).toBe(base + page._links.webui)
   })
 
+  it('charts all returned issues by name, includes missing values, and drills into a sortable table', () => {
+    const issues = ['Done', undefined, 'Open', 'Done'].map((status, i) => ({
+      key: 'DEMO-' + i, self: 'https://demo.atlassian.net/rest/api/3/issue/' + i,
+      fields: { status, summary: 'Issue ' + i, assignee: { displayName: i % 2 === 0 ? 'Alex' : 'Han' } },
+    }))
+    const view = inspect('atlassian_searchJiraIssuesUsingJql', { issues, total: 190 })
+    fireEvent.click(view.getByRole('radio', { name: '차트' }))
+    expect(view.getByRole('button', { name: '값 없음 1건 표로 보기' })).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: 'Done 2건 표로 보기' }))
+    const table = within(view.getByRole('table'))
+    expect(table.getAllByRole('link')).toHaveLength(2)
+    expect(table.getByRole('link', { name: 'DEMO-3 · Issue 3' }).getAttribute('href'))
+      .toBe('https://demo.atlassian.net/browse/DEMO-3')
+    fireEvent.click(view.getByRole('button', { name: '필터 해제' }))
+    expect(table.getAllByRole('link')).toHaveLength(4)
+    fireEvent.click(view.getByRole('radio', { name: '차트' }))
+    fireEvent.change(view.getByRole('combobox', { name: '집계 기준' }), { target: { value: 'assignee' } })
+    expect(view.getByRole('button', { name: 'Han 2건 표로 보기' })).toBeTruthy()
+    fireEvent.click(view.getByRole('radio', { name: '카드' }))
+    expect(view.queryByRole('table')).toBeNull()
+    expect(view.getByText('결과 원문')).toBeTruthy()
+  })
+
+  it('preserves rows and chart axes on a Sheets range with zero, negative and formatted cells', () => {
+    const view = inspect('googlesheets_get_values', { range: 'Notes!A1:D4', values: [
+      ['요일', '건수', '변화', '메모'], ['월', '0', -2, false], ['화', 4, 0, null], ['수', 3, 7],
+    ] })
+    const grid = within(view.getByRole('table', { name: 'Notes!A1:D4' }))
+    expect(grid.getByText('false')).toBeTruthy()
+    expect(grid.getAllByText('0')).toHaveLength(2)
+    fireEvent.click(view.getByRole('checkbox', { name: '첫 행을 열 이름으로' }))
+    fireEvent.click(view.getByRole('radio', { name: '차트' }))
+    expect(view.getByRole('img', { name: '건수' })).toBeTruthy()
+    fireEvent.change(view.getByRole('combobox', { name: '값' }), { target: { value: '2' } })
+    fireEvent.click(view.getByRole('radio', { name: '선' }))
+    const graph = view.getByRole('img', { name: '변화' })
+    expect(graph.querySelector('polyline')).toBeTruthy()
+    expect(graph.textContent).toContain('변화 (월): -2')
+    fireEvent.click(view.getByRole('radio', { name: '표' }))
+    expect(view.getByRole('columnheader', { name: '변화' })).toBeTruthy()
+  })
+
+  it('keeps invalid, column-major, and ambiguous Sheets output in the original viewer', () => {
+    for (const data of [
+      { values: [['missing identity']] }, { range: 'D1', values: [[{}]] },
+      { range: 'A1:B2', majorDimension: 'COLUMNS', values: [[1, 2], [3, 4]] },
+    ]) {
+      const view = inspect('googlesheets_get_values', data)
+      expect(view.queryByRole('table')).toBeNull()
+      expect(view.getByTestId('tool-call-inspector-output')).toBeTruthy()
+      view.unmount()
+    }
+  })
+
+  it('does not plot missing quantities as zero or read text prefixes as quantities', () => {
+    const view = inspect('googlesheets_get_values', { range: 'Data!A1:B3', values: [['A', 1], ['B', '3 km'], ['C']] })
+    fireEvent.click(view.getByRole('radio', { name: '차트' }))
+    expect(view.queryByRole('img')).toBeNull()
+    fireEvent.click(view.getByRole('radio', { name: '표' }))
+    expect(view.getByText('3 km')).toBeTruthy()
+  })
+
   it('keeps an unencodable work item key as text', () => {
     const view = inspect('atlassian_getJiraIssue', {
       key: '\ud800', self: 'https://demo.atlassian.net/rest/api/3/issue/42', fields: { summary: 'Unlinked' },

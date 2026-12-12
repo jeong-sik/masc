@@ -6885,6 +6885,91 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
         (Operation.Operation_id.equal operation_id actual && now () < old_deadline)))) [false; true]
 ;;
 
+let test_direct_retry_resumes_after_another_operation () =
+  let open Masc in
+  let module Owner = Keeper_owner in
+  let module Registry = Keeper_owner_registry in
+  let module Store = Keeper_checkpoint_store in
+  let module Retry = Keeper_direct_runtime_continuation in
+  let module Scope = Keeper_repetition_snapshot in
+  let require label = function Ok v -> v | Error _ -> Alcotest.fail label in
+  let keeper_name = "direct-history" and session_id = "direct-history-trace" in
+  let config candidates =
+    runtime_toml_quota_lane_of candidates
+    ^ Printf.sprintf "\n[runtime.assignments]\n%S = \"quota_lane\"\n" keeper_name
+  in
+  let candidates = ["shared_a.test_model"; "other.test_model"] in
+  with_runtime_config (config candidates) @@ fun () ->
+  reset_quota_lane_rests ();
+  Masc_test_deps.with_server_state_ready @@ fun () ->
+  Eio_main.run @@ fun env ->
+  let base_path = Filename.temp_dir "direct-retry-history-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Eio.Path.rmtree Eio.Path.(env#fs / base_path)) @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  Eio_context.with_test_env ~sw ~net:env#net ~clock:env#clock
+    ~mono_clock:env#mono_clock @@ fun () ->
+  Fs_compat.set_fs env#fs;
+  let workspace = Workspace.default_config base_path in
+  ignore (Workspace.init workspace ~agent_name:(Some keeper_name));
+  let meta = Masc_test_deps.meta_of_json_fixture (`Assoc
+      ["name", `String keeper_name; "trace_id", `String session_id;
+       "activation_mode", `String "manual"]) |> require "make retry Keeper" in
+  Keeper_meta_store.replace_snapshot workspace meta |> require "save retry Keeper";
+  Registry.install_from_store ~sw ~operation_runner:None workspace
+  |> require "install retry owner" |> ignore;
+  let owner = Registry.get ~base_path ~keeper_name |> require "get owner" in
+  let id name = Keeper_chat_operation.Operation_id.of_string name |> require "operation id" in
+  let operation_id = id "original-operation" in
+  let message = "Continue the original operation" in
+  let input = Keeper_chat_operation_payload.input_to_json ~message ~user_blocks:[]
+      ~turn_instructions:None ~surface_context:None ~attachments:[]
+    |> Keeper_chat_operation.canonical_json |> require "canonical input" in
+  Registry.submit_operation ~base_path ~keeper_name ~operation_id ~source:(`Assoc []) ~input
+  |> require "submit original" |> ignore;
+  let claim () =
+    let claimed = Owner.claim_next_operation owner |> require "claim" |> Option.get in
+    Alcotest.(check bool) "same operation" true
+      (Keeper_chat_operation.Operation_id.equal claimed.operation_id operation_id)
+  in
+  claim ();
+  let session_dir = Keeper_fs.keeper_session_dir workspace session_id in
+  Fs_compat.mkdir_p session_dir;
+  let save turn_count current messages =
+    let checkpoint = checkpoint_with_session_id session_id in
+    let scope = Keeper_execution_scope_id.direct_operation current in
+    let frame = Scope.admit Scope.empty (Scope.Fresh scope) |> require "install scope" in
+    Keeper_repetition_scope.save checkpoint.context frame;
+    Store.save_agent_core_classified ~session_dir ~history_retained:1
+      ~boundary:Agent_core.Checkpoint_objects.Turn_closes
+      { checkpoint with agent_name = keeper_name; turn_count; messages }
+    |> require "save checkpoint" |> ignore
+  in
+  let original = Agent_core.Types.[user_msg message; assistant_msg "Saved result"] in
+  save 1 operation_id original;
+  let lane = Driver.restore_deferred_runtime_lane ~assignment_id:"quota_lane"
+      ~failed_runtime_id:"shared_a.test_model" ~next_runtime_id:"other.test_model"
+      ~later_runtime_ids:[] ~failure:(Agent_core.Error.Internal "hand off saved work") in
+  Retry.defer ~base_path ~keeper_name ~operation_id ~session_dir ~session_id
+    ~dispatch_snapshot:(Runtime.keeper_dispatch_snapshot ~keeper_name) lane
+  |> require "defer retry";
+  let newer = original @ Agent_core.Types.[user_msg "Another request"; assistant_msg "Answered"] in
+  save 2 (id "another-operation") newer;
+  claim ();
+  let load () = Retry.load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id in
+  let resumed = load () |> require "resume the original operation" |> Option.get in
+  let checkpoint = Retry.checkpoint resumed in
+  Alcotest.(check bool) "newer history survives" true
+    (List.take (List.length newer) checkpoint.messages = newer);
+  (match List.drop (List.length newer) checkpoint.messages with
+   | [{ origin = Recovery_instruction; role = User; _ }] -> ()
+   | _ -> Alcotest.fail "expected one recovery instruction after the newer history");
+  Retry.consume ~base_path ~keeper_name ~operation_id resumed |> require "consume once";
+  Alcotest.(check bool) "no pending retry after consumption" true
+    (load () |> require "read consumed retry" = None);
+  Owner.succeed_running_operation owner ~operation_id ~outcome_ref:"turn:resumed"
+  |> require "complete resumed operation" |> ignore
+;;
+
 let test_direct_retry_retains_turn_entry_dispatch_witness () =
   let module Owner = Masc.Keeper_owner in
   let module Semantic = Keeper_semantic_execution in
@@ -10594,6 +10679,8 @@ let () =
             test_rate_limit_candidate_survives_unchanged_reload_only;
           Alcotest.test_case "direct retry retains in-flight dispatch witness" `Quick
             test_direct_retry_retains_turn_entry_dispatch_witness;
+          Alcotest.test_case "direct retry preserves another operation's newer history" `Quick
+            test_direct_retry_resumes_after_another_operation;
           Alcotest.test_case "direct retry owner follows recovery and reassignment" `Quick
             test_direct_retry_owner_revalidates_recovery_and_reassignment;
           Alcotest.test_case "provider wait follows dispatch changes and recovery" `Quick

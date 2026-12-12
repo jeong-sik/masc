@@ -26,13 +26,33 @@ afterEach(() => {
 })
 
 describe('the waiting rows of the Keeper header', () => {
+  it('keeps scheduled work out of the active backlog and exposes its full title on demand', () => {
+    const title = '예약 실행 · 매일 아침 아홉 시 뉴스와 날씨 브리핑'
+    const heads = [{ ...queued(title), source: 'schedule_waiting' }]
+    const entry = {
+      ...keeper(heads),
+      waiting_summary: { state: 'idle', count: 4, state_holding_count: 0, heads, primary_reason: title, due_at: null },
+    }
+    const view = render(html`
+      <${KeeperHeader} keeper=${entry} activeTab="config"
+        onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />
+    `)
+    const status = view.getByRole('button', { name: /상태.*예약 4/ })
+    expect(view.container.textContent).not.toContain(title)
+    expect(status.textContent).not.toContain('대기 4')
+    fireEvent.click(status)
+    const scheduled = view.getByText(title)
+    expect(scheduled.closest('[role=dialog]')).not.toBeNull()
+    expect(scheduled.closest('details:not([open])')).toBeNull()
+  })
+
   it('draws two rows of one source and one next action as two, each under its own key', () => {
     const complaints = vi.spyOn(console, 'error').mockImplementation(() => {})
     const view = render(html`
       <${KeeperHeader} keeper=${keeper([queued('보드 이벤트 3건'), queued('멘션 1건')])} activeTab="chat"
         onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />
     `)
-    fireEvent.click(view.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
+    fireEvent.click(view.getByRole('button', { name: /Keeper 런타임 상태 세부정보/ }))
     const rows = [...view.container.querySelectorAll('.kp-diag-lane-meta')].map((row) => row.firstElementChild?.textContent)
     expect(rows).toEqual(['보드 이벤트 3건', '멘션 1건'])
     expect(complaints.mock.calls.map((call) => String(call[0])).filter((said) => said.includes('same key'))).toEqual([])

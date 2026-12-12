@@ -110,22 +110,34 @@ export function KeeperWaitingStrip(props: {
   const groups = groupWaitingRows(inventory.rows)
   const total = Math.max(inventory.total_row_count, inventory.rows.length)
   const unlisted = Math.max(0, total - inventory.rows.length)
-  const preview = groups
+  // Read failures describe missing evidence, not additional queued work.
+  const failed = inventory.rows.filter(row => row.source === 'read_error').length
+  // A schedule gets its "since" timestamp only when it becomes due.
+  const scheduled = inventory.rows.filter(row =>
+    row.source === 'schedule_waiting' && row.since === null && row.due_at !== null).length
+  const pending = inventory.rows.length - failed - scheduled
+  const parts: string[] = []
+  if (pending) parts.push(`대기 ${pending}건`)
+  if (scheduled) parts.push(`예약 ${scheduled}건`)
+  const summary = unlisted ? `목록 ${total}건` : parts.join(' · ') || '대기 목록'
+  const previewGroups = groups.filter(group => group.source !== 'read_error')
+  const preview = previewGroups
     .slice(0, 3)
     .map((group) => compactWaitingPreviewText(
-      group.sharedWhat !== null ? `${group.sharedWhat} ${group.rows.length}건` : groupLabel(group),
+      group.sharedWhat !== null && group.rows.length > 1 ? `${group.sharedWhat} ${group.rows.length}건` : groupLabel(group),
     ))
     .join(' · ')
   return html`
     <details className="kp-waiting-strip" data-testid="chat-waiting-strip">
       <summary className="kp-activity-group-summary">
-        <span className="kp-pill" data-tone="warn">대기 ${total}건</span>
+        <span className="kp-pill" data-tone=${pending ? 'warn' : 'idle'}>${summary}</span>
+        ${failed > 0 && html`<span className="kp-pill" data-tone="bad">조회 오류 ${failed}건</span>`}
         ${inventory.oldest_age_seconds !== null && html`
           <span className="kp-pill" title="실제로 기다리는 항목 중 가장 오래된 것의 나이예요. 시각이 안 된 예약은 세지 않아요.">
             가장 오래 ${formatElapsedCompact(inventory.oldest_age_seconds)}
           </span>
         `}
-        <span className="kp-block-preview">${preview}${groups.length > 3 ? ` 외 ${groups.length - 3}종` : ''}</span>
+        <span className="kp-block-preview">${preview}${previewGroups.length > 3 ? ` 외 ${previewGroups.length - 3}종` : ''}</span>
       </summary>
       <div
         className="kp-waiting-groups"
@@ -147,9 +159,11 @@ export function KeeperWaitingStrip(props: {
               title=${group.nextActions.length > 0 ? `서버 다음 단계: ${group.nextActions.join(', ')}` : undefined}
             >
               <div className="kp-waiting-group-head">
-                <span className="kp-pill" data-tone="brass">${formatWaitingSourceLabel(group.source)}</span>
+                ${(group.source !== 'read_error' || !group.sharedWhat) && html`
+                  <span className="kp-pill" data-tone="brass">${formatWaitingSourceLabel(group.source)}</span>
+                `}
                 ${(group.sharedWhat !== null || group.rows.length === 1) && html`<span className="kp-waiting-what">${groupLabel(group)}</span>`}
-                <span className="kp-waiting-count">${group.rows.length}건</span>
+                ${group.rows.length > 1 && html`<span className="kp-waiting-count">${group.rows.length}건</span>`}
                 ${age && html`<span className="kp-waiting-age">${age}</span>`}
               </div>
               ${single && single.detail_lines.map((line, index) => html`

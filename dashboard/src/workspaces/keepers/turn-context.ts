@@ -172,6 +172,17 @@ export function decodeWaitingSummary(raw: unknown): KeeperWaitingSummary | null 
   }
 }
 
+// Only the server knows how many rows are future reservations. Older
+// responses carry no such split, and heads are examples, not individual rows.
+export function waitingCounts(summary: KeeperWaitingSummary): string | null {
+  const holding = summary.state_holding_count ?? (summary.state === 'idle' ? 0 : summary.count)
+  const scheduled = summary.state_holding_count === undefined ? 0 : summary.count - holding
+  const words: string[] = []
+  if (holding > 0) words.push(`대기 ${holding}`)
+  if (scheduled > 0) words.push(`예약 ${scheduled}`)
+  return words.length === 0 ? null : words.join(' · ')
+}
+
 /** The turns read's `waiting_errors`: when it is not empty, no Keeper's
  *  waiting was read, so each is unknown rather than empty. */
 export function decodeWaitingUnavailable(raw: unknown): KeeperWaitingUnavailable | null {

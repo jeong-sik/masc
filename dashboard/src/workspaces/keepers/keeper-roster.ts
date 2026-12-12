@@ -16,7 +16,7 @@ import {
   useState,
   type SyntheticEvent,
 } from 'react'
-import { isWaitingUnavailable } from './turn-context'
+import { isWaitingUnavailable, waitingCounts } from './turn-context'
 import { KeeperTurnElapsed, type KeeperTurnsObservation } from './turn-elapsed'
 import { authSession, canAccessAdmin } from '../../core/auth'
 import { useLateRead } from '../../core/late-read'
@@ -119,12 +119,7 @@ function waitingWords(k: KeeperRosterItem): string | null {
   if (isWaitingUnavailable(k.waiting_summary)) return WAITING_UNREAD_LABEL
   const summary = k.waiting_summary
   if (!summary) return null
-  const holding = summary.state_holding_count ?? (summary.state === 'idle' ? 0 : summary.count)
-  const scheduled = summary.state_holding_count === undefined ? 0 : summary.count - holding
-  const words: string[] = []
-  if (holding > 0) words.push(`대기 ${holding}`)
-  if (scheduled > 0) words.push(`예약 ${scheduled}`)
-  return words.length === 0 ? null : words.join(' · ')
+  return waitingCounts(summary)
 }
 
 // A tool name gives way at its front and keeps this many characters of its

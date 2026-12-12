@@ -66,7 +66,7 @@ import { channelsOf, readKeeperChannelBindings } from './keeper-channel-bindings
 import { KeeperChannelChips } from './keeper-channel-chips'
 import { KeeperIdentityChips } from './keeper-identity-chips'
 import { identityConnectionsOf, readKeeperIdentityConnections } from './keeper-identity-connections'
-import { isWaitingUnavailable } from './turn-context'
+import { isWaitingUnavailable, waitingCounts } from './turn-context'
 import { isImeComposing } from '../../lib/keyboard'
 import {
   DEBUG_FOLD_LABEL,
@@ -255,16 +255,19 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   else if (canAdminLifecycle && isPaused) restartButton = 'resume'
   const status = keeperStatusSentence({ keeper, turnStatus: props.turnStatus, restartButton })
   const statusWarning = approvalModeRestoreError !== null || status.tone === 'bad' || status.tone === 'unknown'
-  const metaTriggerClass = approvalMode === 'yolo'
+  const waitingLabel = waitingUnavailable
+    ? '대기 목록 읽기 실패'
+    : waitingSummary && waitingSummary.count > 0
+      ? waitingCounts(waitingSummary) ?? `대기 목록 ${waitingSummary.count}건`
+      : null
+  const metaTriggerClass = approvalMode === 'yolo' || waitingUnavailable
     ? 'kp-meta-trigger kp-meta-trigger--bad'
-    : statusWarning
+    : statusWarning || (waitingSummary?.state_holding_count ?? waitingSummary?.count ?? 0) > 0
       ? 'kp-meta-trigger kp-meta-trigger--warn'
       : 'kp-meta-trigger'
-  const metaTriggerLabel = approvalMode === 'yolo'
-    ? '상태 · ⚠ YOLO ▾'
-    : statusWarning
-      ? '상태 · ⚠ ▾'
-      : '상태 ▾'
+  const statusLabel = approvalMode === 'yolo' ? '상태 · ⚠ YOLO' : statusWarning ? '상태 · ⚠' : '상태'
+  const metaTriggerLabel = `${statusLabel}${waitingLabel ? ` · ${waitingLabel}` : ''} ▾`
+  const metaName = waitingLabel ? `Keeper 런타임 상태 세부정보 · ${waitingLabel}` : 'Keeper 런타임 상태 세부정보'
   const overflowActionItems: PopoverMenuItem[] = [
     ...(canInterruptTurn && booted && keeper.active_turn === null
       ? [{
@@ -402,20 +405,6 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   ● ${formatTurnLaneLabel(keeper.active_turn.lane)}${turnIsDoing ? ` · ${turnIsDoing.phrase}` : ''}
                 </span>
               `}
-              ${waitingSummary && waitingSummary.count > 0 && html`
-                <span
-                  className="kp-pill"
-                  data-tone="warn"
-                  title=${waitingSummary.primary_reason ?? undefined}
-                >
-                  대기 ${waitingSummary.count}${waitingSummary.primary_reason ? ` · ${waitingSummary.primary_reason}` : ''}
-                </span>
-              `}
-              ${waitingUnavailable && html`
-                <span className="kp-pill" data-tone="bad" title=${waitingUnavailable.reason ?? undefined}>
-                  대기 목록 읽기 실패
-                </span>
-              `}
               <${KeeperChannelChips} channels=${channelsOf(channelBindings, keeper.name)} size="md" />
               <${KeeperIdentityChips}
                 connections=${identityConnectionsOf(identityConnections, keeper.name)}
@@ -435,9 +424,10 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 popoverTestId="keeper-meta-popover"
                 popoverClassName="kp-meta-popover"
                 role="dialog"
-                ariaLabel="Keeper 런타임 상태 세부정보"
+                ariaLabel=${metaName}
                 triggerTitle=${[
                   status.says,
+                  waitingSummary?.primary_reason ?? waitingUnavailable?.reason,
                   approvalMode === 'yolo' ? '도구 승인: YOLO (자동 통과)' : null,
                   approvalModeRestoreError ? APPROVAL_RESTORE_WARNING : null,
                 ].filter(Boolean).join(' · ')}
@@ -460,6 +450,32 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 `}
                 ${approvalModeRestoreError && html`
                   <p className="kp-status-next">도구 승인 설정을 다시 읽지 못했어요.</p>
+                `}
+                ${waitingSummary && waitingLabel && html`
+                  <section className="kp-status-waiting" aria-label=${waitingLabel}>
+                    <strong>${waitingLabel}</strong>
+                    ${waitingSummary.due_at && !waitingSummary.heads.some(head => head.due_at === waitingSummary.due_at) && html`
+                      <span> · 가장 이른 예정 ${formatDueAt(waitingSummary.due_at)}</span>
+                    `}
+                    ${waitingSummary.heads.map((head, place) => html`
+                      <div
+                        className="kp-diag-lane-meta"
+                        key=${place}
+                        title=${head.next_action ? `서버 다음 단계: ${head.next_action}` : undefined}
+                      >
+                        <span>${head.what}</span>
+                        ${head.due_at && html`<span>예정 ${formatDueAt(head.due_at)}</span>`}
+                      </div>
+                    `)}
+                    ${waitingSummary.heads.length === 0 && waitingSummary.primary_reason && html`
+                      <div>${waitingSummary.primary_reason}</div>
+                    `}
+                  </section>
+                `}
+                ${waitingUnavailable && html`
+                  <div className="kp-status-waiting">
+                    대기 목록을 읽지 못했습니다.${waitingUnavailable.reason && ` · ${waitingUnavailable.reason}`}
+                  </div>
                 `}
                 <details className="ap-disclosure kp-diag-fold">
                   <summary className="ap-disclosure-trigger">${DEBUG_FOLD_LABEL}</summary>
@@ -489,28 +505,6 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     `}
                     ${keeper.last_failure && html`
                       <div className="kp-diag-row"><strong>최근 실패</strong>: ${keeper.last_failure.cause}</div>
-                    `}
-                    ${waitingSummary && waitingSummary.count > 0 && html`
-                      <div className="kp-diag-row">
-                        <strong>대기 항목</strong>: ${waitingSummary.count}건
-                        ${waitingSummary.due_at ? ` (가장 이른 예정 ${formatDueAt(waitingSummary.due_at)})` : ''}
-                        ${waitingSummary.heads.map((head, place) => html`
-                          <div
-                            className="kp-diag-lane-meta"
-                            key=${place}
-                            title=${head.next_action ? `서버 다음 단계: ${head.next_action}` : undefined}
-                          >
-                            <span>${head.what}</span>
-                            ${head.due_at ? html`<span>예정 ${formatDueAt(head.due_at)}</span>` : null}
-                          </div>
-                        `)}
-                      </div>
-                    `}
-                    ${waitingUnavailable && html`
-                      <div className="kp-diag-row">
-                        <strong>대기 항목</strong>: 대기 목록을 읽지 못했어요. 대기가 없다는 뜻이 아니에요.
-                        ${waitingUnavailable.reason ? ` · ${waitingUnavailable.reason}` : ''}
-                      </div>
                     `}
                     ${laneFailures.length > 0 && html`
                       <div className="kp-diag-row">

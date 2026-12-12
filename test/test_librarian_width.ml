@@ -88,6 +88,30 @@ let test_one_item_is_the_bottom () =
     (List.map breadth [ carried 1 1; carried 1 2; carried 2 1 ])
 ;;
 
+let test_no_progress_keeps_ranges () =
+  let question = carried 1 7 in
+  let state =
+    match Width.breadth question with
+    | One_item -> fail "expected a wider range"
+    | Wider wider -> Width.refused Width.empty ~asked:All wider
+  in
+  List.iter
+    (fun passed ->
+      let next = Width.next (Width.committed state passed) in
+      check string "no progress preserves the item range" "3 items" (width_text next))
+    [ Width.Whole_units 0; Head_items 0; Whole_units min_int; Head_items min_int ]
+;;
+
+let test_counter_limit () =
+  let n = max_int in
+  let half = max_int / 2 in
+  check (list string) "odd widths and exact positive remainder"
+    [ Printf.sprintf "%d units" half; Printf.sprintf "%d units" (n - half); "all" ]
+    (widths [ Refused (carried n 1)
+            ; Committed (carried half 1, Whole)
+            ; Committed (carried (n - half) 1, Whole) ])
+;;
+
 let () =
   run "librarian_width"
     [ ( "width"
@@ -95,6 +119,8 @@ let () =
         ; test_case "one unit goes to its items" `Quick test_one_unit_goes_to_its_items
         ; test_case "the rest refused is another range" `Quick test_rest_refused_is_another_range
         ; test_case "one item is the bottom" `Quick test_one_item_is_the_bottom
+        ; test_case "no progress keeps ranges" `Quick test_no_progress_keeps_ranges
+        ; test_case "machine count limit" `Quick test_counter_limit
         ] )
     ]
 ;;

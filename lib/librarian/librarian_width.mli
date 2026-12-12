@@ -83,7 +83,7 @@ val refused : t -> asked:width -> wider -> t
 
 (** A commit: every range of the level it passed counts that many less, and
     one with nothing left is dropped. Whole units end the head, so the items
-    level is emptied. *)
+    level is emptied. A nonpositive movement leaves both levels unchanged. *)
 val committed : t -> passed -> t
 
 (** The width of the next ask, from the innermost range, the items level

@@ -34,3 +34,5 @@ Print Assumptions restored_before_restart.
 Print Assumptions restart_never_healthy.
 Print Assumptions fresh_fault.
 Print Assumptions position_hole_exact.
+Print Assumptions position_sealed.
+Print Assumptions append_during_diagnosis.

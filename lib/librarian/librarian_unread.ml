@@ -623,6 +623,16 @@ let interruption ~turns_path tail =
   | Ok _ -> Error No_restart
 ;;
 
+let seal (reader : Store.reader) offset length again =
+  match Store.read_for_scan reader.path with
+  | Error _ | Ok None -> Error Unavailable
+  | Ok (Some last) ->
+    let same_prefix = String.equal reader.prefix last.prefix in
+    if Delivery.seal_position offset length again.reason same_prefix last.length
+    then Ok (Librarian_log.Position_lost { offset; length }, last.start)
+    else Error Unavailable
+;;
+
 let restart { path; tail; reason } ~observed =
   let cursor = Cursor.of_tail tail in
   match Store.read_for_scan path with
@@ -637,10 +647,7 @@ let restart { path; tail; reason } ~observed =
        (* A restore can put the original row or partition back without
           changing the length. Check the position again before recording it. *)
        (match interruption ~turns_path:path tail with
-        | Ok again ->
-          if Delivery.still_lost offset length again.reason
-          then Ok (Librarian_log.Position_lost { offset; length }, start)
-          else Error Unavailable
+        | Ok again -> seal reader offset length again
         | Error refusal -> Error refusal)
      | Check_again -> Error Unavailable
      | Refuse -> Error No_restart)

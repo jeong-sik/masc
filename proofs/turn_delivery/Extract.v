@@ -21,4 +21,5 @@ Extraction "librarian_delivery_laws.ml"
   confirm
   confirm_window
   recover
-  still_lost.
+  still_lost
+  seal_position.

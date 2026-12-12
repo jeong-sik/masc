@@ -76,3 +76,5 @@ val recover :
   'a1 restart
 
 val still_lost : int -> int -> 'a1 diagnosis -> bool
+
+val seal_position : int -> int -> 'a1 diagnosis -> bool -> int -> bool

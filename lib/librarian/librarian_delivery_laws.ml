@@ -170,3 +170,8 @@ let still_lost saved size = function
 | Different _ -> false
 | Lost_position (offset, length) -> (&&) ((=) offset saved) ((=) length size)
 | No_fault -> false
+
+(** val seal_position : int -> int -> 'a1 diagnosis -> bool -> int -> bool **)
+
+let seal_position saved size again same_prefix final_size =
+  (&&) ((&&) (still_lost saved size again) same_prefix) ((=) size final_size)

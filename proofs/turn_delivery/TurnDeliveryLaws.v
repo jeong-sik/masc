@@ -504,3 +504,23 @@ Theorem position_hole_exact {F} eq
 Proof.
   rewrite (lost_at_cursor eq spec), fresh_fault. intuition congruence.
 Qed.
+
+(** Even the second diagnosis can span an append. The last sample
+    must still name the same file and extent. *)
+Definition seal_position {F} saved size (again : @diagnosis F)
+    (same_prefix : bool) final_size :=
+  still_lost saved size again && same_prefix && (size =? final_size).
+
+Theorem position_sealed {F} saved size (again : @diagnosis F) same_prefix final_size :
+  seal_position saved size again same_prefix final_size = true <->
+  again = Lost_position saved size /\ same_prefix = true /\ size = final_size.
+Proof.
+  unfold seal_position. rewrite !andb_true_iff, fresh_fault, Nat.eqb_eq. tauto.
+Qed.
+
+Theorem append_during_diagnosis {F} saved size (again : @diagnosis F) same_prefix final_size :
+  size < final_size -> seal_position saved size again same_prefix final_size = false.
+Proof.
+  intros L. destruct (seal_position saved size again same_prefix final_size) eqn:E; [|reflexivity].
+  rewrite position_sealed in E. lia.
+Qed.

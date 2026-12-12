@@ -65,6 +65,21 @@ describe('Connected service results in tool details', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('reads a single deduplicated structured block surrounded by other public text', () => {
+    const text = 'Found 1 item\n' + JSON.stringify(search, null, 2) + '\nEnd of results'
+    const view = inspect('atlassian_searchConfluence', text)
+    expect(view.getByRole('link', { name: page.title }).getAttribute('href')).toBe(base + page._links.webui)
+  })
+
+  it('keeps an unencodable work item key as text', () => {
+    const view = inspect('atlassian_getJiraIssue', {
+      key: '\ud800', self: 'https://demo.atlassian.net/rest/api/3/issue/42', fields: { summary: 'Unlinked' },
+    })
+    const cards = within(view.getByRole('region', { name: 'Atlassian Jira 이슈' }))
+    expect(cards.getByText(/Unlinked/)).toBeTruthy()
+    expect(cards.queryByRole('link')).toBeNull()
+  })
+
   it('shows the status and owner of a Jira work item', () => {
     const issue = { key: 'DEMO-1', self: 'https://demo.atlassian.net/rest/api/3/issue/42',
       fields: { summary: 'Review mix', status: { name: 'Open' }, assignee: { displayName: 'Alex' } } }
@@ -106,6 +121,10 @@ describe('Connected service results in tool details', () => {
       inspect('third_party_' + tool, search),
       inspect(tool, { results: [search.results[0], null] }),
       inspect(tool, { isError: true, structuredContent: search }),
+      inspect(tool, { error: 'unavailable', structuredContent: { results: [] } }),
+      inspect(tool, { results: [], errors: [{ message: 'unavailable' }] }),
+      inspect(tool, [search, search].map(item => JSON.stringify(item)).join('\n')),
+      inspect(tool, JSON.stringify(search) + '\n{"results":'),
       inspect(tool, search, { truncated_to: 100 }),
       inspect(tool, search, { disposition: 'failed' }),
       inspect(tool, search, { disposition: 'deferred' }),

@@ -91,8 +91,8 @@ function link(service: Service, raw: unknown): string | null {
 function page(row: Row, envelope: Row | null): ConnectorItem | null {
   const doc = asRecord(row.content) ?? row
   const title = asString(doc.title) ?? asString(row.title)
-  if (!title || !asString(doc.id) && !asString(row.url) && !asString(asRecord(doc._links)?.webui)) return null
   const links = asRecord(doc._links)
+  if (!title || !(asString(doc.id) || asString(row.url) || asString(links?.webui))) return null
   const base = link('atlassian', links?.base ?? asRecord(envelope?._links)?.base)
   const target = asString(links?.webui) ?? asString(row.url)
   const relative = base && target?.startsWith('/') && !target.startsWith('//')
@@ -110,15 +110,27 @@ function page(row: Row, envelope: Row | null): ConnectorItem | null {
   }
 }
 
+function jiraLink(row: Row, key: string): string | null {
+  const direct = link('atlassian', row.url)
+  if (direct) return direct
+  const self = link('atlassian', row.self)
+  if (!self) return null
+  try {
+    return new URL('/browse/' + encodeURIComponent(key), self).href
+  } catch {
+    // JSON can carry an unpaired surrogate that cannot be URI-encoded.
+    return null
+  }
+}
+
 function issue(row: Row): ConnectorItem | null {
   const fields = asRecord(row.fields) ?? row
   const key = asString(row.key)
   const summary = asString(fields.summary)
   if (!key || !summary) return null
-  const self = link('atlassian', row.self)
   return {
     kind: 'issue', title: key + ' · ' + summary,
-    href: link('atlassian', row.url) ?? (self ? new URL('/browse/' + encodeURIComponent(key), self).href : null),
+    href: jiraLink(row, key),
     metadata: meta(asRecord(fields.project)?.name, asRecord(fields.status)?.name ?? fields.status,
       asRecord(fields.assignee)?.displayName, date(fields.updated)),
     excerpt: asString(fields.description),
@@ -165,17 +177,37 @@ function driveFile(row: Row): ConnectorItem | null {
   }
 }
 
-// The server projects public text and, when different, a final JSON
-// structuredContent block. Never read the private MCP audit attachment.
+// Keeper_mcp_content.project joins public text blocks with newlines. A
+// structured value repeated by a text block is kept only there, possibly
+// beside prose. A distinct one has an explicit final line. Never consult
+// the private MCP audit attachment or choose among competing JSON blocks.
 function projectedValue(text: string): unknown {
+  const lines = text.trim().split('\n')
+  const last = lines.at(-1) ?? ''
+  const prefix = 'structuredContent: '
   try {
-    return JSON.parse(text)
+    if (last.startsWith(prefix)) return JSON.parse(last.slice(prefix.length))
+    const first = lines.findIndex(line => {
+      const start = line.trimStart()[0]
+      return start === '{' || start === '['
+    })
+    if (first === -1) return null
+    let end = lines.length
+    while (end > first) {
+      const tail = lines[end - 1]!.trim()
+      if (tail.endsWith('}') || tail.endsWith(']')) break
+      if (tail.startsWith('{') || tail.startsWith('[')) return null
+      end--
+    }
+    return JSON.parse(lines.slice(first, end).join('\n'))
   } catch {
-    const last = text.slice(text.lastIndexOf('\n') + 1)
-    const prefix = 'structuredContent: '
-    if (!last.startsWith(prefix)) return null
-    try { return JSON.parse(last.slice(prefix.length)) } catch { return null }
+    return null
   }
+}
+
+function hasError(row: Row | null) {
+  return !!row && ((Object.hasOwn(row, 'isError') && row.isError !== false)
+    || row.error != null || (row.errors != null && (!Array.isArray(row.errors) || row.errors.length > 0)))
 }
 
 export function connectorResult(name: string, content: string): ConnectorResult | null {
@@ -183,10 +215,10 @@ export function connectorResult(name: string, content: string): ConnectorResult 
   if (!template) return null
   const projected = projectedValue(content)
   const wrapper = asRecord(projected)
-  if (wrapper?.isError === true) return null
+  if (hasError(wrapper)) return null
   const value = wrapper && Object.hasOwn(wrapper, 'structuredContent') ? wrapper.structuredContent : projected
   const envelope = asRecord(value)
-  if (envelope?.isError === true || envelope?.error != null) return null
+  if (hasError(envelope)) return null
   const rows = template.collection
     ? (Array.isArray(value) ? value : envelope?.[template.collection])
     : [value]
@@ -194,7 +226,7 @@ export function connectorResult(name: string, content: string): ConnectorResult 
   const items: ConnectorItem[] = []
   for (const raw of rows) {
     const row = asRecord(raw)
-    if (!row) return null
+    if (!row || hasError(row)) return null
     const item = template.decode(row, envelope)
     if (!item) return null
     items.push(item)

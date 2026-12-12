@@ -236,3 +236,39 @@
   .ct-options .ct-search { grid-column: 1 / -1; margin-inline-end: 0; }
   .ct-options select { width: 100%; }
 }
+
+/* The direction and service filters intersect. Keep all four choices
+   visible on a narrow screen, even with four-digit counts. */
+.ct-flows {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  margin-block: 0 var(--sp-3);
+}
+.ct-controls .ct-flows button {
+  display: inline-flex;
+  justify-content: center;
+  font-weight: 550;
+  border-color: transparent;
+  font-variant-numeric: tabular-nums;
+}
+.ct-controls .ct-flows button[aria-pressed="true"] {
+  background: var(--ct-active);
+  border-color: var(--selection-border);
+  color: var(--info-fg);
+}
+.ct-flows small { color: var(--ct-muted); font-size: var(--fs-12); font-weight: 450; }
+.ct-flows button[aria-pressed="true"] small { color: inherit; }
+.ct-row:is([data-flow="in"],[data-flow="out"]) { border-block-end: 1px solid var(--line-1); }
+.ct-row:is([data-flow="in"],[data-flow="out"]) .ct-line { padding-block: var(--sp-3); }
+.ct-operation { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+.ct-operation svg { color: var(--info-fg); }
+.ct-row[data-flow="in"] .ct-operation svg { color: var(--ok-fg); }
+.ct-scope, .ct-destination { color: var(--ct-muted); font-size: var(--fs-13); }
+.ct-http { font-size: var(--fs-12); color: var(--ct-muted); background: var(--bg-2); padding: 2px 6px; border-radius: var(--radius-sm); }
+.ct-service svg { flex: none; }
+@container connector-feed (max-width: 32rem) {
+  .ct-flows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.35fr); }
+  .ct-controls .ct-flows button { flex-direction: column; padding: 4px 1px; gap: 1px; }
+  .ct-flows button svg { display: none; }
+}

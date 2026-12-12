@@ -36,7 +36,21 @@ function route() {
     entityTab=${r.entityTab} onNavigate=${resetRouterForTests} onInspect=${vi.fn()} />`
 }
 
-function network(options: { truncated?: boolean; full?: boolean; roster?: typeof keepers; hold?: Promise<void> } = {}) {
+const activityPage = (entries: unknown[], next: string | null = null) =>
+  Response.json({ schema: 'masc.external_activity.v1', entries, next })
+const incoming = {
+  id: 'a'.repeat(64), ts: 350, keeper: 'unattached', service: 'slack', kind: 'message',
+  state: 'received', label: 'product-reviews', installation: null, http_status: null,
+}
+const hook = {
+  id: 'b'.repeat(64), ts: 250, keeper: null, service: 'webhook', kind: 'webhook_out',
+  state: 'confirmed', label: 'deployed', installation: 'builds', http_status: 202,
+}
+
+function network(options: {
+  truncated?: boolean; full?: boolean; roster?: typeof keepers; hold?: Promise<void>
+  activity?: (url: URL) => Response | Promise<Response>
+} = {}) {
   const calls: string[] = []
   const limits: number[] = []
   const originals: string[] = []
@@ -44,6 +58,7 @@ function network(options: { truncated?: boolean; full?: boolean; roster?: typeof
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
     const { pathname } = url
+    if (pathname === '/api/v1/external-activity') return options.activity?.(url) ?? activityPage([])
     if (pathname === '/api/v1/gate/keepers') {
       const name = url.searchParams.get('name')
       const roster = options.roster ?? keepers
@@ -104,6 +119,115 @@ describe('Keeper workspace connector timeline', () => {
     resetObserverStateForTests()
     resetAuthStateForTests()
     resetRouterForTests()
+  })
+
+  it('interleaves channel-only Keepers, webhooks without an owner and tools without inspecting private rows', async () => {
+    const activity = vi.fn(() => activityPage([
+      { ...incoming, id: 'd'.repeat(64), ts: 390, keeper: 'private', label: 'off-limits' },
+      incoming, hook,
+      { ...incoming, id: 'c'.repeat(64), ts: 150, keeper: 'art', service: 'discord',
+        kind: 'reply', state: 'unconfirmed', label: 'graphics' },
+    ]))
+    const { calls, originals } = network({ activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    await view.findByText('HTTP 202')
+    const order = () => Array.from(view.container.querySelectorAll('.ct-row'), el => el.getAttribute('data-flow'))
+    expect(order()).toEqual(['in', 'tool', 'out', 'tool', 'out', 'tool'])
+    expect(view.container.textContent).not.toContain('off-limits')
+    expect(view.getByText('전송 미확인')).toBeTruthy()
+    expect(calls).not.toContain('unattached')
+    fireEvent.click(view.getByRole('button', { name: '수신' }))
+    await waitFor(() => expect(order()).toEqual(['in']))
+    fireEvent.click(view.getByRole('button', { name: 'unattached Keeper만 보기' }))
+    fireEvent.click(view.getByRole('button', { name: '전체 활동' }))
+    await waitFor(() => expect(order()).toEqual(['in']))
+    fireEvent.click(view.getByRole('button', { name: '필터 초기화' }))
+    fireEvent.click(view.getByRole('button', { name: '발신' }))
+    await waitFor(() => expect(order()).toEqual(['out', 'out']))
+    fireEvent.click(view.getByRole('button', { name: 'Webhook만 보기' }))
+    await waitFor(() => expect(order()).toEqual(['out']))
+    expect(view.getByText('HTTP 202')).toBeTruthy()
+    expect(activity).toHaveBeenCalledTimes(1)
+    expect(originals.sort()).toEqual(['art', 'studio'])
+  })
+
+  it('opens without tool connections and pages external activity without dropping the filter', async () => {
+    const activity = vi.fn((url: URL) => url.searchParams.has('before')
+      ? activityPage([{ ...hook, id: 'f'.repeat(64), ts: 10, state: 'unconfirmed', http_status: 503 }])
+      : activityPage([hook], hook.id))
+    const { calls } = network({ roster: [], activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('HTTP 202')
+    fireEvent.click(view.getByRole('button', { name: '발신' }))
+    fireEvent.click(view.getByRole('button', { name: '이전 수발신 더 보기' }))
+    await view.findByText('HTTP 503')
+    expect(view.getByText('전송 미확인')).toBeTruthy()
+    expect(activity.mock.calls.at(-1)?.[0].searchParams.get('before')).toBe(hook.id)
+    expect(view.getByRole('button', { name: '발신' }).getAttribute('aria-pressed')).toBe('true')
+    expect(view.queryByRole('button', { name: '이전 수발신 더 보기' })).toBeNull()
+    expect(calls).toEqual([])
+  })
+
+  it('keeps tool results when malformed delivery evidence is refused and permits an independent retry', async () => {
+    const activity = vi.fn().mockImplementationOnce(() => activityPage([{ ...hook, http_status: 502 }]))
+      .mockImplementation(() => activityPage([incoming]))
+    const { calls } = network({ activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    expect(view.queryByText('HTTP 502')).toBeNull()
+    const count = calls.length
+    fireEvent.click(await view.findByRole('button', { name: '수발신 다시 시도' }))
+    await view.findByText('#product-reviews')
+    expect(calls).toHaveLength(count)
+    act(() => { authSession.value = makeSignedInSession({ role: 'worker' }); bumpSessionEpoch() })
+    await waitFor(() => expect(view.queryByText('#product-reviews')).toBeNull())
+  })
+
+  it('retains the first page while retrying a repeated cursor, independently of tool connections', async () => {
+    const activity = vi.fn<(url: URL) => Response>()
+      .mockImplementationOnce(() => activityPage([incoming], incoming.id))
+      .mockImplementationOnce(() => activityPage([incoming], incoming.id))
+      .mockImplementation(() => activityPage([hook]))
+    const { calls } = network({ activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#product-reviews')
+    await view.findByText('#1 · studio revision')
+    vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({ byKeeper: new Map() }))
+    view.rerender(html`<${route} />`)
+    expect(view.queryByText('#1 · studio revision')).toBeNull()
+    expect(view.getByText('#product-reviews')).toBeTruthy()
+    const before = calls.length
+    fireEvent.click(view.getByRole('button', { name: '이전 수발신 더 보기' }))
+    const retry = await view.findByRole('button', { name: '수발신 다시 시도' })
+    expect(view.getAllByText('#product-reviews')).toHaveLength(1)
+    fireEvent.click(retry)
+    await view.findByText('HTTP 202')
+    expect(activity.mock.calls.map(([url]) => url.searchParams.get('before'))).toEqual([null, incoming.id, incoming.id])
+    expect(calls).toHaveLength(before)
+  })
+
+  it('discards an old page that finishes after an account change', async () => {
+    let finish!: (value: Response) => void
+    const delayed = new Promise<Response>(resolve => { finish = resolve })
+    const activity = vi.fn().mockImplementationOnce(() => delayed).mockImplementation(() => activityPage([hook]))
+    network({ activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    expect(activity).toHaveBeenCalledTimes(1)
+    act(() => {
+      authSession.value = makeSignedInSession({ role: 'admin', accountId: 'next' })
+      bumpSessionEpoch()
+    })
+    await view.findByText('HTTP 202')
+    await act(async () => { finish(activityPage([incoming])); await delayed })
+    expect(view.queryByText('#product-reviews')).toBeNull()
+    expect(view.getByText('HTTP 202')).toBeTruthy()
   })
 
   it('opens on demand, joins only visible connected Keepers and filters without another history read', async () => {

@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest'
+import { decodeActivity } from './external-activity'
+import { receiptRow, timelineOptions } from './connector-timeline-model'
+
+const incoming = {
+  id: 'e'.repeat(64), ts: 360, keeper: 'atelier', service: 'slack', kind: 'ambient',
+  state: 'received', label: 'release', installation: null, http_status: null,
+}
+const webhook = {
+  id: 'd'.repeat(64), ts: 340, keeper: null, service: 'webhook', kind: 'webhook_out',
+  state: 'unconfirmed', label: 'deploy', installation: 'builds', http_status: 503,
+}
+const decode = (entries: unknown[], next: unknown = null) =>
+  decodeActivity({ schema: 'masc.external_activity.v1', entries, next })
+
+describe('External activity contract', () => {
+  it('keeps only the projected fields and separates channel, direction, operation and status', () => {
+    const rows = decode([
+      { ...incoming, label: '\u001b[31mrelease\u202e', body: 'not part of this projection' },
+      webhook,
+      { ...incoming, id: 'c'.repeat(64), ts: 300, kind: 'post', state: 'not_sent', service: 'discord' },
+    ]).entries.map(receiptRow)
+    expect(JSON.stringify(rows)).not.toContain('not part')
+    expect(rows[0]?.receipt.label).toBe('release')
+    expect(timelineOptions(rows, {}).directions).toEqual({ in: 1, out: 2, tool: 0 })
+    expect(timelineOptions(rows, { query: '슬랙', flow: 'in' }).results).toEqual([rows[0]])
+    expect(timelineOptions(rows, { query: '웹훅', outcome: 'unsettled' }).results).toEqual([rows[1]])
+    expect(timelineOptions(rows, { query: 'HTTP 503', keepers: ['atelier'] }).results).toEqual([])
+    expect(timelineOptions(rows, { query: '디스코드', outcome: 'failed' }).results).toEqual([rows[2]])
+    expect(timelineOptions(rows, { services: ['slack'], flow: 'out' }).directions).toEqual({ in: 1, out: 0, tool: 0 })
+    expect(timelineOptions(rows, { services: ['webhook'], tool: 'receipt:webhook_out' }).results).toEqual([rows[1]])
+  })
+
+  it('requires a valid source, scope and receipt outcome', () => {
+    for (const invalid of [
+      { ...incoming, service: 'mystery' }, { ...incoming, keeper: null }, { ...incoming, id: 'broken' },
+      { ...incoming, ts: -1 }, { ...incoming, ts: Infinity }, { ...incoming, state: 'confirmed' },
+      { ...incoming, http_status: 200 }, { ...incoming, installation: 'unknown' },
+      { ...webhook, installation: null }, { ...webhook, kind: 'webhook_in' },
+      { ...webhook, state: 'confirmed' }, { ...webhook, http_status: 201 },
+      { ...webhook, http_status: 701 }, { ...webhook, state: 'not_sent' },
+    ]) expect(() => decode([invalid])).toThrow()
+    expect(() => decode([{ ...webhook, state: 'not_sent', http_status: null }])).not.toThrow()
+    expect(() => decode([{ ...webhook, kind: 'webhook_in', state: 'received', http_status: null }])).not.toThrow()
+  })
+
+  it('rejects duplicate rows, oversized pages, and cursors that cannot continue this response', () => {
+    expect(() => decode([incoming, incoming])).toThrow()
+    expect(() => decode([], incoming.id)).toThrow()
+    expect(() => decode([incoming, webhook], incoming.id)).toThrow()
+    expect(() => decode([webhook, incoming])).toThrow()
+    const tooMany = Array.from({ length: 101 }, (_, i) => ({ ...incoming, ts: 200 - i, id: i.toString(16).padStart(64, '0') }))
+    expect(() => decode(tooMany)).toThrow()
+    expect(decode([incoming, webhook], webhook.id).next).toEqual(webhook.id)
+  })
+})

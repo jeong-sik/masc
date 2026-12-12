@@ -3,6 +3,7 @@ import { recordedToolOutcome, type RecordedToolOutcome } from '../../lib/recorde
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { IdentityConnection } from './keeper-identity-connections'
 import { connectorTemplate } from './connector-results'
+import { providerAliases, providers, type Receipt } from './external-activity'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
 
 export interface TimelineSource extends Pick<KeeperRosterItem, 'name' | 'ownership'> {
@@ -26,6 +27,7 @@ export function timelineSources(
 }
 
 export interface TimelineCall {
+  readonly flow: 'tool'
   readonly id: string
   readonly entry: KeeperToolCallEntry
   readonly source: TimelineSource
@@ -35,6 +37,45 @@ export interface TimelineCall {
   readonly instant: Date | null
   readonly day: string
   readonly search: string
+}
+
+export const receiptStatus = {
+  received: '수신됨', confirmed: '전송 확인', not_sent: '발신 안 됨', unconfirmed: '전송 미확인',
+} as const
+const actions = {
+  message: '메시지 수신', ambient: '채널 관찰', reply: '답장', post: '메시지 발신',
+  webhook_in: 'Webhook 수신', webhook_out: 'Webhook 발신',
+} as const
+
+export interface TimelineReceipt {
+  readonly flow: 'in' | 'out'
+  readonly id: string
+  readonly receipt: Receipt
+  readonly connection: { providerId: string; providerLabel: string }
+  readonly operation: string
+  readonly outcome: RecordedToolOutcome
+  readonly instant: Date
+  readonly day: string
+  readonly search: string
+}
+
+export type TimelineRow = TimelineReceipt | TimelineCall
+export type Flow = TimelineRow['flow']
+
+export function receiptRow(receipt: Receipt): TimelineReceipt {
+  const { ts, keeper, kind, service, state, label, http } = receipt
+  const providerLabel = providers[service]
+  const instant = new Date(ts * 1000)
+  const operation = actions[kind]
+  const direction = state === 'received' ? 'in' : 'out'
+  const search = [providerLabel, providerAliases[service], keeper ?? '워크스페이스', label, operation,
+    receiptStatus[state], direction === 'in' ? '수신 inbound' : '발신 outbound',
+    service === 'webhook' ? receipt.installation : '', http === null ? '' : 'HTTP ' + http]
+  return {
+    id: 'receipt:' + receipt.id, receipt, flow: direction, instant, day: calendarDay(instant),
+    connection: { providerId: service, providerLabel }, operation, search: normalize(search.join(' ')),
+    outcome: state === 'unconfirmed' ? 'unsettled' : state === 'not_sent' ? 'failed' : 'succeeded',
+  }
 }
 
 export function calendarDay(date: Date) {
@@ -63,6 +104,7 @@ export function connectorCalls(source: TimelineSource, entries: readonly KeeperT
     const outcome = recordedToolOutcome(entry.disposition === undefined
       ? { wire_outcome: entry.wire_outcome } : { disposition: entry.disposition })
     rows.push({
+      flow: 'tool',
       id: JSON.stringify([source.name, entry.execution_id, entry.tool, entry.ts, index]),
       entry, source, connection, operation, outcome, instant,
       day: instant ? calendarDay(instant) : '',
@@ -73,6 +115,7 @@ export function connectorCalls(source: TimelineSource, entries: readonly KeeperT
 }
 
 export interface TimelineFilters {
+  readonly flow?: Flow
   readonly keepers?: readonly string[]
   readonly services?: readonly string[]
   readonly query?: string
@@ -83,34 +126,41 @@ export interface TimelineFilters {
   readonly oldest?: boolean
 }
 
-export function newestFirst(a: TimelineCall, b: TimelineCall) {
+export function newestFirst(a: TimelineRow, b: TimelineRow) {
   if (!a.instant || !b.instant) return Number(!!b.instant) - Number(!!a.instant)
-  return b.entry.ts - a.entry.ts
+  return (b.flow === 'tool' ? b.entry.ts : b.receipt.ts) - (a.flow === 'tool' ? a.entry.ts : a.receipt.ts)
 }
 
 // Count all the service choices for the selected Keeper, dates and status.
 // The service and operation narrow the results without hiding alternatives.
-export function timelineOptions(rows: readonly TimelineCall[], filters: TimelineFilters) {
+export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filters: TimelineFilters) {
   const keepers = new Set(filters.keepers)
   const services = new Set(filters.services)
   const singleService = services.size === 1 ? filters.services?.[0] : undefined
   const query = normalize(filters.query ?? '')
   const counts = new Map<string, number>()
   const tools = new Map<string, string>()
-  const results: TimelineCall[] = []
+  const results: T[] = []
+  const directions: Record<Flow, number> = { in: 0, out: 0, tool: 0 }
   let total = 0
   for (const row of rows) {
     const provider = row.connection.providerId
-    if (singleService === provider) tools.set(row.entry.tool, row.operation)
-    if (keepers.size && !keepers.has(row.entry.keeper)) continue
+    const keeper = row.flow === 'tool' ? row.entry.keeper : row.receipt.keeper
+    const operationId = row.flow === 'tool' ? row.entry.tool : 'receipt:' + row.receipt.kind
+    const matchesFlow = !filters.flow || row.flow === filters.flow
+    if (singleService === provider && matchesFlow) tools.set(operationId, row.operation)
+    if (keepers.size && (keeper === null || !keepers.has(keeper))) continue
     if (filters.outcome && filters.outcome !== row.outcome) continue
     if (filters.from && row.day < filters.from) continue
     if (filters.to && (!row.day || row.day > filters.to)) continue
     if (query && !row.search.includes(query)) continue
+    const matchesService = !services.size || services.has(provider)
+    if (matchesService) directions[row.flow]++
+    if (!matchesFlow) continue
     counts.set(provider, (counts.get(provider) ?? 0) + 1)
     total++
-    if (services.size && !services.has(provider)) continue
-    if (!filters.tool || filters.tool === row.entry.tool) results.push(row)
+    if (!matchesService) continue
+    if (!filters.tool || filters.tool === operationId) results.push(row)
   }
   const names = new Map<string, number>()
   for (const label of tools.values()) names.set(label, (names.get(label) ?? 0) + 1)
@@ -119,5 +169,5 @@ export function timelineOptions(rows: readonly TimelineCall[], filters: Timeline
   }
   if (filters.tool && !tools.has(filters.tool)) tools.set(filters.tool, filters.tool)
   results.sort((a, b) => filters.oldest && a.instant && b.instant ? newestFirst(b, a) : newestFirst(a, b))
-  return { counts, tools, total, results }
+  return { counts, tools, total, results, directions }
 }

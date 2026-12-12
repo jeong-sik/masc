@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, RefreshCw } from 'lucide-react'
 import { authSession, canAccessAdmin, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { ConnectorTimeline } from './connector-timeline'
-import { timelineSources, type TimelineCall, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { receiptRow, timelineSources, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { readConnectorCalls, timelinePageReader, type KeeperCalls, type TimelineReader } from './connector-timeline-read'
-import { keeperOwnershipKey } from './keeper-access'
+import { useExternalActivity } from './external-activity'
+import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import { identityConnectionsFailure, loadKeeperIdentityConnections, readKeeperIdentityConnections } from './keeper-identity-connections'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import type { KeeperListing } from './keepers-api'
@@ -22,8 +23,13 @@ export interface KeeperConnectorTimelineProps {
 }
 
 interface ConnectedProps {
+  readonly readers: readonly string[]
+  readonly sourceNotice: ReactNode
+  readonly unavailable: boolean
+  readonly resolving: boolean
   readonly sources: readonly TimelineSource[]
   readonly partial?: string
+  readonly retryRoster: () => void
   readonly back: () => void
   readonly onKeeper: (name: string) => void
 }
@@ -32,41 +38,45 @@ export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
   const session = authSession.value
   const read = readKeeperIdentityConnections()
   if (!canAccessAdmin(session)) return null
-  const failed = identityConnectionsFailure(read)
-  const sources = timelineSources(props.roster, read.kind === 'value' ? read.data.byKeeper : new Map(), session)
-  const back = html`<button type="button" className="btn-ghost" onClick=${props.back}>Keeper 목록으로</button>`
-  if (props.error || failed) {
-    return html`<div className="kp-empty" role="alert">
-      ${props.error ?? 'Keeper의 서비스 연결 정보를 읽지 못했습니다.'}
-      <button type="button" className="btn-ghost" onClick=${() => {
-        if (props.error) props.retryRoster()
-        if (failed) void loadKeeperIdentityConnections('manual')
-      }}>다시 불러오기</button>${back}
+  // The initial roster establishes the observer and its ownership scope.
+  // Do not start an unscoped read that will be thrown away on its arrival.
+  if (props.loading && !props.error && !props.roster.length) {
+    return html`<div className="kp-empty" role="status">
+      Keeper 목록을 확인하고 있습니다…
+      <button type="button" className="btn-ghost" onClick=${props.back}>Keeper 목록</button>
     </div>`
   }
+  const failed = identityConnectionsFailure(read)
+  const readers = props.roster.filter(k => !k.declaration && canAccessKeeperPrivateContent(k.ownership, session))
+  const sources = timelineSources(readers, read.kind === 'value' && !failed && !props.error ? read.data.byKeeper : new Map(), session)
+  const unavailable = !!props.error || !!failed
+  const resolving = !unavailable && (props.loading || (readers.length > 0 && read.kind !== 'value'))
+  const sourceNotice = unavailable ? html`<span role="alert">
+    ${props.error ?? 'Keeper의 서비스 연결 정보를 읽지 못했습니다.'}
+    <button type="button" onClick=${() => {
+      if (props.error) props.retryRoster()
+      if (failed) void loadKeeperIdentityConnections('manual')
+    }}>다시 불러오기</button>
+  </span>` : resolving ? html`<span role="status">Keeper의 서비스 연결을 확인하고 있습니다…</span>` : null
   const total = props.coverage?.total
   const partial = total !== undefined && total > props.roster.length
     ? `Keeper 목록 일부만 조회했습니다 (${props.roster.length.toLocaleString()}/${total.toLocaleString()}명).`
     : props.coverage?.truncated ? 'Keeper 목록 일부만 조회했습니다.' : undefined
-  if (!sources.length) {
-    const busy = props.loading || (props.roster.length > 0 && read.kind !== 'value')
-    return html`<div className="kp-empty" role="status">
-      ${busy ? 'Keeper의 서비스 연결을 확인하고 있습니다…'
-        : partial ? partial + ' 이 범위에서 확인된 연결이 없습니다.' : '조회할 수 있는 Keeper에 연결된 서비스가 없습니다.'}
-      ${partial && !busy && html`<button type="button" className="btn-ghost" onClick=${props.retryRoster}>목록 다시 확인</button>`}
-      ${!busy && html`<button type="button" className="btn-ghost"
-        onClick=${() => void loadKeeperIdentityConnections('manual')}>연결 다시 확인</button>`}
-      ${back}
-    </div>`
-  }
   // The roster receives turn updates while the operator is reading. Only a
   // scope change invalidates the private rows and the mounted page cache.
   const scope = sources.map(s => JSON.stringify([
     s.name, keeperOwnershipKey(s.ownership),
     s.connections.map(c => JSON.stringify([c.providerId, c.providerLabel])).sort(),
   ])).sort()
-  return html`<${ConnectedTimeline} key=${JSON.stringify([sessionEpoch.value, scope])}
-    sources=${sources} partial=${partial} onKeeper=${props.onKeeper} back=${props.back} />`
+  const owners = readers.map(k => JSON.stringify([k.name, keeperOwnershipKey(k.ownership)])).sort()
+  return html`<${ActivityScope} key=${JSON.stringify([sessionEpoch.value, owners])} toolScope=${JSON.stringify(scope)}
+    readers=${readers.map(k => k.name)} sourceNotice=${sourceNotice} unavailable=${unavailable} resolving=${resolving}
+    sources=${sources} partial=${partial} onKeeper=${props.onKeeper} back=${props.back} retryRoster=${props.retryRoster} />`
+}
+
+function ActivityScope({ toolScope, ...props }: ConnectedProps & { readonly toolScope: string }) {
+  const external = useExternalActivity()
+  return html`<${ConnectedTimeline} key=${toolScope} ...${props} external=${external} />`
 }
 
 interface HistoryRead {
@@ -74,10 +84,15 @@ interface HistoryRead {
   readonly reader: TimelineReader
 }
 
-function ConnectedTimeline(props: ConnectedProps) {
+function ConnectedTimeline(props: ConnectedProps & { readonly external: ReturnType<typeof useExternalActivity> }) {
   // Keep the read scope stable. The UI gets the current switch state even
   // when an in-flight request was started while the service was still on.
   const [sources] = useState(() => props.sources)
+  const [readers] = useState(() => new Set(props.readers))
+  const external = props.external
+  const receipts = useMemo(() => external.entries
+    .filter(entry => entry.keeper === null || readers.has(entry.keeper))
+    .map(receiptRow), [readers, external.entries])
   const [read, setRead] = useState({ limit: 50, generation: 0 })
   const [history, setHistory] = useState<HistoryRead | null>(null)
   const pages = history?.pages
@@ -105,7 +120,9 @@ function ConnectedTimeline(props: ConnectedProps) {
     const page = pages?.get(source.name)
     return page ? [page] : []
   }), [sources, pages])
-  const rows = useMemo(() => all.flatMap(page => page.rows), [all])
+  const rows = useMemo<readonly TimelineRow[]>(() => [
+    ...all.flatMap(page => page.rows), ...receipts,
+  ], [all, receipts])
   const issues = all.filter(page => page.failed || page.warning)
   const busy = all.length < sources.length
   const refresh = (limit: number) => {
@@ -114,7 +131,7 @@ function ConnectedTimeline(props: ConnectedProps) {
     void loadKeeperIdentityConnections('manual')
   }
   const actions = html`
-    <button type="button" disabled=${busy} onClick=${() => refresh(read.limit)} aria-label="새로고침" title="새로고침">
+    <button type="button" disabled=${busy || !!external.pending} onClick=${() => { external.refresh(); refresh(read.limit) }} aria-label="새로고침" title="새로고침">
       <${RefreshCw} size=${14} aria-hidden="true" /><span>새로고침</span>
     </button>
     <button type="button" onClick=${props.back} aria-label="Keeper 목록" title="Keeper 목록">
@@ -122,9 +139,22 @@ function ConnectedTimeline(props: ConnectedProps) {
     </button>
   `
   const notice = html`
-    ${props.partial && html`<span className="ct-partial" role="status">${props.partial}</span>`}
-    <span role="status">Keeper ${all.filter(p => !p.failed).length}/${sources.length}명 ${busy ? '조회 중' : '조회'}</span>
-    <span>각 Keeper의 최근 도구 호출 ${read.limit}건 기준</span>
+    ${props.partial && html`<span className="ct-partial" role="status">${props.partial}
+      <button type="button" onClick=${props.retryRoster}>목록 다시 확인</button>
+    </span>`}
+    ${props.sourceNotice}
+    ${sources.length > 0 && html`
+      <span role="status">Keeper ${all.filter(p => !p.failed).length}/${sources.length}명 ${busy ? '조회 중' : '조회'}</span>
+      <span>각 Keeper의 최근 도구 호출 ${read.limit}건 기준</span>
+    `}
+    ${external.pending && html`<span role="status">수발신 조회 중…</span>`}
+    ${external.failed && html`<span role="alert" className="ct-partial">
+      수발신 기록을 읽지 못했습니다.
+      <button type="button" onClick=${external.requestMore}>수발신 다시 시도</button>
+    </span>`}
+    ${external.next && !external.failed && html`
+      <button type="button" disabled=${!!external.pending} onClick=${external.requestMore}>이전 수발신 더 보기</button>
+    `}
     ${!busy && all.some(page => page.full) && read.limit < 200 && html`
       <button type="button" onClick=${() => refresh(Math.min(read.limit + 50, 200))}>이전 호출 50건 더 확인</button>
     `}
@@ -133,7 +163,8 @@ function ConnectedTimeline(props: ConnectedProps) {
       ${issues.map(page => html`<div key=${page.name}><bdi>${page.name}</bdi> · ${page.failed ? '조회 실패' : page.warning}</div>`)}
     </details>`}
   `
-  return html`<${ConnectorTimeline} sources=${props.sources} rows=${rows} busy=${busy} incomplete=${!!props.partial || issues.length > 0} notice=${notice}
+  return html`<${ConnectorTimeline} sources=${props.sources} rows=${rows} busy=${busy || !!external.pending || props.resolving}
+    incomplete=${!!props.partial || issues.length > 0 || props.unavailable || !!external.failed} notice=${notice}
     renderResult=${render} onSelection=${onSelection} onFilter=${pageReader?.focus}
     onKeeper=${props.onKeeper} actions=${actions} />`
 }

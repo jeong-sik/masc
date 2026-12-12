@@ -30,8 +30,8 @@ type metrics_read =
       (** The whole window was read. A sum beside a non-zero count is a
           floor. *)
   | Failed of { reason : string }
-      (** The Keeper's metrics store could not be read: its sums are zero and
-          say nothing. *)
+      (** The Keeper's metrics store could not be read: its sums are [None],
+          its counts are 0, and neither says anything about the window. *)
 
 type keeper_row =
   { keeper_name : string
@@ -43,7 +43,8 @@ type keeper_row =
   ; cache_read_tokens : int option
   ; cache_creation_tokens : int option
   ; cache_hit_pct : float option
-        (** Cache reads over input tokens, from the samples that reported both. *)
+        (** Cache reads over input tokens in percent, between 0 and 100, from
+            the samples that reported both with input tokens above 0. *)
   ; tokens_samples : sample_counts
   ; p50_latency_ms : float option
   ; p95_latency_ms : float option

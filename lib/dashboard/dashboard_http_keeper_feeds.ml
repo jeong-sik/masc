@@ -395,7 +395,7 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
     those lines vanished from the sums without a trace. [Read] carries the
     rows that were not JSON, any of which may have been a turn, so a sum
     beside a non-zero count is a floor. [Failed] is a store that could not
-    be read; its sums are zeroed and say nothing.
+    be read; its sums are [None] and its counts 0, and say nothing.
 
     [Read.unread_turn_rows] counts turn rows the window may hold but whose
     [ts_unix] or [latency_ms] has a shape the writer never produces: a time

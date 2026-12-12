@@ -693,6 +693,7 @@ export interface LaneAddonInstanceRow {
     readonly refresh_policy?: unknown
     readonly model_access?: unknown
     readonly web_search?: unknown
+    readonly shared_storage?: unknown
     readonly service?: unknown
     /** Absent when the package declares no category. */
     readonly ui_category?: unknown

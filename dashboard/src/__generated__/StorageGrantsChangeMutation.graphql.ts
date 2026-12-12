@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<ef0c3ba322c4964cc5e6e5d081245064>>
+ * @generated SignedSource<<0cccad5610a0fbb2ebcd52fefd05a68c>>
  * @lightSyntaxTransform
  */
 
@@ -9,7 +9,7 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 export type SharedStorageGrantAction = "ALLOW_READ" | "ALLOW_READ_WRITE" | "REVOKE" | "%future added value";
-export type SharedStorageGrantOutcome = "DIRECTORY_UNAVAILABLE" | "KEEPER_CHANGED" | "REGISTRATION_CHANGED" | "SAVED" | "UNCONFIRMED" | "%future added value";
+export type SharedStorageGrantOutcome = "ADDON_CHANGED" | "DIRECTORY_UNAVAILABLE" | "KEEPER_CHANGED" | "REGISTRATION_CHANGED" | "SAVED" | "UNCONFIRMED" | "%future added value";
 export type StorageGrantsChangeMutation$variables = {
   action: SharedStorageGrantAction;
   expectedRevision: string;

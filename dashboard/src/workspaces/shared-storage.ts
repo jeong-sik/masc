@@ -20,13 +20,24 @@ const query = graphql`
         access
         identity
       }
+      laneGrants {
+        installationId
+        workerRevision
+        access
+      }
+    }
+    sharedStorageAddons {
+      installationId
+      workerRevision
     }
   }
 `
 
-type Inventory = SharedStorageQuery$data['sharedStorage']
-export type SharedFolder = Inventory[number]
+type Inventory = SharedStorageQuery$data
+export type SharedFolder = Inventory['sharedStorage'][number]
 export type StorageGrant = SharedFolder['grants'][number]
+export type AddonGrant = SharedFolder['laneGrants'][number]
+export type StorageAddon = Inventory['sharedStorageAddons'][number]
 
 const key = 'admin:shared-storage'
 
@@ -38,22 +49,25 @@ export async function loadSharedStorage(reason: 'mount' | 'manual' | 'sse'): Pro
     key,
     async signal => {
       const result = await fetchRelayQuery<SharedStorageQuery>(query, {}, { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS })
-      return result.ok ? ok(result.value.sharedStorage) : result
+      return result.ok ? ok(result.value) : result
     },
     { reason, ttlMs: 0, retainOnRetryableError: true },
   )
 }
 
-export function useSharedStorage(): Observed<Inventory> {
+export function useSharedStorage(workerState?: string): Observed<Inventory> {
   const allowed = canAccessAdmin(authSession.value)
   const epoch = sessionEpoch.value
   useEffect(() => {
     if (!allowed) return
+    // Start and stop preserve desired_revision. A request made before the
+    // transition cannot tell us which workers can receive a grant now.
+    if (workerState !== undefined) resourceCache.invalidateKey(key)
     void loadSharedStorage('mount')
     return subscribeObserverReconnect(() => {
       if (isEpochCurrent(epoch)) void loadSharedStorage('sse')
     })
-  }, [allowed, epoch])
+  }, [allowed, epoch, workerState])
   return allowed ? resourceCache.observe<Inventory>(key).value : observedAbsent()
 }
 
@@ -71,12 +85,19 @@ export function storageNotice(observed: Observed<Inventory>): string | null {
   }
 }
 
-export function accessLabel({ access }: StorageGrant): string {
+export function accessLabel({ access }: StorageGrant | AddonGrant): string {
   switch (access) {
     case 'READ': return '읽기'
     case 'READ_WRITE': return '읽기 · 추가'
     default: return '권한 확인 필요'
   }
+}
+
+export function addonWarning(grant: AddonGrant, running: readonly StorageAddon[]): string | null {
+  const active = running.find(item => item.installationId === grant.installationId)
+  if (!active) return '연결 가능한 워커 없음 · 저장된 권한'
+  if (active.workerRevision !== grant.workerRevision) return '설정 변경됨 · 회수 후 다시 할당하세요.'
+  return null
 }
 
 export function identityWarning({ identity }: StorageGrant): string | null {

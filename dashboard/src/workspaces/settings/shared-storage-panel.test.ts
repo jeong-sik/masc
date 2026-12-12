@@ -14,6 +14,7 @@ import { loadSharedStorage, type SharedFolder } from '../shared-storage'
 import { SettingsWorkspace } from './index'
 
 const studio: SharedFolder = {
+  laneGrants: [],
   name: 'studio',
   path: '/Volumes/팀 자료/Dropbox/Studio',
   revision: 'studio-first',
@@ -25,6 +26,7 @@ const studio: SharedFolder = {
 }
 
 const other: SharedFolder = {
+  laneGrants: [],
   name: 'reference',
   path: '/Volumes/Google Drive/Reference',
   revision: 'reference-first',
@@ -76,7 +78,7 @@ describe('Shared folder inventory', () => {
   })
 
   it('reads the admin registry without a runtime schema, linking only verified Keeper identities', async () => {
-    const reads = serve(() => response({ data: { sharedStorage: [studio, other] } }))
+    const reads = serve(() => response({ data: { sharedStorageAddons: [], sharedStorage: [studio, other] } }))
     const view = settings()
     const active = within(await view.findByRole('article', { name: studio.name }))
     expect(reads).toHaveLength(1)
@@ -94,7 +96,7 @@ describe('Shared folder inventory', () => {
   })
 
   it('scopes the Files link to one name, separately from an empty sandbox tree', async () => {
-    serve(() => response({ data: { sharedStorage: [studio, other] } }))
+    serve(() => response({ data: { sharedStorageAddons: [], sharedStorage: [studio, other] } }))
     const files = render(html`<${KeeperFilesTab} keeperName="audio-author" />`)
     await files.findByText(/studio/)
     expect(files.queryByText(/reference/)).toBeNull()
@@ -109,7 +111,7 @@ describe('Shared folder inventory', () => {
   })
 
   it('removes the Keeper filter and keeps the next selected settings section in the address', async () => {
-    serve(() => response({ data: { sharedStorage: [studio] } }))
+    serve(() => response({ data: { sharedStorageAddons: [], sharedStorage: [studio] } }))
     resetRouterForTests(sharedStoragePath('audio-author'))
     function RoutedSettings() {
       return html`<${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
@@ -142,7 +144,7 @@ describe('Shared folder inventory', () => {
   })
 
   it('keeps a transient failure distinct from a revoked or empty registry', async () => {
-    let answer = () => response({ data: { sharedStorage: [studio] } })
+    let answer = () => response({ data: { sharedStorageAddons: [], sharedStorage: [studio] } })
     serve(() => answer())
     const view = settings()
     await view.findByText(studio.path)
@@ -155,7 +157,7 @@ describe('Shared folder inventory', () => {
     await waitFor(() => expect(view.queryByText(studio.path)).toBeNull())
     expect(view.getByRole('alert').textContent).toContain('Cannot read declarations')
     expect(view.queryByText(/아직 등록된/)).toBeNull()
-    answer = () => response({ data: { sharedStorage: [] } })
+    answer = () => response({ data: { sharedStorageAddons: [], sharedStorage: [] } })
     await loadSharedStorage('manual')
     await view.findByText(/아직 등록된/)
     expect(view.queryByRole('alert')).toBeNull()
@@ -166,11 +168,11 @@ describe('Shared folder inventory', () => {
       autoReconnect: false,
       fetchImpl: async () => new Response(': fresh\n\n', { headers: observerHeaders }),
     })
-    let answer: () => Response | Promise<Response> = () => response({ data: { sharedStorage: [studio] } })
+    let answer: () => Response | Promise<Response> = () => response({ data: { sharedStorageAddons: [], sharedStorage: [studio] } })
     const reads = serve(() => answer())
     const view = settings()
     await view.findByText(studio.path)
-    answer = () => response({ data: { sharedStorage: [other] } })
+    answer = () => response({ data: { sharedStorageAddons: [], sharedStorage: [other] } })
     await reconnect()
     await view.findByText(other.path)
 
@@ -179,10 +181,10 @@ describe('Shared folder inventory', () => {
     answer = () => delayed
     const old = loadSharedStorage('manual')
     await waitFor(() => expect(reads).toHaveLength(3))
-    answer = () => response({ data: { sharedStorage: [] } })
+    answer = () => response({ data: { sharedStorageAddons: [], sharedStorage: [] } })
     await reconnect()
     await view.findByText(/아직 등록된/)
-    resolveOld(response({ data: { sharedStorage: [studio] } }))
+    resolveOld(response({ data: { sharedStorageAddons: [], sharedStorage: [studio] } }))
     await old
     expect(view.queryByRole('article')).toBeNull()
     expect(view.queryByText(/마지막 조회/)).toBeNull()
@@ -192,7 +194,7 @@ describe('Shared folder inventory', () => {
   })
 
   it('drops the admin inventory at a session change and sends no storage query for workers', async () => {
-    const reads = serve(() => response({ data: { sharedStorage: [studio] } }))
+    const reads = serve(() => response({ data: { sharedStorageAddons: [], sharedStorage: [studio] } }))
     const view = render(html`<${KeeperFilesTab} keeperName="audio-author" />`)
     await view.findByText(/studio/)
     authSession.value = makeSignedInSession({ role: 'worker' })

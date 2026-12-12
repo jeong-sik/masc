@@ -17,3 +17,15 @@ cpus = 0.5
 memory_bytes = 134217728
 pids = 16
 max_reply_bytes = 4194304
+
+[interface]
+presentation = '''{
+  "description": "접수증과 요청 ID가 같은 결과를 확인하세요. 복사는 storage_add 단계에서 ok로 표시되면 완료됩니다.",
+  "readings": [
+    {"lane_id":"storage/transfers","path":["request_id"],"label":"액션 요청 ID","format":"text"},
+    {"lane_id":"storage/transfers","path":["stage"],"label":"단계","format":"text"},
+    {"lane_id":"storage/transfers","path":["status"],"label":"결과","format":"text"},
+    {"lane_id":"storage/transfers","path":["bytes"],"label":"파일 크기","format":"number","unit":"B"},
+    {"lane_id":"storage/transfers","path":["sha256"],"label":"SHA-256","format":"text"}
+  ]
+}'''

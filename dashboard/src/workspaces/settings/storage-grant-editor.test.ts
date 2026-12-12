@@ -6,13 +6,15 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { loadSharedStorage, type SharedFolder, type StorageGrant } from '../shared-storage'
+import { loadSharedStorage, type SharedFolder, type StorageGrant, type StorageAddon } from '../shared-storage'
 import { SharedStoragePanel } from './shared-storage-panel'
 import { saveGrant, type GrantEdit } from './storage-grants'
 
 const keeper = { keeperName: 'composer', keeperRevision: 'composer-1' }
+const addon = { installationId: 'shared-folders', workerRevision: 'worker-1' }
 const reader: StorageGrant = { keeperName: keeper.keeperName, access: 'READ', identity: 'CURRENT' }
 const studio: SharedFolder = {
+  laneGrants: [],
   name: 'studio', path: '/Volumes/Dropbox/Studio', revision: 'r1', directoryVerified: true, grants: [],
 }
 
@@ -26,9 +28,10 @@ function host(folder: SharedFolder = studio) {
     reads: 0,
     candidateReads: 0,
     candidates: [keeper, { keeperName: 'reviewer', keeperRevision: 'reviewer-1' }],
+    addons: [] as StorageAddon[],
     writes: [] as GrantEdit[],
     tokens: [] as (string | null)[],
-    inventory: (): Response => reply({ sharedStorage: [state.folder] }),
+    inventory: (): Response => reply({ sharedStorageAddons: state.addons, sharedStorage: [state.folder] }),
     change: (): Response | Promise<Response> => reply({ changeSharedStorageGrant: 'SAVED' }),
   }
   vi.stubGlobal('fetch', async (request: RequestInfo | URL, init?: RequestInit) => {
@@ -97,6 +100,59 @@ describe('Shared storage assignments', () => {
     await view.findByText(/composer 권한을 저장했습니다/)
     expect(server.writes[1]).toEqual({ ...keeper, storage: 'studio', expectedRevision: 'r2', action: 'ALLOW_READ_WRITE' })
     expect(server.reads).toBe(3)
+  })
+
+  it('assigns an opted-in installation with read access and verifies the stored worker revision', async () => {
+    const server = host({ ...studio, grants: [reader] })
+    server.addons = [addon]
+    server.change = () => reply({ changeSharedStorageAddonGrant: 'SAVED' })
+    const view = panel()
+    fireEvent.click(await view.findByRole('button', { name: 'Add-on 할당' }))
+    fireEvent.change(view.getByRole('combobox', { name: '할당할 Add-on' }), { target: { value: addon.workerRevision } })
+    server.folder = { ...server.folder, revision: 'r2', laneGrants: [{ ...addon, access: 'READ' }] }
+    fireEvent.click(view.getByRole('button', { name: '할당 저장' }))
+    await view.findByText(/Add-on shared-folders 권한을 저장했습니다/)
+    expect(view.getByRole('link', { name: 'shared-folders' }).getAttribute('href')).toBe('#/lanes/addons/shared-folders')
+    expect(server.writes).toEqual([{ ...addon, storage: studio.name, expectedRevision: 'r1', action: 'ALLOW_READ' }])
+    expect(server.candidateReads).toBe(0)
+    expect(view.getByRole('button', { name: 'composer 권한 변경' })).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: 'Add-on shared-folders 권한 변경' }))
+    fireEvent.click(view.getByRole('radio', { name: /읽기 · 추가/ }))
+    server.addons = [{ ...addon, workerRevision: 'worker-2' }]
+    server.folder = { ...server.folder, revision: 'r3', laneGrants: [{ ...addon, access: 'READ_WRITE' }] }
+    fireEvent.click(view.getByRole('button', { name: '변경 저장' }))
+    await view.findByText(/저장 후 권한이 달라졌습니다/)
+    expect(view.queryByRole('button', { name: 'Add-on shared-folders 권한 변경' })).toBeNull()
+    expect(server.writes[1]).toEqual({ ...addon, storage: 'studio', expectedRevision: 'r2', action: 'ALLOW_READ_WRITE' })
+  })
+
+  it('connects only the selected Lane and refuses to silently switch to its replacement', async () => {
+    const server = host({ ...studio, grants: [reader] })
+    server.addons = [addon, { installationId: 'other', workerRevision: 'worker-2' }]
+    const view = render(html`<${SharedStoragePanel} addon=${addon} />`)
+    fireEvent.click(await view.findByRole('button', { name: 'studio 폴더 연결' }))
+    expect(view.queryByRole('combobox')).toBeNull()
+    expect(view.queryByText('composer')).toBeNull()
+    fireEvent.click(view.getByRole('radio', { name: /읽기 · 추가/ }))
+    server.change = () => reply({ changeSharedStorageAddonGrant: 'ADDON_CHANGED' })
+    server.addons = [{ ...addon, workerRevision: 'worker-3' }]
+    fireEvent.click(view.getByRole('button', { name: '할당 저장' }))
+    await view.findByText(/Add-on이 중지됐거나/)
+    expect(view.queryByRole('button', { name: 'studio 폴더 연결' })).toBeNull()
+    expect(server.writes).toEqual([{ ...addon, storage: 'studio', expectedRevision: 'r1', action: 'ALLOW_READ_WRITE' }])
+  })
+
+  it('revokes an uninstalled Add-on on an offline folder while preserving the registration', async () => {
+    const server = host({ ...studio, directoryVerified: false, laneGrants: [{ ...addon, access: 'READ' }] })
+    server.change = () => reply({ changeSharedStorageAddonGrant: 'SAVED' })
+    const view = panel()
+    fireEvent.click(await view.findByRole('button', { name: 'Add-on shared-folders 권한 회수' }))
+    server.folder = { ...server.folder, revision: 'r2', laneGrants: [] }
+    fireEvent.click(view.getByRole('button', { name: '회수 확인' }))
+    await view.findByText(/Add-on shared-folders 권한을 회수했습니다/)
+    expect(server.writes).toEqual([{ installationId: addon.installationId, workerRevision: null,
+      storage: 'studio', expectedRevision: 'r1', action: 'REVOKE' }])
+    expect(view.getByText(studio.path)).toBeTruthy()
   })
 
   it('allows explicit revocation without resolving a retired Keeper or an offline directory', async () => {

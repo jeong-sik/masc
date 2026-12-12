@@ -4,12 +4,12 @@ import { authSession, canManageWorkspaceContent } from '../../core/auth'
 import { html } from '../../lib/html'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { keeperPath, sharedStoragePath } from '../../routes/paths'
+import { entityPath, keeperPath, ROUTE, sharedStoragePath } from '../../routes/paths'
 import {
-  accessLabel, identityWarning, loadSharedStorage, storageNotice, useSharedStorage,
-  type SharedFolder, type StorageGrant,
+  accessLabel, addonWarning, identityWarning, loadSharedStorage, storageNotice, useSharedStorage,
+  type SharedFolder, type StorageAddon,
 } from '../shared-storage'
-import { StorageGrantEditor, type EditTarget } from './storage-grant-editor'
+import { grantName, StorageGrantEditor, type EditTarget, type SavedGrant } from './storage-grant-editor'
 import { saveGrant, type GrantEdit, type Receipt } from './storage-grants'
 import './shared-storage.css'
 
@@ -29,8 +29,10 @@ function RegistrationGuide({ expanded }: { readonly expanded: boolean }) {
         }}>예시 복사</button>
       </div>
       <span role="status">${copyResult}</span>
-      <p>새로고침 후 <strong>Keeper 할당</strong>에서 권한을 선택하세요.
+      <p>새로고침 후 <strong>Keeper 할당</strong> 또는 <strong>Add-on 할당</strong>에서 권한을 선택하세요.
         이미 등록한 이름에 <code>--unassigned</code>를 사용하면 기존 권한을 모두 회수합니다.</p>
+      <p>Lane Add-on은 패키지의 <code>[world]</code>에 <code>shared_storage = true</code>를 선언하고
+        설치 파일에 <code>operator_authority = true</code>를 설정한 뒤 실행하세요.</p>
       <p><code>masc storage list</code>로 등록을 확인하세요.</p>
       <p><code>masc storage remove studio</code>로 등록을 해제해도 원본 파일은 유지됩니다.
         변경 후 이 화면을 새로고침하세요.</p>
@@ -39,6 +41,8 @@ function RegistrationGuide({ expanded }: { readonly expanded: boolean }) {
 }
 
 interface Controls {
+  readonly addons: readonly StorageAddon[]
+  readonly fixed?: StorageAddon
   readonly allowed: boolean
   readonly blocked: boolean
   readonly target: EditTarget | null
@@ -48,27 +52,31 @@ interface Controls {
 }
 
 function GrantRow({ grant, verified, controls }: {
-  readonly grant: StorageGrant
+  readonly grant: SavedGrant
   readonly verified: boolean
   readonly controls: Controls
 }) {
-  const warning = identityWarning(grant)
+  const addon = 'installationId' in grant
+  const name = grantName(grant)
+  const label = addon ? `Add-on ${name}` : name
+  const warning = addon ? addonWarning(grant, controls.addons) : identityWarning(grant)
+  const path = addon ? entityPath(ROUTE.lanesAddons, name) : keeperPath(name, 'files')
   return html`
     <li className="storage-grant">
-      ${warning === null
-        ? html`<a href=${`#${keeperPath(grant.keeperName, 'files')}`}>${grant.keeperName}</a>`
-        : html`<span>${grant.keeperName}</span>`}
+      ${!controls.fixed && warning === null
+        ? html`<a href=${`#${path}`}>${name}</a>`
+        : html`<span>${name}</span>`}
       <span className="storage-permission">${accessLabel(grant)}</span>
       ${warning && html`<span className="storage-warning">${warning}</span>`}
       ${controls.allowed && !controls.target && html`
         <span className="storage-actions">
           ${!warning && verified && html`
             <button type="button" className="btn-ghost" disabled=${controls.blocked}
-              aria-label=${`${grant.keeperName} 권한 변경`}
+              aria-label=${`${label} 권한 변경`}
               onClick=${() => controls.select({ kind: 'modify', grant })}>변경</button>
           `}
           <button type="button" className="btn-ghost" disabled=${controls.blocked}
-            aria-label=${`${grant.keeperName} 권한 회수`}
+            aria-label=${`${label} 권한 회수`}
             onClick=${() => controls.select({ kind: 'revoke', grant })}>회수</button>
         </span>
       `}
@@ -77,6 +85,9 @@ function GrantRow({ grant, verified, controls }: {
 }
 
 function FolderCard({ folder, controls }: { readonly folder: SharedFolder; readonly controls: Controls }) {
+  const { fixed } = controls
+  const grants = fixed ? folder.laneGrants.filter(g => g.installationId === fixed.installationId) : folder.laneGrants
+  const eligible = !fixed || controls.addons.length > 0
   return html`
     <article className="storage-folder" aria-label=${folder.name}>
       <div className="storage-row">
@@ -89,22 +100,43 @@ function FolderCard({ folder, controls }: { readonly folder: SharedFolder; reado
       ${!folder.directoryVerified && html`
         <p className="storage-warning">경로와 소유권을 확인하세요. 폴더를 교체하거나 다시 마운트했다면 재등록이 필요합니다.</p>
       `}
-      <div className="storage-row storage-members">
-        <strong>${folder.grants.length ? `할당된 Keeper ${folder.grants.length}명` : '할당된 Keeper 없음'}</strong>
-        ${controls.allowed && folder.directoryVerified && !controls.target && html`
-          <button type="button" className="btn-primary" disabled=${controls.blocked}
-            onClick=${() => controls.select({ kind: 'add' })}>Keeper 할당</button>
+      ${!fixed && html`
+        <div className="storage-row storage-members">
+          <strong>${folder.grants.length ? `할당된 Keeper ${folder.grants.length}명` : '할당된 Keeper 없음'}</strong>
+          ${controls.allowed && folder.directoryVerified && !controls.target && html`
+            <button type="button" className="btn-primary" disabled=${controls.blocked}
+              onClick=${() => controls.select({ kind: 'add', subject: 'Keeper' })}>Keeper 할당</button>
+          `}
+        </div>
+        ${folder.grants.length > 0 && html`
+          <ul aria-label="등록된 Keeper 권한">
+            ${folder.grants.map(grant => html`
+              <${GrantRow} key=${grant.keeperName} grant=${grant} verified=${folder.directoryVerified} controls=${controls} />
+            `)}
+          </ul>
         `}
-      </div>
-      ${folder.grants.length > 0 && html`
-        <ul aria-label="등록된 Keeper 권한">
-          ${folder.grants.map(grant => html`
-            <${GrantRow} key=${grant.keeperName} grant=${grant} verified=${folder.directoryVerified} controls=${controls} />
+      `}
+      ${(!fixed || !grants.length) && html`<div className="storage-row storage-members">
+        ${!fixed ? html`<strong>${grants.length ? `Lane Add-on ${grants.length}개` : '할당된 Lane Add-on 없음'}</strong>`
+          : !grants.length && html`<span>연결 안 됨</span>`}
+        ${controls.allowed && folder.directoryVerified && !controls.target && eligible && (!fixed || !grants.length) && html`
+          <button type="button" className="btn-ghost" disabled=${controls.blocked}
+            aria-label=${fixed ? `${folder.name} 폴더 연결` : undefined}
+            onClick=${() => controls.select({ kind: 'add', subject: 'Add-on' })}>
+            ${fixed ? '폴더 연결' : 'Add-on 할당'}
+          </button>
+        `}
+      </div>`}
+      ${grants.length > 0 && html`
+        <ul aria-label="등록된 Add-on 권한">
+          ${grants.map(grant => html`
+            <${GrantRow} key=${grant.installationId} grant=${grant} verified=${folder.directoryVerified} controls=${controls} />
           `)}
         </ul>
       `}
       ${controls.target && html`
         <${StorageGrantEditor} folder=${folder} target=${controls.target}
+          addons=${controls.addons} fixed=${controls.fixed}
           busy=${controls.busy} blocked=${controls.blocked}
           onCancel=${() => controls.select(null)} onSave=${controls.save} />
       `}
@@ -112,10 +144,17 @@ function FolderCard({ folder, controls }: { readonly folder: SharedFolder; reado
   `
 }
 
-export function SharedStoragePanel({ keeper }: { readonly keeper?: string }) {
-  const inventory = useSharedStorage()
+export function SharedStoragePanel({ keeper, addon, workerState }: {
+  readonly keeper?: string
+  readonly addon?: StorageAddon
+  readonly workerState?: string
+}) {
+  const inventory = useSharedStorage(workerState)
   const notice = storageNotice(inventory)
-  const observed = inventory.kind === 'value' ? inventory.data : null
+  const observed = inventory.kind === 'value' ? inventory.data.sharedStorage : null
+  const running = inventory.kind === 'value' ? inventory.data.sharedStorageAddons : []
+  const addons = addon ? running.filter(a => a.installationId === addon.installationId
+    && a.workerRevision === addon.workerRevision) : running
   const folders = keeper && observed
     ? observed.filter(folder => folder.grants.some(g => g.keeperName === keeper))
     : observed
@@ -131,9 +170,10 @@ export function SharedStoragePanel({ keeper }: { readonly keeper?: string }) {
     const { target } = selection
     if (target.kind === 'revoke') return target
     if (!folder.directoryVerified) return null
-    if (target.kind === 'add') return target
+    if (target.kind === 'add') return addon && !addons.length ? null : target
+    if ('installationId' in target.grant) return addonWarning(target.grant, addons) ? null : target
     // A Keeper can be replaced without a write to the registration.
-    const grant = folder.grants.find(g => g.keeperName === target.grant.keeperName)
+    const grant = folder.grants.find(g => g.keeperName === grantName(target.grant))
     return grant?.identity === 'CURRENT' ? { kind: 'modify', grant } : null
   }
   const save = async (edit: GrantEdit) => {
@@ -150,6 +190,8 @@ export function SharedStoragePanel({ keeper }: { readonly keeper?: string }) {
     }
   }
   const controlsFor = (folder: SharedFolder): Controls => ({
+    addons,
+    fixed: addon,
     allowed,
     blocked,
     busy: saving,
@@ -163,7 +205,7 @@ export function SharedStoragePanel({ keeper }: { readonly keeper?: string }) {
   return html`
     <section className="set-card-b set-inspector storage-panel" aria-label="공유 폴더와 권한">
       <div className="storage-row">
-        <h2>등록된 폴더${folders && html`<span className="tnum">${folders.length}</span>`}</h2>
+        <h2>${addon ? '공유 폴더' : '등록된 폴더'}${folders && html`<span className="tnum">${folders.length}</span>`}</h2>
         <${RefreshButton}
           reading=${inventory.kind === 'loading'}
           onRefresh=${() => {
@@ -175,6 +217,15 @@ export function SharedStoragePanel({ keeper }: { readonly keeper?: string }) {
           }}
         />
       </div>
+      ${addon && html`
+        <div className="storage-row">
+          <span>${addon.installationId}의 폴더 연결과 권한</span>
+          <a href=${`#${sharedStoragePath()}`}>Storage에서 관리</a>
+        </div>
+        ${observed && !addons.length && html`
+          <p className="storage-warning">현재 설정으로 실행 중인 워커가 없습니다. 설치를 확인한 뒤 새로고침하세요.</p>
+        `}
+      `}
       ${keeper && html`
         <div className="storage-row">
           <span>${keeper} 이름으로 등록된 폴더</span>
@@ -199,7 +250,7 @@ export function SharedStoragePanel({ keeper }: { readonly keeper?: string }) {
         <${FolderCard} key=${folder.name} folder=${folder} controls=${controlsFor(folder)} />
       `)}
       <p className="storage-note">경로 상태는 서버의 로컬 폴더를 기준으로 합니다. 클라우드 동기화 상태는 각 앱에서 확인하세요.</p>
-      <${RegistrationGuide} expanded=${observed?.length === 0} />
+      ${!addon && html`<${RegistrationGuide} expanded=${observed?.length === 0} />`}
     </section>
   `
 }

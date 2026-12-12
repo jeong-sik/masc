@@ -74,6 +74,17 @@ const laneOutput = (installationId: string, outputId: string) =>
   ({ source_id: `${installationId}-${outputId}`, kind: 'lane_output', installation_id: installationId, output_id: outputId, selection: 'latest_completed' })
 
 describe('rackOf', () => {
+  it('offers a folder connection only for an opted-in declaration with a current revision', () => {
+    const rack = rackOf(payload([
+      declaration('studio', { package: { shared_storage: true } }),
+      declaration('old', { package: { shared_storage: true }, desired_revision: null }),
+      declaration('string', { package: { shared_storage: 'true' } }),
+      declaration('ordinary'),
+    ], []), [])
+    expect(find(rack, 'studio').storageRevision).toBe('rev-studio')
+    for (const id of ['old', 'string', 'ordinary']) expect(find(rack, id).storageRevision).toBeUndefined()
+  })
+
   it('joins a live worker to its declaration by instance id when the package id differs', () => {
     const rack = rackOf(payload(
       [declaration('candle-appraiser-apple', { instance_id: 'i-candle' })],

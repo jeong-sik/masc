@@ -875,10 +875,12 @@ Definition resume_after d action :=
 Definition retained action (m : store) :=
   match action with Skip_size => empty | _ => m end.
 
+(** Projection of the last completed request onto possible bottom
+    verdicts. An immediate retry records a lane result in the writer
+    but that result can never justify E4 or a size stop. *)
 Definition remember s a v action :=
   match action with
-  | Ask_again => last s
-  | Skip_size => None
+  | Ask_again | Skip_size => None
   | _ => Some (Build_note (declared s) v (asked a) (kind a) (report (cache s) a) action)
   end.
 
@@ -952,7 +954,7 @@ Qed.
 Theorem no_stale_use s a origin v :
   v <> snapshot s ->
   verdict s a origin v = Ask_again /\
-  last (commit s a origin v) = last s /\
+  last (commit s a origin v) = None /\
   cache (commit s a origin v) = after (cache s) a.
 Proof.
   intro N. assert (E : same_basis v (snapshot s) = false).
@@ -1061,7 +1063,7 @@ Theorem accurate_result s a d v :
 Proof.
   intro H. cbn [commit last]. unfold verdict, resolve, decision.
   destruct (same_basis v (snapshot s)), (replaced s a d);
-    try exact H.
+    try exact I.
   cbn [choose negb orb].
   destruct (judge _ _ _ _ _) eqn:J; try destruct (kind a);
     cbn [accurate remember took judged evidence]; intuition congruence.
@@ -1189,7 +1191,7 @@ End Walks.
     1, 2 and 3 count, type, refuse bare and remain silent respectively.
     The fifth slot is declared but not admitted. *)
 Module Controls.
-Inductive lane := A | B | Pair | WithBare | Only | WithMissing.
+Inductive lane := A | B | Pair | WithBare | Only | WithMissing | Disjoint.
 Definition slots d :=
   match d with
   | A => [0;1;2]
@@ -1197,12 +1199,13 @@ Definition slots d :=
   | Pair => [0;1]
   | WithBare => [0;2]
   | Only => [0]
+  | Disjoint => [3]
   end.
 Definition absent d := match d with WithMissing => true | _ => false end.
 Definition lane_eq x y :=
   match x,y with
   | A,A | B,B | Pair,Pair | WithBare,WithBare | Only,Only
-  | WithMissing,WithMissing => true
+  | WithMissing,WithMissing | Disjoint,Disjoint => true
   | _,_ => false
   end.
 Inductive size := Input | Output | Window.
@@ -1324,12 +1327,20 @@ Definition renewed := run stale (initial A) A 1.
 Definition retry := issue renewed With_memory Pair 2.
 Definition stuck := run retry later Pair 2.
 
+(** Mutate just the freshness check. The in-flight question and the
+    recorded result both keep basis 1 while the store has moved to 2. *)
+Definition ignores_basis :=
+  commit Nat.eqb Nat.eqb excess seen (@Measured size) Quiet
+    (fun _ _ => true) lane_eq slots absent stale (initial A) A 1.
+
 Theorem stale_basis_control :
   executes renewed /\ position renewed = Starting With_memory Pair /\
   last renewed = None /\ keys_to_call (cache renewed) (initial A) = [2] /\
-  position (run stale (initial A) A 2) = Starting Alone Pair.
+  position ignores_basis = Starting Alone Pair /\
+  exists r, last ignores_basis = Some r /\ against r = 1 /\
+            took r = Start_alone /\ snapshot ignores_basis <> against r.
 Proof.
-  split; [|repeat split].
+  split; [|repeat split; eexists; repeat split; discriminate].
   apply observed_initial; [apply moving; [apply pair_open|exact I]|reflexivity].
 Qed.
 
@@ -1484,4 +1495,22 @@ Theorem unanswered_without_visit :
   keys_to_call (cache waiting) (initial Pair) = [1].
 Proof. repeat split. Qed.
 
+(** The previous verdict is about A. A disjoint walk completes after
+    A returns. The old refusal is visible until the completion: the
+    walk is silent on A and the retry replaces the previous result. *)
+Definition other := set_lane bare Disjoint.
+Definition returned := set_lane (issue other With_memory Disjoint 1) A.
+Definition retry_original := run returned (initial Disjoint) Disjoint 1.
+
+Theorem unrelated_completion_ends_e4 :
+  executes retry_original /\ signal other = false /\
+  signal returned = true /\ signal retry_original = false /\
+  last retry_original = None /\ position retry_original = Starting With_memory A.
+Proof.
+  assert (O : executes other) by (apply removing; [apply reached_bare|exact I|discriminate]).
+  assert (R : executes returned).
+  { apply removing; try (exact I); try discriminate.
+    eapply Next; [exact O|]. apply Construct. reflexivity. }
+  split; [now apply observed_initial|repeat split].
+Qed.
 End Controls.

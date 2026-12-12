@@ -95,3 +95,4 @@ Print Assumptions Controls.fold_over_result_control.
 Print Assumptions Controls.unadmitted_control.
 Print Assumptions Controls.transient_silence_control.
 Print Assumptions Controls.unanswered_without_visit.
+Print Assumptions Controls.unrelated_completion_ends_e4.

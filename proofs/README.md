@@ -41,7 +41,7 @@ OCaml via `ExtrOcamlBasic`.
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 24 |
 | `patchbay_wake` | `proofs/patchbay_wake/PatchbayWakeLaws.v` | `lib/patchbay/patchbay_wake_laws.{ml,mli}` | `lib/patchbay/patchbay_engine.ml` (`check_sample_hold` calls `decide` with the actual recipient and persisted announcement state) | 21 |
 | `patchbay_heard_at` | `proofs/patchbay_heard_at/PatchbayHeardAtLaws.v` | `lib/patchbay_heard_at_laws/patchbay_heard_at_laws.{ml,mli}` | `lib/patchbay/patchbay_signal.ml` | 8 |
-| `librarian_bottom` | `proofs/librarian_bottom/LibrarianBottomLaws.v` | `lib/librarian/librarian_bottom_laws.{ml,mli}` | `lib/librarian/librarian_bottom.ml` | 95 |
+| `librarian_bottom` | `proofs/librarian_bottom/LibrarianBottomLaws.v` | `lib/librarian/librarian_bottom_laws.{ml,mli}` | `lib/librarian/librarian_bottom.ml` | 96 |
 | `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 21 |
 | `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml` | 19 |
 | `patchbay_join` | `proofs/patchbay_join/PatchbayJoinLaws.v` | `lib/patchbay_join_laws/patchbay_join_laws.{ml,mli}` | `lib/patchbay/patchbay_engine.ml` | 11 |
@@ -149,6 +149,11 @@ declaration changes during an ask. `e4_exact` compares the recorded
 decision with an independent fold over the declaration held now.
 `Controls` exercises the two earlier workloads, the erroneous decisions
 and the five reachability checks in the thirteen LibrarianBottom cases.
+
+If the declaration changes from A to B and back to A during the next
+request, E4 can return while the request is still running. A completed
+request with no slots in common with A replaces that earlier refusal.
+The writer reports silence and immediately retries on A.
 
 The projection follows one unread item through successful commits. It
 assumes equality on stable question ids, snapshot digests and resolved

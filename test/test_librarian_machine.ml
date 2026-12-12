@@ -1506,6 +1506,31 @@ let test_e4_reads_the_judged_lane () =
     (alarms_of back)
 ;;
 
+let test_e4_ends_on_an_unrelated_completion () =
+  let place, value = asking_place () in
+  let shown = question place value in
+  let change value at slot =
+    Machine.decide place value ~at (Declaration_changed (Some (declared [ slot ])))
+  in
+  let bare =
+    Machine.decide place value ~at:301.0
+      (ended value 1 (No_answer { question = shown; slots = [ fast, Refused Unsized ] }))
+  in
+  let other = change bare 302.0 wide in
+  check (list string) "the original verdict is inactive" [ "W1" ] (alarms_of other);
+  let back = change other 303.0 fast in
+  check (list string) "no completion yet" [ "E4"; "W1" ] (alarms_of back);
+  let retried =
+    Machine.decide place back ~at:304.0
+      (ended back 2 (No_answer { question = shown; slots = [ wide, Refused (Sized Input_too_large) ] }))
+  in
+  check string "reissue the original question" "asking #3, holding: " (state_text retried);
+  check int "retain the observed size for the other slot" 1 (facts_held retried With_memory);
+  check string "the current slot was silent" "lane, one item, a slot silent"
+    (last_read_text retried);
+  check (list string) "the completion replaces the previous refusal" [ "W1" ] (alarms_of retried)
+;;
+
 let test_spurious_alone_cannot_skip () =
   let place, value = asking_place () in
   let original = question place value in
@@ -2216,6 +2241,7 @@ let () =
             test_an_item_every_slot_sized_is_not_the_refusal_e4_reads
         ; test_case "only issued slots can speak" `Quick test_only_issued_slots_can_speak
         ; test_case "E4 on the lane judged at completion" `Quick test_e4_reads_the_judged_lane
+        ; test_case "E4 ends on an unrelated completion" `Quick test_e4_ends_on_an_unrelated_completion
         ; test_case "a spurious item-alone result cannot skip" `Quick test_spurious_alone_cannot_skip
         ; test_case "one-item and sparse ranges" `Quick test_no_answer_shape
         ; test_case "E4 stands while the pulse asks the item again" `Quick

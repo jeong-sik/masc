@@ -176,7 +176,8 @@ mutation RepairPatch($id: String!, $toml: String!) {
 |---|---|
 | `domain:artifacts` 또는 `out.artifact_published` | 원고나 믹스를 **검증에 제출할 때** 알리려면 `group:writers-desk.out.task_submitted`처럼 실제 제출 그룹을 연결합니다. 작업 **완료**를 기다리면 `domain:tasks.out.task_done`을 씁니다. 두 잭 모두 산출물 게시 자체를 알리지는 않습니다. `when = "has_ref:artifact"`도 작업 참조를 받는 `when = "has_ref:task"`로 바꿉니다. |
 | `connector:*` | 외부 서비스가 서명한 웹훅을 보낸다면 [웹훅 Add-on](lane-webhooks.md)을 설치하고 해당 설치의 출력 잭을 씁니다. 가이드의 예시는 `addon:webhook-demo/webhook.out.received`입니다. 이 출력의 참조 필터는 `has_ref:addon_output`입니다. |
-| 서버가 거절한 `schedule:*` 또는 `domain:candle` | 일정 도래와 Candle 지급을 작업 완료로 바꾸면 다른 사건에 반응합니다. 해당 사건을 직접 제공하는 출력이 있는지 먼저 확인하고, 없으면 그 케이블은 연결하지 마세요. |
+| 서버가 거절한 `schedule:*` | 회차가 돌아올 때 알리려면 `delivery = "patchbay"`인 일정의 `schedule:<id>.out.tick`을 그 일정에 지정된 Keeper의 받은함에 연결합니다. 참조 필터는 `has_ref:schedule_occurrence`입니다. 회차의 실행 실패를 기다리던 케이블에 이 잭을 연결하면 실패 전에 발화합니다. |
+| `domain:candle` | 작업 완료와 지급은 별개입니다. 지급 사건을 직접 제공하는 출력이 없으면 그 케이블은 연결하지 마세요. |
 
 목표 완료를 기다리는 케이블은 `goal:<id>.out.completed`에 연결합니다. [Goal 원장 생산자(#58184)](https://github.com/jeong-sik/masc/pull/58184)가 완료 행을 읽을 때 이 잭이 울립니다.
 

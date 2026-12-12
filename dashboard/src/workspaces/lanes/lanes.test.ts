@@ -373,6 +373,11 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
   it('keeps waiting diagnostics visible without counting them as work on the list or rack', () => {
     const failure = { source: 'read_error', what: '작업 목록 읽기 실패', next_action: 'retry' }
     const message = { source: 'event_queue_pending', what: '메시지', next_action: 'run_turn' }
+    const limited = { source: 'runtime_quota_spent', what: '모든 후보 한도 소진', next_action: 'assign_a_route_with_open_quota' }
+    const routeLimit = decodeWaitingSummary({
+      state: 'waiting', waiting_count: 3, state_holding_count: 3,
+      sources: { event_queue_pending: 2, runtime_quota_spent: 1 }, waiting_heads: [message, limited],
+    })!
     const mixed = decodeWaitingSummary({
       state: 'waiting', waiting_count: 9, state_holding_count: 5,
       sources: { read_error: 2, observation_unavailable: 1, schedule_waiting: 5, event_queue_pending: 1 },
@@ -387,6 +392,7 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
     const list = buildLanesList({
       keepers: [
         makeKeeper('mixed', { waiting_summary: mixed }),
+        makeKeeper('limited', { waiting_summary: routeLimit }),
         makeKeeper('missing-head', { waiting_summary: { ...mixed, heads: mixed.heads.slice(0, 1) } }),
         makeKeeper('manual', { waiting_summary: {
           ...mixed, heads: [...mixed.heads, { ...message, next_action: 'operator_start_keeper', what: '수동 시작 필요', due_at: null }],
@@ -402,6 +408,9 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
     const card = (name: string) => list.keepers.find(k => k.name === name)!
     expect(card('mixed').statusLabel).toContain('조회 오류 2')
     expect(card('mixed').whatText).toBe(failure.what)
+    expect(card('limited').statusLabel).toContain('경로 제한 1건')
+    expect(card('limited').whatText).toBe(limited.what)
+    expect(card('limited').noteText).toBe('대기 2건')
     expect(card('missing-head').whatText).not.toContain(message.what)
     expect(card('manual').statusKind).toBe('needs_start')
     expect(card('manual').whatText).toBe('수동 시작 필요')

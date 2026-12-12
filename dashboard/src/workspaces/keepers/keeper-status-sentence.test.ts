@@ -20,6 +20,17 @@ const read = (
 ) => keeperStatusSentence({ keeper: { ...running, ...keeper }, turnStatus: 'value', restartButton: 'none', ...rest })
 
 describe('the Keeper status sentence', () => {
+  it('reports a current route limit without treating an earlier failure as one or hiding active work', () => {
+    const waiting_summary = {
+      state: 'waiting' as const, count: 1, heads: [], due_at: null, primary_reason: null,
+      diagnostics: { read_error: 0, observation_unavailable: 0, runtime_quota_spent: 1 },
+    }
+    expect(read({ waiting_summary }).tone).toBe('warn')
+    expect(read({ waiting_summary }, { turnStatus: 'failed' }).tone).toBe('unknown')
+    expect(read({ waiting_summary, active_turn: { lane: 'autonomous', started_at_unix: 300 } }).tone).toBe('ok')
+    expect(read({ operator_disposition: 'retry_later', operator_disposition_reason: 'provider_runtime_error' }).tone).toBe('ok')
+  })
+
   it('asks a person for a step only when the Keeper needs one, and names the step the reading points to', () => {
     expect(read({})).toEqual({ tone: 'ok', says: '켜져 있고 다음 일을 기다려요.', next: null })
     // The server words for a turn that retries by itself ask nothing of a person.

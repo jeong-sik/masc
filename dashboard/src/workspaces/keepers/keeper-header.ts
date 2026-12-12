@@ -527,7 +527,14 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                         title=${head.next_action ? `서버 다음 단계: ${head.next_action}` : undefined}
                       >
                         <span>${head.what}</span>
-                        ${head.due_at && html`<span>예정 ${formatDueAt(head.due_at)}</span>`}
+                        ${head.source === 'runtime_quota_spent'
+                          ? html`
+                              <span>${head.due_at ? `가장 빠른 한도 초기화 예정 ${formatDueAt(head.due_at)}` : '초기화 시각 미확인'}</span>
+                              ${canAdminLifecycle && head.next_action === 'assign_a_route_with_open_quota' && html`
+                                <span>한도가 남은 다른 경로가 있다면 Config에서 변경할 수 있습니다.</span>
+                              `}
+                            `
+                          : head.due_at && html`<span>예정 ${formatDueAt(head.due_at)}</span>`}
                       </div>
                     `)}
                     ${waitingSummary.heads.length === 0 && waitingSummary.primary_reason && html`

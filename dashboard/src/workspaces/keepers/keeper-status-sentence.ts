@@ -40,6 +40,7 @@ export interface KeeperStatusReading {
     | 'operator_disposition'
     | 'operator_disposition_reason'
     | 'active_turn'
+    | 'waiting_summary'
   >
   /** How the running-turn read went. `undefined` when the caller gave no
    *  separate read, so `active_turn` is the whole reading. */
@@ -190,10 +191,15 @@ function ready(reading: KeeperStatusReading, health: 'healthy' | 'idle'): Keeper
     case 'unreported':
       return sentence('unknown', '켜져 있지만 지금 일하는지는 읽지 못했어요.')
     case 'value':
-    case undefined:
+    case undefined: {
+      const waiting = reading.keeper.waiting_summary
+      if (waiting && 'diagnostics' in waiting && (waiting.diagnostics?.runtime_quota_spent ?? 0) > 0) {
+        return sentence('warn', '켜져 있지만 배정된 경로의 모델을 지금 사용할 수 없어요.')
+      }
       return health === 'idle'
         ? sentence('ok', '켜져 있고, 아직 한 번도 일하지 않았어요.')
         : sentence('ok', '켜져 있고 다음 일을 기다려요.')
+    }
   }
 }
 

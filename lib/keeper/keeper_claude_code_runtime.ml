@@ -1199,10 +1199,50 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
         ~system_prompt
         ~tools
         ~initial_messages
-        ~model_input_projection:(model_input_projection_for
-          ~minimal_anchor_only
-          ~history_prefix:(Option.to_list historical_task_message) session_mode)
+        ~model_input_projection:None
         ~hooks:(Some hooks)
+    in
+    (* A signed-out home cannot take this input. Check it after the host
+       has validated the hook result, before projecting history or loading
+       retained results. Only the current attempt owns this admission. *)
+    let process_config : Runtime_claude_code.config =
+      { cli_path = config.cli_path
+      ; cwd = base_path
+      ; model = config.model
+      ; native = native_posture
+      ; system_prompt = None
+      ; admission_timeout_s = config.timeout_s
+        (* A keeper turn is a conversation, not a schema contract: nothing
+           downstream parses its text against a domain schema. *)
+      ; output_schema = None
+      ; autocompact_window
+      ; git_author_environment
+      }
+    in
+    let process_mgr = (Posix_spawn_process_mgr.foreground_mgr ~clock
+      ~grace_seconds:Process_eio.child_exit_grace_seconds) in
+    let process_cwd = Eio.Path.(Eio.Stdenv.fs env / base_path) in
+    let* admitted_subscription =
+      match
+        Runtime_claude_code.probe_subscription
+          ~mgr:process_mgr
+          ~clock
+          ~cwd:process_cwd
+          ~account
+          process_config
+      with
+      | Ok subscription -> Ok subscription
+      | Error error -> Error (admission_probe_error_to_core_error ~account error)
+    in
+    let* prepared =
+      Host.project_turn_history
+        ~runtime_label
+        ~model_input_projection:
+          (model_input_projection_for
+             ~minimal_anchor_only
+             ~history_prefix:(Option.to_list historical_task_message)
+             session_mode)
+        prepared
     in
     let* () = Keeper_official_task_reference.require_preserved
       ~reference:historical_task_message prepared.messages
@@ -1323,20 +1363,7 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
          |> String.concat "\n\n"
          |> String.trim)
     in
-    let client_config : Runtime_claude_code.config =
-      { cli_path = config.cli_path
-      ; cwd = base_path
-      ; model = config.model
-      ; native = native_posture
-      ; system_prompt
-      ; admission_timeout_s = config.timeout_s
-        (* A keeper turn is a conversation, not a schema contract: nothing
-           downstream parses its text against a domain schema. *)
-      ; output_schema = None
-      ; autocompact_window
-      ; git_author_environment
-      }
-    in
+    let client_config = { process_config with system_prompt } in
     let terminal_error = ref None in
     let* (host_dynamic_tools, _) =
       Host.dynamic_tools
@@ -1380,21 +1407,6 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
       with
       | Ok () -> Ok ()
       | Error error -> Error (claude_error_to_core_error ~account error)
-    in
-    let process_mgr = (Posix_spawn_process_mgr.foreground_mgr ~clock
-      ~grace_seconds:Process_eio.child_exit_grace_seconds) in
-    let process_cwd = Eio.Path.(Eio.Stdenv.fs env / base_path) in
-    let* admitted_subscription =
-      match
-        Runtime_claude_code.probe_subscription
-          ~mgr:process_mgr
-          ~clock
-          ~cwd:process_cwd
-          ~account
-          client_config
-      with
-      | Ok subscription -> Ok subscription
-      | Error error -> Error (admission_probe_error_to_core_error ~account error)
     in
     (* Claude Code owns the native vocabulary. The prepared intent reaches
        that admission directly, independent of a bare HTTP catalog row.

@@ -226,10 +226,12 @@ val run :
     request starts, as the Agent Core lane does for its own request
     ({!Keeper_request_start.record}).
 
-    [on_transmitted_model_input] fires once per attempt, after the capacity
-    window has cut the history and before the prompt is built. Required rather
-    than optional: a lane that reports nothing is what wrote every turn's
-    input attribution on this lane as zero (masc#32995).
+    The CLI checks its login after the host validates the hook result.
+    A failed check skips history projection, retained-result loading and
+    session claim. Each new attempt checks the login again.
+
+    [on_transmitted_model_input] fires from [on_prompt_sent] once the
+    client input has been written. A failed login reports no transmission.
 
     It reports [Whole_input_transmitted] only on a [Start], the one branch
     whose prompt carries the history. A [Resume] reports

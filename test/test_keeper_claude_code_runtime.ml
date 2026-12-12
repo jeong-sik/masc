@@ -3798,6 +3798,7 @@ let run_direct_attempt
       ?argument_source ?librarian_front
       ?(initial_messages = [])
       ?(turn_start = Keeper_carried_front.Turn_boundary { end_atom = 0 })
+      ?model_input_projection
       ?(on_transmitted_model_input = fun _ -> ())
       ?(system_prompt = "pre-dispatch fixture system prompt")
       ~base_path
@@ -3863,7 +3864,7 @@ let run_direct_attempt
                     ~system_prompt
                     ~tools
                     ~initial_messages
-                    ~model_input_projection:None
+                    ~model_input_projection
                     ~on_transmitted_model_input
                     ~hooks
                     ~context_injector:None
@@ -5711,9 +5712,11 @@ let test_signed_out_attempt_does_not_claim_the_next_turn () =
   Fun.protect
     ~finally:(fun () -> cleanup_tree base_path)
     (fun () ->
-       let sent = ref 0 in
+       let projected = ref 0 and sent = ref 0 in
        let turn cli_path =
          run_direct_attempt ~base_path ~cli_path ~goal:"AUTH_RECOVERY" ~tools:[]
+           ~initial_messages:[Agent_core.Types.user_msg "Previous request"]
+           ~model_input_projection:(fun messages -> incr projected; Ok messages)
            ~on_transmitted_model_input:(fun _ -> incr sent) ()
        in
        with_fixture ~auth_first_body:{|{"loggedIn":false}|}
@@ -5735,6 +5738,7 @@ let test_signed_out_attempt_does_not_claim_the_next_turn () =
               ~expected_error:(function
                 | Agent_core.Error.Provider (Llm_provider.Error.AuthError _) -> ()
                 | error -> fail (Agent_core.Error.to_string error));
+            check int "signed-out history was not projected" 0 !projected;
             check int "no input was sent" 0 !sent;
             let module Store = Keeper_official_client_session_store in
             (match Store.load ~base_path ~keeper_name:"claude-pre-dispatch" with
@@ -5745,9 +5749,31 @@ let test_signed_out_attempt_does_not_claim_the_next_turn () =
             (match admitted.result with
              | Error error -> fail (Agent_core.Error.to_string error)
              | Ok _ -> ());
+            check int "the admitted attempt projected history once" 1 !projected;
             check int "the next attempt sent one input" 1 !sent;
             check bool "the admitted turn settled" true
               (Option.is_some admitted.settled_session)))
+;;
+
+let test_admitted_turn_uses_its_first_login_check () =
+  let base_path = temp_workspace () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_tree base_path)
+    (fun () ->
+       (* Only the first probe admits this turn. Probing again in [run_turn]
+          would discard an admitted, fully projected input. *)
+       with_fixture ~auth_first_body:auth_subscription
+         ~auth_body:{|{"loggedIn":false}|} ~auth_exit:1
+         [ Emit (assistant ~turn_id:"one-probe" "ANSWER")
+         ; Emit (result ~turn_id:"one-probe" "ANSWER") ]
+         (fun cli_path ->
+            let attempt =
+              run_direct_attempt ~base_path ~cli_path ~goal:"ONE_CHECK" ~tools:[] ()
+            in
+            match attempt.result with
+            | Error error -> fail (Agent_core.Error.to_string error)
+            | Ok _ -> check bool "admitted input settled" true
+                        (Option.is_some attempt.settled_session)))
 ;;
 
 let test_subscription_spawn_failure_is_pre_dispatch () =
@@ -8184,6 +8210,10 @@ let () =
             "a signed-out attempt leaves the next turn free to sign in"
             `Quick
             test_signed_out_attempt_does_not_claim_the_next_turn
+        ; test_case
+            "the admitted turn uses its first login check"
+            `Quick
+            test_admitted_turn_uses_its_first_login_check
         ; test_case
             "subscription spawn failure is pre-dispatch"
             `Quick

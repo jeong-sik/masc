@@ -1,5 +1,6 @@
 import type { KeeperGroupObservation } from '../../lib/keeper-group'
 import type { DiscordReplyOrigin } from './discord-reply'
+import type { ToolImagePage } from './tool-result-images'
 /**
  * Keepers Workspace wire types (#36).
  */
@@ -302,6 +303,7 @@ export type KeeperToolResultResponse =
       readonly executionId: string
       readonly sourceId?: string
       readonly bodySha256?: string
+      readonly imagePage?: ToolImagePage
       readonly offset: number
       readonly nextOffset: number
       readonly encoding: string

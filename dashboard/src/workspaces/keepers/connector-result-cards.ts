@@ -7,6 +7,8 @@ import {
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
 import type { AttachmentRef } from '../../api/attachments'
 import { ConnectorGallery } from './connector-gallery'
+import { ToolResultGallery } from './tool-result-gallery'
+import type { ToolImagePage } from './tool-result-images'
 import { YoutubeEmbedCard } from '../../components/attachments/attachment-cards'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { html } from '../../lib/html'
@@ -165,14 +167,26 @@ function ConnectorResultCards({ result, showLabel = true, attachments }: {
   `
 }
 
-export function ConnectorOutput({ result, inChat = false, attachments, children }: {
-  readonly result: ConnectorResult
+export function ConnectorOutput({ result, inChat = false, attachments, gallery, template, children }: {
+  readonly result: ConnectorResult | null
+  readonly gallery?: ToolImagePage
+  readonly template?: Pick<ConnectorResult, 'service' | 'operation'>
   readonly inChat?: boolean
   readonly attachments?: readonly AttachmentRef[]
   readonly children: ReactNode
 }) {
   return html`
-    <${ConnectorResultCards} result=${result} showLabel=${!inChat} attachments=${attachments} />
+    ${result && !(gallery && result.kind === 'images') && html`
+      <${ConnectorResultCards} result=${result} showLabel=${!inChat} attachments=${attachments} />
+    `}
+    ${gallery && html`
+      <${ToolResultGallery} gallery=${gallery} label=${
+        !inChat && template && (!result || result.kind === 'images')
+          ? html`<${ConnectorLabel} service=${template.service}
+              operation=${`${template.operation} · ${gallery.images.length}장`} />`
+          : undefined
+      } />
+    `}
     <details className="connector-original">
       <summary>${inChat ? '입력과 결과 원문' : '결과 원문'}</summary>
       ${children}

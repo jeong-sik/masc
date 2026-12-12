@@ -10,11 +10,12 @@ import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
-import { authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import { prettyFormatPayload, toolResultMarkdownPreview } from './chat-blocks'
 import { ConnectorOutput } from './connector-result-cards'
-import { connectorResult } from './connector-results'
+import { imagesForExecution } from './tool-result-images'
+import { connectorResult, connectorTemplate } from './connector-results'
 import { fetchKeeperToolResultApi, recordedToolOutcomeTone } from './keepers-api'
 import {
   TOOL_RESULT_MAX_PAGES_PER_BURST,
@@ -223,6 +224,9 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
     && completeOutput && (!executionId || hydratedLoaded)
   const cards = useMemo(() => allowCards ? connectorResult(entry.tool, effectiveOutput) : null,
     [allowCards, entry.tool, effectiveOutput])
+  const gallery = allowCards && canAccessAdmin(session) && !resultState?.isError
+    ? imagesForExecution(resultState?.gallery, keeperName, executionId, sessionEpoch.value)
+    : undefined
   const markdown = completeOutput ? toolResultMarkdownPreview(effectiveOutput) : null
   const rawOutput = html`
     <${StructuredPayloadView}
@@ -384,7 +388,9 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
           </div>
         `}
 
-        ${cards ? html`<${ConnectorOutput} result=${cards}>${rawOutput}<//>` : effectiveOutput
+        ${cards || gallery ? html`
+          <${ConnectorOutput} result=${cards} gallery=${gallery} template=${connectorTemplate(entry.tool)}>${rawOutput}<//>
+        ` : effectiveOutput
           ? markdown === null ? rawOutput : html`
               <${MarkdownContent} text=${markdown} />
               <details open=${outputExpanded || undefined}>

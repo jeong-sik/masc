@@ -103,6 +103,7 @@ import {
   type AttachmentRef,
 } from '../../api/attachments'
 import { isWorkspaceMediaPath, isWorkspaceRasterMime } from '../../lib/keeper-media'
+import { decodeToolImagePage } from './tool-result-images'
 import { decodeKeeperChatDeliveryProvenance } from '../../keeper-delivery-provenance'
 import {
   dedupeHistoryToolRows,
@@ -1529,6 +1530,7 @@ export function fetchKeeperToolResultApi(
   signal?: AbortSignal,
   opts?: FetchKeeperToolResultOptions,
 ): Promise<Result<KeeperToolResultResponse, ApiError>> {
+  const epoch = currentSessionEpoch()
   const params = new URLSearchParams({
     execution_id: executionId,
     max_bytes: String(maxBytes),
@@ -1583,6 +1585,7 @@ export function fetchKeeperToolResultApi(
             executionId: execId,
             sourceId,
             bodySha256,
+            imagePage: decodeToolImagePage(body, keeper, executionId, epoch, opts?.offset ?? 0),
             offset,
             nextOffset,
             encoding,

@@ -9,7 +9,7 @@ import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import { connectorResult } from './connector-results'
 import type { KeeperToolCallEntry } from './types'
 
-const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII='
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 const block = { type: 'image', mimeType: 'image/png', data: png }
 function attachment(char: string, filename: string) {
   const id = 'att_' + char.repeat(64)

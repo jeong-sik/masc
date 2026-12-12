@@ -420,6 +420,152 @@ describe('Multi-Page /tool-result Continuation, Pretty-Printing & 409 Recovery',
   })
 })
 
+describe('Private native images in the original tool result', () => {
+  const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const image = { sha256: '431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460', bytes: 68, mime_type: 'image/png' }
+  const executionId = 'native-frame'
+  const content = '[MCP image: image/png, 68 bytes]'
+  const tool = 'example_capture'
+  const keeper = 'code-reviewer-sister'
+  const page = {
+    keeper, execution_id: executionId, state: 'page', source_id: 'a'.repeat(64),
+    recorded_bytes: content.length, is_error: false, body_sha256: 'b'.repeat(64), mcp_images: [image],
+    page: { ok: true, sha256: 'b'.repeat(64), offset: 0, next_offset: content.length, encoding: 'utf-8',
+      total_bytes: content.length, eof: true, content },
+  }
+  const fetchImage = () => new Response(Uint8Array.from(atob(base64), c => c.charCodeAt(0)))
+  function server(response: unknown, bytes: (signal?: AbortSignal | null) => Response | Promise<Response> = fetchImage) {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) return jsonResponse({
+        messages: [{ id: 'frame', role: 'assistant', ts: 1, content: 'Captured', blocks: [
+          { t: 'trace', trace: [{ kind: 'tool', name: tool, execution_id: executionId, status: 'ok', result: content }] },
+        ] }],
+        has_more: false, next_cursor: null,
+      })
+      if (url.includes('/chat/operations')) return jsonResponse({ operations: [] })
+      if (url.includes('/tool-result')) {
+        calls.push('original')
+        return jsonResponse(response)
+      }
+      if (url.includes('/artifact-bytes/')) {
+        calls.push(url)
+        expect(init?.credentials).toBe('same-origin')
+        expect(init?.redirect).toBe('error')
+        expect(init?.cache).toBe('no-store')
+        return bytes(init?.signal)
+      }
+      return jsonResponse({})
+    })
+    return calls
+  }
+
+  function inspector() {
+    const entry: KeeperToolCallEntry = {
+      ts: 1, record_kind: 'tool_call', keeper, tool, duration_ms: 12, wire_outcome: 'ok', disposition: 'completed',
+      execution_id: executionId, input: {}, output: content,
+    }
+    return render(html`<${KeeperToolCallInspector} keeperName=${keeper} ownership=${{ kind: 'operator' }} entry=${entry} />`)
+  }
+
+  beforeEach(() => {
+    setupAuth()
+    vi.stubGlobal('IntersectionObserver', undefined)
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, {
+      createObjectURL: vi.fn(() => 'blob:verified-frame'),
+      revokeObjectURL: vi.fn(),
+    }))
+  })
+  afterEach(() => {
+    cleanup()
+    releaseAllViewStreams()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it.each(['admin', 'worker'] as const)('opens a recorded screenshot for an unregistered tool on demand (%s)', async role => {
+    authSession.value = makeSignedInSession({ role })
+    const calls = server(page)
+    const view = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const card = await view.findByTestId('chat-tool-card') as HTMLDetailsElement
+    expect(calls).toEqual([])
+    card.open = true
+    fireEvent(card, new Event('toggle'))
+    if (role === 'worker') {
+      expect(calls).toEqual([])
+      expect(view.queryByRole('group', { name: '도구 이미지' })).toBeNull()
+      return
+    }
+    fireEvent.click(await view.findByRole('button', { name: '이미지 1 크게 보기' }))
+    await view.findByRole('dialog')
+    fireEvent.keyDown(window, { key: 'r' })
+    expect(await view.findByText('90°')).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(calls).toEqual(['original', '/api/v1/artifact-bytes/' + image.sha256])
+    card.open = false
+    fireEvent(card, new Event('toggle'))
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:verified-frame'))
+  })
+
+  it('keeps the raw output readable on failed bytes and releases a successful retry when the session changes', async () => {
+    let fail = true
+    const calls = server(page, () => fail ? new Response('unavailable', { status: 404 }) : fetchImage())
+    const view = inspector()
+    const retry = await view.findByRole('button', { name: '다시 시도' })
+    expect(view.getByTestId('tool-call-inspector-output').textContent).toContain(content)
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
+    fail = false
+    fireEvent.click(retry)
+    expect(await view.findByRole('img', { name: '이미지 1' })).toBeTruthy()
+    expect(calls.filter(path => path === 'original')).toHaveLength(1)
+    sessionEpoch.value += 1
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:verified-frame'))
+    expect(view.queryByRole('img', { name: '이미지 1' })).toBeNull()
+  })
+
+  it('retries only the missing image and keeps available previews open', async () => {
+    const gif = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+    const other = { sha256: '1e85ec81b9800b4c443d39caca0d0926089a3ac201120db1ceb45b93789480b8',
+      bytes: 34, mime_type: 'image/gif' }
+    const next = [fetchImage(), new Response('expired', { status: 404 }),
+      new Response(Uint8Array.from(atob(gif), c => c.charCodeAt(0)))]
+    const calls = server({ ...page, mcp_images: [image, other] }, () => next.shift()!)
+    const view = inspector()
+    const retry = await view.findByRole('button', { name: '다시 시도' })
+    const original = view.getByRole('img', { name: '이미지 1' })
+    fireEvent.click(retry)
+    expect(await view.findByRole('img', { name: '이미지 2' })).toBeTruthy()
+    expect(view.getByRole('img', { name: '이미지 1' })).toBe(original)
+    expect(calls.filter(path => path.endsWith(image.sha256))).toHaveLength(1)
+    expect(calls.filter(path => path.endsWith(other.sha256))).toHaveLength(2)
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+  })
+
+  it('aborts an outstanding image read when the inspector closes', async () => {
+    let request: AbortSignal | null | undefined
+    server(page, signal => {
+      request = signal
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('closed')))
+      })
+    })
+    const view = inspector()
+    await waitFor(() => expect(request?.aborted).toBe(false))
+    view.unmount()
+    expect(request?.aborted).toBe(true)
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
+  })
+
+  it('does not treat matching text or another execution’s metadata as an image', async () => {
+    const calls = server({ ...page, execution_id: 'another' })
+    const view = inspector()
+    await waitFor(() => expect(view.getByTestId('tool-call-inspector-output').textContent).toContain(content))
+    expect(calls).toEqual(['original'])
+    expect(view.queryByRole('group', { name: '도구 이미지' })).toBeNull()
+  })
+})
+
 describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', () => {
   beforeEach(setupAuth)
   afterEach(() => {
@@ -483,7 +629,7 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
   it.each(['admin', 'worker'] as const)('gates a historical screenshot gallery on authorized, complete output (%s)', async role => {
     authSession.value = makeSignedInSession({ role })
     const calls: string[] = []
-    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII='
+    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
     const content = JSON.stringify({ content: ['Page', 'Detail'].map(name =>
       ({ name, type: 'image', mimeType: 'image/png', data })) })
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {

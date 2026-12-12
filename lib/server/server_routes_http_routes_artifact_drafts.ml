@@ -45,15 +45,9 @@ let max_safe_int =
   if Int64.of_int max_int < 9_007_199_254_740_991L then max_int
   else Int64.to_int 9_007_199_254_740_991L
 
-let exact_fields allowed = function
-  | `Assoc fields ->
-    let names = List.map fst fields in
-    if List.length names <> List.length (List.sort_uniq String.compare names) then
-      Error "duplicate JSON fields"
-    else if List.exists (fun n -> not (List.mem n allowed)) names then
-      Error "unknown JSON field"
-    else Ok fields
-  | _ -> Error "expected a JSON object"
+let exact_fields allowed json =
+  Json_decode_fields.Typed.exact_object_fields ~context:"draft request" ~allowed json
+  |> Result.map_error Json_decode_fields.decode_error_to_string
 
 let opt_nonblank key fields =
   match List.assoc_opt key fields with
@@ -275,7 +269,7 @@ let open_draft ?is_keeper ~config ~actor ~body () =
 
 let read ~config ~artifact_id ~generation ~since =
   if not (Published_artifact.valid_id artifact_id) then
-    refusal Server_refusal.Code.(Draft Invalid_draft_read) "invalid artifact id"
+    refusal Server_refusal.Code.(Draft Invalid_draft_read) Published_artifact.invalid_id_message
   else
     match
       Eio_unix.run_in_systhread (fun () ->
@@ -298,7 +292,7 @@ let read ~config ~artifact_id ~generation ~since =
 
 let save ?is_keeper ~config ~actor ~artifact_id ~body () =
   if not (Published_artifact.valid_id artifact_id) then
-    refusal Server_refusal.Code.(Draft Invalid_draft_save) "invalid artifact id"
+    refusal Server_refusal.Code.(Draft Invalid_draft_save) Published_artifact.invalid_id_message
   else
     match parse_json_with_workspace ~config ~body with
     | Error resp -> resp
@@ -337,7 +331,7 @@ let save ?is_keeper ~config ~actor ~artifact_id ~body () =
 let discuss ?is_keeper ~config ~actor ~artifact_id ~body () =
   if not (Published_artifact.valid_id artifact_id) then
     refusal Server_refusal.Code.(Draft Invalid_draft_discussion)
-      "invalid artifact id"
+      Published_artifact.invalid_id_message
   else
     match parse_json_with_workspace ~config ~body with
     | Error resp -> resp
@@ -435,7 +429,7 @@ let discuss ?is_keeper ~config ~actor ~artifact_id ~body () =
 let publish ~config ~actor ~artifact_id ~body =
   if not (Published_artifact.valid_id artifact_id) then
     refusal Server_refusal.Code.(Draft Invalid_draft_publish)
-      "invalid artifact id"
+      Published_artifact.invalid_id_message
   else
     match parse_json_with_workspace ~config ~body with
     | Error resp -> resp
@@ -621,7 +615,7 @@ let renderer_unavailable_response unavailable =
 let export_draft ?runner ~config ~actor ~artifact_id ~body () =
   if not (Published_artifact.valid_id artifact_id) then
     json_error ~status:`Bad_request ~code:"invalid_draft_export"
-      "invalid artifact id"
+      Published_artifact.invalid_id_message
   else
     match parse_json_with_workspace ~config ~body with
     | Error resp -> resp

@@ -482,7 +482,7 @@ let open_draft ?is_keeper ~base_path ~actor ~artifact_id ~revision () =
     in
     let* () =
       if Published_artifact.valid_id artifact_id then Ok ()
-      else Error (Open_invalid "invalid artifact id")
+      else Error (Open_invalid Published_artifact.invalid_id_message)
     in
     let* () =
       if revision >= 1 then Ok ()
@@ -595,7 +595,7 @@ let read
   protect_io ~unavailable:(fun m -> Read_unavailable m) (fun () ->
     let* () =
       if Published_artifact.valid_id artifact_id then Ok ()
-      else Error (Read_invalid "invalid artifact id")
+      else Error (Read_invalid Published_artifact.invalid_id_message)
     in
     let* dir =
       directory ~base_path |> Result.map_error (fun m -> Read_unavailable m)
@@ -767,7 +767,7 @@ let discuss ?is_keeper ?(actor_is_keeper = false) ~base_path ~actor ~(target : D
     in
     let* () =
       if Published_artifact.valid_id target.artifact_id then Ok ()
-      else Error (Discuss_invalid "invalid artifact id")
+      else Error (Discuss_invalid Published_artifact.invalid_id_message)
     in
     let* dir =
       directory ~base_path
@@ -950,7 +950,7 @@ let publish_impl
     | Error msg -> Publish_invalid msg
     | Ok () ->
       if not (Published_artifact.valid_id target.artifact_id) then
-        Publish_invalid "invalid artifact id"
+        Publish_invalid Published_artifact.invalid_id_message
       else if draft_revision < 0 then
         Publish_invalid "draft_revision must be non-negative"
       else
@@ -1601,7 +1601,7 @@ let export_draft
     | Error msg -> Export_invalid msg
     | Ok () ->
       if not (Published_artifact.valid_id artifact_id) then
-        Export_invalid "invalid artifact id"
+        Export_invalid Published_artifact.invalid_id_message
       else
         match directory ~base_path with
         | Error err -> Export_store_unavailable (store_unavailable_to_string err)

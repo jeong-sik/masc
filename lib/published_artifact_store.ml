@@ -80,7 +80,7 @@ let read_revision_body ~base_path (selected : revision) = protect (fun () ->
   | Error error -> Error (Unavailable (Tool_blob_store.fetch_error_to_string error)))
 
 let read ~base_path ~id ~revision =
-  if not (valid_id id) then Error (Invalid "invalid artifact id")
+  if not (valid_id id) then Error (Invalid invalid_id_message)
   else protect (fun () ->
     let* entries = directory_entries ~base_path in
     let* () = match entries with None -> Error Missing | Some _ -> Ok () in
@@ -253,7 +253,7 @@ let read_share_guard ~base_path ~id =
   | Some _ -> Error (Share_unavailable "invalid artifact share guard")
 
 let load_share ~base_path ~id =
-  if not (valid_id id) then Error (Share_invalid "invalid artifact id")
+  if not (valid_id id) then Error (Share_invalid invalid_id_message)
   else
     let* guard = read_share_guard ~base_path ~id in
     let* json = load_share_json ~base_path (share_path ~base_path id) in
@@ -326,7 +326,7 @@ let recover_pending_share ~base_path ~id ~artifact =
       save (share_guard_path ~base_path id) (active_guard_json id)
 
 let with_share_lock ~base_path ~id f =
-  if not (valid_id id) then Error (Share_invalid "invalid artifact id")
+  if not (valid_id id) then Error (Share_invalid invalid_id_message)
   else protect_share (fun () ->
     (* Do not create a lock file for every unauthenticated guessed ID. The
        owned-file read validates the directory chain without listing it; the
@@ -376,7 +376,7 @@ let read_with_share ~base_path ~id ~revision ~allow_private =
   read_with_share_after_select ~after_select:(fun () -> ()) ~base_path ~id ~revision ~allow_private
 
 let observe_share ~base_path ~id f = protect_share (fun () ->
-  if not (valid_id id) then Error (Share_invalid "invalid artifact id")
+  if not (valid_id id) then Error (Share_invalid invalid_id_message)
   else
     let* guard = read_share_guard ~base_path ~id in
     match guard with
@@ -507,9 +507,9 @@ let publish ~base_path ~author (request : request) =
       | Error _ -> Error (Unavailable "artifact directory could not be prepared") in
     let* _ = directory_entries ~base_path in
     let id = match request.update with
-      | Create -> Random_id.prefixed ~prefix:"artifact-" ~bytes:16
+      | Create -> fresh_id ()
       | Revise { id; _ } -> id in
-    let* () = if valid_id id then Ok () else Error (Invalid "invalid artifact id") in
+    let* () = if valid_id id then Ok () else Error (Invalid invalid_id_message) in
     match File_lock_eio.with_durable_lock_observed
       ~lock_path:(lock_path ~base_path id) (fun () ->
         let* previous = match request.update with

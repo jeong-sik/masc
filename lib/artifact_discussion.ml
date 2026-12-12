@@ -515,15 +515,9 @@ let append_answered events ~thread_id ~draft_revision ~actor ~at =
 
 (* Strict JSON helpers *)
 
-let exact_object allowed = function
-  | `Assoc fields ->
-    let names = List.map fst fields in
-    if List.length names <> List.length (List.sort_uniq String.compare names) then
-      Error "duplicate JSON fields"
-    else if List.exists (fun n -> not (List.mem n allowed)) names then
-      Error "unknown JSON field"
-    else Ok fields
-  | _ -> Error "expected a JSON object"
+let exact_object allowed json =
+  Json_decode_fields.Typed.exact_object_fields ~context:"artifact discussion object" ~allowed json
+  |> Result.map_error Json_decode_fields.decode_error_to_string
 
 let req_string key fields =
   match List.assoc_opt key fields with

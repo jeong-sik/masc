@@ -91,7 +91,8 @@ function visual(item: ConnectorItem) {
 
 function resultRow(item: ConnectorItem, index: number) {
   const Icon = iconFor[item.kind]
-  const metadata = Object.keys(item.metadata) as Dimension[]
+  const metadata = (Object.keys(item.metadata) as Dimension[]).filter(field =>
+    !((field === 'host' || field === 'service') && item.metadata[field] === item.title))
   return html`
     <li className="connector-row" key=${index} data-kind=${item.kind}>
       <span className="connector-icon"><${Icon} size=${17} aria-hidden="true" /></span>

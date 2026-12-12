@@ -678,6 +678,15 @@ def _git_is_ancestor(old: str, new: str) -> bool | None:
     return None
 
 
+def first_parent(commit: str) -> str | None:
+    # Read the commit object because shallow grafts hide parents from git log.
+    header = subprocess.run(
+        ["git", "cat-file", "commit", commit], capture_output=True, check=True
+    ).stdout.partition(b"\n\n")[0]
+    return next((line[7:].decode("ascii") for line in header.splitlines()
+                 if line.startswith(b"parent ")), None)
+
+
 def verify_range_history(cut: str, head: str) -> str | None:
     """Refuse a truncated range; return a warning if only the cut is uncertain.
 
@@ -720,17 +729,11 @@ def verify_range_history(cut: str, head: str) -> str | None:
             )
         if not in_head:
             continue
-        if boundary == cut:
-            # A shallow graft masks parents in git log, even with a path
-            # filter. The commit object's header still records its parents.
-            header = subprocess.run(
-                ["git", "cat-file", "commit", cut], capture_output=True, check=True
-            ).stdout.partition(b"\n\n")[0]
-            if any(line.startswith(b"parent ") for line in header.splitlines()):
-                cut_warning = (
-                    f"shallow boundary {boundary[:12]} hides the parent of the proposed version "
-                    "cut. Fetch history through the version change and retry, or use a complete clone."
-                )
+        if boundary == cut and first_parent(cut) is not None:
+            cut_warning = (
+                f"shallow boundary {boundary[:12]} hides the parent of the proposed version "
+                "cut. Fetch history through the version change and retry, or use a complete clone."
+            )
         in_cut = _git_is_ancestor(boundary, cut)
         if in_cut is not True:
             raise FragmentError(
@@ -785,11 +788,10 @@ def release_coverage(
 ) -> int:
     """Verify `head` is ready to be tagged as `version`.
 
-    Two checks, both reported before returning:
+    Checks reported before returning:
+    - every non-exempt PR between version cuts is recorded in either release;
     - every non-exempt post-cut PR in `base..head` is cited in `## [<version>]`;
-    - `head`'s own tree keeps no unfolded changelog.d file. A pull request
-      squash-merged just before the version cut is outside `base..head`, so only
-      its leftover fragment shows it (v0.83.12, changelog.d/55517.md).
+    - `head`'s own tree keeps no unfolded changelog.d file.
 
     Relationship with `missing --strict`:
     - `missing --strict` runs pre-fold (at `bump-version.sh`) and ensures each
@@ -828,21 +830,38 @@ def release_coverage(
     before, release_lines, _ = split_section(changelog_text.splitlines(), version)
     cited, entries = index_entries([before[-1], *release_lines])
     left, tree_exempt, legacy_exempt = release_tree_fragments(head)
+    previous_version = None
+    pre_cut = []
+    parent = first_parent(cut)
+    if parent is not None and cut_warning is None:
+        previous_version = package_version(parent)
+        previous_cut = find_version_cut(previous_version, parent)
+        cut_warning = verify_range_history(previous_cut, parent)
+        pre_cut = merged_squashes_with_sha(previous_cut, parent)
+    previous_cited, previous_entries = set(), []
+    if pre_cut:
+        previous_heading, previous_lines, _ = split_section(
+            changelog_text.splitlines(), previous_version)
+        previous_cited, previous_entries = index_entries([previous_heading[-1], *previous_lines])
+    missing_before_cut: list[tuple[int, str, str]] = []
     missing_prs: list[tuple[int, str, str]] = []
-    for number, sha, subject in merged:
-        if number in cited:
+    checked = [(True, pr) for pr in pre_cut] + [(False, pr) for pr in merged]
+    for before_cut, (number, sha, subject) in checked:
+        if number in cited or (before_cut and number in previous_cited):
             continue
         fragment_exempt = (number in tree_exempt if directory is None
                            else _disk_has_exempt_fragment(directory, number))
-        if number in legacy_exempt or fragment_exempt or recorded_merge_fragment(sha, number, entries):
+        release_entries = entries + previous_entries if before_cut else entries
+        if number in legacy_exempt or fragment_exempt or recorded_merge_fragment(sha, number, release_entries):
             continue
-        missing_prs.append((number, sha, subject))
-    if not missing_prs and not left:
+        (missing_before_cut if before_cut else missing_prs).append((number, sha, subject))
+    if not missing_prs and not missing_before_cut and not left:
         if cut_warning:
             raise FragmentError(f"{report} REFUSED: {cut_warning}")
         print(
             f"{report} OK: all {len(merged)} post-cut pull request(s) in "
             f"{cut[:12]}..{head} are recorded in ## [{version}] (or exempt), "
+            f"all {len(pre_cut)} pull request(s) between version cuts are recorded or exempt, "
             f"and its {FRAGMENT_DIR} keeps no unfolded fragment"
         )
         return 0
@@ -856,6 +875,14 @@ def release_coverage(
         )
         for rel in left:
             print(f"  {rel}", file=sys.stderr)
+    if missing_before_cut:
+        print(
+            f"{report} FAILED: {len(missing_before_cut)} pull request(s) merged between "
+            f"version cuts are missing from ## [{previous_version}] and ## [{version}]:",
+            file=sys.stderr,
+        )
+        for number, _sha, subject in sorted(missing_before_cut):
+            print(f"  #{number} {subject}", file=sys.stderr)
     if not missing_prs:
         print(_refold_guidance(version), file=sys.stderr)
         return 1

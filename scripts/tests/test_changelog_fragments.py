@@ -1092,6 +1092,28 @@ class ReleaseCoverageTests(unittest.TestCase):
             capture_output=True,
         )
 
+    def test_fragmentless_merge_before_cut_requires_a_release_entry(self) -> None:
+        self._write("lib/new.ml", "let enabled = true\n")
+        self._commit("fix: enable feature (#54503)")
+        log = self.root / "CHANGELOG.md"
+        next_release = log.read_text().replace(
+            "## [0.81.0]", "## [0.82.0]\n\n### Fixed\n\n## [0.81.0]", 1)
+        self._write("CHANGELOG.md", next_release)
+        self._write("dune-project", "(lang dune 3.16)\n(version 0.82.0)\n")
+        self._commit("chore(release): bump version to 0.82.0 (#54504)")
+
+        missing = self._run_coverage("--version", "0.82.0")
+        self.assertEqual(missing.returncode, 1, missing.stdout + missing.stderr)
+        self.assertIn("between version cuts", missing.stderr)
+        self.assertIn("#54503", missing.stderr)
+        self.assertNotIn("#54504", missing.stderr)
+
+        self._write("CHANGELOG.md", next_release.replace(
+            "### Fixed\n\n## [0.81.0]", "### Fixed\n\n- Enable feature (#54503).\n\n## [0.81.0]", 1))
+        self._commit("record the missing entry")
+        covered = self._run_coverage("--version", "0.82.0")
+        self.assertEqual(covered.returncode, 0, covered.stdout + covered.stderr)
+
     def test_passing_reference_is_not_a_release_entry_but_own_fragment_folds(self) -> None:
         self._write("lib/new.ml", "let enabled = true\n")
         self._commit("fix: enable feature (#54503)")

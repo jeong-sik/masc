@@ -28,10 +28,8 @@ let counted_request () =
   check bool "its output rides along" true
     (context.output_tokens = Some 180)
 
-(* #47538: an app-server that sends no [cacheWriteInputTokens] reported no
-   cache write. The request keeps its cache split unreported: a split with a
-   zero write would read as a provider that counted none. A reported write
-   keeps its count. *)
+(* #47538: keep the mandatory read count even on an app-server that omits
+   [cacheWriteInputTokens]. Only an explicit zero means no writes. *)
 let cache_split_follows_the_reported_write () =
   let usage cache_write_input_tokens : Runtime_codex_app_server.token_usage =
     { input_tokens = 4200
@@ -49,12 +47,13 @@ let cache_split_follows_the_reported_write () =
     |> Option.map (fun (split : Runtime_observation.request_cache) ->
       split.cache_creation_input_tokens, split.cache_read_input_tokens)
   in
-  check (option (pair int int)) "an unreported write leaves the split unreported"
-    None (cache None);
-  check (option (pair int int)) "a reported zero write is a split"
-    (Some (0, 3000)) (cache (Some 0));
-  check (option (pair int int)) "a reported write keeps its count"
-    (Some (512, 3000)) (cache (Some 512))
+  let split = option (pair (option int) (option int)) in
+  check split "an unreported write keeps the measured read"
+    (Some (None, Some 3000)) (cache None);
+  check split "an explicit zero write is preserved"
+    (Some (Some 0, Some 3000)) (cache (Some 0));
+  check split "a reported write keeps its count"
+    (Some (Some 512, Some 3000)) (cache (Some 512))
 
 let compaction_estimate () =
   let context =

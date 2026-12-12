@@ -454,24 +454,26 @@ let delete_forgotten_threads_after_turn ~keeper_name ~clock ~cwd ~account config
          (Printexc.to_string exn))
 ;;
 
+let reported_cache_usage_of_token_usage (usage : Runtime_codex_app_server.token_usage)
+  : Agent_core.Types.reported_cache_usage
+  =
+  { cache_creation_input_tokens = usage.cache_write_input_tokens
+  ; cache_read_input_tokens = Some usage.cached_input_tokens
+  }
+;;
+
 (* The newest request: the context it occupied, in the inclusive convention
    [Runtime_observation.request_context] uses (OpenAI's input count already
    includes the cached prefix), and its output, final once the frame for
    that response arrives. A compaction estimate is the whole new history:
    its size is the occupancy, and it has no cache split and no response
-   behind it. An app-server that does not report cache writes leaves the
-   cache split unreported. *)
+   behind it. The app-server always reports request reads. Writes are
+   optional and do not affect the read count. *)
 let request_context_of_last_usage : Runtime_codex_app_server.last_usage -> Runtime_observation.request_context =
   function
   | Runtime_codex_app_server.Request_usage usage ->
     { input_tokens = usage.input_tokens
-    ; cache =
-        Option.map
-          (fun cache_creation_input_tokens ->
-             { Runtime_observation.cache_creation_input_tokens
-             ; cache_read_input_tokens = usage.cached_input_tokens
-             })
-          usage.cache_write_input_tokens
+    ; cache = Some (reported_cache_usage_of_token_usage usage)
     ; output_tokens = Some usage.output_tokens
     ; provenance = Turn_input_provenance.Measured_request
     }
@@ -496,14 +498,6 @@ let api_usage_of_token_usage (usage : Runtime_codex_app_server.token_usage)
   ; cache_creation_input_tokens = Option.value usage.cache_write_input_tokens ~default:0
   ; cache_read_input_tokens = usage.cached_input_tokens
   ; cost_usd = None
-  }
-;;
-
-let reported_cache_usage_of_token_usage (usage : Runtime_codex_app_server.token_usage)
-  : Agent_core.Types.reported_cache_usage
-  =
-  { cache_creation_input_tokens = usage.cache_write_input_tokens
-  ; cache_read_input_tokens = Some usage.cached_input_tokens
   }
 ;;
 

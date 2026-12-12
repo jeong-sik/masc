@@ -797,8 +797,8 @@ let guard_pre_dispatch_phase ~phase failure =
 ;;
 
 (* Same inclusive convention as [api_usage_of_turn_usage], for the input side
-   of the newest request only: the context it occupied. The cache split is
-   reported only when the frame names both its reads and its writes. *)
+   of the newest request only. Preserve each reported component even when
+   the other is missing. *)
 let request_context_of_request_input (input : Runtime_claude_code.request_input)
   : Runtime_observation.request_context
   =
@@ -809,12 +809,9 @@ let request_context_of_request_input (input : Runtime_claude_code.request_input)
          ( input.reported_cache_creation_input_tokens
          , input.reported_cache_read_input_tokens )
        with
-       | Some cache_creation_input_tokens, Some cache_read_input_tokens ->
-         Some
-           { Runtime_observation.cache_creation_input_tokens
-           ; cache_read_input_tokens
-           }
-       | Some _, None | None, Some _ | None, None -> None)
+       | None, None -> None
+       | cache_creation_input_tokens, cache_read_input_tokens ->
+         Some { cache_creation_input_tokens; cache_read_input_tokens })
   ; output_tokens = None (* an assistant frame's output is a streaming snapshot *)
   ; provenance = Turn_input_provenance.Measured_request
   }

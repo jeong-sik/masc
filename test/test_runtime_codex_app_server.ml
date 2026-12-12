@@ -8041,7 +8041,7 @@ let test_production_keeper_reports_codex_token_usage () =
          ; thread_result
          ; turn_result
          ; item_completed
-         ; token_usage_updated
+         ; thread_only_cache_write_token_usage_updated
          ; turn_completed
          ]
          (fun cli_path ->
@@ -8061,6 +8061,7 @@ let test_production_keeper_reports_codex_token_usage () =
               check int "thread input" 9000 result.usage.input_tokens;
               check int "thread output" 700 result.usage.output_tokens;
               check int "thread cache read" 8000 result.usage.cache_read_input_tokens;
+              check int "thread cache write" 600 result.usage.cache_creation_input_tokens;
               check string "conversation-cumulative scope" "conversation_cumulative"
                 (Runtime_usage_scope.to_string result.usage_scope);
               (match
@@ -8092,10 +8093,7 @@ let test_production_keeper_reports_codex_token_usage () =
                   | Some context ->
                     check int "the newest request's occupancy" 1200 context.input_tokens;
                     check (option int) "its cache read" (Some 1000)
-                      (Option.map
-                         (fun (cache : Runtime_observation.request_cache) ->
-                            cache.cache_read_input_tokens)
-                         context.cache);
+                      (Option.bind context.cache (fun cache -> cache.cache_read_input_tokens));
                     check (option int) "its final output" (Some 80) context.output_tokens
                   | None -> fail "the newest request's occupancy was dropped");
                  check (option int) "the client's model window" (Some 272000)
@@ -8118,6 +8116,10 @@ let test_production_keeper_reports_codex_token_usage () =
                        (1200 in + 80 out), never the thread total (9000). *)
                     check (option int) "the record's input is the request's" (Some 1200)
                       record.usage.input_tokens;
+                    check (option int) "keep the request read without a request write" (Some 1000)
+                      record.usage.cache_read_input_tokens;
+                    check (option int) "never borrow the thread write" None
+                      record.usage.cache_creation_input_tokens;
                     check (option int) "and its output" (Some 80) record.usage.output_tokens
                   | Error detail -> fail detail)
                | _ -> fail "production turn did not persist one record")))
@@ -8167,15 +8169,9 @@ let test_production_keeper_records_newest_codex_request_context () =
                  check int "second request input, not the first or the thread total"
                    2000 context.input_tokens;
                  check (option int) "second request cache read" (Some 1500)
-                   (Option.map
-                      (fun (cache : Runtime_observation.request_cache) ->
-                         cache.cache_read_input_tokens)
-                      context.cache);
+                   (Option.bind context.cache (fun cache -> cache.cache_read_input_tokens));
                  check (option int) "second request cache write" (Some 0)
-                   (Option.map
-                      (fun (cache : Runtime_observation.request_cache) ->
-                         cache.cache_creation_input_tokens)
-                      context.cache)
+                   (Option.bind context.cache (fun cache -> cache.cache_creation_input_tokens))
                | Some { Runtime_observation.request_context = None; _ } ->
                  fail "a two-request Codex turn recorded no request context"
                | None -> fail "production turn recorded no runtime observation");

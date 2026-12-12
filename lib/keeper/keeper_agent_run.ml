@@ -2451,15 +2451,9 @@ let run_turn
             { input_tokens = Some context.input_tokens
             ; output_tokens = context.output_tokens
             ; cache_creation_input_tokens =
-                Option.map
-                  (fun (cache : Runtime_observation.request_cache) ->
-                     cache.cache_creation_input_tokens)
-                  context.cache
+                Option.bind context.cache (fun cache -> cache.cache_creation_input_tokens)
             ; cache_read_input_tokens =
-                Option.map
-                  (fun (cache : Runtime_observation.request_cache) ->
-                     cache.cache_read_input_tokens)
-                  context.cache
+                Option.bind context.cache (fun cache -> cache.cache_read_input_tokens)
             ; scope = Runtime_usage_scope.Per_request
             ; input_provenance = Some context.provenance
             }

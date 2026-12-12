@@ -12,10 +12,9 @@ type runtime_attempt = {
   error : string option;
 }
 
-type request_cache = {
-  cache_creation_input_tokens : int;
-  cache_read_input_tokens : int;
-}
+type request_cache = Agent_core.Types.reported_cache_usage
+(** Reads and writes are independently reported. A measured zero is
+    [Some 0] and an absent field remains [None]. *)
 
 type input_provenance = Turn_input_provenance.t
 (** What [input_tokens] counted: a dispatched request or a context
@@ -25,10 +24,8 @@ type request_context = {
   input_tokens : int;
       (** Inclusive: uncached input plus both cache components. *)
   cache : request_cache option;
-      (** How [input_tokens] splits across the cache, when the runtime
-          reports the split. [None] when [input_tokens] is an estimate of
-          the whole context (Codex after a compaction replaces the
-          history). *)
+      (** Reported components of [input_tokens]. [None] when neither
+          component is reported or this is a whole-context estimate. *)
   output_tokens : int option;
       (** That request's output, when the runtime reports its final count
           (Codex's per-response frame). [None] when only a mid-stream

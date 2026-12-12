@@ -1616,13 +1616,46 @@ candidates = ["safe.model"]
     await checkCallbackPrecedence()
   })
 
-  async function startKeeperInputBeforeRoster() {
-    let answer!: (response: Response) => void
-    const pending = new Promise<Response>(resolve => { answer = resolve })
+  it('reloads the Keeper list and the new default when Tools stays open across a session change', async () => {
+    let roster = ['first-session']
     const reads: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), window.location.origin)
-      if (url.pathname === '/api/v1/gate/keepers') return pending
+      if (url.pathname === '/api/v1/gate/keepers') {
+        return jsonResponse({ keepers: roster.map(name => ({ name })) })
+      }
+      if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
+        reads.push(url.searchParams.get('keeper')!)
+        return jsonResponse({ providers: [] })
+      }
+      if (url.pathname === '/api/v1/tool-metrics/series') return jsonResponse({ buckets: [], total: {} })
+      return jsonResponse({})
+    }) as typeof fetch
+    // Keep the same workspace instance so its own epoch handling is exercised.
+    const show = () => render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    show()
+    const ui = within(container)
+    fireEvent.click(await ui.findByText('Keeper OAuth'))
+    const picker = async () => await ui.findByRole('combobox', { name: 'OAuth 대상 Keeper' }) as HTMLSelectElement
+    expect((await picker()).value).toBe('first-session')
+    roster = ['new-session', 'second-choice']
+    await act(async () => { bumpSessionEpoch() })
+    show()
+    await vi.waitFor(() => expect(reads).toEqual(['first-session', 'new-session']))
+    const select = await picker()
+    expect(select.value).toBe('new-session')
+    expect(Array.from(select.options, option => option.value)).toEqual(roster)
+  })
+
+  async function startKeeperInputBeforeRoster() {
+    let answer!: (names: string[]) => void
+    const pending = new Promise<string[]>(resolve => { answer = resolve })
+    const reads: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), window.location.origin)
+      if (url.pathname === '/api/v1/gate/keepers') {
+        return jsonResponse({ keepers: (await pending).map(name => ({ name })) })
+      }
       if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
         reads.push(url.searchParams.get('keeper')!)
         return jsonResponse({ providers: [] })
@@ -1637,7 +1670,7 @@ candidates = ["safe.model"]
     const field = await ui.findByRole('textbox', target) as HTMLInputElement
     field.focus()
     const deliver = async (names: string[]) => {
-      await act(async () => { answer(jsonResponse({ keepers: names.map(name => ({ name })) })) })
+      await act(async () => { answer(names) })
     }
     return { ui, field, target, reads, deliver }
   }
@@ -1685,8 +1718,12 @@ candidates = ["safe.model"]
     const select = ui.getByRole('combobox', target) as HTMLSelectElement
     expect(select.value).toBe('')
     expect(document.activeElement).toBe(select)
+    fireEvent.click(ui.getByText('Tools 카탈로그'))
+    await act(async () => { fireEvent.click(ui.getByText('Keeper OAuth')) })
     expect(reads).toEqual([])
-    fireEvent.change(select, { target: { value: 'sangsu' } })
+    const reopened = ui.getByRole('combobox', target) as HTMLSelectElement
+    expect(reopened.value).toBe('')
+    fireEvent.change(reopened, { target: { value: 'sangsu' } })
     expect(reads).toEqual(['sangsu'])
   })
 

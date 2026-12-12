@@ -359,6 +359,7 @@ const fetchGateConnectors = (signal: AbortSignal) =>
   apiGet<GateConnectorsResponse>('/api/v1/gate/connectors', { signal, decode: parseGateConnectorsResponse })
 
 type OAuthTarget = { readonly keeper: string; readonly epoch: number }
+type KeeperRoster = { readonly epoch: number; readonly names: readonly string[] }
 
 // A submitted Keeper stays available when switching away and back. With no
 // roster the picker remains a text field so another name can still be entered.
@@ -602,10 +603,13 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const activeBind = section === 'connectors' && canAdminTools && bindEpoch.current === epoch ? bindTarget : null
 
   // Keeper OAuth state (real keeper selector + auto popup/poll + GitHub device flow + client app drawer)
-  const [keeperOptions, setKeeperOptions] = useState<readonly string[]>([])
+  // An epoch change can render before the reset effect clears the old roster.
+  // An empty selection in the same session must not pick the first name again.
+  const [keeperRoster, setKeeperRoster] = useState<KeeperRoster>({ epoch, names: [] })
+  const keeperOptions = keeperRoster.epoch === epoch ? keeperRoster.names : []
   const [oauthKeeperInput, setOauthKeeperInput] = useState({ value: '', editing: false })
   const oauthKeeper = oauthKeeperInput.value.trim()
-  const [oauthProviders, setOauthProviders] = useState<readonly KeeperOAuthProviderRow[]>([])
+  const [oauthProviders, setOauthProviders] = useState<readonly KeeperOAuthProviderRow[] | null>(null)
   const [oauthCallbackUrl, setOauthCallbackUrl] = useState<string | null>(null)
   const [oauthLoading, setOauthLoading] = useState(false)
   const [activeOAuthFlow, setActiveOAuthFlow] = useState<ActiveKeeperOAuthFlow | null>(null)
@@ -651,8 +655,9 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       setActiveOAuthFlow(null)
       setClientDrawer(null)
       setClientBusy(false)
-      setOauthProviders([])
+      setOauthProviders(null)
       setOauthCallbackUrl(null)
+      // Clear the cancelled read before loadKeeperOAuth starts the next one.
       setOauthLoading(false)
       setBanner(null)
     }
@@ -661,7 +666,8 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
   useEffect(() => {
     setOAuthKeeper('')
-    setKeeperOptions([])
+    setKeeperRoster({ epoch, names: [] })
+    focusPickerOnMount.current = false
     return () => {
       selectedOAuthTarget.current = null
       oauthFlowRef.current?.cancel()
@@ -888,7 +894,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
           targetKeeper = selectedOAuthTarget.current?.keeper ?? ''
           if (names.length > 0) {
-            setKeeperOptions(withSubmittedKeeper(names, targetKeeper))
+            setKeeperRoster({ epoch, names: withSubmittedKeeper(names, targetKeeper) })
             // A blank initial selection may default to the first Keeper.
             // A form being edited has no selection, even if the name matches.
             if (!selectedOAuthTarget.current) return
@@ -933,10 +939,18 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       setOauthProviders(res.value.providers ?? [])
       setOauthCallbackUrl(typeof res.value.callback?.url === 'string' ? res.value.callback.url : null)
     } else {
-      setOauthProviders([])
+      setOauthProviders(null)
       setBanner({ kind: 'err', text: `OAuth 도구 조회 실패: ${res.error.message}` })
     }
   }
+
+  const oauthListMessage = oauthLoading
+    ? '불러오는 중…'
+    : !oauthKeeper || oauthKeeperInput.editing
+      ? 'Keeper를 선택하거나 이름을 입력한 뒤 조회하세요.'
+      : oauthProviders === null
+        ? 'OAuth 제공자를 불러오지 못했습니다. 다시 조회하세요.'
+        : '연결 가능한 OAuth 제공자가 없습니다.'
 
   const activeSeries = !canReadMember
     ? null
@@ -1552,7 +1566,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         </div>
       `}
 
-      ${section === 'oauth' && canReadMember && html`
+      ${section === 'oauth' && canReadMember && keeperRoster.epoch === epoch && html`
         <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
           <h2 className="ap-card-title" ref=${oauthFocus.heading} tabIndex=${-1}>OAuth 연결</h2>
           ${!canAdminTools && html`
@@ -1566,7 +1580,9 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
               if (!oauthKeeper || clientBusy) return
               focusPickerOnMount.current = oauthKeeperInput.editing && keeperOptions.length > 0
               setOAuthKeeper(oauthKeeper)
-              setKeeperOptions(names => withSubmittedKeeper(names, oauthKeeper))
+              setKeeperRoster(current => current.epoch === epoch
+                ? { epoch, names: withSubmittedKeeper(current.names, oauthKeeper) }
+                : current)
               void loadKeeperOAuth(oauthKeeper)
             }}
             style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center', flexWrap: 'wrap' }}
@@ -1678,8 +1694,8 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             />
           `}
 
-          ${oauthProviders.length === 0
-            ? html`<div className="dtable-absent">${oauthLoading ? '불러오는 중…' : '연결 가능한 OAuth 제공자가 없습니다.'}</div>`
+          ${!oauthProviders?.length
+            ? html`<div className="dtable-absent">${oauthListMessage}</div>`
             : html`
               <${OAuthServiceList}
                 key=${oauthKeeper}

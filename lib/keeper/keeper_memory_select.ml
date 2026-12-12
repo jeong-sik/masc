@@ -184,12 +184,14 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
                   "Selection was unavailable; no relevance or absence judgment was made." )
             ])
      | Ok destinations ->
-       let keepers_dir =
-         Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path
-       in
+       let binding = Keeper_memory_writers.binding ~base_path:config.Workspace.base_path in
+       let keepers_dir = binding.keepers_dir in
+       let current () = Keeper_memory_writers.current ~base_path:config.base_path binding in
        let before = collect ~config ~meta ~keepers_dir in
+       let admitted = current () in
        let eligible, withheld =
-         List.partition (fun row ->
+         if not admitted then [], []
+         else List.partition (fun row ->
            let ordinary = match row.identity with Ordinary _ -> true | File _ -> false in
            Observation.admit before.writer ~ordinary) before.candidates
        in
@@ -233,16 +235,19 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
               ~purpose
               (List.map (fun row -> row.choice, row.detail) eligible)
           in
-          let after = collect ~config ~meta ~keepers_dir in
+          let bound = admitted && current () in
+          let after = if bound then collect ~config ~meta ~keepers_dir else before in
           let publication_policy =
             Typesafeai_config.workspace_memory_selection_destinations ~keeper_id:meta.name
           in
           let assessment = Observation.reconcile before.writer after.writer in
+          let same_store = bound && current () in
           let ordinary_unchanged =
-            Result.is_ok before.ordinary && Result.is_ok after.ordinary
+            same_store && Result.is_ok before.ordinary && Result.is_ok after.ordinary
             && not assessment.incomplete
           in
           let fresh row =
+            same_store &&
             match row.identity with
             | Ordinary _ -> ordinary_unchanged
             | File fact ->
@@ -330,7 +335,8 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
           in
           let unavailable =
             before.unavailable
-            @ after.unavailable
+            @ (if same_store then after.unavailable
+               else [ issue "memory_store_changed" "The memory store changed during selection." ])
             @ List.map
                 (fun row ->
                    issue ~id:row.choice.id "ordinary_not_checked"
@@ -359,6 +365,7 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
               ; "selection_id", `String (Io.selection_id io)
               ; ( "snapshot_revision"
                 , match after.ordinary with
+                  | Ok (Some _) when not same_store -> `Null
                   | Ok (Some snapshot) -> `Int snapshot.revision
                   | Ok None | Error _ -> `Null )
               ; ( "guidance"

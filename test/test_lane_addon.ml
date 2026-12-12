@@ -137,11 +137,18 @@ let make_backend ?observe_step () =
           | Some authorize -> authorize ~release_controller:(fun ~holder:_ ~reason:_ ->
               Error (Lane_addon_call_context.Transport_error "release fixture unavailable"))
               ~snapshot:(fun () -> on_dispatch (); Ok !(state.controller)) ~invoke);
-        operator_schema=(fun () -> None);
+        operator_schema=(fun () -> if package.id = "machine-producer" then
+          Some (`Assoc ["type",`String "object"]) else None);
         observation_effect=(fun name -> match List.assoc_opt name declared_effects with
           | Some declared -> declared
           | None -> Lane_addon_call_context.May_change);
-        call_operator=(fun ~admit:_ ~arguments:_ -> Error Lane_addon_worker_protocol.Operator_unavailable);
+        call_operator=(fun ~admit ~arguments ->
+          let* () = admit () in
+          Option.iter Eio.Promise.await !(state.call_hold);
+          if argument_set "refuse" arguments then Error Lane_addon_worker_protocol.Operator_rejected
+          else if argument_set "read" arguments then
+            Ok (`Assoc ["io.github.jeong-sik/masc.observation-effect", `String "reads_only"])
+          else Error Lane_addon_worker_protocol.Operator_unavailable);
         action_schema = (fun () -> None);
         act = (fun ~arguments:_ -> Error "read-only fixture");
         observe = (fun ~binding:_ ~sources:_ ->
@@ -2559,6 +2566,25 @@ let test_a_consumer_refused_during_a_call_captures_again () =
     ignore (unwrap (dispatch config Runtime.Observe ["instance_id", `String consumer]));
     await clock (fun () -> List.length !captures > before);
     List.hd !captures in
+  List.iter (fun command ->
+    let observed = producer_observes () in
+    let hold, release = Eio.Promise.create () in
+    state.call_hold := Some hold;
+    let running = Eio.Fiber.fork_promise ~sw (fun () ->
+      Runtime.call_operator ~config ~access:Lane_addon_sources.Operator_configuration
+        ~instance_id:producer ~expected_incarnation:producer ~arguments:(`Assoc [command,`Bool true])) in
+    await clock bench.refreshing;
+    check bool "capture waits for private reply" true (Result.is_error (capture_now ()));
+    state.call_hold := None;
+    Eio.Promise.resolve release ();
+    check bool "private call ended as expected" true
+      (match command, Eio.Promise.await_exn running with
+       | "read", Ok _ | "refuse", Error Runtime.Operator_rejected
+       | "unavailable", Error Runtime.Operator_unavailable -> true
+       | _ -> false);
+    await clock recovered;
+    check Alcotest.int "retry captures without observing the producer" observed (producer_observes ()))
+    ["read";"refuse";"unavailable"];
   let observed = producer_observes () in
   let lost_read = bench.while_held declared_read (`Assoc ["lose", `Bool true]) (fun () ->
     check bool "a capture during a declared read is admitted" true (capture_now () = Ok ())) in

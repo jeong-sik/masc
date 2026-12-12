@@ -225,6 +225,7 @@ type entry = {
   mutable last_committed_sources : string option;
   mutable unchanged_source_refreshes : int;
   mutable running : bool; mutable started : bool; mutable active_tool_calls : int; persistence_mutex : Eio.Mutex.t;
+  mutable deferred_captures : String_set.t;
   (* The run loop's last observation failed and none has begun since. The
      loop then waits to be asked again, unlike after a failure a command
      reports, which asks for an observation itself. *)
@@ -841,6 +842,9 @@ let depends_on ~(consumer : entry) ~(producer : entry) =
         Lane_addon_sources.reads_browser_installation consumer.refresh_interest owner.id
     | Browser_service _, None | Mcp_tools, (Some _ | None) -> false in
   lane_changed || machine_changed || browser_changed
+let machine_ready (e : entry) =
+  e.state = Lifecycle.Attached && e.started && not e.stopping && e.seq > 0
+  && e.pending = Idle && e.active_tool_calls = 0 && Option.is_none e.current_action
 let resolve_machine_output m ~consumer_id machine =
   let name = machine_export_name machine in
   let candidates = entries m |> List.filter (fun (e : entry) ->
@@ -849,11 +853,13 @@ let resolve_machine_output m ~consumer_id machine =
     && match phase_of e with Detached | Detaching -> false | Attached | Observing | Failed _ -> true) in
   match candidates with
   | [e] when e.instance_id = consumer_id -> Error "a machine cannot capture its own output"
-  | [e] when e.state = Lifecycle.Attached && e.started && not e.stopping && e.seq > 0
-      && e.pending = Idle && e.active_tool_calls = 0 && Option.is_none e.current_action ->
+  | [e] when machine_ready e ->
       Ok {Lane_addon_sources.worker_instance=e.instance_id;worker_seq=e.seq;
         worker_max_bytes=(Lane_addon_types.max_reply_bytes e.package);worker_output=e.output}
-  | [e] -> Error (match readiness e with
+  | [e] ->
+      if e.active_tool_calls > 0 || Option.is_some e.current_action then
+        e.deferred_captures <- String_set.add consumer_id e.deferred_captures;
+      Error (match readiness e with
       | Unready reason -> unready_message e reason
       | Ready _ | Gone -> if e.seq = 0 then "machine worker has no completed observation yet"
           else "machine worker observation is refreshing")
@@ -878,9 +884,24 @@ let resolve_lane_output m ~access ~visibility ~run_id ~installation_id =
   | [] -> Error "upstream installation is unavailable"
   | _ -> Error "multiple workers claim the upstream installation"
 let wake_dependents m producer =
+  producer.deferred_captures <- String_set.empty;
   entries m |> List.iter (fun e ->
     if e.instance_id <> producer.instance_id && e.running && not e.stopping
       && depends_on ~consumer:e ~producer then wake ~request:Refresh_sources e)
+(* A private read's effect becomes known only after the RPC. A consumer
+   that tried to capture meanwhile may have committed an unavailable source.
+   Retry only those captures, once the last overlapping call is settled. *)
+let resume_captures m producer =
+  let waiting = producer.deferred_captures in
+  if not (String_set.is_empty waiting) && machine_ready producer then (
+    producer.deferred_captures <- String_set.empty;
+    String_set.iter (fun id -> match Hashtbl.find_opt m.entries id with
+      | Some e when e.running && not e.stopping && depends_on ~consumer:e ~producer ->
+          wake ~request:Refresh_sources e
+      | Some _ | None -> ()) waiting)
+let finish_tool_call m e count =
+  e.active_tool_calls <- e.active_tool_calls - count;
+  resume_captures m e
 (* The failure replaces the current one and keeps the earliest different cause,
    so a cleanup that fails afterwards does not erase why the worker failed. *)
 let failed_state state cause = match state with
@@ -1935,6 +1956,7 @@ let run ~sw ~read_browser_document backend m e =
                        failure may have landed while an observation ran, so
                        every observation says it ended. *)
                     Eio.Condition.broadcast e.changed);
+                  resume_captures m e;
                   loop ()))
             in loop ());
     with
@@ -2599,17 +2621,17 @@ let call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments 
         ignore (persist m e);
         stop_entry ~sw ~backend:(backend ~store:m.store ~artifact_store:m.artifact_store ()) m e in
       e.active_tool_calls <- e.active_tool_calls + 1;
-      Fun.protect ~finally:(fun () -> e.active_tool_calls <- e.active_tool_calls - 1) (fun () ->
+      Fun.protect ~finally:(fun () -> finish_tool_call m e 1) (fun () ->
         try
-          let result = connection.call_operator ~admit ~arguments in
-          (match result with
-           | Ok reply ->
-               (match Lane_addon_call_context.operator_observation_effect reply with
-                | Some Lane_addon_call_context.Reads_only -> ()
-                | Some Lane_addon_call_context.May_change | None -> if not e.stopping then wake e)
-           | Error (Operator_unavailable | Operator_rejected) -> ()
-           | Error Operator_outcome_unknown -> Eio.Cancel.protect retire);
-          result
+          match connection.call_operator ~admit ~arguments with
+          | Ok reply ->
+              let declared, payload = Lane_addon_call_context.inspect_operator_reply reply in
+              (match declared with
+               | Some Lane_addon_call_context.Reads_only -> ()
+               | Some Lane_addon_call_context.May_change | None -> if not e.stopping then wake e);
+              Ok payload
+          | Error (Operator_unavailable | Operator_rejected) as error -> error
+          | Error Operator_outcome_unknown as error -> Eio.Cancel.protect retire; error
         with Eio.Cancel.Cancelled _ as exn ->
           Eio.Cancel.protect retire;
           raise exn))
@@ -2702,7 +2724,7 @@ let call_manager_browser_service m ~access ~(service:browser_service) ~command =
         stop_entry ~sw ~backend:(backend ~store:m.store ~artifact_store:m.artifact_store ()) m e
       | Snapshot|Retire|Upload_stage _|Upload_discard _|Download_claim _|Download_commit _|Download_release _|Poll _|Deliver _|Disconnect _ -> () in
     e.active_tool_calls<-e.active_tool_calls+1;
-    Fun.protect ~finally:(fun () -> e.active_tool_calls<-e.active_tool_calls-1) (fun () ->
+    Fun.protect ~finally:(fun () -> finish_tool_call m e 1) (fun () ->
       let result=Browser_addon_client.call client ~on_cancel_after_dispatch command in
       (match result with
        | Ok reply ->
@@ -2958,7 +2980,8 @@ let call_exported_tool_on_owner ~on_complete ~on_result ~authorize ~principal ~c
     Fun.protect ~finally:(fun () ->
       e.active_tool_calls <- e.active_tool_calls - in_flight;
       if !wake_after_return && not e.stopping then
-        Eio.Cancel.protect (fun () -> wake_dependents m e)) (fun () ->
+        Eio.Cancel.protect (fun () -> wake_dependents m e)
+      else resume_captures m e) (fun () ->
     try
       let principal = match principal with
         | Some principal -> principal
@@ -4263,7 +4286,8 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
     state = Lifecycle.Attached; authority = None; resolved_image = None; seq = 0; output = {rows=[];coverage=[]}; held = None; last_output_request=None; output_requests=[]; connection = None;
     stopping = false; cleanup_running = false; changed = Eio.Condition.create (); wake = promise; resolver; pending = Idle;
     refresh_interest; source_access; visibility; caller_opened; last_committed_sources=None; unchanged_source_refreshes=0;
-    running = true; started = false; active_tool_calls = 0; persistence_mutex = Eio.Mutex.create (); coalesced_wakes = 0;
+    running = true; started = false; active_tool_calls = 0; deferred_captures = String_set.empty;
+    persistence_mutex = Eio.Mutex.create (); coalesced_wakes = 0;
     observation_failed = false;
     webhook_actions; action_queue = Queue.create (); named_observations = Queue.create (); current_action = None;
     host_due = false; host_status = { cycles = 0; waiting = []; exact_waiting = []; observed_at = None; issue = None };

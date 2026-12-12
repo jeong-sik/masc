@@ -192,7 +192,7 @@ val call_operator : config:Workspace.config -> access:Lane_addon_sources.access 
     authority. Neither entrypoint starts or adopts a worker.
     A successful call requests a new observation unless the worker's reply
     explicitly declares [Reads_only] via
-    {!Lane_addon_call_context.operator_observation_effect}. *)
+    {!Lane_addon_call_context.inspect_operator_reply}. *)
 type export_snapshot = {
   exports : tool_export list;
   conflicts : Lane_addon_tool_export.conflict list;

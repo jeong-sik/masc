@@ -172,9 +172,10 @@ let rejects label = function Error _ -> () | Ok value -> failf "%s accepted: %s"
 let test_private_read_does_not_publish_an_observation () = with_fixture (fun clock fixture ->
   let marker = "io.github.jeong-sik/masc.observation-effect" in
   let reply = ref (obj []) in
+  let on_admit = ref (fun () -> ()) in
   let operator (c : Runtime.For_testing.connection) = {c with
     operator_schema = (fun () -> Some (obj ["type",str "object"]));
-    call_operator = (fun ~admit ~arguments:_ -> Result.map (fun () -> !reply) (admit ()))}
+    call_operator = (fun ~admit ~arguments:_ -> Result.map (fun () -> !on_admit (); !reply) (admit ()))}
   in
   let base = backend fixture in
   let start ~sw ~state_owner ~instance_id ~installation_id ~package ~binding ~on_authority
@@ -190,7 +191,11 @@ let test_private_read_does_not_publish_an_observation () = with_fixture (fun clo
       match Runtime.call_operator ~config:fixture.config
           ~access:Lane_addon_sources.Operator_configuration ~instance_id:id
           ~expected_incarnation:id ~arguments:(obj [marker,str "reads_only"]) with
-      | Ok value -> check bool "private reply passed through" true (Yojson.Safe.equal value !reply)
+      | Ok value ->
+          let expected = match List.filter (fun (key,_) -> key = marker) fields with
+            | [] | [_] -> !reply
+            | _ :: _ :: _ -> obj (List.filter (fun (key,_) -> key <> marker) fields) in
+          check bool "no ambiguous markers reach a client" true (Yojson.Safe.equal value expected)
       | Error _ -> fail "private call failed" in
     let sequence () = number "observation_seq" (inspect fixture id) in
     let before = sequence () in
@@ -198,11 +203,21 @@ let test_private_read_does_not_publish_an_observation () = with_fixture (fun clo
     let after = inspect fixture id in
     check bool "no refresh queued" false (Yojson.Safe.Util.to_bool (member "observation_pending" after));
     check int "private read kept the snapshot" before (number "observation_seq" after);
+    let started, entered = Eio.Promise.create () and hold, release = Eio.Promise.create () in
+    on_admit := (fun () -> Eio.Promise.resolve entered (); Eio.Promise.await hold);
+    Eio.Fiber.both (fun () -> call [marker,str "reads_only"]) (fun () ->
+      Eio.Promise.await started;
+      ignore (dispatch fixture Runtime.Observe ["instance_id",str id] |> unwrap);
+      Eio.Promise.resolve release ());
+    on_admit := (fun () -> ());
+    await clock (fun () -> sequence () > before);
+    check int "an overlapping Observe survives the read" (before + 1) (sequence ());
     List.iter (fun fields ->
       let previous = sequence () in
       call fields;
       await clock (fun () -> sequence () > previous))
-      [[]; [marker,str "may_change"]; [marker,str "unknown"]; [marker,str "reads_only";marker,str "reads_only"]];
+      [[]; [marker,str "may_change"]; [marker,str "unknown"];
+       [marker,str "may_change";"result",str "kept";marker,str "reads_only"]];
     detach clock fixture id))
 
 let test_one_request_one_effect () = with_fixture (fun clock fixture ->

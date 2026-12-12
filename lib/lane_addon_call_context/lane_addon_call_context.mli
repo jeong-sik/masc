@@ -27,10 +27,11 @@ type observation_effect =
   | Reads_only  (** the last observation still shows the worker after the call *)
   | May_change  (** the call may change what the next observation shows *)
 
-val operator_observation_effect : Yojson.Safe.t -> observation_effect option
+val inspect_operator_reply : Yojson.Safe.t -> observation_effect option * Yojson.Safe.t
 (** Private operator replies can describe the effect of one invocation. A
     missing, duplicate or unknown declaration gives [None]. Only an explicit
-    [Some Reads_only] lets the host omit the post-call observation. *)
+    [Some Reads_only] lets the host omit the post-call observation. The
+    client receives the original payload with duplicate markers removed. *)
 
 val effects_tool : string
 (** The private port when explicitly opted into and not already named as an

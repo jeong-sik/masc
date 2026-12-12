@@ -81,13 +81,16 @@ let observation_effect_of_json = function
 
 (* An operator port multiplexes reads and mutations. Its worker, never
    the caller's input, declares the effect of this particular reply. *)
-let operator_observation_effect = function
+let inspect_operator_reply reply =
+  let marked (key, _) = String.equal key "io.github.jeong-sik/masc.observation-effect" in
+  match reply with
   | `Assoc fields ->
-      (match List.filter (fun (key, _) ->
-         String.equal key "io.github.jeong-sik/masc.observation-effect") fields with
-       | [_, value] -> Result.to_option (observation_effect_of_json value)
-       | [] | _ :: _ :: _ -> None)
-  | _ -> None
+      (match List.filter marked fields with
+       | [_, value] -> Result.to_option (observation_effect_of_json value), reply
+       | [] -> None, reply
+       (* A JSON client might otherwise treat the last duplicate as authoritative. *)
+       | _ :: _ :: _ -> None, `Assoc (List.filter (fun field -> not (marked field)) fields))
+  | _ -> None, reply
 
 let effects_to_json declared =
   `Assoc ["tools", `Assoc (List.map (fun (name, declared) ->

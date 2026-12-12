@@ -17,6 +17,10 @@ type error =
 
 val pp_error : Format.formatter -> error -> unit
 
+val http_too_many_requests : int
+(** 429, the status Slack answers when a method is called over its rate
+    limit. *)
+
 val message_text_limit : int
 (** Slack's native [markdown_text] limit (12000 characters). Callers that may
     overflow must split themselves; this client does not. *)
@@ -83,7 +87,8 @@ val auth_test :
   (auth_test_ok, error) result
 (** [auth.test]. Resolves the bot's own [user_id] (for inbound mention
     detection) and [team_id] (for the Slack surface) from the bot token
-    ([xoxb-...]). Called once at gateway start; bounded by [timeout_sec]
+    ([xoxb-...]). Called at gateway start, and again while it fails in a way
+    that may pass ({!Slack_app.retryable}); bounded by [timeout_sec]
     (default {!default_http_timeout_sec}) when [~clock] is supplied so a
     stalled auth.test cannot pin the gateway boot fiber. *)
 

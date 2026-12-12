@@ -378,43 +378,49 @@ let start ~sw ~env ~state =
     | Ok (Poll_enabled config) ->
       let clock = Eio.Stdenv.clock env in
       let base_dir = (Mcp_server.workspace_config state).base_path in
-      (* Without the bot identity the mention filter is unenforceable, and
-         collecting mentions here doubles them against the socket path.
-         Fail closed: the lane does not start. *)
-      (match Rest.auth_test ~clock ~token () with
-       | Error e ->
-         Log.Server.error
-           "slack-lane: auth.test failed, poll lane not started (%s)"
-           (error_to_string e)
-       | Ok { Rest.user_id; team_id; team_name } ->
-        (match team_id, team_name with
-         | Some id, Some name ->
-           Keeper_connector_names.remember ~base_dir
-             ~connector:Channel_gate_slack_state.channel
-             ~scope:Keeper_connector_names.Server ~id ~name ()
-         | Some _, None | None, (Some _ | None) -> ());
-        let bot_user_id = Some user_id in
-        Log.Server.info
-          "slack-lane: starting poll fiber (interval %.0fs, capacity %d/channel)"
-          config.interval_sec Lane.default_capacity_per_channel;
-        Eio.Fiber.fork ~sw (fun () ->
-            try
-              let rec loop () =
-                (try
-                   poll_cycle ~clock ~token ~bot_user_id ~base_dir
-                     ~capacity:Lane.default_capacity_per_channel ()
-                 with
-                 | Eio.Cancel.Cancelled _ as e -> raise e
-                 | exn ->
-                   Log.Server.error "slack-lane: poll cycle crashed: %s"
-                     (Printexc.to_string exn));
-                Eio.Time.sleep clock config.interval_sec;
-                loop ()
-              in
+      Eio.Fiber.fork ~sw (fun () ->
+        try
+          (* Without the bot identity the mention filter is unenforceable, and
+             collecting mentions here doubles them against the socket path.
+             Fail closed: the lane does not start. A failure that may pass is
+             tried again first, in this fiber (RFC
+             a-keeper-has-its-own-slack-app §3.3). *)
+          match
+            Server_slack_open_call.until_settled ~what:"auth.test (poll lane)"
+              ~sleep:(Eio.Time.sleep clock)
+              ~call:(fun () -> Rest.auth_test ~clock ~token ())
+          with
+          | Error error ->
+            Log.Server.error
+              "slack-lane: auth.test failed, poll lane not started (%s)"
+              (Slack_app.call_error_to_string error)
+          | Ok { Rest.user_id; team_id; team_name } ->
+            (match team_id, team_name with
+             | Some id, Some name ->
+               Keeper_connector_names.remember ~base_dir
+                 ~connector:Channel_gate_slack_state.channel
+                 ~scope:Keeper_connector_names.Server ~id ~name ()
+             | Some _, None | None, (Some _ | None) -> ());
+            let bot_user_id = Some user_id in
+            Log.Server.info
+              "slack-lane: starting poll fiber (interval %.0fs, capacity %d/channel)"
+              config.interval_sec Lane.default_capacity_per_channel;
+            let rec loop () =
+              (try
+                 poll_cycle ~clock ~token ~bot_user_id ~base_dir
+                   ~capacity:Lane.default_capacity_per_channel ()
+               with
+               | Eio.Cancel.Cancelled _ as e -> raise e
+               | exn ->
+                 Log.Server.error "slack-lane: poll cycle crashed: %s"
+                   (Printexc.to_string exn));
+              Eio.Time.sleep clock config.interval_sec;
               loop ()
-            with
-            | Eio.Cancel.Cancelled _ as e -> raise e
-            | exn ->
-              Log.Server.error "slack-lane: poll fiber crashed: %s"
-                (Printexc.to_string exn))))
+            in
+            loop ()
+        with
+        | Eio.Cancel.Cancelled _ as e -> raise e
+        | exn ->
+          Log.Server.error "slack-lane: poll fiber crashed: %s"
+            (Printexc.to_string exn)))
 ;;

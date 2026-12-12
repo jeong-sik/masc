@@ -107,9 +107,10 @@ let send_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token
 
 (* auth.test — resolve the bot's own identity. [user_id] gates inbound mention
    detection ([Slack_gateway_state.parse_envelope ~bot_user_id]) and [team_id]
-   fills the Slack surface. Called once at gateway start with the bot token
-   ([xoxb-...]); a failure is non-fatal (the gateway still triggers on
-   [app_mention] events, which are mentions by construction). *)
+   fills the Slack surface. Called at gateway start with the bot token
+   ([xoxb-...]), and again while the failure may pass
+   ([Slack_app.retryable]). Any other failure is non-fatal (the gateway still
+   triggers on [app_mention] events, which are mentions by construction). *)
 type auth_test_ok = {
   user_id : string;
   team_id : string option;

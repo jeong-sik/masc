@@ -932,6 +932,39 @@ let test_unreadable_original_history_is_not_absence () =
   check (list string) "strict original read failure adds no ACK" [] !acks;
   check int "no admission from malformed original history" 0 (List.length (pending_queue base))
 
+(* RFC a-keeper-has-its-own-slack-app §3.3: a boot-time blip no longer leaves
+   the shared app without its bot identity until restart. The call is tried
+   again with the reconnect backoff while the failure may pass, and a
+   rejected token stops at once. *)
+let test_an_opening_call_retries_only_what_may_pass () =
+  let sleeps = ref [] in
+  let sleep seconds = sleeps := seconds :: !sleeps in
+  let answers answers =
+    let left = ref answers in
+    fun () ->
+      match !left with
+      | answer :: rest -> left := rest; answer
+      | [] -> fail "called after it settled"
+  in
+  (match
+     Server_slack_open_call.until_settled ~what:"auth.test" ~sleep
+       ~call:(answers
+                [ Error (Slack_rest_client.Network "reset")
+                ; Error (Slack_rest_client.Slack_api { error = "ratelimited" })
+                ; Ok "U0BOT" ])
+   with
+   | Ok id -> check string "the third answer" "U0BOT" id
+   | Error _ -> fail "two passing failures then success settles on success");
+  check (list (float 0.)) "backoff 1 s then 2 s" [ 1.0; 2.0 ] (List.rev !sleeps);
+  sleeps := [];
+  (match
+     Server_slack_open_call.until_settled ~what:"auth.test" ~sleep
+       ~call:(answers [ Error (Slack_rest_client.Slack_api { error = "invalid_auth" }) ])
+   with
+   | Error (Slack_app.Slack_api (Slack_app.Auth_rejected "invalid_auth")) -> ()
+   | Ok _ | Error _ -> fail "a rejected token settles as rejected");
+  check (list (float 0.)) "no wait before giving up" [] !sleeps
+
 (* RFC a-keeper-has-its-own-slack-app §3.5. A person's channel thread reply
    without a mention is a turn only in a thread the Keeper joined: one this
    bot opened, or one where the Keeper took a turn. Elsewhere it is ambient,
@@ -1491,6 +1524,8 @@ let () =
         ; test_case "policy change beyond tail window keeps original ambient admission" `Quick test_policy_changed_retry_preserves_original_ambient
         ; test_case "policy change keeps original durable operation" `Quick test_policy_changed_retry_preserves_original_operation
         ; test_case "unknown original route refuses ACK" `Quick test_unknown_original_route_refuses_ack
+        ; test_case "an opening call retries only what may pass" `Quick
+            test_an_opening_call_retries_only_what_may_pass
         ; test_case "a thread reply is a turn only in a joined thread" `Quick
             test_a_thread_reply_is_a_turn_only_in_a_joined_thread
         ; test_case "a dropped mention still joins its thread" `Quick

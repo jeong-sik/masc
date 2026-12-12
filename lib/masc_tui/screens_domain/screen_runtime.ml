@@ -213,7 +213,7 @@ let draw_subscription_windows ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     ~gradient:Chart.Gradient.Thermal
                     ~ratio:(used_pct /. 100.0));
                cx := !cx + bar_w + 1;
-               let pct_txt = Printf.sprintf "%3.0f%%" used_pct in
+               let pct_txt = Usage_window_text.format_used_pct used_pct in
                let pct_style =
                  if exhausted then
                    H.status_style ~theme ~attrs:Attr.bold Theme.Status_critical
@@ -1803,7 +1803,7 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                      let util_s =
                        match w.utilization with
                        | Wire_runtime.Util_fraction f ->
-                           Printf.sprintf "%.0f%%" (f *. 100.0)
+                           Usage_window_text.format_used_pct (f *. 100.0)
                        | Wire_runtime.Util_percent p -> Printf.sprintf "%d%%" p
                        | Wire_runtime.Util_credit_balance { currency; total; remaining } ->
                            Format_val.format_credit_balance ~currency ~total

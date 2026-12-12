@@ -180,3 +180,23 @@ module Row =
                    then Some Bad_snapshot
                    else None
  end
+
+module Snapshot =
+ struct
+  type 'a presence =
+  | Missing
+  | Present of 'a
+  | Uncertain
+
+  (** val read : bool -> 'a1 option -> 'a1 presence **)
+
+  let read entry_absent = function
+  | Some data -> Present data
+  | None -> if entry_absent then Missing else Uncertain
+
+  (** val confirm :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> bool -> 'a1 option -> bool **)
+
+  let confirm same expected synced after =
+    (&&) synced (Tail.accepts same expected after)
+ end

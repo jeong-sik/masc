@@ -59,12 +59,33 @@ module Snapshot_fault = Librarian_snapshot_fault
    file: it is not "no snapshot". *)
 let read_snapshot_bytes path : (string, Snapshot_fault.t) result =
   match Fs_compat.load_regular_file_opt path with
-  | Ok None -> Error Snapshot_fault.Absent
-  | Ok (Some bytes) -> Ok bytes
+  | Ok data ->
+    let absent =
+      Option.is_none data &&
+      match Fs_compat.exact_path_kind ~follow:false path with
+      | Exact_missing -> true
+      | Exact_kind _ | Exact_unknown -> false
+      | exception (Unix.Unix_error _ | Sys_error _ | Eio.Io _) -> false
+    in
+    (match Recovery.Snapshot.read absent data with
+     | Missing -> Error Snapshot_fault.Absent
+     | Present bytes -> Ok bytes
+     | Uncertain -> Error Snapshot_fault.Not_read)
   | Error (Fs_compat.Not_a_regular_file (_ : Unix.file_kind)) ->
     Error Snapshot_fault.Not_a_snapshot_file
   | Error (Fs_compat.Regular_file_unix_error _ | Fs_compat.Regular_file_unreadable _) ->
     Error Snapshot_fault.Not_read
+;;
+
+(* Reusing an existing file never changes its encoding. The Keeper
+   writer owns this store while the bytes and binding are checked. *)
+let confirm_snapshot path digest =
+  let synced = Result.is_ok (Fs_compat.sync_file_and_parent_strict path) in
+  let after =
+    if synced then Option.map Digest.digest_of_bytes (Result.to_option (read_snapshot_bytes path))
+    else None
+  in
+  Recovery.Snapshot.confirm same digest synced after
 ;;
 
 let decode_snapshot bytes =
@@ -168,10 +189,11 @@ let first_boot ~location ~log_path ~snapshot_path ~turn_log_path ~at =
   let* () = if Float.is_finite at then Ok () else Error Store_unwritable in
   let* memory, digest =
     match read_snapshot snapshot_path with
-    | Ok found -> Ok found
+    | Ok ((_, digest) as found) ->
+      if confirm_snapshot snapshot_path digest then Ok found else Error Store_unwritable
     | Error Snapshot_fault.Absent ->
       let memory = Envelope.empty ~at ~turn_log:start.id in
-      let bytes = Snapshot_codec.snapshot_bytes memory in
+      let* bytes = Envelope.checked_bytes memory |> Result.map_error (fun _ -> Store_unwritable) in
       (match write_snapshot snapshot_path bytes with
        | Ok () -> Ok (memory, Digest.digest_of_bytes bytes)
        | Error () -> Error Store_unwritable)
@@ -216,7 +238,9 @@ let recover ~location ~log_path ~snapshot_path ~log_end ~row_sha ~(tail : Log.li
     in
     let target = revision, expected in
     match Recovery.recover same basis target (memory.revision, observed) with
-    | Reuse -> opened memory observed
+    | Reuse ->
+      if confirm_snapshot snapshot_path observed then opened memory observed
+      else Error Store_unwritable
     | Conflict -> diverged
     | Invalid_revision -> Error Log_unreadable
     | Replay ->
@@ -695,6 +719,10 @@ let adopt ~memory_dir ~turns_dir ~keeper_id ~at ~by ~observed =
         match decode_snapshot bytes with
         | Some memory -> Ok memory
         | None -> Error Snapshot_unreadable)
+  in
+  let* () =
+    if confirm_snapshot snapshot_path observed then Ok ()
+    else Error (Not_adopted Store_unwritable)
   in
   let start_over ~at_end ~row_sha =
     let turn_log_path = Turn_store.path_for_keepers_dir ~keepers_dir:turns_dir ~keeper_id in

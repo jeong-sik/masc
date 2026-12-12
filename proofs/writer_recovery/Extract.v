@@ -18,4 +18,5 @@ Extraction "librarian_recovery_laws.ml"
   matches recover
   Tail.accepts
   Receipt.check Receipt.baseline
-  Row.check Row.position.
+  Row.check Row.position
+  Snapshot.read Snapshot.confirm.

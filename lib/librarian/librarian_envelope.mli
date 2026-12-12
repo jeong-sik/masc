@@ -35,8 +35,12 @@ type refusal =
   | Facts_inconsistent of string
   (** Applying the line's effects holds one fact twice. *)
   | Not_encodable of string
-  (** The snapshot codec does not write the result: a fact said to have lost
-      its support names no premise it lacks, or names them out of order. *)
+  (** Encoding or reopening the result would fail, including invalid
+      times, blank sources and facts whose premises are no longer held. *)
+
+(** Check the actual publication bytes with the full startup decoder.
+    Only for new snapshots. Imported files retain their original bytes. *)
+val checked_bytes : Current.t -> (string, refusal) result
 
 (** Effects that add, see or remove a fact: the snapshot's bytes change. The
     rest of an answer's effects is the line's. *)

@@ -210,7 +210,22 @@ let test_refusals () =
           (before.revision + 2))
        (refusal_text refusal)
    | Ok (Unchanged | Rewritten _) -> fail "a line that is not the next revision was applied");
+  let rewrite_at at =
+    let line = { skipped with at; revision = before.revision + 1 } in
+    match Envelope.after ~previous:before line with
+    | Error (Not_encodable _) -> ()
+    | Ok _ | Error _ -> fail "invalid update time survived replay"
+  in
+  List.iter rewrite_at [-1.; Float.nan; Float.infinity];
   let held_fact = List.hd before.facts in
+  let unsupported =
+    { skipped with revision = before.revision + 1
+    ; effects = { Effects.empty with removed =
+          [ held_fact, Retracted { by = Keeper; reason = "no support" } ] } }
+  in
+  (match Envelope.after ~previous:before unsupported with
+   | Error (Not_encodable _) -> ()
+   | Ok _ | Error _ -> fail "a snapshot with ungrounded facts survived replay");
   let twice =
     commit ~previous:before ~at:204.0
       (Log.Direct { by = Keeper; trace = "turn"; write = remember port })

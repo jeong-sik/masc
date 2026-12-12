@@ -387,3 +387,73 @@ Proof.
   apply skip_exact in H as [_ [F _]]. destruct p; cbn in F; intuition discriminate.
 Qed.
 End Row.
+
+(** Manage snapshot publication separately from physical journal
+    receipt. Imported snapshots keep their original bytes. A file
+    that was already published when a previous writer lost sync
+    acknowledgement must be re-confirmed before the journal advances. *)
+Module Snapshot.
+Inductive presence (A : Type) := Missing | Present (value : A) | Uncertain.
+Arguments Missing {A}.
+Arguments Present {A} _.
+Arguments Uncertain {A}.
+
+Definition read {A} (entry_absent : bool) (bytes : option A) :=
+  match bytes with
+  | Some data => Present data
+  | None => if entry_absent then Missing else Uncertain
+  end.
+
+Definition confirm {D} (same : D -> D -> bool) (expected : D)
+    (synced : bool) (after : option D) :=
+  synced && Tail.accepts same expected after.
+
+Theorem only_missing_creates {A} absent (bytes : option A) :
+  read absent bytes = Missing <-> absent = true /\ bytes = None.
+Proof. destruct absent, bytes; cbn; intuition congruence. Qed.
+
+Theorem dangling_binding {A} : @read A false None = Uncertain.
+Proof. reflexivity. Qed.
+
+Section Check.
+Context {D : Type} (same : D -> D -> bool)
+  (equal : forall a b, same a b = true <-> a = b).
+
+Theorem current_only expected synced after :
+  confirm same expected synced after = true <->
+  synced = true /\ after = Some expected.
+Proof.
+  unfold confirm. rewrite andb_true_iff. now rewrite Tail.accepts_iff.
+Qed.
+
+Theorem mismatch_stops expected after :
+  after <> expected -> confirm same expected true (Some after) = false.
+Proof. intro H. cbn. apply different; auto. Qed.
+
+Theorem no_unconfirmed_open expected after :
+  confirm same expected false after = false.
+Proof. reflexivity. Qed.
+
+(** A codec check is an executable input, including full fact support
+    and invalidation consistency. No round-trip axiom is needed. *)
+Context {A B : Type} (decode : B -> option A) (digest : B -> D).
+Definition receipt (bytes : B) synced actual :=
+  match decode bytes with
+  | Some value =>
+    if confirm same (digest bytes) synced actual then Some value else None
+  | None => None
+  end.
+
+Theorem opens_decoded bytes synced actual value :
+  receipt bytes synced actual = Some value <->
+  decode bytes = Some value /\ synced = true /\ actual = Some (digest bytes).
+Proof.
+  unfold receipt. destruct (decode bytes) as [x|]; [|intuition discriminate].
+  rewrite <- current_only. destruct (confirm _ _ _ _); intuition congruence.
+Qed.
+
+Theorem no_bad_image bytes synced actual :
+  decode bytes = None -> receipt bytes synced actual = None.
+Proof. unfold receipt. now intros ->. Qed.
+End Check.
+End Snapshot.

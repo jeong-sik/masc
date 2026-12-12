@@ -78,3 +78,15 @@ module Row :
 
   val check : int -> cause -> effects -> bool -> point -> int -> fault option
  end
+
+module Snapshot :
+ sig
+  type 'a presence =
+  | Missing
+  | Present of 'a
+  | Uncertain
+
+  val read : bool -> 'a1 option -> 'a1 presence
+
+  val confirm : ('a1 -> 'a1 -> bool) -> 'a1 -> bool -> 'a1 option -> bool
+ end

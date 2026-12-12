@@ -39,7 +39,8 @@ and raised = { detail : string }
 
 (** The bytes at a snapshot path, as every reader of the file reads them
     first. No file is [Absent], something other than a regular file is
-    [Not_a_snapshot_file], and a read that failed is [Not_read]. *)
+    [Not_a_snapshot_file], and a read that failed is [Not_read]. A
+    dangling snapshot link does not authorize first-boot creation. *)
 val read_snapshot_bytes : string -> (string, Librarian_snapshot_fault.t) result
 
 (** The snapshot the bytes are, or [None] when they do not decode as one. *)
@@ -79,6 +80,9 @@ val last_promotions : t -> (int * Librarian_lifecycle.world_promotion list) opti
       0 and its mark. A snapshot that is not one is [Memory_unreadable].
     - No commit log and no turn log, or a turn log whose first line is not a
       [Log_started]: [Store_unwritable]. [Started] has to name the turn log.
+    - Before reusing an existing snapshot, confirm the file and its
+      parent, then recheck the digest. A stopped process may have
+      completed a rename without completing the parent sync.
     - The last line does not decode: [Log_unreadable].
     - The snapshot is absent or is not one: [Memory_unreadable].
     - The snapshot matches both the revision and the digest of the

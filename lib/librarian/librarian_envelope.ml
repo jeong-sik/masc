@@ -40,7 +40,18 @@ let source_of_direct ~trace (write : Librarian_direct.write) : Current.source =
   | Retract _ -> { kind = Explicit_retract; trace_id = trace }
 ;;
 
-let rewritten ~(previous : Current.t) ~at ~(effects : Effects.t) ~source =
+let checked_bytes snapshot =
+  let module Codec = Keeper_memory_os_snapshot_codec in
+  try
+    let bytes = Codec.snapshot_bytes snapshot in
+    match Codec.of_json (Yojson.Safe.from_string bytes) with
+    | Ok _ -> Ok bytes
+    | Error e -> Error (Not_encodable (Codec.snapshot_rejection_to_string e))
+  with
+  | Invalid_argument detail | Yojson.Json_error detail -> Error (Not_encodable detail)
+;;
+
+let prepare ~(previous : Current.t) ~at ~(effects : Effects.t) ~source =
   let ( let* ) = Result.bind in
   let* revision =
     Librarian_delivery_laws.number_after Int.max_int previous.revision
@@ -64,11 +75,15 @@ let rewritten ~(previous : Current.t) ~at ~(effects : Effects.t) ~source =
     let snapshot : Current.t =
       { revision; updated_at = at; source; facts; change }
     in
-    (* The codec raises on what it does not write. A line read back from disk
-       can ask for that, and the boot that reads it has to get an answer. *)
-    (match Keeper_memory_os_snapshot_codec.snapshot_bytes snapshot with
-     | exception Invalid_argument detail -> Error (Not_encodable detail)
-     | bytes -> Ok (Rewritten { snapshot; bytes }))
+    let* bytes = checked_bytes snapshot in
+    Ok (Rewritten { snapshot; bytes })
+;;
+
+(* Computing the change already encodes fact payloads. A malformed
+   effect must be rejected even if it fails before the final encoding. *)
+let rewritten ~previous ~at ~effects ~source =
+  try prepare ~previous ~at ~effects ~source with
+  | Invalid_argument detail | Yojson.Json_error detail -> Error (Not_encodable detail)
 ;;
 
 (* The snapshot holds the facts; the rest of an answer's effects is the

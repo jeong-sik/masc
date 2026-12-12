@@ -1,10 +1,10 @@
 name = "keeper_broadcast"
 description = """
-Public workspace notice for all by default (@name limits context).
-Delegate a request with masc_keeper_delegate.
+Public workspace notice to all (@name limits context unless @@all is present).
+Use masc_keeper_delegate for requests. The workspace can read every notice.
 
 Only the first @name can trigger a wake and has a receipt. Single-word
-aliases like @리뷰어 work. Use @@all for everyone. Other @@selectors
+aliases like @리뷰어 work. @@all skips individual wakes. Other @@selectors
 prevent publication."""
 
 
@@ -18,7 +18,7 @@ defer_loading = true
 name = "content"
 type = "string"
 required = true
-description = "Keep results on the Task. Use @alice @bob for a group. Use backticks for literal @text. Write readable prose with natural word spacing (including Korean) and paragraph breaks. Shorten sentences instead of removing spaces. Preserve quoted text, code, paths, and identifiers exactly."
+description = "Keep results on the Task. Name a group with @alice @bob. Backticks escape literal @text. Write readable prose with natural word spacing (including Korean) and paragraph breaks. Shorten sentences instead of removing spaces. Preserve quoted text, code, paths, and identifiers exactly."
 min_length = 1
 
 [[params]]

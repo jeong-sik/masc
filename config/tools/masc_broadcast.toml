@@ -1,13 +1,13 @@
 name = "masc_broadcast"
 title = "Broadcast Message"
 description = """
-Public workspace notice for all by default (@name limits Keeper context, masc_keeper_msg for requests).
+Workspace notice to all by default (@name limits context, @@all overrides names, masc_keeper_msg for requests).
 
 Check masc_status first. Record routine Task results in masc_transition.
 The log and stream stay public within the workspace. Only the first address
 can trigger a wake and has a receipt. Single-word aliases like @리뷰어 work.
-An unknown name stays in the log. Use @@all for everyone. Other @@selectors
-or no usable name after @ prevent publication."""
+An unknown name stays in the log. @@all skips individual wakes. Other
+@@selectors or no usable name after @ prevent publication."""
 
 [[params]]
 name = "agent_name"
@@ -19,7 +19,7 @@ description = "Your agent name"
 name = "content"
 type = "string"
 required = true
-description = "Keep results on the Task. Use @alice @bob for a group. Use backticks for literal @text. Write readable prose with natural word spacing (including Korean) and paragraph breaks. Shorten sentences instead of removing spaces. Preserve quoted text, code, paths, and identifiers exactly."
+description = "Keep results on the Task. Name a group with @alice @bob. Backticks escape literal @text. Write readable prose with natural word spacing (including Korean) and paragraph breaks. Shorten sentences instead of removing spaces. Preserve quoted text, code, paths, and identifiers exactly."
 
 [[params]]
 name = "task_cache_subject_agent"
@@ -36,13 +36,13 @@ Optional typed cache signal: task ID observed as active in the subject agent \
 cache. Must be supplied together with task_cache_subject_agent."""
 
 [agent_core_projection]
-description = "Public workspace notice for all by default (@name limits Keeper context). Aliases like @리뷰어 work. Only @@all is a valid fleet selector."
+description = "Public workspace notice to all (@name limits context unless @@all is present). Only the first name can wake and gets a receipt. Aliases like @리뷰어 work. Other @@selectors fail."
 
 [[agent_core_projection.params]]
 name = "content"
 type = "string"
 required = true
-description = "Keep results on the Task. Use @alice @bob for a group. Use backticks for literal @text. Write readable prose with natural word spacing (including Korean) and paragraph breaks. Shorten sentences instead of removing spaces. Preserve quoted text, code, paths, and identifiers exactly."
+description = "Keep results on the Task. Name a group with @alice @bob. Backticks escape literal @text. Write readable prose with natural word spacing (including Korean) and paragraph breaks. Shorten sentences instead of removing spaces. Preserve quoted text, code, paths, and identifiers exactly."
 
 [[agent_core_projection.params]]
 name = "task_cache_subject_agent"

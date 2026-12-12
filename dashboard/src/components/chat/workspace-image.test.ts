@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, expect, it, vi } from 'vitest'
 import { currentSessionEpoch } from '../../core/auth'
 import { clearWorkspaceMediaCache, getWorkspaceMediaCacheStats } from '../../lib/workspace-media-cache'
 import { WorkspaceChatImage } from './workspace-image'
+
+const png = Uint8Array.from(atob(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=',
+), byte => byte.charCodeAt(0))
 
 afterEach(() => {
   cleanup()
@@ -16,9 +20,6 @@ afterEach(() => {
 it('retries a retained image in the same workspace after an HTTP 503', async () => {
   vi.stubGlobal('IntersectionObserver', undefined)
   const path = '/api/v1/media/' + 'a'.repeat(64)
-  const png = Uint8Array.from(atob(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=',
-  ), byte => byte.charCodeAt(0))
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(new Response(png, { headers: { 'Content-Type': 'image/png' } }))
@@ -51,12 +52,90 @@ it('retries a retained image in the same workspace after an HTTP 503', async () 
   expect(fireEvent.keyDown(trigger, { key: 'Enter', repeat: true })).toBe(false)
 })
 
+it('keeps the thumbnail after the original fails and retries only the original inside the viewer', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined)
+  const path = '/api/v1/attachments/att_' + 'c'.repeat(64)
+  let sequence = 0
+  vi.stubGlobal('URL', class extends URL {
+    static override createObjectURL() { return `blob:preview-${++sequence}` }
+    static override revokeObjectURL = vi.fn()
+  })
+  const image = () => new Response(png, { headers: { 'Content-Type': 'image/png' } })
+  let first!: (response: Response) => void
+  let retry!: (response: Response) => void
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(image())
+    .mockImplementationOnce(() => new Promise(resolve => { first = resolve }))
+    .mockImplementationOnce(() => new Promise(resolve => { retry = resolve }))
+    .mockResolvedValueOnce(image())
+  vi.stubGlobal('fetch', fetch)
+  const view = render(html`<${WorkspaceChatImage}
+    path=${path} caption="문서" workspaceEpoch=${currentSessionEpoch()} />`)
+  const opener = await view.findByRole('button', { name: '문서 크게 보기' })
+  fireEvent.click(opener)
+  const dialog = await view.findByRole('dialog')
+  const preview = within(dialog)
+  const displayed = () => preview.getByRole('img').getAttribute('src')
+  const thumb = displayed()
+  expect(thumb).toBe(opener.querySelector('img')!.getAttribute('src'))
+  expect(preview.getByRole('button', { name: /축소판.*1:1/ })).toBeTruthy()
+  fireEvent.click(preview.getByRole('button', { name: '확대' }))
+  await act(async () => { first(new Response(null, { status: 503 })) })
+  expect(displayed()).toBe(thumb)
+  const button = await preview.findByRole('button', { name: '원본 다시 불러오기' })
+  button.focus()
+  fireEvent.click(button)
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+  expect(dialog.contains(document.activeElement)).toBe(true)
+  expect(preview.queryByRole('button', { name: '원본 다시 불러오기' })).toBeNull()
+  // The next HTTP response succeeds, but the browser rejects its image data.
+  await act(async () => { retry(new Response(png.slice(0, 4), { headers: { 'Content-Type': 'image/png' } })) })
+  await waitFor(() => expect(displayed()).not.toBe(thumb))
+  const corrupt = displayed()
+  fireEvent.error(preview.getByRole('img'))
+  const again = await preview.findByRole('button', { name: '원본 다시 불러오기' })
+  expect(displayed()).toBe(thumb)
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith(corrupt)
+  expect(getWorkspaceMediaCacheStats().activeLeases).toBe(1)
+  fireEvent.click(again)
+  await waitFor(() => expect(displayed()).not.toBe(thumb))
+  expect(displayed()).not.toBe(corrupt)
+  expect(preview.getByTestId('lightbox-zoom-level').textContent?.trim()).toBe('150%')
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+    window.location.origin + path + '?max_px=640',
+    window.location.origin + path,
+    window.location.origin + path,
+    window.location.origin + path,
+  ])
+  expect(fetch.mock.calls.map(([, init]) => init?.cache)).toEqual([
+    'default', 'default', 'default', 'reload',
+  ])
+  expect(getWorkspaceMediaCacheStats().activeLeases).toBe(2)
+  fireEvent.click(preview.getByRole('button', { name: '닫기' }))
+  await waitFor(() => expect(document.activeElement).toBe(opener))
+  expect(getWorkspaceMediaCacheStats().activeLeases).toBe(1)
+  view.unmount()
+  expect(getWorkspaceMediaCacheStats().activeLeases).toBe(0)
+})
+
+it('respects an explicit rendition URL and never replaces its size with the default', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined)
+  const path = '/api/v1/attachments/att_' + 'd'.repeat(64) + '?format=png&max_px=320#page'
+  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+    new Response(png, { headers: { 'Content-Type': 'image/png' } }))
+  vi.stubGlobal('fetch', fetch)
+  const view = render(html`<${WorkspaceChatImage}
+    path=${path} caption="표지" workspaceEpoch=${currentSessionEpoch()} />`)
+  fireEvent.click(await view.findByRole('button', { name: '표지 크게 보기' }))
+  const dialog = within(await view.findByRole('dialog'))
+  expect(dialog.getByRole('img').getAttribute('src')).toBe(view.container.querySelector('img')!.getAttribute('src'))
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([window.location.origin + path])
+  expect(getWorkspaceMediaCacheStats().activeLeases).toBe(1)
+})
+
 it('reuses the shared LRU cache across remounts and releases leases on unmount', async () => {
   vi.stubGlobal('IntersectionObserver', undefined)
   const path = '/api/v1/media/' + 'b'.repeat(64)
-  const png = Uint8Array.from(atob(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=',
-  ), byte => byte.charCodeAt(0))
   const fetch = vi.fn<typeof globalThis.fetch>(async () =>
     new Response(png, { headers: { 'Content-Type': 'image/png' } }),
   )

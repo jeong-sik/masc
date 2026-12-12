@@ -108,6 +108,9 @@ interface InFlightFetch {
 
 const cacheEntries = new Map<string, CacheEntry>()
 const inFlightFetches = new Map<string, InFlightFetch>()
+// A damaged 200 response can outlive its object URL in the HTTP cache.
+// Bypass that entry on retry, without changing ordinary reads or LRU misses.
+const decodeFailures = new Set<string>()
 let totalCachedBytes = 0
 let totalActiveLeases = 0
 let lastObservedEpoch = sessionEpoch.peek()
@@ -218,10 +221,12 @@ function purgeNonMatchingEpoch(activeEpoch: number): void {
 sessionEpoch.subscribe((nextEpoch) => {
   if (nextEpoch === lastObservedEpoch) return
   lastObservedEpoch = nextEpoch
+  decodeFailures.clear()
   purgeNonMatchingEpoch(nextEpoch)
 })
 
 export function clearWorkspaceMediaCache(): void {
+  decodeFailures.clear()
   for (const [key, inflight] of [...inFlightFetches.entries()]) {
     inFlightFetches.delete(key)
     inflight.controller.abort()
@@ -341,7 +346,7 @@ async function fetchMediaEntry(
         credentials: 'same-origin',
         mode: 'same-origin',
         redirect: 'error',
-        cache: 'default',
+        cache: decodeFailures.has(key) ? 'reload' : 'default',
         signal,
       },
       DEFAULT_GET_TIMEOUT_MS,
@@ -366,6 +371,7 @@ async function fetchMediaEntry(
       refCount: 0,
       evicted: false,
     }
+    decodeFailures.delete(key)
     insertEntry(entry)
     return ok(entry)
   } catch (error) {
@@ -538,8 +544,20 @@ export function peekWorkspaceMediaObjectUrl(
 export function invalidateWorkspaceMediaObjectUrl(
   path: string,
   epoch: number = currentSessionEpoch(),
+  failedUrl?: string,
 ): void {
-  const entry = cacheEntries.get(cacheKey(epoch, path))
+  const key = cacheKey(epoch, path)
+  const entry = cacheEntries.get(key)
+  if (failedUrl !== undefined) {
+    // A lease can outlive its LRU entry. A different URL, however, is a
+    // replacement already fetched by another viewer and must stay valid.
+    if (epoch !== currentSessionEpoch() || (entry && entry.objectUrl !== failedUrl)) return
+    decodeFailures.add(key)
+    if (decodeFailures.size > WORKSPACE_MEDIA_CACHE_MAX_ENTRIES) {
+      const oldest = decodeFailures.values().next().value
+      if (oldest !== undefined) decodeFailures.delete(oldest)
+    }
+  }
   if (entry) dropEntryFromMap(entry)
 }
 

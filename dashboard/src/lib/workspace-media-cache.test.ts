@@ -28,6 +28,7 @@ import {
   fetchWorkspaceAttachmentMeta,
   getWorkspaceMediaCacheStats,
   hydrateSandboxedHtmlMedia,
+  invalidateWorkspaceMediaObjectUrl,
   peekWorkspaceMediaObjectUrl,
 } from './workspace-media-cache'
 
@@ -261,6 +262,57 @@ describe('workspace-media-cache', () => {
     expect(r3).toEqual({ ok: false, error: { kind: 'aborted' } })
     expect(signal2?.aborted).toBe(true)
     expect(getWorkspaceMediaCacheStats().inFlight).toBe(0)
+  })
+
+  it('ignores a late decode error after a different viewer has replaced the damaged image', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => makePngResponse())
+    vi.stubGlobal('fetch', fetch)
+    const path = makePath('e')
+    const epoch = currentSessionEpoch()
+    const broken = await acquireWorkspaceMediaObjectUrl(path)
+    if (!broken.ok) throw new Error('expected an image lease')
+    const delayed = broken.value.retain()
+    invalidateWorkspaceMediaObjectUrl(path, epoch, broken.value.url)
+    broken.value.release()
+    const replacement = await acquireWorkspaceMediaObjectUrl(path)
+    if (!replacement.ok) throw new Error('expected the replacement')
+    expect(replacement.value.url).not.toBe(delayed.url)
+    expect(revokeObjectUrlSpy).not.toHaveBeenCalledWith(delayed.url)
+    invalidateWorkspaceMediaObjectUrl(path, epoch, delayed.url)
+    delayed.release()
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith(delayed.url)
+    const current = peekWorkspaceMediaObjectUrl(path, epoch)
+    expect(current?.url).toBe(replacement.value.url)
+    current?.release()
+    replacement.value.release()
+    expect(getWorkspaceMediaCacheStats().activeLeases).toBe(0)
+    // A regular app-cache eviction after successful recovery must not
+    // bypass HTTP caching again, even after the old viewer's late error.
+    invalidateWorkspaceMediaObjectUrl(path, epoch)
+    const next = await acquireWorkspaceMediaObjectUrl(path)
+    if (next.ok) next.value.release()
+    expect(fetch.mock.calls.map(([, init]) => init?.cache)).toEqual(['default', 'reload', 'default'])
+  })
+
+  it('reloads a corrupt response even when pinned images already fill the cache', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => makePngResponse())
+    vi.stubGlobal('fetch', fetch)
+    const pinned = await Promise.all(Array.from({ length: WORKSPACE_MEDIA_CACHE_MAX_ENTRIES },
+      (_, index) => acquireWorkspaceMediaObjectUrl(makePath('a', index))))
+    try {
+      const path = makePath('b')
+      const damaged = await acquireWorkspaceMediaObjectUrl(path)
+      if (!damaged.ok) throw new Error('expected a transient image lease')
+      expect(peekWorkspaceMediaObjectUrl(path)).toBeNull()
+      invalidateWorkspaceMediaObjectUrl(path, damaged.value.epoch, damaged.value.url)
+      damaged.value.release()
+      const fresh = await acquireWorkspaceMediaObjectUrl(path)
+      if (fresh.ok) fresh.value.release()
+      expect(fetch.mock.calls.at(-1)?.[1]?.cache).toBe('reload')
+    } finally {
+      for (const item of pinned) if (item.ok) item.value.release()
+    }
+    expect(getWorkspaceMediaCacheStats().activeLeases).toBe(0)
   })
 
   it('evicts LRU entries over max count and revokes object URLs only when refCount reaches 0', async () => {

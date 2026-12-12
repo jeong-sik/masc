@@ -109,12 +109,7 @@ let build_backlog_update ~backlog ~task ~action ~new_status ~handoff_context =
   let transitioned_task =
     update_task_for_transition ~action ~new_status ~handoff_context task
   in
-  let tasks =
-    List.map
-      (fun (candidate : task) ->
-         if String.equal candidate.id task.id then transitioned_task else candidate)
-      backlog.tasks
-  in
+  let tasks = Workspace_task_lifecycle.replace_task transitioned_task backlog.tasks in
   let persisted_handoff_context =
     handoff_context_authored_by ~action ~argument:handoff_context
   in

@@ -17,9 +17,15 @@ let standing_in_backlog (backlog : Masc_domain.backlog)
       String.equal item.task_id task_id)
     (backlog.pending_completion_rejections @ backlog.delivered_completion_rejections)
   in
+  let open Result.Syntax in
+  let read_target () =
+    Workspace_task_lifecycle.find_for_update ~task_id backlog.tasks
+    |> Result.map_error Masc_domain.masc_error_to_string
+  in
   match relations with
   | [] ->
-    (match Workspace_backlog.find_task_in_backlog_opt backlog task_id with
+    let* target = read_target () in
+    (match target with
      | Some {task_status=Masc_domain.InProgress {assignee; _}; _}
        when String.equal assignee producer ->
        Error "completion rejection relation is unavailable for its active producer"
@@ -35,7 +41,8 @@ let standing_in_backlog (backlog : Masc_domain.backlog)
                  && String.equal item.reason reason)
     then Error "completion rejection payload conflicts with the current relation"
     else
-      match Workspace_backlog.find_task_in_backlog_opt backlog task_id with
+      let* target = read_target () in
+      match target with
       | Some { task_status = Masc_domain.InProgress {assignee; _}; _ }
         when String.equal assignee producer -> Ok Current
       | Some { task_status = (Masc_domain.Todo | Masc_domain.Claimed _

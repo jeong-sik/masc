@@ -96,7 +96,7 @@ let validation_error_json message =
    classification decision here rather than defaulting into one bucket.
 
    [keeper_task_create] never threads [predecessor_task_id] (only
-   [masc_add_task] takes that arg), so [Unknown_predecessor] /
+   [masc_add_task] takes that arg), so [Unknown_predecessor] / [Invalid_predecessor] /
    [Predecessor_not_terminal] cannot be produced through this tool's live
    args today. Exposed (like [validation_error_json] above) so the route
    split can be tested directly against all variants without depending
@@ -111,6 +111,7 @@ let task_create_failure_route : Workspace_task.add_task_error -> task_create_fai
   | Workspace_task.Ambiguous_goal _
   | Workspace_task.Goal_closed _
   | Workspace_task.Unknown_predecessor _
+  | Workspace_task.Invalid_predecessor _
   | Workspace_task.Predecessor_not_terminal _ -> Task_create_workflow_rejection
   | Workspace_task.Goal_source_unavailable _
   | Workspace_task.Goal_lock_failed _

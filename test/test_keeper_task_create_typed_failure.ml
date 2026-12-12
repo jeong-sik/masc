@@ -104,7 +104,7 @@ let test_task_create_goal_link_write_failure_returns_typed_failure () =
 (* Pure classifier coverage over [Workspace_task.add_task_error]
    variants, constructed directly rather than reproduced end-to-end:
    [keeper_task_create]'s live tool args never set [predecessor_task_id]
-   (only [masc_add_task] takes that arg), so [Unknown_predecessor]
+   (only [masc_add_task] takes that arg), so [Unknown_predecessor] / [Invalid_predecessor]
    / [Predecessor_not_terminal] cannot be produced through this tool's
    argument surface today. This proves the two routing buckets stay
    separated regardless. *)
@@ -113,6 +113,9 @@ let test_task_create_failure_route_splits_workflow_from_runtime () =
     [ "Ambiguous_goal", Workspace_task.Ambiguous_goal "goal-a"
     ; "Goal_closed", Workspace_task.Goal_closed "goal-b"
     ; "Unknown_predecessor", Workspace_task.Unknown_predecessor "task-999"
+    ; ( "Invalid_predecessor"
+      , Workspace_task.Invalid_predecessor
+          (Masc_domain.Task (Masc_domain.Task_error.InvalidState "ambiguous predecessor")) )
     ; ( "Predecessor_not_terminal"
       , Workspace_task.Predecessor_not_terminal
           { predecessor_task_id = "task-001"; status = Masc_domain.Task_status_tag.Todo } )

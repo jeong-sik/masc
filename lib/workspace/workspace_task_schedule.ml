@@ -88,62 +88,33 @@ let claim_next_r
       | Error msg -> Ok (Claim_next_error msg)
       | Ok prepared ->
         let backlog = prepared.backlog in
-        reconcile_agent_current_task_with_prepared_backlog config ~agent_name prepared;
-        let working_tasks = backlog.tasks in
-        (* Eligibility and the claim outcome are one decision
-           ([Workspace_task_lifecycle.resolve_claim]).
-           [prepared.claimable_ordered_tasks] is pre-sorted by
-           [(priority, created_at, id)] and pre-filtered by
-           [task_claim_next_action_is_claimable] once per decoded backlog
-           snapshot. *)
+        let open Result.Syntax in
+        let reconcile () =
+          reconcile_agent_current_task_with_prepared_backlog config ~agent_name prepared
+        in
+        (* Priority orders candidates. Only a unique row in the locked
+           primary authorizes the write. Carry the decision through commit. *)
         let now = now_iso () in
         let same_actor a = Workspace_task_classify.same_task_actor config a agent_name in
-        let resolves_claimable (t : Masc_domain.task) =
-          match
-            Workspace_task_lifecycle.resolve_claim
-              ~same_actor ~agent_name ~now t
-          with
-          | Workspace_task_lifecycle.Worker_claim _ -> true
-          | Workspace_task_lifecycle.Self_owned
-          | Workspace_task_lifecycle.Held_by_other _
-          | Workspace_task_lifecycle.Held_terminal _
-          | Workspace_task_lifecycle.Held_pending_verdict _ -> false
+        let claimable (task : Masc_domain.task) =
+          match Workspace_task_lifecycle.resolve_claim ~same_actor ~agent_name ~now task with
+          | Worker_claim status -> Some (task.id, status)
+          | Self_owned | Held_by_other _ | Held_terminal _ | Held_pending_verdict _ -> None
         in
-        let unclaimed =
-          prepared.claimable_ordered_tasks
-          |> List.filter resolves_claimable
-        in
-        (match unclaimed with
-         | [] -> Ok Claim_next_no_unclaimed
-         | task :: _ ->
-           (* [unclaimed] admits only Todo tasks for which [resolve_claim]
-              returns [Worker_claim]. The remaining arms are defensive and must
-              not make AwaitingVerification eligible: that status belongs to
-              the out-of-band completion-authority lane. *)
-           let claimed_status =
-             match
-               Workspace_task_lifecycle.resolve_claim
-                 ~same_actor ~agent_name ~now task
-             with
-             | Workspace_task_lifecycle.Worker_claim s -> s
-             | Workspace_task_lifecycle.Self_owned
-             | Workspace_task_lifecycle.Held_by_other _
-             | Workspace_task_lifecycle.Held_terminal _
-             | Workspace_task_lifecycle.Held_pending_verdict _ ->
-               Masc_domain.Claimed { assignee = agent_name; claimed_at = now }
-           in
+        (match List.find_map claimable prepared.claimable_ordered_tasks with
+         | None ->
+           reconcile ();
+           Ok Claim_next_no_unclaimed
+         | Some (task_id, claimed_status) ->
+           let* task = Workspace_task_lifecycle.require_for_update ~task_id backlog.tasks in
+           reconcile ();
            let final_status =
              if auto_start
              then Masc_domain.InProgress { assignee = agent_name; started_at = now }
              else claimed_status
            in
            let new_tasks =
-             List.map
-               (fun (t : task) ->
-                  if t.id = task.id
-                  then { t with task_status = final_status }
-                  else t)
-               working_tasks
+             Workspace_task_lifecycle.replace_task { task with task_status = final_status } backlog.tasks
            in
            (* [write_backlog] stamps version/last_updated at the commit point. *)
            Workspace_task_claim.commit_claim

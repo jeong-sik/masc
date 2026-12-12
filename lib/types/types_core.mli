@@ -491,6 +491,8 @@ val public_backlog_to_yojson : backlog -> Yojson.Safe.t
 (** The ordinary backlog and routing metadata with private frozen Task content omitted. *)
 
 val backlog_of_yojson : Yojson.Safe.t -> (backlog, string) result
+(** Stored rows require exactly one nonblank string id. Two rows with the
+    same id remain visible to readers and the mutation target selector. *)
 
 type sse_session =
   { agent_name : string

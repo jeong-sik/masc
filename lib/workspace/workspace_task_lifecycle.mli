@@ -1,7 +1,22 @@
-(** Pure Task lifecycle transition helper. Producers submit completion evidence
+(** Task lifecycle transition helper. Producers submit completion evidence
     for verification; the terminal verdict is issued by the configured system
     LLM agent at the [Masc_domain.completion_authority] boundary (or by an
     authenticated HITL operator), never by a Keeper action. *)
+
+(** Look up a mutation target in the primary backlog under its lock.
+    [Ok None] means the row is absent. The requested id must be valid.
+    A second match or a whitespace alias is an invalid state. Read-only
+    first-row indexes do not grant writes. *)
+val find_for_update :
+  task_id:string -> Masc_domain.task list -> Masc_domain.task option Masc_domain.masc_result
+
+(** As [find_for_update], returning [NotFound] on absence. *)
+val require_for_update :
+  task_id:string -> Masc_domain.task list -> Masc_domain.task Masc_domain.masc_result
+
+(** Install the selected task with its original id in that same snapshot.
+    Every other row retains its contents and position. *)
+val replace_task : Masc_domain.task -> Masc_domain.task list -> Masc_domain.task list
 
 type invalid =
   | Verification_submission_required

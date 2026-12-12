@@ -1,4 +1,6 @@
 
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
 type ('actor, 'timestamp, 'vrf_id, 'text) status =
 | Todo
 | Claimed of 'actor * 'timestamp
@@ -95,3 +97,12 @@ val holds_active :
 val focus_after_rejection :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> 'a2 -> 'a2 option ->
   ('a2 * ('a1, 'a3, 'a4, 'a5) status) list -> 'a2
+
+type 'a selection =
+| Missing
+| Unique of 'a
+| Ambiguous
+
+val locate : ('a1 -> bool) -> 'a1 list -> 'a1 selection
+
+val replace_if_selected : ('a1 -> bool) -> 'a1 -> 'a1 -> 'a1

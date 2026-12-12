@@ -169,99 +169,19 @@ let claim_task_with_details_r
     | Ok _, Ok _ -> Ok ()
   in
   Workspace_task_observation.with_backlog_lock config (fun ~record ->
-    match read_prepared_backlog_r config with
+    match read_backlog_r config with
     | Error msg -> Error (Masc_domain.System (Masc_domain.System_error.IoError msg))
-    | Ok prepared ->
-      let backlog = prepared.backlog in
+    | Ok backlog ->
       (try
-         let* () =
-           match Task_id_map.find_opt task_id prepared.tasks_by_id with
-           | None -> Error (Masc_domain.Task (Masc_domain.Task_error.NotFound task_id))
-           | Some _ -> Ok ()
-         in
-         let duplicate_count =
-           List.fold_left
-             (fun count (t : task) ->
-                if String.equal t.id task_id then count + 1 else count)
-             0
-             backlog.tasks
-         in
-         let* () =
-           if duplicate_count > 1
-           then
-             Error
-               (Masc_domain.Task
-                  (Masc_domain.Task_error.InvalidState
-                     (Printf.sprintf
-                        "Backlog contains %d duplicate rows for task %s; refusing ambiguous claim."
-                        duplicate_count
-                        task_id)))
-           else Ok ()
-         in
+         let* task = Workspace_task_lifecycle.require_for_update ~task_id backlog.tasks in
          let now = now_iso () in
-         (* fold_left to find+transform in a single pass without mutable refs.
-            Uses polymorphic variants for inline state tracking. *)
-         let claim_state, new_tasks =
-           List.fold_left
-             (fun (state, acc) (t : task) ->
-                if t.id = task_id
-                then (
-                  (* One claim decision is shared with the auto-claim path
-                     ([claim_next_r]). [resolve_claim] owns the self-check
-                     (normalized via [same_task_actor]) and rejects every
-                     [AwaitingVerification] obligation as pending a completion
-                     authority's verdict. *)
-                  match
-                    Workspace_task_lifecycle.resolve_claim
-                      ~same_actor:(fun a ->
-                        Workspace_task_classify.same_task_actor config a agent_name)
-                      ~agent_name
-                      ~now
-                      t
-                  with
-                  | Workspace_task_lifecycle.Worker_claim claimed_status ->
-                    let final_status =
-                      if auto_start
-                      then Masc_domain.InProgress { assignee = agent_name; started_at = now }
-                      else claimed_status
-                    in
-                    let updated_task = { t with task_status = final_status } in
-                    `Claimed_ok (updated_task, claimed_status), updated_task :: acc
-                  | Workspace_task_lifecycle.Held_pending_verdict { verification_id } ->
-                    `Pending_verdict verification_id, t :: acc
-                  | Workspace_task_lifecycle.Self_owned ->
-                    if auto_start
-                    then (
-                      match t.task_status with
-                      | Masc_domain.Claimed _ as from_status ->
-                        let to_status =
-                          Masc_domain.InProgress { assignee = agent_name; started_at = now }
-                        in
-                        let updated_task = { t with task_status = to_status } in
-                        `Already_mine_started (updated_task, from_status, to_status),
-                        updated_task :: acc
-                      | Masc_domain.InProgress _
-                      | Masc_domain.Todo
-                      | Masc_domain.AwaitingVerification _
-                      | Masc_domain.Done _
-                      | Masc_domain.Cancelled _ ->
-                        `Already_mine t, t :: acc)
-                    else `Already_mine t, t :: acc
-                  | Workspace_task_lifecycle.Held_by_other holder ->
-                    `Claimed_by holder, t :: acc
-                  | Workspace_task_lifecycle.Held_terminal status ->
-                    `Terminal status, t :: acc)
-                else state, t :: acc)
-             (`Not_found, [])
-             backlog.tasks
-         in
-         let new_tasks = List.rev new_tasks in
          let run_claim_post_commit label f =
            run_post_commit ~task_id ~agent_name ~action:"claim" label f
          in
-         match claim_state with
-         | `Not_found -> Error (Masc_domain.Task (Masc_domain.Task_error.NotFound task_id))
-         | `Terminal status ->
+         match Workspace_task_lifecycle.resolve_claim
+                 ~same_actor:(fun a -> Workspace_task_classify.same_task_actor config a agent_name)
+                 ~agent_name ~now task with
+         | Held_terminal status ->
            (* Terminal tasks (Done or Cancelled) cannot be claimed — point the
               caller at the linked re-run path instead of AlreadyClaimed. *)
            let detail =
@@ -292,8 +212,8 @@ let claim_task_with_details_r
                  (Masc_domain.task_status_to_string status)
            in
            Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState detail))
-         | `Claimed_by other -> Error (Masc_domain.Task (Masc_domain.Task_error.AlreadyClaimed { task_id; by = other }))
-         | `Pending_verdict verification_id ->
+         | Held_by_other other -> Error (Masc_domain.Task (Masc_domain.Task_error.AlreadyClaimed { task_id; by = other }))
+         | Held_pending_verdict { verification_id } ->
            Error
              (Masc_domain.Task
                 (Masc_domain.Task_error.InvalidState
@@ -303,36 +223,47 @@ let claim_task_with_details_r
                        Keeper is not a verifier."
                       task_id
                       verification_id)))
-         | `Already_mine existing_task ->
-           (* When [existing_task] is already [InProgress] (or [auto_start = false]),
-              no [Claimed -> InProgress] transition occurred: report the existing
-              claim without claiming an auto-start happened. *)
-           let msg = Printf.sprintf "Task %s is already claimed by you" task_id in
-           Ok (existing_task, msg)
-         | `Already_mine_started (started_task, from_status, to_status) ->
-           let observation = plain_move ~action:Masc_domain.Start ~agent_name ~task_id ~from_status ~to_status in
-           let new_backlog, after_primary_commit =
-             Workspace_task_observation.stage_source config {backlog with tasks = new_tasks} observation in
-           write_backlog
-             ?after_primary_commit
-             ~after_commit:(fun () ->
-               Task_cache_invariant.clear_stale_agent_task config
-                 ~cause:Task_cache_invariant.After_commit
-                 ~agent_name ~task_id ~status:started_task.task_status
-                 ~module_name:"claim_task_r.already_mine_auto_start")
-             config new_backlog;
-           record observation;
-           run_claim_post_commit "agent_state" (fun () ->
-             Workspace_task_classify.update_local_agent_state config ~agent_name (fun agent ->
-               { agent with status = Busy; current_task = Some task_id }));
-           emit_auto_start_side_effects config ~agent_name ~task_id ~from_status ~to_status;
-           let msg =
-             Printf.sprintf
-               "Task %s is already claimed by you. Task auto-started — begin work now."
-               task_id
+         | Self_owned ->
+           (match task.task_status with
+            | Claimed _ as from_status when auto_start ->
+              let to_status = Masc_domain.InProgress { assignee = agent_name; started_at = now } in
+              let started_task = { task with task_status = to_status } in
+              let new_tasks = Workspace_task_lifecycle.replace_task started_task backlog.tasks in
+              let observation = plain_move ~action:Masc_domain.Start ~agent_name ~task_id ~from_status ~to_status in
+              let new_backlog, after_primary_commit =
+                Workspace_task_observation.stage_source config {backlog with tasks = new_tasks} observation in
+              write_backlog
+                ?after_primary_commit
+                ~after_commit:(fun () ->
+                  Task_cache_invariant.clear_stale_agent_task config
+                    ~cause:Task_cache_invariant.After_commit
+                    ~agent_name ~task_id ~status:started_task.task_status
+                    ~module_name:"claim_task_r.already_mine_auto_start")
+                config new_backlog;
+              record observation;
+              run_claim_post_commit "agent_state" (fun () ->
+                Workspace_task_classify.update_local_agent_state config ~agent_name (fun agent ->
+                  { agent with status = Busy; current_task = Some task_id }));
+              emit_auto_start_side_effects config ~agent_name ~task_id ~from_status ~to_status;
+              let msg =
+                Printf.sprintf
+                  "Task %s is already claimed by you. Task auto-started — begin work now."
+                  task_id
+              in
+              Ok (started_task, msg)
+            | Claimed _ | InProgress _ ->
+              Ok (task, Printf.sprintf "Task %s is already claimed by you" task_id)
+            | Todo | AwaitingVerification _ | Done _ | Cancelled _ ->
+              Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState
+                "Claim resolution does not match the active Task")))
+         | Worker_claim claimed_status ->
+           let final_status =
+             if auto_start
+             then Masc_domain.InProgress { assignee = agent_name; started_at = now }
+             else claimed_status
            in
-           Ok (started_task, msg)
-         | `Claimed_ok (claimed_task, claimed_status) ->
+           let claimed_task = { task with task_status = final_status } in
+           let new_tasks = Workspace_task_lifecycle.replace_task claimed_task backlog.tasks in
            (* [write_backlog] stamps version/last_updated at the commit point. *)
            commit_claim
              config ~backlog:{backlog with tasks = new_tasks}

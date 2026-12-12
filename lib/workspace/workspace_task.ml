@@ -97,7 +97,8 @@ let delete_task_r config ~task_id =
       match read_backlog_r config with
       | Error message -> Error (Masc_domain.System (Masc_domain.System_error.IoError message))
       | Ok backlog ->
-        let task = List.find_opt (fun (task : task) -> String.equal task.id task_id) backlog.tasks in
+        let open Result.Syntax in
+        let* task = Workspace_task_lifecycle.find_for_update ~task_id backlog.tasks in
         let existing = match task with
           | Some _ -> None
           | None -> List.find_opt (fun receipt ->
@@ -120,9 +121,12 @@ let retry_task_deletion_r config ~deletion_id =
       | None -> Error (Unknown_deletion deletion_id)
       | Some receipt ->
         let deleted_task_id = Masc_domain.task_deletion_task_id_to_string receipt.deleted_task_id in
-        if List.exists (fun (task : task) -> String.equal task.id deleted_task_id) backlog.tasks
-        then Error (Task_identity_reused deleted_task_id)
-        else settle_task_deletion_locked config backlog receipt None |> Result.map_error (fun error -> Deletion_storage_error error)) with
+        match Workspace_task_lifecycle.find_for_update ~task_id:deleted_task_id backlog.tasks with
+        | Error error -> Error (Deletion_storage_error error)
+        | Ok (Some _) -> Error (Task_identity_reused deleted_task_id)
+        | Ok None ->
+          settle_task_deletion_locked config backlog receipt None
+          |> Result.map_error (fun error -> Deletion_storage_error error)) with
   | Ok result -> result
   | Error error -> Error (Deletion_storage_error error)
 ;;
@@ -319,11 +323,7 @@ let recover_owned_task_to_todo_r
              (Masc_domain.Task_error.BacklogVersionConflict
                 { expected = expected_version; actual = backlog.version }))
     in
-    let* task =
-      match List.find_opt (fun (task : task) -> String.equal task.id task_id) backlog.tasks with
-      | Some task -> Ok task
-      | None -> Error (Masc_domain.Task (Masc_domain.Task_error.NotFound task_id))
-    in
+    let* task = Workspace_task_lifecycle.require_for_update ~task_id backlog.tasks in
     let* previous_assignee =
       match task.task_status with
       | Masc_domain.Claimed { assignee; _ }
@@ -355,13 +355,7 @@ let recover_owned_task_to_todo_r
                    previous_assignee)))
     in
     let tasks =
-      List.map
-        (fun (candidate : task) ->
-           if String.equal candidate.id task_id
-           then
-             { candidate with task_status = Masc_domain.Todo }
-           else candidate)
-        backlog.tasks
+      Workspace_task_lifecycle.replace_task { task with task_status = Masc_domain.Todo } backlog.tasks
     in
     let observation = release_move ~actor:operator_actor ~task_id ~from_status:task.task_status ~reason ~handoff:None in
     let next, after_primary_commit = Workspace_task_observation.stage_source config
@@ -477,9 +471,8 @@ let release_unroutable_rejected_task_r
     match standing with
     | Workspace_task_rejection_outbox.Obsolete -> Ok Rejection_superseded
     | Workspace_task_rejection_outbox.Current ->
-    match
-      List.find_opt (fun (task : task) -> String.equal task.id task_id) backlog.tasks
-    with
+    let* target = Workspace_task_lifecycle.find_for_update ~task_id backlog.tasks in
+    match target with
     | None -> Error (Masc_domain.System (Masc_domain.System_error.IoError
         "current rejection has no Task to release"))
     | Some task ->
@@ -511,16 +504,9 @@ let release_unroutable_rejected_task_r
               }
             in
             let tasks =
-              List.map
-                (fun (candidate : task) ->
-                   if String.equal candidate.id task_id
-                   then
-                     { candidate with
-                       task_status = Masc_domain.Todo
-                     ; handoff_context =
-                         Some (Masc_domain.Handoff_decoded handoff_context)
-                     }
-                   else candidate)
+              Workspace_task_lifecycle.replace_task
+                { task with task_status = Masc_domain.Todo
+                          ; handoff_context = Some (Masc_domain.Handoff_decoded handoff_context) }
                 backlog.tasks
             in
             let observation = release_move ~actor ~task_id ~from_status:task.task_status ~reason
@@ -596,9 +582,9 @@ let link_task_execution_artifacts_r
         match read_backlog_r config with
         | Error msg -> Error (Masc_domain.System (Masc_domain.System_error.IoError msg))
         | Ok backlog ->
-          (match List.find_opt (fun (task : task) -> task.id = task_id) backlog.tasks with
-           | None -> Error (Masc_domain.Task (Masc_domain.Task_error.NotFound task_id))
-           | Some task ->
+          (match Workspace_task_lifecycle.require_for_update ~task_id backlog.tasks with
+           | Error _ as error -> error
+           | Ok task ->
              (* Only execution identity moves here. The contract is whatever the
                 task was created with, including absent. *)
              let updated_links =
@@ -609,12 +595,8 @@ let link_task_execution_artifacts_r
                  ()
              in
              let new_tasks =
-               List.map
-                 (fun (candidate : task) ->
-                    if candidate.id = task_id
-                    then { candidate with execution_links = updated_links }
-                    else candidate)
-                 backlog.tasks
+               Workspace_task_lifecycle.replace_task
+                 { task with execution_links = updated_links } backlog.tasks
              in
              (* [write_backlog] stamps version/last_updated at the commit
                 point. *)

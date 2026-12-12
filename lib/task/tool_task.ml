@@ -291,6 +291,10 @@ let handle_update_priority ~tool_name ~start_time ctx args =
       ~tool_name
       ~start_time
       (Printf.sprintf "Task %s not found" task_id)
+  | Error (Workspace.Invalid_priority_target error) ->
+    Tool_result.error
+      ~failure_class:Tool_result.Workflow_rejection
+      ~tool_name ~start_time (Masc_domain.masc_error_to_string error)
   | Error Workspace.Not_initialized ->
     Tool_result.error
       ~failure_class:Tool_result.Workflow_rejection

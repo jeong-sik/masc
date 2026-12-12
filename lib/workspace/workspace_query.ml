@@ -1,6 +1,6 @@
 (** Workspace_query -- Task/agent/message query and listing functions.
 
-    Read-only operations on workspace state: raw list retrieval, orphan auditing,
+    Workspace operations include priority changes, raw list retrieval, orphan auditing,
     message collection, agent-session-bound checks, and formatted listing. *)
 
 open Masc_domain
@@ -19,6 +19,7 @@ type update_priority_outcome =
 
 type update_priority_error =
   | Not_initialized
+  | Invalid_priority_target of Masc_domain.masc_error
   | Backlog_read_error of string
   | Backlog_write_error of string
   | Lock_error of Masc_domain.masc_error
@@ -33,15 +34,13 @@ let update_priority config ~task_id ~priority =
         match read_backlog_r config with
         | Error message -> Error (Backlog_read_error message)
         | Ok backlog ->
-          (match List.find_opt (fun (t : task) -> t.id = task_id) backlog.tasks with
-           | None -> Ok (Not_found { task_id })
-           | Some task ->
+          (match Workspace_task_lifecycle.find_for_update ~task_id backlog.tasks with
+           | Error error -> Error (Invalid_priority_target error)
+           | Ok None -> Ok (Not_found { task_id })
+           | Ok (Some task) ->
              let old_priority = task.priority in
              let new_tasks =
-               List.map
-                 (fun (t : task) ->
-                    if t.id = task_id then { t with priority } else t)
-                 backlog.tasks
+               Workspace_task_lifecycle.replace_task { task with priority } backlog.tasks
              in
              (* [write_backlog] stamps version/last_updated at the commit point. *)
              let new_backlog = { backlog with tasks = new_tasks } in

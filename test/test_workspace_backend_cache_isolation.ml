@@ -119,6 +119,7 @@ let filesystem_cache_cannot_promote_memory_recovery () =
               | Workspace_task_create.Backlog_write_failed _
               | Workspace_task_create.Unexpected_error _
               | Workspace_task_create.Unknown_predecessor _
+              | Workspace_task_create.Invalid_predecessor _
               | Workspace_task_create.Predecessor_not_terminal _) as error) ->
          fail ("unexpected task refusal: " ^ Workspace_task_create.add_task_error_to_string error)
      | Ok _ -> fail "task committed from a recovery snapshot");

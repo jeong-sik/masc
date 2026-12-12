@@ -1027,6 +1027,18 @@ let test_visible_commit_requires_confirmation () =
    | Private_file_failed { rollback_failures = [ _; _ ]; _ } -> ()
    | _ -> fail "expected append fsync and both rollback operations to fail");
   check string "visible without a successful fsync" written (file_bytes path);
+  let start = match Store.tail initial with
+    | Started line -> Log.Started { line with turn_log = Turn_log.Log_id.fresh () }
+    | Committed _ -> fail "expected Started"
+  in
+  let replaced = encoded start ^ "\n" ^ suffix in
+  check int "candidate has the right offset" (String.length written) (String.length replaced);
+  write_file path replaced;
+  (match retry () with
+   | Recovery_required (Append_unconfirmed _) -> ()
+   | _ -> fail "a commit on another log was acknowledged");
+  check string "no snapshot from an unbound commit" before (file_bytes (snapshot_path place));
+  write_file path written;
   let alias = path ^ ".other" in
   Unix.link path alias;
   Fun.protect ~finally:(fun () -> Sys.remove alias) (fun () ->
@@ -1055,6 +1067,19 @@ let test_uncertain_append_belongs_to_one_slot () =
      check int "the same line landed" line.seq again.seq
    | Error _ -> fail "failed to recognise an ambiguous but durable append");
   check string "no second write" once (file_bytes (log_path place));
+  let first = String.index once '\n' + 1 in
+  let other = match Store.tail initial with
+    | Started line -> Log.Started { line with turn_log = Turn_log.Log_id.fresh () }
+    | Committed _ -> fail "expected Started"
+  in
+  let swapped = encoded other ^ "\n" ^ String.sub once first (String.length once - first) in
+  check int "same slot" (String.length once) (String.length swapped);
+  write_file (log_path place) swapped;
+  (match retry () with
+   | Error _ -> ()
+   | Ok _ -> fail "a row confirmed on a replaced predecessor was acknowledged");
+  check string "unchanged after refusal" swapped (file_bytes (log_path place));
+  write_file (log_path place) once;
   append_raw (log_path place) (encoded (Log.Committed line) ^ "
 ");
   let twice = file_bytes (log_path place) in
@@ -1062,6 +1087,56 @@ let test_uncertain_append_belongs_to_one_slot () =
    | Error (Log_diverged _) -> ()
    | _ -> fail "another slot cannot acknowledge this append");
   check string "the moved journal was left alone" twice (file_bytes (log_path place))
+;;
+
+let test_checkpoint_lost_acknowledgement () =
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let store, _ = committed (booted place) ~at:201. (remember port) in
+  let path = log_path place in
+  let before = file_bytes path in
+  let compacted = match Store.compact_log store ~at:202. with
+    | Ok (store, _) -> store
+    | Error _ -> fail "no reference checkpoint"
+  in
+  let tail = Store.tail compacted in
+  let row = file_bytes path in
+  let confirm () = Log_store.confirm_checkpoint ~path tail in
+  write_file path before;
+  check bool "pre-rename failure can continue" true (Result.is_ok (Store.confirm store));
+  check bool "not installed yet" true (Option.is_none (confirm ()));
+  let sync_parent _ = raise (Unix.Unix_error (Unix.EIO, "fsync", "parent")) in
+  (match Fs_compat.Atomic_replace_for_testing.save_file_atomic_strict_staged ~sync_parent path row with
+   | Error { stage = After_rename; _ } -> ()
+   | Ok () | Error _ -> fail "expected a published checkpoint with uncertain durability");
+  check bool "old store is stale" true (Result.is_error (Store.confirm store));
+  let alias = path ^ ".alias" in
+  Unix.link path alias;
+  check bool "unconfirmed checkpoint refused" true (Option.is_none (confirm ()));
+  Sys.remove alias;
+  (match confirm () with
+   | Some { new_end; at = 0; _ } -> check int "installed checkpoint" (String.length row) new_end
+   | _ -> fail "the exact checkpoint was not recovered");
+  let store = booted place in
+  let _, next = committed store ~at:203. (remember owner) in
+  check string "continue after the checkpoint once"
+    (row ^ encoded (Log.Committed next) ^ "\n") (file_bytes path);
+  write_file path (before ^ row);
+  check bool "the same line at another offset" true (Option.is_none (confirm ()));
+  let other = match tail with
+    | Committed c -> Log.Committed { c with at = c.at +. 1. }
+    | Started _ -> fail "expected checkpoint"
+  in
+  let swapped = encoded other ^ "\n" in
+  check int "same length" (String.length row) (String.length swapped);
+  write_file path swapped;
+  check bool "different checkpoint" true (Option.is_none (confirm ()));
+  check bool "reject changed store" true (Result.is_error (Store.confirm compacted));
+  Sys.remove path;
+  check bool "no live journal" true (Result.is_error (Store.confirm compacted));
+  check bool "reconfirmation is not first boot" false (Sys.file_exists path)
 ;;
 
 let test_no_revision_wrap () =
@@ -1162,6 +1237,7 @@ let () =
         ; test_case "dangling journal" `Quick test_dangling_journal_is_not_absence
         ; test_case "a visible commit needs sync" `Quick test_visible_commit_requires_confirmation
         ; test_case "an ambiguous append" `Quick test_uncertain_append_belongs_to_one_slot
+        ; test_case "an uncertain checkpoint" `Quick test_checkpoint_lost_acknowledgement
         ; test_case "no revision wrap" `Quick test_no_revision_wrap
         ; test_case "no sequence wrap" `Quick test_no_sequence_wrap
         ; test_case "a cursor cannot pass twice" `Quick test_accepted_cursor_cannot_pass_twice

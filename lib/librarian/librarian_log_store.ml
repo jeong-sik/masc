@@ -71,8 +71,19 @@ let tail_row ~offset ~rows_end row =
   | Error reason -> Error (Tail_undecodable { offset; rows_end; row_sha; reason })
 ;;
 
-let confirmed_tail path =
-  match Fs_compat.confirm_private_jsonl_tail_locked_result path with
+let same (left : Digest.digest) (right : Digest.digest) =
+  String.equal (left :> string) (right :> string)
+;;
+
+let confirmed_tail ?predecessor path =
+  let check (offset, prior) ~at row =
+    if Librarian_recovery_laws.Receipt.check same offset prior at
+         (Option.map Digest.digest_of_bytes row)
+    then Ok ()
+    else Error "The preceding Memory journal row changed before confirmation"
+  in
+  match Fs_compat.confirm_private_jsonl_tail_locked_result
+          ?validate_previous_row:(Option.map check predecessor) path with
   | Fs_compat.Private_file_succeeded last
   | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = last; _ } ->
     (match last with
@@ -147,8 +158,6 @@ type appended =
   }
 
 let validate_previous expected row =
-  let same (left : Digest.digest) (right : Digest.digest) =
-    String.equal (left :> string) (right :> string) in
   if Librarian_recovery_laws.Tail.accepts same expected (Option.map Digest.digest_of_bytes row)
   then Ok ()
   else Error "Memory journal predecessor changed at the same offset"
@@ -240,4 +249,14 @@ let rewrite_compacted ?previous ~path ~at_end line =
        Error (Write_failed { path; detail = Printexc.to_string exn })
      | Ok outcome -> outcome
      | Error detail -> Error (Write_failed { path; detail }))
+;;
+
+let confirm_checkpoint ~path line =
+  let row, expected = encode line in
+  match confirmed_tail path with
+  | Ok (Written { rows_end; last_at; row_sha; _ })
+    when Librarian_recovery_laws.Receipt.baseline same
+           (String.length row, expected) last_at (rows_end, row_sha) ->
+    Some { new_end = rows_end; at = last_at; row_sha }
+  | Ok (Nothing_written | Written _) | Error _ -> None
 ;;

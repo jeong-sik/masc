@@ -132,10 +132,15 @@ val read_private_jsonl_window_if_prefix_locked_result :
 
 (** Confirm the last complete row under the shared data lock.
     [Some (offset, row)] excludes the LF. Confirmation requires file
-    and parent fsync and a stable single-link binding. Reads backwards
-    only through the tail fragment and last complete row. Missing or
-    no complete row gives [None]. Never creates, truncates or appends. *)
+    and parent fsync and a stable single-link binding. By default reads
+    back only through the fragment and last complete row. When provided,
+    [validate_previous_row] receives the tail offset and the immediately
+    preceding row without the LF (or [None] at offset zero) under that
+    same lock. A refusal fails confirmation. A file with no complete row
+    or a missing file returns [None] without invoking the callback.
+    Never creates, truncates or appends. *)
 val confirm_private_jsonl_tail_locked_result :
+  ?validate_previous_row:(at:int -> string option -> (unit, string) result) ->
   string ->
   ( (int * string) option
   , Private_jsonl_rows.error )

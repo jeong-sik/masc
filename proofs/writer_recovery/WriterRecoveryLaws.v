@@ -204,3 +204,60 @@ Proof.
 Qed.
 End Guard.
 End Tail.
+
+(** A negative append result can mean "installed, acknowledgement lost".
+    The receipt must concern the same journal, even if a different prefix
+    ends exactly where the candidate starts. Check inside the sync lock.
+    A different slot cannot establish delivery and has its own treatment
+    (the tail may simply be the old row). *)
+Module Receipt.
+Definition check {D} (same : D -> D -> bool) (offset : nat) (prior : D)
+    (found : nat) (previous : option D) :=
+  if Nat.eqb offset found then Tail.accepts same prior previous else true.
+
+(** The replacement of the live file is a one-row checkpoint, not a
+    suffix. Reconfirm after failure by comparing all three coordinates. *)
+Definition baseline {D} (same : D -> D -> bool)
+    (expected : image D) (start : nat) (found : image D) :=
+  Nat.eqb start 0 && matches same expected found.
+
+Section Sync.
+Context {D : Type} (same : D -> D -> bool)
+  (equal : forall a b, same a b = true <-> a = b).
+
+Theorem same_slot offset prior previous :
+  check same offset prior offset previous = true <-> previous = Some prior.
+Proof.
+  unfold check. rewrite Nat.eqb_refl. now apply Tail.accepts_iff.
+Qed.
+
+Theorem other_slot offset prior found previous :
+  found <> offset -> check same offset prior found previous = true.
+Proof.
+  intro H. unfold check. apply not_eq_sym, Nat.eqb_neq in H. now rewrite H.
+Qed.
+
+Theorem confirmed_predecessor offset prior found previous :
+  check same offset prior found previous = true ->
+  found = offset -> previous = Some prior.
+Proof. intros H ->. apply (same_slot offset). exact H. Qed.
+
+Theorem exact_baseline expected start found :
+  baseline same expected start found = true <-> start = 0 /\ found = expected.
+Proof.
+  unfold baseline. rewrite andb_true_iff, Nat.eqb_eq, matches_iff by assumption.
+  intuition congruence.
+Qed.
+
+Theorem suffix_is_not_a_checkpoint expected start found :
+  start <> 0 -> baseline same expected start found = false.
+Proof. intro H. unfold baseline. now rewrite (proj2 (Nat.eqb_neq _ _) H). Qed.
+
+Theorem no_false_receipt offset prior other :
+  prior <> other -> check same offset prior offset (Some other) = false.
+Proof.
+  intro H. destruct (check same offset prior offset (Some other)) eqn:E; auto.
+  apply same_slot in E. congruence.
+Qed.
+End Sync.
+End Receipt.

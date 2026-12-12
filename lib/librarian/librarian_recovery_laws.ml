@@ -51,3 +51,18 @@ module Tail =
   | Some actual -> same expected actual
   | None -> false
  end
+
+module Receipt =
+ struct
+  (** val check :
+      ('a1 -> 'a1 -> bool) -> int -> 'a1 -> int -> 'a1 option -> bool **)
+
+  let check same offset prior found previous =
+    if (=) offset found then Tail.accepts same prior previous else true
+
+  (** val baseline :
+      ('a1 -> 'a1 -> bool) -> 'a1 image -> int -> 'a1 image -> bool **)
+
+  let baseline same expected start found =
+    (&&) ((=) start 0) (matches same expected found)
+ end

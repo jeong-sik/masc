@@ -205,8 +205,13 @@ val commit_molt
     absent fact, and records the folded sequence, revision and time range.
     Damaged and conflicting records remain visible as
     incomplete coverage after each checkpoint. Returns the updated store and the
-    number of historical lines compacted. *)
+    number of historical lines compacted. A replacement with an uncertain
+    outcome is accepted only after confirming the intended baseline. *)
 val compact_log : t -> at:float -> (t * int, stop) result
+
+(** Re-check the current snapshot and confirmed raw journal tail. A
+    failed compaction must not resume from its old handle without this. *)
+val confirm : t -> (unit, stop) result
 
 (** Whether committing [plan] without moving reading changes anything: its
     effects add, see or remove a fact, emit world promotions, or its working

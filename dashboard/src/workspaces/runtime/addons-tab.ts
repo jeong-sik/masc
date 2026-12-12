@@ -48,6 +48,8 @@ import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type Packag
 import { decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
 import { AddonBrowserPanel } from './addon-browser-panel'
 import { AddonDeclarationCard } from './addon-declaration-card'
+import { mediaCandidate } from './addon-media'
+import { AddonPlaybar } from './addon-playbar'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import {
   type DetachTarget,
@@ -254,16 +256,17 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // a detach the declaration keeps `instance_id: null` while the worker's
   // record stays in `instances[]` as retained under the same `addon_id`, so the
   // address still reaches that record.
+  const addressedDeclaration = props.entityId !== undefined && addonsObs.kind === 'value'
+    ? addonsObs.data?.configuration?.declarations?.find((d) => d.id === props.entityId)
+    : undefined
   const addressedInstanceId = (() => {
     const installationId = props.entityId
     if (!installationId || addonsObs.kind !== 'value') return undefined
-    const declared = addonsObs.data?.configuration?.declarations?.find((d) => d.id === installationId)?.instance_id
+    const declared = addressedDeclaration?.instance_id
     if (declared) return declared
     return addonsObs.data?.instances?.find((i) => i.addon_id === installationId)?.instance_id
   })()
-  const addressedDeclared = props.entityId !== undefined && addonsObs.kind === 'value'
-    ? addonsObs.data?.configuration?.declarations?.some((d) => d.id === props.entityId) ?? false
-    : false
+  const addressedDeclared = addressedDeclaration !== undefined
   const addressedRows = (() => {
     if (addressedInstanceId === undefined || addonsObs.kind !== 'value') return []
     return addonsObs.data?.instances?.filter((i) => i.instance_id === addressedInstanceId) ?? []
@@ -503,6 +506,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ?? null
     : selectedModule?.instance ?? null
   const selectedAttached = selectedInstance?.runtime_presence === 'live'
+  // The rack can fall back to another module for browsing. Never bind
+  // private controls to that fallback when a specific target was lost.
+  const playerTarget = selectedModule !== null && selectedInstance !== null && (
+    selectedModuleId !== null ? selectedModule.id === selectedModuleId
+      : createdSelectSourcePath !== null ? selectedModule.sourcePath === createdSelectSourcePath
+        : attachedSelectId !== null ? selectedInstance.instance_id === attachedSelectId
+          : props.entityId === undefined || (selectedModule.installationId === props.entityId
+            && addressedDeclaration?.instance_id === selectedInstance.instance_id))
   const selectedSchema = selectedAttached ? actionSchemaOf(selectedInstance?.action_schema) : null
   const selectedLiveMusicStudio = !rackError && detailVisible && selectedInstance !== null
     && selectedInstance.addon_id === 'music-studio'
@@ -1358,6 +1369,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
             </div>
           `}
         </div>
+      `}
+
+      ${canAdminAddons && detailVisible && playerTarget && selectedInstance && mediaCandidate(selectedInstance) && html`
+        <${AddonPlaybar} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
+          instance=${selectedInstance} epoch=${epoch} />
       `}
 
       ${browser !== null && selectedModule !== null && (browser.shared

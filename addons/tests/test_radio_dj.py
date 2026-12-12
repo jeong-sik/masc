@@ -2,6 +2,9 @@
 
 from contextlib import closing
 from http.client import HTTPResponse
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import hashlib
+import hmac
 import importlib.util
 from io import BytesIO
 import json
@@ -13,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from threading import Event, Thread
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
@@ -293,6 +297,95 @@ released_on = 2026-12-11
         self.close()
         self.assertNotIn("begin next", self.events())
 
+    def test_listener_wake_retries_the_same_signed_signal_without_mail_text(self):
+        self.close()
+        signing = self.root / "secrets/lane-webhooks/radio-dj/listener/signing"
+        signing.parent.mkdir(parents=True)
+        signing.write_bytes(b"local-listener-test-key\n")
+        signing.chmod(0o600)
+        deliveries = []
+
+        class Receiver(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                deliveries.append((self.path, self.headers.get("X-MASC-Signature"), body))
+                self.send_response(202)
+                self.end_headers()
+                # The first response refers to another delivery. The second
+                # confirms our existing delivery using the host's receipt ID.
+                binding = ["lane-webhook-event-v1", "radio-dj", "listener", json.loads(body)["delivery_id"]]
+                digest = hashlib.sha256(json.dumps(binding, separators=(",", ":")).encode()).hexdigest()
+                payload = {"state": "already_retained", "event_id": "webhook:" + (digest if len(deliveries) > 1 else "c"*64)}
+                self.wfile.write(json.dumps(payload).encode())
+
+        server = HTTPServer(("127.0.0.1", 0), Receiver)
+        self.addCleanup(server.server_close)
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        args = ("--listener-workspace", str(self.root), "--listener-wake-port", str(server.server_port))
+        self.launch(args)
+        self.one.write_text("30 0")
+        self.call("radio_start", self.plan())
+        entry = {"request_id": "show", "message": {"kind": "question", "text": "private", "message_id": "mine"}}
+
+        def wait_for_notice(expected):
+            self.wait_for(lambda _: self.call("radio_inbox")["item"]["notification"] == expected)
+
+        self.operator("media_message", entry)
+        wait_for_notice("unconfirmed")
+        self.close()
+        self.launch(args, keeper="another-dj")
+        self.assertIsNone(self.call("radio_inbox", keeper="another-dj")["item"])
+        self.close()
+        self.assertEqual(len(deliveries), 1)
+        self.launch(args)
+        wait_for_notice("retained")
+        self.operator("media_message", entry)
+        self.close()
+        self.launch(args)
+        wait_for_notice("retained")
+        self.assertEqual(len(deliveries), 2)
+        self.assertEqual(deliveries[0], deliveries[1])
+        path, signature, body = deliveries[0]
+        self.assertEqual(path, "/api/v1/lane-webhooks/radio-dj/listener")
+        self.assertEqual(signature, "sha256=" + hmac.digest(signing.read_bytes(), body, "sha256").hex())
+        self.assertNotIn(b"private", body)
+        self.assertNotIn(b"mine", body)
+        self.assertEqual(json.loads(body)["payload"], {"kind": "listener_mail"})
+
+    def test_detach_releases_a_listener_wake_while_waiting_for_a_reply(self):
+        self.close()
+        signing = self.root / "secrets/lane-webhooks/radio-dj/listener/signing"
+        signing.parent.mkdir(parents=True)
+        signing.write_bytes(b"local-listener-test-key")
+        signing.chmod(0o600)
+        waiting, released = Event(), Event()
+
+        class Held(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                waiting.set()
+                if self.rfile.read(1) == b"":
+                    released.set()
+
+        server = HTTPServer(("127.0.0.1", 0), Held)
+        self.addCleanup(server.server_close)
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.launch(("--listener-workspace", str(self.root), "--listener-wake-port", str(server.server_port)))
+        self.one.write_text("30 0")
+        self.call("radio_start", self.plan())
+        self.operator("media_message", {"request_id": "show", "message": {
+            "kind": "opinion", "text": "after the song", "message_id": "held"}})
+        self.assertTrue(waiting.wait(5))
+        self.worker.stdin.close()
+        self.worker.wait(timeout=2)  # Native worker shutdown grace.
+        self.assertTrue(released.wait(2))
+        self.close()
+
     def test_stop_runtime_voice_during_render_and_playback(self):
         self.close()
         renderer = self.root / "masc"
@@ -401,6 +494,15 @@ raise SystemExit(1)
         self.close()
         self.launch(("--patchbay",))
         tools = self.rpc("tools/list")["tools"]
+        observation = {"binding": {"sources": []}, "sources": [],
+                       "context": {"instance_id": "radio", "incarnation": "radio"}}
+        schema = next(t["inputSchema"] for t in tools if t["name"] == "lane_observe")
+        self.assertEqual(set(schema["required"]), set(observation))
+        initial = self.rpc("tools/call", name="lane_observe", arguments=observation)
+        self.assertFalse(initial["isError"], initial)
+        self.assertEqual(initial["structuredContent"], {"rows": [], "coverage": []})
+        malformed = self.rpc("tools/call", name="lane_observe", arguments={**observation, "context": {}})
+        self.assertTrue(malformed["isError"])
         action_schema = {tool["name"]: tool["inputSchema"] for tool in tools}["lane_act"]
         refs = action_schema["properties"]["action"]["properties"]["refs"]
         self.assertEqual(refs["maxItems"], 0)

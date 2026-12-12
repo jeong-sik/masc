@@ -23,9 +23,10 @@ class MailUnavailable(Exception):
 
 
 class Mailbox:
-    def __init__(self, db: sqlite3.Connection, keeper: str):
+    def __init__(self, db: sqlite3.Connection, keeper: str, signal=None):
         self.db = db
         self.keeper = keeper
+        self.signal = signal
         db.execute("""
             CREATE TABLE IF NOT EXISTS listener_mail (
                 seq INTEGER PRIMARY KEY, keeper TEXT NOT NULL, request_id TEXT NOT NULL, message_id TEXT NOT NULL,
@@ -34,6 +35,18 @@ class Mailbox:
             )
         """)
         db.execute("CREATE INDEX IF NOT EXISTS mail_queue ON listener_mail(keeper, seq) WHERE answer IS NULL")
+        db.execute("""CREATE TABLE IF NOT EXISTS listener_signals (
+            seq INTEGER PRIMARY KEY, state TEXT NOT NULL, event_id TEXT
+        )""")
+
+    def recover(self):
+        if self.signal is not None:
+            self.db.execute("""UPDATE listener_signals SET state = 'unconfirmed' WHERE state = 'sending'
+                               AND seq IN (SELECT seq FROM listener_mail WHERE keeper = ?)""", (self.keeper,))
+            self.db.execute("""UPDATE listener_signals SET state = 'pending' WHERE state = 'unconfirmed'
+                               AND seq IN (SELECT seq FROM listener_mail WHERE keeper = ? AND answer IS NULL)""",
+                            (self.keeper,))
+            self.signal.start()
 
     @contextmanager
     def writing(self):
@@ -64,12 +77,21 @@ class Mailbox:
         if prior is not None:
             if prior["body"] != body or prior["kind"] != kind:
                 raise Refusal("message_conflict", "The message ID already names different listener mail")
+            if self.signal is not None and prior["answer"] is None:
+                self.db.execute("UPDATE listener_signals SET state = 'pending' WHERE seq = ? AND state = 'unconfirmed'",
+                                (prior["seq"],))
+                self.signal.start()
             return prior
         if not live:
             raise Refusal("show_not_live", "Send new messages only during this episode")
         with self.writing():
-            self.db.execute("INSERT INTO listener_mail(keeper, request_id, message_id, kind, body) VALUES (?, ?, ?, ?, ?)",
-                            (self.keeper, request_id, message_id, kind, body))
+            created = self.db.execute("""
+                INSERT INTO listener_mail(keeper, request_id, message_id, kind, body) VALUES (?, ?, ?, ?, ?)
+            """, (self.keeper, request_id, message_id, kind, body))
+            if self.signal is not None:
+                self.db.execute("INSERT INTO listener_signals(seq, state) VALUES (?, 'pending')", (created.lastrowid,))
+        if self.signal is not None:
+            self.signal.start()
         return self.find(request_id, message_id)
 
     def read(self, args):
@@ -107,6 +129,7 @@ class Mailbox:
         with self.writing():
             self.db.execute("UPDATE listener_mail SET answer = ?, delivery = ? WHERE seq = ?",
                             (answer, delivery, prior["seq"]))
+            self.db.execute("DELETE FROM listener_signals WHERE seq = ? AND state = 'pending'", (prior["seq"],))
             if insert is not None:
                 self.db.execute("UPDATE shows SET segments_total = segments_total + 1 WHERE request_id = ?",
                                 (request,))
@@ -123,6 +146,8 @@ class Mailbox:
             state = "spoken"
         else:
             state = "queued" if live else "unconfirmed"
+        signal = self.db.execute("SELECT state FROM listener_signals WHERE seq = ?", (row["seq"],)).fetchone()
         return {"request_id": row["request_id"], "message_id": row["message_id"],
+                "notification": signal["state"] if signal is not None else "manual",
                 "kind": row["kind"], "text": row["body"], "answer": row["answer"],
                 "delivery": row["delivery"], "state": state}

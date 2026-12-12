@@ -30,6 +30,7 @@ type tail =
   | Written of
       { rows_end : int (** Just past the tail line. Append here. *)
       ; last_at : int (** Byte offset of the tail line. *)
+      ; row_sha : Agent_core.Checkpoint_objects.digest
       ; last : Librarian_log.line
       }
 
@@ -45,6 +46,7 @@ type read_error =
   | Tail_undecodable of
       { offset : int
       ; rows_end : int (** Just past the line that does not decode. *)
+      ; row_sha : Agent_core.Checkpoint_objects.digest
       ; reason : undecodable
       }
   (** The tail line does not decode. Where reading stood was on that line,
@@ -103,21 +105,28 @@ type append_error =
 
 type appended =
   { new_end : int
+  ; row_sha : Agent_core.Checkpoint_objects.digest
   ; at : int (** Byte offset of the line that was appended. *)
   }
 
 (** Appends one line and makes it durable before it answers. [at_end] is
-    [rows_end] of the tail the caller read, or [0] for [Nothing_written]. *)
+    [rows_end] of the tail the caller read, or [0] for [Nothing_written].
+    For a nonempty journal the writer also supplies [previous], the
+    digest of the preceding row as read, excluding its line break.
+    It is checked under the append lock before cutting any fragment. *)
 val append
-  :  path:string
+  :  ?previous:Agent_core.Checkpoint_objects.digest
+  -> path:string
   -> at_end:int
   -> Librarian_log.line
   -> (appended, append_error) result
 
 (** Atomically replace the commit log with a single compacted checkpoint
-    baseline line if the held end offset is still current, so future scans read only post-checkpoint commits. *)
+    baseline if its end offset and the supplied [previous] row
+    digest are still current. *)
 val rewrite_compacted
-  :  path:string
+  :  ?previous:Agent_core.Checkpoint_objects.digest
+  -> path:string
   -> at_end:int
   -> Librarian_log.line
   -> (appended, append_error) result

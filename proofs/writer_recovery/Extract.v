@@ -15,4 +15,5 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_recovery_laws.ml"
-  matches recover.
+  matches recover
+  Tail.accepts.

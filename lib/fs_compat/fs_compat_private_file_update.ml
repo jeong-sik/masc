@@ -481,7 +481,8 @@ let update_existing_private_file_durable_locked_with_io_for_testing ~io path dec
   update_existing_private_file_durable_locked_with_io ~io path decide
 ;;
 
-let rewrite_private_file_durable_locked_result path decide =
+let rewrite_private_file_durable_locked_result ?(strict = false) path decide =
+  let save = if strict then save_file_atomic_strict else save_file_atomic in
   test_exec_home_guard ~op:"rewrite_private_file_durable_locked" path;
   let dir = Filename.dirname path in
   run_blocking_private_file_transaction
@@ -496,7 +497,7 @@ let rewrite_private_file_durable_locked_result path decide =
       match content with
       | None -> Ok result
       | Some content ->
-        (match save_file_atomic path content with
+        (match save path content with
          | Ok () -> Ok result
          | Error message -> Error message)))
 ;;
@@ -536,20 +537,30 @@ let private_jsonl_append_error_to_string = function
 (* A final fragment with no '\n' is what an append leaves when the process
    dies part way through it, so it is never a row. The rows end right after
    the last '\n'. Called under the append lock. *)
-let read_jsonl_rows_end fd =
-  match
-    (* See Unix.lseek: only the file-position side effect is required. *)
-    ignore (Unix.lseek fd 0 Unix.SEEK_SET : int);
-    read_fd_chunks fd
-  with
-  | bytes ->
-    Ok
-      (match String.rindex_opt bytes '\n' with
-       | Some newline -> newline + 1
-       | None -> 0)
+let last_newline fd until =
+  let chunk = Bytes.create (Int.min until private_jsonl_read_chunk_bytes) in
+  private_jsonl_newline_before fd ~chunk ~until ~floor:0
+;;
+
+let read_jsonl_rows_end fd length =
+  match last_newline fd length with
+  | None -> Ok 0
+  | Some newline -> Ok (newline + 1)
   | exception Unix.Unix_error (error, function_name, argument) ->
-    Error
-      (unix_failure ~operation:Incomplete_tail_read error function_name argument)
+    Error (unix_failure ~operation:Incomplete_tail_read error function_name argument)
+;;
+
+(* The caller holds the append lock and has checked that [past] is
+   a complete boundary. Only materialize the previous row on demand. *)
+let last_complete_row fd past =
+  if past = 0 then None
+  else
+    let until = past - 1 in
+    let offset = match last_newline fd until with None -> 0 | Some newline -> newline + 1 in
+    let length = until - offset in
+    let bytes = Bytes.create length in
+    private_jsonl_read_at fd ~offset bytes ~length;
+    Some (Bytes.unsafe_to_string bytes)
 ;;
 
 (* The caller holds the path mutex, which the other appenders here also take
@@ -593,6 +604,7 @@ let read_first_jsonl_row fd =
 
 let append_private_jsonl_durable_locked_with_expected_end_offset_with_io
       ?validate_first_row
+      ?validate_last_row
       ~io
       path
       ~expected_end_offset
@@ -630,7 +642,11 @@ let append_private_jsonl_durable_locked_with_expected_end_offset_with_io
                           path
                           stats.Unix.st_nlink))
                 | _ -> Ok ()
-                | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ())
+                | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+                  (match expected_end_offset with
+                   | Some expected when expected > 0 ->
+                     Error (End_offset_mismatch { expected; actual = 0 })
+                   | Some _ | None -> Ok ()))
              with
              | Error error -> Private_file_failed error
              | Ok () ->
@@ -719,6 +735,17 @@ let append_private_jsonl_durable_locked_with_expected_end_offset_with_io
                        without an offset does. A caller that counted the
                        fragment in its offset read something that is not a
                        row, and is refused with the file left as it is. *)
+                    let authorize rows_end =
+                      if rows_end > Int.max_int - String.length suffix then
+                        Error (Existing_jsonl_refused "append would overflow the JSONL byte offset")
+                      else
+                        match validate_last_row with
+                        | None -> Ok rows_end
+                        | Some check ->
+                          check (last_complete_row fd rows_end)
+                          |> Result.map_error (fun detail -> Existing_jsonl_refused detail)
+                          |> Result.map (fun () -> rows_end)
+                    in
                     let append_from =
                       let truncate_failed failure =
                         Incomplete_jsonl_tail_truncate_failed failure
@@ -728,12 +755,12 @@ let append_private_jsonl_durable_locked_with_expected_end_offset_with_io
                         Error
                           (End_offset_mismatch
                              { expected; actual = original_length })
-                      | true, (Some _ | None) -> Ok original_length
+                      | true, (Some _ | None) -> authorize original_length
                       | false, Some expected when expected = original_length ->
                         Error Incomplete_jsonl_tail
                       | false, (Some _ | None) ->
                         Result.bind
-                          (read_jsonl_rows_end fd
+                          (read_jsonl_rows_end fd original_length
                            |> Result.map_error truncate_failed)
                           (fun rows_end ->
                              match expected_end_offset with
@@ -742,12 +769,9 @@ let append_private_jsonl_durable_locked_with_expected_end_offset_with_io
                                  (End_offset_mismatch
                                     { expected; actual = original_length })
                              | Some _ | None ->
-                               cut_incomplete_jsonl_tail
-                                 ~path
-                                 ~fd
-                                 ~end_offset:original_length
-                                 ~rows_end
-                               |> Result.map_error truncate_failed)
+                               Result.bind (authorize rows_end) (fun rows_end ->
+                                 cut_incomplete_jsonl_tail ~path ~fd ~end_offset:original_length ~rows_end
+                                 |> Result.map_error truncate_failed))
                     in
                     (match append_from with
                      | Error _ as error -> error
@@ -766,12 +790,13 @@ let append_private_jsonl_durable_locked_with_expected_end_offset_with_io
 ;;
 
 let append_private_jsonl_durable_locked_with_expected_end_offset_result
+      ?validate_last_row
       path
       ~expected_end_offset
       suffix
   =
   append_private_jsonl_durable_locked_with_expected_end_offset_with_io
-    ~io:private_jsonl_transaction_unix_io
+    ?validate_last_row ~io:private_jsonl_transaction_unix_io
     path
     ~expected_end_offset
     suffix
@@ -785,12 +810,13 @@ let append_private_jsonl_durable_locked_with_end_offset_result path suffix =
 ;;
 
 let append_private_jsonl_durable_locked_at_end_offset_result
+      ?validate_last_row
       path
       ~expected_end_offset
       suffix
   =
   append_private_jsonl_durable_locked_with_expected_end_offset_result
-    path
+    ?validate_last_row path
     ~expected_end_offset:(Some expected_end_offset)
     suffix
 ;;

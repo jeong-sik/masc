@@ -588,6 +588,45 @@ let test_log_moved_under_the_store () =
   check string "and leaves the snapshot" snapshot (file_bytes (snapshot_path place))
 ;;
 
+let test_a_replaced_predecessor_refuses_an_append () =
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let store = booted place in
+  let original = file_bytes (log_path place) in
+  let snapshot = file_bytes (snapshot_path place) in
+  let other = match Store.tail store with
+    | Started line ->
+      Log.Started { line with turn_log = Turn_log.Log_id.fresh () }
+    | Committed _ -> fail "expected Started"
+  in
+  let swapped = encoded other ^ "\n" in
+  check int "the replacement fits the same slot" (String.length original) (String.length swapped);
+  let write = remember port in
+  List.iter (fun fragment ->
+    write_file (log_path place) (swapped ^ fragment);
+    (match commit store ~at:201. write (plan store ~at:201. write) with
+     | Recovery_required (Append_unconfirmed (Log_diverged _)) -> ()
+     | _ -> fail "a same-length journal replacement was accepted");
+    (match Store.compact_log store ~at:201. with
+     | Error Store_unwritable -> ()
+     | _ -> fail "a same-length replacement reached compaction");
+    check bool "no stale archive" false
+      (Sys.file_exists (Log_store.archive_path_of_log_path (log_path place)));
+    check string "leave even the fragment alone" (swapped ^ fragment) (file_bytes (log_path place));
+    check string "no publication" snapshot (file_bytes (snapshot_path place)))
+    [""; "partial"];
+  (* A valid legacy line might not be in the canonical encoding. *)
+  let legacy = "  " ^ original in
+  write_file (log_path place) legacy;
+  let store = booted place in
+  append_raw (log_path place) "fragment";
+  let _, line = committed store ~at:202. write in
+  check string "verified exact old bytes before cutting the fragment"
+    (legacy ^ encoded (Log.Committed line) ^ "\n") (file_bytes (log_path place))
+;;
+
 let test_effects_that_make_no_snapshot () =
   let place = started_place () in
   let store, (_ : Log.commit) = committed (booted place) ~at:201.0 (remember port) in
@@ -1128,6 +1167,7 @@ let () =
         ; test_case "a cursor cannot pass twice" `Quick test_accepted_cursor_cannot_pass_twice
         ; test_case "personal evidence survives replay" `Quick test_personal_evidence_survives_replay
         ; test_case "effects that make no snapshot" `Quick test_effects_that_make_no_snapshot
+        ; test_case "same-length predecessor replacement" `Quick test_a_replaced_predecessor_refuses_an_append
         ; test_case "the log moved under the store" `Quick test_log_moved_under_the_store
         ] )
     ; ( "reading"

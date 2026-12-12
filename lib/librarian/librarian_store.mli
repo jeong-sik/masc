@@ -131,6 +131,8 @@ type committed =
     + The line is appended at the end that was read and synced.
     + The snapshot is written.
 
+    The previous complete row's byte digest is checked under the
+    append lock, including after a restart on a noncanonical row.
     On append failure a confirmed row at the expected offset with the
     same decoded contents completes the commit. Other observations return
     [Recovery_required (Append_unconfirmed stop)]. A failed snapshot

@@ -30,6 +30,7 @@ type t =
   ; log_path : string
   ; snapshot_path : string
   ; log_end : int
+  ; row_sha : Digest.digest
   ; tail : Log.line
   ; memory : Current.t
   ; digest : Digest.digest
@@ -129,15 +130,19 @@ module Journal = Librarian_delivery_laws
    Only a confirmed tail can acknowledge this position. A first boot
    or an adoption past a corrupt line has no decodable predecessor. *)
 let reconcile ~path ~at_end ~previous ~observed candidate =
-  let evidence : Log.line Journal.observation =
+  let (evidence, recorded) : Log.line Journal.observation * Digest.digest option =
     match Log_store.confirmed_tail path with
-    | Error (Log_store.Tail_undecodable _) -> Unreadable
-    | Error (Read_failed _ | Moved_while_reading) -> Unconfirmed
-    | Ok Nothing_written -> Empty
-    | Ok (Written { rows_end; last; last_at }) -> Synced_row (last_at, rows_end, last)
+    | Error (Log_store.Tail_undecodable _) -> Unreadable, None
+    | Error (Read_failed _ | Moved_while_reading) -> Unconfirmed, None
+    | Ok Nothing_written -> Empty, None
+    | Ok (Written { rows_end; last; last_at; row_sha }) ->
+      Synced_row (last_at, rows_end, last), Some row_sha
   in
   match Journal.reconcile same_line at_end previous candidate evidence with
-  | Committed past -> Ok past
+  | Committed past ->
+    (match recorded with
+     | Some row_sha -> Ok (past, row_sha)
+     | None -> Error Store_unwritable)
   | Need_boot -> Error Store_unwritable
   | Broken -> Error Log_unreadable
   | Conflict last ->
@@ -145,9 +150,9 @@ let reconcile ~path ~at_end ~previous ~observed candidate =
     Error (Log_diverged { expected; observed })
 ;;
 
-let append_at ~path ~at_end ~previous ~observed line =
-  match Log_store.append ~path ~at_end line with
-  | Ok { new_end; at = (_ : int) } -> Ok new_end
+let append_at ~path ~at_end ~previous ~row_sha ~observed line =
+  match Log_store.append ~path ~at_end ?previous:row_sha line with
+  | Ok { new_end; row_sha; at = (_ : int) } -> Ok (new_end, row_sha)
   | Error (Log_store.End_moved _ | Directory_unavailable _ | Write_failed _) ->
     reconcile ~path ~at_end ~previous ~observed line
 ;;
@@ -167,13 +172,14 @@ let first_boot ~location ~log_path ~snapshot_path ~turn_log_path ~at =
     | Error ((Not_a_snapshot_file | Not_read) as fault) -> Error (stop_of_snapshot_fault fault)
   in
   let line = started ~at ~start ~memory ~digest in
-  match append_at ~path:log_path ~at_end:0 ~previous:None ~observed:digest line with
-  | Ok new_end ->
+  match append_at ~path:log_path ~at_end:0 ~previous:None ~row_sha:None ~observed:digest line with
+  | Ok (new_end, row_sha) ->
     Ok
       { location
       ; log_path
       ; snapshot_path
       ; log_end = new_end
+      ; row_sha
       ; tail = line
       ; memory
       ; digest
@@ -187,14 +193,14 @@ let promotions_of_tail = function
   | Log.Started _ | Log.Committed { effects = { promotions = []; _ }; _ } -> None
 ;;
 
-let recover ~location ~log_path ~snapshot_path ~log_end ~(tail : Log.line) =
+let recover ~location ~log_path ~snapshot_path ~log_end ~row_sha ~(tail : Log.line) =
   match read_snapshot snapshot_path with
   | Error fault -> Error (stop_of_snapshot_fault fault)
   | Ok (memory, observed) ->
     let expected = named tail in
     let diverged = Error (Log_diverged { expected; observed }) in
     let opened memory digest =
-      Ok { location; log_path; snapshot_path; log_end; tail; memory; digest;
+      Ok { location; log_path; snapshot_path; log_end; row_sha; tail; memory; digest;
            last_promotions = promotions_of_tail tail }
     in
     let revision, basis =
@@ -235,8 +241,8 @@ let boot ~memory_dir ~turns_dir ~keeper_id ~at =
   | Ok Nothing_written ->
     let turn_log_path = Turn_store.path_for_keepers_dir ~keepers_dir:turns_dir ~keeper_id in
     first_boot ~location ~log_path ~snapshot_path ~turn_log_path ~at
-  | Ok (Written { rows_end; last; last_at = (_ : int) }) ->
-    recover ~location ~log_path ~snapshot_path ~log_end:rows_end ~tail:last
+  | Ok (Written { rows_end; last; row_sha; last_at = (_ : int) }) ->
+    recover ~location ~log_path ~snapshot_path ~log_end:rows_end ~row_sha ~tail:last
 ;;
 
 type recovery = (stop, Log.commit) Librarian_registry_laws.recovery
@@ -334,7 +340,8 @@ let prepare (tail : Log.line) reading =
 ;;
 
 let append t (line : Log.commit) =
-  append_at ~path:t.log_path ~at_end:t.log_end ~previous:(Some t.tail) ~observed:t.digest
+  append_at ~path:t.log_path ~at_end:t.log_end ~previous:(Some t.tail)
+    ~row_sha:(Some t.row_sha) ~observed:t.digest
     (Log.Committed line)
 ;;
 
@@ -469,13 +476,13 @@ let commit ?promotion t ~at ~cause ~effects ~reading =
        in
        (match append t line with
         | Error stop -> Recovery_required (Append_unconfirmed stop)
-        | Ok log_end ->
+        | Ok (log_end, row_sha) ->
           let last_promotions =
             match line.effects.promotions with
             | _ :: _ as promos -> Some (line.seq, promos)
             | [] -> t.last_promotions
           in
-          let store = { t with log_end; tail = Committed line; last_promotions } in
+          let store = { t with log_end; row_sha; tail = Committed line; last_promotions } in
           (match next with
            | Unchanged -> Committed { store; line }
            | Rewritten { snapshot; bytes } ->
@@ -544,6 +551,14 @@ let compact_log t ~at =
     Librarian_archive.with_path_lock ~log_path:t.log_path (fun () ->
       let ( let* ) = Result.bind in
       let* make = prepare t.tail Stays in
+      (* Reject stale handles before publishing even the cold copy.
+         The final replacement checks again under its write lock. *)
+      let* () =
+        match Log_store.confirmed_tail t.log_path with
+        | Ok (Written { rows_end; row_sha; _ })
+          when rows_end = t.log_end && same row_sha t.row_sha -> Ok ()
+        | Ok (Nothing_written | Written _) | Error _ -> Error Store_unwritable
+      in
       let* history = Librarian_archive.history_unlocked t.log_path
         |> Result.map_error (fun _ -> Store_unwritable) in
       let compacted_lines = history.live_lines in
@@ -567,9 +582,10 @@ let compact_log t ~at =
           ~effects:{ Librarian_effects.empty with promotions = carried_promotions }
       in
       let tail = Log.Committed baseline in
-      let* { new_end; at = _ } = Log_store.rewrite_compacted ~path:t.log_path ~at_end:t.log_end tail
+      let* { new_end; row_sha; at = _ } =
+        Log_store.rewrite_compacted ~previous:t.row_sha ~path:t.log_path ~at_end:t.log_end tail
         |> Result.map_error (fun _ -> Store_unwritable) in
-      Ok ({ t with log_end = new_end; tail }, compacted_lines))
+      Ok ({ t with log_end = new_end; row_sha; tail }, compacted_lines))
 ;;
 
 (* The working state of the tail, as a reading question shows it. *)
@@ -617,7 +633,7 @@ let skip t ~at ~hole ~reading =
     in
     (match append t line with
      | Error stop -> Error stop
-     | Ok log_end -> Ok { store = { t with log_end; tail = Committed line }; line })
+     | Ok (log_end, row_sha) -> Ok { store = { t with log_end; row_sha; tail = Committed line }; line })
 ;;
 
 let reason : Log.hole -> (Keeper_turn_log.Log_id.t, Keeper_turn_log.mark) Journal.cause = function
@@ -668,34 +684,36 @@ let adopt ~memory_dir ~turns_dir ~keeper_id ~at ~by ~observed =
         | Some memory -> Ok memory
         | None -> Error Snapshot_unreadable)
   in
-  let start_over ~at_end =
+  let start_over ~at_end ~row_sha =
     let turn_log_path = Turn_store.path_for_keepers_dir ~keepers_dir:turns_dir ~keeper_id in
     let* start = Result.map_error (fun stop -> Not_adopted stop) (turn_log_start turn_log_path) in
-    Ok (at_end, None, started ~at ~start ~memory ~digest:observed)
+    Ok (at_end, None, row_sha, started ~at ~start ~memory ~digest:observed)
   in
-  let* log_end, previous, line =
+  let* log_end, previous, row_sha, line =
     match Log_store.confirmed_tail log_path with
     | Error (Log_store.Read_failed _ | Moved_while_reading) -> Error (Not_adopted Store_unwritable)
-    | Error (Tail_undecodable { rows_end; offset = (_ : int); reason = (_ : Log_store.undecodable) })
-      -> start_over ~at_end:rows_end
-    | Ok Nothing_written -> start_over ~at_end:0
-    | Ok (Written { rows_end; last; last_at = (_ : int) }) ->
+    | Error (Tail_undecodable { rows_end; row_sha; _ }) ->
+      start_over ~at_end:rows_end ~row_sha:(Some row_sha)
+    | Ok Nothing_written -> start_over ~at_end:0 ~row_sha:None
+    | Ok (Written { rows_end; last; row_sha; last_at = (_ : int) }) ->
       let* make = Result.map_error (fun stop -> Not_adopted stop) (prepare last Stays) in
       Ok
         ( rows_end
         , Some last
+        , Some row_sha
         , Log.Committed
             (make ~at ~basis:(named last) ~after:observed ~revision:memory.revision
                ~cause:(Adopt { by; observed })
                ~effects:Librarian_effects.empty) )
   in
-  match append_at ~path:log_path ~at_end:log_end ~previous ~observed line with
-  | Ok new_end ->
+  match append_at ~path:log_path ~at_end:log_end ~previous ~row_sha ~observed line with
+  | Ok (new_end, row_sha) ->
     Ok
       { location = { memory_dir; turns_dir; keeper_id }
       ; log_path
       ; snapshot_path
       ; log_end = new_end
+      ; row_sha
       ; tail = line
       ; memory
       ; digest = observed

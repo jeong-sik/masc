@@ -210,7 +210,9 @@ function serviceHasMore(service: Template['service'], row: Row): boolean {
     case 'atlassian': return Array.isArray(row.issues) && row.isLast === false
     case 'spotify': return !!asString(asRecord(row.tracks)?.next ?? row.next)
     case 'applemusic': return !!asString(asRecord(asRecord(row.results)?.songs)?.next ?? row.next)
-    case 'datadog': return !!asString(asRecord(asRecord(row.meta)?.page)?.after) || !!asString(asRecord(row.links)?.next)
+    case 'datadog':
+      return (Array.isArray(row.logs) && !!asString(row.nextLogId))
+        || !!asString(asRecord(asRecord(row.meta)?.page)?.after) || !!asString(asRecord(row.links)?.next)
     default: return false
   }
 }

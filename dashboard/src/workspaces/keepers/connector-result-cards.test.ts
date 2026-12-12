@@ -47,6 +47,7 @@ describe('Connected service results in tool details', () => {
     ['applemusic_get_songs', { data: [], next: 'example-cursor' }],
     ['cloudflare_workers_list', { result: [], result_info: { page: 1, total_pages: 2 } }],
     ['datadog_search_logs', { data: [], links: { next: 'example-cursor' } }],
+    ['datadog_search_logs', { logs: [], status: 'done', nextLogId: 'example-cursor' }],
     ['atlassian_searchJiraIssuesUsingJql', { issues: [], isLast: false }],
     ['dropbox_list_folder_continue', { entries: [], has_more: true }],
     ['googlecalendar_list_events', { items: [], nextPageToken: 'example-cursor' }],
@@ -74,6 +75,7 @@ describe('Connected service results in tool details', () => {
     ['applemusic_search', { results: { songs: { data: [], next: ' ' } } }],
     ['cloudflare_workers_list', { result: [], result_info: { page: 1, total_pages: 1 } }],
     ['atlassian_searchJiraIssuesUsingJql', { issues: [], isLast: true }],
+    ['datadog_search_logs', { logs: [], status: 'done', nextLogId: null }],
     ['github_search_issues', { items: [], total_count: 15, isLast: false }],
   ] as const)('does not infer a next page from unrelated or malformed fields for %s', (tool, output) => {
     const view = inspect(tool, output)

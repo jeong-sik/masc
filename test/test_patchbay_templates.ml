@@ -497,8 +497,8 @@ let preset id =
 let roster group names : Patchbay_engine.group_roster =
   {group_id = slug group; members = List.map (fun name -> name, Patchbay_engine.Member_idle) names}
 
-let route_preset ?(gate = true) id rosters state producer =
-  Patchbay_engine.step_trigger ~patches:[preset id] ~eval_gate:(fun _ -> gate)
+let route_preset ?(eval_gate = fun _ -> true) id rosters state producer =
+  Patchbay_engine.step_trigger ~patches:[preset id] ~eval_gate
     ~rosters ~owner_of_subject:(fun ~subject_key:_ -> Some "maker")
     state (P.envelope producer)
 
@@ -607,6 +607,57 @@ let test_music_independent_tools_and_mix_task_verdict () =
       | Wake_keeper _ | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _
       | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> false) fx)
 
+let check_only_wake label keeper mode = function
+  | [Patchbay_engine.Wake_keeper {keeper_name; wake; _}] ->
+      Alcotest.(check (pair string string)) label
+        (keeper, FC.wake_mode_to_string mode) (keeper_name, FC.wake_mode_to_string wake)
+  | _ -> Alcotest.failf "%s: expected exactly one Keeper wake" label
+
+let test_addon_triage_verdict_switch () =
+  let triage = roster "triage-analysts" ["maker"] in
+  let anomaly = P.Addon_output_committed {
+    event_id = "anomaly-1"; parents = None; run_id = "telemetry";
+    installation_id = "metrics-probe"; output_id = "anomaly_detected";
+    output_ref = {kind = FC.Addon_output_ref; id = "telemetry/metrics-probe:anomaly_detected";
+      revision_digest = "sample-1"} } in
+  let state, fx = route_preset "preset-addon-bidirectional" [triage]
+      Patchbay_engine.empty_state anomaly in
+  check_only_wake "an anomaly starts triage" "maker" FC.Wake_now fx;
+  (* A recheck belongs to the busy owner even when another analyst is idle. *)
+  let step = route_preset "preset-addon-bidirectional"
+      [{triage with members = ["maker", Patchbay_engine.Member_busy; "other", Member_idle]}] in
+  let state, fx = step state (task ~actor:"maker" "triage-task" P.Submitted) in
+  Alcotest.(check int) "submission alone takes neither branch" 0 (List.length fx);
+  let decide outcome = step state (judged ~task_id:"triage-task" ~producer:"maker" outcome) in
+  let _, fx = decide S.Verdict_rejected in
+  check_only_wake "a rejection returns to the triage owner" "maker" FC.Wake_now fx;
+  match snd (decide S.Verdict_approved) with
+  | [Patchbay_engine.Trigger_addon_refresh {run_id; installation_id; _}] ->
+      Alcotest.(check (pair string string)) "approval refreshes the originating probe"
+        ("telemetry", "metrics-probe") (run_id, installation_id)
+  | _ -> Alcotest.fail "approval must only refresh the probe"
+
+let test_tool_failure_rescue_gate () =
+  let step status event =
+    let incident : Patchbay_engine.group_roster =
+      {group_id = slug "incident-group"; members = ["responder", status]} in
+    let eval_gate = function
+      | S.Gate_group_has_idle group ->
+          FC.equal_slug group incident.group_id && status = Patchbay_engine.Member_idle
+      | _ -> Alcotest.fail "expected the incident group's idle gate" in
+    route_preset ~eval_gate "preset-tool-tapout-rescue"
+      [incident; roster "ops-chronicle" ["scribe"]] Patchbay_engine.empty_state event |> snd in
+  let failed = P.Tool_settled {event_id = "failed-act"; tool_name = "masc_lane_act";
+    outcome = P.Failed; actor = Some "maker"} in
+  Alcotest.(check int) "a closed gate neither wakes nor queues a rescue" 0
+    (List.length (step Member_busy failed));
+  check_only_wake "an idle responder gets an immediate rescue" "responder" FC.Wake_now
+    (step Member_idle failed);
+  Alcotest.(check int) "a successful action needs no rescue" 0
+    (List.length (step Member_idle (tool "masc_lane_act")));
+  check_only_wake "a successful transition is carried to the chronicle" "scribe" FC.Wake_carry
+    (step Member_busy (tool "masc_transition"))
+
 let () =
   Alcotest.run "Patchbay_templates"
     [
@@ -630,6 +681,8 @@ let () =
           Alcotest.test_case "IT release joins task completion" `Quick test_it_release_joins_task_completion_not_a_tool_name;
           Alcotest.test_case "successful Board-post tool paths" `Quick test_board_post_success_notifies_audit_and_radar;
           Alcotest.test_case "music tools and mix task verdict" `Quick test_music_independent_tools_and_mix_task_verdict;
+          Alcotest.test_case "add-on triage verdict switch" `Quick test_addon_triage_verdict_switch;
+          Alcotest.test_case "tool failure rescue gate" `Quick test_tool_failure_rescue_gate;
         ] );
       ( "scan",
         [

@@ -13,6 +13,7 @@ from unittest.mock import patch
 from addons.tests.test_live_microphone import ROOT, Worker
 from addons.tests.test_live_selection import Harness, HOST, START
 from air_link import Link
+from air_link import Link
 from exchange import packet, publish
 from journal import Journal
 from handover import request, resume
@@ -724,6 +725,46 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         with patch.object(replacement.link, "send", delayed):
             replacement.tick()
         self.assert_transfer_expired(replacement)
+
+    async def test_late_replace_cannot_expose_an_expired_song_even_briefly(self):
+        replacement, deadline = await self.transfer_before_first_tick()
+        reader = self.enterContext(closing(Journal(self.root, "live")))
+        listener = Link(reader, self.office.plan, self.share, self.library)
+        self.advance(deadline - self.now - .125)
+        replace, observed = Path.replace, []
+
+        def delayed(path, target):
+            if target == replacement.link.path and not observed:
+                self.advance(.25)
+                observed.append(listener.read(self.now))
+                result = replace(path, target)
+                observed.append(listener.read(self.now))
+                return result
+            return replace(path, target)
+
+        with patch.object(Path, "replace", delayed):
+            replacement.tick()
+        self.assertEqual(observed, [None, None])
+        self.assert_transfer_expired(replacement)
+
+    async def test_independent_reader_keeps_original_limit_until_confirmation(self):
+        replacement, deadline = await self.transfer_before_first_tick()
+        reader = self.enterContext(closing(Journal(self.root, "live")))
+        listener = Link(reader, self.office.plan, self.share, self.library)
+        send = replacement.link.send
+        before = listener.read(self.now)
+
+        def observe(at, item, **kwargs):
+            send(at, item, **kwargs)
+            self.assertEqual(listener.read(self.now), before)
+            self.assertIsNone(listener.read(deadline))
+
+        with patch.object(replacement.link, "send", observe):
+            replacement.tick()
+        after = listener.read(self.now)
+        self.assertEqual(after["id"], before["id"])
+        self.assertGreater(after["valid_until"], deadline)
+        self.assertEqual(listener.read(deadline)["id"], before["id"])
 
     async def test_failed_first_renewal_cannot_retry_as_an_ordinary_song(self):
         replacement, deadline = await self.transfer_before_first_tick()

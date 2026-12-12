@@ -86,6 +86,8 @@ class Link:
             if not item or item["kind"] != "song" or not now < transfer_end <= now + LEASE:
                 raise ValueError("Only running songs can cross a short handover")
             record["transfer_end"] = transfer_end
+        elif self.last and "transfer_end" in self.last and self.last["item"] == item:
+            record["transfer_limit"] = self.last["transfer_end"]
         primary = self.path == self.journal.root / "current.json"
         # A song awaiting its next microphone or a sign-off can grant preparation.
         # The original cue remains the sole route until it has actually completed.
@@ -232,10 +234,18 @@ class Link:
                 # is retired. Ordinary clocks require the committed active row.
                 if "transfer_end" not in doc:
                     db = self.journal.db
-                    if db.in_transaction or not db.execute("""SELECT 1 FROM active_music JOIN music USING(ticket)
-                            WHERE ticket=? AND start=? AND placed=? AND until=? AND video=?""",
-                            (item["ticket"], item["start"], item["started"], item["until"], item["song"])).fetchone():
+                    if db.in_transaction:
                         return None
+                    row = db.execute("""SELECT until FROM active_music JOIN music USING(ticket)
+                            WHERE ticket=? AND start=? AND placed=? AND video=?""",
+                            (item["ticket"], item["start"], item["started"], item["song"])).fetchone()
+                    if not row:
+                        return None
+                    if row[0] != item["until"]:
+                        # While confirmation is in progress only the old grant survives.
+                        if row[0] != doc.get("transfer_limit") or not now < row[0] <= doc["updated"] + LEASE:
+                            return None
+                        valid = min(valid, row[0])
             if interval:
                 gap = self.gap(now)
                 if not gap or item.get("generation") != gap.generation:

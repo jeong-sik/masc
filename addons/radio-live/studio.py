@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from air_link import LEASE, Link, cue
 from exchange import directory, packet
 from journal import Journal
-from handover import resume, transferring
+from handover import confirm, resume, transferring
 from panel import Panel
 from panel_link import current_panel
 from radio_plan import KST, SLOT, Plan, slot
@@ -215,14 +215,14 @@ class Studio:
 
             try:
                 self.link.send(now, item, before_replace=check_transfer)
+                check_transfer()
+                confirm(self.link, item, now, deadline, self.clock)
             except TimeoutError:
                 self.cut("transfer_expired")
                 return
-            except OSError:
+            except (OSError, sqlite3.Error):
                 self.cut("transfer_failed")
                 raise
-            if not now <= self.clock() < deadline:
-                self.cut("transfer_expired")
             return
         self.link.send(self.clock(), item, prepare=waiting or closing, closing=closing)
         if not item or item["kind"] != "voice":

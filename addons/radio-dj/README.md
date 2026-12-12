@@ -40,6 +40,29 @@ scripts/install-radio-dj-lane.py --base-path ~/work --catalog ~/Music/radio/trac
 
 **Lanes → Add-ons → Keeper Radio DJ**에서 설치 상태를 확인합니다. 방송 시작·제어는 MASC가 인증한 `--keeper`와 비공개 운영자에게 열립니다. 브라우저 플레이어가 필요한 방송은 MASC 서버가 실행되는 Mac에서 청취 주소를 엽니다. 주소는 해당 방송 세션에만 유효합니다.
 
+### 쓰던 설정으로 업데이트
+
+이 설치기로 만든 패키지라면 새 소스에서 아래 명령을 실행합니다. `base`에는 기존 워크스페이스의 루트 경로를 지정합니다.
+
+```sh
+base="$HOME/work"
+scripts/install-radio-dj-lane.py --base-path "$base" --reuse-installed
+```
+
+설치기는 새 패키지를 준비하고 변경할 선언을 출력합니다. 기존 선언은 그대로 둡니다. 방송이 끝나면
+**Lanes → Add-ons → Keeper Radio DJ**의 선언 편집기에서 현재 값과 비교해 적용합니다.
+기존 선언을 따로 보관하면 이전 패키지로 돌아갈 수 있습니다. `--write`는 새로 설치할 때만 씁니다.
+
+- 선곡 목록, DJ, Spotify Soloist 연결 폴더, MusicKit 토큰 경로, ElevenLabs 키 파일 경로와 패널을 이어 씁니다.
+  실행 중인 워커와 사용자 지정 선언의 설정을 바꾸지 않고 새 버전을 준비할 수 있습니다.
+- 새 사연으로 DJ를 깨우려면 `--listener-wake-port`에 이 Mac의 MASC HTTP 포트를 지정하고
+  [메일 케이블](#질문이-오면-자동으로-dj-깨우기)을 연결합니다. `masc workspace-connection --base-path "$base"`로 설정한 포트를 확인할 수 있습니다.
+  방송 시작도 케이블로 제어하려면 재생용 케이블과 `--patchbay`가 별도로 필요합니다.
+- MASC 런타임으로 바꿀 때와 기존 런타임 패키지를 업데이트할 때는 실행 파일을 직접 지정합니다.
+  `--reuse-installed --runtime-tts "$(command -v masc)"`로 전환하면 기존 ElevenLabs 패널에서
+  Keeper 이름만 가져옵니다. DJ와 패널의 목소리는 런타임에서 각각 설정하세요.
+- 선곡 목록을 새 파일로 교체하거나 옵션을 제거하려면 `--catalog`와 유지할 옵션을 명시해 새 선언을 준비합니다.
+
 ### ElevenLabs 방송 음성
 
 ElevenLabs에서 목소리의 **Voice ID**를 복사하고 TTS 권한이 있는 API 키를 Mac의 비공개 파일에 저장합니다. `chmod 600 "$key_file"`로 권한을 맞춥니다. 기존 설치 옵션에 `--elevenlabs-key-file "$key_file" --elevenlabs-voice-id "$voice_id"`를 넣고 `--voice` 옵션은 빼세요. 기존 설치라면 `--write` 없이 준비한 선언을 운영자 편집기에 적용합니다.

@@ -60,6 +60,29 @@ describe('Service data and operations', () => {
     expect(chart.textContent).toContain('delta (West): 0')
   })
 
+  it('declines rounded integer identifiers while preserving exact text in both tables', () => {
+    for (const [tool, wrap] of [
+      ['supabase_execute_sql', (value: string) => '[{"id":' + value + '}]'],
+      ['googlesheets_get_values', (value: string) => '{"range":"IDs","values":[[' + value + ']]}'],
+    ] as const) {
+      for (const number of ['9007199254740993', '-9007199254740993']) {
+        expect(connectorResult(tool, wrap(number))).toBeNull()
+        expect(connectorResult(tool, wrap(JSON.stringify(number)))).toMatchObject({ rows: [[number]] })
+      }
+      expect(connectorResult(tool, wrap('9007199254740991'))).toMatchObject({ rows: [[Number.MAX_SAFE_INTEGER]] })
+    }
+  })
+
+  it('keeps distinct log messages from the same service visible in the table', () => {
+    const view = preview('datadog_search_logs', { data: ['timeout', 'retry'].map(message =>
+      ({ attributes: { service: 'api', status: 'error', message } })) })
+    fireEvent.click(view.getByRole('radio', { name: '차트' }))
+    fireEvent.click(view.getByRole('button', { name: '“api” 2건 표로 보기' }))
+    const table = within(view.getByRole('table'))
+    expect(table.getByText('timeout')).toBeTruthy()
+    expect(table.getByText('retry')).toBeTruthy()
+  })
+
   const examples: Array<[string, unknown, string]> = [
     ['railway_list-deployments', { data: { deployments: { edges: [{ node: {
       id: 'a', service: { name: 'api' }, status: 'SUCCESS', meta: { commitMessage: 'Ship home page' },

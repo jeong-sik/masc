@@ -1,11 +1,11 @@
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
-  hasError, operations, type Measurement, type MetricsResult, type MetricSeries,
+  hasError, isSheetCell, operations, type Measurement, type MetricsResult, type MetricSeries,
   type Registration, type Row, type SheetCell, type SheetResult,
 } from './connector-model'
 
 function quantity(raw: unknown): raw is number | null {
-  return raw === null || (typeof raw === 'number' && Number.isFinite(raw) && Math.abs(raw) <= Number.MAX_SAFE_INTEGER)
+  return raw === null || (typeof raw === 'number' && isSheetCell(raw))
 }
 
 function timestamp(raw: unknown): string | null {
@@ -73,10 +73,6 @@ function amplitude(_: unknown, envelope: Row | null): MetricsResult | null {
   return { kind: 'metrics', series }
 }
 
-function scalar(value: unknown): value is SheetCell {
-  return value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)
-}
-
 // Preserve source column order and require the same keys on every row.
 // Never expand an arbitrary union of sparse keys into a dense matrix.
 function query(value: unknown, envelope: Row | null): SheetResult | null {
@@ -91,7 +87,7 @@ function query(value: unknown, envelope: Row | null): SheetResult | null {
     const cells: SheetCell[] = []
     for (const key of columns) {
       const cell = row[key]
-      if (!Object.hasOwn(row, key) || !scalar(cell)) return null
+      if (!Object.hasOwn(row, key) || !isSheetCell(cell)) return null
       cells.push(cell)
     }
     rows.push(cells)

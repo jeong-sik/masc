@@ -35,6 +35,12 @@ export interface ConnectorItem {
 }
 
 export type SheetCell = string | number | boolean | null
+export function isSheetCell(value: unknown): value is SheetCell {
+  // The parsed number may already have lost its last digits. Large IDs
+  // represented as strings are safe to show verbatim.
+  return value === null || typeof value === 'string' || typeof value === 'boolean'
+    || (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER)
+}
 export interface SheetResult {
   readonly kind: 'sheet'
   readonly range: string

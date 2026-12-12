@@ -1,6 +1,6 @@
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
-  collection, date, hasError, meta, operations, serviceLink, single,
+  collection, date, hasError, isSheetCell, meta, operations, serviceLink, single,
   type ConnectorItem, type ConnectorResult, type Row, type SheetResult, type Template,
 } from './connector-model'
 import { operationsTemplates } from './connector-operations'
@@ -42,9 +42,7 @@ function sheet(_: unknown, envelope: Row | null): SheetResult | null {
   const rows = envelope?.values
   if (!range || !Array.isArray(rows)
     || (envelope?.majorDimension !== undefined && envelope.majorDimension !== 'ROWS')
-    || !rows.every(row => Array.isArray(row) && row.every(cell =>
-      cell === null || typeof cell === 'string' || typeof cell === 'boolean'
-        || (typeof cell === 'number' && Number.isFinite(cell) && Math.abs(cell) <= Number.MAX_SAFE_INTEGER)))) return null
+    || !rows.every(row => Array.isArray(row) && row.every(isSheetCell))) return null
   return { kind: 'sheet', range, rows }
 }
 

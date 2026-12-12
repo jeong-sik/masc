@@ -51,9 +51,10 @@ function pagePicker(label: string, start: number, width: number, change: (value:
 function timeTicks(labels: readonly string[]) {
   if (!labels.length || !labels.every(label => /^\d{4}-\d{2}-\d{2}T\d\d:\d\d:\d\d\.\d{3}Z$/.test(label))) return undefined
   const allMatch = (end: number) => labels.every(label => label.slice(0, end) === labels[0]!.slice(0, end))
+  if (allMatch(19)) return labels.map(label => label.slice(17, 23))
   if (allMatch(16)) return labels.map(label => label.slice(14, 23))
   if (allMatch(10)) return labels.map(label => label.slice(11, 19))
-  if (allMatch(4)) return labels.map(label => label.slice(5, 16).replace('T', ' '))
+  if (allMatch(4)) return labels.map(label => label.slice(5, 16).replace('-', '').replace('T', ' '))
   return labels.map(label => label.slice(0, 10))
 }
 
@@ -88,7 +89,7 @@ function SheetChart({ rows, fields, width, headings, metric }: {
   const ticks = metric ? timeTicks(block.labels) : undefined
   return html`
     <div className="connector-controls">
-      ${ticks && html`<span>${block.labels[0]!.slice(0, 10)} 시작 · UTC</span>`}
+      ${ticks && html`<span>${block.labels[0]!.slice(0, 19).replace('T', ' ')} 시작 · UTC</span>`}
       ${!metric && html`<div className="connector-axes">
         ${width > COLUMN_PAGE && pagePicker('항목 범위', offset, width, setCategory)}
         <label>항목

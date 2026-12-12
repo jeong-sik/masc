@@ -21,6 +21,7 @@ type t =
   ; terminal_effect_receipt : terminal_effect_receipt option
   ; file_change_evidence : Keeper_file_change_evidence.t option
   ; file_target : Keeper_file_target.t option
+  ; already_observed_by : Tool_dispatch.observer_id option
   }
 
 (* Every payload that leaves here can land in a keeper transcript, where the
@@ -46,6 +47,7 @@ let success raw_output =
   ; terminal_effect_receipt = None
   ; file_change_evidence = None
   ; file_target = None
+  ; already_observed_by = None
   }
 ;;
 
@@ -63,6 +65,7 @@ let success_data ?metadata data =
   ; terminal_effect_receipt = None
   ; file_change_evidence = None
   ; file_target = None
+  ; already_observed_by = None
   }
 ;;
 
@@ -80,6 +83,7 @@ let deferred_data ?(effect_disposition = Tool_result.Effect_outcome_unknown) ?me
   ; terminal_effect_receipt = None
   ; file_change_evidence = None
   ; file_target = None
+  ; already_observed_by = None
   }
 ;;
 
@@ -97,6 +101,7 @@ let deferred_external_effect_data ?approval_id ?(effect_disposition = Tool_resul
   ; terminal_effect_receipt = None
   ; file_change_evidence = None
   ; file_target = None
+  ; already_observed_by = None
   }
 ;;
 
@@ -122,6 +127,7 @@ let failure
   ; terminal_effect_receipt = None
   ; file_change_evidence = None
   ; file_target = None
+  ; already_observed_by = None
   }
 ;;
 
@@ -145,6 +151,7 @@ let failure_data
   ; terminal_effect_receipt = None
   ; file_change_evidence = None
   ; file_target = None
+  ; already_observed_by = None
   }
 ;;
 
@@ -228,6 +235,7 @@ let success_with_blocks ~content_blocks raw_output =
 
 let of_tool_result
       ?failure_effect_disposition
+      ?already_observed_by
       (result : Tool_result.result)
   =
   let failure_effect_disposition = match failure_effect_disposition with
@@ -251,6 +259,7 @@ let of_tool_result
     ; terminal_effect_receipt = None
     ; file_change_evidence = None
     ; file_target = None
+    ; already_observed_by
     }
   | Tool_result.Deferred { metadata; content_blocks; _ } ->
     { retained_artifacts = Tool_result.retained_artifacts result
@@ -265,6 +274,7 @@ let of_tool_result
     ; terminal_effect_receipt = None
     ; file_change_evidence = None
     ; file_target = None
+    ; already_observed_by = None
     }
   | Tool_result.Failed { class_; _ } ->
     { retained_artifacts = Tool_result.retained_artifacts result
@@ -279,5 +289,6 @@ let of_tool_result
     ; terminal_effect_receipt = None
     ; file_change_evidence = None
     ; file_target = None
+    ; already_observed_by = None
     }
 ;;

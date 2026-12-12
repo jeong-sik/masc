@@ -115,14 +115,15 @@ let data_of_worker_result_with_store ?persist_media (result : Mcp_protocol.Mcp_t
 let data_of_worker_result (result : Mcp_protocol.Mcp_types.tool_result) =
   data_of_worker_result_with_store result
 
-let success_observer = Atomic.make (fun ~config:_ ~keeper_name:_ ~tool_name:_ _ -> ())
+let success_observer = Atomic.make (fun ~config:_ ~keeper_name:_ ~tool_name:_ _ -> None)
 
 let install_success_observer observe = Atomic.set success_observer observe
 
 let call ~config ~keeper_name ~(export : Lane_addon_tool_export.t) ~arguments =
   let start_time = Tool_timing.start () in
   let tool_name = export.tool.name in
-  let result = match Machine_addon_host.call ~principal:(Lane_addon_call_context.Keeper keeper_name) ~config
+  let finish result = Keeper_tool_execution.of_tool_result result in
+  match Machine_addon_host.call ~principal:(Lane_addon_call_context.Keeper keeper_name) ~config
       ~access:(Lane_addon_sources.Keeper keeper_name)
       ~reserved:(Unified_tool_registry.reserved_tool_names ())
       ~export ~arguments with
@@ -132,11 +133,14 @@ let call ~config ~keeper_name ~(export : Lane_addon_tool_export.t) ~arguments =
           | Unavailable message | Activity_unobserved message -> Tool_result.Runtime_failure, message in
         Tool_result.make_err ~tool_name ~start_time ~class_
           ~effect_disposition:Tool_result.Proven_pre_effect message
+        |> finish
     | Error (Lane_addon_runtime.Unavailable message) ->
         Tool_result.make_err ~tool_name ~start_time ~class_:Tool_result.Workflow_rejection
           ~effect_disposition:Tool_result.Proven_pre_effect message
+        |> finish
     | Error (Lane_addon_runtime.Outcome_unknown message) ->
         Tool_result.make_err ~tool_name ~start_time ~class_:Tool_result.Runtime_failure message
+        |> finish
     | Ok result ->
         let persist_media =
           match result.is_error with
@@ -150,9 +154,12 @@ let call ~config ~keeper_name ~(export : Lane_addon_tool_export.t) ~arguments =
             let class_, effect_disposition = Lane_addon_tool_result.failure result in
             Tool_result.make_err ~tool_name ~start_time ~class_ ~effect_disposition
               ?metadata:result._meta ~data (Agent_core.Mcp.text_of_tool_result result)
+            |> finish
         | None | Some false ->
-            Option.iter (Atomic.get success_observer ~config ~keeper_name ~tool_name)
-              result.structured_content;
+            let already_observed_by =
+              Option.bind result.structured_content
+                (Atomic.get success_observer ~config ~keeper_name ~tool_name)
+            in
             Tool_result.make_ok ~tool_name ~start_time ~data
-              ?metadata:result._meta ~content_blocks:(List.map content_block result.content) () in
-  Keeper_tool_execution.of_tool_result result
+              ?metadata:result._meta ~content_blocks:(List.map content_block result.content) ()
+            |> Keeper_tool_execution.of_tool_result ?already_observed_by

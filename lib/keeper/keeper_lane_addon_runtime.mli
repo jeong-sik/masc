@@ -17,6 +17,9 @@ val call :
   export:Lane_addon_tool_export.t -> arguments:Yojson.Safe.t -> Keeper_tool_execution.t
 
 val install_success_observer :
-  (config:Workspace.config -> keeper_name:string -> tool_name:string -> Yojson.Safe.t -> unit) ->
+  (config:Workspace.config -> keeper_name:string -> tool_name:string -> Yojson.Safe.t ->
+   Tool_dispatch.observer_id option) ->
   unit
-(** Runs after a host-admitted Keeper tool returns successful structured content. *)
+(** Runs after a host-admitted Keeper tool returns successful structured content.
+    Return the registration that handled this success, or [None] to let the
+    ordinary dispatch observers handle it. *)

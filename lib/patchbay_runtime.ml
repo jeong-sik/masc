@@ -2418,7 +2418,7 @@ let dispatch_tool_envelope ~config (envelope : Patchbay_signal.trigger_envelope)
   | Admit_code_tool_source {turn_ref; event} ->
       emit_ordered ~config ~now ?required_task ?required_measurements ?required_board ~code_turn_ref:turn_ref ~label:"tool_dispatch" ~defer:true event
 
-let observe_lane_tool_success ~config ~keeper_name ~tool_name content =
+let observe_lane_tool_success observer_id ~config ~keeper_name ~tool_name content =
   match Json_util.assoc_member_opt "patchbay_subject" content with
   | Some (`String subject)
     when String.length subject = 64
@@ -2439,8 +2439,9 @@ let observe_lane_tool_success ~config ~keeper_name ~tool_name content =
              })
       in
       dispatch_tool_envelope ~config
-        { envelope with subject_key = subject; causes = actor_roots actor }
-  | _ -> ()
+        { envelope with subject_key = subject; causes = actor_roots actor };
+      Some observer_id
+  | _ -> None
 
 let observe_tool_dispatch outcome result =
   match (outcome, result) with
@@ -2602,8 +2603,8 @@ let install () =
     Board_dispatch.set_work_capture capture_board_work;
     Board_dispatch.set_work_resolution_observer note_board_resolution;
     Board_dispatch.set_content_creation_observer observe_board_creation;
-    Tool_dispatch.register_dispatch_observer observe_tool_dispatch;
-    Keeper_lane_addon_runtime.install_success_observer observe_lane_tool_success;
+    let observer_id = Tool_dispatch.register_identified_observer observe_tool_dispatch in
+    Keeper_lane_addon_runtime.install_success_observer (observe_lane_tool_success observer_id);
     Lane_addon_runtime.install_action_settled_observer on_addon_action_settled;
     Lane_addon_runtime.install_output_request_observer ~committed:on_output_request_committed ~accepted:output_request_accepted;
     Lane_addon_runtime.install_observation_committed_observer

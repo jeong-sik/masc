@@ -2,6 +2,7 @@
  * Right Keeper Header Hero (48px portrait.png + Candle Brass 14% halo + lifecycle controls + 5 entity tabs).
  */
 
+import { KeeperDetailTabs } from './keeper-detail-tabs'
 import { html } from '../../lib/html'
 import {
   useEffect,
@@ -53,11 +54,7 @@ import {
   updateKeeperActivationModeAction,
 } from './keepers-api'
 import { KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
-import {
-  KEEPER_ENTITY_TAB_LABELS,
-  KEEPER_ENTITY_TABS,
-  type KeeperEntityTab,
-} from '../../routes/router'
+import type { KeeperEntityTab } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import { formatTurnLaneLabel } from './chat-blocks'
 import { turnDoing } from './turn-doing'
@@ -81,6 +78,7 @@ import {
 export interface KeeperHeaderProps {
   readonly keeper: KeeperRosterItem
   readonly turnStatus?: Observed<unknown>['kind']
+  readonly panelId?: string
   readonly activeTab: KeeperEntityTab
   readonly onSelectTab: (tab: KeeperEntityTab) => void
   readonly onLifecycleMutated: () => void
@@ -693,20 +691,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
         </div>
       `}
 
-      <nav className="kp-tabs" role="tablist" aria-label="Keeper 상세 탭">
-        ${KEEPER_ENTITY_TABS.map((tab) => html`
-          <button
-            key=${tab}
-            type="button"
-            role="tab"
-            className="kp-tab"
-            aria-selected=${props.activeTab === tab ? 'true' : 'false'}
-            onClick=${() => props.onSelectTab(tab)}
-          >
-            ${KEEPER_ENTITY_TAB_LABELS[tab]}
-          </button>
-        `)}
-      </nav>
+      <${KeeperDetailTabs} activeTab=${props.activeTab} panelId=${props.panelId} onSelectTab=${props.onSelectTab} />
 
       ${deleteOpen && html`
         <div

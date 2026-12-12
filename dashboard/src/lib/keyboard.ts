@@ -58,22 +58,27 @@ export function keyboardNavigationIndex(
   axis: NavigationAxis,
   index: number,
   count: number,
+  wrap = false,
 ): number | null {
   if (index < 0 || index >= count || !isUnmodifiedKeyDown(event)) return null
   if (event.key === 'Home') return 0
   if (event.key === 'End') return count - 1
-  if (event.key === (axis === 'vertical' ? 'ArrowUp' : 'ArrowLeft')) return Math.max(0, index - 1)
-  if (event.key === (axis === 'vertical' ? 'ArrowDown' : 'ArrowRight')) return Math.min(count - 1, index + 1)
+  if (event.key === (axis === 'vertical' ? 'ArrowUp' : 'ArrowLeft')) {
+    return wrap && index === 0 ? count - 1 : Math.max(0, index - 1)
+  }
+  if (event.key === (axis === 'vertical' ? 'ArrowDown' : 'ArrowRight')) {
+    return wrap && index === count - 1 ? 0 : Math.min(count - 1, index + 1)
+  }
   return null
 }
 
 /** Move focus among a navigation group's native controls without activating them. */
-export function focusNavigationControl(event: KeyEvent, selector: string, axis: NavigationAxis): void {
+export function focusNavigationControl(event: KeyEvent, selector: string, axis: NavigationAxis, wrap = false): void {
   if (!(event.currentTarget instanceof HTMLElement) || !(event.target instanceof HTMLElement)) return
   if (!event.target.matches(selector)) return
   const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(selector))
   const index = controls.indexOf(event.target)
-  const next = keyboardNavigationIndex(event, axis, index, controls.length)
+  const next = keyboardNavigationIndex(event, axis, index, controls.length, wrap)
   if (next === null) return
   event.preventDefault()
   if (next !== index) controls[next]?.focus()

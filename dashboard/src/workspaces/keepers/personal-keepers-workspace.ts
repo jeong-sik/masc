@@ -12,12 +12,14 @@
  * - Shared Observer SSE (`GET /api/v1/auth/events`) via `core/observer`
  */
 
+import { KeeperDetailTabs } from './keeper-detail-tabs'
 import { html } from '../../lib/html'
 import {
   type ReactNode,
   type RefObject,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -41,7 +43,6 @@ import {
 import { resourceCache } from '../../core/resource-cache'
 import {
   KEEPER_ENTITY_TAB_LABELS,
-  KEEPER_ENTITY_TABS,
   parseKeeperEntityTab,
   type KeeperEntityTab,
 } from '../../routes/router'
@@ -88,6 +89,7 @@ async function loadProviderNames(): Promise<void> {
 export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   const { session } = props
   const activeTab: KeeperEntityTab = parseKeeperEntityTab(props.entityTab)
+  const panelId = useId()
 
   const [keepers, setKeepers] = useState<readonly PersonalKeeper[]>([])
   const [keepersLoading, setKeepersLoading] = useState(true)
@@ -671,23 +673,12 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                   </div>
                 `}
 
-                <nav className="kp-tabs" role="tablist" aria-label="Keeper 상세 탭">
-                  ${KEEPER_ENTITY_TABS.map((tab) => html`
-                    <button
-                      key=${tab}
-                      type="button"
-                      role="tab"
-                      className="kp-tab"
-                      aria-selected=${activeTab === tab ? 'true' : 'false'}
-                      onClick=${() => handleSelectTab(tab)}
-                    >
-                      ${KEEPER_ENTITY_TAB_LABELS[tab]}
-                    </button>
-                  `)}
-                </nav>
+                <${KeeperDetailTabs} activeTab=${activeTab} panelId=${panelId} onSelectTab=${handleSelectTab} />
               </header>
 
-              <div className="kp-body">
+              <div className="kp-body" id=${panelId} role=${props.entityId ? undefined : 'tabpanel'}
+                aria-labelledby=${props.entityId ? undefined : `${panelId}-tab-${activeTab}`}>
+                <h2 className="sr-only">${KEEPER_ENTITY_TAB_LABELS[activeTab]}</h2>
                 ${activeTab === 'chat' && html`
                   <${PersonalKeeperChatPanel}
                     key=${`ma-chat:${activeKeeper.keeper_id}`}

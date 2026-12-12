@@ -169,6 +169,12 @@
 | **log** | `role="log"` + `aria-live="polite"` + `aria-label` | 자동 announce |
 | **dialog** | `role="dialog"` + `aria-modal="true"` + `aria-labelledby` | `Escape` 닫기, `useFocusScope` focus trap + 복원 |
 
+화면 전환이나 조회를 일으키는 탭은 `useManualTabs`로 묶는다.
+Tab으로 들어오면 선택된 탭에 포커스가 간다. 좌우 방향키는 양 끝을 순환하고
+Home과 End는 처음과 끝으로 이동한다. Enter 또는 Space를 누를 때 선택을 바꾼다.
+다음 Tab은 탭 묶음을 벗어난다. 같은 영역의 보기나 정렬을 바꾸는 도구 모음은
+`useToggleToolbar`와 `aria-pressed`를 쓴다. 한글 조합과 보조 키 입력은 가로채지 않는다.
+
 ### 5.7 보조 attribute 규약
 
 - `aria-pressed`: 토글 버튼 전용 (`aria-checked`와 혼용 금지).

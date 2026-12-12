@@ -1,3 +1,4 @@
+import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import './keeper-prompt-tab.css'
 import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
 /**
@@ -252,6 +253,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const ownershipKey = keeperOwnershipKey(ownership)
   const epoch = sessionEpoch.value
   const [tab, setTab] = useState<DebugCompanionTab>(() => props.focusTurn?.tab ?? 'trace')
+
+  const debugTabs = useManualTabs(tab)
 
   // Trace state
   const [turns, setTurns] = useState<TurnRecordsResponse | null>(null)
@@ -832,7 +835,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
         <button type="button" className="btn-ghost" onClick=${props.onClose}>닫기</button>
       </div>
 
-      <div className="kp-companion-tabs" role="tablist" aria-label="디버그 탭">
+      <div className="kp-companion-tabs" ...${debugTabs.list} aria-label="디버그 탭">
         ${([
           ['trace', 'Trace'],
           ['context', 'Context'],
@@ -842,9 +845,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
           <button
             key=${id}
             type="button"
-            role="tab"
+            ...${debugTabs.tab(id)}
             className="kp-companion-tab"
-            aria-selected=${tab === id ? 'true' : 'false'}
             onClick=${() => setTab(id)}
           >
             ${label}
@@ -852,7 +854,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
         `)}
       </div>
 
-      <div ref=${bodyRef} className="kp-companion-body">
+      <div ref=${bodyRef} className="kp-companion-body" ...${debugTabs.panel}>
         ${tab === 'trace' && html`
           ${traceError && html`<div className="ap-error" role="alert">${traceError}</div>`}
 

@@ -3338,7 +3338,9 @@ let test_v25_data_pipeline_and_settings_2pane () =
       pulse_cmds
   in
   Alcotest.(check bool) "Pulse fetches models/metrics(1440, 60)" true
-    (has_path "/api/v1/models/metrics?window=1440&bucket_min=60");
+    (has_path
+       (Wire_runtime.models_metrics_path ~window_minutes:1440
+          ~bucket_minutes:60));
   Alcotest.(check bool) "Pulse fetches runtime/metrics" true
     (has_path Wire_runtime.runtime_metrics_path);
   Alcotest.(check bool) "Pulse fetches the tool series (GraphQL)" true

@@ -522,7 +522,7 @@ val effective_spend_24h_usd : t -> float Observed.t
 
 val spend_24h_breakdown : t -> spend_24h_breakdown
 (** Typed 24h spend provenance separating provider-wide inference spend
-    ([/api/v1/models/metrics]) from keeper-turn attributed spend
+    ([Query.modelsMetrics] and the model-metrics stream) from keeper-turn attributed spend
     ([Query.keeperCosts]) and the unattributed system delta. *)
 
 val keeper_spend_table_window : t -> spend_table_window

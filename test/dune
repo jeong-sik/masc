@@ -3439,6 +3439,16 @@
  (libraries masc_test_deps masc.tool_metrics_store masc_tui_protocol yojson))
 
 (test
+ (name test_tui_graphql_models_metrics)
+ (modules test_tui_graphql_models_metrics)
+ (libraries
+  masc_test_deps
+  masc.model_inference_metrics
+  masc_tui_core
+  masc_tui_protocol
+  yojson))
+
+(test
  (name test_tui_graphql_harness_health)
  (modules test_tui_graphql_harness_health)
  (libraries masc_test_deps masc_tui_protocol yojson))

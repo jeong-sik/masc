@@ -3620,6 +3620,96 @@ describe('PatchbayRack DOM integration', () => {
     expect(q('pb-group-form')).toBeNull()
   })
 
+  it.each(['view', 'delete', 'delete in flight'] as const)(
+    'resumes a group draft after the rack closes the form on %s',
+    async (path) => {
+      let release!: () => void
+      const held = new Promise<void>((resolve) => { release = resolve })
+      const base = makeMockTransport([])
+      const transport: PatchbayTransport = {
+        ...base,
+        deletePatch: async (id) => { await held; return base.deletePatch(id) },
+      }
+      await mountRack(pendingGroup(), { transport })
+      const click = async (id: string) => { await act(async () => { fireEvent.click(q(id)!) }) }
+      const open = async () => {
+        await click('pb-add-menu-btn')
+        await click('pb-add-group')
+      }
+      const remove = async () => {
+        await click('patchbay-delete-btn')
+        await click('patchbay-delete-btn')
+      }
+      const values = ['qa-team', 'QA', 'review-1, review-2']
+      const fields = () => within(q('pb-group-form')!).getAllByRole('textbox') as HTMLInputElement[]
+      if (path === 'delete in flight') await remove()
+      await open()
+      for (const [index, value] of values.entries()) {
+        await act(async () => { fireEvent.input(fields()[index]!, { target: { value } }) })
+      }
+      if (path === 'view') {
+        await click('pb-mode-toggle')
+      } else {
+        if (path === 'delete') await remove()
+        await act(async () => { release() })
+        expect(patchSelect().value).toBe('triage')
+      }
+      expect(q('pb-group-form')).toBeNull()
+      await startEditing(container)
+      await click('pb-add-menu-btn')
+      expect(q('pb-add-group')!.textContent).toContain('그룹 초안 계속')
+      await click('pb-add-group')
+      expect(fields().map((field) => field.value)).toEqual(values)
+      await act(async () => { fireEvent.click(within(q('pb-group-form')!).getByText('취소')) })
+      await open()
+      expect(fields().map((field) => field.value)).toEqual(['', '', ''])
+    },
+  )
+
+  it('drops a hidden group draft when admin access is lost', async () => {
+    const input = pendingGroup()
+    const transport = makeMockTransport([])
+    await mountRack(input, { transport })
+    await act(async () => { fireEvent.click(q('pb-add-menu-btn')!) })
+    await act(async () => { fireEvent.click(q('pb-add-group')!) })
+    const field = () => within(q('pb-group-form')!).getByLabelText('그룹 ID') as HTMLInputElement
+    await act(async () => { fireEvent.input(field(), { target: { value: 'qa-team' } }) })
+    await act(async () => { fireEvent.click(q('pb-mode-toggle')!) })
+    await mountRack(input, { transport, isAdmin: false })
+    await mountRack(input, { transport, isAdmin: true })
+    await startEditing(container)
+    await act(async () => { fireEvent.click(q('pb-add-menu-btn')!) })
+    expect(q('pb-add-group')!.textContent).toContain('새 그룹')
+    await act(async () => { fireEvent.click(q('pb-add-group')!) })
+    expect(field().value).toBe('')
+  })
+
+  it.each([false, true])('matches a group save to the hidden group draft (edited %s)', async (edited) => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const base = makeMockTransport([])
+    const transport: PatchbayTransport = {
+      ...base,
+      saveGroup: async (row) => { await held; return base.saveGroup(row) },
+    }
+    await mountRack(pendingGroup(), { transport })
+    const click = async (id: string) => { await act(async () => { fireEvent.click(q(id)!) }) }
+    await click('pb-add-menu-btn')
+    await click('pb-add-group')
+    const field = () => within(q('pb-group-form')!).getByLabelText('그룹 ID') as HTMLInputElement
+    await act(async () => { fireEvent.input(field(), { target: { value: 'qa-team' } }) })
+    await act(async () => { fireEvent.submit(q('pb-group-form')!) })
+    if (edited) await act(async () => { fireEvent.input(field(), { target: { value: 'release-team' } }) })
+    await click('pb-mode-toggle')
+    expect(q('pb-group-form')).toBeNull()
+    await act(async () => { release() })
+    await startEditing(container)
+    await click('pb-add-menu-btn')
+    await click('pb-add-group')
+    expect(field().value).toBe(edited ? 'release-team' : '')
+    expect(vi.mocked(base.saveGroup).mock.calls.map(([row]) => row.id)).toEqual(['qa-team'])
+  })
+
   it('acknowledges the submitted group without erasing new input in the form', async () => {
     let release!: () => void
     const held = new Promise<void>((resolve) => { release = resolve })

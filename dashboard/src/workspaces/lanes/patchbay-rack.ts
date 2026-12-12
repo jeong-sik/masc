@@ -295,6 +295,22 @@ const VIEW_MODE_EDIT_NOTE = '보기 중입니다. 연결을 바꾸려면 「편�
 /** Why a jack nothing rings shows no 통과 미리보기: a signal from it cannot happen. */
 const SILENT_PULSE_NOTE = `${SILENT_JACK_REASON}. 통과 미리보기도 없어요.`
 
+// A group belongs to the workspace. Closing the patch editor may hide its
+// form, but only a cancel, a matching save or lost authority clears the input.
+type GroupForm = {
+  readonly open: boolean
+  readonly fields: { readonly id: string; readonly name: string; readonly goals: string }
+}
+
+function hasGroupInput(fields: GroupForm['fields']): boolean {
+  return !!(fields.id || fields.name || fields.goals)
+}
+
+function hideGroupForm(form: GroupForm | null): GroupForm | null {
+  if (form === null || !form.open) return form
+  return hasGroupInput(form.fields) ? { open: false, fields: form.fields } : null
+}
+
 /** A step that would replace the edited patch on the rack. It waits until the
  *  reader says what happens to the edits. */
 type PendingMove =
@@ -790,11 +806,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // layout of that very document, so the stages draw it without asking again.
   const laidOutDraftRef = useRef<PatchbayPatch | null>(null)
 
-  const [newGroup, setNewGroup] = useState<{
-    readonly id: string
-    readonly name: string
-    readonly goals: string
-  } | null>(null)
+  const [groupForm, setGroupForm] = useState<GroupForm | null>(null)
+  const newGroup = groupForm?.open ? groupForm.fields : null
   const creatingGroup = newGroup !== null
   // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
   const [fullscreen, setFullscreen] = useState(false)
@@ -806,9 +819,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const formInput = useRef<HTMLInputElement>(null)
   const hasFormInput = (renaming !== null && (renameName !== renameBase?.name || renameDescription !== renameBase?.description))
     || (creatingPatch && newPatchSlug !== suggestedSlug)
-    || (props.isAdmin && newGroup !== null && !!(newGroup.id || newGroup.name || newGroup.goals))
+    || (props.isAdmin && newGroup !== null && hasGroupInput(newGroup))
   useEffect(() => {
-    if (!props.isAdmin) setNewGroup(null)
+    if (!props.isAdmin) setGroupForm(null)
   }, [props.isAdmin])
   const keepFormBeforeMove = () => {
     if (!hasFormInput) return false
@@ -904,7 +917,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setHoveredInJack(null)
     setPointer(null)
     setSuggestedSlug(null)
-    setNewGroup(null)
+    setGroupForm(hideGroupForm)
     setPendingMove(null)
     setRenaming(null)
   }, [])
@@ -1145,7 +1158,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       } else if (creatingPatch) {
         setSuggestedSlug(null)
       } else if (creatingGroup) {
-        setNewGroup(null)
+        setGroupForm(null)
       } else if (activePresetId !== null) {
         exitPresetPreview()
       } else if (activeWalkthroughId !== null) {
@@ -2471,7 +2484,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       })
       // Clear only the submitted form. The user may have typed again or
       // opened another group before this response arrived.
-      setNewGroup((current) => current === newGroup ? null : current)
+      setGroupForm((current) => current?.fields === newGroup ? null : current)
       pushShellToast(`그룹 추가됨: ${saved.name || saved.id}`, 'success')
     } else {
       setOpError(res.value.reason)
@@ -2616,7 +2629,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       dropCableInHand()
       setOpenPopover(null)
       setConfirmDelete(false)
-      setNewGroup(null)
+      setGroupForm(hideGroupForm)
       setSelectedInsertId(null)
     }
     setChosenMode({ key: shownPatchKey, mode: next })
@@ -2639,7 +2652,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setSelectedInsertId(null)
     setPinnedFlowId(null)
     setSuggestedSlug(null)
-    setNewGroup(null)
+    setGroupForm(hideGroupForm)
     setArmedOutJack(jack)
     setHoveredInJack(null)
     return true
@@ -4259,7 +4272,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             aria-label="그룹 ID"
             placeholder="reviewers"
             value=${newGroup.id}
-            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewGroup({ ...newGroup, id: e.currentTarget.value })}
+            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setGroupForm({ open: true, fields: { ...newGroup, id: e.currentTarget.value } })}
           />
           <input
             type="text"
@@ -4267,7 +4280,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             aria-label="그룹 이름"
             placeholder="코드 리뷰 그룹"
             value=${newGroup.name}
-            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewGroup({ ...newGroup, name: e.currentTarget.value })}
+            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setGroupForm({ open: true, fields: { ...newGroup, name: e.currentTarget.value } })}
           />
           <input
             type="text"
@@ -4275,10 +4288,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
             aria-label="연결 목표 ID"
             placeholder="g-1, g-2"
             value=${newGroup.goals}
-            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewGroup({ ...newGroup, goals: e.currentTarget.value })}
+            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setGroupForm({ open: true, fields: { ...newGroup, goals: e.currentTarget.value } })}
           />
           <button type="submit" className="pb-btn pb-btn--primary" disabled=${saving}>그룹 저장</button>
-          <button type="button" className="pb-btn" onClick=${() => setNewGroup(null)}>취소</button>
+          <button type="button" className="pb-btn" onClick=${() => setGroupForm(null)}>취소</button>
         </form>
       `
     }
@@ -5197,10 +5210,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
                           setOpenPopover(null)
                           if (keepFormBeforeMove()) return
                           clearBar2Modes()
-                          setNewGroup({ id: '', name: '', goals: '' })
+                          setGroupForm((form) => ({
+                            open: true,
+                            fields: form?.fields ?? { id: '', name: '', goals: '' },
+                          }))
                         }}
                       >
-                        <span className="pb-pop-title">새 그룹</span>
+                        <span className="pb-pop-title">${groupForm?.open === false ? '그룹 초안 계속' : '새 그룹'}</span>
                         <span className="pb-pop-desc">Keeper 그룹 만들기</span>
                       </button>
                     `}

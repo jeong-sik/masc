@@ -111,8 +111,8 @@ let booted ?at place =
   | Error stop -> fail ("boot: " ^ stop_text stop)
 ;;
 
-let boot_text place =
-  match boot place with
+let boot_text ?at place =
+  match boot ?at place with
   | Ok (_ : Store.t) -> "booted"
   | Error stop -> stop_text stop
 ;;
@@ -363,6 +363,16 @@ let test_first_boot_that_cannot_start () =
   write_file (snapshot_path unreadable) "not a snapshot";
   check string "a snapshot that is not one" "memory unreadable" (boot_text unreadable);
   check bool "no line is written" false (Sys.file_exists (log_path unreadable));
+  let negative = started_place () in
+  check string "negative initial time" "store unwritable" (boot_text ~at:(-1.) negative);
+  check bool "no invalid snapshot" false (Sys.file_exists (snapshot_path negative));
+  check bool "no journal for an invalid snapshot" false (Sys.file_exists (log_path negative));
+  let dangling = started_place () in
+  let missing = snapshot_path dangling ^ ".missing" in
+  Unix.symlink missing (snapshot_path dangling);
+  check string "a dangling snapshot cannot authorize creation" "store unwritable" (boot_text dangling);
+  check string "operator binding survives" missing (Unix.readlink (snapshot_path dangling));
+  check bool "no journal for a dangling snapshot" false (Sys.file_exists (log_path dangling));
   let no_turn_log = new_place () in
   check string "no turn log" "store unwritable" (boot_text no_turn_log);
   check bool "no snapshot is written" false (Sys.file_exists (snapshot_path no_turn_log));
@@ -527,6 +537,48 @@ let test_a_line_that_does_not_make_its_snapshot () =
     (boot_text place);
   check string "the file is as it was" held (file_bytes (snapshot_path place));
   check (list string) "the store that was open held nothing" [] (claims (Store.memory store))
+;;
+
+let test_undecodable_snapshot_is_never_committed () =
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let store = booted place in
+  let bytes = file_bytes (snapshot_path place) in
+  let journal = file_bytes (log_path place) in
+  let write = remember port in
+  let invalid : Current.t =
+    { (Store.memory store) with revision = 2; updated_at = -1.
+    ; source = { kind = Explicit_write; trace_id = "turn" } }
+  in
+  let bad_bytes = Snapshot_codec.snapshot_bytes invalid in
+  let after = Digest.digest_of_bytes bad_bytes in
+  let bad = Log.Committed
+    { seq = 1; at = -1.; basis = Digest.digest_of_bytes bytes; after; revision = 2
+    ; cause = Direct { by = Keeper; trace = "turn"; write }
+    ; effects = Effects.empty; turn_log; turn_log_offset = 0; covers_through = Before_first
+    ; covered = mark; working_state = None }
+  in
+  (match commit store ~at:(-1.) write Effects.empty with
+   | Not_a_snapshot (Not_encodable _) -> ()
+   | _ -> fail "negative time was not refused before append");
+  (match Store.commit_direct store ~at:201. ~by:Keeper ~trace:" " write Effects.empty with
+   | Not_a_snapshot (Not_encodable _) -> ()
+   | _ -> fail "blank trace was not refused before append");
+  check string "no append" journal (file_bytes (log_path place));
+  append_raw (log_path place) (encoded bad ^ "\n");
+  let broken = file_bytes (log_path place) in
+  (match boot place with
+   | Error (Log_diverged _) -> ()
+   | _ -> fail "replay must not install an unreadable snapshot even at its exact digest");
+  check string "no publication" bytes (file_bytes (snapshot_path place));
+  write_file (snapshot_path place) bad_bytes;
+  (match Store.adopt ~memory_dir:place.memory_dir ~turns_dir:place.turns_dir ~keeper_id
+           ~at:202. ~by:"operator" ~observed:after with
+   | Error Snapshot_unreadable -> ()
+   | _ -> fail "operator digest is insufficient for undecodable bytes");
+  check string "no journal mutation" broken (file_bytes (log_path place))
 ;;
 
 let test_files_that_cannot_be_read () =
@@ -1336,6 +1388,7 @@ let () =
         ; test_case "an ambiguous append" `Quick test_uncertain_append_belongs_to_one_slot
         ; test_case "an uncertain checkpoint" `Quick test_checkpoint_lost_acknowledgement
         ; test_case "inconsistent row" `Quick test_inconsistent_row
+        ; test_case "invalid snapshots cannot commit" `Quick test_undecodable_snapshot_is_never_committed
         ; test_case "no revision wrap" `Quick test_no_revision_wrap
         ; test_case "no sequence wrap" `Quick test_no_sequence_wrap
         ; test_case "a cursor cannot pass twice" `Quick test_accepted_cursor_cannot_pass_twice

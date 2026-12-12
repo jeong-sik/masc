@@ -29,3 +29,10 @@ Print Assumptions Row.adoption_exact.
 Print Assumptions Row.baseline_only_receipts.
 Print Assumptions Row.skip_exact.
 Print Assumptions Row.restart_at_first.
+Print Assumptions Snapshot.only_missing_creates.
+Print Assumptions Snapshot.dangling_binding.
+Print Assumptions Snapshot.current_only.
+Print Assumptions Snapshot.mismatch_stops.
+Print Assumptions Snapshot.no_unconfirmed_open.
+Print Assumptions Snapshot.opens_decoded.
+Print Assumptions Snapshot.no_bad_image.

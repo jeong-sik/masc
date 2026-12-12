@@ -297,6 +297,19 @@ class LiveTests(unittest.TestCase):
                 self.assertEqual(song["artist"], artist)
                 self.assertEqual(form["story"], line)
 
+    def test_quoted_and_parenthesized_song_credits_are_still_one_credit(self):
+        for opening, closing in (("“", "”"), ("(", ")"), ("「", "」"), ("'", "'"), ('"', '"')):
+            with self.subTest(opener=opening):
+                text = f"말씀드린 {opening}봄의 {{song}}{closing} 함께 들어보세요."
+                words, _ = as_heard(self.request, dict(self.story, story=text))
+                self.assertEqual(words, text.replace("{song}", "엔딩") + " " + self.story["listen_for"])
+
+    def test_an_apostrophe_in_another_artist_name_is_not_an_opening_quote(self):
+        self.request["context"]["songs"][0]["artist"] = "Angelo"
+        line = "먼저 D'Angelo의 {song} 해석과 비교해 볼까요?"
+        words, _ = as_heard(self.request, dict(self.story, story=line))
+        self.assertEqual(words, line.replace("{song}", "Angelo의 엔딩") + " " + self.story["listen_for"])
+
     def test_only_an_adjacent_full_artist_credit_changes_the_placeholder(self):
         for before in ("새봄의 ", "봄의 목소리가 좋죠. ", "봄과 ", ""):
             with self.subTest(before=before):

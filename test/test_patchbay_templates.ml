@@ -2,10 +2,9 @@
     ([docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md] §7.9).
 
     Every template reads and saves as a patch does, ships turned off, and
-    starts every cable from a jack a producer rings. masc reads templates from
-    the binary instead of seeding them into a workspace, and Query.patchbay
-    offers them. [make-and-review] is walked through the routing engine with
-    the envelopes its producers ring. *)
+    dispatches every cable in the routing engine from real producer inputs.
+    masc reads templates from the binary instead of seeding them into a
+    workspace, and Query.patchbay offers them. *)
 
 module FC = Patchbay_first_class
 module S = Patchbay_signal
@@ -130,28 +129,6 @@ let test_every_template_saves_as_a_patch () =
             Alcotest.failf "%s reads back as:\n%s" template.id
               (String.concat "\n"
                  (List.map Patchbay_toml.to_toml_string scan.active_patches))))
-    shipped.templates
-
-(* External events come from the producer constructors; utility outputs and
-   stall notices come from the engine. The patch parser checks each declared
-   utility port, and the workflow cases below exercise real producer inputs
-   through the shipped Join/Gate/Switch wiring. *)
-let test_every_cable_starts_from_a_ringing_jack () =
-  List.iter
-    (fun (template : Patchbay_toml.patch_doc) ->
-      List.iter
-        (fun (cable : S.cable) ->
-          Alcotest.(check bool)
-            (Printf.sprintf "%s cable %s starts from %s, which a producer rings"
-               template.id cable.id
-               (FC.out_jack_to_string cable.from_jack))
-            true
-            (P.produces cable.from_jack
-             || FC.equal_out_port cable.from_jack.port FC.Out_stalled
-             || List.exists (fun (id, _) ->
-                  FC.equal_module_addr cable.from_jack.owner (FC.Mod_utility id))
-                  template.utilities))
-        template.cables)
     shipped.templates
 
 (* A template names roles, not the modules of a workspace. *)
@@ -522,6 +499,80 @@ let judged ~task_id ~producer outcome =
 let tool tool_name =
   P.Tool_settled {event_id = "tool-" ^ tool_name; tool_name; outcome = P.Succeeded; actor = Some "maker"}
 
+(* The named workflows below check who gets each delivery. This inventory
+   also checks intermediate cables. Only producers supply inputs. Repeating
+   unchanged work lets the engine itself generate a stall. *)
+let dispatch_walks =
+  let walk ?gate id groups inputs =
+    let run () =
+      let patch = preset id in
+      if patch.cables = [] then Alcotest.failf "%s has no cable to dispatch" id;
+      let eval_gate condition =
+        if Some condition = gate then true
+        else Alcotest.failf "%s asked about an unexpected gate %s" id
+            (Patchbay_toml.gate_to_string condition)
+      in
+      let step state input =
+        Patchbay_engine.step_trigger ~patches:[patch] ~rosters:groups ~eval_gate
+          ~owner_of_subject:(fun ~subject_key:_ -> Some "maker")
+          state (P.envelope input) |> fst
+      in
+      let state = List.fold_left step Patchbay_engine.empty_state inputs in
+      List.iter (fun (cable : S.cable) ->
+          if Option.is_none (Patchbay_engine.cable_last_activity state
+              ~patch_id:id ~cable_id:cable.id) then
+            Alcotest.failf "%s cable %s from %s never dispatched" id cable.id
+              (FC.out_jack_to_string cable.from_jack)) patch.cables
+    in
+    id, run
+  in
+  let submit = task ~actor:"maker" "task-1" P.Submitted in
+  let approve = judged ~task_id:"task-1" ~producer:"maker" S.Verdict_approved in
+  let reject = judged ~task_id:"rework" ~producer:"maker" S.Verdict_rejected in
+  let post = tool "masc_board_post" in
+  let idle group = S.Gate_group_has_idle (slug group) in
+  [ walk "make-and-review" rosters
+      [created ~created_by:"coordinator" "task-1";
+       verdict ~producer:"w1" ~verification_id:"review" S.Verdict_approved];
+    walk "preset-starter-handoff"
+      [roster "builders" ["maker"]; roster "reviewers" ["reviewer"]] [submit; reject];
+    walk "preset-solo-workbench" [roster "solo-desk" ["maker"]] [submit; reject];
+    walk ~gate:S.Gate_approval_clear "preset-goal-campaign"
+      [roster "campaign-squad" ["maker"]; roster "campaign-leads" ["lead"]]
+      [task ~goals:["goal-1"] ~actor:"operator" "task-1" P.Created; submit; approve];
+    walk ~gate:S.Gate_approval_clear "preset-publishing-house"
+      [roster "writers-desk" ["maker"]; roster "copy-edit" ["editor"];
+       roster "art-layout" ["layout"]; roster "chief-press" ["chief"]]
+      [submit; approve; reject; reject];
+    walk ~gate:(idle "sre-release") "preset-it-studio"
+      [roster "app-builders" ["maker"]; roster "code-review" ["reviewer"];
+       roster "sre-release" ["release"]]
+      [submit; approve; task ~actor:"maker" "task-1" (P.Transitioned S.Task_done);
+       reject; reject];
+    walk "preset-music-studio"
+      [roster "mix-bus" ["maker"]; roster "master-qc" ["qc-a"; "qc-b"]]
+      [tool "music_add_phrase"; tool "music_edit_audio"; submit; reject; reject; approve];
+    walk ~gate:S.Gate_approval_clear "preset-tool-safety-audit"
+      [roster "security-auditors" ["maker"]; roster "release-desk" ["release"]]
+      [post; approve];
+    walk "preset-watch-radar"
+      [roster "radar-patrol" ["patrol"]; roster "duty-leads" ["lead"]]
+      [post; post; P.Group_all_idle {event_id = "idle"; group_id = slug "radar-patrol"}];
+    walk ~gate:(idle "incident-group") "preset-tool-tapout-rescue"
+      [roster "incident-group" ["responder"]; roster "ops-chronicle" ["scribe"]]
+      [P.Tool_settled {event_id = "failed"; tool_name = "masc_lane_act";
+         outcome = P.Failed; actor = Some "maker"}; tool "masc_transition"];
+    walk "preset-addon-bidirectional" [roster "triage-analysts" ["maker"]]
+      [P.Addon_output_committed {event_id = "probe"; parents = None; run_id = "telemetry";
+         installation_id = "metrics-probe"; output_id = "anomaly_detected";
+         output_ref = {kind = FC.Addon_output_ref; id = "telemetry/metrics-probe:anomaly_detected";
+           revision_digest = "sample"}}; approve; reject] ]
+
+let test_every_template_has_a_walk () =
+  Alcotest.(check (list string)) "one dispatch walk per shipped template"
+    (List.map (fun (d : Patchbay_toml.patch_doc) -> d.id) shipped.templates |> List.sort String.compare)
+    (List.map fst dispatch_walks |> List.sort String.compare)
+
 let test_starter_returns_the_producers_verdict () =
   let groups = [roster "builders" ["maker"]; roster "reviewers" ["reviewer"]] in
   let state, fx = route_preset "preset-starter-handoff" groups Patchbay_engine.empty_state
@@ -667,13 +718,15 @@ let () =
             test_every_template_reads;
           Alcotest.test_case "every template saves as a patch" `Quick
             test_every_template_saves_as_a_patch;
-          Alcotest.test_case "every cable starts from a jack a producer rings"
-            `Quick test_every_cable_starts_from_a_ringing_jack;
+          Alcotest.test_case "every template has a dispatch walk"
+            `Quick test_every_template_has_a_walk;
           Alcotest.test_case "every template ships turned off" `Quick
             test_every_template_ships_turned_off;
           Alcotest.test_case "templates are read in place" `Quick
             test_templates_are_read_in_place;
         ] );
+      ( "every cable dispatches",
+        List.map (fun (id, run) -> Alcotest.test_case id `Quick run) dispatch_walks );
       ( "preset event paths", [
           Alcotest.test_case "starter returns producer verdict" `Quick test_starter_returns_the_producers_verdict;
           Alcotest.test_case "campaign joins the same task" `Quick test_campaign_joins_only_the_same_task;

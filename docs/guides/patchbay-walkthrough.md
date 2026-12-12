@@ -151,6 +151,36 @@
 - **UI에서 적용**: `프리셋 ▾`에서 서버가 제공하는 프리셋을 미리 본 뒤, 키퍼 역할 배정 시트에서 저장하거나 `TOML` 미리보기로 정규 TOML을 확인합니다.
 - **기존 패치와 ID가 겹칠 때**: 프리셋 적용 시트는 기본적으로 `enabled = false` 비활성 사본 저장을 제안해 중복 신호 발화를 방지합니다.
 
+### 저장한 패치가 잘못된 잭이나 필터로 거절될 때
+
+**Lanes → 패치베이 → 설정 점검**에서 오류에 포인터를 올리면 문제가 생긴 필드를 볼 수 있습니다. GraphQL로는 `{ patchbay { refusedPatches { idOrFile reason detail } } }`을 조회하세요. 잭이나 필터 하나가 잘못돼도 해당 패치의 모든 케이블이 멈춥니다. 다른 유효한 패치는 계속 동작합니다.
+
+1. 설정 루트의 `patches/<id>.toml`을 패치 디렉터리 밖에 백업합니다. 사본에서 `[patch]`의 `enabled = false`를 설정하고 오류가 가리키는 `[[cables]]`의 `from`, `to`, `when`을 확인합니다.
+2. 아래 표에서 의도한 사건을 골라 다시 연결합니다. 같은 사건을 보낼 수 있는 잭이 없으면 해당 케이블을 빼고, 연결된 Join의 슬롯을 채울 수 있는지 확인하세요.
+3. 아래 요청에 원래 ID와 수정한 TOML을 넣어 운영자 계정으로 실행합니다. `createOnly: false`이므로 저장에 성공하면 기존 파일이 교체됩니다. 해석할 수 없는 패치를 Keeper가 덮어쓰려고 하면 `PatchAuthorityDenied`를 받습니다.
+4. `SavePatchSuccess` 응답을 받으면 새로고침한 뒤 패치가 `refusedPatches`에서 빠지고 `patches`에 나타나는지 확인합니다. 수신자와 케이블을 점검한 뒤 패치를 켜고 저장합니다.
+
+```graphql
+mutation RepairPatch($id: String!, $toml: String!) {
+  savePatch(id: $id, toml: $toml, createOnly: false) {
+    __typename
+    ... on SavePatchSuccess { patch { id enabled } }
+    ... on PatchValidationFailure { reason }
+    ... on PatchAuthorityDenied { reason }
+    ... on PatchStorageFailure { reason }
+  }
+}
+```
+
+| 오류가 난 주소 | 다시 연결할 때 확인할 점 |
+|---|---|
+| `domain:artifacts` 또는 `out.artifact_published` | 원고나 믹스를 **검증에 제출할 때** 알리려면 `group:writers-desk.out.task_submitted`처럼 실제 제출 그룹을 연결합니다. 작업 **완료**를 기다리면 `domain:tasks.out.task_done`을 씁니다. 두 잭 모두 산출물 게시 자체를 알리지는 않습니다. `when = "has_ref:artifact"`도 작업 참조를 받는 `when = "has_ref:task"`로 바꿉니다. |
+| `connector:*` | 외부 서비스가 서명한 웹훅을 보낸다면 [웹훅 Add-on](lane-webhooks.md)을 설치하고 해당 설치의 출력 잭을 씁니다. 가이드의 예시는 `addon:webhook-demo/webhook.out.received`입니다. 이 출력의 참조 필터는 `has_ref:addon_output`입니다. |
+| 서버가 거절한 `schedule:*` | 회차가 돌아올 때 알리려면 `delivery = "patchbay"`인 일정의 `schedule:<id>.out.tick`을 그 일정에 지정된 Keeper의 받은함에 연결합니다. 참조 필터는 `has_ref:schedule_occurrence`입니다. 회차의 실행 실패를 기다리던 케이블에 이 잭을 연결하면 실패 전에 발화합니다. |
+| `domain:candle` | 작업 완료와 지급은 별개입니다. 지급 사건을 직접 제공하는 출력이 없으면 그 케이블은 연결하지 마세요. |
+
+목표 완료를 기다리는 케이블은 `goal:<id>.out.completed`에 연결합니다. [Goal 원장 생산자(#58184)](https://github.com/jeong-sik/masc/pull/58184)가 완료 행을 읽을 때 이 잭이 울립니다.
+
 ### Fusion 패널과 심판 배선하기
 
 1. 운영자 계정으로 **Lanes → 패치베이 → 프리셋**에서 **Fusion · trio** 등 실행할 프로필을 선택합니다. 서버는 현재 워크스페이스의 활성 Fusion 설정에서 목록을 만듭니다. 선택하면 꺼진 상태의 미저장 편집 사본이 열리며, Task 제출 케이블, 각 패널과 심판, 최종 결과를 받는 자리가 표시됩니다.

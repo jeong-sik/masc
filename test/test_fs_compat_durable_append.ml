@@ -560,6 +560,20 @@ let test_window_prefix () =
      | Some (Window_present { rows = "payload\n"; end_offset; _ }) ->
        check int "length includes the fragment" (String.length file) end_offset
      | _ -> fail "the matching file lost its window");
+    let visited = ref [] in
+    let backward expected =
+      Fs_compat.read_private_jsonl_window_if_prefix_locked_result path ~prefix:expected
+        ~from:(at + String.length "payload\n") ~max_rows:1
+        ~previous_row_wanted:(Nearest_accepted (fun row -> visited := row :: !visited; true))
+    in
+    (match backward (String.make at 'b') with
+     | Private_file_succeeded None -> check (list string) "no callback for a replaced file" [] !visited
+     | _ -> fail "the guarded backward read accepted a different start");
+    (match backward prefix with
+     | Private_file_succeeded (Some (Window_present { previous_row = Some (pos, "payload"); _ })) ->
+       check int "the complete row before the fragment" at pos;
+       check (list string) "only the requested row" ["payload"] !visited
+     | _ -> fail "the backward read lost a valid row");
     List.iter
       (fun from ->
          check bool "another identity with the same length" true

@@ -4,15 +4,18 @@ module Store = Librarian_store
 module Log_line = Librarian_log
 
 type view =
-  { covers_through : Log_line.position
+  { turn_log : Keeper_turn_log.Log_id.t
+  ; turn_log_offset : int
+  ; covers_through : Log_line.position
   ; covered : Keeper_turn_log.mark
   ; working_state : string option
   }
 
 let view : Log_line.line -> view = function
-  | Started { covered; _ } -> { covers_through = Before_first; covered; working_state = None }
-  | Committed { covers_through; covered; working_state; _ } ->
-    { covers_through; covered; working_state }
+  | Started { turn_log; turn_log_offset; covered; _ } ->
+    { turn_log; turn_log_offset; covers_through = Before_first; covered; working_state = None }
+  | Committed { turn_log; turn_log_offset; covers_through; covered; working_state; _ } ->
+    { turn_log; turn_log_offset; covers_through; covered; working_state }
 ;;
 
 type status =

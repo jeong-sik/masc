@@ -1788,8 +1788,10 @@ val read_private_jsonl_window_locked_result :
 (** Reads a forward window only when the descriptor starts with [prefix],
     checked under the same shared lock. [None] means that the prefix did
     not match. A missing file remains [Some Window_missing]. The reader
-    requests no preceding row. *)
+    requests no preceding row by default. A backward search uses the
+    same validated descriptor. *)
 val read_private_jsonl_window_if_prefix_locked_result :
+  ?previous_row_wanted:Private_jsonl_window.previous_row_wanted ->
   string ->
   prefix:string ->
   from:int ->

@@ -45,3 +45,16 @@ Print Assumptions discard_old_exits.
 Print Assumptions restart_forgets_removals.
 Print Assumptions short_sidecar_withholds_exits.
 Print Assumptions surviving_sequence.
+Print Assumptions Front.anchored.
+Print Assumptions Front.passed_row.
+Print Assumptions Front.no_intervening_reset.
+Print Assumptions Front.unit_present.
+Print Assumptions Front.complete_window.
+Print Assumptions Front.crossed_reset_never_covered.
+Print Assumptions Front.past_eof_and_partial_reset.
+Print Assumptions Front.message_gap.
+Print Assumptions Front.keeper_never_waits.
+Print Assumptions Front.carry_verified_unit.
+Print Assumptions Front.whole_still_present.
+Print Assumptions Front.resume_same_partition.
+Print Assumptions Front.unit_cut_at_same_start.

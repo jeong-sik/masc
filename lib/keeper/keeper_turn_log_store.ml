@@ -160,7 +160,7 @@ let read_tail_from path first =
   match first with
   | Fs_compat.Private_jsonl_window.Window_missing -> Ok (Nothing_written, None)
   | Window_present { rows_end = 0; _ } -> Ok (Nothing_written, None)
-  | Window_present { rows_end; _ } ->
+  | Window_present { rows_end; rows = prefix; _ } ->
     let walk =
       { row_end = rows_end
       ; last = None
@@ -171,9 +171,18 @@ let read_tail_from path first =
       ; failure = None
       }
     in
-    let* second = window path ~from:rows_end ~previous_row_wanted:(Nearest_accepted (visit walk)) in
+    let* second =
+      match Fs_compat.read_private_jsonl_window_if_prefix_locked_result path
+              ~prefix ~from:rows_end ~max_rows:1 ~previous_row_wanted:(Nearest_accepted (visit walk)) with
+      | Private_file_succeeded (Some found)
+      | Private_file_succeeded_with_cleanup_failure { value = Some found; _ } -> Ok found
+      | Private_file_succeeded None | Private_file_succeeded_with_cleanup_failure { value = None; _ } ->
+        Error Moved_while_reading
+      | Private_file_failed error | Private_file_failed_with_cleanup_failure { error; _ } ->
+        Error (Read_failed { path; detail = Fs_compat.Private_jsonl_rows.error_to_string error })
+    in
     (match second with
-     | Window_missing -> Ok (Nothing_written, None)
+     | Window_missing -> Error Moved_while_reading
      | Window_present { from_starts_row = false; _ } -> Error Moved_while_reading
      | Window_present { from_starts_row = true; previous_row; _ } ->
        (* The walk counted its own offsets down from the end. The reader says
@@ -285,19 +294,28 @@ let confirm_row reader ~at ~past ~matches =
   |> Result.map (fun (_ : int) -> ())
 ;;
 
-(* The lock used to sample rows_end already returned the first row.
-   Bind the opening receipt to this incarnation without a third read. *)
-let read_for_append ~new_log_id path =
+(* The first window names both the log and its last complete byte.
+   The tail walk validates that identity before consulting prior rows. *)
+let identified path ~empty ~written =
   let ( let* ) = Result.bind in
   let* first = first_window path in
   let* tail, _ = read_tail_from path first in
   match tail with
-  | Nothing_written -> Ok (new_log_id, tail)
-  | Written _ ->
+  | Nothing_written -> Ok empty
+  | Written { rows_end; _ } ->
     let* start = start_of_window first in
     (match start with
-     | Some { id; _ } -> Ok (id, tail)
+     | Some { id; _ } -> Ok (written id rows_end tail)
      | None -> Error Moved_while_reading)
+;;
+
+let read_for_request path =
+  identified path ~empty:None ~written:(fun id offset (_ : tail) -> Some (id, offset))
+;;
+
+let read_for_append ~new_log_id path =
+  identified path ~empty:(new_log_id, Nothing_written)
+    ~written:(fun id (_ : int) tail -> id, tail)
 ;;
 
 let row line = Yojson.Safe.to_string (Codec.to_json line) ^ "\n"

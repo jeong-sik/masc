@@ -199,6 +199,10 @@ val reach : span -> Librarian_log.within -> Librarian_read_result.reach
     unread because asking reads again and names the fault. *)
 val has_unread : (reading, read_error) result -> bool
 
+(** Replay the opening and check the partition of a partial unit
+    without fetching its contents. A failed read withholds the view. *)
+val can_resume : Keeper_turn_log_store.reader -> Librarian_cursor.t -> bool
+
 (** Reads [turns_path] from the [turn_log_offset] of [tail], [Started] or
     [Committed] alike, until [until] or a line that stops reading. The
     file's id is checked first, then the stored offset, then the lines

@@ -75,14 +75,16 @@ let mark ?(trace = trace_id) closed_messages : Log.mark =
   }
 ;;
 
-let view ?trace ?(within = Librarian_log.Whole) ~line closed_messages : Librarian_writer.view =
-  { covers_through = Librarian_log.Through { line; within }
+let log_id = Log.Log_id.fresh ()
+
+let view ?(offset = 0) ?trace ?(within = Librarian_log.Whole) ~line closed_messages : Librarian_writer.view =
+  { turn_log = log_id; turn_log_offset = offset; covers_through = Librarian_log.Through { line; within }
   ; covered = mark ?trace closed_messages
   ; working_state = None
   }
 ;;
 
-let start ?(log_end = Start.Ended_at 100) sends_from : Start.t = { trace_id; sends_from; log_end }
+let start ?(log_end = Start.Ended_at { turn_log = log_id; offset = 100 }) sends_from : Start.t = { trace_id; sends_from; log_end }
 
 let standing_label = function
   | Start.Unknown_until_next_request -> "unknown until the next request"
@@ -99,12 +101,9 @@ let standing_label = function
   | Start.Not_comparable Start.Lines_unread -> "not comparable: the lines were not read"
 ;;
 
-let lines_label = function
-  | Start.From_read_unit { line; within = Librarian_log.Whole } ->
-    Printf.sprintf "from the read unit at %d" line
-  | Start.From_read_unit { line; within = Librarian_log.Item _ | Bound_item _ } ->
-    Printf.sprintf "from the part-read unit at %d" line
-  | Start.From_request { log_end } -> Printf.sprintf "from the request at %d" log_end
+let lines_label ({ line; within; log_end; _ } : Start.lines) =
+  let partial = match within with Librarian_log.Whole -> false | Item _ | Bound_item _ -> true in
+  Printf.sprintf "line %d, partial %b, request %d" line partial log_end
 ;;
 
 let no_reset (_ : Start.lines) = Point.No_reset
@@ -132,7 +131,7 @@ let test_a_start_past_the_read_end_is_behind () =
 
 let test_a_writer_that_read_nothing_has_no_read_end () =
   let nothing_read : Librarian_writer.view =
-    { covers_through = Librarian_log.Before_first; covered = mark 0; working_state = None }
+    { turn_log = log_id; turn_log_offset = 0; covers_through = Librarian_log.Before_first; covered = mark 0; working_state = None }
   in
   check string "no request starts past a read end that is not there" "no read end"
     (compared ~lines_since:not_asked (start 8) nothing_read)
@@ -162,11 +161,11 @@ let test_the_lines_between_follow_which_came_first () =
   ask 40 (Librarian_log.Item { store = Librarian_unit.Agent_core; at = 0 });
   ask 100 Librarian_log.Whole;
   ask 140 Librarian_log.Whole;
-  check (list string) "a read unit before the request, then lines after the request"
-    [ "from the read unit at 40"
-    ; "from the part-read unit at 40"
-    ; "from the request at 100"
-    ; "from the request at 100"
+  check (list string) "the scan receives both endpoints"
+    [ "line 40, partial false, request 100"
+    ; "line 40, partial true, request 100"
+    ; "line 100, partial false, request 100"
+    ; "line 140, partial false, request 100"
     ]
     (List.rev !asked)
 ;;
@@ -183,7 +182,7 @@ let test_a_reset_between_is_not_comparable () =
 ;;
 
 let log_mark closed_messages = mark closed_messages
-let started = Log.Log_started { id = Log.Log_id.fresh (); at = 100.0; mark = log_mark 0 }
+let started = Log.Log_started { id = log_id; at = 100.0; mark = log_mark 0 }
 
 let opened baseline =
   Log.Opened
@@ -242,16 +241,22 @@ let unread_label = function
 
 let test_resets_are_found_from_the_given_line () =
   let turns_path, offsets, log_end =
-    turn_log [ opened 0; closed ~turn:0 2; reset ~before:2 ~after:0; opened 0 ]
+    turn_log [ opened 0; closed ~turn:0 2; reset ~before:2 ~after:0; opened 0; closed ~turn:0 4 ]
   in
-  let from offset = unread_label (Start.resets_from ~turns_path ~from:offset) in
+  let from offset =
+    unread_label (Point.read_unread_lines ~turns_path ~turn_log:log_id
+                    ~request:(Some offset) ~line:(List.nth offsets 4)
+                    ~offset:log_end ~covered:(log_mark 4) ~within:Whole)
+  in
   check string "a reset after the line" (Printf.sprintf "reset at %d" (List.nth offsets 2))
     (from (List.nth offsets 0));
   check string "the reset's own line" (Printf.sprintf "reset at %d" (List.nth offsets 2))
     (from (List.nth offsets 2));
   check string "past it" "no reset" (from (List.nth offsets 3));
   check string "at the end of the log" "no reset" (from log_end);
-  check string "a byte inside a line starts none" "not scanned" (from (List.nth offsets 1 + 1))
+  check string "a byte inside a line starts none" "not scanned" (from (List.nth offsets 1 + 1));
+  check string "request beyond the file" "not scanned" (from (log_end + 1));
+  check string "request inside a later row" "not scanned" (from (log_end - 1))
 ;;
 
 let with_workspace body =
@@ -269,10 +274,10 @@ let test_the_log_end_is_where_the_turn_log_ends () =
   with_workspace
   @@ fun config ->
   (match Start.of_request ~config ~keeper_name ~trace_id ~sends_from:3 with
-   | { log_end = Start.Ended_at 0; sends_from = 3; trace_id = start_trace } ->
+   | { log_end = Start.Before_start; sends_from = 3; trace_id = start_trace } ->
      check string "the start names its trace" trace_id start_trace
-   | { log_end = Start.Ended_at (_ : int) | Start.Unread; _ } ->
-     fail "a Keeper with no turn log ends its log at byte 0");
+   | { log_end = Start.Ended_at _ | Start.Before_start | Start.Unread; _ } ->
+     fail "a Keeper without a turn log cannot supply an identity");
   Masc_test_deps.start_turn_log
     ~keepers_dir:(Workspace.keepers_runtime_dir config)
     ~keeper_name ~trace_id ~closed_messages:0;
@@ -287,8 +292,62 @@ let test_the_log_end_is_where_the_turn_log_ends () =
     | Ok Store.Nothing_written | Error (_ : Store.read_error) -> fail "the fixture log has no line"
   in
   match Start.of_request ~config ~keeper_name ~trace_id ~sends_from:3 with
-  | { log_end = Start.Ended_at log_end; _ } -> check int "past its last line" rows_end log_end
-  | { log_end = Start.Unread; _ } -> fail "a readable turn log was not read"
+  | { log_end = Start.Ended_at { offset; _ }; _ } -> check int "past its last line" rows_end offset
+  | { log_end = Start.Before_start | Start.Unread; _ } -> fail "a readable turn log was not read"
+;;
+
+let test_started_request_and_writer_use_the_same_turn_log () =
+  with_workspace
+  @@ fun config ->
+  let path = Store.path_for_keepers_dir
+      ~keepers_dir:(Workspace.keepers_runtime_dir config) ~keeper_id:keeper_name in
+  let initial = Result.get_ok (Store.append ~path ~at_end:0 (started, [])) in
+  let request = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:4 in
+  Start.record ~config ~keeper_name request;
+  let standing line = Start.standing ~config ~keeper_name
+      (Some (view ~line ~offset:(Unix.stat path).st_size 2)) in
+  let rejected line =
+    match standing line with Start.Not_comparable Lines_unread -> ()
+    | outcome -> fail (standing_label outcome)
+  in
+  rejected initial.new_end;
+  let appended = Result.get_ok (Store.append ~path ~at_end:initial.new_end
+      (opened 0, [closed ~turn:0 2])) in
+  rejected initial.new_end;
+  rejected (appended.last_at + 1);
+  (match standing appended.last_at with
+   | Start.Behind { sends_from = 4; read_end = 2 } -> ()
+   | outcome -> fail (standing_label outcome));
+  Unix.truncate path appended.last_at;
+  let _ = Result.get_ok (Store.append ~path ~at_end:appended.last_at
+      (reset ~before:2 ~after:0, [])) in
+  let later = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:4 in
+  Start.record ~config ~keeper_name later;
+  (match Start.standing ~config ~keeper_name
+           (Some (view ~line:appended.last_at ~offset:appended.new_end 2)) with
+   | Start.Not_comparable Lines_unread -> ()
+   | outcome -> fail (standing_label outcome));
+  Start.record ~config ~keeper_name request;
+  let replacement = Log.Log_started { id = Log.Log_id.fresh (); at = 100.; mark = log_mark 0 } in
+  Sys.remove path;
+  let replaced = Result.get_ok (Store.append ~path ~at_end:0
+      (replacement, [opened 0; closed ~turn:0 2])) in
+  check int "same length" appended.new_end replaced.new_end;
+  rejected appended.last_at;
+  let now = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:4 in
+  (match Start.of_view ~lines_since:not_asked now (view ~line:appended.last_at 2) with
+   | Start.Not_comparable Lines_unread -> ()
+   | outcome -> fail (standing_label outcome));
+  let append row = Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ]
+      0o600 path (fun oc -> output_string oc row) in
+  append "bad";
+  (match (Start.of_request ~config ~keeper_name ~trace_id ~sends_from:4).log_end with
+   | Ended_at { offset; _ } -> check int "fragment excluded" replaced.new_end offset
+   | _ -> fail "the preceding tail is still valid");
+  append "\n";
+  (match (Start.of_request ~config ~keeper_name ~trace_id ~sends_from:4).log_end with
+   | Unread -> () | _ -> fail "an undecodable final row cannot establish a request boundary");
+  Start.forget ~config ~keeper_name
 ;;
 
 let test_the_latest_start_is_kept_until_the_next () =
@@ -333,6 +392,8 @@ let () =
     ; ( "turn log"
       , [ test_case "resets are found from the given line" `Quick
             test_resets_are_found_from_the_given_line
+        ; test_case "W2 requires the named file and writer unit" `Quick
+            test_started_request_and_writer_use_the_same_turn_log
         ; test_case "the log end is where the turn log ends" `Quick
             test_the_log_end_is_where_the_turn_log_ends
         ] )

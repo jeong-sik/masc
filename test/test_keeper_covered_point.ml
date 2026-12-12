@@ -32,10 +32,12 @@ let mark ~trace closed_messages : Keeper_turn_log.mark =
 let whole_unit = Librarian_log.Through { line = 0; within = Librarian_log.Whole }
 let sample_item at : Librarian_unit.item_name = { store = Librarian_unit.Agent_core; at }
 
+let log_id = Log.Log_id.fresh ()
+
 let view ?(trace = trace_id) ?working_state ?(through = whole_unit) closed_messages
   : Librarian_writer.view
   =
-  { covers_through = through; covered = mark ~trace closed_messages; working_state }
+  { turn_log = log_id; turn_log_offset = 0; covers_through = through; covered = mark ~trace closed_messages; working_state }
 ;;
 
 let place_label = function
@@ -197,7 +199,7 @@ let log_mark closed_messages : Log.mark =
   }
 ;;
 
-let started = Log.Log_started { id = Log.Log_id.fresh (); at = 100.0; mark = log_mark 0 }
+let started = Log.Log_started { id = log_id; at = 100.0; mark = log_mark 0 }
 
 let opened baseline =
   Log.Opened
@@ -247,8 +249,17 @@ let unread_label = function
   | Point.Not_scanned { detail = (_ : string) } -> "not scanned"
 ;;
 
-let scanned ?(within = Librarian_log.Whole) turns_path line =
-  unread_label (Point.read_unread_lines ~turns_path ~line ~within)
+let scanned ?(within = Librarian_log.Whole) ?(after = 2) ?past turns_path line =
+  let offset = match within, past with
+    | (Item _ | Bound_item _), _ -> line
+    | Whole, Some past -> past
+    | Whole, None ->
+      let bytes = In_channel.with_open_bin turns_path In_channel.input_all in
+      if line < 0 || line >= String.length bytes then 0
+      else String.index_from bytes line '\n' + 1
+  in
+  unread_label (Point.read_unread_lines ~turns_path ~turn_log:log_id ~request:None
+    ~offset ~covered:(log_mark after) ~line ~within)
 ;;
 
 let nth offsets index = List.nth offsets index
@@ -258,7 +269,62 @@ let test_turns_after_the_read_unit_are_no_reset () =
   check string "closed turns and an open one leave the count standing" "no reset"
     (scanned turns_path (nth offsets 1));
   check string "an open turn after the last unit is no reset" "no reset"
-    (scanned turns_path (nth offsets 3))
+    (scanned ~after:4 turns_path (nth offsets 3))
+;;
+
+let test_a_replaced_turn_log_is_not_the_same_unit () =
+  let lines = [opened 0; closed ~turn:0 2] in
+  let turns_path, offsets = turn_log lines in
+  let length = (Unix.stat turns_path).st_size in
+  let replacement = Log.Log_started { id = Log.Log_id.fresh (); at = 100.; mark = log_mark 0 } in
+  Sys.remove turns_path;
+  let appended = Result.get_ok (Store.append ~path:turns_path ~at_end:0 (replacement, lines)) in
+  check int "identical byte length" length appended.new_end;
+  check string "a different log at the same position" "not scanned"
+    (scanned turns_path (nth offsets 1));
+  let path, offsets = turn_log (lines @ [replacement]) in
+  check string "a second start cannot be crossed" "not scanned" (scanned path (nth offsets 1))
+;;
+
+let test_a_cut_closed_unit_cannot_authorize_a_new_reset () =
+  let path, offsets = turn_log [ opened 0; closed ~turn:0 8 ] in
+  let at = nth offsets 1 in
+  let past = (Unix.stat path).st_size in
+  check string "the committed mark matters" "not scanned" (scanned ~after:9 ~past path at);
+  check string "the committed end matters" "not scanned" (scanned ~after:8 ~past:(past - 1) path at);
+  Unix.truncate path at;
+  let reset = reset (Log.Announced Log.Cleared) ~before:8 ~after:0 in
+  let replaced = Result.get_ok (Store.append ~path ~at_end:at (reset, [])) in
+  check bool "the previous cursor now lands inside a row" true (replaced.new_end > past);
+  check string "the reset arrived after this read" "not scanned" (scanned ~after:8 ~past path at);
+  check string "a later read can acknowledge that reset" "no reset"
+    (scanned ~after:0 ~past:replaced.new_end path at)
+;;
+
+let test_partial_unit_requires_the_original_partition () =
+  let path, offsets = turn_log [opened 0] in
+  let at = (Unix.stat path).st_size in
+  let unit chat_bytes =
+    Log.Closed { turn = nth offsets 0; at = 102.; outcome = Completed
+               ; after = { (log_mark 2) with chat_bytes }; unattributed = []; own = [] }
+  in
+  let append size = Result.get_ok (Store.append ~path ~at_end:at (unit size, [])) in
+  let past = (append 28).new_end in
+  let name : Librarian_unit.item_name = { store = Chat; at = 0 } in
+  let tail = Librarian_log.Started { at = 100.; turn_log = log_id; turn_log_offset = 0
+                                    ; covered = log_mark 0; revision = 1
+                                    ; snapshot = Agent_core.Checkpoint_objects.digest_of_bytes "s" } in
+  let within =
+    match Librarian_unread.read ~turns_path:path ~until:To_end tail with
+    | Ok { spans = [span]; _ } -> (Librarian_unread.reach span (Item name)).within
+    | _ -> fail "a single replayable span"
+  in
+  let scan within = scanned ~after:0 ~within path at in
+  check string "the partial is still resumable" "no reset" (scan within);
+  check string "a valid legacy single store" "no reset" (scan (Item name));
+  Unix.truncate path at;
+  check int "same row length" past (append 29).new_end;
+  check string "the range in the partition changed" "not scanned" (scan within)
 ;;
 
 let test_each_kind_of_reset_after_the_read_unit_counts () =
@@ -269,7 +335,7 @@ let test_each_kind_of_reset_after_the_read_unit_counts () =
        in
        check string name
          (Printf.sprintf "reset at %d" (nth offsets 2))
-         (scanned turns_path (nth offsets 1)))
+         (scanned ~after:4 turns_path (nth offsets 1)))
     [ "a clear", Log.Announced Log.Cleared
     ; "a purge that dropped messages", Log.Announced Log.Recovered
     ; "a head found below the last mark", Log.Unannounced
@@ -281,7 +347,7 @@ let test_a_reset_that_was_read_is_behind_the_position () =
     turn_log [ opened 0; closed ~turn:0 4; reset Log.Unannounced ~before:4 ~after:0; opened 0; closed ~turn:0 3 ]
   in
   check string "read to its end, the reset is where the count starts" "no reset"
-    (scanned turns_path (nth offsets 2));
+    (scanned ~after:0 turns_path (nth offsets 2));
   check string "read in part, it is not behind yet"
     (Printf.sprintf "reset at %d" (nth offsets 2))
     (scanned ~within:(Librarian_log.Item (sample_item 0)) turns_path (nth offsets 2))
@@ -385,6 +451,12 @@ let () =
             test_a_part_of_a_unit_ends_where_its_mark_says
         ; test_case "a count that ends on a tool result gives its atom" `Quick
             test_a_count_that_ends_on_a_tool_result_gives_its_atom
+        ; test_case "part-read units verify their stored partition" `Quick
+            test_partial_unit_requires_the_original_partition
+        ; test_case "same-log cut and reset" `Quick
+            test_a_cut_closed_unit_cannot_authorize_a_new_reset
+        ; test_case "same-length replacement invalidates a read end" `Quick
+            test_a_replaced_turn_log_is_not_the_same_unit
         ; test_case "the turn log is asked at the view's position" `Quick
             test_the_turn_log_is_asked_at_the_views_position
         ] )

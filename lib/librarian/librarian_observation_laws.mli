@@ -61,3 +61,44 @@ val may_vanish : bool -> bool -> bool -> bool -> bool -> bool
 val witnessed : bool -> int option -> 'a1 list -> 'a1 list
 
 val covered_after : int -> int option -> int
+
+module Front :
+ sig
+  type row =
+  | Closes
+  | Resets
+  | Opens
+  | Broken
+
+  type inspection =
+  | Pass
+  | Reset
+  | Reject
+
+  val start : int -> int option -> int
+
+  val reached : int -> int option -> int -> bool
+
+  val spans : int -> int -> int -> bool
+
+  val inspect : int -> bool -> int option -> int -> int -> row -> inspection
+
+  val anchor : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool
+
+  val behind : int -> int -> bool
+
+  type 'id view =
+  | Unavailable
+  | At of 'id * int * bool
+
+  type reply =
+  | Continue
+  | Carry
+
+  val resolve :
+    ('a1 -> 'a1 -> bool) -> 'a1 view -> 'a1 option -> bool -> reply
+
+  val joins :
+    ('a1 -> 'a1 -> bool) -> int -> int -> int -> 'a1 -> 'a1 -> bool -> bool
+    -> bool
+ end

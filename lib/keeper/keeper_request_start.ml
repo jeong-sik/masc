@@ -1,8 +1,9 @@
 module Store = Keeper_turn_log_store
-module Scan = Private_jsonl_scan
+module Front = Librarian_observation_laws.Front
 
 type log_end =
-  | Ended_at of int
+  | Before_start
+  | Ended_at of { turn_log : Keeper_turn_log.Log_id.t; offset : int }
   | Unread
 
 type t =
@@ -17,27 +18,17 @@ let turns_path ~config ~keeper_name =
     ~keeper_id:keeper_name
 ;;
 
-let read_error_detail : Store.read_error -> string = function
-  | Read_failed { path; detail } -> Printf.sprintf "%s: %s" path detail
-  | Row_undecodable { offset; reason = Not_json } ->
-    Printf.sprintf "the line at byte %d is not JSON" offset
-  | Row_undecodable { offset; reason = Malformed (_ : Keeper_memory_os_types.wire_error) } ->
-    Printf.sprintf "the line at byte %d does not decode" offset
-  | Log_start_missing -> "no line starts the log"
-  | Moved_while_reading -> "the file moved while it was read"
-;;
-
 let of_request ~config ~keeper_name ~trace_id ~sends_from =
   let log_end =
-    match Store.read_tail (turns_path ~config ~keeper_name) with
-    | Ok Nothing_written -> Ended_at 0
-    | Ok (Written { rows_end; _ }) -> Ended_at rows_end
+    match Store.read_for_request (turns_path ~config ~keeper_name) with
+    | Ok None -> Before_start
+    | Ok (Some (turn_log, offset)) -> Ended_at { turn_log; offset }
     | Error error ->
       Log.Keeper.warn
         ~keeper_name
-        "request start: the turn log tail is unreadable, so this start cannot be compared with \
+        "request start: the turn log boundary is unreadable, so this start cannot be compared with \
          the Memory read end: %s"
-        (read_error_detail error);
+        (Store.read_error_to_string error);
       Unread
   in
   { trace_id; sends_from; log_end }
@@ -89,11 +80,11 @@ type standing =
   | Not_comparable of unresolved
 
 type lines =
-  | From_read_unit of
-      { line : int
-      ; within : Librarian_log.within
-      }
-  | From_request of { log_end : int }
+  { turn_log : Keeper_turn_log.Log_id.t
+  ; line : int
+  ; within : Librarian_log.within
+  ; log_end : int
+  }
 
 (* The trace and the turn log come first, as they do for the request's own
    start ([Keeper_covered_point.place_of]): two counts compare only on one
@@ -108,45 +99,20 @@ let of_view ~lines_since start (view : Librarian_writer.view) =
     else (
       match start.log_end with
       | Unread -> Not_comparable Log_end_unread
-      | Ended_at log_end ->
-        let lines =
-          if line < log_end then From_read_unit { line; within } else From_request { log_end }
-        in
-        (match (lines_since lines : Keeper_covered_point.unread_lines) with
-         | Reset_at { offset } -> Not_comparable (Reset_between { offset })
-         | Not_scanned { detail = (_ : string) } -> Not_comparable Lines_unread
-         | No_reset ->
-           let read_end = view.covered.closed_messages in
-           if start.sends_from > read_end
-           then Behind { sends_from = start.sends_from; read_end }
-           else Not_behind { sends_from = start.sends_from; read_end }))
-;;
-
-let resets_from ~turns_path ~from : Keeper_covered_point.unread_lines =
-  let step () (scanned : Store.scanned) =
-    match scanned.line with
-    | Error (_ : Store.undecodable) ->
-      Scan.Stop
-        (Keeper_covered_point.Not_scanned
-           { detail = Printf.sprintf "the turn log line at byte %d does not decode" scanned.at })
-    | Ok (Keeper_turn_log.Reset _) ->
-      Scan.Stop (Keeper_covered_point.Reset_at { offset = scanned.at })
-    | Ok (Keeper_turn_log.Log_started _ | Keeper_turn_log.Opened _ | Keeper_turn_log.Closed _) ->
-      Scan.Continue ()
-  in
-  match Store.fold_from turns_path ~from ~init:() ~f:step with
-  | Ok (Scan.Stopped found) -> found
-  | Ok (Scan.Reached_end ()) -> Keeper_covered_point.No_reset
-  | Error (Scan.Not_a_row_start { from; length }) ->
-    Keeper_covered_point.Not_scanned
-      { detail =
-          Printf.sprintf
-            "byte %d starts no line of the turn log, which is %d bytes long"
-            from
-            length
-      }
-  | Error (Scan.Scan_failed error) ->
-    Keeper_covered_point.Not_scanned { detail = Scan.error_to_string error }
+      | Before_start -> Not_comparable Lines_unread
+      | Ended_at { turn_log; offset } ->
+        if not (Front.anchor Keeper_turn_log.Log_id.equal view.turn_log (Some turn_log))
+        then Not_comparable Lines_unread
+        else
+          let lines = { turn_log; line; within; log_end = offset } in
+          (match (lines_since lines : Keeper_covered_point.unread_lines) with
+           | Reset_at { offset } -> Not_comparable (Reset_between { offset })
+           | Not_scanned { detail = (_ : string) } -> Not_comparable Lines_unread
+           | No_reset ->
+             let read_end = view.covered.closed_messages in
+             if Front.behind start.sends_from read_end
+             then Behind { sends_from = start.sends_from; read_end }
+             else Not_behind { sends_from = start.sends_from; read_end }))
 ;;
 
 let standing ~config ~keeper_name view =
@@ -155,8 +121,7 @@ let standing ~config ~keeper_name view =
   | Some (_ : t), None -> View_unavailable
   | Some start, Some view ->
     let turns_path = turns_path ~config ~keeper_name in
-    of_view start view ~lines_since:(function
-      | From_read_unit { line; within } ->
-        Keeper_covered_point.read_unread_lines ~turns_path ~line ~within
-      | From_request { log_end } -> resets_from ~turns_path ~from:log_end)
+    of_view start view ~lines_since:(fun { turn_log; line; within; log_end } ->
+      Keeper_covered_point.read_unread_lines ~turns_path ~turn_log ~line ~within
+        ~offset:view.turn_log_offset ~covered:view.covered ~request:(Some log_end))
 ;;

@@ -114,7 +114,9 @@ let declared = Tools.identity_tool_search_schema
    7 to 14% of the whole tool surface. A summary is shown when its tool is
    loaded, once, in the answer. *)
 let description_of entries =
-  match List.map (fun entry -> entry.name) entries with
+  (* Discovery order can change without a capability change. Sort only
+     the advertised names. Placement still follows the offering order. *)
+  match List.map (fun entry -> entry.name) entries |> List.sort String.compare with
   | [] -> declared.Masc_domain.description
   | names -> declared.Masc_domain.description ^ "\n" ^ String.concat ", " names
 ;;

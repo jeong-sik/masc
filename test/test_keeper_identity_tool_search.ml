@@ -400,8 +400,14 @@ let test_nothing_attached_offers_no_tool () =
 ;;
 
 let test_the_listing_names_every_attached_tool () =
-  let tool = the_tool (offered [ "jira_search", "Search issues"; "page_create", "Make a page" ]) in
+  let offering = offered [ "jira_search", "Search issues"; "page_create", "Make a page" ] in
+  let tool = the_tool offering in
   let description = tool.Agent_core.Tool.schema.description in
+  check string "rediscovery order does not change the wire description" description
+    (the_tool (List.rev offering)).Agent_core.Tool.schema.description;
+  check bool "withdrawing a tool still changes the listing" false
+    (String.equal description
+       (the_tool (offered [ "jira_search", "Search issues" ])).Agent_core.Tool.schema.description);
   let mentions needle = contains description needle in
   check string "one name for the whole surface" "keeper_tool_search"
     tool.Agent_core.Tool.schema.name;

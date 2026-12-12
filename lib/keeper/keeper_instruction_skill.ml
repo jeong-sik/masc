@@ -75,6 +75,9 @@ let instruction_skill_description
   let listed =
     instruction_skills
     |> List.map (instruction_skill_row ~available_list)
+    (* Only the rendered list belongs to the cache prefix. Keep the catalog
+       and name resolution in source order, including ambiguous names. *)
+    |> List.sort String.compare
     |> String.concat "\n"
   in
   skill_tool_schema.description ^ "\n\nAvailable:\n" ^ listed

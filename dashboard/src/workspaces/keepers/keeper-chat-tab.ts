@@ -3532,7 +3532,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
       renderedOpenRef.current.set(cardKey, el.open)
       setCardExpanded(cardKey, el.open, tb.executionId)
       if (
-        el.open && parentOpen
+        el.open
         && canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())
         && tb.executionId
         && needsOriginal(tb)

@@ -210,7 +210,13 @@ let act ~base_path ~keeper ~actor action =
       | Skip_line { offset } -> Librarian_writers.skip_line writers keeper ~offset
     in
     (match answer with
-     | Not_done refusal -> Refused refusal
+     | Not_done (Act_unavailable Writers_closed) -> No_writers
+     | Not_done
+         ((Nothing_to_resume | Not_stopped | Snapshot_mismatch | Snapshot_unreadable
+          | Not_replaced | Turn_log_unread | Not_the_head _ | Not_the_faulted_line
+          | Turn_log_stopped_on_line | Content_unread
+          | Act_unavailable (Store_stopped _ | Keeper_retired)) as refusal) ->
+       Refused refusal
      | Done ->
        Acted
          (match Librarian_writers.view writers keeper with
@@ -286,6 +292,8 @@ let refusal_fields : Librarian_machine.act_refusal -> (string * Yojson.Safe.t) l
     [ Server_refusal.code_field Server_refusal.Code.(Memory_act Content_unread) ]
   | Act_unavailable (Store_stopped stop) ->
     Server_refusal.code_field Server_refusal.Code.(Memory_act Store_stopped) :: stop_fields stop
+  | Act_unavailable Writers_closed ->
+    [ Server_refusal.code_field Server_refusal.Code.(Memory_act No_writer_in_process) ]
   | Act_unavailable Keeper_retired ->
     [ Server_refusal.code_field Server_refusal.Code.(Memory_act Keeper_not_registered) ]
 ;;

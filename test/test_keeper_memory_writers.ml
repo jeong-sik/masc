@@ -125,6 +125,7 @@ let answer_text : Machine.write_answer -> string = function
   | Already_absent -> "already absent"
   | Refused (_ : Direct.refusal) -> "refused"
   | Not_a_snapshot (_ : Masc.Librarian_envelope.refusal) -> "not a snapshot"
+  | Unavailable Writers_closed -> "writers closed"
   | Unavailable Keeper_retired -> "keeper retired"
   | Unavailable (Store_stopped (_ : Masc.Librarian_store.stop)) -> "store stopped"
 ;;

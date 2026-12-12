@@ -109,6 +109,12 @@ let rec forget t keeper writer =
   then forget t keeper writer
 ;;
 
+let miss closed : Machine.unavailable =
+  match Registry.explain closed with
+  | Table_closed -> Writers_closed
+  | Not_registered -> Keeper_retired
+;;
+
 (* A removal can finish while another domain builds the candidate.
    Publish the reservation before confirming membership. An intervening
    Retire either sees that reservation or prevents this boot. A failed
@@ -118,29 +124,31 @@ let start_reserved t keeper writer registered =
     Writer.abort_unstarted writer;
     forget t keeper writer
   in
-  match Registry.start (is_closed t) registered with
+  let closed = is_closed t in
+  match Registry.start closed registered with
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
     abandon ();
     Printexc.raise_with_backtrace exn backtrace
   | false ->
     abandon ();
-    None
+    Error (miss closed)
   | true ->
     Eio.Stream.add t.to_run writer;
     if is_closed t
     then (
       drain_unstarted t;
-      None)
-    else Some writer
+      Error Machine.Writers_closed)
+    else Ok writer
 ;;
 
 let rec ensure t keeper =
   let writers = Atomic.get t.writers in
   let registered () = t.registered keeper in
-  match Registry.route (is_closed t) (live_writer writers keeper) registered with
-  | Unavailable -> None
-  | Use writer -> Some writer
+  let closed = is_closed t in
+  match Registry.route closed (live_writer writers keeper) registered with
+  | Unavailable -> Error (miss closed)
+  | Use writer -> Ok writer
   | Reserve ->
     let writer =
       Writer.create
@@ -162,8 +170,8 @@ let rec ensure t keeper =
 
 let rec view t keeper =
   match ensure t keeper with
-  | None -> Error `No_writer
-  | Some writer ->
+  | Error _ -> Error `No_writer
+  | Ok writer ->
     (match Writer.status writer with
      | Booting -> Error `Booting
      | Open line -> Ok (Writer.view line)
@@ -172,38 +180,38 @@ let rec view t keeper =
      | Retired -> view t keeper)
 ;;
 
-let rec asked t keeper ~unregistered ask =
+let rec asked t keeper ~unavailable ask =
   match ensure t keeper with
-  | None -> unregistered
-  | Some writer ->
+  | Error reason -> unavailable reason
+  | Ok writer ->
     (match ask writer with
      | Writer.Answered answer -> answer
-     | Ended -> asked t keeper ~unregistered ask)
+     | Ended -> asked t keeper ~unavailable ask)
 ;;
 
 let write t keeper ~by ~trace write =
-  asked t keeper ~unregistered:(Machine.Unavailable Keeper_retired) (fun writer ->
+  asked t keeper ~unavailable:(fun reason -> Machine.Unavailable reason) (fun writer ->
     Writer.write writer ~by ~trace write)
 ;;
 
-let act_unregistered = Machine.Not_done (Act_unavailable Keeper_retired)
-let resume t keeper = asked t keeper ~unregistered:act_unregistered Writer.resume
+let act_unavailable reason = Machine.Not_done (Act_unavailable reason)
+let resume t keeper = asked t keeper ~unavailable:act_unavailable Writer.resume
 
 let adopt t keeper ~by ~observed =
-  asked t keeper ~unregistered:act_unregistered (fun writer -> Writer.adopt writer ~by ~observed)
+  asked t keeper ~unavailable:act_unavailable (fun writer -> Writer.adopt writer ~by ~observed)
 ;;
 
 let restart_reading t keeper ~observed =
-  asked t keeper ~unregistered:act_unregistered (fun writer ->
+  asked t keeper ~unavailable:act_unavailable (fun writer ->
     Writer.restart_reading writer ~observed)
 ;;
 
 let skip_item t keeper ~by ~target =
-  asked t keeper ~unregistered:act_unregistered (fun writer -> Writer.skip_item writer ~by ~target)
+  asked t keeper ~unavailable:act_unavailable (fun writer -> Writer.skip_item writer ~by ~target)
 ;;
 
 let skip_line t keeper ~offset =
-  asked t keeper ~unregistered:act_unregistered (fun writer -> Writer.skip_line writer ~offset)
+  asked t keeper ~unavailable:act_unavailable (fun writer -> Writer.skip_line writer ~offset)
 ;;
 
 let retire_writer t keeper writer =
@@ -229,7 +237,7 @@ let rec retire t keeper =
      | Retired_now -> retire t keeper)
 ;;
 
-let turn_closed t keeper = Option.iter Writer.turn_closed (ensure t keeper)
+let turn_closed t keeper = Result.iter Writer.turn_closed (ensure t keeper)
 
 (* The value is set before any writer is told, and a writer reads it only
    when it takes a hint. A writer in the table the hints go to takes one; a
@@ -261,7 +269,7 @@ let rec release_retiring t keeper =
 ;;
 
 let pulse t keepers =
-  List.iter (fun keeper -> Option.iter Writer.pulse (ensure t keeper)) keepers;
+  List.iter (fun keeper -> Result.iter Writer.pulse (ensure t keeper)) keepers;
   (* Never block the global maintenance loop waiting on one retiring writer:
      fork each unregistered writer's retirement asynchronously on [t.sw]. *)
   By_keeper.iter
@@ -286,11 +294,11 @@ let pulse t keepers =
 ;;
 
 let compaction_epoch_advanced t keeper ~epoch_id =
-  Option.iter (fun w -> Writer.compaction_epoch_advanced w ~epoch_id) (ensure t keeper)
+  Result.iter (fun w -> Writer.compaction_epoch_advanced w ~epoch_id) (ensure t keeper)
 ;;
 
 let request_molt t keeper ~trigger =
-  Option.iter (fun w -> Writer.request_molt w ~trigger) (ensure t keeper)
+  Result.iter (fun w -> Writer.request_molt w ~trigger) (ensure t keeper)
 ;;
 
 let is_stopped t keeper =

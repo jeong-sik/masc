@@ -26,6 +26,16 @@ let route closed live registered =
 let start closed registered =
   (&&) (negb closed) (registered ())
 
+type miss =
+| Table_closed
+| Not_registered
+
+(** val explain : bool -> miss **)
+
+let explain = function
+| true -> Table_closed
+| false -> Not_registered
+
 (** val detach : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool **)
 
 let detach same retiring = function

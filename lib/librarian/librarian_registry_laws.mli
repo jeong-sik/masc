@@ -12,6 +12,12 @@ val route : bool -> 'a1 option -> (unit -> bool) -> 'a1 route_to
 
 val start : bool -> (unit -> bool) -> bool
 
+type miss =
+| Table_closed
+| Not_registered
+
+val explain : bool -> miss
+
 val detach : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool
 
 type 'writer retirement =

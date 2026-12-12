@@ -244,6 +244,7 @@ let fiber_text : Machine.fiber_change -> string = function
 
 let unavailable_text : Machine.unavailable -> string = function
   | Store_stopped stop -> "the store is stopped: " ^ stop_text stop
+  | Writers_closed -> "writers closed"
   | Keeper_retired -> "the keeper is retired"
 ;;
 

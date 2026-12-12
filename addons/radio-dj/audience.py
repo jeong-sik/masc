@@ -1,0 +1,110 @@
+"""Personal listener mail. The player, not the browser, owns air time."""
+
+from enum import StrEnum
+import sqlite3
+
+from inputs import Refusal, fields, text
+from protocol import InvalidInput
+
+
+class Kind(StrEnum):
+    QUESTION = "question"
+    OPINION = "opinion"
+
+
+class Delivery(StrEnum):
+    SCREEN = "screen"
+    ON_AIR = "on_air"
+
+
+class Mailbox:
+    def __init__(self, db: sqlite3.Connection):
+        self.db = db
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS listener_mail (
+                seq INTEGER PRIMARY KEY, request_id TEXT NOT NULL, message_id TEXT NOT NULL,
+                kind TEXT NOT NULL, body TEXT NOT NULL, answer TEXT, delivery TEXT,
+                spoken INTEGER NOT NULL DEFAULT 0, UNIQUE(request_id, message_id)
+            )
+        """)
+        db.execute("CREATE INDEX IF NOT EXISTS mail_queue ON listener_mail(seq) WHERE answer IS NULL")
+
+    def find(self, request_id, message_id):
+        return self.db.execute("""
+            SELECT * FROM listener_mail WHERE request_id = ? AND message_id = ?
+        """, (request_id, message_id)).fetchone()
+
+    def submit(self, request_id, args, *, live):
+        fields(args, ("message_id", "kind", "text"))
+        message_id = text(args["message_id"], "message_id", 128)
+        try:
+            kind = Kind(args["kind"])
+        except ValueError:
+            raise InvalidInput("Choose a question or opinion") from None
+        # Leave room for the envelope within the listener's 2048-byte HTTP frame.
+        body = text(args["text"], "text", 1500)
+        prior = self.find(request_id, message_id)
+        if prior is not None:
+            if prior["body"] != body or prior["kind"] != kind:
+                raise Refusal("message_conflict", "The message ID already names different listener mail")
+            return prior
+        if not live:
+            raise Refusal("show_not_live", "Send new messages only during this episode")
+        self.db.execute("INSERT INTO listener_mail(request_id, message_id, kind, body) VALUES (?, ?, ?, ?)",
+                        (request_id, message_id, kind, body))
+        return self.find(request_id, message_id)
+
+    def read(self, args):
+        fields(args, (), ("request_id", "message_id"))
+        if "message_id" in args:
+            fields(args, ("request_id", "message_id"))
+            return self.find(text(args["request_id"], "request_id", 128),
+                             text(args["message_id"], "message_id", 128))
+        if "request_id" in args:
+            return self.db.execute("""
+                SELECT * FROM listener_mail WHERE answer IS NULL AND request_id = ? ORDER BY seq LIMIT 1
+            """, (text(args["request_id"], "request_id", 128),)).fetchone()
+        return self.db.execute("SELECT * FROM listener_mail WHERE answer IS NULL ORDER BY seq LIMIT 1").fetchone()
+
+    def answer(self, args, *, schedule):
+        fields(args, ("request_id", "message_id", "answer", "delivery"))
+        request = text(args["request_id"], "request_id", 128)
+        message = text(args["message_id"], "message_id", 128)
+        answer = text(args["answer"], "answer", 1500)
+        try:
+            delivery = Delivery(args["delivery"])
+        except ValueError:
+            raise InvalidInput("Choose screen or on_air") from None
+        prior = self.find(request, message)
+        if prior is None:
+            raise Refusal("message_not_found", "Read the original entry with radio_inbox")
+        if prior["answer"] is not None:
+            if prior["answer"] != answer or prior["delivery"] != delivery:
+                raise Refusal("answer_conflict", "This entry already has a different answer")
+            return prior
+        # Reserve air time and save the response together. The caller runs on
+        # the playback loop and publishes the new segment only after commit.
+        insert = schedule(request) if delivery is Delivery.ON_AIR else None
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute("UPDATE listener_mail SET answer = ?, delivery = ? WHERE seq = ?",
+                            (answer, delivery, prior["seq"]))
+            if insert is not None:
+                self.db.execute("UPDATE shows SET segments_total = segments_total + 1 WHERE request_id = ?",
+                                (request,))
+        if insert is not None:
+            insert(answer, prior["seq"])
+        return self.find(request, message)
+
+    def describe(self, row, *, live):
+        if row["answer"] is None:
+            state = "pending"
+        elif row["delivery"] == Delivery.SCREEN:
+            state = "answered"
+        elif row["spoken"]:
+            state = "spoken"
+        else:
+            state = "queued" if live else "unconfirmed"
+        return {"request_id": row["request_id"], "message_id": row["message_id"],
+                "kind": row["kind"], "text": row["body"], "answer": row["answer"],
+                "delivery": row["delivery"], "state": state}

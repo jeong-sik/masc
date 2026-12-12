@@ -19,6 +19,8 @@ import time
 import tomllib
 
 from protocol import InvalidInput, object_value, stable_id
+from audience import Mailbox
+from inputs import Refusal, fields, text
 from elevenlabs_player import ElevenLabsVoice, SpeechProcess
 from listener import Listener, Result
 from media import Provider, ProviderTrack, provider_track
@@ -27,27 +29,6 @@ from runtime_voice_player import RuntimeVoice, RuntimeVoiceProcess
 
 MEDIA_SUFFIXES = {".aif", ".aiff", ".caf", ".flac", ".m4a", ".mp3", ".wav"}
 PAGE_SIZE = 10
-
-
-class Refusal(InvalidInput):
-    def __init__(self, code: str, message: str):
-        super().__init__(message)
-        self.code = code
-
-
-def fields(value, required, optional=()):
-    value = object_value(value, "fields")
-    if not set(required) <= value.keys() or value.keys() - set(required) - set(optional):
-        raise InvalidInput(f"Required fields: {', '.join(required)}. Optional: {', '.join(optional)}.")
-    return value
-
-
-def text(value, name, limit=None):
-    if not isinstance(value, str) or not value.strip() or "\x00" in value:
-        raise InvalidInput(f"{name} must contain text")
-    if limit is not None and len(value.encode("utf-8")) > limit:
-        raise InvalidInput(f"{name} exceeds {limit} UTF-8 bytes")
-    return value
 
 
 @dataclass(frozen=True)
@@ -163,6 +144,7 @@ def track_selection(entry):
 class Speech:
     text: str
     speaker: str | None = None
+    mail_seq: int | None = None
 
 
 Segment = Speech | Track
@@ -380,9 +362,14 @@ class Receipts:
                            track_id = ?, updated_at = ? WHERE request_id = ?""",
                         (phase, index, kind, track_id, time.time(), request_id))
 
-    def advance(self, request_id, *, skipped):
-        self.db.execute("UPDATE shows SET played = played + ?, skipped = skipped + ?, updated_at = ? WHERE request_id = ?",
-                        (int(not skipped), int(skipped), time.time(), request_id))
+    def advance(self, request_id, *, skipped, mail_seq=None):
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute("""UPDATE shows SET played = played + ?, skipped = skipped + ?, updated_at = ?
+                               WHERE request_id = ?""", (int(not skipped), int(skipped), time.time(), request_id))
+            if mail_seq is not None:
+                self.db.execute("UPDATE listener_mail SET spoken = 1 WHERE seq = ? AND request_id = ?",
+                                (mail_seq, request_id))
 
     def finish(self, request_id, phase, error=None):
         self.db.execute("UPDATE shows SET phase = ?, error = ?, updated_at = ? WHERE request_id = ?",
@@ -392,6 +379,7 @@ class Receipts:
 @dataclass
 class Playback:
     request_id: str
+    segments: list[Segment]
     task: asyncio.Task | None = None
     child: subprocess.Popen | None = None
     control: Control | None = None
@@ -408,11 +396,45 @@ class Radio:
         self.catalog = catalog
         self.player = player
         self.receipts = receipts
+        self.mail = Mailbox(receipts.db)
         self.listener = listener
         self.soloist = soloist
         self.panel = frozenset(panel)
         self.active: Playback | None = None
         self.receipts_unavailable = False
+
+    def live(self, request):
+        return self.active is not None and self.active.request_id == request and self.active.control not in (
+            Control.STOP, Control.INTERRUPT)
+
+    def message(self, row):
+        if self.receipts_unavailable:
+            raise Refusal("receipt_unavailable", "Recover the playback receipt first")
+        return None if row is None else self.mail.describe(row, live=self.live(row["request_id"]))
+
+    def submit(self, request, message):
+        self.status(request)
+        return self.message(self.mail.submit(request, message, live=self.live(request)))
+
+    def reply(self, args):
+        if self.receipts_unavailable:
+            raise Refusal("receipt_unavailable", "Recover the playback receipt first")
+        return self.message(self.mail.answer(args, schedule=self.after_song))
+
+    def after_song(self, request):
+        if self.live(request):
+            segments = self.active.segments
+            index = self.status(request)["segment_index"]
+            # Only move future segments. The browser lease and skip commands
+            # keep addressing the segment already offered to the listener.
+            for song in range(0 if index is None else index, len(segments)):
+                if isinstance(segments[song], Track):
+                    slot = song + 1
+                    while (slot < len(segments) and isinstance(segments[slot], Speech)
+                           and segments[slot].mail_seq is not None):
+                        slot += 1
+                    return lambda answer, seq: segments.insert(slot, Speech(answer, mail_seq=seq))
+        raise Refusal("no_song_remaining", "There is no song break left. Send a screen answer instead")
 
     def status(self, request_id=None):
         if self.receipts_unavailable:
@@ -617,7 +639,7 @@ class Radio:
             if program_id != selected:
                 raise Refusal("program_changed",
                               "The catalog changed. Check the new sources and prepare the show with a new request_id")
-        playback = Playback(request)
+        playback = Playback(request, segments)
         if browser_at is not None:
             try:
                 playback.listener_url = self.listener.open(title)
@@ -625,7 +647,7 @@ class Radio:
                 raise Refusal("listener_unavailable", "The Mac could not open the radio player") from error
         self.receipts.accept(request, digest, title, len(segments))
         self.active = playback
-        playback.task = asyncio.create_task(self.play(playback, segments))
+        playback.task = asyncio.create_task(self.play(playback))
         return self.status(request)
 
     def control(self, args):
@@ -659,10 +681,10 @@ class Radio:
         self.listener.request_stop()
         return self.status(request)
 
-    async def play(self, playback, segments):
+    async def play(self, playback):
         request = playback.request_id
         try:
-            for index, segment in enumerate(segments):
+            for index, segment in enumerate(playback.segments):
                 if playback.control in (Control.STOP, Control.INTERRUPT):
                     break
                 source = segment.source if isinstance(segment, Track) else None
@@ -705,7 +727,8 @@ class Radio:
                 control = playback.control
                 stop_signal = child.stop_signal if isinstance(child, RuntimeVoiceProcess) else signal.SIGKILL
                 if exit_code == 0:
-                    self.receipts.advance(request, skipped=False)
+                    self.receipts.advance(request, skipped=False,
+                                          mail_seq=segment.mail_seq if isinstance(segment, Speech) else None)
                 elif exit_code == -stop_signal and control is not None:
                     if control is Control.SKIP:
                         self.receipts.advance(request, skipped=True)

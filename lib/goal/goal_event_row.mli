@@ -218,6 +218,9 @@ type measurement_commit = {
 }
 
 type commit_evidence =
+  | Supporting_row
+      (** An edit accompanies an updated Goal snapshot and an archived
+          proof accompanies a reopen phase move. Neither owns a revision. *)
   | Other_goal_write
   | Measurement_write of measurement_commit
 

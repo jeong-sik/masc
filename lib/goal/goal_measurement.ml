@@ -186,18 +186,17 @@ let resolve_work config (witnesses : Patchbay_causes.Measurement.t list) =
     | Ok evidence ->
         let answers = match evidence with
           | Measurement_write {previous_bound=Some _;_} -> mark answers preceding (Proven M.Aborted)
-          | Measurement_write {previous_bound=None;_} | Other_goal_write -> answers in
+          | Measurement_write {previous_bound=None;_} | Other_goal_write | Supporting_row -> answers in
         List.fold_left (fun acc (w:M.t) ->
-          let proof =
-            if not (String.equal row.event_id w.measurement_id) then Proven M.Aborted
-            else match evidence with
-            | Measurement_write {work=Some work;_}
-              when String.equal row.goal_id w.goal_id && String.equal work.origin.keeper w.keeper
-                   && Ids.Turn_ref.equal work.origin.turn w.turn && String.equal work.revision w.revision
-                   && work.origin.prior_roots=w.prior_roots && work.changed_content -> Proven M.Recorded
-            | Measurement_write _ | Other_goal_write ->
-                Conflict_in_history ("conflicting Goal work receipt " ^ row.event_id) in
-          add acc w proof) answers direct in
+          match evidence,String.equal row.event_id w.measurement_id with
+          | Supporting_row,false -> acc
+          | (Other_goal_write | Measurement_write _),false -> add acc w (Proven M.Aborted)
+          | Measurement_write {work=Some work;_},true
+            when String.equal row.goal_id w.goal_id && String.equal work.origin.keeper w.keeper
+                 && Ids.Turn_ref.equal work.origin.turn w.turn && String.equal work.revision w.revision
+                 && work.origin.prior_roots=w.prior_roots && work.changed_content -> add acc w (Proven M.Recorded)
+          | (Measurement_write _ | Other_goal_write | Supporting_row),true ->
+              add acc w (Conflict_in_history ("conflicting Goal work receipt " ^ row.event_id))) answers direct in
   let primary () = match Goal_store.load_source config with
     | Available state -> Ok (state.version,state.pending_events,state.measurement_revision_bound)
     | Uninitialized -> Error "original Goal primary is missing"
@@ -218,6 +217,8 @@ let resolve_work config (witnesses : Patchbay_causes.Measurement.t list) =
         | Some (Conflict_in_history why | Unreadable_interval why) -> results,Some why
         | Some (Proven Aborted) when can_abort w -> (w,M.Aborted) :: results,issue
         | None when current_revision=w.store_revision - 1 && can_abort w -> (w,M.Aborted) :: results,issue
+        | None when current_revision >= w.store_revision && Option.is_none issue ->
+            results,Some ("missing Goal commit evidence for " ^ w.measurement_id)
         | Some (Proven Aborted) | None -> results,issue) ([],issue) witnesses in
     let fold ((answers,issue,has_rows) as state) line =
       if String.trim line = "" then state else
@@ -239,7 +240,9 @@ let resolve_work config (witnesses : Patchbay_causes.Measurement.t list) =
             current_revision=w.store_revision - 1 &&
             List.exists (fun (row : Goal_store.pending_event) ->
               row.store_revision=current_revision && String.equal row.goal_id w.goal_id
-              && Result.is_ok (Goal_event_row.commit_evidence row)) pending in
+              && (match Goal_event_row.commit_evidence row with
+                  | Ok (Other_goal_write | Measurement_write _) -> true
+                  | Ok Supporting_row | Error _ -> false)) pending in
           finish primary ~can_abort:awaiting_predecessor (Some "Goal ledger is missing")
       | Present {value=(answers,issue,has_rows);rows_end;end_offset} ->
           let issue =

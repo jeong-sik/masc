@@ -215,10 +215,71 @@ let test_snapshot_names_during_observation () =
     "all writes reached the snapshot" (List.sort compare expected) (List.sort compare final)
 ;;
 
+module Key = Otel_metric_key.Index
+
+let series =
+  [ "value", [ "a", "b:c" ]
+  ; "value", [ "a:b", "c" ]
+  ; "value", [ "a", "b"; "a", "c" ]
+  ; "value", [ "a", "c"; "a", "b" ]
+  ; "value", [ "a", "b"; "a", "b" ]
+  ; "value", [ "a", "b" ]
+  ; "value", []
+  ; "value", [ "", "" ]
+  ; "value\000", [ "", "한글" ]
+  ; "value", [ "\000", "한글" ]
+  ]
+;;
+
+let test_series_identity () =
+  let copy s = Bytes.to_string (Bytes.of_string s) in
+  List.iter
+    (fun (name, labels) ->
+      let key = Key.make name labels in
+      List.iter
+        (fun (other, pairs) ->
+          let duplicate =
+            Key.make (copy other) (List.map (fun (k, v) -> copy k, copy v) pairs)
+          in
+          let same =
+            String.equal
+              (Otel_metric_key.metric_key name labels)
+              (Otel_metric_key.metric_key other pairs)
+          in
+          check bool "stable and structured identities agree" same (Key.equal key duplicate);
+          if same then
+            List.iter
+              (fun seed ->
+                check int "equal keys share a hash for each seed"
+                  (Key.seeded_hash seed key) (Key.seeded_hash seed duplicate))
+              [ 0; 79 ])
+        series)
+    series
+;;
+
+let test_series_collision () =
+  let module Table = Hashtbl.Make (struct
+    type t = Key.t
+
+    let equal = Key.equal
+    let hash _ = 0
+  end) in
+  let table = Table.create 1 in
+  List.iteri (fun i (name, labels) -> Table.replace table (Key.make name labels) i) series;
+  List.iteri
+    (fun i (name, labels) ->
+      check int "colliding series keep independent values" i (Table.find table (Key.make name labels)))
+    series
+;;
+
 let () =
   run
     "otel_metric_total"
-    [ ( "totals"
+    [ ( "identity"
+      , [ test_case "structured keys preserve the stable identity" `Quick test_series_identity
+        ; test_case "colliding keys remain distinct" `Quick test_series_collision
+        ] )
+    ; ( "totals"
       , [ test_case
             "a total sums its own series and no other"
             `Quick

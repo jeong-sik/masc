@@ -28,6 +28,7 @@ export const ROUTE = {
   infraRepos: '/observability/repos',
   infraLogs: '/observability/logs',
   settings: '/settings',
+  sharedStorage: '/settings/storage',
   account: '/account',
   accountProfile: '/account/profile',
   accountPats: '/account/pats',
@@ -97,4 +98,9 @@ export function quotasPath(view: QuotasView): string {
 /** The path of one Settings section. */
 export function settingsSectionPath(section: string): string {
   return `${ROUTE.settings}/${encodeURIComponent(section)}`
+}
+
+export function sharedStoragePath(keeper?: string): string {
+  const path = ROUTE.sharedStorage
+  return keeper === undefined ? path : `${path}?keeper=${encodeURIComponent(keeper)}`
 }

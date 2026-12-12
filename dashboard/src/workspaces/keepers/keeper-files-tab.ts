@@ -22,6 +22,8 @@ import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { HighlightedCodeBlock } from '../../components/common/rich-code-preview'
 import { languageTagOfPath } from '../../components/common/source-payload'
 import { authSession, canAccessAdmin, resourceCache, sessionEpoch, type Observed } from '../../core'
+import { sharedStoragePath } from '../../routes/paths'
+import { accessLabel, identityWarning, storageNotice, useSharedStorage } from '../shared-storage'
 import { OutlinePanel, loadOutline, outlineKey, type OutlineSymbol } from './keeper-code-outline'
 import {
   FILE_ABSENT_TEXT,
@@ -183,6 +185,28 @@ function AnswerPanel(props: {
   }
 }
 
+function KeeperSharedFolders({ keeperName }: KeeperFilesTabProps) {
+  const inventory = useSharedStorage()
+  const notice = storageNotice(inventory)
+  const entries = inventory.kind === 'value' ? inventory.data.flatMap(folder => {
+    const grant = folder.grants.find(g => g.keeperName === keeperName)
+    if (!grant) return []
+    const warning = identityWarning(grant) ?? (folder.directoryVerified ? null : '경로 확인 필요')
+    return [html`
+      <li key=${folder.name}>${folder.name} · ${warning ?? accessLabel(grant)}</li>
+    `]
+  }) : []
+  return html`
+    <section className="kp-shared-folders">
+      <a href=${`#${sharedStoragePath(keeperName)}`}>공유 폴더 · Storage</a>
+      ${notice && html`<div role="status">${notice}</div>`}
+      ${entries.length > 0
+        ? html`<ul>${entries}</ul>`
+        : !notice && html`<div>등록된 공유 폴더가 없습니다.</div>`}
+    </section>
+  `
+}
+
 function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
   const isOperator = canAccessAdmin(authSession.value)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
@@ -254,6 +278,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
   return html`
     <div className="kp-scroll-pane kp-files" data-keeper-tab="files">
       <nav className="kp-files-pane kp-files-tree-pane" aria-label="Keeper 파일 트리">
+        ${isOperator && html`<${KeeperSharedFolders} keeperName=${keeperName} />`}
         <${TreeLevel}
           keeper=${keeperName}
           dir=""

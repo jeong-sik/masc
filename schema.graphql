@@ -2468,6 +2468,7 @@ type Query {
   patchbayCableWakes(cableId: String!, limit: Int!, patchId: String!): PatchbayCableWakesResult!
   keeperIdentityConnections(keepers: [String!]!): [KeeperIdentityConnections!]!
   keeperAddonSubscriptions: [KeeperAddonSubscription!]!
+  sharedStorage: [SharedStorageFolder!]!
   patchbayQueuedWakes: PatchbayQueuedWakesResult!
 }
 
@@ -2956,6 +2957,30 @@ enum SetupSupport {
   EXISTING_BINDING
   NEW_CONNECTION
   UNSUPPORTED
+}
+
+enum SharedStorageAccess {
+  READ
+  READ_WRITE
+}
+
+type SharedStorageFolder {
+  name: String!
+  path: String!
+  directoryVerified: Boolean!
+  grants: [SharedStorageGrant!]!
+}
+
+type SharedStorageGrant {
+  keeperName: String!
+  access: SharedStorageAccess!
+  identity: SharedStorageIdentity!
+}
+
+enum SharedStorageIdentity {
+  CURRENT
+  REPLACED
+  UNVERIFIED
 }
 
 union SkillCatalog = SkillCatalogReady | SkillCatalogUnready

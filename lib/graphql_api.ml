@@ -103,6 +103,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "harnessHealth", Holds Masc_domain.CanReadState)
   ; ("Query", "gateToolEvents", Holds Masc_domain.CanReadState)
   ; ("Query", "setupInventory", Holds Masc_domain.CanAdmin)
+  ; ("Query", "sharedStorage", Holds Masc_domain.CanAdmin)
   ; ("Query", "toolQuality", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperEfficiency", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperCosts", Holds Masc_domain.CanReadState)
@@ -13027,6 +13028,15 @@ let keeper_addon_subscriptions_field =
              Graphql_keeper_addon_subscriptions.read
                ~config:live.workspace_config ~reads_keeper))
 
+let shared_storage_field =
+  Graphql_shared_storage.make_field ~read:(fun ctx ->
+    match authorize_entry ctx ~parent:"Query" ~field:"sharedStorage" with
+    | Error msg -> Error msg
+    | Ok live ->
+        let reads_keeper = Option.value live.reads_keeper ~default:(Fun.const false) in
+        Keeper_storage.inspect ~base_path:live.workspace_config.base_path ~reads_keeper
+        |> Result.map_error Keeper_storage.error_message)
+
 let patchbay_queued_wakes_field =
   Graphql_patchbay_queued_wakes.make_field ~read:(fun ctx ->
       Result.map
@@ -15821,6 +15831,7 @@ let schema : ctx Schema.schema =
     @ [ patchbay_cable_wakes_field
       ; keeper_identity_connections_field
       ; keeper_addon_subscriptions_field
+      ; shared_storage_field
       ; patchbay_queued_wakes_field
       ])
 

@@ -8,15 +8,9 @@ module Name = Keeper_id.Keeper_name
 let grant ~base_path access raw =
   let* keeper = Name.of_string raw in
   let keeper_name = Name.to_string keeper in
-  let ownership_root = Common.masc_dir_from_base_path ~base_path in
-  let metadata =
-    Filename.concat (Common.keepers_runtime_dir_of_base ~base_path)
-      (Keeper_runtime_root_entry.keeper_basename ~keeper_name Keeper_runtime_root_entry.Metadata)
-  in
-  match Masc.Keeper_meta_store.read_meta_file_path_read_only ~ownership_root metadata with
-  | Ok (Some { name; keeper_id = Some uid; _ }) when String.equal name keeper_name ->
-      Ok Storage.{ keeper; uid; access }
-  | Ok (Some _ | None) | Error _ ->
+  match Storage.current_uid ~base_path keeper with
+  | Some uid -> Ok Storage.{ keeper; uid; access }
+  | None ->
       Error (Printf.sprintf "Cannot verify the identity of Keeper %s. Check that it has started in this workspace." keeper_name)
 ;;
 

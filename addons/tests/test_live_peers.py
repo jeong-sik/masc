@@ -266,6 +266,7 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         request(self.studio.link, self.now)
         self.studio.cut("studio_closed")
         self.advance(1)
+        self.assertEqual(self.studio.link.public(self.now)["id"], heard["id"])
         replacement = Studio(self.stage, self.live, self.library, self)
         replacement.begin(self.now)
         replacement.tick()
@@ -276,6 +277,16 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(resume(replacement.link, self.now))
         self.assertEqual(len(self.live.playlist()["tracks"]), 1)
         replacement.cut("stop")
+
+    async def test_expired_during_shutdown_never_restores_the_song(self):
+        await self.invite_panel()
+        request(self.studio.link, self.now)
+        self.studio.cut("studio_closed")
+        replacement = Studio(self.stage, self.live, self.library, self)
+        with patch.object(self.stage, "close", side_effect=lambda: self.advance(15)):
+            replacement.begin(self.now)
+        self.assertIsNone(replacement.on)
+        self.assertEqual(replacement.link.public(self.now)["kind"], "waiting")
 
     async def test_stale_transfer_and_explicit_stop_do_not_resume_music(self):
         await self.invite_panel()

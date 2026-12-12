@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from air_link import LEASE, Link, cue
 from exchange import directory, packet
 from journal import Journal
-from handover import resume
+from handover import resume, transferring
 from panel import Panel
 from panel_link import current_panel
 from radio_plan import KST, SLOT, Plan, slot
@@ -59,13 +59,13 @@ class Studio:
 
     def begin(self, now):
         self.stage.close()
+        now = self.clock()
         try:
-            transfer = resume(self.link, now)
+            transfer = resume(self.link, now, clock=self.clock)
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             transfer = None
         if transfer:
             self.on, self.show = transfer, transfer["start"]
-            self.link.send(self.clock(), transfer)
             LOG.info("same running song transferred")
         else:
             self.j.interrupted(now)
@@ -97,7 +97,8 @@ class Studio:
             self.signed_off = False
         now = self.clock()
         try:
-            self.link.send(now, None, stopped=True)
+            if not (reason == "studio_closed" and self.pending is None and transferring(self.link, item, now)):
+                self.link.send(now, None, stopped=True)
         finally:
             try:
                 if item and item.get("appearance"):

@@ -30,7 +30,23 @@ def request(link, now):
         "requested": now, "expires": item.pop("valid_until"), "item": item})
 
 
-def resume(link, now):
+def transferring(link, item, now):
+    """A planned stop may keep the existing lease, but never renew it."""
+    try:
+        request = packet(link.journal.root / "transfer.json")
+        if (not request or not item or link.mode != "live" or item["kind"] != "song"
+                or not request["requested"] <= now < request["expires"] <= request["requested"] + LEASE
+                or request["item"] != item):
+            return False
+        published = link.read(now)
+        if not published or published.pop("valid_until") != request["expires"]:
+            return False
+        return published == item
+    except (ValueError, OSError, KeyError, TypeError, RecursionError):
+        return False
+
+
+def resume(link, now, *, clock=None):
     journal = link.journal
     path = journal.root / "transfer.json"
     handoff = packet(path)
@@ -62,12 +78,20 @@ def resume(link, now):
             return None
         restored = cue("live", key, "song", row["placed"], song.seconds, row["host"], host["invitation"],
                        row["host"], row["words"], song)
-        if restored != item:
+        if (restored != item or clock is not None and not now <= clock() < handoff["expires"]
+                or assignment(roster(link.folder, link.plan), slot(now)) != host):
             return None
         journal.db.execute("UPDATE music SET until=? WHERE ticket=?", (item["until"], key))
         journal.db.execute("INSERT INTO active_music VALUES(1,?)", (key,))
         journal.db.execute("INSERT INTO transitions(at,start,ticket,action) VALUES(?,?,?,'studio_transferred')",
                            (now, item["start"], key))
+    # Do not revive a lapsed transfer even if the journal commit was slow.
+    if clock:
+        at = clock()
+        if (not now <= at < handoff["expires"] or assignment(roster(link.folder, link.plan), slot(at)) != host):
+            journal.cut(key, at, "transfer_expired")
+            return None
+        link.send(at, item)
     return item
 
 

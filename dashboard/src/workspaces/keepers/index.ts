@@ -33,7 +33,7 @@ import {
 import { extractObserverTopics, keeperRosterSources, markViewSynced, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { createPreloadableLazy } from '../../lib/lazy-component'
-import { currentRoute, KEEPER_ENTITY_TAB_LABELS, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
+import { currentRoute, isKeeperTimeline, KEEPER_ENTITY_TAB_LABELS, KEEPER_TIMELINE, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
 import { isMobileViewport } from '../../shell/shell-state'
 import { registerSubroutePreloader } from '../registry'
 import type { WorkspaceViewProps } from '../types'
@@ -197,7 +197,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     ? 'personal'
     : 'operator'
   const isOperatorScope = isMember && scope === 'operator'
-  const timelineOpen = isOperatorScope && route.query.view === 'connectors' && canAccessAdmin(session)
+  const timelineOpen = isOperatorScope && isKeeperTimeline(route) && canAccessAdmin(session)
   const [openingTimeline, setOpeningTimeline] = useState(false)
   const epoch = sessionEpoch.value
   const mobile = isMobileViewport.value
@@ -630,7 +630,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
       setOpeningTimeline(false)
     }
     if (origin === currentRoute.peek() && epoch === currentSessionEpoch() && canAccessAdmin(authSession.peek())) {
-      props.onNavigate(ROUTE.keepers + '?view=connectors')
+      props.onNavigate(KEEPER_TIMELINE.path)
     }
   }
 
@@ -681,7 +681,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
             onPointerEnter=${() => void connectorTimeline.preload().catch(() => {})}
             onFocus=${() => void connectorTimeline.preload().catch(() => {})}
             onClick=${openTimeline}>
-            ${openingTimeline ? '타임라인 여는 중…' : '커넥터 타임라인'}
+            ${openingTimeline ? '타임라인 여는 중…' : KEEPER_TIMELINE.label}
           </button>
         `}
       />

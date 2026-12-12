@@ -83,6 +83,19 @@ export interface ResolvedRoute {
 
 export { KEEPER_ENTITY_TABS, type KeeperEntityTab }
 
+// Keep this a query on the fleet. /keepers/connectors is a valid Keeper.
+const connectorView = 'connectors'
+export const KEEPER_TIMELINE = {
+  id: connectorView,
+  label: '커넥터 타임라인',
+  path: routeAddress({ path: ROUTE.keepers, query: { view: connectorView } }),
+  access: 'admin',
+} as const
+
+export function isKeeperTimeline(route: ResolvedRoute): boolean {
+  return route.workspace === 'keepers' && route.subroute === KEEPER_TIMELINE.id
+}
+
 export const KEEPER_ENTITY_TAB_LABELS: Readonly<Record<KeeperEntityTab, string>> = Object.freeze({
   chat: 'Chat',
   memory: 'Memory',
@@ -447,14 +460,15 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
 
   if (head === 'keepers') {
     if (!segments[1]) {
+      const timeline = query.view === KEEPER_TIMELINE.id && query.scope !== 'personal'
       return {
         path: ROUTE.keepers,
         workspace: 'keepers',
-        subroute: 'fleet',
+        subroute: timeline ? KEEPER_TIMELINE.id : 'fleet',
         query,
-        access: 'member',
+        access: timeline ? KEEPER_TIMELINE.access : 'member',
         supportsTimeWindow: false,
-        defaultProvenance: 'LIVE SSE',
+        defaultProvenance: timeline ? 'SNAPSHOT' : 'LIVE SSE',
       }
     }
     const entityId = decodeURIComponent(segments[1])

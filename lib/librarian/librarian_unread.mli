@@ -164,7 +164,10 @@ type reading =
 type read_error =
   | Fault of Librarian_unit.input_fault
   (** [Turn_log_replaced] or [Position_lost]: the file is not the one the
-      commit log names, or the stored offset does not start a line of it. *)
+      commit log names, the offset contradicts the covered position, or its
+      row is gone. A
+      complete unit may end exactly at EOF. A partial unit may not start
+      there. *)
   | Unread of { detail : string }
   (** The file could not be read, or it changed while it was read. *)
 

@@ -1,3 +1,5 @@
+module Cursor = Librarian_cursor
+module Laws = Librarian_reader_laws
 module Log = Keeper_turn_log
 module Store = Keeper_turn_log_store
 module Scan = Private_jsonl_scan
@@ -103,9 +105,12 @@ let has_items span =
   | Announced_reset { segment; _ } -> segment_has_items segment
 ;;
 
-let reach span : Librarian_log.within -> Librarian_read_result.reach = function
-  | Whole -> { line = span.line; within = Whole; covered = span.next; turn_log_offset = span.past_line }
-  | Item name -> { line = span.line; within = Item name; covered = span.from; turn_log_offset = span.line }
+let reach span (within : Librarian_log.within) : Librarian_read_result.reach =
+  let whole = match within with Whole -> true | Item _ -> false in
+  let turn_log_offset, covered =
+    Laws.advance span.line span.past_line span.from span.next whole
+  in
+  { line = span.line; within; covered; turn_log_offset }
 ;;
 
 let has_unread = function
@@ -291,7 +296,7 @@ let opened_and_split ({ opening; offset = (_ : int) } : open_turn) ~reset_since
 
 type walk =
   { place : place
-  ; resumed : (int * Librarian_unit.item_name) option
+  ; through : Librarian_unit.item_name Laws.coverage
   (** The unit the tail read through an item, by its line, and that item. *)
   ; from : Log.mark (** Where the next unit starts. *)
   ; spans : span list (** Newest first. *)
@@ -370,11 +375,7 @@ let replay ~turns_path ~start ~turn ~closed =
 
 let stopped walk stop = Scan.Stop (Ok (walk, stop))
 
-let resume_at walk ~line =
-  match walk.resumed with
-  | Some (resumed, name) when Int.equal resumed line -> Some name
-  | Some (_ : int * Librarian_unit.item_name) | None -> None
-;;
+let resume_at walk ~line = Laws.resume walk.through line
 
 (* [row] is the line at [at] without its line break, and [past] is just past
    that line break. *)
@@ -476,24 +477,21 @@ let checked_id ~turns_path ~expected =
 ;;
 
 let read ~turns_path ~until (tail : Librarian_log.line) =
-  let expected, start, covered, resumed =
-    match tail with
-    | Started { turn_log; turn_log_offset; covered; _ } -> turn_log, turn_log_offset, covered, None
-    | Committed { turn_log; turn_log_offset; covered; covers_through; _ } ->
-      let resumed =
-        match covers_through with
-        | Through { line; within = Item name } -> Some (line, name)
-        | Through { within = Whole; line = (_ : int) } | Before_first -> None
-      in
-      turn_log, turn_log_offset, covered, resumed
+  let cursor = Cursor.of_tail tail in
+  let start = cursor.offset in
+  let lost () =
+    match Fs_compat.file_size turns_path with
+    | Some length -> Error (Fault (Position_lost { offset = start; length }))
+    | None -> read_failed Scan.Moved
   in
-  match checked_id ~turns_path ~expected with
+  match checked_id ~turns_path ~expected:cursor.file with
   | Error error -> Error error
+  | Ok () when not (Laws.consistent cursor.through start) -> lost ()
   | Ok () ->
     let init =
       { place = (if Int.equal start 0 then Known Not_started else Resumed)
-      ; resumed
-      ; from = covered
+      ; through = cursor.through
+      ; from = cursor.covered
       ; spans = []
       ; with_items = 0
       ; bytes = 0
@@ -508,7 +506,8 @@ let read ~turns_path ~until (tail : Librarian_log.line) =
            | Error reason -> refused walk ~at ~past ~row (Undecodable reason)
            | Ok line -> on_line ~turns_path ~until ~start walk ~at ~past ~row line)
      with
-     | Ok (Reached_end walk) -> reading walk Log_end
+     | Ok (Reached_end walk) ->
+       if Cursor.usable cursor ~present:(walk.bytes > 0) then reading walk Log_end else lost ()
      | Ok (Stopped (Ok (walk, stop))) -> reading walk stop
      | Ok (Stopped (Error error)) -> Error error
      | Error (Not_a_row_start { from; length }) -> Error (Fault (Position_lost { offset = from; length }))

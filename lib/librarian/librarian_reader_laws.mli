@@ -29,3 +29,18 @@ val sweep_row :
 val take_lock : bool -> bool -> bool
 
 val allow_sweep : bool -> bool -> bool -> bool
+
+type 'i coverage =
+| First
+| Entire of int
+| Inside of int * 'i
+
+val consistent : 'a1 coverage -> int -> bool
+
+val needs_row : 'a1 coverage -> bool
+
+val usable : 'a1 coverage -> int -> bool -> bool
+
+val resume : 'a1 coverage -> int -> 'a1 option
+
+val advance : int -> int -> 'a1 -> 'a1 -> bool -> int * 'a1

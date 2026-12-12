@@ -1766,6 +1766,39 @@ let test_restart_where_the_position_is_lost () =
     (state_text restarted)
 ;;
 
+(* Equal offsets mean different things at EOF. A whole unit ends there,
+   but a partly read unit must still have a complete line there. *)
+let test_restart_cut_inside_a_unit () =
+  let place, asking = asking_place () in
+  let asked = question place asking in
+  let line = asked.reach.line in
+  let reach : Read_result.reach =
+    { line; within = Item { store = Chat; at = 0 }; covered = mark 0; turn_log_offset = line }
+  in
+  let reading =
+    step "only the first item" place asking
+      (ended asking 1 (answered { asked with reach } []))
+      ~state:"asking #2, holding: " ~fiber:"cancel, then start #2"
+  in
+  let tail = last_commit reading in
+  let read tail = Unread.read ~turns_path:(turns_path place) ~until:To_end (Log.Committed tail) in
+  (match read tail with
+   | Ok { spans = [ { resume = Some { store = Chat; at = 0 }; _ } ]; _ } -> ()
+   | _ -> fail "the retained line must resume after its item");
+  Unix.truncate (turns_path place) line;
+  let result = read tail in
+  check bool "a partial read at the restored EOF is still unread" true (Unread.has_unread result);
+  (match result with
+   | Error (Fault (Position_lost { offset; length })) ->
+     check (pair int int) "the exact cut" (line, line) (offset, length)
+   | _ -> fail "the unit that must still be present has disappeared");
+  let restarted, answer = restart place reading ~observed:turn_log in
+  check string "the lost unit is restartable" "done" (act_text answer);
+  check string "records the equal positions"
+    (Printf.sprintf "skip: offset %d of a file of %d bytes" line line)
+    (cause_text (last_commit restarted).cause)
+;;
+
 (* §9.2: a restart whose line does not reach the disk is refused, and the
    store stops as for any commit that appends no line. *)
 let test_restart_that_appends_no_line () =
@@ -2267,6 +2300,8 @@ let () =
         ; test_case "restart on another turn log" `Quick test_restart_on_another_turn_log
         ; test_case "restart where the position is lost" `Quick
             test_restart_where_the_position_is_lost
+        ; test_case "restart when a partial unit is cut exactly at its first byte" `Quick
+            test_restart_cut_inside_a_unit
         ; test_case "a restart that appends no line" `Quick test_restart_that_appends_no_line
         ; test_case "a restart forgets widths and size facts" `Quick
             test_restart_forgets_widths_and_size_facts

@@ -254,20 +254,36 @@ let append_turn root ~at_end ~trace ~closed bundle =
 
 (* The reader's commit log ends in a line saying it reads [turn_log] next at
    [turn_log_offset]. *)
-let commit_tail root ~turn_log ~turn_log_offset =
+let commit_tail ?(cursor = `Whole) root ~turn_log ~turn_log_offset =
   let path = commit_log_path root in
   mkdir_p (Filename.dirname path);
-  match
-    Commit_store.append ~path ~at_end:0
-      (Masc.Librarian_log.Started
-         { at = 4.0
-         ; turn_log
-         ; snapshot = O.digest_of_bytes "snapshot"
-         ; revision = 0
-         ; turn_log_offset
-         ; covered = mark ~trace:"trace-reader" 0
-         })
-  with
+  let snapshot = O.digest_of_bytes "snapshot" in
+  let covered = mark ~trace:"trace-reader" 0 in
+  let line : Masc.Librarian_log.line =
+    match cursor with
+    | `Started ->
+      Started { at = 4.0; turn_log; snapshot; revision = 0; turn_log_offset; covered }
+    | `Whole | `Item ->
+      let position : Masc.Librarian_log.position =
+        if cursor = `Item
+        then Through { line = turn_log_offset; within = Item { store = Agent_core; at = 0 } }
+        else (
+          let previous =
+            match Turn_store.fold (turn_log_path root) ~init:0
+                    ~f:(fun prev row -> if row.past <= turn_log_offset then row.at else prev) with
+            | Ok at -> at
+            | Error _ -> fail "cannot determine the preceding turn-log line"
+          in
+          Through { line = previous; within = Whole })
+      in
+      Committed
+        { seq = 1; at = 4.0; basis = snapshot; after = snapshot; revision = 0
+        ; cause = Adopt { by = "operator"; observed = snapshot }
+        ; effects = Masc.Librarian_effects.empty
+        ; turn_log; turn_log_offset; covers_through = position; covered; working_state = None
+        }
+  in
+  match Commit_store.append ~path ~at_end:0 line with
   | Ok (_ : Commit_store.appended) -> ()
   | Error (_ : Commit_store.append_error) -> fail "the commit log line was not appended"
 
@@ -476,6 +492,16 @@ let test_unread_lines_keep_what_they_point_at () =
     ; ( "the old offset is beyond the restored end"
       , (fun root ~second_at:_ ~log_end ->
           commit_tail root ~turn_log:reader_log ~turn_log_offset:(log_end + 1))
+      , true
+      , true )
+    ; ( "a partial unit still needs a line at EOF"
+      , (fun root ~second_at:_ ~log_end ->
+          commit_tail ~cursor:`Item root ~turn_log:reader_log ~turn_log_offset:log_end)
+      , true
+      , true )
+    ; ( "Started cannot have consumed a unit"
+      , (fun root ~second_at ~log_end:_ ->
+          commit_tail ~cursor:`Started root ~turn_log:reader_log ~turn_log_offset:second_at)
       , true
       , true )
     ; ( "a commit log that does not decode"

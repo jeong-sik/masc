@@ -9,7 +9,8 @@
 
     The first unread line is the [turn_log_offset] of the writer's commit log
     tail. It counts only when the tail names this turn log and the offset
-    starts one of its lines. Otherwise, and when the tail cannot be read,
+    agrees with the covered position and starts a row (or ends the file
+    after a whole unit). Otherwise, and when the tail cannot be read,
     every line of the turn log counts. A [Closed] line's bundles belong to the
     session of its [after] trace, a [Reset] line's to that of its [before]
     trace. *)

@@ -94,9 +94,9 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
     manifest = "\n".join("command = " + json.dumps(command, ensure_ascii=False)
                          if line.startswith("command = ") else line for line in manifest.splitlines()) + "\n"
     package_files = ("radio.py", "server.py", "listener.py", "media.py", "audience.py", "inputs.py", "mail_signal.py",
-                     "elevenlabs_player.py", "runtime_voice_player.py",
+                     "playbar.py", "elevenlabs_player.py", "runtime_voice_player.py",
                      "skills/radio-dj/SKILL.md",
-                     "player/index.html", "player/player.js", "player/player.css")
+                     "player/index.html", "player/player.js", "player/playbar.js", "player/player.css")
     files = {name: (PACKAGE / name).read_bytes() for name in package_files}
     files.update({"lane.toml": manifest.encode(), "protocol.py": (SOURCE / "protocol.py").read_bytes()})
     if panel_config is not None:

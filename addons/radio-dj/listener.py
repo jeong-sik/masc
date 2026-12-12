@@ -12,7 +12,10 @@ import sqlite3
 from threading import Thread
 from typing import Callable
 
+from audience import MailUnavailable
 from media import Provider, ProviderTrack
+from inputs import Refusal
+from protocol import InvalidInput, validate_json
 
 PAGE = Path(__file__).resolve().parent / "player"
 # A browser that misses this lease stops its own player. Its silence is not
@@ -21,6 +24,7 @@ LEASE_SECONDS = 8
 STATIC = {
     "/": ("text/html; charset=utf-8", "index.html"),
     "/player.js": ("application/javascript; charset=utf-8", "player.js"),
+    "/playbar.js": ("application/javascript; charset=utf-8", "playbar.js"),
     "/player.css": ("text/css; charset=utf-8", "player.css"),
 }
 CSP = ("default-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
@@ -62,18 +66,26 @@ class Listener:
         self.title = ""
         self.phase = ""
         self.segment: BrowserSegment | None = None
+        self.playbar = None
 
     @property
     def origin(self):
         return f"http://127.0.0.1:{self.server.server_port}"
 
-    def open(self, title: str):
+    def retire(self):
+        self.session = ""
+        self.client = None
+        self.playbar = None
+        self.clear_lease()
+
+    def open(self, title: str, playbar):
         self.loop = asyncio.get_running_loop()
         if self.server is None:
             self.server = ThreadingHTTPServer(("127.0.0.1", self.port), self.handler())
             Thread(target=self.server.serve_forever, daemon=True).start()
         self.session = secrets.token_urlsafe(32)
         self.title = title
+        self.playbar = playbar
         self.phase = "preparing"
         self.client = None
         self.clear_lease()
@@ -129,9 +141,26 @@ class Listener:
         if self.client != client:
             return 403, {"error": "listener_not_connected"}
         self.renew()
-        if method == "GET" and path == "/state":
+        try:
+            if method == "POST":
+                validate_json(payload)
+                if path == "/message":
+                    return 200, self.playbar.message(payload)
+                if path == "/control":
+                    return 200, self.playbar.control(payload)
+            if path == "/state":
+                view = self.playbar.read({} if method == "GET" else payload)
+        except Refusal as error:
+            return 409, {"error": error.code}
+        except InvalidInput:
+            return 400, {"error": "invalid_listener_input"}
+        except MailUnavailable:
+            return 503, {"error": "mail_unavailable"}
+        except sqlite3.Error:
+            return 503, {"error": "receipt_unavailable"}
+        if path == "/state":
             current = self.segment
-            value = {"title": self.title, "phase": self.phase, "segment": None}
+            value = {"title": self.title, "phase": self.phase, "segment": None, "playbar": view}
             if current is not None and not current.finished.done():
                 value["segment"] = {
                     "index": current.index, "title": current.title, "provider": current.track.provider,
@@ -222,7 +251,7 @@ class Listener:
                         if not 1 <= size <= 2048:
                             raise ValueError("Invalid event size")
                         payload = json.loads(self.rfile.read(size))
-                    except (ValueError, OSError):
+                    except (ValueError, RecursionError, OSError):
                         self.send(400, b'{"error":"invalid_listener_input"}')
                         return
                 future = asyncio.run_coroutine_threadsafe(listener.request(

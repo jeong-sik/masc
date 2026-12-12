@@ -5,24 +5,92 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Keeper Radio DJ</title>
   <link rel="stylesheet" href="/player.css">
+  <script src="/playbar.js" defer></script>
   <script src="/player.js" defer></script>
 </head>
 <body>
   <main>
-    <h1 id="title">Keeper Radio DJ</h1>
-    <p id="status" role="status">방송 링크로 열고 연결을 눌러 주세요.</p>
-    <button id="join" type="button">플레이어 연결</button>
-    <section id="segment" hidden aria-label="현재 재생 순서">
-      <h2 id="track"></h2>
-      <div id="player"></div>
-      <div id="controls">
-        <button id="authorize" type="button" hidden>Apple Music 연결</button>
-        <button id="play" type="button" hidden>재생</button>
-        <button id="pause" type="button" hidden>일시정지</button>
-        <button id="skip" type="button">건너뛰기</button>
-        <a id="source" target="_blank" rel="noopener noreferrer"></a>
-      </div>
-    </section>
+    <header>
+      <div class="brand"><svg viewBox="0 0 38 28" aria-hidden="true"><path d="M3 11v6m8-13v20m8-14v8m8-14v20m8-13v6"/></svg>Keeper Radio</div>
+      <span class="lamp" id="lamp">연결 대기</span>
+    </header>
+    <div class="studio">
+      <section class="deck" aria-labelledby="title">
+        <div class="label">PERSONAL RADIO</div>
+        <h1 id="title">내 라디오</h1>
+        <div class="cover" id="cover">
+          <div class="disc" aria-hidden="true"><div></div></div>
+          <div>
+            <div class="label" id="sourceLabel">KEEPER DJ</div>
+            <h2 id="cue">방송에 참여하기</h2>
+            <p id="artist">같은 Mac에서 청취 링크를 열어 주세요.</p>
+          </div>
+        </div>
+        <section id="segment" hidden aria-label="현재 재생 순서">
+          <h2 id="track"></h2>
+          <div id="player"></div>
+          <div id="controls">
+            <button id="authorize" type="button" hidden>Apple Music 연결</button>
+            <button id="play" type="button" hidden>재생</button>
+            <button id="pause" type="button" hidden>일시정지</button>
+            <a id="source" target="_blank" rel="noopener noreferrer"></a>
+          </div>
+        </section>
+        <div class="progress" id="progress" hidden>
+          <div class="pair"><span id="position"></span><span id="next"></span></div>
+          <progress id="meter" aria-label="방송 순서 진행률"></progress>
+        </div>
+        <p id="status" role="status">재생 상태를 보고 DJ에게 질문과 의견을 보낼 수 있어요.</p>
+        <div class="buttons">
+          <button id="join" type="button" class="primary">플레이어 연결</button>
+          <button id="skip" type="button" hidden>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4l9 6-9 6ZM16 4v12"/></svg>곡 건너뛰기
+          </button>
+          <button id="stop" type="button" hidden>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="2"/></svg>방송 중지
+          </button>
+        </div>
+        <p id="controlNotice" role="status"></p>
+      </section>
+      <aside aria-labelledby="mailTitle">
+        <div class="label">LISTENER LINE</div>
+        <h2 id="mailTitle">DJ에게 보내기</h2>
+        <form id="mailForm">
+          <fieldset id="compose" disabled>
+            <legend>사연 유형</legend>
+            <div class="tabs">
+              <label><input name="kind" type="radio" value="question" checked>질문</label>
+              <label><input name="kind" type="radio" value="opinion">의견</label>
+            </div>
+            <textarea id="body" rows="4" required aria-label="사연 내용" placeholder="DJ에게 궁금한 점을 남겨 주세요."></textarea>
+            <div class="pair">
+              <small id="length">0 / 1,500 B</small>
+              <button class="primary" id="send" type="submit" disabled>보내기
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h14m-6-6 6 6-6 6"/></svg>
+              </button>
+            </div>
+          </fieldset>
+        </form>
+        <p class="hint" id="privacy">사연은 이 Mac에 저장돼요. DJ가 답변을 방송에서 읽을 수 있습니다.</p>
+        <p id="notice" role="status"></p>
+        <section class="mail" aria-labelledby="mailbox">
+          <div class="pair">
+            <h3 id="mailbox">내 사연</h3>
+            <div class="pager">
+              <button id="older" type="button" aria-label="이전 사연" disabled>‹</button>
+              <button id="newer" type="button" aria-label="다음 사연" disabled>›</button>
+              <button id="reload" type="button" hidden>새로고침</button>
+            </div>
+          </div>
+          <div id="empty">보낸 사연과 DJ의 답변이 여기에 표시됩니다.</div>
+          <article id="entry" hidden>
+            <div class="pair"><strong id="kind"></strong><span id="delivery"></span></div>
+            <p id="question"></p>
+            <div id="reply" hidden><strong>DJ</strong><p id="answer"></p></div>
+          </article>
+        </section>
+      </aside>
+    </div>
   </main>
 </body>
 </html>

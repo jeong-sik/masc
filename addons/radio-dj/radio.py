@@ -23,6 +23,7 @@ from audience import Mailbox
 from inputs import Refusal, fields, text
 from elevenlabs_player import ElevenLabsVoice, SpeechProcess
 from listener import Listener, Result
+from playbar import Playbar
 from media import Provider, ProviderTrack, provider_track
 from runtime_voice_player import RuntimeVoice, RuntimeVoiceProcess
 
@@ -39,6 +40,10 @@ class Track:
     genre: str
     released_on: date | None
     source: str | ProviderTrack
+
+    def cue(self):
+        return {"kind": "music", "title": self.title, "artist": self.artist,
+                "provider": self.source.provider if isinstance(self.source, ProviderTrack) else "file"}
 
     def metadata(self):
         return {"track_id": self.id, "title": self.title, "artist": self.artist,
@@ -145,6 +150,11 @@ class Speech:
     text: str
     speaker: str | None = None
     mail_seq: int | None = None
+
+    def cue(self):
+        if self.speaker is not None:
+            return {"kind": "panel", "title": self.speaker}
+        return {"kind": "answer" if self.mail_seq is not None else "speech", "title": "DJ"}
 
 
 Segment = Speech | Track
@@ -408,6 +418,21 @@ class Radio:
         return self.active is not None and self.active.request_id == request and self.active.control not in (
             Control.STOP, Control.INTERRUPT)
 
+    def listen(self, args):
+        fields(args, ("request_id",))
+        request = text(args["request_id"], "request_id", 128)
+        if not self.live(request):
+            raise Refusal("show_not_live", "Open the player for the current live episode")
+        if self.active.listener_url is None:
+            self.active.listener_url = self.open_listener(request, self.status(request)["title"])
+        return {"request_id": request, "listener_url": self.active.listener_url}
+
+    def open_listener(self, request, title):
+        try:
+            return self.listener.open(title, Playbar(self, request))
+        except OSError as error:
+            raise Refusal("listener_unavailable", "The Mac could not open the radio player") from error
+
     def message(self, row):
         if self.receipts_unavailable:
             raise Refusal("receipt_unavailable", "Recover the playback receipt first")
@@ -642,10 +667,9 @@ class Radio:
                               "The catalog changed. Check the new sources and prepare the show with a new request_id")
         playback = Playback(request, segments)
         if browser_at is not None:
-            try:
-                playback.listener_url = self.listener.open(title)
-            except OSError as error:
-                raise Refusal("listener_unavailable", "The Mac could not open the radio player") from error
+            playback.listener_url = self.open_listener(request, title)
+        else:
+            self.listener.retire()
         self.receipts.accept(request, digest, title, len(segments))
         self.active = playback
         playback.task = asyncio.create_task(self.play(playback))
@@ -769,8 +793,9 @@ class Radio:
             if active.control is not Control.STOP:
                 active.apply(Control.INTERRUPT)
             self.listener.request_stop()
-            await active.task
-        await self.listener.close()
         if self.mail.signal is not None:
             await self.mail.signal.close()
+        if active is not None:
+            await active.task
+        await self.listener.close()
         self.receipts.db.close()

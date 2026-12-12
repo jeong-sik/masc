@@ -100,15 +100,27 @@ type patchbay_host_action = {
   retained_input : Yojson.Safe.t;
   perform : max_reply_bytes:int -> Lane_addon_action.package_result * string;
 }
+type 'a patchbay_executor = Package_at_revision of string | Host_webhook of 'a
+(** The package and host ports have distinct authorities. A package requires
+    the exact execution revision for both selection and admission. *)
+type patchbay_admission = Worker_unavailable | Admitted of Yojson.Safe.t
+(** [Worker_unavailable] proves no Lane receipt was stored. A queued or
+    failed action remains [Admitted] and belongs to the original worker. *)
+
 val patchbay_action_requester : string
+val ready_patchbay_instances :
+  config:Workspace.config -> run_id:string -> installation_id:string ->
+  action_id:string -> executor:unit patchbay_executor -> string list
+(** A unique target is eligible only after startup, on the applied executor
+    for this action. Multiple claimants remain ambiguous even if one is ready. *)
 val dispatch_patchbay_act :
   config:Workspace.config -> run_id:string -> installation_id:string ->
-  action_id:string -> prepare_host:(unit -> (patchbay_host_action, error) result) ->
+  action_id:string -> executor:patchbay_host_action patchbay_executor ->
   Yojson.Safe.t ->
-  (Yojson.Safe.t, error) result
+  (patchbay_admission, error) result
 (** Only the engine's typed Act ingress can queue a host action. Its selected
     installation must own the named live incarnation. A live declaration
-    selects its exact host ports. [prepare_host] reauthorizes that selection.
+    must still agree with the executor selected before the first offer.
     Its typed input and authority are written to the same Lane receipt before
     [perform] can run. Other actions use the package's original schema. A stopped incarnation is recovered by {!retained_action}. *)
 
@@ -145,6 +157,12 @@ val installation_keeper_owner
 val installation_keeper_owner_for_provision : config:Workspace.config -> installation_id:string -> (string option, string) result
 (** Reconciles current ownership with retained ownership before a personal
     connection grant. A pending declaration cannot conceal another retained owner. *)
+
+val declared_keeper_owner :
+  declarations:Lane_addon_config.declaration list -> Lane_addon_config.declaration ->
+  (string option, string) result
+(** The desired visibility including inherited private sources and connection
+    ownership. Used to pin intent before attachment, never to dispatch. *)
 
 val installation_keeper_owner_at_revision : config:Workspace.config ->
   installation_id:string -> run_id:string -> configuration_revision:string ->

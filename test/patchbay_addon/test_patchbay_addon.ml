@@ -428,7 +428,7 @@ let test_lane_addon_wire_protocol () =
           ~expected_request_id:req_id
           (make_lane_receipt_json ~instance_id:"inst-b" ~request_id:req_id ~state:"queued" ())))
 
-(* --- 4. 4-phase lifecycle & crash recovery --- *)
+(* --- 4. Receipt lifecycle & crash recovery --- *)
 
 let test_chain_receipt_lifecycle_and_recovery () =
   with_temp_masc_dir (fun masc_dir ->
@@ -857,7 +857,7 @@ let test_unreadable_receipts_do_not_stop_recovery () =
 
 type lane_script =
   { mutable live : string list
-  ; mutable inspect_calls : int
+  ; mutable selection_calls : int
   ; mutable act_bodies : Yojson.Safe.t list
   ; mutable status_calls : (string * string) list
   ; mutable act_answer : unit -> (Yojson.Safe.t, AD.act_error) result
@@ -866,33 +866,18 @@ type lane_script =
 
 let new_lane_script ~live =
   { live
-  ; inspect_calls = 0
+  ; selection_calls = 0
   ; act_bodies = []
   ; status_calls = []
   ; act_answer = (fun () -> Alcotest.fail "Act was not expected")
   ; status_answer = (fun () -> Alcotest.fail "Action_status was not expected")
   }
 
-let inspect_snapshot live : Yojson.Safe.t =
-  `Assoc
-    [ ( "instances"
-      , `List
-          (List.map
-             (fun instance_id ->
-                `Assoc
-                  [ ("instance_id", `String instance_id)
-                  ; ("run_id", `String "run-1")
-                  ; ("runtime_presence", `String "live")
-                  ; ("configuration", `Assoc [ ("id", `String "judge") ])
-                  ])
-             live) )
-    ]
-
 let scripted_lane (script : lane_script) : AD.lane =
-  { inspect =
+  { ready_instances =
       (fun () ->
-        script.inspect_calls <- script.inspect_calls + 1;
-        Ok (inspect_snapshot script.live))
+        script.selection_calls <- script.selection_calls + 1;
+        List.sort String.compare script.live)
   ; act =
       (fun body ->
         script.act_bodies <- body :: script.act_bodies;
@@ -959,7 +944,7 @@ let test_driver_dispatch_to_completion () =
     let first = waiting "dispatch" (dispatched "dispatch" (AD.dispatch ~masc_dir ~lane req)) in
     Alcotest.(check string) "fixed to the one live instance" "inst-a" first.instance_id;
     check_phase "worker holds it" AC.Dispatched_to_worker first.phase;
-    Alcotest.(check int) "one Inspect" 1 script.inspect_calls;
+    Alcotest.(check int) "one ready-worker selection" 1 script.selection_calls;
     (match script.act_bodies with
      | [ body ] ->
        let fields = assoc_fields "act body" body in
@@ -1003,7 +988,7 @@ let test_driver_dispatch_to_completion () =
     (* The same request again starts nothing. *)
     script.live <- [ "inst-z" ];
     let _ = closed "replay" (dispatched "replay" (AD.dispatch ~masc_dir ~lane req)) in
-    Alcotest.(check int) "Inspect not repeated" 1 script.inspect_calls;
+    Alcotest.(check int) "worker selection not repeated" 1 script.selection_calls;
     Alcotest.(check int) "Act not repeated" 1 (List.length script.act_bodies);
     Alcotest.(check bool) "an unknown request has nothing to advance" true
       (Option.is_none
@@ -1017,18 +1002,58 @@ let test_driver_needs_exactly_one_live_instance () =
     let none = new_lane_script ~live:[] in
     (match expect_ok "no instance" (AD.dispatch ~masc_dir ~lane:(scripted_lane none) req) with
      | AD.Not_dispatched AD.No_live_instance -> ()
-     | AD.Not_dispatched (AD.Ambiguous_instances _) | AD.Dispatched _ ->
+     | AD.Not_dispatched (AD.Ambiguous_instances _ | AD.Request_target_conflict) | AD.Dispatched _ ->
        Alcotest.fail "expected No_live_instance");
     let two = new_lane_script ~live:[ "inst-b"; "inst-a" ] in
     (match expect_ok "two instances" (AD.dispatch ~masc_dir ~lane:(scripted_lane two) req) with
      | AD.Not_dispatched (AD.Ambiguous_instances ids) ->
        Alcotest.(check (list string)) "both named" [ "inst-a"; "inst-b" ] ids
-     | AD.Not_dispatched AD.No_live_instance | AD.Dispatched _ ->
+     | AD.Not_dispatched (AD.No_live_instance | AD.Request_target_conflict) | AD.Dispatched _ ->
        Alcotest.fail "expected Ambiguous_instances");
     Alcotest.(check int) "no Act without an instance" 0 (List.length none.act_bodies);
     Alcotest.(check int) "no Act with two instances" 0 (List.length two.act_bodies);
     Alcotest.(check bool) "no receipt was written" true
       (Option.is_none (expect_ok "read" (AC.read_receipt ~masc_dir ~request_id))))
+
+let test_driver_reselects_only_before_admission () =
+  with_temp_masc_dir (fun masc_dir ->
+    let request_id = request_id_of_char 'd' in
+    let req = driver_request ~request_id in
+    let script = new_lane_script ~live:["inst-a"] in
+    let lane = scripted_lane script in
+    script.act_answer <- (fun () -> Error AD.Worker_unavailable);
+    (match expect_ok "worker retired" (AD.dispatch ~masc_dir ~lane req) with
+     | AD.Not_dispatched AD.No_live_instance -> ()
+     | AD.Not_dispatched (AD.Ambiguous_instances _ | AD.Request_target_conflict) | AD.Dispatched _ ->
+         Alcotest.fail "Lane has no custody");
+    check_phase "original engine request still waiting" AC.Waiting_for_worker
+      (stored_phase "deferred" ~masc_dir ~request_id);
+    let check_conflicts () =
+      let expected = script.selection_calls, script.status_calls, script.act_bodies in
+      List.iter (fun other ->
+        match expect_ok "rewired request" (AD.dispatch ~masc_dir ~lane other) with
+        | AD.Not_dispatched AD.Request_target_conflict -> ()
+        | AD.Not_dispatched (AD.No_live_instance | AD.Ambiguous_instances _) | AD.Dispatched _ ->
+            Alcotest.fail "a different port cannot reuse the original request")
+        [{req with run_id="other-run"}; {req with installation_id="other-installation"};
+         {req with action_id="other-action"}; {req with input_revision_digest="other-revision"}];
+      Alcotest.(check bool) "conflicts do not select, poll or contact a worker" true
+        (expected = (script.selection_calls, script.status_calls, script.act_bodies)) in
+    check_conflicts ();
+    Alcotest.(check bool) "native recovery cannot answer in place of an absent worker" true
+      (Option.is_none (expect_ok "recover deferred" (AD.advance_request ~masc_dir ~lane ~request_id)));
+    script.live <- ["inst-b"];
+    script.act_answer <- (fun () -> Ok (worker_answer ~instance_id:"inst-b" ~request_id "queued"));
+    let queued = waiting "queued" (dispatched "retry" (AD.dispatch ~masc_dir ~lane req)) in
+    Alcotest.(check string) "first actual Lane owner" "inst-b" queued.instance_id;
+    check_conflicts ();
+    ignore (expect_error "cannot release an admitted request"
+      (AC.defer_before_admission ~masc_dir ~request_id ~instance_id:"inst-b"));
+    script.live <- ["inst-c"];
+    script.status_answer <- (fun () -> Ok (Some (worker_answer ~instance_id:"inst-b" ~request_id "outcome_unknown")));
+    let _ = closed "uncertain" (dispatched "reconcile" (AD.dispatch ~masc_dir ~lane req)) in
+    check_conflicts ();
+    Alcotest.(check int) "no offers after custody" 2 (List.length script.act_bodies))
 
 let test_driver_refused_and_unanswered_act () =
   with_temp_masc_dir (fun masc_dir ->
@@ -1036,12 +1061,12 @@ let test_driver_refused_and_unanswered_act () =
     let lane = scripted_lane script in
     (* Refused: the worker does not hold the request, so the receipt closes. *)
     let refused_id = request_id_of_char 'a' in
-    script.act_answer <- (fun () -> Error (AD.Act_refused "action worker is stopped or detaching"));
+    script.act_answer <- (fun () -> Error (AD.Act_refused "action schema refused"));
     let refused =
       closed "refused" (dispatched "refused" (AD.dispatch ~masc_dir ~lane (driver_request ~request_id:refused_id)))
     in
     check_phase "aborted with the worker's reason"
-      (AC.Emitted (AC.Action_aborted { reason = "action worker is stopped or detaching" }))
+      (AC.Emitted (AC.Action_aborted { reason = "action schema refused" }))
       refused.phase;
     let _ =
       closed "refused replay"
@@ -1094,7 +1119,7 @@ let test_driver_keeps_instance_and_closes_lost_requests () =
     script.status_answer <- (fun () -> Ok (Some (worker_answer ~request_id "running")));
     let again = waiting "in flight" (dispatched "in flight" (AD.dispatch ~masc_dir ~lane req)) in
     Alcotest.(check string) "instance unchanged" "inst-a" again.instance_id;
-    Alcotest.(check int) "Inspect not repeated" 1 script.inspect_calls;
+    Alcotest.(check int) "worker selection not repeated" 1 script.selection_calls;
     Alcotest.(check int) "Act not repeated" 1 (List.length script.act_bodies);
     (match script.status_calls with
      | (instance_id, _) :: _ -> Alcotest.(check string) "asked inst-a" "inst-a" instance_id
@@ -1156,7 +1181,7 @@ let () =
         ] )
     ; ( "receipt_lifecycle"
       , [ Alcotest.test_case
-            "4-phase FSM, illegal transitions, orphan skip, and crash recovery"
+            "receipt phases, illegal transitions, orphan skip, and crash recovery"
             `Quick
             test_chain_receipt_lifecycle_and_recovery
         ; Alcotest.test_case
@@ -1180,6 +1205,10 @@ let () =
             "no live instance or several: no receipt and no Act"
             `Quick
             test_driver_needs_exactly_one_live_instance
+        ; Alcotest.test_case
+            "only definite non-admission allows a new worker selection"
+            `Quick
+            test_driver_reselects_only_before_admission
         ; Alcotest.test_case
             "a refused Act closes the receipt; an unanswered one waits for the worker's word"
             `Quick

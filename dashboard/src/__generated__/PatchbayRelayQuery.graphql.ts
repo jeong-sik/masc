@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f0877100eefdd05b93c239327d34b0d0>>
+ * @generated SignedSource<<0cf6c9e1b9fac8f4c3614047a04c6328>>
  * @lightSyntaxTransform
  */
 
@@ -9,7 +9,7 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
-export type PatchbayDeliveryStatus = "AWAITING_RECEIPT" | "OUTCOME_UNKNOWN" | "READY" | "RECEIVER_REFUSED" | "%future added value";
+export type PatchbayDeliveryStatus = "AUTHORITY_CHANGED" | "AUTHORITY_UNAVAILABLE" | "AUTHORITY_UNVERIFIED" | "AWAITING_RECEIPT" | "OUTCOME_UNKNOWN" | "READY" | "RECEIVER_REFUSED" | "REQUEST_TARGET_CONFLICT" | "WORKER_NOT_READY" | "%future added value";
 export type PatchbayToolCategory = "AGENT" | "BOARD" | "CODE" | "CONTROL" | "EXTERNAL" | "GOAL" | "INLINE" | "KEEPER" | "KEEPER_TASK" | "MCP" | "MISC" | "OPERATOR" | "PLAN" | "RUN" | "RUNTIME" | "SCHEDULE" | "STATE" | "TASK" | "TIMELINE" | "TOOL" | "WIKI" | "%future added value";
 export type PatchbayUnresolvedStatus = "INVALID_REFERENCE" | "MISSING_GROUP" | "UNREADABLE_GROUP" | "%future added value";
 export type PatchbayRelayQuery$variables = Record<PropertyKey, never>;

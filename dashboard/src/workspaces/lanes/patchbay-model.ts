@@ -307,6 +307,7 @@ export interface PatchbayPendingDelivery {
   readonly eventId: string
   readonly target: string
   readonly status: 'READY' | 'RECEIVER_REFUSED' | 'AWAITING_RECEIPT' | 'OUTCOME_UNKNOWN'
+    | 'AUTHORITY_UNVERIFIED' | 'AUTHORITY_UNAVAILABLE' | 'AUTHORITY_CHANGED' | 'WORKER_NOT_READY' | 'REQUEST_TARGET_CONFLICT'
   readonly detail: string | null
 }
 

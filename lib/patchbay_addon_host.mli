@@ -6,9 +6,9 @@
     the three real Lane calls, runs every ledger call one after another, and
     hands the completed signal to the durable terminal receiver.
 
-    Each function reports a failure in the log and returns: the receipt on
-    disk keeps what is still owed, and {!recover} or the next {!settle} picks
-    it up.
+    Before dispatch, {!accept_act} returns any hold to the engine. After
+    admission, the receipt on disk keeps what is still owed. {!recover}
+    or the next {!settle} reconciles that worker's answer.
 
     @stability Evolving *)
 
@@ -29,22 +29,20 @@ val acknowledge_terminal :
     receiver accepts. The producer records that ACK before releasing custody. *)
 
 module For_testing : sig
+  val with_before_act_admission : (unit -> unit) -> (unit -> 'a) -> 'a
+  (** Called after a durable instance selection and before Lane takes custody. *)
   val with_before_terminal_ack : (unit -> (unit,string) result) -> (unit -> 'a) -> 'a
   val with_pending_terminal : (unit -> unit) -> (unit -> 'a) -> 'a
 end
 
-val dispatch_act :
-  config:Workspace.config -> Patchbay_addon_driver.request -> unit
-(** Hands one [Trigger_addon_act] to the add-on's live worker. Nothing is sent
-    unless exactly one live instance belongs to the add-on. When the worker
-    answers with a finished action, the completed signal is published before
-    this returns. *)
+type act_error = Held of Patchbay_engine.addon_act_hold | Refused of string
 
 val accept_act :
-  ?event:Patchbay_signal.trigger_envelope -> config:Workspace.config -> Patchbay_addon_driver.request -> (unit, string) result
+  ?event:Patchbay_signal.trigger_envelope -> executor:Patchbay_engine.addon_executor ->
+  config:Workspace.config -> Patchbay_addon_driver.request -> (unit, act_error) result
 (** Dispatches or reconciles the same request. Success means the add-on
-    receipt ledger has taken custody. A refusal before acceptance remains
-    an obligation of the caller. *)
+    receipt ledger has taken custody. [Held] keeps the original executor and
+    request with the caller until the selected worker and authority agree. *)
 
 val settle : config:Workspace.config -> request_id:string -> unit
 (** Reads the worker's answer for a request sent earlier and moves its receipt
@@ -77,6 +75,6 @@ val retry_publications : config:Workspace.config -> unit
     outstanding transfers from the native receipts. *)
 
 val recover : config:Workspace.config -> unit
-(** {!settle} for every receipt a stopped server left open. A request the
-    worker never received, or whose outcome can no longer be read, is closed
-    as aborted and is not sent again. *)
+(** Reconcile every unresolved dispatch a stopped server left open. The
+    engine alone resumes an explicit [Waiting_for_worker]. When custody
+    was possible and the outcome cannot be read, close as aborted. *)

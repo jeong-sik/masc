@@ -64,7 +64,7 @@ let addon_action_input ~config ~event_id (pointer : FC.payload_ref) =
         | A.Emitted (Action_confirmed {result_revision_digest}) ->
             if result_revision_digest = pointer.revision_digest then Ok ()
             else Error (Unresolvable "the confirmed Add-on action has a different revision")
-        | A.Preparing_dispatch | Dispatched_to_worker
+        | A.Waiting_for_worker | Preparing_dispatch | Dispatched_to_worker
         | Settled_pending_emit (Action_aborted _) | Emitted (Action_aborted _) ->
             Error (Unresolvable "the Add-on chain has no confirmed output at this revision") in
       let* expected = unresolvable (A.make_action_completed_ref ~run_id:r.run_id

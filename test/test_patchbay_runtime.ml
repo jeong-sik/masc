@@ -2481,7 +2481,7 @@ let test_delivery_retry_announcements () =
     (List.map (fun (row : E.pending_delivery) ->
          match row.status with
          | E.Receiver_refused _ -> true
-         | Ready | Awaiting_receipt _ | Outcome_unknown _ -> false) (pending ()));
+         | Ready | Addon_act_held _ | Awaiting_receipt _ | Outcome_unknown _ -> false) (pending ()));
   retry "same refusals stay quiet" 0;
   List.iter (fun name -> Sys.remove (carry_path ~config_root name)) keepers;
   retry "two acknowledgements share one announcement" 1;

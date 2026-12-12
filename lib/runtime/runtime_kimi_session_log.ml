@@ -193,6 +193,7 @@ type mark =
   ; device : int
   ; inode : int
   ; offset : int
+  ; prompt_offset : int
   }
 
 let mark root ~session_id =
@@ -200,22 +201,34 @@ let mark root ~session_id =
   with_record path (fun ic _ ->
     let* () = check_protocol path ic in
     let stats = Unix.fstat (Unix.descr_of_in_channel ic) in
-    Ok { path; device = stats.Unix.st_dev; inode = stats.Unix.st_ino; offset = stats.Unix.st_size })
+    let offset = stats.Unix.st_size in
+    Ok { path; device = stats.Unix.st_dev; inode = stats.Unix.st_ino; offset; prompt_offset = offset })
 ;;
 
 (* ── What the prompt added ────────────────────────────────────────────────── *)
 
-(* Returns the file offset of the first byte read and the bytes up to the end
-   of the file as it is now. One byte before the mark is read as well: it
-   tells whether the mark fell between two records. *)
-let read_slice { path; device; inode; offset } =
+let with_marked_record { path; device; inode; prompt_offset; _ } read =
   with_record path (fun ic stats ->
     let size = stats.Unix.st_size in
     if stats.Unix.st_dev <> device || stats.Unix.st_ino <> inode
     then Error (Record_replaced { path })
-    else if size < offset
-    then Error (Record_shrank { path; marked_at = offset; size })
-    else if size - offset > max_slice_bytes
+    else if size < prompt_offset
+    then Error (Record_shrank { path; marked_at = prompt_offset; size })
+    else read ic size)
+;;
+
+(* A failed prompt can leave uncounted compactions behind. Its ending,
+   however, never belongs to the next call. *)
+let mark_next_prompt m =
+  with_marked_record m (fun _ prompt_offset -> Ok { m with prompt_offset })
+;;
+
+(* Returns the file offset of the first byte read and the bytes up to the end
+   of the file as it is now. One byte before the mark is read as well: it
+   tells whether the mark fell between two records. *)
+let read_slice ({ path; offset; _ } as m) =
+  with_marked_record m (fun ic size ->
+    if size - offset > max_slice_bytes
     then Error (Slice_too_large { bytes = size - offset })
     else (
       let start = max 0 (offset - 1) in
@@ -339,7 +352,9 @@ let decode_record ~byte_offset line =
    was still writing is read once it ends. *)
 let next_mark m ~start slice =
   match String.rindex_opt slice '\n' with
-  | Some newline -> { m with offset = max m.offset (start + newline + 1) }
+  | Some newline ->
+    let offset = max m.offset (start + newline + 1) in
+    { m with offset; prompt_offset = max m.prompt_offset offset }
   | None -> m
 ;;
 
@@ -350,20 +365,20 @@ type prompt_record =
 
 let read_prompt m =
   let* start, slice = read_slice m in
-  let* record =
+  let* _, record =
     List.fold_left
       (fun acc (byte_offset, line) ->
-         let* acc = acc in
+         let* (started, record) as state = acc in
          if line = ""
-         then Ok acc
+         then Ok state
          else (
-           let* record = decode_record ~byte_offset line in
-           match record with
+           let* event = decode_record ~byte_offset line in
+           match event with
            (* A prompt may end without a record: 30 of 320 did in the three
               days to 2026-11-27, 11 of them before the next prompt. Each
               prompt starts with no ending, so an earlier prompt's ending is
               never read as this one's. *)
-           | Prompt_started -> Ok { acc with turn_end = None }
+           | Prompt_started -> Ok (byte_offset >= m.prompt_offset, { record with turn_end = None })
            (* Kimi compacts after a step without waiting when
               compaction_trigger_ratio is below the block ratio, so the apply
               record can land after the prompt's response and be read with
@@ -371,10 +386,10 @@ let read_prompt m =
               prompt and applied in the next may summarize the next one's
               input too, and counting both costs one more whole World State. *)
            | Compaction_began | Compaction_applied ->
-             Ok { acc with compactions = acc.compactions + 1 }
-           | Turn_ended turn_end -> Ok { acc with turn_end = Some turn_end }
-           | Other_event -> Ok acc))
-      (Ok { compactions = 0; turn_end = None })
+             Ok (started, { record with compactions = record.compactions + 1 })
+           | Turn_ended turn_end when started -> Ok (started, { record with turn_end = Some turn_end })
+           | Turn_ended _ | Other_event -> Ok state))
+      (Ok (false, { compactions = 0; turn_end = None }))
       (complete_lines ~start ~offset:m.offset slice)
   in
   Ok (record, next_mark m ~start slice)

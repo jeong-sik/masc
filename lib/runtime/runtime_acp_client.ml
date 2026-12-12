@@ -4767,7 +4767,7 @@ let prompt
     | Kimi_compaction_journal { root; counted_to } ->
       let marked =
         match Hashtbl.find_opt counted_to session_id with
-        | Some mark -> Ok mark
+        | Some mark -> Runtime_kimi_session_log.mark_next_prompt mark
         | None ->
           let* root = root in
           let* mark = Runtime_kimi_session_log.mark root ~session_id in
@@ -4799,8 +4799,7 @@ let prompt
           | Some (Runtime_kimi_session_log.Turn_failed failure) ->
             (* A failed prompt keeps its mark, like one answered with an
                error: the next prompt counts its compactions again. The
-               reader starts each prompt with no ending, so this failure is
-               not read as the next prompt's. *)
+               next call marks its own starting offset for the ending. *)
             Host_recorded_failure failure
           | Some (Runtime_kimi_session_log.Turn_completed | Runtime_kimi_session_log.Turn_cancelled)
           | None ->

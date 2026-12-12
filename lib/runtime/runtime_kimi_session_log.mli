@@ -82,6 +82,11 @@ type mark
     open file. Call it before [session/prompt] is sent. *)
 val mark : root -> session_id:string -> (mark, error) result
 
+(** Before the next [session/prompt], mark the current end of the same file
+    for the prompt's result. Preserve the offset for uncounted compactions.
+    A [turn.ended] without a new [turn.prompt] cannot settle this prompt. *)
+val mark_next_prompt : mark -> (mark, error) result
+
 (** Only the named, non-retryable quota error on a provider 429 establishes
     that the plan is spent. The host supplies no reset in these fields. *)
 type quota_evidence =

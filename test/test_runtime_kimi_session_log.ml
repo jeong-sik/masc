@@ -373,6 +373,26 @@ let test_quota_evidence () =
     test "other code" [ field "code" "other"; quota; status 429; no_retry ] false)
 ;;
 
+let test_failure_does_not_settle_the_next_prompt () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    write_file path (text_of [ metadata_record ~version:"1.5"; binding_record ]);
+    let previous = mark_of home in
+    append_file path (text_of ([ prompt_record ] @ compaction_records @ [ weekly_limit_record ]));
+    let current =
+      match Log.mark_next_prompt previous with
+      | Ok m -> m
+      | Error err -> fail (Log.error_to_string err)
+    in
+    check string "the previous failure does not end a new prompt" "none" (read_turn_end current);
+    append_file path (text_of [ weekly_limit_record ]);
+    check string "a late ending needs its own start" "none" (read_turn_end current);
+    append_file path (text_of [ prompt_record; completed_record ]);
+    check string "the new prompt succeeds" "completed" (read_turn_end current);
+    check_compactions "keep the failed prompt's compactions" 2 current;
+    check_compactions "count them only once" 0 (next_of current))
+;;
+
 let test_reads_how_the_prompt_ended () =
   with_home (fun home ->
     let path = record_path home ~workspace ~id:session_id in
@@ -486,6 +506,10 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": SESSION}})
     elif method == "session/prompt":
         text = json.dumps(msg.get("params"))
+        if "late-start" in text:
+            # ACP answered before the host flushed even the prompt record.
+            answer_then_record(mid, PROMPT_RECORD + COMPLETED)
+            continue
         append(PROMPT_RECORD)
         if "compact" in text:
             append(COMPACTION)
@@ -643,7 +667,7 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
               string
               "a compaction during a recorded failure counts at the next prompt"
               "compacted"
-              (compaction_name (prompt ~prior:30000 "carry on used=31000"));
+              (compaction_name (prompt ~prior:30000 "late-start"));
             check
               string
               "the prompt after that counts only its own records"
@@ -712,6 +736,8 @@ let () =
         ; test_case "slices that cannot be read" `Quick test_unreadable_slices
         ; test_case "how the prompt ended" `Quick test_reads_how_the_prompt_ended
         ; test_case "quota evidence in a failed prompt" `Quick test_quota_evidence
+        ; test_case "a late prompt start cannot recycle a failure" `Quick
+            test_failure_does_not_settle_the_next_prompt
         ] )
     ; ( "acp client"
       , [ test_case

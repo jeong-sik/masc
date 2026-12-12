@@ -24,6 +24,7 @@ type wake = Laws.wake =
   | Tick
 
 let combine_wake = Laws.combine_wake
+let lane_at_rest ~exhausted ~held slots = Laws.lane_at_rest exhausted held slots
 
 type chain = Laws.chain =
   | Fresh

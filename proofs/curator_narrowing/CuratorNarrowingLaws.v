@@ -1557,3 +1557,30 @@ Proof.
   intros s D. pose proof (never_retry_a_denied_slot L D) as [K _]. congruence.
 Qed.
 End LiveSlots.
+
+(** A walk with only the slots still eligible for one fact cannot
+    certify that all other work should wait. A slot not consulted in
+    that walk needs independent lane-wide evidence of rest. *)
+Definition lane_at_rest {Slot} (exhausted held : Slot -> bool) (slots : list Slot) :=
+  match slots with
+  | [] => false
+  | _ => forallb (fun s => exhausted s || held s) slots
+  end.
+
+Theorem lane_rest_exact Slot (exhausted held : Slot -> bool) slots :
+  lane_at_rest exhausted held slots = true <->
+  slots <> [] /\ forall s, In s slots -> exhausted s = true \/ held s = true.
+Proof.
+  destruct slots as [|s rest]; [cbn; intuition discriminate|].
+  unfold lane_at_rest. rewrite forallb_forall. split.
+  - intro H. split; [discriminate|intros t I; apply orb_true_iff; auto].
+  - intros [_ H] t I. apply orb_true_iff. auto.
+Qed.
+
+Theorem ready_sibling_continues Slot (exhausted held : Slot -> bool) slots s :
+  In s slots -> exhausted s = false -> held s = false ->
+  lane_at_rest exhausted held slots = false.
+Proof.
+  intros I A B. destruct (lane_at_rest _ _ _) eqn:E; [|reflexivity].
+  apply lane_rest_exact in E as [_ E]. destruct (E _ I); congruence.
+Qed.

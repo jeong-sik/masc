@@ -40,6 +40,10 @@ val combine_wake : wake -> wake -> wake
 (** Two wakes before one pass: [Tick] wins, since a tick pass asks the new
     facts as well. *)
 
+val lane_at_rest : exhausted:('a -> bool) -> held:('a -> bool) -> 'a list -> bool
+(** Stop the pass only when every declared slot is covered by a resting
+    walk or by a current provider hold. A veto belongs to one fact. *)
+
 (** How a batch came down to its size (model [chain]). *)
 type chain =
   | Fresh  (** No batch holding these facts was narrowed in this pass. *)

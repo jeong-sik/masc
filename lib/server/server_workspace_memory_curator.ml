@@ -655,9 +655,8 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
     | [] -> max_int
     | window :: windows -> List.fold_left max window windows
   in
-  (* Set when every slot a request walks rests on a time its provider stated
-     (RFC curator §4.4): the pass stops instead of preparing every later
-     request only to pass the same resting slots, and the tick asks again. *)
+  (* A singleton can veto slots still available to the next group.
+     A walk covers only the slots that request could actually use. *)
   let lane_rests = ref false in
   let resting slot =
     Option.is_some
@@ -668,13 +667,11 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
   let rec ask ledger pass =
     match Stdlib.Mutex.protect owner.mutex (fun () -> Narrowing.next owner.memory pass) with
     | None -> Ok ()
-    | Some (request : Narrowing.request)
-      when (match List.filter (fun slot -> List.mem (Slots.id slot) request.slots) slots with
-            | [] -> false
-            | walked -> List.for_all resting walked) ->
+    | Some _ when Narrowing.lane_at_rest ~exhausted:(fun _ -> false) ~held:resting slots ->
       lane_rests := true;
       Ok ()
     | Some (request : Narrowing.request) ->
+      let eligible slot = List.mem (Slots.id slot) request.slots in
       let pending =
         List.filter_map (fun fact -> Ledger.Fact_map.find_opt fact pending_of) request.facts
       in
@@ -704,7 +701,7 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
               ~validate:(fun json ->
                 Decision.decode ~batch json
                 |> Result.map_error (fun reason -> Decision_refused reason))
-              (List.filter (fun slot -> List.mem (Slots.id slot) request.slots) slots)
+              (List.filter eligible slots)
           with
           | Error detail -> Error (Walking, detail)
           | Ok (Answered { slot = _; value; passed = _ }) ->
@@ -730,9 +727,11 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
                  decide (fun memory -> Narrowing.unanswered memory pass ~sent ~heard:said)
                in
                (match standing with
-                | Exact_lane_walk.Every_slot_resting ->
+                | Exact_lane_walk.Every_slot_resting
+                  when Narrowing.lane_at_rest ~exhausted:eligible ~held:resting slots ->
                   lane_rests := true;
                   Ok ()
+                | Exact_lane_walk.Every_slot_resting
                 | Exact_lane_walk.Not_every_slot_resting -> ask ledger pass))
           | Ok (Stopped { slot = _; stop; passed = _ }) -> Error (Walking, stop_detail stop)))
   in

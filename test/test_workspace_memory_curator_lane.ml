@@ -89,12 +89,13 @@ let ready_summary base_path =
 
 let curator_lane_id = Standalone_lane.to_id Standalone_lane.Workspace_memory_curator
 
-let publish_lane ?(lane_id = curator_lane_id) base_path urls =
+let publish_lane ?(lane_id = curator_lane_id) ?runtime_observations base_path urls =
   let slots =
     List.mapi (fun i url -> { F.id = "candidate-" ^ string_of_int i; base_url = url }) urls
   in
   ignore
     (F.publish_registry
+       ?runtime_observations
        ~lane_id
        ~slot_ids:(List.map (fun (s : F.target_fixture) -> s.id) slots)
        (F.resolver_snapshot ~source:base_path slots))
@@ -924,6 +925,46 @@ let test_notification_can_request_reset () =
         check bool "subscriber can reenter without the publication lock" true (Atomic.get queued))))
 ;;
 
+(* The older singleton has a veto on the first slot. The second slot
+   alone is unavailable to it. The later pair can still use the first. *)
+let test_rest_is_local ~stated () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let ready = Atomic.make false in
+    let first, calls =
+      scene_server ~sw ~net ~clock (fun claims body ->
+        match claims with
+        | [ _; _ ] -> if Atomic.get ready then answered body else overloaded
+        | _ -> bad_request)
+    in
+    let second, waits = scene_server ~sw ~net ~clock (fun _ _ -> overloaded) in
+    let candidate =
+      Runtime_candidate_backpressure.create_candidate
+        ~binding:(Http_binding_unavailable "curator-b")
+    in
+    let observation : Runtime_exact_output_registry.runtime_observation =
+      { candidate
+      ; quota_scope = Runtime_quota_window.scope_of_provider_row ~provider_id:"curator-b"
+      ; window = None }
+    in
+    publish_lane ~runtime_observations:[ "candidate-1", observation ]
+      base_path [ first.base_url; second.base_url ];
+    commit_facts ~base_path ~keeper_id:"writer" [ "One"; "Two"; "Three" ];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check (list int) "two places survive the first pass"
+        [ 3; 1; 2 ] (List.map List.length (calls ()));
+      let before = List.length (waits ()) in
+      Atomic.set ready true;
+      if stated then
+        Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:(Some 3600.);
+      tick ~clock base_path;
+      check int "only a callable slot can receive the isolated request"
+        (if stated then before else before + 1) (List.length (waits ()));
+      check (list int) "the singleton's veto does not stall its sibling"
+        [ 3; 1; 2; 2 ] (List.map List.length (calls ()));
+      check int "the pair reached the ledger" 2 (claim_count base_path);
+      check bool "the singleton still waits" true (snapshot base_path).observation_retry))
+;;
+
 let test_starter_cancelled () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let server, asked = scene_server ~sw ~net ~clock (fun _ -> answered) in
@@ -1112,6 +1153,8 @@ let () =
         ; test_case "partial reads keep refusal evidence" `Quick test_unreadable_is_not_removed
         ; test_case "duplicate start preserves a live batch" `Quick test_second_start_leaves_live_batch
         ; test_case "owner survives starter cancellation" `Quick test_starter_cancelled
+        ; test_case "one slot's 503 does not stall a sibling" `Quick (test_rest_is_local ~stated:false)
+        ; test_case "one slot's Retry-After preserves siblings" `Quick (test_rest_is_local ~stated:true)
         ; test_case "briefing sends outside publication" `Quick test_notification_can_request_reset
         ; test_case "late classification" `Quick test_late_classification
         ; test_case "late briefing" `Quick test_late_briefing

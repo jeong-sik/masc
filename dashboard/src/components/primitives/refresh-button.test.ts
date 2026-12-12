@@ -79,6 +79,24 @@ describe('components/primitives RefreshButton', () => {
     expect(view.getByRole('button', { name: '스키마 새로고침', busy: false })).toBe(target)
   })
 
+  it('distinguishes identical actions in a list of buttons without repeating the section title visually', async () => {
+    const read = pendingRead()
+    const view = render(html`
+      <div>
+        <${RefreshButton} targetLabel="일반 기억" onRefresh=${() => read.promise} />
+        <${RefreshButton} targetLabel="개인 기억" onRefresh=${() => read.promise} />
+      </div>
+    `, { container })
+    const personal = view.getByRole('button', { name: '개인 기억 새로고침' })
+    const shared = view.getByRole('button', { name: '일반 기억 새로고침' })
+    await act(() => personal.click())
+    expect(view.getByRole('button', { name: /개인 기억 새로고침/, busy: true })).toBe(personal)
+    expect(view.getByRole('button', { name: '일반 기억 새로고침', busy: false })).toBe(shared)
+    read.end()
+    await pass(REFRESH_MIN_BUSY_MS)
+    expect(view.getByRole('button', { name: '개인 기억 새로고침' })).toBe(personal)
+  })
+
   it('says a read is in flight from the press until the read ends', async () => {
     const read = pendingRead()
     let started = 0

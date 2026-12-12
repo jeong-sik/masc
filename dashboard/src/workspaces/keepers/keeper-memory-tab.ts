@@ -557,7 +557,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
             value=${diveOpen ? search : readingSearch}
             onInput=${(e: SyntheticEvent) => (diveOpen ? setSearch : setReadingSearch)((e.currentTarget as HTMLInputElement).value)}
           />
-          <${RefreshButton} onRefresh=${loadAll} />
+          <${RefreshButton} targetLabel="일반 기억" onRefresh=${loadAll} />
         </div>
       </div>
 

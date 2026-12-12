@@ -376,7 +376,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
         ${read.received && data?.present && html`
           <span className="kp-pill" data-tone="info">rev ${data.revision} · ${data.facts.length} facts</span>
         `}
-        ${!recovery && html`<${RefreshButton} onRefresh=${refreshList} />`}
+        ${!recovery && html`<${RefreshButton} targetLabel="개인 기억" onRefresh=${refreshList} />`}
       </div>
       ${recovery && html`
         <div role="alert">${recoveryMessage(recovery)}</div>

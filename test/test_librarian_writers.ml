@@ -246,6 +246,51 @@ let test_one_writer_per_keeper () =
       (statuses f))
 ;;
 
+(* Close the workspace during a protected write. Both callers outlive
+   the writer. Only the request it has started may reach the journal. *)
+let test_shutdown_before_queued_write () =
+  with_clock_switch (fun ~clock outer ->
+    Eio.Time.with_timeout_exn clock 10.0 @@ fun () ->
+    let entered, notify = Eio.Promise.create () in
+    let closing, release = Eio.Promise.create () in
+    let hold = Atomic.make false in
+    let tick = ticking () in
+    let now () =
+      if Atomic.exchange hold false then (
+        Eio.Promise.resolve notify ();
+        Eio.Promise.await closing);
+      tick ()
+    in
+    let f, active, queued =
+      Eio.Switch.run (fun sw ->
+        Eio.Fiber.fork_daemon ~sw (fun () ->
+          Fun.protect ~finally:(fun () -> Eio.Promise.resolve release ()) Eio.Fiber.await_cancel);
+        let f = fixture ~sw ~now [ "keeper-a" ] in
+        check string "open writer" "written as commit 1" (write f "keeper-a" port);
+        let submit claim =
+          Eio.Fiber.fork_promise ~sw:outer (fun () ->
+            Writers.write f.writers "keeper-a" ~by:Effects.Keeper ~trace:"turn" (remember claim))
+        in
+        Atomic.set hold true;
+        let active = submit owner in
+        Eio.Promise.await entered;
+        let queued = submit probe in
+        f, active, queued)
+    in
+    check string "the active write answered" "written as commit 2"
+      (write_text (Eio.Promise.await_exn active));
+    (match Eio.Promise.await_exn queued with
+     | Machine.Unavailable _ -> ()
+     | answer -> failf "expected an unavailable writer, got %s" (write_text answer));
+    let module Journal = Masc.Librarian_log_store in
+    let path = Journal.path_for_keepers_dir ~keepers_dir:f.memory_dir ~keeper_id:"keeper-a" in
+    match Journal.read_tail path with
+    | Ok (Written { last = Committed line; _ }) ->
+      check int "no third commit" 2 line.seq
+    | Ok (Written { last = Started _; _ } | Nothing_written) | Error _ ->
+      fail "expected a committed journal")
+;;
+
 let test_stopped_and_resumed () =
   with_switch (fun sw ->
     let f = fixture ~without_turn_log:[ "keeper-a" ] ~sw [ "keeper-a" ] in
@@ -529,6 +574,8 @@ let () =
     [ ( "a registered Keeper"
       , [ test_case "the first answer is booting" `Quick test_first_answer_is_booting
         ; test_case "has one writer" `Quick test_one_writer_per_keeper
+        ; test_case "shutdown before a queued write leaves the journal intact" `Quick
+            test_shutdown_before_queued_write
         ; test_case "stopped and resumed" `Quick test_stopped_and_resumed
         ] )
     ; ( "the registry"

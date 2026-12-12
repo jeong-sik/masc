@@ -476,6 +476,10 @@ let live t ~sw =
     Atomic.set t.between (Some (status_of state.state));
     Eio.Condition.broadcast t.settled;
     let event = Eio.Stream.take t.mailbox in
+    (* A ready mailbox does not suspend. Before starting an event whose
+       write is protected from cancellation, let shutdown win. The caller
+       observes [gone] as it would for a request still in the queue. *)
+    Eio.Fiber.check ();
     Atomic.set t.between None;
     match step state event with
     | Next next -> loop next

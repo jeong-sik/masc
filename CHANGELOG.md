@@ -31,6 +31,11 @@
 - 관리자가 Keeper 도구의 원문을 열 때 같은 실행에 속한 이미지 목록을 첫 페이지에서 받습니다 (#58724).
 - Keeper 채팅과 도구 상세에서 MCP 도구가 반환한 이미지 원본을 넘겨 보고, 열리지 않은 이미지만 다시 불러올 수 있습니다 (#58738).
 - GraphQL `Query.modelsMetrics(windowMinutes, bucketMinutes)` returns the per-model inference metrics the model spend chart draws: the window, bucket width and entry totals, and per model the counts, throughput, latency percentiles, token sums, cached-input pair, cost, tool calls and time buckets. A model is named by its public runtime lane label, never by its model key. `bucketMinutes` defaults to 0 (no buckets); the window and width are checked as the REST route checks them. It requires `CanReadState` (#58763).
+- Operators can plan a full day of two-hour radio shows, rotate Keeper hosts and panelists, and follow submissions, returns and reminders for each edition. (#58770)
+- A radio studio fits recorded Keeper discussions and music to a two-hour clock. It reports actual playout, missing spans and use of backup audio. (#58771)
+- The radio station routes assigned work to individual Keepers over Patchbay and streams the current programme to private local listeners. (#58772)
+- Station operators can inspect the applied crew and broadcast log, open a listening link and generate an instrumental music library. (#58773)
+- The local radio player can continue with a verified song during a MASC restart and reconnect to the current broadcast. (#58774)
 
 ### Changed
 
@@ -140,6 +145,17 @@
 - Bind partial Memory reads to their original store partition and stop for recovery when an older cursor has ambiguous ordering (#58761).
 - The schedule editor keeps keyboard focus inside a pending request, points to invalid inputs, and keeps daily, Cron and interval drafts separate when switching repeat modes. (#58776)
 - Holding Escape to dismiss a schedule dialog now keeps focus on the action that opened it. Press Escape again to return to the list. (#58777)
+- The station records a backward clock jump and alerts listeners while it waits for the first new second. The receiver reports changes to login, permissions and connection instructions until audio returns. The radio player skips missed audio after a stall and shows the label of the audible second. Past slots without a saved edition report unobserved airtime, and expired drafts no longer ask for a reply. (#58774)
+- Keep the readable turn prefix when a later unit fails to load (#58785).
+- Recheck the exact rejected row and the last complete boundary before a line skip (#58786).
+- Decline stale restarts when a turn position was repaired or changed (#58787).
+- Reject stale reading positions, mismatched holes and exhausted journal counters before writing Memory (#58788).
+- Require an ambiguous journal append to match the intended byte position (#58789).
+- Sync the confirmed Memory journal row and its parent before snapshot recovery or bundle collection (#58790).
+- Nested Dashboard previews now close one at a time with Escape, keep scrolling locked and return keyboard focus to the button that opened them. (#58797)
+- The Dashboard image viewer keeps zoom, rotation and file actions reachable on short screens. Keyboard users can pan enlarged images and reach video playback controls. (#58798)
+- Attachment previews now identify thumbnails and retry a failed original without losing zoom or rotation. A retry bypasses cached bytes after an image fails to decode. (#58799)
+- Keeper broadcast previews and confirmation buttons occupy separate areas to prevent a double-click from sending a message. Keyboard focus stays inside during requests and moves to the receipt. (#58800)
 
 ### Performance
 
@@ -196,6 +212,7 @@
 - Check the first row of a turn log under each forward scan window's lock (#58759).
 - The internal checkpoint codec now exposes only the operations its callers use and keeps the encoding memo abstract (#58792).
 - Durable execution events and provider snapshots share a private content block codec with the existing wire format (#58793).
+- Derive the first unread turn and its empty prefix from the Rocq delivery model (#58784).
 
 ## [0.83.60] - 2026-12-12
 

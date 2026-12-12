@@ -3264,8 +3264,17 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                   Keeper_chat_events.reader_gone events)
              | Keeper_continuation_channel.Slack
                  { channel_id; thread_ts; team_id; user_id; direct_messages_team_id } ->
-               (match Env_config_slack.bot_token_opt () with
-                | Some token ->
+               let shared_target () =
+                 let conversation =
+                   Option.map (fun _ -> Slack_gateway_state.Direct_message) direct_messages_team_id
+                 in
+                 Channel_gate_slack_state.resolve_keeper_result
+                   ~channel_id ~conversation ~team_id:direct_messages_team_id
+                 |> Result.map (Option.map
+                      (fun (row : Channel_gate_slack_state.keeper_binding_resolution) -> row.keeper_name))
+               in
+               (match Slack_apps.await_delivery_token ~keeper_name ~shared_target with
+                | Ok token ->
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop
                       ~clock
@@ -3284,8 +3293,8 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                                 Format.asprintf "%a" Keeper_chat_slack.pp_error error)
                              result))
                       ())
-                | None ->
-                  settle_delivery (Error "SLACK_BOT_TOKEN is not configured");
+                | Error token_error ->
+                  settle_delivery (Error (Slack_app.token_error_to_string token_error));
                   Keeper_chat_events.reader_gone events)
              (* The asker is another Keeper, so the answer goes onto its own
                 event queue rather than to a screen. Unlike the connector

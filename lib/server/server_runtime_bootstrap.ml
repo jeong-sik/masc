@@ -1000,6 +1000,9 @@ let initialize_owner_state_blocking
   let t1 = Eio.Time.now clock in
   Log.Server.info "State created (runtime state) in %.1fs" (t1 -. t0);
   bootstrap_server_state_blocking state;
+  (* A restored operation may reach a healthy Keeper before the Slack
+     gateway has loaded its app files. Wait only on the Slack reply path. *)
+  Slack_apps.begin_keeper_app_load ();
   Startup_progress.enter Startup_progress.Installing_keeper_owners;
   (* Shutdown admission restore below is mailbox-linearized by the Keeper
      Owner. Install the inventory before persistence preparation so a durable

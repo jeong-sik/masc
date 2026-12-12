@@ -11,11 +11,18 @@
 type slack_event = Slack_gateway_state.slack_event
 type trigger_policy = Slack_gateway_state.trigger_policy
 
+(** Which app a connection belongs to, and the bot it speaks as. A Keeper's
+    own app opens only once [auth.test] and [bots.info] named its bot (RFC
+    a-keeper-has-its-own-slack-app §3.3 step 2). *)
+type identity =
+  | Shared_identity of { bot_user_id : string option }
+      (** [None] when the shared app's [auth.test] failed: it still opens. *)
+  | Keeper_identity of { keeper_name : string; bot : Slack_app.bot_identity }
+
 val run :
   sw:Eio.Switch.t ->
   env:Eio_unix.Stdenv.base ->
-  app:Slack_app.t ->
-  bot_user_id:string option ->
+  identity:identity ->
   app_token:string ->
   trigger_policy:(unit -> trigger_policy) ->
   on_event:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
@@ -26,16 +33,21 @@ val run :
 (** Connect to Slack Socket Mode and dispatch events that pass
     [trigger_policy] to [on_event]. Blocks until [sw] is closed.
 
-    - [app] names the Slack app this connection belongs to. Each state
+    - [identity] names the Slack app this connection belongs to. Each state
       machine step writes its connection state into that app's
       {!Slack_apps} entry, which connector presence reads; a move to another
       phase announces the change there ({!Slack_apps.set_connection}).
+    - Each [hello] is compared with the app table
+      ({!Slack_apps.claim_keeper_hello}, {!Slack_apps.claim_shared_hello}),
+      and before each input the loop asks whether another app's [hello]
+      closed this one ({!Slack_apps.closed_by_other}); see
+      {!For_testing.input_to_step}.
     - [app_token] is the Slack app-level token ([xapp-...]) used for
       [apps.connections.open] (the WSS URL fetch). It is never sent over the
       wire to Slack after that — the URL itself carries the credential.
-    - [bot_user_id] is the bot's own Slack user id; it gates [mentions_bot] on
-      inbound [message] events. The bot token ([xoxb-...]) for outbound REST is
-      read by each sender at send time, not here.
+    - The bot's own Slack user id from [identity] gates [mentions_bot] on
+      inbound [message] events. The bot token ([xoxb-...]) for outbound REST
+      is the senders' concern, not this loop's.
     - [on_event] receives [Message_create] / [App_mention] events that pass the
       trigger policy. [Reaction_added] and ignored events do not start a turn.
     - [on_ambient] receives the record-only lane (parity with the Discord gateway): human
@@ -77,6 +89,17 @@ module For_testing : sig
   (** The actual delivery boundary used by the socket loop. No ACK on host
       refusal/exception; the ACK function runs only after the host receipt.
       An ACK exception propagates: the durable original remains replayable. *)
+
+  val input_to_step :
+    closed_by_other:(unit -> Slack_app.identity_rejection option) ->
+    claim_hello:(app_id:string option -> (unit, Slack_app.identity_rejection) result) ->
+    Slack_gateway_state.t ->
+    Slack_gateway_state.input ->
+    Slack_gateway_state.input
+  (** The input the loop steps on (RFC a-keeper-has-its-own-slack-app §3.3
+      step 6). Unless the app is closed: another app's closing replaces any
+      input with [Identity_rejected]; in [Awaiting_hello] a [hello] whose
+      claim is refused becomes [Identity_rejected]. *)
 
   val wss_url_of_response :
     status:int -> body:string -> (string, Slack_app.slack_call_error) result

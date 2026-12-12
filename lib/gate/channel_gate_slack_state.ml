@@ -153,7 +153,6 @@ let record_workspace_id value =
   let value = String.trim value in
   if not (String.equal value "") then publish_workspace_id (Some value)
 
-let current_workspace_id () = (shared ()).workspace_id
 let clear_workspace_id () = publish_workspace_id None
 
 (* One reading of the connector, rendered by [status_json] and
@@ -223,12 +222,14 @@ let read_status ~audit_limit =
   (* NDT-OK: status_json is a dashboard observation boundary; this timestamp
      reports gateway freshness and is not used for control flow. *)
   let updated_at = Gate_time_util.iso8601_of_unix (Unix.gettimeofday ()) in
-  (* A recorded startup error is why the gateway is not running; the rest is
-     downstream of it, so it stays the whole message. Otherwise report every
-     independent reason at once rather than letting one mask the others. *)
-  let error =
+  (* A recorded startup error is why the shared gateway is not running; the
+     rest of the shared app's reasons are downstream of it, so it stands
+     alone for that app. Otherwise report every independent reason at once
+     rather than letting one mask the others. Each Keeper app's own problem
+     follows, since no shared-app reason explains it. *)
+  let shared_reasons =
     match startup_error with
-    | Some message -> message
+    | Some message -> [ message ]
     | None ->
       [ binding_error
       ; direct_messages_error
@@ -239,8 +240,8 @@ let read_status ~audit_limit =
       ; Option.map credential_error_message credential_error
       ]
       |> List.filter_map Fun.id
-      |> String.concat "; "
   in
+  let error = String.concat "; " (shared_reasons @ Slack_apps.keeper_app_problems ()) in
   let recent_audit = read_recent_audit ~limit:audit_limit in
   {
     gateway_state;
@@ -328,6 +329,7 @@ let unbind_if_keeper ~channel_id ~expected_keeper_name ~actor_name =
 type binding_match =
   | Channel_binding of { bound_channel_id : string }
   | Direct_messages_binding of { team_id : string }
+  | Keeper_app_binding of { team_id : string }
 
 type keeper_binding_resolution = {
   keeper_name : string;

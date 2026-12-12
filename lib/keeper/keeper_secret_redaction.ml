@@ -102,10 +102,13 @@ let add_lines value acc =
    secrets among other fields (the GitHub CLI's [hosts.yml]): its text and the
    scalars [add_mapping_scalar_values] picks are values, and its other lines
    are not: a host line ([github.com:]) as a value would mask that text in
-   every SSH remote ([git@github.com:owner/repo]). *)
+   every SSH remote ([git@github.com:owner/repo]). [Whole_and_toml_strings]
+   is a TOML file of secrets (a Slack app file): its text and every string
+   value in it are values. *)
 type extraction =
   | Whole_and_lines
   | Whole_and_mapping_scalars
+  | Whole_and_toml_strings
 
 type source =
   { source_path : string
@@ -155,6 +158,50 @@ let add_mapping_scalar_values ~(redact_identity_scalars : bool) value acc =
             else acc)
        acc
 
+let rec add_toml_strings acc (value : Otoml.t) =
+  match value with
+  | Otoml.TomlString text -> add_value text acc
+  | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
+    List.fold_left (fun acc (_key, value) -> add_toml_strings acc value) acc entries
+  | Otoml.TomlArray items | Otoml.TomlTableArray items -> List.fold_left add_toml_strings acc items
+  | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+  | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ ->
+    acc
+
+(* A file the server cannot parse is refused as an app, but its text may
+   still hold a token: each line, and what follows each [=], are values. *)
+let add_assignment_values value acc =
+  value
+  |> String.split_on_char '\n'
+  |> List.fold_left
+       (fun acc line ->
+          let acc = add_value line acc in
+          match String.index_opt line '=' with
+          | None -> acc
+          | Some separator ->
+            let start = separator + 1 in
+            add_value
+              (String.sub line start (String.length line - start) |> String.trim |> strip_matching_quotes)
+              acc)
+       acc
+
+let add_toml_string_values value acc =
+  match Otoml.Parser.from_string_result value with
+  | Ok toml -> add_toml_strings acc toml
+  | Error _ -> add_assignment_values value acc
+
+(* RFC a-keeper-has-its-own-slack-app §3.1: every Keeper's list masks every
+   Slack app file, since a Keeper with a shell runs as the server's OS user
+   and could read another Keeper's tokens. *)
+let slack_app_file_sources ~base_path acc =
+  let dir = Slack_apps.apps_dir ~base_path in
+  match Sys.readdir dir with
+  | exception Sys_error _ -> acc
+  | names ->
+    Array.fold_left
+      (fun acc name -> regular_file_source Whole_and_toml_strings (Filename.concat dir name) acc)
+      acc names
+
 let env_sources env_root acc =
   if not (path_exists env_root) then acc
   else
@@ -198,6 +245,7 @@ let sources ~additional_secret_files ~base_path ~keeper_name =
           acc |> env_sources env_root |> files_tree_sources files_root)
        []
   |> regular_file_source Whole_and_lines (ssh_remote_token_file ~base_path ~keeper_name)
+  |> slack_app_file_sources ~base_path
   |> fun acc ->
   List.fold_left
     (fun acc path -> regular_file_source Whole_and_mapping_scalars path acc)
@@ -212,7 +260,8 @@ let values_of_source ~(redact_identity_scalars : bool) { source_path; extraction
       (match extraction with
        | Whole_and_lines -> add_lines value acc
        | Whole_and_mapping_scalars ->
-           add_mapping_scalar_values ~redact_identity_scalars value acc)
+           add_mapping_scalar_values ~redact_identity_scalars value acc
+       | Whole_and_toml_strings -> add_toml_string_values value acc)
 
 (* Tool-call arguments are JSON text wherever an operator reads them: a
    provider streams them as JSON and the approval gate prints the parsed

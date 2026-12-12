@@ -115,6 +115,7 @@ type auth_test_ok = {
   user_id : string;
   team_id : string option;
   team_name : string option;
+  bot_id : string option;
 }
 
 let build_auth_test_request ~token =
@@ -150,7 +151,7 @@ let parse_auth_test_response ~status ~body =
              | Some name when String.trim name <> "" -> Some (String.trim name)
              | Some _ | None -> None
            in
-           Ok { user_id; team_id; team_name }
+           Ok { user_id; team_id; team_name; bot_id = Gate_rest_json.string_field "bot_id" json }
          | None -> Error (Other "ok=true but missing 'user_id'"))
 
 let auth_test ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =
@@ -300,6 +301,38 @@ let users_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~user_id
   match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
   | Error msg -> Error (Network msg)
   | Ok (status, body) -> parse_users_info_response ~status ~body
+
+let parse_bots_info_response ~status ~body =
+  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
+  else
+    match parse_json_safe body with
+    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
+    | Ok json ->
+      let ok =
+        match Gate_rest_json.bool_field "ok" json with Some b -> b | None -> false
+      in
+      if not ok then
+        let err =
+          match Gate_rest_json.string_field "error" json with
+          | Some e -> e
+          | None -> "bots.info failed"
+        in
+        Error (Slack_api { error = err })
+      else
+        match Option.bind (Gate_rest_json.object_field "bot" json) (Gate_rest_json.string_field "app_id") with
+        | Some app_id when not (String.equal (String.trim app_id) "") -> Ok app_id
+        | Some _ | None -> Error (Other "ok=true but missing bot.app_id")
+
+let bots_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~bot_id () =
+  let url = "https://slack.com/api/bots.info" in
+  let headers =
+    ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+    :: auth_headers ~token
+  in
+  let body = form_encode [ ("bot", bot_id) ] in
+  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
+  | Error msg -> Error (Network msg)
+  | Ok (status, body) -> parse_bots_info_response ~status ~body
 
 (* ── conversations.history — the slack-lane poll fiber's read ──── *)
 

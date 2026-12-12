@@ -193,8 +193,9 @@ val resolve_target :
       the target only when the post lands on the continuation's own channel.
       A continuation for another connector never supplies an id.
       [bound_slack_direct_messages] are the workspaces whose direct-messages
-      row names the Keeper. A Slack continuation that such a row routed
-      ([direct_messages_team_id]) makes its own DM a target too. No other DM
+      row names the Keeper. A Slack continuation from a DM
+      ([direct_messages_team_id]) makes its own DM a target too while that
+      workspace's row names the Keeper. No other DM
       is reachable: a person's DM is never named by id here.
     - Telegram/iMessage require [native_reply] resolved from the original
       continuation and freshly authorized binding. Explicit channel IDs may

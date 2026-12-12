@@ -175,6 +175,30 @@ let test_snapshot_redacts_base_secret_values () =
   not_contains "base env exact value hidden" redacted base_secret;
   contains "redaction marker present" redacted "[REDACTED]"
 
+(* RFC a-keeper-has-its-own-slack-app §3.1: a Keeper's own Slack app tokens
+   are masked for every Keeper, read as TOML strings, and a file the server
+   would refuse is still masked line by line. *)
+let test_snapshot_redacts_every_slack_app_file () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  with_env "MASC_SECRET_DIR" "" @@ fun () ->
+  let app_token = "xapp-1-A0SANGSU-1234567890" in
+  let bot_token = "xoxb-sangsu" in
+  write_file
+    (Slack_apps.app_file ~base_path:base ~keeper_name:"sangsu")
+    (Printf.sprintf "app_token = \"%s\"\nbot_token = '%s'\n" app_token bot_token);
+  let broken_token = "xoxb-broken" in
+  write_file
+    (Slack_apps.app_file ~base_path:base ~keeper_name:"broken")
+    (Printf.sprintf "bot_token = \"%s\"\napp_token = [unclosed\n" broken_token);
+  let redaction = R.snapshot ~base_path:base ~keeper_name:"another-keeper" in
+  let redacted =
+    R.redact_text redaction (String.concat " " [ app_token; bot_token; broken_token ])
+  in
+  not_contains "app-level token hidden" redacted app_token;
+  not_contains "bot token hidden" redacted bot_token;
+  not_contains "a refused file's token hidden" redacted broken_token
+
 let test_snapshot_redacts_remote_token_without_projecting_it () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
@@ -1459,7 +1483,9 @@ let () =
   Alcotest.run
     "keeper secret redaction"
     [ ("thinking replacement",[Alcotest.test_case "split secret" `Quick test_thinking_snapshot_keeps_split_secret_private]); ( "snapshot",
-        [ Alcotest.test_case "redacts env and file exact values" `Quick
+        [ Alcotest.test_case "redacts every Slack app file" `Quick
+            test_snapshot_redacts_every_slack_app_file;
+          Alcotest.test_case "redacts env and file exact values" `Quick
             test_snapshot_redacts_env_and_file_values;
           Alcotest.test_case "masks the value projection delivers" `Quick
             test_snapshot_masks_the_value_projection_delivers;

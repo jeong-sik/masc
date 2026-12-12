@@ -1276,10 +1276,6 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
                 (Keeper_tool_shared_runtime.error_json refusal))))
 ;;
 
-(* Slack bot token, resolved through the config boundary ({!Env_config_slack})
-   so [SLACK_BOT_TOKEN] is read from one place — shared with the in-process
-   gateway and Owner connector delivery — rather than a direct env lookup here. *)
-let slack_token_opt = Env_config_slack.bot_token_opt
 
 type connector_post_replay = Keeper_connector_post_replay.connector_post_replay =
   | Replay_native_post of
@@ -1607,7 +1603,7 @@ let slack_post_chat_route
       (match exact_row with
        | Some ((Some _ as row_team), _) -> row_team
        | Some (None, _) | None ->
-         (match Channel_gate_slack_state.current_workspace_id () with
+         (match Slack_apps.workspace_id_for ~keeper_name with
           | Some _ as ws -> ws
           | None ->
             (match continuation_channel with
@@ -1836,12 +1832,11 @@ let replay_connector_post_with_senders
       ~input
       ~call_summary:(connector_post_call_summary replay)
     @@ fun () ->
-    let send_result_opt =
+    let send_result =
       match slack_send with
-      | Some send ->
-        Some (send ~thread_ts ~channel:channel_id ~content ~blocks ~mention_user_ids)
+      | Some send -> Ok (send ~thread_ts ~channel:channel_id ~content ~blocks ~mention_user_ids)
       | None ->
-        Option.map
+        Result.map
           (fun token ->
              Keeper_chat_slack.send_message_with_blocks
                ?thread_ts
@@ -1851,20 +1846,20 @@ let replay_connector_post_with_senders
                ~blocks
                ~mention_user_ids
                ())
-          (slack_token_opt ())
+          (Slack_apps.bot_token_for ~keeper_name:meta.name)
     in
-    (match send_result_opt with
-     | None ->
+    (match send_result with
+     | Error token_error ->
        Keeper_tool_execution.failure
          ~class_:Tool_result.Runtime_failure
          ~effect_disposition:Tool_result.Proven_pre_effect
-         (Keeper_surface_post.error_json "SLACK_BOT_TOKEN is unset or empty")
-     | Some (Error send_error) ->
+         (Keeper_surface_post.error_json (Slack_app.token_error_to_string token_error))
+     | Ok (Error send_error) ->
        fail
          Keeper_surface_post.slack_label
          ~effect_disposition:(Keeper_chat_slack.effect_disposition send_error)
          (Format.asprintf "%a" Keeper_chat_slack.pp_error send_error)
-     | Some (Ok ()) ->
+     | Ok (Ok ()) ->
        let surface, conversation_id =
          slack_post_chat_route
            ~base_dir:config.Workspace.base_path
@@ -2078,14 +2073,14 @@ let replay_connector_reaction_with_outcome
     (match slack_reaction_channel ~meta ?continuation_channel (Some channel_id) with
      | Error selection_error -> channel_selection_refusal selection_error
      | Ok (_ : string) ->
-       (match slack_token_opt () with
-        | None ->
+       (match Slack_apps.bot_token_for ~keeper_name:meta.name with
+        | Error token_error ->
           fail
             ~class_:Tool_result.Runtime_failure
             ~effect_disposition:Tool_result.Proven_pre_effect
-            "slack reaction failed: no Slack bot token: SLACK_BOT_TOKEN is unset or \
-             empty, or the Slack connector is disabled"
-        | Some token ->
+            ("slack reaction failed: no Slack bot token: "
+             ^ Slack_app.token_error_to_string token_error)
+        | Ok token ->
           (match
              Slack_rest_client.add_reaction
                ?clock:(Eio_context.get_clock_opt ())

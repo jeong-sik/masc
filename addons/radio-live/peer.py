@@ -195,12 +195,20 @@ class Peers:
         for event in info["history"]:
             if event["actor"] not in (row["host"], row["guest"], "station"):
                 event["actor"] = "station"
-        wake = self.db.execute("SELECT receipt FROM notifications WHERE ticket=? AND kind='peer'", (key,)).fetchone()
-        info["delivery"] = wake[0] if wake else None
+        # The worker records its last submission attempt before waiting for Patchbay.
+        # Neither a submission nor its acknowledgement proves that the Keeper read the ask.
+        notices = [dict(r) for r in self.db.execute("""SELECT kind,issued,tried,receipt,
+                CASE WHEN receipt IS NOT NULL THEN 'acknowledged'
+                     WHEN tried IS NOT NULL THEN 'submitted' ELSE 'issued' END AS state
+                FROM notifications WHERE ticket=? AND
+                  ((kind IN ('peer','peer_reminder') AND host=?) OR (kind GLOB 'agreement_*' AND host=?))
+                ORDER BY rowid""", (key, row["guest"], row["host"]))]
+        info["notifications"] = notices
+        info["delivery"] = next((n["receipt"] for n in notices if n["kind"] == "peer"), None)
+        info["patchbay"] = [{"kind": n["kind"], "receipt": n["receipt"]} for n in notices
+                            if n["kind"].startswith("agreement_")]
         opened = self.db.execute("SELECT opened FROM peer_reads WHERE ask=?", (key,)).fetchone()
         info["opened"] = opened[0] if opened else None
-        info["patchbay"] = [dict(r) for r in self.db.execute(
-            "SELECT kind,receipt FROM notifications WHERE ticket=? AND kind GLOB 'agreement_*' ORDER BY rowid", (key,))]
         return info
 
     def inbox(self, actor, now):

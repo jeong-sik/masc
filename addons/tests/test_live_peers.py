@@ -20,7 +20,7 @@ from radio_plan import SLOT
 from stage import Stage
 from studio import Studio
 from voice_output import Recording
-from worker import refresh_panels
+from worker import page, refresh_panels
 
 GUEST = "guest"
 QUESTION = "동네 극장 지원에 세금을 쓰면 어떨까요?"
@@ -209,6 +209,69 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["opened"], self.now)
         self.advance(61)
         self.assertEqual(list(self.worker.peers.pages(self.now)), [])
+
+    async def test_peer_and_agreement_receipts_remain_distinct_in_both_views(self):
+        ask = self.submit()
+
+        def status():
+            host = self.call(HOST, "keeper_peer_status", id=ask)
+            guest = self.call(GUEST, "keeper_peer_status", id=ask)
+            producer, = self.call("fm-chief", "live_radio_guests")["appearances"]
+            self.assertEqual(producer, self.call(None, "keeper_peer_status", id=ask))
+            self.assertNotIn(QUESTION, str(producer))
+            self.assertNotIn(WORDS, str(producer))
+            for view in (guest, producer):
+                self.assertEqual(view["notifications"], host["notifications"])
+            return host
+
+        async def deliver_one(notice, receipt):
+            submitted = asyncio.Event()
+            attempts = []
+
+            async def send(workspace, port, station, binding, delivery_id, kind):
+                attempts.append((delivery_id, status()["notifications"][-1]))
+                submitted.set()
+                return receipt
+
+            with patch("worker.deliver", send):
+                task = asyncio.create_task(page(self.worker, None, None))
+                try:
+                    await asyncio.wait_for(submitted.wait(), 1)
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+            sent = {"kind": notice["kind"], "issued": notice["issued"], "tried": self.now,
+                    "state": "submitted", "receipt": None}
+            self.assertEqual(attempts, [(notice["id"], sent)])
+            self.assertEqual(status()["notifications"][-1], dict(sent, state="acknowledged", receipt=receipt))
+
+        self.assertEqual(status()["notifications"], [])
+        self.studio.tick()
+        await asyncio.sleep(0)
+        self.studio.tick()
+        self.advance(3)
+        self.studio.tick()
+        for kind, receipt in (("peer", "first"), ("peer_reminder", "followup")):
+            notice, = list(self.worker.peers.pages(self.now))
+            self.assertEqual(status()["notifications"][-1], {"kind": kind, "issued": self.now,
+                             "tried": None, "state": "issued", "receipt": None})
+            await deliver_one(notice, receipt)
+            self.advance(61)
+        prior = status()
+        self.assertIsNone(prior["opened"])
+        self.assertEqual(prior["state"], "asked")
+        self.assertEqual(prior["delivery"], "first")
+        self.assertEqual(prior["patchbay"], [])
+        question, = self.call(GUEST, "keeper_peer_inbox")["questions"]
+        self.assertEqual(question["notifications"], prior["notifications"])
+        self.call(GUEST, "keeper_peer_answer", id=ask, decision="accept", words=WORDS, consent=True)
+        agreement, = list(self.worker.peers.pages(self.now))
+        await deliver_one(agreement, "agreement")
+        after = status()
+        self.assertEqual(after["notifications"][:-1], prior["notifications"])
+        self.assertEqual(after["patchbay"], [{"kind": "agreement_accepted", "receipt": "agreement"}])
+        self.assertEqual(after["delivery"], "first")
+        self.assertIsNone(after["finished"])
 
     async def test_explicit_attach_and_rollback_on_invalid_question(self):
         for guest, question in ((HOST, QUESTION), (GUEST, "다른 질문?")):

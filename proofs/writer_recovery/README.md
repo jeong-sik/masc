@@ -76,14 +76,21 @@ before the rename.
   different row gives a conflict. Seeing a re-encoding of the same row
   requires a fresh boot.
 - `adopt_uses_new_position` uses the external replacement's sequence,
-  basis and cursor after conflict, with the operator's authorisation.
+  basis and cursor after conflict. It requires a fresh inspection of
+  the bytes bound to the operator's digest, successful decoding, sync
+  and matching readback. `denied_adoption` covers the rejected request.
+  `Ledger.issue` alone describes possible writes with suitable inputs.
   At the first observation of a readable replacement the model begins a
   new logical segment containing the observed line. It draws no conclusion
   about the older, externally supplied prefix.
-- `simultaneous` couples the effect count of a taken direct write to the
-  change in logical journal length. `sync_to_caller` ties re-confirmation to
-  the caller's journal receipt, position and stopped owner across both
-  snapshot failure points. `boot_after_effect` shows how to recover without
+- `simultaneous` and `sync_to_caller` construct matching paths in
+  the mailbox and journal. `Call.joint` tracks a single invocation from
+  the held bytes and their end through interrupted I/O, re-confirmation
+  and the first reply. `first_reply` and `journaled_exactly_after_settle`
+  show that an exception before settlement can still give an unknown
+  result even for a durable row. A later notification failure cannot
+  change the answer. The state at collection projects the outcome of
+  this write, before any subsequent event or writer shutdown. `boot_after_effect` shows how to recover without
   reissuing the write. `unknown_has_two_histories` keeps both outcomes of
   an unconfirmed I/O failure possible.
 

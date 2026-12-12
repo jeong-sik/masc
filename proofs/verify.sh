@@ -86,7 +86,7 @@ SUITES=(
   "proofs/turn_reader|MascTurnReader|TurnReaderLaws.v|librarian_reader_laws|lib/librarian|56"
   "proofs/librarian_width|MascLibrarianWidth|LibrarianWidthLaws.v|librarian_width_laws|lib/librarian|50"
   "proofs/turn_delivery|MascTurnDelivery|TurnDeliveryLaws.v|librarian_delivery_laws|lib/librarian|130"
-  "proofs/writer_recovery|MascWriterRecovery|WriterRecoveryLaws.v|librarian_recovery_laws|lib/librarian|92"
+  "proofs/writer_recovery|MascWriterRecovery|WriterRecoveryLaws.v|librarian_recovery_laws|lib/librarian|98"
   "proofs/runtime_standing|MascRuntimeStanding|RuntimeStandingLaws.v|runtime_standing_laws|lib/runtime_standing_laws|13"
 )
 

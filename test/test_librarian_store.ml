@@ -1048,12 +1048,19 @@ let test_adopt_live_replacement () =
    | Recovery_required (Append_unconfirmed (Log_diverged { expected; observed })) ->
      check bool "the snapshot did not change" true (expected = held && observed = held)
    | _ -> fail "the first owner has lost its journal position");
-  let next = match adopt place held with
+  let changed = " " ^ file_bytes (snapshot_path place) in
+  write_file (snapshot_path place) changed;
+  check string "the old digest no longer authorizes adoption" "snapshot mismatch"
+    (adoption_text (adopt place held));
+  check string "no line for the stale request" bytes (file_bytes log);
+  let fresh_digest = Digest.digest_of_bytes changed in
+  let next = match adopt place fresh_digest with
     | Ok store -> store
     | Error _ -> fail "the replacement can be read"
   in
   match Store.tail next with
   | Committed ({ cause = Adopt _; _ } as c) ->
+    check bool "re-read the digest" true (c.basis = held && c.after = fresh_digest);
     check bool "take the replacement position" true (Turn_log.Log_id.equal fresh c.turn_log);
     check string "the new row follows that position" (bytes ^ encoded (Store.tail next) ^ "\n")
       (file_bytes log);

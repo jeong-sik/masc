@@ -87,7 +87,8 @@ Context {Hash Row Position : Type}
     Equality projects forward. Two entries with the same position and
     sequence could still differ in effects, time or the operator. *)
 Theorem same_size_swap s old current candidate raw now bytes slot fragment size prior at_line :
-  L.owner s = L.Ready (line old) -> L.serial (line current) <= maximum ->
+  L.owner s = L.Ready (line old) -> L.serial (line old) < maximum ->
+  L.disk s = L.target (line old) -> L.serial (line current) <= maximum ->
   at_line < slot -> raw <> now ->
   let file := R.Tail.File slot (Some now) fragment in
   let synced := D.Synced_row at_line slot current in
@@ -97,7 +98,7 @@ Theorem same_size_swap s old current candidate raw now bytes slot fragment size 
     (if equivalent then D.Need_boot else D.Conflict (Some current)) /\
   L.step same_hash start maximum s (L.rejected s (line current) equivalent).
 Proof.
-  intros Live Bound N Different file synced equivalent.
+  intros Live Capacity Bytes Bound N Different file synced equivalent.
   split.
   - apply R.Tail.no_cut_on_replacement; auto. right. cbn. congruence.
   - split; [apply end_unchanged; auto|].
@@ -107,22 +108,63 @@ Proof.
     + unfold equivalent. rewrite row_eq. intros ->. reflexivity.
 Qed.
 
-Theorem adopt_uses_new_position s old current :
-  old <> current -> L.serial (line current) < maximum ->
+(** [disk] projects the revision and digest of the observed snapshot.
+    Decode is partial. A successful result carries the revision. The
+    operator supplied [wanted] independently of the bytes on disk. *)
+Definition request (s : @L.state Hash Position) wanted
+    (decoded : option nat) synced reread :=
+  let why := match L.owner s with L.Stopped reason => Some reason | _ => None end in
+  let sealed :=
+    match R.Opening.inspect same_hash wanted (snd (L.disk s)) (fun _ => decoded) with
+    | R.Opening.Checked _ => R.Snapshot.confirm same_hash wanted synced reread
+    | _ => false
+    end in
+  R.Opening.attempt why sealed (L.observed s).
+
+Theorem denied_adoption s wanted decoded synced reread :
+  (wanted <> snd (L.disk s) \/ decoded = None \/ synced = false \/ reread <> Some wanted) ->
+  request s wanted decoded synced reread = R.Opening.No_write.
+Proof.
+  intros Bad. unfold request. destruct (L.owner s) as [| | |reason|]; try reflexivity.
+  destruct (R.Opening.inspect _ _ _ _) eqn:Checked;
+    try apply (proj2 (proj2 (R.Opening.uncertain_or_running _ true _))).
+  destruct (R.Snapshot.confirm _ _ _ _) eqn:Sync.
+  - apply (R.Opening.inspect_exact same_hash hash_eq) in Checked.
+    apply (R.Snapshot.current_only same_hash hash_eq) in Sync. intuition congruence.
+  - apply (proj2 (proj2 (R.Opening.uncertain_or_running _ true _))).
+Qed.
+
+Theorem adopt_uses_new_position s old current wanted decoded synced reread :
   let fresh := line current in
   let stopped := L.rejected s fresh (same_row current old) in
   let accepted := L.next fresh L.Adopt (L.disk stopped) (L.cursor fresh) in
+  (forall n, decoded = Some n -> n = fst (L.disk stopped)) ->
+  L.serial fresh < maximum ->
+  request stopped wanted decoded synced reread <> R.Opening.No_write ->
+  old <> current /\ wanted = snd (L.disk stopped) /\
+  decoded = Some (fst (L.disk stopped)) /\ synced = true /\ reread = Some wanted /\
   L.issue start maximum stopped accepted /\
   L.history (L.receive same_hash stopped accepted L.Synced) = [accepted; fresh] /\
   L.cursor accepted = L.cursor fresh /\
   L.prior accepted = Some (snd (L.target fresh)).
 Proof.
-  intros N Bound. destruct (same_row current old) eqn:E.
-  - apply row_eq in E. congruence.
-  - intros fresh stopped accepted. split.
-    + exact (@L.Accept _ _ start maximum stopped R.Opening.Diverged fresh
-               eq_refl eq_refl eq_refl eq_refl Bound).
-    + repeat split.
+  intros fresh stopped accepted Codec Bound Use.
+  assert (Good : wanted = snd (L.disk stopped) /\
+        decoded = Some (fst (L.disk stopped)) /\ synced = true /\ reread = Some wanted).
+  { unfold request in Use. destruct (R.Opening.inspect _ _ _ _) eqn:Check;
+      try (exfalso; apply Use; apply (proj2 (proj2 (R.Opening.uncertain_or_running _ true _)))).
+    apply (R.Opening.inspect_exact same_hash hash_eq) in Check as [Dg Dec].
+    apply R.Opening.adopt_only_in_two_stops in Use as [_ [Seal _]].
+    apply (R.Snapshot.current_only same_hash hash_eq) in Seal. specialize (Codec _ Dec). intuition congruence. }
+  assert (Eq : same_row current old = false).
+  { unfold request,stopped,L.rejected in Use.
+    destruct (same_row current old); [contradiction Use; reflexivity|reflexivity]. }
+  assert (N : old <> current).
+  { intros ->. now rewrite (proj2 (row_eq current current) eq_refl) in Eq. }
+  split; [exact N|]. destruct Good as [G1 [G2 [G3 G4]]].
+  unfold accepted,stopped in *. rewrite Eq in *.
+  repeat split; try assumption.
+  apply L.Accept with (reason:=R.Opening.Diverged); auto.
 Qed.
 
 Theorem reencoding_blocks_adoption s row :
@@ -336,3 +378,180 @@ Proof.
   eapply reported_failure_blocks; eauto.
 Qed.
 End Confirmed.
+
+(** The preceding statements exhibit matching projections. The relation
+    below follows one invocation all the way to the actual first reply,
+    including failure during publication of the in-memory state. *)
+Module Call.
+Inductive progress :=
+  Taken | Appended | Published | Settled (early : bool) | Collected (early : bool).
+
+Section Job.
+Context {Hash Row Position : Type}
+  (same : Hash -> Hash -> bool) (equal : forall x y, same x y = true <-> x = y)
+  (same_row : Row -> Row -> bool) (row_eq : forall x y, same_row x y = true <-> x = y)
+  (decode : list nat -> option Row) (digest : list nat -> Hash)
+  (line : Row -> @L.entry Hash Position)
+  (start : Position -> Prop) (maximum : nat).
+
+Record handle := Handle {
+  frozen : @L.state Hash Position;
+  old : Row;
+  at_line : nat;
+  bytes : list nat }.
+
+Definition slot h := at_line h + length (bytes h) + 1.
+Definition valid h :=
+  decode (bytes h) = Some (old h) /\
+  L.owner (frozen h) = L.Ready (line (old h)) /\
+  L.reachable same start maximum (frozen h).
+
+(** The evidence from sync is a single read. The byte list of the
+    preceding row excludes its newline, as does the held byte list. *)
+Record readback := Readback {
+  previous : option (list nat);
+  found : nat;
+  raw : list nat }.
+Definition past b := found b + length (raw b) + 1.
+Definition observation b :=
+  match decode (raw b) with
+  | None => D.Unreadable
+  | Some r => D.Synced_row (found b) (past b) r
+  end.
+
+Variable h : handle.
+Variable candidate : Row.
+Variable b : readback.
+Variable publication : L.publication.
+
+Definition recheck :=
+  confirm same same_row (slot h) (digest (bytes h)) (option_map digest (previous b))
+    (Some (old h)) candidate (observation b).
+
+Definition pending := L.receive same (frozen h) (line candidate) L.Synced.
+Definition out := L.publish pending (line candidate) publication.
+Definition answer := reply (line candidate) (Durable publication).
+
+(** Publish and follow run before resolve. An exception there can
+    produce Unknown even for a committed row. Once resolved, a later
+    notification exception only tries to fill the occupied promise.
+    Collect either wins on the reply itself or peeks after termination. *)
+Definition first (already : option M.result) :=
+  match already with Some r => r | None => M.Unknown end.
+
+Inductive joint : progress -> @L.state Hash Position -> M.phase -> Prop :=
+| Take :
+    valid h -> L.issue start maximum (frozen h) (line candidate) ->
+    L.why (line candidate) = L.Direct -> M.trace (M.Taken M.Running) 1 0 ->
+    joint Taken (frozen h) (M.Taken M.Running)
+| Append :
+    joint Taken (frozen h) (M.Taken M.Running) ->
+    recheck = D.Committed (past b) -> joint Appended pending M.Changed
+| Publish s :
+    joint Appended s M.Changed ->
+    joint Published (L.publish s (line candidate) publication) M.Changed
+| Settle s : joint Published s M.Changed ->
+    joint (Settled false) s (M.Answer answer)
+| Interrupt s : joint Published s M.Changed ->
+    joint (Settled true) s (M.Answer (first None))
+| Try_again early s r : joint (Settled early) s (M.Answer r) ->
+    joint (Settled early) s (M.Answer (first (Some r)))
+| Collect early s r won observed :
+    joint (Settled early) s (M.Answer r) ->
+    (won = Some r \/ won = None) ->
+    W.first_answer won (fun _ => M.receipt (M.Answer r)) = Some observed ->
+    joint (Collected early) s (M.Done observed).
+
+Definition answered (early : bool) := if early then M.Unknown else answer.
+Definition shape p s m :=
+  match p with
+  | Taken => s = frozen h /\ m = M.Taken M.Running
+  | Appended => s = pending /\ m = M.Changed
+  | Published => s = out /\ m = M.Changed
+  | Settled early => s = out /\ m = M.Answer (answered early)
+  | Collected early => s = out /\ m = M.Done (answered early)
+  end.
+
+Theorem one_call p s m :
+  joint p s m ->
+  valid h /\ L.issue start maximum (frozen h) (line candidate) /\
+  L.why (line candidate) = L.Direct /\ M.trace (M.Taken M.Running) 1 0 /\
+  (p <> Taken -> recheck = D.Committed (past b)) /\ shape p s m.
+Proof.
+  intro J. induction J; unfold shape in *; unfold out in *; cbn [first] in *;
+    try solve [intuition congruence].
+  destruct H as [->| ->]; cbn in H0; intuition congruence.
+Qed.
+
+
+Theorem checked_bytes :
+  recheck = D.Committed (past b) ->
+  found b = slot h /\ decode (raw b) = Some candidate /\
+  exists prev, previous b = Some prev /\ digest prev = digest (bytes h).
+Proof.
+  unfold recheck,observation. rewrite (receipt_iff same equal same_row row_eq).
+  intros [E [_ B]].
+  destruct (decode (raw b)) as [r|]; [|discriminate].
+  injection E as Offset RowEq. subst r. destruct (previous b) as [prev|]; [|discriminate].
+  cbn in B. injection B as HashEq. eauto.
+Qed.
+
+(** The projected phases follow the same actual row. The reply can be
+    interrupted until settlement. No late exception changes its value. *)
+Theorem first_reply s early actual :
+  joint (Collected early) s (M.Done actual) ->
+  s = out /\ actual = answered early /\
+  found b = slot h /\ decode (raw b) = Some candidate /\
+  (exists prev, previous b = Some prev /\ digest prev = digest (bytes h)) /\
+  L.head s = Some (line candidate) /\ L.history s = line candidate :: L.history (frozen h) /\
+  L.reachable same start maximum s /\
+  M.trace (M.Done actual) 1 1.
+Proof.
+  intro J.
+  destruct (one_call J) as [[Decoded [Live A]] [I [C [T [Ok [S E]]]]]].
+  injection E as Answer. subst s actual.
+  destruct (checked_bytes (Ok ltac:(discriminate))) as [Found [Bytes Prev]].
+  pose proof (simultaneous equal (Durable publication) Live I C A T) as [B [Sent _]].
+  assert (Rows : L.history out = line candidate :: L.history (frozen h)).
+  { unfold out. destruct publication; reflexivity. }
+  repeat split; try assumption.
+  - unfold L.head. rewrite Rows. reflexivity.
+  - destruct early; [|exact Sent].
+    pose proof (M.Later T (M.Append true)) as Change.
+    exact (M.Later (M.Later Change (M.After_line true))
+      (@M.Observe true M.Unknown None (or_introl eq_refl) eq_refl)).
+Qed.
+
+Theorem journaled_exactly_after_settle s early actual :
+  publication <> L.Installed ->
+  joint (Collected early) s (M.Done actual) ->
+  (actual = M.Journaled <-> early = false) /\
+  (actual = M.Unknown <-> early = true) /\
+  (forall x a t why, M.step x a (M.Done actual) t ->
+    t = M.Done actual /\ a <> M.Depart why /\ a <> M.Send /\ a <> M.Take).
+Proof.
+  intros NotInstalled J. destruct (first_reply J) as [_ [Actual [_ [_ [_ [_ [_ [_ T]]]]]]]].
+  split; [unfold answered,answer in Actual; destruct publication,early; cbn in Actual; intuition congruence|].
+  split; [unfold answered,answer in Actual; destruct publication,early; cbn in Actual; intuition congruence|].
+  intros x a t why N. split; [now apply M.end_is_final in N|].
+  exact (M.no_resend_after_take T ltac:(lia) why N).
+Qed.
+
+Theorem both_races :
+  valid h -> L.issue start maximum (frozen h) (line candidate) ->
+  L.why (line candidate) = L.Direct -> M.trace (M.Taken M.Running) 1 0 ->
+  recheck = D.Committed (past b) ->
+  joint (Collected false) out (M.Done answer) /\
+  joint (Collected true) out (M.Done M.Unknown).
+Proof.
+  intros Valid I Cause T Confirm.
+  pose proof (Publish (Append (Take Valid I Cause T) Confirm)) as Finish.
+  split.
+  - exact (Collect (Try_again (Settle Finish)) (won:=None)
+      (or_intror eq_refl) eq_refl).
+  - exact (Collect (Interrupt Finish) (won:=Some M.Unknown)
+      (or_introl eq_refl) eq_refl).
+Qed.
+
+End Job.
+End Call.

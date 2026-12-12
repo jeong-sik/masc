@@ -777,11 +777,12 @@ Inductive step : state -> state -> Prop :=
     owner s = Ready h -> disk s <> target h ->
     step s (switch s (Stopped Opening.Diverged))
 | Detect_missing s h :
-    owner s = Ready h -> history s = [] -> damage s = None ->
+    owner s = Ready h -> serial h < maximum -> disk s = target h ->
+    history s = [] -> damage s = None ->
     step s (switch s (Stopped Opening.Diverged))
 | Replaced_live s h r raw current equivalent :
-    owner s = Ready h -> serial r <= maximum ->
-    Tail.accepts same raw (Some current) = false ->
+    owner s = Ready h -> serial h < maximum -> disk s = target h ->
+    serial r <= maximum -> Tail.accepts same raw (Some current) = false ->
     (equivalent = true -> h = r) ->
     step s (rejected s r equivalent)
 | Replaced_on_open s r :
@@ -977,7 +978,7 @@ Proof.
   intros S E. pose proof S as [C [A [L _]]].
   destruct E as [s r ack I |s r I|s r result H|s r _ _ H R|s r made _ _ H R F|
                  s r made _ _ H R Stable N|s r _ _ H R|s r _ _ H R|s _ _|s|s|s|s B|
-                 s value B|s mark B|s h H U|s h H M _|s h r x y equivalent H _ _ _|s r _ _|s reason r _ _ _|s].
+                 s value B|s mark B|s h H U|s h H _ _ M _|s h r x y equivalent H _ _ _ _ _|s r _ _|s reason r _ _ _|s].
   - eapply received; eauto.
   - apply stationary; [exact S|constructor|discriminate].
   - apply publish_safe; auto.
@@ -1266,14 +1267,14 @@ Proof.
 Qed.
 
 Theorem no_write_into_gap s h :
-  owner s = Ready h ->
+  owner s = Ready h -> serial h < maximum -> disk s = target h ->
   step s (lose s) /\
   step (lose s) (switch (lose s) (Stopped Opening.Diverged)) /\
   (forall x, ~issue (lose s) x).
 Proof.
-  intro R. split.
+  intros R Capacity Bytes. split.
   - apply Lost_file. unfold between. congruence.
-  - split; [apply Detect_missing with (h:=h); auto|].
+  - split; [apply Detect_missing with (h:=h); cbn; auto|].
     intros x I. destruct I; cbn in *; intuition congruence.
 Qed.
 

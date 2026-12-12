@@ -93,3 +93,9 @@ Print Assumptions Composition.reported_failure_blocks.
 Print Assumptions Composition.unknown_has_two_histories.
 Print Assumptions Composition.boot_after_effect.
 Print Assumptions Composition.sync_to_caller.
+Print Assumptions Composition.Call.one_call.
+Print Assumptions Composition.Call.checked_bytes.
+Print Assumptions Composition.Call.first_reply.
+Print Assumptions Composition.Call.journaled_exactly_after_settle.
+Print Assumptions Composition.Call.both_races.
+Print Assumptions Composition.denied_adoption.

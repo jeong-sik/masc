@@ -2256,6 +2256,54 @@ let test_a_pass_that_fires_announces_the_patchbay () =
   | frames ->
       Alcotest.failf "expected one announcement, heard %d" (List.length frames)
 
+let test_delivery_retry_announcements () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let module E = Patchbay_engine in
+  let keepers = [ "alpha"; "beta" ] in
+  let envelope = task_submitted_envelope ~event_id:"retry-event" in
+  let wake keeper_name =
+    E.Wake_keeper
+      { keeper_name; wake = Patchbay_first_class.Wake_carry; envelope;
+        patch_id = "retry"; cable_id = keeper_name; also_via = []; active_via = [] }
+  in
+  let staged, _ =
+    E.stage_deliveries ~now:1. ~due_for:(fun _ -> None) E.empty_state
+      (List.map wake keepers)
+  in
+  let path = Patchbay_runtime.state_file_path ~config_root in
+  write_raw path (Yojson.Safe.to_string (E.state_to_yojson staged));
+  let pending () =
+    read_raw path |> Yojson.Safe.from_string |> E.state_of_yojson
+    |> Result.get_ok |> E.pending_deliveries
+  in
+  let retry label count =
+    let frames =
+      observed_dataset_frames ~id:"patchbay-retry" (fun () ->
+          match Patchbay_runtime.retry_pending_deliveries ~config with
+          | Ok () -> ()
+          | Error err -> Alcotest.fail (Patchbay_runtime.emit_error_to_string err))
+      |> List.filter (fun fields ->
+          Masc.Workspace_dataset_event.of_fields fields
+          = Ok Masc.Workspace_dataset_event.Patchbay)
+    in
+    Alcotest.(check int) label count (List.length frames)
+  in
+  List.iter (fun name -> write_raw (carry_path ~config_root name) "{}") keepers;
+  retry "two refusals share one announcement" 1;
+  Alcotest.(check (list bool)) "both refusals are durable" [ true; true ]
+    (List.map (fun (row : E.pending_delivery) ->
+         match row.status with
+         | E.Receiver_refused _ -> true
+         | Ready | Awaiting_receipt _ | Outcome_unknown _ -> false) (pending ()));
+  retry "same refusals stay quiet" 0;
+  List.iter (fun name -> Sys.remove (carry_path ~config_root name)) keepers;
+  retry "two acknowledgements share one announcement" 1;
+  Alcotest.(check int) "acknowledged rows leave the queue" 0 (List.length (pending ()));
+  retry "empty queue stays quiet" 0;
+  List.iter (fun name ->
+      check_receipt_ids "each receiver took custody once" [ name, envelope.event_id ]
+        (pending_receipt_ids ~config_root name)) keepers
+
 (* A batch hears each Task's Goal as the link stores it: trimmed, and none for
    a blank id. *)
 let test_a_batch_announces_each_goal_trimmed () =
@@ -3743,5 +3791,7 @@ let () =
     ; ( "observers"
       , [ Alcotest.test_case "a pass that fires announces the patchbay" `Quick
             test_a_pass_that_fires_announces_the_patchbay
+        ; Alcotest.test_case "retry announces only committed delivery changes" `Quick
+            test_delivery_retry_announcements
         ] )
     ]

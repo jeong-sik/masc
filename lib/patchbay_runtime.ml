@@ -577,7 +577,7 @@ let make_owner_of_subject ~task_owners :
 (* The observers read [Query.patchbay] again. The frame names no cable and
    counts no effect: the reader takes both from its own read. A failed
    broadcast is counted and logged by [Workspace_dataset_event.announce]. *)
-let broadcast_patchbay_updated ~effect_count:_ =
+let broadcast_patchbay_updated () =
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
 let build_wake_payload_parts ~keeper_name ~receipt ~title ~message =
@@ -1342,13 +1342,15 @@ let due_for ~now (wake : Patchbay_engine.keeper_wake) =
 
 (* Each transition rereads the current state under its lock. Other cables can
    route while an external receiver is taking custody of this delivery. *)
-let change_delivery ~config_root f =
+let change_delivery ?changed ~config_root f =
   let open Result.Syntax in
   with_state_lock ~config_root (fun () ->
       let* state = load_state_unlocked ~config_root in
       let next, value = f state in
       if next == state then Ok value else
-      let+ () = save_state_unlocked ~config_root (Patchbay_engine.state_to_yojson next) in value)
+      let+ () = save_state_unlocked ~config_root (Patchbay_engine.state_to_yojson next) in
+      Option.iter (fun flag -> flag := true) changed;
+      value)
 
 let webhook_wake (wake:Patchbay_engine.keeper_wake) =
   Lane_webhook_ingress_store.source_event_ids wake.envelope <> []
@@ -1415,10 +1417,10 @@ let acknowledge_terminal_sources ~config events =
 
 (* A row that turns refused or unknown is logged when it turns. A retry pass
    that finds the same answer writes nothing and logs nothing. *)
-let set_delivery ~config ~config_root id status =
+let set_delivery ~changed ~config ~config_root id status =
   let open Result.Syntax in
   let+ turned,ready =
-    change_delivery ~config_root (fun st ->
+    change_delivery ~changed ~config_root (fun st ->
         match Patchbay_engine.find_delivery st id with
         | None -> st, (None,[])
         | Some row when Some row.status = status -> st, (None,[])
@@ -1467,14 +1469,14 @@ let receive_fusion ~config ~inputs (item : Patchbay_engine.pending_delivery) ~pr
 (* [ended] names the instances this offer already found ended before their
    request ran; a refresh asked again does not choose them. Each one found
    ended joins the list, so the asking stops once no other instance is live. *)
-let rec offer_delivery ~ended ~config ~config_root id =
+let rec offer_delivery ~changed ~ended ~config ~config_root id =
   let open Result.Syntax in
   let module E = Patchbay_engine in
   let module O = Lane_addon_observation_request in
   let* selected = change_delivery ~config_root (fun st ->
       st, Option.map (fun (item:E.pending_delivery) ->
         item,E.frozen_inputs_for_event st ~event_id:item.event.event_id) (E.find_delivery st id)) in
-  let finish = set_delivery ~config ~config_root id in
+  let finish = set_delivery ~changed ~config ~config_root id in
   let accept = function Ok () -> finish None | Error why -> finish (Some (E.Receiver_refused why)) in
   match selected with
   | None -> Ok ()
@@ -1527,8 +1529,8 @@ let rec offer_delivery ~ended ~config ~config_root id =
                       "Add-on refresh has no live instance other than %s, which ended before its observation ran"
                       (String.concat ", " ended)))
                 | (_ :: _ as ids), _ ->
-                    let* rows = change_delivery ~config_root (fun st -> E.bind_refresh_instances st ~id ids) in
-                    offer_deliveries ~ended ~config ~config_root rows))
+                    let* rows = change_delivery ~changed ~config_root (fun st -> E.bind_refresh_instances st ~id ids) in
+                    offer_batch ~changed ~ended ~config ~config_root rows))
       | E.Addon_observation { instance_id; run_id; installation_id } ->
           let request_id = "patchbay-observe-" ^ sha256_hex_parts
             [patch_id; cable_id; item.event.event_id; run_id; installation_id; instance_id] in
@@ -1546,8 +1548,8 @@ let rec offer_delivery ~ended ~config ~config_root id =
            | Ok (O.Terminal { O.phase = O.Instance_ended; _ }) ->
                (* The instance ended before the request ran, so no call was
                   made. The installation's live instances are asked again. *)
-               let* () = change_delivery ~config_root (fun st -> E.reopen_refresh st ~id, ()) in
-               offer_delivery ~ended:(instance_id :: ended) ~config ~config_root id
+               let* () = change_delivery ~changed ~config_root (fun st -> E.reopen_refresh st ~id, ()) in
+               offer_delivery ~changed ~ended:(instance_id :: ended) ~config ~config_root id
            | Ok (O.Terminal { O.phase = O.Queued | O.Calling _; _ }) ->
                finish (Some (E.Awaiting_receipt ("named observation " ^ request_id ^ " has not finished"))))
       | E.Addon_act { authority = E.Operator_declared; run_id; installation_id; action_id; request_id; revision_digest } ->
@@ -1562,9 +1564,17 @@ let rec offer_delivery ~ended ~config ~config_root id =
           (match receive_fusion ~config ~inputs item ~preset ~graph ~revision_digest with
            | Ok status -> finish status | Error reason -> accept (Error reason))
 
-and offer_deliveries ?(ended = []) ~config ~config_root rows =
+and offer_batch ~changed ~ended ~config ~config_root rows =
   List.fold_left (fun result (item : Patchbay_engine.pending_delivery) ->
-      Result.bind result (fun () -> offer_delivery ~ended ~config ~config_root item.id)) (Ok ()) rows
+      Result.bind result (fun () -> offer_delivery ~changed ~ended ~config ~config_root item.id)) (Ok ()) rows
+
+(* Routing and all its receiver writes share one announcement. Flush outside
+   the state lock even if a later offer fails after an earlier commit. *)
+let offer_deliveries ?(routing_changed = false) ~config ~config_root rows =
+  let changed = ref routing_changed in
+  Fun.protect
+    ~finally:(fun () -> if !changed then broadcast_patchbay_updated ())
+    (fun () -> offer_batch ~changed ~ended:[] ~config ~config_root rows)
 
 (* ------------------------------------------------------------------------- *)
 (* Public routing entrypoints                                                *)
@@ -1687,10 +1697,9 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
       in
       let open Result.Syntax in
       let* effects, deliveries, changed = step_res in
-      let* () = offer_deliveries ~config ~config_root deliveries in
+      let routing_changed = enabled_patches <> [] && (changed || effects <> []) in
+      let* () = offer_deliveries ~routing_changed ~config ~config_root deliveries in
       List.iter log_routing_effect effects;
-      if enabled_patches <> [] && (changed || effects <> []) then
-        broadcast_patchbay_updated ~effect_count:(List.length effects);
       Ok effects)
   with Routing_input_unavailable detail -> Error (refused Routing_inputs_unavailable detail)
 
@@ -1829,7 +1838,7 @@ let evaluate_pending_idles ~config =
         (match stage_deliveries ~now:row.observed_at next [wake] with
          | Ok (staged,added) -> staged,List.rev_append added deliveries
          | Error _ -> st,deliveries)) (state,[]) observations) in
-  (match offer_deliveries ~config ~config_root (List.rev due) with
+  (match offer_deliveries ~routing_changed:(due <> []) ~config ~config_root (List.rev due) with
    | Ok () -> ()
    | Error error -> Log.Keeper.warn "patchbay_runtime: idle member delivery remains pending: %s" (emit_error_to_string error));
   Ok ()
@@ -2186,8 +2195,8 @@ let observe_idle ~(config : Workspace.config) ?now ?required_task ?required_meas
                 in
                 emit_ordered ~label:"group_all_idle" ~config ~now ?required_task ?required_measurements ?required_board ~defer:false { envelope with causes }
           | Ok (Some deliveries, _) ->
-              (match offer_deliveries ~config ~config_root deliveries with
-               | Ok () -> broadcast_patchbay_updated ~effect_count:1
+              (match offer_deliveries ~routing_changed:true ~config ~config_root deliveries with
+               | Ok () -> ()
                | Error error -> Log.Keeper.warn "patchbay_runtime: group delivery remains pending: %s" (emit_error_to_string error))
           | Error error ->
               Log.Keeper.warn

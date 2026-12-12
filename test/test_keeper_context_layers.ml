@@ -352,6 +352,15 @@ let test_fleet_context_in_selected_window () =
     (projected = [ historical; remaining; host; recovery ]);
   check bool "current pending rows remain attributable" true
     (Fleet.matches_outside (Option.get proof) ~issued remaining);
+  let original : Turn_record.prompt_block =
+    { block = Dynamic_context; bytes = String.length issued
+    ; digest = Agent_core_sha256.(digest_string issued |> to_hex) }
+  in
+  let blocks = Fleet.prompt_blocks (Option.get proof) [ original ] in
+  check bool "only bytes of the pending section are attributed to this request" true
+    (blocks =
+       [ { original with bytes = String.length pending
+         ; digest = Agent_core_sha256.(digest_string pending |> to_hex) } ]);
   check bool "a narrower retry restores the list" true
     (fst (Fleet.project ~assembly [ fresh; host ]) = [ marked; host ]);
   let alone, only_fleet = fleet_fixture "[message a] fleet: same\n" in
@@ -384,6 +393,11 @@ let test_private_connector_requires_request_only_runtime () =
     |> fun sealed -> Runtime_execution.Agent_core sealed
   in
   let supports = Runtime_execution.supports_request_only_context in
+  let retained = Runtime_execution.retains_outside_in_history in
+  check bool "native Anthropic retains the outside text" true (retained (api Anthropic));
+  check bool "an external response chain cannot prove our historical rows" false
+    (retained (api ~previous_response_id:"response-fixture" OpenAI_compat));
+  check bool "a request-only provider cannot hold the list" false (retained (api Glm));
   check bool "ordinary Agent Core HTTP receives request-local context" true
     (supports (api OpenAI_compat));
   check bool "signed context can be retained in the Anthropic checkpoint" false

@@ -32,6 +32,7 @@ type runtime_attempt =
   ; lane_attempt_index : int
   ; checkpoint_owner : Runtime_execution.checkpoint_owner
   ; supports_request_only_context : bool
+  ; retains_outside_in_history : bool
   ; tool_result_inline_ceiling_bytes : int
   ; tool_surface_enabled : bool
   ; usage_report : Runtime_execution.usage_report
@@ -2926,6 +2927,8 @@ let run_named
                  Runtime_execution.checkpoint_owner runtime.Runtime_instance.execution
              ; supports_request_only_context =
                  Runtime_execution.supports_request_only_context runtime.Runtime_instance.execution
+             ; retains_outside_in_history =
+                 Runtime_execution.retains_outside_in_history runtime.Runtime_instance.execution
              ; tool_result_inline_ceiling_bytes =
                  Runtime_execution.tool_result_inline_ceiling_bytes runtime.Runtime_instance.execution
              ; tool_surface_enabled = surface_enabled

@@ -1456,7 +1456,18 @@ let run_turn
        [System_context]/[Outside_context] carriers for [Masc_agent_core]
        attempts; the error path below also reads this when no [run_result]
        is returned. *)
-    let last_dispatched_checkpoint_owner = ref None in
+    let last_attempt : Keeper_turn_driver.runtime_attempt option ref = ref None in
+    let checkpoint_owner () =
+      Option.map (fun (a : Keeper_turn_driver.runtime_attempt) -> a.checkpoint_owner) !last_attempt
+    in
+    let context_presence ~checkpoint_owner fleet_context =
+      let presence = prompt_context_presence_for_owner ~checkpoint_owner
+          acc.Keeper_run_tools_hook_accumulator.extra_system_context_assembly in
+      match fleet_context with
+      | None -> presence
+      | Some projection ->
+        { presence with outside_context_present = Keeper_fleet_context.outside_present projection }
+    in
     let model_input_projection messages =
       (* [messages] is the current provider attempt's transmission view: the
          carried range [Keeper_turn_driver_try_provider.bounded_model_input_projection]
@@ -1473,11 +1484,20 @@ let run_turn
           Request_evidence.observe_projection Request_evidence.Unprojected
             !request_evidence_ref;
         error
-      | Ok projected_messages as result ->
+      | Ok messages ->
+        (* Recompute against each selected request. A narrower retry may
+           have lost the only copy of the fleet list. The original issuer
+           assembly remains available for that retry and for failover. *)
+        let projected_messages, fleet_context =
+          match !last_attempt, acc.extra_system_context_assembly with
+          | Some attempt, Some assembly
+            when attempt.checkpoint_owner = Masc_agent_core && attempt.retains_outside_in_history
+                 && not (Keeper_context_assembly.has_connector_personal_memory assembly) ->
+            Keeper_fleet_context.project ~assembly messages
+          | _ -> messages, None
+        in
         let { Keeper_context_assembly.system_context_present; outside_context_present } =
-          prompt_context_presence_for_owner
-            ~checkpoint_owner:!last_dispatched_checkpoint_owner
-            acc.Keeper_run_tools_hook_accumulator.extra_system_context_assembly
+          context_presence ~checkpoint_owner:(checkpoint_owner ()) fleet_context
         in
         let provider_content =
           Keeper_agent_prompt_metrics.provider_content_of_transmitted
@@ -1489,7 +1509,7 @@ let run_turn
            reading logs; the record has to tell a reader of the metrics why
            the turn carries no bytes. *)
         request_evidence_ref :=
-          Request_evidence.observe_projection
+          Request_evidence.observe_projection ?fleet_context
             (Request_evidence.Projected provider_content) !request_evidence_ref;
         (match provider_content with
          | Ok _ -> ()
@@ -1498,7 +1518,7 @@ let run_turn
              "turn input composition unavailable: keeper=%s trace=%s reason=%s"
              meta.name trace_id
              (Keeper_agent_prompt_metrics.provenance_failure_summary failure));
-        result
+        Ok projected_messages
     in
     (* Attribution recorded by an official-client lane, which windows the
        provider-bound history inside the runtime and hands the result to a
@@ -1902,8 +1922,7 @@ let run_turn
                       ~on_runtime_attempt:
                         (fun attempt ->
                            runtime_walk_observed := true;
-                           last_dispatched_checkpoint_owner :=
-                             Some attempt.Keeper_turn_driver.checkpoint_owner;
+                           last_attempt := Some attempt;
                            Keeper_turn_preview.note_attempt ~writer:preview
                              ~now:(Time_compat.now ()) ~runtime_id:attempt.runtime_id
                              ~checkpoint_owner:attempt.Keeper_turn_driver.checkpoint_owner;
@@ -1986,6 +2005,7 @@ let run_turn
                            reply_request_ref := Some (runtime_id, attempt, node_id, provider_turn, wire))
                       ~on_request_wire_observation:
                         (fun ~runtime_id ~body_bytes ~serialized ~projected_messages ->
+                           let fleet_context = Request_evidence.fleet_context !request_evidence_ref in
                            let final_provider_content =
                              match Request_evidence.projection !request_evidence_ref,
                                    projected_messages with
@@ -1993,9 +2013,8 @@ let run_turn
                                let { Keeper_context_assembly.system_context_present
                                    ; outside_context_present
                                    } =
-                                 prompt_context_presence_for_owner
-                                   ~checkpoint_owner:(Some Runtime_execution.Masc_agent_core)
-                                   acc.Keeper_run_tools_hook_accumulator.extra_system_context_assembly
+                                 context_presence ~checkpoint_owner:(Some Runtime_execution.Masc_agent_core)
+                                   fleet_context
                                in
                                Some (Keeper_agent_prompt_metrics.provider_content_of_transmitted
                                  ~outside_context_present
@@ -2035,7 +2054,11 @@ let run_turn
                               let attribution : Request_evidence.attribution =
                                 { runtime_profile = runtime_id
                                 ; schema_observation_scope = Schema_observation.current_scope ()
-                                ; prompt_blocks = acc.prompt_blocks
+                                ; prompt_blocks =
+                                    (match fleet_context with
+                                     | None -> acc.prompt_blocks
+                                     | Some projection ->
+                                       Keeper_fleet_context.prompt_blocks projection acc.prompt_blocks)
                                 ; provider_content
                                 ; tools = request_tools
                                 }
@@ -2051,7 +2074,7 @@ let run_turn
                            let wire_ordinary_digest =
                              match acc.issued_ordinary_digest, retained_messages with
                              | Some (outside_text, proof), Some messages ->
-                               Keeper_provider_input_snapshot.bind_ordinary_digest
+                               Keeper_provider_input_snapshot.bind_ordinary_digest ?fleet_context
                                  ~outside_text proof messages
                              | None, _ | Some _, None -> None
                            in
@@ -2362,7 +2385,7 @@ let run_turn
        (* An official-client turn that fails never reaches [finalize], yet its
           input is already a fragment and its tools may already have acted.
           Persist its tool observations and client-turn ledger line here. *)
-       (match turn_result, !last_dispatched_checkpoint_owner with
+       (match turn_result, checkpoint_owner () with
         | Error _, Some Runtime_execution.Official_client ->
           Keeper_agent_run_finalize_response.record_errored_official_turn
             ~config

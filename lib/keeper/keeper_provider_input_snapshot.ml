@@ -27,16 +27,20 @@ type pending_ordinary_digest =
   ; source : Keeper_memory_os_recall.ordinary_digest_proof
   }
 
-let bind_ordinary_digest ~outside_text source messages =
+let bind_ordinary_digest ?fleet_context ~outside_text source messages =
+  let matches (message : Agent_core.Types.message) =
+    match fleet_context with
+    | Some projection -> Keeper_fleet_context.matches_outside projection ~issued:outside_text message
+    | None ->
+      message.role = User && message.name = None && message.tool_call_id = None
+      && message.metadata = [] && message.content = [ Text outside_text ]
+  in
   let rec find_unique index found = function
     | [] -> found
     | (message : Agent_core.Types.message) :: rest ->
       let next = index + 1 in
       (match message.origin with
-      | Outside_context when message.role = User
-                             && message.name = None && message.tool_call_id = None
-                             && message.metadata = []
-                             && message.content = [ Text outside_text ] ->
+      | Outside_context when matches message ->
         (match found with
         | None -> find_unique next (Some { bound_message_index = index; source }) rest
         | Some _ -> None)

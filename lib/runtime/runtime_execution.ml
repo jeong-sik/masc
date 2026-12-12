@@ -95,13 +95,19 @@ let checkpoint_owner = function
 
 let claude_code_inline_result_bytes = 32_768
 
-let supports_request_only_context = function
+let retains_outside_in_history = function
   | Agent_core sealed ->
+    (match (Runtime_account_access.api_declaration sealed).kind with
+     | Anthropic -> true
+     | OpenAI_compat | Kimi | Ollama | Gemini | Glm -> false)
+  | Codex_app_server _ | Claude_code _ | Acp _ -> false
+;;
+
+let supports_request_only_context = function
+  | Agent_core sealed as execution ->
     let provider = Runtime_account_access.api_declaration sealed in
     Option.is_none provider.previous_response_id
-    && (match provider.kind with
-        | Anthropic -> false
-        | OpenAI_compat | Kimi | Ollama | Gemini | Glm -> true)
+    && not (retains_outside_in_history execution)
   | Codex_app_server _ | Claude_code _ | Acp _ -> false
 ;;
 

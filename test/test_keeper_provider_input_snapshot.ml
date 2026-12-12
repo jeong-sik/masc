@@ -650,6 +650,30 @@ let test_automatic_digest_requires_the_fresh_carrier_and_bound_reply () =
     let source : Keeper_memory_os_recall.ordinary_digest_proof =
       { snapshot_revision = 4; snapshot_digest = (fun () -> digest); facts = [ fact ] }
     in
+    let module Layers = Keeper_context_layers in
+    let partition = Layers.assemble_prepared ~content_of:(function
+      | Fleet_messages ->
+        Some (Layers.prepare_rows ~head:"fleet\n" ~rows:[ "[message a] fleet: news\n" ] ~tail:"\n")
+      | _ -> None) in
+    let assembly = Keeper_context_assembly.assemble ~dynamic_context_partition:(Some partition)
+        ~existing_extra_system_context:None
+        ~blocks:[ Memory_os_recall, outside_text; Dynamic_context, Layers.text partition ] in
+    let issued = Option.get (snd (Keeper_context_assembly.split_outside_context assembly)) in
+    let fresh = { message with origin = Outside_context; content = [ Text issued ] } in
+    let first, seen = Keeper_fleet_context.project ~assembly [ fresh ] in
+    let stamped = List.hd first in
+    let retained = { stamped with origin = Historical_system_context
+      ; metadata = Llm_provider.Message_origin_lowering.mark_historical_outside_context
+          stamped.metadata } in
+    let second, reduced = Keeper_fleet_context.project ~assembly [ retained; fresh ] in
+    let bound fleet_context messages =
+      Option.is_some (Snapshot.bind_ordinary_digest ?fleet_context ~outside_text:issued source messages)
+    in
+    check bool "ordinary recall remains bound on first and reduced fleet requests" true
+      (bound seen first && bound reduced second);
+    check bool "neither a previous projection nor changed text binds that recall" false
+      (bound seen second || bound reduced first ||
+       bound reduced [ { fresh with content = [ Text "edited" ] } ]);
     let bind = Snapshot.bind_ordinary_digest ~outside_text source in
     let outside = { message with origin = Outside_context } in
     let historical = { outside with origin = Historical_system_context } in

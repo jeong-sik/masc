@@ -1,7 +1,6 @@
 (* RFC librarian-call-only-proposes §7.6: the writer narrows what the lane
-   refused and widens again as commits pass it. The same rules are in
-   specs/bug-models/LibrarianWidth.tla; each case below is a path that
-   model checks. *)
+   refused and widens again as commits pass it. These examples exercise the OCaml caller
+   of the decisions extracted from LibrarianWidthLaws.v. *)
 
 open Alcotest
 module Width = Masc.Librarian_width

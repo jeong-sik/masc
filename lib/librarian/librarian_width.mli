@@ -11,21 +11,22 @@
     and so do a declaration of another lane value, a restart of reading and
     an adoption. Nothing here reads a file or a clock.
 
-    [specs/bug-models/LibrarianWidth.tla] has the same rules. Its names are
-    these:
+    [proofs/librarian_width/LibrarianWidthLaws.v] supplies the extracted
+    transitions. Coordinates count physical spans and readable items
+    within the first span. An unchanged item sequence is required to
+    interpret the narrower item count as a shorter file prefix.
 
     {v
-    model                                here
-    su, si                               the units level and the items level of t
-    Entry(n) = [size, left]              a range { size; left }
-    w, NextW, EntryWidth                 next
-    OfferUnits, HeadItems                offered.units, offered.head_items
-    PartialHead                          a commit whose within is Item _
-    FullUnits                            passed's Whole_units
-    Sub, AfterCommitU, AfterCommitI      committed
-    Same, Push, PushUnits, PushItems     refused
-    Narrower                             next (refused t ~asked w)
-    OfferUnits >= 2 \/ HeadItems >= 2    breadth's Wider
+    Rocq                                 here
+    unit_ranges, item_ranges             t
+    Range size remaining                 one refused range
+    next, limit                          next
+    offer                                offered.units, offered.head_items
+    bill, passed_count                   passed
+    sub, committed                       committed
+    push, refused                        refused
+    smaller                              next (refused t ~asked w)
+    wider                                breadth's Wider
     v} *)
 
 (** One or more: no width is narrower than one item. *)

@@ -46,7 +46,7 @@ OCaml via `ExtrOcamlBasic`.
 | `patchbay_join` | `proofs/patchbay_join/PatchbayJoinLaws.v` | `lib/patchbay_join_laws/patchbay_join_laws.{ml,mli}` | `lib/patchbay/patchbay_engine.ml` | 11 |
 | `row_facts` | `proofs/row_facts/RowFactsLaws.v` | `lib/core/fact_cell_laws.{ml,mli}` | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` | 52 |
 | `curator_narrowing` | `proofs/curator_narrowing/CuratorNarrowingLaws.v` | `lib/workspace_memory/workspace_memory_narrowing_laws.{ml,mli}` | `lib/workspace_memory/workspace_memory_narrowing.ml` | 77 |
-| `librarian_width` | `proofs/librarian_width/LibrarianWidthLaws.v` | `lib/librarian/librarian_width_laws.{ml,mli}` | `lib/librarian/librarian_width.ml` | 36 |
+| `librarian_width` | `proofs/librarian_width/LibrarianWidthLaws.v` | `lib/librarian/librarian_width_laws.{ml,mli}` | `lib/librarian/librarian_width.ml` | 50 |
 | `runtime_standing` | `proofs/runtime_standing/RuntimeStandingLaws.v` | `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}` | none yet; `test/test_runtime_standing_laws.ml` compares it with `lib/runtime/runtime_candidate_backpressure_state.ml` and `runtime_candidate_standing.ml` | 13 |
 
 ### Curator narrowing
@@ -103,6 +103,31 @@ Eio scheduling and the atomic primitives are outside that argument.
 settles. `check_wait` separates the caller deadline from the current slot's
 monotonic age. The cache claim, cancellation and lane tests exercise the
 OCaml callers with a real executor pool.
+
+### Librarian width
+
+`Librarian_width` uses the extracted two-level memory for refused units
+and head items. `checked_end` validates message numbers, slice ends and
+bundle bounds before the reader advances. The caller checks signed
+coordinates before crossing into natural-number arithmetic. A zero or
+negative movement preserves the previous memory.
+
+`reference_trace` compares each step with independent push and subtraction
+rules. `not_refused_before` covers arbitrary later arrivals between reads.
+With at least one readable item per span, `pad = 0` measures the original
+item positions. With missing content, `pad = 1` gives each physical span
+one additional unit of weight. Only finishing that span consumes the
+extra unit. A sparse head can have no readable items. Changed store
+contents may move a file boundary even when the number of requested
+items shrinks. The position theorem assumes stable readable prefixes.
+
+`capacity_drains` covers the original fixed-capacity model for any finite
+arrival schedule and any item weights bounded by the lane capacity.
+Weak fairness applies separately to Answer and Refuse. A lane unable to
+fit a single item is handled by the bottom decision. `remembered_tail`,
+`wrong_push_never_drains` and `sparse_spans` exercise lost outer ranges,
+incorrect duplicate detection, silent narrowing and missing rows.
+The width, unit-content and writer-machine tests cover the OCaml boundary.
 
 ### Task ownership
 

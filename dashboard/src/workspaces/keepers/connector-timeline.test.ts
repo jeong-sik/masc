@@ -64,6 +64,22 @@ describe('Workspace connector activity', () => {
     expect(filterCalls(rows, filters).map(row => row.entry.ts)).toEqual([4])
   })
 
+  it('distinguishes similarly labelled operations and keeps a selected operation available at zero results', () => {
+    const slack = { ...source, connections: [{ ...github, providerId: 'slack', providerLabel: 'Slack' }] }
+    const rows = connectorCalls(slack, [
+      call(1, { tool: 'slack_search_messages' }),
+      call(2, { tool: 'slack_conversations_history' }),
+    ])
+    const pick = { services: ['slack'], tool: 'slack_search_messages' }
+    const shown = timelineOptions(rows, pick)
+    expect(shown.tools.get('slack_search_messages')).toContain('search_messages')
+    expect(shown.tools.get('slack_conversations_history')).toContain('conversations_history')
+    const empty = timelineOptions(rows, { ...pick, query: 'conversations_history' })
+    expect(empty.results).toHaveLength(0)
+    expect(empty.tools.has(pick.tool)).toBe(true)
+    expect(timelineOptions(rows, { services: ['slack'], query: 'conversations_history' }).results).toHaveLength(1)
+  })
+
   it('treats completion as a call outcome and uses the call timestamp in the viewer’s local calendar', () => {
     const day = new Date(2026, 11, 12, 0, 0, 0).getTime() / 1000
     const rows = connectorCalls(source, [

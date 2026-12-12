@@ -1,4 +1,5 @@
 import { computed } from '@preact/signals-react'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import type { KeeperActivationMode } from '../../lib/keeper-activation-mode'
 import { keeperGroupName } from '../../lib/keeper-group'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
@@ -1545,6 +1546,7 @@ export function fetchKeeperToolResultApi(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/tool-result?${params.toString()}`,
     {
       signal,
+      timeoutMs: DEFAULT_GET_TIMEOUT_MS,
       decode: (raw) => {
         const body = isRecord(raw) && isRecord(raw.data) ? raw.data : raw
         if (!isRecord(body)) throw new Error('Invalid tool-result payload')
@@ -2859,6 +2861,7 @@ export function fetchKeeperToolCallsApi(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/tool-calls?limit=${limit}`,
     {
       signal,
+      timeoutMs: DEFAULT_GET_TIMEOUT_MS,
       decode: (raw) => {
         if (!isRecord(raw) || !Array.isArray(raw.entries)) throw new Error('도구 호출 응답에 entries가 없습니다.')
         const rec = raw

@@ -221,6 +221,8 @@
 .ct-notice summary { cursor: pointer; color: var(--warn-fg); }
 .ct-notice details > div { padding-inline-start: var(--sp-3); }
 @container connector-feed (max-width: 33rem) {
+  .ct-controls { position: relative; }
+  .ct-panel { position: static; margin-top: var(--sp-2); overscroll-behavior: auto; }
   .ct-actions button { min-width: 34px; min-height: 34px; }
   .ct-actions button span { display: none; }
   .ct-options select { width: auto; max-width: 9rem; }

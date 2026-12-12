@@ -19,7 +19,8 @@
  * refresh failed and offers to read again.
  */
 
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { graphql } from 'relay-runtime'
 import type {
   KeeperIdentityConnectionsQuery,
@@ -67,6 +68,10 @@ const ROSTER_NOT_READ = 'roster_not_read'
 
 /** How long a read answers a workspace that opens again without asking the server. */
 const CONNECTIONS_TTL_MS = 60_000
+
+// Relay can join identical variables even across different resource-cache
+// keys. Track only in-flight subscriptions, never the connection data.
+const pending = new Map<string, { instance: string | null; signal: AbortSignal }>()
 
 export type IdentityConnectionState =
   /** Attached, and the Keeper's turns are handed the service's tools. */
@@ -148,14 +153,22 @@ export function loadKeeperIdentityConnections(reason: FetchReason): Promise<Obse
   return resourceCache.fetch<KeeperIdentityConnections>(
     listed.key,
     async (signal) => {
-      const res = await fetchRelayQuery<KeeperIdentityConnectionsQuery>(
-        keeperIdentityConnectionsQuery,
-        { keepers: listed.keepers },
-        { signal },
-      )
-      if (!res.ok) return res
-      const byKeeper = decodeKeeperIdentityConnections(res.value.keeperIdentityConnections)
-      return byKeeper.ok ? ok({ byKeeper: byKeeper.value }) : err(decodeFailed(byKeeper.error))
+      for (const [key, running] of pending) {
+        if (running.instance !== listed.instance && !running.signal.aborted) resourceCache.clearKey(key)
+      }
+      pending.set(listed.key, { instance: listed.instance, signal })
+      try {
+        const res = await fetchRelayQuery<KeeperIdentityConnectionsQuery>(
+          keeperIdentityConnectionsQuery,
+          { keepers: listed.keepers },
+          { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+        )
+        if (!res.ok) return res
+        const byKeeper = decodeKeeperIdentityConnections(res.value.keeperIdentityConnections)
+        return byKeeper.ok ? ok({ byKeeper: byKeeper.value }) : err(decodeFailed(byKeeper.error))
+      } finally {
+        if (pending.get(listed.key)?.signal === signal) pending.delete(listed.key)
+      }
     },
     { ttlMs: CONNECTIONS_TTL_MS, topics: [KEEPER_IDENTITY_TOPIC, KEEPER_OAUTH_ATTEMPTS_DATASET], reason },
   )
@@ -192,20 +205,13 @@ export function identityConnectionsFailure(read: Observed<KeeperIdentityConnecti
 export function useKeeperIdentityConnections(enabled: boolean): void {
   const epoch = sessionEpoch.value
   const changes = keeperIdentityChanges.value
-  const previous = useRef<{ key: string; instance: string | null } | null>(null)
-  const listed = listedConnections()
-  const key = listed?.key ?? null
-  const instance = listed?.instance ?? null
+  const key = listedConnections()?.key ?? null
   const read = readKeeperIdentityConnections()
   const staleRead = read.kind === 'value' && read.stale && read.refreshError === undefined ? read : null
   useEffect(() => {
     if (!enabled || key === null) return
-    // Identical names produce identical Relay variables. Cancel the old
-    // instance's subscription before asking the replacement for its marks.
-    if (previous.current && previous.current.instance !== instance) resourceCache.clearKey(previous.current.key)
-    previous.current = { key, instance }
     void loadKeeperIdentityConnections('mount')
-  }, [enabled, epoch, key, changes, instance])
+  }, [enabled, epoch, key, changes])
   useEffect(() => {
     if (!enabled || staleRead === null) return
     void loadKeeperIdentityConnections('mount')

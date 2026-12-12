@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { fetchKeeperToolCallsApi, fetchKeeperToolResultApi } from './keepers-api'
@@ -90,6 +91,7 @@ describe('Progressive connector reads', () => {
 describe('Timeline original identity', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.useRealTimers()
     resetAuthStateForTests()
   })
   it.each([
@@ -119,6 +121,20 @@ describe('Timeline original identity', () => {
       vi.stubGlobal('fetch', async () => Response.json(reply))
       expect((await fetchKeeperToolCallsApi('art', 50, undefined, 'workspace')).ok).toBe(false)
     }
+  })
+
+  it('releases list and result reads on the Dashboard GET timeout', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', (_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+    }))
+    const ctrl = new AbortController()
+    const history = fetchKeeperToolCallsApi('art', 50, ctrl.signal, 'workspace')
+    const result = timelinePageReader()('art', 'x', 16384, ctrl.signal)
+    await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS + 1)
+    expect(await history).toMatchObject({ ok: false, error: { kind: 'timeout' } })
+    expect(await result).toMatchObject({ ok: false, error: { kind: 'timeout' } })
   })
 
   it('does not append a continuation that lost the original source', () => {

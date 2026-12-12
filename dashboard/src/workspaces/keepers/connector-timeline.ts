@@ -71,9 +71,9 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
   const close = () => { setPanel(null); setNeedle('') }
   const start = useRef<HTMLDivElement>(null)
   const returnToStart = () => {
-    if (start.current && bar.current && start.current.getBoundingClientRect().top < bar.current.getBoundingClientRect().top) {
-      start.current.scrollIntoView?.({ block: 'start' })
-    }
+    const node = start.current
+    const top = node?.closest('.ct-pane')?.getBoundingClientRect().top ?? 0
+    if (!panel && node && node.getBoundingClientRect().top < top) node.scrollIntoView?.({ block: 'start' })
     setLimit(batch)
   }
   const patch = (values: TimelineFilters) => {

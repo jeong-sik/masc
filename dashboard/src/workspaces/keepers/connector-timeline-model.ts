@@ -93,24 +93,31 @@ export function newestFirst(a: TimelineCall, b: TimelineCall) {
 export function timelineOptions(rows: readonly TimelineCall[], filters: TimelineFilters) {
   const keepers = new Set(filters.keepers)
   const services = new Set(filters.services)
+  const singleService = services.size === 1 ? filters.services?.[0] : undefined
   const query = normalize(filters.query ?? '')
   const counts = new Map<string, number>()
   const tools = new Map<string, string>()
   const results: TimelineCall[] = []
   let total = 0
   for (const row of rows) {
+    const provider = row.connection.providerId
+    if (singleService === provider) tools.set(row.entry.tool, row.operation)
     if (keepers.size && !keepers.has(row.entry.keeper)) continue
     if (filters.outcome && filters.outcome !== row.outcome) continue
     if (filters.from && row.day < filters.from) continue
     if (filters.to && (!row.day || row.day > filters.to)) continue
     if (query && !row.search.includes(query)) continue
-    const provider = row.connection.providerId
     counts.set(provider, (counts.get(provider) ?? 0) + 1)
     total++
     if (services.size && !services.has(provider)) continue
-    if (services.size === 1) tools.set(row.entry.tool, row.operation)
     if (!filters.tool || filters.tool === row.entry.tool) results.push(row)
   }
+  const names = new Map<string, number>()
+  for (const label of tools.values()) names.set(label, (names.get(label) ?? 0) + 1)
+  for (const [id, label] of tools) {
+    if (singleService && (names.get(label) ?? 0) > 1) tools.set(id, label + ' · ' + id.slice(singleService.length + 1))
+  }
+  if (filters.tool && !tools.has(filters.tool)) tools.set(filters.tool, filters.tool)
   results.sort((a, b) => filters.oldest && a.instant && b.instant ? newestFirst(b, a) : newestFirst(a, b))
   return { counts, tools, total, results }
 }

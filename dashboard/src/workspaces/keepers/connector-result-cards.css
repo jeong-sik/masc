@@ -222,3 +222,21 @@
 }
 .connector-reader .connector-controls:last-child { margin-block-end: 0; }
 .connector-reader select { max-width: min(55%, 20rem); }
+
+.connector-axes { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
+.connector-statistics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr));
+  gap: 1px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-1);
+  overflow: hidden;
+  background: var(--line-1);
+  margin: var(--sp-2) 0;
+}
+.connector-statistics div { padding: var(--sp-2) var(--sp-3); background: var(--bg-2); }
+.connector-statistics dt { color: var(--fg-2); font-size: var(--fs-12); }
+.connector-statistics dd { margin: 0; font-size: var(--fs-16); font-weight: 600; }
+.connector-statistics div:first-child dd { color: var(--info-fg); }
+.connector-row[data-kind="alert"] .connector-icon { color: var(--warn-fg); }
+.connector-row[data-kind="log"] p { font-family: var(--font-mono); white-space: pre-wrap; -webkit-line-clamp: 5; }

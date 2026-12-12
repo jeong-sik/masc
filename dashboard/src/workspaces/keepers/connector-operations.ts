@@ -1,0 +1,163 @@
+import { asRecord, asString } from '../../lib/json-coerce'
+import {
+  collection, date, hasError, list, meta, operations, serviceLink, single,
+  type ConnectorItem, type Registration, type Row, type Template,
+} from './connector-model'
+
+function count(raw: unknown): string | undefined {
+  if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0) return String(raw)
+  return typeof raw === 'string' && /^\d+$/.test(raw) ? raw : undefined
+}
+
+function deployment(raw: Row): ConnectorItem | null {
+  const row = asRecord(raw.node) ?? raw
+  const id = asString(row.id)
+  const status = asString(row.status)
+  if (!id || !status || hasError(row)) return null
+  const detail = asRecord(row.meta)
+  const service = asRecord(row.service)?.name ?? row.serviceName
+  return {
+    kind: 'deployment', title: asString(service) ?? id, href: serviceLink(row.url, 'railway.app', 'railway.com'),
+    metadata: meta({
+      status, environment: asRecord(row.environment)?.name ?? row.environmentName,
+      branch: detail?.branch, author: detail?.commitAuthor, updated: date(row.createdAt),
+    }),
+    excerpt: asString(detail?.commitMessage) ?? (service ? id : undefined),
+  }
+}
+
+const railway: Template['decode'] = (value, envelope) => {
+  const data = asRecord(envelope?.data)
+  const deployments = data?.deployments ?? envelope?.deployments
+  const connection = asRecord(deployments)
+  if (hasError(data) || hasError(connection)) return null
+  return list(connection?.edges ?? deployments ?? value, deployment)
+}
+
+function workflow(row: Row): ConnectorItem | null {
+  const title = asString(row.name) ?? asString(row.display_title)
+  if (!title || !count(row.id) || !asString(row.status)) return null
+  return {
+    kind: 'deployment', title, href: serviceLink(row.html_url, 'github.com'),
+    metadata: meta({
+      status: row.conclusion ?? row.status, branch: row.head_branch,
+      author: asRecord(row.actor)?.login, updated: date(row.updated_at),
+    }),
+    excerpt: asString(row.display_title),
+  }
+}
+
+function pod(row: Row): ConnectorItem | null {
+  const id = asString(row.id)
+  const status = asString(row.desiredStatus)
+  if (!id || !status) return null
+  const gpu = asRecord(asRecord(row.machine)?.gpuType)
+  const price = typeof row.costPerHr === 'number' && Number.isFinite(row.costPerHr) ? row.costPerHr : undefined
+  return {
+    kind: 'instance', title: asString(row.name) ?? id, href: serviceLink(row.url, 'console.runpod.io'),
+    metadata: meta({
+      status: `목표 ${status}`, region: row.dataCenterId ?? asRecord(row.machine)?.dataCenterId,
+      instance: gpu?.displayName ?? asRecord(row.machine)?.gpuDisplayName ?? row.gpuTypeId,
+      rate: price === undefined ? undefined : `$${price}/h`,
+    }), excerpt: asString(row.imageName),
+  }
+}
+
+function worker(row: Row): ConnectorItem | null {
+  const title = asString(row.name) ?? asString(row.id)
+  if (!title) return null
+  return {
+    kind: 'deployment', title, href: serviceLink(row.url, 'dash.cloudflare.com'),
+    metadata: meta({
+      updated: date(row.modified_on ?? row.created_on), type: row.usage_model, status: row.status,
+    }),
+    excerpt: asString(row.description),
+  }
+}
+
+function instance(row: Row): ConnectorItem | null {
+  const id = asString(row.InstanceId)
+  if (!id) return null
+  const name = Array.isArray(row.Tags) ? row.Tags.map(asRecord).find(t => t?.Key === 'Name')?.Value : null
+  return {
+    kind: 'instance', title: asString(name) ?? id, href: null,
+    metadata: meta({
+      status: asRecord(row.State)?.Name, instance: row.InstanceType, region: asRecord(row.Placement)?.AvailabilityZone,
+      updated: date(row.LaunchTime),
+    }), excerpt: name ? id : undefined,
+  }
+}
+
+const ec2: Template['decode'] = (_, envelope) => {
+  if (!Array.isArray(envelope?.Reservations)) return null
+  const items: ConnectorItem[] = []
+  for (const raw of envelope.Reservations) {
+    const reservation = asRecord(raw)
+    if (!reservation || hasError(reservation)) return null
+    const instances = list(reservation.Instances, instance)
+    if (!instances) return null
+    for (const item of instances.items) items.push(item)
+  }
+  return { kind: 'list', items }
+}
+
+function bucket(row: Row): ConnectorItem | null {
+  const title = asString(row.Name)
+  return title ? {
+    kind: 'folder', title, href: null,
+    metadata: meta({ region: row.BucketRegion, updated: date(row.CreationDate) }),
+  } : null
+}
+
+function table(row: Row): ConnectorItem | null {
+  const title = asString(row.name)
+  if (!title) return null
+  return {
+    kind: 'database', title, href: null,
+    metadata: meta({
+      space: row.schema, count: count(row.rows),
+      status: typeof row.rls_enabled === 'boolean' ? row.rls_enabled ? 'RLS 켜짐' : 'RLS 꺼짐' : undefined,
+    }), excerpt: asString(row.comment),
+  }
+}
+
+function alert(row: Row): ConnectorItem | null {
+  const title = asString(row.title)
+  const key = asString(row.shortId) ?? asString(row.id)
+  if (!title || !key) return null
+  return {
+    kind: 'alert', title: `${key} · ${title}`, href: serviceLink(row.permalink, 'sentry.io', '.sentry.io'),
+    metadata: meta({
+      status: row.status, level: row.level, project: asRecord(row.project)?.name,
+      count: count(row.count), users: count(row.userCount), updated: date(row.lastSeen),
+    }), excerpt: asString(row.culprit),
+  }
+}
+
+function log(row: Row): ConnectorItem | null {
+  const attrs = asRecord(row.attributes) ?? row
+  const message = asString(attrs.message)
+  if (!message || hasError(attrs)) return null
+  const service = asString(attrs.service) ?? asString(attrs.host)
+  return {
+    kind: 'log', title: service ?? '로그', href: null, metadata: meta({
+      level: attrs.status, service, updated: attrs.timestamp,
+    }), excerpt: message,
+  }
+}
+
+export const operationsTemplates: Registration[] = [
+  ...operations('railway', ['list-deployments', 'list_deployments', 'deployment_list'], '배포', railway),
+  ...operations('github', ['list_workflow_runs', 'actions_list_workflow_runs'], 'Actions', collection('workflow_runs', workflow)),
+  ...operations('runpod', ['list_pods', 'get_pods'], 'Pods', collection('pods', pod)),
+  ...operations('runpod', ['get_pod'], 'Pod', single(pod)),
+  ...operations('cloudflare', ['workers_list', 'workers_list_scripts', 'list_workers'], 'Workers',
+    (value, env) => list(env?.result ?? env?.workers ?? value, worker)),
+  ...operations('aws', ['describe_instances', 'ec2_describe_instances'], 'EC2', ec2),
+  ...operations('aws', ['list_buckets', 's3_list_buckets'], 'S3', collection('Buckets', bucket)),
+  ...operations('supabase', ['list_tables'], '테이블', collection('tables', table)),
+  ...operations('sentry', ['search_issues', 'list_issues'], '이슈', collection('issues', alert)),
+  ...operations('sentry', ['get_issue_details', 'get_issue'], '이슈 상세', single(alert)),
+  ...operations('datadog', ['search_datadog_logs', 'search_logs', 'list_logs'], '로그',
+    (value, env) => list(env?.data ?? env?.logs ?? value, log)),
+]

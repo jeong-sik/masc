@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react'
-import { File, FileText, GitPullRequest, CircleDot, ExternalLink, Link2, CalendarDays, Folder, ListTodo, Mail, MessageSquare } from 'lucide-react'
+import { Activity, Database, Server, Rocket, TriangleAlert, File, FileText, GitPullRequest, CircleDot, ExternalLink, Link2, CalendarDays, Folder, ListTodo, Mail, MessageSquare } from 'lucide-react'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { html } from '../../lib/html'
+import { ConnectorMetrics } from './connector-metric-view'
 import { ConnectorReader } from './connector-reader'
 import { columnNames, serviceName, type Dimension, type ConnectorItem, type ConnectorResult } from './connector-model'
 import { ConnectorItemViews } from './connector-item-views'
@@ -10,6 +11,7 @@ import './connector-result-cards.css'
 
 const iconFor = {
   page: FileText, issue: CircleDot, pull_request: GitPullRequest, file: File, reference: Link2,
+  deployment: Rocket, instance: Server, log: Activity, alert: TriangleAlert, database: Database,
   task: ListTodo, mail: Mail, message: MessageSquare, event: CalendarDays, folder: Folder,
 }
 
@@ -79,6 +81,7 @@ function ConnectorResultCards({ result, showLabel = true }: {
   return html`
     <section className="connector-results" aria-label=${label}>
       ${showLabel && html`<${ConnectorLabel} service=${service} operation=${operation} />`}
+      ${result.kind === 'metrics' && html`<${ConnectorMetrics} result=${result} />`}
       ${result.kind === 'sheet' && html`<${ConnectorSheet} sheet=${result} />`}
       ${result.kind === 'document' && html`<${ConnectorReader} doc=${result} />`}
       ${result.kind === 'list' && html`

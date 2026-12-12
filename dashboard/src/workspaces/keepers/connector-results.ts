@@ -3,6 +3,8 @@ import {
   collection, date, hasError, meta, operations, serviceLink, single,
   type ConnectorItem, type ConnectorResult, type Row, type SheetResult, type Template,
 } from './connector-model'
+import { operationsTemplates } from './connector-operations'
+import { metricTemplates } from './connector-metrics'
 import { documentTemplates } from './connector-documents'
 import { workspaceTemplates } from './connector-workspace'
 
@@ -27,6 +29,8 @@ const templates = new Map<string, Template>([
   ...operations('googledrive', ['get_file_metadata'], '파일 정보', single(driveFile)),
   ...workspaceTemplates,
   ...documentTemplates,
+  ...operationsTemplates,
+  ...metricTemplates,
 ])
 
 export function connectorTemplate(name: string) {

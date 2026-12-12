@@ -3,7 +3,7 @@ import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from
 import { html } from '../../lib/html'
 import { requestMicrophone } from '../../lib/microphone'
 import { LONG_RECORDING_MESSAGE, MAX_RECORDING_MS, recordingToWav } from '../../lib/voice-wav'
-import { transcribeVoiceAudio } from './keepers-api'
+import { transcribeVoiceAudio } from '../../api/voice-transcribe'
 
 type VoicePhase = 'idle' | 'requesting' | 'recording' | 'transcribing'
 
@@ -45,9 +45,17 @@ function microphoneError(cause: unknown): string {
   }
 }
 
-/** The parent keys this control by the authorized Keeper draft scope. */
-export function KeeperChatVoiceInput({ onTranscript }: { readonly onTranscript: (text: string) => void }) {
+/** The parent keys this control by the authorized draft scope. */
+interface VoiceInputProps {
+  /** Private controls can lose access before React removes the pane. */
+  readonly signal?: AbortSignal
+  readonly onTranscript: (text: string) => void
+  readonly onActiveChange?: (active: boolean) => void
+}
+
+export function VoiceInput({ onTranscript, onActiveChange, signal }: VoiceInputProps) {
   const [phase, setPhase] = useState<VoicePhase>('idle')
+  useLayoutEffect(() => { onActiveChange?.(phase !== 'idle') }, [onActiveChange, phase])
   const [error, setError] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const active = useRef<VoiceOperation | null>(null)
@@ -56,7 +64,7 @@ export function KeeperChatVoiceInput({ onTranscript }: { readonly onTranscript: 
     && isEpochCurrent(operation.epoch) && canAccessAdmin(authSession.peek())
 
   const begin = (initial: VoicePhase): VoiceOperation | null => {
-    if (active.current || !canAccessAdmin(authSession.peek())) return null
+    if (signal?.aborted || active.current || !canAccessAdmin(authSession.peek())) return null
     const operation = {
       epoch: currentSessionEpoch(), abort: new AbortController(),
       stream: null, recorder: null, timeout: null, finishRequested: false,
@@ -76,7 +84,13 @@ export function KeeperChatVoiceInput({ onTranscript }: { readonly onTranscript: 
     }
   }, [])
 
-  useLayoutEffect(() => clear, [clear])
+  useLayoutEffect(() => {
+    signal?.addEventListener('abort', clear, { once: true })
+    return () => {
+      signal?.removeEventListener('abort', clear)
+      clear()
+    }
+  }, [clear, signal])
 
   const finish = (operation: VoiceOperation, message: string | null = null) => {
     if (!owns(operation)) return
@@ -178,7 +192,7 @@ export function KeeperChatVoiceInput({ onTranscript }: { readonly onTranscript: 
   }
 
   return html`
-    <input ref=${fileInput} type="file" accept="audio/*" className="kp-hidden-input" onChange=${handleFile} />
+    <input ref=${fileInput} type="file" accept="audio/*" hidden onChange=${handleFile} />
     <button type="button" className="btn-ghost" disabled=${phase === 'requesting' || phase === 'transcribing'}
       onClick=${phase === 'recording' ? stopRecording : () => void startRecording()}>
       ${phase === 'recording' ? '녹음 완료' : '마이크'}

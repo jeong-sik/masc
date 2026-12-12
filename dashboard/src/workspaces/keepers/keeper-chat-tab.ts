@@ -31,7 +31,7 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { decodeSourcePayload } from '../../components/common/source-payload'
 import { KeeperWaitingStrip } from './keeper-waiting-strip'
 import { KeeperChatQueueStrip } from './keeper-chat-queue-strip'
-import { KeeperChatVoiceInput } from './keeper-chat-voice-input'
+import { VoiceInput } from '../../components/common/voice-input'
 import { KeeperSourcePayload } from './keeper-code-outline'
 import { keeperChatDraftScope, useKeeperChatDraft, type KeeperChatDraft } from './keeper-chat-draft'
 import {
@@ -4362,7 +4362,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                 </button>
               `}
               ${canTranscribeVoice && composerScope !== null && html`
-                <${KeeperChatVoiceInput}
+                <${VoiceInput}
                   key=${composerScope}
                   onTranscript=${(text: string) =>
                     setDraft(current => current.trim() ? `${current.trim()} ${text}` : text)}

@@ -4,7 +4,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { html } from '../../lib/html'
 import { MAX_RECORDING_MS } from '../../lib/voice-wav'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { KeeperChatVoiceInput } from './keeper-chat-voice-input'
+import { VoiceInput } from './voice-input'
 
 const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
 
@@ -26,7 +26,7 @@ afterEach(() => {
 it('asks for microphone access and opens the file picker only from the file control', async () => {
   const getUserMedia = vi.fn().mockRejectedValue(new DOMException('Permission denied', 'NotAllowedError'))
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } })
-  const view = render(html`<${KeeperChatVoiceInput} onTranscript=${vi.fn()} />`)
+  const view = render(html`<${VoiceInput} onTranscript=${vi.fn()} />`)
   const picker = view.container.querySelector('input[type=file]') as HTMLInputElement
   const openPicker = vi.spyOn(picker, 'click').mockImplementation(() => {})
 
@@ -48,7 +48,7 @@ it('releases the microphone when permission is granted after leaving Keeper Chat
     value: { getUserMedia: () => pendingPermission },
   })
   const onTranscript = vi.fn()
-  const view = render(html`<${KeeperChatVoiceInput} onTranscript=${onTranscript} />`)
+  const view = render(html`<${VoiceInput} onTranscript=${onTranscript} />`)
 
   fireEvent.click(view.getByRole('button', { name: '마이크' }))
   view.unmount()
@@ -74,10 +74,34 @@ it('stops an oversized recording without uploading it', async () => {
     configurable: true,
     value: { getUserMedia: async () => ({ getTracks: () => [{ stop }] }) },
   })
-  const view = render(html`<${KeeperChatVoiceInput} onTranscript=${vi.fn()} />`)
+  const view = render(html`<${VoiceInput} onTranscript=${vi.fn()} />`)
   await act(async () => { fireEvent.click(view.getByRole('button', { name: '마이크' })) })
   act(() => { vi.advanceTimersByTime(MAX_RECORDING_MS) })
   expect(view.getByRole('alert')).toBeTruthy()
   expect(stop).toHaveBeenCalledOnce()
   expect(fetchAudio).not.toHaveBeenCalled()
+})
+
+it('releases a live recorder immediately when its owner revokes access before unmount', async () => {
+  const owner = new AbortController()
+  const start = vi.fn()
+  const stop = vi.fn()
+  const trackStop = vi.fn()
+  vi.stubGlobal('MediaRecorder', class {
+    state = 'recording'
+    start = start
+    stop = stop
+  })
+  const getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop: trackStop }] }))
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } })
+  const onTranscript = vi.fn()
+  const view = render(html`<${VoiceInput} signal=${owner.signal} onTranscript=${onTranscript} />`)
+  await act(async () => { fireEvent.click(view.getByRole('button', { name: '마이크' })) })
+  expect(start).toHaveBeenCalledOnce()
+  owner.abort()
+  expect(stop).toHaveBeenCalledOnce()
+  expect(trackStop).toHaveBeenCalledOnce()
+  view.unmount()
+  expect(trackStop).toHaveBeenCalledOnce()
+  expect(onTranscript).not.toHaveBeenCalled()
 })

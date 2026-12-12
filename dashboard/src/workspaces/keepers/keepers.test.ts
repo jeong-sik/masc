@@ -48,8 +48,8 @@ import {
   runQueuedChatOperationNext,
   sanitizeConnectorLabel,
   streamKeeperChat,
-  transcribeVoiceAudio,
 } from './keepers-api'
+import { transcribeVoiceAudio } from '../../api/voice-transcribe'
 import {
   buildContextFillSeries,
   computePromptCacheSegments,

@@ -5026,7 +5026,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const cfg = render(html`<${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
       // Initial mount with ?section=sandbox selects sandbox_infra
       await waitFor(() => {
-        expect(cfg.getByRole('tab', { name: /Sandbox, microVM & SSH/ }).getAttribute('aria-selected')).toBe('true')
+        expect(cfg.getByRole('tabpanel').contains(cfg.getByLabelText('keeper.sandbox_backend'))).toBe(true)
       })
 
       // User manually switches to Autonomy tab

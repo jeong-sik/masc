@@ -1,7 +1,7 @@
 /**
- * Entity Tab 5: `Config` (`/keepers/:name/config`)
+ * Keeper Config (`/keepers/:name/config`)
  *
- * - Schema-driven Keeper editor (`/api/v1/config/schema?target=keeper::k`, V2Envelope)
+ * - Schema-driven Keeper editor (`/api/v1/config/schema?target=keeper:<name>`, V2Envelope)
  * - `POST /api/v1/config/patch` `dry_run: true` unified diff preview + CAS `expected_sha256` apply
  *   + plain reload notice after a patch (`reloadScopeNotice`) + `409 conflict_cas` handling
  *   A field shows where its value came from only when the person acts on it,
@@ -14,7 +14,6 @@ import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { IdentityMark } from '../../components/common/identity-mark'
-import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
@@ -33,18 +32,15 @@ import {
   patchOpForField,
   postConfigPatchApi,
   serializeConfigValue,
-  type ConfigFieldSpec,
   type ConfigPatchChange,
   type ConfigPatchResult,
-  type ConfigProvenance,
-  type ConfigReloadScope,
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import { currentRoute } from '../../routes/router'
 import { reloadScopeNotice } from '../settings/types'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
-import { KeeperRuntimePicker } from './keeper-runtime-picker'
+import { KeeperConfigSections } from './keeper-config-sections'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
 import {
   fetchKeeperOAuthAttachedToolsApi,
@@ -80,118 +76,6 @@ function resolveSectionCategoryId(
     c.id.toLowerCase().includes(raw) || c.title.toLowerCase().includes(raw),
   )
   return partial?.id ?? null
-}
-
-function derivedCapabilityBadge(fullKey: string, currentValue: unknown): { readonly label: string; readonly gen?: boolean } | null {
-  if (currentValue !== true) return null
-  const normalized = fullKey.trim().toLowerCase()
-  if (normalized.endsWith('supports_image_input') || normalized.endsWith('vision_input')) {
-    return { label: 'Vision' }
-  }
-  if (normalized.endsWith('supports_image_output') || normalized.endsWith('image_output')) {
-    return { label: 'Image Gen', gen: true }
-  }
-  return null
-}
-
-const TEXT_FIELD_ROWS = 8
-
-// A source is worth a line only when the person acts on it: a value set for
-// this Keeper alone, or one an environment variable decides. The rest hold
-// what every Keeper gets, and the field already shows that value.
-function fieldSourceNote(source: ConfigProvenance): string | null {
-  switch (source) {
-    case 'unknown': return '이 값이 어디서 왔는지 알 수 없어요'
-    case 'keeper': return '기본값 대신 이 Keeper 에 따로 정한 값이에요'
-    case 'env_override': return '환경 변수가 이 값을 덮어쓰고 있어요'
-    case 'default':
-    case 'global':
-    case 'project':
-      return null
-  }
-}
-
-// Whether a change takes effect by itself is part of deciding to make it, so a
-// field that waits for a restart says so before preview. The other scopes
-// apply on their own and stay silent.
-function fieldReloadNotice(scope: ConfigReloadScope): ReturnType<typeof reloadScopeNotice> | null {
-  switch (scope) {
-    case 'restart_required': return reloadScopeNotice(scope)
-    case 'hot_reload':
-    case 'next_turn':
-      return null
-  }
-}
-
-// The field kind alone picks the editor. A `text` field opens in a
-// `<textarea>`: an `<input type="text">` drops line breaks from its value, so
-// a multi-line instruction saved from it lost every break (#55490).
-function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft: (value: string) => void) {
-  const kind = field.kind
-  switch (kind.type) {
-    case 'boolean':
-      return html`
-        <select
-          className="kp-input"
-          aria-label=${field.full_key}
-          value=${currentText || 'false'}
-          onChange=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLSelectElement).value)}
-        >
-          <option value="true">true</option>
-          <option value="false">false</option>
-        </select>
-      `
-    case 'enum':
-      return html`
-        <select
-          className="kp-input"
-          aria-label=${field.full_key}
-          value=${currentText}
-          onChange=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLSelectElement).value)}
-        >
-          ${kind.values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
-        </select>
-      `
-    case 'runtime_target':
-      return html`
-        <${KeeperRuntimePicker}
-          fullKey=${field.full_key}
-          choices=${kind.values}
-          value=${currentText}
-          saved=${serializeConfigValue(field.current_value)}
-          onPick=${setDraft}
-        />
-      `
-    case 'text':
-      return html`
-        <textarea
-          className="kp-textarea"
-          rows=${TEXT_FIELD_ROWS}
-          aria-label=${field.full_key}
-          value=${currentText}
-          onInput=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLTextAreaElement).value)}
-        />
-      `
-    case 'integer':
-    case 'float':
-    case 'string':
-    case 'string_list':
-    case 'structured':
-    case 'secret':
-      return html`
-        <input
-          type=${field.secret ? 'password' : 'text'}
-          className="kp-input"
-          aria-label=${field.full_key}
-          value=${currentText}
-          onInput=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLInputElement).value)}
-        />
-      `
-    default: {
-      const unhandled: never = kind
-      return unhandled
-    }
-  }
 }
 
 export function KeeperConfigTab(props: KeeperConfigTabProps) {
@@ -301,16 +185,19 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       }
       return
     }
-    setSchema(schemaRes.value)
+    // The server also sends workspace categories that have no fields for
+    // this Keeper. Selection, deep links and drafts use the same visible set.
+    const categories = schemaRes.value.categories.filter((category) => category.fields.length > 0)
+    setSchema({ ...schemaRes.value, categories })
     setDrafts({})
     if (!preservePatchResult) {
       setPatchOutcome(null)
     }
     const routeSection = currentRoute.peek().query.section
-    const requestedCat = resolveSectionCategoryId(schemaRes.value.categories, routeSection)
-    const firstCat = schemaRes.value.categories[0]?.id ?? ''
+    const requestedCat = resolveSectionCategoryId(categories, routeSection)
+    const firstCat = categories[0]?.id ?? ''
     setActiveCategoryId((cur) => {
-      if (cur && schemaRes.value.categories.some((c) => c.id === cur)) {
+      if (cur && categories.some((c) => c.id === cur)) {
         return cur
       }
       if (requestedCat) {
@@ -391,11 +278,6 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     [schema],
   )
 
-  const activeCategory = useMemo(
-    () => schema?.categories.find((c) => c.id === activeCategoryId) ?? schema?.categories[0] ?? null,
-    [schema, activeCategoryId],
-  )
-
   const { pendingChanges, invalidFieldKeys } = useMemo(() => {
     const out: ConfigPatchChange[] = []
     const invalid: string[] = []
@@ -422,11 +304,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
 
   const runPatch = async (dryRun: boolean) => {
     if (adminLocked || !schema) return
-    if (invalidFieldKeys.length > 0) {
-      setConfigError(`유효하지 않은 숫자/형식 입력이 있습니다: ${invalidFieldKeys.join(', ')}`)
-      return
-    }
-    if (pendingChanges.length === 0) return
+    if (invalidFieldKeys.length > 0 || pendingChanges.length === 0) return
     const sent = pendingChanges
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
@@ -523,7 +401,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   return html`
     <div className="kp-scroll-pane" data-keeper-tab="config">
       <${KeeperSchedulesCard} key=${keeperName} keeperName=${keeperName} />
-      <section className="kp-card" aria-label="Schema-Driven Keeper TOML 설정 편집기">
+      <section className="kp-card kp-config-card" aria-label="Keeper 설정 (TOML)">
         <div className="kp-card-head">
           <h3
             title=${schema?.file_sha256 ? `리비전 ${schema.file_sha256.slice(0, 8)} (sha256: ${schema.file_sha256})` : undefined}
@@ -560,58 +438,21 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
         ${!adminLocked && configError && !casConflict && html`<div className="ap-error" role="alert">${configError}</div>`}
 
         ${!adminLocked && schema && html`
-          <div className="kp-tabs" role="tablist" aria-label="설정 카테고리">
-            ${schema.categories.map((cat) => html`
-              <button
-                key=${cat.id}
-                type="button"
-                role="tab"
-                className="kp-tab"
-                aria-selected=${activeCategory?.id === cat.id ? 'true' : 'false'}
-                onClick=${() => setActiveCategoryId(cat.id)}
-              >
-                ${cat.title} (${cat.field_count})
-              </button>
-            `)}
-          </div>
-
-          ${activeCategory && html`
-            <div>
-              ${activeCategory.fields.map((field) => {
-                const currentText = drafts[field.full_key] ?? serializeConfigValue(field.current_value)
-                const capBadge = !field.writable ? derivedCapabilityBadge(field.full_key, field.current_value) : null
-                // Both lines help decide a change, so a field this Keeper
-                // cannot write shows neither.
-                const sourceNote = field.writable ? fieldSourceNote(field.provenance) : null
-                const reloadNotice = field.writable ? fieldReloadNotice(field.reload_scope) : null
-                return html`
-                  <div key=${field.full_key} className="kp-field-row">
-                    <div>
-                      <div className="kp-roster-name">${field.label ?? field.full_key}</div>
-                      ${field.description && html`<${MarkdownContent} class="kp-roster-sub" text=${field.description} />`}
-                      ${sourceNote && html`<div className="kp-roster-sub">${sourceNote}</div>`}
-                      ${reloadNotice && html`
-                        <div><span className="kp-pill" data-tone=${reloadNotice.tone} title=${reloadNotice.detail}>${reloadNotice.label}</span></div>
-                      `}
-                    </div>
-                    ${!field.writable
-                      ? capBadge
-                        ? html`<span className=${`mono rt-cap-chip${capBadge.gen ? ' rt-cap-chip--gen' : ''}`}>${capBadge.label}</span>`
-                        : html`<span className="kp-pill">읽기 전용 (${serializeConfigValue(field.current_value) || '없음'})</span>`
-                      : renderFieldEditor(field, currentText, (value) => setDrafts({ ...drafts, [field.full_key]: value }))}
-                  </div>
-                `
-              })}
-            </div>
-          `}
+          <${KeeperConfigSections}
+            categories=${schema.categories}
+            activeId=${activeCategoryId}
+            onSelect=${setActiveCategoryId}
+            drafts=${drafts}
+            onEdit=${(key: string, value: string) => setDrafts((cur) => ({ ...cur, [key]: value }))}
+          />
         `}
 
-        ${!adminLocked && html`
+        ${!adminLocked && allFields.some((field) => field.writable) && html`
           <div className="kp-lifecycle-bar">
             <button
               type="button"
               className="btn-ghost"
-              disabled=${busy || pendingChanges.length === 0}
+              disabled=${busy || pendingChanges.length === 0 || invalidFieldKeys.length > 0}
               onClick=${() => void runPatch(true)}
             >
               변경분 Diff 미리보기
@@ -619,7 +460,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             <button
               type="button"
               className="btn-primary"
-              disabled=${busy || pendingChanges.length === 0}
+              disabled=${busy || pendingChanges.length === 0 || invalidFieldKeys.length > 0}
               onClick=${() => void runPatch(false)}
             >
               설정 적용

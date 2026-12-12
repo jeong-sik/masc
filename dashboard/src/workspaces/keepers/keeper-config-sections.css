@@ -1,0 +1,104 @@
+/* The resizable roster can leave a phone-sized editor on a desktop. */
+.kp-config-card {
+  container: keeper-config / inline-size;
+}
+
+.kp-config-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-2);
+}
+
+.kp-config-tabs .kp-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  min-height: var(--btn-h, 32px);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.kp-config-tabs .kp-tab:hover {
+  background: var(--bg-2);
+}
+
+.kp-config-tabs .kp-tab[aria-selected="true"] {
+  background: var(--selection-bg);
+  border-color: var(--focus);
+}
+
+.kp-config-count {
+  padding-inline: var(--sp-1);
+  background: var(--bg-2);
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+}
+
+.kp-config-edit {
+  font-size: var(--fs-10);
+  color: var(--warn-fg);
+}
+
+.kp-config-sections .kp-field-row {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--sp-2) var(--sp-4);
+  padding-block: var(--sp-3);
+}
+
+.kp-config-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  line-height: var(--lh-body);
+}
+
+.kp-config-info > a {
+  color: var(--focus);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.kp-config-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-2);
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+}
+
+.kp-config-label code,
+.kp-config-source {
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+
+.kp-config-info .kp-config-description,
+.kp-config-info .kp-config-description p {
+  margin: 0;
+  font: inherit;
+  color: inherit;
+}
+
+.kp-config-sections .kp-field-row:is([data-field-kind="text"], [data-field-kind="runtime_target"]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container keeper-config (max-width: 34rem) {
+  .kp-config-sections .kp-field-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .kp-config-tabs .kp-tab {
+    min-height: var(--mobile-touch-target-min, 44px);
+  }
+}

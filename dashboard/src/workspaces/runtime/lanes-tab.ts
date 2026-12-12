@@ -14,6 +14,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
   useEffect,
   useMemo,
@@ -296,6 +297,7 @@ export function LanesTab(props: WorkspaceViewProps) {
   const canAdminLocalConfig = !adminLocked
   const canLaunchFusion = canReadMember
   const [mode, setMode] = useState<LanesMode>(() => resolveInitialMode(props.entityTab))
+  const viewTabs = useManualTabs(mode)
   // null until the person picks a band; see `probeFilter` below.
   const [pickedProbeFilter, setProbeFilter] = useState<ProbeFilter | null>(null)
   const [laneConfigOpen, setLaneConfigOpen] = useState(false)
@@ -1317,11 +1319,10 @@ export function LanesTab(props: WorkspaceViewProps) {
           <h1>페일오버 레인 · Exact Output · Fusion 패널</h1>
         </div>
         <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-          <div className="ap-viewseg" role="tablist" aria-label="레인 모드 선택">
+          <div className="ap-viewseg" ...${viewTabs.list} aria-label="레인 모드 선택">
             <button
               type="button"
-              role="tab"
-              aria-selected=${mode === 'failover'}
+              ...${viewTabs.tab('failover')}
               className=${`ap-viewbtn ${mode === 'failover' ? 'on' : ''}`}
               onClick=${() => setMode('failover')}
             >
@@ -1329,8 +1330,7 @@ export function LanesTab(props: WorkspaceViewProps) {
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected=${mode === 'exact'}
+              ...${viewTabs.tab('exact')}
               className=${`ap-viewbtn ${mode === 'exact' ? 'on' : ''}`}
               onClick=${() => setMode('exact')}
             >
@@ -1338,8 +1338,7 @@ export function LanesTab(props: WorkspaceViewProps) {
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected=${mode === 'fusion'}
+              ...${viewTabs.tab('fusion')}
               className=${`ap-viewbtn ${mode === 'fusion' ? 'on' : ''}`}
               onClick=${() => setMode('fusion')}
             >
@@ -1365,6 +1364,7 @@ export function LanesTab(props: WorkspaceViewProps) {
         </div>
       `}
 
+      <div className="ap-tab-body" ...${viewTabs.panel}>
       ${mode === 'failover' && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)', minWidth: 0 }}>
           ${(resolvedObs.kind === 'failed' || (canReadMember && probeObs.kind === 'failed')) && html`
@@ -2397,6 +2397,7 @@ export function LanesTab(props: WorkspaceViewProps) {
           />`}
         </div>
       `}
+      </div>
     </div>
   `
 }

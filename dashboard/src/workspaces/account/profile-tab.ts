@@ -5,6 +5,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import { type ReactElement, useEffect, useState, type SyntheticEvent } from 'react'
 import {
   activeWorkspaceId,
@@ -43,6 +44,7 @@ export function ProfileSessionsTab({
   const [wsBaseUrl, setWsBaseUrl] = useState('')
   const [wsError, setWsError] = useState<string | null>(null)
   const [prefsTab, setPrefsTab] = useState<'appearance' | 'microphone'>('appearance')
+  const preferenceTabs = useManualTabs(prefsTab)
   const [prefsOpen, setPrefsOpen] = useState(true)
   const targets = workspaceTargets.value
   const activeWs = activeWorkspaceId.value
@@ -274,12 +276,11 @@ export function ProfileSessionsTab({
           </div>
           <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
             ${prefsOpen && html`
-              <div className="up-tabs" role="tablist" aria-label="개인 환경설정 탭">
+              <div className="up-tabs" ...${preferenceTabs.list} aria-label="개인 환경설정 탭">
                 <button
                   type="button"
-                  role="tab"
+                  ...${preferenceTabs.tab('appearance')}
                   className=${`up-tab${prefsTab === 'appearance' ? ' is-active' : ''}`}
-                  aria-selected=${prefsTab === 'appearance'}
                   data-testid="prefs-tab-appearance"
                   onClick=${() => setPrefsTab('appearance')}
                 >
@@ -287,9 +288,8 @@ export function ProfileSessionsTab({
                 </button>
                 <button
                   type="button"
-                  role="tab"
+                  ...${preferenceTabs.tab('microphone')}
                   className=${`up-tab${prefsTab === 'microphone' ? ' is-active' : ''}`}
-                  aria-selected=${prefsTab === 'microphone'}
                   data-testid="prefs-tab-microphone"
                   onClick=${() => setPrefsTab('microphone')}
                 >
@@ -308,9 +308,13 @@ export function ProfileSessionsTab({
           </div>
         </header>
 
-        ${prefsOpen && (prefsTab === 'appearance'
-          ? html`<${AppearancePanel} />`
-          : html`<${MicrophonePrefsPanel} />`)}
+        ${prefsOpen && html`
+          <div ...${preferenceTabs.panel}>
+            ${prefsTab === 'appearance'
+              ? html`<${AppearancePanel} />`
+              : html`<${MicrophonePrefsPanel} />`}
+          </div>
+        `}
       </section>
     </div>
   `

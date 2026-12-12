@@ -240,7 +240,7 @@ button.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--
 }
 
 .mg-shell--world-explorer :is(.mg-segmented--world, .mg-world-renderers) .mg-seg-btn:hover { color: var(--fg-1); }
-.mg-shell--world-explorer :is(.mg-segmented--world, .mg-world-renderers) .mg-seg-btn[aria-selected='true'] {
+.mg-shell--world-explorer :is(.mg-segmented--world, .mg-world-renderers) .mg-seg-btn:is([aria-selected='true'], [aria-pressed='true']) {
   color: var(--atlas-blue);
   border-block-end-color: currentColor;
   font-weight: 720;

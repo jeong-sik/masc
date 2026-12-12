@@ -14,6 +14,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
   useCallback,
   useEffect,
@@ -221,6 +222,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     ? replyContext.link : null
   const [section, setSection] = useState<MemorySection>('claims')
   const visibleSection = world === null ? 'diff' : section
+  const sectionTabs = useManualTabs(visibleSection)
   const [diffSubTab, setDiffSubTab] = useState<'added' | 'updated' | 'retracted'>('added')
   const [brushRange, setBrushRange] = useState<UPlotBrushRange | null>(null)
   const [graphScope, setGraphScope] = useState(emptyWorldMemoryScope)
@@ -1187,23 +1189,24 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       `}
 
       ${(world || diffData) && html`
-        <div className="kn-chips" role="tablist" aria-label="World Memory 상세 섹션">
+        <div className="kn-chips" ...${sectionTabs.list} aria-label="World Memory 상세 섹션">
           ${world && html`
-            <button type="button" role="tab" className="kn-chip" aria-selected=${visibleSection === 'claims'} onClick=${() => setSection('claims')}>
+            <button type="button" ...${sectionTabs.tab('claims')} className="kn-chip" onClick=${() => setSection('claims')}>
               Claims <span className="kn-chip-count">${world.claims.length}</span>
             </button>
-            <button type="button" role="tab" className="kn-chip" aria-selected=${visibleSection === 'conflicts'} onClick=${() => setSection('conflicts')}>
+            <button type="button" ...${sectionTabs.tab('conflicts')} className="kn-chip" onClick=${() => setSection('conflicts')}>
               Active Conflicts <span className="kn-chip-count">${world.activeConflicts.length}</span>
             </button>
           `}
-          <button type="button" role="tab" className="kn-chip" aria-selected=${visibleSection === 'diff'} onClick=${() => setSection('diff')}>
+          <button type="button" ...${sectionTabs.tab('diff')} className="kn-chip" onClick=${() => setSection('diff')}>
             Temporal Diff (${activeWin})
           </button>
-          ${world && html`<button type="button" role="tab" className="kn-chip" aria-selected=${visibleSection === 'writers'} onClick=${() => setSection('writers')}>
+          ${world && html`<button type="button" ...${sectionTabs.tab('writers')} className="kn-chip" onClick=${() => setSection('writers')}>
             Librarian Writers <span className="kn-chip-count">${world.writers.length}</span>
           </button>`}
         </div>
 
+        <div className="ap-tab-body" ...${sectionTabs.panel}>
         ${world && visibleSection === 'claims' && html`
           <${DataTable}
             data=${world.claims}
@@ -1438,6 +1441,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
             `}
           </section>
         `}
+        </div>
       `}
       `}
     </div>

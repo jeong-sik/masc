@@ -20,6 +20,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   apiGet,
@@ -351,6 +352,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const views: readonly QuotasView[] = canManageHost ? QUOTAS_VIEWS : ['now']
   const requestedView = parseQuotasView(props.entityTab)
   const view: QuotasView = views.includes(requestedView) ? requestedView : 'now'
+  const viewTabs = useManualTabs(view)
   // The reads each tab draws from. A member's accounts and run reads are
   // absent and give no time.
   const tabReads: Readonly<Record<QuotasView, readonly Observed<unknown>[]>> = {
@@ -386,13 +388,12 @@ export function QuotasTab(props: WorkspaceViewProps) {
       </header>
 
       ${views.length > 1 && html`
-        <div className="ap-viewseg" role="tablist" aria-label="Quotas 탭" style=${{ alignSelf: 'flex-start' }}>
+        <div className="ap-viewseg" ...${viewTabs.list} aria-label="Quotas 탭" style=${{ alignSelf: 'flex-start' }}>
           ${views.map((id) => html`
             <button
               key=${id}
               type="button"
-              role="tab"
-              aria-selected=${view === id}
+              ...${viewTabs.tab(id)}
               className=${`ap-viewbtn ${view === id ? 'on' : ''}`}
               data-testid=${`quotas-tab-${id}`}
               onClick=${() => props.onNavigate(quotasPath(id))}
@@ -407,6 +408,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
         <div className="ap-error" role="alert">할당량 요약 조회 실패: ${resolvedObs.error.message}</div>
       `}
 
+      <div className="ap-tab-body" ...${views.length > 1 ? viewTabs.panel : {}}>
       ${view === 'now' && html`
         <${QuotasNowView}
           overview=${overview}
@@ -435,6 +437,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
           providerDays=${providerDays}
         />
       `}
+      </div>
     </div>
   `
 }

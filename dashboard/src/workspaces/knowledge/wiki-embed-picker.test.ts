@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
+import { act, fireEvent, render } from '@testing-library/react'
 import { axe } from 'jest-axe'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
@@ -161,12 +161,21 @@ describe('WikiEmbedPicker', () => {
 
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
     await flushUi()
-    // Should NOT fetch artifacts until user opens the Artifacts tab
+    const wiki = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-tab-wiki"]')!
+    const artifacts = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-tab-artifact"]')!
+    act(() => { wiki.focus() })
+    fireEvent.keyDown(wiki, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(artifacts)
+    expect(wiki.getAttribute('aria-selected')).toBe('true')
+    expect(wiki.tabIndex).toBe(-1)
+    expect(artifacts.tabIndex).toBe(0)
     expect(fetchMock).not.toHaveBeenCalled()
 
-    container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-tab-artifact"]')!.click()
+    fireEvent.click(artifacts)
     await flushUi(6)
 
+    const panel = document.getElementById(artifacts.getAttribute('aria-controls')!)
+    expect(panel?.getAttribute('aria-labelledby')).toBe(artifacts.id)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const option = container.querySelector<HTMLButtonElement>(`[data-testid="wiki-embed-option-artifact-${ARTIFACT_ID}"]`)!
     expect(option).not.toBeNull()

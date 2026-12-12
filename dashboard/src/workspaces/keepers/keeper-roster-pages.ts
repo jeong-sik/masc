@@ -21,6 +21,13 @@ const changed: ApiError = {
   message: '조회 중 Keeper 목록이나 조회 범위가 달라졌습니다. 목록을 다시 불러오세요.',
 }
 
+/** A failed continuation may retire the cached rows even for a transient
+ * failure. Keep the draft hidden until a fresh roster confirms its owner. */
+export function rosterAwaitingConfirmation(error: ApiError): boolean {
+  return error === listingScopeChanged || error === changed
+    || error.kind === 'timeout' || error.kind === 'network' || error.kind === 'server'
+}
+
 // A single logical listing has one read order. Never expose a prefix while
 // appending rows from an unconfirmed observer or ownership projection.
 export async function readKeeperRosterPages(
@@ -81,8 +88,8 @@ export async function readKeeperRosterPages(
     // A missing metadata row consumes a name position too. Never derive the
     // next offset from the number of readable rows.
     const next = await read(end)
-    // Preserve the existing draft on transient failures only while its
-    // complete, same-revision roster remains the verified fallback.
+    // Only a complete roster at the same revision can remain visible
+    // during a transient failure.
     if (!next.ok) return previous?.rows.length === total && active() ? next : err({ ...next.error, retryable: false })
     page = next.value
   }

@@ -1755,6 +1755,85 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(document.activeElement).toBe(view.getByRole('region', { name: 'Keeper 워크스페이스' }))
   })
 
+  it.each([
+    'unchanged', 'transient failure', 'partial list', 'membership changed',
+    'refused', 'different observer', 'different owner', 'different selection', 'different account',
+  ])('keeps a draft only for the same chat across a paged refresh (%s)', async change => {
+    authSession.value = makeSignedInSession({ role: 'admin', accountId: 'member' })
+    const keeper = makeRosterKeeper()
+    const extra = makeRosterKeeper({ name: 'z-studio' })
+    let grown = false
+    const file = new File(['%PDF-1.4'], 'note.pdf', { type: 'application/pdf' })
+    const id = 'att_' + 'a'.repeat(64)
+    let release!: () => void
+    const lastPage = new Promise<void>(resolve => { release = resolve })
+    let retry = false
+    const partial = change === 'partial list'
+    const interrupted = partial || change === 'transient failure' || change === 'membership changed'
+    let waiting = false
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname, searchParams } = new URL(String(input), 'http://localhost')
+      if (pathname === '/api/v1/attachments') return Response.json({
+        attachment_id: id, url: '/api/v1/attachments/' + id,
+        filename: file.name, mime_type: file.type, kind: 'document', bytes: file.size,
+      })
+      const common = { observer_instance_id: grown && change === 'different observer' ? 'other' : 'draft' }
+      if (pathname === '/api/v1/gate/keepers') {
+        if (!grown && !partial) return Response.json({ ...common, limit: 1, total: 1, truncated: false, keepers: [keeper] })
+        const owner = change === 'different owner'
+          ? { ...keeper, ownership: { kind: 'person', owner_account_id: 'member' } } : keeper
+        const scope = { ...common, limit: 1, total: 2, roster_revision: 'two' }
+        if (!searchParams.has('offset')) return Response.json({
+          ...scope, offset: 0, next_offset: 1, truncated: true, keepers: [owner],
+        })
+        const last = { ...scope, offset: 1, truncated: false, keepers: [extra] }
+        if (!grown) return Response.json({ ...last, keepers: [] })
+        waiting = true
+        await lastPage
+        if (!retry && change === 'membership changed') return Response.json({ ...last, roster_revision: 'new' })
+        if (!retry && (interrupted || change === 'refused')) {
+          return Response.json({ error: 'not available' }, { status: interrupted ? 503 : 403 })
+        }
+        return Response.json(last)
+      }
+      return Response.json({ ...common, operations: [], messages: [], rows: [], keepers: [] })
+    }))
+    const panel = (name: string) =>
+      html`<${KeepersWorkspace} subroute="" entityId=${name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
+    const view = render(panel(keeper.name))
+    const composer = () => view.container.querySelector<HTMLTextAreaElement>('.kp-textarea')
+    await waitFor(() => expect(composer()).not.toBeNull())
+    fireEvent.input(composer()!, { target: { value: 'unsent draft' } })
+    fireEvent.drop(view.getByTestId('attachment-composer'), { dataTransfer: { files: [file], types: ['Files'] } })
+    await waitFor(() => expect(view.getByTestId('attachment-chip').getAttribute('data-status')).toBe('ready'))
+    grown = true
+    let loading!: Promise<void>
+    await act(async () => { loading = loadKeeperRoster('sse') })
+    try {
+      await waitFor(() => expect(waiting).toBe(true))
+      if (!partial) expect(composer()).toBeNull()
+      if (change === 'different selection') view.rerender(panel(extra.name))
+      if (change === 'different account') {
+        act(() => { authSession.value = makeSignedInSession({ role: 'admin', accountId: 'other' }) })
+      }
+    } finally {
+      await act(async () => {
+        release()
+        await loading
+      })
+    }
+    if (interrupted || change === 'refused') {
+      expect(composer()).toBeNull()
+      retry = true
+      await act(async () => { await loadKeeperRoster('manual') })
+    }
+    await waitFor(() => expect(composer()).not.toBeNull())
+    const kept = change === 'unchanged' || interrupted
+    expect(composer()?.value).toBe(kept ? 'unsent draft' : '')
+    expect(view.queryByTestId('attachment-chip')?.getAttribute('data-status'))
+      .toBe(kept ? 'ready' : undefined)
+  })
+
   it.each(['first', 'continuation'])('retains the mounted Keeper chat and draft on a retryable %s page failure', async page => {
     const keeper = makeRosterKeeper()
     let status = 200

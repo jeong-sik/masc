@@ -13,6 +13,10 @@ const dimensions = Object.keys(columnNames) as Dimension[]
 type Group = { readonly field: Dimension; readonly value: string | undefined }
 type View = { readonly kind: 'cards' | 'chart' } | { readonly kind: 'table'; readonly filter?: Group }
 
+function groupName(value: string | undefined): string {
+  return value === undefined ? '값 없음' : `“${value}”`
+}
+
 function counts(items: readonly ConnectorItem[], field: Dimension) {
   // Group on the named field, including missing values. An actual category
   // called "값 없음" must remain distinct from a missing category.
@@ -50,7 +54,7 @@ function ResultTable({ items, fields, filter, clear }: {
   return html`
     ${filter && html`
       <div className="connector-controls">
-        <span>${columnNames[filter.field]} · <bdi>${filter.value ?? '값 없음'}</bdi> · ${data.length}건</span>
+        <span>${columnNames[filter.field]} · <bdi>${groupName(filter.value)}</bdi> · ${data.length}건</span>
         <button type="button" className="btn-ghost" onClick=${clear}>필터 해제</button>
       </div>
     `}
@@ -96,9 +100,9 @@ export function ConnectorItemViews({ items, children }: {
         <div role="group" aria-label=${`${columnNames[field]}별 건수`} className="connector-bars">
           ${counts(items, field).map(([value, count], i) => html`
             <button key=${i} type="button" className="connector-bar"
-              aria-label=${`${value ?? '값 없음'} ${count}건 표로 보기`}
+              aria-label=${`${groupName(value)} ${count}건 표로 보기`}
               onClick=${() => setView({ kind: 'table', filter: { field, value } })}>
-              <bdi>${value ?? html`<em>값 없음</em>`}</bdi>
+              <bdi>${value === undefined ? html`<em>값 없음</em>` : groupName(value)}</bdi>
               <span aria-hidden="true"><i style=${{ width: `${count / items.length * 100}%` }} /></span>
               <strong className="tnum">${count}건</strong>
             </button>

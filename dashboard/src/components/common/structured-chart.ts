@@ -95,6 +95,9 @@ export function parseChartFenceJson(source: string): ChatChartBlock | null {
 
 function formatTickValue(value: number): string {
   if (!Number.isFinite(value)) return '0'
+  if (value !== 0 && (Math.abs(value) < 0.1 || Math.abs(value) >= 1e6)) {
+    return String(Number(value.toPrecision(3)))
+  }
   if (Math.abs(value) >= 1000) return `${(value / 1000).toFixed(1)}k`
   if (Number.isInteger(value)) return String(value)
   if (Math.abs(value) >= 10) return value.toFixed(1)
@@ -256,14 +259,15 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
   const rawMax = allValues.length > 0 ? Math.max(...allValues) : 1
   const minVal = chartType === 'bar' ? Math.min(0, rawMin) : Math.min(0, rawMin)
   let maxVal = block.yMax !== undefined ? Math.max(block.yMax, rawMax) : Math.max(0, rawMax)
-  if (Math.abs(maxVal - minVal) < 1e-9) {
+  if (maxVal === minVal) {
     maxVal = minVal + 1
   }
 
   const maxPoints = Math.max(...block.series.map((s) => s.values.length), 1)
   const w = 440
   const h = 190
-  const padL = 44
+  const yTicks = [...new Set([minVal, minVal + (maxVal - minVal) * 0.5, maxVal])]
+  const padL = Math.max(44, ...yTicks.map(tick => formatTickValue(tick).length * 6 + 8))
   const padR = 14
   const padT = 14
   const padB = block.labels && block.labels.length > 0 ? 34 : 22
@@ -280,7 +284,6 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
     return padL + (i / (maxPoints - 1)) * innerW
   }
 
-  const yTicks = [minVal, minVal + (maxVal - minVal) * 0.5, maxVal]
   const xStep = Math.max(1, Math.ceil(maxPoints / 6))
 
   const handlePointHover = (idx: number) => {
@@ -319,7 +322,7 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
           ${hover.entries.map((e, i) => html`
             <span key=${i} className="chat-block-chart-readout-item">
               <span className="chat-block-chart-dot" style=${{ background: e.color }} />
-              ${e.name}: ${formatTickValue(e.value)}
+              ${e.name}: ${String(e.value)}
             </span>
           `)}
         </div>
@@ -390,7 +393,7 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
                         fill=${color}
                         onMouseEnter=${() => handlePointHover(vi)}
                       >
-                        <title>${s.label} (${block.labels?.[vi] ?? `#${vi + 1}`}): ${formatTickValue(v)}</title>
+                        <title>${s.label} (${block.labels?.[vi] ?? `#${vi + 1}`}): ${String(v)}</title>
                       </rect>
                     `
                   })}
@@ -429,7 +432,7 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
                       fill=${color}
                       onMouseEnter=${() => handlePointHover(p.vi)}
                     >
-                      <title>${s.label} (${block.labels?.[p.vi] ?? `#${p.vi + 1}`}): ${formatTickValue(p.v)}</title>
+                      <title>${s.label} (${block.labels?.[p.vi] ?? `#${p.vi + 1}`}): ${String(p.v)}</title>
                     </circle>
                   `)}
                 </g>

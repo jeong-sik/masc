@@ -12,6 +12,11 @@ type watch
 val watch : base_path:string -> keeper_id:string -> watch
 val confirms : watch -> Librarian_archive.journal -> bool
 
+(** When the archive scan fails, still check the file before
+    admitting current facts. This cannot authorize departures. *)
+val confirms_snapshot
+  :  watch -> (int * Agent_core.Checkpoint_objects.digest) option -> bool
+
 type assessment = Librarian_store.stop Librarian_observation_laws.assessment
 
 (** Capture the writer before opening the file and retain the exact

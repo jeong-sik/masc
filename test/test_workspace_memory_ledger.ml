@@ -834,6 +834,7 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
     | Ok () -> ()
     | Error detail -> Alcotest.fail detail
   in
+  let earlier = Result.get_ok (Masc.Librarian_archive.history log_path) in
   let journal = In_channel.with_open_bin log_path In_channel.input_all in
   let last_at =
     match Log_store.read_tail log_path with
@@ -855,7 +856,27 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
     | Ok store -> store
     | Error _ -> Alcotest.fail "could not reopen the store"
   in
+  (* An older removal sidecar says A was dropped, before A was
+     re-added and molted in the journal that no longer exists. *)
+  let archive_path = Log_store.archive_path_of_log_path log_path in
+  let legacy = Yojson.Safe.to_string (`Assoc
+    [ "fact", Os_types.fact_to_json (fact_of molted_claim)
+    ; "removal", Masc.Librarian_log_codec.removal_to_json (Effects.Dropped { reason = "earlier" })
+    ; "at", `Float 10.; "line_at", `Int 0 ]) ^ "\n" in
+  save archive_path legacy;
   let restarted = reopen 220. in
+  let initial = In_channel.with_open_bin log_path In_channel.input_all in
+  (match Store.compact_log restarted ~at:220.1 with
+   | Error _ -> Alcotest.fail "an imported checkpoint"
+   | Ok _ -> ());
+  Sys.remove archive_path;
+  keep_unknown "the first checkpoint alone cannot certify an import";
+  save log_path initial;
+  save archive_path legacy;
+  (match Masc.Librarian_archive.read log_path ~current:snapshot.facts with
+   | Ok { left = [ prior ]; _ } -> Alcotest.(check string) "search retains the old row"
+       molted_claim prior.fact.claim
+   | _ -> Alcotest.fail "expected the inherited sidecar");
   keep_unknown "booting from surviving bytes cannot prove older exits";
   let state =
     Machine.booted place ~at:221. ~lane:None ~last_ask:0 (Ok restarted)
@@ -876,14 +897,99 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
     | _ -> Alcotest.fail "explicit retraction after cut did not commit"
   in
   check_exits "only the new exit is proven" [ later.fact ];
+  (* A surviving modern archive can also re-use the same sequences.
+     Its earlier #1 and #2 must neither replace nor silence new ones. *)
+  Result.get_ok (Masc.Librarian_archive.write_history ~archive_path earlier);
+  let content path = In_channel.with_open_bin path In_channel.input_all in
+  let before = content log_path, content archive_path in
+  check_exits "prior detailed sequences cannot hide later retraction" [later.fact];
+  let history, observation = Result.get_ok (Masc.Librarian_archive.read_with_journal log_path
+      ~current:snapshot.facts) in
+  Alcotest.(check bool) "distinct journals cannot establish a negative search" false
+    observation.continuous;
+  let claims = List.map (fun (row : Masc.Librarian_archive.left) -> row.fact.claim) history.left in
+  Alcotest.(check bool) "old history is still searchable" true (List.mem molted_claim claims);
+  Alcotest.(check bool) "a newer retraction cannot be shadowed by an old sequence" true
+    (List.mem later.claim claims);
+  (match Store.compact_log store ~at:223.1 with
+   | Ok _ -> Alcotest.fail "mixed incarnations cannot overwrite one another"
+   | Error _ -> ());
+  Alcotest.(check bool) "preserve both journals" true
+    (before = (content log_path, content archive_path));
+  let rows = In_channel.with_open_bin log_path In_channel.input_lines in
+  (match rows with
+   | [ first; _; last ] ->
+     save log_path (first ^ "\n" ^ last ^ "\n");
+     check_exits "old detail cannot fill a new hole" [];
+     let conflict =
+       match Masc.Librarian_log_codec.of_json (Yojson.Safe.from_string last) with
+       | Ok (Log.Committed c) ->
+         Masc.Librarian_log_codec.to_json (Log.Committed { c with effects = Effects.empty })
+       | _ -> Alcotest.fail "a valid removal was expected" in
+     save log_path (fst before ^ Yojson.Safe.to_string conflict ^ "\n");
+     let found = Result.get_ok (Masc.Librarian_archive.read log_path ~current:snapshot.facts) in
+     Alcotest.(check bool) "an ambiguous new sequence proves no withdrawal" false
+       (List.exists (fun (row : Masc.Librarian_archive.left) -> row.fact.claim = later.claim) found.left);
+     check_exits "a disputed new sequence cannot retire support" [];
+     save log_path (fst before)
+   | _ -> Alcotest.fail "expected the start and two commits");
+  save archive_path legacy;
+  let ending, last_at =
+    match Log_store.read_tail log_path with
+    | Ok (Written { last = Committed line; last_at; _ }) -> line, last_at
+    | _ -> Alcotest.fail "missing new exit"
+  in
+  let terminal = fst (List.hd ending.effects.removed) in
+  let chain reason =
+    let effects =
+      { ending.effects with removed =
+          [ fact_of molted_claim, Effects.Revised_into (Os_types.memory_id_of_claim dropped_claim)
+          ; fact_of dropped_claim, Effects.Merged_into (Os_types.memory_id terminal)
+          ; terminal, reason ] }
+    in
+    let line = Log.Committed { ending with effects } in
+    save log_path (String.sub (fst before) 0 last_at ^
+      Yojson.Safe.to_string (Masc.Librarian_log_codec.to_json line) ^ "\n")
+  in
+  chain (Effects.Molted { reason = "capacity" });
+  check_exits "a molted terminal is not a withdrawal" [];
+  chain (Effects.Retracted { by = Keeper; reason = "expired" });
+  let exited = (Ledger.reconcile_detailed combined (collect ())).reconciliation.vanished in
+  Alcotest.(check int) "a withdrawn terminal ends the whole chain" 3 (List.length exited);
+  List.iter (fun id -> Alcotest.(check bool) "the expected link left" true (List.mem id exited))
+    [ordinary_ref keeper_id molted_claim; ordinary_ref keeper_id dropped_claim; later.fact];
+  save log_path (fst before);
   let checkpoint store at =
     match Store.compact_log store ~at with
     | Ok _ -> check_exits "checkpoint retains the cut and witnessed exit" [ later.fact ]
     | Error _ -> Alcotest.fail "a known cut allows checkpoints"
   in
   checkpoint store 224.;
+  let remove_counts () =
+    let rows = In_channel.with_open_bin archive_path In_channel.input_lines in
+    let keep = List.filter (fun row -> not (String.starts_with ~prefix:"[\"librarian.id_counts.v1\"" row)) rows in
+    Alcotest.(check int) "one lower-bound header removed" 1 (List.length rows - List.length keep);
+    save archive_path (String.concat "\n" keep ^ "\n")
+  in
+  remove_counts ();
+  check_exits "loss of just the counter header cannot certify older exits" [later.fact];
   checkpoint (reopen 225.) 226.;
-  Sys.remove (Log_store.archive_path_of_log_path log_path);
+  (* A live legacy checkpoint without earlier details has a known
+     suffix. An explicit exit in the suffix remains effective. *)
+  save archive_path legacy;
+  let state = Machine.booted place ~at:227. ~lane:None ~last_ask:0 (Ok (reopen 227.)) in
+  let state, _ = write state ~at:228. later.claim in
+  check_exits "legacy prefix is still unknown" [];
+  let store =
+    match Machine.write place state ~at:229. ~by:Effects.Keeper ~trace:"legacy"
+            (Direct.Retract { id = Os_types.memory_id_of_claim later.claim; reason = "ended" }) with
+    | { state = Idle { store; _ }; _ }, Written _ -> store
+    | _ -> Alcotest.fail "retraction following a legacy checkpoint did not commit"
+  in
+  check_exits "the later exit is already known before folding" [later.fact];
+  checkpoint store 230.;
+  checkpoint (reopen 231.) 232.;
+  Sys.remove archive_path;
   save current_path bytes;
   save log_path journal;
   save current_path (bytes ^ " ");

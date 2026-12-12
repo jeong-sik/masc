@@ -57,3 +57,7 @@ val inventory_read :
 val inherit_origin : bool -> bool -> bool -> bool
 
 val may_vanish : bool -> bool -> bool -> bool -> bool -> bool
+
+val witnessed : bool -> int option -> 'a1 list -> 'a1 list
+
+val covered_after : int -> int option -> int

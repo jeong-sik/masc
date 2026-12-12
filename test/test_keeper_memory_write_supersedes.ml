@@ -633,15 +633,16 @@ let test_search_finds_what_a_supersede_took_out () =
     | Ok () -> ()
     | Error detail -> Alcotest.fail detail
   in
-  let inventory () =
-    let module Context = Masc.Workspace_memory_context in
+  let module Context = Masc.Workspace_memory_context in
+  let collected () =
     match Context.collect ~base_path:env.config.base_path with
     | Error detail -> Alcotest.fail detail
     | Ok observed ->
       match Context.keepers observed with
-      | [ row ] -> row.departures
+      | [ row ] -> row
       | _ -> Alcotest.fail "expected one Keeper"
   in
+  let inventory () = (collected ()).departures in
   let expect_gap () =
     (match inventory () with
      | Masc.Workspace_memory_context.Unavailable _ -> ()
@@ -688,7 +689,16 @@ let test_search_finds_what_a_supersede_took_out () =
   Alcotest.(check bool) "restoring the journal restores a conclusive search" true
     (has_field "no_match" (search "dropped" "monday"));
   (* Same revision, facts and decoded snapshot. The line names other bytes. *)
+  let archive = Log_store.archive_path_of_log_path journal in
+  Unix.mkdir archive 0o700;
+  (match collected () with
+   | { ordinary = Available _; departures = Unavailable _; _ } -> ()
+   | _ -> Alcotest.fail "the active writer still names the file");
   save (bytes ^ " ");
+  (match collected () with
+   | { ordinary = Unavailable _; departures = Unavailable _; _ } -> ()
+   | _ -> Alcotest.fail "an unreadable archive cannot excuse a different snapshot");
+  Unix.rmdir archive;
   List.iter (fun scope ->
     let result = search scope "absent-observation" in
     Alcotest.(check string) "a mismatched snapshot is explicitly unchecked"

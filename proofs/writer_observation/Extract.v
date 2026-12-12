@@ -10,6 +10,8 @@ Extract Inlined Constant PeanoNat.Nat.ltb => "(<)".
 Extract Inlined Constant Init.Nat.sub => "(fun x y -> if x <= y then 0 else x - y)".
 Extract Inlined Constant PeanoNat.Nat.max => "Stdlib.Int.max".
 Extract Inlined Constant PeanoNat.Nat.min => "Stdlib.Int.min".
+Extract Inlined Constant List.length => "Stdlib.List.length".
+Extract Inlined Constant List.firstn => "Stdlib.List.take".
 Extract Inlined Constant List.rev => "Stdlib.List.rev".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
@@ -21,4 +23,5 @@ Extraction "librarian_observation_laws.ml"
   covers exact_tail with_history
   may_fold
   inventory_read
-  inherit_origin may_vanish.
+  inherit_origin may_vanish
+  witnessed covered_after.

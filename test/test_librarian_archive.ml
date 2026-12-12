@@ -791,10 +791,75 @@ let test_eio_concurrent_compact_log_and_archive_read () =
       !read_results)
 ;;
 
+let test_witness_after_an_imported_fold () =
+  let module Log = Masc.Librarian_log in
+  let module Codec = Masc.Librarian_log_codec in
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let live = log_path place in
+  let archive_path = Log_store.archive_path_of_log_path live in
+  let _ : Machine.t = after_two_removals place in
+  let inherited = List.hd (Result.get_ok (Archive.read live ~current:[])).left in
+  Sys.remove live;
+  let output oc json = output_string oc (Yojson.Safe.to_string json ^ "\n") in
+  Out_channel.with_open_bin archive_path (fun oc ->
+    output oc (`Assoc [ "fact", Types.fact_to_json inherited.fact
+                    ; "removal", Codec.removal_to_json inherited.removal
+                    ; "at", `Float inherited.at; "line_at", `Int inherited.line_at ]));
+  let state = Machine.booted place ~at:210. ~lane:None ~last_ask:0 (Machine.boot place ~at:210.) in
+  let _ : Machine.t = write place state ~at:211.
+      (Direct.Retract { id = id_of_claim new_owner; reason = "after restart" }) in
+  let first = match Log_store.read_tail live with
+    | Ok (Written { last = Committed commit; _ }) -> commit
+    | _ -> fail "the new withdrawal did not commit"
+  in
+  let baseline seq =
+    Log.Committed { first with seq; at = 212. +. Float.of_int seq;
+      basis = first.after; effects = Effects.empty;
+      cause = Checkpoint { compacted_lines = 1; archived_entries = 2; formation_segment = None } }
+    |> Codec.to_json
+  in
+  Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ] 0o600 live (fun oc ->
+    for i = 2 to Archive.max_detailed_rows + 1 do output oc (baseline i) done);
+  let publish () =
+    let history = Result.get_ok (Archive.history live) in
+    match Archive.write_history ~archive_path history with
+    | Ok () -> () | Error detail -> fail detail
+  in
+  let ledger () = Result.get_ok (Archive.read_for_ledger live ~current:[]) in
+  let verify stage =
+    let history, journal = ledger () in
+    check bool "prior changes remain unknown" false journal.continuous;
+    check bool "the surviving sequence is complete" true journal.suffix_covered;
+    check (list string) stage [new_owner]
+      (List.map (fun (row : Archive.left) -> row.fact.claim) history.left)
+  in
+  publish ();
+  verify "interruption before the live rename";
+  publish ();
+  let replace seq = Out_channel.with_open_bin live (fun oc -> output oc (baseline seq)) in
+  replace (Archive.max_detailed_rows + 2);
+  verify "first removal was folded out of detail";
+  publish ();
+  replace (Archive.max_detailed_rows + 3);
+  verify "second checkpoint preserves the witness";
+  let rows = In_channel.with_open_bin archive_path In_channel.input_lines in
+  match rows with
+  | old :: recent :: rest ->
+    Out_channel.with_open_bin archive_path (fun oc ->
+      output_string oc (String.concat "\n" (recent :: old :: rest) ^ "\n"));
+    check bool "swapping two valid rows cannot change the witness" false (snd (ledger ())).suffix_covered
+  | _ -> fail "expected both inherited and newer removals"
+;;
+
 let () =
   run "librarian_archive"
     [ ( "left"
       , [ test_case "ordered memory changes before and after molt" `Quick test_memory_diff_through_compaction
+        ; test_case "inherited and witnessed removal across folded overlap" `Quick
+            test_witness_after_an_imported_fold
         ; test_case "what left and why" `Quick test_what_left_and_why
         ; test_case "a fact added again" `Quick test_a_fact_added_again_is_not_left
         ; test_case "a fact the snapshot holds" `Quick test_a_fact_the_snapshot_holds_is_not_left

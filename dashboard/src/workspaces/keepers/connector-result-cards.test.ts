@@ -39,6 +39,15 @@ describe('Connected service results in tool details', () => {
 
   it.each([
     ['dropbox_list_folder', { entries: [], has_more: true, cursor: 'example-cursor' }],
+    ['slack_search_messages', { messages: { matches: [], pagination: { page: 1, page_count: 2 } } }],
+    ['slack_search_messages', { messages: { matches: [], paging: { page: 2, pages: 3 } } }],
+    ['slack_search_messages', { messages: { matches: [], pagination: { next_cursor: 'example-cursor' } } }],
+    ['google_custom_search', { items: [], queries: { nextPage: [{ startIndex: 11 }] } }],
+    ['applemusic_search', { results: { songs: { data: [], next: 'example-cursor' } } }],
+    ['applemusic_get_songs', { data: [], next: 'example-cursor' }],
+    ['cloudflare_workers_list', { result: [], result_info: { page: 1, total_pages: 2 } }],
+    ['datadog_search_logs', { data: [], links: { next: 'example-cursor' } }],
+    ['atlassian_searchJiraIssuesUsingJql', { issues: [], isLast: false }],
     ['dropbox_list_folder_continue', { entries: [], has_more: true }],
     ['googlecalendar_list_events', { items: [], nextPageToken: 'example-cursor' }],
     ['aws_describe_instances', { Reservations: [], NextToken: 'example-cursor' }],
@@ -54,6 +63,22 @@ describe('Connected service results in tool details', () => {
     expect(cards.textContent).toContain('다음 페이지가 있습니다.')
     expect(cards.textContent).not.toContain('검색 결과가 없습니다.')
     expect(cards.textContent).not.toContain('example-cursor')
+  })
+
+  it.each([
+    ['slack_search_messages', { messages: { matches: [], pagination: { page: 2, page_count: 2 } } }],
+    ['slack_search_messages', { messages: { matches: [], paging: { page: 0, pages: 2 } } }],
+    ['slack_search_messages', { messages: { matches: [], paging: { page: '1', pages: 2 } } }],
+    ['google_custom_search', { items: [], queries: { nextPage: [] } }],
+    ['google_search', { items: [], queries: { nextPage: [null] } }],
+    ['applemusic_search', { results: { songs: { data: [], next: ' ' } } }],
+    ['cloudflare_workers_list', { result: [], result_info: { page: 1, total_pages: 1 } }],
+    ['atlassian_searchJiraIssuesUsingJql', { issues: [], isLast: true }],
+    ['github_search_issues', { items: [], total_count: 15, isLast: false }],
+  ] as const)('does not infer a next page from unrelated or malformed fields for %s', (tool, output) => {
+    const view = inspect(tool, output)
+    expect(view.getByText('검색 결과가 없습니다.')).toBeTruthy()
+    expect(view.queryByText('다음 페이지가 있습니다.')).toBeNull()
   })
 
   it('keeps incomplete searches distinct from a known next page or an exhausted search', () => {

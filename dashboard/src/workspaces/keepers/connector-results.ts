@@ -182,21 +182,44 @@ function projectedValue(text: string): unknown {
   }
 }
 
+function hasLaterPage(current: unknown, pages: unknown) {
+  return typeof current === 'number' && Number.isSafeInteger(current) && current > 0
+    && typeof pages === 'number' && Number.isSafeInteger(pages) && current < pages
+}
+
 // Keep only the presence of a continuation, never the cursor itself.
 // Dropbox also returns a cursor on the last page, when has_more is false.
-function nextPage(service: Template['service'], row: Row) {
+function serviceHasMore(service: Template['service'], row: Row): boolean {
   switch (service) {
-    case 'spotify': return asRecord(row.tracks)?.next ?? row.next
-    case 'cloudflare': return asRecord(row.result_info)?.cursor
-    case 'datadog': return asRecord(asRecord(row.meta)?.page)?.after
-    default: return undefined
+    case 'slack': {
+      const messages = asRecord(row.messages) ?? row
+      const pagination = asRecord(messages.pagination)
+      const paging = asRecord(messages.paging)
+      return !!asString(pagination?.next_cursor)
+        || hasLaterPage(pagination?.page, pagination?.page_count)
+        || hasLaterPage(paging?.page, paging?.pages)
+    }
+    case 'google': {
+      const next = asRecord(row.queries)?.nextPage
+      return Array.isArray(next) && next.some(entry => asRecord(entry) !== null)
+    }
+    case 'cloudflare': {
+      const info = asRecord(row.result_info)
+      return !!asString(info?.cursor) || hasLaterPage(info?.page, info?.total_pages)
+    }
+    case 'atlassian': return Array.isArray(row.issues) && row.isLast === false
+    case 'spotify': return !!asString(asRecord(row.tracks)?.next ?? row.next)
+    case 'applemusic': return !!asString(asRecord(asRecord(row.results)?.songs)?.next ?? row.next)
+    case 'datadog': return !!asString(asRecord(asRecord(row.meta)?.page)?.after) || !!asString(asRecord(row.links)?.next)
+    default: return false
   }
 }
 
 function pageInfo(service: Template['service'], row: Row | null) {
   if (!row) return undefined
   const more = row.has_more === true || row.hasMore === true
-    || [nextPage(service, row), row.nextPageToken, row.NextToken, row.ContinuationToken, row['@odata.nextLink'],
+    || serviceHasMore(service, row)
+    || [row.nextPageToken, row.NextToken, row.ContinuationToken, row['@odata.nextLink'],
       asRecord(row.response_metadata)?.next_cursor, asRecord(row.next_page)?.offset,
       asRecord(row._links)?.next].some(value => !!asString(value))
   const incomplete = row.incompleteSearch === true || row.incomplete_results === true

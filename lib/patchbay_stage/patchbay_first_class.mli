@@ -43,10 +43,12 @@ val parse_module_addr : string -> (module_addr, string) result
 (** Address components are stored verbatim. In a jack, the final direction
     marker precedes its dot-free port. Goal IDs follow {!Goal_id_rule} and
     Keeper names may contain dots, including the direction markers. *)
+
 val equal_module_addr : module_addr -> module_addr -> bool
 
 val schedule_id_of_module_addr : module_addr -> string option
 (** The schedule id of a [Mod_schedule] address; [None] for every other module. *)
+
 val compare_module_addr : module_addr -> module_addr -> int
 
 type cycle_boundary =

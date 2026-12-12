@@ -36,6 +36,21 @@ class StudioTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.link = self.room.link
         self.room.begin(self.now)
 
+    async def test_last_turn_announces_only_a_confirmed_next_show(self):
+        self.advance(START + SLOT - 180 - self.now)
+        self.room.tick()
+        context = self.stage.call["context"]
+        following = self.office.plan.brief(START + SLOT)
+        self.assertEqual(context["allow"], ["close"])
+        self.assertEqual(context["next_show"], {"title": following["title"], "start": START + SLOT, "kst": "02시"})
+        self.assertFalse(context["songs"])
+        self.room.cut("closed")
+        self.office.revoke(None, self.invite, self.now)
+        ticket = self.office.invite(None, HOST, [0], START, "this-show-only", self.now)["ticket"]
+        self.office.respond(HOST, ticket, "accept", "진행합니다.", self.now)
+        self.room.tick()
+        self.assertNotIn("next_show", self.stage.call["context"])
+
     def answer(self):
         self.journal.request(self.now, identity("listener"), self.track.video)
         self.room.tick()

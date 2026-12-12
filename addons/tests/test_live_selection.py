@@ -98,6 +98,18 @@ class SelectionTests(Harness, unittest.TestCase):
         self.assertNotEqual(first, second)
         self.assertFalse(self.library.choices(**dict(kwargs, remaining=0)))
 
+    def test_programme_sound_surfaces_relevant_records_but_does_not_displace_requests(self):
+        args = dict(previous=[], requests={}, blocked=set(), remaining=SLOT)
+        pick = self.library.choices(**args, sound="소울 · 재즈", randomizer=random.Random(2))
+        jazz = {s.video for s in self.library.songs.values() if any(tag.endswith(("소울", "재즈")) for tag in s.tags)}
+        self.assertTrue(jazz)
+        self.assertEqual({song["id"] for song in pick[:len(jazz)]}, jazz)
+        self.assertNotIn(self.track.video, jazz)
+        args["requests"] = {self.track.video: 1}
+        with_request = self.library.choices(**args, sound="소울 · 재즈", randomizer=random.Random(3))
+        self.assertEqual(with_request[0], self.track.candidate(1))
+        self.assertNotEqual(pick[1:], with_request[1:])
+
     def test_distinct_title_duplicates_are_detected_even_when_the_id_changed(self):
         data = json.loads((LIVE / "library.json").read_bytes())
         path = self.root / "shelf.json"

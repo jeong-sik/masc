@@ -165,7 +165,7 @@ class Library:
     def exact_match(self, artist, title):
         return self.by_song.get(song_key(artist, title))
 
-    def choices(self, *, previous, requests, blocked, remaining, randomizer=None):
+    def choices(self, *, previous, requests, blocked, remaining, sound='', randomizer=None):
         """Offer current requests and a fresh sample. Only the booked DJ selects a record."""
         previous = list(previous)
         played = set(previous)
@@ -174,8 +174,15 @@ class Library:
                      and track.seconds <= remaining]
         rng = randomizer or secrets.SystemRandom()
         rng.shuffle(available)
-        # Include requests first. The order of equally popular choices is independent of airtime.
-        available.sort(key=lambda t: requests.get(t.video, 0), reverse=True)
+        # Keep the programme's sound represented without reserving a song or preselecting a queue.
+        styles = {normalize(style) for style in sound.split("·")} - {""}
+
+        def rank(track):
+            requested = requests.get(track.video, 0)
+            matches = any(normalize(tag).endswith(style) for tag in track.tags for style in styles)
+            return requested, matches if not requested else False
+
+        available.sort(key=rank, reverse=True)
         # A specific request can justify an encore. Keep other offers broad
         # when the same artist has just been on, even with a different song.
         recent = {artist_key(self.songs[key].artist) for key in previous[:4] if key in self.songs}

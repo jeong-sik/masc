@@ -193,6 +193,36 @@ describe('core/observer sub-frame multi-chunk SSE coalescing', () => {
     }
   })
 
+  it('invalidates cached schedule pages and details on a replay gap with no ledger reader mounted', async () => {
+    const raf = installManualRaf()
+    let events!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { events = controller } })
+    const running = startObserverStream({
+      fetchImpl: async () => new Response(stream, { headers: observerHeaders }),
+      autoReconnect: false,
+    })
+    try {
+      // Prime after the initial handshake, which invalidates every cache entry.
+      await flushMicrotasks()
+      const load = vi.fn(async () => ok('ledger'))
+      const read = (key: string) => resourceCache.fetch(key, load, { topics: ['schedules'], reason: 'mount' })
+      await read('schedule-page')
+      await read('schedule-detail')
+      events.enqueue(new TextEncoder().encode('event: observer_resync_required\ndata: {"reason":"replay_gap"}\n\n'))
+      await flushMicrotasks()
+      raf.runAllFrames()
+      expect(resourceCache.peek('schedule-page')).toMatchObject({ kind: 'value', stale: true })
+      expect(resourceCache.peek('schedule-detail')).toMatchObject({ kind: 'value', stale: true })
+      expect(load).toHaveBeenCalledTimes(2)
+      await read('schedule-page')
+      expect(load).toHaveBeenCalledTimes(3)
+    } finally {
+      stopObserverStream()
+      await running
+      raf.restore()
+    }
+  })
+
   it('preserves cursor ordering across interleaved cursor-only heartbeats and cursor resets within a burst', async () => {
     const raf = installManualRaf()
     const encoder = new TextEncoder()

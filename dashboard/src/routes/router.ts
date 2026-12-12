@@ -127,6 +127,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     subtabs: [
       { id: 'goals', label: 'Goals', path: ROUTE.workGoals, access: 'member', defaultProvenance: 'SYNCED' },
       { id: 'tasks', label: 'Tasks', path: ROUTE.workTasks, access: 'member', defaultProvenance: 'SYNCED' },
+      { id: 'schedules', label: '예약', path: ROUTE.workSchedules, access: 'member', defaultProvenance: 'SYNCED' },
       { id: 'inbox', label: 'Inbox', path: ROUTE.workInbox, access: 'member', defaultProvenance: 'LIVE SSE' },
       { id: 'candle', label: 'Candle', path: ROUTE.workCandle, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
     ],
@@ -235,7 +236,8 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'lanes-workflows', workspace: 'lanes', subroute: 'workflows', path: ROUTE.lanes, label: '1 Lanes — Workflows & Goal Reach', keywords: ['lane', 'flow', 'workflow', 'home', 'schedule', 'keeper', 'goal', '레인', '흐름', '워크플로우', '홈'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
   { id: 'lanes-addons', workspace: 'lanes', subroute: 'addons', path: ROUTE.lanesAddons, label: '1 Lanes → Add-ons & Browser Lane', keywords: ['addon', 'browser', 'plugin', 'rack', '애드온', '모듈'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'work-goals', workspace: 'work', subroute: 'goals', path: ROUTE.workGoals, label: '2 Work → Goals', keywords: ['goal', 'criterion', 'verification', '목표'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
-  { id: 'work-tasks', workspace: 'work', subroute: 'tasks', path: ROUTE.workTasks, label: '2 Work → Tasks & Schedules', keywords: ['task', 'schedule', 'backlog', 'cron', '작업', '일정', '예약'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'work-tasks', workspace: 'work', subroute: 'tasks', path: ROUTE.workTasks, label: '2 Work → Tasks', keywords: ['task', 'backlog', '작업'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'work-schedules', workspace: 'work', subroute: 'schedules', path: ROUTE.workSchedules, label: '2 Work → 예약', keywords: ['schedule', 'schedules', 'cron', 'automation', '일정', '예약', '스케줄'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'work-inbox', workspace: 'work', subroute: 'inbox', path: ROUTE.workInbox, label: '2 Work → Unified Inbox (HITL)', keywords: ['inbox', 'approval', 'ask', 'gate', '승인', '질문', '인박스'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
   { id: 'work-candle', workspace: 'work', subroute: 'candle', path: ROUTE.workCandle, label: '2 Work → Candle & Scorecard', keywords: ['candle', 'ledger', 'reward', 'scorecard', '캔들'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'keepers-fleet', workspace: 'keepers', subroute: 'fleet', path: ROUTE.keepers, label: '3 Keepers → Fleet Wall', keywords: ['keeper', 'agent', 'fleet', 'chat', '키퍼'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
@@ -298,7 +300,8 @@ const LEGACY_PATH_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   '/gate': ROUTE.workInbox,
   '/goals': ROUTE.workGoals,
   '/tasks': ROUTE.workTasks,
-  '/schedule': ROUTE.workTasks,
+  '/schedule': ROUTE.workSchedules,
+  '/schedules': ROUTE.workSchedules,
   '/candle': ROUTE.workCandle,
   '/board': ROUTE.knowledgeBoard,
   '/wiki': ROUTE.knowledgeWiki,
@@ -357,6 +360,11 @@ function normalizeRawInput(raw: string): { readonly pathname: string; readonly q
     return { pathname: mapped, query }
   }
   const aliased = LEGACY_PATH_ALIASES[lower]
+  // Bookmarks and Keeper history links used to open a Tasks filter.
+  if ((aliased ?? lower) === ROUTE.workTasks && query.view === 'schedules') {
+    delete query.view
+    return { pathname: ROUTE.workSchedules, query }
+  }
   if (aliased) {
     return { pathname: aliased, query }
   }

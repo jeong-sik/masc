@@ -6,7 +6,7 @@ import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { observerConnected, resetObserverStateForTests, startObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
-import { navigate, resetRouterForTests } from '../../routes/router'
+import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { WorkWorkspace } from './index'
@@ -147,7 +147,7 @@ it('keeps a read still running when the tab opens and leaves a later failure vis
   expect(reads).toBe(1)
 })
 
-/** Opens Work > Tasks on [route] with an empty schedule ledger; `pages` collects the schedule pages asked for. */
+/** Opens Work > schedules on [route] with an empty schedule ledger; `pages` collects the schedule pages asked for. */
 async function openScheduleScreen(route: string) {
   tab.open()
   resetRouterForTests(route)
@@ -164,7 +164,7 @@ async function openScheduleScreen(route: string) {
   }))
   void startObserverStream()
   await waitFor(() => expect(observerConnected.peek()).toBe(true))
-  const view = render(h(WorkWorkspace, { subroute: 'tasks', onNavigate: vi.fn(), onInspect: vi.fn() }))
+  const view = render(h(WorkWorkspace, { subroute: currentRoute.value.subroute, onNavigate: navigate, onInspect: vi.fn() }))
   const pressed = () => [...view.container.querySelectorAll('.wk-chip[aria-pressed="true"]')].map((node) => node.textContent?.trim())
   const keeper = () => view.container.querySelector<HTMLSelectElement>('.wk-schedule-keeper')?.value
   return { view, pages, pressed, keeper }

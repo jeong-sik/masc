@@ -19,6 +19,7 @@
  */
 
 import { ROUTE, entityPath } from '../../routes/paths'
+import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import type { BoardPostItem } from '../../workspaces/knowledge/types'
 import {
   runStatus,
@@ -86,6 +87,7 @@ interface ScheduleRunBaseline {
 
 interface ScheduleBaseline extends ScheduleRunBaseline {
   readonly scheduleId: string
+  readonly scheduleInstanceId: string | null
   readonly status: string | null
   /** Display text kept for the row that later leaves the active page. */
   readonly summary: string | null
@@ -242,6 +244,7 @@ export class NotificationDiffer {
       const run = row.lastWake
       let base: ScheduleBaseline = {
         scheduleId: row.scheduleId,
+        scheduleInstanceId: row.scheduleInstanceId,
         status: typeof row.status === 'string' ? row.status : row.status?.kind === 'unknown' ? row.status.raw : null,
         summary: row.summary,
         keeperName: row.keeperName,
@@ -258,20 +261,20 @@ export class NotificationDiffer {
             seeds.push({
               id: `schedule:run:${key}:${attemptId}:failed`,
               kind: 'schedule',
-              title: `스케줄 실행 실패 · ${scheduleWho(row)}`,
+              title: `예약 실행 실패 · ${scheduleWho(row)}`,
               body: `${clipNotificationText(scheduleTitle(row), 80)} — ${failure.label}${failure.reason ? `: ${clipNotificationText(failure.reason, 100)}` : ''}`,
               at: epochMs(failure.at ?? run.dispatchFinishedAt, observedAt),
-              href: ROUTE.workTasks,
+              href: scheduleHistoryRoute(row.keeperName, row),
             })
             base = { ...base, attemptId, failed: true }
           } else if (delivered) {
             seeds.push({
               id: `schedule:run:${key}:${attemptId}:delivered`,
               kind: 'schedule',
-              title: `스케줄 실행 · ${scheduleWho(row)}`,
+              title: `예약 실행 · ${scheduleWho(row)}`,
               body: `${clipNotificationText(scheduleTitle(row), 80)} — ${runStatus(run, row.queueStatus)[0]}`,
               at: epochMs(run.dispatchFinishedAt, observedAt),
-              href: ROUTE.workTasks,
+              href: scheduleHistoryRoute(row.keeperName, row),
             })
             base = { ...base, attemptId, delivered: true }
           }
@@ -282,10 +285,10 @@ export class NotificationDiffer {
             seeds.push({
               id: `schedule:run:${key}:${attemptId}:delivered`,
               kind: 'schedule',
-              title: `스케줄 실행 · ${scheduleWho(row)}`,
+              title: `예약 실행 · ${scheduleWho(row)}`,
               body: `${clipNotificationText(scheduleTitle(row), 80)} — ${runStatus(run, row.queueStatus)[0]}`,
               at: epochMs(run.dispatchFinishedAt, observedAt),
-              href: ROUTE.workTasks,
+              href: scheduleHistoryRoute(row.keeperName, row),
             })
             base = { ...base, delivered: true }
           }
@@ -295,10 +298,10 @@ export class NotificationDiffer {
               seeds.push({
                 id: `schedule:run:${key}:${attemptId}:failed`,
                 kind: 'schedule',
-                title: `스케줄 실행 실패 · ${scheduleWho(row)}`,
+                title: `예약 실행 실패 · ${scheduleWho(row)}`,
                 body: `${clipNotificationText(scheduleTitle(row), 80)} — ${failure.label}${failure.reason ? `: ${clipNotificationText(failure.reason, 100)}` : ''}`,
                 at: epochMs(failure.at ?? run.dispatchFinishedAt, observedAt),
-                href: ROUTE.workTasks,
+                href: scheduleHistoryRoute(row.keeperName, row),
               })
               base = { ...base, failed: true }
             }
@@ -316,10 +319,10 @@ export class NotificationDiffer {
         seeds.push({
           id: `schedule:end:${prev.scheduleId}:${key}`,
           kind: 'schedule',
-          title: `스케줄 종료 · ${prev.keeperName?.trim() || 'Lane'}`,
+          title: `예약 종료 · ${prev.keeperName?.trim() || 'Lane'}`,
           body: `${clipNotificationText(prev.summary?.trim() || prev.scheduleId, 80)} — 활성 예약에서 빠졌습니다(완료·실패·만료·취소). 예약 화면에서 결과를 확인하세요.`,
           at: observedAt,
-          href: ROUTE.workTasks,
+          href: scheduleHistoryRoute(prev.keeperName, prev),
         })
       }
     }

@@ -393,7 +393,7 @@ Send these requests one at a time:
 - “Use WebFetch to retrieve https://example.com now and report the HTTP status and title.”
 
 Confirm the reply, persisted Board post (**3 Knowledge → Board**) and Task
-(**2 Work → Tasks & Schedules**), and successful sandbox and web tool results.
+(**Work → Tasks**), and successful sandbox and web tool results.
 This checks conversation and basic capabilities; Task completion is a separate
 workflow. Web fetch does not require a search API key; web search needs its own
 configured search provider, and `masc web-search-setup` shows which one is

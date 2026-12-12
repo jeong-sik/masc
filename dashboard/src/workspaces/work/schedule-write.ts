@@ -13,6 +13,7 @@ import { asNonEmptyString, isRecord } from './types'
 export type ScheduleWriteKind = 'create' | 'edit' | 'cancel'
 
 export interface ScheduleWritten {
+  readonly scheduleId: string | null
   /** The instance the ledger answered with. A cancel answers none. */
   readonly scheduleInstanceId: string | null
 }
@@ -41,6 +42,7 @@ export async function writeSchedule(
     return err('원장이 반환한 저장 결과를 확인할 수 없습니다.')
   }
   return ok({
+    scheduleId: isRecord(result.value.data) ? asNonEmptyString(result.value.data.schedule_id) : null,
     scheduleInstanceId: isRecord(result.value.data)
       ? asNonEmptyString(result.value.data.schedule_instance_id)
       : null,

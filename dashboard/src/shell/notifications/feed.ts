@@ -56,10 +56,24 @@ function decodeOpenAsks(raw: unknown): OpenAskFeedRow[] {
   }))
 }
 
-function decodeScheduleRows(raw: unknown): readonly ScheduleRow[] {
+// Cache a partial page for the usual TTL, but keep it out of the differ.
+interface ScheduleFeed {
+  readonly rows: readonly ScheduleRow[] | null
+}
+
+function decodeScheduleFeed(raw: unknown): ScheduleFeed {
   const page = decodeSchedulesResponse(raw)
   if (page.state === 'unavailable') throw new Error(page.reason)
-  return page.rows
+  // Only the full active selection can prove a schedule ended. The workspace
+  // decoder skips malformed rows and falls back to the decoded count.
+  const size = page.rows.length
+  const complete = isRecord(raw) && Array.isArray(raw.requests) && raw.requests.length === size
+    && raw.payload_target_selector == null && raw.page_cursor == null && raw.next_cursor == null
+    && (raw.active_only_selector === undefined || raw.active_only_selector === true)
+    && (raw.truncated === undefined || raw.truncated === false)
+    && (raw.request_count === undefined || raw.request_count === size)
+    && (page.counts.active === null || page.counts.active === size)
+  return { rows: complete ? page.rows : null }
 }
 
 function options(reason: FetchReason) {
@@ -87,11 +101,11 @@ export async function readOpenAsksFeed(reason: FetchReason): Promise<readonly Op
 }
 
 export async function readSchedulesFeed(reason: FetchReason): Promise<readonly ScheduleRow[] | null> {
-  return valueOf(await resourceCache.fetch<readonly ScheduleRow[]>(
+  return valueOf(await resourceCache.fetch<ScheduleFeed>(
     schedulesKey,
-    (signal) => apiGet<readonly ScheduleRow[]>(SCHEDULES_PATH, { signal, decode: decodeScheduleRows }),
+    (signal) => apiGet<ScheduleFeed>(SCHEDULES_PATH, { signal, decode: decodeScheduleFeed }),
     options(reason),
-  ))
+  ))?.rows ?? null
 }
 
 export async function readTasksFeed(reason: FetchReason): Promise<readonly TaskFeedItem[] | null> {

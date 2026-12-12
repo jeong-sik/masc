@@ -150,6 +150,7 @@ describe('workspaces/work', () => {
     await Promise.all([
       preloadWorkSubroute('goals'),
       preloadWorkSubroute('tasks'),
+      preloadWorkSubroute('schedules'),
       preloadWorkSubroute('inbox'),
       preloadWorkSubroute('candle'),
     ])
@@ -196,6 +197,12 @@ describe('workspaces/work', () => {
     resetAuthStateForTests()
     resetObserverStateForTests()
   })
+
+  async function openWorkTab(subroute: 'tasks' | 'schedules') {
+    navigate('/work/' + subroute)
+    render(html`<${WorkWorkspace} subroute=${subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    await flushUi(4)
+  }
 
   async function pickTasksFilter(id: string) {
     const select = container.querySelector<HTMLSelectElement>('[data-testid="tasks-status-filter"]')!
@@ -1393,8 +1400,9 @@ describe('workspaces/work', () => {
     expect(container.querySelector('[aria-label="Task 목록"]')?.textContent).toContain('Observed execution task')
     expect(filterLabel()).toContain('—')
 
-    await pickTasksFilter('schedules')
+    await openWorkTab('schedules')
     expect(container.querySelector('[aria-label="예약 자동화 목록"]')?.textContent).toContain('Observed schedule')
+    await openWorkTab('tasks')
     await pickTasksFilter('all')
     finishPlanning(jsonResponse({ error: { message: 'Planning offline' } }, 503))
     await flushUi()
@@ -2363,7 +2371,7 @@ describe('workspaces/work', () => {
     ])
   })
 
-  it('Tasks tab supports active_only=false schedules history toggle, truncation banner, and unlinked task verification verdicts', async () => {
+  it('retains access to task verification and to the full, paginated schedule history on separate tabs', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     const requestedUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -2453,7 +2461,7 @@ describe('workspaces/work', () => {
     expect(submission.textContent).toContain('handoff-log.txt')
     expect(submission.textContent).toContain('artifact:captured-handoff')
 
-    await pickTasksFilter('schedules')
+    await openWorkTab('schedules')
 
     const allHistBtn = [...container.querySelectorAll('button.wk-chip')].find((b) =>
       b.textContent?.trim() === '전체 이력',
@@ -3244,7 +3252,7 @@ describe('workspaces/work', () => {
     expect(container.textContent).not.toContain('증명 후 운영자 확인까지')
   })
 
-  it.each(['initial read', 'hidden schedule filter', 'unmounted route'] as const)(
+  it.each(['initial read', 'Tasks tab', 'unmounted route'] as const)(
     'preserves the schedule refresh owed by a former Keeper queue event during %s',
     async (phase) => {
       let pageReads = 0
@@ -3298,12 +3306,12 @@ describe('workspaces/work', () => {
         await flushUi()
         renderTasks()
         await flushUi()
-        await pickTasksFilter('schedules')
+        await openWorkTab('schedules')
         expect(pageReads).toBe(1)
         if (phase !== 'initial read') {
           expect(historyReads).toBe(1)
           expect(container.textContent).toContain('Keeper 큐 대기')
-          if (phase === 'hidden schedule filter') await pickTasksFilter('all')
+          if (phase === 'Tasks tab') await openWorkTab('tasks')
           else render(null, { container })
         }
 
@@ -3324,7 +3332,7 @@ describe('workspaces/work', () => {
             renderTasks()
             await flushUi()
           }
-          await pickTasksFilter('schedules')
+          await openWorkTab('schedules')
         }
         await flushUi()
         expect(pageReads).toBe(2)
@@ -3389,8 +3397,8 @@ describe('workspaces/work', () => {
     expect(paneNames()).toEqual(['Task 목록', 'Task 상세'])
     expect(shownPane()).toBe('master')
 
-    // The filter swaps the selected task for the selected schedule: not a pick.
-    await pickTasksFilter('schedules')
+    // Switching tabs starts on the list even when the first schedule is already selected.
+    await openWorkTab('schedules')
     expect(paneNames()).toEqual(['예약 목록', '예약 상세'])
     expect(firstRow().textContent).toContain('Nightly run')
     expect(shownPane()).toBe('master')
@@ -3548,7 +3556,7 @@ describe('workspaces/work', () => {
     }
   })
 
-  it('Tasks pane switch: with no schedule to select, the detail is out of reach', async () => {
+  it('keeps the detail pane unavailable on an empty schedule tab', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -3587,11 +3595,12 @@ describe('workspaces/work', () => {
     expect(shownPane()).toBe('detail')
 
     // No schedule is there to select: the list, and nothing to switch to.
-    await pickTasksFilter('schedules')
+    await openWorkTab('schedules')
     expect(shownPane()).toBe('master')
     expect(detailSwitch().disabled).toBe(true)
 
-    // Back on the tasks, the one selected is not shown unasked.
+    // Going back to Tasks starts on its list.
+    await openWorkTab('tasks')
     await pickTasksFilter('all')
     expect(shownPane()).toBe('master')
     expect(detailSwitch().disabled).toBe(false)
@@ -4353,7 +4362,7 @@ describe('workspaces/work', () => {
       )
       await flushUi(3)
 
-      await pickTasksFilter('schedules')
+      await openWorkTab('schedules')
 
       const pruneBtn = container.querySelector<HTMLButtonElement>('[data-testid="prune-schedules-btn"]')
       expect(pruneBtn).not.toBeNull()
@@ -4425,7 +4434,7 @@ describe('workspaces/work', () => {
       // Check task notices contain no "싱글유저" jargon
       expect(container.textContent).not.toContain('싱글유저')
 
-      await pickTasksFilter('schedules')
+      await openWorkTab('schedules')
 
       expect(container.querySelector('[data-testid="prune-schedules-btn"]')).toBeNull()
       expect(pruneCalls).toBe(0)
@@ -4472,7 +4481,7 @@ describe('workspaces/work', () => {
     )
     await flushUi(3)
 
-    await pickTasksFilter('schedules')
+    await openWorkTab('schedules')
 
     const pruneBtn = container.querySelector<HTMLButtonElement>('[data-testid="prune-schedules-btn"]')!
     expect(pruneBtn).not.toBeNull()

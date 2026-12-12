@@ -28,7 +28,8 @@ interface TimelineProps {
   readonly actions?: ReactNode
   readonly onKeeper?: (name: string) => void
   readonly onService?: (row: TimelineCall) => void
-  readonly onFilter?: (rows: readonly TimelineCall[], filters: TimelineFilters) => void
+  readonly onSelection?: (filters: TimelineFilters) => void
+  readonly onFilter?: (rows: readonly TimelineCall[]) => void
 }
 
 // Mount the actual inspector only near the visible page. Once activated it
@@ -60,7 +61,7 @@ type Panel = 'keepers' | 'services' | 'date'
 const empty: TimelineFilters = {}
 const batch = 12
 
-export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, incomplete, actions, onKeeper, onService, onFilter }: TimelineProps) {
+export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, incomplete, actions, onKeeper, onService, onSelection, onFilter }: TimelineProps) {
   const [filters, setFilters] = useState<TimelineFilters>(empty)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [needle, setNeedle] = useState('')
@@ -125,6 +126,11 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
     }
     return { services: list, switches }
   }, [sources])
+  // Give the next history slot to the committed picker choice, even if the
+  // list is still rendering. Only retire result reads once their rows leave.
+  useLayoutEffect(() => {
+    onSelection?.({ keepers: filters.keepers, services: filters.services })
+  }, [filters.keepers, filters.services, onSelection])
   const later = useDeferredValue(filters)
   const { results, counts, tools, total } = useMemo(() => timelineOptions(rows, later), [rows, later])
   const shown = useMemo(() => results.slice(0, limit), [results, limit])
@@ -132,7 +138,7 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
   useEffect(() => {
     if (lastFilter.current === later) return
     lastFilter.current = later
-    onFilter?.(shown, later)
+    onFilter?.(shown)
   }, [later, shown, onFilter])
   const remaining = results.length - shown.length
   useEffect(() => {

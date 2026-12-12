@@ -83,10 +83,9 @@ function ConnectedTimeline(props: ConnectedProps) {
   const pages = history?.pages
   const pageReader = history?.reader
   const selection = useRef<TimelineFilters>({})
-  const onFilter = useCallback((shown: readonly TimelineCall[], filters: TimelineFilters) => {
+  const onSelection = useCallback((filters: TimelineFilters) => {
     selection.current = filters
-    pageReader?.focus(shown)
-  }, [pageReader])
+  }, [])
   const render = useCallback((row: TimelineCall) => pageReader && html`
     <${KeeperToolCallInspector} entry=${row.entry} keeperName=${row.source.name}
       ownership=${row.source.ownership} timelineRead=${pageReader.read} />
@@ -135,5 +134,6 @@ function ConnectedTimeline(props: ConnectedProps) {
     </details>`}
   `
   return html`<${ConnectorTimeline} sources=${props.sources} rows=${rows} busy=${busy} incomplete=${!!props.partial || issues.length > 0} notice=${notice}
-    renderResult=${render} onFilter=${onFilter} onKeeper=${props.onKeeper} actions=${actions} />`
+    renderResult=${render} onSelection=${onSelection} onFilter=${pageReader?.focus}
+    onKeeper=${props.onKeeper} actions=${actions} />`
 }

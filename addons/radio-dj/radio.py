@@ -549,7 +549,10 @@ class Radio:
                 if prepare and status["phase"] == Phase.PREPARED:
                     return {**status, "patchbay_subject": prepared["program_id"]}
                 return status
-        draft = self.receipts.panel_draft(request)
+        # Prepared panels already account for every guest as present or unavailable.
+        # A late draft from an older worker cannot add guests to a sealed solo show.
+        saved_solo = prepared is not None and not guests and not unavailable
+        draft = None if saved_solo else self.receipts.panel_draft(request)
         if draft is not None and draft["phase"] == Phase.STOPPED:
             return self.status(request)
         if any(guest["speaker"] not in self.panel for guest in guests):

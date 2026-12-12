@@ -1,5 +1,6 @@
 """Exercise the worker's MCP surface and its subprocess lifecycle."""
 
+from contextlib import closing
 from http.client import HTTPResponse
 import importlib.util
 from io import BytesIO
@@ -7,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import select
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -329,6 +331,12 @@ raise SystemExit(1)
         request = draft.pop("request_id")
         self.call("radio_panel_plan", {"request_id": request, "plan": draft}, error="request_conflict")
         self.assertEqual(self.call("radio_panel_plan", {"request_id": request})["phase"], "not_found")
+        # Older workers could persist a late draft for an already sealed solo show.
+        self.close()
+        with closing(sqlite3.connect(self.root / "radio.sqlite3")) as db, db:
+            db.execute("INSERT INTO panel_drafts (request_id, plan) VALUES (?, ?)",
+                       (request, json.dumps(draft)))
+        self.launch(options)
         self.assertEqual(self.patchbay_act(program)["result"]["phase"], "accepted")
         self.wait_for(lambda status: status["phase"] == "completed")
         self.assertEqual(self.events().count("begin one"), 1)

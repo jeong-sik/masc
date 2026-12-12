@@ -575,9 +575,8 @@ class Radio:
         available = self.catalog.read()
         segments: list[Segment] = []
         sources = []
-        needs_listener = False
-        needs_soloist = False
-        for speeches, source in plan:
+        browser_at = spotify_at = None
+        for position, (speeches, source) in enumerate(plan, start=1):
             if isinstance(source, ProviderTrack):
                 name = {Provider.APPLE_MUSIC: "Apple Music", Provider.YOUTUBE: "YouTube",
                         Provider.SPOTIFY: "Spotify"}[source.provider]
@@ -591,9 +590,12 @@ class Radio:
                 if track.source.provider is Provider.SPOTIFY:
                     if self.soloist is None:
                         raise Refusal("spotify_open_in_app", "Pair Spotify Soloist or use radio_link")
-                    needs_soloist = True
+                    spotify_at = spotify_at or position
                 else:
-                    needs_listener = True
+                    browser_at = browser_at or position
+                if spotify_at is not None and browser_at is not None:
+                    raise Refusal("mixed_streaming_providers",
+                                  f"Put Spotify track {spotify_at} and browser track {browser_at} in separate shows")
                 if track.source.provider is Provider.APPLE_MUSIC and self.listener.token_file is None:
                     raise Refusal("apple_music_not_configured", "Configure a MusicKit developer token or use radio_link")
             else:
@@ -601,8 +603,6 @@ class Radio:
             sources.append([track.id, track.title, track.artist, resolved])
             segments.extend(speeches)
             segments.append(track)
-        if needs_soloist and needs_listener:
-            raise Refusal("mixed_streaming_providers", "Use a separate show for Spotify and browser players")
         segments.extend(closing_panel)
         if closing is not None:
             segments.append(Speech(closing))
@@ -612,9 +612,10 @@ class Radio:
                 self.receipts.prepare(request, selected, digest, args, title, len(segments))
                 return {**self.status(request), "patchbay_subject": selected}
             if program_id != selected:
-                raise Refusal("program_changed", "The catalog sources changed after preparing the program")
+                raise Refusal("program_changed",
+                              "The catalog changed. Check the new sources and prepare the show with a new request_id")
         playback = Playback(request)
-        if needs_listener:
+        if browser_at is not None:
             try:
                 playback.listener_url = self.listener.open(title)
             except OSError as error:

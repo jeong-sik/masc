@@ -340,8 +340,20 @@ raise SystemExit(1)
         self.assertEqual(self.patchbay_act(cancelled)["result"]["code"], "program_cancelled")
         changed = self.call("radio_start", self.plan("changed"))["patchbay_subject"]
         self.catalog.write_text(self.catalog.read_text().replace('file = "one.wav"', 'file = "two.wav"'))
-        self.assertEqual(self.patchbay_act(changed)["result"]["code"], "program_changed")
+        refused = self.patchbay_act(changed)
+        self.assertEqual(refused["status"], "failed_before_effect")
+        self.assertEqual(refused["result"]["code"], "program_changed")
+        self.assertIn("request_id", refused["result"]["message"])
         self.assertEqual(self.events(), [])
+        self.assertEqual(self.call("radio_start", {"request_id": "changed"})["patchbay_subject"], changed)
+        self.assertEqual(self.patchbay_act(changed)["result"]["code"], "program_changed")
+        replacement = self.call("radio_start", self.plan("new-catalog"))["patchbay_subject"]
+        self.assertNotEqual(changed, replacement)
+        self.assertEqual(self.patchbay_act(replacement)["status"], "confirmed")
+        completed = self.wait_for(lambda status: status["phase"] == "completed")
+        self.assertEqual(completed["request_id"], "new-catalog")
+        self.assertEqual(self.events().count("begin one"), 1)
+        self.assertEqual(self.events().count("begin two"), 1)
 
     def test_patchbay_can_retry_a_program_after_the_player_was_busy(self):
         self.close()
@@ -493,12 +505,16 @@ import sys
 from unittest.mock import Mock, patch
 
 helper = sys.argv.pop(1)
-socket = Mock()
-socket.makefile.return_value = BytesIO(Path(sys.argv[1]).with_name("response.http").read_bytes())
-response = HTTPResponse(socket)
-response.begin()
+wire = Path(sys.argv[1]).with_name("response.http").read_bytes()
 with patch("http.client.HTTPSConnection") as connect:
-    connect.return_value.getresponse.return_value = response
+    if wire:
+        socket = Mock()
+        socket.makefile.return_value = BytesIO(wire)
+        response = HTTPResponse(socket)
+        response.begin()
+        connect.return_value.getresponse.return_value = response
+    else:
+        connect.return_value.getresponse.side_effect = TimeoutError("test-api-secret")
     runpy.run_path(helper, run_name="__main__")
 """)
         afplay = self.root / "afplay"
@@ -534,17 +550,22 @@ with patch.object(ElevenLabsVoice, "command", with_provider_fixture), \
 """
         self.launch(("--elevenlabs-key-file", str(key), "--elevenlabs-voice-id", "test-voice"),
                     wrapper=wrapper)
-        for status, content_type, body, error, diagnostic in (
-            ("401 Unauthorized", "application/json", b"test-api-secret", "elevenlabs_http_401", "HTTP 401"),
-            ("200 OK", "audio/mpeg", b"", "elevenlabs_empty_audio", "empty audio (0 bytes)"),
-            ("200 OK", "application/test-api-secret", b"ID3", "elevenlabs_invalid_audio", "did not return audio/mpeg"),
-            ("200 OK", "audio/mpeg", b"ID3", "audio_exit_1", "local player rejected clip"),
+        def response(status, content_type, body):
+            return (f"HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\n"
+                    f"Content-Length: {len(body)}\r\n\r\n").encode() + body
+
+        broken_chunk = b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nTransfer-Encoding: chunked\r\n\r\n8\r\nID3"
+        for wire, error, diagnostic in (
+            (response("401 Unauthorized", "application/json", b"test-api-secret"), "elevenlabs_http_401", "HTTP 401"),
+            (response("429 Too Many Requests", "application/json", b"test-api-secret"), "elevenlabs_http_429", "HTTP 429"),
+            (b"", "elevenlabs_timeout", "timed out"),
+            (broken_chunk, "elevenlabs_incomplete_audio", "incomplete MP3"),
+            (response("200 OK", "audio/mpeg", b""), "elevenlabs_empty_audio", "empty audio (0 bytes)"),
+            (response("200 OK", "application/test-api-secret", b"ID3"), "elevenlabs_invalid_audio", "did not return audio/mpeg"),
+            (response("200 OK", "audio/mpeg", b"ID3"), "audio_exit_1", "local player rejected clip"),
         ):
             with self.subTest(error=error):
-                (self.root / "response.http").write_bytes(
-                    f"HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {len(body)}\r\n\r\n".encode()
-                    + body
-                )
+                (self.root / "response.http").write_bytes(wire)
                 self.call("radio_start", self.plan(error))
                 failed = self.wait_for(lambda row: row["request_id"] == error and row["phase"] == "failed")
                 self.assertEqual((failed["played"], failed["error"]), (0, error))
@@ -678,10 +699,17 @@ with (root.parent / "audio-events").open("a") as log:
             {"intro": "hello", "url": f"https://open.spotify.com/intl-ko/track/{first_id}"},
             {"intro": "next", "url": f"https://open.spotify.com/track/{second_id}"},
         ]}
-        self.call("radio_start", {**plan, "tracks": [
-            plan["tracks"][0], {"intro": "video", "url": "https://youtu.be/M7lc1UVf-VE"},
-        ]}, error="mixed_streaming_providers")
-        self.assertEqual(self.call("radio_status")["phase"], "idle")
+        video = {"intro": "video", "url": "https://youtu.be/M7lc1UVf-VE"}
+        local = {"intro": "local", "track_id": "one"}
+        spotify = plan["tracks"][0]
+        for tracks in ([spotify, local, video], [video, local, spotify]):
+            with self.subTest(first=tracks[0]["intro"]):
+                denied = self.call("radio_start", {**plan, "tracks": tracks}, error="mixed_streaming_providers")
+                self.assertIn("3", denied["message"])
+                self.assertIn("1", denied["message"])
+                self.assertNotIn("https://", denied["message"])
+                self.assertEqual(self.call("radio_status")["phase"], "idle")
+                self.assertEqual(self.events(), [])
         self.assertNotIn("listener_url", self.call("radio_start", plan))
         canonical_first = {**plan["tracks"][0], "url": f"https://open.spotify.com/track/{first_id}"}
         same_request = self.call("radio_start", {**plan, "tracks": [canonical_first, plan["tracks"][1]]})

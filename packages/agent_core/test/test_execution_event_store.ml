@@ -496,6 +496,18 @@ let test_read_only_frame_boundaries () =
         check int "one standalone event per read at a window boundary" 2 jobs.completed;
         check_events "snapshot across a frame boundary" events snapshot.appended_events;
         check_events "suffix across a frame boundary" events suffix.appended_events);
+      Eio.Switch.run (fun sw ->
+        let opened = require_store (Store.open_existing ~codec ~sw ~dir) in
+        let events = opened.replay_events in
+        check int "reopened both events" 2 (List.length events);
+        check_events
+          "index across a frame boundary"
+          events
+          (require_store (read_all opened.store));
+        let writer = attach_store opened.store in
+        match require_store (Store.append_batch writer ~expected_next_seq:1 events) with
+        | Store.Already_committed -> ()
+        | Store.Stored -> fail "boundary retry duplicated the batch");
       let wal = Eio.Path.(dir / "events.v1.wal") in
       let content = Eio.Path.load wal in
       let start = Str.search_forward (Str.regexp_string (String.make 32 'x')) content 0 in
@@ -755,6 +767,24 @@ let replace_event_frame bytes ~start ~event ~changed =
   Bytes.blit_string digest 0 bytes (start - String.length digest) (String.length digest)
 ;;
 
+let reframe_opened_event wal event =
+  let original = Eio.Path.load wal in
+  let payload = Event.to_json_string event in
+  let start = Str.search_forward (Str.regexp_string payload) original 0 in
+  let changed =
+    Str.replace_first (Str.regexp_string "store-test") "store-next" payload
+    |> Event.of_json_string
+    |> require_event
+  in
+  let bytes = Bytes.of_string original in
+  replace_event_frame bytes ~start ~event ~changed;
+  Eio.Path.with_open_out ~create:(`Or_truncate 0o600) wal (fun file ->
+    Eio.Flow.copy_string (Bytes.to_string bytes) file;
+    Eio.File.sync file);
+  let header_bytes = 4 + 2 + 1 + 1 + 8 + Agent_core_sha256.digest_size in
+  Int64.of_int (start - header_bytes)
+;;
+
 let test_exact_footer_still_checks_the_events () =
   Eio_main.run
   @@ fun env ->
@@ -771,21 +801,10 @@ let test_exact_footer_still_checks_the_events () =
       let wal = Eio.Path.(dir / "events.v1.wal") in
       let original = Eio.Path.load wal in
       let start payload = Str.search_forward (Str.regexp_string payload) original 0 in
-      let payload = Event.to_json_string first in
       let final_payload = Event.to_json_string last in
       let footer_offset = Int64.of_int (start final_payload + String.length final_payload) in
-      (* Replace one canonical event and its frame checksum. The begin and
-         commit frames still agree with each other, but no longer with the events. *)
-      let changed =
-        Str.replace_first (Str.regexp_string "store-test") "store-next" payload
-        |> Event.of_json_string
-        |> require_event
-      in
-      let bytes = Bytes.of_string original in
-      replace_event_frame bytes ~start:(start payload) ~event:first ~changed;
-      Eio.Path.with_open_out ~create:(`Or_truncate 0o600) wal (fun file ->
-        Eio.Flow.copy_string (Bytes.to_string bytes) file;
-        Eio.File.sync file);
+      (* The begin and commit frames agree with each other but no longer with the events. *)
+      ignore (reframe_opened_event wal first);
       let reject = function
         | Error (Store.Corrupt_store { offset; detail }) ->
           check int64 "error at the footer" footer_offset offset;
@@ -798,6 +817,35 @@ let test_exact_footer_still_checks_the_events () =
   in
   exercise (List.take 1);
   exercise Fun.id
+;;
+
+let test_rebuilt_index_rejects_reframed_events () =
+  Eio_main.run
+  @@ fun env ->
+  let exercise read =
+    with_temp_dir env (fun codec dir ->
+      Eio.Switch.run (fun sw ->
+        let store = create_store ~codec ~sw ~dir in
+        let writer = attach_store store in
+        let events = make_four_events (Store.correlation_id store) in
+        ignore (require_store (Store.append_batch writer ~expected_next_seq:1 events)));
+      Eio.Switch.run (fun sw ->
+        let opened = require_store (Store.open_existing ~codec ~sw ~dir) in
+        let wal = Eio.Path.(dir / "events.v1.wal") in
+        let expected = reframe_opened_event wal (List.hd opened.replay_events) in
+        match read opened.store opened.replay_events with
+        | Error (Store.Corrupt_store { offset; detail }) ->
+          check int64 "indexed frame offset" expected offset;
+          check string "indexed frame identity" "indexed event frame identity mismatch" detail;
+          (match read_all opened.store with
+           | Error (Store.Store_poisoned _) -> ()
+           | _ -> fail "corrupt index was reused after a failed read")
+        | Error error -> fail (Store.error_to_string error)
+        | Ok _ -> fail "accepted a reframed event after rebuilding the index"))
+  in
+  exercise (fun store _ -> read_all store);
+  exercise (fun store events ->
+    Store.append_batch (attach_store store) ~expected_next_seq:1 events)
 ;;
 
 let test_window_reports_the_first_bad_event () =
@@ -1952,9 +2000,11 @@ let test_shared_codec_executor_routes_store_work () =
     let after_journal_open = Codec.stats codec in
     check
       int
-      "journal open decodes each durable event once"
-      (List.length !events)
-      after_journal_open.decode_canonical_event.requested;
+      "journal open validates the fixture in one window"
+      1
+      after_journal_open.decode_wal_window.completed;
+    check int "one submitted window" 1 after_journal_open.decode_wal_window.requested;
+    check int "no second decode on open" 0 after_journal_open.decode_canonical_event.requested;
     Eio.Switch.run (fun sw ->
       let opened = require_store (Store.open_existing ~sw ~codec ~dir) in
       check_events "open replay artifact is exact" !events opened.replay_events;
@@ -1974,10 +2024,12 @@ let test_shared_codec_executor_routes_store_work () =
       check_events "page decode remains exact" !events page.events);
     let stats = Codec.stats codec in
     check int "retry reuses one encoded expected batch" 2 stats.encode_events.requested;
+    check int "one window per open" 2 stats.decode_wal_window.requested;
+    check int "both opens completed" 2 stats.decode_wal_window.completed;
     check
       int
-      "two opens plus one page decode each event without raw batch retention"
-      (3 * List.length !events)
+      "page reads still decode each indexed event"
+      (List.length !events)
       stats.decode_canonical_event.requested;
     check
       int
@@ -1993,6 +2045,8 @@ let test_shared_codec_executor_routes_store_work () =
     in
     let encode_worker = worker "encode" stats.encode_events in
     let decode_worker = worker "decode" stats.decode_canonical_event in
+    let replay_worker = worker "replay" stats.decode_wal_window in
+    check bool "replay uses the shared worker" true (decode_worker = replay_worker);
     let compare_worker = worker "compare" stats.compare_canonical_payload in
     check
       bool
@@ -2234,6 +2288,10 @@ let () =
             "a matching footer still checks single and multi-event batch digests"
             `Quick
             test_exact_footer_still_checks_the_events
+        ; test_case
+            "a rebuilt index guards frame identity on page reads and retries"
+            `Quick
+            test_rebuilt_index_rejects_reframed_events
         ; test_case
             "initial and incremental replay preserve the first corrupt offset"
             `Quick

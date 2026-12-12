@@ -214,6 +214,8 @@ val create_with_lease
 
 (** [open_existing ~sw ~codec ~dir] validates the complete authority-bound prefix and
     rebuilds the immutable physical event index before modifying any bytes.
+    Read-ahead never crosses the committed limit. If a window cannot be
+    read, its I/O failure can precede a format error inside that window.
     Bytes beyond the validated authority are truncated and reported through
     [recovery]. An incomplete or corrupt frame inside the authoritative prefix
     is rejected and is never silently truncated. [replay_events] is the exact

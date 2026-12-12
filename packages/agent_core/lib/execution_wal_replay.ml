@@ -110,6 +110,46 @@ let batch_commit_of_string ~offset payload =
   else corrupt ~offset "batch commit bytes are not canonical"
 ;;
 
+(* The index is immutable. No payload or file handle is retained. Both
+   append and recovery record the identity of the same physical event. *)
+module Index = struct
+  module By_sequence = Map.Make (Int)
+
+  type location =
+    { seq : int
+    ; frame_offset : int64
+    ; payload_length : int
+    ; next_offset : int64
+    ; payload_digest : string
+    }
+
+  type t = location By_sequence.t
+
+  let empty = By_sequence.empty
+  let add t location = By_sequence.add location.seq location t
+  let find t seq = By_sequence.find seq t
+  let seq location = location.seq
+  let offset location = location.frame_offset
+
+  let location ~seq ~frame_offset ~next_offset ~payload_digest ~payload_length =
+    { seq; frame_offset; payload_length; next_offset; payload_digest }
+  ;;
+
+  let matches location (frame : Frame.t) =
+    frame.kind = Event_record
+    && Int64.equal
+         frame.payload_offset
+         (Int64.add location.frame_offset (Int64.of_int Frame.header_size))
+    && String.length frame.payload = location.payload_length
+    && Int64.equal frame.next_offset location.next_offset
+    && String.equal frame.payload_digest location.payload_digest
+  ;;
+end
+
+type scan_mode =
+  | Rebuild_durable_index
+  | Read_only_events
+
 type batch =
   { progress : Batch.in_progress
   ; header : Batch.header
@@ -130,6 +170,7 @@ type t =
   ; offset : int64
   ; phase : phase
   ; events_rev : Event.t list
+  ; index : Index.t option
   }
 
 type pending_event =
@@ -138,11 +179,17 @@ type pending_event =
   ; batch : batch
   }
 
-let start ~correlation_id ~first_offset ~committed_seq =
+let start ~correlation_id ~first_offset ~committed_seq ~mode =
+  let index =
+    match mode with
+    | Rebuild_durable_index -> Some Index.empty
+    | Read_only_events -> None
+  in
   { correlation_id
   ; offset = first_offset
   ; phase = Between_batches committed_seq
   ; events_rev = []
+  ; index
   }
 ;;
 
@@ -208,7 +255,26 @@ let accept { before; frame; batch } event =
       then finish (Frame.finish_payload_digest context)
       else In_batch { batch with progress; context })
   in
-  { before with offset = frame.next_offset; phase; events_rev = event :: before.events_rev }
+  let index =
+    match before.index with
+    | None -> None
+    | Some index ->
+      let location =
+        Index.location
+          ~seq:(Event.seq event)
+          ~frame_offset:before.offset
+          ~next_offset:frame.next_offset
+          ~payload_digest:frame.payload_digest
+          ~payload_length:(String.length frame.payload)
+      in
+      Some (Index.add index location)
+  in
+  { before with
+    offset = frame.next_offset
+  ; phase
+  ; events_rev = event :: before.events_rev
+  ; index
+  }
 ;;
 
 let decode_window first ~following ~check ~decode =
@@ -253,7 +319,8 @@ type boundary =
 let finish t boundary =
   let offset = t.offset in
   match t.phase, boundary with
-  | Between_batches seq, End_of_store -> Ok (seq, t.events_rev)
+  | Between_batches seq, End_of_store ->
+    Ok (seq, Option.value t.index ~default:Index.empty, t.events_rev)
   | Between_batches _, Incomplete_frame ->
     corrupt ~offset "committed batch begin frame is incomplete"
   | In_batch _, (End_of_store | Incomplete_frame) ->

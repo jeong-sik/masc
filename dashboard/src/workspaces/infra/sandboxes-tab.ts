@@ -20,7 +20,6 @@ import {
   currentSessionEpoch,
   formatObserved,
   isEpochCurrent,
-  RETAINED_VALUE_NOTE,
   resourceCache,
   sessionEpoch,
 } from '../../core'
@@ -291,7 +290,6 @@ export function SandboxesTab(props: WorkspaceViewProps) {
       {
         ttlMs: SANDBOXES_TTL_MS,
         topics: ['infra_sandboxes', 'sandboxes', 'host_disk'],
-        retainOnRetryableError: true,
         reason,
       },
     )
@@ -337,22 +335,25 @@ export function SandboxesTab(props: WorkspaceViewProps) {
   const route = currentRoute.value
   const storageFirst = route.query.section === 'storage'
   const storageHeading = useRef<HTMLHeadingElement>(null)
-  const origin = useRef<Element | null>(null)
+  const pendingFocus = useRef<{ origin: Element | null } | null>(null)
   const ready = fleet !== null
   useEffect(() => {
-    origin.current = document.activeElement
-  }, [route])
+    pendingFocus.current = storageFirst ? { origin: document.activeElement } : null
+  }, [route, storageFirst])
   useEffect(() => {
-    if (!storageFirst || !ready) return
+    if (!ready || !pendingFocus.current) return
     // The shell resets its scroll on workspace changes. Allow that reset
     // first and leave focus alone if the operator moved on during the read.
     const frame = requestAnimationFrame(() => {
-      if (document.activeElement !== origin.current && document.activeElement !== document.body) return
+      const intent = pendingFocus.current
+      pendingFocus.current = null
+      if (!intent || document.querySelector('[aria-modal="true"], dialog[open]')) return
+      if (document.activeElement !== intent.origin && document.activeElement !== document.body) return
       storageHeading.current?.focus({ preventScroll: true })
       storageHeading.current?.scrollIntoView({ block: 'start' })
     })
     return () => cancelAnimationFrame(frame)
-  }, [route, storageFirst, ready])
+  }, [route, ready])
   const storage = ready && html`
     <${HostStorageCard} key="storage" headingRef=${storageHeading} hostStorage=${fleet.hostStorage} onInspect=${props.onInspect} />
   `
@@ -414,9 +415,6 @@ export function SandboxesTab(props: WorkspaceViewProps) {
               : null}
 
       ${read && 'observation' in read && html`<div className="ov-sub" role="status">샌드박스 관측 대기 중</div>`}
-      ${canReadSandboxes && obs.kind === 'value' && obs.refreshError && html`
-        <div className="ap-error sev-warn" role="status">${RETAINED_VALUE_NOTE}</div>
-      `}
       ${fleet && html`
         <div className="sbx-body">
           ${storageFirst ? storage : html`

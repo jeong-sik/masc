@@ -8,7 +8,6 @@ import {
   releaseAllViewStreams,
   resetAuthStateForTests,
   resetObserverStateForTests,
-  RETAINED_VALUE_NOTE,
   resourceCache,
   selectWorkspace,
   setObserverSseInstanceId,
@@ -511,12 +510,26 @@ describe('workspaces/infra', () => {
     next.focus()
     navigate(HOST_STORAGE_PATH)
     await vi.waitFor(() => expect(document.activeElement).toBe(heading))
+
+    const palette = document.createElement('div')
+    palette.setAttribute('aria-modal', 'true')
+    palette.setAttribute('role', 'dialog')
+    const input = palette.appendChild(document.createElement('input'))
+    document.body.appendChild(palette)
+    try {
+      input.focus()
+      await act(async () => { navigate(HOST_STORAGE_PATH) })
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      expect(document.activeElement).toBe(input)
+    } finally {
+      palette.remove()
+    }
   })
 
-  it('ends a stalled body read, retries, and keeps the last reading visibly stale only on transient errors', async () => {
-    const pending = () => new Response(new ReadableStream(), { headers: { 'Content-Type': 'application/json' } })
+  it('ends a stalled body read, retries and removes the previous admin view even if a 403 body stalls', async () => {
+    const pending = (status: number) => new Response(new ReadableStream(), { status, headers: { 'Content-Type': 'application/json' } })
     const calls = [
-      pending(),
+      pending(200),
       jsonResponse({
         schema_version: 1, instance_id: 'storage', generated_at_unix: 1_700_000_300,
         data: {
@@ -527,8 +540,7 @@ describe('workspaces/infra', () => {
           host_storage: { status: 'ok', filesystem: { capacity_percent: 40 } },
         },
       }),
-      pending(),
-      jsonResponse({}, 403),
+      pending(403),
     ]
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
       String(input) === '/api/v1/infra/sandboxes' ? calls.shift()! : jsonResponse({ data: { runtimeObservables: { stores: [] } } }))
@@ -545,17 +557,12 @@ describe('workspaces/infra', () => {
       refresh.focus()
       refresh.click()
       await advance()
-      const previous = card()
-      expect(previous).not.toBeNull()
+      expect(card()).not.toBeNull()
       expect(document.activeElement).toBe(refresh)
       refresh.click()
       await advance()
-      expect(card()).toBe(previous)
-      expect(container.textContent).toContain(RETAINED_VALUE_NOTE)
-      refresh.click()
-      await advance()
       expect(card()).toBeNull()
-      expect(container.textContent).not.toContain(RETAINED_VALUE_NOTE)
+      expect(container.querySelector('[role="alert"]')).not.toBeNull()
       expect(calls).toHaveLength(0)
     } finally {
       vi.useRealTimers()

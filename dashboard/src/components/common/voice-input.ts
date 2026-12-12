@@ -3,7 +3,7 @@ import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from
 import { html } from '../../lib/html'
 import { requestMicrophone } from '../../lib/microphone'
 import { LONG_RECORDING_MESSAGE, MAX_RECORDING_MS, recordingToWav } from '../../lib/voice-wav'
-import { transcribeVoiceAudio } from './keepers-api'
+import { transcribeVoiceAudio } from '../../api/voice-transcribe'
 
 type VoicePhase = 'idle' | 'requesting' | 'recording' | 'transcribing'
 
@@ -45,8 +45,8 @@ function microphoneError(cause: unknown): string {
   }
 }
 
-/** The parent keys this control by the authorized Keeper draft scope. */
-export function KeeperChatVoiceInput({ onTranscript }: { readonly onTranscript: (text: string) => void }) {
+/** The parent keys this control by the authorized draft scope. */
+export function VoiceInput({ onTranscript }: { readonly onTranscript: (text: string) => void }) {
   const [phase, setPhase] = useState<VoicePhase>('idle')
   const [error, setError] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -178,7 +178,7 @@ export function KeeperChatVoiceInput({ onTranscript }: { readonly onTranscript: 
   }
 
   return html`
-    <input ref=${fileInput} type="file" accept="audio/*" className="kp-hidden-input" onChange=${handleFile} />
+    <input ref=${fileInput} type="file" accept="audio/*" hidden onChange=${handleFile} />
     <button type="button" className="btn-ghost" disabled=${phase === 'requesting' || phase === 'transcribing'}
       onClick=${phase === 'recording' ? stopRecording : () => void startRecording()}>
       ${phase === 'recording' ? '녹음 완료' : '마이크'}

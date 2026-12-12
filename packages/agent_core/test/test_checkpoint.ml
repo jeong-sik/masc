@@ -226,6 +226,33 @@ let check_checkpoint_json_contract checkpoint =
        Alcotest.fail ("serializer emitted an undecodable checkpoint: " ^ Error.to_string error))
 ;;
 
+let test_nested_wire_errors () =
+  let wrap ?(fields = []) children =
+    `Assoc
+      ([ "type", `String "tool_result"
+       ; "tool_use_id", `String "outer"
+       ; "content", `List children ]
+       @ fields)
+  in
+  let refusal json =
+    match Checkpoint.wire_content_block_of_json json with
+    | Error (Error.Serialization (Error.JsonParseError { detail })) -> detail
+    | Error error -> Alcotest.fail (Error.to_string error)
+    | Ok _ -> Alcotest.fail "invalid nested block accepted"
+  in
+  let blank_id =
+    `Assoc [ "type", `String "tool_use"; "id", `String " "; "name", `String "read" ]
+  in
+  let bad_text = [ "text_content", `Bool false ] in
+  let missing_provenance = wrap ~fields:[ "is_error", `Bool true ] [] in
+  Alcotest.(check string) "provider refusal precedes durable fields"
+    (refusal blank_id)
+    (refusal (wrap ~fields:bad_text [ missing_provenance; blank_id ]));
+  Alcotest.(check string) "nested provenance is required"
+    (refusal missing_provenance)
+    (refusal (wrap [ missing_provenance; wrap ~fields:bad_text [] ]))
+;;
+
 let test_checkpoint_preserves_yojson_bytes () =
   let open Types in
   let raw = String.init 256 Char.chr in
@@ -1269,6 +1296,7 @@ let () =
             match Checkpoint.drop_unencodable_json malformed with
             | None -> ()
             | Some _ -> Alcotest.fail "a shape refusal has no droppable payload")
+        ; test_case "nested wire refusals retain precedence" `Quick test_nested_wire_errors
         ; test_case "blank tool identifiers are rejected" `Quick (fun () ->
             let tool_use id name =
               make_checkpoint

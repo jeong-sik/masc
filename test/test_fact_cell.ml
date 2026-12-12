@@ -86,6 +86,25 @@ let test_a_failed_read_keeps_nothing () =
   check int "and is the cell it was" before (generation_of cell)
 ;;
 
+let test_counter_ceiling () =
+  let next = Fact_cell_laws.display_next max_int in
+  check int "last successor" max_int (next (max_int - 1));
+  check int "diagnostic never wraps" max_int (next max_int)
+;;
+
+let test_exception_after_landing () =
+  let file = { rows = 3 } in
+  let cell = Fact_cell.make () in
+  ignore (fill file cell : (int, string) Fact_cell.filled);
+  let seen = Fact_cell.see cell in
+  file.rows <- 4;
+  let exception Cannot_compute in
+  check_raises "the caller observes the failure" Cannot_compute (fun () ->
+    Fact_cell.settle cell seen ~step:(fun _ -> raise Cannot_compute));
+  check (option int) "the old count stopped being true" None (Fact_cell.held cell);
+  check filled_testable "a later read refills" (Fact_cell.Read_and_kept 4) (fill file cell)
+;;
+
 let test_a_write_moves_a_filled_cell () =
   let file = { rows = 3 } in
   let cell = Fact_cell.make () in
@@ -262,6 +281,8 @@ let () =
       , [ test_case "a new cell claims nothing" `Quick test_a_new_cell_claims_nothing
         ; test_case "a fill keeps what it read" `Quick test_a_fill_keeps_what_it_read
         ; test_case "a failed read keeps nothing" `Quick test_a_failed_read_keeps_nothing
+        ; test_case "generation at the machine limit" `Quick test_counter_ceiling
+        ; test_case "a failed step invalidates the pre-write value" `Quick test_exception_after_landing
         ; test_case "a write moves a filled cell" `Quick test_a_write_moves_a_filled_cell
         ; test_case "a write does not fill" `Quick test_a_write_does_not_fill
         ; test_case

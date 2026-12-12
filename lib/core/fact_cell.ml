@@ -1,10 +1,10 @@
-type 'a slot =
+type 'a slot = 'a Fact_cell_laws.slot =
   | Unfilled
   | Filled of 'a
 
-(* A state is never put back: each change makes a record with the next
-   generation, so two states of one cell are never the same block and a
-   compare-and-set cannot take an old state for the current one. *)
+(* A state is never put back. Physical identity is the unbounded epoch
+   in RowFactsLaws. The diagnostic integer can reach its ceiling without
+   two states becoming the same block. *)
 type 'a seen =
   { generation : int
   ; slot : 'a slot
@@ -24,7 +24,8 @@ let held cell =
 ;;
 
 let moved cell seen slot =
-  Atomic.compare_and_set cell seen { generation = seen.generation + 1; slot }
+  let generation = Fact_cell_laws.display_next max_int seen.generation in
+  Atomic.compare_and_set cell seen { generation; slot }
 ;;
 
 let rec forget cell =
@@ -33,14 +34,12 @@ let rec forget cell =
 ;;
 
 let settle cell seen ~step =
-  let next =
-    match seen.slot with
-    | Unfilled -> Some Unfilled
-    | Filled value -> Option.map (fun value -> Filled value) (step value)
-  in
-  match next with
-  | Some slot when moved cell seen slot -> ()
-  | Some _ | None -> forget cell
+  match Fact_cell_laws.settle_slot seen.slot step with
+  | next -> if not (moved cell seen next) then forget cell
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    forget cell;
+    Printexc.raise_with_backtrace exn backtrace
 ;;
 
 type ('a, 'e) filled =

@@ -1,4 +1,4 @@
-(** Startup removal of the checkpoint objects no root head reaches.
+(** Removal of the checkpoint objects no root head reaches.
 
     A session's objects under [<session>/objects/] are kept when a root head
     names them, directly or through the segments behind its last one. The
@@ -10,10 +10,10 @@
     ({!Keeper_unread_turn_bundles}), so a purge before the writer reads them
     does not take their content away.
 
-    The pass is run only by the server process that holds the BasePath writer
-    lease, after the retained checkpoint sweep and before the scheduler of
-    its server loop starts or any keeper runs, so nothing reads or writes a
-    session's objects while it runs.
+    The server holding the BasePath writer lease runs {!run} before the
+    scheduler starts. {!run_periodic} also runs while keepers write. Both
+    sample checkpoint roots before reading the unread lines to cover a
+    bundle across publication of a reset and replacement of the head.
 
     Every root is read before anything is removed. A root that cannot be read
     or decoded, an [accepted-checkpoints] entry that is not a directory, a head
@@ -81,3 +81,14 @@ val run_periodic
   -> runtime_root:string
   -> memory_dir:string
   -> (report, error) result
+
+module For_testing : sig
+  (** Run the production pass with a concurrent operation immediately
+      before checkpoint roots are sampled. *)
+  val run_periodic_with_before_sessions
+    :  before_sessions:(unit -> unit)
+    -> min_age_seconds:float
+    -> runtime_root:string
+    -> memory_dir:string
+    -> (report, error) result
+end

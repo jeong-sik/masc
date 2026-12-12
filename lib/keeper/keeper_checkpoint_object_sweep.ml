@@ -1,6 +1,7 @@
 open Result.Syntax
 
 module Objects = Agent_core.Checkpoint_objects
+module Laws = Librarian_reader_laws
 module Checkpoint = Keeper_checkpoint_store
 module Object_store = Keeper_checkpoint_object_store
 module String_map = Map.Make (String)
@@ -249,7 +250,7 @@ let unread_by_session (unread : Keeper_unread_turn_bundles.root list) =
     unread
 ;;
 
-let plan_sessions ~skip_active_sessions ~session_root ~external_roots ~unread =
+let plan_sessions ~skip_active_sessions ~session_root ~external_roots =
   let* sessions = subdirectories session_root in
   List.fold_left
     (fun acc session_id ->
@@ -285,9 +286,6 @@ let plan_sessions ~skip_active_sessions ~session_root ~external_roots ~unread =
              List.map (fun root -> Root_bytes root) external_roots_for_session
            in
            let* current, live = reached ~session_root ~session_dir (own @ others) in
-           let live =
-             Option.fold ~none:live ~some:(String_set.union live) (String_map.find_opt session_id unread)
-           in
            Ok
              ( roots_seen + current
              , { session_id
@@ -348,14 +346,22 @@ let sweep_objects_dir ~cutoff_mtime ~live ~objects_dir report =
 ;;
 
 let remove_unreached
+      ~unread
       ~skip_active_sessions
       ~cutoff_mtime
       ~post_plan_external_roots
       report
       plan
   =
+  let sweep () =
+    let live =
+      Option.fold ~none:plan.live ~some:(String_set.union plan.live)
+        (String_map.find_opt plan.session_id unread)
+    in
+    sweep_objects_dir ~cutoff_mtime ~live ~objects_dir:plan.objects_dir report
+  in
   if not skip_active_sessions
-  then sweep_objects_dir ~cutoff_mtime ~live:plan.live ~objects_dir:plan.objects_dir report
+  then sweep ()
   else (
     (* Periodic runtime-safe sweep: acquire the per-session lock and re-verify
        that no in-flight save started, neither the canonical head nor
@@ -365,9 +371,10 @@ let remove_unreached
     let external_now =
       Option.value ~default:[] (String_map.find_opt plan.session_id post_plan_external_roots)
     in
-    if
+    let busy () =
       Keeper_checkpoint_save_in_flight.session_has_save ~session_id:plan.session_id
-      || external_now <> plan.external_roots
+    in
+    if not (Laws.take_lock (busy ()) (external_now = plan.external_roots))
     then report
     else (
       match
@@ -388,37 +395,36 @@ let remove_unreached
             | Ok stamp -> stamp = plan.retained_stamp
             | Error _ -> false
           in
-          if
-            Keeper_checkpoint_save_in_flight.session_has_save
-              ~session_id:plan.session_id
-            || not canonical_ok
-            || not retained_ok
-          then report
-          else sweep_objects_dir ~cutoff_mtime ~live:plan.live ~objects_dir:plan.objects_dir report)
+          if Laws.allow_sweep (busy ()) canonical_ok retained_ok then sweep () else report)
       with
       | Ok updated -> updated
       | Error detail -> failed report (plan.session_dir ^ ": " ^ detail)))
 ;;
 
-let run_with_options ~skip_active_sessions ~cutoff_mtime ~runtime_root ~memory_dir =
+let run_with_options ~before_sessions ~skip_active_sessions ~cutoff_mtime ~runtime_root ~memory_dir =
   let* records =
     Keeper_retained_checkpoint_sweep.owner_records ~runtime_root
     |> Result.map_error (fun error -> Owner_stores_unreadable error)
   in
   let external_roots = gate_roots records in
+  before_sessions ();
+  let* session_root = resolved (Keeper_fs.session_store_path_for_runtime_root runtime_root) in
+  let* roots, plans =
+    match session_root with
+    | None -> Ok (0, [])
+    | Some session_root ->
+      plan_sessions ~skip_active_sessions ~session_root ~external_roots
+  in
+  (* A reset publishes the old bundles before it replaces the head.
+     Sample in the opposite order. Reading the log first could miss
+     both owners of an aged bundle even with the lock and fresh stamps.
+     Finish this scan across every keeper before the first removal. *)
   let* unread =
     Keeper_unread_turn_bundles.read
       ~turns_dir:(Filename.concat runtime_root Common.keepers_runtime_dirname)
       ~memory_dir
     |> Result.map unread_by_session
     |> Result.map_error (fun error -> Unread_lines_unreadable error)
-  in
-  let* session_root = resolved (Keeper_fs.session_store_path_for_runtime_root runtime_root) in
-  let* roots, plans =
-    match session_root with
-    | None -> Ok (0, [])
-    | Some session_root ->
-      plan_sessions ~skip_active_sessions ~session_root ~external_roots ~unread
   in
   let* post_plan_external_roots =
     if not skip_active_sessions
@@ -435,7 +441,7 @@ let run_with_options ~skip_active_sessions ~cutoff_mtime ~runtime_root ~memory_d
   in
   let report =
     List.fold_left
-      (remove_unreached ~skip_active_sessions ~cutoff_mtime ~post_plan_external_roots)
+      (remove_unreached ~unread ~skip_active_sessions ~cutoff_mtime ~post_plan_external_roots)
       empty
       (List.rev plans)
   in
@@ -444,19 +450,25 @@ let run_with_options ~skip_active_sessions ~cutoff_mtime ~runtime_root ~memory_d
 
 let run ~runtime_root ~memory_dir =
   run_with_options
-    ~skip_active_sessions:false
+    ~before_sessions:Fun.id ~skip_active_sessions:false
     ~cutoff_mtime:None
     ~runtime_root
     ~memory_dir
 ;;
 
-let run_periodic ~min_age_seconds ~runtime_root ~memory_dir =
+let periodic ~before_sessions ~min_age_seconds ~runtime_root ~memory_dir =
   let sweep_started_at = Time_compat.now () in
   let cutoff_mtime = Some (sweep_started_at -. Float.max 0.0 min_age_seconds) in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     run_with_options
-      ~skip_active_sessions:true
+      ~before_sessions ~skip_active_sessions:true
       ~cutoff_mtime
       ~runtime_root
       ~memory_dir)
 ;;
+
+let run_periodic = periodic ~before_sessions:Fun.id
+
+module For_testing = struct
+  let run_periodic_with_before_sessions = periodic
+end

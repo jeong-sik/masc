@@ -547,6 +547,43 @@ let test_a_stale_position_cannot_hide_a_bad_row () = with_root (fun root ->
     | Some (Unread.Line_undecodable { offset; _ }) -> offset = past
     | Some (Listing_failed _ | Turn_log_unreadable _) | None -> false))
 
+(* The reset makes the turn log the sole owner of the old bundle before
+   replacing the canonical. Neither session is active by the time the
+   pass reads checkpoint roots, so the in-flight and stamp tests pass. *)
+let test_handoff_to_an_unread_reset () = with_root (fun root ->
+  let session_id = "trace-reader" in
+  let old = save_turns ~root ~session_id ~marker:"old" 1 in
+  let replacement = save_turns ~root ~session_id ~marker:"new" 1 in
+  let orphan = save_turns ~root ~session_id ~marker:"orphan" 1 in
+  let path = object_path root session_id in
+  let bundle = only_bundle old in
+  let age file =
+    let aged = Unix.gettimeofday () -. 7200.0 in
+    Unix.utimes (path file) aged aged
+  in
+  age bundle;
+  age (only_bundle orphan);
+  write (canonical root session_id) old.head_bytes;
+  let at_end = start_log root ~trace:session_id in
+  let before_sessions () =
+    ignore (append_line root ~at_end
+      (Turn_log.Reset
+         { at = 5.0
+         ; cause = Announced Cleared
+         ; before = mark ~trace:session_id 2
+         ; after = mark ~trace:session_id 0
+         ; closed_before = [ { Turn_log.bundle; skip = 0; take = 2 } ]
+         }) : Turn_store.appended);
+    write (canonical root session_id) replacement.head_bytes
+  in
+  (match Sweep.For_testing.run_periodic_with_before_sessions ~before_sessions
+           ~min_age_seconds:3600. ~runtime_root:root ~memory_dir:(memory_dir root) with
+   | Ok _ -> ()
+   | Error error -> fail (Sweep.error_to_string error));
+  check bool "the unread reset still names the old bundle" true (Sys.file_exists (path bundle));
+  check bool "the current head is preserved" true (Sys.file_exists (path (only_bundle replacement)));
+  check bool "an unrelated aged orphan is removed" false (Sys.file_exists (path (only_bundle orphan))))
+
 let test_periodic_sweep_respects_min_age_and_removes_old_orphans () = with_root (fun root ->
   let session_id = "trace-periodic" in
   let current = save_turns ~root ~session_id ~marker:"current" 1 in
@@ -623,6 +660,8 @@ let () =
             test_a_segment_it_cannot_follow_removes_nothing
         ; test_case "an unread operation store removes nothing" `Quick
             test_an_unread_operation_store_removes_nothing
+        ; test_case "ownership passes to the unread reset before the head changes" `Quick
+            test_handoff_to_an_unread_reset
         ; test_case "periodic sweep respects min_age and removes old orphans" `Quick
             test_periodic_sweep_respects_min_age_and_removes_old_orphans
         ] )

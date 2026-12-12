@@ -1,7 +1,7 @@
 import { currentSessionEpoch } from '../../core/auth'
 import { err } from '../../lib/result'
 import { fetchKeeperToolCallsApi, fetchKeeperToolResultApi } from './keepers-api'
-import { connectorCalls, type TimelineCall, type TimelineSource } from './connector-timeline-model'
+import { connectorCalls, type TimelineCall, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 
 export interface KeeperCalls {
   readonly name: string
@@ -11,19 +11,45 @@ export interface KeeperCalls {
   readonly full?: boolean
 }
 
+type Selection = Pick<TimelineFilters, 'keepers' | 'services'>
+
+// Prefer selected Keepers on the next available slot. Only reorder unclaimed
+// sources. The rest still contribute to counts and remain available on reset.
+function historyQueue(sources: readonly TimelineSource[], selection?: () => Selection) {
+  const remaining = new Set(sources)
+  let previous: Selection | undefined
+  let preferred: TimelineSource[] = []
+  return () => {
+    const current = selection?.()
+    if (current !== previous) {
+      previous = current
+      const keepers = new Set(current?.keepers)
+      const services = new Set(current?.services)
+      preferred = !keepers.size && !services.size ? [] : Array.from(remaining).filter(source =>
+        (!keepers.size || keepers.has(source.name))
+        && (!services.size || source.connections.some(c => services.has(c.providerId))),
+      ).reverse()
+    }
+    const source = preferred.pop() ?? remaining.values().next().value
+    if (source) remaining.delete(source)
+    return source
+  }
+}
+
 // Only the already connected, readable Keepers. Surface each finished tail
 // immediately. The log index serializes its reads, so don't flood it with the
 // whole roster while competing with interactive reads.
 export async function readConnectorCalls(
   sources: readonly TimelineSource[], limit: number, signal: AbortSignal,
   publish: (page: KeeperCalls) => void, read = fetchKeeperToolCallsApi,
+  selection?: () => Selection,
 ): Promise<void> {
   const epoch = currentSessionEpoch()
   const active = () => !signal.aborted && currentSessionEpoch() === epoch
-  const todo = sources.values()
+  const next = historyQueue(sources, selection)
   async function worker() {
     while (active()) {
-      const source = todo.next().value
+      const source = next()
       if (!source) return
       const name = source.name
       let page: KeeperCalls = { name, rows: [], failed: true }

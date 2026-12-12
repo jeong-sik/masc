@@ -28,7 +28,7 @@ interface TimelineProps {
   readonly actions?: ReactNode
   readonly onKeeper?: (name: string) => void
   readonly onService?: (row: TimelineCall) => void
-  readonly onFilter?: (rows: readonly TimelineCall[]) => void
+  readonly onFilter?: (rows: readonly TimelineCall[], filters: TimelineFilters) => void
 }
 
 // Mount the actual inspector only near the visible page. Once activated it
@@ -132,7 +132,7 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
   useEffect(() => {
     if (lastFilter.current === later) return
     lastFilter.current = later
-    onFilter?.(shown)
+    onFilter?.(shown, later)
   }, [later, shown, onFilter])
   const remaining = results.length - shown.length
   useEffect(() => {

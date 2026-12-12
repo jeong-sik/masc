@@ -31,7 +31,6 @@ import {
   fetchConfigSchemaApi,
   patchOpForField,
   postConfigPatchApi,
-  serializeConfigValue,
   type ConfigPatchChange,
   type ConfigPatchResult,
   type ConfigSchemaData,
@@ -41,6 +40,7 @@ import { reloadScopeNotice } from '../settings/types'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
 import { KeeperConfigSections } from './keeper-config-sections'
+import { storedKeeperValue, type KeeperFieldValue } from './keeper-config-value'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
 import {
   fetchKeeperOAuthAttachedToolsApi,
@@ -107,7 +107,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
       </div>
     `
   }
-  return html`<${OperatorKeeperConfigTab} ...${props} />`
+  return html`<${OperatorKeeperConfigTab} key=${props.keeperName} ...${props} />`
 }
 
 // A patch reply and the exact changes the request sent.
@@ -123,11 +123,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const adminLocked = !canAdminOperatorKeeper(ownership, session)
   const [schema, setSchema] = useState<ConfigSchemaData | null>(null)
   const [activeCategoryId, setActiveCategoryId] = useState<string>('')
-  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const [drafts, setDrafts] = useState<Record<string, KeeperFieldValue>>({})
   const [patchOutcome, setPatchOutcome] = useState<PatchOutcome | null>(null)
   const [configError, setConfigError] = useState<string | null>(null)
   const [casConflict, setCasConflict] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [activity, setActivity] = useState<'read' | 'preview' | 'apply' | 'readback' | null>(null)
+  const reading = activity === 'read' || activity === 'readback'
+  const editLocked = reading || activity === 'apply'
 
   // Secrets & OAuth Identity state
   const [secretScope, setSecretScope] = useState<'keeper' | 'shared'>('keeper')
@@ -166,11 +168,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     }
   }, [])
 
-  const loadSchema = useCallback(async (preservePatchResult = false) => {
+  const loadSchema = useCallback(async (afterApply = false) => {
     if (adminLocked) return
     schemaAbortRef.current?.abort()
     const ctrl = new AbortController()
     schemaAbortRef.current = ctrl
+    setActivity(afterApply ? 'readback' : 'read')
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
     setConfigError(null)
@@ -179,9 +182,16 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) {
       return
     }
+    setActivity(null)
     if (!schemaRes.ok) {
+      // A successful write invalidated the old revision. Leave the receipt
+      // and retry button available without offering the old patch again.
+      if (afterApply) {
+        setSchema(null)
+        setDrafts({})
+      }
       if (schemaRes.error.kind !== 'aborted' && schemaRes.error.kind !== 'epoch_stale') {
-        setConfigError(schemaRes.error.message)
+        setConfigError(afterApply ? `저장한 설정을 다시 읽지 못했어요. ${schemaRes.error.message}` : schemaRes.error.message)
       }
       return
     }
@@ -190,7 +200,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     const categories = schemaRes.value.categories.filter((category) => category.fields.length > 0)
     setSchema({ ...schemaRes.value, categories })
     setDrafts({})
-    if (!preservePatchResult) {
+    if (!afterApply) {
       setPatchOutcome(null)
     }
     const routeSection = currentRoute.peek().query.section
@@ -248,6 +258,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     oauthFlowRef.current?.cancel()
     schemaAbortRef.current?.abort()
     providersAbortRef.current?.abort()
+    setActivity(null)
     setSchema(null)
     setActiveCategoryId('')
     setDrafts({})
@@ -285,8 +296,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       if (!field.writable) continue
       const edited = drafts[field.full_key]
       if (edited === undefined) continue
-      if (edited === serializeConfigValue(field.current_value)) continue
-      const change = patchOpForField(field, edited, false, ',')
+      if (edited === storedKeeperValue(field)) continue
+      const change = patchOpForField(field, edited, edited === null, ',')
       if (change) out.push(change)
       else invalid.push(field.full_key)
     }
@@ -303,12 +314,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       : null
 
   const runPatch = async (dryRun: boolean) => {
-    if (adminLocked || !schema) return
+    if (adminLocked || !schema || activity !== null) return
     if (invalidFieldKeys.length > 0 || pendingChanges.length === 0) return
     const sent = pendingChanges
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
-    setBusy(true)
+    setActivity(dryRun ? 'preview' : 'apply')
     setConfigError(null)
     setCasConflict(false)
     const res = await postConfigPatchApi({
@@ -320,7 +331,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) {
       return
     }
-    setBusy(false)
+    setActivity(null)
     if (!res.ok) {
       if (res.error.kind === 'conflict_cas' || res.error.status === 409) {
         setCasConflict(true)
@@ -410,12 +421,16 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             Keeper 설정 (TOML)
           </h3>
           ${!adminLocked && html`
-            <div className="kp-pill-row">
+            <fieldset className="kp-pill-row" disabled=${activity === 'apply' || activity === 'preview'}>
               <span className="kp-pill" data-tone=${pendingChanges.length > 0 ? 'brass' : 'default'}>
                 변경 ${pendingChanges.length}건
               </span>
-              <${RefreshButton} label="스키마 새로고침" onRefresh=${() => loadSchema()} />
-            </div>
+              <${RefreshButton}
+                label="스키마 새로고침"
+                reading=${reading}
+                onRefresh=${() => loadSchema(activity === 'readback' || (schema === null && patchResult?.applied === true))}
+              />
+            </fieldset>
           `}
         </div>
 
@@ -443,7 +458,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             activeId=${activeCategoryId}
             onSelect=${setActiveCategoryId}
             drafts=${drafts}
-            onEdit=${(key: string, value: string) => setDrafts((cur) => ({ ...cur, [key]: value }))}
+            disabled=${editLocked}
+            onEdit=${(key: string, value: KeeperFieldValue) => {
+              if (!editLocked) setDrafts((cur) => ({ ...cur, [key]: value }))
+            }}
           />
         `}
 
@@ -452,7 +470,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             <button
               type="button"
               className="btn-ghost"
-              disabled=${busy || pendingChanges.length === 0 || invalidFieldKeys.length > 0}
+              disabled=${activity !== null || pendingChanges.length === 0 || invalidFieldKeys.length > 0}
               onClick=${() => void runPatch(true)}
             >
               변경분 Diff 미리보기
@@ -460,7 +478,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             <button
               type="button"
               className="btn-primary"
-              disabled=${busy || pendingChanges.length === 0 || invalidFieldKeys.length > 0}
+              disabled=${activity !== null || pendingChanges.length === 0 || invalidFieldKeys.length > 0}
               onClick=${() => void runPatch(false)}
             >
               설정 적용

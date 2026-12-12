@@ -145,12 +145,12 @@ const CONTEXT_AND_RUNTIME_SCHEMA = {
 
 // The patch reply lists every change it received as one diff line, so a diff
 // on screen names exactly the changes its request carried.
-function stubConfigApi(options: { readonly holdPatchReply?: boolean; readonly schema?: () => unknown } = {}) {
+function stubConfigApi(options: { readonly holdPatchReply?: boolean; readonly readSchema?: () => Response | Promise<Response> } = {}) {
   const patchBodies: PatchBody[] = []
   const held: (() => void)[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url.includes('/api/v1/config/schema')) return envelope(options.schema?.() ?? CONTEXT_AND_RUNTIME_SCHEMA)
+    if (url.includes('/api/v1/config/schema')) return options.readSchema?.() ?? envelope(CONTEXT_AND_RUNTIME_SCHEMA)
     if (url.includes('/api/v1/config/patch')) {
       const body = JSON.parse(String(init?.body ?? '{}')) as PatchBody
       patchBodies.push(body)
@@ -191,9 +191,9 @@ function category(id: string, fields: readonly unknown[]) {
   return { id, title: id, field_count: fields.length, fields }
 }
 
-function keeperField(key: string, type: string, value: unknown) {
+function keeperField(key: string, type: string, value: unknown, table = 'keeper') {
   return {
-    table: 'keeper', key, full_key: `keeper.${key}`, type, current_value: value,
+    table, key, full_key: `${table}.${key}`, type, current_value: value,
     default_value: null, provenance: 'keeper', reload_scope: 'next_turn', secret: false, writable: true,
   }
 }
@@ -215,7 +215,7 @@ describe('KeeperConfigTab categories', () => {
   it('skips empty sections even on a deep link and preserves changes across the remaining panels', async () => {
     const voice = keeperField('voice_always_allow', 'boolean', false)
     const stats = keeperField('telemetry_feedback_enabled', 'boolean', true)
-    const api = stubConfigApi({ schema: () => ({
+    const api = stubConfigApi({ readSchema: () => envelope({
       ...CONTEXT_AND_RUNTIME_SCHEMA,
       categories: [
         category('routing_failover', []),
@@ -249,7 +249,7 @@ describe('KeeperConfigTab categories', () => {
   it('falls back when the selected section empties and shows new fields even in previously empty categories', async () => {
     const future = keeperField('future_option', 'string', 'original')
     let categories = [category('routing_failover', []), category('extra', [future])]
-    const api = stubConfigApi({ schema: () => ({ ...CONTEXT_AND_RUNTIME_SCHEMA, categories }) })
+    const api = stubConfigApi({ readSchema: () => envelope({ ...CONTEXT_AND_RUNTIME_SCHEMA, categories }) })
     const { view } = renderAlpha()
     await view.findByLabelText(future.full_key)
     const reload = view.getByRole('button', { name: '스키마 새로고침' })
@@ -263,6 +263,77 @@ describe('KeeperConfigTab categories', () => {
     fireEvent.click(reload)
     await waitFor(() => expect(view.queryByRole('tablist')).toBeNull())
     expect(api.patchBodies).toHaveLength(0)
+  })
+
+  it('can declare Docker even when the schema projects it as default, without inventing other choices', async () => {
+    const profile = { ...keeperField('sandbox_profile', 'enum', 'docker'), default_value: 'docker', provenance: 'default', enum_values: ['docker', 'microvm'] }
+    const network = { ...keeperField('network_mode', 'enum', 'none'), default_value: 'none', provenance: 'default', enum_values: ['none', 'inherit'] }
+    const native = { ...keeperField('native', 'enum', null, 'keeper.tools'), provenance: 'default', enum_values: ['none', 'read'] }
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_RUNTIME_SCHEMA,
+      categories: [category('sandbox_infra', [profile, network, native])],
+    }) })
+    const { view, preview } = renderAlpha()
+    for (const field of [profile, network, native]) {
+      const selector = await view.findByLabelText(field.full_key) as HTMLSelectElement
+      expect(selector.value).toBe('')
+    }
+    fireEvent.change(view.getByLabelText(profile.full_key), { target: { value: 'docker' } })
+    preview()
+    await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([
+      { op: 'set_string', table: 'keeper', key: profile.key, full_key: profile.full_key, value: 'docker' },
+    ]))
+  })
+
+  it('removes cleared overrides and distinguishes an empty allow list from an omitted one', async () => {
+    const skills = { ...keeperField('names', 'string_list', [], 'keeper.skills'), provenance: 'default' }
+    const tools = keeperField('attached_allow', 'string_list', [], 'keeper.tools')
+    const backend = { ...keeperField('microvm_backend', 'enum', 'apple_container'), enum_values: ['apple_container'] }
+    const context = keeperField('max_context_override', 'integer', 8192)
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_RUNTIME_SCHEMA,
+      categories: [category('config', [skills, tools, backend, context])],
+    }) })
+    const { view, preview } = renderAlpha()
+    expect(await view.findByLabelText(tools.full_key)).toBeTruthy()
+    expect(view.queryByLabelText(skills.full_key)).toBeNull()
+    fireEvent.click(view.getByRole('checkbox', { name: /keeper.skills.names/ }))
+    fireEvent.click(view.getByRole('checkbox', { name: /keeper.tools.attached_allow/ }))
+    fireEvent.change(view.getByLabelText(backend.full_key), { target: { value: '' } })
+    fireEvent.input(view.getByLabelText(context.full_key), { target: { value: '' } })
+    preview()
+    await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([
+      { op: 'set_string_array', table: skills.table, key: skills.key, full_key: skills.full_key, value: [] },
+      ...[tools, backend, context].map(({ table, key, full_key }) => ({ op: 'remove', table, key, full_key })),
+    ]))
+  })
+
+  it('locks edits from apply through readback and retires the submitted revision if that read fails', async () => {
+    let answer!: (response: Response) => void
+    const held = new Promise<Response>((resolve) => { answer = resolve })
+    let reads = 0
+    const api = stubConfigApi({
+      holdPatchReply: true,
+      readSchema: () => ++reads === 2 ? held : envelope(CONTEXT_AND_RUNTIME_SCHEMA),
+    })
+    const { view, contextInput, apply } = renderAlpha()
+    const input = await contextInput()
+    fireEvent.input(input, { target: { value: '8192' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(1))
+    expect(input.matches(':disabled')).toBe(true)
+    expect(view.getByRole('button', { name: '스키마 새로고침' }).matches(':disabled')).toBe(true)
+    api.releasePatchReplies()
+    await waitFor(() => expect(reads).toBe(2))
+    expect(input.matches(':disabled')).toBe(true)
+    answer(json({ error: { code: 'store_unavailable', message: 'offline' } }, 503))
+    await waitFor(() => expect(view.container.querySelector('[data-revision]')).toBeNull())
+    expect(view.getByText('적용 완료')).toBeTruthy()
+    expect(view.queryByRole('button', { name: '설정 적용' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '스키마 새로고침' }))
+    expect((await contextInput()).matches(':disabled')).toBe(false)
+    expect(view.getByText('적용 완료')).toBeTruthy()
+    expect(api.patchBodies).toHaveLength(1)
   })
 })
 

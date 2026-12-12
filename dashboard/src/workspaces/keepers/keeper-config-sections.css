@@ -3,6 +3,13 @@
   container: keeper-config / inline-size;
 }
 
+.kp-config-card fieldset {
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
 .kp-config-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -101,4 +108,19 @@
   .kp-config-tabs .kp-tab {
     min-height: var(--mobile-touch-target-min, 44px);
   }
+}
+
+.kp-config-list {
+  display: grid;
+  gap: var(--sp-1);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.kp-config-list label {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--fg-1);
+  cursor: pointer;
 }

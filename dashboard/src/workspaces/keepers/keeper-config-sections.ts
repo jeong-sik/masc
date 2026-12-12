@@ -7,11 +7,13 @@ import {
   type ConfigReloadScope,
 } from '../../api/config-schema'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
 import { ROUTE } from '../../routes/paths'
 import { reloadScopeNotice } from '../settings/types'
 import { keeperCategoryTitle, keeperFieldCopy } from './keeper-config-copy'
+import { optionalKeeperScalar, storedKeeperValue, usesAllowList, type KeeperFieldValue } from './keeper-config-value'
 import { KeeperRuntimePicker } from './keeper-runtime-picker'
 import './keeper-config-sections.css'
 
@@ -23,7 +25,7 @@ const TEXT_FIELD_ROWS = 8
 function fieldSourceNote(source: ConfigProvenance): string | null {
   switch (source) {
     case 'unknown': return '이 값이 어디서 왔는지 알 수 없어요'
-    case 'keeper': return '기본값 대신 이 Keeper 에 따로 정한 값이에요'
+    case 'keeper': return '이 Keeper에 따로 지정한 값이에요'
     case 'env_override': return '환경 변수가 이 값을 덮어쓰고 있어요'
     case 'default':
     case 'global':
@@ -47,7 +49,12 @@ function fieldReloadNotice(scope: ConfigReloadScope): ReturnType<typeof reloadSc
 // The field kind alone picks the editor. A `text` field opens in a
 // `<textarea>`: an `<input type="text">` drops line breaks from its value, so
 // a multi-line instruction saved from it lost every break (#55490).
-function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft: (value: string) => void) {
+function renderFieldEditor(
+  field: ConfigFieldSpec, value: KeeperFieldValue, setDraft: (next: KeeperFieldValue) => void,
+) {
+  const currentText = value ?? ''
+  const optional = optionalKeeperScalar(field)
+  const edit = (text: string) => setDraft(optional && text === '' ? null : text)
   const kind = field.kind
   switch (kind.type) {
     case 'boolean':
@@ -55,11 +62,12 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
         <select
           className="kp-input"
           aria-label=${field.full_key}
-          value=${currentText || 'false'}
-          onChange=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLSelectElement).value)}
+          value=${currentText}
+          onChange=${(e: SyntheticEvent) => edit((e.currentTarget as HTMLSelectElement).value)}
         >
-          <option value="true">true</option>
-          <option value="false">false</option>
+          ${value === null && html`<option value="" disabled>${resolveCopy({ ko: '미지정', en: 'Not set' })}</option>`}
+          <option value="true">${resolveCopy({ ko: '켜짐', en: 'On' })}</option>
+          <option value="false">${resolveCopy({ ko: '꺼짐', en: 'Off' })}</option>
         </select>
       `
     case 'enum':
@@ -68,8 +76,17 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
           className="kp-input"
           aria-label=${field.full_key}
           value=${currentText}
-          onChange=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLSelectElement).value)}
+          onChange=${(e: SyntheticEvent) => edit((e.currentTarget as HTMLSelectElement).value)}
         >
+          ${(optional || value === null) && html`
+            <option value="" disabled=${!optional}>
+              ${!optional ? resolveCopy({ ko: '선택 필요', en: 'Select a value' })
+                : field.full_key === 'keeper.network_mode'
+                  ? resolveCopy({ ko: '실행 환경 기본값', en: 'Profile default' })
+                  : resolveCopy({ ko: '미지정', en: 'Not set' })}
+            </option>
+          `}
+          ${value !== null && !kind.values.includes(value) && html`<option disabled value=${value}>${value}</option>`}
           ${kind.values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
         </select>
       `
@@ -98,16 +115,37 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
     case 'string':
     case 'string_list':
     case 'structured':
-    case 'secret':
-      return html`
+    case 'secret': {
+      const input = html`
         <input
           type=${field.secret ? 'password' : 'text'}
           className="kp-input"
           aria-label=${field.full_key}
           value=${currentText}
-          onInput=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => edit((e.currentTarget as HTMLInputElement).value)}
         />
       `
+      if (!usesAllowList(field)) return input
+      const limited = value !== null
+      return html`
+        <div className="kp-config-list">
+          <label>
+            <input
+              type="checkbox"
+              aria-label=${`${field.full_key} 목록으로 제한`}
+              checked=${limited}
+              onChange=${(event: SyntheticEvent<HTMLInputElement>) =>
+                setDraft(event.currentTarget.checked ? serializeConfigValue(field.current_value) : null)}
+            />
+            ${resolveCopy({ ko: '목록으로 제한', en: 'Limit to a list' })}
+          </label>
+          ${limited && input}
+          ${!limited
+            ? html`<span>${resolveCopy({ ko: '사용 가능한 항목 전체', en: 'All available items' })}</span>`
+            : currentText === '' && html`<span>${resolveCopy({ ko: '빈 목록 · 사용 안 함', en: 'Empty list · none allowed' })}</span>`}
+        </div>
+      `
+    }
     default: {
       const unhandled: never = kind
       return unhandled
@@ -119,17 +157,18 @@ interface KeeperConfigSectionsProps {
   readonly categories: readonly ConfigCategorySpec[]
   readonly activeId: string
   readonly onSelect: (id: string) => void
-  readonly drafts: Readonly<Record<string, string>>
-  readonly onEdit: (key: string, value: string) => void
+  readonly disabled: boolean
+  readonly drafts: Readonly<Record<string, KeeperFieldValue>>
+  readonly onEdit: (key: string, value: KeeperFieldValue) => void
 }
 
-export function KeeperConfigSections({ categories, activeId, onSelect, drafts, onEdit }: KeeperConfigSectionsProps) {
+export function KeeperConfigSections({ categories, activeId, onSelect, drafts, onEdit, disabled }: KeeperConfigSectionsProps) {
   const id = useId()
   const active = categories.find((category) => category.id === activeId) ?? categories[0]
   if (!active) return html`<div className="kp-empty" role="status">이 Keeper에 표시할 설정이 없어요.</div>`
 
   return html`
-    <div className="kp-config-sections">
+    <fieldset className="kp-config-sections" disabled=${disabled} aria-busy=${disabled}>
       <div
         className="kp-config-tabs"
         role="tablist"
@@ -139,7 +178,7 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, o
         ${categories.map((category, index) => {
           const selected = category === active
           const edited = category.fields.some((field) => drafts[field.full_key] !== undefined
-            && drafts[field.full_key] !== serializeConfigValue(field.current_value))
+            && drafts[field.full_key] !== storedKeeperValue(field))
           return html`
             <button
               key=${category.id}
@@ -169,7 +208,8 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, o
         >
           ${category === active && category.fields.map((field) => {
             const key = field.full_key
-            const currentText = drafts[key] ?? serializeConfigValue(field.current_value)
+            const draft = drafts[key]
+            const value = draft === undefined ? storedKeeperValue(field) : draft
             const copy = keeperFieldCopy(field)
             const sourceNote = field.writable ? fieldSourceNote(field.provenance) : null
             const reloadNotice = field.writable ? fieldReloadNotice(field.reload_scope) : null
@@ -193,13 +233,13 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, o
                   `}
                 </div>
                 ${field.writable
-                  ? renderFieldEditor(field, currentText, (value) => onEdit(key, value))
+                  ? renderFieldEditor(field, value, (next) => onEdit(key, next))
                   : html`<span className="kp-pill">읽기 전용 (${serializeConfigValue(field.current_value) || '없음'})</span>`}
               </div>
             `
           })}
         </div>
       `)}
-    </div>
+    </fieldset>
   `
 }

@@ -885,7 +885,9 @@ let operator_control state _actor request reqd =
               let access = Lane_addon_sources.Operator_configuration in
               let result = match command with
                 | Describe_operator -> Runtime.operator_schema ~config ~access ~instance_id ~expected_incarnation
-                    |> Result.map (fun schema -> `Assoc ["schema", match schema with Some value -> value | None -> `Null])
+                    |> Result.map (fun schema -> `Assoc [
+                         "schema", Option.value schema ~default:`Null;
+                         "operator_observation_effects", `Bool true])
                 | Invoke_operator arguments -> Runtime.call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments in
               match result with
               | Ok value -> reply value

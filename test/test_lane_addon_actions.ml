@@ -169,6 +169,42 @@ let with_fixture f =
               Runtime.For_testing.with_backend (backend fixture) (fun () -> f clock fixture))))))
 let rejects label = function Error _ -> () | Ok value -> failf "%s accepted: %s" label (Yojson.Safe.to_string value)
 
+let test_private_read_does_not_publish_an_observation () = with_fixture (fun clock fixture ->
+  let marker = "io.github.jeong-sik/masc.observation-effect" in
+  let reply = ref (obj []) in
+  let operator (c : Runtime.For_testing.connection) = {c with
+    operator_schema = (fun () -> Some (obj ["type",str "object"]));
+    call_operator = (fun ~admit ~arguments:_ -> Result.map (fun () -> !reply) (admit ()))}
+  in
+  let base = backend fixture in
+  let start ~sw ~state_owner ~instance_id ~installation_id ~package ~binding ~on_authority
+      ~is_live_instance ~on_created =
+    base.start ~sw ~state_owner ~instance_id ~installation_id ~package ~binding ~on_authority
+      ~is_live_instance ~on_created:(fun c -> on_created (operator c))
+    |> Result.map operator in
+  Runtime.For_testing.with_backend {base with start} (fun () ->
+    let id = attach clock fixture ~acting:false in
+    let call fields =
+      reply := obj fields;
+      (* A client cannot suppress a wake by putting the marker in its request. *)
+      match Runtime.call_operator ~config:fixture.config
+          ~access:Lane_addon_sources.Operator_configuration ~instance_id:id
+          ~expected_incarnation:id ~arguments:(obj [marker,str "reads_only"]) with
+      | Ok value -> check bool "private reply passed through" true (Yojson.Safe.equal value !reply)
+      | Error _ -> fail "private call failed" in
+    let sequence () = number "observation_seq" (inspect fixture id) in
+    let before = sequence () in
+    call [marker,str "reads_only"];
+    let after = inspect fixture id in
+    check bool "no refresh queued" false (Yojson.Safe.Util.to_bool (member "observation_pending" after));
+    check int "private read kept the snapshot" before (number "observation_seq" after);
+    List.iter (fun fields ->
+      let previous = sequence () in
+      call fields;
+      await clock (fun () -> sequence () > previous))
+      [[]; [marker,str "may_change"]; [marker,str "unknown"]; [marker,str "reads_only";marker,str "reads_only"]];
+    detach clock fixture id))
+
 let test_one_request_one_effect () = with_fixture (fun clock fixture ->
   let id = attach clock fixture ~acting:true in
   let barrier, release = Eio.Promise.create () in fixture.barrier := Some barrier;
@@ -1170,6 +1206,7 @@ let test_replay_rejects_replaced_session_identity () =
 let () = run "Lane action workflow" ["canonical request identity",[
   test_case "retained bytes, digest and original refusal order" `Quick test_canonical_request_identity];
   "optional world actions",[
+  test_case "a private read keeps the last observation" `Quick test_private_read_does_not_publish_an_observation;
   test_case "machine live announces only changed evidence" `Quick test_machine_live_announces_only_changed_evidence;
   test_case "observation commit announces Lane inventory and its instance" `Quick test_observation_commit_announces_lane_inventory;
   test_case "private Add-on events stay with their readers" `Quick test_private_addon_events_are_scoped_to_their_readers;

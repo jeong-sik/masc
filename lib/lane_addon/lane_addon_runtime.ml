@@ -2603,7 +2603,10 @@ let call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments 
         try
           let result = connection.call_operator ~admit ~arguments in
           (match result with
-           | Ok _ -> if not e.stopping then wake e
+           | Ok reply ->
+               (match Lane_addon_call_context.operator_observation_effect reply with
+                | Some Lane_addon_call_context.Reads_only -> ()
+                | Some Lane_addon_call_context.May_change | None -> if not e.stopping then wake e)
            | Error (Operator_unavailable | Operator_rejected) -> ()
            | Error Operator_outcome_unknown -> Eio.Cancel.protect retire);
           result

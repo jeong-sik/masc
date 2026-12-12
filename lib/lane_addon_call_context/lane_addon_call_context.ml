@@ -78,6 +78,17 @@ let observation_effect_of_json = function
   | `String "reads_only" -> Ok Reads_only
   | `String "may_change" -> Ok May_change
   | _ -> Error "unknown observation effect"
+
+(* An operator port multiplexes reads and mutations. Its worker, never
+   the caller's input, declares the effect of this particular reply. *)
+let operator_observation_effect = function
+  | `Assoc fields ->
+      (match List.filter (fun (key, _) ->
+         String.equal key "io.github.jeong-sik/masc.observation-effect") fields with
+       | [_, value] -> Result.to_option (observation_effect_of_json value)
+       | [] | _ :: _ :: _ -> None)
+  | _ -> None
+
 let effects_to_json declared =
   `Assoc ["tools", `Assoc (List.map (fun (name, declared) ->
     name, observation_effect_to_json declared) declared)]

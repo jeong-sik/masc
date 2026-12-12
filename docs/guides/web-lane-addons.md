@@ -159,6 +159,22 @@ instance, incarnation, 설치 revision, 완료된 관측 sequence와 보존된 �
 열지 않으며, 이미 요청한 action의 상태 조회는 원래 identity로 계속 제공한다.
 실행 중이라는 상태와 완료된 관측, action receipt의 성공은 각각 별도 근거다.
 
+### 비공개 운영자 조회와 새 관측
+
+한 `lane_operator` 포트에서 상태 조회와 제어를 함께 처리할 수 있다. 호스트는 보통 호출이 끝나면
+다시 관측한다. 관측을 Patchbay에 연결했다면 같은 상태를 다시 읽어도 케이블이 울릴 수 있다.
+실행 상태를 바꾸지 않는 조회는 **워커가 반환하는** `structuredContent` 최상위에 다음과 같이 표시한다.
+
+```json
+{"status":"confirmed","result":{"active":false},"io.github.jeong-sik/masc.observation-effect":"reads_only"}
+```
+
+호스트가 `POST /api/v1/lane-addons/operator`의 `mode = "describe"`에
+`operator_observation_effects = true`를 반환할 때 이 표시를 인식한다. `reads_only`인 호출만
+후속 관측을 생략한다. 이미 요청한 다른 관측은 유지된다. 제어 명령은 표시를 생략하거나
+`may_change`를 쓴다. HTTP 호출자의 인수, 중복된 표시, 알 수 없는 값으로는 관측을 생략할 수 없다.
+운영자 권한과 현재 인스턴스 확인은 두 경우 모두 적용된다.
+
 ### 설정을 보존하며 켜고 끄기
 
 선언 표의 **On / off**를 열면 현재 파일을 읽고 활동 초안을 보여준다.

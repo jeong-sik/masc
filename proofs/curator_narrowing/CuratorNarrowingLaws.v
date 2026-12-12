@@ -509,103 +509,6 @@ Proof.
 Qed.
 End Generation.
 
-(** A pass assigns each due fact to the ledger, a quiet retry or an
-    isolated place. Persisted reservations for the active queue are
-    recovery metadata, not a second copy of the work. *)
-Section Flight.
-Context {F : Type}.
-Inductive result := Recorded | Waiting_for_tick | Isolated.
-Record flight := Flight
-  { queue : list (list F)
-  ; returned : list (F * result)
-  }.
-
-Definition due s := map fst (returned s) ++ concat (queue s).
-Fixpoint work (q : list (list F)) :=
-  match q with [] => 0 | x :: xs => weight x + work xs end.
-
-Inductive progress : flight -> flight -> Prop :=
-  | CutFrame x y later done :
-      x <> [] -> y <> [] ->
-      progress (Flight ((x ++ y) :: later) done)
-               (Flight (x :: y :: later) done)
-  | SplitBatch batch later done :
-      2 <= length batch ->
-      progress (Flight (batch :: later) done)
-               (Flight (fst (halves batch) :: snd (halves batch) :: later) done)
-  | Finish batch later done outcome :
-      batch <> [] ->
-      progress (Flight (batch :: later) done)
-               (Flight later (done ++ map (fun fact => (fact, outcome)) batch)).
-
-Lemma batch_tags batch (outcome : result) :
-  map fst (map (fun fact : F => (fact, outcome)) batch) = batch.
-Proof. induction batch; cbn; congruence. Qed.
-
-Theorem pass_preserves_due s t :
-  progress s t -> due s = due t.
-Proof.
-  intro H. destruct H; unfold due; cbn [returned queue concat].
-  - f_equal. now rewrite app_assoc.
-  - f_equal. now rewrite app_assoc, ordered_split.
-  - now rewrite map_app, batch_tags, app_assoc.
-Qed.
-
-Theorem pass_work_decreases s t :
-  progress s t -> work (queue t) < work (queue s).
-Proof.
-  intro H. destruct H; cbn [queue work].
-  - unfold weight. rewrite length_app. destruct x; [contradiction|].
-    destruct y; [contradiction|]. cbn. lia.
-  - rewrite (split_work batch H). lia.
-  - unfold weight. destruct batch; [contradiction|]. cbn. lia.
-Qed.
-
-Inductive pass_prefix (initial : flight) : flight -> Prop :=
-  | Open : pass_prefix initial initial
-  | Advance s t : pass_prefix initial s -> progress s t -> pass_prefix initial t.
-
-Theorem pass_settles_its_facts s t :
-  pass_prefix s t -> queue t = [] -> due s = map fst (returned t).
-Proof.
-  intros P E. assert (due s = due t) as D.
-  { clear E. induction P; [reflexivity|]. rewrite IHP. now apply pass_preserves_due. }
-  rewrite D. unfold due. rewrite E. cbn. apply app_nil_r.
-Qed.
-
-(** A scheduler may stutter (other work, I/O, a slot walk). A pass with
-    work left cannot remain at exactly that queue forever. *)
-Theorem fair_pass_ends (run : nat -> flight) :
-  (forall i, run i = run (S i) \/ progress (run i) (run (S i))) ->
-  (forall i, queue (run i) <> [] ->
-     exists j, i <= j /\ progress (run j) (run (S j))) ->
-  forall i, exists j, i <= j /\ queue (run j) = [] /\
-     due (run i) = map fst (returned (run j)).
-Proof.
-  intros Steps Fair.
-  assert (Path : forall i j, i <= j -> pass_prefix (run i) (run j)).
-  { intros i j L. induction L; [constructor|].
-    destruct (Steps m) as [E|P]; [now rewrite <- E|eapply Advance; eauto]. }
-  assert (Bound : forall a b, pass_prefix a b -> work (queue b) <= work (queue a)).
-  { intros a b P. induction P; [lia|].
-    pose proof (pass_work_decreases H). lia. }
-  assert (Ends : forall n i, work (queue (run i)) <= n ->
-         exists j, i <= j /\ queue (run j) = []).
-  { induction n as [|n IH]; intros i W; destruct (queue (run i)) eqn:E.
-    - exists i; auto.
-    - destruct (Fair i ltac:(rewrite E; discriminate)) as [k [L H]].
-      pose proof (Bound _ _ (Path i k L)). pose proof (pass_work_decreases H).
-      rewrite E in *. lia.
-    - exists i; auto.
-    - destruct (Fair i ltac:(rewrite E; discriminate)) as [k [L H]].
-      pose proof (Bound _ _ (Path i k L)). pose proof (pass_work_decreases H).
-      rewrite E in *. destruct (IH (S k) ltac:(lia)) as [j [K T]].
-      exists j. split; auto. lia. }
-  intros i. destruct (Ends _ i (Nat.le_refl _)) as [j [L E]].
-  exists j. repeat split; auto. exact (pass_settles_its_facts (Path i j L) E).
-Qed.
-End Flight.
-
 (** Progress between passes for a particular fact. A walk that is
     entirely quiet consumes one interruption, as does admitting a new
     fact into the fresh pool or resetting the generation. This is a ghost
@@ -1027,3 +930,515 @@ Proof.
   eapply incl_tran; eauto.
 Qed.
 End WalkHistory.
+
+(** Work in a pass. A missing origin denotes a fresh, unplaced pool.
+    A placed singleton may still be Fresh when it first spoke alone.
+    Reservations for in-flight items belong to the queue until settled.
+    [credit] bounds all-quiet walks on unresolved items. The server
+    has no such counter. *)
+Section Flight.
+Context {F : Type}.
+Record item := Item { members : list F; origin : option chain }.
+Definition previous o := match o with Some c => c | None => Fresh end.
+Definition pinned (o : option chain) := match o with Some _ => true | None => false end.
+Definition disposition_of xs o words :=
+  decide_unanswered (@single F xs) (pinned o) (previous o) words.
+
+Definition bottom xs o := @single F xs && pinned o.
+Definition charge xs o words :=
+  if bottom xs o || existsb has_word words then 0 else 1.
+
+Record flight := Flight
+  { queue : list item
+  ; classified : list F
+  ; quiet : list F
+  ; places : list item
+  ; credit : nat
+  }.
+
+Fixpoint flatten (q : list item) :=
+  match q with [] => [] | b :: bs => members b ++ flatten bs end.
+Definition returned s := classified s ++ quiet s ++ flatten (places s).
+Definition due s := flatten (queue s) ++ returned s.
+Fixpoint work (q : list item) :=
+  match q with [] => 0 | b :: bs => weight (members b) + work bs end.
+
+Inductive progress : flight -> flight -> Prop :=
+  | CutFrame x y o later l q p n :
+      x <> [] -> y <> [] ->
+      progress (Flight (Item (x ++ y) o :: later) l q p n)
+               (Flight (Item x o :: Item y o :: later) l q p n)
+  | SplitBatch xs o later l q p n words c :
+      xs <> [] -> disposition_of xs o words = Divide c ->
+      progress (Flight (Item xs o :: later) l q p n)
+               (Flight (Item (fst (halves xs)) (Some c) ::
+                        Item (snd (halves xs)) (Some c) :: later) l q p n)
+  | SaveAnswer xs o later l q p n :
+      xs <> [] ->
+      progress (Flight (Item xs o :: later) l q p n) (Flight later (xs ++ l) q p n)
+  | WaitQuiet xs o later l q p n words :
+      xs <> [] -> disposition_of xs o words = Wait_for_tick ->
+      progress (Flight (Item xs o :: later) l q p (charge xs o words + n))
+               (Flight later l (xs ++ q) p n)
+  | SavePlace xs o later l q p n words :
+      xs <> [] -> (disposition_of xs o words = Keep_single \/
+                    disposition_of xs o words = Keep_place) ->
+      progress (Flight (Item xs o :: later) l q p (charge xs o words + n))
+               (Flight later l q (Item xs (Some (previous o)) :: p) n).
+
+Lemma divide_facts xs o words c :
+  xs <> [] -> disposition_of xs o words = Divide c ->
+  2 <= length xs /\ c <> Fresh.
+Proof.
+  intros N D. unfold disposition_of in D.
+  assert (B : single xs = false).
+  { destruct (single xs); [|reflexivity].
+    destruct (no_singleton_split (pinned o) (previous o) words); congruence. }
+  split.
+  - destruct xs as [|a [|b xs]]; [contradiction|discriminate|cbn; lia].
+  - rewrite B in D. apply narrow_exact in D as [_ ->].
+    unfold descend. destruct (previous o); try destruct (forallb _ _); discriminate.
+Qed.
+
+Theorem pass_preserves_due s t :
+  progress s t -> Permutation (due s) (due t).
+Proof.
+  intro H. destruct H; unfold due, returned;
+    cbn [queue classified quiet places flatten members].
+  - now rewrite <- !app_assoc.
+  - rewrite <- !app_assoc. now rewrite (app_assoc (fst _) (snd _)), ordered_split.
+  - rewrite <- !app_assoc. apply Permutation_app_swap_app.
+  - rewrite <- !app_assoc. rewrite (Permutation_app_swap_app xs (flatten later)).
+    apply Permutation_app_head. apply Permutation_app_swap_app.
+  - rewrite <- !app_assoc. rewrite (Permutation_app_swap_app xs (flatten later)).
+    apply Permutation_app_head. rewrite (Permutation_app_swap_app xs l).
+    apply Permutation_app_head. apply Permutation_app_swap_app.
+Qed.
+
+Theorem pass_work_decreases s t :
+  progress s t -> work (queue t) < work (queue s).
+Proof.
+  intro H. destruct H; cbn [queue work members].
+  - unfold weight. rewrite length_app. destruct x; [contradiction|].
+    destruct y; [contradiction|]. cbn. lia.
+  - rewrite (split_work xs (proj1 (@divide_facts xs o words c H H0))). lia.
+  - unfold weight. destruct xs; [contradiction|]. cbn. lia.
+  - unfold weight. destruct xs; [contradiction|]. cbn. lia.
+  - unfold weight. destruct xs; [contradiction|]. cbn. lia.
+Qed.
+
+Inductive pass_prefix (initial : flight) : flight -> Prop :=
+  | Open : pass_prefix initial initial
+  | Advance s t : pass_prefix initial s -> progress s t -> pass_prefix initial t.
+
+Theorem pass_prefix_inventory s t :
+  pass_prefix s t -> Permutation (due s) (due t).
+Proof.
+  intro P. induction P; [reflexivity|].
+  eapply Permutation_trans; [exact IHP|now apply pass_preserves_due].
+Qed.
+
+Theorem pass_settles_its_facts s t :
+  pass_prefix s t -> queue t = [] -> Permutation (due s) (returned t).
+Proof.
+  intros P E. pose proof (pass_prefix_inventory P) as D. unfold due in D.
+  rewrite E in D. exact D.
+Qed.
+
+Lemma in_flatten f xs :
+  In f (flatten xs) <-> exists g, In g xs /\ In f (members g).
+Proof.
+  induction xs as [|b xs IH].
+  - cbn. firstorder.
+  - cbn. rewrite in_app_iff, IH. split.
+    + intros [I|[g [J K]]]; [exists b|exists g]; auto.
+    + intros [g [[E|J] K]]; [subst; auto|right; exists g; auto].
+Qed.
+
+Theorem completed_destinations s t f :
+  pass_prefix s t -> queue t = [] -> In f (flatten (queue s)) ->
+  In f (classified t) \/ In f (quiet t) \/
+    exists g, In g (places t) /\ In f (members g).
+Proof.
+  intros H E I.
+  assert (K : In f (returned t)).
+  { eapply Permutation_in; [exact (pass_settles_its_facts H E)|].
+    unfold due. apply in_or_app. now left. }
+  unfold returned in K. now rewrite !in_app_iff, in_flatten in K.
+Qed.
+
+Theorem parked_excluded s t :
+  NoDup (due s) -> pass_prefix s t ->
+  NoDup (due t) /\ forall f, In f (returned t) -> ~ In f (flatten (queue t)).
+Proof.
+  intros N P. pose proof (Permutation_NoDup (pass_prefix_inventory P) N) as T.
+  split; [assumption|]. intros f I J. exact (cross_disjoint _ _ T f J I).
+Qed.
+
+(** Weak system scheduling while a pass is active. The owner serializes
+    walks, so no individual item needs its own fairness assumption. *)
+Theorem fair_pass_ends (run : nat -> flight) :
+  (forall i, run i = run (S i) \/ progress (run i) (run (S i))) ->
+  (forall i, queue (run i) <> [] ->
+     exists j, i <= j /\ progress (run j) (run (S j))) ->
+  forall i, exists j, i <= j /\ queue (run j) = [] /\
+     Permutation (due (run i)) (returned (run j)).
+Proof.
+  intros Steps Fair.
+  assert (Path : forall i j, i <= j -> pass_prefix (run i) (run j)).
+  { intros i j L. induction L; [constructor|].
+    destruct (Steps m) as [E|P]; [now rewrite <- E|eapply Advance; eauto]. }
+  assert (Bound : forall a b, pass_prefix a b -> work (queue b) <= work (queue a)).
+  { intros a b P. induction P; [lia|].
+    pose proof (pass_work_decreases H). lia. }
+  assert (Ends : forall n i, work (queue (run i)) <= n ->
+         exists j, i <= j /\ queue (run j) = []).
+  { induction n as [|n IH]; intros i W; destruct (queue (run i)) eqn:E.
+    - exists i; auto.
+    - destruct (Fair i ltac:(rewrite E; discriminate)) as [k [L H]].
+      pose proof (Bound _ _ (Path i k L)). pose proof (pass_work_decreases H).
+      rewrite E in *. lia.
+    - exists i; auto.
+    - destruct (Fair i ltac:(rewrite E; discriminate)) as [k [L H]].
+      pose proof (Bound _ _ (Path i k L)). pose proof (pass_work_decreases H).
+      rewrite E in *. destruct (IH (S k) ltac:(lia)) as [j [K T]].
+      exists j. split; auto. lia. }
+  intros i. destruct (Ends _ i (Nat.le_refl _)) as [j [L E]].
+  exists j. repeat split; auto. exact (pass_settles_its_facts (Path i j L) E).
+Qed.
+
+
+(** A fresh pool pays two per member. A narrowed group has already
+    spent one unit. A placed singleton is at the bottom even when some
+    slots remain eligible. Frame cuts cost no credit. *)
+Definition burden xs o :=
+  if bottom xs o then 0 else
+  match previous o with Fresh => 2 * length xs | _ => weight xs end.
+
+Fixpoint load (groups : list item) :=
+  match groups with
+  | [] => 0
+  | b :: bs => burden (members b) (origin b) + load bs
+  end.
+
+Definition potential s :=
+  credit s + load (queue s) + 2 * length (quiet s) + load (places s).
+
+Lemma cut_burden xs ys o :
+  xs <> [] -> ys <> [] -> burden xs o + burden ys o <= burden (xs ++ ys) o.
+Proof.
+  intros A B. assert (M : single (xs ++ ys) = false).
+  { destruct xs as [|a [|b xs]]; [contradiction|destruct ys; [contradiction|auto]|auto]. }
+  unfold burden, bottom, weight. rewrite M. cbn [andb]. rewrite length_app.
+  assert (length xs > 0) by (destruct xs; [contradiction|cbn; lia]).
+  assert (length ys > 0) by (destruct ys; [contradiction|cbn; lia]).
+  destruct (single xs && _), (single ys && _), (previous o); lia.
+Qed.
+
+Lemma split_burden xs o words c :
+  xs <> [] -> disposition_of xs o words = Divide c ->
+  burden (fst (halves xs)) (Some c) + burden (snd (halves xs)) (Some c)
+  < burden xs o.
+Proof.
+  intros N E. destruct (@divide_facts xs o words c N E) as [L C].
+  pose proof (split_work xs L) as W.
+  assert (S : single xs = false) by
+    (destruct xs as [|a [|b xs]]; cbn in *; [lia|lia|auto]).
+  unfold burden, bottom. rewrite S. cbn [andb previous].
+  assert (weight xs <= 2 * length xs) by (unfold weight; lia).
+  destruct c; [contradiction| |]; destruct (previous o),
+    (single (fst _) && _), (single (snd _) && _); lia.
+Qed.
+
+Lemma quiet_burden xs o words :
+  disposition_of xs o words = Wait_for_tick ->
+  2 * length xs < burden xs o + charge xs o words.
+Proof.
+  unfold disposition_of. rewrite tick_only_when_fresh. intros [P [W S]].
+  assert (B : bottom xs o = false).
+  { unfold bottom. destruct (single xs); [rewrite S; auto|auto]. }
+  unfold burden, charge. rewrite B, W, P. cbn [orb]. lia.
+Qed.
+
+Lemma place_burden xs o words :
+  xs <> [] -> (disposition_of xs o words = Keep_single \/
+               disposition_of xs o words = Keep_place) ->
+  burden xs (Some (previous o)) <= burden xs o + charge xs o words /\
+  (burden xs (Some (previous o)) < burden xs o + charge xs o words \/ burden xs o = 0).
+Proof.
+  intros N E.
+  destruct (single xs) eqn:S.
+  - unfold burden, bottom. rewrite S. cbn [andb pinned]. lia.
+  - assert (W : existsb has_word words = false).
+    { unfold disposition_of in E. rewrite S in E.
+      destruct (existsb has_word words) eqn:H; [|reflexivity].
+      rewrite (proj2 (narrow_exact _ _ _ (descend (previous o) words)) (conj H eq_refl)) in E.
+      intuition discriminate. }
+    unfold burden, charge, bottom. rewrite S, W. cbn [andb orb previous]. lia.
+Qed.
+
+Theorem walk_descent s t :
+  progress s t -> potential t <= potential s /\
+    (potential t < potential s \/ load (queue s) <= load (queue t)).
+Proof.
+  intro H. destruct H; unfold potential;
+    cbn [credit queue load members origin places quiet].
+  - pose proof (@cut_burden x y o H H0). lia.
+  - pose proof (@split_burden xs o words c H H0). lia.
+  - lia.
+  - pose proof (@quiet_burden xs o words H0). rewrite length_app. lia.
+  - pose proof (@place_burden xs o words H H0). lia.
+Qed.
+
+Theorem pass_descent s t :
+  pass_prefix s t -> queue t = [] -> 0 < load (queue s) ->
+  potential t < potential s.
+Proof.
+  intros P E U. assert (D : potential t < potential s \/
+                       (potential t = potential s /\ load (queue s) <= load (queue t))).
+  { clear E. induction P; [auto|]. pose proof (walk_descent H). lia. }
+  rewrite E in D. cbn [load] in D. lia.
+Qed.
+
+(** A failed walk without a word calls every eligible slot. Each
+    unresolved batch can draw on a nonmute slot. A refusal veto on
+    that slot is possible only after reaching an isolated singleton.
+    Thus the ghost account consumes no more than the number of actual
+    silences by nonmute slots, with no assumption on mute slots. *)
+Theorem silence_charge Slot xs o (heard : list (Slot * word)) (mute : Slot -> bool) :
+  (bottom xs o = false -> exists s w, In (s, w) heard /\ mute s = false) ->
+  charge xs o (map snd heard) <=
+    length (filter (fun v => negb (mute (fst v)) && negb (has_word (snd v))) heard).
+Proof.
+  intros Eligible. unfold charge.
+  destruct (bottom xs o) eqn:B; [apply Nat.le_0_l|].
+  destruct (existsb has_word (map snd heard)) eqn:W; [apply Nat.le_0_l|].
+  destruct (Eligible eq_refl) as [s [w [I M]]].
+  assert (Q : has_word w = false).
+  { destruct (has_word w) eqn:D; [|reflexivity]. exfalso.
+    enough (existsb has_word (map snd heard) = true) by congruence.
+    apply existsb_exists. exists w. split; [|exact D].
+    apply in_map_iff. exists (s, w). auto. }
+  assert (V : In (s, w)
+         (filter (fun v => negb (mute (fst v)) && negb (has_word (snd v))) heard)).
+  { apply filter_In. split; [exact I|cbn; now rewrite M,Q]. }
+  destruct (filter _ _); [contradiction|cbn; lia].
+Qed.
+
+Record idle := Idle
+  { new_facts : list F
+  ; ledger : list F
+  ; sleeping : list F
+  ; waiting : list item
+  ; remaining : nat
+  }.
+
+Definition inventory i := new_facts i ++ ledger i ++ sleeping i ++ flatten (waiting i).
+Definition unsettled i := 2 * length (new_facts i) + 2 * length (sleeping i) + load (waiting i).
+Definition distance i := unsettled i + remaining i.
+Definition idle_after s := Idle [] (classified s) (quiet s) (places s) (credit s).
+Definition pool xs back := match xs with [] => back | _ => Item xs None :: back end.
+
+(** Project out empty commit wakes. A tick takes all still unresolved
+    groups, plus any retried singletons, in pending order. Only isolated
+    singletons whose slots have all refused may be left behind. *)
+Inductive start_pass : idle -> flight -> Prop :=
+  | OnCommit xs done q p n :
+      xs <> [] ->
+      start_pass (Idle xs done q p n) (Flight (pool xs []) done q p n)
+  | OnTick xs done q p n fresh back skipped :
+      Permutation (xs ++ q) fresh ->
+      Permutation p (back ++ skipped) -> load skipped = 0 ->
+      start_pass (Idle xs done q p n) (Flight (pool fresh back) done [] skipped n).
+
+Lemma pool_load xs back : load (pool xs back) = 2 * length xs + load back.
+Proof.
+  destruct xs; [reflexivity|]. cbn [pool load members origin].
+  unfold burden, bottom. now rewrite andb_false_r.
+Qed.
+
+Lemma load_app xs ys : load (xs ++ ys) = load xs + load ys.
+Proof. induction xs; cbn; lia. Qed.
+
+Lemma load_permutation xs ys : Permutation xs ys -> load xs = load ys.
+Proof. intro P. induction P; cbn [load]; lia. Qed.
+
+Theorem wake_covers_work i s :
+  start_pass i s -> potential s = distance i /\
+    (0 < unsettled i -> 0 < load (queue s)).
+Proof.
+  intros B. destruct B; unfold distance, unsettled, potential;
+    cbn [credit queue quiet places waiting new_facts sleeping remaining]; rewrite pool_load.
+  - destruct xs; [contradiction|]. cbn [length load]. lia.
+  - rewrite <- (Permutation_length H), length_app, (load_permutation H0), load_app.
+    cbn [length]. lia.
+Qed.
+
+Lemma flatten_pool xs back : flatten (pool xs back) = xs ++ flatten back.
+Proof. now destruct xs. Qed.
+
+Lemma flatten_app xs ys : flatten (xs ++ ys) = flatten xs ++ flatten ys.
+Proof. induction xs; cbn [app flatten]; [auto|]. now rewrite IHxs, app_assoc. Qed.
+
+Lemma flatten_permutation xs ys :
+  Permutation xs ys -> Permutation (flatten xs) (flatten ys).
+Proof.
+  intro P. induction P; cbn [flatten].
+  - reflexivity.
+  - now apply Permutation_app_head.
+  - apply Permutation_app_swap_app.
+  - eapply Permutation_trans; eauto.
+Qed.
+
+Theorem wake_inventory i s : start_pass i s -> Permutation (inventory i) (due s).
+Proof.
+  intro H. destruct H; unfold inventory, due, returned;
+    cbn [queue quiet classified places waiting new_facts ledger sleeping]; rewrite flatten_pool.
+  - cbn [flatten]. now rewrite app_nil_r.
+  - rewrite (flatten_permutation H0), flatten_app, (Permutation_app_swap_app done q).
+    rewrite (Permutation_app_swap_app done (flatten back)), (app_assoc xs q), H.
+    cbn [app]. now rewrite <- !app_assoc.
+Qed.
+
+Inductive episode : idle -> idle -> Prop :=
+  | Full_pass i s t : start_pass i s -> pass_prefix s t -> queue t = [] ->
+      episode i (idle_after t).
+
+Theorem episode_progress i j :
+  episode i j -> Permutation (inventory i) (inventory j) /\
+     (0 < unsettled i -> distance j < distance i).
+Proof.
+  intro Ep. destruct Ep as [i s t B P E]. split.
+  - eapply Permutation_trans; [exact (wake_inventory B)|exact (pass_settles_its_facts P E)].
+  - intros U. destruct (wake_covers_work B) as [D Q].
+    pose proof (pass_descent P E (Q U)) as L.
+    rewrite <- D. unfold distance, unsettled, idle_after.
+    unfold potential at 1 in L. rewrite E in L.
+    cbn [load new_facts sleeping waiting remaining length] in *. lia.
+Qed.
+
+Definition settled_at i f :=
+  In f (ledger i) \/ exists o, In (Item [f] (Some o)) (waiting i).
+
+Lemma load_zero groups :
+  load groups = 0 -> forall f, In f (flatten groups) ->
+    exists o, In (Item [f] (Some o)) groups.
+Proof.
+  induction groups as [|[xs o] rest IH]; cbn [load flatten members origin].
+  - contradiction.
+  - intros L f I. apply in_app_or in I as [X|X].
+    + assert (B : burden xs o = 0) by lia.
+      destruct xs as [|a [|b xs]]; [contradiction| |].
+      * destruct X as [E|X]; [subst a|contradiction].
+        destruct o as [c|]; [exists c; now left|discriminate].
+      * destruct o as [[| |]|]; discriminate.
+    + destruct (IH ltac:(lia) _ X) as [c C]. exists c. now right.
+Qed.
+
+Theorem zero_settles_all i :
+  unsettled i = 0 -> forall f, In f (inventory i) -> settled_at i f.
+Proof.
+  unfold unsettled, inventory, settled_at. intros U f I.
+  assert (N : new_facts i = []) by (apply length_zero_iff_nil; lia).
+  assert (Q : sleeping i = []) by (apply length_zero_iff_nil; lia).
+  rewrite N,Q in I. cbn in I. apply in_app_or in I as [K|K].
+  - now left.
+  - right. apply load_zero; [lia|exact K].
+Qed.
+
+(** Episodes are complete passes. [fair_pass_ends] justifies this
+    projection under weak scheduling of the one owner. [fuel] bounds
+    future arrivals and resets together. It need not be known by the
+    owner. Neither the position of a fact nor its next visit is assumed. *)
+Inductive activity : idle -> nat -> idle -> nat -> Prop :=
+  | RunPass i j fuel : episode i j -> activity i fuel j fuel
+  | Arrive i f fuel : ~ In f (inventory i) ->
+      activity i (S fuel)
+        (Idle (new_facts i ++ [f]) (ledger i) (sleeping i) (waiting i) (remaining i)) fuel
+  | Change_generation i xs fuel :
+      Permutation (new_facts i ++ sleeping i ++ flatten (waiting i)) xs ->
+      activity i (S fuel) (Idle xs (ledger i) [] [] (remaining i)) fuel.
+
+Theorem keeps_arrivals i a j b :
+  activity i a j b -> incl (inventory i) (inventory j).
+Proof.
+  intro A. destruct A; intros x I.
+  - eapply Permutation_in; [exact (proj1 (episode_progress H))|exact I].
+  - unfold inventory in *. cbn [new_facts ledger sleeping waiting].
+    rewrite <- app_assoc. apply in_app_or in I. apply in_or_app.
+    destruct I as [I|I]; [now left|right; now right].
+  - unfold inventory in *. cbn [new_facts ledger sleeping waiting flatten app].
+    rewrite app_nil_r. rewrite <- H. rewrite <- !app_assoc.
+    rewrite (Permutation_app_comm (ledger i) (sleeping i ++ flatten (waiting i))) in I.
+    now rewrite <- !app_assoc in I.
+Qed.
+
+Lemma activity_decreases i a j b :
+  activity i a j b -> 0 < unsettled i ->
+  b < a \/ (b = a /\ distance j < distance i).
+Proof.
+  intros K U. destruct K; [right; split; [auto|apply (proj2 (episode_progress H)); auto]|lia|lia].
+Qed.
+
+Theorem system_settles (run : nat -> idle) (fuel : nat -> nat) :
+  (forall i, (run i = run (S i) /\ fuel i = fuel (S i)) \/
+      activity (run i) (fuel i) (run (S i)) (fuel (S i))) ->
+  (forall i, 0 < unsettled (run i) ->
+     exists j, i <= j /\ activity (run j) (fuel j) (run (S j)) (fuel (S j))) ->
+  forall i f, In f (inventory (run i)) -> exists j, i <= j /\ settled_at (run j) f.
+Proof.
+  intros Steps Fair.
+  assert (First : forall i, 0 < unsettled (run i) ->
+    exists j, i < j /\ activity (run i) (fuel i) (run j) (fuel j)).
+  { intros i U. destruct (Fair i U) as [k [L A]].
+    assert (P : (run i = run k /\ fuel i = fuel k) \/
+                exists j, i < j /\ activity (run i) (fuel i) (run j) (fuel j)).
+    { clear A. induction L; [auto|].
+      destruct IHL as [[R F0]|D]; [|auto].
+      destruct (Steps m) as [[R' F']|J].
+      - left. split; congruence.
+      - right. exists (S m). rewrite R,F0. split; [lia|exact J]. }
+    destruct P as [[R F0]|D]; [|exact D].
+    exists (S k). rewrite R,F0. split; [lia|exact A]. }
+  assert (Finish : forall a d i, fuel i <= a -> distance (run i) <= d ->
+           exists j, i <= j /\ unsettled (run j) = 0).
+  { intro a. induction a using lt_wf_ind. intro d. induction d using lt_wf_ind.
+    intros i A D. destruct (Nat.eq_dec (unsettled (run i)) 0) as [Z|U]; [exists i; auto|].
+    destruct (First i ltac:(lia)) as [k [L K]].
+    assert (Dec : fuel k < fuel i \/
+           (fuel k = fuel i /\ distance (run k) < distance (run i))).
+    { apply (activity_decreases K). lia. }
+    destruct Dec as [X|[X Y]].
+    - destruct (H (fuel k) ltac:(lia) _ k (Nat.le_refl _) (Nat.le_refl _)) as [j [J E]].
+      exists j; split; [lia|exact E].
+    - destruct (H0 (distance (run k)) ltac:(lia) k ltac:(lia) (Nat.le_refl _)) as [j [J E]].
+      exists j; split; [lia|exact E]. }
+  intros i f I. destruct (Finish _ _ i (Nat.le_refl _) (Nat.le_refl _)) as [j [L E]].
+  exists j. split; [exact L|apply zero_settles_all; [exact E|]].
+  clear E. induction L; [exact I|].
+  destruct (Steps m) as [[R _]|A]; [now rewrite <- R|eapply keeps_arrivals; eauto].
+Qed.
+
+(** A fresh quiet prefix can rejoin a subsequent arrival on a tick.
+    The same run can then isolate a refused fact and record its sibling. *)
+Theorem quiet_then_poison a b n :
+  episode (Idle [a] [] [] [] (S n)) (Idle [] [] [a] [] n) /\
+  episode (Idle [b] [] [a] [] n) (Idle [] [b] [] [Item [a] (Some Other)] n).
+Proof.
+  split.
+  - change (episode (Idle [a] [] [] [] (S n)) (idle_after (Flight [] [] [a] [] n))).
+    eapply Full_pass; [apply OnCommit; discriminate| |reflexivity].
+    eapply Advance; [apply Open|]. apply (@WaitQuiet [a] None [] [] [] [] n [Quiet]);
+      [discriminate|reflexivity].
+  - change (episode (Idle [b] [] [a] [] n) (idle_after (Flight [] [b] [] [Item [a] (Some Other)] n))).
+    eapply Full_pass with (s := Flight (pool [a;b] []) [] [] [] n).
+    + eapply OnTick; [apply perm_swap|reflexivity|reflexivity].
+    + eapply Advance; [eapply Advance; [eapply Advance; [constructor|]|]|].
+      * apply (@SplitBatch [a;b] None [] [] [] [] n [Unsized] Other);
+          [discriminate|reflexivity].
+      * apply (@SavePlace [a] (Some Other) [Item [b] (Some Other)] [] [] [] n [Unsized]);
+          [discriminate|left; reflexivity].
+      * apply SaveAnswer. discriminate.
+    + reflexivity.
+Qed.
+End Flight.

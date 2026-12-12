@@ -50,3 +50,16 @@ Print Assumptions rejection_cuts.
 Print Assumptions history_counted.
 Print Assumptions generation_refusal_bound.
 Print Assumptions earlier_refusal_not_sendable.
+Print Assumptions pass_prefix_inventory.
+Print Assumptions completed_destinations.
+Print Assumptions parked_excluded.
+Print Assumptions walk_descent.
+Print Assumptions pass_descent.
+Print Assumptions silence_charge.
+Print Assumptions wake_covers_work.
+Print Assumptions wake_inventory.
+Print Assumptions episode_progress.
+Print Assumptions zero_settles_all.
+Print Assumptions keeps_arrivals.
+Print Assumptions system_settles.
+Print Assumptions quiet_then_poison.

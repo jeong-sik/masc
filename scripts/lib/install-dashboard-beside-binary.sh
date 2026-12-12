@@ -1,11 +1,14 @@
 # shellcheck shell=bash
 # Sourced by install-local-build.sh. The local server and the prefix Dashboard
-# are selected together, using the exact staged binary's source declaration.
-# The release installer has its own manifest-bound publication path.
+# are published together. The installed Dashboard stays when it declares the
+# staged binary's source; otherwise the checkout's built Dashboard replaces
+# it. A Dashboard of another source is installed with a warning, as the
+# Dashboard connection popover also shows the two sources: a local server
+# serves any prefix bundle, and refusing would keep the server back too. The
+# release installer has its own manifest-bound publication path.
 # A replaced Dashboard is moved aside only for the swap's two renames and is
 # deleted once the pair is committed. The server keeps no earlier binary
-# either, and an earlier Dashboard beside a newer server is the pair this
-# transaction exists to prevent.
+# either.
 
 # The Vite marker is issued from the checkout's own source identity
 # (<commit>/clean or <commit>/modified:<digest>) via lib/build_commit/probe-commit.sh.
@@ -231,11 +234,15 @@ install_server_and_dashboard() {
       refuse "the selected server has no unique source identity; the installed pair was not changed"
     if [ -n "$installed_identity" ] && [ "$installed_identity" = "$source" ]; then
       printf '%s\n' "install-local-build: kept Dashboard at $dest for server source $source"
-    else
-      if [ -z "$checkout_identity" ] || [ "$checkout_identity" != "$source" ]; then
-        refuse "no Dashboard bundle matches server source $source; the installed pair was not changed. Build the server and Dashboard from the same checkout state (scripts/build-dashboard-if-needed.sh), or pass --from REF for an isolated clean commit."
-      fi
+    elif [ "$checkout_status" -eq 0 ]; then
       install_bundle=true
+      if [ "$checkout_identity" != "$source" ]; then
+        printf '%s\n' "install-local-build: WARN the Dashboard built from $checkout_identity is installed beside server source $source; build both from one checkout state, or pass --from REF, to pair them" >&2
+      fi
+    elif [ "$installed_status" -eq 2 ]; then
+      printf '%s\n' "install-local-build: WARN $bundle holds no Dashboard with a readable build identity; installing the server without a prefix bundle" >&2
+    else
+      printf '%s\n' "install-local-build: WARN $bundle holds no Dashboard with a readable build identity; kept the Dashboard at $dest (${installed_identity:-no readable build identity}) beside server source $source" >&2
     fi
   fi
 
@@ -255,7 +262,7 @@ install_server_and_dashboard() {
       refuse "could not copy the Dashboard from $bundle"
     fi
     [ "$(dashboard_bundle_source_identity "$staged_dashboard")" = "$checkout_identity" ] ||
-      refuse "the staged Dashboard does not declare the selected server source"
+      refuse "the staged Dashboard does not declare the source of $bundle"
     if [ -e "$dest" ]; then
       reservation=$(mktemp -d "$assets/.dashboard.previous.XXXXXX") ||
         refuse "could not reserve a name for the previous Dashboard in $assets"

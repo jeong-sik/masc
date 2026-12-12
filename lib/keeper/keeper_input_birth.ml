@@ -92,7 +92,8 @@ let validate ~session_root ~keeper_name ~(meta : Keeper_meta_contract.keeper_met
       | Checkpoint.Source_unavailable cause -> Snapshot_failed cause
       | Source_changed _ | Candidate_identity_invalid _ | Candidate_session_mismatch _
       | Candidate_turn_regressed _ | Candidate_unencodable _ | Candidate_content_mismatch _
-      | Objects_not_installed _ | Commit_not_installed _ -> Initial_source_changed) in
+      | Candidate_not_after_base _ | Objects_not_installed _ | Commit_not_installed _ ->
+        Initial_source_changed) in
   let same snapshot = Keeper_checkpoint_ref.equal (Checkpoint.exact_snapshot_reference snapshot)
     (Checkpoint.exact_snapshot_reference seed.snapshot) in
   if not (live ~base_path:source.base_path ~intake_token:source.intake_token creation)

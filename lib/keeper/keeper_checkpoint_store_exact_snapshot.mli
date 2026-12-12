@@ -43,6 +43,31 @@ val exact_snapshot_of_value :
    checkpoint_ref_load_error)
   result
 
+(** A turn's tail and the reference of the whole stored history it
+    continues: the stored head's messages before the tail's base, then the
+    tail's checkpoint's. *)
+type exact_tail_snapshot
+
+val exact_tail_snapshot_tail : exact_tail_snapshot -> Keeper_checkpoint_store_load.tail
+
+val exact_tail_snapshot_reference : exact_tail_snapshot -> Keeper_checkpoint_ref.t
+
+type tail_reference_error =
+  | Tail_not_proven
+      (** The checkpoint does not begin with the messages the tail's read
+          proved, so it is not a tail of that history. *)
+  | Tail_reference_failed of checkpoint_ref_load_error
+
+val tail_reference_error_to_string : tail_reference_error -> string
+
+(** The tail's snapshot, its reference digested from the tail's own read
+    proof ({!Agent_core.Checkpoint_objects.content_digest_onto}) and never
+    from the proofs the store keeps. Nothing is read. *)
+val exact_snapshot_of_tail :
+  expected_session_id:Keeper_id.Trace_id.t ->
+  Keeper_checkpoint_store_load.tail ->
+  (exact_tail_snapshot, tail_reference_error) result
+
 val exact_snapshot_of_head_bytes :
   session_dir:string ->
   expected_session_id:Keeper_id.Trace_id.t ->

@@ -22,3 +22,45 @@ let save ~keeper_name ~session_dir ~history_retained ~boundary = function
   | Tail tail ->
     Keeper_checkpoint_store.save_agent_core_tail_for_keeper ~keeper_name ~session_dir
       ~history_retained ~boundary tail
+
+module Store = Keeper_checkpoint_store
+
+type snapshot =
+  | Full_snapshot of Store.exact_checkpoint_snapshot
+  | Tail_snapshot of Store.exact_tail_snapshot
+
+type snapshot_error =
+  | Reference_failed of Store.checkpoint_ref_load_error
+  | Tail_not_proven
+
+let snapshot_error_to_string = function
+  | Reference_failed error -> Store.checkpoint_ref_load_error_to_string error
+  | Tail_not_proven -> Store.tail_reference_error_to_string Store.Tail_not_proven
+
+let exact_snapshot ~expected_session_id = function
+  | Full checkpoint ->
+    Store.exact_snapshot_of_value ~expected_session_id checkpoint
+    |> Result.map (fun snapshot -> Full_snapshot snapshot)
+    |> Result.map_error (fun error -> Reference_failed error)
+  | Tail tail ->
+    Store.exact_snapshot_of_tail ~expected_session_id tail
+    |> Result.map (fun snapshot -> Tail_snapshot snapshot)
+    |> Result.map_error (function
+      | Store.Tail_not_proven -> Tail_not_proven
+      | Store.Tail_reference_failed error -> Reference_failed error)
+
+let snapshot_reference = function
+  | Full_snapshot snapshot -> Store.exact_snapshot_reference snapshot
+  | Tail_snapshot snapshot -> Store.exact_tail_snapshot_reference snapshot
+
+let snapshot_history = function
+  | Full_snapshot snapshot -> Full (Store.exact_snapshot_checkpoint snapshot)
+  | Tail_snapshot snapshot -> Tail (Store.exact_tail_snapshot_tail snapshot)
+
+let retain ~session_dir = function
+  | Full_snapshot snapshot -> Store.retain_exact_snapshot ~session_dir snapshot
+  | Tail_snapshot snapshot -> Store.retain_exact_tail_snapshot ~session_dir snapshot
+
+let persist ~session_dir = function
+  | Full_snapshot snapshot -> Store.persist_exact_snapshot ~session_dir snapshot
+  | Tail_snapshot snapshot -> Store.persist_exact_tail_snapshot ~session_dir snapshot

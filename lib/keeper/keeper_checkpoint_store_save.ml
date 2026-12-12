@@ -188,7 +188,7 @@ let save_agent_core_classified_typed
   let ckpt, base =
     match value with
     | Save_whole ckpt -> ckpt, None
-    | Save_tail { Keeper_checkpoint_store_load.checkpoint; base } -> checkpoint, Some base
+    | Save_tail { Keeper_checkpoint_store_load.checkpoint; base; proof = _ } -> checkpoint, Some base
   in
   (* Keep structural validation's error precedence on early error and stale
      paths while merging validation and planning into one CPU pool job on the

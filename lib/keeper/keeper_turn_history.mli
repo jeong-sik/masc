@@ -39,3 +39,40 @@ val save :
   boundary:Agent_core.Checkpoint_objects.boundary ->
   t ->
   (Keeper_checkpoint_store.save_agent_core_outcome, string) result
+
+(** The history's checkpoint captured once with the reference of the whole
+    stored history it is: {!Keeper_checkpoint_store.exact_snapshot_of_value}
+    for [Full], {!Keeper_checkpoint_store.exact_snapshot_of_tail} for [Tail],
+    whose reference comes from the tail's own read proof. *)
+type snapshot =
+  | Full_snapshot of Keeper_checkpoint_store.exact_checkpoint_snapshot
+  | Tail_snapshot of Keeper_checkpoint_store.exact_tail_snapshot
+
+type snapshot_error =
+  | Reference_failed of Keeper_checkpoint_store.checkpoint_ref_load_error
+  | Tail_not_proven
+      (** A tail's checkpoint does not begin with the messages its read
+          proved, so no reference of the whole history can be made from it. *)
+
+val snapshot_error_to_string : snapshot_error -> string
+
+val exact_snapshot :
+  expected_session_id:Keeper_id.Trace_id.t -> t -> (snapshot, snapshot_error) result
+
+val snapshot_reference : snapshot -> Keeper_checkpoint_ref.t
+
+(** The snapshot's history: a tail's checkpoint holds only the messages from
+    its base on. *)
+val snapshot_history : snapshot -> t
+
+(** Retain the snapshot's head for as long as a semantic execution names it.
+    A tail's head is planned after its base in the canonical, so it names the
+    whole history ({!Keeper_checkpoint_store.retain_exact_tail_snapshot}). *)
+val retain :
+  session_dir:string -> snapshot -> Keeper_checkpoint_store.checkpoint_installation
+
+(** Head bytes for the snapshot that another store keeps, with the objects
+    they name durable in [session_dir] first; a tail's name the whole history
+    as for {!retain}. *)
+val persist :
+  session_dir:string -> snapshot -> (string, Keeper_checkpoint_store.persist_error) result

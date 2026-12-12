@@ -4,47 +4,56 @@ open Keeper_checkpoint_store_decode
 open Keeper_checkpoint_store_summary
 open Keeper_checkpoint_store_proofs
 
-type read_use =
-  | Read_only
-  | Read_for_save of string  (** the Keeper whose turn saves this file next *)
-  | Read_tail_for_save of
-      { keeper_name : string  (** the Keeper whose turn saves this tail next *)
-      ; from : int
-      }
-
 (* A checkpoint read from a closed-turn boundary to its end: its messages
    follow the stored head's first [base.base_messages]. Only a read makes
-   one, so the base is always where the stored head ended a closed turn. *)
+   one, so the base is always where the stored head ended a closed turn. The
+   proof is the read's own: it holds the tail's first messages as read. *)
 type tail =
   { checkpoint : Agent_core.Checkpoint.t
   ; base : Objects.tail_base
+  ; proof : Objects.proof
   }
 
 let tail_with_checkpoint (tail : tail) checkpoint = { tail with checkpoint }
+
+(* What a read is for decides what it returns: a checkpoint, or a tail with
+   its proof. *)
+type _ read_use =
+  | Read_only : Agent_core.Checkpoint.t read_use
+  | Read_for_save : string -> Agent_core.Checkpoint.t read_use
+      (** the Keeper whose turn saves this file next *)
+  | Read_tail_for_save :
+      { keeper_name : string  (** the Keeper whose turn saves this tail next *)
+      ; from : int
+      }
+      -> tail read_use
 
 (* A proof names the head the load parsed. It is kept only when the file had
    the same identity before and after the read, as for the summary. A save
    that renames the file after that check and keeps its proof first can still
    have it replaced by this older one. The next save then reads a head the
    kept proof does not name and plans in full ([not_proven]); the content
-   digest check in [plan_onto] keeps the written history right either way. *)
+   digest check in [plan_onto] keeps the written history right either way.
+   The read's proof comes back confirmed as this build's encoding when the
+   kept proof already was for the same content. *)
 let keep_read_proof ~canonical_path ~identity_before ~keeper_name proof =
-  match identity_before, canonical_identity_opt canonical_path with
-  | Some before, Some after when canonical_identity_equal before after ->
-    (* Let the object store check whether the kept proof also covers the
-       current encoding of the messages this load decoded. *)
-    let proof =
-      match find_turn_proof ~canonical_path with
-      | Some kept -> Objects.with_encoding_of ~confirmed:kept proof
-      | None -> proof
-    in
-    keep_turn_proof ~canonical_path ~keeper_name proof
-  | Some _, (Some _ | None) | None, (Some _ | None) -> ()
+  let proof =
+    match find_turn_proof ~canonical_path with
+    | Some kept -> Objects.with_encoding_of ~confirmed:kept proof
+    | None -> proof
+  in
+  (match identity_before, canonical_identity_opt canonical_path with
+   | Some before, Some after when canonical_identity_equal before after ->
+     keep_turn_proof ~canonical_path ~keeper_name proof
+   | Some _, (Some _ | None) | None, (Some _ | None) -> ());
+  proof
 
-(* The checkpoint [read_use] reads, with the base it starts at: message 0
-   for a whole read. *)
-let load_agent_core_as ~read_use ~(session_dir : string) ~(session_id : string) :
-    (tail, checkpoint_load_error) result =
+(* What [read_use] reads: the whole checkpoint, or a tail with the base it
+   starts at and the read's proof. *)
+let load_agent_core_as : type a.
+    read_use:a read_use -> session_dir:string -> session_id:string ->
+    (a, checkpoint_load_error) result =
+  fun ~read_use ~session_dir ~session_id ->
   (* Absence comes from [read_checkpoint_bytes]'s typed owned-file read, not
      [file_exists], whose boolean also covers stat failures. An unreadable
      existing checkpoint must not become a fresh Keeper history.
@@ -62,46 +71,44 @@ let load_agent_core_as ~read_use ~(session_dir : string) ~(session_id : string) 
     match read_checkpoint_bytes ~session_dir path with
     | Error e -> Error e
     | Ok bytes ->
-      let decoded =
-        match read_use with
-        | Read_only ->
-          decode_head_read_only_off_scheduler ~session_dir bytes
-          |> Result.map (fun (head, ckpt) -> head, ckpt, None)
-        | Read_for_save keeper_name ->
-          decode_head_proven_off_scheduler ~session_dir bytes
-          |> Result.map (fun (head, ckpt, proof) -> head, ckpt, Some (keeper_name, proof))
-        | Read_tail_for_save { keeper_name; from } ->
-          decode_head_tail_off_scheduler ~session_dir ~from bytes
-          |> Result.map (fun (head, ckpt, proof) -> head, ckpt, Some (keeper_name, proof))
+      let published ~objects head =
+        publish_summary_after_parse ~canonical_path:path ~identity_before ~objects head
       in
-      (match decoded with
-       | Error e -> Error (classify_objects_error e)
-       | Ok (head, ckpt, proven) ->
-         (* A tail read leaves the bundles before its base unread, in the
-            head's turns and in its segments alike. The head's objects are
-            seen only when this process saw them already, writing or
-            loading this same file; objects are never removed while a head
-            names them. Otherwise the next save looks for them, as for a
-            head this process only parsed. *)
-         let objects =
-           match read_use with
-           | Read_only | Read_for_save _ -> Objects_seen
-           | Read_tail_for_save _ ->
-             (match cached_summary ~canonical_path:path with
+      let kept ~keeper_name proof =
+        keep_read_proof ~canonical_path:path ~identity_before ~keeper_name proof
+      in
+      (match read_use with
+       | Read_only ->
+         (match decode_head_read_only_off_scheduler ~session_dir bytes with
+          | Error e -> Error (classify_objects_error e)
+          | Ok (head, ckpt) ->
+            published ~objects:Objects_seen head;
+            Ok ckpt)
+       | Read_for_save keeper_name ->
+         (match decode_head_proven_off_scheduler ~session_dir bytes with
+          | Error e -> Error (classify_objects_error e)
+          | Ok (head, ckpt, proof) ->
+            published ~objects:Objects_seen head;
+            let (_ : Objects.proof) = kept ~keeper_name proof in
+            Ok ckpt)
+       | Read_tail_for_save { keeper_name; from } ->
+         (match decode_head_tail_off_scheduler ~session_dir ~from bytes with
+          | Error e -> Error (classify_objects_error e)
+          | Ok (head, ckpt, proof) ->
+            (* A tail read leaves the bundles before its base unread, in the
+               head's turns and in its segments alike. The head's objects are
+               seen only when this process saw them already, writing or
+               loading this same file; objects are never removed while a head
+               names them. Otherwise the next save looks for them, as for a
+               head this process only parsed. *)
+            let objects =
+              match cached_summary ~canonical_path:path with
               | Some summary -> summary.summary_objects
-              | None -> Objects_unchecked)
-         in
-         publish_summary_after_parse ~canonical_path:path ~identity_before ~objects head;
-         Option.iter
-           (fun (keeper_name, proof) ->
-              keep_read_proof ~canonical_path:path ~identity_before ~keeper_name proof)
-           proven;
-         let base =
-           match proven with
-           | Some ((_ : string), proof) -> Objects.proof_base proof
-           | None -> { Objects.base_messages = 0; base_chain = Objects.chain_start }
-         in
-         Ok { checkpoint = ckpt; base })
+              | None -> Objects_unchecked
+            in
+            published ~objects head;
+            let proof = kept ~keeper_name proof in
+            Ok { checkpoint = ckpt; base = Objects.proof_base proof; proof }))
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | Unix.Unix_error (errno, _, _) as exn ->
@@ -130,11 +137,9 @@ let turn_history_of_load = function
 
 let load_agent_core ~session_dir ~session_id =
   load_agent_core_as ~read_use:Read_only ~session_dir ~session_id
-  |> Result.map (fun (read : tail) -> read.checkpoint)
 
 let load_agent_core_for_save ~keeper_name ~session_dir ~session_id =
   load_agent_core_as ~read_use:(Read_for_save keeper_name) ~session_dir ~session_id
-  |> Result.map (fun (read : tail) -> read.checkpoint)
 
 let load_agent_core_tail_for_save ~keeper_name ~session_dir ~session_id ~from =
   load_agent_core_as ~read_use:(Read_tail_for_save { keeper_name; from }) ~session_dir ~session_id

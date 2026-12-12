@@ -25,12 +25,23 @@ type persist_error =
       ; content : string
       }
   | Persist_objects_failed of Keeper_checkpoint_object_store.write_error
+  | Persist_canonical_unavailable of Keeper_checkpoint_store_ref_errors.checkpoint_ref_load_error
+      (** A tail's head: the canonical it is planned after is absent or
+          cannot be read. *)
+  | Persist_not_after_base of Agent_core.Checkpoint_objects.after_base_refusal
+      (** A tail's head: the canonical no longer holds the tail's base, or
+          the objects before it are gone. *)
 
 val persist_error_to_string : persist_error -> string
 
 val persist_exact_snapshot :
   session_dir:string ->
   exact_checkpoint_snapshot ->
+  (string, persist_error) result
+
+val persist_exact_tail_snapshot :
+  session_dir:string ->
+  exact_tail_snapshot ->
   (string, persist_error) result
 
 (* A copy of the canonical head and every object it names, laid out as the

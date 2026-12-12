@@ -183,10 +183,14 @@ val save_agent_core_for_keeper :
     {!load_agent_core_tail_for_save} gives a tail its base, so the base is
     where the stored head ended a closed turn; {!tail_with_checkpoint}
     keeps that base under a turn's new checkpoint. Its checkpoint alone is not the
-    history: a whole save of it drops the messages before the base. *)
+    history: a whole save of it drops the messages before the base. [proof]
+    is the read's own: it holds the tail's messages as read, so a checkpoint
+    that begins with them is named as the whole stored history
+    ({!exact_snapshot_of_tail}) whatever proof the store keeps by then. *)
 type tail = private
   { checkpoint : Agent_core.Checkpoint.t
   ; base : Agent_core.Checkpoint_objects.tail_base
+  ; proof : Agent_core.Checkpoint_objects.proof
   }
 
 (** [tail] with [checkpoint] in place of its checkpoint, at the same base. *)
@@ -591,6 +595,36 @@ val exact_snapshot_of_value :
   expected_session_id:Keeper_id.Trace_id.t -> Agent_core.Checkpoint.t ->
   (exact_checkpoint_snapshot, checkpoint_ref_load_error) result
 
+(** A turn's tail and the reference of the whole stored history it
+    continues: the stored head's messages before the tail's base, then the
+    tail's checkpoint's. It is kept through {!retain_exact_tail_snapshot} or
+    {!persist_exact_tail_snapshot}, which write that whole history's head. *)
+type exact_tail_snapshot
+
+(** The tail: its checkpoint holds only the messages from its base on. *)
+val exact_tail_snapshot_tail : exact_tail_snapshot -> tail
+
+val exact_tail_snapshot_reference : exact_tail_snapshot -> Keeper_checkpoint_ref.t
+
+type tail_reference_error =
+  | Tail_not_proven
+      (** The checkpoint does not begin with the messages the tail's read
+          proved, so it is not a tail of that history. *)
+  | Tail_reference_failed of checkpoint_ref_load_error
+
+val tail_reference_error_to_string : tail_reference_error -> string
+
+(** The tail's snapshot. Its reference is digested from the tail's own read
+    proof ({!Agent_core.Checkpoint_objects.content_digest_onto}), never from
+    the proofs the store keeps, which by then can be gone or another read's:
+    without the read's proof a tail would be digested as a history of the
+    tail alone. Only the messages after the proven ones are encoded, or the
+    tail's when this build has not confirmed the proof; nothing is read. *)
+val exact_snapshot_of_tail :
+  expected_session_id:Keeper_id.Trace_id.t ->
+  tail ->
+  (exact_tail_snapshot, tail_reference_error) result
+
 (** Load head bytes {!persist_exact_snapshot} returned, with the objects they
     name read from [session_dir]. The reference is the head's content
     digest. *)
@@ -702,6 +736,9 @@ type checkpoint_cas_error =
        }
        (** The snapshot's value does not encode to the content its reference
            names. *)
+   | Candidate_not_after_base of Agent_core.Checkpoint_objects.after_base_refusal
+       (** A tail's retained head: the canonical no longer holds the
+           tail's base, or the objects before it are gone. *)
    | Objects_not_installed of Keeper_checkpoint_object_store.write_error
        (** A message object or bundle the head would name was not written, so
            the head was not either. *)
@@ -824,6 +861,13 @@ val close_open_turn_if_source :
 val retain_exact_snapshot :
   session_dir:string -> exact_checkpoint_snapshot -> checkpoint_installation
 
+(** {!retain_exact_snapshot} for a tail: the retained head is planned after
+    the tail's base in the canonical as the session holds it, so it names
+    the whole history, and its content must be the tail's reference.
+    [Candidate_not_after_base] when the canonical no longer holds the base. *)
+val retain_exact_tail_snapshot :
+  session_dir:string -> exact_tail_snapshot -> checkpoint_installation
+
 type persist_error =
   | Persist_session_unavailable of string
   | Persist_unencodable of Agent_core.Error.t
@@ -832,6 +876,12 @@ type persist_error =
       ; content : string
       }
   | Persist_objects_failed of Keeper_checkpoint_object_store.write_error
+  | Persist_canonical_unavailable of checkpoint_ref_load_error
+      (** A tail's head: the canonical it is planned after is absent or
+          cannot be read. *)
+  | Persist_not_after_base of Agent_core.Checkpoint_objects.after_base_refusal
+      (** A tail's head: the canonical no longer holds the tail's base, or
+          the objects before it are gone. *)
 
 val persist_error_to_string : persist_error -> string
 
@@ -842,6 +892,14 @@ val persist_error_to_string : persist_error -> string
 val persist_exact_snapshot :
   session_dir:string ->
   exact_checkpoint_snapshot ->
+  (string, persist_error) result
+
+(** {!persist_exact_snapshot} for a tail: the head is planned after the
+    tail's base in the canonical as the session holds it, so it names the
+    whole history, and its content must be the tail's reference. *)
+val persist_exact_tail_snapshot :
+  session_dir:string ->
+  exact_tail_snapshot ->
   (string, persist_error) result
 
 (** What {!back_up_canonical} wrote: the copied head's path and the bytes of

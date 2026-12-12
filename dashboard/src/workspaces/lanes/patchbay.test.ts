@@ -3524,6 +3524,137 @@ describe('PatchbayRack DOM integration', () => {
     expect(leavePage()).toBe(true)
   })
 
+  it.each(['blank-rack', 'triage'])('keeps unapplied metadata on %s when opening a delivery', async (id) => {
+    const snapshot = pendingGroup()
+    const { send } = await mountListening(snapshot, { current: snapshot })
+    if (id === 'triage') await choosePatch(id)
+    await act(async () => { fireEvent.click(q('patchbay-rename-btn')!) })
+    const name = () => q('patchbay-rename-name') as HTMLInputElement
+    const description = () => q('patchbay-rename-description') as HTMLInputElement
+    await act(async () => {
+      fireEvent.input(name(), { target: { value: 'edited title' } })
+      fireEvent.input(description(), { target: { value: 'unsaved context' } })
+    })
+    await send(patchbayChanged())
+    await inspectFirst()
+    expect(patchSelect().value).toBe(id)
+    expect(name().value).toBe('edited title')
+    expect(description().value).toBe('unsaved context')
+    expect(document.activeElement).toBe(name())
+    expect(q('patchbay-cable-strip')).toBeNull()
+    await act(async () => { fireEvent.submit(q('patchbay-rename-form')!) })
+    await inspectFirst()
+    if (id === 'triage') expect(q('patchbay-cable-strip')).not.toBeNull()
+    else expect(q('patchbay-unsaved-ask')).not.toBeNull()
+    expect(leavePage()).toBe(true)
+  })
+
+  it('keeps a typed new patch ID until its form is submitted or cancelled', async () => {
+    await mountRack(pendingGroup())
+    await act(async () => { fireEvent.click(q('patchbay-new-patch-btn')!) })
+    await act(async () => {
+      fireEvent.input(q('patchbay-new-patch-input')!, { target: { value: 'release-flow' } })
+    })
+    await inspectFirst()
+    const field = q('patchbay-new-patch-input') as HTMLInputElement
+    expect(field.value).toBe('release-flow')
+    expect(document.activeElement).toBe(field)
+    await act(async () => { fireEvent.submit(field.closest('form')!) })
+    expect(patchSelect().value).toBe('release-flow')
+    await inspectFirst()
+    expect(q('patchbay-unsaved-ask')).not.toBeNull()
+  })
+
+  it('does not replace typed group fields with a receipt', async () => {
+    await mountRack(pendingGroup())
+    await act(async () => { fireEvent.click(q('pb-add-menu-btn')!) })
+    await act(async () => { fireEvent.click(q('pb-add-group')!) })
+    const controls = () => within(q('pb-group-form')!).getAllByRole('textbox') as HTMLInputElement[]
+    await act(async () => { fireEvent.input(controls()[1]!, { target: { value: 'release team' } }) })
+    await inspectFirst()
+    expect(controls()[1]!.value).toBe('release team')
+    expect(document.activeElement).toBe(controls()[0])
+    expect(patchSelect().value).toBe('blank-rack')
+  })
+
+  it('restores the edited delivery cable from a preset without asking to discard that same patch', async () => {
+    await mountRack({ ...pendingGroup(), templates: [...shippedPresetTemplates] })
+    await inspectFirst()
+    await startEditing(container)
+    await act(async () => { fireEvent.click(q('pb-wake-AT_TICK')!) })
+    await previewPreset()
+    await inspectFirst()
+    expect(q('pb-preset-exit')).toBeNull()
+    expect(q('patchbay-unsaved-ask')).toBeNull()
+    expect(patchSelect().value).toBe('triage')
+    expect(q('pb-wake-AT_TICK')?.getAttribute('aria-pressed')).toBe('true')
+    expect(q('patchbay-cable-strip')?.textContent).toContain('Check access')
+    expect(leavePage()).toBe(true)
+  })
+
+  it.each(['edit', 'cancel', 'continue'] as const)(
+    'honours %s while the save before delivery inspection is in flight',
+    async (choice) => {
+      let release!: () => void
+      const held = new Promise<void>((resolve) => { release = resolve })
+      const writes: Array<{ id: string; toml: string }> = []
+      const base = makeMockTransport(writes)
+      const transport: PatchbayTransport = {
+        ...base,
+        savePatch: async (id, toml, createOnly) => {
+          await held
+          return base.savePatch(id, toml, createOnly)
+        },
+      }
+      await mountRack(pendingGroup(), { transport })
+      await connectByDrag()
+      await inspectFirst()
+      await act(async () => { fireEvent.click(q('patchbay-unsaved-save')!) })
+      if (choice === 'edit') await act(async () => { fireEvent.click(q('pb-wake-AT_TICK')!) })
+      if (choice === 'cancel') await act(async () => { fireEvent.click(q('patchbay-unsaved-cancel')!) })
+      await act(async () => { release() })
+      await waitFor(() => expect(writes).toHaveLength(1))
+      expect(writes[0]!.toml).toContain('wake = "now"')
+      expect(q('patchbay-unsaved-ask')).toBeNull()
+      expect(patchSelect().value).toBe(choice === 'continue' ? 'triage' : 'blank-rack')
+      expect(leavePage()).toBe(choice === 'edit')
+      if (choice === 'edit') {
+        expect(q('pb-wake-AT_TICK')?.getAttribute('aria-pressed')).toBe('true')
+        await act(async () => { fireEvent.click(saveButton()) })
+        await waitFor(() => expect(writes).toHaveLength(2))
+        expect(writes[1]!.toml).toContain('wake = "at_tick"')
+      }
+    },
+  )
+
+  it('saves a newer edit to the just-created patch without creating it twice', async () => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const requests: Array<{ id: string; toml: string; createOnly: boolean }> = []
+    const transport: PatchbayTransport = {
+      ...makeMockTransport([]),
+      savePatch: async (id, toml, createOnly) => {
+        requests.push({ id, toml, createOnly })
+        await held
+        return ok({ kind: 'saved', patch: { ...storedWithCable().patches[0]!, id, toml } })
+      },
+    }
+    await mountRack(pendingGroup(), { transport })
+    await makeNewPatch()
+    await connectByDrag()
+    await inspectFirst()
+    await act(async () => { fireEvent.click(q('patchbay-unsaved-save')!) })
+    await act(async () => { fireEvent.click(q('pb-wake-AT_TICK')!) })
+    await act(async () => { release() })
+    expect(patchSelect().value).toBe(requests[0]!.id)
+    expect(saveButton().disabled).toBe(false)
+    await act(async () => { fireEvent.click(saveButton()) })
+    expect(requests.map(({ id, createOnly }) => [id, createOnly])).toEqual([
+      ['patch-1', true], ['patch-1', false],
+    ])
+    expect(requests[1]!.toml).toContain('wake = "at_tick"')
+  })
+
   it('does not attach an old receipt to a reused cable ID, a missing patch or an unknown jack pair', async () => {
     const input = pendingGroup()
     const row = input.pendingDeliveries![0]!

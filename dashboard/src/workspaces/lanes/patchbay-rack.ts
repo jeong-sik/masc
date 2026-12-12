@@ -754,8 +754,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
       ?? props.initialSnapshot?.patches[0]
     return first ? clonePatch(first) : null
   })
-  const currentDraftIdRef = useRef<string | null>(draft?.id ?? null)
-  currentDraftIdRef.current = draft?.id ?? null
   const [isNewPatch, setIsNewPatch] = useState(restored?.isNew ?? false)
   const [dirty, setDirty] = useState(restored !== undefined)
   const [saving, setSaving] = useState(false)
@@ -766,12 +764,17 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const blockedToastRef = useRef<number | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [pendingMove, setPendingMove] = useState<PendingMove | null>(null)
+  // A save acknowledges one immutable draft and, optionally, one navigation.
+  // The user can keep editing or cancel that navigation while the request runs.
+  const latestEditor = useRef({ draft, pendingMove })
+  latestEditor.current = { draft, pendingMove }
   const [openPopover, setOpenPopover] = useState<OpenPopover>(null)
   const [aiGenerating, setAiGenerating] = useState(false)
   const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
   const [aiStatusNote, setAiStatusNote] = useState<string | null>(null)
 
-  const [creatingPatch, setCreatingPatch] = useState(false)
+  const [suggestedSlug, setSuggestedSlug] = useState<string | null>(null)
+  const creatingPatch = suggestedSlug !== null
   // The name and description being typed in the rename strip; null when it is closed.
   const [renaming, setRenaming] = useState<{ readonly name: string; readonly description: string } | null>(null)
   const [newPatchSlug, setNewPatchSlug] = useState('')
@@ -791,6 +794,21 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [newGroupId, setNewGroupId] = useState('')
   const [newGroupName, setNewGroupName] = useState('')
   const [newGroupGoals, setNewGroupGoals] = useState('')
+
+  // These fields have not yet reached the patch or its dirty flag. Only the
+  // form's own submit or cancel should decide what happens to typed input.
+  const formInput = useRef<HTMLInputElement>(null)
+  const hasFormInput = (renaming !== null && (renaming.name !== draft?.name || renaming.description !== draft?.description))
+    || (creatingPatch && newPatchSlug !== suggestedSlug)
+    || (creatingGroup && !!(newGroupId || newGroupName || newGroupGoals))
+  const keepFormBeforeMove = () => {
+    if (!hasFormInput) return false
+    setOpenPopover(null)
+    formInput.current?.focus()
+    const action = creatingPatch ? '만들기' : creatingGroup ? '그룹 저장' : '적용'
+    pushShellToast(`입력한 내용이 있습니다. 먼저 「${action}」 또는 「취소」를 선택해 주세요.`, 'info')
+    return true
+  }
 
   const [selectedInsertId, setSelectedInsertId] = useState<string | null>(null)
 
@@ -876,7 +894,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setArmedOutJack(null)
     setHoveredInJack(null)
     setPointer(null)
-    setCreatingPatch(false)
+    setSuggestedSlug(null)
     setCreatingGroup(false)
     setPendingMove(null)
     setRenaming(null)
@@ -1113,7 +1131,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       } else if (renaming !== null) {
         setRenaming(null)
       } else if (creatingPatch) {
-        setCreatingPatch(false)
+        setSuggestedSlug(null)
       } else if (creatingGroup) {
         setCreatingGroup(false)
       } else if (activePresetId !== null) {
@@ -1168,8 +1186,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // Edits that a step to another patch would drop. A preset preview and a
   // walkthrough are sandboxes: the patch they set aside comes back on the way out.
   const editsOnRack = dirty && draft !== null && activePreset === null && !inWalkthrough
-  editsOnRackRef.current = editsOnRack
-  draftHeldRef.current = editsOnRack || isNewPatch || activePreset !== null || inWalkthrough
+  editsOnRackRef.current = editsOnRack || hasFormInput
+  draftHeldRef.current = editsOnRack || hasFormInput || isNewPatch || activePreset !== null || inWalkthrough
   const liveGroups = snapshot?.groups ?? []
   const presetPreview = useMemo(
     () => (activePreset !== null ? buildPresetPreviewGroups(activePreset, liveGroups) : null),
@@ -1680,6 +1698,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }, [])
 
   const handleStartWalkthrough = (track: WalkthroughTrack) => {
+    if (keepFormBeforeMove()) return
     setOpenPopover(null)
     if (activeWalkthroughId === track.id) {
       exitWalkthrough()
@@ -1794,12 +1813,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
   /** The menu item is off for a reader who cannot write. Edits are asked
    *  about first, as before any other new patch. */
   const handleOpenTemplate = (template: PatchbayTemplate) => {
+    if (keepFormBeforeMove()) return
     setOpenPopover(null)
     if (askBeforeReplacing({ kind: 'template', template })) return
     openTemplate(template, [])
   }
 
   const handleTogglePreset = (preset: PatchbayPreset) => {
+    if (keepFormBeforeMove()) return
     setOpenPopover(null)
     if (activePresetId === preset.id) {
       exitPresetPreview()
@@ -2050,6 +2071,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   /** Asks first when opening another patch would drop edits on this one. */
   const handleSelectPatch = (patchId: string) => {
+    if (keepFormBeforeMove()) return
     const setAside = savedBeforePresetRef.current ?? savedBeforeWalkthroughRef.current
     if (setAside !== null && setAside.dirty && setAside.draft !== null) {
       // Leaving the preview or the walkthrough puts the edited patch back on
@@ -2086,7 +2108,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     clearBar2Modes()
   }
 
-  const inspectDelivery = (move: Extract<PendingMove, { kind: 'delivery' }>, keepDraft: boolean) => {
+  const inspectDelivery = (move: Extract<PendingMove, { kind: 'delivery' }>, held: PatchbayPatch | null) => {
     const current = latestDeliveryView.current
     const row = current.deliveries?.find((r) => isSelectedDelivery(r, move.selection))
     const saved = current.patches.find((p) => p.id === row?.patchId)
@@ -2094,8 +2116,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
       setOpError('전달 대기 목록이나 저장된 배선이 바뀌었습니다. 목록에서 다시 확인해 주세요.')
       return
     }
-    if (keepDraft) {
-      if (!draft?.cables.some((c) => sameDeliveryCable(row, draft.id, c))) {
+    if (held !== null) {
+      if (!held.cables.some((c) => sameDeliveryCable(row, held.id, c))) {
         setOpError('편집 중인 배선이 달라졌습니다. 변경을 저장하거나 되돌린 후 다시 열어 주세요.')
         return
       }
@@ -2115,11 +2137,21 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   const handleInspectDelivery = (row: PatchbayPendingDelivery) => {
+    if (keepFormBeforeMove()) return
     const { deliveryId, eventId, patchId, cableId, fromJack, toJack } = row
     const move = { kind: 'delivery', selection: { deliveryId, eventId, patchId, cableId, fromJack, toJack } } as const
-    const keepDraft = savedPatchId === row.patchId
-    if (!keepDraft && askBeforeReplacing(move)) return
-    inspectDelivery(move, keepDraft)
+    // Return to the edited patch a sandbox put aside before deciding whether
+    // this is a move to another patch. React has not redrawn the rack yet.
+    const prior = savedBeforePresetRef.current ?? savedBeforeWalkthroughRef.current
+    if (prior?.dirty && !prior.isNew && prior.draft?.id === row.patchId) {
+      if (activePresetId !== null) exitPresetPreview()
+      if (activeWalkthroughId !== null) exitWalkthrough()
+      inspectDelivery(move, prior.draft)
+      return
+    }
+    const held = savedPatchId === row.patchId ? draft : null
+    if (held === null && askBeforeReplacing(move)) return
+    inspectDelivery(move, held)
   }
 
   /** Opens `patch` as a patch no one has saved yet. */
@@ -2152,7 +2184,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }
     const patch = createEmptyPatch(slug, slug)
     if (askBeforeReplacing({ kind: 'new', patch })) {
-      setCreatingPatch(false)
+      setSuggestedSlug(null)
       return
     }
     startNewPatch(patch)
@@ -2166,7 +2198,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setPendingMove(null)
     switch (move.kind) {
       case 'delivery':
-        inspectDelivery(move, false)
+        inspectDelivery(move, null)
         return
       case 'open':
         openStoredPatch(move.patchId)
@@ -2194,8 +2226,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   const handleSaveThenMove = async (move: PendingMove) => {
-    const saving = draft?.id
-    if (await handleSavePatch()) performMove(move, saving === undefined ? [] : [saving])
+    if (draft !== null && await handleSavePatch(move)) performMove(move, [draft.id])
   }
 
   // Hiding a module takes away what the reader had open in it: a member's card under a hidden group, and the
@@ -2234,11 +2265,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
     pushShellToast(notice, 'error')
   }
 
-  /** Resolves to true when the patch on the rack was written. A preset
-   *  preview does not get here: its save button is off, and 「이 프리셋 적용」
-   *  writes it together with the groups it needs. */
-  const handleSavePatch = async (): Promise<boolean> => {
-    if (draft === null || isReadOnly || inWalkthrough || saving) return false
+  /** A successful write permits leaving only if the same draft and the
+   *  reader's original choice to move are both still current. */
+  const handleSavePatch = async (move?: PendingMove): Promise<boolean> => {
+    if (draft === null || isReadOnly || inWalkthrough || saving || keepFormBeforeMove()) return false
     if (hooksBlockSave) {
       setNotice({ kind: 'hooks_block_save' })
       return false
@@ -2278,6 +2308,17 @@ export function PatchbayRack(props: PatchbayRackProps) {
             patches: nextPatches,
           }
         })
+        const editor = latestEditor.current
+        if (editor.draft !== draft) {
+          // The server owns the submitted version. Keep newer local edits,
+          // including when this was the first save of a newly created patch.
+          if (editor.draft?.id === saved.id) {
+            setIsNewPatch(false)
+            pushShellToast('저장 요청 뒤에 바꾼 내용은 초안에 남아 있습니다.', 'info')
+          }
+          if (editor.pendingMove === move) setPendingMove(null)
+          return false
+        }
         setDraft(clonePatch(saved))
         setSelectedPatchId(saved.id)
         setIsNewPatch(false)
@@ -2290,7 +2331,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             : `저장됨: ${saved.name || saved.id} · 꺼져 있습니다. 「켜기」를 누르고 저장하면 동작합니다.`,
           'success',
         )
-        return true
+        return move === undefined || editor.pendingMove === move
       }
       case 'validation_failure':
       case 'authority_denied':
@@ -2573,12 +2614,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
       blockedToastRef.current = pushShellToast(editBlockedReason, 'info')
       return false
     }
+    if (keepFormBeforeMove()) return false
     setOpenPopover(null)
     setConfirmDelete(false)
     setSelectedCableId(null)
     setSelectedInsertId(null)
     setPinnedFlowId(null)
-    setCreatingPatch(false)
+    setSuggestedSlug(null)
     setCreatingGroup(false)
     setArmedOutJack(jack)
     setHoveredInJack(null)
@@ -4143,6 +4185,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           <input
             type="text"
             className="pb-quiet-input"
+            ref=${formInput}
             data-testid="patchbay-rename-name"
             aria-label="패치 이름"
             value=${renaming.name}
@@ -4170,6 +4213,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           <input
             type="text"
             className="pb-quiet-input mono"
+            ref=${formInput}
             data-testid="patchbay-new-patch-input"
             aria-label="패치 ID"
             value=${newPatchSlug}
@@ -4177,7 +4221,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewPatchSlug(e.currentTarget.value)}
           />
           <button type="submit" className="pb-btn pb-btn--primary">만들기</button>
-          <button type="button" className="pb-btn" onClick=${() => setCreatingPatch(false)}>취소</button>
+          <button type="button" className="pb-btn" onClick=${() => setSuggestedSlug(null)}>취소</button>
         </form>
       `
     }
@@ -4189,6 +4233,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           <input
             type="text"
             className="pb-quiet-input mono"
+            ref=${formInput}
             aria-label="그룹 ID"
             placeholder="reviewers"
             value=${newGroupId}
@@ -4646,7 +4691,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     })
     if (!mountedRef.current) return
     setAiGenerating(false)
-    if (currentDraftIdRef.current !== targetPatchId) return
+    if (latestEditor.current.draft?.id !== targetPatchId) return
     if (!res.ok) {
       const msg = res.error.message.trim() || '일시적 통신 오류로 생성하지 못했습니다. 다시 시도하세요.'
       setAiStatusNote(msg)
@@ -4686,9 +4731,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
       disabled=${saving}
       onClick=${() => {
         setOpenPopover(null)
+        if (keepFormBeforeMove()) return
         clearBar2Modes()
-        setCreatingPatch(true)
-        setNewPatchSlug(nextUniqueSlug('patch', takenPatchIds))
+        const suggested = nextUniqueSlug('patch', takenPatchIds)
+        setSuggestedSlug(suggested)
+        setNewPatchSlug(suggested)
       }}
     >
       + 새 패치
@@ -4895,6 +4942,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 disabled=${isReadOnly || saving || activePreset !== null || inWalkthrough}
                 title="패치 이름과 설명을 바꿉니다"
                 onClick=${() => {
+                  if (keepFormBeforeMove()) return
                   clearBar2Modes()
                   setRenaming({ name: draft.name, description: draft.description })
                 }}
@@ -5122,6 +5170,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                         data-testid="pb-add-group"
                         onClick=${() => {
                           setOpenPopover(null)
+                          if (keepFormBeforeMove()) return
                           clearBar2Modes()
                           setCreatingGroup(true)
                         }}
@@ -5383,7 +5432,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             data-testid="patchbay-unsaved-cancel"
             onClick=${() => setPendingMove(null)}
           >
-            취소
+            ${saving ? '이동 취소' : '취소'}
           </button>
           </div>
         </div>

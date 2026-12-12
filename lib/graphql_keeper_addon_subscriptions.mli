@@ -21,7 +21,8 @@ val read :
     there and does not read as subscriptions: a screen that drew no rows would
     show every Keeper as subscribed to nothing. The error does not say why:
     the reason can name a path on the server, and this answers every reader
-    of workspace state. The inspection says the reason to an operator. *)
+    of workspace state. The reason is written to the server log, and the
+    inspection says it to an operator. *)
 
 val make_field :
   read:('ctx -> (Lane_addon_subscription.subscription list, string) result) ->

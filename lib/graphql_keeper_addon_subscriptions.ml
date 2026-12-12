@@ -4,9 +4,14 @@ module Subscription = Lane_addon_subscription
 
 let unreadable = "Add-on subscriptions cannot be read"
 
+(* The reason can name server paths, so the caller gets [unreadable] and the
+   reason goes to the server log, where an operator can find why the file
+   does not read. *)
 let read ~config ~reads_keeper =
   match Subscription.configured ~config with
-  | Error (_ : string) -> Error unreadable
+  | Error reason ->
+    Log.Misc.warn "graphql keeperAddonSubscriptions: %s" reason;
+    Error unreadable
   | Ok rows ->
     Ok
       (List.filter

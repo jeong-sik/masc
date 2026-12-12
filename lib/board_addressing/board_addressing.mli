@@ -67,8 +67,14 @@ val workspace_address : string -> workspace_address
     order, narrow the set of additional context recipients. [@@all] wins over
     direct names and stays distinct from an unaddressed message so a host
     that owns its audience can reject all explicit addresses before admission.
-    A bare diff marker [@@] is prose. A direct address with no routable name
-    or an unsupported selector cannot become an announcement. *)
+    A bare diff marker [@@] is prose. Keep single-token aliases such as
+    [@리뷰어] intact, while [@alpha에게] still addresses [alpha].
+    An explicit address with no usable name or an unsupported selector
+    is rejected before publication. *)
+
+val is_workspace_target : string -> bool
+(** A routable ASCII target or a single UTF-8 alias starting with a non-ASCII
+    character. An alias is a lookup key, never a Keeper filename. *)
 
 val routing_target : string -> string option
 (** The one name a single-recipient consumer routes on, found in the same

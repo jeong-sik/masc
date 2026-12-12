@@ -6,7 +6,9 @@ Publish to the workspace (use masc_keeper_msg for a direct Keeper request).
 Check masc_status first. The workspace log and stream remain shared.
 An unaddressed announcement or @@all enters the fleet context. With @name
 only the named Keepers get context. Only the first address can trigger a wake
-and has a delivery receipt. A failed mention never becomes a fleet announcement."""
+and has a delivery receipt. Use single-word aliases such as @리뷰어.
+An unknown name stays in the shared log. An unsupported @@selector or
+no usable name after @ prevents publication. Quote literal addresses in backticks."""
 
 [[params]]
 name = "agent_name"
@@ -35,7 +37,7 @@ Optional typed cache signal: task ID observed as active in the subject agent \
 cache. Must be supplied together with task_cache_subject_agent."""
 
 [agent_core_projection]
-description = "Publish a workspace-visible announcement. Use @name to limit Keeper context or @@all for the fleet."
+description = "Publish a workspace-visible announcement. Use @name or a single-word alias like @리뷰어 to limit Keeper context. Only @@all is a valid fleet selector."
 
 [[agent_core_projection.params]]
 name = "content"

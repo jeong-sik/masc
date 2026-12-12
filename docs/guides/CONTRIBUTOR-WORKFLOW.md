@@ -304,8 +304,12 @@ Reserve Broadcast for workspace-visible announcements. Addresses narrow
 Keeper context only. The log and stream remain shared. With `@alpha @beta`,
 only the first address owns the wake and `mention_delivery` receipt. Other
 registered addressees see a pending mention on their next observation. With
-no address or with `@@all`, the announcement enters fleet context. Use ASCII letters, digits, `_`
-and `-` in broadcast names. Put literal `@text` in backticks. Record `request_id`, `seq`, `mention`, `mention_delivery`
+no address or with `@@all`, the announcement enters fleet context. Separate names
+with spaces. Use ASCII letters, digits, `_` and `-` or a configured single-word
+alias such as `@리뷰어`. An unmatched name stays in the workspace log without
+falling back to the fleet. An unsupported selector like `@@리뷰어` or a lone
+malformed address like `@alpha/path` prevents publication. Put literal `@text`
+in backticks. Record `request_id`, `seq`, `mention`, `mention_delivery`
 and `fanout_state`. Only `accepted` or `already_accepted` counts for the exact
 target. Keep passive, pending, deferred and rejected outcomes distinct.
 `fanout_state=finished` alone proves no individual acceptance.

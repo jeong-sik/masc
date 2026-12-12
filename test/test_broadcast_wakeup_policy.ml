@@ -110,7 +110,7 @@ let configure_mention_targets config name mention_targets =
   let path = keeper_toml_path config name in
   let rendered_targets =
     mention_targets
-    |> List.map (Printf.sprintf "%S")
+    |> List.map (fun target -> Yojson.Safe.to_string (`String target))
     |> String.concat ", "
   in
   write_file
@@ -790,6 +790,31 @@ let test_multiple_addresses_keep_only_named_context () =
     (List.length (Scope.fleet_messages_of_messages ~limit:1 ~targets:[ "qa" ] messages))
 ;;
 
+let test_korean_broadcast_aliases () =
+  with_workspace @@ fun config ->
+  configure_mention_targets config "alpha" [ "리뷰어" ];
+  configure_mention_targets config "beta" [ "개발자" ];
+  with_broadcast_handler config [ "alpha"; "beta"; "gamma" ] @@ fun () ->
+  let base_path = config.Workspace.base_path in
+  let receipt = broadcast config "@리뷰어 @개발자 확인 부탁해요" in
+  check (option string) "the primary alias survives publication" (Some "리뷰어") receipt.mention;
+  check bool "the primary Keeper accepted the request" true
+    (receipt.mention_delivery = Workspace_broadcast.Accepted);
+  let module Scope = Keeper_world_observation_message_scope in
+  let check_recipient keeper_name target queued =
+    let rows = Keeper_chat_store.load_all ~base_dir:base_path ~keeper_name in
+    check (list string) "the alias owner sees the pending mention" [ receipt.content ]
+      (Scope.pending_messages_of_messages ~targets:[ target ] rows
+       |> List.map (fun (m : Scope.pending_message) -> m.content));
+    check int "only the first address has a wake entry" queued
+      (List.length (queued_workspace_messages ~base_path ~keeper_name))
+  in
+  check_recipient "alpha" "리뷰어" 1;
+  check_recipient "beta" "개발자" 0;
+  check int "an unrelated Keeper gets no context" 0
+    (count_delivery_rows ~base_path ~keeper_name:"gamma" ~request_id:receipt.request_id)
+;;
+
 let test_deferred_addresses_survive_reconciliation () =
   with_workspace @@ fun config ->
   let listeners = [ "alpha"; "beta"; "gamma" ] in
@@ -822,6 +847,11 @@ let test_deferred_addresses_survive_reconciliation () =
 let test_bad_address_is_not_a_fleet_announcement () =
   with_workspace @@ fun config ->
   with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
+  let saved_requests () =
+    Workspace.get_all_messages_raw config ~since_seq:0
+    |> List.map (fun (m : Masc_domain.message) -> m.request_id)
+  in
+  let before = saved_requests () in
   List.iter (fun content ->
     check bool "malformed address rejected before deferred admission" true
       (Result.is_error (Workspace_broadcast.validate_deferred_fleet_content content));
@@ -830,8 +860,9 @@ let test_bad_address_is_not_a_fleet_announcement () =
     | Error (Workspace_broadcast.Broadcast_policy_rejected _) -> ()
     | Error error -> fail (Workspace.broadcast_error_to_string error)
     | Ok _ -> fail "an unusable address was published")
-    [ "@@code-reviewer"; "@alpha,@beta"; "@@all @@unknown"; "@리뷰어 확인 부탁해요"
-    ; "@@리뷰어 확인 부탁해요" ];
+    [ "@@code-reviewer"; "@alpha,@beta"; "@@all @@unknown"; "@alpha/path"
+    ; "@@리뷰어 확인 부탁해요"; "@@all리뷰어"; "@alpha @@all/" ];
+  check (list string) "a malformed address prevents publication" before (saved_requests ());
   check bool "an explicit fleet selector cannot override the host's audience" true
     (Result.is_error (Workspace_broadcast.validate_deferred_fleet_content "@@all @alpha"));
   check bool "quoted addresses do not change deferred admission" true
@@ -1200,10 +1231,14 @@ let test_unknown_mention_does_not_widen () =
   with_workspace @@ fun config ->
   let listeners = [ "alpha"; "beta" ] in
   with_broadcast_handler config listeners @@ fun () ->
-  let receipt = broadcast config "@missing please review" in
+  let receipt = broadcast config "@리뷰어 확인 부탁해요" in
   check bool "no Keeper answers to the name" true
     (receipt.mention_delivery
      = Workspace_broadcast.Rejected Workspace_broadcast.Target_not_configured);
+  check (list string) "a valid but unregistered alias remains in the workspace log"
+    [ receipt.request_id ]
+    (Workspace.get_all_messages_raw config ~since_seq:(receipt.seq - 1)
+     |> List.map (fun (m : Masc_domain.message) -> m.request_id));
   List.iter (fun keeper_name ->
     check int "rejection cannot create an ambient copy" 0
       (count_delivery_rows ~base_path:config.base_path ~keeper_name ~request_id:receipt.request_id))
@@ -1435,6 +1470,8 @@ let () =
             test_addressed_broadcast_and_retry
         ; test_case "multiple addresses narrow the context copies" `Quick
             test_multiple_addresses_keep_only_named_context
+        ; test_case "Korean aliases reach only the named Keepers" `Quick
+            test_korean_broadcast_aliases
         ; test_case "reconciliation preserves named context recipients" `Quick
             test_deferred_addresses_survive_reconciliation
         ; test_case "malformed addresses do not open a fleet announcement" `Quick

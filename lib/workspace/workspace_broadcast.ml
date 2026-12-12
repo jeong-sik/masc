@@ -1037,9 +1037,10 @@ let broadcast_addresses ~audience ~explicit_mention content =
        Ok (Some primary, Resolve_mentions context_mentions)
      | Invalid_address ->
        Error (Broadcast_policy_rejected
-         "Use space-separated @names with ASCII letters, digits, _ or -. Quote literal @text in backticks.")
+         "Nothing was published or delivered. Use a configured @name or single-word alias such as @리뷰어. Separate recipients with spaces. Put literal @text in backticks.")
      | Unsupported_selector ->
-       Error (Broadcast_policy_rejected "Use @name for Keeper context or @@all for the fleet"))
+       Error (Broadcast_policy_rejected
+         "Nothing was published or delivered. Use one @ for a Keeper name or alias. Only @@all addresses the fleet. Put literal selectors in backticks."))
 ;;
 
 let broadcast_internal ?trace_context ?request_id ?on_committed ?(fleet_delivery=Immediate_fleet) ?(msg_type = Msg_broadcast) ?task_cache_signal

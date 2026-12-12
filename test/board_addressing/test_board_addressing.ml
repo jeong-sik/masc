@@ -65,11 +65,28 @@ let test_workspace_address () =
     Unsupported_selector "@@리뷰어 확인 부탁해요";
   check_address "unsupported selector still rejects an explicit fleet request"
     Unsupported_selector "@@all @@리뷰어";
+  check_address "Unicode suffix does not become @@all"
+    Unsupported_selector "@@all리뷰어 확인 부탁해요";
+  check_address "trailing slash does not promote an invalid selector"
+    Unsupported_selector "@alpha @@all/";
+  check_address "an embedded selector in a path cannot broaden delivery"
+    (Addressed { primary = "alpha"; context_mentions = [] }) "@alpha /@@all";
   check_address "invalid candidate stays explicit" Invalid_address "@alpha,@beta";
-  check_address "unsupported name cannot become a fleet announcement"
-    Invalid_address "@리뷰어 확인 부탁해요";
+  check_address "unusable address cannot become an announcement"
+    Invalid_address "@alpha/path";
+  check_address "Korean aliases preserve order and punctuation boundaries"
+    (Addressed { primary = "리뷰어"; context_mentions = [ "개발자" ] })
+    "(@리뷰어), @개발자 확인 부탁해요 `@인용`";
+  check_address "an alias cannot contain a path"
+    Invalid_address "@리뷰어/파일";
+  check_address "a path component is not a Korean particle"
+    Invalid_address "@alpha/파일";
+  check_address "malformed UTF-8 is not an alias"
+    Invalid_address "@\xff";
   check_address "code and email are plain text"
-    Unaddressed "user@example.com ran `dune build @check`"
+    Unaddressed "user@example.com ran `dune build @check` and quoted `@리뷰어`";
+  check_address "non-ASCII words cannot hide the local part of an email"
+    Unaddressed "홍길동@example.com 담당자@리뷰어"
 
 let test_parse_targets () =
   check_parse "unaddressed" "none" "plain Board update";

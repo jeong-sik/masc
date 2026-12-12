@@ -9,22 +9,40 @@ let target_prefix = "@"
 let broadcast_selector_prefix = "@@"
 let broadcast_all_selector = "all"
 
-let trim_token_edges value =
+let is_non_ascii = function
+  | '\x80' .. '\xff' -> true
+  | _ -> false
+;;
+
+let trim_edges ~workspace value =
   let is_word = function
     | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '@' | '_' | '-' -> true
+    (* Trimming a path separator could turn [/@@all] into an announcement. *)
+    | '/' | '\\' -> workspace
     | _ -> false
   in
   let length = String.length value in
   let first = ref 0 in
   let last = ref (length - 1) in
-  while !first < length && not (is_word value.[!first]) do
+  (* A non-ASCII local part still makes this an email, not an address. *)
+  while !first < length && not (is_word value.[!first])
+        && not (workspace && is_non_ascii value.[!first]) do
     incr first
   done;
-  while !last >= !first && not (is_word value.[!last]) do
+  (* Keep the whole alias when it starts in another script. An ASCII handle
+     can still take a Korean particle. Never shorten a selector to [@@all]. *)
+  let keep_suffix =
+    workspace && !first + 1 < length && value.[!first] = '@'
+    && (value.[!first + 1] = '@' || is_non_ascii value.[!first + 1])
+  in
+  let keep_last c = is_word c || (keep_suffix && is_non_ascii c) in
+  while !last >= !first && not (keep_last value.[!last]) do
     decr last
   done;
   if !last < !first then "" else String.sub value !first (!last - !first + 1)
 ;;
+
+let trim_token_edges = trim_edges ~workspace:false
 
 (* Markdown code spans and fences are not address text. A comment that
    mentions `@internals/libs/datadogRum`, `@/lib/constants` or `@@` is
@@ -86,7 +104,7 @@ let blank_code_regions text =
   Bytes.to_string buffer
 ;;
 
-let tokenize ~skip_diff_markers text =
+let tokenize ~workspace text =
   let text = blank_code_regions text in
   text
   |> String.map (function
@@ -94,16 +112,15 @@ let tokenize ~skip_diff_markers text =
     | character -> character)
   |> String.split_on_char ' '
   |> List.filter_map (fun word ->
-    (* Only a literal [@@] can be a bare hunk marker. After trimming,
-       an unsupported selector such as [@@리뷰어] would look identical. *)
-    if skip_diff_markers && String.equal word broadcast_selector_prefix then None
+    (* Only a literal [@@] can be a bare hunk marker. *)
+    if workspace && String.equal word broadcast_selector_prefix then None
     else
-      match trim_token_edges word with
+      match trim_edges ~workspace word with
       | "" -> None
       | token -> Some token)
 ;;
 
-let tokens_of_text = tokenize ~skip_diff_markers:false
+let tokens_of_text = tokenize ~workspace:false
 
 type raw_address =
   | No_explicit_address
@@ -179,6 +196,14 @@ let is_routable_target name =
   && String.for_all (fun character -> is_name_character character || character = '-') name
 ;;
 
+let is_workspace_target name =
+  is_routable_target name
+  || (String.length name > 0
+      && is_non_ascii name.[0]
+      && String.is_valid_utf_8 name
+      && String.for_all (fun c -> is_non_ascii c || is_name_character c || c = '-') name)
+;;
+
 type workspace_address =
   | Unaddressed
   | Explicit_all
@@ -187,16 +212,15 @@ type workspace_address =
   | Unsupported_selector
 
 let workspace_address text =
-  let tokens = tokenize ~skip_diff_markers:true text in
+  let tokens = tokenize ~workspace:true text in
   match parse_tokens tokens with
   | Broadcast_all -> Explicit_all
   | Unsupported_broadcast _ -> Unsupported_selector
   | No_explicit_address ->
-    (* Edge trimming can leave only the marker for an unsupported name,
-       e.g. [@리뷰어]. It is unsafe to interpret that as an announcement. *)
+    (* An empty address must not widen delivery to the entire fleet. *)
     if List.mem target_prefix tokens then Invalid_address else Unaddressed
   | Raw_targets candidates ->
-    (match List.filter is_routable_target candidates with
+    (match List.filter is_workspace_target candidates with
      | [] -> Invalid_address
      | primary :: context_mentions -> Addressed { primary; context_mentions })
 ;;

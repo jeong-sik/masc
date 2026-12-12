@@ -181,14 +181,18 @@ let resolve_broadcast_mention_target ~config
   | None -> Ok None
   | Some id ->
     let name = Keeper_identity.Keeper_id.to_string id in
-    (match Keeper_meta_store.read_effective_meta config name with
-     | Error detail -> Error detail
-     | Ok (Some meta)
-       when String.equal meta.Keeper_meta_contract.name name
-            && Keeper_board_recipient_lookup.answers meta id ->
-       Ok (Some (name, meta))
-     | Ok (Some _ | None) ->
-       lookup_alias ~mention_target:name)
+    (* A configured alias such as [리뷰어] is not a metadata filename. *)
+    let alias () = lookup_alias ~mention_target:name in
+    (match Keeper_id.Keeper_name.of_string name with
+     | Error _ -> alias ()
+     | Ok keeper ->
+       match Keeper_meta_store.read_effective_meta config (Keeper_id.Keeper_name.to_string keeper) with
+       | Error detail -> Error detail
+       | Ok (Some meta)
+         when String.equal meta.Keeper_meta_contract.name name
+              && Keeper_board_recipient_lookup.answers meta id ->
+         Ok (Some (name, meta))
+       | Ok (Some _ | None) -> alias ())
 
 (* The artifact producer already selected a Keeper. A different Keeper can
    answer to that name as an alias, but cannot own the artifact receipt. *)
@@ -463,7 +467,7 @@ let context_recipients ~config ~request_id names =
       Keeper_meta_store.keeper_for_mention_target_in metas ~mention_target)
   in
   names
-  |> List.filter Board_addressing.is_routable_target
+  |> List.filter Board_addressing.is_workspace_target
   |> Keeper_lane_mentions.target_ids_of
   |> List.filter_map (fun id ->
     let name = Keeper_identity.Keeper_id.to_string id in

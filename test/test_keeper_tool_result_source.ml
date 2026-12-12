@@ -275,6 +275,12 @@ let test_image_authority () = with_record Direct (fun _config record ->
     (read_images owner = [image]);
   Alcotest.(check bool) "raw finish failure suppresses preview" true
     (read_images ~is_error:true owner = []);
+  let batch n = List.init n (fun i -> raster (Char.chr (Char.code '0' + i))) in
+  let limit = min Attachment_store.default_max_bytes Tool_blob_store.max_served_bytes in
+  let at_limit = [raster ~bytes:(limit - 1) 'a'; raster ~bytes:1 'b'] in
+  List.iter (fun images ->
+    Alcotest.(check bool) "a gallery exactly at its limit is accepted" true
+      (read_images (preview_row images) = images)) [batch 8; at_limit];
   let duplicate = match owner with
     | `Assoc fields -> `Assoc (("mcp_images", `List [raster 'b']) :: fields)
     | _ -> Alcotest.fail "expected host row" in
@@ -285,6 +291,8 @@ let test_image_authority () = with_record Direct (fun _config record ->
       replace "wire_outcome" (`String "error") owner;
       replace "wire_outcome" `Null owner;
       preview_row [image; image]; preview_row [image; `Null];
+      preview_row (batch 9);
+      preview_row [raster ~bytes:(limit - 1) 'a'; raster ~bytes:2 'b'];
       preview_row [raster ~bytes:0 'a']; preview_row [raster ~bytes:max_int 'a'];
       preview_row [raster ~preview:"inline" 'a']; preview_row [raster ~mime:"image/svg+xml" 'a'];
       preview_row [raster ~mime:Keeper_mcp_content.private_result_mime 'a'] ])

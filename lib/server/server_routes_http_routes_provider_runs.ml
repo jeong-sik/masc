@@ -52,8 +52,9 @@ let compute_keeper_costs_json ~config ~window =
       keeper_names
   in
   (* NDT-OK: request-time clock for a cost window; a dashboard read endpoint, not durable output. *)
-  Dashboard_http_keeper.keeper_cost_aggregates_json ~config
-    ~keepers ~window_minutes:window ~now_ts:(Unix.gettimeofday ())
+  Keeper_cost_view.to_json
+    (Dashboard_http_keeper.keeper_cost_aggregates ~config
+       ~keepers ~window_minutes:window ~now_ts:(Unix.gettimeofday ()))
 
 let serve_keeper_costs ~(config : Workspace.config) ~window req reqd =
   let compute () = compute_keeper_costs_json ~config ~window in

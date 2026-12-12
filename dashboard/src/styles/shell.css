@@ -4,6 +4,7 @@
 :root {
   --topbar-h: 50px;
   --ws-pad: var(--sp-4);
+  --card-pad: var(--sp-3);
   --btn-h: clamp(var(--ctrl-h-sm, 26px), calc(var(--ctrl-h-md, 32px) * var(--density-scale, 1)), var(--ctrl-h-lg, 40px));
 }
 
@@ -16,6 +17,7 @@
 @media (max-width: 767px) {
   :root {
     --ws-pad: var(--sp-2);
+    --card-pad: var(--sp-2);
   }
 }
 
@@ -1018,6 +1020,7 @@
 }
 
 /* Mobile operator touch-target SSOT (SPEC §3.9): 44px hit floor invariant across density */
+.ap-shell[data-mobile="true"] select:not([multiple]),
 .ap-shell[data-mobile="true"] :where(
   .btn-primary,
   .btn-ghost,
@@ -1670,7 +1673,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-  padding: var(--sp-4);
+  padding: var(--card-pad);
   border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
@@ -1742,8 +1745,8 @@
 }
 
 .ap-input {
-  height: 34px;
-  padding: 0 var(--sp-2);
+  min-height: var(--btn-h);
+  padding: var(--sp-1) var(--sp-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--line-2);
   background: var(--bg-0);
@@ -1755,7 +1758,7 @@
 .ap-input:focus-visible {
   outline: none;
   border-color: var(--input-border-focus);
-  background: var(--input-bg-focus);
+  background-color: var(--input-bg-focus);
   box-shadow: var(--focus-ring);
 }
 

@@ -154,8 +154,8 @@ export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
           </select>
           ${selected.meta?.description && html`<p className="ap-muted">${selected.meta.description}</p>`}
           <dl className="flex flex-wrap gap-4">
-            <div><dt>현재값</dt><dd className="mono break-all">${displayValue(selected.current)}</dd></div>
-            <div><dt>설정된 기본값</dt><dd className="mono break-all">${displayValue(selected.default)}</dd></div>
+            <div><dt>현재값</dt><dd className="mono">${displayValue(selected.current)}</dd></div>
+            <div><dt>설정된 기본값</dt><dd className="mono">${displayValue(selected.default)}</dd></div>
             ${selected.has_override && html`<div><dt>적용 중</dt><dd>실시간 변경값</dd></div>`}
           </dl>
         </div>

@@ -193,5 +193,4 @@
 .sbx-sub {
   font-size: var(--fs-11);
   color: var(--fg-3);
-  word-break: break-word;
 }

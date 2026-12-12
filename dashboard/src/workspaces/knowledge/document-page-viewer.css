@@ -190,7 +190,6 @@
 
 .dpv-banner-detail {
   color: var(--color-fg-secondary);
-  word-break: break-word;
 }
 
 .dpv-command-row {
@@ -393,7 +392,6 @@
   line-height: 1.6;
   color: var(--color-fg-primary);
   white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .dpv-empty-center {

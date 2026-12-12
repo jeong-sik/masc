@@ -91,7 +91,6 @@
 .kp-files-file-head {
   margin-bottom: var(--sp-1);
   color: var(--fg-2);
-  word-break: break-all;
 }
 
 .kp-files-code .rich-code-row {

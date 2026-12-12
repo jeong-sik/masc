@@ -61,7 +61,7 @@
 }
 
 .ov-kpi {
-  padding: var(--sp-4);
+  padding: var(--card-pad);
   border-radius: var(--radius-xl);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
@@ -139,7 +139,7 @@
 }
 
 .wka-card {
-  padding: var(--sp-3);
+  padding: var(--card-pad);
   border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
@@ -812,7 +812,7 @@
 }
 
 .set-card-b {
-  padding: var(--sp-4);
+  padding: var(--card-pad);
   border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-1);

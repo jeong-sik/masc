@@ -267,11 +267,11 @@ function ConnectorTargetPicker({ connectorId, targetKind, targetId, epoch, label
   const mappings = choices.page?.mappings ?? []
   return html`
     ${mappings.length > 0 && html`
-      <select aria-label=${`${label} 선택`} value=${mappings.some((target) => target.id === targetId.trim()) ? targetId.trim() : ''}
+      <select className="ap-select" aria-label=${`${label} 선택`} value=${mappings.some((target) => target.id === targetId.trim()) ? targetId.trim() : ''}
         onChange=${(event: SyntheticEvent) => {
           const id = (event.currentTarget as HTMLSelectElement).value
           if (id !== '') onSelect(id)
-        }} style=${INPUT_STYLE}>
+        }}>
         <option value="">${label} 고르기…</option>
         ${mappings.map((target) => html`<option key=${target.id} value=${target.id}>${target.name} (${target.id})</option>`)}
       </select>
@@ -318,6 +318,7 @@ export function ConnectorBindForm(
       <strong style=${{ fontSize: 'var(--fs-12)' }}>${form.connectorId} 바인딩:</strong>
       ${kinds.length > 0 && html`
         <select
+          className="ap-select"
           aria-label="바인딩 대상 종류"
           value=${form.targetKind}
           onChange=${(e: SyntheticEvent) => {
@@ -328,7 +329,6 @@ export function ConnectorBindForm(
             const targetId = choice.value === 'direct_messages' ? form.workspaceId ?? '' : ''
             onChange({ ...form, targetKind: choice.value, targetId })
           }}
-          style=${INPUT_STYLE}
         >
           ${kinds.map((kind) => html`<option key=${kind.value} value=${kind.value}>${kind.label}</option>`)}
         </select>
@@ -342,22 +342,22 @@ export function ConnectorBindForm(
       ${text(form.keeperName, 'keeper_name', '연결할 Keeper', (keeperName) => ({ ...form, keeperName }))}
       ${form.shape === 'discord' && html`
         <select
+          className="ap-select"
           aria-label="트리거"
           value=${form.trigger}
           onChange=${(e: SyntheticEvent) => {
             const trigger = triggerChoiceOf((e.target as HTMLSelectElement).value)
             if (trigger !== null) onChange({ ...form, trigger })
           }}
-          style=${INPUT_STYLE}
         >
           ${TRIGGER_CHOICES.map((choice) => html`<option key=${choice.value} value=${choice.value}>${choice.label}</option>`)}
         </select>
         ${form.trigger === 'user_only' && text(form.triggerUserId, 'Discord user id', 'Discord 사용자 ID', (triggerUserId) => ({ ...form, triggerUserId }))}
         <select
+          className="ap-select"
           aria-label="멘션 없는 글"
           value=${form.unmentioned}
           onChange=${(e: SyntheticEvent) => onChange({ ...form, unmentioned: (e.target as HTMLSelectElement).value as Unmentioned })}
-          style=${INPUT_STYLE}
         >
           ${(Object.keys(UNMENTIONED_TEXT) as Unmentioned[]).map((value) => html`<option key=${value} value=${value}>${UNMENTIONED_TEXT[value].choice}</option>`)}
         </select>

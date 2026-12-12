@@ -2,7 +2,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
-  padding: var(--sp-4);
+  padding: var(--ws-pad);
   max-width: 1640px;
   margin: 0 auto;
 }
@@ -13,7 +13,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
-  padding: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--card-pad);
   background: var(--bg-2);
   border: 1px solid var(--line-1);
   border-radius: var(--radius-lg);
@@ -98,7 +98,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
-  padding: var(--sp-3);
+  padding: var(--card-pad);
   background: var(--bg-2);
   border: 1px solid var(--info-border, var(--line-2));
   border-radius: var(--radius-lg);

@@ -1051,6 +1051,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
               <span>패키지 지정</span>
               <select
+                className="ap-select"
                 aria-label="패키지 지정 방식"
                 value=${createDraft.source.kind}
                 disabled=${createBusy}
@@ -1077,7 +1078,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     }
                   })
                 }}
-                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
               >
                 <option value="manifest_path">manifest_path (경로)</option>
                 <option value="package">package (서버 내장)</option>
@@ -1089,7 +1089,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     <span>내장 패키지</span>
                     <select
                       aria-label="내장 패키지"
-                      className="mono"
+                      className="ap-select mono"
                       value=${createDraft.source.packageName}
                       disabled=${createBusy}
                       onChange=${(e: SyntheticEvent) => {
@@ -1107,7 +1107,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
                           }
                         })
                       }}
-                      style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                     >
                       ${CARRIED_PACKAGES.map((pkg) => html`<option key=${pkg} value=${pkg}>${pkg}</option>`)}
                     </select>

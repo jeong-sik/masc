@@ -1779,6 +1779,19 @@ val read_private_jsonl_window_locked_result :
   , Private_jsonl_rows.error )
   private_file_transaction_outcome
 
+(** Reads a forward window only when the descriptor starts with [prefix],
+    checked under the same shared lock. [None] means that the prefix did
+    not match. A missing file remains [Some Window_missing]. The reader
+    requests no preceding row. *)
+val read_private_jsonl_window_if_prefix_locked_result :
+  string ->
+  prefix:string ->
+  from:int ->
+  max_rows:int ->
+  ( Private_jsonl_window.t option
+  , Private_jsonl_rows.error )
+  private_file_transaction_outcome
+
 module Private_jsonl_tail : sig
   type t =
     | Tail_missing

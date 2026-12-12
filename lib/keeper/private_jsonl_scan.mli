@@ -56,15 +56,24 @@ type from_error =
       { from : int
       ; length : int (** The file's length. No file has length 0. *)
       }
-  (** [from] is past the last row, or not just after a line break. *)
+  (** [from] is past the last row, inside a row or, when [require_row]
+      is set, at a boundary without a complete row. *)
   | Scan_failed of error
 
 (** As {!fold_decoded}, from the row that starts at [from] until [f] stops. A reader
     that saved where it stopped starts there: the rows before [from] are not
     read. No file is no row when [from] is 0. Raises [Invalid_argument] for
-    a negative [from], as the window reader does. *)
+    a negative [from], as the window reader does.
+
+    [prefix] checks the start of the file in every window's locked
+    read. A mismatched prefix or missing file then reports [Moved].
+    [require_row] requires one complete row at the initial position.
+    The resulting [Not_a_row_start] includes the length of that read,
+    uncommitted trailing bytes included. *)
 val fold_from_decoded
-  :  string
+  :  ?prefix:string
+  -> ?require_row:bool
+  -> string
   -> from:int
   -> rows_per_read:int
   -> decode:(at:int -> string -> 'row)

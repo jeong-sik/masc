@@ -546,7 +546,32 @@ let compare_window_with_rows store =
     starts
 ;;
 
+let test_window_prefix () =
+  let check_prefix prefix =
+    let file = prefix ^ "payload\nfragment" in
+    with_temp_jsonl file @@ fun path ->
+    let at = String.length prefix in
+    let read prefix from =
+      match Fs_compat.read_private_jsonl_window_if_prefix_locked_result path ~prefix ~from ~max_rows:1 with
+      | Private_file_succeeded result -> result
+      | _ -> fail "the guarded read failed"
+    in
+    (match read prefix at with
+     | Some (Window_present { rows = "payload\n"; end_offset; _ }) ->
+       check int "length includes the fragment" (String.length file) end_offset
+     | _ -> fail "the matching file lost its window");
+    List.iter
+      (fun from ->
+         check bool "another identity with the same length" true
+           (Option.is_none (read (String.make at 'b') from));
+         check bool "truncated prefix" true (Option.is_none (read (file ^ "!") from)))
+      [ 0; at; at + 1; at + 8; String.length file + 1 ]
+  in
+  List.iter check_prefix [ "a\n"; String.make 70000 'a' ^ "\n" ]
+;;
+
 let test_private_jsonl_window_matches_the_whole_read () =
+  test_window_prefix ();
   List.iter compare_window_with_rows
     [ ""; "\n"; "{\"torn\":"; "a\n\n \nb\n"; String.make 70_000 'c' ^ "\n" ^ "d\n" ];
   let state = Random.State.make [| 43_413 |] in

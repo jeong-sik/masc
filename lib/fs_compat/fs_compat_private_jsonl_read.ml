@@ -401,17 +401,11 @@ end
    the row before [from], and at most [max_rows] rows from [from]. The ends are
    found by scanning back a chunk at a time, so a read costs the rows it
    returns and the ones it looks at, not the whole store. *)
-let read_private_jsonl_window_locked_with_io
-      ~io
-      path
-      ~from
-      ~max_rows
-      ~previous_row_wanted
-  =
+let window_reader ~from ~max_rows ~previous_row_wanted =
   if from < 0 then invalid_arg "read_private_jsonl_window_locked: negative offset";
   if max_rows < 1 then invalid_arg "read_private_jsonl_window_locked: max_rows below one";
   let open Private_jsonl_window in
-  read_private_jsonl_locked_with_io ~io ~missing:Window_missing path (fun fd ->
+  fun fd ->
     let chunk = Bytes.create private_jsonl_read_chunk_bytes in
     let read_at = private_jsonl_read_at fd in
     let newline_before = private_jsonl_newline_before fd ~chunk in
@@ -489,16 +483,33 @@ let read_private_jsonl_window_locked_with_io
         ; window_end
         ; rows_end
         ; end_offset
-        }))
+        })
 ;;
 
 let read_private_jsonl_window_locked_result path ~from ~max_rows ~previous_row_wanted =
-  read_private_jsonl_window_locked_with_io
+  read_private_jsonl_locked_with_io
     ~io:private_jsonl_transaction_unix_io
+    ~missing:Private_jsonl_window.Window_missing
     path
-    ~from
-    ~max_rows
-    ~previous_row_wanted
+    (window_reader ~from ~max_rows ~previous_row_wanted)
+;;
+
+let read_private_jsonl_window_if_prefix_locked_result path ~prefix ~from ~max_rows =
+  let read = window_reader ~from ~max_rows ~previous_row_wanted:No_previous_row in
+  read_private_jsonl_locked_with_io
+    ~io:private_jsonl_transaction_unix_io
+    ~missing:(Some Private_jsonl_window.Window_missing)
+    path
+    (fun fd ->
+       let length = String.length prefix in
+       if length = 0
+       then Some (read fd)
+       else if length > Unix.lseek fd 0 Unix.SEEK_END
+       then None
+       else (
+         let actual = Bytes.create length in
+         private_jsonl_read_at fd ~offset:0 actual ~length;
+         if String.equal prefix (Bytes.unsafe_to_string actual) then Some (read fd) else None))
 ;;
 
 module Private_jsonl_tail = struct

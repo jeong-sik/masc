@@ -258,6 +258,28 @@ let start_of_window first =
 
 let read_start path = Result.bind (first_window path) start_of_window
 
+type reader =
+  { path : string
+  ; start : start
+  ; prefix : string
+  ; length : int
+  }
+
+let read_for_scan path =
+  let ( let* ) = Result.bind in
+  let* first = first_window path in
+  match first with
+  | Window_missing -> Ok None
+  | Window_present { rows; end_offset; _ } ->
+    let* start = start_of_window first in
+    Ok (Option.map (fun start -> { path; start; prefix = rows; length = end_offset }) start)
+;;
+
+let scan_from reader ~from ~require_row ~init ~f =
+  Private_jsonl_scan.fold_from_decoded reader.path ~prefix:reader.prefix ~require_row ~from
+    ~rows_per_read:scan_window_rows ~decode:scanned ~init ~f
+;;
+
 (* The lock used to sample rows_end already returned the first row.
    Bind the opening receipt to this incarnation without a third read. *)
 let read_for_append ~new_log_id path =

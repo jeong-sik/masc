@@ -768,35 +768,16 @@ type encoding_memo = { mutable entries : encoded_message Encoded_messages.t }
 
 let create_encoding_memo () = { entries = Encoded_messages.create 0 }
 
-let decode_written_bytes ~decode bytes =
-  try decode (Yojson.Safe.from_string bytes) with
+let decode_written_slice ~decode bytes ~off ~len =
+  try decode (Llm_provider.Compact_json.from_substring bytes ~off ~len) with
   | Yojson.Safe.Util.Type_error (msg, _) | Yojson.Json_error msg | Failure msg ->
     Error
       (Error.Serialization
          (JsonParseError { detail = Printf.sprintf "Checkpoint.of_json: %s" msg }))
 ;;
 
-(* Match [Lexing.from_string] over one slice without first copying the
-   slice to a string. The empty lexer already has its final-input state;
-   install only this slice's owned buffer and its length. No bundle is
-   borrowed, and error offsets are relative to the message as before. *)
-let decode_written_slice ~decode bytes ~off ~len =
-  let lexbuf = Lexing.from_string "" in
-  let buffer = Bytes.create len in
-  String.blit bytes off buffer 0 len;
-  lexbuf.lex_buffer <- buffer;
-  lexbuf.lex_buffer_len <- len;
-  try
-    let json =
-      try Yojson.Safe.from_lexbuf (Yojson.init_lexer ()) ~stream:false lexbuf with
-      | Yojson.End_of_input -> raise (Yojson.Json_error "Blank input data")
-    in
-    decode json
-  with
-  | Yojson.Safe.Util.Type_error (msg, _) | Yojson.Json_error msg | Failure msg ->
-    Error
-      (Error.Serialization
-         (JsonParseError { detail = Printf.sprintf "Checkpoint.of_json: %s" msg }))
+let decode_written_bytes ~decode bytes =
+  decode_written_slice ~decode bytes ~off:0 ~len:(String.length bytes)
 ;;
 
 (* The passes [checkpoint_json_result] runs over the whole checkpoint,
@@ -944,7 +925,7 @@ let held_read_message message json =
 (* [of_json] maps [message_of_json] over the [messages] array in order, so the
    decoded messages and the array's elements pair one to one. *)
 let of_string_with_encoding_memo s =
-  match Yojson.Safe.from_string s with
+  match Llm_provider.Compact_json.from_string s with
   | exception Yojson.Json_error msg ->
     Error
       (Error.Serialization
@@ -970,7 +951,7 @@ let of_string_with_encoding_memo s =
 
 let of_string s =
   try
-    let json = Yojson.Safe.from_string s in
+    let json = Llm_provider.Compact_json.from_string s in
     of_json json
   with
   | Yojson.Json_error msg ->

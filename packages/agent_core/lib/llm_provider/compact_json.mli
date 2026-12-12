@@ -10,3 +10,11 @@ val byte_length : Yojson.Safe.t -> int
 (** [String.length (to_string json)] without copying long string values
     into the output buffer. Scalar formatting and errors use the same writer.
     The count is in bytes, including quotes and escapes. *)
+
+val from_substring : string -> off:int -> len:int -> Yojson.Safe.t
+(** [from_substring s ~off ~len] reads one complete value, as
+    [Yojson.Safe.from_string (String.sub s off len)] does. Error locations
+    refer to this slice. No part of the input is retained. *)
+
+val from_string : string -> Yojson.Safe.t
+(** Read one complete value with the defaults of [Yojson.Safe.from_string]. *)

@@ -34,14 +34,15 @@ let[@inline always] first_escape bytes =
   else trailing_zeros mask lsr 3
 ;;
 
-let rec next_escape s i =
-  let len = String.length s in
+let rec next_escape_before s len i =
   if i <= len - 8 then (
     let skip = first_escape (String.get_int64_le s i) in
-    if skip = 8 then next_escape s (i + 8) else i + skip)
+    if skip = 8 then next_escape_before s len (i + 8) else i + skip)
   else if i = len || String.length escapes.(Char.code s.[i]) > 0 then i
-  else next_escape s (i + 1)
+  else next_escape_before s len (i + 1)
 ;;
+
+let next_escape s i = next_escape_before s (String.length s) i
 
 let rec copy buffer s start =
   let stop = next_escape s start in
@@ -137,4 +138,103 @@ let byte_length json =
     write count framing json;
     add_length (Buffer.length framing);
     !omitted)
+;;
+
+(* Invert only the two-byte escapes emitted by this Yojson version. Its
+   lexer handles everything else, including Unicode and surrogate pairs. *)
+let short_escapes =
+  let table = Array.make 256 None in
+  Array.iteri
+    (fun code escaped ->
+      if String.length escaped = 2 && escaped.[0] = '\\' then
+        table.(Char.code escaped.[1]) <- Some (Char.chr code))
+    escapes;
+  table
+;;
+
+let read_string s off limit (state : Yojson.lexer_state) (lexer : Lexing.lexbuf) =
+  let start = off + lexer.lex_curr_pos + 1 in
+  let stop = next_escape_before s limit start in
+  if stop < limit && s.[stop] = '"' then (
+    lexer.lex_curr_pos <- stop + 1 - off;
+    String.sub s start (stop - start))
+  else (
+    let resume i =
+      lexer.lex_curr_pos <- i - off;
+      Yojson.Safe.finish_string state lexer
+    in
+    let rec finish first last =
+      if first < last then Buffer.add_substring state.buf s first (last - first);
+      if last = limit then resume last
+      else
+        match s.[last] with
+        | '"' ->
+          lexer.lex_curr_pos <- last + 1 - off;
+          Buffer.contents state.buf
+        | '\\' when last + 1 < limit ->
+          (match short_escapes.(Char.code s.[last + 1]) with
+           | None -> resume last
+           | Some c ->
+             Buffer.add_char state.buf c;
+             let first = last + 2 in
+             finish first (next_escape_before s limit first))
+        | _ -> resume last
+    in
+    Buffer.clear state.buf;
+    finish start stop)
+;;
+
+let lexer_for buffer =
+  let lexer = Lexing.from_string "" in
+  lexer.lex_buffer <- buffer;
+  lexer.lex_buffer_len <- Bytes.length buffer;
+  lexer
+;;
+
+(* Fresh positions and lexer state, reusing the same immutable input.
+   The empty-input case mirrors [Yojson.Safe.from_string]. *)
+let replay buffer =
+  try Yojson.Safe.from_lexbuf (Yojson.init_lexer ()) (lexer_for buffer) with
+  | Yojson.End_of_input -> raise (Yojson.Json_error "Blank input data")
+;;
+
+(* Yojson reads the structure, keys and non-string scalars. Each lexer
+   owns a copy of exactly the slice. Its positions are relative to [off],
+   while the string scanner uses absolute positions bounded by [limit]. *)
+let from_substring s ~off ~len =
+  if off < 0 || len < 0 || off > String.length s - len then
+    invalid_arg "Compact_json.from_substring";
+  let limit = off + len in
+  let rec read_value state (lexer : Lexing.lexbuf) : Yojson.Safe.t =
+    let i = off + lexer.lex_curr_pos in
+    if i >= limit then Yojson.Safe.read_t state lexer
+    else
+      match s.[i] with
+      | '"' -> `String (read_string s off limit state lexer)
+      | '{' -> `Assoc (List.rev (Yojson.Safe.read_fields read_field [] state lexer))
+      | '[' -> `List (Yojson.Safe.read_list read_value state lexer)
+      | _ -> Yojson.Safe.read_t state lexer
+  and read_field acc name state lexer = (name, read_value state lexer) :: acc in
+  let buffer = Bytes.create len in
+  String.blit s off buffer 0 len;
+  let lexer = lexer_for buffer in
+  (* A valid prefix is insufficient. Use the ordinary reader for trailing
+     input and replay failures from the start for exact diagnostics.
+     The field and list callbacks add stack frames. Unwind them before
+     trying the ordinary reader once, with its own nesting capacity. *)
+  let state = Yojson.init_lexer () in
+  match
+    Yojson.Safe.read_space state lexer;
+    let json = read_value state lexer in
+    if lexer.lex_curr_pos < len then Yojson.Safe.read_space state lexer;
+    json
+  with
+  | json when lexer.lex_curr_pos = len -> json
+  | exception Stack_overflow ->
+    Yojson.Safe.from_string
+      (if off = 0 && len = String.length s then s else String.sub s off len)
+  | _ | exception (Yojson.End_of_input | Yojson.Json_error _ | Failure _) -> replay buffer
+;;
+
+let from_string s = from_substring s ~off:0 ~len:(String.length s)
 ;;

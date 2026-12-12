@@ -1,11 +1,49 @@
 module Compact = Llm_provider.Compact_json
 
+let check_read s =
+  let parse f =
+    match f () with
+    | json -> Ok (Yojson.Safe.to_string json)
+    | exception Yojson.Json_error detail -> Error detail
+  in
+  let expected = parse (fun () -> Yojson.Safe.from_string s) in
+  let check label f =
+    let actual = parse f in
+    if actual <> expected then
+      Alcotest.(check (result string string)) label expected actual
+  in
+  check "complete value" (fun () -> Compact.from_string s);
+  (* An unfinished string or escape must not continue into the next message. *)
+  let bundle = "prefix\n" ^ s ^ "\"}]}\n" in
+  check "bounded value" (fun () -> Compact.from_substring bundle ~off:7 ~len:(String.length s))
+;;
+
+let test_read_slices () =
+  let text = String.make 4097 'a' ^ "\"\\\b\012\n\r\t\127한글" in
+  let doc =
+    {|{"k":["\\\"","\/","\uD83D\uDE00",{},true,null,-0.0,123456789123456789123456789],"k":|}
+    ^ Yojson.Safe.to_string (`String text)
+    ^ "}"
+  in
+  List.iter check_read
+    [ doc; " /* comment */ " ^ doc ^ " \n"; doc ^ doc
+    ; {|{"k":"abc\n\u0000\u007f","tail":["ok"]}|}
+    ; {|{"x":"\uD800"}|}; {|{"x":"bad\q"}|}
+    ; "{\n\"a\": [\"hello\\n\", \"unfinished\\"; "[\"a\",]"; " "; ""
+    ];
+  let partial = {|{"a":["head\n","a\uD83D\uDE00\\\"end"]}|} in
+  for length = 0 to String.length partial do
+    check_read (String.sub partial 0 length)
+  done
+;;
+
 let check json =
   let encode f = try Ok (f json) with Yojson.Json_error detail -> Error detail in
   let expected = encode Yojson.Safe.to_string in
   let actual = encode Compact.to_string in
   if actual <> expected then
     Alcotest.(check (result string string)) "compact encoding" expected actual;
+  (match json, expected with `String _, Ok bytes -> check_read bytes | _ -> ());
   let length = encode Compact.byte_length in
   let expected_length = Result.map String.length expected in
   if length <> expected_length then
@@ -52,4 +90,5 @@ let () =
       [ Alcotest.test_case "all bytes at every position" `Quick test_byte_positions
       ; Alcotest.test_case "adjacent escapes and borrows" `Quick test_adjacent_escapes
       ; Alcotest.test_case "ordered objects, literals and scalar errors" `Quick test_tree
+      ; Alcotest.test_case "strings, slices and syntax errors" `Quick test_read_slices
       ] ]

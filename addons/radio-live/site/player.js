@@ -53,7 +53,13 @@ export class Receiver {
       $('dock').classList.toggle('floating',bounds.top < -80 || bounds.top>innerHeight-180)
     }
     window.addEventListener('scroll',this.pin,{passive:true})
-    window.addEventListener('resize',this.pin)
+    window.addEventListener('resize',()=>{
+      this.pin()
+      if (this.videoWait==='width' && $('dock').clientWidth>=200) this.videoWait=null
+    })
+    window.addEventListener('online',()=>{
+      if (this.videoWait==='network') this.videoWait=null
+    })
     $('hear').addEventListener('click',()=>this.manual())
     $('external').addEventListener('click',event=>{
       if (!this.valid() || this.current?.kind!=='song') { event.preventDefault(); return }
@@ -190,6 +196,8 @@ export class Receiver {
     this.voice=this.verify=this.pausedAt=null
     this.returning=this.firstPlay=false
     this.retryVoice=this.loadingVideo=false
+    this.videoWait=null
+    this.retryAt=null
     this.observer.disconnect()
     if (this.source) { this.source.stop(); this.source.disconnect() }
     this.player?.destroy?.()
@@ -281,7 +289,9 @@ export class Receiver {
       } else if (this.active(this.sequence)) {
         if (air.kind==='voice' && this.retryVoice) this.speech(this.sequence,air)
         if (air.kind==='song') {
-          if (!this.player && !this.loadingVideo) this.music(this.sequence,air)
+          if (this.videoWait==='network' && seconds()>=this.retryAt && navigator.onLine!==false)
+            this.videoWait=null
+          if (!this.player && !this.loadingVideo && !this.videoWait) this.music(this.sequence,air)
           else if (this.returning && this.ready && this.visible) {
             this.returning=false
             if (videoId(this.player)===this.current.song.video) {
@@ -424,6 +434,8 @@ export class Receiver {
     $('art').hidden=true
     box.hidden=false
     if (box.clientWidth<200) {
+      this.loadingVideo=false
+      this.videoWait='width'
       box.hidden=true
       $('art').hidden=false
       this.hint('화면을 넓히거나 YouTube 링크로 들어 주세요.')
@@ -504,7 +516,16 @@ export class Receiver {
         }
       })
     } catch {
-      if (this.active(n)) this.hint('YouTube 연결을 확인해 주세요.')
+      if (this.sequence!==n) return
+      this.loadingVideo=false
+      clearTimeout(this.guard)
+      // Retry once on a renewed live clock, then wait for connectivity or a listener action.
+      this.videoWait='network'
+      this.retryAt=this.retryAt===null ? seconds()+5 : Infinity
+      if (this.active(n)) {
+        $('sound').textContent='YouTube에 연결하지 못했습니다.'
+        this.hint('연결을 확인하고 지금 시점부터 재생해 주세요.')
+      }
     }
   }
 }

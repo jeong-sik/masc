@@ -82,7 +82,8 @@ function option(song) {
   label.append(node('span',song.artist+' · '+song.channel))
   const ref=song.video || song.ref
   if (song.store) {
-    const link=node('a',(song.channel==='YouTube' ? 'YouTube' : 'Apple Music')+'에서 열기 ↗')
+    const provider=song.provider || (song.store.startsWith('https://www.youtube.com/') ? 'YouTube' : 'Apple Music')
+    const link=node('a',provider+'에서 열기 ↗')
     link.href=song.store
     link.rel='noopener noreferrer'
     link.target='_blank'
@@ -139,10 +140,16 @@ $('search').addEventListener('submit',async e=>{
 
 function discoveryLabel() {
   const word=$('query').value.trim()
-  const link=/^(?:https:\/\/(?:youtu\.be\/|(?:(?:music|www|m)\.)?youtube\.com\/watch\?)|[a-zA-Z0-9_-]{11}$)/i.test(word)
-  message('discover',link ? 'YouTube에서 더 찾기 ↗' : 'Apple Music에서 더 찾기 ↗')
-  message('scope',link ? '누르면 영상 번호를 YouTube에 보냅니다.' : '누르면 검색어를 Apple에 보냅니다.')
+  const link=/^https:\/\/(?:youtu\.be\/|(?:(?:music|www|m)\.)?youtube\.com\/watch\?)/i.test(word)
+  const address=/(?:\b[a-z][a-z0-9+.-]*:\S|\/\/|(?:[\p{L}\p{N}_-]+\.)+[\p{L}\p{N}_-]{2,}(?:[/?#:\s]|$))/iu.test(word)
+  const raw=/^[a-zA-Z0-9_-]{11}$/.test(word)
+  message('discover',link ? 'YouTube에서 더 찾기 ↗' : address ? '링크 확인' : 'Apple Music에서 더 찾기 ↗')
+  message('scope',link ? '유효한 영상 번호가 방송국에 없을 때만 YouTube에 보냅니다.'
+    : address ? 'YouTube 영상 링크만 지원합니다. 다른 주소는 외부로 보내지 않습니다.'
+    : raw ? '등록된 영상 번호는 방송국에서 찾고, 그 외 검색어는 Apple에 보냅니다.'
+    : '누르면 검색어를 Apple에 보냅니다.')
 }
+discoveryLabel()
 $('query').addEventListener('input',()=>{
   ++searchVersion
   $('matches').replaceChildren()

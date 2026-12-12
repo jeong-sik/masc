@@ -600,3 +600,48 @@ let read ~turns_path ~until (tail : Librarian_log.line) =
      | Error (Not_a_row_start { from; length }) -> Error (Fault (Position_lost { offset = from; length }))
      | Error (Scan_failed error) -> read_failed error)
 ;;
+
+module Delivery = Librarian_delivery_laws
+
+type interruption =
+  { path : string
+  ; tail : Librarian_log.line
+  ; reason : Log.Log_id.t Delivery.diagnosis
+  }
+
+type refusal =
+  | No_restart
+  | Unavailable
+
+let interruption ~turns_path tail =
+  let found reason = Ok { path = turns_path; tail; reason } in
+  match read ~turns_path ~until:(First_with_items 1) tail with
+  | Error (Unread _) -> Error Unavailable
+  | Error (Fault (Turn_log_replaced { observed = Some id; _ })) -> found (Different id)
+  | Error (Fault (Position_lost { offset; length })) -> found (Lost_position (offset, length))
+  | Error (Fault (Turn_log_replaced { observed = None; _ } | Line_unreadable _ | Content_unreadable _))
+  | Ok _ -> Error No_restart
+;;
+
+let restart { path; tail; reason } ~observed =
+  let cursor = Cursor.of_tail tail in
+  match Store.read_for_scan path with
+  | Error (Read_failed _ | Moved_while_reading) -> Error Unavailable
+  | Error (Row_undecodable _ | Log_start_missing) | Ok None -> Error No_restart
+  | Ok (Some reader) ->
+    let start = reader.start in
+    (match Delivery.recover Log.Log_id.equal cursor.file cursor.offset observed start.id
+             reader.length reason with
+     | Begin_file (from, to_) -> Ok (Librarian_log.Turn_log_replaced { from; to_ }, start)
+     | Begin_again (offset, length) ->
+       (* A restore can put the original row or partition back without
+          changing the length. Check the position again before recording it. *)
+       (match interruption ~turns_path:path tail with
+        | Ok again ->
+          if Delivery.still_lost offset length again.reason
+          then Ok (Librarian_log.Position_lost { offset; length }, start)
+          else Error Unavailable
+        | Error refusal -> Error refusal)
+     | Check_again -> Error Unavailable
+     | Refuse -> Error No_restart)
+;;

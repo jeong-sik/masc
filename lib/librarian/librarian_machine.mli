@@ -489,6 +489,9 @@ val adopt
     - the same one with an invalid offset, a vanished partial unit
       or a changed partition: a [Skip (Position_lost _)].
 
+    A position fault must still be present when checked again in
+    the file of the same length. A changed length calls for a retry.
+
     The line names the file and reads it from its first line, as a first
     boot does. It keeps the working state and leaves the snapshot. The
     narrowing and the size facts are emptied, an ask that is out is

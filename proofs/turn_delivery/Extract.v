@@ -19,4 +19,6 @@ Extraction "librarian_delivery_laws.ml"
   successful_after
   same_line tail_check dispatch
   confirm
-  confirm_window.
+  confirm_window
+  recover
+  still_lost.

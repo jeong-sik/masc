@@ -28,3 +28,9 @@ Print Assumptions passed_line_confirmed.
 Print Assumptions trailing_fragment_is_not_a_row.
 Print Assumptions unchanged_last_line.
 Print Assumptions confirmed_window.
+Print Assumptions distinct_files.
+Print Assumptions lost_at_cursor.
+Print Assumptions restored_before_restart.
+Print Assumptions restart_never_healthy.
+Print Assumptions fresh_fault.
+Print Assumptions position_hole_exact.

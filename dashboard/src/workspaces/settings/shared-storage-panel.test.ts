@@ -16,6 +16,7 @@ import { SettingsWorkspace } from './index'
 const studio: SharedFolder = {
   name: 'studio',
   path: '/Volumes/팀 자료/Dropbox/Studio',
+  revision: 'studio-first',
   directoryVerified: true,
   grants: [
     { keeperName: 'audio-author', access: 'READ_WRITE', identity: 'CURRENT' },
@@ -26,6 +27,7 @@ const studio: SharedFolder = {
 const other: SharedFolder = {
   name: 'reference',
   path: '/Volumes/Google Drive/Reference',
+  revision: 'reference-first',
   directoryVerified: false,
   grants: [
     { keeperName: 'audio-guest', access: 'READ', identity: 'UNVERIFIED' },

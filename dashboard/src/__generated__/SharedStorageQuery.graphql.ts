@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<6fde90d2e1fbe9780a74619cc77e290b>>
+ * @generated SignedSource<<68abd75daa9413c9b0999d297082f205>>
  * @lightSyntaxTransform
  */
 
@@ -21,6 +21,7 @@ export type SharedStorageQuery$data = {
     }>;
     readonly name: string;
     readonly path: string;
+    readonly revision: string;
   }>;
 };
 export type SharedStorageQuery = {
@@ -50,6 +51,13 @@ var v0 = [
         "args": null,
         "kind": "ScalarField",
         "name": "path",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "revision",
         "storageKey": null
       },
       {
@@ -113,16 +121,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "2c27cc882114e2cfb488196583780008",
+    "cacheID": "bd317c645a50b49c45c9223481b6e49f",
     "id": null,
     "metadata": {},
     "name": "SharedStorageQuery",
     "operationKind": "query",
-    "text": "query SharedStorageQuery {\n  sharedStorage {\n    name\n    path\n    directoryVerified\n    grants {\n      keeperName\n      access\n      identity\n    }\n  }\n}\n"
+    "text": "query SharedStorageQuery {\n  sharedStorage {\n    name\n    path\n    revision\n    directoryVerified\n    grants {\n      keeperName\n      access\n      identity\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "77fdbbd3082a82b455edfbb9768b39df";
+(node as any).hash = "f99ef12a79d860fd3f7f1f0800e19365";
 
 export default node;

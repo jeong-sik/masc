@@ -114,10 +114,14 @@ type latest = { keeper : string; task : string; digest : string } [@@deriving yo
 type t = { latest : latest list; pending : committed list } [@@deriving yojson, show]
 let empty = { latest = []; pending = [] }
 let record ~sequence input state =
+  (* An ACK removes one row and advances the backlog revision by one.
+     Thus next revision + pending count never decreases, even when we
+     ACK the newest creation ahead of a batch of unacknowledged moves.
+     Existing rows are ordered, so also advance past their last sequence. *)
   let sequence = List.fold_left (fun next (prior:committed) ->
-    if prior.sequence < next then next else
-    if prior.sequence = max_int then invalid_arg "committed Task source sequence exhausted"
-    else prior.sequence + 1) sequence state.pending in
+    let bound = max next prior.sequence in
+    if bound = max_int then invalid_arg "committed Task source sequence exhausted"
+    else bound + 1) sequence state.pending in
   let latest, changed = match input.actor, is_progress input.work with
     | None, _ | Some _, false -> state.latest, false
     | Some keeper, true ->
@@ -134,15 +138,35 @@ let awaiting ~task_id row =
 
 let has_pending_links state ~task_id = List.exists (awaiting ~task_id) state.pending
 
+let freeze_pending_links state ~lookup =
+  let changed, pending = List.fold_left_map (fun changed row ->
+    match row.input.goal_ids with
+    | Known _ -> changed, row
+    | Awaiting_index ->
+        match lookup ~task_id:row.input.task_id with
+        | None -> changed, row
+        | Some goal_ids -> true, {row with input={row.input with goal_ids=Known goal_ids}})
+      false state.pending in
+  if changed then Some {state with pending} else None
+
 let resolve_links state ~task_id ~goal_ids =
-  let pending = List.map (fun row ->
-    if awaiting ~task_id row then {row with input={row.input with goal_ids=Known goal_ids}}
-    else row) state.pending in
-  { state with pending }
+  let lookup ~task_id:id = if String.equal task_id id then Some goal_ids else None in
+  Option.value ~default:state (freeze_pending_links state ~lookup)
 
 let head state = List.nth_opt state.pending 0
+let independent_creation state =
+  (* Only the first creation may advance its checkpoint. Even a reused
+     Task identity cannot pass an earlier outstanding fact for that Task. *)
+  match List.find_opt (fun row -> row.input.work = Created) state.pending with
+  | Some row when not (List.exists (fun earlier ->
+      earlier.sequence < row.sequence && String.equal earlier.input.task_id row.input.task_id)
+      state.pending) -> Some row
+  | Some _ | None -> None
+
 let acknowledge row state = match state.pending with
   | first :: pending when first = row -> { state with pending }
+  | first :: _ when first.input.goal_ids = Awaiting_index && independent_creation state = Some row ->
+      {state with pending=List.filter (fun item -> item.sequence <> row.sequence) state.pending}
   | [] | _ :: _ -> state
 
 let public_to_yojson state =

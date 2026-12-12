@@ -2441,9 +2441,10 @@ let recover_addon_acts ~(config : Workspace.config) =
 (* Post-commit notifications only wake the drainer. No notification can
    mint a second occurrence or replace the original producer and Goal links. *)
 let publish_task_sources config =
-  match sync_task_sources ~config with
-  | Ok () -> drain_sources_report ~config
-  | Error e -> report_source_error ~label:"committed Task source remains pending" (Error e)
+  (* A missing link snapshot can hold a transition while an independent
+     creation is already in engine custody. Route every accepted source. *)
+  sync_task_sources ~config |> report_source_error ~label:"committed Task source remains pending";
+  drain_sources_report ~config
 
 let chain_task_publication prev config observation =
   let published = prev config observation in

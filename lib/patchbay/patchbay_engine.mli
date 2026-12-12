@@ -205,13 +205,19 @@ val accept_webhook_source : state -> previous:string option -> receipt:string ->
 (** Transfer an immutable receipt into the real source FIFO in the same state
     change as its predecessor checkpoint. An absent checkpoint means this
     workspace has never accepted an authenticated webhook source. *)
+
 val accept_task_input : state -> Patchbay_task_input.committed -> Patchbay_signal.trigger_envelope -> (state, string) result
+(** Checkpoint creations separately so a blocked move can still be accepted
+    after an unrelated creation. Neither stream can overwrite the other's
+    pending acknowledgement or advance the other's routing watermark. *)
+
 val first_source : state -> pending_source option
 val first_ready_source : ?deferred:int list -> state -> pending_source option
 val take_source : ?deferred:int list -> state -> int -> state option
 (** Sources held for routing inputs or signed occurrence authority remain durable.
     Moves and decisions follow their Task sequence. A new Task's creation
-    can route independently of an unrelated Task's held move. Selection
+    can route independently of an unrelated Task's held move. An earlier
+    creation of that same Task must route before its moves. Selection
     and removal use the same deferred set for this drain pass. *)
 
 type goal_replay = New_event | Already_routed | Identity_conflict

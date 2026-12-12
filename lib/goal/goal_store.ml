@@ -654,8 +654,9 @@ let delete_goal config ~goal_id : (delete_goal_outcome, delete_goal_error) resul
       match deleted with
       | Error _ as error -> error
       | Ok () ->
-        (* Keep membership removal and link cleanup in the same Goal lock.
-           Persistence remains two stores; a cleanup failure is reported explicitly. *)
+        (* Keep the Goal lock across cleanup. The index takes the backlog
+           then the links lock and freezes any affected pending Task facts
+           before pruning. A cleanup failure leaves the deletion committed. *)
         (match Workspace_goal_index.prune_links_for_goal_result config ~goal_id with
          | Ok () -> Ok Deleted
          | Error detail ->

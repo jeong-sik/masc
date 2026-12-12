@@ -126,6 +126,9 @@ val prune_links_for_goal_result :
   Workspace_utils_backend_setup.config ->
   goal_id:string ->
   (unit, goal_task_links_write_error) result
+(** Under the caller's Goal lock, take the backlog then the links lock.
+    Freeze affected pending Task inputs before pruning their original links.
+    A backlog failure leaves the link registry intact. *)
 
 (** Add one task-to-goal link to the persistent registry. *)
 val link_task_to_goal_result :

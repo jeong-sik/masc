@@ -317,6 +317,7 @@ type state = {
   sources : pending_source Delivery_map.t;
   task_outputs : string Cable_map.t;
   last_task_input : (int * string) option;
+  last_task_creation : (int * string) option;
   routed_task_sequence : int;
   inputs : Patchbay_frozen_input.t list Input_map.t;
   last_goal_event : Patchbay_signal.trigger_envelope option;
@@ -341,6 +342,7 @@ let empty_state =
     sources = Delivery_map.empty;
     task_outputs = Cable_map.empty;
     last_task_input = None;
+    last_task_creation = None;
     routed_task_sequence = 0;
     inputs = Input_map.empty;
     last_goal_event = None;
@@ -657,11 +659,18 @@ let first_ready_source ?(deferred=[]) st =
   let first_task = Delivery_map.to_seq st.sources |> Seq.find_map (fun (_, (source:pending_source)) ->
     match source.order with Commits_task _ -> Some source.sequence
     | Independent_source | Requested_addon_output | Follows_task _ -> None) in
+  let waiting_for_creation (source:pending_source) =
+    Delivery_map.to_seq st.sources
+    |> Seq.take_while (fun (seq,_) -> seq < source.sequence)
+    |> Seq.exists (fun (_, (prior:pending_source)) ->
+      String.equal prior.envelope.subject_key source.envelope.subject_key
+      && Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_task_created prior.envelope.fact)
+  in
   st.sources |> Delivery_map.to_seq |> Seq.find_map (fun (_, (source:pending_source)) ->
     if List.mem source.sequence deferred || Option.is_some source.idle_check
        || source.required_board <> [] || source.required_measurements <> [] then None else match source.order with
     | Independent_source | Requested_addon_output -> Some source
-    | Commits_task _ when first_task = Some source.sequence -> Some source
+    | Commits_task _ when first_task = Some source.sequence && not (waiting_for_creation source) -> Some source
     | Follows_task required when required <= st.routed_task_sequence -> Some source
     | Commits_task _ | Follows_task _ -> None)
 
@@ -711,21 +720,26 @@ let accept_task_input st (row : Patchbay_task_input.committed) envelope =
   let json = Patchbay_task_input.committed_to_yojson row |> Yojson.Safe.to_string in
   let digest = Agent_core_sha256.(digest_string json |> to_hex) in
   let ( let* ) = Result.bind in
-  match st.last_task_input with
+  (* A creation may pass an unrelated move waiting on Goal links. Its
+     acceptance must neither advance the move checkpoint nor lose the ACK
+     record needed when that move recovers first after a process exit. *)
+  let checkpoint = Some (row.sequence, digest) in
+  let previous, next, order, owner = match row.input.work with
+    | Created -> st.last_task_creation, {st with last_task_creation=checkpoint},
+        Independent_source, Owner_in_backlog
+    | Approved _ | Rejected _ | Submitted | Completed | Claimed | Started | Cancelled | Released ->
+        st.last_task_input, {st with last_task_input=checkpoint},
+        Commits_task row.sequence, Owner_at_event row.input.owner in
+  match previous with
   | Some (sequence, previous) when sequence = row.sequence ->
       if String.equal previous digest then Ok st else Error "Task source content conflicts with its committed revision"
   | Some (sequence, _) when sequence > row.sequence -> Error "Task source regressed behind the engine checkpoint"
   | None | Some _ ->
       let* evidence = Patchbay_task_input.evidence row.input in
-      let* st = match evidence with
-        | None -> Ok st
-        | Some witness -> retain_task_input st ~event:envelope witness in
-      let order, owner = match row.input.work with
-        | Created -> Independent_source, Owner_in_backlog
-        | Approved _ | Rejected _ | Submitted | Completed | Claimed | Started | Cancelled | Released ->
-            Commits_task row.sequence, Owner_at_event row.input.owner in
-      let st = enqueue_source ~order st ~now:row.input.observed_at ~owner envelope in
-      Ok { st with last_task_input = Some (row.sequence, digest) }
+      let* next = match evidence with
+        | None -> Ok next
+        | Some witness -> retain_task_input next ~event:envelope witness in
+      Ok (enqueue_source ~order next ~now:row.input.observed_at ~owner envelope)
 
 let inherit_inputs st ~from (event:Patchbay_signal.trigger_envelope) =
   if Input_map.mem event.event_id st.inputs then st else
@@ -3310,6 +3324,11 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
   let webhook = match st.last_webhook_receipt with
     | None -> []
     | Some digest -> ["last_webhook_receipt", `String digest] in
+  let task_checkpoint (sequence,digest) =
+    `Assoc ["sequence", `Int sequence; "digest", `String digest] in
+  let creation = match st.last_task_creation with
+    | None -> []
+    | Some checkpoint -> ["last_task_creation", task_checkpoint checkpoint] in
   let terminals key accept = match Code_map.bindings st.terminal_sources
       |> List.filter (fun (_,row) -> accept row.event) with
     | [] -> []
@@ -3322,7 +3341,7 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
       `Assoc (Code_map.bindings st.last_schedule_occurrences
               |> List.map (fun (schedule_id, occurrence_id) -> schedule_id, `String occurrence_id)) ]
   in
-  `Assoc (observations @ webhook @ schedules @ terminals "addon_terminal_sources" Patchbay_signal.is_addon_action_terminal
+  `Assoc (observations @ webhook @ creation @ schedules @ terminals "addon_terminal_sources" Patchbay_signal.is_addon_action_terminal
     @ terminals "fusion_sources" Patchbay_signal.is_fusion_terminal @
     [
       ("version", `Int state_version);
@@ -3332,8 +3351,7 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
       ("task_outputs", `List (Cable_map.bindings st.task_outputs |> List.map (fun ((keeper, task), digest) ->
          `Assoc ["keeper", `String keeper; "task_id", `String task; "revision_digest", `String digest])));
       ("routed_task_sequence", `Int st.routed_task_sequence);
-      ("last_task_input", Option.fold ~none:`Null ~some:(fun (sequence,digest) ->
-         `Assoc ["sequence", `Int sequence; "digest", `String digest]) st.last_task_input);
+      ("last_task_input", Option.fold ~none:`Null ~some:task_checkpoint st.last_task_input);
       ("pending_sources", `List (List.map (fun (_, source) -> source_to_yojson source) (Delivery_map.bindings st.sources)));
       ("goal_inputs", `List (Input_map.bindings st.inputs |> List.map (fun (event_id, rows) ->
         `Assoc ["event_id",`String event_id;"rows",`List (List.map Patchbay_frozen_input.to_yojson rows)])));
@@ -3368,6 +3386,7 @@ let state_of_yojson j =
           "task_outputs";
           "routed_task_sequence";
           "last_task_input";
+          "last_task_creation";
           "pending_sources";
           "code_sources";
           "code_turns";
@@ -3478,15 +3497,19 @@ let state_of_yojson j =
       let+ digest = require_non_blank_string ~ctx fields "revision_digest" in
       (keeper, task), digest) rows in
   let* task_outputs = build_unique_cable_map ~section:"task_outputs" rows in
+  let task_checkpoint ~ctx raw =
+    let* f = expect_json_assoc ~ctx raw in
+    let* () = check_allowed_fields ~ctx ~allowed:["sequence"; "digest"] f in
+    let* seq = require_int ~ctx f "sequence" in
+    let* digest = require_non_blank_string ~ctx f "digest" in
+    if seq > 0 then Ok (Some (seq, digest)) else Error "invalid Task source commit sequence" in
   let* raw = require_field ~ctx fields "last_task_input" in
   let* last_task_input = match raw with
     | `Null -> Ok None
-    | _ -> let ctx = "last_task_input" in
-        let* f = expect_json_assoc ~ctx raw in
-        let* () = check_allowed_fields ~ctx ~allowed:["sequence"; "digest"] f in
-        let* seq = require_int ~ctx f "sequence" in
-        let* digest = require_non_blank_string ~ctx f "digest" in
-        if seq > 0 then Ok (Some (seq, digest)) else Error "invalid Task source commit sequence" in
+    | _ -> task_checkpoint ~ctx:"last_task_input" raw in
+  let* last_task_creation = match List.assoc_opt "last_task_creation" fields with
+    | None -> Ok None
+    | Some raw -> task_checkpoint ~ctx:"last_task_creation" raw in
   let* routed_task_sequence = require_int ~ctx fields "routed_task_sequence" in
   let* () = if routed_task_sequence >= 0 && routed_task_sequence <= Option.fold ~none:0 ~some:fst last_task_input
     then Ok () else Error "routed Task revision exceeds the accepted source checkpoint" in
@@ -3580,6 +3603,7 @@ let state_of_yojson j =
     code_sources;
     sources;
     last_task_input;
+    last_task_creation;
     routed_task_sequence;
     task_outputs;
     inputs;

@@ -71,8 +71,9 @@ export interface DeclarationInputs {
 
 export interface AddonDeclarationCardProps {
   readonly sourcePath: string
-  /** A settings link addresses an installation even when another one takes over its file. */
-  readonly settingsId?: string
+  /** The selected module can lose its path to another installation before a read. */
+  readonly installationId?: string
+  readonly settingsLink?: boolean
   /** The declaration's `enabled` as the server last applied it. A saved file is applied on the server's next pass. */
   readonly enabled: boolean
   /** The revision of the file as the server last read it, from the list; null when the list carries none. */
@@ -167,14 +168,20 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const targetRun = runTarget.trim()
   const move = targetRun === '' || targetRun === runNow ? null : props.run.moveOf(targetRun, declaredRun)
 
-  // A legacy server has no parsed ID. Only the revision named by the list
-  // can then be attributed to the installation behind a settings link.
-  const matchesSettings = (file: DeclarationDocument) => props.settingsId === undefined
-    || (file.sourcePath === props.sourcePath && (file.installationId === undefined
-      ? file.sourceRevision === props.listedRevision
-      : file.installationId === props.settingsId))
+  // The rack can open a broken file for manual repair. An automatic edit or
+  // a settings link needs the selected installation, even after a fresh read.
+  const matchesSelection = (file: DeclarationDocument, automatic = false) => {
+    if (props.installationId === undefined) return !props.settingsLink
+    if (file.sourcePath !== props.sourcePath) return false
+    if (file.installationId !== null && file.installationId !== undefined) {
+      return file.installationId === props.installationId
+    }
+    if (!props.settingsLink && !automatic) return true
+    // A legacy server omits the ID. Only the listed revision is attributable.
+    return file.installationId === undefined && file.sourceRevision === props.listedRevision
+  }
 
-  const fetchDocument = async (quiet = false): Promise<DeclarationDocument | null> => {
+  const fetchDocument = async (reason: 'refresh' | 'open' | 'edit'): Promise<DeclarationDocument | null> => {
     const startEpoch = currentSessionEpoch()
     const res = await apiGet<DeclarationDocument>(`${DECLARATION_PATH}?source_path=${encodeURIComponent(props.sourcePath)}`, {
       decode: (raw) => decodeDeclarationDocument(raw, `GET ${DECLARATION_PATH}`),
@@ -182,14 +189,14 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     if (!isEpochCurrent(startEpoch)) return null
     if (res.ok) {
       const file = res.value
-      if (!matchesSettings(file)) {
+      if (!matchesSelection(file, reason === 'edit')) {
         setNotice(wrongInstallation)
         return null
       }
       setNotice((current) => current === wrongInstallation ? null : current)
       return file
     }
-    if (!quiet && res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
+    if (reason !== 'refresh' && res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
       setNotice({ tone: 'err', text: `선언 읽기 실패: ${res.error.message}` })
     }
     return null
@@ -201,7 +208,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   useEffect(() => {
     if (seen !== null && seen.lateSaves === props.lateSaves && seen.document.sourceRevision === props.listedRevision) return undefined
     let wanted = true
-    void fetchDocument(true).then((document) => {
+    void fetchDocument('refresh').then((document) => {
       if (wanted) see(document)
     })
     return () => { wanted = false }
@@ -238,7 +245,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       setNotice({ tone: 'err', text: `선언 저장 실패: ${res.error.message}${changedElsewhere}` })
       return false
     }
-    const saved = matchesSettings(res.value.document) ? res.value.document : null
+    const saved = matchesSelection(res.value.document) ? res.value.document : null
     if (saved === null) setOpen(false)
     setRead(saved)
     setDraft(saved?.sourceText ?? '')
@@ -263,7 +270,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const openEditor = (trigger?: HTMLButtonElement) => during(async () => {
     trigger?.focus({ preventScroll: true })
     const request = trigger ? { trigger, top: trigger.getBoundingClientRect().top } : null
-    const document = await fetchDocument()
+    const document = await fetchDocument('open')
     if (document === null) return
     reveal.current = request
     show(document)
@@ -271,7 +278,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
 
   /** The switch reads the file as it is now, so it never writes over a text this card has not seen. */
   const switchPower = () => during(async () => {
-    const document = await fetchDocument()
+    const document = await fetchDocument('edit')
     if (document === null) return
     follow(document)
     const edited = await requestEditedText(document.sourceText, { kind: 'set_enabled', enabled: !enabledNow })
@@ -290,7 +297,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
 
   /** Like the switch, the move reads the file as it is now and changes one line of it. */
   const moveRun = () => during(async () => {
-    const document = await fetchDocument()
+    const document = await fetchDocument('edit')
     if (document === null) return
     follow(document)
     const edited = await requestEditedText(document.sourceText, { kind: 'set_run_id', runId: targetRun })
@@ -327,7 +334,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     // The run the outputs on offer were read for.
     const shownRun = declaredRun
     await during(async () => {
-      const document = await fetchDocument()
+      const document = await fetchDocument('edit')
       if (document === null) return
       follow(document)
       const recordChange = isRecordChange(change)
@@ -362,7 +369,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       saved = await save(document, edited.value, ' 파일이 그사이 바뀌어서 저장하지 않았어요.')
       if (saved) return
       // The save was refused: what is shown is read again, and the change is not sent a second time.
-      const now = await fetchDocument(true)
+      const now = await fetchDocument('refresh')
       if (now !== null) follow(now)
       // What the server said of the save stays; that the file could not be read again is added to it.
       else setNotice((held) => ({ tone: 'err', text: `${held === null ? '저장하지 않았어요.' : held.text} 파일을 다시 읽지도 못했어요. 새로고침한 뒤 다시 해 주세요.` }))

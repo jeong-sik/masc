@@ -2362,7 +2362,7 @@ describe('workspaces/runtime', () => {
     const server = {
       text: initialText,
       applied: initialText,
-      installationId: 'quiz' as string | undefined,
+      installationId: 'quiz' as string | null | undefined,
       readHold: null as Promise<void> | null,
       /** A save waits for this before it is answered. */
       hold: null as Promise<void> | null,
@@ -2497,6 +2497,48 @@ describe('workspaces/runtime', () => {
       await vi.waitFor(() => expect(power().disabled).toBe(false))
       expect(saves).toHaveLength(0)
     } finally { restore() }
+  })
+
+  it.each(['other', undefined])('keeps a rack switch off a replaced file with installation ID %s', async (id) => {
+    const { card, server, saves, power } = await mountDeclarationCard(declarationOn)
+    await vi.waitFor(() => expect(card().textContent).toContain('quiz'))
+    server.installationId = id
+    server.text = 'id = "other"\nenabled = true\n'
+    await act(() => power().click())
+    await vi.waitFor(() => expect(power().disabled).toBe(false))
+    expect(saves).toHaveLength(0)
+    expect(card().querySelector('[role="alert"]')?.textContent).toContain('설치')
+    expect(server.text).toBe('id = "other"\nenabled = true\n')
+  })
+
+  it('keeps a rack switch off broken TOML but leaves its text open for repair', async () => {
+    const { card, button, server, saves, power } = await mountDeclarationCard(declarationOn)
+    server.installationId = null
+    server.text = 'id = ['
+    await act(() => power().click())
+    await vi.waitFor(() => expect(power().disabled).toBe(false))
+    expect(saves).toHaveLength(0)
+    await act(() => button('열기').click())
+    await vi.waitFor(() => expect(card().querySelector('textarea')?.value).toBe(server.text))
+  })
+
+  it('permits a legacy rack switch while the listed revision still matches', async () => {
+    const { server, pressPower } = await mountDeclarationCard(declarationOn)
+    server.installationId = undefined
+    await pressPower()
+    expect(server.text).toBe(declarationOff)
+  })
+
+  it('does not move the replacement installation to a different run', async () => {
+    const { server, card, saves } = await mountDeclarationCard(declarationOn)
+    const field = card().querySelector<HTMLInputElement>('[data-testid="addon-declaration-run"] input')!
+    field.value = 'new-run'
+    await act(() => { field.dispatchEvent(new Event('input', { bubbles: true })) })
+    server.installationId = 'other'
+    server.text = 'id = "other"\nrun_id = "quiz"\n'
+    await act(() => card().querySelector<HTMLButtonElement>('[data-testid="addon-declaration-move"]')!.click())
+    await vi.waitFor(() => expect(card().querySelector('[role="alert"]')?.textContent).toContain('설치'))
+    expect(saves).toHaveLength(0)
   })
 
   it('reports a settings list refresh failure without claiming that the admin lacks access', async () => {
@@ -2910,6 +2952,7 @@ describe('workspaces/runtime', () => {
     const remember = (sources: readonly Source[]) => { const text = textOf(sources); known.set(text, sources); return text }
     const server = {
       text: fileSources === null ? unreadable : remember(fileSources),
+      installationId: 'consumer',
       /** What the edit route answers instead of an edited text. */
       editRefusal: null as { readonly status: number; readonly body: Record<string, unknown> } | null,
       /** The run the loader reads from the file. */
@@ -2924,6 +2967,7 @@ describe('workspaces/runtime', () => {
       const sources = known.get(text)
       return {
         file_name: 'consumer.toml', source_path: path('consumer'), source_text: text, source_revision: revisionOf(text),
+        installation_id: sources === undefined ? null : server.installationId,
         desired_revision: sources === undefined ? null : 'rev-consumer', validation: { valid: sources !== undefined, messages: [] },
         enabled: sources === undefined ? null : true, run_id: sources === undefined ? null : server.runId, binding: sources === undefined ? null : { sources },
       }
@@ -3010,12 +3054,26 @@ describe('workspaces/runtime', () => {
       source_id: sourceId, kind: 'lane_output', installation_id: 'producer', ...(outputId === undefined ? {} : { output_id: outputId }), selection: 'latest_completed',
     })
     /** Another writer's file: the list is not told, so the card still shows what it read. */
-    const writeElsewhere = (sources: readonly Source[]) => { server.text = remember(sources) }
+    const writeElsewhere = (sources: readonly Source[], id = 'consumer') => {
+      server.installationId = id
+      server.text = textOf(sources).replace('id = "consumer"', `id = "${id}"`)
+      known.set(server.text, sources)
+    }
     const removes = () => Array.from(card().querySelectorAll<HTMLButtonElement>('[data-testid="addon-input-remove"]'))
     const idField = () => card().querySelector<HTMLInputElement>('input[aria-label="입력 id"]')!
     const alert = () => card().querySelector('[role="alert"]')?.textContent ?? ''
     return { server, card, rows, joinButton, choose, typeId, textOf, revisionOf, laneOutput, reads, edits, saves, writeElsewhere, removes, idField, alert }
   }
+
+  it('never edits inputs on a replacement installation with the same run', async () => {
+    const { writeElsewhere, choose, joinButton, alert, edits, saves } = await mountInputs([])
+    await choose('producer / runs')
+    writeElsewhere([], 'replacement')
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(alert()).toContain('설치'))
+    expect(edits).toHaveLength(0)
+    expect(saves).toHaveLength(0)
+  })
 
   it('joins a module to another module\'s output: the file is read, the server changes one entry, and the text is saved', async () => {
     const { card, rows, joinButton, choose, textOf, revisionOf, laneOutput, reads, edits, saves } = await mountInputs([])

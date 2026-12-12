@@ -1055,7 +1055,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
     <${AddonDeclarationCard}
       key=${declarationKey}
       sourcePath=${selectedModule.sourcePath}
-      settingsId=${settingsLink ? selectedModule.installationId ?? undefined : undefined}
+      installationId=${selectedModule.installationId ?? undefined}
+      settingsLink=${settingsLink}
       enabled=${selectedModule.enabled}
       listedRevision=${selectedModule.sourceRevision}
       lateSaves=${lateDeclarationSaves}

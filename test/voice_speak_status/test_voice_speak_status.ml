@@ -177,6 +177,40 @@ let test_the_status_words_read_back () =
   Alcotest.(check bool) "a word nobody writes is not read" true
     (Voice_bridge.agent_speak_completion_of_string "played" = None)
 
+let check_mcp_browser_audio ~reply ~check_calls ~mp3 =
+  let module Speak = Masc.Voice_speak in
+  let tts =
+    match Voice_config.load_detailed () with
+    | Ok { tts = Some tts; _ } -> tts
+    | Ok { tts = None; _ } | Error _ -> Alcotest.fail "missing fixture TTS"
+  in
+  let mcp text =
+    reply "audio";
+    let envelope =
+      `Assoc ["result", `Assoc ["content", `List [`Assoc ["text", `String text]]]]
+    in
+    let open Result.Syntax in
+    let* result = Speak.extract_mcp_result envelope in
+    Speak.with_mcp_browser_audio ~account_request:Runtime_account_access.Operator_call
+      ~tts ~agent_id:"speaker" ~message:"browser audio" ~audio_device:None result
+  in
+  List.iter (fun text ->
+    Alcotest.(check bool) "malformed completion refused" true (Result.is_error (mcp text));
+    check_calls "") ["bad JSON"; "{}"; {|{"status":"unexpected"}|}];
+  List.iter (fun text ->
+    Alcotest.(check bool) "existing result unchanged" true
+      (mcp text = Ok (Yojson.Safe.from_string text));
+    check_calls "")
+    [ {|{"status":"dedup_skipped"}|}; {|{"status":"spoken","audio_file":"existing.mp3"}|} ];
+  List.iter (fun text ->
+    let response = mcp text |> Result.get_ok in
+    let path = field response "audio_file" |> Option.get in
+    Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
+      check_calls "first\n";
+      Alcotest.(check string) "one playable browser clip" mp3
+        (In_channel.with_open_bin path In_channel.input_all)))
+    [ {|{"status":"spoken"}|}; {|{"status":"synthesized"}|} ]
+
 let test_runtime_voice_failures () =
   let module Failure = Masc.Voice_render_error in
   let render message =
@@ -197,40 +231,149 @@ let test_runtime_voice_failures () =
   Config_dir_resolver.reset ();
   expect ~status:400 "empty_message" " ";
   expect ~status:503 "no_tts_configured" "hello";
-  write runtime_toml {|[voice.tts]
+  let first = {|[voice.tts]
 default_voice = "speaker"
 [[voice.tts.endpoints]]
 id = "fixture"
 kind = "openai_compat"
 model = "speech"
 base_url = "https://voice.invalid"
+api_key_env = "MASC_TEST_RENDER_KEY"
 enabled = true
-|};
-  Config_dir_resolver.reset ();
-  let reply metadata =
-    write ~perm:0o755 (Filename.concat bin "curl")
-      (Printf.sprintf {|#!/bin/sh
+|} in
+  let second = {|[[voice.tts.endpoints]]
+id = "fallback"
+kind = "openai_compat"
+model = "other-speech"
+base_url = "https://fallback.invalid"
+api_key_env = "MASC_TEST_RENDER_KEY"
+enabled = true
+|} in
+  (* Three silent MPEG-1 Layer III frames at 128 kbps, 44.1 kHz stereo. *)
+  let frame = "\xff\xfb\x90\x00" ^ String.make 413 '\000' in
+  let mp3 = frame ^ frame ^ frame in
+  let template = Filename.concat base "template.mp3" in
+  let calls = Filename.concat base "render-calls" in
+  write template mp3;
+  Unix.putenv "MASC_TEST_RENDER_MP3" template;
+  Unix.putenv "MASC_TEST_RENDER_KEY" "fixture-private-key";
+  Unix.putenv "MASC_TEST_RENDER_CALLS" calls;
+  write ~perm:0o755 (Filename.concat bin "curl")
+    {|#!/bin/sh
+mode="$MASC_TEST_RENDER_MODE"
+endpoint=first
 while [ "$#" -gt 0 ]; do
-  if [ "$1" = "-o" ]; then shift; output="$1"; fi
+  case "$1" in
+    *fixture-private-key*) exit 91 ;;
+    --header) shift; [ "$1" = "@-" ] || exit 92; from_stdin=1 ;;
+    --data-binary) shift; body="${1#@}" ;;
+    https://fallback.invalid/*) mode=audio; endpoint=second ;;
+    -o) shift; output="$1" ;;
+  esac
   shift
 done
-printf '%%s' '%s' > "$output"
-printf '%%s' '%s'
-|} (String.make 256 '#') metadata)
+[ "$from_stdin" = 1 ] || exit 93
+case "$(cat)" in *"Authorization: Bearer fixture-private-key"*) ;; *) exit 94 ;; esac
+echo "$endpoint" >> "$MASC_TEST_RENDER_CALLS"
+case "$mode" in
+  cancel)
+    echo incomplete > "$output"
+    printf '%s\n%s\n' "$output" "$body" > "$MASC_TEST_RENDER_CALLS.files"
+    : > "$MASC_TEST_RENDER_CALLS.ready"
+    exec /bin/sleep 15 ;;
+  write) echo incomplete > "$output"; exit 23 ;;
+  timeout) exit 28 ;;
+  deadline) exit 124 ;;
+  refused) echo '#private' > "$output"; printf '429\napplication/json'; exit 0 ;;
+  non_audio) cp "$MASC_TEST_RENDER_MP3" "$output"; printf '200\napplication/json'; exit 0 ;;
+  bad_mp3) printf '%0256d' 0 > "$output" ;;
+  missing) ;;
+  audio) cp "$MASC_TEST_RENDER_MP3" "$output" ;;
+  *) exit 95 ;;
+esac
+printf '200\naudio/mpeg'
+|};
+  let reply mode =
+    write calls "";
+    Unix.putenv "MASC_TEST_RENDER_MODE" mode
   in
+  write runtime_toml first;
+  Config_dir_resolver.reset ();
   Eio_main.run @@ fun env ->
   Process_eio.init ~cwd_default:(Eio.Stdenv.cwd env)
     ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
-  reply "429\napplication/json";
-  expect ~status:503 "provider_http_429" "hello";
-  reply "200\napplication/json";
-  expect ~status:503 "invalid_audio" "hello";
-  reply "200\naudio/mpeg";
+  List.iter (fun (mode, code) -> reply mode; expect ~status:503 code "hello")
+    [ "refused", "provider_http_429"; "non_audio", "invalid_audio"; "bad_mp3", "invalid_audio"
+    ; "timeout", "provider_timeout"; "deadline", "provider_timeout" ];
+  write runtime_toml (first ^ second);
+  Config_dir_resolver.reset ();
+  let check_calls expected =
+    Alcotest.(check string) "provider attempts" expected
+      (In_channel.with_open_bin calls In_channel.input_all)
+  in
+  List.iter (fun mode ->
+    reply mode;
+    expect ~status:503 "clip_unavailable" "hello";
+    check_calls "first\n") ["write"; "missing"];
+  let clock = Eio.Stdenv.clock env in
+  let cancel_partial ?(playing = false) label run =
+    reply (if playing then "audio" else "cancel");
+    let ready = calls ^ ".ready" in
+    let cancelled = ref false in
+    let files = ref [] in
+    let rec wait_for_write () =
+      if Sys.file_exists ready then (
+        Sys.remove ready;
+        files := In_channel.with_open_bin (calls ^ ".files") In_channel.input_lines;
+        Alcotest.(check int) "files owned by this stage"
+          (if playing then 1 else 2) (List.length !files);
+        List.iter (fun path -> Alcotest.(check bool) "written" true (Sys.file_exists path)) !files)
+      else (Eio.Time.sleep clock 0.005; wait_for_write ())
+    in
+    Eio.Time.with_timeout_exn clock 5. (fun () ->
+      Eio.Fiber.first
+        (fun () ->
+          try run (); Alcotest.fail (label ^ " returned after cancellation") with
+          | Eio.Cancel.Cancelled _ as exn -> cancelled := true; raise exn)
+        wait_for_write);
+    Alcotest.(check bool) (label ^ " propagated cancellation") true !cancelled;
+    check_calls "first\n";
+    List.iter (fun path ->
+      Alcotest.(check bool) (label ^ " removed temporary file") false (Sys.file_exists path)) !files
+  in
+  check_mcp_browser_audio ~reply ~check_calls ~mp3;
+  reply "refused";
   match render "hello" with
   | Error reason -> Alcotest.fail (Failure.code reason)
   | Ok path ->
     Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
-      Alcotest.(check string) "only successful audio is returned" (String.make 256 '#')
+      check_calls "first\nsecond\n";
+      let account_request = Runtime_account_access.Operator_call in
+      cancel_partial "render" (fun () -> ignore (render "cancel render"));
+      cancel_partial "probe" (fun () ->
+        ignore (Voice_bridge.probe_tts ~account_request ~message:"cancel probe" ()));
+      let say message =
+        Eio.Switch.run @@ fun sw ->
+        Voice_bridge.agent_speak ~sw ~clock ~net:(Eio.Stdenv.net env) ~account_request
+          ~agent_id:"speaker" ~message ()
+      in
+      cancel_partial "speak" (fun () -> ignore (say "cancel speak"));
+      let player = Filename.concat bin "afplay" in
+      let original = In_channel.with_open_bin player In_channel.input_all in
+      write runtime_toml (first ^ second ^ "\n[voice.local_playback]\nenabled = true\n");
+      Config_dir_resolver.reset ();
+      Fun.protect ~finally:(fun () -> write player original) (fun () ->
+        write player {|#!/bin/sh
+printf '%s\n' "$1" > "$MASC_TEST_RENDER_CALLS.files"
+: > "$MASC_TEST_RENDER_CALLS.ready"
+exec /bin/sleep 15
+|};
+        cancel_partial ~playing:true "playback" (fun () -> ignore (say "playing"));
+        let repeated = say "playing" |> Result.get_ok in
+        Alcotest.(check bool) "interrupted playback is not restarted" true
+          (repeated.completion = Voice_bridge.Dedup_skipped);
+        check_calls "first\n");
+      Alcotest.(check string) "only successful audio is returned" mp3
         (In_channel.with_open_bin path In_channel.input_all))
 
 let () =

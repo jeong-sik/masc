@@ -253,6 +253,7 @@ raise SystemExit(1)
             ("report http_503", "runtime_tts_http_503", "http_503"),
             ("report provider_http_429", "runtime_tts_provider_http_429", "provider_http_429"),
             ("report provider_timeout", "runtime_tts_provider_timeout", "provider_timeout"),
+            ("report clip_unavailable", "runtime_tts_clip_unavailable", "clip_unavailable"),
             ("report http_503 renderer-secret", "runtime_tts_render_failed", "MASC voice-render failed (exit 1)"),
             ("report renderer-secret", "runtime_tts_render_failed", "MASC voice-render failed (exit 1)"),
             ("empty render", "runtime_tts_empty_audio", "empty audio clip (0 bytes)"),

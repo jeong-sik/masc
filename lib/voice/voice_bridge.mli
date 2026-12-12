@@ -202,7 +202,8 @@ val render_audio :
   message:string ->
   (string, Voice_render_error.t) result
 (** Render an audio file using the configured HTTP TTS endpoints in order.
-    The caller owns the file and its cleanup. *)
+    A local clip failure stops the chain. The caller owns the returned file
+    and its cleanup. *)
 
 val agent_speak :
   sw:Eio.Switch.t ->

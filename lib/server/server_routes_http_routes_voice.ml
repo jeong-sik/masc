@@ -209,6 +209,15 @@ let handle_render request reqd body =
   let respond_error ~status message =
     respond_json ~status ~request reqd (`Assoc [ "error", `String message ])
   in
+  let render_failure reason =
+    let status =
+      match reason with
+      | Voice_render_error.Empty_message -> `Bad_request
+      | No_tts_configured | Invalid_configuration | Clip_unavailable | Provider _ ->
+          `Service_unavailable
+    in
+    respond_json ~status ~request reqd (Voice_render_error.to_json reason)
+  in
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error _ ->
       respond_error ~status:`Bad_request "Expected a JSON object with agent and message"
@@ -218,21 +227,17 @@ let handle_render request reqd body =
         when String.trim agent_id <> "" -> (
           match Voice_bridge.render_audio ~account_request:Runtime_account_access.Operator_call
                   ~agent_id ~message with
-          | Error reason ->
-              let status =
-                match reason with
-                | Voice_render_error.Empty_message -> `Bad_request
-                | No_tts_configured | Invalid_configuration | Provider _ -> `Service_unavailable
-              in
-              respond_json ~status ~request reqd (Voice_render_error.to_json reason)
+          | Error reason -> render_failure reason
           | Ok path ->
               let clip = Fun.protect ~finally:(fun () -> try Sys.remove path with Sys_error _ -> ())
-                (fun () -> Fs_compat.load_file_opt path) in
+                (fun () ->
+                  try Fs_compat.load_file_opt path with
+                  | Sys_error _ | Unix.Unix_error _ -> None) in
               (match clip with
+              | None | Some "" -> render_failure Clip_unavailable
               | Some bytes ->
                   Http.Response.bytes ~content_type:"audio/mpeg"
-                    ~headers:[ "cache-control", "no-store" ] bytes reqd
-              | None -> respond_error ~status:`Internal_server_error "The rendered clip could not be read"))
+                    ~headers:[ "cache-control", "no-store" ] bytes reqd))
       | _ -> respond_error ~status:`Bad_request "Voice rendering needs an agent and a message")
   | _ -> respond_error ~status:`Bad_request "Expected a JSON object with agent and message"
 

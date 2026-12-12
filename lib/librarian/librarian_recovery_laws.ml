@@ -200,3 +200,71 @@ module Snapshot =
   let confirm same expected synced after =
     (&&) synced (Tail.accepts same expected after)
  end
+
+module Opening =
+ struct
+  type stop =
+  | Diverged
+  | Lost
+  | Bad_memory
+  | Unwritable
+  | Raised
+
+  (** val permitted : stop -> bool **)
+
+  let permitted = function
+  | Diverged -> true
+  | Lost -> true
+  | Bad_memory -> false
+  | Unwritable -> false
+  | Raised -> false
+
+  type ('a, 'b) evidence =
+  | Absent
+  | Damaged of 'a
+  | Readable of 'b
+  | Unconfirmed
+
+  type 'b startup =
+  | Start
+  | Restore of 'b
+  | Unreadable
+  | Retry
+
+  (** val boot : ('a1, 'a2) evidence -> 'a2 startup **)
+
+  let boot = function
+  | Absent -> Start
+  | Damaged _ -> Unreadable
+  | Readable row -> Restore row
+  | Unconfirmed -> Retry
+
+  type ('a, 'b) adoption =
+  | From_start of 'a option
+  | Continue of 'b
+  | No_write
+
+  (** val adopt : ('a1, 'a2) evidence -> ('a1, 'a2) adoption **)
+
+  let adopt = function
+  | Absent -> From_start None
+  | Damaged tip -> From_start (Some tip)
+  | Readable row -> Continue row
+  | Unconfirmed -> No_write
+
+  type 't inspection =
+  | Mismatch
+  | Rejected
+  | Checked of 't
+
+  (** val inspect :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> (unit -> 'a2 option) -> 'a2
+      inspection **)
+
+  let inspect same wanted actual decode =
+    if same actual wanted
+    then (match decode () with
+          | Some m -> Checked m
+          | None -> Rejected)
+    else Mismatch
+ end

@@ -1175,12 +1175,23 @@ let resume place ~boot t ~at =
   | Idle _ | Asking _ -> t, Not_done Nothing_to_resume
 ;;
 
+let can_adopt (stop : Store.stop) =
+  let module Opening = Librarian_recovery_laws.Opening in
+  Opening.permitted
+    (match stop with
+     | Log_diverged _ -> Diverged
+     | Log_unreadable -> Lost
+     | Memory_unreadable -> Bad_memory
+     | Store_unwritable -> Unwritable
+     | Raised _ -> Raised)
+;;
+
 let adopt { memory_dir; turns_dir; keeper_id } t ~at ~by ~observed =
   match t.state with
   | Idle _ | Asking _ | Resting _ | Refused_at_bottom _ -> t, Not_done Not_stopped
-  | Stopped ((Memory_unreadable | Store_unwritable | Raised _) as stop) ->
+  | Stopped stop when not (can_adopt stop) ->
     t, Not_done (Act_unavailable (Store_stopped stop))
-  | Stopped (Log_diverged _ | Log_unreadable) ->
+  | Stopped _ ->
     (match Store.adopt ~memory_dir ~turns_dir ~keeper_id ~at ~by ~observed with
      | Ok store ->
        next_ask

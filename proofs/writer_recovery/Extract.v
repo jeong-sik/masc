@@ -19,4 +19,5 @@ Extraction "librarian_recovery_laws.ml"
   Tail.accepts
   Receipt.check Receipt.baseline
   Row.check Row.position
-  Snapshot.read Snapshot.confirm.
+  Snapshot.read Snapshot.confirm
+  Opening.permitted Opening.boot Opening.adopt Opening.inspect.

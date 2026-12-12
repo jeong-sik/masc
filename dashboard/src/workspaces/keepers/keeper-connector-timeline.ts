@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, RefreshCw } from 'lucide-react'
 import { authSession, canAccessAdmin, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { ConnectorTimeline } from './connector-timeline'
-import { timelineSources, type TimelineCall, type TimelineSource } from './connector-timeline-model'
+import { timelineSources, type TimelineCall, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { readConnectorCalls, timelinePageReader, type KeeperCalls, type TimelineReader } from './connector-timeline-read'
 import { keeperOwnershipKey } from './keeper-access'
 import { identityConnectionsFailure, loadKeeperIdentityConnections, readKeeperIdentityConnections } from './keeper-identity-connections'
@@ -82,6 +82,10 @@ function ConnectedTimeline(props: ConnectedProps) {
   const [history, setHistory] = useState<HistoryRead | null>(null)
   const pages = history?.pages
   const pageReader = history?.reader
+  const selection = useRef<TimelineFilters>({})
+  const onSelection = useCallback((filters: TimelineFilters) => {
+    selection.current = filters
+  }, [])
   const render = useCallback((row: TimelineCall) => pageReader && html`
     <${KeeperToolCallInspector} entry=${row.entry} keeperName=${row.source.name}
       ownership=${row.source.ownership} timelineRead=${pageReader.read} />
@@ -94,7 +98,7 @@ function ConnectedTimeline(props: ConnectedProps) {
         reader,
         pages: new Map(previous?.reader === reader ? previous.pages : undefined).set(page.name, page),
       }))
-    })
+    }, undefined, () => selection.current)
     return () => ctrl.abort()
   }, [sources, read])
   const all = useMemo(() => sources.flatMap(source => {
@@ -130,5 +134,6 @@ function ConnectedTimeline(props: ConnectedProps) {
     </details>`}
   `
   return html`<${ConnectorTimeline} sources=${props.sources} rows=${rows} busy=${busy} incomplete=${!!props.partial || issues.length > 0} notice=${notice}
-    renderResult=${render} onFilter=${pageReader?.focus} onKeeper=${props.onKeeper} actions=${actions} />`
+    renderResult=${render} onSelection=${onSelection} onFilter=${pageReader?.focus}
+    onKeeper=${props.onKeeper} actions=${actions} />`
 }

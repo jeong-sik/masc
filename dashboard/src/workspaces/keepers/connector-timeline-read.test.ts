@@ -5,7 +5,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { fetchKeeperToolCallsApi, fetchKeeperToolResultApi } from './keepers-api'
 import { applyToolResultPage } from './tool-result-state'
 import { ok } from '../../lib/result'
-import { connectorCalls, type TimelineSource } from './connector-timeline-model'
+import { connectorCalls, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import type { KeeperToolCallsData, KeeperToolResultResponse } from './types'
 import { readConnectorCalls, timelinePageReader } from './connector-timeline-read'
 
@@ -40,6 +40,51 @@ describe('Progressive connector reads', () => {
     slow.resolve()
     await loader
     expect(done.at(-1)).toBe('art')
+  })
+
+  it('moves a newly selected Keeper to the next free slot and still reads the roster once', async () => {
+    const selected: { current: TimelineFilters } = { current: {} }
+    const visits: string[] = []
+    const paused = gate()
+    const next = gate()
+    const posted: string[] = []
+    const done = readConnectorCalls(sources, 50, new AbortController().signal, page => posted.push(page.name),
+      async keeper => {
+        visits.push(keeper)
+        if (keeper === 'art') await next.promise
+        else if (keeper !== 'print') await paused.promise
+        return ok(calls(keeper))
+      }, () => selected.current)
+    expect(visits).not.toContain('print')
+    const started = visits.length
+    selected.current = { keepers: ['print'] }
+    next.resolve()
+    await vi.waitFor(() => expect(visits.length).toBeGreaterThan(started))
+    expect(visits[started]).toBe('print')
+    expect(posted).toContain('print')
+    paused.resolve()
+    await done
+    expect(visits.sort()).toEqual(sources.map(s => s.name).sort())
+  })
+
+  it('uses both Keeper and service on refresh, and respects a change of selection mid-read', async () => {
+    const roster = sources.map(s => s.name === 'art' || s.name === 'print'
+      ? { ...s, connections: [{ ...s.connections[0]!, providerId: 'github' }] } : s)
+    let selection: TimelineFilters = { keepers: ['audio', 'print'], services: ['github'] }
+    const visits: string[] = []
+    const pending = gate()
+    const done = readConnectorCalls(roster, 50, new AbortController().signal, () => {}, async keeper => {
+      visits.push(keeper)
+      await pending.promise
+      return ok(calls(keeper))
+    }, () => selection)
+    expect(visits[0]).toBe('print')
+    const started = visits.length
+    selection = { keepers: ['unlisted', 'studio'] }
+    pending.resolve()
+    await done
+    expect(visits[started]).toBe('studio')
+    expect(visits.sort()).toEqual(sources.map(s => s.name).sort())
   })
 
   it('drops late results and stops scheduling unvisited Keepers after cancellation', async () => {

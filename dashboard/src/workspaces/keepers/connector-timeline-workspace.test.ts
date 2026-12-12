@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { flushSync } from 'react-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
@@ -35,7 +36,7 @@ function route() {
     entityTab=${r.entityTab} onNavigate=${resetRouterForTests} onInspect=${vi.fn()} />`
 }
 
-function network(options: { truncated?: boolean; full?: boolean } = {}) {
+function network(options: { truncated?: boolean; full?: boolean; roster?: typeof keepers; hold?: Promise<void> } = {}) {
   const calls: string[] = []
   const limits: number[] = []
   const originals: string[] = []
@@ -45,9 +46,10 @@ function network(options: { truncated?: boolean; full?: boolean } = {}) {
     const { pathname } = url
     if (pathname === '/api/v1/gate/keepers') {
       const name = url.searchParams.get('name')
+      const roster = options.roster ?? keepers
       return Response.json({
-        keepers: name ? keepers.filter(row => row.name === name) : keepers, observer_instance_id: instance.id,
-        total: name ? 1 : keepers.length + Number(!!options.truncated), truncated: !name && options.truncated === true,
+        keepers: name ? roster.filter(row => row.name === name) : roster, observer_instance_id: instance.id,
+        total: name ? 1 : roster.length + Number(!!options.truncated), truncated: !name && options.truncated === true,
       })
     }
     if (pathname === '/api/v1/keepers/turns') return Response.json({ rows: [], observer_instance_id: instance.id })
@@ -55,6 +57,7 @@ function network(options: { truncated?: boolean; full?: boolean } = {}) {
     if (pathname.endsWith('/tool-calls')) {
       calls.push(keeper ?? '')
       limits.push(Number(url.searchParams.get('limit')))
+      if (options.hold) await options.hold
       if (keeper === 'offline') return Response.json({ error: 'unavailable' }, { status: 503 })
       return Response.json({
         keeper, health: 'ok', entries: [
@@ -135,6 +138,31 @@ describe('Keeper workspace connector timeline', () => {
     await waitFor(() => expect(labels()[0]).toBe('art · GitHub · PR 조회'))
     fireEvent.click(view.getAllByRole('button', { name: '대화 열기' })[0]!)
     expect(currentRoute.peek().path).toBe('/keepers/art/chat')
+  })
+
+  it('prioritizes the selection before the deferred rows render, even before the first history arrives', async () => {
+    const roster = ['art', 'audio', 'design', 'print', 'studio', 'voice'].map(name => ({ name, ownership: operator }))
+    const byKeeper = new Map(roster.map(({ name }) => [name, [github]]))
+    vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({ byKeeper }))
+    let release!: () => void
+    const hold = new Promise<void>(resolve => { release = resolve })
+    const { calls } = network({ roster, hold })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    fireEvent.click(await view.findByRole('button', { name: 'Keeper' }))
+    const choice = view.getByRole('button', { name: 'voice' })
+    const started = calls.length
+    expect(started).toBeGreaterThan(0)
+    expect(calls).not.toContain('voice')
+    await act(async () => {
+      flushSync(() => choice.click())
+      expect(choice.getAttribute('aria-pressed')).toBe('true')
+      release()
+      await vi.waitFor(() => expect(calls.length).toBeGreaterThan(started))
+    })
+    expect(calls[started]).toBe('voice')
+    await view.findByText('#1 · voice revision')
+    expect(calls.slice().sort()).toEqual(roster.map(r => r.name))
   })
 
   it('retains a Keeper filter and the deeper history across a connection switch, but evicts detached results', async () => {

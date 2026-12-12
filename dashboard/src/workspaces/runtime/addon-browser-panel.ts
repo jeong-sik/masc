@@ -183,6 +183,8 @@ function BrowserClient({ target, client, observedAt, epoch, stale, onRead, onIns
 interface Inventory {
   readonly data: BrowserClientsPayload | null
   readonly error: ApiError | null
+  /** Null while reading. A different scope needs a new inventory even before its effect starts. */
+  readonly settledScope: string | null
 }
 
 /** A new observation sequence alone does not change who is connected. */
@@ -219,23 +221,25 @@ export function AddonBrowserPanel({ worker, modules, epoch, visible, rackUnavail
   readonly onInspect: Inspect
   readonly onCatalog: () => void
 }) {
-  const [inventory, setInventory] = useState<Inventory>({ data: null, error: null })
+  const [inventory, setInventory] = useState<Inventory>({ data: null, error: null, settledScope: null })
   const request = useRef<AbortController | null>(null)
   const scope = connectionSet(modules)
+  const reading = visible && inventory.settledScope !== scope
   const refresh = useCallback(async () => {
     if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
     request.current?.abort()
     const ctrl = new AbortController()
     request.current = ctrl
+    setInventory((previous) => previous.settledScope === null ? previous : { ...previous, settledScope: null })
     const reply = await apiRequest<BrowserClientsPayload>({
       method: 'GET', path: CLIENTS_PATH, envelope: 'ok_data', decode: decodeInventory, signal: ctrl.signal,
     })
     if (ctrl.signal.aborted || !isEpochCurrent(epoch)) return
-    if (reply.ok) setInventory({ data: reply.value, error: null })
+    if (reply.ok) setInventory({ data: reply.value, error: null, settledScope: scope })
     else if (reply.error.kind !== 'aborted' && reply.error.kind !== 'epoch_stale') {
-      setInventory((previous) => ({ data: reply.error.retryable ? previous.data : null, error: reply.error }))
+      setInventory((previous) => ({ data: reply.error.retryable ? previous.data : null, error: reply.error, settledScope: scope }))
     }
-  }, [epoch])
+  }, [epoch, scope])
   useEffect(() => {
     if (!visible) return
     void refresh()
@@ -246,7 +250,7 @@ export function AddonBrowserPanel({ worker, modules, epoch, visible, rackUnavail
       reconnect()
       resync()
     }
-  }, [scope, refresh, visible])
+  }, [refresh, visible])
 
   const refreshConnections = async () => {
     const previous = request.current
@@ -272,7 +276,7 @@ export function AddonBrowserPanel({ worker, modules, epoch, visible, rackUnavail
     <section className="wka-card addon-browser-list" data-testid="browser-lane-section" aria-label="브라우저 연결">
       <div className="wka-h">
         <strong>브라우저 연결</strong>
-        <${RefreshButton} label="연결 새로고침" onRefresh=${refreshConnections} />
+        <${RefreshButton} label="연결 새로고침" onRefresh=${refreshConnections} reading=${reading} />
       </div>
       ${error?.status === 503 ? html`
         <div className="ap-error sev-warn" data-testid="browser-lane-503" role="status">
@@ -280,15 +284,15 @@ export function AddonBrowserPanel({ worker, modules, epoch, visible, rackUnavail
           <button type="button" className="btn-ghost" onClick=${onCatalog}>패키지 탐색</button>
         </div>
       ` : error !== null && html`<div className="ap-error" role="alert">브라우저 연결 조회 실패 · ${error.message}</div>`}
-      ${data === null && error === null && html`<div role="status">브라우저 연결 확인 중…</div>`}
-      ${data !== null && error !== null && html`<div role="status">이전에 확인한 연결입니다. 새로고침 후 다시 읽어 주세요.</div>`}
+      ${reading && clients.length === 0 && html`<div role="status">브라우저 연결 확인 중…</div>`}
+      ${!reading && data !== null && error !== null && html`<div role="status">이전에 확인한 연결입니다. 새로고침 후 다시 읽어 주세요.</div>`}
       ${issues.map((issue, i) => html`
         <div key=${i} className="ap-error sev-warn" role="alert">${issueText(issue)}</div>
       `)}
       ${data !== null && !data.inventoryComplete && issues.length === 0 && html`
         <div className="addon-browser-meta" role="status">일부 공유 연결은 확인하지 못했습니다.</div>
       `}
-      ${data !== null && clients.length === 0 && issues.length === 0 && html`
+      ${!reading && data !== null && clients.length === 0 && issues.length === 0 && html`
         <div role="status">${worker.connections?.length === 0
           ? '이 워커가 보고한 연결이 없습니다.'
           : '이 워커에 해당하는 공유 연결을 확인하지 못했습니다. 연결을 새로고침해 주세요.'}</div>

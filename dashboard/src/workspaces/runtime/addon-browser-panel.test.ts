@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { REFRESH_MIN_BUSY_MS } from '../../components/primitives/refresh-button'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
 import * as observer from '../../core/observer'
 import { html } from '../../lib/html'
@@ -130,14 +131,24 @@ describe('Add-ons browser connections', () => {
     expect(inspect.mock.calls[0]?.[0].data).toEqual([tab])
   })
 
-  it('requests one inventory when a manual refresh discovers a replacement client', async () => {
+  it('keeps refresh busy until the one replacement inventory answers, without asking for another refresh', async () => {
     open()
     await screen.findByRole('button', { name: 'Open Tabs 읽기' })
     const replacement = { ...blue, clientId: 'reconnected' }
     rack = browserRack(2, replacement)
-    getClients = () => inventory([replacement, green])
-    await act(async () => { fireEvent.click(panel().getByRole('button', { name: '연결 새로고침' })) })
+    const replacementInventory = deferred()
+    getClients = () => replacementInventory.pending
+    const refresh = panel().getByRole('button', { name: '연결 새로고침' })
+    vi.useFakeTimers()
+    await act(async () => { fireEvent.click(refresh) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(REFRESH_MIN_BUSY_MS) })
     expect(count(clientsPath)).toBe(2)
+    expect(refresh.getAttribute('aria-busy')).toBe('true')
+    expect(panel().queryByText(/공유 연결을 확인하지 못했습니다/)).toBeNull()
+    expect(panel().queryByRole('button', { name: 'Open Tabs 읽기' })).toBeNull()
+    await act(async () => replacementInventory.release(inventory([replacement, green])))
+    expect(refresh.getAttribute('aria-busy')).toBe('false')
+    vi.useRealTimers()
     readTabs = () => Response.json({ ok: true, data: tabData(replacement) })
     fireEvent.click(button())
     await screen.findByText(tab.title)

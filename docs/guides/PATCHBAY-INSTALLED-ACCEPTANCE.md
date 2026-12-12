@@ -21,8 +21,10 @@ works on its own without a server, login or network connection.
    has focus. The screenshots show the isolated test workspace. They cannot
    send a webhook, trigger a schedule or modify a patch.
 
-**미확인** means the probe lacks the evidence for that check. **실패** marks
-a recorded failure. For **확인 미완료**, keep the archive and inspect
+**미확인** means the probe lacks the evidence for that check. For example, if
+a menu capture stops before Escape, focus return remains unverified and that
+image is marked **캡처 미확인**. **실패** marks a recorded failure of the
+check itself. For **확인 미완료**, keep the archive and inspect
 `acceptance.json` and the corresponding run's browser receipts. A missing or
 damaged receipt or screenshot cannot produce a passing report. A run stopped
 before the report writer is verified may have no HTML.

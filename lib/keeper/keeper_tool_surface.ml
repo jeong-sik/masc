@@ -12,7 +12,7 @@ include Keeper_tool_surface_ops
 (* ctx-free body for keeper_dispatch_ref path.  Uses
    [Workspace.config] only (no Eio fields), letting Keeper_tool_surface register
    masc_keeper_list with [Keeper_dispatch_ref] at module load. *)
-let keeper_list_body ?observer_instance ?candle ~(config : Workspace.config) args : tool_result =
+let keeper_list_body ?observer_instance ?candle ?offset ~(config : Workspace.config) args : tool_result =
   let fresh =
     match args with
     | `Assoc fields ->
@@ -43,10 +43,7 @@ let keeper_list_body ?observer_instance ?candle ~(config : Workspace.config) arg
   | Ok fresh, Ok named ->
   (* A narrowed answer is read for a change that just happened, so it never
      comes from the list cache and never replaces it. *)
-  let cache_bypassed = match fresh, named with
-    | false, None -> false
-    | true, (None | Some _) | false, Some _ -> true
-  in
+  let cache_bypassed = fresh || Option.is_some named || Option.is_some offset in
   (* Read before consulting the projection cache: a previously readable
      roster cannot certify a directory that has since become unreadable.
      The census also raises when the roster path cannot even be ensured
@@ -127,12 +124,16 @@ let keeper_list_body ?observer_instance ?candle ~(config : Workspace.config) arg
            behind masc#29077, where a 129-keeper workspace answered 50 and the
            operational keepers, sorting after ~90 benchmark ones, all fell off
            the end. *)
-        let total = List.length all_names in
-        let names = match named with
-          | None -> take limit all_names
-          | Some _ -> all_names
+        let names, total, truncated, page_fields =
+          match named with
+          | Some _ -> all_names, List.length all_names, false, []
+          | None when detailed && Option.is_some observer_instance ->
+              let page = Keeper_roster_page.select ~offset ~limit all_names in
+              page.names, page.total, page.truncated, page.fields
+          | None ->
+              let total = List.length all_names in
+              take limit all_names, total, limit < total, []
         in
-        let truncated = List.length names < total in
         let rows =
           names
           |> List.filter_map (fun name ->
@@ -142,7 +143,7 @@ let keeper_list_body ?observer_instance ?candle ~(config : Workspace.config) arg
                  keeper_list_row_json_of_shape ~shape:row_shape ~runtime_class:"keeper"
                    config name)
         in
-        (* [truncated] answers "did [limit] drop names", nothing else. [count]
+        (* [truncated] answers "are there names after this page". [count]
            can still be below [min total limit] in the detailed shape when a
            listed name has no readable metadata and
            [keeper_list_row_json_of_shape] yields no row. *)
@@ -152,6 +153,7 @@ let keeper_list_body ?observer_instance ?candle ~(config : Workspace.config) arg
             ("limit", `Int limit);
             ("truncated", `Bool truncated);
           ]
+          @ page_fields
           @ match named with
             | None -> []
             | Some named ->
@@ -213,8 +215,8 @@ let keeper_list_body ?observer_instance ?candle ~(config : Workspace.config) arg
     | false, _ | true, _ -> data in
   tool_result_ok_data data
 
-let observer_list ?candle ~instance ~config args =
-  keeper_list_body ~observer_instance:instance ?candle ~config args
+let observer_list ?candle ?offset ~instance ~config args =
+  keeper_list_body ~observer_instance:instance ?candle ?offset ~config args
   |> tool_result_with_tool_name ~tool_name:"masc_keeper_list"
 
 let handle_keeper_list ctx args : tool_result =

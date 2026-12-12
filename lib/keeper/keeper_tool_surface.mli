@@ -32,9 +32,11 @@ val dispatch :
 
 (** Read the Keeper list for an HTTP observer's captured workspace. Its
     projection cache belongs to that instance, including after a replacement
-    at the same filesystem path. *)
+    at the same filesystem path. [offset] continues the detailed name census
+    without using or replacing the first-page cache. *)
 val observer_list :
   ?candle:Candle_observe.t Lazy.t ->
+  ?offset:Keeper_roster_page.offset ->
   instance:string -> config:Workspace.config -> Yojson.Safe.t -> tool_result
 
 (** Internal async-message entry point for adapters whose authenticated

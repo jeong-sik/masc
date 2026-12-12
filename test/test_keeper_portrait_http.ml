@@ -669,6 +669,49 @@ let test_gate_fresh_roster_bypasses_cache_with_auth_and_workspace () =
           (get ~router ~headers:worker ("/api/v1/gate/keepers?" ^ suffix)).status)
         [ "fresh=tru"; "fresh="; "fresh=true&fresh=false"; "fresh" ]))
 
+let test_gate_roster_continuation () =
+  with_router (fun ~config ~fx router ->
+    let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    let operator = Masc_test_rbac_fixture.admin_headers fx in
+    let add name =
+      let meta = require_ok Fun.id
+        (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ])) in
+      require_ok Fun.id (Keeper_meta_store.replace_snapshot config meta)
+    in
+    add "z-roster-last";
+    let url = "/api/v1/gate/keepers?detailed=true&limit=1" in
+    let read headers path =
+      let response = get ~router ~headers path in
+      check int "authorized roster page" 200 response.status;
+      Yojson.Safe.from_string response.body
+    in
+    let revision page = Yojson.Safe.Util.(page |> member "roster_revision" |> to_string) in
+    let names page = Yojson.Safe.Util.(page |> member "keepers" |> to_list
+      |> List.map (fun row -> row |> member "name" |> to_string)) in
+    let first = read worker url in
+    let second_url = url ^ "&offset=1" in
+    let second = read worker second_url in
+    check (list string) "the next page uses the following name"
+      [ keeper; "z-roster-last" ] (names first @ names second);
+    check int "next position counts names" 1 Yojson.Safe.Util.(first |> member "next_offset" |> to_int);
+    check int "the full count survives the offset" 2 Yojson.Safe.Util.(second |> member "total" |> to_int);
+    check bool "a last page has no successor" true
+      (Json_util.assoc_member_opt "next_offset" second = None
+       && Json_util.assoc_member_opt "truncated" second = Some (`Bool false));
+    check string "unchanged membership across pages" (revision first) (revision second);
+    check (list string) "continuations do not replace the cached first page" (names first) (names (read worker url));
+    check bool "administrative projection has its own revision" false
+      (String.equal (revision first) (revision (read operator second_url)));
+    check int "a continuation still requires authorization" 401 (get ~router second_url).status;
+    add "a-roster-first";
+    check bool "a changed census cannot be joined to the previous response" false
+      (String.equal (revision first) (revision (read worker second_url)));
+    List.iter (fun suffix ->
+      check int ("invalid continuation " ^ suffix) 400
+        (get ~router ~headers:worker ("/api/v1/gate/keepers?" ^ suffix)).status)
+      [ "offset"; "offset="; "offset=-1"; "offset=1.5"; "offset=1&offset=2";
+        "offset=1&name=art"; "offset=1&detailed=false" ])
+
 (* [name] narrows the Gate roster to one Keeper through the
    same route, so its authentication and Candle projection stay the roster's. *)
 let test_gate_named_roster_reads_one_keeper_with_auth () =
@@ -1489,6 +1532,8 @@ let () =
           test_gate_uses_one_candle_observation_per_admin_response
       ; test_case "a named Gate roster read keeps auth and Candle projection" `Quick
           test_gate_named_roster_reads_one_keeper_with_auth
+      ; test_case "Gate continues the detailed roster in the same projection" `Quick
+          test_gate_roster_continuation
       ; test_case "fresh Gate roster keeps cache, auth and workspace boundaries" `Quick
           test_gate_fresh_roster_bypasses_cache_with_auth_and_workspace
       ; test_case "joined gift window receipts and access" `Quick test_gift_windows

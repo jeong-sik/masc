@@ -647,6 +647,10 @@ clip. Check free space and permissions before trying again. It also stops on
 The `runtime.exact_output_lanes.*.slots` settings govern a separate selection
 process for exact-output tasks.
 
+After a clip is synthesized, a disabled or failed local player ends that
+attempt without contacting another TTS endpoint. Keeper speech reports
+`synthesized` with `local_playback_status` set to `skipped` or `failed`.
+
 Each transcription captures the enabled STT endpoint order and resolved models
 once, then executes that snapshot. Keeper's attachment reader captures it before
 checking its reading cache: a changed endpoint/model declaration gets a different

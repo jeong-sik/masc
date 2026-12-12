@@ -1,0 +1,67 @@
+(* TUI read model for GraphQL [Query.modelsMetrics].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [models_metrics_graphql_query.ml] and
+   [models_metrics_graphql_query.mli].
+
+   The bucket and the cached-input pair are the types [Query.runtimeMetrics]
+   answers, so the selection matches [runtime_metrics_graphql.atd]. The stream
+   of the same metrics stays on REST and decodes its own JSON. *)
+
+type cached_input = {
+  input_tokens <json name="inputTokens"> : int;
+  cache_read_tokens <json name="cacheReadTokens"> : int;
+  sample_count <json name="sampleCount"> : int;
+}
+
+type models_metrics_bucket = {
+  ts_start <json name="tsStart"> : float;
+  entry_count <json name="entryCount"> : int;
+  success_count <json name="successCount"> : int;
+  error_count <json name="errorCount"> : int;
+  p50_latency_ms <json name="p50LatencyMs"> : float nullable;
+  p95_latency_ms <json name="p95LatencyMs"> : float nullable;
+  error_rate <json name="errorRate"> : float;
+  total_cost_usd <json name="totalCostUsd"> : float nullable;
+  cache_hit_ratio <json name="cacheHitRatio"> : float nullable;
+  cached_input <json name="cachedInput"> : cached_input nullable;
+  input_tokens <json name="inputTokens"> : int nullable;
+  output_tokens <json name="outputTokens"> : int nullable;
+  cache_read_tokens <json name="cacheReadTokens"> : int nullable;
+}
+
+type models_metrics_model = {
+  model_id <json name="modelId"> : string;
+  entry_count <json name="entryCount"> : int;
+  success_count <json name="successCount"> : int;
+  error_count <json name="errorCount"> : int;
+  avg_tok_per_sec <json name="avgTokPerSec"> : float nullable;
+  p50_latency_ms <json name="p50LatencyMs"> : float nullable;
+  p95_latency_ms <json name="p95LatencyMs"> : float nullable;
+  total_input_tokens <json name="totalInputTokens"> : int nullable;
+  total_output_tokens <json name="totalOutputTokens"> : int nullable;
+  total_cache_read_tokens <json name="totalCacheReadTokens"> : int nullable;
+  total_cache_creation_tokens <json name="totalCacheCreationTokens"> : int nullable;
+  cached_input <json name="cachedInput"> : cached_input nullable;
+  total_cost_usd <json name="totalCostUsd"> : float nullable;
+  total_tool_calls <json name="totalToolCalls"> : int;
+  buckets : models_metrics_bucket list;
+}
+
+type models_metrics = {
+  window_minutes <json name="windowMinutes"> : int;
+  bucket_minutes <json name="bucketMinutes"> : int;
+  total_entries <json name="totalEntries"> : int;
+  total_error_entries <json name="totalErrorEntries"> : int;
+  models : models_metrics_model list;
+}
+
+type query_variables = {
+  window_minutes <json name="windowMinutes"> : int;
+  bucket_minutes <json name="bucketMinutes"> : int;
+}
+
+type query_root = {
+  models_metrics <json name="modelsMetrics"> : models_metrics;
+}

@@ -50,8 +50,8 @@ let models_chart_window_minutes = 1440
 let models_chart_bucket_minutes = 60
 
 let models_metrics_path ~window_minutes ~bucket_minutes =
-  Printf.sprintf "/api/v1/models/metrics?window=%d&bucket_min=%d"
-    (max 1 window_minutes) (max 0 bucket_minutes)
+  Models_metrics_graphql_query.get_path ~window_minutes:(max 1 window_minutes)
+    ~bucket_minutes:(max 0 bucket_minutes)
 
 let models_metrics_stream_path =
   Printf.sprintf "/api/v1/models/metrics/stream?window=%d&bucket_min=%d"
@@ -1216,17 +1216,10 @@ let summarize_metrics_rows ~observed_at (rows : model_metrics_row list)
   , !tot_tools
   , !p95_max )
 
-let decode_models_metrics ~observed_at json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* window_minutes = required_nonnegative_int_field body "window_minutes" in
-  let* bucket_minutes = int_field_or body "bucket_minutes" ~default:0 in
-  let* total_entries = int_field_or body "total_entries" ~default:0 in
-  let* total_error_entries = int_field_or body "total_error_entries" ~default:0 in
-  let* model_items = required_list_field body "models" in
-  let* models =
-    decode_list "models" (decode_model_metrics_row ~id_field:"model_id")
-      model_items
-  in
+(* The fleet summary the chart draws from the model rows. The REST body (the
+   stream's frames) and the GraphQL answer both end here. *)
+let models_metrics_snapshot_of ~observed_at ~window_minutes ~bucket_minutes
+    ~total_entries ~total_error_entries models : models_metrics_snapshot =
   let hourly_buckets = aggregate_model_buckets models in
   let ( fleet_cache_hit_pct
       , fleet_cost_usd
@@ -1238,23 +1231,37 @@ let decode_models_metrics ~observed_at json =
       , fleet_p95_latency_ms ) =
     summarize_metrics_rows ~observed_at models hourly_buckets
   in
+  {
+    window_minutes;
+    bucket_minutes;
+    total_entries;
+    total_error_entries;
+    models;
+    hourly_buckets;
+    fleet_cache_hit_pct;
+    fleet_cost_usd;
+    fleet_input_tokens;
+    fleet_output_tokens;
+    fleet_cache_read_tokens;
+    fleet_cache_creation_tokens;
+    fleet_tool_calls;
+    fleet_p95_latency_ms;
+  }
+
+let decode_models_metrics ~observed_at json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* window_minutes = required_nonnegative_int_field body "window_minutes" in
+  let* bucket_minutes = int_field_or body "bucket_minutes" ~default:0 in
+  let* total_entries = int_field_or body "total_entries" ~default:0 in
+  let* total_error_entries = int_field_or body "total_error_entries" ~default:0 in
+  let* model_items = required_list_field body "models" in
+  let* models =
+    decode_list "models" (decode_model_metrics_row ~id_field:"model_id")
+      model_items
+  in
   Ok
-    {
-      window_minutes;
-      bucket_minutes;
-      total_entries;
-      total_error_entries;
-      models;
-      hourly_buckets;
-      fleet_cache_hit_pct;
-      fleet_cost_usd;
-      fleet_input_tokens;
-      fleet_output_tokens;
-      fleet_cache_read_tokens;
-      fleet_cache_creation_tokens;
-      fleet_tool_calls;
-      fleet_p95_latency_ms;
-    }
+    (models_metrics_snapshot_of ~observed_at ~window_minutes ~bucket_minutes
+       ~total_entries ~total_error_entries models)
 
 let nonnegative ~what n =
   if n < 0 then Error (Printf.sprintf "%s must not be negative" what) else Ok n
@@ -1468,6 +1475,148 @@ let decode_runtime_metrics ~observed_at json =
           fleet_cache_creation_tokens;
           fleet_tool_calls;
         }
+
+(* atdgen accepts quoted numbers, so a count of ["3"] or a latency of ["NaN"]
+   would read as data. Check the JSON scalars before coercion, with the field
+   readers the REST body goes through. The generated reader still owns field
+   presence, nesting and the record. *)
+let validate_models_metrics_cached_input json =
+  let* cached = optional_object_field json "cachedInput" in
+  match cached with
+  | None -> Ok ()
+  | Some ci ->
+      let* _ = required_nonnegative_int_field ci "inputTokens" in
+      let* _ = required_nonnegative_int_field ci "cacheReadTokens" in
+      let* _ = required_nonnegative_int_field ci "sampleCount" in
+      Ok ()
+
+let validate_models_metrics_bucket bucket =
+  let* _ = required_finite_float bucket "tsStart" in
+  let* _ = required_nonnegative_int_field bucket "entryCount" in
+  let* _ = required_int_field bucket "successCount" in
+  let* _ = required_int_field bucket "errorCount" in
+  let* _ = optional_finite_float bucket "p50LatencyMs" in
+  let* _ = optional_finite_float bucket "p95LatencyMs" in
+  let* _ = required_finite_float bucket "errorRate" in
+  let* _ = optional_finite_float bucket "totalCostUsd" in
+  let* _ = optional_finite_float bucket "cacheHitRatio" in
+  let* () = validate_models_metrics_cached_input bucket in
+  let* _ = optional_nonnegative_int_opt bucket "inputTokens" in
+  let* _ = optional_nonnegative_int_opt bucket "outputTokens" in
+  let* _ = optional_nonnegative_int_opt bucket "cacheReadTokens" in
+  Ok ()
+
+let validate_models_metrics_model model =
+  let* _ = required_nonblank_string model "modelId" in
+  let* _ = required_nonnegative_int_field model "entryCount" in
+  let* _ = required_int_field model "successCount" in
+  let* _ = required_int_field model "errorCount" in
+  let* _ = optional_finite_float model "avgTokPerSec" in
+  let* _ = optional_finite_float model "p50LatencyMs" in
+  let* _ = optional_finite_float model "p95LatencyMs" in
+  let* _ = optional_nonnegative_int_opt model "totalInputTokens" in
+  let* _ = optional_nonnegative_int_opt model "totalOutputTokens" in
+  let* _ = optional_nonnegative_int_opt model "totalCacheReadTokens" in
+  let* _ = optional_nonnegative_int_opt model "totalCacheCreationTokens" in
+  let* () = validate_models_metrics_cached_input model in
+  let* _ = optional_finite_float model "totalCostUsd" in
+  let* _ = required_int_field model "totalToolCalls" in
+  let* buckets = required_list_field model "buckets" in
+  let* _ = decode_list "buckets" validate_models_metrics_bucket buckets in
+  Ok ()
+
+let validate_models_metrics_scalars data =
+  let* metrics = required_object_field data "modelsMetrics" in
+  let* _ = required_nonnegative_int_field metrics "windowMinutes" in
+  let* _ = required_nonnegative_int_field metrics "bucketMinutes" in
+  let* _ = required_nonnegative_int_field metrics "totalEntries" in
+  let* _ = required_nonnegative_int_field metrics "totalErrorEntries" in
+  let* models = required_list_field metrics "models" in
+  let* _ = decode_list "models" validate_models_metrics_model models in
+  Ok ()
+
+let models_metrics_cached_input_of_graphql = function
+  | None -> Ok None
+  | Some (c : Models_metrics_graphql_t.cached_input) ->
+      let* paired =
+        paired_cached_input_of ~input_tokens:c.input_tokens
+          ~cache_read_tokens:c.cache_read_tokens ~sample_count:c.sample_count
+      in
+      Ok (Some paired)
+
+let models_metrics_bucket_of_graphql
+    (b : Models_metrics_graphql_t.models_metrics_bucket) :
+    (model_metrics_bucket, string) result =
+  let* cached_input = models_metrics_cached_input_of_graphql b.cached_input in
+  Ok
+    {
+      ts_start = b.ts_start;
+      entry_count = b.entry_count;
+      success_count = b.success_count;
+      error_count = b.error_count;
+      p50_latency_ms = b.p50_latency_ms;
+      p95_latency_ms = b.p95_latency_ms;
+      error_rate = b.error_rate;
+      total_cost_usd = b.total_cost_usd;
+      cache_hit_ratio = b.cache_hit_ratio;
+      cached_input;
+      input_tokens = b.input_tokens;
+      output_tokens = b.output_tokens;
+      cache_read_tokens = b.cache_read_tokens;
+    }
+
+let models_metrics_model_of_graphql
+    (m : Models_metrics_graphql_t.models_metrics_model) :
+    (model_metrics_row, string) result =
+  let* cached_input = models_metrics_cached_input_of_graphql m.cached_input in
+  let* buckets =
+    decode_list "buckets" models_metrics_bucket_of_graphql m.buckets
+  in
+  Ok
+    {
+      model_id = String.trim m.model_id;
+      entry_count = m.entry_count;
+      success_count = m.success_count;
+      error_count = m.error_count;
+      avg_tok_per_sec = m.avg_tok_per_sec;
+      p50_latency_ms = m.p50_latency_ms;
+      p95_latency_ms = m.p95_latency_ms;
+      total_input_tokens = m.total_input_tokens;
+      total_output_tokens = m.total_output_tokens;
+      total_cache_read_tokens = m.total_cache_read_tokens;
+      total_cache_creation_tokens = m.total_cache_creation_tokens;
+      cached_input;
+      total_cost_usd = m.total_cost_usd;
+      total_tool_calls = m.total_tool_calls;
+      buckets;
+    }
+
+(* The answer of [Query.modelsMetrics]; the model rows and the fleet summary are
+   the ones the REST body decodes to. *)
+let decode_models_metrics_query ~observed_at json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* () = validate_models_metrics_scalars data in
+  let* (root : Models_metrics_graphql_t.query_root) =
+    try
+      Ok
+        (Models_metrics_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("models metrics GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("models metrics GraphQL JSON error: " ^ msg)
+  in
+  let metrics = root.Models_metrics_graphql_t.models_metrics in
+  let* models =
+    decode_list "models" models_metrics_model_of_graphql metrics.models
+  in
+  Ok
+    (models_metrics_snapshot_of ~observed_at
+       ~window_minutes:metrics.window_minutes
+       ~bucket_minutes:metrics.bucket_minutes
+       ~total_entries:metrics.total_entries
+       ~total_error_entries:metrics.total_error_entries models)
 
 type failover_lane = {
   id : string;

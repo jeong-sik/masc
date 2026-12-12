@@ -2100,7 +2100,7 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_models_metrics
                 (fetch_and_decode_get t ~path
-                   ~decode:(Wire_runtime.decode_models_metrics ~observed_at))
+                   ~decode:(Wire_runtime.decode_models_metrics_query ~observed_at))
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_runtime_metrics ->

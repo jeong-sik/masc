@@ -44,6 +44,9 @@ val models_chart_bucket_minutes : int
 (** The model spend chart reads 24 hours in 60-minute buckets. *)
 
 val models_metrics_path : window_minutes:int -> bucket_minutes:int -> string
+(** [GET /graphql] path of [Query.modelsMetrics]. The window reads as at least 1
+    minute and the bucket width as at least 0 (no buckets). The stream path
+    below keeps the REST route. *)
 
 val models_metrics_stream_path : string
 (** The live stream asks for the chart's window and bucket. Without them the
@@ -332,7 +335,7 @@ val decode_efficiency_month :
 (** Decodes the answer to [keeper_efficiency_path]. The server answers no
     [velocity] samples, so that list is empty. *)
 
-(** {1 24h Model & Runtime Inference Metrics ([/api/v1/models/metrics], GraphQL [Query.runtimeMetrics])} *)
+(** {1 24h Model & Runtime Inference Metrics (GraphQL [Query.modelsMetrics] and [Query.runtimeMetrics]; the model stream keeps [/api/v1/models/metrics/stream])} *)
 
 type paired_cached_input = {
   input_tokens : int;
@@ -438,6 +441,16 @@ val decode_models_metrics :
   observed_at:Clock.Mono.t ->
   Yojson.Safe.t ->
   (models_metrics_snapshot, string) result
+(** Decode the REST body, which the model-metrics stream's frames carry. *)
+
+val decode_models_metrics_query :
+  observed_at:Clock.Mono.t ->
+  Yojson.Safe.t ->
+  (models_metrics_snapshot, string) result
+(** Decode the answer of {!models_metrics_path}. A count that is not a JSON
+    integer, a latency that is not a finite JSON number, a negative count and a
+    cached-input pair that does not fit its input tokens are errors, as in the
+    REST body. *)
 
 val decode_runtime_metrics :
   observed_at:Clock.Mono.t ->

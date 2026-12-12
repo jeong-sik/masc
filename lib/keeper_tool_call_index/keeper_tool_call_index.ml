@@ -571,10 +571,75 @@ let transaction store f =
       Ok value)
 ;;
 
+(* The day file a pass began on is no longer at its path. The writer rotated
+   it out under the next segment name and a fresh file took the name, or
+   retention removed it. Neither is damage to the index: [advance_one] turns
+   this into [Moved] once the file's transaction has rolled back, and the
+   read lists the files again. Raised only in [advance_file], whose one
+   caller is [advance_one]; the helpers below return the move as a value. *)
+exception Ledger_moved
+
+(* What a day file's path names when a pass looks at it. *)
+type path_now =
+  | Regular of Unix.stats
+  | Nothing  (* retention removed the file, or the writer renamed it away *)
+
 let inspect_file path =
-  let stat = Unix.lstat path in
-  if stat.Unix.st_kind = Unix.S_REG then Ok stat
-  else Error ("ledger path is not a regular file: " ^ path)
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok Nothing
+  | stat ->
+    if stat.Unix.st_kind = Unix.S_REG then Ok (Regular stat)
+    else Error ("ledger path is not a regular file: " ^ path)
+;;
+
+let same_file (left : Unix.stats) (right : Unix.stats) =
+  left.st_dev = right.st_dev && left.st_ino = right.st_ino
+;;
+
+(* What reading a day file at its path found. *)
+type 'a ledger_read =
+  | Read of 'a
+  | Left_its_path  (* the path names another file now, or nothing *)
+  | Two_identities
+      (* the path still names the file while its open finds another: the
+         file system gives one file two identities, and reading again finds
+         the same *)
+
+let close_descriptor_noerr descriptor =
+  try Unix.close descriptor with Unix.Unix_error _ -> ()
+;;
+
+(* Every read of a day file during a pass opens it here, and reads it only
+   while the path still names the file [before] describes. After a rotation
+   the path names the fresh file. Reading that at the rotated-out file's
+   offsets would put two files into one pass. [O_NONBLOCK] keeps a FIFO put
+   at the path from holding the open, and the descriptor becomes a channel
+   only once it is [before]'s file, which is regular. *)
+let with_ledger_file ~(before : Unix.stats) path f =
+  match Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0 with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Left_its_path
+  | descriptor ->
+    let channel =
+      match
+        if same_file before (Unix.fstat descriptor)
+        then Some (Unix.in_channel_of_descr descriptor)
+        else None
+      with
+      | channel -> channel
+      | exception exn ->
+        let backtrace = Printexc.get_raw_backtrace () in
+        close_descriptor_noerr descriptor;
+        Printexc.raise_with_backtrace exn backtrace
+    in
+    (match channel with
+     | Some channel ->
+       Fun.protect ~finally:(fun () -> close_in_noerr channel) (fun () -> Read (f channel))
+     | None ->
+       close_descriptor_noerr descriptor;
+       (match Unix.lstat path with
+        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Left_its_path
+        | current when same_file before current -> Two_identities
+        | (_ : Unix.stats) -> Left_its_path))
 ;;
 
 exception Continuity_unavailable of string
@@ -727,65 +792,65 @@ let prefix_read_bytes = 65536
    to its link, and 0.1 MB this way, for the same digest. A final line with no
    newline links as if it had one and ends at the end of the file, as reading
    it with [input_line] did. *)
-let digest_prefix ~path ~from ~until digest =
-  let channel = open_in_bin path in
-  Fun.protect ~finally:(fun () -> close_in_noerr channel) (fun () ->
-    seek_in channel from;
-    let buffer = Bytes.create prefix_read_bytes in
-    (* [buffer] holds [filled] bytes of the file from [buffer_start]; [next]
-       is the first of them no link has taken yet. *)
-    let rec at_line_start ~digest ~offset ~buffer_start ~filled ~next =
-      if offset = until then Some digest
-      else if offset > until then None
-      else
-        in_line ~link:(Agent_core_sha256.feed_string Agent_core_sha256.empty digest)
-          ~fed:false ~buffer_start ~filled ~next
-    and in_line ~link ~fed ~buffer_start ~filled ~next =
-      if next < filled then
-        match newline_from ~filled next with
-        | Some ending ->
-          let link = Agent_core_sha256.feed_bytes link ~off:next ~len:(ending + 1 - next) buffer in
-          at_line_start ~digest:Agent_core_sha256.(to_hex (get link))
-            ~offset:(buffer_start + ending + 1) ~buffer_start ~filled ~next:(ending + 1)
-        | None ->
-          let link = Agent_core_sha256.feed_bytes link ~off:next ~len:(filled - next) buffer in
-          in_line ~link ~fed:true ~buffer_start ~filled ~next:filled
-      else
-        match input channel buffer 0 prefix_read_bytes with
-        | 0 when fed ->
-          let ended = Agent_core_sha256.(to_hex (get (feed_string link "\n"))) in
-          if buffer_start + filled = until then Some ended else None
-        | 0 -> None
-        | read -> in_line ~link ~fed ~buffer_start:(buffer_start + filled) ~filled:read ~next:0
-    and newline_from ~filled index =
-      if index >= filled then None
-      else if Bytes.get buffer index = '\n' then Some index
-      else newline_from ~filled (index + 1)
-    in
-    at_line_start ~digest ~offset:from ~buffer_start:from ~filled:0 ~next:0)
+let digest_prefix channel ~from ~until digest =
+  seek_in channel from;
+  let buffer = Bytes.create prefix_read_bytes in
+  (* [buffer] holds [filled] bytes of the file from [buffer_start]; [next]
+     is the first of them no link has taken yet. *)
+  let rec at_line_start ~digest ~offset ~buffer_start ~filled ~next =
+    if offset = until then Some digest
+    else if offset > until then None
+    else
+      in_line ~link:(Agent_core_sha256.feed_string Agent_core_sha256.empty digest)
+        ~fed:false ~buffer_start ~filled ~next
+  and in_line ~link ~fed ~buffer_start ~filled ~next =
+    if next < filled then
+      match newline_from ~filled next with
+      | Some ending ->
+        let link = Agent_core_sha256.feed_bytes link ~off:next ~len:(ending + 1 - next) buffer in
+        at_line_start ~digest:Agent_core_sha256.(to_hex (get link))
+          ~offset:(buffer_start + ending + 1) ~buffer_start ~filled ~next:(ending + 1)
+      | None ->
+        let link = Agent_core_sha256.feed_bytes link ~off:next ~len:(filled - next) buffer in
+        in_line ~link ~fed:true ~buffer_start ~filled ~next:filled
+    else
+      match input channel buffer 0 prefix_read_bytes with
+      | 0 when fed ->
+        let ended = Agent_core_sha256.(to_hex (get (feed_string link "\n"))) in
+        if buffer_start + filled = until then Some ended else None
+      | 0 -> None
+      | read -> in_line ~link ~fed ~buffer_start:(buffer_start + filled) ~filled:read ~next:0
+  and newline_from ~filled index =
+    if index >= filled then None
+    else if Bytes.get buffer index = '\n' then Some index
+    else newline_from ~filled (index + 1)
+  in
+  at_line_start ~digest ~offset:from ~buffer_start:from ~filled:0 ~next:0
 
 (* Hash and index the same complete bytes. Blank lines participate in the
    witness even though they are not JSON rows; an incomplete final line does
    not advance either the digest or the indexed boundary. *)
-let fold_indexed_lines ~path ~from ~init ~f =
-  let channel = open_in_bin path in
-  Fun.protect ~finally:(fun () -> close_in_noerr channel) (fun () ->
-    seek_in channel from;
-    let rec loop acc =
-      let offset = pos_in channel in
-      match input_line channel with
-      | line ->
-        let next = pos_in channel in
-        if next - offset = String.length line + 1 then
-          loop (f acc ~offset ~next line)
-        else acc, offset
-      | exception End_of_file -> acc, offset in
-    loop init)
+let fold_indexed_lines channel ~from ~init ~f =
+  seek_in channel from;
+  let rec loop acc =
+    let offset = pos_in channel in
+    match input_line channel with
+    | line ->
+      let next = pos_in channel in
+      if next - offset = String.length line + 1 then
+        loop (f acc ~offset ~next line)
+      else acc, offset
+    | exception End_of_file -> acc, offset in
+  loop init
 
-let prefix_matches path (held : continuity) =
-  match digest_prefix ~path ~from:0 ~until:held.boundary empty_digest with
-  | Some digest -> String.equal digest held.prefix_digest
-  | None -> false
+let prefix_matches ~before path (held : continuity) =
+  match
+    with_ledger_file ~before path (fun channel ->
+      digest_prefix channel ~from:0 ~until:held.boundary empty_digest)
+  with
+  | Read digest -> Read (Option.equal String.equal digest (Some held.prefix_digest))
+  | Left_its_path -> Left_its_path
+  | Two_identities -> Two_identities
 
 (* Where the evidence that [held]'s prefix is still the file's came from. *)
 type prefix_proof =
@@ -804,8 +869,24 @@ let cursor_matches_continuity ~(before : Unix.stats) ~(cursor : cursor option) (
   | None -> false
 ;;
 
-let advance_one store ~(before_scan : (path:string -> unit) option) ~path ~(cursor : cursor option) =
-  let* before = inspect_file path in
+let advance_file store ~(before_scan : (path:string -> unit) option) ~path ~(cursor : cursor option) =
+  let still = function
+    | Read value -> value
+    | Left_its_path -> raise Ledger_moved
+    | Two_identities ->
+      (* A rebuild would meet the same file system: this read fails and the
+         index stays. *)
+      Hashtbl.remove store.observations path;
+      raise
+        (Continuity_unavailable ("ledger path and its opened file differ in identity: " ^ path))
+  in
+  let regular_now () =
+    match inspect_file path with
+    | Ok (Regular stat) -> Ok stat
+    | Ok Nothing -> raise Ledger_moved
+    | Error detail -> Error detail
+  in
+  let* before = regular_now () in
   let record_path = continuity_path_cached store path in
   let observed_match =
     match Hashtbl.find_opt store.observations path with
@@ -856,7 +937,7 @@ let advance_one store ~(before_scan : (path:string -> unit) option) ~path ~(curs
           Some (Observed_here { on_record = observed.on_record })
         | Some _ | None ->
           if cursor_continues held && recorded_observation_matches path held before then Some Recorded
-          else if prefix_matches path held then Some Read_again
+          else if still (prefix_matches ~before path held) then Some Read_again
           else None in
     let fresh () =
       { generation = new_generation (); boundary = 0; prefix_digest = empty_digest
@@ -878,7 +959,7 @@ let advance_one store ~(before_scan : (path:string -> unit) option) ~path ~(curs
       match before_scan, proof, saved_stamp with
       | None, Some proof_kind, Some continuity_stamp
         when cursor_continues held && before.st_size = held.boundary ->
-        (match inspect_file path with
+        (match regular_now () with
          | Ok after when same_observed_file before after ->
            let already_recorded =
              match proof_kind with
@@ -909,8 +990,9 @@ let advance_one store ~(before_scan : (path:string -> unit) option) ~path ~(curs
         with_stmt store.db ~operation:"insert answer source" insert_answer_source_sql (fun insert_source ->
           Option.iter (fun hook -> hook ~path) before_scan;
           let pending, boundary =
+            still (with_ledger_file ~before path (fun channel ->
             fold_indexed_lines
-              ~path ~from ~init:(Ok ())
+              channel ~from ~init:(Ok ())
               ~f:(fun acc ~offset ~next line ->
                 let* () = acc in
                 scan_digest := extend_digest !scan_digest line;
@@ -942,7 +1024,7 @@ let advance_one store ~(before_scan : (path:string -> unit) option) ~path ~(curs
                       let* () = bind_text store.db ~operation:"bind answer source" insert_source 2 path in
                       let* () = bind_int store.db ~operation:"bind answer source" insert_source 3 offset in
                       step_done store.db ~operation:"insert answer source" insert_source)
-                      (Ok ()) sources)
+                      (Ok ()) sources)))
           in
           let* () = pending in
           Ok boundary))
@@ -951,7 +1033,7 @@ let advance_one store ~(before_scan : (path:string -> unit) option) ~path ~(curs
       let* () =
         if !captured_prefix = Some held.prefix_digest then Ok ()
         else Error ("ledger prefix changed while rebuilding: " ^ path) in
-      let* after = inspect_file path in
+      let* after = regular_now () in
       (* Appenders are not blocked by this scan; size growth alone is never
          continuity proof. The prefix was proved before the scan, by content
          or by an unchanged observation, and the scan read the rest. A file
@@ -960,13 +1042,19 @@ let advance_one store ~(before_scan : (path:string -> unit) option) ~path ~(curs
          rests on. Every write sets mtime and ctime and no call sets ctime
          back, so a write this misses keeps the size and lands in the same
          clock tick as the change [before] already shows; the interface
-         states that limit. Any other file has its exact prefix read again. *)
+         states that limit. The same file reading otherwise has its exact
+         prefix read again. A different file at the path is a rotation that
+         landed during the scan. *)
+      let changed = Error ("ledger changed during indexing: " ^ path) in
       let* () =
-        if before.st_dev = after.st_dev && before.st_ino = after.st_ino
-           && boundary <= after.st_size
-           && (same_observed_file before after
-               || digest_prefix ~path ~from:0 ~until:boundary empty_digest = Some prefix_digest)
-        then Ok () else Error ("ledger changed during indexing: " ^ path) in
+        if not (same_file before after) then raise Ledger_moved
+        else if boundary > after.st_size then changed
+        else if same_observed_file before after then Ok ()
+        else
+          let digest =
+            still (with_ledger_file ~before path (fun channel ->
+              digest_prefix channel ~from:0 ~until:boundary empty_digest)) in
+          if Option.equal String.equal digest (Some prefix_digest) then Ok () else changed in
       verified_observation := Some after;
       let next = { held with boundary; prefix_digest } in
       (* The record already says this when the prefix was proved by an
@@ -1010,6 +1098,19 @@ let advance_one store ~(before_scan : (path:string -> unit) option) ~path ~(curs
       | Some _, _ | None, _ -> Hashtbl.remove store.observations path)
    | Error _ -> Hashtbl.remove store.observations path);
   result
+;;
+
+(* What a pass did with one day file. *)
+type advanced =
+  | Advanced  (* the index holds the file up to its last complete line *)
+  | Moved  (* the file left its path during the pass; nothing of it was committed *)
+
+let advance_one store ~before_scan ~path ~cursor =
+  match advance_file store ~before_scan ~path ~cursor with
+  | result -> Result.map (fun () -> Advanced) result
+  | exception Ledger_moved ->
+    Hashtbl.remove store.observations path;
+    Ok Moved
 ;;
 
 let retire_missing_continuities ~ledger_dir ~expected_names =
@@ -1092,11 +1193,19 @@ let advance store ~before_scan ~paths ~cursors =
               step_done store.db ~operation:"invalidate ledger path" delete_cursors)
             (Ok ()) stale_paths)))
   in
-  List.fold_left
-    (fun acc path ->
-      let* () = acc in
-      advance_one store ~before_scan ~path ~cursor:(String_map.find_opt path cursor_map))
-    (Ok ()) paths
+  (* The first file that moved ends the pass: the listing it came from is out
+     of date. Files advanced before it keep what they committed. *)
+  let rec advance_paths = function
+    | [] -> Ok Advanced
+    | path :: rest ->
+      let* advanced =
+        advance_one store ~before_scan ~path ~cursor:(String_map.find_opt path cursor_map)
+      in
+      (match advanced with
+       | Advanced -> advance_paths rest
+       | Moved -> Ok Moved)
+  in
+  advance_paths paths
 ;;
 
 let select_sql ~filtered =
@@ -1228,10 +1337,38 @@ let with_index_opt ~before_scan ~store:ledger ~read =
     let attempt () =
       try
         let* store = get_store ~ledger_dir in
-        let paths_now () =
-          Dated_jsonl.range_day_file_paths_result ledger ~since:"1970-01-01"
-            ~until:(Jsonl_writer.day_key ~ts:(Unix.gettimeofday ()))
-          |> Result.map_error Dated_jsonl.read_error_to_string
+        (* Retention removes a month directory once its last day file is
+           gone. A listing that found the month a moment before then fails
+           on it; listing again leaves the month out.
+
+           A listing can name a day file or a month that is gone. Dated_jsonl
+           reuses a directory's listing while the directory's stat reads the
+           same, and on a file system whose timestamps are coarser than its
+           settle window a removal can leave that stat the same.
+           [list_again] tells it files were moved, so the next listing asks
+           the file system and these retries end once files stop moving. *)
+        let list_again retry =
+          Dated_jsonl.directories_removed ();
+          retry ()
+        in
+        let rec paths_now () =
+          match
+            Dated_jsonl.range_day_file_paths_result ledger ~since:"1970-01-01"
+              ~until:(Jsonl_writer.day_key ~ts:(Unix.gettimeofday ()))
+          with
+          | Ok paths -> Ok paths
+          | Error (Dated_jsonl.Io_error
+                    { operation = Dated_jsonl.Inspect | Dated_jsonl.List_directory; path; _ } as error) ->
+            (match Unix.lstat path with
+             | exception Unix.Unix_error (Unix.ENOENT, _, _) -> list_again paths_now
+             | exception Unix.Unix_error _ -> Error (Dated_jsonl.read_error_to_string error)
+             | (_ : Unix.stats) -> Error (Dated_jsonl.read_error_to_string error))
+          | Error
+              (( Dated_jsonl.Io_error { operation = Dated_jsonl.Open_file | Dated_jsonl.Read_file; _ }
+               | Dated_jsonl.Invalid_offset _ | Dated_jsonl.Invalid_date_range _
+               | Dated_jsonl.Not_a_directory _ | Dated_jsonl.Invalid_layout_entry _
+               | Dated_jsonl.Non_regular_file _ ) as error) ->
+            Error (Dated_jsonl.read_error_to_string error)
         in
         File_lock_eio.with_durable_lock
           ~lock_path:(Filename.concat ledger_dir ".continuity.lock") (fun () ->
@@ -1245,7 +1382,10 @@ let with_index_opt ~before_scan ~store:ledger ~read =
                   paths
               in
               retire_missing_continuities ~ledger_dir ~expected_names;
-              let* () = advance store ~before_scan ~paths ~cursors in
+              let* advanced = advance store ~before_scan ~paths ~cursors in
+              match advanced with
+              | Moved -> list_again advance_snapshot
+              | Advanced ->
               let* after = paths_now () in
               (* A writer can rotate the current file after enumeration
                  and before its stat. Include the completed segment before
@@ -1270,18 +1410,22 @@ let with_index_opt ~before_scan ~store:ledger ~read =
         Error (Printf.sprintf "%s %s: %s" operation path (Unix.error_message error))
       | Sqlite3.Error detail -> Error ("read index: " ^ detail)
     in
-    let discard () =
+    (* Rebuilding reads the whole ledger again while every other read waits
+       for its turn, so each deletion says why. *)
+    let discard ~because =
+      Log.Keeper.warn "deleting tool-call read index %s to rebuild it from the ledger: %s"
+        (database_path ~ledger_dir) because;
       drop_store ~ledger_dir;
       try Sys.remove (database_path ~ledger_dir) with Sys_error _ -> ()
     in
     try
       match attempt () with
       | Ok _ as result -> result
-      | Error _ ->
-        discard ();
+      | Error detail ->
+        discard ~because:detail;
         match attempt () with
         | Ok _ as result -> result
-        | Error _ as error -> discard (); error
+        | Error detail as error -> discard ~because:detail; error
     with Continuity_unavailable detail -> Error detail)
 ;;
 
@@ -1497,6 +1641,9 @@ module For_testing = struct
     recent_rows_with ~before_scan:(Some before_scan) ~store ?keeper_name ~n ()
   let empty_digest = empty_digest
   let extend_digest = extend_digest
-  let digest_prefix = digest_prefix
+  let digest_prefix ~path ~from ~until digest =
+    let channel = open_in_bin path in
+    Fun.protect ~finally:(fun () -> close_in_noerr channel) (fun () ->
+      digest_prefix channel ~from ~until digest)
   let blocking = blocking
 end

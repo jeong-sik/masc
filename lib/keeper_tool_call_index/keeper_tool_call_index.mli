@@ -23,7 +23,10 @@
     current end before it queries, so "is the index current" is not a
     question the caller can ask. An index that cannot be opened, or whose
     schema version differs, is deleted and rebuilt rather than fallen back
-    from, so there is one read path rather than two. *)
+    from, so there is one read path rather than two. A day file that leaves
+    its path while a read is under way, rotated out by the writer or removed
+    by retention, makes that read list the day files again; the index is
+    kept. *)
 
 val database_path : ledger_dir:string -> string
 (** Where the index for the ledger rooted at [ledger_dir] lives. *)

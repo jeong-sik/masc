@@ -74,6 +74,8 @@ let direct_turn_observation ~(config : Workspace.config) ~active_goals (meta : k
 let direct_owner_conversation_context
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
+      ~operation_id
+      ~(operation_start : Keeper_turn_driver.operation_start)
       ~(direct_reply : bool)
       ~(channel : string)
   : string
@@ -81,8 +83,13 @@ let direct_owner_conversation_context
   if (not direct_reply) || String.trim channel <> ""
   then ""
   else
+    let current_operation =
+      match operation_start with
+      | From_admitted_input _ -> Some operation_id
+      | From_runtime_retry | From_other_continuation -> None
+    in
     Keeper_world_observation_message_scope.collect_recent_direct_conversation
-      ~limit:8 ~config ~meta ()
+      ?current_operation ~config ~meta ()
     |> Keeper_world_observation_message_scope.render_recent_direct_conversation_context
 
 (* Flatten newlines/tabs to spaces and trim, so a co-view value never breaks
@@ -755,7 +762,7 @@ let run_keeper_invocation_turn_admitted_inner
                  legacy memory-bank "Long-term memory:" block is gone. *)
               let recent_direct_conversation_text =
                 direct_owner_conversation_context
-                  ~config:ctx.config ~meta ~direct_reply
+                  ~config:ctx.config ~meta ~operation_id ~operation_start ~direct_reply
                   ~channel
               in
               (* 2. Worktree changes *)

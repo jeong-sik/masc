@@ -127,7 +127,22 @@ let preview_text text =
   |> short_preview ~max_len:recent_direct_content_max_len
 ;;
 
+(* The admitted user input already has its own message. Only the exact
+   Operation/Accepted_user slot is that input. Identical text in an older
+   operation, unkeyed rows, and evidence from this operation still belong. *)
+let is_current_user_input current_operation (m : Keeper_chat_store.chat_message) =
+  let module D = Keeper_chat_delivery_identity in
+  match current_operation, m.delivery_provenance with
+  | Some current, Some { D.delivery_key = Operation request; transcript_slot = Accepted_user } ->
+    m.role = Keeper_chat_store.Role.User
+    && String.equal
+         (D.Request_id.to_string request)
+         (Keeper_chat_operation.Operation_id.to_string current)
+  | None, _ | Some _, (None | Some _) -> false
+;;
+
 let recent_direct_conversation_of_messages
+      ?current_operation
       ?(limit = default_recent_direct_limit)
       (messages : Keeper_chat_store.chat_message list)
   : recent_direct_line list
@@ -135,6 +150,7 @@ let recent_direct_conversation_of_messages
   messages
   |> List.filter (fun (m : Keeper_chat_store.chat_message) ->
     is_conversation_row m
+    && not (is_current_user_input current_operation m)
     && not (m.mentions <> []
             && Option.equal Surface_ref.equal m.surface (Some Surface_ref.Broadcast)))
   |> List.filter_map (fun (m : Keeper_chat_store.chat_message) ->
@@ -169,6 +185,7 @@ let recent_direct_conversation_of_messages
 ;;
 
 let collect_recent_direct_conversation
+      ?current_operation
       ?limit
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
@@ -178,7 +195,7 @@ let collect_recent_direct_conversation
   (* Select direct conversation before the limit. A burst of addressed copies
      or passive rows must not displace the last exchange. *)
   Keeper_chat_store.load_all ~base_dir:config.base_path ~keeper_name:meta.name
-  |> recent_direct_conversation_of_messages ?limit
+  |> recent_direct_conversation_of_messages ?current_operation ?limit
 ;;
 
 let render_recent_direct_conversation_context

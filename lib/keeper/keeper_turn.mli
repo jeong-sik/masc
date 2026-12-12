@@ -88,6 +88,8 @@ module For_testing : sig
   val direct_owner_conversation_context :
     config:Workspace.config ->
     meta:Keeper_meta_contract.keeper_meta ->
+    operation_id:Keeper_chat_operation.Operation_id.t ->
+    operation_start:Keeper_turn_driver.operation_start ->
     direct_reply:bool ->
     channel:string ->
     string

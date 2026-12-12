@@ -254,6 +254,38 @@ class Operator:
                 "station": station}
 
 
+def play(operator, base, port, *, print_url):
+    """Keep audio available in the foreground while the MASC host restarts."""
+    addons = Path(__file__).resolve().parents[1] / "addons"
+    sys.path[:0] = [str(addons / "radio-station"), str(addons / "radio-dj"), str(addons)]
+    from receiver import Endpoint, Receiver
+
+    def source(current):
+        url = current.call("station_listen")["listener_url"]
+        directory = Path(current.instance["package"]["directory"]).resolve(strict=True)
+        if not directory.is_relative_to((base / ".masc" / "packages" / INSTALLATION).resolve(strict=True)):
+            raise StationUnavailable("Use the installed local station package for buffered listening")
+        return Endpoint.local(url), directory
+
+    def reconnect():
+        try:
+            return source(Operator(base, port))
+        except subprocess.CalledProcessError:
+            raise StationUnavailable("MASC is restarting") from None
+
+    def launch(url):
+        if print_url:
+            print(url, flush=True)
+        else:
+            import webbrowser
+            if not webbrowser.open(url):
+                raise StationUnavailable("Cannot open the browser. Use play --print-url")
+        print("Receiver running. Press Ctrl+C to close the local player.", file=sys.stderr, flush=True)
+
+    endpoint, directory = source(operator)
+    Receiver(reconnect, directory).play(endpoint, launch)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--base-path", type=Path, required=True)
@@ -266,9 +298,12 @@ def main():
     commands.add_parser("log", help="Private script, provenance, decisions and playout").add_argument(
         "start", type=int, help="Exact start from grid")
     commands.add_parser("listen", help="Print a private URL for this computer. Do not share it")
+    commands.add_parser("play", help="Open a foreground player with local backup during MASC restarts").add_argument(
+        "--print-url", action="store_true", help="Print the private link instead of opening the browser")
     args = p.parse_args()
     try:
-        operator = Operator(args.base_path.expanduser().resolve(strict=True), args.port)
+        base = args.base_path.expanduser().resolve(strict=True)
+        operator = Operator(base, args.port)
         match args.operation:
             case "check":
                 result = operator.check()
@@ -278,12 +313,17 @@ def main():
                 result = operator.log(args.start)
             case "status":
                 result = operator.call("station_status")
+            case "play":
+                play(operator, base, args.port, print_url=args.print_url)
+                return
             case "listen":
                 print(operator.call("station_listen")["listener_url"])
                 return
         print(json.dumps(result, ensure_ascii=False, indent=2))
         if args.operation == "check" and result["problems"]:
             return 1
+    except KeyboardInterrupt:
+        return 130
     except StationUnavailable as error:
         print(f"Station unavailable ({error})", file=sys.stderr)
         return 1

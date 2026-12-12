@@ -44,6 +44,12 @@ function display(state) {
   set('next', next?.programme.title || '편성 확인 중')
   set('nextTime', next ? hhmm(next) : '')
   set('nextHost', next ? 'DJ ' + next.dj : '')
+  if (state.listener_backup) {
+    set('connection', '방송국 재연결 중')
+    set('badge', '청취기 예비곡')
+    set('topic', '방송국 연결이 돌아올 때까지 이 컴퓨터에 미리 담아 둔 음악을 들려드립니다.')
+    set('people', '예정 프로그램　' + edition.programme.title)
+  }
   button.disabled = false
 }
 

@@ -80,6 +80,33 @@ describe('MemoryGraphView', () => {
     container.remove()
   })
 
+  it.each(['focused', 'selected', 'outside'])('keeps a usable tab when the merge view disappears (%s)', (mode) => {
+    const primaryLayout = buildKeeperCategoryGraphLayout({ keeper: 'atlas', revision: 48, facts: FACTS })
+    const mergeLayout = buildKeeperMergePipelineLayout({ keeper: 'atlas', events: EVENTS })
+    const show = (visible: boolean) => render(html`
+      <div>
+        <input aria-label="Search" />
+        <${MemoryGraphView} primaryLayout=${primaryLayout} mergeLayout=${visible ? mergeLayout : null} />
+      </div>
+    `, { container })
+    const view = show(true)
+    const merge = view.getByTestId('mg-tab-merge')
+    const main = view.getByTestId('mg-tab-categories')
+    const search = view.getByLabelText('Search')
+    act(() => { merge.focus() })
+    if (mode !== 'focused') act(() => { merge.click() })
+    if (mode === 'outside') act(() => { search.focus() })
+    show(false)
+    expect(view.queryByTestId('mg-tab-merge')).toBeNull()
+    expect(view.getByRole('tab', { selected: true })).toBe(main)
+    expect(view.getAllByRole('tab').filter(tab => tab.tabIndex === 0)).toEqual([main])
+    expect(view.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(main.id)
+    expect(document.activeElement).toBe(mode === 'outside' ? search : main)
+    show(true)
+    expect(view.getByRole('tab', { selected: true })).toBe(main)
+    expect(view.getByTestId('mg-tab-merge').tabIndex).toBe(-1)
+  })
+
   it('cancels stale World warm-up and skips incompatible geometry in a narrow pane', async () => {
     let sequence = 0
     const pending = new Map<number, IdleRequestCallback>()

@@ -838,8 +838,15 @@ function MemoryEvidence({ node }: {
 
 export function MemoryGraphView(props: MemoryGraphViewProps) {
   const hasMergeTab = props.mergeLayout !== undefined && props.mergeLayout !== null
-  const [tab, setTab] = useState<MemoryGraphTab>(props.defaultTab ?? (props.chronologyPane ? 'chronology' : 'categories'))
-  const rendererBar = useToggleToolbar(tab)
+  const [requestedTab, setTab] = useState<MemoryGraphTab>(props.defaultTab ?? (props.chronologyPane ? 'chronology' : 'categories'))
+  // Facts and journal rows refresh independently. Keep the visible graph,
+  // selected tab and accessible panel name on the same available source.
+  const missing = (requestedTab === 'merge' && !hasMergeTab)
+    || (requestedTab === 'chronology' && !props.chronologyPane)
+    || (requestedTab === 'browse' && !props.categoryPane)
+    || (requestedTab === 'matrix' && !props.matrixPane)
+  const tab = missing ? 'categories' : requestedTab
+  const rendererBar = useToggleToolbar(tab === 'merge' ? 'categories' : tab)
   const viewTabs = useManualTabs(props.chronologyPane && (tab === 'mermaid' || tab === 'tree') ? 'categories' : tab)
   const [chronologyVisited, setChronologyVisited] = useState(tab === 'chronology')
   const chronologyTabRef = useRef<HTMLButtonElement>(null)
@@ -862,6 +869,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const [graphSource, setGraphSource] = useState<'categories' | 'merge'>(
     props.defaultTab === 'merge' && hasMergeTab ? 'merge' : 'categories',
   )
+  useLayoutEffect(() => {
+    if (missing) setTab('categories')
+    if (missing || !hasMergeTab) setGraphSource('categories')
+  }, [missing, hasMergeTab])
   const [localSelectedNodeId, setLocalSelectedNodeId] = useState<string | null>(null)
   const [nodeQuery, setNodeQuery] = useState('')
   const [matchCursor, setMatchCursor] = useState<number | null>(null)
@@ -1988,9 +1999,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     ? visibleScene.clusters.filter((cluster) => boxIntersectsViewport(cluster, atlasBounds)) : []
   const namedTerritory = focusedTerritory
     ?? (overviewTerritoriesInView.length === 1 ? overviewTerritoriesInView[0] : undefined)
+  const renderer = props.chronologyPane ? rendererBar.toggle : viewTabs.tab
   const rendererTabs = html`
-    <button type="button" ...${props.chronologyPane ? rendererBar.toggle('mermaid') : viewTabs.tab('mermaid')} className="mg-seg-btn" data-testid="mg-tab-mermaid" onClick=${() => selectView('mermaid')}>Pele / Mermaid</button>
-    <button type="button" ...${props.chronologyPane ? rendererBar.toggle('tree') : viewTabs.tab('tree')} className="mg-seg-btn" data-testid="mg-tab-tree" onClick=${() => selectView('tree')}>포메이션 트리</button>
+    <button type="button" ...${renderer('mermaid')} className="mg-seg-btn" data-testid="mg-tab-mermaid"
+      onClick=${() => selectView('mermaid')}>Pele / Mermaid</button>
+    <button type="button" ...${renderer('tree')} className="mg-seg-btn" data-testid="mg-tab-tree"
+      onClick=${() => selectView('tree')}>포메이션 트리</button>
   `
 
   return html`

@@ -5,6 +5,13 @@ type snapshot =
   Keeper_memory_os_current.t * (unit -> Agent_core.Checkpoint_objects.digest)
 
 type t
+type watch
+
+(** Check that the same writer published the exact row consumed by a
+    workspace inventory, without waiting for or creating a writer. *)
+val watch : base_path:string -> keeper_id:string -> watch
+val confirms : watch -> Librarian_archive.journal -> bool
+
 type assessment = Librarian_store.stop Librarian_observation_laws.assessment
 
 (** Capture the writer before opening the file and retain the exact

@@ -1,15 +1,5 @@
-type 'snapshot observation = Missing | Unavailable of string | Available of 'snapshot
-type absorbed = { earlier : Keeper_memory_os_types.fact; into : string }
-type departures =
-  { molted : Keeper_memory_os_types.fact list
-  ; absorbed : absorbed list
-  }
-type keeper =
-  { keeper_id : string
-  ; ordinary : Keeper_memory_os_current.t observation
-  ; source_bound : Keeper_memory_source_current.t observation
-  ; departures : departures observation
-  }
+include Workspace_memory_inventory
+
 type t =
   { observed_at : float
   ; keepers : keeper list
@@ -37,7 +27,9 @@ let observation_json snapshot_json = function
    archive, read through [keeper_memory_search]. *)
 let departures_json departures = `Assoc
   [ "molted", `Int (List.length departures.molted)
-  ; "absorbed", `Int (List.length departures.absorbed) ]
+  ; "absorbed", `Int (List.length departures.absorbed)
+  ; "history_complete", `Bool (match departures.extent with Full -> true | Since_start _ -> false)
+  ]
 
 let keeper_json keeper = `Assoc
   [ "keeper_id", `String keeper.keeper_id
@@ -121,7 +113,7 @@ let discover ~keepers_dir =
    log is read against the snapshot just read: a fact the snapshot holds
    again is current. Without a readable snapshot the departures are not known
    either. *)
-let departures (left : Keeper_memory_left.t) =
+let departures ~complete (left : Keeper_memory_left.t) =
   let molted =
     List.filter_map
       (fun (dropped : Keeper_memory_left.dropped) ->
@@ -141,13 +133,33 @@ let departures (left : Keeper_memory_left.t) =
          | Keeper_memory_left.Superseded, (true | false) -> None)
       left.absorbed
   in
-  Available { molted; absorbed }
+  let extent =
+    if complete then Full
+    else
+      let exited =
+        List.filter_map (fun (row : Keeper_memory_left.dropped) ->
+          match row.why with
+          | Molted _ -> None
+          | Dropped _ | Retracted _ | Support_lost _ ->
+            Some (claim_sha256 row.left.fact.claim)) left.dropped in
+      let absorbed =
+        List.filter_map (fun (row : Keeper_memory_left.absorbed) ->
+          match row.how, row.into_current with
+          | Superseded, _ | (Merged | Revised), true -> Some (claim_sha256 row.left.fact.claim)
+          | (Merged | Revised), false -> None) left.absorbed in
+      Since_start (List.sort_uniq String.compare (exited @ absorbed))
+  in
+  Available { molted; absorbed; extent }
 ;;
 
-let read_ordinary ~keepers_dir ~keeper_id ~had_journal =
+let read_ordinary ~base_path ~keepers_dir ~keeper_id ~had_journal =
+  let watch = Keeper_memory_observation.watch ~base_path ~keeper_id in
   let read current file ordinary =
     match Keeper_memory_left.read_with_journal ~keepers_dir ~keeper_id ~current with
     | Error detail -> ordinary, Unavailable detail
+    | Ok (_, journal) when not (Keeper_memory_observation.confirms watch journal) ->
+      let detail = "The Memory writer could not confirm the scanned journal." in
+      Unavailable detail, Unavailable detail
     | Ok (left, journal) ->
       let named =
         Option.map (fun (_, (line : Librarian_log.line)) ->
@@ -156,12 +168,16 @@ let read_ordinary ~keepers_dir ~keeper_id ~had_journal =
           in
           revision, Librarian_log.snapshot_after line) journal.live
       in
-      let continuous = journal.continuous && (not had_journal || Option.is_some named) in
+      let continuous = journal.suffix_covered && (not had_journal || Option.is_some named) in
       let same (a : Agent_core.Checkpoint_objects.digest) (b : Agent_core.Checkpoint_objects.digest) =
         String.equal (a :> string) (b :> string)
       in
       match Laws.inventory_read same file named continuous left.unreadable with
-      | Joined -> ordinary, departures left
+      | Joined -> ordinary, departures ~complete:journal.continuous left
+      | Current_only when not had_journal && Option.is_none named && left.unreadable = 0 ->
+        (* A standalone snapshot is a valid source for current facts.
+           It cannot authorize retirement of absent claims. *)
+        ordinary, Available { molted = []; absorbed = []; extent = Since_start [] }
       | Current_only ->
         ordinary, Unavailable "Memory history is incomplete. Earlier support remains unresolved."
       | Split_store ->
@@ -177,9 +193,9 @@ let read_ordinary ~keepers_dir ~keeper_id ~had_journal =
     read snapshot.facts (Some (snapshot.revision, hash)) (Available snapshot)
 ;;
 
-let read_keeper ~keepers_dir ~journals keeper_id =
+let read_keeper ~base_path ~keepers_dir ~journals keeper_id =
   let ordinary, departures =
-    read_ordinary ~keepers_dir ~keeper_id ~had_journal:(String_set.mem keeper_id journals)
+    read_ordinary ~base_path ~keepers_dir ~keeper_id ~had_journal:(String_set.mem keeper_id journals)
   in
   { keeper_id
   ; ordinary
@@ -192,11 +208,32 @@ let read_keeper ~keepers_dir ~journals keeper_id =
 let collect ~base_path =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let* ids, journals = discover ~keepers_dir in
-  let keepers = List.map (read_keeper ~keepers_dir ~journals) ids in
+  let keepers = List.map (read_keeper ~base_path ~keepers_dir ~journals) ids in
   Ok { observed_at = Time_compat.now (); keepers }
 
 let keepers t = t.keepers
-let fingerprint t = hash (`List (List.map keeper_json t.keepers))
+(* Different departures can have identical counts and current facts.
+   Include their identities only in the local comparison. *)
+let fingerprint t =
+  let detail (k : keeper) =
+    let evidence =
+      match k.departures with
+      | Missing | Unavailable _ -> `Null
+      | Available { molted; absorbed; extent } ->
+        let id (f : Keeper_memory_os_types.fact) = `String (claim_sha256 f.claim) in
+        `List
+          [ `List (List.map id molted)
+          ; `List (List.map (fun a -> `List [ id a.earlier; `String a.into ]) absorbed)
+          ; (match extent with
+             | Full -> `Null
+             | Since_start exits -> `List (List.map (fun digest -> `String digest) exits))
+          ]
+    in
+    `List [ keeper_json k; evidence ]
+  in
+  hash (`List (List.map detail t.keepers))
+;;
+
 type view =
   { generated_at : float
   ; discovery : (keeper list, string) result

@@ -20,4 +20,5 @@ Extraction "librarian_observation_laws.ml"
   admission
   covers exact_tail with_history
   may_fold
-  inventory_read.
+  inventory_read
+  inherit_origin may_vanish.

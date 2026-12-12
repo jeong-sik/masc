@@ -203,7 +203,7 @@ type detailed_reconciliation =
   ; carried : carried_support list  (** In [dispositions] order. *)
   }
 
-val reconcile : t -> Workspace_memory_context.keeper list -> reconciliation
+val reconcile : t -> Workspace_memory_inventory.keeper list -> reconciliation
 (** Compare the ledger with what the stores hold now. A disposition vanishes
     when its store was read and no longer holds the fact, when the store has
     no file, or when its Keeper is not in the list. An [Unavailable] store
@@ -225,7 +225,7 @@ val reconcile : t -> Workspace_memory_context.keeper list -> reconciliation
     so a lone remaining fact re-enters [new_facts]. Makes no model call. *)
 
 val reconcile_detailed :
-  t -> Workspace_memory_context.keeper list -> detailed_reconciliation
+  t -> Workspace_memory_inventory.keeper list -> detailed_reconciliation
 (** {!reconcile} together with retracted claim ids, surviving claims whose
     provenance shrank (recording [prior_stage] alongside live recomputed
     [provenance.stage]), and dissolved conflict ids. *)
@@ -240,7 +240,7 @@ type ordinary_absence =
   | Complete of ordinary_absence_counts
   | Partial of { counts : ordinary_absence_counts; unavailable_stores : int }
 
-val ordinary_absence : t -> Workspace_memory_context.keeper list -> ordinary_absence
+val ordinary_absence : t -> Workspace_memory_inventory.keeper list -> ordinary_absence
 (** Distinct current ordinary fact identities without a disposition in the
     input ledger. Claim, conflict and excluded dispositions all count as present.
     Unlike [reconcile.new_facts], this does not use the reconciled ledger.

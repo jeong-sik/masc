@@ -633,7 +633,19 @@ let test_search_finds_what_a_supersede_took_out () =
     | Ok () -> ()
     | Error detail -> Alcotest.fail detail
   in
+  let inventory () =
+    let module Context = Masc.Workspace_memory_context in
+    match Context.collect ~base_path:env.config.base_path with
+    | Error detail -> Alcotest.fail detail
+    | Ok observed ->
+      match Context.keepers observed with
+      | [ row ] -> row.departures
+      | _ -> Alcotest.fail "expected one Keeper"
+  in
   let expect_gap () =
+    (match inventory () with
+     | Masc.Workspace_memory_context.Unavailable _ -> ()
+     | _ -> Alcotest.fail "an active writer must confirm the row before support can change");
     List.iter (fun scope ->
       let result = search scope "monday" in
       Alcotest.(check string) "incomplete history is explicit" "journal_mismatch"
@@ -670,6 +682,9 @@ let test_search_finds_what_a_supersede_took_out () =
   Alcotest.(check bool) "an unfinished append is not a committed row" false
     (has_field "memory_writer" (search "absorbed" "monday"));
   set_log original;
+  (match inventory () with
+   | Masc.Workspace_memory_context.Available _ -> ()
+   | _ -> Alcotest.fail "restored journal should match the active writer");
   Alcotest.(check bool) "restoring the journal restores a conclusive search" true
     (has_field "no_match" (search "dropped" "monday"));
   (* Same revision, facts and decoded snapshot. The line names other bytes. *)

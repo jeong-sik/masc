@@ -53,3 +53,7 @@ type inventory =
 val inventory_read :
   ('a1 -> 'a1 -> bool) -> (int * 'a1) option -> (int * 'a1) option -> bool ->
   int -> inventory
+
+val inherit_origin : bool -> bool -> bool -> bool
+
+val may_vanish : bool -> bool -> bool -> bool -> bool -> bool

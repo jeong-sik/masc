@@ -29,7 +29,7 @@ let keeper ?(ordinary = Context.Missing) ?(source_bound = Context.Missing)
     ?(departures = Context.Missing) keeper_id : Context.keeper =
   { keeper_id; ordinary; source_bound; departures }
 
-let molted facts = Context.Available { Context.molted = facts; absorbed = [] }
+let molted facts = Context.Available { Context.molted = facts; extent = Full; absorbed = [] }
 
 let observed claim =
   Os_types.observed ~claim ~category:Os_types.Fact ~now:0. ~origin:{ kind = Os_types.Authored; trace_id = "trace" }
@@ -632,7 +632,7 @@ let test_a_revised_fact_waits_for_the_curator () =
     let current = observed claim in
     [ keeper "writer" ~ordinary:(Context.Available (ordinary [ claim ]))
         ~departures:(Context.Available
-          { Context.molted = []
+          { Context.molted = []; extent = Full
           ; absorbed = [ { Context.earlier = observed earlier.claim; into = Os_types.memory_id current } ] }) ]
   in
   let restated = pending "writer" "The nightly job runs at 03:00 KST" in
@@ -684,7 +684,7 @@ let test_a_revision_waits_for_its_own_keeper () =
   let after = Ledger.reconcile_detailed ledger
       [ keeper "alpha" ~ordinary:(Context.Available (ordinary [ revised.claim ]))
           ~departures:(Context.Available
-            { Context.molted = []
+            { Context.molted = []; extent = Full
             ; absorbed =
                 [ { Context.earlier = observed earlier.claim
                   ; into = Os_types.memory_id (observed revised.claim) } ] })
@@ -826,7 +826,7 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
     Alcotest.(check (list fact_ref)) label [] retained.reconciliation.vanished;
     Alcotest.(check bool) "departures unknown" true
       (match samples with
-       | [ { Context.departures = Unavailable _; _ } ] -> true
+       | [ { Context.departures = Unavailable _ | Available { extent = Since_start []; _ }; _ } ] -> true
        | _ -> false)
   in
   let save path content =
@@ -848,6 +848,43 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
    | [ { Context.ordinary = Available standalone; _ } ] ->
      Alcotest.(check int) "standalone current facts remain visible" 1 (List.length standalone.facts)
    | _ -> Alcotest.fail "a missing journal must not hide the snapshot");
+  (* A new Started imports the surviving file. While the prefix
+     remains unknown we can still prove a later, explicit retraction. *)
+  let reopen at =
+    match Store.boot ~memory_dir:keepers_dir ~turns_dir ~keeper_id ~at with
+    | Ok store -> store
+    | Error _ -> Alcotest.fail "could not reopen the store"
+  in
+  let restarted = reopen 220. in
+  keep_unknown "booting from surviving bytes cannot prove older exits";
+  let state =
+    Machine.booted place ~at:221. ~lane:None ~last_ask:0 (Ok restarted)
+  in
+  let later = pending keeper_id "New evidence after the cut" in
+  let state, _ = write state ~at:222. later.claim in
+  let combined = applied ledger ~selected:[later]
+      [ { Ledger.fact = later.fact; decision = Ledger.Create_claim later.claim } ] in
+  let check_exits label expected =
+    Alcotest.(check (list fact_ref)) label expected
+      (Ledger.reconcile_detailed combined (collect ())).reconciliation.vanished
+  in
+  check_exits "new commit cannot erase older uncertainty" [];
+  let store =
+    match Machine.write place state ~at:223. ~by:Effects.Keeper ~trace:"cut"
+            (Direct.Retract { id = Os_types.memory_id_of_claim later.claim; reason = "expired" }) with
+    | { state = Idle { store; _ }; _ }, Written _ -> store
+    | _ -> Alcotest.fail "explicit retraction after cut did not commit"
+  in
+  check_exits "only the new exit is proven" [ later.fact ];
+  let checkpoint store at =
+    match Store.compact_log store ~at with
+    | Ok _ -> check_exits "checkpoint retains the cut and witnessed exit" [ later.fact ]
+    | Error _ -> Alcotest.fail "a known cut allows checkpoints"
+  in
+  checkpoint store 224.;
+  checkpoint (reopen 225.) 226.;
+  Sys.remove (Log_store.archive_path_of_log_path log_path);
+  save current_path bytes;
   save log_path journal;
   save current_path (bytes ^ " ");
   keep_unknown "revision alone cannot validate the projection";
@@ -876,6 +913,22 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
   Alcotest.(check (list fact_ref)) "a complete read restores the original decision"
     [ ordinary_ref keeper_id dropped_claim ]
     (Ledger.reconcile_detailed ledger (collect ())).reconciliation.vanished
+
+let test_departures_after_a_cut_are_per_keeper () =
+  let shared = "Previously supported" in
+  let a = pending "alpha" shared and b = pending "beta" shared in
+  let ledger = applied Ledger.empty ~selected:[a; b]
+      [ { Ledger.fact = a.fact; decision = Ledger.Create_claim "Alpha" }
+      ; { Ledger.fact = b.fact; decision = Ledger.Create_claim "Beta" } ] in
+  let partial name exits =
+    keeper name ~ordinary:(Context.Available (ordinary []))
+      ~departures:(Context.Available { molted = []; absorbed = []; extent = Since_start exits })
+  in
+  let keepers = [partial "alpha" [sha shared]; partial "beta" []] in
+  Alcotest.(check (list fact_ref)) "same text, different Keeper retains support"
+    [ a.fact ] (Ledger.reconcile ledger keepers).vanished;
+  Alcotest.(check (list fact_ref)) "inconsistent duplicate inventory keeps both supports"
+    [] (Ledger.reconcile ledger (partial "alpha" [] :: keepers)).vanished
 
 let test_update_locked_round_trip () =
   let require = function Ok v -> v | Error e -> Alcotest.fail e in
@@ -1064,6 +1117,8 @@ let () =
             test_corroboration_stage_recomputes_on_shrink
         ; Alcotest.test_case "a molted fact keeps its support" `Quick
             test_a_molted_fact_keeps_its_support
+        ; Alcotest.test_case "a later departure belongs to the same Keeper" `Quick
+            test_departures_after_a_cut_are_per_keeper
         ; Alcotest.test_case "the context reads molted facts from the commit log" `Quick
             test_the_context_reads_molted_facts_from_the_commit_log
         ; Alcotest.test_case "a revised fact waits for the curator" `Quick

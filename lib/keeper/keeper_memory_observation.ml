@@ -6,20 +6,35 @@ module Writer = Librarian_writer
 type snapshot = Current.t * (unit -> Digest.digest)
 type assessment = Librarian_store.stop Laws.assessment
 
-type t =
+type watch =
   { before : Writer.observation
   ; sample : unit -> Writer.observation
-  ; snapshot : snapshot option
   }
 
-let capture ~(config : Workspace.config) ~keepers_dir ~keeper_id =
-  let base_path = config.base_path in
+type t = { watch : watch; snapshot : snapshot option }
+
+let watch ~base_path ~keeper_id =
   let sample () : Writer.observation =
     match Keeper_memory_writers.find ~base_path with
     | None -> Unchecked Offline
     | Some table -> Librarian_writers.observe table keeper_id
   in
-  let before = sample () in
+  { before = sample (); sample }
+;;
+
+let same (left, _) (right, _) = Writer.same_interval left right
+
+let sees (journal : Librarian_archive.journal) (interval, line) =
+  Laws.exact_tail Librarian_store.same_line (Writer.journal_end interval) line journal.live
+;;
+
+let confirms watch journal =
+  let verdict = Laws.decide same (sees journal) watch.before (watch.sample ()) in
+  not verdict.incomplete
+;;
+
+let capture ~(config : Workspace.config) ~keepers_dir ~keeper_id =
+  let watch = watch ~base_path:config.base_path ~keeper_id in
   let result =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       Current.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id)
@@ -32,7 +47,7 @@ let capture ~(config : Workspace.config) ~keepers_dir ~keeper_id =
          value, (fun () -> Lazy.force digest)))
       result
   in
-  { before; sample; snapshot = Result.value snapshot ~default:None }, snapshot
+  { watch; snapshot = Result.value snapshot ~default:None }, snapshot
 ;;
 
 let read ~config ~keepers_dir ~keeper_id =
@@ -48,7 +63,6 @@ let identity t =
 ;;
 
 let finish ?journal t =
-  let same (left, _) (right, _) = Writer.same_interval left right in
   let matches (_, (line : Librarian_log.line)) =
     let revision =
       match line with Started { revision; _ } -> revision | Committed c -> c.revision
@@ -56,16 +70,15 @@ let finish ?journal t =
     Laws.checked (fun (a : Digest.digest) b -> String.equal (a :> string) (b :> string))
       revision (Librarian_log.snapshot_after line) (identity t)
   in
-  let verdict = Laws.decide same matches t.before (t.sample ()) in
+  let verdict = Laws.decide same matches t.watch.before (t.watch.sample ()) in
   match journal with
   | None -> verdict
   | Some (scan : Librarian_archive.journal) ->
     let valid =
       scan.continuous &&
-      match t.before with
+      match t.watch.before with
       | Unchecked _ -> true
-      | Published (interval, line) ->
-        Laws.exact_tail Librarian_store.same_line (Writer.journal_end interval) line scan.live
+      | Published held -> sees scan held
     in
     Laws.with_history verdict valid
 ;;

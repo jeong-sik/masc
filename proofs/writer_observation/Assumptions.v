@@ -35,3 +35,9 @@ Print Assumptions evidence_for_departure.
 Print Assumptions no_verdict_on_damaged_rows.
 Print Assumptions inconsistent_inventory.
 Print Assumptions collect_lost_support.
+Print Assumptions no_loss_on_import.
+Print Assumptions keep_absent_without_witness.
+Print Assumptions evidence_after_cut.
+Print Assumptions loss_iff.
+Print Assumptions lost_origin_stays_unknown.
+Print Assumptions loss_and_later_retraction.

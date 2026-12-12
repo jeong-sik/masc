@@ -281,3 +281,14 @@ let inventory_read eq current named continuous unreadable =
    | None -> (match current with
               | Some _ -> Current_only
               | None -> complete))
+
+(** val inherit_origin : bool -> bool -> bool -> bool **)
+
+let inherit_origin known_before first_line empty_origin =
+  (&&) ((&&) known_before first_line) empty_origin
+
+(** val may_vanish : bool -> bool -> bool -> bool -> bool -> bool **)
+
+let may_vanish current kept unreadable prior_changes_known observed_exit =
+  (&&) ((&&) ((&&) (negb current) (negb kept)) (negb unreadable))
+    ((||) prior_changes_known observed_exit)

@@ -160,6 +160,61 @@ let test_named_snapshot_missing_name_is_empty () =
     (List.length (Store.snapshot_named "masc_test_named_snapshot_missing"))
 ;;
 
+let test_snapshot_names_copies_the_union_once () =
+  let histogram = "masc_test_selected_snapshot_seconds" in
+  let count = Store.histogram_count_name histogram in
+  let unrelated = histogram ^ "_other" in
+  Store.register_histogram_buckets histogram [ 1. ];
+  Store.observe_histogram histogram 0.25;
+  Store.observe_histogram histogram ~labels:[ "worker", "a" ] 2.;
+  Store.inc_counter unrelated ();
+  let captured = Store.snapshot_names [ count; histogram; "missing"; histogram ] in
+  let expected =
+    Store.snapshot ()
+    |> List.filter (fun (m : Store.metric) ->
+      String.equal m.name histogram || String.equal m.name count)
+  in
+  check int "all requested series exactly once" 4 (List.length captured);
+  check bool "sum and count rows only" true
+    (List.sort compare expected = List.sort compare captured);
+  Store.observe_histogram histogram 1.;
+  check (float 0.) "old values stay detached" 4.25
+    (List.fold_left (fun acc (m : Store.metric) -> acc +. m.value) 0. captured);
+  check int "empty request has no rows" 0 (List.length (Store.snapshot_names []))
+;;
+
+let test_snapshot_names_during_observation () =
+  let name = "masc_test_concurrent_snapshot_seconds" in
+  let count = Store.histogram_count_name name in
+  let bucket = name ^ "_bucket" in
+  Store.register_histogram_buckets name [];
+  Store.observe_histogram name 1.;
+  let consistent () =
+    match Store.snapshot_names [ name; count; bucket ] with
+    | [ a; b; c ] -> Float.equal a.value b.value && Float.equal b.value c.value
+    | [] | [ _ ] | [ _; _ ] | _ :: _ :: _ :: _ :: _ -> false
+  in
+  let writer =
+    Domain.spawn (fun () ->
+      for _ = 1 to 1000 do Store.observe_histogram name 1. done)
+  in
+  let coherent = ref true in
+  for _ = 1 to 1000 do
+    if not (consistent ()) then coherent := false
+  done;
+  Domain.join writer;
+  check bool "sum, count and +Inf come from the same observation" true !coherent;
+  let final =
+    Store.snapshot_names [ name; count; bucket ]
+    |> List.map (fun (m : Store.metric) -> m.name, m.labels, m.value)
+  in
+  let expected =
+    [ name, [], 1001.; count, [], 1001.; bucket, [ "le", "+Inf" ], 1001. ]
+  in
+  check (list (triple string (list (pair string string)) (float 0.)))
+    "all writes reached the snapshot" (List.sort compare expected) (List.sort compare final)
+;;
+
 let () =
   run
     "otel_metric_total"
@@ -192,6 +247,10 @@ let () =
             "a missing name has an empty snapshot"
             `Quick
             test_named_snapshot_missing_name_is_empty
+        ; test_case "a multi-name read copies the union once" `Quick
+            test_snapshot_names_copies_the_union_once
+        ; test_case "a multi-name read sees a complete observation" `Quick
+            test_snapshot_names_during_observation
         ] )
     ]
 ;;

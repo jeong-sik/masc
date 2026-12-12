@@ -328,6 +328,12 @@ let snapshot_named name =
   with_lock (fun () -> Series.fold_named name snapshot_row [])
 ;;
 
+let snapshot_names names =
+  let names = List.sort_uniq String.compare names in
+  with_lock (fun () ->
+    List.fold_left (fun acc name -> Series.fold_named name snapshot_row acc) [] names)
+;;
+
 let observe_histogram name ?(labels = []) value =
   if Float.is_finite value
   then

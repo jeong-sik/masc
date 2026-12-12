@@ -1,9 +1,5 @@
-(** Otel_metric_store metric-name string constants — extracted from [Otel_metric_store]
-    to keep the parent file under the Godfile size cap. See
-    [Otel_metric_store.ml] § "Metric Name Constants" for the convention.
-
-    This module is [include]d in [Otel_metric_store] so callers reach every
-    binding via [Otel_metric_store.metric_X] unchanged. *)
+(** Metric names re-exported through [Otel_builtin_metric_names] by
+    [Otel_metric_store]. *)
 
 (** {1 Metric Name Constants}
 

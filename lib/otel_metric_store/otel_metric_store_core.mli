@@ -74,3 +74,7 @@ val snapshot : unit -> metric list
     an unknown name returns an empty list. Row order is unspecified. *)
 val snapshot_named : string -> metric list
 
+val snapshot_names : string list -> metric list
+(** Copy the union of the named series under a single lock. Each series
+    appears once even if a name is repeated. Unknown names contribute no
+    rows. As with {!snapshot_named}, the copies are detached and unordered. *)

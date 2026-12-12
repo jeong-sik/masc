@@ -1,10 +1,5 @@
-(** Otel_metric_store metric-name string constants — public counterpart to
-    [Otel_metric_names.ml]. Extracted from [Otel_metric_store] to keep
-    the parent interface under the Godfile size cap.
-
-    [Otel_metric_store.mli] uses [include module type of Otel_metric_names]
-    so callers see every [val metric_X : string] under the [Otel_metric_store]
-    namespace unchanged. *)
+(** Metric names re-exported through {!Otel_builtin_metric_names} by
+    [Otel_metric_store]. *)
 
 (** {1 Metric Name Constants}
 

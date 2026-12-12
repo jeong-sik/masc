@@ -5973,9 +5973,6 @@ let runtime_observable_served_metric_names : string list =
   ; Otel_metric_store.metric_runtime_observables_last_write_unixtime
   ]
 
-let runtime_observable_served_metric_name_set =
-  StringSet.of_list runtime_observable_served_metric_names
-
 type runtime_console_sink_metrics = {
   cs_queue_depth : int option;
   cs_dropped_total : int option;
@@ -6044,10 +6041,9 @@ let load_runtime_observables_snapshot () : runtime_observables_snapshot =
   in
   List.iter
     (fun (m : Otel_metric_store.metric) ->
-      if StringSet.mem m.name runtime_observable_served_metric_name_set then
-        let prev = Option.value ~default:[] (Hashtbl.find_opt by_name m.name) in
-        Hashtbl.replace by_name m.name (m :: prev))
-    (Otel_metric_store.snapshot ());
+      let prev = Option.value ~default:[] (Hashtbl.find_opt by_name m.name) in
+      Hashtbl.replace by_name m.name (m :: prev))
+    (Otel_metric_store.snapshot_names runtime_observable_served_metric_names);
   let rows name =
     match Hashtbl.find_opt by_name name with
     | Some xs -> xs

@@ -184,4 +184,5 @@
   masc_tui_keymap
   masc_tui_protocol
   masc_tui_store
+  yojson
   alcotest))

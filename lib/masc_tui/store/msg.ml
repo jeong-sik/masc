@@ -895,12 +895,18 @@ type http_reply =
       (Wire_runtime.skill_authoring_tool list, http_error) result
   | Reply_skill_editor_loaded of {
       reference : string;
+      reference_json : Yojson.Safe.t;
       result : (Wire_runtime.skill_editor_loaded, http_error) result;
     }
-  | Reply_skill_editor_preview of
-      (Wire_runtime.skill_editor_preview, http_error) result
-  | Reply_skill_editor_preview_new of
-      (Wire_runtime.skill_editor_preview, http_error) result
+  | Reply_skill_editor_preview of {
+      reference : string;
+      reference_json : Yojson.Safe.t;
+      result : (Wire_runtime.skill_editor_preview, http_error) result;
+    }
+  | Reply_skill_editor_preview_new of {
+      preview_id : int;
+      result : (Wire_runtime.skill_editor_preview, http_error) result;
+    }
   | Reply_skill_editor_outcome of {
       modal_submission_id : int;
       action : [ `Create | `Save | `Delete ];

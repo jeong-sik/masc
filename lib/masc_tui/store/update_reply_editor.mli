@@ -21,13 +21,6 @@ val parameter :
   (unit, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
-val loaded :
-  now:Clock.Mono.t ->
-  reference:string ->
-  Wire_runtime.skill_editor_loaded ->
-  Model.t -> Model.t * Cmd.t list
-(** Accept a read for the open inspector. Diagnostics follow the source revision. *)
-
 val skill :
   now:Clock.Mono.t ->
   modal_submission_id:int ->

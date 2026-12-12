@@ -1797,8 +1797,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                     (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
                 | Rbac.Allowed ->
                 match
-                  Runtime_store.skill_editor_loaded_for ~reference:ref_s
-                    m.runtime
+                  Update_reply_skill_read.preview_source ~reference:ref_s m
                 with
                 | Some loaded ->
                     ( Model.with_toast ~now ~level:Model.Toast_info
@@ -2678,6 +2677,15 @@ let dispatch_keymap_on_screen (m : Model.t) norm =
       None
   | (Some _ | None) as dispatched -> dispatched
 
+let edit_modal_field (m : Model.t) (modal : Model.inline_modal_state) (value, cursor) =
+  let runtime =
+    if Nav.equal_inline_action_kind modal.kind Nav.Skill_create_form then
+      { m.runtime with skill_editor_preview = Observed.absent }
+    else m.runtime
+  in
+  let inline_modal = Some (Model.modal_update_active_field (fun _ -> value) modal) in
+  { m with runtime; inline_modal; nav = { m.nav with modal_edit_cursor = cursor } }, []
+
 let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
   let norm = Keymap.normalize_key_event ev in
   let is_quit_key =
@@ -3415,24 +3423,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                   let cur_pos =
                     Int.max 0 (Int.min (String.length cur_val) m.nav.modal_edit_cursor)
                   in
-                  let apply_modal_edit (next_val, next_cur) =
-                    let runtime =
-                      if Nav.equal_inline_action_kind modal.kind Nav.Skill_create_form then
-                        { m.runtime with skill_editor_preview = Observed.absent }
-                      else m.runtime
-                    in
-                    ( {
-                        m with
-                        runtime;
-                        inline_modal =
-                          Some
-                            (Model.modal_update_active_field
-                               (fun _ -> next_val)
-                               modal);
-                        nav = { m.nav with modal_edit_cursor = next_cur };
-                      }
-                    , [] )
-                  in
+                  let apply_modal_edit = edit_modal_field m modal in
                   let insert_newline () =
                     match List.nth_opt modal.fields modal.active_field with
                     | Some field
@@ -3512,7 +3503,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                     skill_editor_preview = Observed.absent;
                                   };
                                 inline_modal =
-                                  Some { modal with error = Some err };
+                                  Some { modal with skill_preview_id = None; error = Some err };
                               }
                             , [] )
                           in
@@ -3550,6 +3541,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                             match kind_res with
                             | Error msg -> set_modal_error msg
                             | Ok kind ->
+                                let preview_id, m = Model.next_modal_submission_id m in
                                 let cleared =
                                   {
                                     m with
@@ -3559,7 +3551,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                         skill_editor_preview = Observed.absent;
                                       };
                                     inline_modal =
-                                      Some { modal with error = None };
+                                      Some { modal with skill_preview_id = Some preview_id; error = None };
                                   }
                                 in
                                 ( Model.with_toast ~now ~level:Model.Toast_info
@@ -3573,6 +3565,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                         req =
                                           Cmd.Post_skill_editor_preview_new
                                             {
+                                              preview_id;
                                               source_id;
                                               package_id;
                                               kind;
@@ -4721,20 +4714,8 @@ let apply_paste ~now (m : Model.t) text =
                   Int.max 0
                     (Int.min (String.length cur_val) m.nav.modal_edit_cursor)
                 in
-                let next_val, next_cur =
-                  Update_nav.insert_at_cursor ~text:cur_val ~cursor:cur_pos
-                    ~insert:text
-                in
-                ( {
-                    m with
-                    inline_modal =
-                      Some
-                        (Model.modal_update_active_field
-                           (fun _ -> next_val)
-                           modal);
-                    nav = { m.nav with modal_edit_cursor = next_cur };
-                  }
-                , [] )
+                edit_modal_field m modal
+                  (Update_nav.insert_at_cursor ~text:cur_val ~cursor:cur_pos ~insert:text)
               in
               if Nav.equal_inline_action_kind modal.kind Nav.Board_new_post then
                 match Wire_attachment.resolve_local_media_file text with

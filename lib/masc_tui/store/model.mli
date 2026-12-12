@@ -191,6 +191,8 @@ type inline_modal_state = {
   skill_target_at_open : Yojson.Safe.t option;
   (** Skill edit and delete bind to this source and revision when opened.
       [None] cannot acquire a target from a later catalog or read reply. *)
+  skill_preview_id : int option;
+  (** Cleared on a draft edit or submission. Only this preview may settle. *)
   note_prefill_id : int option;
   (** [Some id] allows that note read to seed this open draft. [None] means
       there is no eligible prefill, including after an operator edit. *)

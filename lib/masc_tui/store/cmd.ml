@@ -558,6 +558,7 @@ type post_request =
       reference_json : Yojson.Safe.t;
     }
   | Post_skill_editor_preview_new of {
+      preview_id : int;
       source_id : string;
       package_id : string;
       kind : [ `Instruction | `Composition ];
@@ -1478,7 +1479,7 @@ let post_request_body = function
       Wire_runtime.encode_mcp_tools_call_body ~id:(`Int rpc_id) ~tool_name ~arguments
   | Post_skill_editor_read { reference_json; _ } ->
       Wire_runtime.encode_skill_read_body ~reference_json
-  | Post_skill_editor_preview_new { source_id; package_id; kind; source_text }
+  | Post_skill_editor_preview_new { source_id; package_id; kind; source_text; _ }
   | Post_skill_editor_create { source_id; package_id; kind; source_text; _ } ->
       Wire_runtime.encode_skill_create_body ~source_id ~package_id ~kind
         ~source_text

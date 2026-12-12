@@ -13,18 +13,20 @@ let make_audio_file = Voice_bridge_transport.make_audio_file
 
 let remove_quietly path = try Sys.remove path with Sys_error _ -> ()
 
-(* Only a successful handoff transfers the clip to another consumer.
-   On cancellation Process_eio has closed its process switch before the
-   exception reaches us. Reraise it without attempting another provider. *)
+(* macOS open can return before its application reads the file. Once open
+   succeeds the application owns the clip even if the lock release raises. *)
 let with_pending_clip path run =
-  match run () with
+  let pending = ref true in
+  let on_opened () = pending := false in
+  let discard () = if !pending then remove_quietly path in
+  match run ~on_opened with
   | Ok _ as result -> result
   | Error _ as result ->
-    remove_quietly path;
+    discard ();
     result
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
-    remove_quietly path;
+    discard ();
     Printexc.raise_with_backtrace exn backtrace
 ;;
 
@@ -314,7 +316,7 @@ let try_http_tts_for_browser_audio
         |> Result.map_error (fun `Clip_unavailable -> Voice_render_error.Clip_unavailable)
       in
       (match
-         with_pending_clip audio_file (fun () ->
+         with_pending_clip audio_file (fun ~on_opened:_ ->
            synthesize_http
              endpoint
              ~account_request
@@ -328,6 +330,7 @@ let try_http_tts_for_browser_audio
        | Error (reason, _) ->
          (match reason with
           | Voice_bridge_transport.Clip_unavailable -> Error Voice_render_error.Clip_unavailable
+          | Request_not_sent -> try_endpoints Voice_render_error.Clip_unavailable rest
           | Provider failure -> try_endpoints (Voice_render_error.Provider failure) rest))
   in
   try_endpoints Voice_render_error.No_tts_configured http_endpoints
@@ -543,7 +546,7 @@ let attempt_tts_endpoint
   | Voice_runtime_overlay.Espeak_ng ->
     let* audio_file = allocate_audio_file ~format:(clip_format_for_kind endpoint.Voice_config.kind) in
     (match
-       with_pending_clip audio_file (fun () ->
+       with_pending_clip audio_file (fun ~on_opened ->
          let* file_size =
            match adapter.transport with
            | Voice_runtime_overlay.Macos_say
@@ -580,11 +583,11 @@ let attempt_tts_endpoint
                   ~output_file:audio_file
                 |> Result.map_error (function
                   | Voice_bridge_transport.Clip_unavailable, _ -> `Clip_unavailable
-                  | Provider _, detail -> `Proven_pre_effect detail))
+                  | (Request_not_sent | Provider _), detail -> `Proven_pre_effect detail))
          in
          (* The player records dedup before it starts. Do not retry a
             cancelled playback or remove a clip handed to macOS open. *)
-         let playback = run_local_playback ~sw ~agent_id ~message ~audio_file () in
+         let playback = run_local_playback ~on_opened ~sw ~agent_id ~message ~audio_file () in
          Ok (file_size, playback))
      with
      | Ok (file_size, playback_result) ->

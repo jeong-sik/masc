@@ -95,6 +95,7 @@ val record_playback : agent_id:string -> message:string -> unit
     tested without audio. *)
 
 val run_local_playback :
+  ?on_opened:(unit -> unit) ->
   sw:Eio.Switch.t ->
   agent_id:string ->
   message:string ->
@@ -104,7 +105,9 @@ val run_local_playback :
 (** Distributed-lock-protected local audio playback with a 30s dedup window
     keyed on [(agent_id, hash message)]. The lock is backed by an OS-level
     flock on the host runtime directory so multiple MASC processes on the same
-    host cannot talk over each other. Returns:
+    host cannot talk over each other. [on_opened] marks a successful macOS
+    handoff before logging and releasing the lock. The callback must not
+    block or raise. Returns:
 
     - [`Dedup_hit] — another fiber already played this same message
       recently (check happens inside the playback mutex to close the

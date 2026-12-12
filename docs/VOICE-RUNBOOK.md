@@ -638,11 +638,18 @@ the voice per endpoint rather than carrying the first endpoint's id onward.
 
 The [speech pipeline](../lib/voice/voice_speak.ml) can try the next configured
 endpoint after a provider error, including an invalid HTTP audio response.
+If the server cannot write the request file before sending anything, it
+can also try the next endpoint. A configured local command can still speak
+in this case. `masc voice-render` uses only HTTP endpoints.
 It stops on `clip_unavailable` when the server cannot store or read the
 clip. Check free space and permissions before trying again. It also stops on
 `Outcome_unknown` because a remote player may already have spoken the message.
 The `runtime.exact_output_lanes.*.slots` settings govern a separate selection
 process for exact-output tasks.
+
+After a clip is synthesized, a disabled or failed local player ends that
+attempt without contacting another TTS endpoint. Keeper speech reports
+`synthesized` with `local_playback_status` set to `skipped` or `failed`.
 
 Each transcription captures the enabled STT endpoint order and resolved models
 once, then executes that snapshot. Keeper's attachment reader captures it before

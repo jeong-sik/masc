@@ -36,6 +36,9 @@ type tts_failure =
 
 type synthesis_failure =
   | Provider of tts_failure
+  | Request_not_sent
+      (** The local request file could not be created or written. The
+          provider has not seen this request, so another endpoint can run. *)
   | Clip_unavailable
       (** Local storage failed. A provider may have charged for this clip.
           Stop the endpoint chain. *)

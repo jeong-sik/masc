@@ -100,6 +100,7 @@ type tts_failure =
 
 type synthesis_failure =
   | Provider of tts_failure
+  | Request_not_sent
   | Clip_unavailable
 
 (* The request body and the audio have local paths. Provider credentials
@@ -185,13 +186,20 @@ let check_http_audio ~metadata output_file =
 ;;
 
 let run_audio_http_request_to_file ~url ~headers ~body_json ~output_file =
-  let body_file = Filename.temp_file "masc_voice_request" ".json" in
+  (* Only preparation is known to precede curl. Once curl starts, a local
+     write error can mean the provider already synthesized the clip. *)
+  let prepare f =
+    try Ok (f ()) with
+    | Sys_error _ | Unix.Unix_error _ ->
+      Error (Request_not_sent, "Could not prepare the local TTS request file")
+  in
+  let* body_file = prepare (fun () -> Filename.temp_file "masc_voice_request" ".json") in
   Eio_guard.protect
     ~finally:(fun () ->
       try Sys.remove body_file with
       | Sys_error _ -> ())
     (fun () ->
-       write_text body_file (Yojson.Safe.to_string body_json);
+       let* () = prepare (fun () -> write_text body_file (Yojson.Safe.to_string body_json)) in
        let argv =
          [ "curl"; "-sS"; "--max-time"; "30"; "-X"; "POST"; url
          ; "--header"; "@-"; "--data-binary"; "@" ^ body_file

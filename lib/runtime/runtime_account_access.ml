@@ -30,6 +30,58 @@ let home = function
   | Person_account person -> person.account_home
 ;;
 
+(* Read only routing inputs frozen into the child environment. The same
+   directory selected explicitly and by inheritance can have different
+   projections. Never include tokens, custom headers, keys or arbitrary
+   names requested by a home. *)
+let prompt_route_fingerprint (type c) (sealed : c sealed) =
+  let module Account = Runtime_official_account in
+  let text s = `String s in
+  let route =
+    match sealed with
+    | Person_account p ->
+      `List
+        [ text "person"
+        ; text (Authz_types.Provider_account_id.to_string p.provider_account_id)
+        ; text (Authz_types.Integration_id.to_string p.integration_id)
+        ; text p.account_home
+        ]
+    | Captured account ->
+      let source =
+        match Account.source account with
+        | Declared_directory -> "declared"
+        | Inherited_directory -> "inherited"
+        | Inherited_user_home -> "user"
+      in
+      let aws = [ "AWS_REGION"; "AWS_DEFAULT_REGION"; "AWS_PROFILE"; "AWS_CONFIG_FILE" ] in
+      let client, names =
+        match Account.client account with
+        | Claude_code ->
+          ( "claude"
+          , [ "ANTHROPIC_BASE_URL"; "ANTHROPIC_MODEL"; "ANTHROPIC_SMALL_FAST_MODEL"
+            ; "ANTHROPIC_DEFAULT_OPUS_MODEL"; "ANTHROPIC_DEFAULT_SONNET_MODEL"
+            ; "ANTHROPIC_DEFAULT_HAIKU_MODEL"; "CLAUDE_CODE_USE_BEDROCK"
+            ; "CLAUDE_CODE_USE_VERTEX"; "CLAUDE_CODE_USE_FOUNDRY"; "CLAUDE_CODE_USE_MANTLE"
+            ; "ANTHROPIC_BEDROCK_BASE_URL"; "ANTHROPIC_VERTEX_BASE_URL"
+            ; "ANTHROPIC_VERTEX_PROJECT_ID"; "CLOUD_ML_REGION"; "GOOGLE_CLOUD_PROJECT"
+            ; "ANTHROPIC_FOUNDRY_RESOURCE"; "ANTHROPIC_FOUNDRY_BASE_URL"
+            ] @ aws )
+        | Codex -> "codex", "OPENAI_BASE_URL" :: aws
+      in
+      let reserved = Account.names_asked_by_the_home account in
+      let values =
+        List.filter_map
+          (fun name ->
+            if List.mem name reserved
+            then None
+            else Option.map (fun value -> name, text value) (Account.environment_value account name))
+          names
+      in
+      `List [ text client; text source; text (Account.home account); `Assoc values ]
+  in
+  Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string route)))
+;;
+
 let same_client
     (type a b)
     (left : a Runtime_official_account.client)

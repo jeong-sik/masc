@@ -12,7 +12,8 @@ let pp_cli_binding fmt (_ : cli_binding) = Format.pp_print_string fmt "<cli bind
 (* Project the materialized inputs used by Keeper_lane_cli_oneshot and
    Fusion_official_client. The declared command may resolve to a different
    executable after a reload. Account paths and arguments never escape
-   this digest. No credentials or process environment are read. *)
+   the digests. Routing comes from the captured account, never a fresh
+   environment lookup. *)
 let cli_binding (runtime : Runtime_instance.t) =
   let text value = `String value in
   let strings values = `List (List.map text values) in
@@ -25,12 +26,12 @@ let cli_binding (runtime : Runtime_instance.t) =
     | Runtime_execution.Agent_core _ -> []
     | Claude_code config ->
       [ text config.cli_path
-      ; text (Runtime_account_access.home config.account_home)
+      ; text (Runtime_account_access.prompt_route_fingerprint config.account_home)
       ; effort (Option.map Runtime_claude_code.cli_admitted_reasoning_effort model_effort)
       ]
     | Codex_app_server config ->
       [ text config.cli_path
-      ; text (Runtime_account_access.home config.account_home)
+      ; text (Runtime_account_access.prompt_route_fingerprint config.account_home)
       ; effort model_effort
       ]
     | Acp config ->
@@ -55,7 +56,6 @@ let cli_binding (runtime : Runtime_instance.t) =
     `List
       [ text (Runtime_execution.label execution)
       ; optional Fun.id (Runtime_execution.model_id execution)
-      ; optional Authz_types.Provider_account_id.to_string (Runtime_execution.provider_account_id execution)
       ; text (Runtime_quota_window.scope_to_string (Runtime_instance.quota_scope_of_runtime runtime))
       ; `Bool schema
       ; `List client

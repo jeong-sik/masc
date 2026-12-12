@@ -625,7 +625,10 @@ let test_archived_prefix_with_fresh_context () =
   let markers field marker body =
     body |> member field |> to_list
     |> List.mapi (fun i item ->
-      match member "content" item with
+      let key =
+        if member "type" item = `String "function_call_output" then "output" else "content"
+      in
+      match member key item with
       | `List parts ->
         List.filter_map
           (fun part -> match member marker part with `Null -> None | value -> Some (i, value))
@@ -655,7 +658,10 @@ let test_archived_prefix_with_fresh_context () =
           ; json = None; content_blocks = None }
       ]
   in
-  check_anthropic 3 [ anchor; caller; call; result; fresh ];
+  let tool_history = [ anchor; caller; call; result; fresh ] in
+  check_anthropic 3 tool_history;
+  Alcotest.(check (list int)) "Responses marks the function output only" [ 4 ]
+    (List.map fst (markers "input" "prompt_cache_breakpoint" (responses tool_history)));
   let body = responses (history anchor) in
   check "explicit Responses mode" true
     (body |> member "prompt_cache_options" |> member "mode" = `String "explicit");
@@ -729,7 +735,17 @@ let test_pre_volatile_tail_breakpoint_with_prefix_compaction_anchor () =
   Alcotest.(check (list int))
     "breakpoint stays on conv_assistant before trailing volatile carriers"
     [ 3 ]
-    marked_indices
+    marked_indices;
+  let fresh = message ~origin:System_context User [ Text "Fresh context" ] in
+  let after_cut =
+    Backend_openai_request.build_request
+      ~config:or_config ~messages:[ compaction_anchor; outside; fresh ] ()
+    |> Yojson.Safe.from_string
+  in
+  Alcotest.(check (list bool))
+    "OpenRouter marks the summary even when no conversation remains after it"
+    [ false; true; false; false ]
+    (after_cut |> member "messages" |> to_list |> List.map msg_has_cache_control)
 ;;
 
 let () =

@@ -14,13 +14,6 @@ val of_string : string -> (Checkpoint_types.t, Error.t) result
 val validate_checkpoint_json : context:string -> Yojson.Safe.t -> (unit, Error.t) result
 val checkpoint_json_version : Yojson.Safe.t -> (int, Error.t) result
 
-(** Provider blocks include inline media. History messages use media references. *)
-val wire_content_block_to_json : Llm_provider.Types.content_block -> Yojson.Safe.t
-
-val wire_content_block_of_json_strict
-  :  Yojson.Safe.t
-  -> (Llm_provider.Types.content_block, Error.t) result
-
 val messages_field : string
 val message_to_json : Types.message -> Yojson.Safe.t
 val message_of_json : Yojson.Safe.t -> (Types.message, Error.t) result

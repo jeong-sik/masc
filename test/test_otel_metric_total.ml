@@ -218,7 +218,9 @@ let test_snapshot_names_during_observation () =
 module Key = Otel_metric_key.Index
 
 let series =
-  [ "value", [ "a", "b:c" ]
+  [ "", []
+  ; "", [ "", "" ]
+  ; "value", [ "a", "b:c" ]
   ; "value", [ "a:b", "c" ]
   ; "value", [ "a", "b"; "a", "c" ]
   ; "value", [ "a", "c"; "a", "b" ]
@@ -272,12 +274,47 @@ let test_series_collision () =
     series
 ;;
 
+let test_seeded_series () =
+  let module Table = Hashtbl.MakeSeeded (Key) in
+  let labels suffix = List.init 16 (fun i -> "shared", string_of_int i) @ [ "lane", suffix ] in
+  List.iter
+    (fun random ->
+      let table = Table.create ~random 2 in
+      let key suffix = Key.make "requests" (labels suffix) in
+      Table.replace table (key "active") 1;
+      Table.replace table (key "background") 2;
+      check int "same labels resolve across allocations" 1 (Table.find table (key "active"));
+      check int "the final label disambiguates the series" 2 (Table.find table (key "background")))
+    [ false; true ]
+;;
+
+let test_store_keeps_ordered_labels () =
+  let name = "masc_test_structured_series" in
+  let prefix = List.init 16 (fun i -> "shared", string_of_int i) in
+  let variants = List.map (fun (suffix, labels) -> prefix @ (("name", suffix) :: labels)) series in
+  List.iteri
+    (fun i labels -> Store.inc_counter name ~labels ~delta:(float_of_int (i + 1)) ())
+    variants;
+  List.iteri
+    (fun i labels ->
+      let expected = float_of_int (i + 1) in
+      let copy = List.map (fun (k, v) -> k, Bytes.to_string (Bytes.of_string v)) labels in
+      Store.inc_counter name ~labels:copy ~delta:expected ();
+      check (option near) "a repeated write reaches exactly one original series"
+        (Some (2. *. expected)) (Store.get_metric_value name ~labels ()))
+    variants;
+  check int "same prefix, independent series"
+    (List.length variants) (List.length (Store.snapshot_named name))
+;;
+
 let () =
   run
     "otel_metric_total"
     [ ( "identity"
       , [ test_case "structured keys preserve the stable identity" `Quick test_series_identity
         ; test_case "colliding keys remain distinct" `Quick test_series_collision
+        ; test_case "default and randomized tables" `Quick test_seeded_series
+        ; test_case "store preserves ordered label identity" `Quick test_store_keeps_ordered_labels
         ] )
     ; ( "totals"
       , [ test_case

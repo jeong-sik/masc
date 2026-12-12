@@ -2,7 +2,8 @@
 
 type label = string * string
 
-let metric_key = Otel_metric_key.metric_key
+module Index = Otel_metric_key.Index
+module By_key = Hashtbl.MakeSeeded (Index)
 
 type metric_type =
   | Counter
@@ -27,27 +28,27 @@ type metric =
    they are updated, and nothing removes a series. Every operation runs with
    [metrics_mutex] held. *)
 module Series : sig
-  val find_opt : string -> metric option
+  val find_opt : Index.t -> metric option
 
   (** The returned cell belongs to the store. Access it only with the lock
       held. Its identity stays stable, including across registrations. *)
-  val get_or_create : string -> (unit -> metric) -> metric
+  val get_or_create : Index.t -> (unit -> metric) -> metric
 
   (** [ensure key make] files [make ()] under [key] when no series holds
       [key], and leaves a held series as it is. *)
-  val ensure : string -> (unit -> metric) -> unit
+  val ensure : Index.t -> (unit -> metric) -> unit
 
   (** [write key ~make ~change] applies [change] to the series under [key],
       or files [make ()] when no series holds [key]. *)
-  val write : string -> make:(unit -> metric) -> change:(metric -> unit) -> unit
+  val write : Index.t -> make:(unit -> metric) -> change:(metric -> unit) -> unit
 
   val fold : (metric -> 'acc -> 'acc) -> 'acc -> 'acc
   val fold_named : string -> (metric -> 'acc -> 'acc) -> 'acc -> 'acc
   val total : string -> float
 end = struct
-  let by_key : (string, metric) Hashtbl.t = Hashtbl.create 64
+  let by_key : metric By_key.t = By_key.create 64
   let by_name : (string, metric list) Hashtbl.t = Hashtbl.create 64
-  let find_opt key = Hashtbl.find_opt by_key key
+  let find_opt key = By_key.find_opt by_key key
 
   let file key (series : metric) =
     let named =
@@ -55,12 +56,12 @@ end = struct
       | Some named -> named
       | None -> []
     in
-    Hashtbl.add by_key key series;
+    By_key.add by_key key series;
     Hashtbl.replace by_name series.name (series :: named)
   ;;
 
   let get_or_create key make =
-    match Hashtbl.find_opt by_key key with
+    match By_key.find_opt by_key key with
     | Some series -> series
     | None ->
       let series = make () in
@@ -71,12 +72,12 @@ end = struct
   let ensure key make = ignore (get_or_create key make : metric)
 
   let write key ~make ~change =
-    match Hashtbl.find_opt by_key key with
+    match By_key.find_opt by_key key with
     | Some series -> change series
     | None -> file key (make ())
   ;;
 
-  let fold f init = Hashtbl.fold (fun _ series acc -> f series acc) by_key init
+  let fold f init = By_key.fold (fun _ series acc -> f series acc) by_key init
 
   let fold_named name f init =
     match Hashtbl.find_opt by_name name with
@@ -119,7 +120,7 @@ let with_lock f =
     bumped inside a cancelled fiber would have turned the cancellation into a
     log line and let the caller run on.
 
-    Nothing under this wrapper suspends today — [metric_key] is string work and
+    Nothing under this wrapper suspends today — [Index.make] hashes labels and
     [with_lock] is [Stdlib.Mutex] plus [Hashtbl] — so [Cancelled] has no way to
     originate here and no call site changes behaviour.
 
@@ -141,7 +142,7 @@ let best_effort f =
 
 let register_counter ~name ~help ?(labels = []) () =
   best_effort (fun () ->
-    let key = metric_key name labels in
+    let key = Index.make name labels in
     with_lock (fun () ->
       Series.ensure key (fun () ->
         { name; help; metric_type = Counter; value = 0.0; labels })))
@@ -157,7 +158,7 @@ let declare_counter name =
 
 let register_gauge ~name ~help ?(labels = []) () =
   best_effort (fun () ->
-    let key = metric_key name labels in
+    let key = Index.make name labels in
     with_lock (fun () ->
       Series.ensure key (fun () ->
         { name; help; metric_type = Gauge; value = 0.0; labels })))
@@ -165,7 +166,7 @@ let register_gauge ~name ~help ?(labels = []) () =
 
 let register_histogram ~name ~help ?(labels = []) () =
   best_effort (fun () ->
-    let key = metric_key name labels in
+    let key = Index.make name labels in
     with_lock (fun () ->
       Series.ensure key (fun () ->
         { name; help; metric_type = Histogram; value = 0.0; labels })))
@@ -202,11 +203,11 @@ let histogram_bound_label bound =
    Observations share the lock held for updating the sum and count. *)
 module Buckets : sig
   val register : string -> float list -> unit
-  val observe_locked : string -> key:string -> labels:label list -> float -> unit
+  val observe_locked : string -> key:Index.t -> labels:label list -> float -> unit
 end = struct
   type layout =
     { bounds : (float * string) array
-    ; cells : (string, metric array) Hashtbl.t
+    ; cells : metric array By_key.t
     }
 
   let layouts : (string, layout) Hashtbl.t = Hashtbl.create 16
@@ -217,7 +218,7 @@ end = struct
       @ [ Float.infinity, "+Inf" ]
       |> Array.of_list
     in
-    let layout = { bounds; cells = Hashtbl.create 1 } in
+    let layout = { bounds; cells = By_key.create 1 } in
     with_lock (fun () -> Hashtbl.replace layouts name layout)
   ;;
 
@@ -228,11 +229,11 @@ end = struct
       Array.map
         (fun (_, le) ->
           let labels = ("le", le) :: labels in
-          Series.get_or_create (metric_key bucket labels) (fun () ->
+          Series.get_or_create (Index.make bucket labels) (fun () ->
             { name = bucket; help; metric_type = Counter; value = 0.; labels }))
         layout.bounds
     in
-    Hashtbl.add layout.cells key cells;
+    By_key.add layout.cells key cells;
     cells
   ;;
 
@@ -241,7 +242,7 @@ end = struct
     | None -> ()
     | Some layout ->
       let cells =
-        match Hashtbl.find_opt layout.cells key with
+        match By_key.find_opt layout.cells key with
         | Some cells -> cells
         | None -> bind layout name key labels
       in
@@ -263,7 +264,7 @@ let inc_counter name ?(labels = []) ?(delta = 1.0) () =
   if Float.is_finite delta && delta >= 0.0
   then
     best_effort (fun () ->
-      let key = metric_key name labels in
+      let key = Index.make name labels in
       with_lock (fun () ->
         Series.write
           key
@@ -275,7 +276,7 @@ let set_gauge name ?(labels = []) value =
   if Float.is_finite value
   then
     best_effort (fun () ->
-      let key = metric_key name labels in
+      let key = Index.make name labels in
       with_lock (fun () ->
         Series.write
           key
@@ -287,7 +288,7 @@ let inc_gauge name ?(labels = []) ?(delta = 1.0) () =
   if Float.is_finite delta
   then
     best_effort (fun () ->
-      let key = metric_key name labels in
+      let key = Index.make name labels in
       with_lock (fun () ->
         Series.write
           key
@@ -300,7 +301,7 @@ let dec_gauge name ?(labels = []) ?(delta = 1.0) () =
 ;;
 
 let get_metric_value name ?(labels = []) () =
-  let key = metric_key name labels in
+  let key = Index.make name labels in
   with_lock (fun () -> Series.find_opt key |> Option.map (fun m -> m.value))
 ;;
 
@@ -338,9 +339,9 @@ let observe_histogram name ?(labels = []) value =
   if Float.is_finite value
   then
     best_effort (fun () ->
-      let key = metric_key name labels in
+      let key = Index.make name labels in
       let count_name = histogram_count_name name in
-      let count_key = metric_key count_name labels in
+      let count_key = Index.make count_name labels in
       with_lock (fun () ->
         Series.write
           key

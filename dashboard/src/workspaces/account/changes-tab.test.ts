@@ -282,13 +282,13 @@ describe('Account → Activity Log tab', () => {
     expect(captured?.aborted).toBe(true)
   })
 
-  it('disables the activity log in the mobile section picker for a Worker', async () => {
+  it('does not fetch account changes when a worker opens a restricted mobile link', async () => {
     signIn('worker')
     viewportWidth.value = 390
-    vi.spyOn(globalThis, 'fetch')
+    const fetch = vi.spyOn(globalThis, 'fetch')
     await mountTab()
-    const activity = container.querySelector<HTMLOptionElement>('select option[value="/account/changes"]')
-    expect(activity?.disabled).toBe(true)
+    expect(container.querySelector('[data-testid="account-admin-locked"]')).not.toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
   })
 })
 

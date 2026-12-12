@@ -10,7 +10,7 @@
  */
 
 import { html } from '../../lib/html'
-import { isRouteLockedForSession, WORKSPACE_NAV_BY_ID } from '../../routes/router'
+import { WORKSPACE_NAV_BY_ID } from '../../routes/router'
 import { type ReactElement, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import {
   authSession,
@@ -21,7 +21,7 @@ import {
   type AuthSession,
 } from '../../core/auth'
 import { startObserverStream } from '../../core/observer'
-import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
+import { pushShellToast } from '../../shell/shell-state'
 import type { WorkspaceViewProps } from '../types'
 import { AllowlistTab } from './allowlist-tab'
 import { ChangesTab } from './changes-tab'
@@ -160,7 +160,6 @@ function SignInGate({
 export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
   const session = authSession.value
   const epoch = sessionEpoch.value
-  const mobile = isMobileViewport.value
   const activeTab = props.subroute || 'profile'
   const activeSection = accountTabs.find(tab => tab.id === activeTab)
 
@@ -215,24 +214,6 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
         const isMember = canAccessMemberWorkspace(session)
         const isAdminTab = activeSection?.access === 'admin'
         return html`
-          ${mobile && html`
-            <select
-              className="ap-select"
-              aria-label="계정 섹션"
-              value=${activeSection?.path}
-              onChange=${(e: SyntheticEvent) => props.onNavigate((e.currentTarget as HTMLSelectElement).value)}
-            >
-              ${accountTabs.map(tab => {
-                const locked = isRouteLockedForSession(tab.access, session)
-                return html`
-                  <option key=${tab.id} value=${tab.path} disabled=${locked}>
-                    ${tab.label}${locked ? ' · 권한 필요' : ''}
-                  </option>
-                `
-              })}
-            </select>
-          `}
-
           <div className="ap-tab-body">
           ${isAdminTab && !isAdmin
             ? html`

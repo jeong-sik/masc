@@ -215,6 +215,11 @@
   display: none;
 }
 
+.ap-mobile-subtabs .ap-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .ap-mobile-subtabs .ap-subtab {
   height: auto;
   min-height: var(--mobile-touch-target-min);

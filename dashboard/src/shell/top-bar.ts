@@ -521,13 +521,18 @@ export function TopBar(): ReactElement {
           locked: isRouteLockedForSession(tab.access, session),
         }))
 
+  const keeperDetail = route.workspace === 'keepers' && !!route.entityId
+  const mobilePicker = keeperDetail ? 'Keeper 상세 탭'
+    : route.workspace === 'account' ? '계정 섹션'
+      : route.workspace === 'observability' ? '관측 섹션' : null
+  const lockReason = (tab: (typeof subtabs)[number]) => tab.access === 'admin' ? '관리자 전용' : '멤버 전용'
+
   const renderSubtabLink = (tab: (typeof subtabs)[number]) => {
     const subtabBadge = route.workspace === 'work' && tab.id === 'inbox'
       ? formattedBadge
       : null
-    const lockReason = tab.access === 'admin' ? '관리자 전용' : '멤버 전용'
     const subtabLabel = tab.locked
-      ? `${tab.label} (${lockReason})`
+      ? `${tab.label} (${lockReason(tab)})`
       : subtabBadge !== null
         ? `${tab.label} (${pendingLabel})`
         : undefined
@@ -589,7 +594,7 @@ export function TopBar(): ReactElement {
         <nav className="ap-subtabs" aria-label=${`${navDef.label} 하위 탭`}
           aria-keyshortcuts="ArrowLeft ArrowRight Home End"
           onKeyDown=${onSubtabKeyDown}
-          data-keeper-detail-nav=${route.workspace === 'keepers' && route.entityId ? '' : undefined}>
+          data-keeper-detail-nav=${keeperDetail ? '' : undefined}>
           ${subtabs.map(renderSubtabLink)}
         </nav>
       `}
@@ -754,22 +759,26 @@ export function TopBar(): ReactElement {
         <nav
           className="ap-mobile-subtabs"
           aria-label=${`${navDef.label} 하위 탭`}
-          aria-keyshortcuts=${route.workspace === 'keepers' && route.entityId ? undefined : 'ArrowLeft ArrowRight Home End'}
-          onKeyDown=${onSubtabKeyDown}
+          aria-keyshortcuts=${mobilePicker ? undefined : 'ArrowLeft ArrowRight Home End'}
+          onKeyDown=${mobilePicker ? undefined : onSubtabKeyDown}
           data-testid="mobile-subtabs"
-          data-keeper-detail-nav=${route.workspace === 'keepers' && route.entityId ? '' : undefined}
+          data-keeper-detail-nav=${keeperDetail ? '' : undefined}
         >
-          ${route.workspace === 'keepers' && route.entityId
+          ${keeperDetail && html`<a className="ap-subtab" href=${`#${keeperAddress(ROUTE.keepers)}`}>‹ Keeper 목록</a>`}
+          ${mobilePicker
             ? html`
-                <a className="ap-subtab" href=${`#${keeperAddress(ROUTE.keepers)}`}>‹ Keeper 목록</a>
                 <select
                   className="ap-select"
-                  aria-label="Keeper 상세 탭"
+                  aria-label=${mobilePicker}
                   value=${subtabs.find(tab => tab.active)?.path ?? ''}
                   onChange=${(event: SyntheticEvent) => navigate((event.currentTarget as HTMLSelectElement).value)}
                 >
                   ${!subtabs.some(tab => tab.active) && html`<option value="" disabled>탭 선택</option>`}
-                  ${subtabs.map(tab => html`<option key=${tab.id} value=${tab.path}>${tab.label}</option>`)}
+                  ${subtabs.map(tab => html`
+                    <option key=${tab.id} value=${tab.path} disabled=${tab.locked}>
+                      ${tab.locked ? `${tab.label} (${lockReason(tab)})` : tab.label}
+                    </option>
+                  `)}
                 </select>
               `
             : subtabs.map(renderSubtabLink)}

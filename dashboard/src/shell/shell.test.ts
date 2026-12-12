@@ -1322,7 +1322,7 @@ describe('Proposal A+ Shell components', () => {
     expect(laneAddonReads()).toBe(1)
   })
 
-  it('renders scrollable .ap-mobile-subtabs and compact PopoverMenu time-window picker on mobile (<768px)', async () => {
+  it('navigates Observability and changes the time window from the mobile top bar', async () => {
     viewportWidth.value = 375
     navigate('/observability/quotas')
 
@@ -1330,21 +1330,11 @@ describe('Proposal A+ Shell components', () => {
       render(h(TopBar, {}), { container })
     })
 
-    // Desktop .ap-subtabs hidden; mobile .ap-mobile-subtabs exposes every Observability L1 sub-tab
-    expect(container.querySelector('.ap-subtabs')).toBeNull()
-    const mobileBar = container.querySelector('[data-testid="mobile-subtabs"]')
-    expect(mobileBar).not.toBeNull()
-    expect(mobileBar?.classList.contains('ap-mobile-subtabs')).toBe(true)
-    expect(Array.from(mobileBar?.querySelectorAll('.ap-subtab') ?? []).map(tab => tab.getAttribute('data-subtab')))
-      .toEqual(WORKSPACE_NAV.find(nav => nav.id === 'observability')?.subtabs.map(tab => tab.id))
-    expect(mobileBar?.querySelector('[data-subtab="quotas"]')?.getAttribute('aria-current')).toBe('page')
-
-    // 1-tap navigation to another L1 sub-tab (/observability/model-lanes)
-    const lanesLink = mobileBar?.querySelector('[data-subtab="model-lanes"]') as HTMLAnchorElement
-    await act(async () => {
-      fireEvent.click(lanesLink)
-    })
-    expect(container.querySelector('[data-subtab="model-lanes"]')?.getAttribute('aria-current')).toBe('page')
+    const picker = container.querySelector<HTMLSelectElement>('[data-testid="mobile-subtabs"] select')!
+    expect(picker.value).toBe('/observability/quotas')
+    fireEvent.change(picker, { target: { value: '/observability/model-lanes' } })
+    expect(currentRoute.value.path).toBe('/observability/model-lanes')
+    expect(picker.value).toBe('/observability/model-lanes')
 
     // Mobile time-window selector uses compact PopoverMenu trigger with data-testid="time-window-pill"
     const winTrigger = container.querySelector('[data-testid="time-window-pill"]') as HTMLButtonElement
@@ -1429,11 +1419,15 @@ describe('Proposal A+ Shell components', () => {
       render(h('div', {}, h(TopBar, {}), h(MobileNav, {})), { container })
     })
 
-    const lockedMembers = container.querySelector('[data-subtab="members"]') as HTMLAnchorElement
-    expect(lockedMembers).not.toBeNull()
-    expect(lockedMembers.getAttribute('data-rbac-locked')).toBe('true')
-    expect(lockedMembers.getAttribute('aria-label')).toContain('(관리자 전용)')
-    expect(lockedMembers.getAttribute('title')).toContain('(관리자 전용)')
+    const account = container.querySelector<HTMLSelectElement>('[data-testid="mobile-subtabs"] select')!
+    const option = (path: string) => Array.from(account.options).find(o => o.value === path)
+    expect(option('/account/members')?.disabled).toBe(true)
+    expect(option('/account/changes')?.disabled).toBe(true)
+    expect(option('/account/providers')?.disabled).toBe(false)
+    await act(async () => { navigate('/account/members') })
+    expect(account.value).toBe('/account/members')
+    fireEvent.change(account, { target: { value: '/account/providers' } })
+    expect(currentRoute.value.path).toBe('/account/providers')
 
     const moreBtn = container.querySelector('[data-testid="mobile-more-trigger"]') as HTMLButtonElement
     expect(moreBtn.getAttribute('aria-label')).toContain('읽지 않은 장애 1건')

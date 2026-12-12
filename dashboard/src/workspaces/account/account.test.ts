@@ -276,27 +276,16 @@ describe('Unified /account wire parsers & workspace surface', () => {
       authMethods: AUTH_METHODS,
     })
 
-    const navigateSection = vi.fn()
     await act(async () => {
       render(h(AccountWorkspace, {
         subroute: 'members',
-        onNavigate: navigateSection,
+        onNavigate: vi.fn(),
         onInspect: vi.fn(),
       }), { container })
     })
 
     expect(container.querySelector('[data-testid="account-admin-locked"]')).not.toBeNull()
     expect(fetchSpy).not.toHaveBeenCalled()
-
-    // The top bar owns desktop navigation. Mobile reuses those destinations
-    // and keeps the role gate even on a restricted deep link.
-    const picker = () => container.querySelector<HTMLSelectElement>('select[aria-label="계정 섹션"]')
-    expect(picker()).toBeNull()
-    await act(async () => { viewportWidth.value = 390 })
-    expect(picker()?.value).toBe('/account/members')
-    expect(picker()?.selectedOptions[0]?.disabled).toBe(true)
-    fireEvent.change(picker()!, { target: { value: '/account/providers' } })
-    expect(navigateSection).toHaveBeenCalledWith('/account/providers')
 
     // Player is denied Personal Access Tokens tab with zero fetches
     authSession.value = makePlayerSession()

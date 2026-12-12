@@ -167,8 +167,12 @@ export function KeeperNowCard(props: KeeperNowCardProps) {
   const opener = useRef<HTMLButtonElement | null>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
   const close = () => {
+    const trigger = opener.current
     props.onClose()
-    if (opener.current?.isConnected) opener.current.focus()
+    if (!trigger?.isConnected) return
+    // Native focus can leave a partly visible button behind the stage edge.
+    trigger.focus({ preventScroll: true })
+    trigger.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }
   useLayoutEffect(() => {
     const card = panel.current

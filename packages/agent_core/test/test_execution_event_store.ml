@@ -440,6 +440,66 @@ let test_old_store_format_is_explicitly_rejected () =
     check string "rejected store remains untouched" wal_before (Eio.Path.load wal))
 ;;
 
+let test_read_only_frame_boundaries () =
+  Eio_main.run
+  @@ fun env ->
+  let run_case length =
+    with_temp_dir env (fun codec dir ->
+      Eio.Switch.run (fun sw ->
+        let store = create_store ~codec ~sw ~dir in
+        let writer = attach_store store in
+        let correlation_id = Store.correlation_id store in
+        let run_id = fresh Event.Run_id.fresh in
+        let node_id = fresh Event.Node_id.fresh in
+        let opened agent_name =
+          let node =
+            require_event
+              (Event.make_node
+                 ~node_id
+                 ~run_id
+                 ~parent_node_id:None
+                 ~kind:(Event.Agent_run { agent_name }))
+          in
+          Event.Node_opened node
+        in
+        let seed = manual_event ~correlation_id ~run_id ~seq:1 (opened "x") in
+        let padding = length - String.length (Event.to_json_string seed) + 1 in
+        let first =
+          require_event
+            (Event.make ~envelope:(Event.envelope seed) (opened (String.make padding 'x')))
+        in
+        let last =
+          manual_event ~correlation_id ~run_id ~seq:2
+            (Event.Node_closed { node_id; terminal = Event.Succeeded })
+        in
+        let initial = require_store (Store.read_only_snapshot ~codec ~dir ()) in
+        let events = [ first; last ] in
+        ignore (require_store (Store.append_batch writer ~expected_next_seq:1 events));
+        let snapshot = require_store (Store.read_only_snapshot ~codec ~dir ()) in
+        let suffix =
+          require_store (Store.read_only_snapshot ~codec ~dir ~previous:initial ())
+        in
+        check_events "snapshot across a frame boundary" events snapshot.appended_events;
+        check_events "suffix across a frame boundary" events suffix.appended_events);
+      let wal = Eio.Path.(dir / "events.v1.wal") in
+      let content = Eio.Path.load wal in
+      let start = Str.search_forward (Str.regexp_string (String.make 32 'x')) content 0 in
+      let damaged = Bytes.of_string content in
+      Bytes.set damaged (start + (length / 2)) 'y';
+      let replace bytes =
+        Eio.Path.with_open_out ~create:(`Or_truncate 0o600) wal (fun file ->
+          Eio.Flow.copy_string bytes file;
+          Eio.File.sync file);
+        match Store.read_only_snapshot ~codec ~dir () with
+        | Error (Store.Corrupt_store _) -> ()
+        | _ -> fail "read-only scan accepted a damaged committed frame"
+      in
+      replace (Bytes.to_string damaged);
+      replace (String.sub content 0 (start + (length / 2))))
+  in
+  List.iter run_case [ Sys.io_buffer_size - 1; Sys.io_buffer_size; Sys.io_buffer_size + 1 ]
+;;
+
 let test_torn_tail_is_explicitly_truncated () =
   Eio_main.run
   @@ fun env ->
@@ -455,6 +515,8 @@ let test_torn_tail_is_explicitly_truncated () =
     Eio.Path.with_open_out ~append:true ~create:`Never wal (fun file ->
       Eio.Flow.copy_string "MACE" file;
       Eio.File.sync file);
+    let snapshot = require_store (Store.read_only_snapshot ~codec ~dir ()) in
+    check_events "read-only scan ignores the uncommitted tail" !expected snapshot.appended_events;
     Eio.Switch.run (fun sw ->
       let store, recovery = require_store (open_store ~codec ~sw ~dir) in
       (match recovery with
@@ -2017,6 +2079,10 @@ let () =
             "old store format is explicitly rejected"
             `Quick
             test_old_store_format_is_explicitly_rejected
+        ; test_case
+            "read-only scans verify frames on both sides of the buffer boundary"
+            `Quick
+            test_read_only_frame_boundaries
         ; test_case
             "torn tail is explicitly truncated"
             `Quick

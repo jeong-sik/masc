@@ -4,6 +4,12 @@
 type t
 
 val create : _ Eio.File.ro -> limit:int64 -> t
+
+(** A single-fiber scan of a committed prefix. Read-ahead is limited to
+    [Sys.io_buffer_size] and never crosses [limit]. The caller must discard
+    the reader at the end of this scan. *)
+val for_scan : _ Eio.File.ro -> limit:int64 -> t
+
 val limit : t -> int64
 
 (** Read exactly the requested bytes. Requests outside the prefix are invalid. *)

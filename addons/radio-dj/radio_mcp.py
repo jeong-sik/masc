@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import os
+import stat
 import sys
 
 from protocol import InvalidInput, decode_json, encode_output, object_value, reply_id
@@ -54,22 +56,69 @@ def response(worker, raw, name, version):
         return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32602, "message": str(error)}}
 
 
+def output_pipe():
+    if os.name != "posix":
+        return None
+    try:
+        fd = sys.stdout.fileno()
+    except (AttributeError, OSError):
+        return None
+    return fd if stat.S_ISFIFO(os.fstat(fd).st_mode) else None
+
+
+async def write_frame(fd, frame, transport):
+    if fd is None:
+        sys.stdout.write(frame.decode("utf-8"))
+        sys.stdout.flush()
+        return
+    loop = asyncio.get_running_loop()
+    pending = memoryview(frame)
+    while pending:
+        try:
+            count = os.write(fd, pending)
+        except BlockingIOError:
+            # One in-flight frame. Let the clock and signal handlers run, but
+            # don't read more commands until the host can take more output.
+            writable = asyncio.Event()
+            loop.add_writer(fd, writable.set)
+            transport.pause_reading()
+            try:
+                await writable.wait()
+            finally:
+                loop.remove_writer(fd)
+                transport.resume_reading()
+        else:
+            if not count:
+                raise BrokenPipeError
+            pending = pending[count:]
+
+
 async def requests(worker, limit, name, version):
     loop = asyncio.get_running_loop()
     # The host owns tool input admission. The package envelope bounds its replies.
     reader = asyncio.StreamReader(limit=sys.maxsize)
+    fd = output_pipe()
+    blocking = fd is not None and os.get_blocking(fd)
     transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer)
     try:
+        if blocking:
+            os.set_blocking(fd, False)
         while line := await reader.readline():
             reply = response(worker, line, name, version)
             if reply is None:
                 continue
-            encoded = encode_output(reply)
-            if len(encoded.encode("utf-8")) + 1 > limit:
-                encoded = encode_output({"jsonrpc": "2.0", "id": reply["id"],
-                                         "error": {"code": -32603, "message": "Radio reply exceeds frame size"}})
-                if len(encoded.encode("utf-8")) + 1 > limit:
+            frame = (encode_output(reply) + "\n").encode("utf-8")
+            if len(frame) > limit:
+                error = {"jsonrpc": "2.0", "id": reply["id"],
+                         "error": {"code": -32603, "message": "Radio reply exceeds frame size"}}
+                frame = (encode_output(error) + "\n").encode("utf-8")
+                if len(frame) > limit:
                     raise InvalidInput("Request ID exceeds reply envelope")
-            print(encoded, flush=True)
+            try:
+                await write_frame(fd, frame, transport)
+            except BrokenPipeError:
+                return
     finally:
         transport.close()
+        if blocking:
+            os.set_blocking(fd, True)

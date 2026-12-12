@@ -9,7 +9,7 @@ from lineup import SLOT_SECONDS
 from newsroom import Phase
 from patchbay_signal import deliver
 from reel import AudioError, RATE
-from transmitter import Packet, Source, Transmitter, memory_packet
+from transmitter import Transmitter
 
 INSTALLATION = "radio-station"
 
@@ -42,30 +42,24 @@ class Station:
 
     def tick(self):
         second = int(self.clock())
+        start = self.room.lineup.start(second)
+        following = None
         try:
-            self.air.emit(second, self.dial.publish)
+            packet = self.air.emit(second, self.dial.publish)
+            if packet is None:
+                return
             self.room.tick(second)
+            following = self.room.grid(start + SLOT_SECONDS)[0]
             self.fault = None
-            active = self.room.get(self.room.lineup.start(second))
-            packet = self.air.latest
-            if packet and packet.second == second:
-                show = self.room.summary(active)
-                next_start = active["start"] + SLOT_SECONDS
-                following = self.room.grid(next_start)[0]
-                self.dial.now = {
-                    "name": self.room.lineup.name, "rate": RATE, "second": second, "source": packet.source,
-                    "label": packet.label, "edition": show, "next": following,
-                    "elapsed": second - active["start"], "duration": SLOT_SECONDS,
-                    "reason": self.air.reason,
-                }
         except sqlite3.Error:
-            # Audio can already be in the buffer when the receipt fails.
-            # Dial deduplicates by second. Never record a successful transmission here.
             self.fault = "station_storage_unavailable"
-            title, data = memory_packet(self.air.backup, second - self.room.lineup.start(second))
-            self.dial.publish(Packet(second, Source.MEMORY, title, data))
-            self.dial.now = {"name": self.room.lineup.name, "rate": RATE, "second": second,
-                             "source": Source.MEMORY, "label": title, "reason": self.fault}
+            packet = self.air.recover_output(second, self.dial.publish)
+        self.dial.now = {
+            "name": self.room.lineup.name, "rate": RATE, "second": second, "source": packet.source,
+            "label": packet.label, "edition": self.air.edition if self.air.start == start else None,
+            "next": following, "elapsed": second - start, "duration": SLOT_SECONDS,
+            "reason": self.fault or self.air.reason,
+        }
 
     async def produce(self, row):
         try:
@@ -104,7 +98,10 @@ class Station:
                 try:
                     await job
                 except asyncio.CancelledError:
-                    pass
+                    # Retiring a stale job is expected. Cancellation of the
+                    # station itself must reach operate before new work starts.
+                    if asyncio.current_task().cancelling():
+                        raise
                 finally:
                     del self.jobs[key]
         for key, (action, row) in wanted.items():

@@ -83,18 +83,29 @@ let settle_preview ~now ~context result (m : Model.t) =
       Model.with_toast ~now ~level:Model.Toast_error (Msg.http_error_summary err)
         { next with runtime }, cmds
 
-let preview ~now ~reference ~reference_json result (m : Model.t) =
+let superseded_preview ~now ~context result m =
+  match result with
+  | Error (Msg.Http_error { status = 401 | 403; _ } as err) ->
+      (* Session changes apply to every view in this epoch. *)
+      Update_incident.record_http_incident ~now ~source:Health.Source_client_http ~context err m
+  | Ok _ | Error (Msg.Transport _ | Msg.Http_error _ | Msg.Workspace_mismatch _
+                 | Msg.Decode_error _) ->
+      superseded ~now ~context result m
+
+let preview_source ~reference (m : Model.t) =
+  match Runtime_store.skill_editor_loaded_for ~reference m.runtime with
+  | Some loaded when not (creating m)
+                     && not (Observed.is_stale m.runtime.skill_editor_loaded)
+                     && selected ~reference ~reference_json:loaded.reference_json m ->
+      Some loaded
+  | Some _ | None -> None
+
+let preview ~now ~reference ~reference_json result m =
   let context = Say.make ~ko:"스킬 검증 미리보기" ~en:"Skill preview" in
-  let current =
-    not (creating m)
-    && selected ~reference ~reference_json m
-    && not (Observed.is_stale m.runtime.skill_editor_loaded)
-    && match Runtime_store.skill_editor_loaded_for ~reference m.runtime with
-       | Some loaded -> Yojson.Safe.equal loaded.reference_json reference_json
-       | None -> false
-  in
-  if current then settle_preview ~now ~context result m
-  else superseded ~now ~context result m
+  match preview_source ~reference m with
+  | Some loaded when Yojson.Safe.equal loaded.reference_json reference_json ->
+      settle_preview ~now ~context result m
+  | Some _ | None -> superseded_preview ~now ~context result m
 
 let new_preview ~now ~preview_id result (m : Model.t) =
   let context = Say.make ~ko:"새 스킬 검증 미리보기" ~en:"New skill preview" in
@@ -103,4 +114,4 @@ let new_preview ~now ~preview_id result (m : Model.t) =
                     && Option.equal Int.equal modal.skill_preview_id (Some preview_id) ->
       let inline_modal = Some { modal with skill_preview_id = None } in
       settle_preview ~now ~context result { m with inline_modal }
-  | Some _ | None -> superseded ~now ~context result m
+  | Some _ | None -> superseded_preview ~now ~context result m

@@ -50,8 +50,22 @@ let test_exception () =
     (fun () -> ignore (read reads (fun () -> raise Interrupted)));
   check_admitted "cleanup after exception" true (read reads Fun.id)
 
+let test_cancel () =
+  Eio_main.run (fun _ ->
+      let reads = Reads.create () in
+      let started, signal = Eio.Promise.create () in
+      Eio.Fiber.first
+        (fun () ->
+          ignore (read reads (fun () ->
+            Eio.Promise.resolve signal ();
+            Eio.Fiber.await_cancel ()));
+          fail "cancelled read returned")
+        (fun () -> Eio.Promise.await started);
+      check_admitted "cleanup after Eio cancellation" true (read reads Fun.id))
+
 let () =
   run "skill reads" [ "ownership", [
     test_case "overlapping reads across domains" `Quick test_overlapping;
+    test_case "Eio cancellation" `Quick test_cancel;
     test_case "interrupted callback" `Quick test_exception;
   ]]

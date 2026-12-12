@@ -11,6 +11,10 @@ val source :
   (Wire_runtime.skill_editor_loaded, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
+val preview_source :
+  reference:string -> Model.t -> Wire_runtime.skill_editor_loaded option
+(** Request and reply use the same currently selected, fresh source. *)
+
 val preview :
   now:Clock.Mono.t ->
   reference:string ->

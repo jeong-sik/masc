@@ -384,7 +384,65 @@ let test_create_preview () =
   let seen, _ = receive second reply in
   check bool "matching preview applies" true
     (Observed.to_option seen.runtime.skill_editor_preview = Some preview);
-  check_ignored seen (Msg.Reply_skill_editor_preview_new { preview_id = current; result = Error error })
+  check_ignored seen (Msg.Reply_skill_editor_preview_new { preview_id = current; result = Error error });
+  let pasted, _ = Update.step ~now seen (Msg.Paste_text "changed") in
+  check bool "a paste clears previous diagnostics" true
+    (pasted.inline_modal <> seen.inline_modal
+     && pasted.runtime.skill_editor_preview = Observed.absent);
+  let pending, latest = request_preview pasted in
+  let next, _ = Update.step ~now pending (Msg.Paste_text "again") in
+  check_ignored next (Msg.Reply_skill_editor_preview_new { preview_id = latest; result = Ok preview })
+
+let test_current_preview_request () =
+  let next = inspecting reference |> update_catalog |> read_later_revision in
+  let _, cmds = press ~ctrl:false "p" next in
+  let has_preview cmds = Cmd.flatten cmds |> List.exists (function
+      | Cmd.Http_post { req = Cmd.Post_skill_editor_preview { reference_json; _ }; _ } ->
+          Yojson.Safe.equal reference_json later_revision
+      | _ -> false)
+  in
+  check bool "a current source can be previewed" true (has_preview cmds);
+  let changed, _ = receive next (catalog ~reference ~reference_json:(`String "new")) in
+  let _, stale_cmds = press ~ctrl:false "p" changed in
+  check bool "a stale source cannot start a preview" false (has_preview stale_cmds)
+
+let test_superseded_preview_auth () =
+  let health : Wire_common.server_health =
+    { ok = true; live = None; ready = None; phase = None; status = "ok";
+      version = "test"; binary_commit = None; uptime_display = None;
+      uptime_sec = None; scope = Public_health; gc = None; active_keepers = None;
+      auth_methods = Rbac.default_auth_methods }
+  in
+  let m, _ = request_preview (create_form (initial ())) in
+  let m = { m with server_identity = { m.server_identity with health = Some health };
+                  last_auth_recheck_mono = None } |> with_preview None in
+  let replies =
+    [ (fun err -> Msg.Reply_skill_editor_preview_new { preview_id = -1; result = Error err });
+      (fun err -> Msg.Reply_skill_editor_preview
+           { reference; reference_json = later_revision; result = Error err }) ]
+  in
+  let error status = Msg.Http_error { status; body = ""; api_error = None } in
+  let rechecks cmds =
+    Cmd.flatten cmds |> List.filter (function
+      | Cmd.Http_get { req = Cmd.Get_auth_whoami; _ } -> true
+      | _ -> false)
+  in
+  List.iter (fun reply ->
+    let denied, cmds = receive m (reply (error 403)) in
+    check bool "preserve the current preview and form on a stale denial" true
+      (denied.inline_modal = m.inline_modal
+       && denied.runtime.skill_editor_preview = m.runtime.skill_editor_preview);
+    check int "a denied preview rechecks permissions" 1 (List.length (rechecks cmds));
+    let _, repeated = receive denied (reply (error 403)) in
+    check bool "respect the existing recheck cooldown" true (rechecks repeated = []);
+    let expired, cmds = receive m (reply (error 401)) in
+    check bool "an expired session still exits the current workspace" true
+      (not (Rbac.is_authenticated expired.auth_session)
+       && not (Epoch.equal expired.epoch m.epoch)
+       && Option.equal Nav.equal_overlay expired.nav.overlay (Some (Nav.System_gate Nav.Auth_gate))
+       && List.exists (function
+            | Cmd.Sync_streams { epoch; streams = [] } -> Epoch.equal epoch expired.epoch
+            | _ -> false) (Cmd.flatten cmds))) replies
 
 let () =
   run "editor replies" [ "submission", [
@@ -404,6 +462,8 @@ let () =
     test_case "late delete cannot retarget the next confirmation" `Quick test_reopened_delete_keeps_source;
     test_case "superseded source and preview" `Quick test_superseded_read;
     test_case "preview follows one draft request" `Quick test_create_preview;
+    test_case "superseded preview preserves session recovery" `Quick test_superseded_preview_auth;
+    test_case "current revision for preview requests" `Quick test_current_preview_request;
     test_case "preview for a new skill" `Quick test_new_skill_preview;
     test_case "skill create" `Quick (check_skill `Create Nav.Skill_create_form);
     test_case "skill save" `Quick (check_skill `Save (Nav.Skill_edit_form { reference = "alpha" }));

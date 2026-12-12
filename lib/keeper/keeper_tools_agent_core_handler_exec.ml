@@ -280,6 +280,7 @@ let execute_with_observers
       (* AGENT_CORE tool execution bypasses guarded_dispatch, so emit the shared
          dispatch observers explicitly. *)
       Tool_dispatch.run_dispatch_observers
+        ?already_observed_by:result.already_observed_by
         Dispatch_outcome.Handled (Some observed_result);
       let ts = Time_compat.now () in
       broadcast_keeper_tool_call_event

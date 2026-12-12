@@ -48,6 +48,9 @@ type t = private
   ; file_target : Keeper_file_target.t option
       (** The file a completed filesystem tool call named, fixed when it
           executed. [None] for every call that is not a filesystem tool. *)
+  ; already_observed_by : Tool_dispatch.observer_id option
+      (** A producer delivered this completion directly to this registration.
+          Local to this execution, never derived from tool data or metadata. *)
   }
 
 val success : string -> t
@@ -142,5 +145,6 @@ val success_with_blocks :
     [`String] payload stays opaque and is never interpreted as JSON. *)
 val of_tool_result
   :  ?failure_effect_disposition:Tool_result.failure_effect_disposition
+  -> ?already_observed_by:Tool_dispatch.observer_id
   -> Tool_result.result
   -> t

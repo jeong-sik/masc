@@ -131,6 +131,9 @@ let make_backend ?observe_step () =
             else if argument_set "fail" arguments then
               Ok {(Mcp_protocol.Mcp_types.tool_result_of_text instance_id) with
                   Mcp_protocol.Mcp_types.is_error = Some true}
+            else if package.id = "program" then
+              Ok {(Mcp_protocol.Mcp_types.tool_result_of_text instance_id) with
+                  Mcp_protocol.Mcp_types.structured_content = Some arguments}
             else Ok (Mcp_protocol.Mcp_types.tool_result_of_text instance_id) in
           match authorize with
           | None -> invoke None
@@ -2637,6 +2640,79 @@ let test_a_consumer_refused_during_a_call_captures_again () =
   await_phase clock config consumer "detached";
   await_phase clock config producer "detached")
 
+(* The add-on callback runs before the Keeper dispatch observers. Exercise
+   both through a real attached export, then wait for each source drainer
+   before counting receipts. Only the fixture worker is substituted. *)
+let test_one_patchbay_source_per_keeper_addon_call () = with_fixture (fun env _ config dir _ ->
+  let keeper = "fixture-keeper" and name = "fixture_program" in
+  ignore (Workspace.init config ~agent_name:None);
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:dir in
+  let patches = Filename.concat config_root "patches" in
+  Fs_compat.mkdir_p patches;
+  write (Filename.concat patches "program.toml") {|[patch]
+name = "Program"
+description = ""
+enabled = true
+operator_authority = false
+
+[[cables]]
+id = "start"
+from = "tool:fixture_program.out.succeeded"
+to = "keeper:observer.in.inbox"
+wake = "carry"
+when = "any"
+exclude_actor = false
+|};
+  let instance_id = attach_exporting config dir "program" [name] in
+  let rec await_export () =
+    match (Keeper_lane_addon_runtime.snapshot ~config ~keeper_name:keeper).exports with
+    | [export] -> Keeper_lane_addon_descriptor.create export
+    | [] -> Eio.Time.sleep (Eio.Stdenv.clock env) 0.005; await_export ()
+    | _ -> fail "expected a single prepared program tool"
+  in
+  let descriptor = await_export () in
+  let snapshot = Skill_catalog_snapshot.config_unreadable ~detail:"fixture has no Skill sources" in
+  let capability_surface = Keeper_capability_surface.create_with_descriptors
+      ~tool_descriptors:[descriptor] ~tool_deny:[] ~sandbox_profile:Keeper_types_profile.Docker
+      ~skill_names:None ~global_skill_catalog:Keeper_skill_catalog.empty
+      ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot) in
+  let meta = Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name", `String keeper; "instructions", `String "Observe a program";
+               "trace_id", `String "program-fixture"]) |> unwrap in
+  let publication_recovery = { Keeper_publication_recovery_availability.provider =
+      Keeper_publication_recovery_availability.non_runtime_provider; keeper_name = keeper } in
+  let ctx_snapshot = Keeper_context_runtime.create ~eio:false ~system_prompt:"Program fixture" in
+  let path = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"observer" |> unwrap in
+  Patchbay_runtime.register_active_config config;
+  Patchbay_runtime.install ();
+  let run fields =
+    let saved = Eio_context.snapshot_state () in
+    Fun.protect ~finally:(fun () -> Eio_context.restore_state saved) (fun () ->
+      Eio.Switch.run (fun sw ->
+        Eio_context.set_switch sw;
+        let result = Keeper_tools_agent_core_handler_exec.execute_with_observers
+            ~config ~meta ~publication_recovery ~capability_surface ~ctx_snapshot
+            ~keeper_turn_id:None ~name ~descriptor ~input:(`Assoc fields) () in
+        if not (Tool_result.is_success result.tool_result) then
+          fail (Tool_result.message result.tool_result)));
+    Yojson.Safe.from_string (In_channel.with_open_bin path In_channel.input_all)
+    |> member "items" |> Yojson.Safe.Util.to_list
+  in
+  let subject = String.make 64 'a' in
+  let key = "patchbay_subject", `String subject in
+  let subjects items = List.map (text "subject_key") items in
+  let initial = run [key] in
+  check (list string) "only the prepared program" [subject] (subjects initial);
+  let retry = run [key; "patchbay_retry", `Bool true] in
+  check (list string) "explicit retry keeps its subject" [subject; subject] (subjects retry);
+  check Alcotest.int "retry is a new event" 2
+    (List.map (text "event_id") retry |> List.sort_uniq String.compare |> List.length);
+  check (list string) "invalid key keeps the ordinary event" [subject; subject; name]
+    (subjects (run ["patchbay_subject", `String "bad"]));
+  check (list string) "missing key still uses the ordinary event" [subject; subject; name; name]
+    (subjects (run []));
+  detach config instance_id)
+
 let () = run "Lane Add-on runtime" ["optional extension", [
   test_case "Attach and its refusal are logged" `Quick test_attach_and_its_refusal_are_logged;
   test_case "a declared read keeps the last observation" `Quick test_a_declared_read_keeps_the_last_observation;
@@ -2703,4 +2779,6 @@ let () = run "Lane Add-on runtime" ["optional extension", [
   test_case "evidence remains optional and durable across detach" `Quick test_evidence_is_optional_retained_and_delivery_is_only_acceptance;
   test_case "resolved image is retained independently of start and detach" `Quick
     test_resolved_image_survives_detach_and_restart;
+  test_case "one Patchbay source per successful Keeper add-on call" `Quick
+    test_one_patchbay_source_per_keeper_addon_call;
 ]]

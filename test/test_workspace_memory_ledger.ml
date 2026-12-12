@@ -761,11 +761,25 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
     | Some fact -> fact
     | None -> Alcotest.fail ("the fixture does not hold " ^ claim)
   in
+  let snapshot : Os_current.t =
+    { revision = last.revision + 1
+    ; updated_at = 204.0
+    ; source = { kind = Os_current.Librarian; trace_id = "trace" }
+    ; facts = [ fact_of current_claim ]
+    ; change =
+        { added = []; removed = [ fact_of molted_claim; fact_of dropped_claim ]; retained = 1
+        ; invalidated = [] } }
+  in
+  let bytes = Masc.Keeper_memory_os_snapshot_codec.snapshot_bytes snapshot in
+  let current_path = Os_current.path_for_keepers_dir ~keepers_dir ~keeper_id in
   let line =
     Log.Committed
       { last with
         seq = last.seq + 1
       ; at = 204.0
+      ; basis = last.after
+      ; revision = snapshot.revision
+      ; after = Masc.Librarian_envelope.digest snapshot
       ; effects =
           { Effects.empty with
             removed =
@@ -776,19 +790,7 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
   (match Log_store.append ~path:log_path ~at_end:(Unix.stat log_path).st_size line with
    | Ok (_ : Log_store.appended) -> ()
    | Error (_ : Log_store.append_error) -> Alcotest.fail "the answer line of the fixture was not written");
-  let snapshot : Os_current.t =
-    { revision = 9
-    ; updated_at = 204.0
-    ; source = { kind = Os_current.Librarian; trace_id = "trace" }
-    ; facts = [ fact_of current_claim ]
-    ; change =
-        { added = []; removed = [ fact_of molted_claim; fact_of dropped_claim ]; retained = 1
-        ; invalidated = [] } }
-  in
-  (match
-     Fs_compat.save_file_atomic_strict
-       (Os_current.path_for_keepers_dir ~keepers_dir ~keeper_id)
-       (Yojson.Safe.pretty_to_string (Os_current.to_json snapshot) ^ "\n")
+  (match Fs_compat.save_file_atomic_strict current_path bytes
    with
    | Ok () -> ()
    | Error detail -> Alcotest.fail detail);

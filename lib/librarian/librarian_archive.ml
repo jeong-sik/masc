@@ -566,6 +566,7 @@ let scan_unlocked path =
       && (Option.is_none folded || not (By_seq.is_empty versions))
   in
   let opaque = Opaque_rows.union live_opaque opaque in
+  let cold_versions = versions in
   let versions = List.fold_left add_change versions live in
   let changes, conflicts, unreadable = By_seq.fold (fun _ copies (changes, conflicts, n) ->
     match copies with
@@ -640,7 +641,21 @@ let scan_unlocked path =
       let implied = (left_of_history { history with unsequenced = []; changes = prefix } ~current:[]).left in
       let prior = if Option.is_some since then witnessed else unsequenced in
       let matched = Laws.covers sequence 0 boundary prefix && prior = implied in
-      Some (rows, Opaque_rows.cardinal live_opaque), not (copies && matched)
+      let detached = not (copies && matched) in
+      let inherited =
+        if not detached then []
+        else
+          (* Search can show historical exits, but they precede
+             every change of the new journal, regardless of seq. *)
+          let older = By_seq.bindings cold_versions
+            |> List.filter_map (function
+                 | seq, [c] when seq > boundary -> Some c
+                 | _, _ -> None)
+          in
+          (left_of_history { history with unsequenced = List.rev old; changes = older }
+             ~current:[]).left
+      in
+      Some (rows, Opaque_rows.cardinal live_opaque, inherited), detached
   in
   let retained = { retained with detached } in
   Ok ({ history with retained }, last, current)
@@ -649,10 +664,6 @@ let scan_unlocked path =
 let history_unlocked path = Result.map (fun (history, _, _) -> history) (scan_unlocked path)
 
 let history path = with_path_lock ~log_path:path (fun () -> history_unlocked path)
-
-let read path ~current =
-  Result.map (fun history -> left_of_history history ~current) (history path)
-;;
 
 let read_projection ~ledger path ~current =
   let open Result.Syntax in
@@ -670,7 +681,9 @@ let read_projection ~ledger path ~current =
                    && Option.is_none history.retained.since && suffix_covered in
   let projection, suffix_covered =
     match ledger, current_rows with
-    | true, Some (rows, unreadable) ->
+    | false, Some (rows, _, inherited) when history.retained.detached ->
+      { history with unsequenced = inherited; changes = rows }, false
+    | true, Some (rows, unreadable, _) ->
       { history with unsequenced = []; changes = rows; unreadable },
       Laws.covers sequence 0 last_seq rows
     | true, None when not continuous ->
@@ -683,3 +696,5 @@ let read_projection ~ledger path ~current =
 
 let read_with_journal = read_projection ~ledger:false
 let read_for_ledger = read_projection ~ledger:true
+
+let read path ~current = Result.map fst (read_with_journal path ~current)

@@ -903,6 +903,14 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
   let content path = In_channel.with_open_bin path In_channel.input_all in
   let before = content log_path, content archive_path in
   check_exits "prior detailed sequences cannot hide later retraction" [later.fact];
+  let history, observation = Result.get_ok (Masc.Librarian_archive.read_with_journal log_path
+      ~current:snapshot.facts) in
+  Alcotest.(check bool) "distinct journals cannot establish a negative search" false
+    observation.continuous;
+  let claims = List.map (fun (row : Masc.Librarian_archive.left) -> row.fact.claim) history.left in
+  Alcotest.(check bool) "old history is still searchable" true (List.mem molted_claim claims);
+  Alcotest.(check bool) "a newer retraction cannot be shadowed by an old sequence" true
+    (List.mem later.claim claims);
   (match Store.compact_log store ~at:223.1 with
    | Ok _ -> Alcotest.fail "mixed incarnations cannot overwrite one another"
    | Error _ -> ());

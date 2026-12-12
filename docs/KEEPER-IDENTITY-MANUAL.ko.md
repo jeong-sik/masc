@@ -128,9 +128,9 @@ Google 과 Figma 는 http 로컬 주소를 받는지 문서에 안 나옵니다.
 GitHub 이슈와 PR, Google Drive 파일을 지원합니다. 제목 옆에 원문 링크가 있으면 새 탭으로
 열립니다. 카드 아래에서 나머지 항목과 결과 원문을 펼칠 수 있습니다.
 
-이전 대화에서 도구를 펼치면 저장된 결과를 불러옵니다. 여러 페이지로 나뉘었다면
-마지막 페이지까지 불러와야 카드가 표시됩니다. 실패했거나 카드로 읽을 수 없는 결과는
-기존 원문 보기로 열립니다. 이 화면에서 결과를 확인해도 외부 도구는 다시 실행되지 않습니다.
+이전 대화에서 도구를 펼치면 저장된 결과를 불러옵니다. MASC가 긴 원문을 나눠 보냈다면
+마지막 부분까지 불러온 뒤에 서비스별 카드가 표시됩니다. 실패하거나 형식이 맞지 않으면
+원문을 볼 수 있습니다. 이 화면에서 결과를 확인해도 외부 도구는 다시 실행되지 않습니다.
 
 ### 받은 결과 탐색하기
 
@@ -176,6 +176,27 @@ Playwright·ego-lite·ADB·VS Code·Xcode 등은 탭, 캡처, 기기, 테스트 
 
 읽기 전용이라고 표시하지 않은 도구는 승인 대기로 갑니다. 서비스가 그 표시를 안
 달아 두면 전부 대기에 걸리니, 그 Keeper 를 어떤 승인 태세로 둘지 같이 보세요.
+
+### 원문과 결과 보기 비교하기
+
+도구 상세에서 실행 이름과 **결과 원문**을 확인하세요. 아래는 응답 일부를 단순화한
+예시입니다. 같은 도구도 응답 구조에 따라 표시가 달라집니다.
+
+| 실행 이름 | 예시 응답 | 화면에서 보이는 내용 |
+| --- | --- | --- |
+| `atlassian_searchConfluenceUsingCql` | `{"results":[{"content":{"id":"42","title":"Release notes"}}]}` | 문서 제목이 있는 카드 |
+| `slack_search_messages` | `{"messages":{"matches":[],"pagination":{"page":1,"page_count":2}}}` | 현재 페이지가 비었고 다음 페이지가 있다는 안내 |
+| `datadog_search_logs` | `{"logs":[{"content":{"service":"api","message":"Slow request"}}],"nextLogId":"more"}` | 로그 본문과 다음 페이지 안내 |
+| `datadog_search_logs` | `{"data":[{"attributes":{"service":"api","message":"Ready","status":"info"}}]}` | 서비스 이름과 로그 본문, 등급 |
+| `sentry_search_issues` | `{"issues":[{"shortId":"APP-1","title":"Timeout","count":"8","userCount":0}]}` | 건수 8과 사용자 수 0 |
+| `googlesheets_get_values` | `{"range":"A1:B3","values":[["Day","Runs"],["Mon",4],["Tue",7]]}` | 첫 행을 열 이름으로 쓰면 요일별 실행 횟수를 차트로 볼 수 있습니다. |
+| `datadog_get_datadog_metric` | `{"series":[{"metric":"rate","pointlist":[[0,0],[1000,null],[2000,3]]}]}` | 0과 3 사이에 결측값이 있는 시계열 |
+| `daw_list_tracks` | `{"tracks":[{"name":"Piano","clips":[{"name":"Intro","start":0,"duration":8}]}]}` | 피아노 트랙의 8초짜리 클립 |
+| `hwp_read_document` | `{"title":"Brief.hwp","pages":[{"text":"Intro"},{"text":"Notes"}]}` | 두 쪽의 추출 텍스트 |
+
+**다음 페이지가 있습니다**는 외부 서비스에 결과가 더 남았다는 뜻입니다.
+더 보려면 Keeper에게 해당 검색의 다음 페이지를 요청하세요. 표에서 필터를 해제하면
+이번에 받은 행이 다시 보입니다. 원문을 더 불러오거나 필터를 바꿔도 새 검색은 실행되지 않습니다.
 
 ## 서비스 떼어내기
 

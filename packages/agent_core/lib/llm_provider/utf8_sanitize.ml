@@ -20,7 +20,7 @@
 (** True for ASCII control characters that break prompt formatting.
     LF (0x0A), CR (0x0D), TAB (0x09) are kept — prompts rely on them.
     All disallowed control characters are single-byte ASCII (< 0x80). *)
-let is_disallowed_control byte =
+let[@inline always] is_disallowed_control byte =
   (byte < 0x20 && byte <> 0x0A && byte <> 0x0D && byte <> 0x09) || byte = 0x7F
 ;;
 
@@ -67,8 +67,46 @@ let rewrite_from ~replace_controls s first =
   Buffer.contents buf
 ;;
 
+(* For each ASCII byte, subtracting 0x20 sets the high bit below space.
+   Adding one sets it at DEL. Carries or borrows between adjacent bytes can
+   flag extra candidates, so the scalar check decides every replacement. *)
+let[@inline always] control_candidate bytes =
+  let open Int64 in
+  let below_space = sub bytes 0x2020202020202020L in
+  let above_tilde = add bytes 0x0101010101010101L in
+  logand (logand (logor below_space above_tilde) (lognot bytes)) 0x8080808080808080L <> 0L
+;;
+
+(* [non_ascii] is the start of the first group containing a high byte,
+   or the input length while everything seen is ASCII. Only a known ASCII
+   prefix may be skipped when returning to the decoder. For clean non-ASCII
+   text the Stdlib can validate the whole string without decoding each
+   code point separately in OCaml. *)
+let rec scan s i non_ascii =
+  let len = String.length s in
+  if i <= len - 8 then (
+    let bytes = String.get_int64_ne s i in
+    let non_ascii =
+      if non_ascii = len && Int64.logand bytes 0x8080808080808080L <> 0L
+      then i else non_ascii
+    in
+    if control_candidate bytes then check_bytes s i non_ascii (i + 8)
+    else scan s (i + 8) non_ascii)
+  else if i < len then check_bytes s i non_ascii len
+  else if non_ascii = len || String.is_valid_utf_8 s then len
+  else next_replacement ~replace_controls:true s non_ascii
+
+and check_bytes s i non_ascii stop =
+  if i = stop then scan s i non_ascii
+  else (
+    let byte = Char.code s.[i] in
+    if byte >= 0x80 then check_bytes s (i + 1) (min non_ascii i) stop
+    else if not (is_disallowed_control byte) then check_bytes s (i + 1) non_ascii stop
+    else if non_ascii >= i then i else next_replacement ~replace_controls:true s non_ascii)
+;;
+
 let sanitize s =
-  let first = next_replacement ~replace_controls:true s 0 in
+  let first = scan s 0 (String.length s) in
   if first = String.length s then s else rewrite_from ~replace_controls:true s first
 ;;
 
@@ -195,4 +233,31 @@ let%test "repair replaces only the malformed bytes" =
 
 let%test "repair output is valid utf8" =
   is_valid (repair_invalid_utf8 "ok\xFF\xE2\x80")
+;;
+
+let%test "byte scan preserves the scalar decoder's first repair at every offset" =
+  let check s =
+    let first = next_replacement ~replace_controls:true s 0 in
+    let expected =
+      if first = String.length s then s else rewrite_from ~replace_controls:true s first
+    in
+    let actual = sanitize s in
+    String.equal actual expected && (first <> String.length s || actual == s)
+  in
+  let rec position i =
+    if i = 16 then true
+    else (
+      let prefix = String.make i 'a' in
+      let rec byte code =
+        code = 256
+        || (check (prefix ^ String.make 1 (Char.chr code) ^ "12345678")
+            && byte (code + 1))
+      in
+      byte 0
+      && List.for_all (fun suffix -> check (prefix ^ suffix))
+           [ "한글\t\n\r😀끝"; "\xE2\x82\000끝"; "한글\xFF\x7F"
+           ; "\xF0\x9F\x98"; "\xED\xA0\x80\n"; "\xC0\x80x\x01" ]
+      && position (i + 1))
+  in
+  position 0
 ;;

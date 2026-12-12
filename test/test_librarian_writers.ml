@@ -16,6 +16,8 @@ module Turn_log = Masc.Keeper_turn_log
 module Turn_store = Masc.Keeper_turn_log_store
 module Digest = Agent_core.Checkpoint_objects
 
+let cli_binding = Agent_core.Checkpoint_objects.digest_of_bytes "fixture client"
+
 let turn_log =
   match Turn_log.Log_id.of_string (String.make 32 'a') with
   | Some id -> id
@@ -455,7 +457,7 @@ let test_world_promotions_dispatch_once_across_compact_and_subsequent_events () 
       (Some (fun ~keeper_id promos -> dispatched := (keeper_id, promos) :: !dispatched));
     let lane_slot : Masc.Librarian_memory_lane.slot_key =
       { id = "claude_code.fast"
-      ; target = Cli { runtime_id = "claude_code.fast"; api_name = "claude-sonnet-5" }
+      ; target = Cli { runtime_id = "claude_code.fast"; api_name = "claude-sonnet-5"; binding = cli_binding }
       ; window = 200_000
       }
     in

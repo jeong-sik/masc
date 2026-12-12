@@ -282,7 +282,7 @@ let walk_lane env ~(lane : Lane.t) ~resolved ~known ~schema ~asked text =
       ~validate_cli:(Librarian_answer.of_json ~asked)
       ~before_cli_visit:(fun ~runtime_id:_ -> proceed ())
       ~on_advance:(fun ~failed:_ ~next:_ -> proceed ())
-      (Exact_lane_slots.of_resolved_lane resolved)
+      (Lane.matching_slots lane resolved)
   with
   | Exact_lane_walk.Answered
       { slot = _; value = Exact_lane_slots.Http_answered { slot_id; success }; passed = _ } ->

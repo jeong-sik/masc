@@ -8,10 +8,14 @@
 
     The value is what decides whether an answer or a size fact still holds:
     the question side (prompt, answer schemas, output reserve, thinking) and
-    every admitted slot resolved to its key. Two publications that declare
-    the same slots in the same order give equal values: the order is the
-    order the lane walks, so a reorder gives a different value, and so does
-    a slot whose resolved window changes. *)
+    every admitted slot resolved to its key. The order is the order the lane walks. A
+    change of order, execution target or effective window changes the lane.
+    Republishing the same bindings under new display names does not. *)
+
+(** Opaque SHA-256 of the resolved client, command, account location,
+    model, schema channel and applicable execution settings. The digest
+    excludes display labels, credentials and mutable backpressure. *)
+type cli_binding = Agent_core.Checkpoint_objects.digest
 
 (** What a slot calls. *)
 type target =
@@ -32,6 +36,7 @@ type target =
   | Cli of
       { runtime_id : string
       ; api_name : string
+      ; binding : cli_binding
       }
       (** The official-client runtime and the model it starts. The client is
           never sent [max_tokens], so a CLI target has no reserve: the client
@@ -49,8 +54,8 @@ type slot_key =
             target and the window come from one materialization. A CLI slot
             reads {!Runtime_instance.resolve_max_context_of_runtime} of the
             runtime table active when {!resolve} runs (binding, then
-            provider, then model, then the capability catalog), which is the
-            table its call reads too. Config load refuses a [slots] id on
+            provider, then model, then the capability catalog). The walk
+            checks both the binding and the window again. Config load refuses a [slots] id on
             this lane that names no runtime ([Runtime.runtime_slot_references]). *)
   }
 [@@deriving eq, show]
@@ -121,6 +126,11 @@ val resolve
     registry. CLI windows and model names come from the runtime table active
     when this is called, so a caller resolves again after every publication
     it acts on. *)
+
+val matching_slots : t -> Runtime_exact_output_registry.resolved_lane -> Exact_lane_slots.t list
+(** Materialize the selected subset of the lane for a walk. Keep only
+    slots matching the original target and window. A CLI runtime replaced
+    since {!resolve} cannot speak for the old key. *)
 
 val lane_held : now:float -> Runtime_exact_output_registry.resolved_lane -> bool
 (** Every slot of [lane] (the admitted HTTP slots and the declared CLI slots)

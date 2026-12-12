@@ -1,6 +1,69 @@
 module Exact = Agent_core.Exact_output
 module Registry = Runtime_exact_output_registry
 
+type cli_binding = Agent_core.Checkpoint_objects.digest
+
+let equal_cli_binding (left : cli_binding) (right : cli_binding) =
+  String.equal (left :> string) (right :> string)
+;;
+
+let pp_cli_binding fmt (_ : cli_binding) = Format.pp_print_string fmt "<cli binding>"
+
+(* Project the materialized inputs used by Keeper_lane_cli_oneshot and
+   Fusion_official_client. The declared command may resolve to a different
+   executable after a reload. Account paths and arguments never escape
+   this digest. No credentials or process environment are read. *)
+let cli_binding (runtime : Runtime_instance.t) =
+  let text value = `String value in
+  let strings values = `List (List.map text values) in
+  let optional f = function Some value -> text (f value) | None -> `Null in
+  let effort = optional Llm_provider.Reasoning_effort.to_string in
+  let model_effort = runtime.model.reasoning_effort in
+  let execution = runtime.execution in
+  let client =
+    match execution with
+    | Runtime_execution.Agent_core _ -> []
+    | Claude_code config ->
+      [ text config.cli_path
+      ; text (Runtime_account_access.home config.account_home)
+      ; effort (Option.map Runtime_claude_code.cli_admitted_reasoning_effort model_effort)
+      ]
+    | Codex_app_server config ->
+      [ text config.cli_path
+      ; text (Runtime_account_access.home config.account_home)
+      ; effort model_effort
+      ]
+    | Acp config ->
+      let module Acp = Runtime_acp_client in
+      [ text config.cli_path
+      ; strings config.args
+      ; strings (List.sort_uniq String.compare config.strip_env)
+      ; text (Acp.contributor_mode_to_string config.contributor_mode)
+      ; optional Fun.id config.oauth_source
+      ; effort (Acp.resolve_effective_effort ?model_effort ?provider_effort:config.effort ())
+      ; text
+          (Acp.resolve_mode_for_posture ~driver:config.driver
+             ~posture:Runtime_native_tools.Native_none ~configured_mode:config.mode)
+      ]
+  in
+  let schema =
+    match Runtime_schema.api_format_output_schema_channel runtime.provider.api_format with
+    | Holds_output_schema -> true
+    | No_output_schema_channel -> false
+  in
+  let binding =
+    `List
+      [ text (Runtime_execution.label execution)
+      ; optional Fun.id (Runtime_execution.model_id execution)
+      ; optional Authz_types.Provider_account_id.to_string (Runtime_execution.provider_account_id execution)
+      ; text (Runtime_quota_window.scope_to_string (Runtime_instance.quota_scope_of_runtime runtime))
+      ; `Bool schema
+      ; `List client
+      ]
+  in
+  Agent_core.Checkpoint_objects.digest_of_bytes (Yojson.Safe.to_string binding)
+;;
+
 type target =
   | Http of
       { provider_id : string option
@@ -15,6 +78,7 @@ type target =
   | Cli of
       { runtime_id : string
       ; api_name : string
+      ; binding : cli_binding
       }
 [@@deriving eq, show]
 
@@ -85,16 +149,39 @@ let http_key ~reserve (slot : Registry.selected_slot) =
       }
 ;;
 
-(* One read of the active table: the CLI call looks the runtime up the same
-   way when it runs. *)
+let cli_key_of_runtime (runtime : Runtime_instance.t) =
+  let id = runtime.id in
+  match Runtime_instance.resolve_max_context_of_runtime runtime with
+  | None -> Error (Window_unknown { slot = id })
+  | Some (window, _source) ->
+    let target =
+      Cli
+        { runtime_id = id
+        ; api_name = runtime.model.api_name
+        ; binding = cli_binding runtime
+        }
+    in
+    Ok { id; target; window }
+;;
+
 let cli_key id =
   match Runtime.get_runtime_by_id id with
   | None -> Error (Window_unknown { slot = id })
-  | Some (runtime : Runtime_instance.t) ->
-    (match Runtime_instance.resolve_max_context_of_runtime runtime with
-     | None -> Error (Window_unknown { slot = id })
-     | Some (window, _source) ->
-       Ok { id; target = Cli { runtime_id = id; api_name = runtime.model.api_name }; window })
+  | Some runtime -> cli_key_of_runtime runtime
+;;
+
+let matching_slots (lane : t) resolved =
+  let matches keys = function
+    | Error (_ : unavailable) -> false
+    | Ok key -> List.exists (equal_slot_key key) keys
+  in
+  Exact_lane_slots.of_resolved_lane resolved
+  |> List.filter (function
+    | Exact_lane_slots.Http_slot slot ->
+      matches lane.http (http_key ~reserve:lane.question.max_output_tokens slot)
+    | Cli_slot { runtime = Some runtime; runtime_id } ->
+      String.equal runtime_id runtime.id && matches lane.cli (cli_key_of_runtime runtime)
+    | Cli_slot { runtime = None; _ } -> false)
 ;;
 
 (* The first slot that cannot be keyed, in declared order. *)

@@ -9,6 +9,8 @@ module Writers = Masc.Librarian_writers
 module Writer = Masc.Librarian_writer
 module Deps = Masc_test_deps
 
+let cli_binding = Agent_core.Checkpoint_objects.digest_of_bytes "fixture client"
+
 let keeper = "health-keeper"
 
 let in_workspace case () =
@@ -236,7 +238,7 @@ let declared : Masc.Librarian_machine.declared =
       ; http = []
       ; cli =
           [ { id = slot_id
-            ; target = Cli { runtime_id = slot_id; api_name = "claude-sonnet-5" }
+            ; target = Cli { runtime_id = slot_id; api_name = "claude-sonnet-5"; binding = cli_binding }
             ; window = 200_000
             }
           ]

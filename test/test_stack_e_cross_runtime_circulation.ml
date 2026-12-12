@@ -20,6 +20,8 @@ module Render = Masc.Keeper_memory_os_render
 module Lifecycle = Masc.Librarian_lifecycle
 module Transcript_rows = Masc.Keeper_chat_store_transcript_rows
 
+let cli_binding = Agent_core.Checkpoint_objects.digest_of_bytes "fixture client"
+
 let rec rm_rf path =
   if Sys.file_exists path
   then
@@ -459,7 +461,7 @@ let test_declared_lane () : Masc.Librarian_machine.declared =
       ; http = []
       ; cli =
           [ { id = "test.fast"
-            ; target = Cli { runtime_id = "test.fast"; api_name = "test-model" }
+            ; target = Cli { runtime_id = "test.fast"; api_name = "test-model"; binding = cli_binding }
             ; window = 200_000
             }
           ]

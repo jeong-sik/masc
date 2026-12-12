@@ -128,8 +128,10 @@ let other_snapshot () = Snapshot_codec.snapshot_bytes (Envelope.empty ~at:999.0 
 
 (* {1 Lane values} *)
 
+let cli_binding = Agent_core.Checkpoint_objects.digest_of_bytes "fixture client"
+
 let slot id : Lane.slot_key =
-  { id; target = Cli { runtime_id = id; api_name = "claude-sonnet-5" }; window = 200_000 }
+  { id; target = Cli { runtime_id = id; api_name = "claude-sonnet-5"; binding = cli_binding }; window = 200_000 }
 ;;
 
 let fast = slot "claude_code.fast"

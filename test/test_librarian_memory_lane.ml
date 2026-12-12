@@ -28,6 +28,7 @@ let runtime_toml
       ?(lane = default_lane)
       ?(wide_context = 400000)
       ?(command = "/usr/bin/true")
+      ?(display = "A")
       ?(fast_binding = "")
       ?(cli_binding = "[claude_code.\"claude-sonnet-5\"]\nmax-concurrent = 1")
       ()
@@ -49,6 +50,7 @@ key = "OPENROUTER_API_KEY"
 [providers.claude_code]
 protocol = "claude-code"
 command = "%s"
+display-name = "%s"
 [models.fast]
 api-name = "z-ai/glm-5.3-flash"
 tools-support = true
@@ -66,7 +68,7 @@ streaming = true
 %s
 [openrouter.wide]
 %s
-|} lane command wide_context fast_binding cli_binding
+|} lane command display wide_context fast_binding cli_binding
 
 let init_runtime path =
   match Runtime.init_default ~config_path:path with
@@ -109,10 +111,60 @@ let mixed_lane =
    cli_slots = [\"claude_code.claude-sonnet-5\"]\n\
    max_output_tokens = 8192\n"
 
-let replace_cli root command =
+let replace_cli ?display root command =
   let path = Filename.concat root "replacement.toml" in
-  Fs_compat.save_file path (runtime_toml ~lane:mixed_lane ~command ());
+  Fs_compat.save_file path (runtime_toml ?display ~lane:mixed_lane ~command ());
   init_runtime path
+
+let test_a_cli_binding_belongs_to_its_size_fact () =
+  with_registry (runtime_toml ~lane:mixed_lane ()) (fun ~root registry ->
+    let before, resolved =
+      Lane.resolve ~prompt:"memory prompt" ~answer_schemas:schemas registry |> require_ok "original"
+    in
+    let eligible () = List.map Exact_lane_slots.id (Lane.matching_slots before resolved) in
+    replace_cli root "/usr/bin/true";
+    let same = resolve registry |> require_ok "republished" in
+    check bool "identical publication keeps the fact" true (Lane.equal before same);
+    check (list string) "the same client is eligible" [ fast; cli ] (eligible ());
+    replace_cli ~display:"B" root "/usr/bin/true";
+    let renamed = resolve registry |> require_ok "renamed" in
+    check bool "a display name is not part of a prompt" true (Lane.equal before renamed);
+    check (list string) "the renamed target is still eligible" [ fast; cli ] (eligible ());
+    replace_cli root "/usr/bin/false";
+    let after = resolve registry |> require_ok "replaced" in
+    check bool "same name, model and window with a different command" false
+      (Lane.equal before after);
+    check (list string) "only the original HTTP target is still eligible" [ fast ] (eligible ());
+    check (list string) "a new declaration admits the new runtime" [ fast; cli ]
+      (List.map Exact_lane_slots.id (Lane.matching_slots after resolved)))
+
+let test_a_cli_command_resolves_to_another_path () =
+  let root = Filename.temp_dir "librarian-bin-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
+  let first = Filename.concat root "first" in
+  let second = Filename.concat root "second" in
+  let command = "librarian-test-cli" in
+  let install dir =
+    Fs_compat.mkdir_p dir;
+    Unix.symlink "/usr/bin/true" (Filename.concat dir command)
+  in
+  install second;
+  let path = String.concat ":" [ first; second; Sys.getenv "PATH" ] in
+  Masc_test_deps.with_process_env "PATH" (Some path) @@ fun () ->
+  with_registry (runtime_toml ~lane:mixed_lane ~command ()) @@ fun ~root registry ->
+  let check_path expected =
+    match (Option.get (Runtime.get_runtime_by_id cli)).execution with
+    | Claude_code { cli_path; _ } ->
+      check string "materialized command" (Filename.concat expected command) cli_path
+    | Codex_app_server _ | Acp _ | Agent_core _ -> fail "unexpected client"
+  in
+  check_path second;
+  let before = resolve registry |> require_ok "before" in
+  install first;
+  replace_cli root command;
+  check_path first;
+  let after = resolve registry |> require_ok "after" in
+  check bool "the same declared command can move" false (Lane.equal before after)
 
 let test_the_cli_visit_uses_its_seat_runtime () =
   let module Slots = Exact_lane_slots in
@@ -250,7 +302,7 @@ let test_the_question_side_comes_from_the_declaration () =
        resolved.http);
   check string "prompt is the caller's" "memory prompt" resolved.question.prompt;
   match resolved.cli with
-  | [ { id; target = Lane.Cli { runtime_id; api_name }; window } ] ->
+  | [ { id; target = Lane.Cli { runtime_id; api_name; _ }; window } ] ->
     check string "CLI slot id" cli id;
     check string "the runtime it calls" cli runtime_id;
     check string "the model it starts" "claude-sonnet-5" api_name;
@@ -332,6 +384,10 @@ let () =
             test_the_first_slot_without_a_window_names_the_lane_unknown
         ; test_case "a CLI slot without a runtime leaves no value" `Quick
             test_a_cli_slot_without_a_runtime_leaves_no_value
+        ; test_case "a CLI binding belongs to its size fact" `Quick
+            test_a_cli_binding_belongs_to_its_size_fact
+        ; test_case "a CLI command resolves to another path" `Quick
+            test_a_cli_command_resolves_to_another_path
         ; test_case "the CLI visit uses its seat runtime" `Quick test_the_cli_visit_uses_its_seat_runtime
         ; test_case "a lane with no admitted slot" `Quick test_a_lane_with_no_admitted_slot
         ; test_case "a table without a reserve" `Quick test_a_table_without_a_reserve

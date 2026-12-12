@@ -189,6 +189,9 @@ type t =
   ; blocks : block list  (** Oldest first, contiguous over the carried range. *)
   ; last : request
   ; last_usage : usage option
+      (** Counts for [last], including the turn's opening request. These
+          move with [growth.last_input] even when [total_tokens] retains
+          an earlier sample. Missing usage clears the previous reading. *)
   ; growth : turn_growth
   }
 

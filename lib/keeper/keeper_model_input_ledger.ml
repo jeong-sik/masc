@@ -221,7 +221,7 @@ let start (request : request) ~counted (usage : usage option) =
   ; measured_demote_before = Option.map (fun (_ : usage) -> request.demote_before) usage
   ; blocks = base_blocks request
   ; last = request
-  ; last_usage = usage
+  ; last_usage = counted
   ; growth = growth_from ~opens_turn:request.turn_context counted
   }
 ;;
@@ -389,7 +389,7 @@ let observe_trimmed
       ; measured_demote_before
       ; blocks
       ; last = request
-      ; last_usage = (match usage with Some _ -> usage | None -> t.last_usage)
+      ; last_usage = counted
       ; growth =
           (let opens_turn =
              opens_turn_after t.last ~turn_context:request.turn_context

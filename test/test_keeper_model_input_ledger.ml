@@ -473,6 +473,25 @@ let test_cache_reads_keep_field_presence () =
     [ None, `Null; Some 0, `Int 0; Some 120, `Int 120 ]
 ;;
 
+let test_cache_read_follows_latest_request () =
+  let observe previous ~turn_context u expected =
+    let observed = step previous (request ~turn_context ~first_atom:0 ~atom_count:3 ()) u in
+    let json = Ledger.observation_to_json observed |> Yojson.Safe.Util.member "ledger" in
+    check bool "cache read belongs to the displayed input" true
+      (Yojson.Safe.Util.(member "last_input_tokens" json, member "cache_read_input_tokens" json)
+       = expected);
+    observed.ledger
+  in
+  let counted read n = Some (usage ~cache_read_input_tokens:read n) in
+  let first = observe None ~turn_context:true (counted 80 100) (`Int 100, `Int 80) in
+  check (option int) "opening count is not a growth sample" None first.total_tokens;
+  let sample = observe (Some first) ~turn_context:false (counted 120 150) (`Int 150, `Int 120) in
+  let next = observe (Some sample) ~turn_context:true (Some (usage 100)) (`Int 100, `Null) in
+  let cold = observe (Some next) ~turn_context:true (counted 0 110) (`Int 110, `Int 0) in
+  let gap = observe (Some cold) ~turn_context:false None (`Null, `Null) in
+  check (option int) "last comparable sample survives the missing usage" (Some 150) gap.total_tokens
+;;
+
 let test_prefix_digest_is_stable_and_separates_prompts () =
   let a = Ledger.prefix_digest ~system_prompt:"one" ~tools:[] in
   let a' = Ledger.prefix_digest ~system_prompt:"one" ~tools:[] in
@@ -1153,6 +1172,7 @@ let () =
     ; ( "inputs"
       , [ test_case "zero usage" `Quick test_zero_input_tokens_is_not_a_usage
         ; test_case "reported cache read presence" `Quick test_cache_reads_keep_field_presence
+        ; test_case "latest input and reads stay paired" `Quick test_cache_read_follows_latest_request
         ; test_case "prefix digest" `Quick test_prefix_digest_is_stable_and_separates_prompts
         ] )
     ; ( "message numbers"

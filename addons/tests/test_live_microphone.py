@@ -266,6 +266,28 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(self.invoke("fm-calendar", "booking", request="late-retry")["structuredContent"], receipt)
         self.assertTrue(self.invoke(ACTOR, "booking", request="late-retry")["isError"])
 
+    def test_inviting_a_panelist_does_not_overwrite_the_operator_setup(self):
+        config = self.base / ".masc/config"
+        config.mkdir(parents=True)
+        args = [sys.executable, "-B", str(ROOT / "scripts/install-live-radio.py"), "--base-path", str(self.base),
+                "--masc-port", "8935", "--exchange", str(self.folder)]
+        subprocess.run(args + ["--write"], check=True, capture_output=True)
+        files = [config / kind / "radio-live.toml" for kind in ("lane-addons", "patches")]
+        before = [p.read_bytes() for p in files]
+        hook_root = self.base / ".masc/secrets/lane-webhooks/radio-live"
+        primary = (hook_root / "live-desk-radio-dj/signing").stat()
+        panel = self.base / "panel.toml"
+        panel.write_text('outlet="https://radio.example.org"\n[peers.guest]\ncredit="패널"\nindexes=[0]\n')
+        revision = args + ["--peers", str(panel)]
+        self.assertNotEqual(subprocess.run(revision + ["--write"], capture_output=True).returncode, 0)
+        for _ in range(2):
+            result = subprocess.run(revision + ["--provision-only"], check=True, capture_output=True)
+            self.assertFalse(result.stdout)
+        self.assertEqual([p.read_bytes() for p in files], before)
+        self.assertEqual((hook_root / "live-desk-radio-dj/signing").stat().st_ino, primary.st_ino)
+        self.assertTrue((hook_root / "peer-guest/signing").is_file())
+        self.assertTrue((hook_root / "agreements-radio-dj/signing").is_file())
+
     def test_install_without_importing_the_parent_repo(self):
         (self.base / ".masc/config").mkdir(parents=True)
         install = runpy.run_path(str(ROOT / "scripts/install-live-radio.py"))

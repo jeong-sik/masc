@@ -120,11 +120,16 @@ def install(args):
     config = base / Path(os.environ.get("MASC_CONFIG_DIR") or workspace / "config").expanduser()
     files = {config / kind / f"{NAME}.toml": body for kind, body in
              (("patches", patch), ("lane-addons", declaration))}
+    # Use the reviewed package even if an operator edits the source list concurrently.
+    staged = Path(tomllib.loads(declaration)["manifest_path"]).with_name("peers.toml")
+    if args.provision_only:
+        provision(workspace, guests, read_peers(staged)[1])
+        return
     if args.write:
         for path, text in files.items():
             if path.is_symlink() or (path.exists() and path.read_text() != text):
                 raise ValueError(f"Existing declaration differs. Review with the operator editor at {path}")
-        provision(workspace, guests, read_peers(args.peers)[1])
+        provision(workspace, guests, read_peers(staged)[1])
         for path, body in files.items():
             path.parent.mkdir(parents=True, exist_ok=True)
             if not path.exists():
@@ -143,7 +148,10 @@ if __name__ == "__main__":
     parser.add_argument("--masc-port", type=int, required=True)
     parser.add_argument("--exchange", type=Path, required=True)
     parser.add_argument("--peers", type=Path, help="Optional invited panelists and agreed KST slots")
-    parser.add_argument("--write", action="store_true", help="Provision fresh keys and declarations")
+    change = parser.add_mutually_exclusive_group()
+    change.add_argument("--write", action="store_true", help="Provision keys and install fresh declarations")
+    change.add_argument("--provision-only", action="store_true",
+                        help="Provision missing webhook keys without changing existing bindings or declarations")
     os.umask(0o077)
     try:
         install(parser.parse_args())

@@ -596,7 +596,10 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
   // Keeper OAuth state (real keeper selector + auto popup/poll + GitHub device flow + client app drawer)
   const [keeperOptions, setKeeperOptions] = useState<readonly string[]>([])
-  const [oauthKeeper, setOauthKeeper] = useState('')
+  const [oauthKeeperInput, setOauthKeeperInput] = useState('')
+  // Keep the editable spelling while a roster is pending. The select and
+  // every read or mutation must use the same identity as selectedOAuthTarget.
+  const oauthKeeper = oauthKeeperInput.trim()
   const [oauthProviders, setOauthProviders] = useState<readonly KeeperOAuthProviderRow[]>([])
   const [oauthCallbackUrl, setOauthCallbackUrl] = useState<string | null>(null)
   const [oauthLoading, setOauthLoading] = useState(false)
@@ -638,7 +641,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       setOauthLoading(false)
       setBanner(null)
     }
-    setOauthKeeper(name)
+    setOauthKeeperInput(name)
   }
 
   useEffect(() => {
@@ -1179,7 +1182,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   // Keeper OAuth actions (synchronous popup + postMessage + attempt-status reads on change + GitHub device SSE)
   const handleOAuthAttach = (providerRow: KeeperOAuthProviderRow) => {
     if (!hasAdminToolsAccess()) return
-    const keeper = oauthKeeper.trim()
+    const keeper = oauthKeeper
     if (!keeper) {
       setBanner({ kind: 'err', text: '먼저 대상 Keeper를 선택하세요.' })
       return
@@ -1225,7 +1228,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     pushShellToast(`${clientDrawer.providerLabel} OAuth 앱이 등록되었습니다. 이제 바로 연결할 수 있습니다.`, 'success')
     oauthFocus.restoreAfterSave()
     setClientDrawer(null)
-    if (oauthKeeper.trim()) void loadKeeperOAuth(oauthKeeper)
+    if (oauthKeeper) void loadKeeperOAuth(oauthKeeper)
   }
 
   const handleOAuthSwitch = async (providerId: string, enabled: boolean) => {
@@ -1570,14 +1573,14 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                     aria-label="OAuth 대상 Keeper"
                     readOnly=${clientBusy}
                     placeholder="Keeper 이름 입력…"
-                    value=${oauthKeeper}
+                    value=${oauthKeeperInput}
                     onInput=${(e: SyntheticEvent) => {
                       if (!clientBusy) selectOAuthKeeper((e.target as HTMLInputElement).value)
                     }}
                     style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                   />
                 `}
-            <button type="submit" className="btn-primary" disabled=${oauthLoading || !oauthKeeper.trim()}>조회</button>
+            <button type="submit" className="btn-primary" disabled=${oauthLoading || !oauthKeeper}>조회</button>
           </form>
 
           ${activeOAuthFlow && html`

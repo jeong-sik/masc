@@ -1616,6 +1616,43 @@ candidates = ["safe.model"]
     await checkCallbackPrecedence()
   })
 
+  it.each([
+    { names: ['alice', 'sangsu'] },
+    { names: ['alice'] },
+  ])('keeps a pasted OAuth target when the roster arrives later ($names)', async ({ names }) => {
+    let answerRoster!: (response: Response) => void
+    const roster = new Promise<Response>(resolve => { answerRoster = resolve })
+    const switches: string[] = []
+    const disconnected: string[] = []
+    const reads: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/gate/keepers') return roster
+      if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
+        reads.push(new URL(url, window.location.origin).searchParams.get('keeper')!)
+        return jsonResponse({ providers: [{ provider: 'slack', provider_label: 'Slack', attached: true, enabled: true }] })
+      }
+      if (url.endsWith('/identity-switch')) switches.push(url)
+      if (url === '/api/v1/keepers/oauth/disconnect') disconnected.push(JSON.parse(String(init?.body)).keeper)
+      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [], total: {} })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const ui = within(container)
+    fireEvent.click(await ui.findByText('Keeper OAuth'))
+    const field = await ui.findByRole('textbox', { name: 'OAuth 대상 Keeper' })
+    fireEvent.input(field, { target: { value: ' sangsu ' } })
+    fireEvent.submit(field.closest('form')!)
+    fireEvent.click(await ui.findByRole('button', { name: 'Slack 끄기' }))
+    await vi.waitFor(() => expect(switches).toEqual(['/api/v1/keepers/sangsu/identity-switch']))
+    answerRoster(jsonResponse({ keepers: names.map(name => ({ name })) }))
+    const select = await ui.findByRole('combobox', { name: 'OAuth 대상 Keeper' }) as HTMLSelectElement
+    expect(select.value).toBe('sangsu')
+    fireEvent.click(await ui.findByRole('button', { name: 'Slack 연결 해제' }))
+    await vi.waitFor(() => expect(disconnected).toEqual(['sangsu']))
+    expect(new Set(reads)).toEqual(new Set(['sangsu']))
+  })
+
   it('switching Keepers cancels the old OAuth flow and ignores a late attached-tools read', async () => {
     const popup = { closed: false, location: { href: '' }, close: vi.fn() }
     vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)

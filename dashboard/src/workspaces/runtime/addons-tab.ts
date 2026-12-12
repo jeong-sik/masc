@@ -207,7 +207,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // A retryable failure may leave the last view on screen. It authorizes no controls.
   const addonsObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
   const rackError = addonsObs.kind === 'value' ? addonsObs.refreshError : undefined
-  const canAdminAddons = canAccessAdmin(session) && !rackError
+  const isAdmin = canAccessAdmin(session)
+  const canAdminAddons = isAdmin && !rackError
   const asksObs = resourceCache.observe<LaneAddonAsksResponse>('runtime:lane-addons-asks').value
   const subscriptionsObs = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   // A click picks a module in the rack, or a record in the past list.
@@ -484,12 +485,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // and a deleted installation must never fall through to another file.
   const showPast = pastOverride ?? (!settingsLink && followsAddress && addressedRetained)
   const linkedModule = modules.find((module) => module.installationId === props.entityId && (!settingsLink || module.declared))
+  const picked = selectedModuleId !== null || createdSelectSourcePath !== null || attachedSelectId !== null
   const selectedModule = showPast
     ? null
     : pickedModule
       ?? (createdSelectSourcePath === null ? undefined : modules.find((module) => module.sourcePath === createdSelectSourcePath))
       ?? (attachedSelectId === null ? undefined : modules.find((module) => module.instance?.instance_id === attachedSelectId))
-      ?? linkedModule
+      ?? (settingsLink && picked ? undefined : linkedModule)
       ?? (settingsLink ? null
         : modules.find((module) => module.instance !== null && module.instance.instance_id === addressedInstanceId)
           ?? modules.find((module) => module.live)
@@ -1051,8 +1053,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const settingsFirst = settingsLink && selectedModule === linkedModule
   const declarationCard = selectedModule !== null && rack !== null && selectedModule.sourcePath !== null && selectedModule.enabled !== null && canAdminAddons && html`
     <${AddonDeclarationCard}
-      key=${`${epoch}:${selectedModule.id}`}
+      key=${JSON.stringify([epoch, selectedModule.id, selectedModule.sourcePath])}
       sourcePath=${selectedModule.sourcePath}
+      settingsId=${settingsLink ? selectedModule.installationId ?? undefined : undefined}
       enabled=${selectedModule.enabled}
       listedRevision=${selectedModule.sourceRevision}
       lateSaves=${lateDeclarationSaves}
@@ -1406,7 +1409,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       </button>
                     </div>
                   `
-                : html`
+                : !isAdmin && html`
                     <div className="dtable-absent" data-testid="addon-attach-admin-locked" role="status">
                       Add-on Attach/Detach는 관리자 전용입니다.
                     </div>
@@ -1416,7 +1419,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
         </div>
       `}
 
-      ${settingsFirst && (canAdminAddons ? declarationCard
+      ${settingsLink && !showPast && selectedModule === null && addonsObs.kind === 'value' && !rackError && html`
+        <div className="wka-card" role="status">
+          <bdi className="mono">${selectedModuleId ?? attachedSelectId ?? (createdSelectSourcePath ? '새 선언' : props.entityId)}</bdi>
+          설정을 찾을 수 없습니다. 목록에서 설치를 다시 선택하세요.
+        </div>
+      `}
+      ${settingsFirst && (isAdmin ? declarationCard
         : html`<div role="status" className="wka-card">Add-on 설정은 관리자만 열 수 있습니다.</div>`)}
 
       ${canAdminAddons && detailVisible && playerTarget && selectedInstance && mediaCandidate(selectedInstance) && html`
@@ -1561,7 +1570,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       질문 응답 제출
                     </button>
                   `
-                : html`
+                : !isAdmin && html`
                     <div className="dtable-absent" data-testid="addon-ask-admin-locked" role="status">
                       Add-on 질문 응답 제출은 관리자 전용입니다.
                     </div>

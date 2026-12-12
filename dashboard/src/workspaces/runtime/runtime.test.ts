@@ -2337,7 +2337,7 @@ describe('workspaces/runtime', () => {
    * holds. `applied` is the text the server last read: the list speaks of that, and a save does not change it.
    * The card reads the file when it is drawn, so `reads` has that read before any the switch or the editor makes.
    */
-  const mountDeclarationCard = async (initialText: string, readFails = false, webhookPorts: unknown[] = []) => {
+  const mountDeclarationCard = async (initialText: string, readFails = false, options: { ports?: unknown[]; settings?: boolean } = {}) => {
     const quizPath = '/cfg/lane-addons/quiz.toml'
     const otherPath = '/cfg/lane-addons/other.toml'
     const otherText = 'id = "other"\n'
@@ -2354,13 +2354,15 @@ describe('workspaces/runtime', () => {
         desired_revision: 'rev', validation: { valid: true, messages: [] },
         enabled: enabledMatch === null ? true : enabledMatch[1] === 'true',
         run_id: runMatch === null ? null : runMatch[1],
-        webhook_ports: path === quizPath ? webhookPorts : [],
+        webhook_ports: path === quizPath ? options.ports ?? [] : [],
+        installation_id: path === quizPath ? server.installationId : 'other',
         binding: null,
       }
     }
     const server = {
       text: initialText,
       applied: initialText,
+      installationId: 'quiz' as string | undefined,
       /** A save waits for this before it is answered. */
       hold: null as Promise<void> | null,
       /** The list answers 500 while this is set. */
@@ -2429,7 +2431,8 @@ describe('workspaces/runtime', () => {
       })
       return jsonResponse({})
     }) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    if (options.settings) resetRouterForTests('/lanes/addons/quiz?view=settings')
+    render(html`<${RuntimeWorkspace} subroute="addons" entityId=${options.settings ? 'quiz' : undefined} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-declaration"]')).not.toBeNull())
     // The card is drawn anew for each module, so it is looked up each time.
     const card = () => container.querySelector('[data-testid="addon-declaration"]')!
@@ -2458,10 +2461,10 @@ describe('workspaces/runtime', () => {
 
   it('identifies Webhook settings by the saved ports and opens the right declaration without writing', async () => {
     const text = declarationOn + '[[webhooks]]\nid = "alerts"\n'
-    const { card, button, reads, saves, pick } = await mountDeclarationCard(text, false, [
+    const { card, button, reads, saves, pick } = await mountDeclarationCard(text, false, { ports: [
       { id: 'alerts', direction: 'inbound', port: 'received' },
       { id: 'report', direction: 'outbound', port: 'send' },
-    ])
+    ] })
     await vi.waitFor(() => expect(card().querySelector('h3')?.textContent).toBe('Webhook 설정'))
     expect(card().textContent).toContain('quiz.toml 기준')
     expect(card().textContent).toContain('수신 1')
@@ -2477,6 +2480,33 @@ describe('workspaces/runtime', () => {
     await pick('other')
     expect(card().querySelector('h3')?.textContent).toBe('선언 파일')
     expect(card().textContent).not.toContain('alerts')
+  })
+
+  it.each(['other', undefined])('keeps a settings link off a replaced declaration with installation ID %s', async (id) => {
+    const restore = keepRoute()
+    try {
+      const { card, button, server, saves, power } = await mountDeclarationCard(declarationOn, false, { settings: true })
+      server.installationId = id
+      server.text = 'id = "other"\nenabled = true\n'
+      await act(() => button('열기').click())
+      await vi.waitFor(() => expect(card().querySelector('[role="alert"]')?.textContent).toContain('설치'))
+      expect(card().querySelector('textarea')).toBeNull()
+      await act(() => power().click())
+      await vi.waitFor(() => expect(power().disabled).toBe(false))
+      expect(saves).toHaveLength(0)
+    } finally { restore() }
+  })
+
+  it('reports a settings list refresh failure without claiming that the admin lacks access', async () => {
+    const restore = keepRoute()
+    try {
+      const { server, refreshList } = await mountDeclarationCard(declarationOn, false, { settings: true })
+      server.listFails = true
+      await refreshList()
+      await vi.waitFor(() => expect(container.textContent).toContain('모듈 목록을 갱신하지 못해'))
+      expect(container.textContent).not.toContain('설정은 관리자만')
+      expect(container.querySelector('[data-testid="addon-declaration"]')).toBeNull()
+    } finally { restore() }
   })
 
   it('switches a declaration by its file while the list still shows what the server applied', async () => {
@@ -3345,18 +3375,19 @@ describe('workspaces/runtime', () => {
   it.each(['old', 'gone'])('resolves a settings link to the saved declaration only, including a retained worker (%s)', async (id) => {
     const restore = keepRoute()
     const reads: string[] = []
+    let names = ['other', 'old']
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
       if (url.pathname === '/api/v1/lane-addons/declaration') reads.push(url.searchParams.get('source_path')!)
       if (url.pathname === '/api/v1/lane-addons') return jsonResponse({
         configuration: {
           directory: '/cfg', complete: true, issues: [],
-          declarations: ['other', 'old'].map((name) => ({
+          declarations: names.map((name) => ({
             id: name, source_path: `/cfg/${name}.toml`, enabled: true, instance_id: name,
             title: name, application: { kind: 'applied', instance_id: name },
           })),
         },
-        instances: ['other', 'old'].map((name) => ({
+        instances: names.map((name) => ({
           addon_id: 'shared', instance_id: name, title: name, revision: 'r1', incarnation: 'i1', run_id: name,
           runtime_presence: name === 'old' ? 'retained' : 'live', phase: { kind: name === 'old' ? 'retained' : 'attached' },
           observation_seq: 1, rows_count: 0, action_schema: null,
@@ -3367,11 +3398,26 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
     try {
       resetRouterForTests(`/lanes/addons/${id}?view=settings`)
-      render(html`<${RuntimeWorkspace} subroute="addons" entityId=${id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      const workspace = () => html`<${RuntimeWorkspace} subroute="addons" entityId=${id} onNavigate=${resetRouterForTests} onInspect=${vi.fn()} />`
+      const view = render(workspace(), { container })
       const editor = () => container.querySelector('[data-testid="addon-declaration"]')
       if (id === 'old') {
         await vi.waitFor(() => expect(reads).toEqual(['/cfg/old.toml']))
+        expect(editor()).not.toBeNull()
         expect(container.querySelector('[data-testid="addon-declaration"], [data-testid="addon-module-facts"]')).toBe(editor())
+        fireEvent.click(container.querySelector('button[data-module-id="other"]')!)
+        await vi.waitFor(() => expect(reads.at(-1)).toBe('/cfg/other.toml'))
+        names = ['old']
+        resourceCache.invalidateKey('runtime:lane-addons')
+        await act(async () => { await resourceCache.fetch('runtime:lane-addons', (signal) => apiGet('/api/v1/lane-addons', { signal }), { reason: 'manual' }) })
+        await vi.waitFor(() => expect(container.querySelector('button[data-module-id="other"]')).toBeNull())
+        expect(editor()).toBeNull()
+        expect(container.textContent).toMatch(/other\s*설정을 찾을 수 없습니다/)
+        expect(reads).toEqual(['/cfg/old.toml', '/cfg/other.toml'])
+        fireEvent.click(view.getByRole('button', { name: 'old 다시 열기' }))
+        view.rerender(workspace())
+        expect(currentRoute.value.query.view).toBe('settings')
+        await vi.waitFor(() => expect(reads).toEqual(['/cfg/old.toml', '/cfg/other.toml', '/cfg/old.toml']))
       } else {
         await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-address-missing"]')).not.toBeNull())
         expect(editor()).toBeNull()

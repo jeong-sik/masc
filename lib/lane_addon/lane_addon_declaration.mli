@@ -19,6 +19,9 @@ type document = private {
   (** The current manifest opts in to shared storage. Independent of the
       declaration text revision and used only by host authorization. *)
   messages : string list;
+  installation_id : string option;
+  (** Installation named by this exact text, or [None] when it did not load.
+      A cached listing can refer to an earlier occupant of the same file. *)
   webhooks : Lane_webhook_config.t list option;
   (** [None] when parsing failed, [Some []] for a file without webhooks.
       The editor summary includes only binding IDs, directions and ports. *)

@@ -28,6 +28,8 @@ export interface DeclarationDocument {
   readonly sourceText: string
   /** SHA-256 of the text; a save names the revision it was edited from. */
   readonly sourceRevision: string
+  /** Null when parsing failed. Older servers omit the field entirely. */
+  readonly installationId: string | null | undefined
   /** What the server's validation says of this text; empty when the declaration loads. */
   readonly messages: readonly string[]
   /** Whether the declaration is enabled, as the server's loader read it; null when the loader refuses the text. */
@@ -86,6 +88,8 @@ export function decodeDeclarationDocument(raw: unknown, context: string): Declar
     sourcePath: expectRequiredStringField(record, 'source_path', context),
     sourceText: expectRequiredStringField(record, 'source_text', context),
     sourceRevision: expectRequiredStringField(record, 'source_revision', context),
+    installationId: record.installation_id === undefined ? undefined
+      : nullable(record, 'installation_id', context, isString, '문자열'),
     messages: expectStringElements(
       expectRequiredArrayField<unknown>(validation, 'messages', `${context} validation`), 'messages', `${context} validation`,
     ),

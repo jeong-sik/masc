@@ -71,6 +71,8 @@ export interface DeclarationInputs {
 
 export interface AddonDeclarationCardProps {
   readonly sourcePath: string
+  /** A settings link addresses an installation even when another one takes over its file. */
+  readonly settingsId?: string
   /** The declaration's `enabled` as the server last applied it. A saved file is applied on the server's next pass. */
   readonly enabled: boolean
   /** The revision of the file as the server last read it, from the list; null when the list carries none. */
@@ -90,6 +92,8 @@ interface Notice {
   readonly tone: 'err' | 'ok'
   readonly text: string
 }
+
+const wrongInstallation: Notice = { tone: 'err', text: '선택한 설치의 파일인지 확인할 수 없습니다. 모듈 목록을 새로고침하세요.' }
 
 function savedText(receipt: DeclarationReceipt): string {
   const written = receipt.state === 'unchanged'
@@ -169,7 +173,18 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       decode: (raw) => decodeDeclarationDocument(raw, `GET ${DECLARATION_PATH}`),
     })
     if (!isEpochCurrent(startEpoch)) return null
-    if (res.ok) return res.value
+    if (res.ok) {
+      const file = res.value
+      // Before the loader exposed the parsed ID, only the very revision
+      // identified in the list could be attributed to this installation.
+      if (props.settingsId !== undefined && (file.sourcePath !== props.sourcePath
+        || (file.installationId === undefined ? file.sourceRevision !== props.listedRevision : file.installationId !== props.settingsId))) {
+        setNotice(wrongInstallation)
+        return null
+      }
+      setNotice((current) => current === wrongInstallation ? null : current)
+      return file
+    }
     if (!quiet && res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
       setNotice({ tone: 'err', text: `선언 읽기 실패: ${res.error.message}` })
     }
@@ -219,9 +234,12 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       setNotice({ tone: 'err', text: `선언 저장 실패: ${res.error.message}${changedElsewhere}` })
       return false
     }
-    setRead(res.value.document)
-    setDraft(res.value.document.sourceText)
-    see(res.value.document)
+    const saved = res.value.document
+    const renamed = props.settingsId !== undefined && saved.installationId !== undefined && saved.installationId !== props.settingsId
+    if (renamed) setOpen(false)
+    setRead(renamed ? null : saved)
+    setDraft(renamed ? '' : saved.sourceText)
+    see(renamed ? null : saved)
     setNotice({ tone: 'ok', text: savedText(res.value) })
     pushShellToast(`${res.value.document.fileName} ${res.value.state === 'unchanged' ? '변경 없음' : '저장'}`, 'success')
     props.onSaved(!drawn.current)

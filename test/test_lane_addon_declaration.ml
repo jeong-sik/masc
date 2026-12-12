@@ -1166,10 +1166,11 @@ let test_webhook_editor_ports () =
   let directory = Filename.concat workspace "lane-addons" in
   Fs_compat.mkdir_p directory;
   let source_path = Filename.concat directory "studio.toml" in
-  let ports source =
+  let document source =
     write source_path source;
     Editor.read ~packages ~workspace ~directory ~source_path |> unwrap
-    |> Editor.document_to_json |> member "webhook_ports" in
+    |> Editor.document_to_json in
+  let ports source = member "webhook_ports" (document source) in
   write (Filename.concat workspace "lane.toml") {|id="events"
 revision="1"
 title="Events"
@@ -1183,7 +1184,7 @@ tool="send"
 [resources]
 max_reply_bytes=4096
 |};
-  let source = {|id="studio"
+  let source = {|id="console"
 run_id="dispatch"
 manifest_path="../lane.toml"
 operator_authority=true
@@ -1208,6 +1209,10 @@ identity={kind="installation"}
 |} in
   let row id direction port =
     `Assoc ["id", `String id; "direction", `String direction; "port", `String port] in
+  check bool "installation identity comes from the text, independent of the filename" true
+    (member "installation_id" (document source) = `String "console");
+  check bool "an unreadable file has no installation identity" true
+    (member "installation_id" (document "id = [") = `Null);
   check bool "the editor gets both directions without receiver addresses or key names" true
     (Yojson.Safe.equal (ports (source ^ connections))
        (`List [row "incoming" "inbound" "received"; row "deploy" "outbound" "send"]));
@@ -1225,7 +1230,6 @@ let () = match Array.to_list Sys.argv with
     test_case "MASC signed route survives source custody cuts" `Quick (webhook Lane_webhook_config.Masc_v1);
     test_case "Standard Webhooks signed route on a distinct installed port survives custody cuts" `Quick (webhook Lane_webhook_config.Standard_v1)
   ]; "shared TOML owner",[
-  test_case "webhook settings come from the loaded declaration" `Quick test_webhook_editor_ports;
   test_case "declaration list exposes wiring and enforces read scope" `Quick
       test_declaration_list_wiring_and_read_scope;
   test_case "unmarked manifest outside the workspace is not opened" `Quick
@@ -1265,4 +1269,5 @@ let () = match Array.to_list Sys.argv with
   test_case "superseded instance records leave in the configuration pass" `Quick test_superseded_instance_records_leave;
   test_case "mode, create-only and direct-child path boundaries" `Quick test_request_paths_and_create_are_exact;
   test_case "create publication collision preserves the competing file" `Quick test_create_publication_collision_preserves_competing_bytes;
-  test_case "concurrent editors and visible post-rename failure" `Quick test_two_writers_and_post_rename_failure]]
+  test_case "concurrent editors and visible post-rename failure" `Quick test_two_writers_and_post_rename_failure;
+  test_case "webhook settings come from the loaded declaration" `Quick test_webhook_editor_ports]]

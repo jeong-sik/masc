@@ -3,6 +3,7 @@ type document = {
   source_revision : string; desired_revision : string option;
   enabled : bool option; run_id : string option; binding : Yojson.Safe.t option;
   storage_private : bool; messages : string list;
+  installation_id : string option;
   webhooks : Lane_webhook_config.t list option;
 }
 type error_code = Invalid_request | Not_found | Revision_conflict | Invalid_declaration | Io_error
@@ -29,6 +30,7 @@ let document_to_json (d : document) = `Assoc ["file_name",`String d.file_name;
   "source_revision",`String d.source_revision; "desired_revision",nullable d.desired_revision;
   "enabled",(match d.enabled with None -> `Null | Some flag -> `Bool flag);
   "run_id",nullable d.run_id; "binding",Option.value d.binding ~default:`Null;
+  "installation_id",nullable d.installation_id;
   "webhook_ports",(match d.webhooks with None -> `Null | Some ports -> `List (List.map webhook_port ports));
   "validation",`Assoc ["valid",`Bool (d.messages=[]);
     "messages",`List (List.map (fun text -> `String text) d.messages)]]
@@ -105,12 +107,15 @@ let describe ~packages ~workspace ~snapshot ~path source_text =
         (if collision then "another declaration has the same installation id" :: messages else messages) in
   let messages = if snapshot.complete then messages
     else "configuration inventory is incomplete" :: messages in
-  let enabled, run_id, binding, storage_private, webhooks = match parsed with
-    | Error _ -> None, None, None, false, None
-    | Ok declaration -> Some declaration.enabled, Some declaration.run_id, Some declaration.binding,
-        declaration.package.shared_storage, Some declaration.webhooks in
-  {file_name=Filename.basename path;source_path=path;source_text;source_revision=digest source_text;
-   desired_revision;enabled;run_id;binding;storage_private;messages;webhooks}
+  let file = {file_name=Filename.basename path;source_path=path;source_text;source_revision=digest source_text;
+    desired_revision;messages;installation_id=None;enabled=None;run_id=None;binding=None;
+    storage_private=false;webhooks=None} in
+  match parsed with
+  | Error _ -> file
+  | Ok declaration ->
+      {file with installation_id=Some declaration.id; enabled=Some declaration.enabled;
+        run_id=Some declaration.run_id; binding=Some declaration.binding;
+        storage_private=declaration.package.shared_storage; webhooks=Some declaration.webhooks}
 
 let read ~packages ~workspace ~directory ~source_path =
   let* name = file_name (Filename.basename source_path) in

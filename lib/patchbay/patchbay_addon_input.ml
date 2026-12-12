@@ -44,8 +44,8 @@ let observation_output (event : S.trigger_envelope) =
        | _ -> Error "the Lane observation has no unique output reference")
   | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed | Task_created | Task_submitted
   | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _
-  | Addon_action_completed _ | Fusion_finished _ | Group_all_idle | Patch_stalled
-  | Barrier_released | Schedule_tick _ -> Error "expected a committed Lane observation"
+  | Addon_action_completed _ | Fusion_finished _ | Group_all_idle | Patch_stalled _
+  | Barrier_released _ | Schedule_tick _ -> Error "expected a committed Lane observation"
 
 let observation ~instance_id ~sequence ~event =
   Result.bind (observation_output event) (fun (output_id,pointer) ->

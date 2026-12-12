@@ -155,6 +155,28 @@ describe('Keeper workspace connector timeline', () => {
     expect(originals.sort()).toEqual(['art', 'studio'])
   })
 
+  it('links only webhook receipts to their own installation, independent of Keeper and binding', async () => {
+    const activity = vi.fn(() => activityPage([
+      incoming,
+      { ...hook, id: 'f'.repeat(64), ts: 280, keeper: 'studio', service: 'webhook',
+        installation: 'radio-live', kind: 'webhook_in', state: 'received', http_status: null },
+      hook,
+    ]))
+    network({ activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    const link = (id: string) => view.getByRole('link', { name: 'Webhook 설정 · ' + id + ' / deployed' })
+    await view.findByText('HTTP 202')
+    expect(link('radio-live').getAttribute('href')).toBe('#/lanes/addons/radio-live')
+    expect(link('builds').getAttribute('href')).toBe('#/lanes/addons/builds')
+    expect(view.getByText('#product-reviews').closest('article')?.querySelector('a')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '수신' }))
+    await waitFor(() => expect(view.queryByText('HTTP 202')).toBeNull())
+    expect(link('radio-live').getAttribute('href')).toBe('#/lanes/addons/radio-live')
+    expect(view.queryAllByRole('link', { name: /Webhook 설정/ })).toHaveLength(1)
+    expect(activity).toHaveBeenCalledTimes(1)
+  })
+
   it('opens without tool connections and pages external activity without dropping the filter', async () => {
     const activity = vi.fn((url: URL) => url.searchParams.has('before')
       ? activityPage([{ ...hook, id: 'f'.repeat(64), ts: 10, state: 'unconfirmed', http_status: 503 }])

@@ -921,6 +921,16 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
    | [ first; _; last ] ->
      save log_path (first ^ "\n" ^ last ^ "\n");
      check_exits "old detail cannot fill a new hole" [];
+     let conflict =
+       match Masc.Librarian_log_codec.of_json (Yojson.Safe.from_string last) with
+       | Ok (Log.Committed c) ->
+         Masc.Librarian_log_codec.to_json (Log.Committed { c with effects = Effects.empty })
+       | _ -> Alcotest.fail "a valid removal was expected" in
+     save log_path (fst before ^ Yojson.Safe.to_string conflict ^ "\n");
+     let found = Result.get_ok (Masc.Librarian_archive.read log_path ~current:snapshot.facts) in
+     Alcotest.(check bool) "an ambiguous new sequence proves no withdrawal" false
+       (List.exists (fun (row : Masc.Librarian_archive.left) -> row.fact.claim = later.claim) found.left);
+     check_exits "a disputed new sequence cannot retire support" [];
      save log_path (fst before)
    | _ -> Alcotest.fail "expected the start and two commits");
   save archive_path legacy;

@@ -441,6 +441,13 @@ type journal =
   ; continuous : bool
   }
 
+let add_change events (c : Change.t) =
+  By_seq.update c.seq (function
+    | None -> Some [c]
+    | Some copies when List.exists (Change.same_event c) copies -> Some copies
+    | Some copies -> Some (c :: copies)) events
+;;
+
 let scan_unlocked path =
   let open Result.Syntax in
   (* A checkpoint publishes the archive first. Capturing live before cold
@@ -475,11 +482,6 @@ let scan_unlocked path =
           count + 1, after_seq, None)
   in
   let cold = Log_store.archive_path_of_log_path path in
-  let add_change events (c : Change.t) =
-    By_seq.update c.seq (function
-      | None -> Some [c]
-      | Some copies when List.exists (Change.same_event c) copies -> Some copies
-      | Some copies -> Some (c :: copies)) events in
   let id_counts = ref None in
   let footer = ref None in
   let* old, versions, opaque, complete_end, after_seq, folded =
@@ -682,7 +684,13 @@ let read_projection ~ledger path ~current =
   let projection, suffix_covered =
     match ledger, current_rows with
     | false, Some (rows, _, inherited) when history.retained.detached ->
-      { history with unsequenced = inherited; changes = rows }, false
+      (* Exclude competing occurrences within this journal as usual,
+         independently of collisions with the older archive. *)
+      let changes =
+        List.fold_left add_change By_seq.empty rows |> By_seq.bindings
+        |> List.filter_map (function _, [c] -> Some c | _, _ -> None)
+      in
+      { history with unsequenced = inherited; changes }, false
     | true, Some (rows, unreadable, _) ->
       { history with unsequenced = []; changes = rows; unreadable },
       Laws.covers sequence 0 last_seq rows

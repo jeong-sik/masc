@@ -56,6 +56,10 @@ type pre_hook =
     spans, audit log) — they cannot mutate the dispatch outcome. *)
 type dispatch_observer = Dispatch_outcome.t -> Tool_result.result option -> unit
 
+(* Identity belongs to a registration, even when two callbacks are the same
+   function. The token contains no worker-supplied data or captured handler. *)
+type observer_id = unit ref
+
 (** Dispatch span wrapper surface.
 
     The OTel/Otel_metric_store 4-tuple emission ([Tool_telemetry.with_span]) is
@@ -88,7 +92,7 @@ let identity_span_wrapper : span_wrapper =
 
 type hook_snapshot = {
   pre_hooks : pre_hook list;
-  dispatch_observers : dispatch_observer list;
+  dispatch_observers : (observer_id * dispatch_observer) list;
   span_wrapper : span_wrapper;
 }
 
@@ -104,12 +108,17 @@ let register_pre_hook (hook : pre_hook) =
   Atomic_util.update hook_snapshot (fun current ->
     { current with pre_hooks = current.pre_hooks @ [ hook ] })
 
-let register_dispatch_observer (hook : dispatch_observer) =
+let register_identified_observer (hook : dispatch_observer) =
+  let id = ref () in
   Atomic_util.update hook_snapshot (fun current ->
     {
       current with
-      dispatch_observers = current.dispatch_observers @ [ hook ];
-    })
+      dispatch_observers = current.dispatch_observers @ [ id, hook ];
+    });
+  id
+
+let register_dispatch_observer hook =
+  ignore (register_identified_observer hook)
 
 let set_span_wrapper (span_wrapper : span_wrapper) =
   Atomic_util.update hook_snapshot (fun current ->
@@ -268,12 +277,22 @@ let run_pre_hooks ~schema ~name ~args =
 
     [result] is [Some r] only on the [Handled] arm; other arms
     pass [None] so observers can branch on the typed outcome first. *)
-let notify_dispatch_observers observers
+let notify_dispatch_observers ?already_observed_by observers
     (outcome : Dispatch_outcome.t)
     (result : Tool_result.result option) : unit =
+  let seen =
+    match outcome, result with
+    | Dispatch_outcome.Handled, Some (Tool_result.Completed _) -> already_observed_by
+    | Dispatch_outcome.No_handler, _
+    | Dispatch_outcome.Handled, (None | Some (Tool_result.Deferred _ | Tool_result.Failed _)) ->
+      None
+  in
   List.iter
-    (fun hook ->
-       try hook outcome result
+    (fun (id, hook) ->
+       try
+         match seen with
+         | Some prior when prior == id -> ()
+         | None | Some _ -> hook outcome result
        with
        | (Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn ->
          raise exn
@@ -283,8 +302,8 @@ let notify_dispatch_observers observers
            (Printexc.to_string exn))
     observers
 
-let run_dispatch_observers outcome result =
-  notify_dispatch_observers
+let run_dispatch_observers ?already_observed_by outcome result =
+  notify_dispatch_observers ?already_observed_by
     (Atomic.get hook_snapshot).dispatch_observers
     outcome
     result

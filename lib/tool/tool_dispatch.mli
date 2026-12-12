@@ -65,6 +65,12 @@ val register_pre_hook : pre_hook -> unit
 val register_dispatch_observer : dispatch_observer -> unit
 (** Register a dispatch observer. See {!dispatch_observer} for the contract. *)
 
+type observer_id
+
+val register_identified_observer : dispatch_observer -> observer_id
+(** Register an observer that can also receive a completion at its producer.
+    The returned identity belongs only to this registration. *)
+
 (** {2 Telemetry span wrapper (injected)} *)
 
 type trace_id = string
@@ -100,8 +106,12 @@ val run_pre_hooks :
     or [(None, final_args)] when all hooks pass. *)
 
 val run_dispatch_observers :
+  ?already_observed_by:observer_id ->
   Dispatch_outcome.t -> Tool_result.result option -> unit
 (** Execute registered observers against the typed outcome.
+    For a handled completion delivered directly to one observer, pass that
+    registration's identity to notify every other observer exactly as usual.
+    Failures, deferred results and missing handlers always reach everyone.
     Invoked from [guarded_dispatch] for every
     arm with the optional handler {!Tool_result.result} ([Some _] on the
     [Handled] arm, [None] otherwise). *)

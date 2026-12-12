@@ -11,7 +11,10 @@ type response =
   | Unavailable of string
   | Page of identity * Keeper_artifact_read.page
 val page_envelope :
+  ?mcp_images:Tool_output.artifact_ref list ->
   keeper:string -> execution_id:string -> identity -> Yojson.Safe.t -> Yojson.Safe.t
+(** The server may include the bound gallery in the first page budget.
+    No binary bytes, receipt references or preview text are included. *)
 val to_json : keeper:string -> execution_id:string -> response -> Yojson.Safe.t
 val of_json :
   keeper:string -> execution_id:string -> Yojson.Safe.t -> (response, string) result

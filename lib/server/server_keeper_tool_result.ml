@@ -77,10 +77,18 @@ let response ~config ~keeper req =
             | None | Some _ -> Ok () in
           let identity : Page.identity = {source_id=reading.source_id;sha256=reading.sha256;
             recorded_bytes=reading.body.recorded_bytes;is_error=reading.body.is_error} in
-          let envelope = Page.page_envelope ~keeper ~execution_id:request.execution_id identity in
           let page_request : Keeper_artifact_read.request = {
             sha256=reading.sha256;offset=request.offset;max_bytes=request.max_bytes} in
-          let* page=Keeper_artifact_read.page ~envelope page_request reading.body.content
-            |> Result.map_error (error `Bad_request) in
-          Ok (`OK,json (Page.Page (identity,page))) in
+          let render mcp_images =
+            let envelope = Page.page_envelope ~mcp_images ~keeper
+                ~execution_id:request.execution_id identity in
+            let* page=Keeper_artifact_read.page ~envelope page_request reading.body.content
+              |> Result.map_error (error `Bad_request) in
+            Ok (`OK,envelope (Keeper_artifact_read.page_to_json page)) in
+          (* Optional display metadata must never crowd out the original.
+             Continuations use the original wire budget without repeating it. *)
+          match request.offset, reading.body.mcp_images with
+          | 0, (_ :: _ as images) ->
+            (match render images with Ok _ as page -> page | Error _ -> render [])
+          | _ -> render [] in
       match run () with Ok result -> result | Error result -> result

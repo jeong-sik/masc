@@ -7,3 +7,8 @@ val retain :
     digest. Reuse the exact locally retained bytes for text-only models.
     Never read an envelope or fetch an external or provider-selected address.
     A preview failure cannot turn a completed call into a retry. *)
+
+val decode : Yojson.Safe.t -> Tool_output.artifact_ref list
+(** Decode only the host's dedicated ledger field. Reject the whole optional
+    list if any member is malformed, duplicated or outside the producer
+    limits. This is not an extractor for remote data or general artifact roots. *)

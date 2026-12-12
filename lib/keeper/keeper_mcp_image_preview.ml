@@ -61,3 +61,26 @@ let retain ~base_path ~keeper_name ~retained images =
         Log.Keeper.emit Log.Warn ~keeper_name "MCP image previews unavailable";
         [])
       (fun () -> Eio_guard.run_in_systhread ~label:"mcp-image-previews" run)
+
+let decode json =
+  let raster mime =
+    match Attachment_store.mime_of_string mime with
+    | Some kind -> Attachment_store.media_kind_of_mime kind = Attachment_store.Image
+                   && String.equal mime (Attachment_store.mime_to_string kind)
+    | None -> false in
+  let rec loop slots remaining seen kept = function
+    | [] -> List.rev kept
+    | _ :: _ when slots = 0 -> []
+    | item :: rest ->
+      match Tool_output.normalized_artifact_ref_of_json item with
+      | Tool_output.Decoded_normalized_artifact_ref ref_
+        when ref_.bytes > 0 && ref_.bytes <= remaining && String.equal ref_.preview ""
+             && raster ref_.mime && not (Set_util.StringSet.mem ref_.sha256 seen) ->
+        loop (slots - 1) (remaining - ref_.bytes) (Set_util.StringSet.add ref_.sha256 seen)
+          (ref_ :: kept) rest
+      | Tool_output.Decoded_normalized_artifact_ref _
+      | Tool_output.Invalid_normalized_artifact_ref _
+      | Tool_output.Not_normalized_artifact_ref -> [] in
+  match json with
+  | `List items -> loop max_candidates max_gallery_bytes Set_util.StringSet.empty [] items
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ -> []

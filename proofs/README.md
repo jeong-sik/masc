@@ -41,7 +41,7 @@ OCaml via `ExtrOcamlBasic`.
 | `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 35 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 24 |
 | `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml` and `librarian_machine.ml` | 99 |
-| `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml` | 13 |
+| `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml` | 29 |
 | `writer_registry` | `proofs/writer_registry/WriterRegistryLaws.v` | `lib/librarian/librarian_registry_laws.{ml,mli}` | `lib/librarian/librarian_writers.ml` | 42 |
 | `patchbay_wake` | `proofs/patchbay_wake/PatchbayWakeLaws.v` | `lib/patchbay/patchbay_wake_laws.{ml,mli}` | `lib/patchbay/patchbay_engine.ml` (`check_sample_hold` calls `decide` with the actual recipient and persisted announcement state) | 21 |
 | `patchbay_heard_at` | `proofs/patchbay_heard_at/PatchbayHeardAtLaws.v` | `lib/patchbay_heard_at_laws/patchbay_heard_at_laws.{ml,mli}` | `lib/patchbay/patchbay_signal.ml` | 8 |

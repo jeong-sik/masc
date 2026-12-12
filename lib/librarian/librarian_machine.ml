@@ -466,6 +466,15 @@ let after_skip place t ~at ~narrowing ~last : (Store.skipped, Store.stop) result
   | Error stop -> stop_machine t stop
 ;;
 
+let issued_slots (asking : asking) =
+  let lane = asking.lane.value in
+  lane.http @ lane.cli
+;;
+
+let issued_outcomes asking slots =
+  Bottom_laws.select Lane.equal_slot_key (issued_slots asking) slots
+;;
+
 (* §7.3 「Refused_by_lane, Silent_lane」 and §7.4: only the slots the lane
    declares now are read. Above the bottom, a refusal from one of them
    narrows by what the question carried and asks again at once (§7.6). At
@@ -481,8 +490,7 @@ let after_skip place t ~at ~narrowing ~last : (Store.skipped, Store.stop) result
    that changed only slots, the ask is still out and what it holds is
    empty. *)
 let no_answer place t ~at store (asking : asking) ~asked (question : Read_result.question) slots =
-  let issued = asking.lane.value in
-  let slots = Bottom_laws.select Lane.equal_slot_key (issued.http @ issued.cli) slots in
+  let slots = issued_outcomes asking slots in
   let declared_now =
     match t.lane with
     | None -> []
@@ -558,15 +566,14 @@ let no_answer place t ~at store (asking : asking) ~asked (question : Read_result
   | Read_item_alone, (One_item | Wider _) -> bottom Alone
 ;;
 
-(* The envelope, echoed ask and the question must agree. In particular a
-   matching ask ticket is insufficient authority for a size skip. *)
+let request : Read_result.asked -> Bottom_laws.request = function
+  | Read_range All -> Unbounded
+  | Read_range (Units n) -> Unit_limit (n :> int)
+  | Read_range (Items n) -> Item_limit (n :> int)
+  | Read_item_alone -> Item_alone
+;;
+
 let consistent_read (outstanding : Read_result.asked) reported (question : Read_result.question) =
-  let request : Read_result.asked -> Bottom_laws.request = function
-    | Read_range All -> Unbounded
-    | Read_range (Units n) -> Unit_limit (n :> int)
-    | Read_range (Items n) -> Item_limit (n :> int)
-    | Read_item_alone -> Item_alone
-  in
   let shown : Bottom.which =
     match question.shown with
     | Range _ -> With_memory
@@ -575,6 +582,54 @@ let consistent_read (outstanding : Read_result.asked) reported (question : Read_
   let { Librarian_width.units; head_items } = question.offered in
   units >= 0 && head_items >= 0
   && Bottom_laws.fits (request outstanding) (request reported) shown units head_items
+;;
+
+module Envelope = Questions.Envelope
+
+(* A callback crosses two boundaries. The walk can only speak for slots
+   it was sent to. Later, the writer judges refusals using the declaration
+   it holds now. A direct write in between is handled by removed_since. *)
+let verified (asking : asking) ended () =
+  let response : (Librarian_question_id.t, string) Envelope.response =
+    match asking.asked, ended with
+    | Read issued, Read_ended { asked; result } ->
+      (match result with
+       | Answered { question; answer; slot } ->
+         if consistent_read issued asked question
+         then Answer (question.id, answer.question, slot)
+         else Invalid
+       | No_answer { question; _ } ->
+         if consistent_read issued asked question then No_answer else Invalid
+       | Nothing_readable { offered; reach; _ } ->
+         (* A missing item can leave an offer without readable content. *)
+         let { Librarian_width.units; head_items } = offered in
+         let limit : Bottom_laws.request =
+           match issued with Read_item_alone -> Item_limit 1 | Read_range _ -> request issued
+         in
+         let whole =
+           match reach.within with Whole -> true | Item _ | Bound_item _ -> false
+         in
+         if units >= 0 && head_items >= 0 &&
+            Questions.Refusal.missing
+              (Bottom_laws.same_request (request issued) (request asked))
+              (Bottom_laws.within limit units head_items) units head_items whole
+         then No_answer else Invalid
+       | Nothing_to_ask | Span_unknown _ | Memory_diverged _ | Snapshot_fault _
+       | Input_fault _ | Ask_failed _ ->
+         if Bottom_laws.same_request (request issued) (request asked) then No_answer else Invalid)
+    | Room issued, Room_ended result ->
+      (match result with
+       | Room_answered { question; answer; slot } ->
+         if String.equal question.trace issued.trace
+         then Answer (question.id, answer.question, slot)
+         else Invalid
+       | Room_not_answered { question; _ } ->
+         if String.equal question.trace issued.trace then No_answer else Invalid
+       | Room_memory_diverged _ | Room_snapshot_fault _ | Room_failed _ -> No_answer)
+    | Read _, Room_ended _ | Room _, Read_ended _ -> Invalid
+  in
+  let slots = List.map (fun (key : Lane.slot_key) -> key.id) (issued_slots asking) in
+  Envelope.verified Librarian_question_id.equal String.equal slots response
 ;;
 
 (* After an item read alone, making room is asked at once, unless a direct
@@ -641,12 +696,7 @@ let ended_read place t ~at store (asking : asking) ~(asked : Read_result.asked)
               { (moved t ~narrowing) with last_read = Some Last.Committed; read_alone = true })
            ~at store asking ~trace:question.trace))
   | Nothing_to_ask -> next_ask place t ~at store
-  | No_answer { question; slots } ->
-    (match asking.asked with
-     | Read issued when consistent_read issued asked question ->
-       no_answer place t ~at store asking ~asked:issued question slots
-     | Read _ | Room _ ->
-       { t with state = Resting store; last_read = Some (Last.Ask_failed Read_failed) })
+  | No_answer { question; slots } -> no_answer place t ~at store asking ~asked question slots
   | Nothing_readable { reach; missing; offered } ->
     (* A skip counts as a commit of what it passed (§7.6). *)
     let narrowing =
@@ -734,6 +784,52 @@ let room_not_committed place room_end why =
     (room_end_token room_end) why
 ;;
 
+(* E5 speaks about the original question. A retry by category uses
+   the current declaration and only splits a full, still-current input.
+   Check both against outcomes from the walk that was actually issued. *)
+let room_refusal place t ~at store (asking : asking) ~molt_trigger
+      (question : Room_result.question) slots =
+  let slots = issued_outcomes asking slots in
+  room_not_committed place Unanswered
+    (String.concat ", "
+       (List.map
+          (fun ((key : Lane.slot_key), outcome) ->
+             Printf.sprintf "%s:%s" key.id (unanswered_token outcome))
+          slots));
+  let full =
+    match asking.asked with
+    | Room { category_filter = None; _ } -> true
+    | Room { category_filter = Some _; _ } | Read _ -> false
+  in
+  let current =
+    String.equal (question.basis :> string)
+      (Librarian_log.snapshot_after (Store.tail store) :> string)
+  in
+  let all_inputs (declared : declared) =
+    match Bottom.fold declared.value slots with
+    | Input -> true
+    | All_not_input | Not_all -> false
+  in
+  let refused, split = Questions.Refusal.room all_inputs asking.lane t.lane full current in
+  let room : Last.room =
+    if refused then Fits_none { memory = question.basis; lane = asking.lane.value }
+    else Not_judged
+  in
+  let t = { t with last_room = Some room } in
+  match split with
+  | None -> next_ask place t ~at store
+  | Some declared ->
+    match distinct_categories_of_facts (Store.memory store).facts with
+    | first :: (_ :: _ as rest) ->
+      Log.Keeper.info ~keeper_name:place.keeper_id
+        "librarian %s input did not fit current slots, trying %d categories"
+        (if Option.is_some molt_trigger then "molt" else "make room")
+        (1 + List.length rest);
+      start_chunked_room t ~at store ~declared ~molt_trigger
+        ~trace:question.trace ~category:first ~rest
+    | [] | [ _ ] -> next_ask place t ~at store
+;;
+
 (* The current room ask's result (§9.3, the rows of [Make_room]). Making room
    never holds reading up: whatever it ends in, the next ask reads on, and
    the narrowing and the size facts stay as they are. *)
@@ -786,41 +882,7 @@ let ended_room place t ~at store (asking : asking) : Room_result.t -> t = functi
                        left_out))));
          next_ask place { t with last_room = Some Last.Unchanged } ~at store))
   | Room_not_answered { question; slots } ->
-    room_not_committed place Unanswered
-      (String.concat ", "
-         (List.map
-            (fun ((key : Lane.slot_key), outcome) ->
-               Printf.sprintf "%s:%s" key.id (unanswered_token outcome))
-            slots));
-    (* Fits_none only when every slot declared now refused it for its input:
-       the same fold the head item's verdict is, over Memory alone. *)
-    let room, fits_none_declared =
-      match t.lane with
-      | Some declared ->
-        (match Librarian_bottom.fold declared.value slots with
-         | Input ->
-           Last.Fits_none { memory = question.basis; lane = asking.lane.value }, Some declared
-         | All_not_input | Not_all -> Last.Not_judged, None)
-      | None -> Last.Not_judged, None
-    in
-    let is_unchunked_room =
-      match asking.asked with
-      | Room { category_filter = None; _ } -> true
-      | Room { category_filter = Some _; _ } | Read _ -> false
-    in
-    (match fits_none_declared, is_unchunked_room with
-     | Some declared, true ->
-       (match distinct_categories_of_facts (Store.memory store).facts with
-        | first_cat :: (_ :: _ as rest) ->
-          Log.Keeper.info ~keeper_name:place.keeper_id
-            "librarian make room hit Fits_none on full memory; falling back to per-category \
-             chunked consolidation (%d categories)"
-            (1 + List.length rest);
-          start_chunked_room { t with last_room = Some room } ~at store ~declared
-            ~molt_trigger:None ~trace:question.trace ~category:first_cat ~rest
-        | [] | [ _ ] -> next_ask place { t with last_room = Some room } ~at store)
-     | None, (true | false) | Some _, false ->
-       next_ask place { t with last_room = Some room } ~at store)
+    room_refusal place t ~at store asking ~molt_trigger:None question slots
   | Room_memory_diverged { expected; observed } ->
     count_room place Store_stopped;
     stop_machine t (Log_diverged { expected; observed })
@@ -892,39 +954,7 @@ let ended_molt place t ~at store (asking : asking) ~trigger : Room_result.t -> t
                        left_out))));
          next_ask place { t with last_room = Some Last.Unchanged } ~at store))
   | Room_not_answered { question; slots } ->
-    room_not_committed place Unanswered
-      (String.concat ", "
-         (List.map
-            (fun ((key : Lane.slot_key), outcome) ->
-               Printf.sprintf "%s:%s" key.id (unanswered_token outcome))
-            slots));
-    let room, fits_none_declared =
-      match t.lane with
-      | Some declared ->
-        (match Librarian_bottom.fold declared.value slots with
-         | Input ->
-           Last.Fits_none { memory = question.basis; lane = asking.lane.value }, Some declared
-         | All_not_input | Not_all -> Last.Not_judged, None)
-      | None -> Last.Not_judged, None
-    in
-    let is_unchunked_room =
-      match asking.asked with
-      | Room { category_filter = None; _ } -> true
-      | Room { category_filter = Some _; _ } | Read _ -> false
-    in
-    (match fits_none_declared, is_unchunked_room with
-     | Some declared, true ->
-       (match distinct_categories_of_facts (Store.memory store).facts with
-        | first_cat :: (_ :: _ as rest) ->
-          Log.Keeper.info ~keeper_name:place.keeper_id
-            "librarian molt hit Fits_none on full memory; falling back to per-category chunked \
-             molt (%d categories)"
-            (1 + List.length rest);
-          start_chunked_room { t with last_room = Some room } ~at store ~declared
-            ~molt_trigger:(Some trigger) ~trace:question.trace ~category:first_cat ~rest
-        | [] | [ _ ] -> next_ask place { t with last_room = Some room } ~at store)
-     | None, (true | false) | Some _, false ->
-       next_ask place { t with last_room = Some room } ~at store)
+    room_refusal place t ~at store asking ~molt_trigger:(Some trigger) question slots
   | Room_memory_diverged { expected; observed } ->
     count_room place Store_stopped;
     stop_machine t (Log_diverged { expected; observed })
@@ -936,14 +966,25 @@ let ended_molt place t ~at store (asking : asking) ~trigger : Room_result.t -> t
     next_ask place { t with last_room = Some Last.Not_judged } ~at store
 ;;
 
-let ended place t ~at store (asking : asking) = function
-  | Read_ended { asked; result } -> ended_read place t ~at store asking ~asked result
-  | Room_ended result ->
-    (match asking.asked with
-     | Room { molt_trigger = Some trigger; _ } ->
-       ended_molt place t ~at store asking ~trigger result
-     | Room { molt_trigger = None; _ } | Read (_ : Read_result.asked) ->
-       ended_room place t ~at store asking result)
+let ended place t ~at store (asking : asking) ask result =
+  let room trigger result =
+    match trigger with
+    | Some trigger -> ended_molt place t ~at store asking ~trigger result
+    | None -> ended_room place t ~at store asking result
+  in
+  let reject () =
+    match asking.asked with
+    | Read asked -> ended_read place t ~at store asking ~asked (Ask_failed Read_failed)
+    | Room request -> room request.molt_trigger (Room_failed Read_failed)
+  in
+  match Envelope.route Ticket.same asking.ask ask (verified asking result) with
+  | Late -> late place t result
+  | Reject -> reject ()
+  | Deliver ->
+    match asking.asked, result with
+    | Read asked, Read_ended { result; _ } -> ended_read place t ~at store asking ~asked result
+    | Room request, Room_ended result -> room request.molt_trigger result
+    | Read _, Room_ended _ | Room _, Read_ended _ -> reject ()
 ;;
 
 let same_lane (held : declared option) (next : declared option) =
@@ -1005,11 +1046,11 @@ let table place t ~at event =
   | (Asking _ | Refused_at_bottom _ | Stopped _), Pulse -> t
   (* Asking, Ask_ended of the current ask: its result is committed or ends
      the ask. *)
-  | Asking { store; asking }, Ask_ended { ask; result } when Questions.current Ticket.same asking.ask ask ->
-    ended place t ~at store asking result
+  | Asking { store; asking }, Ask_ended { ask; result } ->
+    ended place t ~at store asking ask result
   (* Asking, Ask_ended of another ticket; Idle, Resting, Refused_at_bottom,
      Stopped, Ask_ended: a late answer. *)
-  | (Idle _ | Asking _ | Resting _ | Refused_at_bottom _ | Stopped _), Ask_ended { ask = (_ : Ticket.t); result }
+  | (Idle _ | Resting _ | Refused_at_bottom _ | Stopped _), Ask_ended { ask = (_ : Ticket.t); result }
     -> late place t result
   (* Idle, Resting, Refused_at_bottom, Declaration_changed: the new value is
      held and the next ask reads with it; with no value that is Idle. A size

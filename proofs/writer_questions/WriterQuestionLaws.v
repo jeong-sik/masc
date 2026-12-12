@@ -185,3 +185,158 @@ Theorem display_is_not_identity :
   committed (advance 1 s (Finish 2 true)) = [2].
 Proof. repeat split. Qed.
 End Session.
+
+(** The worker decodes the model's reply against its question.
+    Before committing, the Writer checks the returned envelope against
+    the outstanding request. The current declaration can already name
+    different slots. A direct write can have changed the snapshot. *)
+Module Envelope.
+Inductive response (Q S : Type) :=
+  | Invalid
+  | No_answer
+  | Answer (asked echoed : Q) (source : S).
+Arguments Invalid {Q S}.
+Arguments No_answer {Q S}.
+Arguments Answer {Q S} _ _ _.
+
+Definition verified {Q S} (question : Q -> Q -> bool) (slot : S -> S -> bool)
+    (issued : list S) (result : response Q S) :=
+  match result with
+  | Invalid => false
+  | No_answer => true
+  | Answer asked echoed source => question asked echoed && existsb (slot source) issued
+  end.
+
+Inductive verdict := Late | Reject | Deliver.
+
+Definition route {T} (same : T -> T -> bool) held returned (check : unit -> bool) :=
+  if current same held returned then if check tt then Deliver else Reject else Late.
+
+Section Verify.
+Context {T Q S : Type} (same : T -> T -> bool)
+  (ticket_eq : forall a b, same a b = true <-> a = b)
+  (question : Q -> Q -> bool)
+  (question_eq : forall a b, question a b = true <-> a = b)
+  (slot : S -> S -> bool)
+  (slot_eq : forall a b, slot a b = true <-> a = b).
+
+Theorem ignore_old held returned check :
+  route same held returned check = Late <-> held <> returned.
+Proof. unfold route,current. rewrite <- ticket_eq.
+  destruct (same _ _), (check tt); intuition discriminate.
+Qed.
+
+Theorem delivered held returned check :
+  route same held returned check = Deliver <-> held = returned /\ check tt = true.
+Proof. unfold route,current. rewrite <- ticket_eq.
+  destruct (same _ _), (check tt); intuition discriminate.
+Qed.
+
+Theorem rejected held returned check :
+  route same held returned check = Reject <-> held = returned /\ check tt = false.
+Proof. unfold route,current. rewrite <- ticket_eq.
+  destruct (same _ _), (check tt); intuition discriminate.
+Qed.
+
+Theorem exact_answer issued asked echoed source :
+  verified question slot issued (Answer asked echoed source) = true <->
+  asked = echoed /\ In source issued.
+Proof.
+  cbn. rewrite andb_true_iff, question_eq,existsb_exists.
+  split.
+  - intros [E [s [I A]]]. apply slot_eq in A. now subst s.
+  - intros [E I]. split; auto. exists source. split; auto. now apply slot_eq.
+Qed.
+
+Definition decision issued held returned response :=
+  route same held returned (fun _ => verified question slot issued response).
+
+Theorem allowed_answer issued held returned asked echoed source :
+  decision issued held returned (Answer asked echoed source) = Deliver <->
+  held = returned /\ asked = echoed /\ In source issued.
+Proof. unfold decision. now rewrite delivered,exact_answer. Qed.
+
+Theorem wrong_shape issued held returned :
+  decision issued held returned Invalid <> Deliver.
+Proof. unfold decision. rewrite delivered. cbn. intuition discriminate. Qed.
+
+Theorem new_slot_not_authorized issued held asked source :
+  ~In source issued -> decision issued held held (Answer asked asked source) = Reject.
+Proof.
+  intros N. unfold decision. rewrite rejected. split; auto.
+  destruct (verified _ _ _ _) eqn:E; auto. apply exact_answer in E. tauto.
+Qed.
+
+Theorem original_slot_still_authorized issued held asked source :
+  In source issued -> decision issued held held (Answer asked asked source) = Deliver.
+Proof. rewrite allowed_answer. auto. Qed.
+
+Theorem stale_answer_after_commit limit events id issued response :
+  In id (Session.committed (Session.execute limit events)) ->
+  forall now, Session.active (Session.execute limit events) = Some now ->
+  route Nat.eqb now id (fun _ => verified question slot issued response) = Late.
+Proof.
+  intros I now Live.
+  destruct (Session.invariant limit events) as [_ [_ A]].
+  apply A in Live. assert (now <> id) by (intro E; subst; tauto).
+  unfold route,current. now rewrite (proj2 (Nat.eqb_neq _ _) H).
+Qed.
+End Verify.
+End Envelope.
+
+Module Refusal.
+(** Only a complete unit with no visible item in the head can end a
+    range as Nothing_readable. A single legitimate hole may span several
+    units. The missing-parts list itself need not be nonempty. *)
+Definition missing same within units items whole :=
+  same && within && (0 <? units) && (items =? 0) && whole.
+
+Theorem missing_exact same within units items whole :
+  missing same within units items whole = true <->
+  same = true /\ within = true /\ 0 < units /\ items = 0 /\ whole = true.
+Proof. unfold missing. rewrite !andb_true_iff, Nat.ltb_lt, Nat.eqb_eq. tauto. Qed.
+
+Theorem no_partial_skip same within units items :
+  missing same within units items false = false.
+Proof. apply andb_false_r. Qed.
+
+(** There are two different decisions. The information left for E5
+    describes the issued walk. Retrying one category at a time concerns
+    the lane available now and the current snapshot. *)
+Section Room.
+Context {Lane : Type} (all_inputs : Lane -> bool).
+Definition room (issued : Lane) (now : option Lane) whole current :=
+  (all_inputs issued,
+    match now with
+    | None => None
+    | Some lane => if whole && current && all_inputs lane then Some lane else None
+    end).
+
+Theorem issued_only issued now whole current :
+  fst (room issued now whole current) = all_inputs issued.
+Proof. reflexivity. Qed.
+
+Theorem chunks_now issued now whole current lane :
+  snd (room issued now whole current) = Some lane <->
+  now = Some lane /\ whole = true /\ current = true /\ all_inputs lane = true.
+Proof.
+  destruct now as [v|]; cbn; [|intuition discriminate].
+  destruct (_ && _) eqn:E.
+  - rewrite !andb_true_iff in E. intuition congruence.
+  - split; [discriminate|]. intros [N [-> [-> B]]]. injection N as ->. now rewrite B in E.
+Qed.
+
+Theorem no_second_split issued now current :
+  snd (room issued now false current) = None.
+Proof. destruct now; reflexivity. Qed.
+
+Theorem changed_snapshot issued now whole :
+  snd (room issued now whole false) = None.
+Proof. destruct now, whole; reflexivity. Qed.
+End Room.
+
+Theorem lane_narrowed :
+  room (fun x => x) false (Some true) true true = (false, Some true) /\
+  room (fun x => x) true (Some false) true true = (true, None).
+Proof. split; reflexivity. Qed.
+End Refusal.

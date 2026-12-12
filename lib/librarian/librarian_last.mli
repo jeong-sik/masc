@@ -60,15 +60,15 @@ type room =
   | Unchanged (** Its plan changed nothing: no op, or every op left out. *)
   | Stale (** A direct write removed a fact while it was asked (§8.3). *)
   | Not_judged
-  (** No slot answered and not every slot declared now refused it for its
+  (** No slot answered and not every slot of the issued lane refused it for its
       input, or the ask failed. *)
   | Fits_none of
       { memory : Digest.digest (** The snapshot it showed ([m.roomMem]). *)
       ; lane : Librarian_memory_lane.t
       (** The lane value it was asked with ([m.roomLane]). *)
       }
-  (** Every slot declared now refused it for its input: Memory alone fits no
-      slot's window (E5). *)
+  (** Every slot of the issued lane refused the input. E5 also requires
+      the current snapshot digest and lane to match that question. *)
 
 (** [silent lane slots]: a slot [lane] declares said nothing to the
     question. A slot it walks is missing, ambiguous or silent in [slots], or it

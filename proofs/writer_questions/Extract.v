@@ -15,4 +15,6 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_question_laws.ml"
-  number current follow.
+  number current follow
+  Envelope.route Envelope.verified
+  Refusal.missing Refusal.room.

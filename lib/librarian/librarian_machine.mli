@@ -44,7 +44,7 @@
     m.askNo, m.askLane, m.rs          asking.ask, asking.lane, asking.removed_since
     m.seen, FileLen                   Idle's seen_length, the turn log's length
     held                              Librarian_memory_lane.lane_held
-    c.gid                             t.last_ask
+    c.gid                             Session.issued in WriterQuestionLaws.v
     msg.no, msg.res                   Ask_ended's ask and result
     v}
 
@@ -61,8 +61,8 @@
     ["room"] are [Read (Read_range _)], [Read Read_item_alone] and [Room _].
     Its room results map to {!Librarian_room_result.t}: ["room_answer"] is
     [Room_answered], and ["room_fits_none"] and ["room_other"] are the rest:
-    [Room_not_answered] that every slot declared now refused for its input
-    is ["room_fits_none"]. The model's [room] values ["stale"],
+    [Room_not_answered] with an input refusal from every slot declared
+    when issued is ["room_fits_none"]. The model's [room] values ["stale"],
     ["unchanged"] and ["made"] are the three ways a [Room_answered] ends
     here. The model's [last], [lastOne], [lastSil], [lastBasis], [lastLane],
     [room], [roomMem], [roomLane] and [alone] are [t.last_read],
@@ -298,6 +298,12 @@ type event =
     any       Ask_ended, not the current ask     as it was: a late answer
     v}
 
+    A current callback must be of the issued kind. Reading callbacks
+    echo the issued width. A proposed answer echoes the question ID and
+    comes from a slot of the issued lane, even if only the slot list has
+    since changed. A room or molt question carries the requested trace.
+    A mismatch fails the outstanding ask before planning or writing.
+
     The current reading ask's result:
 
     {v
@@ -325,7 +331,8 @@ type event =
                         Not_all                rest
                       Rest: Resting, or the next ask when none of them is in the
                       result and the lane value is not the one the ask started with
-    Nothing_readable  Skip (Content_missing missing) committed at reach; the narrowing
+    Nothing_readable  A whole range with zero visible items in the head.
+                      Skip (Content_missing missing) committed at reach; the narrowing
                       counts what it passed; the next ask
     Span_unknown      Skip (Unknown_span {before; after = reach.covered}) committed
                       at reach; the next ask
@@ -346,7 +353,10 @@ type event =
                            that {!Librarian_store.changes} is committed
                            ({!Librarian_store.commit_room}), one that does not is
                            not; the next ask
-    Room_not_answered      the next ask
+    Room_not_answered      judge E5 over the original slots. A full question
+                           about the current snapshot refused for input size
+                           by all slots held now can split into categories.
+                           Otherwise the next ask
     Room_failed            the next ask
     Room_memory_diverged   Stopped (Log_diverged _)
     Room_snapshot_fault    Stopped, as Snapshot_fault

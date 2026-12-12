@@ -95,6 +95,10 @@ let joined ~base_dir ~keeper_name thread =
   | Some threads -> Ok (Thread_set.mem thread threads)
   | None -> (
     match read_log ~base_dir ~keeper_name with
+    | exception exn ->
+      (* A cancelled read still ends, or [pending] would outlive it. *)
+      Mutex.protect lock (fun () -> end_read key);
+      raise exn
     | Error _ as error ->
       Mutex.protect lock (fun () -> end_read key);
       error

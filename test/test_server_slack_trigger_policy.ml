@@ -973,6 +973,26 @@ let test_a_thread_reply_is_a_turn_only_in_a_joined_thread () =
   expect_ingress (reply (thread_reply ~thread_ts:"1710000302.000001" "1710000302.000002"));
   check int "the thread under that turn is joined" 3 !dispatched
 
+(* A mention the gate drops as too long still leaves its triggered row, so the
+   thread is joined in this process as it would be after a restart. *)
+let test_a_dropped_mention_still_joins_its_thread () =
+  with_bound_slack @@ fun env sw base ->
+  let dispatched = ref 0 in
+  let reply, mention = thread_lanes env sw base ~dispatched in
+  (* Loads the table, so the last answer comes from it and not the log. *)
+  expect_ingress (reply (thread_reply ~thread_ts:"1710000600.000001" "1710000600.000002"));
+  let long_mention : Gw.slack_event =
+    Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
+      ; user_name = Some "operator"; text = String.make 64 'x'; ts = "1710000601.000001"
+      ; parent_user_id = None; mentioned_user_ids = [ "UBOT" ]; mentions_bot = true
+      ; bot_id = None; files = []; conversation = None; team_id = None } in
+  (match with_env "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH" "32" (fun () -> mention long_mention) with
+   | Ok (Gw.Intentionally_ignored Gw.Oversized_message) -> ()
+   | Ok _ | Error _ -> fail "a mention over the limit is dropped");
+  check int "the dropped mention started no turn" 0 !dispatched;
+  expect_ingress (reply (thread_reply ~thread_ts:"1710000601.000001" "1710000601.000002"));
+  check int "its thread is joined all the same" 1 !dispatched
+
 let test_a_joined_thread_is_read_back_from_the_attention_log () =
   with_bound_slack @@ fun env sw base ->
   let record ?thread_ts ~route ~urgency ts =
@@ -1473,6 +1493,8 @@ let () =
         ; test_case "unknown original route refuses ACK" `Quick test_unknown_original_route_refuses_ack
         ; test_case "a thread reply is a turn only in a joined thread" `Quick
             test_a_thread_reply_is_a_turn_only_in_a_joined_thread
+        ; test_case "a dropped mention still joins its thread" `Quick
+            test_a_dropped_mention_still_joins_its_thread
         ; test_case "a joined thread is read back from the attention log" `Quick
             test_a_joined_thread_is_read_back_from_the_attention_log
         ; test_case "an unreadable attention log withholds the thread ACK" `Quick

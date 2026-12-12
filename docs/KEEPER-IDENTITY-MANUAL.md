@@ -147,12 +147,26 @@ original viewer. Viewing a result never runs the remote tool again.
 | Google Docs, Slides, Drive, Dropbox, Figma | Page through extracted text, browse file lists or inspect frame dimensions and solid fills. |
 | Images and Keeper attachments | Open a thumbnail. Use the arrow keys to navigate, `+` and `-` to zoom, `R` and `Shift+R` to rotate, `0` to reset and fit, and `Esc` to close. The original stays unchanged. |
 
-Counts use the rows returned in this result. Charts keep missing measurements
+Counts use only the rows in this result. A notice tells you when the service
+reports another page or an incomplete search, even on an empty page. The viewer
+does not request further pages. Cards, tables and charts use the same masking
+rules as the original JSON viewer. Charts keep missing measurements
 distinct from zero. Images require PNG, JPEG, GIF or WebP data or a verified MASC
 attachment. A path, remote image URL or textual image description alone never
 triggers a download.
 
-The recorded tool name and response shape must both match. Separately configured
+**Native MCP images** also work for services without a dedicated view. As an
+administrator, expand a successful call in chat or open the inspector and look
+for **도구 이미지**. The gallery uses images recorded for that execution and
+visible to both user and assistant. A text-only model works too. The server
+checks the first eight candidates and keeps each image once, up to 20 MiB
+combined. A lower local size limit takes precedence.
+
+The execution record and original images must still be available. Older calls
+and separate approval replays may have no gallery. **다시 시도** retries the
+stored images without repeating the external action.
+
+For service-specific views, the recorded tool name and response shape must both match. Separately configured
 tools can also supply matching results. For example, `aws_ec2_describe_instances`
 shows EC2 instances, `runpod_list_pods` shows desired states, `microsoft_list_messages`
 shows mail, `icloud_list_files` shows files and `daw_list_tracks` shows clips in

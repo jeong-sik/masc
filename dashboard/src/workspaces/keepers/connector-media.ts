@@ -9,7 +9,7 @@ import {
   type Registration, type Row, type Template,
 } from './connector-model'
 
-function matchesHeader(mime: WorkspaceRasterMime, data: string) {
+export function matchesRasterHeader(mime: WorkspaceRasterMime, data: string) {
   switch (mime) {
     case 'image/png': return data.startsWith('\x89PNG\r\n\x1a\n') && data.slice(12, 16) === 'IHDR'
     case 'image/jpeg': return data.startsWith('\xff\xd8\xff')
@@ -41,7 +41,7 @@ function inlineImages(entries: unknown[], drive = false): ImageResult | null {
     if (!mime || typeof data !== 'string' || !data || data.length > Math.ceil(remaining / 3) * 4) return null
     try {
       const decoded = atob(data)
-      if (decoded.length > remaining || !matchesHeader(mime, decoded) || btoa(decoded) !== data) return null
+      if (decoded.length > remaining || !matchesRasterHeader(mime, decoded) || btoa(decoded) !== data) return null
       remaining -= decoded.length
     } catch {
       return null

@@ -164,6 +164,7 @@ import {
 } from '../../lib/keeper-chat-frame-position'
 import { turnDoing, turnDoingBesideRows } from './turn-doing'
 import { connectorResult, connectorTemplate, type ConnectorResult } from './connector-results'
+import { imagesForExecution, mayHaveToolImages, type ToolImagePage } from './tool-result-images'
 import { ConnectorLabel, ConnectorOutput } from './connector-result-cards'
 import {
   TOOL_RESULT_MAX_PAGES_PER_BURST,
@@ -1339,11 +1340,18 @@ function KeeperChatView(props: KeeperChatTabProps) {
       if (expanded[`turn-tools:${assistantId}`] === false) return
       liveTools.forEach((tool, index) => {
         const id = tool.executionId
-        if (!id || tool.result || !connectorTemplate(tool.name) || toolStatusMeta(tool.status).tone === 'bad') return
+        if (!id || toolStatusMeta(tool.status).tone === 'bad') return
         const key = `${assistantId}:tool:${tool.streamKey ?? index}`
-        if ((expanded[key] ?? expanded[`exec:${id}`]) === false) return
+        const explicit = expanded[key] ?? expanded[`exec:${id}`]
+        if (explicit === false) return
         const prior = toolResultCacheRef.current[id]
-        if (!prior || prior.status === 'pending' || prior.status === 'loading') {
+        if (prior && prior.status !== 'pending' && prior.status !== 'loading') return
+        // READY can precede the enclosing turn and carries no image hint.
+        // Finish only reads already requested for an open, unknown tool.
+        const opened = explicit ?? (blockPrefsRef.current.tools === 'full')
+        const native = canAccessAdmin(authSession.peek())
+          && (mayHaveToolImages(tool.result) || (opened && prior && !tool.result))
+        if (native || (!tool.result && connectorTemplate(tool.name))) {
           void requestToolResult(id, 'settled')
         }
       })
@@ -1626,6 +1634,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         if (
           canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())
           && blockPrefsRef.current.tools !== 'hidden'
+          && expandedCardKeysRef.current[`turn-tools:${assistantId}`] !== false
           && isCardOpen
           && !matchedBlock?.result
         ) {
@@ -3039,14 +3048,15 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const templateFor = (tb: ChatToolBlock) =>
     canReadPrivateContent && !tb.inferredName ? connectorTemplate(tb.name) : undefined
   const needsOriginal = (tb: ChatToolBlock) => !tb.result || (tb.tracePreview && !!templateFor(tb))
+    || (!tb.inferredName && canAccessAdmin(discordSession) && (tb.tracePreview || mayHaveToolImages(tb.result)))
   // The group, card and result pane share this decision. Never auto-expand
   // raw arguments, errors, partial results or unrecognised documents.
   const connectorCards = useMemo(() => {
-    const cards = new Map<ChatToolBlock, ConnectorResult>()
+    const cards = new Map<ChatToolBlock, { result: ConnectorResult | null; gallery?: ToolImagePage }>()
     if (!canReadPrivateContent || blockPrefs.tools === 'hidden') return cards
     for (const { blocks } of visibleEntries) {
       for (const tb of blocks.toolBlocks) {
-        if (tb.inferredName || !connectorTemplate(tb.name)) continue
+        if (tb.inferredName) continue
         const cached = tb.executionId ? toolResultCache[tb.executionId] : undefined
         const tone = toolStatusMeta(tb.status).tone
         if (tone === 'bad') continue
@@ -3054,12 +3064,19 @@ function KeeperChatView(props: KeeperChatTabProps) {
           if (cached.status !== 'loaded' || !cached.eof || cached.isBinary || cached.isError) continue
         } else if (tb.tracePreview || tone !== 'ok') continue
         const text = cached ? cached.displayContent : tb.result
-        const card = text && connectorResult(tb.name, text)
-        if (card) cards.set(tb, card)
+        const result = text ? connectorResult(tb.name, text) : null
+        const gallery = canAccessAdmin(discordSession)
+          ? imagesForExecution(cached?.gallery, keeper.name, tb.executionId, discordEpoch)
+          : undefined
+        if (result || gallery) cards.set(tb, { result, gallery })
       }
     }
     return cards
-  }, [canReadPrivateContent, blockPrefs.tools, visibleEntries, toolResultCache])
+  }, [canReadPrivateContent, blockPrefs.tools, visibleEntries, toolResultCache, keeper.name, discordSession, discordEpoch])
+  const hasConnectorResult = (tb: ChatToolBlock) => connectorCards.has(tb)
+  const toolGroupOpen = (key: string, tools: readonly ChatToolBlock[]) =>
+    expandedCardKeys[key] ?? (blockPrefs.tools === 'full' || autoOpenedGroupsRef.current.has(key)
+      || tools.some(hasConnectorResult))
   // Bounded auto-hydration for `Tools: full` (latest 8 visible cards) plus
   // immediate hydration for explicitly user-opened cards once `executionId` attaches.
   const explicitExpandedExecIds: string[] = []
@@ -3072,12 +3089,12 @@ function KeeperChatView(props: KeeperChatTabProps) {
       parentOpen: boolean,
     ) => {
       const eid = tb.executionId?.trim()
-      if (!eid || !needsOriginal(tb)) return
+      if (!parentOpen || !eid || !needsOriginal(tb)) return
       const cardKey = `${keyPrefix}:tool:${tb.streamKey ?? idx}`
       const explicit = expandedCardKeys[cardKey] ?? expandedCardKeys[`exec:${eid}`]
       if (explicit === true) {
         explicitExpandedExecIds.push(eid)
-      } else if (blockPrefs.tools === 'full' && explicit !== false && parentOpen) {
+      } else if (blockPrefs.tools === 'full' && explicit !== false) {
         fullModeVisibleExecIds.push(eid)
       }
     }
@@ -3088,7 +3105,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           const singleEntry = item.entries[0]!
           collectHydrationTarget(singleEntry.blocks.toolBlocks[0]!, 0, singleEntry.msg.id, true)
         } else {
-          const groupOpen = expandedCardKeys[item.id] ?? (blockPrefs.tools === 'full')
+          const groupOpen = toolGroupOpen(item.id, item.toolBlocks)
           for (const entry of item.entries) {
             entry.blocks.toolBlocks.forEach((tb, tbIdx) => {
               collectHydrationTarget(tb, tbIdx, entry.msg.id, groupOpen)
@@ -3105,9 +3122,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
             (tb) => tb.status === 'running' || tb.status === 'awaiting_result' || tb.status === 'awaiting_approval',
           )
           if (hasInFlight) autoOpenedGroupsRef.current.add(turnGroupKey)
-          const groupOpen =
-            expandedCardKeys[turnGroupKey]
-            ?? (blockPrefs.tools === 'full' || autoOpenedGroupsRef.current.has(turnGroupKey))
+          const groupOpen = toolGroupOpen(turnGroupKey, blocks.toolBlocks)
           blocks.toolBlocks.forEach((tb, tbIdx) => {
             collectHydrationTarget(tb, tbIdx, msg.id, groupOpen)
           })
@@ -3488,9 +3503,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     `}
   `
 
-  const hasConnectorResult = (tb: ChatToolBlock) => connectorCards.has(tb)
-
-  const renderToolCard = (tb: ChatToolBlock, idx: number, keyPrefix: string) => {
+  const renderToolCard = (tb: ChatToolBlock, idx: number, keyPrefix: string, parentOpen = true) => {
     const cachedRes = tb.executionId ? toolResultCache[tb.executionId] : undefined
     const cardKey = `${keyPrefix}:tool:${tb.streamKey ?? idx}`
     const isExpanded =
@@ -3650,7 +3663,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     }
 
     const template = templateFor(tb)
-    const preview = template && tb.tracePreview && cachedRes?.status !== 'loaded'
+    const preview = tb.tracePreview && needsOriginal(tb) && cachedRes?.status !== 'loaded'
     const cards = connectorCards.get(tb)
     const original = html`
       ${displayArgs && renderToolPreSection('args', '입력 (Args)', displayArgs, `${cardKey}:args`)}
@@ -3684,10 +3697,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
           <span className="kp-block-preview">${template ? tb.name : previewText}</span>
         </summary>
         <div className="kp-block-content">
-          ${cards && isExpanded
-            ? html`<${ConnectorOutput} result=${cards} inChat=${true} attachments=${tb.attachments}>${original}<//>`
+          ${parentOpen && cards && isExpanded
+            ? html`<${ConnectorOutput} result=${cards.result} gallery=${cards.gallery} inChat=${true} attachments=${tb.attachments}>${original}<//>`
             : original}
-          ${!(cards?.kind === 'attachments' && isExpanded) && tb.attachments && tb.attachments.length > 0 && html`
+          ${parentOpen && !(cards?.result?.kind === 'attachments' && isExpanded) && tb.attachments && tb.attachments.length > 0 && html`
             <${AttachmentGallery}
               attachments=${tb.attachments}
               workspaceEpoch=${currentSessionEpoch()}
@@ -3853,8 +3866,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                           </div>
                         `
                       }
-                      const isGroupExpanded = expandedCardKeys[item.id]
-                        ?? (blockPrefs.tools === 'full' || item.toolBlocks.some(hasConnectorResult))
+                      const isGroupExpanded = toolGroupOpen(item.id, item.toolBlocks)
                       renderedOpenRef.current.set(item.id, isGroupExpanded)
                       return html`
                         <div
@@ -3878,7 +3890,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                             </summary>
                             <div className="kp-hierarchy-rail">
                               ${item.entries.flatMap((entry) =>
-                                entry.blocks.toolBlocks.map((tb, tbIdx) => renderToolCard(tb, tbIdx, entry.msg.id)),
+                                entry.blocks.toolBlocks.map((tb, tbIdx) => renderToolCard(tb, tbIdx, entry.msg.id, isGroupExpanded)),
                               )}
                             </div>
                           </details>
@@ -3923,10 +3935,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                     renderedOpenRef.current.set(thinkingKey, isThinkingOpen)
                     const turnGroupKey = `turn-tools:${msg.id}`
                     if (hasInFlightTool) autoOpenedGroupsRef.current.add(turnGroupKey)
-                    const isTurnGroupOpen =
-                      expandedCardKeys[turnGroupKey]
-                      ?? (blockPrefs.tools === 'full' || autoOpenedGroupsRef.current.has(turnGroupKey)
-                        || blocks.toolBlocks.some(hasConnectorResult))
+                    const isTurnGroupOpen = toolGroupOpen(turnGroupKey, blocks.toolBlocks)
                     renderedOpenRef.current.set(turnGroupKey, isTurnGroupOpen)
 
                     const deliveryLabel = deliveryBadgeLabel(msg.deliveryState)
@@ -4083,7 +4092,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                                       <span className="kp-block-preview">${summarizeToolHistogram(blocks.toolBlocks)}</span>
                                     </summary>
                                     <div className="kp-hierarchy-rail">
-                                      ${blocks.toolBlocks.map((tb, idx) => renderToolCard(tb, idx, msg.id))}
+                                      ${blocks.toolBlocks.map((tb, idx) => renderToolCard(tb, idx, msg.id, isTurnGroupOpen))}
                                     </div>
                                   </details>
                                 `)}

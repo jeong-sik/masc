@@ -420,6 +420,221 @@ describe('Multi-Page /tool-result Continuation, Pretty-Printing & 409 Recovery',
   })
 })
 
+describe('Private native images in the original tool result', () => {
+  const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const image = { sha256: '431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460', bytes: 68, mime_type: 'image/png' }
+  const executionId = 'native-frame'
+  const content = '[MCP image: image/png, 68 bytes]'
+  const tool = 'example_capture'
+  const keeper = 'code-reviewer-sister'
+  const page = {
+    keeper, execution_id: executionId, state: 'page', source_id: 'a'.repeat(64),
+    recorded_bytes: content.length, is_error: false, body_sha256: 'b'.repeat(64), mcp_images: [image],
+    page: { ok: true, sha256: 'b'.repeat(64), offset: 0, next_offset: content.length, encoding: 'utf-8',
+      total_bytes: content.length, eof: true, content },
+  }
+  const fetchImage = () => new Response(Uint8Array.from(atob(base64), c => c.charCodeAt(0)))
+  function server(response: unknown, bytes: (signal?: AbortSignal | null) => Response | Promise<Response> = fetchImage,
+    group?: 'turn' | 'activity') {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) return jsonResponse({
+        messages: group === 'activity' ? [
+          { id: 'frame', role: 'tool', ts: 1, tool_call_name: tool, execution_id: executionId, content: '{}' },
+          { id: 'other', role: 'tool', ts: 2, tool_call_name: 'Read', content: '{}' },
+        ] : [{ id: 'frame', role: 'assistant', ts: 1, content: 'Captured', blocks: [
+          { t: 'trace', trace: [
+            { kind: 'tool', name: tool, execution_id: executionId, status: 'ok', result: content },
+            ...(group === 'turn' ? [{ kind: 'tool', name: 'Read', status: 'ok', result: 'done' }] : []),
+          ] },
+        ] }],
+        has_more: false, next_cursor: null,
+      })
+      if (url.includes('/chat/operations')) return jsonResponse({ operations: [] })
+      if (url.includes('/tool-result')) {
+        calls.push('original')
+        return jsonResponse(response)
+      }
+      if (url.includes('/artifact-bytes/')) {
+        calls.push(url)
+        expect(init?.credentials).toBe('same-origin')
+        expect(init?.redirect).toBe('error')
+        expect(init?.cache).toBe('no-store')
+        return bytes(init?.signal)
+      }
+      return jsonResponse({})
+    })
+    return calls
+  }
+
+  function inspector() {
+    const entry: KeeperToolCallEntry = {
+      ts: 1, record_kind: 'tool_call', keeper, tool, duration_ms: 12, wire_outcome: 'ok', disposition: 'completed',
+      execution_id: executionId, input: {}, output: content,
+    }
+    return render(html`<${KeeperToolCallInspector} keeperName=${keeper} ownership=${{ kind: 'operator' }} entry=${entry} />`)
+  }
+
+  beforeEach(() => {
+    setupAuth()
+    vi.stubGlobal('IntersectionObserver', undefined)
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, {
+      createObjectURL: vi.fn(() => 'blob:verified-frame'),
+      revokeObjectURL: vi.fn(),
+    }))
+  })
+  afterEach(() => {
+    cleanup()
+    releaseAllViewStreams()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it.each(['admin', 'worker'] as const)('opens a recorded screenshot for an unregistered tool on demand (%s)', async role => {
+    authSession.value = makeSignedInSession({ role })
+    const calls = server(page)
+    const view = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const card = await view.findByTestId('chat-tool-card') as HTMLDetailsElement
+    expect(calls).toEqual([])
+    card.open = true
+    fireEvent(card, new Event('toggle'))
+    if (role === 'worker') {
+      expect(calls).toEqual([])
+      expect(view.queryByRole('group', { name: '도구 이미지' })).toBeNull()
+      return
+    }
+    fireEvent.click(await view.findByRole('button', { name: '이미지 1 크게 보기' }))
+    await view.findByRole('dialog')
+    fireEvent.keyDown(window, { key: 'r' })
+    expect(await view.findByText('90°')).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(calls).toEqual(['original', '/api/v1/artifact-bytes/' + image.sha256])
+    card.open = false
+    fireEvent(card, new Event('toggle'))
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:verified-frame'))
+  })
+
+  it.each(['turn', 'activity'] as const)('releases images and aborts hidden reads on closing a %s group', async group => {
+    let request: AbortSignal | undefined
+    let first = true
+    const calls = server(page, signal => {
+      if (first) {
+        first = false
+        return fetchImage()
+      }
+      request = signal ?? undefined
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('closed')))
+      })
+    }, group)
+    const view = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const outer = group === 'turn'
+      ? await view.findByTestId('chat-turn-tool-group') as HTMLDetailsElement
+      : (await view.findByTestId('chat-tool-group')).querySelector('details')!
+    const toggle = (el: HTMLDetailsElement, open: boolean) => {
+      el.open = open
+      fireEvent(el, new Event('toggle'))
+    }
+    toggle(outer, true)
+    const card = (await view.findAllByTestId('chat-tool-card'))[0] as HTMLDetailsElement
+    toggle(card, true)
+    await view.findByRole('img', { name: '이미지 1' })
+    toggle(outer, false)
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:verified-frame'))
+    toggle(outer, true)
+    await waitFor(() => expect(request?.aborted).toBe(false))
+    toggle(outer, false)
+    await waitFor(() => expect(request?.aborted).toBe(true))
+    expect(calls.filter(path => path === 'original')).toHaveLength(1)
+  })
+
+  it('keeps the raw output readable on failed bytes and releases a successful retry when the session changes', async () => {
+    let fail = true
+    const calls = server(page, () => fail ? new Response('unavailable', { status: 404 }) : fetchImage())
+    const view = inspector()
+    const retry = await view.findByRole('button', { name: '다시 시도' })
+    expect(view.getByTestId('tool-call-inspector-output').textContent).toContain(content)
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
+    fail = false
+    fireEvent.click(retry)
+    expect(await view.findByRole('img', { name: '이미지 1' })).toBeTruthy()
+    expect(calls.filter(path => path === 'original')).toHaveLength(1)
+    sessionEpoch.value += 1
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:verified-frame'))
+    expect(view.queryByRole('img', { name: '이미지 1' })).toBeNull()
+  })
+
+  const second = { sha256: '1e85ec81b9800b4c443d39caca0d0926089a3ac201120db1ceb45b93789480b8',
+    bytes: 34, mime_type: 'image/gif' }
+  const gifResponse = () => new Response(Uint8Array.from(
+    atob('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='), c => c.charCodeAt(0)))
+
+  it('shows the second image while the first is pending and keeps the selection as the first arrives', async () => {
+    let finish!: (response: Response) => void
+    const first = new Promise<Response>(resolve => { finish = resolve })
+    const next = [first, gifResponse()]
+    vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:second')
+    server({ ...page, mcp_images: [image, second] }, () => next.shift()!)
+    const view = inspector()
+    const thumb = await view.findByRole('button', { name: '이미지 2 크게 보기' })
+    thumb.focus()
+    fireEvent.click(thumb)
+    const dialog = await view.findByRole('dialog')
+    const selected = dialog.querySelector('img')
+    expect(selected?.getAttribute('src')).toBe('blob:second')
+    fireEvent.keyDown(window, { key: 'r' })
+    fireEvent.keyDown(window, { key: '+' })
+    expect(view.getByText('90°')).toBeTruthy()
+    expect(view.getByText('150%')).toBeTruthy()
+    finish(fetchImage())
+    await view.findByText('2 / 2')
+    expect(view.getByText('90°')).toBeTruthy()
+    expect(view.getByText('150%')).toBeTruthy()
+    expect(dialog.querySelector('img')).toBe(selected)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(thumb))
+  })
+
+  it('retries only the missing image and keeps available previews open', async () => {
+    vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:first')
+    const next = [fetchImage(), new Response('expired', { status: 404 }), gifResponse()]
+    const calls = server({ ...page, mcp_images: [image, second] }, () => next.shift()!)
+    const view = inspector()
+    const retry = await view.findByRole('button', { name: '다시 시도' })
+    const original = view.getByRole('img', { name: '이미지 1' })
+    fireEvent.click(retry)
+    expect(await view.findByRole('img', { name: '이미지 2' })).toBeTruthy()
+    expect(view.getByRole('img', { name: '이미지 1' })).toBe(original)
+    expect(calls.filter(path => path.endsWith(image.sha256))).toHaveLength(1)
+    expect(calls.filter(path => path.endsWith(second.sha256))).toHaveLength(2)
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+  })
+
+  it('aborts an outstanding image read when the inspector closes', async () => {
+    let request: AbortSignal | null | undefined
+    server(page, signal => {
+      request = signal
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('closed')))
+      })
+    })
+    const view = inspector()
+    await waitFor(() => expect(request?.aborted).toBe(false))
+    view.unmount()
+    expect(request?.aborted).toBe(true)
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
+  })
+
+  it('does not treat matching text or another execution’s metadata as an image', async () => {
+    const calls = server({ ...page, execution_id: 'another' })
+    const view = inspector()
+    await waitFor(() => expect(view.getByTestId('tool-call-inspector-output').textContent).toContain(content))
+    expect(calls).toEqual(['original'])
+    expect(view.queryByRole('group', { name: '도구 이미지' })).toBeNull()
+  })
+})
+
 describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', () => {
   beforeEach(setupAuth)
   afterEach(() => {
@@ -483,7 +698,7 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
   it.each(['admin', 'worker'] as const)('gates a historical screenshot gallery on authorized, complete output (%s)', async role => {
     authSession.value = makeSignedInSession({ role })
     const calls: string[] = []
-    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII='
+    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
     const content = JSON.stringify({ content: ['Page', 'Detail'].map(name =>
       ({ name, type: 'image', mimeType: 'image/png', data })) })
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
@@ -561,7 +776,9 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
     expect(group.querySelector('.connector-results')).toBeNull()
   })
 
-  it.each(['summary', 'pending', 'late'])('loads only live connector results when the turn finishes (%s)', async mode => {
+  it.each(['summary', 'pending', 'late', 'image-pending', 'image-late'])('loads only live connector results when the turn finishes (%s)', async scenario => {
+    const image = scenario.startsWith('image-')
+    const mode = scenario.replace('image-', '')
     const requested: string[] = []
     let finish!: () => void
     let resolveEarly!: (response: Response) => void
@@ -570,7 +787,7 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
       start(controller) {
         const masc = { toolStreamScope: 0, toolCallBlockIndex: 0 }
         const frames = [
-          { type: 'TOOL_CALL_START', toolCallName: 'github_search_issues', metadata: { masc } },
+          { type: 'TOOL_CALL_START', toolCallName: image ? 'example_capture' : 'github_search_issues', metadata: { masc } },
           { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { ...masc, executionId: 'issues', isError: false } },
           { type: 'TOOL_CALL_START', toolCallName: 'Read', metadata: { masc: { ...masc, toolCallBlockIndex: 1 } } },
           { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { ...masc, toolCallBlockIndex: 1, executionId: 'read' } },
@@ -596,6 +813,17 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
         const id = new URL(url, 'http://localhost').searchParams.get('execution_id')!
         requested.push(id)
         if (mode !== 'summary' && requested.length === 1) return early
+        if (image) {
+          const content = '[MCP image: image/png, 68 bytes]'
+          const digest = '2'.repeat(64)
+          return jsonResponse({
+            keeper: 'code-reviewer-sister', execution_id: id, state: 'page', source_id: '9'.repeat(64),
+            body_sha256: digest, recorded_bytes: content.length, is_error: false,
+            mcp_images: [{ sha256: '3'.repeat(64), mime_type: 'image/png', bytes: 68 }],
+            page: { ok: true, sha256: digest, offset: 0, next_offset: content.length,
+              total_bytes: content.length, eof: true, content, encoding: 'utf-8' },
+          })
+        }
         const content = JSON.stringify({ items: [{ number: 75, title: 'Export stems', html_url: 'https://github.com/demo/repo/issues/75' }] })
         return jsonResponse({
           keeper: 'code-reviewer-sister', execution_id: id, state: 'page', source_id: '9'.repeat(64),
@@ -625,8 +853,10 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
         resolveEarly(pending())
       }
     }
-    const link = await view.findByRole('link', { name: '#75 · Export stems' })
-    expect(link.closest('details')?.open).toBe(true)
+    const result = image
+      ? await view.findByRole('group', { name: '도구 이미지' })
+      : await view.findByRole('link', { name: '#75 · Export stems' })
+    expect(result.closest('details')?.open).toBe(true)
     expect(requested).toEqual(mode === 'summary' ? ['issues'] : ['issues', 'issues'])
   })
 

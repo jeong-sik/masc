@@ -31,7 +31,9 @@ const railway: Template['decode'] = (value, envelope) => {
   const deployments = data?.deployments ?? envelope?.deployments
   const connection = asRecord(deployments)
   if (hasError(data) || hasError(connection)) return null
-  return list(connection?.edges ?? deployments ?? value, deployment)
+  const result = list(connection?.edges ?? deployments ?? value, deployment)
+  return result && asRecord(connection?.pageInfo)?.hasNextPage === true
+    ? { ...result, page: { more: true, incomplete: false } } : result
 }
 
 function workflow(row: Row): ConnectorItem | null {

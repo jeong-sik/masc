@@ -7,6 +7,8 @@ import {
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
 import type { AttachmentRef } from '../../api/attachments'
 import { ConnectorGallery } from './connector-gallery'
+import { ToolResultGallery } from './tool-result-gallery'
+import type { ToolImagePage } from './tool-result-images'
 import { YoutubeEmbedCard } from '../../components/attachments/attachment-cards'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { html } from '../../lib/html'
@@ -110,7 +112,8 @@ function resultRow(item: ConnectorItem, index: number) {
           <div className="connector-meta">
             ${item.timestamp && html`<time dateTime=${item.timestamp}>${item.timestamp}</time>`}
             ${metadata.map(field => html`
-              <bdi key=${field} data-field=${field} title=${columnNames[field]}>${item.metadata[field]}</bdi>
+              <bdi key=${field} data-field=${field} title=${columnNames[field]}>${field === 'endExclusive'
+                ? columnNames[field] + ' ' + item.metadata[field] : item.metadata[field]}</bdi>
             `)}
           </div>
         `}
@@ -123,7 +126,6 @@ function resultRow(item: ConnectorItem, index: number) {
 
 function Cards({ items }: { readonly items: readonly ConnectorItem[] }) {
   const [visible, setVisible] = useState(PREVIEW_ROWS)
-  if (!items.length) return html`<p>검색 결과가 없습니다.</p>`
   return html`
     <ul>${items.slice(0, visible).map(resultRow)}</ul>
     ${items.length > PREVIEW_ROWS && html`
@@ -157,22 +159,40 @@ function ConnectorResultCards({ result, showLabel = true, attachments }: {
       ${result.kind === 'sheet' && html`<${ConnectorSheet} sheet=${result} />`}
       ${result.kind === 'document' && html`<${ConnectorReader} doc=${result} />`}
       ${result.kind === 'list' && html`
-        <${ConnectorItemViews} items=${result.items}>
-          <${Cards} items=${result.items} />
-        <//>
+        ${result.items.length === 0 && html`<p>${result.page
+          ? '이 페이지에는 항목이 없습니다.' : '검색 결과가 없습니다.'}</p>`}
+        ${result.page?.incomplete && html`<p>검색이 완료되지 않았습니다.</p>`}
+        ${result.page?.more && html`<p>다음 페이지가 있습니다.</p>`}
+        ${result.items.length > 0 && html`
+          <${ConnectorItemViews} items=${result.items}>
+            <${Cards} items=${result.items} />
+          <//>
+        `}
       `}
     </section>
   `
 }
 
-export function ConnectorOutput({ result, inChat = false, attachments, children }: {
-  readonly result: ConnectorResult
+export function ConnectorOutput({ result, inChat = false, attachments, gallery, template, children }: {
+  readonly result: ConnectorResult | null
+  readonly gallery?: ToolImagePage
+  readonly template?: Pick<ConnectorResult, 'service' | 'operation'>
   readonly inChat?: boolean
   readonly attachments?: readonly AttachmentRef[]
   readonly children: ReactNode
 }) {
   return html`
-    <${ConnectorResultCards} result=${result} showLabel=${!inChat} attachments=${attachments} />
+    ${result && !(gallery && result.kind === 'images') && html`
+      <${ConnectorResultCards} result=${result} showLabel=${!inChat} attachments=${attachments} />
+    `}
+    ${gallery && html`
+      <${ToolResultGallery} gallery=${gallery} label=${
+        !inChat && template && (!result || result.kind === 'images')
+          ? html`<${ConnectorLabel} service=${template.service}
+              operation=${`${template.operation} · ${gallery.images.length}장`} />`
+          : undefined
+      } />
+    `}
     <details className="connector-original">
       <summary>${inChat ? '입력과 결과 원문' : '결과 원문'}</summary>
       ${children}

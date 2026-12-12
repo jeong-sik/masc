@@ -37,6 +37,88 @@ describe('Connected service results in tool details', () => {
     resetAuthStateForTests()
   })
 
+  it.each([
+    ['dropbox_list_folder', { entries: [], has_more: true, cursor: 'example-cursor' }],
+    ['dropbox_list_folder_continue', { entries: [], has_more: true }],
+    ['googlecalendar_list_events', { items: [], nextPageToken: 'example-cursor' }],
+    ['aws_describe_instances', { Reservations: [], NextToken: 'example-cursor' }],
+    ['spotify_search_tracks', { tracks: { items: [], next: 'example-cursor' } }],
+    ['cloudflare_workers_list', { result: [], result_info: { cursor: 'example-cursor' } }],
+    ['datadog_search_logs', { data: [], meta: { page: { after: 'example-cursor' } } }],
+    ['railway_list-deployments', { data: { deployments: { edges: [], pageInfo: { hasNextPage: true } } } }],
+    ['slack_conversations_history', { messages: [], response_metadata: { next_cursor: 'example-cursor' } }],
+  ] as const)('distinguishes an empty page from no matches for %s', (tool, output) => {
+    const view = inspect(tool, output)
+    const cards = view.container.querySelector('.connector-results')!
+    expect(cards.textContent).toContain('이 페이지에는 항목이 없습니다.')
+    expect(cards.textContent).toContain('다음 페이지가 있습니다.')
+    expect(cards.textContent).not.toContain('검색 결과가 없습니다.')
+    expect(cards.textContent).not.toContain('example-cursor')
+  })
+
+  it('keeps incomplete searches distinct from a known next page or an exhausted search', () => {
+    const incomplete = inspect('googledrive_search_files', { files: [], incompleteSearch: true })
+    const cards = incomplete.container.querySelector('.connector-results')!
+    expect(cards.textContent).toContain('검색이 완료되지 않았습니다.')
+    expect(cards.textContent).not.toContain('다음 페이지')
+    expect(cards.textContent).not.toContain('검색 결과가 없습니다.')
+    incomplete.unmount()
+    const complete = inspect('dropbox_list_folder', { entries: [], has_more: false, cursor: 'resume' })
+    expect(complete.getByText('검색 결과가 없습니다.')).toBeTruthy()
+  })
+
+  it('keeps both notices on a one-item page, without fetching another page', () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const view = inspect('googledrive_search_files', {
+      files: [{ id: '1', name: 'Notes' }], nextPageToken: 'more', incompleteSearch: true,
+    })
+    const cards = view.container.querySelector('.connector-results')!
+    expect(cards.textContent).toContain('Notes')
+    expect(cards.textContent).toContain('검색이 완료되지 않았습니다.')
+    expect(cards.textContent).toContain('다음 페이지가 있습니다.')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['supabase_execute_sql', [{ name: 'Notes', password: 'sample-value' }]],
+    ['slack_search_messages', { messages: [{ text: 'Bearer sample-value', user: 'Notes' }] }],
+    ['googlesheets_get_values', { range: 'A1:B1', values: [['Notes', 'Bearer sample-value']] }],
+  ] as const)('applies the original viewer redaction to %s before rendering', (tool, output) => {
+    const view = inspect(tool, output)
+    const cards = view.container.querySelector('.connector-results')!
+    expect(cards.textContent).toContain('Notes')
+    expect(cards.textContent).not.toContain('sample-value')
+    expect(cards.textContent).toContain('[REDACTED]')
+  })
+
+  it('keeps the received page and masked values through chart and table drilldown', () => {
+    const view = inspect('slack_search_messages', { has_more: true, messages: [
+      { text: 'Bearer sample-value', channel: 'tasks', user: 'A' },
+      { text: 'Published', channel: 'tasks', user: 'B' },
+    ] })
+    const cards = within(view.container.querySelector<HTMLElement>('.connector-results')!)
+    fireEvent.click(cards.getByRole('radio', { name: '차트' }))
+    expect(cards.getByText('다음 페이지가 있습니다.')).toBeTruthy()
+    fireEvent.click(cards.getByRole('button', { name: '“#tasks” 2건 표로 보기' }))
+    const table = cards.getByRole('table')
+    expect(table.textContent).toContain('Published')
+    expect(table.textContent).toContain('[REDACTED]')
+    expect(table.textContent).not.toContain('sample-value')
+    expect(cards.getByText('다음 페이지가 있습니다.')).toBeTruthy()
+  })
+
+  it('preserves mail header dates and marks the exclusive end of all-day events', () => {
+    const date = 'Tue, 6 Jan 2026 15:00:00 GMT'
+    const mail = inspect('gmail_get_message', { id: 'm', subject: 'Schedule', date })
+    expect(mail.getByText(date)).toBeTruthy()
+    mail.unmount()
+    const event = inspect('googlecalendar_get_event', {
+      id: 'c', summary: 'Retreat', start: { date: '2026-01-06' }, end: { date: '2026-01-07' },
+    })
+    expect(event.getByText('종료일(미포함) 2026-01-07')).toBeTruthy()
+  })
+
   it('uses the public structured projection with the original result still accessible', () => {
     const text = 'One match\nstructuredContent: ' + JSON.stringify(search)
     const view = inspect('atlassian_searchConfluenceUsingCql', text)

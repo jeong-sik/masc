@@ -788,4 +788,700 @@ Theorem visited_subset m a k f :
   ~ In k (scheduled m a) ->
   ~ extend none_said m a (kind a) (asked a) k f.
 Proof. unfold extend, none_said. tauto. Qed.
+
+(** Projection for one head item. Issuance freezes the declared walk,
+    then the question captures a basis. A write can occur on either side
+    of that capture. Changes of question content cancel the issued ask.
+    A slots-only change lets it finish under the new declaration. *)
+Section Head.
+Context {Basis Lane : Type}.
+Variable same_basis : Basis -> Basis -> bool.
+Variable same_lane : Lane -> Lane -> bool.
+Hypothesis basis_ok : forall b b', same_basis b b' = true <-> b = b'.
+Hypothesis lane_ok : forall d d', same_lane d d' = true <-> d = d'.
+Variable keys : Lane -> list Key.
+Variable missing : Lane -> bool.
+
+Inductive passage := Read (w : which) | Size_skip | Operator_skip.
+Inductive phase :=
+| Starting (w : which) (launch : Lane)
+| Asking (w : which) (launch : Lane) (basis : Basis) (question : Question)
+| Resting | At_bottom | Passed (how : passage).
+
+Record note := {
+  judged : Lane;
+  against : Basis;
+  question_of : Question;
+  form : which;
+  evidence : @votes Key Fact;
+  took : action
+}.
+
+Record head := {
+  snapshot : Basis;
+  declared : Lane;
+  position : phase;
+  cache : store;
+  testimony : claims;
+  last : option note
+}.
+
+Definition start d := Starting With_memory d.
+Definition begin_head v d :=
+  Build_head v d (start d) empty none_said None.
+
+Definition stays s v d p :=
+  Build_head v d p (cache s) (testimony s) (last s).
+Definition finish s why :=
+  Build_head (snapshot s) (declared s) (Passed why) empty (testimony s) None.
+
+Definition answered_alone s :=
+  match position s with Passed (Read Alone) => true | _ => false end.
+
+Definition unmoved p := match p with Passed _ => False | _ => True end.
+Definition writing d p :=
+  match p with At_bottom => start d | _ => p end.
+Definition publishing d (changed : bool) p :=
+  match p with
+  | Starting _ _ | Asking _ _ _ _ => if changed then start d else p
+  | Resting | At_bottom => start d
+  | Passed r => Passed r
+  end.
+
+Definition active s a origin basis :=
+  position s = Asking (kind a) origin basis (asked a) /\
+  issued a = keys origin.
+
+Definition replaced s a origin :=
+  negb (same_lane origin (declared s)) &&
+  match select eq_key (keys (declared s)) (report (cache s) a) with
+  | [] => true
+  | _ => false
+  end.
+
+Definition verdict s a origin v :=
+  resolve (cache s) a (same_basis v (snapshot s)) (replaced s a origin)
+    (missing (declared s)) (keys (declared s)).
+
+Definition resume_after d action :=
+  match action with
+  | Ask_again => start d
+  | Start_alone => Starting Alone d
+  | Stop_sized => At_bottom
+  | Rest_unsized | Rest_silent => Resting
+  | Skip_size => Passed Size_skip
+  end.
+
+Definition retained action (m : store) :=
+  match action with Skip_size => empty | _ => m end.
+
+Definition remember s a v action :=
+  match action with
+  | Ask_again => last s
+  | Skip_size => None
+  | _ => Some (Build_note (declared s) v (asked a) (kind a) (report (cache s) a) action)
+  end.
+
+Definition commit s a origin v :=
+  let act := verdict s a origin v in
+  Build_head (snapshot s) (declared s) (resume_after (declared s) act)
+    (retained act (after (cache s) a)) (extend (testimony s) (cache s) a)
+    (remember s a v act).
+
+(** Only completed successful writes and skips move the cursor. A late
+    result, a held pulse or a rejected operator act is a stutter here.
+    Other writer phases and failures belong to the writer projection. *)
+Inductive step : head -> head -> Prop :=
+| Stutter : forall s, step s s
+| Construct : forall s w origin q,
+    position s = Starting w origin ->
+    step s (stays s (snapshot s) (declared s) (Asking w origin (snapshot s) q))
+| Answer : forall s a origin v k,
+    active s a origin v -> In k (scheduled (cache s) a) ->
+    step s (finish s (Read (kind a)))
+| Refuse : forall s a origin v,
+    active s a origin v -> typed (cache s) a ->
+    step s (commit s a origin v)
+| Write : forall s v,
+    unmoved (position s) ->
+    step s (stays s v (declared s) (writing (declared s) (position s)))
+| Declare : forall s d changed,
+    unmoved (position s) -> declared s <> d ->
+    step s (stays s (snapshot s) d (publishing d changed (position s)))
+| Pulse : forall s,
+    position s = Resting -> step s (stays s (snapshot s) (declared s) (start (declared s)))
+| Resume : forall s,
+    position s = Resting \/ position s = At_bottom ->
+    step s (Build_head (snapshot s) (declared s) (start (declared s)) empty (testimony s) (last s))
+| Skip : forall s,
+    unmoved (position s) -> step s (finish s Operator_skip).
+
+Inductive reachable : head -> Prop :=
+| First : forall v d, reachable (begin_head v d)
+| Next : forall s t, reachable s -> step s t -> reachable t.
+
+Theorem history_of_head s :
+  reachable s -> history (cache s) (testimony s).
+Proof.
+  intro H. induction H as [v d|s t H IH E].
+  - apply Boot.
+  - destruct E; try exact IH; try (apply Cleared with (m := cache s); exact IH).
+    cbn [commit cache testimony]. apply Walked with (a := a) in IH; [|assumption].
+    destruct (verdict s a origin v); try exact IH.
+    apply Cleared with (m := after (cache s) a). exact IH.
+Qed.
+
+Theorem no_call_on_head s a origin v k f :
+  reachable s -> active s a origin v ->
+  In (k,f) (known same (cache s) (kind a) (asked a)) ->
+  ~ In k (scheduled (cache s) a).
+Proof. intros _ _ I. now apply (no_cached_request (cache s) a k f). Qed.
+
+Theorem productive_step s a origin v :
+  reachable s -> active s a origin v -> typed (cache s) a ->
+  uses_size (verdict s a origin v) ->
+  v = snapshot s /\ missing (declared s) = false /\ keys (declared s) <> [] /\
+  forall k, In k (keys (declared s)) ->
+    exists f, testimony (commit s a origin v) (kind a) (asked a) k f /\ capable k f.
+Proof.
+  intros H _ T V.
+  destruct (all_size_evidence _ _ _ _ (history_of_head H) T V)
+    as [C [_ [D [N P]]]]. apply basis_ok in C. auto.
+Qed.
+
+Theorem no_stale_use s a origin v :
+  v <> snapshot s ->
+  verdict s a origin v = Ask_again /\
+  last (commit s a origin v) = last s /\
+  cache (commit s a origin v) = after (cache s) a.
+Proof.
+  intro N. assert (E : same_basis v (snapshot s) = false).
+  { rewrite <- not_true_iff_false, basis_ok. exact N. }
+  assert (V : verdict s a origin v = Ask_again).
+  { unfold verdict, resolve, decision. rewrite E. reflexivity. }
+  unfold commit. rewrite V. auto.
+Qed.
+
+Definition stopping s :=
+  position s = At_bottom ->
+  exists r, last s = Some r /\ took r = Stop_sized /\
+    against r = snapshot s /\ judged r = declared s /\
+    missing (declared s) = false /\ keys (declared s) <> [] /\
+    forall k, In k (keys (declared s)) ->
+      exists f, testimony s (form r) (question_of r) k f /\ capable k f.
+
+Theorem bottom_only_when_all_sized s :
+  reachable s -> stopping s.
+Proof.
+  intro H. induction H as [v d|s t H IH E].
+  - intro B. discriminate.
+  - destruct E; try exact IH; try (intro B; discriminate).
+    + intro B. cbn [commit position] in B.
+      destruct (verdict s a origin v) eqn:V; try discriminate.
+      assert (D : uses_size (verdict s a origin v)) by (right; exact V).
+      destruct (productive_step H H0 H1 D) as [C [M [N P]]].
+      cbn [commit testimony] in P. unfold commit. rewrite V.
+      eexists. split; [reflexivity|]. cbn. auto 8.
+    + intro B. cbn [stays position] in B. destruct (position s); discriminate.
+    + intro B. cbn [stays position] in B.
+      destruct (position s), changed; discriminate.
+Qed.
+
+(** Ask issuance is separate from capturing a snapshot. Only crossing
+    into the new phase counts. A pulse or a write while already issuing
+    the item alone is not another descent. *)
+Definition below p :=
+  match p with Starting Alone _ | Passed Size_skip => True | _ => False end.
+Definition boundary s t :=
+  position s <> position t /\ (below (position t) \/ position t = At_bottom).
+
+Theorem boundary_origin s t :
+  step s t -> boundary s t ->
+  exists a origin v,
+    active s a origin v /\ typed (cache s) a /\
+    t = commit s a origin v /\ uses_size (verdict s a origin v) /\
+    (below (position t) -> lower (verdict s a origin v)).
+Proof.
+  intros E [N B]. destruct E; try contradiction;
+    try (destruct B as [B|B]; [contradiction|discriminate]).
+  - exists a,origin,v. split; [assumption|]. split; [assumption|].
+    split; [reflexivity|]. cbn [commit position] in *.
+    destruct (verdict s a origin v); cbn [resume_after below start] in *;
+      unfold uses_size, lower; intuition discriminate.
+  - cbn [stays position] in *. destruct (position s); try contradiction.
+    destruct B as [B|B]; [contradiction|discriminate].
+  - cbn [stays position] in *. destruct (position s),changed;
+      cbn [publishing start below] in *; intuition discriminate.
+Qed.
+
+Theorem descends_only s t :
+  reachable s -> step s t -> position s <> position t -> below (position t) ->
+  exists a origin v,
+    active s a origin v /\ v = snapshot t /\
+    missing (declared t) = false /\ keys (declared t) <> [] /\
+    (forall k, In k (keys (declared t)) ->
+       exists f, testimony t (kind a) (asked a) k f /\ input f = true) /\
+    ((kind a = With_memory /\ position t = Starting Alone (declared t)) \/
+     (kind a = Alone /\ position t = Passed Size_skip)).
+Proof.
+  intros H E N B. destruct (boundary_origin E (conj N (or_introl B)))
+    as [a [d [v [A [T [-> [U L]]]]]]].
+  specialize (L B).
+  destruct (descends_only_on_input a _ _ _ _ (history_of_head H) L)
+    as [C [M [K P]]]. apply basis_ok in C.
+  exists a,d,v. split; [exact A|]. split; [exact C|]. split; [exact M|].
+  split; [exact K|]. split; [exact P|]. cbn [commit declared position].
+  unfold verdict, resolve, decision in *. destruct L as [L|L]; rewrite L.
+  - left. split; [now apply alone_requires_range in L as [L _]|reflexivity].
+  - right. split; [now apply skip_requires_alone in L as [L _]|reflexivity].
+Qed.
+
+Theorem fresh_and_capable s t :
+  reachable s -> step s t -> boundary s t ->
+  exists a d v, active s a d v /\ v = snapshot t /\
+    missing (declared t) = false /\
+    forall k, In k (keys (declared t)) -> exists f, capable k f.
+Proof.
+  intros H E B. destruct (boundary_origin E B) as [a [d [v [A [T [-> [U _]]]]]]].
+  destruct (productive_step H A T U) as [C [M [N P]]].
+  exists a,d,v. split; [exact A|]. split; [exact C|]. split; [exact M|].
+  intros k I. destruct (P k I) as [f [_ F]]. now exists f.
+Qed.
+
+Definition accurate row :=
+  match row with
+  | None => True
+  | Some r =>
+      took r = Rest_unsized <->
+      judge eq_key input (missing (judged r)) (keys (judged r)) (evidence r) = Bare_left
+  end.
+
+Theorem accurate_result s a d v :
+  accurate (last s) -> accurate (last (commit s a d v)).
+Proof.
+  intro H. cbn [commit last]. unfold verdict, resolve, decision.
+  destruct (same_basis v (snapshot s)), (replaced s a d);
+    try exact H.
+  cbn [choose negb orb].
+  destruct (judge _ _ _ _ _) eqn:J; try destruct (kind a);
+    cbn [accurate remember took judged evidence]; intuition congruence.
+Qed.
+
+Theorem last_is_accurate s : reachable s -> accurate (last s).
+Proof.
+  intro H. induction H as [v d|s t H IH E]; [exact I|].
+  destruct E; try exact IH; try exact I. now apply accurate_result.
+Qed.
+
+Definition alarm s unread :=
+  match last s with
+  | Some r =>
+      match took r with
+      | Rest_unsized =>
+          e4 unread (same_basis (against r) (snapshot s))
+            (same_lane (judged r) (declared s))
+      | _ => false
+      end
+  | None => false
+  end.
+
+Theorem alarm_stamp s unread :
+  alarm s unread = true <->
+    unread = true /\ exists r, last s = Some r /\ took r = Rest_unsized /\
+      against r = snapshot s /\ judged r = declared s.
+Proof.
+  unfold alarm. destruct (last s) as [r|].
+  - assert (R : (exists q, Some r = Some q /\ took q = Rest_unsized /\
+       against q = snapshot s /\ judged q = declared s) <->
+       took r = Rest_unsized /\ against r = snapshot s /\ judged r = declared s).
+    { split.
+      - intros [q [E H]]. now inversion E; subst.
+      - intros T. exists r. auto. }
+    rewrite R. destruct (took r); try (intuition discriminate).
+    now rewrite e4_held, basis_ok, lane_ok.
+  - split; [discriminate|]. intros [_ [r [E _]]]. discriminate.
+Qed.
+
+Theorem e4_exact s unread :
+  reachable s ->
+  (alarm s unread = true <->
+   unread = true /\ exists r, last s = Some r /\ against r = snapshot s /\
+     judged r = declared s /\ missing (declared s) = false /\ keys (declared s) <> [] /\
+     (forall k, In k (keys (declared s)) -> read_vote eq_key k (evidence r) <> Quiet) /\
+     (exists k, In k (keys (declared s)) /\ read_vote eq_key k (evidence r) = Bare)).
+Proof.
+  intro H. pose proof (last_is_accurate H) as A. rewrite alarm_stamp.
+  split.
+  - intros [U [r [R [T [B D]]]]]. rewrite R in A. cbn [accurate] in A.
+    apply A in T. rewrite D in T. apply (bare_exact eq_key key_ok) in T.
+    split; [exact U|]. exists r. tauto.
+  - intros [U [r [R [B [D T]]]]]. rewrite R in A. cbn [accurate] in A.
+    split; [exact U|]. exists r. split; [exact R|]. split; [|tauto].
+    apply A. rewrite D. now apply (bare_exact eq_key key_ok).
+Qed.
+
+Theorem e4_ends_on_change s t unread unread' :
+  step s t -> alarm s unread = true ->
+  (snapshot s <> snapshot t \/ declared s <> declared t) ->
+  alarm t unread' = false.
+Proof.
+  intros E H N. assert (K : last t = last s).
+  { destruct E; try reflexivity; destruct N as [D|D]; exfalso; apply D; reflexivity. }
+  rewrite <- not_true_iff_false. intro V. rewrite alarm_stamp in V,H.
+  destruct H as [_ [r [R [_ [B D]]]]]. destruct V as [_ [q [Q [_ [B' D']]]]].
+  rewrite K,R in Q. inversion Q; subst. intuition congruence.
+Qed.
+
+Theorem pulse_keeps_refusal s unread :
+  alarm (stays s (snapshot s) (declared s) (start (declared s))) unread = alarm s unread.
+Proof. reflexivity. Qed.
+
+Theorem passed_forgets s :
+  reachable s -> forall how, position s = Passed how ->
+  cache s = empty /\ last s = None.
+Proof.
+  intro H. induction H as [v d|s t H IH E]; intros how P; [discriminate|].
+  destruct E; try (eapply IH; eassumption); try discriminate; try (split; reflexivity).
+  - cbn [commit position] in P. unfold commit. destruct (verdict s a origin v);
+      try discriminate; auto.
+  - cbn [stays position] in P. destruct (position s); try discriminate; contradiction.
+  - cbn [stays position] in P. destruct (position s),changed; try discriminate; contradiction.
+Qed.
+
+Theorem request_suppression_is_grounded s a d v k :
+  reachable s -> active s a d v -> In k (keys d) -> ~ In k (scheduled (cache s) a) ->
+  exists f, testimony s (kind a) (asked a) k f /\ capable k f.
+Proof.
+  intros H [_ I] K N. eapply suppressed_with_evidence; [apply history_of_head; exact H| |exact N].
+  now rewrite I.
+Qed.
+
+Theorem type_ok s (admitted : forall d, keys d <> [] /\ NoDup (keys d)) :
+  reachable s ->
+  keys (declared s) <> [] /\ NoDup (keys (declared s)) /\
+  (forall w q k f, In (k,f) (known same (cache s) w q) ->
+     testimony s w q k f /\ capable k f) /\
+  (forall how, position s = Passed how -> cache s = empty /\ last s = None).
+Proof.
+  intro H. destruct (admitted (declared s)) as [N U]. split; [exact N|].
+  split; [exact U|]. split; [|now apply passed_forgets].
+  intros w q k f I. pose proof (history_of_head H) as R.
+  pose proof (support_history R w q k f I) as E.
+  split; [exact E|exact (said_by_provider R _ _ _ _ E)].
+Qed.
+
+Theorem read_alone_only_after_answer s t :
+  step s t -> answered_alone s = false -> answered_alone t = true ->
+  exists d v q, position s = Asking Alone d v q /\ position t = Passed (Read Alone).
+Proof.
+  intros E N A. unfold answered_alone in *. destruct E; try congruence; try discriminate.
+  - destruct H as [P _]. cbn [finish position] in *. destruct (kind a); try discriminate.
+    eauto.
+  - cbn [commit position] in A. destruct (verdict s a origin v); discriminate.
+  - cbn [stays position] in A. destruct (position s); try discriminate; contradiction.
+  - cbn [stays position] in A. destruct (position s), changed; try discriminate; contradiction.
+Qed.
+
+End Head.
 End Walks.
+
+(** Concrete controls for the retired bounded configurations. Slots 0,
+    1, 2 and 3 count, type, refuse bare and remain silent respectively.
+    The fifth slot is declared but not admitted. *)
+Module Controls.
+Inductive lane := A | B | Pair | WithBare | Only | WithMissing.
+Definition slots d :=
+  match d with
+  | A => [0;1;2]
+  | B | WithMissing => [0;1;3]
+  | Pair => [0;1]
+  | WithBare => [0;2]
+  | Only => [0]
+  end.
+Definition absent d := match d with WithMissing => true | _ => false end.
+Definition lane_eq x y :=
+  match x,y with
+  | A,A | B,B | Pair,Pair | WithBare,WithBare | Only,Only
+  | WithMissing,WithMissing => true
+  | _,_ => false
+  end.
+Inductive size := Input | Output | Window.
+Definition excess f := match f with Input => true | _ => false end.
+Definition can (k : nat) f := (k = 0 /\ f <> Window) \/ k = 1.
+Definition seen (v : vote size) := v.
+Definition state := @head nat size nat nat lane.
+Definition attempt := @walk nat nat (vote size).
+Definition executes :=
+  reachable Nat.eqb Nat.eqb excess seen (@Measured size) Quiet can Nat.eqb lane_eq slots absent.
+Definition run :=
+  commit Nat.eqb Nat.eqb excess seen (@Measured size) Quiet Nat.eqb lane_eq slots absent.
+Definition signal (s : state) := alarm Nat.eqb lane_eq s true.
+Definition keys_to_call := @scheduled nat size nat (vote size) Nat.eqb Nat.eqb.
+Definition set_lane (s : state) d := stays s (snapshot s) d (publishing d false (position s)).
+Definition change (s : state) v := stays s v (declared s) (writing (declared s) (position s)).
+Definition issue (s : state) w d q :=
+  stays s (snapshot s) (declared s) (Asking w d (snapshot s) q).
+
+Definition first (d : lane) : state := begin_head 1 d.
+Definition launched d := issue (first d) With_memory d 1.
+Definition replies k : option (vote size) :=
+  match k with
+  | 0 | 1 => Some (Measured Input)
+  | 2 => Some Bare
+  | _ => Some Quiet
+  end.
+Definition initial d : attempt := Build_walk With_memory 1 (slots d) replies.
+Definition quiet d : attempt :=
+  Build_walk With_memory 1 (slots d) (fun k => if k =? 1 then Some Quiet else replies k).
+Definition later : attempt :=
+  Build_walk With_memory 2 (slots Pair)
+    (fun k => if k =? 1 then Some (Measured Window) else replies k).
+Definition single : attempt := Build_walk Alone 0 (slots Only) replies.
+
+Lemma initial_execution d : executes (launched d).
+Proof.
+  unfold executes, launched, issue. eapply Next; [apply First|].
+  apply Construct. reflexivity.
+Qed.
+
+Lemma removing s d :
+  executes s -> unmoved (position s) -> declared s <> d -> executes (set_lane s d).
+Proof.
+  intros H V N. unfold set_lane. eapply Next; [exact H|now apply Declare].
+Qed.
+
+Lemma moving s v :
+  executes s -> unmoved (position s) -> executes (change s v).
+Proof. intros H V. eapply Next; [exact H|now apply Write]. Qed.
+
+Lemma observed_initial s d :
+  executes s -> position s = Asking With_memory d 1 1 ->
+  executes (run s (initial d) d 1).
+Proof.
+  intros H A. eapply Next; [exact H|]. apply Refuse.
+  - split; [exact A|reflexivity].
+  - intros k f _ [v [O F]]. cbn [initial observed] in O.
+    destruct k as [|[|[|k]]]; inversion O; subst; cbn in F; try discriminate;
+      inversion F; unfold can; intuition discriminate.
+Qed.
+
+Definition bare := run (launched A) (initial A) A 1.
+Definition alone s := issue s Alone (declared s) 0.
+Definition to_pair := set_lane (launched A) Pair.
+Definition to_one := set_lane to_pair Only.
+Definition narrow := run to_one (initial A) A 1.
+Definition first_alone := alone narrow.
+Definition skipped := run first_alone single Only 1.
+
+Lemma pair_open : executes to_pair.
+Proof. apply removing; [apply initial_execution|exact I|discriminate]. Qed.
+
+Lemma one_open : executes to_one.
+Proof. apply removing; [apply pair_open|exact I|discriminate]. Qed.
+
+Lemma reached_bare : executes bare.
+Proof. apply observed_initial; [apply initial_execution|reflexivity]. Qed.
+
+Theorem reaches_alone :
+  executes first_alone /\ position first_alone = Asking Alone Only 1 0 /\
+  keys_to_call (cache first_alone) single = [0].
+Proof.
+  split; [|split; reflexivity]. unfold first_alone, alone.
+  eapply Next; [apply observed_initial; [apply one_open|reflexivity]|].
+  apply Construct. reflexivity.
+Qed.
+
+Theorem reaches_size_skip :
+  executes skipped /\ position skipped = Passed Size_skip /\
+  cache skipped = empty /\ answered_alone skipped = false.
+Proof.
+  split; [|repeat split]. unfold skipped.
+  eapply Next; [exact (proj1 reaches_alone)|]. apply Refuse.
+  - split; reflexivity.
+  - intros k f I [v [O F]]. change (In k [0]) in I.
+    destruct I as [<-|[]]. inversion O; subst; cbn in F.
+    inversion F. left. split; [reflexivity|discriminate].
+Qed.
+
+Definition answer_walk : attempt := Build_walk Alone 0 (slots Pair) (fun _ => None).
+Definition reading := alone (run to_pair (initial A) A 1).
+Theorem reaches_alone_read :
+  executes (finish reading (Read Alone)) /\
+  answered_alone (finish reading (Read Alone)) = true.
+Proof.
+  split; [|reflexivity].
+  assert (R : executes reading).
+  { unfold reading, alone. eapply Next; [apply observed_initial; [apply pair_open|reflexivity]|].
+    apply Construct. reflexivity. }
+  eapply Next; [exact R|].
+  eapply Answer with (a := answer_walk) (origin := Pair) (v := 1) (k := 1).
+  - split; reflexivity.
+  - change (In 1 [0;1]). now right; left.
+Qed.
+
+Definition stale := change to_pair 2.
+Definition renewed := run stale (initial A) A 1.
+Definition retry := issue renewed With_memory Pair 2.
+Definition stuck := run retry later Pair 2.
+
+Theorem stale_basis_control :
+  executes renewed /\ position renewed = Starting With_memory Pair /\
+  last renewed = None /\ keys_to_call (cache renewed) (initial A) = [2] /\
+  position (run stale (initial A) A 2) = Starting Alone Pair.
+Proof.
+  split; [|repeat split].
+  apply observed_initial; [apply moving; [apply pair_open|exact I]|reflexivity].
+Qed.
+
+Theorem reaches_refused :
+  executes stuck /\ position stuck = At_bottom /\ signal stuck = false /\
+  position (change stuck 3) = Starting With_memory Pair.
+Proof.
+  split; [|repeat split]. unfold stuck.
+  assert (R : executes retry).
+  { unfold retry, issue. eapply Next; [exact (proj1 stale_basis_control)|].
+    apply Construct. reflexivity. }
+  eapply Next; [exact R|]. apply Refuse.
+  - split; reflexivity.
+  - intros k f I [v [O F]]. change (In k [0;1]) in I.
+    destruct I as [<-|[<-|[]]]; inversion O; subst; cbn in F;
+      inversion F; unfold can; intuition discriminate.
+Qed.
+
+Theorem reaches_one_item_silent :
+  let silent := run (launched B) (initial B) B 1 in
+  executes silent /\ position silent = Resting /\ signal silent = false /\
+  keys_to_call (cache silent) (initial B) = [3].
+Proof. cbv zeta. split; [|repeat split]. apply observed_initial; [apply initial_execution|reflexivity]. Qed.
+
+Definition pulse (s : state) := stays s (snapshot s) (declared s) (start (declared s)).
+Definition rewind (s : state) :=
+  Build_head (snapshot s) (declared s) (start (declared s)) empty (testimony s) (last s).
+Definition again := issue (pulse bare) With_memory A 1.
+Definition split_result := run (set_lane (launched A) WithBare) (initial A) A 1.
+
+Theorem reaches_e4 :
+  executes bare /\ position bare = Resting /\ signal bare = true /\
+  executes again /\ signal again = true /\
+  signal (change bare 2) = false /\ signal (set_lane bare Pair) = false /\
+  signal (finish again Operator_skip) = false.
+Proof.
+  assert (R : executes again).
+  { unfold again, issue. eapply Next.
+    - unfold pulse. eapply Next; [apply reached_bare|apply Pulse; reflexivity].
+    - apply Construct. reflexivity. }
+  split; [apply reached_bare|]. split; [reflexivity|]. split; [reflexivity|].
+  split; [exact R|]. repeat split.
+Qed.
+
+Theorem judged_not_asked_control :
+  executes split_result /\ position split_result = Resting /\
+  signal split_result = true /\
+  e4 true true (lane_eq A (declared split_result)) = false.
+Proof.
+  split; [|repeat split]. apply observed_initial; [|reflexivity].
+  apply removing; [apply initial_execution|exact I|discriminate].
+Qed.
+
+Theorem recall_on_fact_control :
+  executes again /\ keys_to_call (cache again) (initial A) = [2] /\
+  In 0 (issued (initial A)) /\ In (0,Input) (known Nat.eqb (cache again) With_memory 1) /\
+  executes (rewind bare) /\ keys_to_call (cache (rewind bare)) (initial A) = [0;1;2].
+Proof.
+  split; [exact (proj1 (proj2 (proj2 (proj2 reaches_e4))))|].
+  split; [reflexivity|]. split; [now left|]. split; [now left|].
+  split; [|reflexivity]. eapply Next; [apply reached_bare|apply Resume; now left].
+Qed.
+
+Definition current_rows :=
+  report Nat.eqb Nat.eqb seen (@Measured size) Quiet.
+Definition any_input rows :=
+  existsb (fun p => too_large excess (snd p)) (rows : list (nat * vote size)).
+
+Theorem one_slot_enough_control :
+  let rows := current_rows (cache (launched A)) (initial A) in
+  any_input rows = true /\ position bare = Resting /\
+  (forall f, ~ testimony bare With_memory 1 2 f).
+Proof.
+  split; [reflexivity|]. split; [reflexivity|].
+  intros f [N|[_ [_ [_ [v [E F]]]]]]; [contradiction|].
+  inversion E. subst. discriminate.
+Qed.
+
+Definition mistaken_cache :=
+  put (cache again) With_memory
+    (Some (1,[(0,Input);(1,Input);(2,Window)])).
+Definition mistaken :=
+  Build_head 1 A (position again) mistaken_cache (testimony again) (last again).
+
+(** Encoding a replayed bare refusal as a sized, non-input vote would
+    make a stop possible with no genuine size evidence for slot 2. *)
+Theorem remember_unsized_control :
+  executes again /\
+  position (run again (initial A) A 1) = Resting /\
+  position (run mistaken (initial A) A 1) = At_bottom /\
+  (forall f, ~ testimony (run mistaken (initial A) A 1) With_memory 1 2 f).
+Proof.
+  split; [exact (proj1 recall_on_fact_control)|]. split; [reflexivity|].
+  split; [reflexivity|].
+  intros f [O|[_ [_ [I _]]]]; [|contradiction].
+  exact (proj2 (proj2 one_slot_enough_control) f O).
+Qed.
+
+Definition reduced := set_lane bare Pair.
+Definition grown := set_lane (issue reduced With_memory Pair 1) A.
+Definition now_silent := run grown (initial Pair) Pair 1.
+Definition old_fold :=
+  decision Nat.eqb excess With_memory true false false (slots Pair)
+    (current_rows (cache grown) (initial Pair)).
+
+Theorem fold_over_result_control :
+  executes now_silent /\ position now_silent = Resting /\ signal now_silent = false /\
+  old_fold = Start_alone /\ In 2 (slots (declared grown)) /\
+  (forall f, ~ testimony now_silent With_memory 1 2 f).
+Proof.
+  assert (R : executes reduced) by (apply removing; [apply reached_bare|exact I|discriminate]).
+  assert (G : executes grown).
+  { apply removing; try (exact I); try discriminate.
+    eapply Next; [exact R|]. apply Construct. reflexivity. }
+  split; [now apply observed_initial|].
+  split; [reflexivity|]. split; [reflexivity|]. split; [reflexivity|].
+  split; [right; right; now left|].
+  intros f [O|[_ [_ [I _]]]]; [|contradiction].
+  exact (proj2 (proj2 one_slot_enough_control) f O).
+Qed.
+
+Theorem unadmitted_control :
+  let expanded := set_lane (launched B) WithMissing in
+  let held := run expanded (initial B) B 1 in
+  executes held /\ absent (declared held) = true /\
+  position held = Resting /\ signal held = false /\
+  judge Nat.eqb excess true [0;1]
+    [(0,Measured Input);(1,Measured Input)] = Silent_left.
+Proof.
+  cbv zeta. split; [|repeat split]. apply observed_initial; [|reflexivity].
+  apply removing; [apply initial_execution|exact I|discriminate].
+Qed.
+
+Theorem transient_silence_control :
+  let paused := run to_pair (quiet A) A 1 in
+  executes paused /\ position paused = Resting /\ signal paused = false /\
+  keys_to_call (cache paused) (initial Pair) = [1].
+Proof.
+  cbv zeta. split; [|repeat split].
+  eapply Next; [apply pair_open|]. apply Refuse.
+  - split; reflexivity.
+  - intros k f _ [v [O F]]. destruct k as [|[|[|k]]];
+      inversion O; subst; cbn in F; try discriminate.
+    inversion F. left. split; [reflexivity|discriminate].
+Qed.
+
+Theorem unanswered_without_visit :
+  let absent_visit := Build_walk With_memory 1 (slots Pair)
+      (fun k => if k =? 1 then None else replies k) in
+  let waiting := run (issue (first Pair) With_memory Pair 1) absent_visit Pair 1 in
+  position waiting = Resting /\ signal waiting = false /\
+  keys_to_call (cache waiting) (initial Pair) = [1].
+Proof. repeat split. Qed.
+
+End Controls.

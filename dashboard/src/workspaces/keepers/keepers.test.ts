@@ -55,6 +55,7 @@ import {
   computePromptCacheSegments,
   KeeperDebugCompanion,
 } from './keeper-debug-companion'
+import { buildTurnCacheHitSeries } from './turn-cache-hit'
 import { releaseAllViewStreams, getActiveViewStreamKey } from '../../core/view-stream-slot'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
@@ -353,7 +354,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
     expect(decoded.source_bound.state).toBe('present')
   })
 
-  it('computes a 4-segment cache bar and detects compaction across 60 turns', () => {
+  it('computes the request cache bar and compares only adjacent compatible context readings', () => {
     const sampleRecord: TurnRecordEntry = {
       request_observations: [],
       execution_ids: [],
@@ -447,19 +448,49 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       { ...sampleRecord, absolute_turn: 2, ts: 200, input_tokens: 40_000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
     ])
     expect(series.data[1]).toEqual([50, 20])
-    expect(series.compactionTurns).toEqual([2])
+    expect(series.fillDropTurns).toEqual([2])
+
+    const from = { ...sampleRecord, absolute_turn: 1, ts: 100, input_tokens: 114_000 }
+    const to = { ...sampleRecord, absolute_turn: 2, ts: 200, input_tokens: 64_000 }
+    expect(buildContextFillSeries([from, to]).fillDropTurns).toEqual([2])
+    expect(buildContextFillSeries([from, { ...to, input_tokens: 64_001 }]).fillDropTurns).toEqual([])
+
+    const full = { ...sampleRecord, absolute_turn: 1, ts: 100, input_tokens: 180_000 }
+    const smaller = { ...sampleRecord, absolute_turn: 2, ts: 200, input_tokens: 50_000 }
+    for (const changed of [
+      { trace_id: 'after-reset' },
+      { runtime_profile: 'another-client' },
+      { request_runtime_profile: 'a-fallback' },
+      { selected_model: 'another-model' },
+      { context_window: 400_000 },
+      { provider_context_window: 200_000 },
+      { input_provenance: 'agent_held_context' as const },
+      { absolute_turn: 5 },
+    ]) {
+      expect(buildContextFillSeries([full, { ...smaller, ...changed }]).fillDropTurns).toEqual([])
+    }
+    const reset = [
+      { ...smaller, ts: 300, trace_id: 'next', absolute_turn: 1 },
+      { ...full, ts: 100, absolute_turn: 98 },
+      { ...full, ts: 100, absolute_turn: 99 },
+    ]
+    const fill = buildContextFillSeries(reset)
+    expect(fill.data[0]).toEqual([100, 100.001, 300])
+    expect(fill.data[0]).toEqual(buildTurnCacheHitSeries(reset).data[0])
+    expect(fill.data[1]).toEqual([90, 90, 25])
+    expect(fill.fillDropTurns).toEqual([])
 
     // A turn total sums every request of its turn (an ACP turn written before
     // #54872), and an input above its window is no fill either. Both are gaps,
-    // not points at 100% that read the next turn as a compaction.
+    // never points at the ceiling or evidence of a drop over a gap.
     const gaps = buildContextFillSeries([
       { ...sampleRecord, absolute_turn: 1, ts: 100, input_tokens: 100_000 },
       { ...sampleRecord, absolute_turn: 2, ts: 200, usage_scope: 'turn_total', input_tokens: 900_000 },
       { ...sampleRecord, absolute_turn: 3, ts: 300, input_tokens: 300_000 },
-      { ...sampleRecord, absolute_turn: 4, ts: 400, input_tokens: 90_000 },
+      { ...sampleRecord, absolute_turn: 4, ts: 400, input_tokens: 20_000 },
     ])
-    expect(gaps.data[1]).toEqual([50, null, null, 45])
-    expect(gaps.compactionTurns).toEqual([])
+    expect(gaps.data[1]).toEqual([50, null, null, 10])
+    expect(gaps.fillDropTurns).toEqual([])
 
     // An ACP Keeper on a build before #54872 writes only turn totals: no turn
     // is a fill, so the chart gets no points and shows its empty label.
@@ -468,7 +499,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       { ...sampleRecord, absolute_turn: 2, ts: 200, usage_scope: 'turn_total', input_tokens: 7_520_731 },
     ])
     expect(totals.data).toEqual([[], []])
-    expect(totals.compactionTurns).toEqual([])
+    expect(totals.fillDropTurns).toEqual([])
 
     // Rows with invalid/zero ts must be excluded instead of plotting absolute_turn onto the Unix time axis
     const filteredTs = buildContextFillSeries([

@@ -5,7 +5,8 @@ import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
  * On-demand Debug Companion pane (`⌘.`)
  * with 4 tabs:
  * 1. `Trace`: Turn/Tool Gantt Waterfall (`/turn-records?limit=60`), paginated `/tool-calls?limit=50`, `/raw-traces` + `/raw-trace`
- * 2. `Context`: 60-turn `uPlot` Context Fill chart + compaction epoch markers + 4-segment Prompt Cache SVG bar + per-turn `/prompt-captures`, `/prompt-capture` & `/provider-input` + `Checkpoints / Clear / Reset`
+ * 2. `Context`: 60-turn Context Fill and Cache Hit charts, recorded compaction epochs,
+ *    request cache breakdown, prompt captures, provider input and checkpoints.
  * 3. `Memory`: Quick `memory-facts` + `memory-journal` + `memory/act` recovery (`resume|adopt|restart_reading|skip_item|skip_line`)
  * 4. `Config Diff`: Quick Keeper CAS schema dry-run diff
  */
@@ -67,6 +68,7 @@ import { fetchKeeperPromptCaptureApi, fetchKeeperPromptCapturesApi } from './kee
 import type {
   CheckpointInventoryData,
   DebugCompanionTab,
+  KeeperMemoryOsInternalsData,
   KeeperMemoryFactsData,
   KeeperMemoryJournalData,
   KeeperOwnership,
@@ -75,6 +77,7 @@ import type {
 } from './types'
 import type { PromptCapture, PromptCaptureIndexEntry } from './prompt-capture-wire'
 import type { ProviderInputSnapshot } from '../../api/dashboard-provider-input'
+import { turnChartWindow } from './turn-chart-window'
 import {
   buildTurnCacheHitSeries,
   computeTurnCacheHit,
@@ -119,40 +122,49 @@ export function computePromptCacheSegments(record: TurnRecordEntry | null): Prom
   return { ...parts, output, total: counts.inputTokens + output }
 }
 
+function comparableFill(a: TurnRecordEntry, b: TurnRecordEntry): boolean {
+  return a.keeper === b.keeper
+    && a.trace_id === b.trace_id
+    && a.absolute_turn + 1 === b.absolute_turn
+    && a.runtime_profile === b.runtime_profile
+    && a.request_runtime_profile === b.request_runtime_profile
+    && a.selected_model === b.selected_model
+    && a.input_provenance === b.input_provenance
+    && a.provider_context_window === b.provider_context_window
+    && a.context_window === b.context_window
+}
+
 /**
- * Builds 60-turn `uPlot.AlignedData` for Context Fill % and detects compaction drops (>25% drop).
+ * A drop in fill is observable. Only the Memory OS record establishes compaction.
  * A turn is a point only when the inspectors read its input as a fill
  * ({@link turnContextWindow}); a turn total, an input above its window or a
  * row the reading does not count is a gap, not a point at the ceiling.
  */
 export function buildContextFillSeries(records: readonly TurnRecordEntry[]): {
   readonly data: uPlot.AlignedData
-  readonly compactionTurns: readonly number[]
+  readonly fillDropTurns: readonly number[]
 } {
-  const ordered = [...records].sort((a, b) => a.absolute_turn - b.absolute_turn).slice(-60)
   const xs: number[] = []
   const ys: (number | null)[] = []
-  const compactionTurns: number[] = []
-  let prevPct: number | null = null
+  const fillDropTurns: number[] = []
+  let previous: TurnRecordEntry | null = null
 
-  for (const r of ordered) {
-    if (!Number.isFinite(r.ts) || r.ts <= 0) continue
-    const ts = r.ts
-    // `input_tokens` already includes cached tokens (lib/types/turn_record.mli:52-58);
-    // do not double-count `cache_read_input_tokens` + `cache_creation_input_tokens`.
-    const fill = turnContextWindow(r).percent
-    const pct = fill === null ? null : Math.round(fill)
-    if (prevPct !== null && pct !== null && prevPct - pct >= 25) {
-      compactionTurns.push(r.absolute_turn)
+  for (const { x, record: r } of turnChartWindow(records)) {
+    const { percent: fill, window } = turnContextWindow(r)
+    // Compare in tokens. Rounding either percentage can move the 25-point boundary.
+    if (previous && fill !== null && comparableFill(previous, r) && window !== null
+        && previous.input_tokens != null && r.input_tokens != null
+        && previous.input_tokens - r.input_tokens >= Math.ceil(window / 4)) {
+      fillDropTurns.push(r.absolute_turn)
     }
-    if (pct !== null) prevPct = pct
-    xs.push(ts)
-    ys.push(pct)
+    previous = fill === null ? null : r
+    xs.push(x)
+    ys.push(fill === null ? null : Math.round(fill))
   }
 
   // Gaps alone draw an empty frame; with no fill the chart shows its empty label.
-  if (ys.every((y) => y === null)) return { data: [[], []], compactionTurns }
-  return { data: [xs, ys], compactionTurns }
+  if (ys.every((y) => y === null)) return { data: [[], []], fillDropTurns }
+  return { data: [xs, ys], fillDropTurns }
 }
 
 const CONTEXT_SERIES: readonly UPlotSeriesSpec[] = [
@@ -263,7 +275,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const [lastPrompt, setLastPrompt] = useState<{ readonly turnRef: string; readonly value: PromptCapture } | null>(null)
   const [providerInput, setProviderInput] = useState<{ readonly turnRef: string; readonly value: ProviderInputSnapshot } | null>(null)
   const [checkpoints, setCheckpoints] = useState<CheckpointInventoryData | null>(null)
-  const [compactionEpochs, setCompactionEpochs] = useState<number | null>(null)
+  const [compaction, setCompaction] = useState<KeeperMemoryOsInternalsData['compaction'] | null>(null)
   const [contextStatus, setContextStatus] = useState<string | null>(null)
   const [contextError, setContextError] = useState<string | null>(null)
   const [pendingDanger, setPendingDanger] = useState<'clear' | 'reset' | null>(null)
@@ -332,7 +344,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     setLastPrompt(null)
     setProviderInput(null)
     setCheckpoints(null)
-    setCompactionEpochs(null)
+    setCompaction(null)
     setContextStatus(null)
     setContextError(null)
     setPendingDanger(null)
@@ -473,8 +485,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       else errs.push(`체크포인트: ${cp.error.message}`)
     }
     if (allowTurnRead && os && canAccessKeeperChat(ownership, authSession.peek())) {
-      if (os.ok) setCompactionEpochs(os.value.compaction.epoch_count)
-      else errs.push(`Memory OS: ${os.error.message}`)
+      setCompaction(os.ok ? os.value.compaction : null)
+      if (!os.ok) errs.push(`Memory OS: ${os.error.message}`)
     }
     if (errs.length > 0) setContextError(errs.join(' · '))
 
@@ -598,7 +610,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       contextSeqRef.current += 1
       setTurns(null)
       setExactTurn(null)
-      setCompactionEpochs(null)
+      setCompaction(null)
     }
     if (!canAdminDebug) {
       traceSeqRef.current += 1
@@ -985,7 +997,9 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                   title="60-Turn Context Fill %"
                   subtitle=${html`
                     <span className="kp-pill" data-tone="brass">
-                      Compaction epochs: ${compactionEpochs !== null ? compactionEpochs : '없음'}
+                      ${!compaction || compaction.read_error !== null
+                        ? '압축 기록 미확인'
+                        : compaction.present ? `저장된 압축 기록 ${compaction.epoch_count}건` : '저장된 압축 기록 없음'}
                     </span>
                   `}
                   data=${ctxChart.data}
@@ -995,10 +1009,10 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                   emptyLabel="턴 컨텍스트 데이터 없음"
                 />
 
-                ${ctxChart.compactionTurns.length > 0 && html`
+                ${ctxChart.fillDropTurns.length > 0 && html`
                   <div className="kp-pill-row">
                     <span className="kp-pill" data-tone="info">
-                      Compaction 감지 턴: ${ctxChart.compactionTurns.map((t) => `#${t}`).join(', ')}
+                      점유율 25%p 이상 하락 · ${ctxChart.fillDropTurns.map((t) => `#${t}`).join(', ')}
                     </span>
                   </div>
                 `}

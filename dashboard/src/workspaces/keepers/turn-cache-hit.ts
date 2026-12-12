@@ -16,6 +16,7 @@
 
 import type uPlot from 'uplot'
 import type { TurnRecordEntry, TurnRecordRow } from '../../api/dashboard-turn-records'
+import { turnChartWindow } from './turn-chart-window'
 
 export type TurnCacheHitScope = 'per_request' | 'turn_total'
 export type TurnCacheHitSeriesScopeKind = TurnCacheHitScope | 'mixed' | null
@@ -132,11 +133,6 @@ export function buildTurnCacheHitSeries(records: readonly TurnRecordEntry[]): {
   readonly sampleCount: number
   readonly scopeKind: TurnCacheHitSeriesScopeKind
 } {
-  const ordered = records
-    .filter((r) => Number.isFinite(r.ts) && r.ts > 0)
-    .sort((a, b) => (a.ts !== b.ts ? a.ts - b.ts : a.absolute_turn - b.absolute_turn))
-    .slice(-60)
-
   const xs: number[] = []
   const ys: (number | null)[] = []
   let weightedRead = 0
@@ -144,11 +140,8 @@ export function buildTurnCacheHitSeries(records: readonly TurnRecordEntry[]): {
   let sampleCount = 0
   let hasPerRequest = false
   let hasTurnTotal = false
-  let prevX = -Infinity
 
-  for (const r of ordered) {
-    const x = r.ts <= prevX ? prevX + 0.001 : r.ts
-    prevX = x
+  for (const { x, record: r } of turnChartWindow(records)) {
     const hit = computeTurnCacheHit(r)
     xs.push(x)
     ys.push(hit ? hit.hitPct : null)

@@ -1116,6 +1116,12 @@ let index_messages (messages : Agent_core.Types.message list) : indexed_msg arra
        messages)
 ;;
 
+(* A user message with text or a turn mark ends the search for a turn's
+   reply: what follows answers that message, not the turn's input. *)
+let ends_reply_search m =
+  m.msg_role = Agent_core.Types.User && (m.msg_texts <> [] || Option.is_some m.msg_turn_id)
+;;
+
 (* Order-aware matching starting at [cursor]:
    1. Structural [canonical_turn_id] / [masc.bridged_turn_ref] match always wins,
       advancing past the last message carrying that turn_id.
@@ -1159,8 +1165,7 @@ let match_turn_from (msgs : indexed_msg array) ~cursor (turn : canonical_turn) =
        let rec find_reply i =
          if i >= n
          then None
-         else if msgs.(i).msg_role = Agent_core.Types.User
-                 && (msgs.(i).msg_texts <> [] || Option.is_some msgs.(i).msg_turn_id)
+         else if ends_reply_search msgs.(i)
          then None
          else if matches_untagged Agent_core.Types.Assistant a msgs.(i)
          then Some (i + 1)
@@ -1536,38 +1541,180 @@ let load_handoff_context ~keepers_dir ~keeper_id =
   Ok { anchor; turns_after_anchor; messages = anchor_messages @ turn_messages }
 ;;
 
+let has_conversation_messages messages =
+  List.exists
+    (fun (m : Agent_core.Types.message) -> m.role <> Agent_core.Types.System)
+    messages
+;;
+
+(* The index of the last stored turn [msgs] holds: each turn is matched from
+   where the one before it ended. *)
+let last_present_from msgs ~cursor ~last_present indexed_turns =
+  snd
+    (List.fold_left
+       (fun (cursor, last_present) (i, t) ->
+          match match_turn_from msgs ~cursor t with
+          | Some next_cursor -> next_cursor, Some i
+          | None -> cursor, last_present)
+       (cursor, last_present)
+       indexed_turns)
+;;
+
+let messages_after last_present indexed_turns =
+  indexed_turns
+  |> List.filter (fun (i, _) ->
+    match last_present with
+    | Some idx -> i > idx
+    | None -> true)
+  |> List.concat_map (fun (_, t) -> messages_of_canonical_turn t)
+;;
+
 let hydrate_missing_turns ~keepers_dir ~keeper_id ~existing_messages =
   let* handoff = load_handoff_context ~keepers_dir ~keeper_id in
-  let has_conversation_messages =
-    List.exists
-      (fun (m : Agent_core.Types.message) -> m.role <> Agent_core.Types.System)
-      existing_messages
-  in
-  if not has_conversation_messages
+  if not (has_conversation_messages existing_messages)
   then Ok handoff.messages
   else (
     match handoff.turns_after_anchor with
     | [] -> Ok []
     | turns ->
-      let indexed_msgs = index_messages existing_messages in
       let indexed_turns = List.mapi (fun i t -> i, t) turns in
-      let _, last_present_idx =
-        List.fold_left
-          (fun (cursor, last_present) (i, t) ->
-             match match_turn_from indexed_msgs ~cursor t with
-             | Some next_cursor -> next_cursor, Some i
-             | None -> cursor, last_present)
-          (0, None)
+      let last_present =
+        last_present_from
+          (index_messages existing_messages)
+          ~cursor:0
+          ~last_present:None
           indexed_turns
       in
-      let missing_turns =
-        match last_present_idx with
-        | Some idx ->
-          indexed_turns
-          |> List.filter_map (fun (i, t) -> if i > idx then Some t else None)
-        | None -> turns
-      in
-      Ok (List.concat_map messages_of_canonical_turn missing_turns))
+      Ok (messages_after last_present indexed_turns))
+;;
+
+type whole_history_required =
+  | No_conversation_in_tail
+  | No_stored_turn_in_tail
+  | Earlier_turn_marked_after_newest of
+      { turn_id : Turn_id.t
+      ; newest : Turn_id.t
+      }
+  | No_user_message_up_to_newest of { newest : Turn_id.t }
+  | Earlier_turn_text_after_newest of
+      { turn_id : Turn_id.t
+      ; newest : Turn_id.t
+      }
+
+let whole_history_required_to_string = function
+  | No_conversation_in_tail -> "the tail holds no conversation message"
+  | No_stored_turn_in_tail -> "the tail marks no stored turn"
+  | Earlier_turn_marked_after_newest { turn_id; newest } ->
+    Printf.sprintf
+      "stored turn %s is marked at or after the last mark of the later turn %s"
+      (Turn_id.to_string turn_id)
+      (Turn_id.to_string newest)
+  | No_user_message_up_to_newest { newest } ->
+    Printf.sprintf
+      "no user message in the tail ends a reply search up to the last mark of %s"
+      (Turn_id.to_string newest)
+  | Earlier_turn_text_after_newest { turn_id; newest } ->
+    Printf.sprintf
+      "the text of stored turn %s is unmarked in the tail after the later turn %s"
+      (Turn_id.to_string turn_id)
+      (Turn_id.to_string newest)
+;;
+
+type tail_hydration =
+  | Hydrated of Agent_core.Types.message list
+  | Whole_history_required of whole_history_required
+
+(* The whole history's matching, run over a tail, reaches the newest stored
+   turn the tail marks (index [newest], last mark at [mark]) with its cursor
+   at or before [mark], when no earlier turn can end a match after [mark]:
+   - a structural match ends after a turn's last mark, so no earlier turn is
+     marked at or after [mark];
+   - a reply search stops at the last user message up to [mark] that
+     {!ends_reply_search} ([barrier]), so an earlier turn's input matched
+     before it ends there, and none of its inputs is unmarked from [barrier];
+   - a turn with no input matches by its reply alone, so none of those
+     replies is unmarked after [mark].
+   Then the newest turn matches at its last mark, which no message before
+   the tail can follow, and every later turn reads only the tail from
+   [mark + 1], as the whole history's matching does. *)
+let tail_matching_start msgs indexed_turns =
+  let last_mark = Hashtbl.create 64 in
+  Array.iteri
+    (fun pos m -> Option.iter (fun tid -> Hashtbl.replace last_mark tid pos) m.msg_turn_id)
+    msgs;
+  let mark_of (t : canonical_turn) = Hashtbl.find_opt last_mark (Turn_id.to_string t.turn_id) in
+  let newest =
+    List.fold_left
+      (fun newest (i, t) ->
+         match mark_of t with
+         | Some mark -> Some (i, t, mark)
+         | None -> newest)
+      None
+      indexed_turns
+  in
+  match newest with
+  | None -> Error No_stored_turn_in_tail
+  | Some (index, (newest_turn : canonical_turn), mark) ->
+    let newest = newest_turn.turn_id in
+    let earlier = List.filter_map (fun (i, t) -> if i < index then Some t else None) indexed_turns in
+    let marked_after (t : canonical_turn) =
+      match mark_of t with
+      | Some at -> at >= mark
+      | None -> false
+    in
+    let rec barrier pos =
+      if pos < 0 then None else if ends_reply_search msgs.(pos) then Some pos else barrier (pos - 1)
+    in
+    (match List.find_opt marked_after earlier, barrier mark with
+     | Some (t : canonical_turn), _ ->
+       Error (Earlier_turn_marked_after_newest { turn_id = t.turn_id; newest })
+     | None, None -> Error (No_user_message_up_to_newest { newest })
+     | None, Some barrier ->
+       let unmarked_texts role ~from =
+         let texts = Hashtbl.create 16 in
+         Array.iteri
+           (fun pos m ->
+              if pos >= from && m.msg_role = role && Option.is_none m.msg_turn_id
+              then List.iter (fun text -> Hashtbl.replace texts text ()) m.msg_texts)
+           msgs;
+         texts
+       in
+       let inputs = unmarked_texts Agent_core.Types.User ~from:barrier in
+       let replies = unmarked_texts Agent_core.Types.Assistant ~from:(mark + 1) in
+       let may_match_after (t : canonical_turn) =
+         let input = String.trim t.user_input in
+         let reply = String.trim t.assistant_output in
+         if not (String.equal input "")
+         then Hashtbl.mem inputs input
+         else (not (String.equal reply "")) && Hashtbl.mem replies reply
+       in
+       (match List.find_opt may_match_after earlier with
+        | Some (t : canonical_turn) ->
+          Error (Earlier_turn_text_after_newest { turn_id = t.turn_id; newest })
+        | None -> Ok (index, mark + 1)))
+;;
+
+let hydrate_missing_turns_after ~keepers_dir ~keeper_id ~first_message ~tail_messages =
+  if first_message = 0
+  then
+    Result.map
+      (fun messages -> Hydrated messages)
+      (hydrate_missing_turns ~keepers_dir ~keeper_id ~existing_messages:tail_messages)
+  else if not (has_conversation_messages tail_messages)
+  then Ok (Whole_history_required No_conversation_in_tail)
+  else (
+    let* handoff = load_handoff_context ~keepers_dir ~keeper_id in
+    match handoff.turns_after_anchor with
+    | [] -> Ok (Hydrated [])
+    | turns ->
+      let indexed_turns = List.mapi (fun i t -> i, t) turns in
+      let msgs = index_messages tail_messages in
+      (match tail_matching_start msgs indexed_turns with
+       | Error reason -> Ok (Whole_history_required reason)
+       | Ok (newest, cursor) ->
+         let later = List.filter (fun (i, _) -> i > newest) indexed_turns in
+         let last_present = last_present_from msgs ~cursor ~last_present:(Some newest) later in
+         Ok (Hydrated (messages_after last_present indexed_turns))))
 ;;
 
 (* --- Tool_blob_maintenance sweep-root scanner --- *)

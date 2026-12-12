@@ -120,6 +120,15 @@ val read_private_jsonl_window_locked_result :
   , Private_jsonl_rows.error )
   private_file_transaction_outcome
 
+val read_private_jsonl_window_if_prefix_locked_result :
+  string ->
+  prefix:string ->
+  from:int ->
+  max_rows:int ->
+  ( Private_jsonl_window.t option
+  , Private_jsonl_rows.error )
+  private_file_transaction_outcome
+
 module Private_jsonl_tail :
   sig
     type t =

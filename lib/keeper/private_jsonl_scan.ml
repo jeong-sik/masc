@@ -10,16 +10,20 @@ let error_to_string = function
   | Moved -> "the file was cut, replaced or removed while it was being read"
 ;;
 
-let window path ~from ~rows_per_read =
+let window ~prefix path ~from ~rows_per_read =
   match
-    Fs_compat.read_private_jsonl_window_locked_result path ~from ~max_rows:rows_per_read
-      ~previous_row_wanted:No_previous_row
+    Fs_compat.read_private_jsonl_window_if_prefix_locked_result path
+      ~prefix:(Option.value ~default:"" prefix) ~from ~max_rows:rows_per_read
   with
   | Fs_compat.Private_file_failed error
   | Fs_compat.Private_file_failed_with_cleanup_failure { error; _ } ->
     Error (Read_failed { path; detail = Fs_compat.Private_jsonl_rows.error_to_string error })
   | Fs_compat.Private_file_succeeded window
-  | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = window; _ } -> Ok window
+  | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = window; _ } ->
+    (match window with
+     | None -> Error Moved
+     | Some Window_missing when Option.is_some prefix -> Error Moved
+     | Some ((Window_present _ | Window_missing) as window) -> Ok window)
 ;;
 
 type ('acc, 'stop) step =
@@ -116,7 +120,7 @@ let rows_of_window ~from rows =
   collect [] 0
 ;;
 
-let fold_from_decoded path ~from ~rows_per_read ~decode ~init ~f =
+let fold_from_decoded ?prefix ?(require_row = false) path ~from ~rows_per_read ~decode ~init ~f =
   let rec through state ~from ~rows ~window_end =
     if String.equal rows ""
     then Ok (Reached_end (fst state))
@@ -124,7 +128,7 @@ let fold_from_decoded path ~from ~rows_per_read ~decode ~init ~f =
       match fold_window_decoded ~decode ~f state (rows_of_window ~from rows) with
       | Stop stopped -> Ok (Stopped stopped)
       | Continue state ->
-        (match window path ~from:window_end ~rows_per_read with
+        (match window ~prefix path ~from:window_end ~rows_per_read with
          | Error error -> Error (Scan_failed error)
          (* The row the last window ended at is gone. *)
          | Ok (Fs_compat.Private_jsonl_window.Window_missing | Window_present { from_starts_row = false; _ })
@@ -132,10 +136,13 @@ let fold_from_decoded path ~from ~rows_per_read ~decode ~init ~f =
          | Ok (Window_present { from_starts_row = true; rows; window_end = next_end; _ }) ->
            through state ~from:window_end ~rows ~window_end:next_end))
   in
-  match window path ~from ~rows_per_read with
+  match window ~prefix path ~from ~rows_per_read with
   | Error error -> Error (Scan_failed error)
   | Ok Fs_compat.Private_jsonl_window.Window_missing ->
-    if Int.equal from 0 then Ok (Reached_end init) else Error (Not_a_row_start { from; length = 0 })
+    if Int.equal from 0 && not require_row then Ok (Reached_end init)
+    else Error (Not_a_row_start { from; length = 0 })
+  | Ok (Window_present { rows = ""; end_offset; _ }) when require_row ->
+    Error (Not_a_row_start { from; length = end_offset })
   | Ok (Window_present { from_starts_row = false; end_offset; _ }) ->
     Error (Not_a_row_start { from; length = end_offset })
   | Ok (Window_present { from_starts_row = true; rows; window_end; _ }) ->

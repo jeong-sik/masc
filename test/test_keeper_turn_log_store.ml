@@ -329,6 +329,77 @@ let test_reads_only_as_far_as_it_must () =
    in place and larger ones in the CPU pool. *)
 module Scan = Masc.Private_jsonl_scan
 
+let reader path =
+  match Store.read_for_scan path with
+  | Ok (Some r) -> r
+  | Ok None -> fail "the file was empty"
+  | Error e -> fail (read_error_text e)
+;;
+
+let test_scan_pinned_to_first_row () =
+  let path = new_path () in
+  let first_end = appended path ~at_end:0 (started, []) in
+  let at_end = appended path ~at_end:first_end (reset 4 0, []) in
+  let source = reader path in
+  let replace () =
+    let other = Log.Log_started { id = Log.Log_id.fresh (); at = 100.0; mark = mark 4 } in
+    Sys.remove path;
+    let length = appended path ~at_end:0 (other, [ reset 4 0 ]) in
+    check int "replacement length" at_end length
+  in
+  replace ();
+  List.iter
+    (fun from ->
+       match Store.scan_from source ~from ~require_row:false ~init:()
+               ~f:(fun () _ -> fail "the replacement reached the callback") with
+       | Error (Scan.Scan_failed Moved) -> ()
+       | _ -> failf "replacement accepted at %d" from)
+    [ 0; first_end; first_end + 1; at_end; at_end + 1 ];
+  let source = reader path in
+  write_raw path "fragment";
+  (match Store.scan_from source ~from:at_end ~require_row:true ~init:()
+           ~f:(fun () _ -> fail "a fragment was delivered") with
+   | Error (Not_a_row_start { from; length }) ->
+     check (pair int int) "position and length in one locked window"
+       (at_end, at_end + String.length "fragment") (from, length)
+   | _ -> fail "an incomplete row cannot resume a unit");
+  Sys.remove path;
+  match Store.scan_from source ~from:0 ~require_row:false ~init:()
+          ~f:(fun () _ -> fail "a missing file was read") with
+  | Error (Scan_failed Moved) -> ()
+  | _ -> fail "a missing pinned file is a move, even at zero"
+;;
+
+let test_scan_across_windows () =
+  let path = new_path () in
+  let tail = List.init Store.scan_window_rows (fun _ -> reset 4 0) in
+  let at_end = appended path ~at_end:0 (started, tail) in
+  let source = reader path in
+  let seen = ref 0 in
+  let replace () =
+    let other = Log.Log_started { id = Log.Log_id.fresh (); at = 100.0; mark = mark 4 } in
+    Sys.remove path;
+    check int "same length" at_end (appended path ~at_end:0 (other, tail))
+  in
+  let result =
+    Store.scan_from source ~from:0 ~require_row:true ~init:()
+      ~f:(fun () _ ->
+        incr seen;
+        if Int.equal !seen 1 then replace ();
+        Scan.Continue ())
+  in
+  (match result with
+   | Error (Scan_failed Moved) -> ()
+   | _ -> fail "the next window read another file");
+  check int "only rows of the pinned file" Store.scan_window_rows !seen;
+  let source = reader path in
+  ignore (appended path ~at_end (reset 4 0, []) : int);
+  match Store.scan_from source ~from:at_end ~require_row:true ~init:0
+          ~f:(fun n _ -> Scan.Continue (n + 1)) with
+  | Ok (Reached_end n) -> check int "appending remains possible" 1 n
+  | _ -> fail "an append did not replace the file"
+;;
+
 let rows_file lines =
   let path = Filename.concat (Filename.temp_dir "private-jsonl-scan" "") "rows.jsonl" in
   write_raw path (String.concat "" (List.map (fun line -> line ^ "\n") lines));
@@ -478,7 +549,9 @@ let () =
         ; test_case "the line that starts the log" `Quick test_start
         ] )
     ; ( "decoding"
-      , [ test_case "decoded rows keep their offsets" `Quick test_decoded_rows_keep_their_offsets
+      , [ test_case "check the first row even at EOF" `Quick test_scan_pinned_to_first_row
+        ; test_case "never continue into another file" `Quick test_scan_across_windows
+        ; test_case "decoded rows keep their offsets" `Quick test_decoded_rows_keep_their_offsets
         ; test_case "a stop decodes one chunk" `Quick test_a_stop_decodes_one_chunk
         ; test_case "larger chunks decode in the pool" `Quick test_large_chunks_decode_in_the_pool
         ; test_case "oversize rows and windows in the pool" `Quick

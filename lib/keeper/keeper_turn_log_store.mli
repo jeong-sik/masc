@@ -143,6 +143,28 @@ val fold_from
   -> f:('acc -> scanned -> ('acc, 'stop) Private_jsonl_scan.step)
   -> (('acc, 'stop) Private_jsonl_scan.folded, Private_jsonl_scan.from_error) result
 
+(** A validated log start, its original bytes including the newline,
+    and the file length observed under the same lock. *)
+type reader = private
+  { path : string
+  ; start : start
+  ; prefix : string
+  ; length : int
+  }
+
+val read_for_scan : string -> (reader option, read_error) result
+
+(** Check [reader]'s first line under each window's lock before decoding.
+    Appends are allowed. The loss of a required first row reports a lost
+    position and the length from the same window. *)
+val scan_from
+  :  reader
+  -> from:int
+  -> require_row:bool
+  -> init:'acc
+  -> f:('acc -> scanned -> ('acc, 'stop) Private_jsonl_scan.step)
+  -> (('acc, 'stop) Private_jsonl_scan.folded, Private_jsonl_scan.from_error) result
+
 (** Only {!End_moved} is worth reading the tail again for at once. After the
     other two the caller writes no line for this event; whoever writes next
     reads the tail afresh. *)

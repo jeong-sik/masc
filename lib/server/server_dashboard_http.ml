@@ -883,14 +883,13 @@ let warm_dashboard_surfaces (state : Mcp_server.server_state) =
   let warm_keeper_memory_health () =
     try
       let t_start = Time_compat.now () in
-      let cache_key = Server_dashboard_http_keeper_memory_health.fleet_cache_key ~base_path in
+      let cache_key, read = Server_dashboard_http_keeper_memory_health.fleet_request ~base_path in
       (* fire-and-forget: pre-warm keeper-memory-health cache *)
       ignore
         (Dashboard_cache.get_or_compute_payload
            ~preparation:Dashboard_cache.Http_encodings
            cache_key
-           ~ttl:Server_dashboard_http_core_cache.standard_cache_ttl_s (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-             Server_dashboard_http_keeper_memory_health.keeper_memory_health_http_json ~base_path)));
+           ~ttl:Server_dashboard_http_core_cache.standard_cache_ttl_s (Pool_work.cpu ~name:__FUNCTION__ read));
       Log.Dashboard.info "keeper-memory-health surface pre-warmed (%.1fms)" ((Time_compat.now () -. t_start) *. 1000.0)
     with
     | Eio.Cancel.Cancelled _ as e -> raise e

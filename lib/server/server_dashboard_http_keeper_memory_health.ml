@@ -285,7 +285,7 @@ let health_cache_mutex = Mutex.create ()
 (* Every root a writer may name, resolved, to the root the row is cached
    under. Both are resolved when a read registers them, so emptying a row
    from a write signal needs no filesystem lookup. *)
-let row_roots : (string, string) Hashtbl.t = Hashtbl.create 4
+let row_roots : (string, string list) Hashtbl.t = Hashtbl.create 4
 let health_reader = ref keeper_health
 
 let health_directory_identity path =
@@ -336,17 +336,17 @@ let invalidate_after_write ~keepers_dir ~keeper_id =
   (* An invalidation is a report about a row some read put there. Creating
      the row here instead would leave an entry nobody has read, kept alive
      only by its own invalidation. *)
-  let entry =
+  let entries =
     Stdlib.Mutex.protect health_cache_mutex (fun () ->
-      Option.bind (Hashtbl.find_opt row_roots keepers_dir) (fun row_root ->
-        Hashtbl.find_opt health_cache (row_root, keeper_id)))
+      Hashtbl.find_opt row_roots keepers_dir |> Option.value ~default:[]
+      |> List.filter_map (fun root -> Hashtbl.find_opt health_cache (root, keeper_id)))
   in
-  match entry with
-  | None -> ()
-  | Some entry ->
-    Stdlib.Mutex.protect entry.mutex (fun () ->
-      entry.generation <- entry.generation + 1;
-      entry.value <- None)
+  List.iter
+    (fun entry ->
+      Stdlib.Mutex.protect entry.mutex (fun () ->
+        entry.generation <- entry.generation + 1;
+        entry.value <- None))
+    entries
 ;;
 
 (* A store hook names the directory as its writer spelled it, so the hook
@@ -555,7 +555,55 @@ let keeper_health_entry_to_json ~now ~writer (h : keeper_health) =
 
 let schema = "keeper.memory_os.current_health.v19"
 
-let fleet_cache_key ~base_path = "keeper_memory_health:" ^ base_path
+let fleet_key ~base_path ~keepers_dir instance_id =
+  Printf.sprintf "keeper_memory_health:%d:%s:%s:%s" (String.length base_path) base_path
+    (Option.value ~default:"offline" instance_id) keepers_dir
+;;
+
+let key_of_binding ~base_path (binding : Keeper_memory_writers.binding) =
+  fleet_key ~base_path ~keepers_dir:binding.keepers_dir binding.instance_id
+;;
+
+let fleet_cache_key ~base_path =
+  key_of_binding ~base_path (Keeper_memory_writers.binding ~base_path)
+;;
+
+(* The notifier captures the base and fallback before any store lock.
+   A writer can start or be replaced after the subscription is installed.
+   Evict the offline answer too, since the same file can outlive its table. *)
+let watch_fleet ~base_path ~config_keepers_dir ~runtime_keepers_dir =
+  let installed = Keeper_memory_writers.watch_installed ~base_path in
+  fun ~keepers_dir ~keeper_id ->
+    (* Drop the shared row before sampling the table. A same-path restart
+       can have copied that row into its own fleet entry up to this point.
+       Starts after the invalidation can only fill from a fresh row. *)
+    invalidate_after_write ~keepers_dir ~keeper_id;
+    let owner = installed () in
+    (* A standalone read may have followed a changed alias after installation.
+       The runtime root already indexes each physical row root it has served. *)
+    let roots =
+      Stdlib.Mutex.protect health_cache_mutex (fun () ->
+        Hashtbl.find_opt row_roots runtime_keepers_dir |> Option.value ~default:[])
+    in
+    let runtime = String.equal keepers_dir runtime_keepers_dir in
+    let served = String.equal keepers_dir config_keepers_dir || List.mem keepers_dir roots in
+    let active = runtime || match owner with
+      | Some current -> String.equal keepers_dir current.keepers_dir
+      | None -> served
+    in
+    if active || served then (
+      let offline directory =
+        Dashboard_cache.invalidate (fleet_key ~base_path ~keepers_dir:directory None)
+      in
+      if runtime then (
+        if not (List.mem config_keepers_dir roots) then offline config_keepers_dir;
+        List.iter offline roots)
+      else offline keepers_dir;
+      match owner with
+      | Some current when active -> Dashboard_cache.invalidate (key_of_binding ~base_path current)
+      | Some _ | None -> ());
+    active
+;;
 
 (* What a row contributes to the fleet totals. *)
 let totals_row (h : keeper_health) : Keeper_memory_health_totals.Row.t =
@@ -586,15 +634,18 @@ let totals_row (h : keeper_health) : Keeper_memory_health_totals.Row.t =
 let register_row_roots ~config ~keepers_dir =
   let row_root = health_directory_identity keepers_dir in
   let runtime_root = health_directory_identity (Workspace.keepers_runtime_dir config) in
-  Stdlib.Mutex.protect health_cache_mutex (fun () ->
-    Hashtbl.replace row_roots row_root row_root;
-    Hashtbl.replace row_roots runtime_root row_root)
+  (* An old request can finish registering after a newer one. A runtime
+     notice must reach both rows regardless of registration order. *)
+  let add root =
+    let roots = Option.value ~default:[] (Hashtbl.find_opt row_roots root) in
+    if not (List.mem row_root roots) then Hashtbl.replace row_roots root (row_root :: roots)
+  in
+  Stdlib.Mutex.protect health_cache_mutex (fun () -> add row_root; add runtime_root)
 ;;
 
-let keeper_memory_health_http_json ~base_path =
+let read_fleet ~base_path (binding : Keeper_memory_writers.binding) () =
   let generated_at = Time_compat.now () in
   let config = Workspace.default_config base_path in
-  let binding = Keeper_memory_writers.binding ~base_path in
   let keepers_dir = binding.keepers_dir in
   register_row_roots ~config ~keepers_dir;
   let entries =
@@ -615,6 +666,16 @@ let keeper_memory_health_http_json ~base_path =
     ; "totals", Keeper_memory_health_totals.totals_to_json totals
     ; "alert_summary", Keeper_memory_health_totals.alert_summary_to_json totals
     ]
+;;
+
+let fleet_request ~base_path =
+  let binding = Keeper_memory_writers.binding ~base_path in
+  key_of_binding ~base_path binding, read_fleet ~base_path binding
+;;
+
+let keeper_memory_health_http_json ~base_path =
+  let _, read = fleet_request ~base_path in
+  read ()
 ;;
 
 (* One Keeper's row, the way the fleet answer carries it under [keepers]. A

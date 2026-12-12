@@ -734,11 +734,9 @@ let add_routes ~sw ~clock router =
             one Keeper's row moved reads that row instead of the fleet. *)
          match Option.map String.trim (Server_utils.query_param req "keeper") with
          | None ->
-           respond_cached_read ~request:req ~reqd
-             ~cache_key:(Server_dashboard_http_keeper_memory_health.fleet_cache_key ~base_path)
-             ~ttl:standard_cache_ttl_s (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-               Server_dashboard_http_keeper_memory_health.keeper_memory_health_http_json
-                 ~base_path))
+           let cache_key, read = Server_dashboard_http_keeper_memory_health.fleet_request ~base_path in
+           respond_cached_read ~request:req ~reqd ~cache_key
+             ~ttl:standard_cache_ttl_s (Pool_work.cpu ~name:__FUNCTION__ read)
          | Some "" ->
            respond_json_value_with_cors ~status:`Bad_request req reqd
              (`Assoc [ "error", `String "keeper is empty" ])

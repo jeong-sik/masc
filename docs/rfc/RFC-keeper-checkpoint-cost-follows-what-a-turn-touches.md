@@ -337,7 +337,8 @@ Keeper_turn_history.t =
 | 턴 저장·finalize `keeper_turn_checkpoint.ml:79-128` | 단계마다 | 위 저장 함수 | — |
 | `saved_tool_boundary_is_current` `keeper_turn_checkpoint.ml:45-61` | 도구 결과 저장 뒤 모델 재시도 | 저장이 돌려준 content digest 를 들고 잠금 아래 디스크 head digest 와 견준다. 메시지를 읽지 않는다 | — |
 | 입력 checkpoint producer `keeper_input_checkpoint_producer.ml:37-101` | 입력 참조가 있는 trace 의 매 턴 | retained head 만 읽고 chain 으로 앞부분을 견준다. retain 은 `plan_after_base` | base 가 head 에 없으면 `Base_moved` |
-| manifest·wire capture 개수 `keeper_agent_run.ml:1274-1307` | 매 턴 | `base_messages + 꼬리 길이` | — |
+| manifest 개수 `keeper_agent_run.ml:1274-1307` | 매 턴 | `base_messages + 꼬리 길이` | — |
+| wire capture 개수 `keeper_wire_capture.ml:251` | 요청마다 | 바꾸지 않는다. 요청이 받은 목록을 세고, 옆 digest 도 같은 목록을 해시한다. 저장된 이력이 아니라 그 요청을 적는다 | — |
 | Session `message_count`, memory 상태 | 매 턴 | working context 의 `first_message + 길이` | — |
 | post-turn 개수 | 매 턴 | 바이트 수처럼 디스크 head 에서 센다(`canonical_message_count`). 꼬리 저장의 결과 checkpoint 는 꼬리뿐이다 | — |
 | 모델 교체 이미지 판단, media, identity tool 이어 들기 | 매 턴 | 꼬리만 훑는다. 꼬리는 보내는 범위를 포함한다 | — |

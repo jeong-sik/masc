@@ -835,9 +835,10 @@ let run_turn
   let ctx = match direct_resume_checkpoint with
     | None -> ctx
     | Some checkpoint ->
+      let history = Keeper_turn_history.Full checkpoint in
       { ctx with Keeper_run_context.ctx_work =
-          Keeper_context_runtime.context_of_agent_core_checkpoint checkpoint
-      ; history = Keeper_turn_history.Full checkpoint
+          Keeper_context_runtime.context_of_turn_history history
+      ; history
       ; resume_agent_core_checkpoint = Some checkpoint
       ; saved_history = Keeper_run_context.Saved_history_loaded
       ; start_turn_count = checkpoint.turn_count }
@@ -1247,8 +1248,9 @@ let run_turn
     let ctx_work, history, history_messages, resume_agent_core_checkpoint, user_message, user_blocks =
       match admitted_checkpoint with
       | Some checkpoint ->
-        ( Keeper_context_runtime.context_of_agent_core_checkpoint checkpoint
-        , Keeper_turn_history.Full checkpoint
+        let history = Keeper_turn_history.Full checkpoint in
+        ( Keeper_context_runtime.context_of_turn_history history
+        , history
         , checkpoint.Agent_core.Checkpoint.messages
         , Some checkpoint
         (* Native continuation reads the persisted input without appending

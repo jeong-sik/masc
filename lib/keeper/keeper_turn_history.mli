@@ -9,8 +9,8 @@
 type t =
   | Full of Agent_core.Checkpoint.t
       (** The whole history: a for-save load, a rewritten checkpoint such as
-          an admitted approval or a direct continuation, or the empty history
-          of a trace with none saved. *)
+          an admitted approval or a direct continuation, or the fresh history
+          of a trace with none saved or with a superseded version. *)
   | Tail of Keeper_checkpoint_store.tail
       (** {!Keeper_checkpoint_store.load_agent_core_tail_for_save}'s read. *)
 

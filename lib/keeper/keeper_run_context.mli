@@ -30,9 +30,10 @@ type run_context =
   ; ctx_work : working_context
   ; history : Keeper_turn_history.t
         (** How the turn's checkpoints are saved: whole, or as a tail after
-            its base. Its checkpoint is [ctx_work]'s, and its
-            {!Keeper_turn_history.first_message} is [ctx_work]'s
-            [first_message]. *)
+            its base. Its {!Keeper_turn_history.first_message} is
+            [ctx_work]'s [first_message]. Only that shape is read: the
+            checkpoint writer puts each checkpoint it saves in place of the
+            one held here. *)
   ; resume_agent_core_checkpoint : Agent_core.Checkpoint.t option
   ; start_turn_count : int
   ; receipt_started_at : string

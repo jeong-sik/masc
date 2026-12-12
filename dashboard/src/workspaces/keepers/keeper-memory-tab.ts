@@ -13,6 +13,7 @@ import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
 import { signal } from '@preact/signals-react'
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { pendingRecovery, recoveryMessage, recoveryRead, requireRecovery } from './keeper-retraction-recovery'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
@@ -174,7 +175,8 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   const journalRead = useKeeperRead(useCallback(
     (signal: AbortSignal) => fetchKeeperMemoryJournalGraph(keeperName, 150, signal), [keeperName],
   ))
-  const { data: facts } = factsRead
+  const recovery = pendingRecovery(keeperName, 'ordinary')
+  const facts = recovery ? null : factsRead.data
   const { data: internals } = internalsRead
   const { data: journal } = journalRead
   const [search, setSearch] = useState('')
@@ -328,20 +330,30 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     void refreshFacts()
   }, [closeOrdinary, refreshFacts])
 
+  const sourceBound = factsRead.data?.source_bound
   const filteredSourceBound = useMemo<readonly SourceBoundMemoryFact[]>(() => {
-    if (!facts || facts.source_bound.state !== 'present') return []
+    if (sourceBound?.state !== 'present') return []
     const q = search.trim().toLowerCase()
-    if (!q) return facts.source_bound.facts
-    return facts.source_bound.facts.filter(
+    if (!q) return sourceBound.facts
+    return sourceBound.facts.filter(
       (f) => f.claim.toLowerCase().includes(q) || f.path.toLowerCase().includes(q),
     )
-  }, [facts, search])
+  }, [sourceBound, search])
+
+  useEffect(() => {
+    if (recovery) {
+      setRetractId('')
+      setRetractReason('')
+      setRetractFeedback(null)
+    }
+  }, [recovery])
 
   const selectFactForRetract = useCallback((memoryId: string) => {
+    if (pendingRecovery(keeperName, 'ordinary')) return
     setRetractId(memoryId)
     setRetractReason((prev) => prev || 'operator_cleanup')
     setToolsOpen(true)
-  }, [])
+  }, [keeperName])
 
   const ordinaryColumns = useMemo<readonly DataTableColumn<RichOrdinaryMemoryFact>[]>(() => [
     {
@@ -461,10 +473,17 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     void loadAll()
   }
 
+  const verifyRecovery = async () => {
+    if (!recovery) return
+    const result = await refreshFacts()
+    if (result?.kind !== 'received' || result.data?.ordinary.state !== 'present') return
+    if (recoveryRead(keeperName, 'ordinary', recovery, result.data.ordinary.revision)) void refreshJournal()
+  }
+
   const handleRetract = async () => {
     const cur = authSession.peek()
     if (!canAccessKeeperPrivateContent(props.ownership, cur)) return
-    if (retractRequest.current) return
+    if (retractRequest.current || pendingRecovery(keeperName, 'ordinary')) return
     const id = retractId.trim()
     const reason = retractReason.trim()
     if (!id || !reason) {
@@ -479,6 +498,10 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     if (controller.signal.aborted || !isEpochCurrent(epoch)) return
     retractRequest.current = null
     if (!res.ok) {
+      if (res.error.recovery) {
+        requireRecovery(keeperName, res.error.recovery)
+        return
+      }
       setRetractFeedback({ kind: 'error', text: res.error.message })
       return
     }
@@ -741,6 +764,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       <section className="kp-card" aria-label="Ordinary Memory Facts">
         <div className="kp-card-head">
           <h3>Ordinary Facts</h3>
+          ${recovery && html`<div role="status">${recoveryMessage(recovery)}</div>`}
           ${factsRead.received && eligiblePostcards.length > 0 && html`
             <button type="button" className="btn-ghost btn-compact" onClick=${() => {
               const choices = eligiblePostcards.length > 1
@@ -782,7 +806,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                 `)}
       </section>
 
-      ${factsRead.received && ordinaryId && !ordinaryCard && facts?.ordinary.state !== 'read_error' && html`
+      ${!recovery && factsRead.received && ordinaryId && !ordinaryCard && facts?.ordinary.state !== 'read_error' && html`
         <p role="status">이 엽서에 연결된 기억을 현재 목록에서 찾을 수 없습니다.</p>
       `}
 
@@ -790,16 +814,16 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       <section className="kp-card" aria-label="Source-Bound Memory Facts">
         <div className="kp-card-head">
           <h3>Source-Bound Facts</h3>
-          ${factsRead.received && facts?.source_bound.state === 'present' && html`
+          ${factsRead.received && sourceBound?.state === 'present' && html`
             <span className="kp-pill" data-tone="info">
-              rev ${facts.source_bound.revision} · ${facts.source_bound.facts.length} facts
+              rev ${sourceBound.revision} · ${sourceBound.facts.length} facts
             </span>
           `}
         </div>
-        ${facts && (facts.source_bound.state === 'absent'
+        ${sourceBound && (sourceBound.state === 'absent'
             ? html`<div className="kp-empty" data-branch="absent">Source-bound 스냅샷 없음 (present: false)</div>`
-            : facts.source_bound.state === 'read_error'
-              ? html`<div className="ap-error" data-branch="read_error" role="alert">Source-bound 읽기 오류: ${facts.source_bound.read_error}</div>`
+            : sourceBound.state === 'read_error'
+              ? html`<div className="ap-error" data-branch="read_error" role="alert">Source-bound 읽기 오류: ${sourceBound.read_error}</div>`
               : html`
                   <${DataTable}
                     data=${filteredSourceBound}
@@ -811,9 +835,9 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                     emptyLabel="Source-bound fact 없음"
                     caption="Keeper Source-Bound Memory Facts"
                   />
-                  ${facts.source_bound.invalidations.length > 0 && html`
+                  ${sourceBound.invalidations.length > 0 && html`
                     <div className="ap-error sev-warn">
-                      Source Invalidations: ${facts.source_bound.invalidations.map((i) => `${i.source_path} (${i.reason})`).join(', ')}
+                      Source Invalidations: ${sourceBound.invalidations.map((i) => `${i.source_path} (${i.reason})`).join(', ')}
                     </div>
                   `}
                 `)}
@@ -889,6 +913,12 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
               <div className="kp-card-head">
                 <h3>Fact Retraction Cleanup</h3>
               </div>
+              ${recovery && html`
+                <div role="alert">${recoveryMessage(recovery)}</div>
+                <button type="button" className="btn-ghost" disabled=${factsRead.loading} onClick=${() => void verifyRecovery()}>
+                  저널 확인 후 일반 기억 다시 읽기
+                </button>
+              `}
               <${TargetLockedAction}
                 target=${{
                   workspaceId: activeWorkspaceId.value,
@@ -902,6 +932,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                   className="kp-input"
                   placeholder="memory_id"
                   aria-label="철회할 memory_id"
+                  disabled=${!!recovery}
                   value=${retractId}
                   onInput=${(e: SyntheticEvent) => setRetractId((e.currentTarget as HTMLInputElement).value)}
                 />
@@ -910,13 +941,14 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                   className="kp-input"
                   placeholder="철회 사유 (필수)"
                   aria-label="철회 사유"
+                  disabled=${!!recovery}
                   value=${retractReason}
                   onInput=${(e: SyntheticEvent) => setRetractReason((e.currentTarget as HTMLInputElement).value)}
                 />
                 <button
                   type="button"
                   className="kp-btn-danger"
-                  disabled=${retractFeedback?.kind === 'pending'}
+                  disabled=${!!recovery || retractFeedback?.kind === 'pending'}
                   onClick=${() => void handleRetract()}
                 >
                   ${retractFeedback?.kind === 'pending'

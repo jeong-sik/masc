@@ -4256,6 +4256,54 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(view.container.textContent).not.toContain('recovered append error')
   })
 
+  it('holds an ordinary retraction until a verified read reaches the journal revision', async () => {
+    const keeper = 'journal-replay'
+    const json = (data: unknown, status = 200) =>
+      new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+    let revision = 4
+    let writes = 0
+    let reads = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/memory-journal')) return json({ keeper, returned: 0, entries: [] })
+      if (url.endsWith('/memory-facts')) {
+        reads += 1
+        return json({
+          keeper, ordinary: { present: true, revision, facts: revision < 5 ? [{ memory_id: 'fact-A', claim: 'Before recovery' }] : [] },
+          source_bound: { present: false },
+        })
+      }
+      if (url.endsWith('/memory/retractions')) {
+        writes += 1
+        const body = JSON.parse(String(init?.body))
+        return json({
+          ok: false, code: 'memory_unwritable', keeper, plan_id: body.plan_id, stopped_at_memory_id: 'fact-A',
+          retractions: [], unwritable: 'snapshot_pending', revision: 5, commit_seq: 9,
+          effect_disposition: 'proven_post_effect', what_committed: 'diagnostic only',
+        }, 503)
+      }
+      return json({ keeper, compaction: absentCompaction, canonical_turns: { present: false },
+        memory_digest: { present: false }, librarian_molt: {} })
+    }))
+    const view = render(html`<${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
+    fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
+    fireEvent.click(await view.findByRole('button', { name: 'Retract 선택' }))
+    const submit = () => view.getByRole('button', { name: 'Fact 철회' }) as HTMLButtonElement
+    fireEvent.click(submit())
+    const verify = await view.findByRole('button', { name: /저널 확인 후 일반 기억 다시 읽기/ }) as HTMLButtonElement
+    expect(submit().disabled).toBe(true)
+    expect(view.queryByText('Before recovery')).toBeNull()
+    fireEvent.click(verify)
+    await waitFor(() => expect(reads).toBe(2))
+    await waitFor(() => expect(verify.disabled).toBe(false))
+    expect(submit().disabled).toBe(true)
+    revision = 5
+    fireEvent.click(verify)
+    await waitFor(() => expect(submit().disabled).toBe(false))
+    expect((view.getByLabelText('철회할 memory_id') as HTMLInputElement).value).toBe('')
+    expect(writes).toBe(1)
+  })
+
   it('keeps Keeper facts visible when Journal fails and reports an already absent fact as such', async () => {
     const keeper = 'code-reviewer-sister'
     const json = (data: unknown, status = 200) =>

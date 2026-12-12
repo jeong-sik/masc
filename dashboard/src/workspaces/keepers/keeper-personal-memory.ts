@@ -12,6 +12,7 @@
 import { signal, type Signal } from '@preact/signals-react'
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { pendingRecovery, recoveryMessage, recoveryRead, requireRecovery } from './keeper-retraction-recovery'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -100,13 +101,19 @@ export function KeeperPersonalMemory({ keeperName, ownership, initialPostcardId,
   const retract = async (id: string, reason: string) => {
     const cur = authSession.peek()
     if (!canAccessKeeperPrivateContent(ownership, cur)) return
-    if (retractions.peek().has(keeperName)) return
+    if (retractions.peek().has(keeperName) || pendingRecovery(keeperName, 'personal')) return
 
     const identity = { id, keeperName, epoch: currentSessionEpoch() }
     publishRetraction({ kind: 'pending', identity })
     const res = await postKeeperMemoryRetractions(keeperName, [{ memory_id: id, reason }])
     if (!isEpochCurrent(identity.epoch) || retractions.peek().get(keeperName)?.identity !== identity) return
 
+    if (!res.ok && res.error.recovery) {
+      requireRecovery(keeperName, res.error.recovery)
+      releaseRetraction(identity)
+      if (!opened.current) pushShellToast(res.error.message, 'info')
+      return
+    }
     if (!res.ok && isPreWriteRefusal(res.error)) {
       if (opened.current) {
         publishRetraction({ kind: 'refused', identity, message: res.error.message })
@@ -256,11 +263,25 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
     }
   }, [retraction, reconcile, refresh, onRetracted])
 
-  const { data } = read
+  const recovery = pendingRecovery(keeperName, 'personal')
+  useEffect(() => {
+    if (recovery) {
+      setTarget(null)
+      setReason('')
+      setFeedback(null)
+    }
+  }, [recovery])
+  const verifyRecovery = async () => {
+    if (!recovery) return
+    const result = await refresh()
+    if (!mounted.current || result?.kind !== 'received' || !result.data?.present) return
+    if (recoveryRead(keeperName, 'personal', recovery, result.data.revision)) onRetracted()
+  }
+  const data = recovery ? null : read.data
   const facts = data?.present ? data.facts : []
   const revision = data?.present ? data.revision : null
   const writing = retraction?.kind === 'pending'
-  const locked = retraction !== null
+  const locked = retraction !== null || recovery !== undefined
   const canSelect = read.received && !locked
   const postcard = canSelect ? facts.find(fact => fact.memory_id === postcardId) : null
   const onPostcardAccessLost = useCallback(() => {
@@ -353,8 +374,14 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
         ${read.received && data?.present && html`
           <span className="kp-pill" data-tone="info">rev ${data.revision} · ${data.facts.length} facts</span>
         `}
-        <${RefreshButton} onRefresh=${refreshList} />
+        ${!recovery && html`<${RefreshButton} onRefresh=${refreshList} />`}
       </div>
+      ${recovery && html`
+        <div role="alert">${recoveryMessage(recovery)}</div>
+        <button type="button" className="btn-ghost" disabled=${read.loading} onClick=${() => void verifyRecovery()}>
+          저널 확인 후 개인 기억 다시 읽기
+        </button>
+      `}
       ${retraction?.kind === 'unconfirmed'
         ? (read.error === null
           ? html`<p role="status">개인 기억 철회 결과를 다시 조회하는 중…</p>`
@@ -385,7 +412,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
             />
           `
         : html`<div className="kp-empty">Memory 스냅샷 없음 (present: false)</div>`)}
-      ${read.received && postcardId && !facts.some(fact => fact.memory_id === postcardId) && html`
+      ${!recovery && read.received && postcardId && !facts.some(fact => fact.memory_id === postcardId) && html`
         <p role="status">이 엽서에 연결된 기억을 현재 목록에서 찾을 수 없습니다.</p>
       `}
       ${postcard && html`<${KeeperMemoryPostcards}
@@ -395,7 +422,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
         onClose=${() => { postcardSelection.value = null }}
         onAccessLost=${onPostcardAccessLost}
       />`}
-      ${target && html`
+      ${!recovery && target && html`
         <section className="kp-card" aria-label="개인 기억 철회 확인">
           <div className="kp-card-head"><h3>이 개인 기억을 철회합니다</h3></div>
           <p className="kp-wrap-text">${target.fact.claim}</p>

@@ -153,6 +153,71 @@ describe('personal memory section', () => {
     expect(shellToasts.value.some((t) => t.message === '개인 기억을 철회했습니다.')).toBe(true)
   })
 
+  it.each(['snapshot_pending', 'append_unconfirmed'] as const)(
+    'keeps recovery evidence after closing the list for %s',
+    async (code) => {
+      const json = (data: unknown, status = 200) =>
+        new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+      let writes = 0
+      let reads = 0
+      let revision = 4
+      const onRetracted = vi.fn()
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/memory/personal')) {
+          reads += 1
+          return json({ ...inventory(revision < 5 ? [row] : []), revision })
+        }
+        if (url.endsWith('/memory/retractions')) {
+          writes += 1
+          const body = JSON.parse(String(init?.body))
+          return json({
+            ok: false, code: 'memory_unwritable', unwritable: code, keeper: KEEPER,
+            plan_id: body.plan_id, stopped_at_memory_id: MEMORY_ID, retractions: [],
+            what_committed: 'diagnostic only',
+            ...(code === 'snapshot_pending'
+              ? { effect_disposition: 'proven_post_effect', commit_seq: 9, revision: 5 }
+              : { effect_disposition: 'effect_outcome_unknown' }),
+          }, 503)
+        }
+        throw new Error(`unexpected request: ${url}`)
+      }))
+      const view = render(html`<${KeeperPersonalMemory} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} onRetracted=${onRetracted} />`)
+      const disclosure = view.getByTestId('personal-memory-disclosure') as HTMLDetailsElement
+      const toggle = (open: boolean) => {
+        disclosure.open = open
+        fireEvent(disclosure, new Event('toggle'))
+      }
+      toggle(true)
+      await view.findByText(row.claim)
+      fireEvent.click(view.getByRole('button', { name: '철회' }))
+      fireEvent.input(view.getByLabelText('개인 기억 철회 사유'), { target: { value: 'asked to forget' } })
+      fireEvent.click(view.getByRole('button', { name: '철회 확정' }))
+      const verify = () => view.findByRole('button', { name: /저널 확인 후 개인 기억 다시 읽기/ })
+      await verify()
+      expect(reads).toBe(1)
+      expect(view.queryByText(row.claim)).toBeNull()
+      expect(view.queryByRole('button', { name: '철회 확정' })).toBeNull()
+      toggle(false)
+      await waitFor(() => expect(view.queryByRole('alert')).toBeNull())
+      toggle(true)
+      await waitFor(() => expect(reads).toBe(2))
+      await waitFor(async () => expect((await verify() as HTMLButtonElement).disabled).toBe(false))
+      if (code === 'snapshot_pending') {
+        fireEvent.click(await verify())
+        await waitFor(() => expect(reads).toBe(3))
+        await waitFor(async () => expect((await verify() as HTMLButtonElement).disabled).toBe(false))
+      }
+      expect(view.queryByRole('button', { name: '철회' })).toBeNull()
+      expect(onRetracted).not.toHaveBeenCalled()
+      revision = 5
+      fireEvent.click(await verify())
+      await view.findByText('개인 fact 없음')
+      expect(onRetracted).toHaveBeenCalledTimes(1)
+      expect(writes).toBe(1)
+    },
+  )
+
   it.each(['lost body', 'missing receipt', 'failed reconciliation'] as const)(
     'reconciles the exact fact before a second write after %s',
     async (scenario) => {

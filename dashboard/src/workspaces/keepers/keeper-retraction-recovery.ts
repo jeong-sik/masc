@@ -1,0 +1,78 @@
+import { signal } from '@preact/signals-react'
+import { sessionEpoch } from '../../core/auth'
+import type { ApiError } from '../../core/transport'
+import { isRecord } from '../../lib/type-guards'
+
+export type RetractionRecovery =
+  | { readonly kind: 'append_unconfirmed' }
+  | { readonly kind: 'snapshot_pending'; readonly revision: number; readonly commitSeq: number }
+
+const common = [
+  'ok', 'code', 'unwritable', 'keeper', 'plan_id', 'stopped_at_memory_id',
+  'retractions', 'effect_disposition', 'what_committed',
+]
+
+function positive(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+// Both forms post a single fact. The status alone carries no evidence.
+export function readRetractionRecovery(
+  error: ApiError, keeper: string, planId: string, memoryId: string,
+): RetractionRecovery | null {
+  const row = error.body
+  if (error.kind !== 'server' || error.status !== 503 || !isRecord(row)
+    || row.ok !== false || row.code !== 'memory_unwritable'
+    || row.keeper !== keeper || row.plan_id !== planId || row.stopped_at_memory_id !== memoryId
+    || !Array.isArray(row.retractions) || row.retractions.length !== 0
+    || typeof row.what_committed !== 'string' || row.what_committed.trim() === '') return null
+  const exact = (names: readonly string[]) =>
+    names.length === Object.keys(row).length && names.every(key => Object.hasOwn(row, key))
+  if (row.unwritable === 'append_unconfirmed' && row.effect_disposition === 'effect_outcome_unknown'
+    && exact(common)) return { kind: 'append_unconfirmed' }
+  if (row.unwritable === 'snapshot_pending' && row.effect_disposition === 'proven_post_effect'
+    && exact([...common, 'commit_seq', 'revision']) && positive(row.commit_seq) && positive(row.revision)) {
+    return { kind: 'snapshot_pending', revision: row.revision, commitSeq: row.commit_seq }
+  }
+  return null
+}
+
+export function recoveryMessage(receipt: RetractionRecovery): string {
+  return receipt.kind === 'snapshot_pending'
+    ? `저널 ${receipt.commitSeq}에 철회가 기록됐습니다. 다시 철회하지 마세요. 스냅샷 버전 ${receipt.revision} 복구 후 다시 읽으세요.`
+    : '철회 여부를 확인하지 못했습니다. 저장소를 복구한 뒤 저널에서 결과를 확인하세요.'
+}
+
+// The two forms have separate GETs. Refreshing one cannot make the other
+// form's cached selection current. Keep only the receipt, never the fact.
+type View = 'personal' | 'ordinary'
+const pending = {
+  personal: signal<ReadonlyMap<string, RetractionRecovery>>(new Map()),
+  ordinary: signal<ReadonlyMap<string, RetractionRecovery>>(new Map()),
+}
+sessionEpoch.subscribe(() => {
+  pending.personal.value = new Map()
+  pending.ordinary.value = new Map()
+})
+
+export function requireRecovery(keeper: string, receipt: RetractionRecovery) {
+  for (const view of Object.values(pending)) {
+    view.value = new Map(view.peek()).set(keeper, receipt)
+  }
+}
+
+export function pendingRecovery(keeper: string, view: View) {
+  return pending[view].value.get(keeper)
+}
+
+// Called only on an explicit operator read after checking the journal.
+// A new receipt or a different session invalidates an in-flight refresh.
+export function recoveryRead(keeper: string, view: View, receipt: RetractionRecovery, revision: number) {
+  const current = pending[view].peek()
+  if (current.get(keeper) !== receipt || !Number.isSafeInteger(revision) || revision < 0
+    || (receipt.kind === 'snapshot_pending' && revision < receipt.revision)) return false
+  const next = new Map(current)
+  next.delete(keeper)
+  pending[view].value = next
+  return true
+}

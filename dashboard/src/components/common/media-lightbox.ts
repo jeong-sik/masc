@@ -42,7 +42,8 @@ export type MediaLightboxContent =
   | { readonly kind: 'error'; readonly message?: string }
   | {
       readonly kind: 'image'
-      /** A thumbnail and its high-resolution replacement share this key. */
+      /** Stable slide identity across resolution upgrades and late arrivals.
+       * Without it, two identical inline images remain separate slides. */
       readonly imageKey?: string
       readonly src: string
       readonly alt: string
@@ -137,17 +138,18 @@ function LightboxBody({
   const [naturalSize, setNaturalSize] = useState<{ readonly width: number; readonly height: number } | null>(null)
   const isImage = content.kind === 'image'
   const imageKey = isImage ? content.imageKey ?? content.src : undefined
+  const slotKey = isImage ? content.imageKey ?? gallery?.index : undefined
 
   useLayoutEffect(() => {
     setZoom({ kind: 'fit' })
     setAngle(0)
     setActiveHotspotId(null)
-  }, [gallery?.index, imageKey])
+  }, [slotKey, imageKey])
 
   useLayoutEffect(() => {
     setFailed(false)
     setNaturalSize(null)
-  }, [gallery?.index, isImage ? content.src : undefined])
+  }, [slotKey, isImage ? content.src : undefined])
 
   useEffect(() => {
     if (!isImage && !gallery) return undefined
@@ -286,7 +288,7 @@ function LightboxBody({
               >
                 <div className="media-lightbox-art">
                 <img
-                  key=${gallery?.index}
+                  key=${slotKey}
                   src=${content.src}
                   onError=${() => setFailed(true)}
                   alt=${content.alt}

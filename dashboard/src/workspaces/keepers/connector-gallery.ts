@@ -4,6 +4,12 @@ import { html } from '../../lib/html'
 import { MediaLightbox } from '../../components/common/media-lightbox'
 import type { ImageResult, InlineImage } from './connector-model'
 
+// Object URLs identify individual retained images. Several inline slides
+// may legitimately have identical data URLs and still need separate state.
+function imageKey(image: InlineImage) {
+  return image.src.startsWith('blob:') ? image.src : undefined
+}
+
 function Thumbnail({ image, show }: { readonly image: InlineImage; readonly show: () => void }) {
   const [size, setSize] = useState<{ src: string; dimensions: string | null } | null>(null)
   const current = size?.src === image.src ? size : null
@@ -41,12 +47,12 @@ export function ConnectorGallery({ images }: Pick<ImageResult, 'images'>) {
   const current = images[index]
   return html`
     <div className="connector-gallery" role="group" aria-label=${`이미지 ${images.length}장`}>
-      ${images.map((image, i) => html`<${Thumbnail} key=${image.src.startsWith('blob:') ? image.src : i} image=${image} show=${() => select(i)} />`)}
+      ${images.map((image, i) => html`<${Thumbnail} key=${imageKey(image) ?? i} image=${image} show=${() => select(i)} />`)}
     </div>
     ${current && html`
       <${MediaLightbox} title=${current.title} subtitle=${current.mime}
         gallery=${{ index, count: images.length, select }}
-        content=${{ kind: 'image', src: current.src, alt: current.title }}
+        content=${{ kind: 'image', imageKey: imageKey(current), src: current.src, alt: current.title }}
         onClose=${() => setSelection(null)} />
     `}
   `

@@ -6,6 +6,7 @@ import {
   ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Check, ChevronDown, Clock3, ListFilter, Search, Users, Webhook, Wrench, X,
 } from 'lucide-react'
 import { html } from '../../lib/html'
+import { addonSettingsPath } from '../../routes/paths'
 import { IdentityMark } from '../../components/common/identity-mark'
 import type { RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
 import { calendarDay, receiptStatus, timelineOptions, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
@@ -351,6 +352,10 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
                   </span>`}
                 <span className="ct-outcome" data-state=${outcome}>${status}</span>
                 ${row.flow !== 'tool' && row.receipt.http !== null && html`<code className="ct-http">HTTP ${row.receipt.http}</code>`}
+                ${row.flow !== 'tool' && row.receipt.service === 'webhook' && html`
+                  <a className="ct-webhook-link" href=${'#' + addonSettingsPath(row.receipt.installation)}
+                    aria-label=${'Webhook 설정 · ' + row.receipt.installation + ' / ' + row.receipt.label}>Webhook 설정</a>
+                `}
                 ${onKeeper && keeper !== null && html`<button type="button" className="ct-go" onClick=${() => onKeeper(keeper)}>대화 열기</button>`}
                 ${onService && row.flow === 'tool' && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
               </div>

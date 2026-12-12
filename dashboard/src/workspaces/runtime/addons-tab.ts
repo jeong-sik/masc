@@ -101,7 +101,7 @@ import type {
 } from './types'
 import { KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY } from './types'
 import { installationAddressOf, readLaneAddons } from './addon-address'
-import { entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
+import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
 import { currentRoute } from '../../routes/router'
 
 function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
@@ -179,7 +179,6 @@ interface PackageCatalogPayload {
 const WHOLE_RACK_KEY = ''
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
-const declaredRunKey = (epoch: number, sourcePath: string): string => `${epoch}:${sourcePath}`
 
 interface CreateDeclarationDraft {
   readonly id: string
@@ -207,7 +206,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // A retryable failure may leave the last view on screen. It authorizes no controls.
   const addonsObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
   const rackError = addonsObs.kind === 'value' ? addonsObs.refreshError : undefined
-  const canAdminAddons = canAccessAdmin(session) && !rackError
+  const isAdmin = canAccessAdmin(session)
+  const canAdminAddons = isAdmin && !rackError
   const asksObs = resourceCache.observe<LaneAddonAsksResponse>('runtime:lane-addons-asks').value
   const subscriptionsObs = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   // A click picks a module in the rack, or a record in the past list.
@@ -245,6 +245,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // A rack pick leaves the URL alone. Only navigating to that installation
   // again should override the pick. Refreshing the rack keeps the route.
   const linkRequest = props.entityId === undefined ? undefined : currentRoute.value
+  const settingsLink = linkRequest?.query.view === ADDON_SETTINGS_VIEW && linkRequest.entityId === props.entityId
   const [previousLink, setPreviousLink] = useState({ id: props.entityId, linkRequest })
   if (previousLink.id !== props.entityId || previousLink.linkRequest !== linkRequest) {
     setPreviousLink({ id: props.entityId, linkRequest })
@@ -479,20 +480,26 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // the user has since opened. Picking the addressed row still follows it.
   const followsAddress = pickedModule === undefined || pickedModule.installationId === props.entityId
     || pickedModule.instance?.instance_id === addressedInstanceId
-  const showPast = pastOverride ?? (followsAddress && addressedRetained)
+  // A settings link names the declaration. Its last worker can be in history,
+  // and a deleted installation must never fall through to another file.
+  const showPast = pastOverride ?? (!settingsLink && followsAddress && addressedRetained)
+  const linkedModule = modules.find((module) => module.installationId === props.entityId && (!settingsLink || module.declared))
+  const picked = selectedModuleId !== null || createdSelectSourcePath !== null || attachedSelectId !== null
   const selectedModule = showPast
     ? null
     : pickedModule
       ?? (createdSelectSourcePath === null ? undefined : modules.find((module) => module.sourcePath === createdSelectSourcePath))
       ?? (attachedSelectId === null ? undefined : modules.find((module) => module.instance?.instance_id === attachedSelectId))
-      ?? modules.find((module) => module.installationId === props.entityId)
-      ?? modules.find((module) => module.instance !== null && module.instance.instance_id === addressedInstanceId)
-      ?? modules.find((module) => module.live)
-      ?? modules[0]
-      ?? null
-  const selectedDeclaredRun = selectedModule === null || selectedModule.sourcePath === null
-    ? null
-    : declaredRuns.get(declaredRunKey(epoch, selectedModule.sourcePath)) ?? null
+      ?? (settingsLink && picked ? undefined : linkedModule)
+      ?? (settingsLink ? null
+        : modules.find((module) => module.instance !== null && module.instance.instance_id === addressedInstanceId)
+          ?? modules.find((module) => module.live)
+          ?? modules[0]
+          ?? null)
+  // A late read made in file-editing mode must not populate a settings link.
+  const declarationKey = selectedModule?.sourcePath
+    ? JSON.stringify([epoch, selectedModule.id, selectedModule.sourcePath, settingsLink]) : null
+  const selectedDeclaredRun = declarationKey === null ? null : declaredRuns.get(declarationKey) ?? null
   const selectedInstance = showPast
     ? past.find((i) => i.instance_id === selectedId)
       ?? past.find((i) => i.instance_id === addressedInstanceId)
@@ -955,7 +962,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
             <h3>링크 대상 · <span className="mono">${addressedDeclaration.id}</span></h3>
             <button type="button" className="btn-ghost" data-opens-detail
               aria-label=${`${addressedDeclaration.id} 다시 열기`}
-              onClick=${() => props.onNavigate(entityPath(ROUTE.lanesAddons, addressedDeclaration.id))}>다시 열기</button>
+              onClick=${() => props.onNavigate(settingsLink ? addonSettingsPath(addressedDeclaration.id)
+                : entityPath(ROUTE.lanesAddons, addressedDeclaration.id))}>다시 열기</button>
           </div>`}
       `}
 
@@ -1040,6 +1048,38 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const moduleFacts = selectedModule !== null && rack !== null && html`
     <${AddonModuleFacts} module=${selectedModule} rack=${rack} subscriptions=${subscriptions} subscriptionEditing=${subscriptionEditing}
       pendingRun=${selectedDeclaredRun !== null && selectedDeclaredRun !== selectedModule.runId ? selectedDeclaredRun : null} />
+  `
+
+  const settingsFirst = settingsLink && selectedModule === linkedModule
+  const declarationCard = selectedModule !== null && rack !== null && selectedModule.sourcePath !== null && selectedModule.enabled !== null && canAdminAddons && html`
+    <${AddonDeclarationCard}
+      key=${declarationKey}
+      sourcePath=${selectedModule.sourcePath}
+      installationId=${selectedModule.installationId ?? undefined}
+      settingsLink=${settingsLink}
+      enabled=${selectedModule.enabled}
+      listedRevision=${selectedModule.sourceRevision}
+      lateSaves=${lateDeclarationSaves}
+      run=${{
+        applied: selectedModule.runId,
+        known: knownRunIds,
+        moveOf: (targetRun: string, fileRun: string | null) => runMoveOf(selectedModule, targetRun, rack, fileRun),
+        onRead: (run: string | null) => {
+          if (declarationKey === null) return
+          setDeclaredRuns((held) => (held.get(declarationKey) === run ? held : new Map(held).set(declarationKey, run)))
+        },
+        subscribers: subscribedKeepers((subscriptions ?? []).filter((link) => link.moduleId === selectedModule.id && !link.runUnknown)),
+      }}
+      inputs=${{
+        workerBinding: selectedModule.instance?.binding ?? null,
+        candidatesOf: (runId: string) => inputCandidatesOf(selectedModule.installationId, runId, rack),
+        visibility: selectedModule.wiring !== null && selectedModule.wiring.ok ? selectedModule.wiring.value.visibility : null,
+      }}
+      onSaved=${(cardGone: boolean) => {
+        if (cardGone) setLateDeclarationSaves((count) => count + 1)
+        void loadAddons('manual')
+      }}
+    />
   `
 
   const detailPane = html`
@@ -1369,7 +1409,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       </button>
                     </div>
                   `
-                : html`
+                : !isAdmin && html`
                     <div className="dtable-absent" data-testid="addon-attach-admin-locked" role="status">
                       Add-on Attach/Detach는 관리자 전용입니다.
                     </div>
@@ -1378,6 +1418,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
           `}
         </div>
       `}
+
+      ${settingsLink && !showPast && selectedModule === null && addonsObs.kind === 'value' && !rackError && html`
+        <div className="wka-card" role="status">
+          <bdi className="mono">${selectedModuleId ?? attachedSelectId ?? (createdSelectSourcePath ? '새 선언' : props.entityId)}</bdi>
+          설정을 찾을 수 없습니다. 목록에서 설치를 다시 선택하세요.
+        </div>
+      `}
+      ${settingsFirst && (isAdmin ? declarationCard
+        : html`<div role="status" className="wka-card">Add-on 설정은 관리자만 열 수 있습니다.</div>`)}
 
       ${canAdminAddons && detailVisible && playerTarget && selectedInstance && mediaCandidate(selectedInstance) && html`
         <${AddonPlaybar} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
@@ -1405,35 +1454,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           addon=${{ installationId: selectedModule.installationId, workerRevision: selectedModule.storageRevision }} />
       `}
 
-      ${selectedModule !== null && rack !== null && selectedModule.sourcePath !== null && selectedModule.enabled !== null && canAdminAddons && html`
-        <${AddonDeclarationCard}
-          key=${`${epoch}:${selectedModule.id}`}
-          sourcePath=${selectedModule.sourcePath}
-          enabled=${selectedModule.enabled}
-          listedRevision=${selectedModule.sourceRevision}
-          lateSaves=${lateDeclarationSaves}
-          run=${{
-            applied: selectedModule.runId,
-            known: knownRunIds,
-            moveOf: (targetRun: string, fileRun: string | null) => runMoveOf(selectedModule, targetRun, rack, fileRun),
-            onRead: (run: string | null) => {
-              if (selectedModule.sourcePath === null) return
-              const key = declaredRunKey(epoch, selectedModule.sourcePath)
-              setDeclaredRuns((held) => (held.has(key) && held.get(key) === run ? held : new Map(held).set(key, run)))
-            },
-            subscribers: subscribedKeepers((subscriptions ?? []).filter((link) => link.moduleId === selectedModule.id && !link.runUnknown)),
-          }}
-          inputs=${{
-            workerBinding: selectedModule.instance?.binding ?? null,
-            candidatesOf: (runId: string) => inputCandidatesOf(selectedModule.installationId, runId, rack),
-            visibility: selectedModule.wiring !== null && selectedModule.wiring.ok ? selectedModule.wiring.value.visibility : null,
-          }}
-          onSaved=${(cardGone: boolean) => {
-            if (cardGone) setLateDeclarationSaves((count) => count + 1)
-            void loadAddons('manual')
-          }}
-        />
-      `}
+      ${!settingsFirst && declarationCard}
 
       ${!rackError && selectedModule !== null && selectedModule.installationId !== null && html`
         <${AddonSchedulesCard}
@@ -1549,7 +1570,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       질문 응답 제출
                     </button>
                   `
-                : html`
+                : !isAdmin && html`
                     <div className="dtable-absent" data-testid="addon-ask-admin-locked" role="status">
                       Add-on 질문 응답 제출은 관리자 전용입니다.
                     </div>

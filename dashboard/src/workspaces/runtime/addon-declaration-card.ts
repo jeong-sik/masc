@@ -15,6 +15,7 @@
 
 import { html } from '../../lib/html'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { Webhook } from 'lucide-react'
 import { apiGet, apiMutate, currentSessionEpoch, isEpochCurrent } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -23,6 +24,7 @@ import {
   enabledToGoBy,
   type DeclarationDocument,
   type DeclarationReceipt,
+  type WebhookPort,
 } from './addon-declaration'
 import {
   fileEntryOf,
@@ -69,6 +71,9 @@ export interface DeclarationInputs {
 
 export interface AddonDeclarationCardProps {
   readonly sourcePath: string
+  /** The selected module can lose its path to another installation before a read. */
+  readonly installationId?: string
+  readonly settingsLink?: boolean
   /** The declaration's `enabled` as the server last applied it. A saved file is applied on the server's next pass. */
   readonly enabled: boolean
   /** The revision of the file as the server last read it, from the list; null when the list carries none. */
@@ -89,11 +94,31 @@ interface Notice {
   readonly text: string
 }
 
+const wrongInstallation: Notice = { tone: 'err', text: '선택한 설치의 파일인지 확인할 수 없습니다. 모듈 목록을 새로고침하세요.' }
+
 function savedText(receipt: DeclarationReceipt): string {
   const written = receipt.state === 'unchanged'
     ? '파일이 이미 같은 내용이에요.'
     : '저장했어요. 서버가 설정을 다시 읽으면 반영돼요.'
   return receipt.unconfirmed === null ? written : `${written} 디스크에 남았는지는 확인하지 못했어요: ${receipt.unconfirmed}`
+}
+
+function SavedWebhooks({ fileName, ports }: { fileName: string; ports: readonly WebhookPort[] }) {
+  const incoming = ports.filter((hook) => hook.direction === 'inbound').length
+  return html`
+    <div className="rack-webhooks">
+      <div><bdi className="mono">${fileName}</bdi> 기준 · 수신 ${incoming} · 발신 ${ports.length - incoming}</div>
+      <ul aria-label="저장된 Webhook 연결">
+        ${ports.map(({ id, direction, port }) => html`
+          <li key=${id}>
+            <span>${direction === 'inbound' ? '수신' : '발신'}</span>
+            <bdi className="mono">${id}</bdi>
+            <span>${direction === 'inbound' ? '출력' : '동작'} <bdi className="mono">${port}</bdi></span>
+          </li>
+        `)}
+      </ul>
+    </div>
+  `
 }
 
 export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
@@ -143,14 +168,35 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const targetRun = runTarget.trim()
   const move = targetRun === '' || targetRun === runNow ? null : props.run.moveOf(targetRun, declaredRun)
 
-  const fetchDocument = async (quiet = false): Promise<DeclarationDocument | null> => {
+  // The rack can open a broken file for manual repair. An automatic edit or
+  // a settings link needs the selected installation, even after a fresh read.
+  const matchesSelection = (file: DeclarationDocument, automatic = false) => {
+    if (props.installationId === undefined) return !props.settingsLink
+    if (file.sourcePath !== props.sourcePath) return false
+    if (file.installationId !== null && file.installationId !== undefined) {
+      return file.installationId === props.installationId
+    }
+    if (!props.settingsLink && !automatic) return true
+    // A legacy server omits the ID. Only the listed revision is attributable.
+    return file.installationId === undefined && file.sourceRevision === props.listedRevision
+  }
+
+  const fetchDocument = async (reason: 'refresh' | 'open' | 'edit'): Promise<DeclarationDocument | null> => {
     const startEpoch = currentSessionEpoch()
     const res = await apiGet<DeclarationDocument>(`${DECLARATION_PATH}?source_path=${encodeURIComponent(props.sourcePath)}`, {
       decode: (raw) => decodeDeclarationDocument(raw, `GET ${DECLARATION_PATH}`),
     })
     if (!isEpochCurrent(startEpoch)) return null
-    if (res.ok) return res.value
-    if (!quiet && res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
+    if (res.ok) {
+      const file = res.value
+      if (!matchesSelection(file, reason === 'edit')) {
+        setNotice(wrongInstallation)
+        return null
+      }
+      setNotice((current) => current === wrongInstallation ? null : current)
+      return file
+    }
+    if (reason !== 'refresh' && res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
       setNotice({ tone: 'err', text: `선언 읽기 실패: ${res.error.message}` })
     }
     return null
@@ -162,7 +208,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   useEffect(() => {
     if (seen !== null && seen.lateSaves === props.lateSaves && seen.document.sourceRevision === props.listedRevision) return undefined
     let wanted = true
-    void fetchDocument(true).then((document) => {
+    void fetchDocument('refresh').then((document) => {
       if (wanted) see(document)
     })
     return () => { wanted = false }
@@ -199,10 +245,13 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       setNotice({ tone: 'err', text: `선언 저장 실패: ${res.error.message}${changedElsewhere}` })
       return false
     }
-    setRead(res.value.document)
-    setDraft(res.value.document.sourceText)
-    see(res.value.document)
-    setNotice({ tone: 'ok', text: savedText(res.value) })
+    const saved = matchesSelection(res.value.document) ? res.value.document : null
+    if (saved === null) setOpen(false)
+    setRead(saved)
+    setDraft(saved?.sourceText ?? '')
+    see(saved)
+    const next = saved === null ? ' 목록에서 설치를 다시 확인하세요.' : ''
+    setNotice({ tone: 'ok', text: savedText(res.value) + next })
     pushShellToast(`${res.value.document.fileName} ${res.value.state === 'unchanged' ? '변경 없음' : '저장'}`, 'success')
     props.onSaved(!drawn.current)
     return true
@@ -221,7 +270,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const openEditor = (trigger?: HTMLButtonElement) => during(async () => {
     trigger?.focus({ preventScroll: true })
     const request = trigger ? { trigger, top: trigger.getBoundingClientRect().top } : null
-    const document = await fetchDocument()
+    const document = await fetchDocument('open')
     if (document === null) return
     reveal.current = request
     show(document)
@@ -229,7 +278,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
 
   /** The switch reads the file as it is now, so it never writes over a text this card has not seen. */
   const switchPower = () => during(async () => {
-    const document = await fetchDocument()
+    const document = await fetchDocument('edit')
     if (document === null) return
     follow(document)
     const edited = await requestEditedText(document.sourceText, { kind: 'set_enabled', enabled: !enabledNow })
@@ -248,7 +297,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
 
   /** Like the switch, the move reads the file as it is now and changes one line of it. */
   const moveRun = () => during(async () => {
-    const document = await fetchDocument()
+    const document = await fetchDocument('edit')
     if (document === null) return
     follow(document)
     const edited = await requestEditedText(document.sourceText, { kind: 'set_run_id', runId: targetRun })
@@ -285,7 +334,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     // The run the outputs on offer were read for.
     const shownRun = declaredRun
     await during(async () => {
-      const document = await fetchDocument()
+      const document = await fetchDocument('edit')
       if (document === null) return
       follow(document)
       const recordChange = isRecordChange(change)
@@ -320,7 +369,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       saved = await save(document, edited.value, ' 파일이 그사이 바뀌어서 저장하지 않았어요.')
       if (saved) return
       // The save was refused: what is shown is read again, and the change is not sent a second time.
-      const now = await fetchDocument(true)
+      const now = await fetchDocument('refresh')
       if (now !== null) follow(now)
       // What the server said of the save stays; that the file could not be read again is added to it.
       else setNotice((held) => ({ tone: 'err', text: `${held === null ? '저장하지 않았어요.' : held.text} 파일을 다시 읽지도 못했어요. 새로고침한 뒤 다시 해 주세요.` }))
@@ -329,20 +378,23 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   }
 
   const rows = Math.min(MAX_ROWS, Math.max(MIN_ROWS, draft.split('\n').length + 1))
+  const ports = (open ? read : seen?.document)?.webhookPorts
+  const hasWebhooks = ports != null && ports.length > 0
+  const heading = hasWebhooks ? 'Webhook 설정' : '선언 파일'
   return html`
-    <section ref=${card} className="wka-card rack-declaration" aria-label="선언 파일" data-testid="addon-declaration">
+    <section ref=${card} className="wka-card rack-declaration" aria-label=${heading} data-testid="addon-declaration">
       <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
-        <h3>선언 파일</h3>
+        <h3>${hasWebhooks && html`<${Webhook} size=${16} aria-hidden="true" />`}${heading}</h3>
         <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
           <button type="button" className="btn-ghost" data-testid="addon-declaration-power" disabled=${busy || dirty}
             title=${dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : undefined}
             onClick=${() => void switchPower()}>${enabledNow ? '끄기' : '켜기'}</button>
-          <button type="button" className="btn-ghost" aria-disabled=${busy} aria-expanded=${open}
+          <button type="button" className=${hasWebhooks && !open ? 'btn-primary' : 'btn-ghost'} aria-disabled=${busy} aria-expanded=${open}
             aria-controls=${open ? editorId : undefined} onClick=${(e: SyntheticEvent<HTMLButtonElement>) => {
               if (busy) return
               if (open) { setOpen(false); setNotice(null) }
               else void openEditor(e.currentTarget)
-            }}>${open ? '닫기' : '열기'}</button>
+            }}>${hasWebhooks ? 'TOML ' : ''}${open ? '닫기' : '열기'}</button>
         </div>
       </div>
       ${notice !== null && html`
@@ -353,6 +405,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
           파일은 ${enabledNow ? '켜짐' : '꺼짐'}이고, 서버는 아직 ${props.enabled ? '켜짐' : '꺼짐'}으로 알고 있어요. 서버가 설정을 다시 읽으면 바뀌어요.
         </div>
       `}
+      ${!open && seen && hasWebhooks && html`<${SavedWebhooks} fileName=${seen.document.fileName} ports=${ports} />`}
       ${open && read !== null && html`
         <textarea id=${editorId} className="rack-declaration-text mono" aria-label="선언 TOML" spellCheck=${false} rows=${rows} readOnly=${busy}
           value=${draft} onInput=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}></textarea>

@@ -189,6 +189,13 @@ service. For example, **발신 → Webhook** shows installation and binding name
 and the HTTP status when available. Search a channel name under **수신 → Slack**.
 Use **도구 호출** to return to just the tool result cards.
 
+- As an admin, follow **Webhook 설정** on a receipt to the installation's
+  current declaration. You can also select an installation under **Lanes → Add-ons**
+  before it has any activity. **Webhook 설정** shows the saved inbound and
+  outbound binding counts, names, outputs and actions. Choose **TOML 열기**
+  to edit `[[webhooks]]`. The server applies the file on its next configuration
+  pass. Check delivery results in the timeline and worker status in Add-ons.
+  See [Connect a webhook to Patchbay](guides/lane-webhooks.md).
 - Slack and Discord messages, ambient observations, replies and posts can
   appear even for Keepers without attached tools. Supported Telegram and
   iMessage paths also record activity. Webhooks with no assigned Keeper

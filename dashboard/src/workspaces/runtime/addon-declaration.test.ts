@@ -41,6 +41,20 @@ describe('declaration wire', () => {
 })
 
 describe('decodeDeclarationDocument', () => {
+  it('keeps saved webhook ports distinct from an unavailable projection', () => {
+    const ports = [
+      { id: 'alerts', direction: 'inbound', port: 'received' },
+      { id: 'report', direction: 'outbound', port: 'send' },
+    ]
+    const read = (webhook_ports: unknown) => decodeDeclarationDocument(document('', { webhook_ports }), 'test').webhookPorts
+    expect(read(ports)).toEqual(ports)
+    expect(read([])).toEqual([])
+    expect(read(null)).toBeNull()
+    expect(decodeDeclarationDocument(document(''), 'test').webhookPorts).toBeNull()
+    expect(() => read([{ ...ports[0], direction: 'other' }])).toThrow()
+    expect(() => read([{ id: 'missing', direction: 'outbound' }])).toThrow()
+  })
+
   it('reads enabled, run_id, and binding the server loader read from the text', () => {
     const decoded = decodeDeclarationDocument(
       document('id = "quiz"\n', { enabled: false, binding: { sources: [{ source_id: 'a', kind: 'msx_capture' }] } }),

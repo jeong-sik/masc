@@ -1159,6 +1159,66 @@ run_id = "scope-run-b"
       (`Assoc ["sources", `List [`Assoc ["source_id", `String "fusion"; "kind", `String "fusion_run"]]])
       (member "binding" ka_own))
 
+let test_webhook_editor_ports () =
+  let workspace = Filename.temp_dir "declaration-ports-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree workspace) @@ fun () ->
+  let packages = Filename.concat workspace "packages" in
+  let directory = Filename.concat workspace "lane-addons" in
+  Fs_compat.mkdir_p directory;
+  let source_path = Filename.concat directory "studio.toml" in
+  let document source =
+    write source_path source;
+    Editor.read ~packages ~workspace ~directory ~source_path |> unwrap
+    |> Editor.document_to_json in
+  let ports source = member "webhook_ports" (document source) in
+  write (Filename.concat workspace "lane.toml") {|id="events"
+revision="1"
+title="Events"
+contributions=["observe","act"]
+runtime="host_process"
+command=["python3","server.py"]
+[world.outputs.received]
+all_lanes=true
+[world.actions]
+tool="send"
+[resources]
+max_reply_bytes=4096
+|};
+  let source = {|id="console"
+run_id="dispatch"
+manifest_path="../lane.toml"
+operator_authority=true
+[binding]
+sources=[]
+|} in
+  let connections = {|[[webhooks]]
+id="incoming"
+direction="inbound"
+output_id="received"
+protocol="masc_v1"
+secret_name="first"
+identity={kind="installation"}
+[[webhooks]]
+id="deploy"
+direction="outbound"
+action_id="send"
+destination="https://example.test/events"
+protocol="masc_v1"
+secret_name="second"
+identity={kind="installation"}
+|} in
+  let row id direction port =
+    `Assoc ["id", `String id; "direction", `String direction; "port", `String port] in
+  check bool "installation identity comes from the text, independent of the filename" true
+    (member "installation_id" (document source) = `String "console");
+  check bool "an unreadable file has no installation identity" true
+    (member "installation_id" (document "id = [") = `Null);
+  check bool "the editor gets both directions without receiver addresses or key names" true
+    (Yojson.Safe.equal (ports (source ^ connections))
+       (`List [row "incoming" "inbound" "received"; row "deploy" "outbound" "send"]));
+  check bool "no bindings" true (ports source = `List []);
+  check bool "an unreadable declaration is not reported as empty" true (ports "id = [" = `Null)
+
 let webhook protocol () =
   with_fixture (fun clock config directory base_path _ ->
     Lane_webhook_ingress_cases.check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path)
@@ -1209,4 +1269,5 @@ let () = match Array.to_list Sys.argv with
   test_case "superseded instance records leave in the configuration pass" `Quick test_superseded_instance_records_leave;
   test_case "mode, create-only and direct-child path boundaries" `Quick test_request_paths_and_create_are_exact;
   test_case "create publication collision preserves the competing file" `Quick test_create_publication_collision_preserves_competing_bytes;
-  test_case "concurrent editors and visible post-rename failure" `Quick test_two_writers_and_post_rename_failure]]
+  test_case "concurrent editors and visible post-rename failure" `Quick test_two_writers_and_post_rename_failure;
+  test_case "webhook settings come from the loaded declaration" `Quick test_webhook_editor_ports]]

@@ -3489,6 +3489,11 @@ enum UsageCreditMark {
   RETRACTED
 }
 
+type UsageModelGroup {
+  index: Int!
+  count: Int!
+}
+
 enum UsageSource {
   CLAUDE_CODE_RATE_LIMIT_EVENT
   CODEX_ACCOUNT_RATE_LIMITS_UPDATED
@@ -3534,6 +3539,7 @@ type UsageUtilizationUsd {
 
 type UsageWindow {
   limitId: String
+  modelGroup: UsageModelGroup
   window: UsageWindowKind!
   utilization: UsageUtilization!
   resetsAt: Float

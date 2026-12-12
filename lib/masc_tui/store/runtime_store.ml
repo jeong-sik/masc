@@ -1533,6 +1533,9 @@ let is_window_spent_at ~now_unix (w : Wire_runtime.usage_window) =
   in
   if not raw_spent then false else not (is_window_reset_elapsed ~now_unix w)
 
+let window_spent ~now_unix w =
+  is_window_spent_at ~now_unix:(valid_now_unix (Some now_unix)) w
+
 let gates_spent_at ~now_unix (acct : Wire_runtime.account_usage) =
   match acct.state with
   | Wire_runtime.Account_not_reported_since_start

@@ -29481,16 +29481,21 @@ let test_runtime_usability_partition_and_currency_summary () =
 let test_antigravity_subscription_gates () =
   let now_unix = 1_795_250_000.0 in
   let reset = now_unix +. 60.0 in
-  let bucket ?(source = "ANTIGRAVITY_USAGE_READ") id fraction =
+  let bucket ?(source = "ANTIGRAVITY_USAGE_READ") ?group ?(at = reset) id fraction =
+    let model_group = match group with
+      | Some index -> `Assoc [ "index", `Int index; "count", `Int 2 ]
+      | None -> `Null
+    in
     `Assoc
       [
         ("limitId", `String id);
+        ("modelGroup", model_group);
         ( "window",
           `Assoc [ ("__typename", `String "UsageWindowKindNamed"); ("name", `String "SEVEN_DAY") ] );
         ( "utilization",
           `Assoc
             [ ("__typename", `String "UsageUtilizationFraction"); ("fraction", `Float fraction) ] );
-        ("resetsAt", `Float reset);
+        ("resetsAt", `Float at);
         ("observedAt", `Float now_unix);
         ("source", `String source);
         ("role", `String "GATES_MODEL_CALLS");
@@ -29538,6 +29543,20 @@ let test_antigravity_subscription_gates () =
   (* The windows say whether the Quotas row draws a spent limit; whether
      calls are held back is the server's standing alone (D4). *)
   let spent_at ~now_unix = Runtime_store.subscription_gates_spent ~now_unix in
+  let left = bucket ~group:0 ~at:(reset +. 60.) "left" 1.0 in
+  let remaining = bucket ~group:1 "another" 0.5 in
+  let groups = account [ remaining; left; bucket ~group:1 "short" 1.0 ] in
+  Alcotest.(check bool) "each group has a spent limit" true (spent_at ~now_unix groups);
+  Alcotest.(check bool) "the short limit has reset in one group" false
+    (spent_at ~now_unix:reset groups);
+  Alcotest.(check bool) "two spent limits in one group leave another free" false
+    (spent_at ~now_unix (account [ left; bucket ~group:0 "short" 1.0; remaining ]));
+  Alcotest.(check bool) "a missing group cannot establish exhaustion" false
+    (spent_at ~now_unix (account [left]));
+  Alcotest.(check bool) "a nearly spent window is not exhausted" false
+    (spent_at ~now_unix (account [left; bucket ~group:1 "partial" 0.999]));
+  Alcotest.(check bool) "a grouped report leaves the server's standing in charge" true
+    (Runtime_store.is_account_usable Runtime_store.empty groups);
   Alcotest.(check bool) "one remaining Antigravity bucket keeps the Quotas badge unsaturated"
     false (spent_at ~now_unix partial);
   Alcotest.(check bool) "every Antigravity bucket spent draws the limit as spent"

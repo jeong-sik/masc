@@ -140,6 +140,7 @@ type usage_window_role =
 
 type usage_window_source =
   | Antigravity_usage
+  | Antigravity_model_group of { index : int; count : int }
   | Other_usage
 
 type usage_utilization =
@@ -223,8 +224,8 @@ val is_display_only_booster_credit : usage_window -> bool
 
 val spent_gating_windows :
   is_spent:(usage_window -> bool) -> usage_window list -> usage_window list
-(** Windows whose depletion gates this account. An Antigravity report lists
-    alternatives, so its windows only gate the account when every one is spent. *)
+(** Spent limits affecting the entire account. Each Antigravity group must
+    have a spent limit. Reports without groups retain the all-windows rule. *)
 
 val classify_account_cost_state : account_usage_state -> Format_val.cost_state
 (** Classify account billing/quota state strictly into {!Format_val.cost_state}:

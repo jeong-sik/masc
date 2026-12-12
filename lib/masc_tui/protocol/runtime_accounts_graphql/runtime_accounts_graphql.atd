@@ -140,8 +140,14 @@ type utilization = [
   | UsageUtilizationUsd <json name="UsageUtilizationUsd"> of utilization_usd
 ] <ocaml repr="classic">
 
+type model_group = {
+  index : int;
+  count : int;
+}
+
 type window = {
   limit_id <json name="limitId"> : string nullable;
+  ?model_group <json name="modelGroup"> : model_group option;
   window : window_kind;
   utilization : utilization;
   resets_at <json name="resetsAt"> : float nullable;

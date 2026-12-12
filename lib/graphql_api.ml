@@ -9657,6 +9657,15 @@ let usage_utilization_of (u : Runtime_provider_usage_window.utilization) =
   | Runtime_provider_usage_window.Credit_retracted ->
       usage_utilization_as_credit_mark Ucm_retracted
 
+let usage_model_group_typ =
+  Schema.obj "UsageModelGroup"
+    ~fields:
+      [ Schema.field "index" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+          ~resolve:(fun _ (g : Runtime_provider_usage_window.Model_group.t) -> g.index)
+      ; Schema.field "count" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+          ~resolve:(fun _ (g : Runtime_provider_usage_window.Model_group.t) -> g.count)
+      ]
+
 let usage_window_typ =
   Schema.obj "UsageWindow"
     ~fields:
@@ -9664,6 +9673,8 @@ let usage_window_typ =
           ~resolve:(fun _ (r : Runtime_provider_usage_window.recorded) ->
             r.Runtime_provider_usage_window.window
               .Runtime_provider_usage_window.limit_id)
+      ; Schema.field "modelGroup" ~typ:usage_model_group_typ ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_provider_usage_window.recorded) -> r.window.model_group)
       ; Schema.field "window"
           ~typ:(Schema.non_null usage_window_kind_typ)
           ~args:Arg.[]

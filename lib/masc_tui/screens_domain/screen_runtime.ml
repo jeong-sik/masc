@@ -15,23 +15,11 @@ let can_edit_runtime auth_session =
 
 let compact_window_label = Usage_window_text.compact_label
 
-let is_window_exhausted (w : Wire_runtime.usage_window) =
-  match w.utilization with
-  | Wire_runtime.Util_fraction f -> f >= 0.995
-  | Wire_runtime.Util_percent p -> p >= 100
-  | Wire_runtime.Util_usd { used; limit = Some l } -> l > 0.0 && used >= l
-  | Wire_runtime.Util_usd { used = _; limit = None } -> false
-  | Wire_runtime.Util_credit_balance { remaining; _ } -> remaining <= 0.0
-  | Wire_runtime.Util_credit_unlimited
-  | Wire_runtime.Util_credit_overage _
-  | Wire_runtime.Util_credit_retracted ->
-      false
-
-let is_gating_window_exhausted (w : Wire_runtime.usage_window) =
+let is_gating_window_exhausted ~now_unix (w : Wire_runtime.usage_window) =
   match w.role with
   | Wire_runtime.Role_counts_other_use | Wire_runtime.Role_unclassified_limit ->
       false
-  | Wire_runtime.Role_gates_model_calls -> is_window_exhausted w
+  | Wire_runtime.Role_gates_model_calls -> Runtime_store.window_spent ~now_unix w
 
 let has_credit_unlimited (acct : Wire_runtime.account_usage) =
   match acct.state with
@@ -52,7 +40,7 @@ let has_credit_unlimited (acct : Wire_runtime.account_usage) =
   | Wire_runtime.Account_reported_no_windows _ ->
       false
 
-let is_account_cooldown_or_exhausted (acct : Wire_runtime.account_usage) =
+let is_account_cooldown_or_exhausted ~now_unix (acct : Wire_runtime.account_usage) =
   match acct.cost_state with
   | Format_val.Exhausted_zero -> true
   | Format_val.Credit_amount _ | Format_val.Overage _ -> false
@@ -62,7 +50,8 @@ let is_account_cooldown_or_exhausted (acct : Wire_runtime.account_usage) =
       else
         match acct.state with
         | Wire_runtime.Account_reported ws ->
-            Wire_runtime.spent_gating_windows ~is_spent:is_window_exhausted ws <> []
+            Wire_runtime.spent_gating_windows
+              ~is_spent:(Runtime_store.window_spent ~now_unix) ws <> []
         | Wire_runtime.Account_not_reported_since_start
         | Wire_runtime.Account_reported_no_windows _ ->
             false
@@ -111,7 +100,7 @@ let draw_subscription_windows ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let cooldown_n =
     List.fold_left
       (fun acc r ->
-        if is_gating_window_exhausted r.window && not (has_credit_unlimited r.acct)
+        if is_gating_window_exhausted ~now_unix r.window && not (has_credit_unlimited r.acct)
         then acc + 1
         else acc)
       0 sub_rows
@@ -191,7 +180,7 @@ let draw_subscription_windows ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         if !y < row_bottom then begin
           let w = row.window in
           let exhausted =
-            is_gating_window_exhausted w && not (has_credit_unlimited row.acct)
+            is_gating_window_exhausted ~now_unix w && not (has_credit_unlimited row.acct)
           in
           let alias = Runtime_store.account_display_name ~lang rt row.acct in
           let name_txt =
@@ -322,7 +311,7 @@ type quota_health_buckets = {
   cooldown_accts : Wire_runtime.account_usage list;
 }
 
-let compute_quota_health_buckets (part : Runtime_store.partitioned_accounts) :
+let compute_quota_health_buckets ~now_unix (part : Runtime_store.partitioned_accounts) :
     quota_health_buckets =
   let all_reported = part.exhausted_and_credits @ part.active_subscriptions in
   let exhausted =
@@ -344,7 +333,7 @@ let compute_quota_health_buckets (part : Runtime_store.partitioned_accounts) :
         | Format_val.Credit_amount _ | Format_val.Overage _ -> false
         | Format_val.Amount _ | Format_val.Subscription_zero
         | Format_val.Unreported ->
-            is_account_cooldown_or_exhausted a)
+            is_account_cooldown_or_exhausted ~now_unix a)
       all_reported
   in
   let cooldown = Int.max 0 (List.length cooldown_accts - exhausted) in
@@ -575,7 +564,7 @@ let is_probe_effectively_failed ~rt (p : Wire_runtime.provider_probe_row) =
 let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~bp ~lang ~now_unix ~tz_offset_sec ~(rt : Runtime_store.t)
     (part : Runtime_store.partitioned_accounts) =
-  let buckets = compute_quota_health_buckets part in
+  let buckets = compute_quota_health_buckets ~now_unix part in
   let exhausted_n = buckets.exhausted in
   let cooldown_accts = buckets.cooldown_accts in
   let cooldown_only_n = buckets.cooldown in
@@ -958,10 +947,22 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
               | Format_val.Overage _ | Format_val.Subscription_zero
               | Format_val.Unreported -> (
                   match
-                    List.find_opt is_gating_window_exhausted
+                    Wire_runtime.spent_gating_windows
+                      ~is_spent:(Runtime_store.window_spent ~now_unix)
                       (subscription_windows_of a)
                   with
-                  | Some w ->
+                  | { source = Some (Antigravity_model_group _); _ } :: _ ->
+                      (* An individual bucket need not be the one that reopens
+                         the account. Only standing carries that decision. *)
+                      let detail =
+                        match a.standing with
+                        | Some st when st.cause = Some Cause_window ->
+                            Runtime_standing_view.runtime_label ~lang ~now_unix st
+                        | Some _ | None ->
+                            Say.resolve lang (Say.make ~ko:"한도 도달" ~en:"limit hit")
+                      in
+                      Theme.Status_attention, detail
+                  | ({ source = (Some (Antigravity_usage | Other_usage) | None); _ } as w) :: _ ->
                       let eta =
                         match w.resets_at_unix with
                         | Some ts ->
@@ -974,7 +975,7 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
                       , Printf.sprintf "%s 100%%%s"
                           (compact_window_label w.kind)
                           eta )
-                  | None ->
+                  | [] ->
                       ( Theme.Status_attention
                       , Say.resolve lang (Say.make ~ko:"한도 도달" ~en:"limit hit")
                       ))
@@ -1831,7 +1832,7 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                        | None -> ""
                      in
                      let tone =
-                       if is_window_exhausted w then Theme.Status_critical
+                       if Runtime_store.window_spent ~now_unix w then Theme.Status_critical
                        else Theme.Status_ok
                      in
                      let eta_w = Int.min 16 (Grapheme.display_width eta_s) in
@@ -1931,7 +1932,7 @@ let render_quotas_credits ~(model : Model.t) ~cache ~(rect : Rect.t)
         || Runtime_store.is_account_usable rt a)
       (Runtime_store.filtered_accounts rt)
   in
-  let buckets = compute_quota_health_buckets part in
+  let buckets = compute_quota_health_buckets ~now_unix part in
   let usable_n =
     List.length up.usable_credits
     + List.length up.usable_subscriptions

@@ -19,7 +19,7 @@ function diagnostic(row: Row, envelope: Row | null): ConnectorItem | null {
     column === undefined ? index(row.column) : column + 1].filter(value => value !== undefined).join(':')
   const severity = row.severity ?? row.level
   const code = asString(row.code) ?? index(row.code)?.toString()
-  const snippet = asString(row.snippet)
+  const snippet = typeof row.snippet === 'string' && row.snippet.trim() ? row.snippet : undefined
   return {
     kind: 'diagnostic', title: message, href: null,
     metadata: meta({ level: asString(severity) ?? index(severity)?.toString(), path: position, code }),
@@ -39,14 +39,26 @@ function device(row: Row): ConnectorItem | null {
 
 function tab(row: Row): ConnectorItem | null {
   const url = typeof row.url === 'string' ? parseUrl(row.url) : null
-  const title = asString(row.title)
-  if (!title || !url || !['http:', 'https:'].includes(url.protocol)) return null
+  if (!url || !['http:', 'https:'].includes(url.protocol)) return null
+  const title = asString(row.title) ?? url.hostname
   // A visited website is not a connector-owned destination.
   return {
     kind: 'browser', title, href: null, metadata: meta({
       host: url.hostname, status: typeof row.active === 'boolean' ? row.active ? '활성' : '비활성' : undefined,
     }), excerpt: asString(row.text),
   }
+}
+
+function inventoryTab(row: Row): ConnectorItem | null {
+  if (row.url !== 'about:blank') return tab(row)
+  return { kind: 'browser', title: asString(row.title) ?? '빈 탭', href: null, metadata: meta({ type: 'about:blank' }) }
+}
+
+const tabs: Template['decode'] = (value, envelope) => {
+  if (envelope && ((Object.hasOwn(envelope, 'complete') && envelope.complete !== true)
+    || (Object.hasOwn(envelope, 'unavailableTabs')
+      && (!Array.isArray(envelope.unavailableTabs) || envelope.unavailableTabs.length)))) return null
+  return list(Array.isArray(value) ? value : envelope?.tabs, inventoryTab)
 }
 
 function testCase(row: Row): ConnectorItem | null {
@@ -95,7 +107,8 @@ export const developmentTemplates: Registration[] = [
   ...operations('ide', ['get_diagnostics', 'diagnostics', 'getDiagnostics'], '진단', collection('diagnostics', diagnostic)),
   ...operations('xcode', ['XcodeListNavigatorIssues', 'XcodeRefreshCodeIssuesInFile', 'list_issues'], '진단', collection('issues', diagnostic)),
   ...operations('playwright', ['test_report', 'run_tests'], '테스트', report),
-  ...operations('playwright', ['browser_tabs', 'list_tabs'], '브라우저 탭', collection('tabs', tab)),
-  ...operations('ego-lite', ['tabs', 'list_tabs'], '브라우저 탭', collection('tabs', tab)),
-  ['masc_browser_tabs', { service: 'masc', operation: '브라우저 탭', decode: collection('tabs', tab) }],
+  ...operations('playwright', ['browser_tabs', 'list_tabs'], '브라우저 탭', tabs),
+  ...operations('ego-lite', ['tabs', 'list_tabs'], '브라우저 탭', tabs),
+  ['BrowserTabs', { service: 'masc', operation: '브라우저 탭', decode: tabs }],
+  ['masc_browser_tabs', { service: 'masc', operation: '브라우저 탭', decode: tabs }],
 ]

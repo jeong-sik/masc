@@ -52,6 +52,23 @@ describe('Studio and developer tools', () => {
     expect(intro.style.width).toBe(fill.style.width)
   })
 
+  it('places overlapping clips separately and reuses space for adjacent clips', () => {
+    const view = preview('daw_list_tracks', [{ name: 'FX', clips: [
+      { name: 'B', start: 1, duration: 2 }, { name: 'A', start: 0, duration: 2 }, { name: 'C', start: 2, duration: 2 },
+    ] }])
+    const lane = (name: string) => view.getByRole('img', { name: new RegExp('^' + name) }).style.getPropertyValue('--clip-lane')
+    expect(lane('A')).not.toBe(lane('B'))
+    expect(lane('A')).toBe(lane('C'))
+  })
+
+  it('resolves Figma nodes by id and preserves snippet indentation', () => {
+    const view = preview('figma_get_nodes', { nodes: { '1:3': { document: { id: '1:3', type: 'FRAME', name: 'Home' } } } })
+    expect(view.getByText('Home')).toBeTruthy()
+    const snippet = '    if x:\n        run()\n    done()'
+    const ide = preview('ide_diagnostics', [{ file: 'main.py', message: 'Indentation', snippet }])
+    expect(ide.container.querySelector('pre')?.textContent).toBe(snippet)
+  })
+
   it('converts LSP positions once and treats paths and snippets as inert text', () => {
     const view = preview('vscode_get_diagnostics', { diagnostics: [
       { file: 'main.ts', range: { start: { line: 0, character: 7 } }, message: 'Undefined', snippet: '<button>code</button>' },
@@ -77,6 +94,7 @@ describe('Studio and developer tools', () => {
     ['xcode_XcodeListNavigatorIssues', { issues: [{ filePath: 'View.swift', message: 'Build', line: 8 }] }, 'View.swift:8'],
     ['adb_devices', { devices: [{ serial: 'local-5554', state: 'offline' }] }, 'offline'],
     ['ego-lite_list_tabs', { tabs: [{ title: 'App', url: 'https://docs.example.test/dashboard' }] }, 'docs.example.test'],
+    ['BrowserTabs', { tabs: [{ title: '', url: 'about:blank' }, { title: '', url: 'https://example.test' }] }, 'example.test'],
     ['masc_browser_tabs', { tabs: [{ title: 'Page', url: 'https://docs.example.test/dashboard' }] }, 'Page'],
   ]
   it.each(examples)('presents %s', (tool, data, text) => {
@@ -89,7 +107,11 @@ describe('Studio and developer tools', () => {
       ['daw_list_tracks', [{ name: 'A', clips: [{ start: -2, duration: 3 }] }]],
       ['spotify_search_tracks', { tracks: { items: [{ name: 'A', artists: [null] }] } }],
       ['figma_get_metadata', '<frame>'],
+      ['figma_get_nodes', { nodes: { X: { document: { id: 'Y', type: 'FRAME', name: 'Home' } } } }],
       ['playwright_test_report', { suites: [{ specs: [], suites: [null] }] }],
+      ['BrowserTabs', { tabs: [], complete: false, unavailableTabs: [] }],
+      ['masc_browser_tabs', { tabs: [], complete: false, unavailableTabs: [{ id: 7, error: 'unavailable' }] }],
+      ['masc_browser_tabs', { tabs: [{ title: 'A', url: 'https://example.test' }], unavailableTabs: [{ id: 3, error: 'closed' }] }],
       ['ego-lite_list_tabs', [{ title: 'Invalid', url: 'javascript:void(0)' }]],
     ] as const) expect(connectorResult(name, JSON.stringify(output))).toBeNull()
   })

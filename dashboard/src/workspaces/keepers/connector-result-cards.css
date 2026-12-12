@@ -264,7 +264,8 @@
 }
 .connector-timeline > div {
   position: relative;
-  height: 1.8rem;
+  --clip-height: 1.8rem;
+  height: calc(var(--clip-lanes) * var(--clip-height));
   flex: 1;
   background-color: var(--bg-1);
   background-image: linear-gradient(to right, var(--line-1) 1px, transparent 1px);
@@ -273,7 +274,8 @@
 }
 .connector-timeline span {
   position: absolute;
-  inset-block: 0;
+  inset-block-start: calc(var(--clip-lane) * var(--clip-height));
+  height: var(--clip-height);
   background: color-mix(in srgb, var(--info-fg) 23%, var(--bg-1));
   border-inline-start: 2px solid var(--info-fg);
   border-radius: var(--radius-sm);
@@ -282,7 +284,7 @@
   box-sizing: border-box;
   padding-inline-start: min(var(--sp-2), 1%);
   font-size: var(--fs-12);
-  line-height: 1.8rem;
+  line-height: var(--clip-height);
 }
 .connector-timeline small { color: var(--fg-2); }
 .connector-row[data-kind="video"] { grid-template-columns: minmax(0, 1fr); }

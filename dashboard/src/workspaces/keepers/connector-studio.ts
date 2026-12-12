@@ -52,7 +52,7 @@ function clips(value: unknown): Clip[] | null {
     const start = clip?.start
     const duration = clip?.duration
     if (!clip || hasError(clip) || typeof start !== 'number' || typeof duration !== 'number'
-      || start < 0 || duration <= 0 || !Number.isFinite(start + duration)) return null
+      || start < 0 || duration <= 0 || !Number.isFinite(start + duration) || start + duration <= start) return null
     decoded.push({ name: asString(clip.name) ?? `클립 ${decoded.length + 1}`, start, duration })
   }
   return decoded
@@ -115,8 +115,21 @@ function design(row: Row): ConnectorItem | null {
 
 const frames: Template['decode'] = (value, envelope) => {
   const root = asRecord(envelope?.document)
-  if (!root) return list(envelope?.nodes ?? value, design)
-  if (hasError(root) || !Array.isArray(root.children)) return null
+  if (!root) {
+    const nodes = asRecord(envelope?.nodes)
+    if (!nodes) return list(envelope?.nodes ?? value, design)
+    const frames: Row[] = []
+    for (const [id, raw] of Object.entries(nodes)) {
+      const node = asRecord(raw)
+      const frame = asRecord(node?.document)
+      if (!frame || frame.id !== id || hasError(node)) return null
+      frames.push(frame)
+    }
+    return list(frames, design)
+  }
+  if (hasError(root)) return null
+  if (root.type !== 'DOCUMENT' && root.type !== 'CANVAS' && asString(root.id)) return list([root], design)
+  if (!Array.isArray(root.children)) return null
   const frames: unknown[] = []
   for (const raw of root.children) {
     const node = asRecord(raw)

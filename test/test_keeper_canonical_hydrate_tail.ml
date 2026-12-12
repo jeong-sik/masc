@@ -236,12 +236,26 @@ let test_a_newest_turn_with_no_user_message_before_its_mark_asks_for_the_whole (
   let keeper_id = "keeper-no-barrier" in
   commit ~keepers_dir ~keeper_id ~turn:"t#1" ~input:"p1" ~reply:"r1" 1.0;
   commit ~keepers_dir ~keeper_id ~turn:"t#2" ~input:"" ~reply:"r2" 2.0;
-  let history = [ system; user ~turn:"t#1" "p1"; assistant "r1"; assistant ~turn:"t#2" "r2" ] in
-  let no_user = Whole (Store.No_user_message_up_to_newest { newest = turn "t#2" }) in
+  (* The first turn's reply search runs past the second turn's mark, so the
+     whole history adds the second turn again. A tail from message 2 sees
+     neither the first turn's input nor a user message before the mark. *)
+  let history = [ system; user "p1"; assistant ~turn:"t#2" "r2"; assistant "r1" ] in
+  check
+    (list string)
+    "the whole history adds the second turn again"
+    [ "assistant|t#2|r2" ]
+    (List.map
+       render
+       (ok_store (Store.hydrate_missing_turns ~keepers_dir ~keeper_id ~existing_messages:history)));
   check
     (list outcome)
     "a tail whose newest mark has no user message before it"
-    [ Same; Same; no_user; no_user; Whole Store.No_conversation_in_tail ]
+    [ Same
+    ; Whole (Store.Earlier_turn_text_after_newest { turn_id = turn "t#1"; newest = turn "t#2" })
+    ; Whole (Store.No_user_message_up_to_newest { newest = turn "t#2" })
+    ; Whole Store.No_stored_turn_in_tail
+    ; Whole Store.No_conversation_in_tail
+    ]
     (tail_outcomes ~keepers_dir ~keeper_id history)
 ;;
 

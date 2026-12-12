@@ -186,13 +186,18 @@ let fresh_item = function
   | _ :: _ as members -> [ { group = { members; chain = Fresh }; as_is = false } ]
 ;;
 
-let retain memory pending_set =
-  let still fact = Fact_set.mem fact pending_set in
+let retain memory pending_set ~unavailable =
+  let ready fact = Fact_set.mem fact pending_set in
+  let still fact = ready fact || unavailable fact in
   let places =
     Fact_map.fold
       (fun _ item kept ->
-        let group = { item.group with members = List.filter still item.group.members } in
-        save { item with group } kept)
+        (* The unavailable part must neither hide a readable sibling nor
+           be included in a request with missing bytes. Keep each part
+           separate, even after the store becomes readable again. *)
+        let visible, absent = List.partition ready item.group.members in
+        let keep members = save { item with group = { item.group with members } } in
+        kept |> keep visible |> keep (List.filter unavailable absent))
       memory.places
       Fact_map.empty
   in
@@ -203,15 +208,17 @@ let retain memory pending_set =
   }
 ;;
 
-let reconcile_pending memory ~pending =
-  let memory = retain memory (Fact_set.of_list pending) in
+let reconcile_pending ?(unavailable = fun _ -> false) memory ~pending =
+  let memory = retain memory (Fact_set.of_list pending) ~unavailable in
   { memory with revision = ref () }
 ;;
 
-let start memory ~generation ~slots ~wake ~pending =
+let start ?(unavailable = fun _ -> false) memory ~generation ~slots ~wake ~pending =
   let memory = if holds memory ~generation ~slots then memory else empty generation ~slots in
-  let pending_set, pending = unique_pending pending in
-  let memory = retain memory pending_set in
+  let pending_set, pending =
+    unique_pending (List.filter (fun f -> not (unavailable f)) pending)
+  in
+  let memory = retain memory pending_set ~unavailable in
   let places = memory.places in
   let placed =
     Fact_map.fold

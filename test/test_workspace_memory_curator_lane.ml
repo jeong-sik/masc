@@ -867,6 +867,83 @@ let test_vanished_refusal_is_forgotten () =
       check int "the returned fact reached the ledger" 1 (claim_count base_path)))
 ;;
 
+let test_unreadable_is_not_removed () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let server, asked = scene_server ~sw ~net ~clock (fun claims body ->
+      if List.mem "Unchanged" claims then bad_request else answered body) in
+    publish_lane base_path [ server.base_url ];
+    let keeper_id = "writer" in
+    commit_facts ~base_path ~keeper_id [ "Unchanged" ];
+    let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+    let path = Current.path_for_keepers_dir ~keepers_dir ~keeper_id in
+    let bytes = In_channel.with_open_bin path In_channel.input_all in
+    let other claims =
+      after_pass ~clock base_path (fun () -> commit_facts ~base_path ~keeper_id:"second" claims)
+    in
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check int "one initial refusal" 1 (set_aside base_path);
+      get (Fs_compat.save_file_atomic_strict path "{");
+      other [];
+      check int "empty readable inventory is inconclusive" 1 (set_aside base_path);
+      check bool "partial observation wakes the tick" true (snapshot base_path).observation_retry;
+      other [ "Available" ];
+      check int "partial inventory retains earlier evidence" 1 (set_aside base_path);
+      check int "the healthy store still progresses" 1 (claim_count base_path);
+      get (Fs_compat.save_file_atomic_strict path bytes);
+      other [ "Available"; "Another" ];
+      check int "the restored refusal was not retried" 1 (count_of [ "Unchanged" ] (asked ()));
+      check int "the restored refusal still stands" 1 (set_aside base_path)))
+;;
+
+let test_notification_can_request_reset () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let server, _ = scene_server ~sw ~net ~clock (fun _ -> answered) in
+    publish_lane base_path [ server.base_url ];
+    commit_facts ~base_path ~keeper_id:"writer" [ "Ready" ];
+    let attempted = Atomic.make false and queued = Atomic.make false in
+    let token =
+      Mcp_subscriptions.register
+        ~subscription_id:(`Int 2)
+        ~filter:
+          { Mcp_transport_protocol.tools_list_changed = false
+          ; prompts_list_changed = false
+          ; resources_list_changed = false
+          ; resource_subscriptions = [ Mcp_server_eio_resource.world_memory_log_uri ]
+          }
+        ~send:(function
+          | Mcp_subscriptions.Closing _ -> true
+          | Mcp_subscriptions.Notification _ ->
+            if published_entries base_path > 0 && not (Atomic.exchange attempted true)
+               && Curator.For_testing.publication_available ~base_path
+            then Atomic.set queued (Curator.request ~base_path = Curator.Queued);
+            true)
+    in
+    Fun.protect ~finally:(fun () -> Mcp_subscriptions.unregister token) (fun () ->
+      run_scene ~sw ~clock ~base_path ~config (fun () ->
+        check bool "published briefing notified" true (Atomic.get attempted);
+        check bool "subscriber can reenter without the publication lock" true (Atomic.get queued))))
+;;
+
+let test_second_start_leaves_live_batch () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let server, _ = scene_server ~sw ~net ~clock (fun _ -> answered) in
+    publish_lane base_path [ server.base_url ];
+    commit_facts ~base_path ~keeper_id:"writer" [ "Existing" ];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      let path = Log_store.log_path ~base_path in
+      let header : Log_store.batch_header =
+        { batch_id = "owner-preparing"; author = "curator"
+        ; started_at = "2026-10-14T09:00:00Z"; expected_changes = 1 }
+      in
+      let unwrap x = get (Result.map_error Log_store.error_to_string x) in
+      ignore (unwrap (Log_store.prepare_batch ~path ~header));
+      Curator.start ~sw ~config;
+      let report = unwrap (Log_store.recover_file ~path) in
+      check (list string) "the second start performs no recovery"
+        [ header.batch_id ]
+        (List.map (fun (h : Log_store.batch_header) -> h.batch_id) report.incomplete_batches)))
+;;
+
 let test_reconcile_without_lane () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let server, asked = scene_server ~sw ~net ~clock (fun _ _ -> bad_request) in
@@ -1010,6 +1087,9 @@ let () =
             test_transient_retry_and_idle_barrier
         ; test_case "vanished refusal is forgotten" `Quick test_vanished_refusal_is_forgotten
         ; test_case "reconcile without lane" `Quick test_reconcile_without_lane
+        ; test_case "partial reads keep refusal evidence" `Quick test_unreadable_is_not_removed
+        ; test_case "duplicate start preserves a live batch" `Quick test_second_start_leaves_live_batch
+        ; test_case "briefing sends outside publication" `Quick test_notification_can_request_reset
         ; test_case "late classification" `Quick test_late_classification
         ; test_case "late briefing" `Quick test_late_briefing
         ; test_case

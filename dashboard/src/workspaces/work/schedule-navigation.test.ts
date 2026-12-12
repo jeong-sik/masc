@@ -142,7 +142,12 @@ it('follows the replacement instance returned by edit even outside the loaded pa
   expect(calls).not.toContain(scheduleDetailPath(first.schedule_id))
 })
 
-it.each(['desk', null])('refreshes only the visible record after a late write, with Keeper scope %s', async keeper => {
+it.each([
+  { keeper: 'desk', status: 409 },
+  { keeper: null, status: 409 },
+  { keeper: 'desk', status: 200 },
+])('retains the current selection and focus after a late $status with Keeper scope $keeper', async ({ keeper, status }) => {
+  const success = write
   let finish!: (response: Response) => void
   write = () => new Promise(resolve => { finish = resolve })
   const view = open()
@@ -155,11 +160,14 @@ it.each(['desk', null])('refreshes only the visible record after a late write, w
   act(() => { navigate(other) })
   await waitFor(() => expect(view.container.querySelector('.md-detail')?.textContent).toContain('First row'))
   await view.findByRole('button', { name: '수정' })
-  await act(async () => finish(Response.json({ error: 'late failure' }, { status: 409 })))
+  const filter = view.getByRole('combobox', { name: '예약 대상 Keeper' })
+  filter.focus()
+  await act(async () => finish(status === 200 ? await success() : Response.json({ error: 'late failure' }, { status })))
   await waitFor(() => expect(calls.filter(path => path === scheduleDetailPath(first.schedule_id))).toHaveLength(2))
   expect(calls.filter(path => path === scheduleDetailPath(linked.schedule_id))).toHaveLength(1)
   expect((view.getByRole('button', { name: '수정' }) as HTMLButtonElement).disabled).toBe(false)
   expect(routeAddress(currentRoute.value)).toBe(other)
+  expect(document.activeElement).toBe(filter)
   expect(view.queryByRole('dialog')).toBeNull()
 })
 

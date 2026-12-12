@@ -1,5 +1,5 @@
 /** Work → 예약. The route owns the scope, the list owns its pagination. */
-import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { signal } from '@preact/signals-react'
 import { pruneSchedules } from '../../api/dashboard-schedule'
 import { InlineSpinner } from '../../components/common/inline-spinner'
@@ -108,22 +108,17 @@ function ScheduleLedger({ scope, link, onNavigate }: {
   const [scheduleDialog, setScheduleDialog] = useState<ScheduleDialog | null>(null)
   const [scheduleActionError, setScheduleActionError] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
-  const mountedRef = useRef(true)
   const scheduleActionOwnerRef = useRef<{ readonly epoch: number; readonly action: string } | null>(null)
 
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
-
-  useEffect(() => {
-    // A dialog opened on one notification cannot act on a later destination.
-    scheduleActionOwnerRef.current = null
+  useLayoutEffect(() => {
     setBusyAction(null)
     setScheduleDialog(null)
     setScheduleActionError(null)
+    // Release ownership during the route commit. A write can settle before
+    // passive effects run and must never navigate away from the new selection.
+    return () => {
+      scheduleActionOwnerRef.current = null
+    }
   }, [link?.scheduleId, link?.scheduleInstanceId])
 
   const session = authSession.value
@@ -223,7 +218,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
     setBusyAction(action)
     setScheduleActionError(null)
     const ownsAction = () =>
-      mountedRef.current && scheduleActionOwnerRef.current === owner && isEpochCurrent(startEpoch)
+      scheduleActionOwnerRef.current === owner && isEpochCurrent(startEpoch)
     let saved: Selection | null = null
     try {
       let message: string
@@ -262,7 +257,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
       } finally {
         if (scheduleActionOwnerRef.current === owner) {
           scheduleActionOwnerRef.current = null
-          if (mountedRef.current) setBusyAction((prev) => (prev === action ? null : prev))
+          setBusyAction((prev) => (prev === action ? null : prev))
         }
       }
     }

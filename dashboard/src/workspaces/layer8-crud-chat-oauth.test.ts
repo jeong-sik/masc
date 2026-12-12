@@ -98,14 +98,6 @@ async function flushUi(ms = 35): Promise<void> {
   await new Promise((r) => setTimeout(r, ms))
 }
 
-async function waitFor(predicate: () => boolean, timeoutMs = 800, stepMs = 15): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (predicate()) return
-    await flushUi(stepMs)
-  }
-}
-
 function makeKeeper(name = 'code-reviewer-sister'): KeeperRosterItem {
   return {
     name,

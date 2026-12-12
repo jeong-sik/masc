@@ -229,7 +229,7 @@ let claims store =
 let state_text (value : Machine.t) =
   match value.state with
   | Idle { store; seen_length = (_ : int option) } -> "idle, holding: " ^ claims store
-  | Asking { store; asking } -> Printf.sprintf "asking #%d, holding: %s" asking.ask (claims store)
+  | Asking { store; asking } -> Printf.sprintf "asking #%d, holding: %s" (Machine.Ticket.number asking.ask) (claims store)
   | Resting store -> "resting, holding: " ^ claims store
   | Refused_at_bottom store -> "refused at the bottom, holding: " ^ claims store
   | Stopped stop -> "stopped: " ^ stop_text stop
@@ -237,9 +237,9 @@ let state_text (value : Machine.t) =
 
 let fiber_text : Machine.fiber_change -> string = function
   | Keep -> "keep"
-  | Start asking -> Printf.sprintf "start #%d" asking.ask
+  | Start asking -> Printf.sprintf "start #%d" (Machine.Ticket.number asking.ask)
   | Cancel -> "cancel"
-  | Cancel_then_start asking -> Printf.sprintf "cancel, then start #%d" asking.ask
+  | Cancel_then_start asking -> Printf.sprintf "cancel, then start #%d" (Machine.Ticket.number asking.ask)
 ;;
 
 let unavailable_text : Machine.unavailable -> string = function
@@ -330,6 +330,15 @@ let step ?(at = 300.0) label place value event ~state ~fiber =
   next
 ;;
 
+(* Use the real ticket when the case names the active ask. A case
+   modelling an unrelated result must never manufacture a match. *)
+let ticket (value : Machine.t) number =
+  match value.state with
+  | Asking { asking; _ } when Machine.Ticket.number asking.ask = number -> asking.ask
+  | Idle _ | Asking _ | Resting _ | Refused_at_bottom _ | Stopped _ ->
+    Machine.Ticket.issue ~after:(number - 1)
+;;
+
 (* How the fiber of [value]'s reading ask ends, with what it was asked for,
    as the writer posts it. A late answer is read as one whatever it was
    asked for, so with no reading ask out it says the width the narrowing
@@ -342,7 +351,7 @@ let ended (value : Machine.t) ask (result : Read_result.t) =
     | Idle _ | Resting _ | Refused_at_bottom _ | Stopped _ ->
       Read_range (Masc.Librarian_width.next value.narrowing)
   in
-  Machine.Ask_ended { ask; result = Read_ended { asked; result } }
+  Machine.Ask_ended { ask = ticket value ask; result = Read_ended { asked; result } }
 ;;
 
 let write ?(trace = "turn") place value ~at w =
@@ -701,6 +710,39 @@ let test_late_answers () =
   late "a failed ask when idle" place idle (Ask_failed Raised) ~state:"idle, holding: ";
   check (list string) "nothing is committed" before (logs ());
   check (float 0.0) "the answers are counted" (counted +. 3.0) (late_answers ())
+;;
+
+(* A late result may still be in the mailbox when the diagnostic
+   number is reused. Retain the original event across that boundary. *)
+let test_ask_identity () =
+  let place, first = asking_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let stale = ended first 1 (answered (question place first) [ Add (stated owner) ]) in
+  let idle = Machine.decide place first ~at:101. (Declaration_changed None) in
+  let issue last_ask =
+    Machine.decide place { idle with last_ask } ~at:102.
+      (Declaration_changed (Some (declared [ fast ])))
+  in
+  let before = file_bytes (log_path place) in
+  List.iter (fun n ->
+    let next = issue n in
+    check int "display wraps without a negative number" 1 next.last_ask;
+    (match Machine.fiber_change ~before:first ~after:next with
+     | Cancel_then_start _ -> ()
+     | _ -> fail "a new question needs its own fiber");
+    let held = Machine.decide place next ~at:103. stale in
+    check bool "unrelated completion is dropped" true (held == next);
+    check string "stale result did not commit" before (file_bytes (log_path place)))
+    [ Int.max_int; 0 ];
+  let current = issue Int.max_int in
+  let live = ended current 1 (answered (question place current) [ Add (stated port) ]) in
+  let after = Machine.decide place current ~at:104. live in
+  let once = file_bytes (log_path place) in
+  check int "current answer commits" 1 (last_commit after).seq;
+  ignore (Machine.decide place after ~at:105. live : Machine.t);
+  check string "a repeated result commits nothing" once (file_bytes (log_path place))
 ;;
 
 (* {1 The current ask's result} *)
@@ -1126,7 +1168,7 @@ let test_making_room () =
   let read = last_commit room in
   let made =
     step "an answer that drops a fact" place room
-      (room_ended 3
+      (room_ended (ticket room 3)
          (room_answered (room_question room) [ Drop { ref_ = "m1"; reason = "held elsewhere" } ]))
       ~state:"idle, holding: " ~fiber:"cancel"
   in
@@ -1138,7 +1180,7 @@ let test_making_room () =
   let place, room = making_room () in
   let unchanged =
     step "an answer that changes nothing" place room
-      (room_ended 3
+      (room_ended (ticket room 3)
          (room_answered ~working_state:(Answer.Set "") (room_question room) [ Add (stated port) ]))
       ~state:("idle, holding: " ^ owner) ~fiber:"cancel"
   in
@@ -1151,7 +1193,7 @@ let test_making_room () =
   in
   let stale =
     step "an answer about a fact retracted while it was asked" place retracted
-      (room_ended 3
+      (room_ended (ticket room 3)
          (room_answered shown [ Revise { ref_ = "m1"; into = stated "the owner is the platform team" } ]))
       ~state:"idle, holding: " ~fiber:"cancel"
   in
@@ -1177,7 +1219,7 @@ let test_making_room_follows_the_item () =
   let place, room = making_room () in
   let (_ : Machine.t) =
     step "no slot answers" place room
-      (room_ended 3
+      (room_ended (ticket room 3)
          (Room_not_answered { question = room_question room; slots = [ fast, Silent Busy ] }))
       ~state:("idle, holding: " ^ owner) ~fiber:"cancel"
   in
@@ -1186,7 +1228,7 @@ let test_making_room_follows_the_item () =
   let observed = Digest.digest_of_bytes "held" in
   let (_ : Machine.t) =
     step "Memory that is not the log's" place room
-      (room_ended 3 (Room_memory_diverged { expected; observed }))
+      (room_ended (ticket room 3) (Room_memory_diverged { expected; observed }))
       ~state:("stopped: " ^ stop_text (Log_diverged { expected; observed }))
       ~fiber:"cancel"
   in
@@ -1204,7 +1246,7 @@ let test_making_room_follows_the_item () =
   let stopped = room_outcomes "store_stopped" in
   let (_ : Machine.t) =
     step "an answer whose line finds another snapshot" place room
-      (room_ended 3 (room_answered shown [ Drop { ref_ = "m1"; reason = "held elsewhere" } ]))
+      (room_ended (ticket room 3) (room_answered shown [ Drop { ref_ = "m1"; reason = "held elsewhere" } ]))
       ~state:("stopped: " ^ stop_text stop) ~fiber:"cancel"
   in
   check (pair (float 0.0) (float 0.0)) "is counted as the store's stop, not as made"
@@ -1349,7 +1391,7 @@ let test_resume () =
 
 (* A write stops the store while ask 1 is out, and its answer is still in
    the mailbox after the resume. The resumed writer keeps the lane value and
-   numbers its next ask 2, so that answer is late. *)
+   issues a fresh ticket, so that answer is late. *)
 let test_resume_keeps_the_lane_and_the_last_number () =
   let place, value = asking_place () in
   let question = question place value in
@@ -1364,7 +1406,7 @@ let test_resume_keeps_the_lane_and_the_last_number () =
   let log = file_bytes (log_path place) in
   let (_ : Machine.t) =
     step "the answer to the ask before the stop" place resumed
-      (ended resumed 1 (answered question [ Add (stated owner) ]))
+      (ended value 1 (answered question [ Add (stated owner) ]))
       ~state:"asking #2, holding: " ~fiber:"keep"
   in
   check string "is not committed" log (file_bytes (log_path place))
@@ -1678,7 +1720,7 @@ let test_spurious_alone_cannot_skip () =
   let bytes = file_bytes (log_path place) in
   let forged =
     Machine.Ask_ended
-      { ask = 1
+      { ask = ticket value 1
       ; result =
           Read_ended
             { asked = Read_item_alone
@@ -1785,7 +1827,7 @@ let test_an_item_read_alone_and_a_room_that_fits_no_slot () =
   let shown = room_question room in
   let fits_none =
     step "every slot refused the room for its input" place room
-      (room_ended 3 (Room_not_answered { question = shown; slots = sized Input_too_large }))
+      (room_ended (ticket room 3) (Room_not_answered { question = shown; slots = sized Input_too_large }))
       ~state:("idle, holding: " ^ owner) ~fiber:"cancel"
   in
   check string "fits none" "fits none" (last_room_text fits_none);
@@ -1811,13 +1853,13 @@ let test_each_room_end_is_kept () =
   let place, room = making_room () in
   let made =
     Machine.decide place room ~at:320.0
-      (room_ended 3
+      (room_ended (ticket room 3)
          (room_answered (room_question room) [ Drop { ref_ = "m1"; reason = "held elsewhere" } ]))
   in
   check string "an answer committed" "made" (last_room_text made);
   let place, room = making_room () in
   let unchanged =
-    Machine.decide place room ~at:320.0 (room_ended 3 (room_answered (room_question room) []))
+    Machine.decide place room ~at:320.0 (room_ended (ticket room 3) (room_answered (room_question room) []))
   in
   check string "an answer that changes nothing" "unchanged" (last_room_text unchanged);
   let place, room = making_room () in
@@ -1828,11 +1870,11 @@ let test_each_room_end_is_kept () =
   in
   let stale =
     Machine.decide place retracted ~at:320.0
-      (room_ended 3 (room_answered shown [ Drop { ref_ = "m1"; reason = "held elsewhere" } ]))
+      (room_ended (ticket room 3) (room_answered shown [ Drop { ref_ = "m1"; reason = "held elsewhere" } ]))
   in
   check string "an answer about a fact gone" "stale" (last_room_text stale);
   let place, room = making_room () in
-  let failed = Machine.decide place room ~at:320.0 (room_ended 3 (Room_failed Raised)) in
+  let failed = Machine.decide place room ~at:320.0 (room_ended (ticket room 3) (Room_failed Raised)) in
   check string "a failed ask" "not judged" (last_room_text failed)
 ;;
 
@@ -2529,6 +2571,7 @@ let () =
         ; test_case "resting, the same value with a new resolution" `Quick
             test_resting_same_value_new_resolution
         ; test_case "stopped" `Quick test_stopped
+        ; test_case "ask identity after number reuse" `Quick test_ask_identity
         ; test_case "late answers" `Quick test_late_answers
         ] )
     ; ( "result"

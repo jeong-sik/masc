@@ -111,7 +111,7 @@ let asking ?(asked = Masc.Librarian_read_result.Read_range Masc.Librarian_width.
   Machine.Asking
     { store = Lazy.force store
     ; asking =
-        { Machine.ask = 1
+        { Machine.ask = Machine.Ticket.issue ~after:0
         ; since = 100.0
         ; lane = declared ()
         ; removed_since = []

@@ -193,7 +193,7 @@ let room_json (machine : Machine.t) : Last.room -> Yojson.Safe.t = function
 let asking_json : Machine.state -> Yojson.Safe.t = function
   | Asking { asking; store = (_ : Store.t) } ->
     `Assoc
-      [ "ask", `Int asking.ask
+      [ "ask", `Int (Machine.Ticket.number asking.ask)
       ; "since", `Float asking.since
       ; ( "asked"
         , `String

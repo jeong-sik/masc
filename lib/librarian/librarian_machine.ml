@@ -22,8 +22,20 @@ type asked =
   | Read of Read_result.asked
   | Room of Room_result.asked
 
+module Questions = Librarian_question_laws
+
+module Ticket = struct
+  (* No mutable content is exposed or updated. The mailbox and its
+     fiber retain a unique allocation for as long as either needs it. *)
+  type t = int ref
+
+  let issue ~after = ref (Questions.number Int.max_int (Int.max 0 after))
+  let number (t : t) = !t
+  let same (a : t) (b : t) = a == b
+end
+
 type asking =
-  { ask : int
+  { ask : Ticket.t
   ; since : float
   ; lane : declared
   ; removed_since : (string * int) list
@@ -145,7 +157,7 @@ let molt_trace = function
 ;;
 
 let start_molt t ~at store ~(declared : declared) trigger =
-  let ask = t.last_ask + 1 in
+  let ask = Ticket.issue ~after:t.last_ask in
   let asking : asking =
     { ask
     ; since = at
@@ -162,14 +174,14 @@ let start_molt t ~at store ~(declared : declared) trigger =
   in
   { t with
     state = Asking { store; asking }
-  ; last_ask = ask
+  ; last_ask = Ticket.number ask
   ; pending_molt = Pending_molt_lattice.bottom
   ; pending_molt_categories = None
   }
 ;;
 
 let start_chunked_room t ~at store ~(declared : declared) ~molt_trigger ~trace ~category ~rest =
-  let ask = t.last_ask + 1 in
+  let ask = Ticket.issue ~after:t.last_ask in
   let cat_token = Keeper_memory_os_types.category_to_string category in
   let chunk_trace =
     match molt_trigger with
@@ -190,7 +202,7 @@ let start_chunked_room t ~at store ~(declared : declared) ~molt_trigger ~trace ~
     | [] -> None
     | _ :: _ -> Some (molt_trigger, rest)
   in
-  { t with state = Asking { store; asking }; last_ask = ask; pending_molt_categories }
+  { t with state = Asking { store; asking }; last_ask = Ticket.number ask; pending_molt_categories }
 ;;
 
 let growth_molt_trigger ~keeper_id ~before_facts ~after_facts =
@@ -257,7 +269,7 @@ let ask place t ~at store ~asked =
     in
     if Librarian_unread.has_unread reading
     then (
-      let ask = t.last_ask + 1 in
+      let ask = Ticket.issue ~after:t.last_ask in
       { t with
         state =
           Asking
@@ -271,7 +283,7 @@ let ask place t ~at store ~asked =
                 ; bottom = t.bottom
                 }
             }
-      ; last_ask = ask
+      ; last_ask = Ticket.number ask
       })
     else idle
 ;;
@@ -280,7 +292,7 @@ let ask place t ~at store ~asked =
    committed, under the lane value that item was asked with. It reads no
    turn log, so it is asked whatever is unread. *)
 let ask_room t ~at store ~(declared : declared) ~trace =
-  let ask = t.last_ask + 1 in
+  let ask = Ticket.issue ~after:t.last_ask in
   { t with
     state =
       Asking
@@ -294,7 +306,7 @@ let ask_room t ~at store ~(declared : declared) ~trace =
             ; bottom = t.bottom
             }
         }
-  ; last_ask = ask
+  ; last_ask = Ticket.number ask
   }
 ;;
 
@@ -395,7 +407,7 @@ type event =
   | Turn_closed
   | Pulse
   | Ask_ended of
-      { ask : int
+      { ask : Ticket.t
       ; result : ended
       }
   | Declaration_changed of declared option
@@ -547,7 +559,7 @@ let no_answer place t ~at store (asking : asking) ~asked (question : Read_result
 ;;
 
 (* The envelope, echoed ask and the question must agree. In particular a
-   matching ask number is insufficient authority for a size skip. *)
+   matching ask ticket is insufficient authority for a size skip. *)
 let consistent_read (outstanding : Read_result.asked) reported (question : Read_result.question) =
   let request : Read_result.asked -> Bottom_laws.request = function
     | Read_range All -> Unbounded
@@ -993,11 +1005,11 @@ let table place t ~at event =
   | (Asking _ | Refused_at_bottom _ | Stopped _), Pulse -> t
   (* Asking, Ask_ended of the current ask: its result is committed or ends
      the ask. *)
-  | Asking { store; asking }, Ask_ended { ask; result } when Int.equal ask asking.ask ->
+  | Asking { store; asking }, Ask_ended { ask; result } when Questions.current Ticket.same asking.ask ask ->
     ended place t ~at store asking result
-  (* Asking, Ask_ended of another number; Idle, Resting, Refused_at_bottom,
+  (* Asking, Ask_ended of another ticket; Idle, Resting, Refused_at_bottom,
      Stopped, Ask_ended: a late answer. *)
-  | (Idle _ | Asking _ | Resting _ | Refused_at_bottom _ | Stopped _), Ask_ended { ask = (_ : int); result }
+  | (Idle _ | Asking _ | Resting _ | Refused_at_bottom _ | Stopped _), Ask_ended { ask = (_ : Ticket.t); result }
     -> late place t result
   (* Idle, Resting, Refused_at_bottom, Declaration_changed: the new value is
      held and the next ask reads with it; with no value that is Idle. A size
@@ -1006,7 +1018,7 @@ let table place t ~at event =
     , Declaration_changed lane ) -> next_ask place { t with lane } ~at store
   (* Asking, Declaration_changed: with the question side the same only the
      slots changed, and the ask goes on. Another question side, or no lane
-     value, gives the next ask a new number, so the ask that is out is
+     value, gives the next ask a new ticket, so the ask that is out is
      cancelled and its answer is late. *)
   | Asking { store; asking = (_ : asking) }, Declaration_changed lane ->
     (match t.lane, lane with
@@ -1366,9 +1378,10 @@ let out = function
 ;;
 
 let fiber_change ~before ~after =
-  match out before.state, out after.state with
-  | None, None -> Keep
-  | Some was, Some now -> if Int.equal was.ask now.ask then Keep else Cancel_then_start now
-  | Some (_ : asking), None -> Cancel
-  | None, Some now -> Start now
+  let same (a : asking) (b : asking) = Ticket.same a.ask b.ask in
+  match Questions.follow same (out before.state) (out after.state) with
+  | Questions.Keep -> Keep
+  | Start asking -> Start asking
+  | Cancel -> Cancel
+  | Replace asking -> Cancel_then_start asking
 ;;

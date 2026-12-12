@@ -257,8 +257,9 @@ let external_person_observation_keeps_its_scope () =
   let row index item : Read_unit.item =
     { index; name = { store = External; at = index }; body = External_row item }
   in
+  let held = observed "available status" in
   let question, _ =
-    ask [] [ { (unit item) with
+    ask [ held ] [ { (unit item) with
                 kind = Reset { cause = Turn_log.Cleared; items = [ row 0 older; row 1 item; row 2 other ] }
               }
            ; { (unit older) with line = 240 } ]
@@ -341,6 +342,38 @@ let external_person_observation_keeps_its_scope () =
     (List.sort String.compare
        [ Types.memory_id_of_claim "independent"; Types.memory_id (List.nth plan.facts 1) ])
     (List.map Types.memory_id one.facts |> List.sort String.compare);
+  let seen name : Answer.op = Seen { ref_ = "m1"; from_units = [ name ] } in
+  let confirmed =
+    Plan.of_answer ~shown:(Read question.shown) ~personal_sources:question.personal_sources
+      ~facts:[ held ] ~removed_since:[ Types.memory_id first, 17 ]
+      ~at:item.received_at ~trace_id:"trace-1"
+      { parsed with ops = [ seen "u1"; seen "u2"; select 1; seen "u9" ] }
+  in
+  check (list string) "only the independent citation spends the name"
+    [ Types.memory_id held ] confirmed.effects.touched;
+  check bool "the reserved citation does not spend a name before a valid one" true
+    (List.map (fun (n, why, _) -> n, why) confirmed.effects.not_applied =
+       [ 0, Masc.Librarian_effects.Source_reserved_for_personal_memory
+       ; 2, Removed_during_flight { seq = 17 }
+       ; 3, Ref_used_twice ]);
+  check (list (pair string (list int))) "the credited unit is u2 alone"
+    [ Types.memory_id held, [ 240 ] ] confirmed.effects.sources;
+  let promote n : Answer.op =
+    Promote_to_world
+      { refs = [ "m1" ]; claim = string_of_int n; scope = "workspace"
+      ; category = Preference; facets = [] }
+  in
+  let test_promotions =
+    Plan.of_answer ~shown:(Read question.shown) ~personal_sources:question.personal_sources
+      ~facts:[ held ] ~removed_since:[ Types.memory_id first, 17 ]
+      ~at:item.received_at ~trace_id:"trace-1"
+      { parsed with ops = List.init 5 promote @ [ select 1 ] }
+  in
+  check bool "reserved promotions spend no capacity" true
+    (List.is_empty test_promotions.effects.promotions
+     && List.map (fun (_, why, _) -> why) test_promotions.effects.not_applied =
+          List.init 5 (fun _ -> Masc.Librarian_effects.Source_reserved_for_personal_memory)
+          @ [ Removed_during_flight { seq = 17 } ]);
   let evidence_for source =
     let scope = Option.get (Attention.original_message_scope source) in
     match List.filter (Types.in_personal_scope scope) plan.facts with

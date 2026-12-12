@@ -474,50 +474,44 @@ let sources_of stated =
     stated
 ;;
 
-let reserve_personal_sources ~removed_since screened =
-  let classify op =
-    let use : string Personal.proposal =
-      match op.states with
-      | Some (New_personal { fact; offset; unredacted_claim_id }) ->
-        Scoped (memory_id fact, offset, unredacted_claim_id, memory_id_of_claim fact.claim)
-      | Some (New_claim (id, _, cited)) -> Ordinary (id, cited)
-      | Some (Seen_again (_, cited)) -> Confirmation cited
-      | None -> Unattributed (* a removal or promotion *)
-    in
-    op, use
-  in
+let proposal op : string Personal.proposal =
+  match op.states with
+  | Some (New_personal { fact; offset; unredacted_claim_id }) ->
+    Scoped (memory_id fact, offset, unredacted_claim_id, memory_id_of_claim fact.claim)
+  | Some (New_claim (id, _, cited)) -> Ordinary (id, cited)
+  | Some (Seen_again (_, cited)) -> Confirmation cited
+  | None -> Unattributed (* a removal or promotion *)
+;;
+
+let reserve_personal_sources prepared =
   let add key (offsets, claims) =
     match key with
     | Personal.Unit n -> Offsets.add n offsets, claims
     | Claim id -> offsets, Ids.add id claims
   in
+  let scoped =
+    List.filter_map (function
+      | _, _, Some (Ok (op, _)) -> Some (proposal op)
+      | _, _, (Some (Error _) | None) -> None)
+      prepared
+  in
+  Personal.collect (Offsets.empty, Ids.empty) add scoped
+;;
+
+let check_reservation ~removed_since reserved op =
   let mem key (offsets, claims) =
     match key with
     | Personal.Unit n -> Offsets.mem n offsets
     | Claim id -> Ids.mem id claims
   in
-  let scoped op =
-    match op.states with
-    | Some (New_personal _) -> true
-    | Some (New_claim _ | Seen_again _) | None -> false
-  in
-  if not (List.exists scoped screened)
-  then screened, [], None
-  else (
-    let proposals = List.map classify screened in
-    let reserved =
-      Personal.collect (Offsets.empty, Ids.empty) add (List.map snd proposals)
-    in
-    let removed id = By_id.find_opt id removed_since in
-    let accepted, refused =
-      List.partition_map (fun (op, use) ->
-        match Personal.judge mem removed reserved use with
-        | Accept -> Either.Left op
-        | Reserved -> Either.Right (op.number, Effects.Source_reserved_for_personal_memory, None)
-        | Withdrawn seq -> Either.Right (op.number, Effects.Removed_during_flight { seq }, None))
-        proposals
-    in
-    accepted, refused, reserved)
+  let removed id = By_id.find_opt id removed_since in
+  match reserved with
+  | None -> Ok ()
+  | Some _ ->
+    (match Personal.judge mem removed reserved (proposal op) with
+     | Accept -> Ok ()
+     | Reserved -> Error Effects.Source_reserved_for_personal_memory
+     | Withdrawn seq -> Error (Effects.Removed_during_flight { seq }))
 ;;
 
 let of_answer
@@ -536,25 +530,36 @@ let of_answer
     List.fold_left (fun by_id fact -> By_id.add (memory_id fact) fact by_id) By_id.empty facts
   in
   let removed_since = Withdrawal.index By_id.empty By_id.add removed_since in
+  let inspect named_before promotions_accepted number op =
+    screen ~is_public_board_post ~redact ~by_id ~promotions_accepted ~shown ~current
+      ~removed_since ~named_before ~personal_sources ~at ~trace_id number op
+  in
+  (* Personal observations cite only units. Resolve them once, independently
+     of names and promotion counts. A reserved op cannot spend either. *)
+  let prepared =
+    List.mapi (fun number op ->
+      let personal =
+        match op with
+        | Answer.Remember_personal _ -> Some (inspect Ids.empty 0 number op)
+        | Add _ | Drop _ | Merge _ | Revise _ | Seen _ | Synthesize _ | Molt _
+        | Promote_to_world _ -> None
+      in
+      number, op, personal) answer.ops
+  in
+  let reserved = reserve_personal_sources prepared in
   let screened, refused, (_ : Ids.t), (_ : int) =
     List.fold_left
-      (fun (screened, refused, named_before, promotions_accepted) (number, op) ->
-         match
-           screen
-             ~is_public_board_post
-             ~redact
-             ~by_id
-             ~promotions_accepted
-             ~shown
-             ~current
-             ~removed_since
-             ~named_before
-             ~personal_sources
-             ~at
-             ~trace_id
-             number
-             op
-         with
+      (fun (screened, refused, named_before, promotions_accepted) (number, op, personal) ->
+         let checked =
+           let* candidate, named =
+             match personal with
+             | Some result -> result
+             | None -> inspect named_before promotions_accepted number op
+           in
+           let* () = check_reservation ~removed_since reserved candidate in
+           Ok (candidate, named)
+         in
+         match checked with
          | Ok (screened_op, named) ->
            let promotions_accepted =
              if Option.is_some screened_op.promotion
@@ -568,11 +573,9 @@ let of_answer
          | Error why ->
            screened, (number, why, carried_after_refusal why (stated_fact op)) :: refused, named_before, promotions_accepted)
       ([], [], Ids.empty, 0)
-      (List.mapi (fun number op -> number, op) answer.ops)
+      prepared
   in
-  let screened, reserved_refusals, reserved =
-    reserve_personal_sources ~removed_since (List.rev screened)
-  in
+  let screened = List.rev screened in
   let rec settle withdrawn =
     let live = List.filter (fun op -> not (Op_numbers.mem op.number withdrawn)) screened in
     let removal_of =
@@ -706,7 +709,7 @@ let of_answer
               (fun (left, (_ : Effects.why_not), (_ : Answer.new_fact option))
                 (right, (_ : Effects.why_not), (_ : Answer.new_fact option)) ->
                  Int.compare left right)
-              (let rejected = refused @ reserved_refusals @ withdrawn_ops in
+              (let rejected = refused @ withdrawn_ops in
                if Personal.guarded reserved
                then List.map (fun (n, why, body) -> n, why, Personal.publish reserved body) rejected
                else rejected)

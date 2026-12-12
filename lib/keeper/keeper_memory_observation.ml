@@ -12,7 +12,7 @@ type t =
   ; snapshot : snapshot option
   }
 
-let read ~(config : Workspace.config) ~keepers_dir ~keeper_id =
+let capture ~(config : Workspace.config) ~keepers_dir ~keeper_id =
   let base_path = config.base_path in
   let sample () : Writer.observation =
     match Keeper_memory_writers.find ~base_path with
@@ -20,17 +20,24 @@ let read ~(config : Workspace.config) ~keepers_dir ~keeper_id =
     | Some table -> Librarian_writers.observe table keeper_id
   in
   let before = sample () in
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    Current.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id)
-  |> Result.map (fun seen ->
-    (* Reuse this digest for retrieval events. Never reopen the file
-       between reading the projection and computing its identity. *)
-    let snapshot =
-      Option.map (fun (value, compute) ->
-        let digest = lazy (compute ()) in
-        value, (fun () -> Lazy.force digest)) seen
-    in
-    { before; sample; snapshot })
+  let result =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Current.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id)
+  in
+  let snapshot =
+    (* Retain the bytes, not a callback that would reopen the file. *)
+    Result.map
+      (Option.map (fun (value, compute) ->
+         let digest = lazy (compute ()) in
+         value, (fun () -> Lazy.force digest)))
+      result
+  in
+  { before; sample; snapshot = Result.value snapshot ~default:None }, snapshot
+;;
+
+let read ~config ~keepers_dir ~keeper_id =
+  let captured, result = capture ~config ~keepers_dir ~keeper_id in
+  Result.map (fun _ -> captured) result
 ;;
 
 let snapshot t = t.snapshot
@@ -52,11 +59,24 @@ let finish t =
   Laws.decide same matches t.before (t.sample ())
 ;;
 
-type sample = assessment * (int * Digest.digest) option
+type sample =
+  { verdict : assessment
+  ; file : (int * Digest.digest) option
+  ; read_ok : bool
+  }
 
-let sample t = finish t, identity t
+let sample ~config ~keepers_dir ~keeper_id =
+  let t, result = capture ~config ~keepers_dir ~keeper_id in
+  let verdict = finish t in
+  Result.map (Option.map fst) result,
+  { verdict; file = identity t; read_ok = Result.is_ok result }
+;;
 
-let reconcile (a, first) (b, last) = Laws.reconcile a b (first = last)
+let admit t ~ordinary = Laws.admission t.verdict t.read_ok ordinary
+
+let reconcile first last =
+  Laws.reconcile first.verdict last.verdict (first.file = last.file)
+;;
 
 let fields ({ warning; _ } : assessment) =
   let report state guidance details =

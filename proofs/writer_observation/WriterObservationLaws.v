@@ -263,8 +263,9 @@ End Window.
     has its own interval. Events in between are immaterial provided
     the exact snapshot is still current and both reads were sound. *)
 Definition reconcile {S} (first last : assessment S) (same_file : bool) :=
-  if incomplete last then last else
-  if incomplete first then first else
+  if incomplete first then
+    match warning last with Some (Stopped s) => warn (Stopped s) | _ => first end
+  else if incomplete last then last else
   if same_file then
     match warning first with Some _ => first | None => last end
   else warn Changed.
@@ -273,14 +274,16 @@ Theorem two_reads_required {S} (a b : assessment S) same :
   incomplete (reconcile a b same) = false <->
   incomplete a = false /\ incomplete b = false /\ same = true.
 Proof.
-  destruct a as [[u|] []],b as [[v|] []],same; unfold reconcile; cbn; unfold warn; intuition congruence.
+  destruct a as [[u|] []],b as [[v|] []],same; unfold reconcile; cbn;
+    try destruct v; unfold warn; cbn; intuition congruence.
 Qed.
 
 Theorem both_checked {S} (a b : assessment S) same :
   reconcile a b same = Assess None false <->
   a = Assess None false /\ b = Assess None false /\ same = true.
 Proof.
-  destruct a as [[u|] []],b as [[v|] []],same; unfold reconcile; cbn; unfold warn; intuition congruence.
+  destruct a as [[u|] []],b as [[v|] []],same; unfold reconcile; cbn;
+    try destruct v; unfold warn; cbn; intuition congruence.
 Qed.
 
 Theorem restored_after_mismatch {S} :
@@ -290,3 +293,31 @@ Theorem restored_after_mismatch {S} :
   @reconcile S (Assess (Some Offline) false) (Assess None false) true =
     Assess (Some Offline) false.
 Proof. repeat split. Qed.
+
+(** The snapshot reader may fail independently of the writer. A
+    verified file-bound row is independent of both. *)
+Definition admission {S} (a : assessment S) (read_ok ordinary : bool) :=
+  if ordinary then read_ok && negb (incomplete a) else true.
+
+Theorem no_unchecked_evaluation {S} (first last : assessment S) read_ok same :
+  admission first read_ok true = false ->
+  read_ok = false \/ incomplete (reconcile first last same) = true.
+Proof.
+  unfold admission. destruct read_ok; [|auto].
+  cbn. intros H. right. apply negb_false_iff in H.
+  unfold reconcile. rewrite H. destruct (warning last) as [[]|]; auto.
+Qed.
+
+Theorem independent_source {S} (a : assessment S) read_ok :
+  admission a read_ok false = true.
+Proof. reflexivity. Qed.
+
+Theorem checked_for_delivery {S} (first last : assessment S) same :
+  incomplete (reconcile first last same) = false ->
+  admission first true true = true /\ admission last true true = true /\ same = true.
+Proof. rewrite two_reads_required. intros (F & L & E). unfold admission. now rewrite F,L,E. Qed.
+
+Theorem stop_survives_error {S} (why : S) :
+  reconcile (warn (Stopped why)) (warn Mismatch) false = warn (Stopped why) /\
+  reconcile (warn Mismatch) (warn (Stopped why)) false = warn (Stopped why).
+Proof. split; reflexivity. Qed.

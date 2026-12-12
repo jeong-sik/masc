@@ -282,8 +282,22 @@ let test_writer_not_started () =
     (Option.is_none (Masc.Keeper_memory_writers.find ~base_path:config.base_path));
   check bool "local verdicts are available" false (Json.to_bool (member "incomplete" output))
 
+let check_selection_receipt ~config ~keeper_id ~sent output =
+  let entries =
+    Fs_compat.load_file (evaluation_journal ~config ~keeper_id)
+    |> String.split_on_char '\n'
+    |> List.filter ((<>) "")
+    |> List.map Yojson.Safe.from_string
+    |> List.filter (fun row -> member "selection_id" row = member "selection_id" output)
+  in
+  let started = List.filter (fun row -> text "status" row = "started") entries in
+  check int "provider evidence matches actual calls" sent (List.length started);
+  let receipt = List.find (fun row -> text "status" row = "selection_completed") entries in
+  check bool "receipt preserves the incomplete result" true
+    (member "result" (member "outcome" receipt) = output)
+
 let test_writer_same_revision ~before () =
-  with_fixture ~writer:true @@ fun ~config:_ ~meta:_ ~keepers_dir ~keeper_id ~observed:_ ~reply ~dispatch ->
+  with_fixture ~writer:true @@ fun ~config ~meta:_ ~keepers_dir ~keeper_id ~observed ~reply ~dispatch ->
   let path = Current.path_for_keepers_dir ~keepers_dir ~keeper_id in
   let bytes = In_channel.with_open_bin path In_channel.input_all in
   let replace content = Fs_compat.save_file_atomic_strict path content |> require in
@@ -291,6 +305,7 @@ let test_writer_same_revision ~before () =
   let clean = dispatch () in
   check bool "journal confirmed the selection" true (member "memory_writer" clean = `Null);
   check bool "fixture exercises negative verdicts" true (integer "not_needed_count" clean > 0);
+  observed := [];
   if before then replace mismatch;
   reply := (fun body ->
     replace (if before then bytes else mismatch);
@@ -298,10 +313,61 @@ let test_writer_same_revision ~before () =
   let output = dispatch () in
   check string "both reads must match the journal" "snapshot_mismatch"
     (text "state" (member "memory_writer" output));
-  check bool "deferred ordinary verdicts" true (rows "deferred" output <> []);
+  if before then (
+    check int "no request for unverified facts" 0 (List.length !observed);
+    check int "no assessment" 0 (integer "assessed_count" output);
+    check int "withheld ordinary facts" 3 (List.length (rows "unavailable" output));
+    check_selection_receipt ~config ~keeper_id ~sent:0 output)
+  else check bool "deferred ordinary verdicts" true (rows "deferred" output <> []);
   check bool "no stale positive" true (rows "selected" output = []);
   check int "no stale negative" 0 (integer "not_needed_count" output);
   check bool "cannot infer absence" true (Json.to_bool (member "incomplete" output))
+
+let test_writer_only_verified_file ~broken () =
+  with_fixture ~writer:true @@ fun ~config ~meta ~keepers_dir ~keeper_id ~observed ~reply ~dispatch ->
+  let root = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  Fs_compat.mkdir_p root;
+  Fs_compat.save_file_atomic_strict (Filename.concat root "approval.txt") "source bytes" |> require;
+  (match Source.upsert_file_fact
+     ~ordinary_facts:(fun () -> Ok (snapshot ~keepers_dir ~keeper_id).facts)
+     ~config ~meta ~keepers_dir ~now:(Time_compat.now ()) ~claim:"Verified file claim"
+     ~source_path:"approval.txt" () with
+   | Ok _ -> ()
+   | Error failure -> fail (Source.write_error_to_string failure));
+  let path = Current.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  let bytes = In_channel.with_open_bin path In_channel.input_all in
+  let replace content = Fs_compat.save_file_atomic_strict path content |> require in
+  replace (if broken then "{" else bytes ^ " ");
+  if broken then (
+    let writers = Option.get (Masc.Keeper_memory_writers.find ~base_path:config.base_path) in
+    match Masc.Librarian_writers.write writers keeper_id ~by:Keeper ~trace:"external edit"
+            (Remember { claim = "diagnostic"; category = Constraint; basis = Observed Transcript }) with
+    | Unavailable (Store_stopped (Log_diverged _)) -> ()
+    | _ -> fail "the altered snapshot must stop the writer");
+  reply := (fun body -> replace bytes; response ~choose:(fun _ -> "current_decision") body);
+  let output = dispatch () in
+  let request = match !observed with [one] -> one | _ -> fail "one file request expected" in
+  let questions = member "questions" request |> Json.to_assoc |> List.map fst in
+  check bool "only file evidence reaches the provider" true
+    (match questions with [id] -> String.starts_with ~prefix:"source:" id | _ -> false);
+  check int "no stale evidence in the request" 1 (List.length (rows "candidates" (member "state" request)));
+  check int "count only evaluated identities" 1 (integer "assessed_count" output);
+  check_selection_receipt ~config ~keeper_id ~sent:1 output;
+  check int "no unrequested verdicts" 0 (List.length (rows "deferred" output));
+  let held = List.filter_map (fun row ->
+    match member "id" row with `String id -> Some id | _ -> None) (rows "unavailable" output) in
+  check int "each withheld or newly visible ID reported once" 3 (List.length held);
+  check int "distinct ordinary IDs" 3 (List.length (List.sort_uniq String.compare held));
+  check string "independent file decision is delivered" "source_bound_current_memory"
+    (text "store" (member "current" (List.hd (rows "selected" output))));
+  let writer = member "memory_writer" output in
+  if broken then (
+    check string "writer failure survives a read error" "store_stopped_log_diverged" (text "stop" writer);
+    check bool "store error retained" true
+      (List.exists (fun row -> text "kind" row = "current_store_unavailable") (rows "unavailable" output)))
+  else check string "restoring the bytes cannot certify the first read" "snapshot_mismatch"
+    (text "state" writer);
+  check bool "incomplete ordinary evidence" true (Json.to_bool (member "incomplete" output))
 
 let test_unavailable ~enabled ~excluded () =
   with_fixture ~enabled ~excluded @@ fun ~config:_ ~meta:_ ~keepers_dir:_ ~keeper_id:_ ~observed ~reply:_ ~dispatch ->
@@ -493,7 +559,9 @@ let () = run "personal memory select descriptor HTTP"
     test_case "negative verdict invalidated by current retirement" `Quick (test_negative_or_readded_evidence_changes ~readd:false);
     test_case "identical readd cannot reuse selected incarnation" `Quick (test_negative_or_readded_evidence_changes ~readd:true);
     test_case "standalone selection is marked" `Quick test_writer_not_started;
-    test_case "restoring bytes cannot certify the first read" `Quick (test_writer_same_revision ~before:true);
+    test_case "verified file alone goes to the provider" `Quick (test_writer_only_verified_file ~broken:false);
+    test_case "failed read preserves writer stop and file verdict" `Quick (test_writer_only_verified_file ~broken:true);
+    test_case "unchecked ordinary facts never reach the provider" `Quick (test_writer_same_revision ~before:true);
     test_case "a changed file invalidates negative verdicts" `Quick (test_writer_same_revision ~before:false);
     test_case "selection opt-in off never dispatches" `Quick (test_unavailable ~enabled:false ~excluded:false);
     test_case "Keeper exclusion never dispatches" `Quick (test_unavailable ~enabled:true ~excluded:true);

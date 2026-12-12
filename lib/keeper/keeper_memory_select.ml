@@ -25,7 +25,7 @@ type candidate =
 
 type collected =
   { ordinary : (Keeper_memory_os_current.t option, string) result
-  ; writer : Observation.sample option
+  ; writer : Observation.sample
   ; source : (Source.projection, string) result
   ; candidates : candidate list
   ; unavailable : Yojson.Safe.t list
@@ -63,9 +63,7 @@ let collect ~config ~meta ~keepers_dir =
       ()
   in
   let ordinary, writer =
-    match Observation.read ~config ~keepers_dir ~keeper_id:meta.Keeper_meta_contract.name with
-    | Error detail -> Error detail, None
-    | Ok read -> Ok (Option.map fst (Observation.snapshot read)), Some (Observation.sample read)
+    Observation.sample ~config ~keepers_dir ~keeper_id:meta.Keeper_meta_contract.name
   in
   let ordinary_rows, ordinary_errors =
     match ordinary with
@@ -190,8 +188,13 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
          Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path
        in
        let before = collect ~config ~meta ~keepers_dir in
+       let eligible, withheld =
+         List.partition (fun row ->
+           let ordinary = match row.identity with Ordinary _ -> true | File _ -> false in
+           Observation.admit before.writer ~ordinary) before.candidates
+       in
        let request_context =
-         match before.candidates with
+         match eligible with
          | [] -> Ok None
          | _ :: _ ->
            Prompt_registry.render_prompt_template
@@ -228,18 +231,16 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
             Select.select_resolved_many
               ~evaluate:(Io.evaluate ~clock io)
               ~purpose
-              (List.map (fun row -> row.choice, row.detail) before.candidates)
+              (List.map (fun row -> row.choice, row.detail) eligible)
           in
           let after = collect ~config ~meta ~keepers_dir in
           let publication_policy =
             Typesafeai_config.workspace_memory_selection_destinations ~keeper_id:meta.name
           in
-          let ordinary_unchanged, writer_fields =
-            match before.writer, after.writer with
-            | Some first, Some last ->
-              let assessment = Observation.reconcile first last in
-              not assessment.incomplete, Observation.fields assessment
-            | None, _ | Some _, None -> false, []
+          let assessment = Observation.reconcile before.writer after.writer in
+          let ordinary_unchanged =
+            Result.is_ok before.ordinary && Result.is_ok after.ordinary
+            && not assessment.incomplete
           in
           let fresh row =
             match row.identity with
@@ -263,7 +264,7 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
                  | Not_needed candidate -> candidate
                in
                let row =
-                 List.find (fun row -> row.choice.id = choice.id) before.candidates
+                 List.find (fun row -> row.choice.id = choice.id) eligible
                in
                if Result.is_error publication_policy
                then
@@ -321,15 +322,20 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
             | None -> selected
             | Some limit -> List.take limit selected
           in
-          let assessed_ids = List.map (fun row -> row.choice.id) before.candidates in
+          let initial_ids = List.map (fun row -> row.choice.id) before.candidates in
           let newly_visible =
             List.filter
-              (fun row -> not (List.mem row.choice.id assessed_ids))
+              (fun row -> not (List.mem row.choice.id initial_ids))
               after.candidates
           in
           let unavailable =
             before.unavailable
             @ after.unavailable
+            @ List.map
+                (fun row ->
+                   issue ~id:row.choice.id "ordinary_not_checked"
+                     "The snapshot could not be confirmed. This candidate was not sent for evaluation.")
+                withheld
             @ List.map
                 (fun row ->
                    issue
@@ -345,7 +351,7 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
               ; "selected", `List (List.map snd delivered)
               ; "deferred", `List (List.rev !deferred)
               ; "unavailable", `List unavailable
-              ; "assessed_count", `Int (List.length before.candidates)
+              ; "assessed_count", `Int (List.length eligible)
               ; "selected_count", `Int (List.length delivered)
               ; "not_needed_count", `Int (List.length !not_needed)
               ; "truncated_count", `Int (List.length selected - List.length delivered)
@@ -358,7 +364,7 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
               ; ( "guidance"
                 , `String
                     "Current-decision and comparison are retrieval roles, not truth verification. Omitted or unavailable results do not establish absence. Comparison retains its original scope." )
-              ] @ writer_fields)
+              ] @ Observation.fields assessment)
           in
           (match Io.retain_result io ~purpose (Ok output) with
            | Error detail ->

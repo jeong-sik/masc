@@ -16,4 +16,5 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_observation_laws.ml"
   decide checked
-  reconcile.
+  reconcile
+  admission.

@@ -26,7 +26,15 @@ val finish : t -> assessment
     their ordinary projections compare equal. *)
 type sample
 
-val sample : t -> sample
+val sample
+  :  config:Workspace.config
+  -> keepers_dir:string
+  -> keeper_id:string
+  -> (Keeper_memory_os_current.t option, string) result * sample
+
+(** Failed or unverifiable ordinary reads never enter the selection
+    request. Source-bound candidates have their own verification. *)
+val admit : sample -> ordinary:bool -> bool
 val reconcile : sample -> sample -> assessment
 
 val fields : assessment -> (string * Yojson.Safe.t) list

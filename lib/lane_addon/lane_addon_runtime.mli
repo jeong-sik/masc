@@ -746,7 +746,10 @@ val retained_action :
     none. A live worker retains ownership through evidence publication,
     so a poll still reads [Running] while that publication is in progress.
     Like [Action_status], the read repairs a failed terminal write or settles
-    an orphaned request. Operator-only source: no caller is checked
+    an orphaned request. Until that repair is durable, the same manager keeps
+    the original outcome and result for this instance and request even after
+    detach. A failed repair returns an error and leaves that outcome pending.
+    Operator-only source: no caller is checked
     here, so the caller must already act with operator authority. *)
 
 val install_action_settled_observer :

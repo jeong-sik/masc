@@ -305,6 +305,7 @@ type sweep_retry = {
 type manager = { store : Lane_addon_store.t; base_path : string; artifact_store : Tool_blob_store.t; entries : (string, entry) Hashtbl.t;
   recovering : (string, recovery) Hashtbl.t;
   configuration_mutex : Eio.Mutex.t; action_mutex : Eio.Mutex.t; broadcast_mutex : Eio.Mutex.t;
+  action_repairs : ((string * string), Lane_addon_action.receipt) Hashtbl.t;
   fleet_journals : (string, unit) Hashtbl.t;
   fleet_operations : ((string * string), unit) Hashtbl.t;
   fleet_recipients : (((string * string) * string), unit) Hashtbl.t; mutable fleet_nudge : unit -> unit; mutable configuration_status : configuration_reading option;
@@ -1226,6 +1227,19 @@ let save_action_unlocked m (receipt : Lane_addon_action.receipt) =
   offload (fun () -> write ~store:m.store ~instance_id:receipt.instance_id
     ~request_id:receipt.request_id (Lane_addon_action.to_json receipt))
 let save_action m receipt = Eio.Mutex.use_ro m.action_mutex (fun () -> save_action_unlocked m receipt)
+(* [action_mutex] protects the receipt and its outstanding repair together.
+   Detach can release the entry while a write yields. Keep only the receipt
+   until a writer confirms it, independently of that worker's lifetime. *)
+let remember_action_repair m (receipt : Lane_addon_action.receipt) =
+  Hashtbl.replace m.action_repairs (receipt.instance_id, receipt.request_id) receipt
+let repair_action_unlocked m ~instance_id ~request_id =
+  let key = instance_id, request_id in
+  match Hashtbl.find_opt m.action_repairs key with
+  | None -> Ok ()
+  | Some receipt ->
+      let* () = save_action_unlocked m receipt in
+      Hashtbl.remove m.action_repairs key;
+      Ok ()
 let action_settled_observer =
   ref (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ())
 let install_action_settled_observer observer = action_settled_observer := observer
@@ -1242,30 +1256,37 @@ let notify_action_settled m (receipt : Lane_addon_action.receipt) =
 let finalize_actions m e =
   (* The worker's lifetime owns dispatch. Cleanup never replays work against a
      replacement incarnation. Remaining queued work is known not to have run. *)
-  let finish (receipt : Lane_addon_action.receipt) state detail =
+  let terminal (receipt : Lane_addon_action.receipt) state detail =
     let detail = match receipt.detail with None -> detail | Some previous -> previous ^ "; " ^ detail in
-    let receipt = {receipt with Lane_addon_action.state; detail = Some detail} in
-    match save_action m receipt with
-    | Ok () -> notify_action_settled m receipt; None
-    | Error message ->
-        Log.Misc.error "Lane action finalization persistence: %s" message;
-        Some (Action_publication_failed receipt) in
+    {receipt with Lane_addon_action.state; detail = Some detail} in
+  let finish receipt = function
+    | Ok () -> notify_action_settled m receipt
+    | Error message -> Log.Misc.error "Lane action finalization persistence: %s" message in
   (match e.current_action with
    | None -> ()
    | Some current ->
-       let receipt = current_receipt current in
-       let state, detail = match receipt.state with
-         | Lane_addon_action.Queued -> Lane_addon_action.Failed_before_effect,
-             "worker lifetime ended before dispatch"
-         | Lane_addon_action.Running | Lane_addon_action.Confirmed
-         | Lane_addon_action.Failed_before_effect | Lane_addon_action.Outcome_unknown ->
-             Lane_addon_action.Outcome_unknown,
-             "worker lifetime ended before a durable action result; no automatic retry" in
-       (* A failed fallback cannot erase knowledge of an unconfirmed terminal
-          rename. Keep the exact received result until repair is durable. *)
-       e.current_action <- finish receipt state detail);
-  Queue.iter (fun queued -> ignore (finish queued.receipt Lane_addon_action.Failed_before_effect
-    "worker lifetime ended while request was queued")) e.action_queue;
+       let receipt, saved = Eio.Mutex.use_ro m.action_mutex (fun () ->
+         let receipt = match current with
+           | Action_publication_failed receipt ->
+               (* A reader may already have completed this repair. *)
+               receipt
+           | Action_in_progress receipt ->
+               let interrupted = match receipt.state with
+                 | Lane_addon_action.Queued -> terminal receipt Lane_addon_action.Failed_before_effect
+                     "worker lifetime ended before dispatch"
+                 | Lane_addon_action.Running | Lane_addon_action.Confirmed
+                 | Lane_addon_action.Failed_before_effect | Lane_addon_action.Outcome_unknown ->
+                     terminal receipt Lane_addon_action.Outcome_unknown
+                       "worker lifetime ended before a durable action result; no automatic retry" in
+               remember_action_repair m interrupted;
+               interrupted in
+         receipt, repair_action_unlocked m ~instance_id:receipt.instance_id ~request_id:receipt.request_id) in
+       e.current_action <- None;
+       finish receipt saved);
+  Queue.iter (fun queued ->
+    let receipt = terminal queued.receipt Lane_addon_action.Failed_before_effect
+      "worker lifetime ended while request was queued" in
+    finish receipt (save_action m receipt)) e.action_queue;
   Queue.clear e.action_queue
 type observation_writer = store:Lane_addon_store.t -> instance_id:string -> seq:int ->
   sources:Yojson.Safe.t -> output -> (unit, Lane_addon_store.observation_write_error) result
@@ -1393,8 +1414,9 @@ let perform_action m e (c : connection) ({receipt = queued; host_action;output_o
         let detail = match finished.detail with
           | None -> "action result persistence failed: " ^ message
           | Some previous -> previous ^ "; action result persistence failed: " ^ message in
-        e.current_action <- Some (Action_publication_failed
-          {finished with state = Lane_addon_action.Outcome_unknown; detail = Some detail}) in
+        let receipt = {finished with state = Lane_addon_action.Outcome_unknown; detail = Some detail} in
+        remember_action_repair m receipt;
+        e.current_action <- Some (Action_publication_failed receipt) in
       (* Publish the save outcome to readers before releasing their serializer.
          A post-rename fsync error must not expose its visible terminal JSON as
          a confirmed result while failure handling yields to other fibers. *)
@@ -2340,7 +2362,7 @@ let manager config =
   | None -> let m = { store = Lane_addon_store.create ~root; base_path = config.base_path;
                      artifact_store=Tool_blob_store.create ~base_path:config.Workspace.base_path; entries = Hashtbl.create 8;
                      recovering = Hashtbl.create 4; configuration_mutex = Eio.Mutex.create ();
-                     action_mutex = Eio.Mutex.create (); broadcast_mutex = Eio.Mutex.create ();
+                     action_mutex = Eio.Mutex.create (); action_repairs = Hashtbl.create 0; broadcast_mutex = Eio.Mutex.create ();
                      fleet_journals=Hashtbl.create 8;
                      fleet_operations=Hashtbl.create 8; fleet_recipients=Hashtbl.create 16; fleet_nudge=(fun () -> ());
                      configuration_status = None; configuration_nudge = (fun () -> ()); configuration_visibility=[];
@@ -5014,16 +5036,9 @@ let remove_configuration_file ~packages ~access ~workspace ~directory (owner : c
          | Unix.Unix_error (error, call, _) -> Error (call ^ ": " ^ Unix.error_message error))
 
 let retained_action_unlocked m ~instance_id ~request_id =
-  (* Never durably reconfirm a visible terminal file while the live worker
-     retains a failed-publication outcome. Persist that knowledge first. *)
-  let* () = match Hashtbl.find_opt m.entries instance_id with
-    | Some e -> (match e.current_action with
-        | Some (Action_publication_failed current) when current.request_id = request_id ->
-            let* () = save_action_unlocked m current in
-            if not e.running then e.current_action <- None;
-            Ok ()
-        | Some (Action_publication_failed _ | Action_in_progress _) | None -> Ok ())
-    | None -> Ok () in
+  (* A failed parent sync can leave a confirmed file visible. Repair before
+     reading it, including after the original entry has been detached. *)
+  let* () = repair_action_unlocked m ~instance_id ~request_id in
   let* json = offload (fun () -> Lane_addon_store.load_action m.store ~instance_id ~request_id) in
   match json with
   | None -> Ok None

@@ -16,6 +16,7 @@ type 'stop notice =
 | Stopped of 'stop
 | Changed
 | Mismatch
+| Journal_mismatch
 
 type ('stop, 'stamp) observation =
 | Unchecked of 'stop notice
@@ -34,3 +35,10 @@ val checked : ('a1 -> 'a1 -> bool) -> int -> 'a1 -> (int * 'a1) option -> bool
 val reconcile : 'a1 assessment -> 'a1 assessment -> bool -> 'a1 assessment
 
 val admission : 'a1 assessment -> bool -> bool -> bool
+
+val covers : ('a1 -> int) -> int -> int -> 'a1 list -> bool
+
+val exact_tail :
+  ('a1 -> 'a1 -> bool) -> int -> 'a1 -> (int * 'a1) option -> bool
+
+val with_history : 'a1 assessment -> bool -> 'a1 assessment

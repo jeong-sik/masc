@@ -94,3 +94,18 @@ val write_history : archive_path:string -> history -> (unit, string) result
     log on top of cold entries so concurrent log compaction can never drop an
     entry in the gap between archive write and log rewrite. *)
 val read : string -> current:fact list -> (t, Private_jsonl_scan.error) result
+
+type journal =
+  { live : (int * Librarian_log.line) option
+  (** End position and decoded last complete row of the live scan.
+      [None] if missing or undecodable. *)
+  ; continuous : bool
+  (** The merged sequence suffix is complete after any folded prefix. *)
+  }
+
+(** The evidence comes from the same scan as the removed facts.
+    Reopening the journal afterwards could hide a file replacement. *)
+val read_with_journal
+  :  string
+  -> current:fact list
+  -> (t * journal, Private_jsonl_scan.error) result

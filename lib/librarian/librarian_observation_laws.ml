@@ -20,6 +20,7 @@ type 'stop notice =
 | Stopped of 'stop
 | Changed
 | Mismatch
+| Journal_mismatch
 
 type ('stop, 'stamp) observation =
 | Unchecked of 'stop notice
@@ -51,7 +52,8 @@ let decide same matches before after =
            | Retired -> warn n0
            | Stopped reason -> warn (Stopped reason)
            | Changed -> warn n0
-           | Mismatch -> warn n0)
+           | Mismatch -> warn n0
+           | Journal_mismatch -> warn n0)
         | Published _ -> warn n)
      | Not_started ->
        (match after with
@@ -65,7 +67,8 @@ let decide same matches before after =
            | Retired -> warn n0
            | Stopped reason -> warn (Stopped reason)
            | Changed -> warn n0
-           | Mismatch -> warn n0)
+           | Mismatch -> warn n0
+           | Journal_mismatch -> warn n0)
         | Published _ -> warn n)
      | Booting ->
        (match after with
@@ -78,7 +81,8 @@ let decide same matches before after =
            | Retired -> warn n0
            | Stopped reason -> warn (Stopped reason)
            | Changed -> warn n0
-           | Mismatch -> warn n0)
+           | Mismatch -> warn n0
+           | Journal_mismatch -> warn n0)
         | Published _ -> warn n)
      | Busy ->
        (match after with
@@ -91,7 +95,8 @@ let decide same matches before after =
            | Retired -> warn n0
            | Stopped reason -> warn (Stopped reason)
            | Changed -> warn n0
-           | Mismatch -> warn n0)
+           | Mismatch -> warn n0
+           | Journal_mismatch -> warn n0)
         | Published _ -> warn n)
      | Retired ->
        (match after with
@@ -104,7 +109,8 @@ let decide same matches before after =
            | Retired -> warn n0
            | Stopped reason -> warn (Stopped reason)
            | Changed -> warn n0
-           | Mismatch -> warn n0)
+           | Mismatch -> warn n0
+           | Journal_mismatch -> warn n0)
         | Published _ -> warn n)
      | Stopped reason ->
        (match after with
@@ -117,7 +123,8 @@ let decide same matches before after =
            | Retired -> warn (Stopped reason)
            | Stopped reason0 -> warn (Stopped reason0)
            | Changed -> warn (Stopped reason)
-           | Mismatch -> warn (Stopped reason))
+           | Mismatch -> warn (Stopped reason)
+           | Journal_mismatch -> warn (Stopped reason))
         | Published _ -> warn (Stopped reason))
      | Changed ->
        (match after with
@@ -130,7 +137,8 @@ let decide same matches before after =
            | Retired -> warn n0
            | Stopped reason -> warn (Stopped reason)
            | Changed -> warn n0
-           | Mismatch -> warn n0)
+           | Mismatch -> warn n0
+           | Journal_mismatch -> warn n0)
         | Published _ -> warn n)
      | Mismatch ->
        (match after with
@@ -143,7 +151,22 @@ let decide same matches before after =
            | Retired -> warn n0
            | Stopped reason -> warn (Stopped reason)
            | Changed -> warn n0
-           | Mismatch -> warn n0)
+           | Mismatch -> warn n0
+           | Journal_mismatch -> warn n0)
+        | Published _ -> warn n)
+     | Journal_mismatch ->
+       (match after with
+        | Unchecked n0 ->
+          (match n0 with
+           | Offline -> warn n0
+           | Not_started -> warn n0
+           | Booting -> warn n0
+           | Busy -> warn n0
+           | Retired -> warn n0
+           | Stopped reason -> warn (Stopped reason)
+           | Changed -> warn n0
+           | Mismatch -> warn n0
+           | Journal_mismatch -> warn n0)
         | Published _ -> warn n))
   | Published earlier ->
     (match after with
@@ -156,7 +179,8 @@ let decide same matches before after =
         | Retired -> warn n
         | Stopped reason -> warn (Stopped reason)
         | Changed -> warn n
-        | Mismatch -> warn n)
+        | Mismatch -> warn n
+        | Journal_mismatch -> warn n)
      | Published later ->
        if same earlier later
        then if matches earlier
@@ -188,7 +212,8 @@ let reconcile first last same_file =
            | Retired -> first
            | Stopped s -> warn (Stopped s)
            | Changed -> first
-           | Mismatch -> first)
+           | Mismatch -> first
+           | Journal_mismatch -> first)
         | None -> first)
   else if last.incomplete
        then last
@@ -203,3 +228,28 @@ let reconcile first last same_file =
 let admission a read_ok = function
 | true -> (&&) read_ok (negb a.incomplete)
 | false -> true
+
+(** val covers : ('a1 -> int) -> int -> int -> 'a1 list -> bool **)
+
+let rec covers number prev last = function
+| [] -> (=) prev last
+| row :: more ->
+  ((fun z s n -> if n = 0 then z () else s (n - 1))
+     (fun _ -> false)
+     (fun p ->
+     if (=) prev p then covers number (number row) last more else false)
+     (number row))
+
+(** val exact_tail :
+    ('a1 -> 'a1 -> bool) -> int -> 'a1 -> (int * 'a1) option -> bool **)
+
+let exact_tail equal end_pos expected = function
+| Some p ->
+  let (pos, line) = p in
+  if (=) end_pos pos then equal expected line else false
+| None -> false
+
+(** val with_history : 'a1 assessment -> bool -> 'a1 assessment **)
+
+let with_history a valid =
+  if a.incomplete then a else if valid then a else warn Journal_mismatch

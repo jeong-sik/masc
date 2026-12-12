@@ -109,6 +109,7 @@ type observation =
 
 val observe : t -> observation
 val same_interval : interval -> interval -> bool
+val journal_end : interval -> int
 
 (** What the writer holds, for the operator's row (§12): the value of its
     state machine while it runs, which {!status} is read from. *)

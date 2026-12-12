@@ -19,7 +19,7 @@ val snapshot : t -> snapshot option
 
 (** Call after consulting any dependent journal rows. An empty warning
     requires a single open interval and matching revision and digest. *)
-val finish : t -> assessment
+val finish : ?journal:Librarian_archive.journal -> t -> assessment
 
 (** A selection reads ordinary memory before and after the external
     evaluation. The two reads need equal snapshot identities even when

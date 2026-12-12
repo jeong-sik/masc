@@ -23,3 +23,9 @@ Print Assumptions no_unchecked_evaluation.
 Print Assumptions independent_source.
 Print Assumptions checked_for_delivery.
 Print Assumptions stop_survives_error.
+Print Assumptions whole_suffix.
+Print Assumptions no_missing_change.
+Print Assumptions same_line_and_end.
+Print Assumptions history_requires_both.
+Print Assumptions history_coverage.
+Print Assumptions journal_witnesses.

@@ -8,7 +8,7 @@ Set Implicit Arguments.
 Inductive notice (Stop : Type) :=
 | Offline | Not_started | Booting | Busy | Retired
 | Stopped (why : Stop)
-| Changed | Mismatch.
+| Changed | Mismatch | Journal_mismatch.
 Arguments Offline {Stop}.
 Arguments Not_started {Stop}.
 Arguments Booting {Stop}.
@@ -17,6 +17,7 @@ Arguments Retired {Stop}.
 Arguments Stopped {Stop} _.
 Arguments Changed {Stop}.
 Arguments Mismatch {Stop}.
+Arguments Journal_mismatch {Stop}.
 
 Inductive observation (Stop Stamp : Type) :=
 | Unchecked (why : notice Stop)
@@ -321,3 +322,86 @@ Theorem stop_survives_error {S} (why : S) :
   reconcile (warn (Stopped why)) (warn Mismatch) false = warn (Stopped why) /\
   reconcile (warn Mismatch) (warn (Stopped why)) false = warn (Stopped why).
 Proof. split; reflexivity. Qed.
+
+(** The archive may have folded a prefix and may temporarily hold a
+    copy of live changes. Check the ordered, deduplicated suffix. Use
+    the predecessor of the actual value to avoid incrementing max_int. *)
+Fixpoint covers {A} (number : A -> nat) (prev last : nat) (rows : list A) :=
+  match rows with
+  | [] => Nat.eqb prev last
+  | row :: more =>
+    match number row with
+    | 0 => false
+    | S p =>
+      if Nat.eqb prev p then covers number (number row) last more else false
+    end
+  end.
+
+Theorem whole_suffix {A} (number : A -> nat) rows prev last :
+  covers number prev last rows = true <->
+  map number rows = seq (S prev) (length rows) /\ last = prev + length rows.
+Proof.
+  revert prev. induction rows as [|r more IH]; intro prev.
+  - cbn. rewrite Nat.eqb_eq. intuition lia.
+  - cbn. destruct (number r) as [|n] eqn:E; [intuition discriminate|].
+    destruct (Nat.eqb prev n) eqn:F.
+    + apply Nat.eqb_eq in F. subst n. rewrite IH. split.
+      * intros [M L]. split; [now rewrite M|lia].
+      * intros [M L]. split; [now inversion M|lia].
+    + apply Nat.eqb_neq in F. split; [discriminate|intros [M L]; congruence].
+Qed.
+
+Theorem no_missing_change {A} (number : A -> nat) rows prev last i :
+  covers number prev last rows = true ->
+  prev < i <= last -> exists r, number r = i /\ In r rows.
+Proof.
+  rewrite whole_suffix. intros [M L] B. apply in_map_iff.
+  rewrite M,in_seq. lia.
+Qed.
+
+Definition exact_tail {L} (equal : L -> L -> bool) (end_pos : nat)
+    (expected : L) (observed : option (nat * L)) :=
+  match observed with
+  | None => false
+  | Some (pos,line) => if Nat.eqb end_pos pos then equal expected line else false
+  end.
+
+Theorem same_line_and_end {L} (eq : L -> L -> bool)
+    (spec : forall x y, eq x y = true <-> x = y) pos line seen :
+  exact_tail eq pos line seen = true <-> seen = Some (pos,line).
+Proof.
+  destruct seen as [[p l]|]; cbn; [|intuition discriminate].
+  destruct (Nat.eqb pos p) eqn:E.
+  - rewrite spec. apply Nat.eqb_eq in E. intuition congruence.
+  - apply Nat.eqb_neq in E. intuition congruence.
+Qed.
+
+Definition with_history {S} (a : assessment S) (valid : bool) :=
+  if incomplete a then a else if valid then a else warn Journal_mismatch.
+
+Theorem history_requires_both {S} (a : assessment S) valid :
+  incomplete (with_history a valid) = false <->
+  incomplete a = false /\ valid = true.
+Proof. destruct a as [why []],valid; cbn; intuition congruence. Qed.
+
+Theorem history_coverage {L A S} (eq : L -> L -> bool)
+    (spec : forall x y, eq x y = true <-> x = y)
+    (a : assessment S) (number : A -> nat) rows prev last pos line seen :
+  let valid := covers number prev last rows && exact_tail eq pos line seen in
+  incomplete (with_history a valid) = false ->
+  seen = Some (pos,line) /\
+  forall i, prev < i <= last -> exists r, number r = i /\ In r rows.
+Proof.
+  cbn. rewrite history_requires_both, andb_true_iff, (same_line_and_end eq spec).
+  intros [_ [C E]]. split; eauto using no_missing_change.
+Qed.
+
+Theorem journal_witnesses :
+  covers (fun x => x) 0 3 [1;2;3] = true /\
+  covers (fun x => x) 0 3 [1;3] = false /\
+  covers (fun x => x) 0 3 [1;2] = false /\
+  covers (fun x => x) 2 3 [3] = true /\
+  exact_tail Nat.eqb 70 5 (Some (70,4)) = false /\
+  exact_tail Nat.eqb 70 5 (Some (69,5)) = false /\
+  exact_tail Nat.eqb 70 5 None = false.
+Proof. repeat split. Qed.

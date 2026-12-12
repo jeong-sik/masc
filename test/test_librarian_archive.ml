@@ -210,13 +210,31 @@ let test_memory_diff_through_compaction () =
   let clean_history = read () in
   let initial_links = links before in
   check int "live fixture has a direct replacement" 1 (List.length initial_links);
+  let latest path =
+    match Archive.read_with_journal path ~current with
+    | Ok (_, journal) -> journal
+    | Error e -> fail (Masc.Private_jsonl_scan.error_to_string e)
+  in
+  let complete retained =
+    let journal = latest path in
+    journal.continuous &&
+    match journal.live with
+    | Some (past, line) ->
+      past = Store.log_end retained && Store.same_line line (Store.tail retained)
+    | None -> false
+  in
+  check bool "complete live journal" true (complete store);
   let raw = In_channel.with_open_bin path In_channel.input_all in
-  (match Store.compact_log store ~at:206. with Ok _ -> () | Error _ -> fail "compact_log failed");
+  let compacted = match Store.compact_log store ~at:206. with
+    | Ok (updated, _) -> updated
+    | Error _ -> fail "compact_log failed" in
+  check bool "checkpoint names the same covered history" true (complete compacted);
   let cold = project time in
   check bool "same ordered events and source coordinates before and after molt" true
     (before.events = cold.events && before.ticks = cold.ticks && cold.gaps = []);
   let checkpoint = In_channel.with_open_bin path In_channel.input_all in
   Out_channel.with_open_bin path (fun oc -> output_string oc raw);
+  check bool "live and archived copies do not open a gap" true (complete store);
   check bool "publish-before-rewrite overlap counts each sequence once" true ((project time).events = before.events);
   Out_channel.with_open_bin path (fun oc -> output_string oc checkpoint);
   let last = match Log_store.read_tail path with
@@ -228,6 +246,11 @@ let test_memory_diff_through_compaction () =
      | Ok _ | Error (Directory_unavailable _ | Write_failed _) -> false);
   check string "newer log bytes survive the refused rewrite" checkpoint (In_channel.with_open_bin path In_channel.input_all);
   let archive_path = Log_store.archive_path_of_log_path path in
+  let archived = In_channel.with_open_bin archive_path In_channel.input_all in
+  Sys.remove archive_path;
+  check bool "missing archive invalidates completeness despite an intact tail" false
+    (complete compacted);
+  Out_channel.with_open_bin archive_path (fun oc -> output_string oc archived);
   let c = List.find (fun (c : Masc.Librarian_memory_change.t) -> c.at = 205.) (read ()).changes in
   let old, removal = List.hd c.removed in
   let c2 = { c with seq = c.seq + 1; revision = c.revision + 1; at = c.at } in
@@ -321,6 +344,20 @@ let test_memory_diff_through_compaction () =
                        && f.through_seq = 3 && f.min_revision = 1 && f.max_revision = 3
                        && f.min_at = 1. && f.max_at = 3.
      | _ -> false);
+  let next = match last with
+    | Masc.Librarian_log.Committed commit ->
+      Masc.Librarian_log.Committed { commit with seq = recent_seq + 1 }
+    | Masc.Librarian_log.Started _ -> fail "expected a checkpoint"
+  in
+  Out_channel.with_open_bin large (fun channel ->
+    output_string channel (Yojson.Safe.to_string (Masc.Librarian_log_codec.to_json next) ^ "\n"));
+  check bool "retained prefix and complete detail suffix" true (latest large).continuous;
+  let saved = In_channel.with_open_bin large_archive In_channel.input_all in
+  let first_break = String.index saved '\n' + 1 in
+  Out_channel.with_open_bin large_archive (fun channel ->
+    output_substring channel saved first_break (String.length saved - first_break));
+  check bool "a missing folded removal cannot be certified" false (latest large).continuous;
+  Sys.remove large;
   save kept;
   check bool "checkpointing an already folded history is idempotent" true
     ((again ()).folded = kept.folded && (again ()).unsequenced = kept.unsequenced);

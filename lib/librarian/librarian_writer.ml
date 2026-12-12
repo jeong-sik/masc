@@ -72,7 +72,9 @@ type event =
       }
   | Retire of retirement Eio.Promise.u
 
-type interval = unit ref
+(* The cell is never mutated. Its identity names a quiet interval,
+   its value is the expected byte end of the published journal. *)
+type interval = int ref
 type observation =
   (Store.stop, interval * Log_line.line) Librarian_observation_laws.observation
 
@@ -89,8 +91,8 @@ type t =
   ; mailbox : event Eio.Stream.t
   ; pending_molt_mailbox : Pending_molt_lattice.t Atomic.t
   ; held : held Atomic.t
-  ; between : (interval * status) option Atomic.t
-  (* The status while the fiber waits for its next event; [None] while it
+  ; between : observation option Atomic.t
+  (* The observation while the fiber waits for its next event; [None] while it
      takes one. *)
   ; settled : Eio.Condition.t (* Broadcast when [between] is set. *)
   ; gone : unit Eio.Promise.t
@@ -134,12 +136,24 @@ let stop_text : Store.stop -> string = function
   | Raised { detail } -> "raised: " ^ detail
 ;;
 
-let status_of : Machine.state -> status = function
+let store_of : Machine.state -> (Store.t, Store.stop) result = function
   | Idle { store; seen_length = (_ : int option) }
   | Asking { store; asking = (_ : Machine.asking) }
   | Resting store
-  | Refused_at_bottom store -> Open (Store.tail store)
-  | Stopped stop -> Stopped stop
+  | Refused_at_bottom store -> Ok store
+  | Stopped stop -> Error stop
+;;
+
+let status_of state =
+  match store_of state with
+  | Ok store -> Open (Store.tail store)
+  | Error stop -> Stopped stop
+;;
+
+let publish_interval state : observation =
+  match store_of state with
+  | Ok store -> Published (ref (Store.log_end store), Store.tail store)
+  | Error stop -> Unchecked (Stopped stop)
 ;;
 
 (* The status is what the writer holds, read through [status_of]: one
@@ -152,6 +166,7 @@ let status t =
 ;;
 
 let same_interval (a : interval) b = a == b
+let journal_end (a : interval) = !a
 
 let observe t : observation =
   match status t with
@@ -160,8 +175,8 @@ let observe t : observation =
   | Retired -> Unchecked Retired
   | Open _ ->
     (match Atomic.get t.between with
-     | Some (interval, Open line) -> Published (interval, line)
-     | Some (_, (Booting | Stopped _ | Retired)) | None -> Unchecked Busy)
+     | Some observation -> observation
+     | None -> Unchecked Busy)
 ;;
 
 (* The state after an event, made visible before the event is answered: the
@@ -269,8 +284,8 @@ let tail t () =
   Eio.Condition.loop_no_mutex t.settled (fun () ->
     match Atomic.get t.between with
     | None -> None
-    | Some (_, Open line) -> Some (Some line)
-    | Some (_, (Booting | Stopped (_ : Store.stop) | Retired)) -> Some None)
+    | Some (Published (_, line)) -> Some (Some line)
+    | Some (Unchecked _) -> Some None)
 ;;
 
 (* What one event leaves the loop with. *)
@@ -496,7 +511,7 @@ let live t ~sw =
     next
   in
   let rec loop (state : Machine.t) =
-    Atomic.set t.between (Some (ref (), status_of state.state));
+    Atomic.set t.between (Some (publish_interval state.state));
     Eio.Condition.broadcast t.settled;
     let event = Eio.Stream.take t.mailbox in
     (* A ready mailbox does not suspend. Before starting an event whose

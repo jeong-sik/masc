@@ -339,7 +339,7 @@ let test_planning_snapshot_and_node_roundtrip () =
       version = 4;
       updated_at = g3.updated_at;
       goals = [ g1; paused_g2; g3 ];
-      pending_events = [];
+      pending_events = []; measurement_revision_bound = None;
     };
   ignore
     (Workspace.add_task config ~title:"GraphQL backlog task" ~priority:2

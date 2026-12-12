@@ -3717,13 +3717,14 @@ let test_goal_work_recovers_without_the_commit_callback () =
     ignore (Workspace.init config ~agent_name:(Some "worker"));
     let goal, _, _ = Result.get_ok (Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "planner")
        ~title:"Recover committed Keeper measurements" ~measure:Goal_measure_fixture.measure ~procedure:"count" ()) in
-    if boundary <> `Rival_ack then ignore (Result.get_ok (Goal_store.flush_pending_events config));
+    if not (List.mem boundary [`Rival_ack;`Rival_ack_then_measure]) then
+      ignore (Result.get_ok (Goal_store.flush_pending_events config));
     write_carry_patch ~config_root ~name:"goal-durable"
       [carry_cable ~id:"close" ~from:"keeper:worker.out.turn_closed" ~to_:"keeper:audit.in.inbox"];
     let committed = match boundary with
-      | `Before_primary | `Rival_commit | `Rival_review | `Rival_create | `Rival_ack
+      | `Before_primary | `Rival_commit | `Rival_review | `Rival_create | `Rival_ack | `Rival_ack_then_measure
       | `Primary_unavailable -> false
-      | `Primary_only | `In_ledger | `Torn_ledger | `Lost_history -> true in
+      | `Primary_only | `In_ledger | `Torn_ledger | `Lost_history | `Lost_outbox -> true in
     let mode = if committed then "--cut-goal-primary" else "--cut-before-goal-primary" in
     let exe = Unix.realpath Sys.executable_name in
     let child = Unix.create_process exe [|exe;mode;base_path;goal.id;goal.criterion_revision|]
@@ -3752,11 +3753,27 @@ let test_goal_work_recovers_without_the_commit_callback () =
            {request_id="other-review";criterion_revision=goal.criterion_revision; verdict=Deferred}] in
          ignore (Result.get_ok (Goal_store.transact_goal config ~goal_id:goal.id ~effects
            (fun current -> Ok (current,()))));
-         ignore (Result.get_ok (Goal_store.flush_pending_events config))
+         ignore (Result.get_ok (Goal_store.flush_pending_events config));
+         (* Reproduce an interrupted turn whose primary predates the optional
+            interval certificate. Only the real review row can settle it. *)
+         let path = Goal_store.goals_path config in
+         let fields = read_raw path |> Yojson.Safe.from_string |> Yojson.Safe.Util.to_assoc in
+         write_raw path (Yojson.Safe.to_string (`Assoc (List.remove_assoc "measurement_revision_bound" fields)))
      | `Rival_create ->
          ignore (Result.get_ok (Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "planner")
            ~title:"A different Goal owns this revision" ~measure:Goal_measure_fixture.measure ~procedure:"count" ()))
      | `Rival_ack | `In_ledger -> ignore (Result.get_ok (Goal_store.flush_pending_events config))
+     | `Rival_ack_then_measure ->
+         ignore (Result.get_ok (Goal_store.flush_pending_events config));
+         ignore (Result.get_ok (Goal_measurement.record config ~goal_id:goal.id ~criterion_revision:goal.criterion_revision
+             ~observed_value:"new observation" ~evidence:"note:after ACK" ~actor:(Person "planner")))
+     | `Lost_outbox ->
+         let path = Goal_store.goals_path config in
+         let whole = read_raw path in
+         let fields = Yojson.Safe.from_string whole |> Yojson.Safe.Util.to_assoc in
+         write_raw path (Yojson.Safe.to_string (`Assoc (List.remove_assoc "pending_events" fields)));
+         recover (); remains_parked ();
+         write_raw path whole
      | `Lost_history ->
          let path = Goal_store.goal_events_path config in
          let before = read_raw path in
@@ -3764,6 +3781,14 @@ let test_goal_work_recovers_without_the_commit_callback () =
          let whole = read_raw path in
          write_raw path before;
          recover (); remains_parked ();
+         let malformed = Goal_store.pending_event_to_yojson
+           {event_id="unverified";goal_id=goal.id;store_revision=witness.store_revision;
+            recorded_at=goal.updated_at;kind=Edited;payload=`Assoc []} in
+         write_raw path (before ^ Yojson.Safe.to_string malformed ^ "\n");
+         let resolved, issue = Goal_measurement.resolve_work config [witness] in
+         Alcotest.(check bool) "a bare edit envelope cannot prove a competing write" true
+           (resolved = [] && Option.is_some issue);
+         remains_parked ();
          write_raw path whole
      | `Torn_ledger ->
          ignore (Result.get_ok (Goal_store.flush_pending_events config));
@@ -3790,7 +3815,7 @@ let test_goal_work_recovers_without_the_commit_callback () =
           (List.length (Patchbay_engine.measurement_witnesses (engine ())))
     | _ -> Alcotest.fail "expected one recovered original close")))
     [`Primary_only;`In_ledger;`Torn_ledger;`Lost_history;`Before_primary;`Rival_commit;
-     `Rival_review;`Rival_create;`Rival_ack;`Primary_unavailable]
+     `Rival_review;`Rival_create;`Rival_ack;`Rival_ack_then_measure;`Lost_outbox;`Primary_unavailable]
 
 let run_task_recovery_child operation base_path task_id =
   Eio_main.run @@ fun env ->

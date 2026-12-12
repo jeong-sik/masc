@@ -313,7 +313,7 @@ let goal_in phase id =
 let write_goals config goals =
   Goal_store.write_state
     config
-    { pending_events = []
+    { pending_events = []; measurement_revision_bound = None
     ; version = 1
     ; updated_at = Masc_domain.now_iso ()
     ; goals

@@ -83,7 +83,7 @@ let make_goal id : Goal_store.goal =
 
 let write_goals config goals =
   Goal_store.write_state config
-    { version = 4; updated_at = recorded_at; goals; pending_events = [] }
+    { version = 4; updated_at = recorded_at; goals; pending_events = []; measurement_revision_bound = None }
 
 let register_running ~run_id ~(goal : Goal_store.goal) ~started_at =
   Gvrr.register_running (Gvrr.global ()) ~run_id ~goal_id:goal.id

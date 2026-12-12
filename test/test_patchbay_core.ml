@@ -5471,41 +5471,22 @@ let test_every_fact_constructor_has_a_sample () =
    inbox, and the state written and read back holds the same envelopes. *)
 let test_every_queued_fact_survives_the_state_file () =
   let workers = must_id "workers" in
-  let cable id port : Patchbay_signal.cable =
-    {
-      id;
-      from_jack = { owner = Patchbay_first_class.Mod_tasks; port };
-      to_jack =
-        {
-          target = Patchbay_first_class.Mod_group workers;
-          port = Patchbay_first_class.In_group_dispatch_one;
-        };
-      wake = Patchbay_first_class.Wake_now;
-      filter = Patchbay_signal.Filter_any;
-      exclude_actor = false;
-      gate = None;
-    }
-  in
-  let patch : Patchbay_toml.patch_doc =
-    {
-      id = "queue-every-fact";
-      name = "Queue every fact";
-      description = "";
-      enabled = true;
-      operator_authority = false;
-      archetype = None;
-      cover = None;
-      mounted = [];
-      bays = [];
-      utilities = [];
-      cables =
-        [
-          cable "c-all" Patchbay_first_class.Out_all;
-          cable "c-stalled" Patchbay_first_class.Out_stalled;
-        ];
-      inserts = [];
-    }
-  in
+  (* A synthetic upstream group exposes both ports. Parse the actual cables
+     so the persisted endpoints obey the same grammar as a saved patch. *)
+  let senders = Patchbay_first_class.Mod_group (must_id "senders") in
+  let patch = must_parse_patch ~id:"queue-every-fact" {|
+[patch]
+name = "Queue every fact"
+enabled = true
+[[cables]]
+id = "c-all"
+from = "group:senders.out.all"
+to = "group:workers.in.dispatch_one"
+[[cables]]
+id = "c-stalled"
+from = "group:senders.out.stalled"
+to = "group:workers.in.dispatch_one"
+|} in
   let rosters : Patchbay_engine.group_roster list =
     [ { group_id = workers; members = [ ("w1", Patchbay_engine.Member_busy) ] } ]
   in
@@ -5515,7 +5496,7 @@ let test_every_queued_fact_survives_the_state_file () =
         let env : Patchbay_signal.trigger_envelope =
           { causes = [];
             event_id = Printf.sprintf "e%d" index;
-            source = Patchbay_first_class.Mod_tasks;
+            source = senders;
             subject_key = Printf.sprintf "s%d" index;
             fact;
             refs = [];

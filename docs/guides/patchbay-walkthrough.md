@@ -8,7 +8,7 @@
 
 | 상태 | 훅을 부르는 일 | 지금 울립니까 |
 |---|---|---|
-| 작업(Task) | 제출, 찾아감(claim), 시작, 완료, 취소 | 모두 울립니다 |
+| 작업(Task) | 생성, 제출, 찾아감(claim), 시작, 완료, 취소 | 모두 울립니다 |
 | 작업 판정 | 승인, 반려 | 모두 울립니다 |
 | 목표(Goal) | 단계 변경, 검증 시작, 사람 확인 대기, 완료, 막힘, 일시정지, 기준 검토, Drop | Goal 원장 생산자가 해당 행을 읽을 때 울립니다 |
 | 추가 상태(Additional State) | 도구 실행 성공·실패, 턴 종료, Add-on 출력·완료, 그룹 유휴, 진전 없음(정체) | 모두 울립니다 |
@@ -16,7 +16,7 @@
 | Fusion | 심의 확정(`settled`) 및 저하(`degraded`) | 패치로 시작한 심의의 결과와 근거 참조가 해당 잭을 울립니다 |
 | 추가 상태(Additional State) | 도구 호출, 보드(글·댓글·추천) | 아직 울리지 않습니다 |
 
-"아직 울리지 않습니다"는 잭이 있어서 케이블을 꽂을 수는 있지만, 그 상태가 바뀌어도 신호를 보내는 곳이 아직 없다는 뜻입니다. 꽂은 케이블은 대기합니다. 판정 잭은 `domain:verifier` 에 있지만 뜻은 제출된 작업의 판정이라 작업 행에 적었습니다. 커넥터·Candle·산출물 게시 주소를 사용한 저장 파일은 거절된 패치 목록에서 확인할 수 있습니다.
+"아직 울리지 않습니다"는 잭이 있어서 케이블을 꽂을 수는 있지만, 그 상태가 바뀌어도 신호를 보내는 곳이 아직 없다는 뜻입니다. 꽂은 케이블은 대기합니다. 작업 판정은 `domain:verifier`와 작업을 제출한 Keeper 및 소속 그룹의 판정 잭에서 들립니다. 분석팀의 일만 처리하려면 제출자가 속한 그룹에 연결하세요. 커넥터·Candle·산출물 게시 주소를 사용한 저장 파일은 거절된 패치 목록에서 확인할 수 있습니다.
 
 예를 들어 `schedule:radio-clock.out.tick → keeper:radio-dj.in.inbox`는 라디오 편성 회차를 진행 Keeper에게 전달합니다. 패치베이는 회차와 전달 대기 상태를 기록하므로 Keeper가 당장 받을 수 없으면 같은 회차를 다시 전달합니다.
 
@@ -69,7 +69,9 @@
 
 ### Sample & Hold 및 `stalled` 루프 보호
 
-- `group:*.out.stalled`는 그룹이 **실제 진전 없이 정체**된 경우에만 발화합니다. 같은 입력을 받아 다시 같은 그룹으로 되돌려 무한 루프가 나지 않도록 `stalled` 신호는 상위 대응 그룹(`duty-leads` 등)이나 별도 검토 그룹으로 보내세요.
+- 인계를 **받는** Keeper나 그룹의 깨어남이 보류되면 그 대상의 `out.stalled`가 같은 값에 한 번 울립니다. 예를 들어 개발팀에서 리뷰팀으로 보낸 제출이 그대로 반복되면 `group:code-review.out.stalled`를 통해 배포 담당에게 알릴 수 있습니다. `carry`는 깨움과 정체 알림을 만들지 않습니다.
+- 출판 프리셋은 반복된 원고의 교열 경로에서만 편집장에게 알립니다. 조판 경로가 같은 원고를 받아도 편집장을 두 번 깨우지 않습니다. 음악 프리셋에서는 마스터링 검수가 보류되면 별도 제작 책임자(`studio-leads`)가 알림을 받습니다. 프리셋을 열어 이 역할에 담당자를 연결하세요.
+- 기존에 저장한 패치는 자동으로 다시 배선되지 않습니다. 역할을 확인한 뒤 정체 케이블의 발신 잭을 인계받는 그룹으로 옮기세요. Add-on이나 Fusion 실행 자체가 차단된 경우에는 원래 발신 모듈에서 정체가 발생합니다.
 - 같은 그룹 또는 교차 리뷰로 넘길 때는 `exclude_actor = true`(UI: **작성자 본인 제외**)를 켜서 작업 작성자가 자기 결과를 다시 집는 루프를 막습니다.
 
 ### 패치 종류 4종
@@ -118,10 +120,10 @@
 
 | # | 파일 | 종류 | 권한 | 핵심 패턴 |
 | :--- | :--- | :--- | :--- | :--- |
-| 01 | [`01-starter-group-handoff.toml`](../examples/patches/01-starter-group-handoff.toml) | `pipeline` | 일반 (`false`) | 도구 지정 없는 2선 기본 바통 터치 + `exclude_actor = true` |
+| 01 | [`01-starter-group-handoff.toml`](../examples/patches/01-starter-group-handoff.toml) | `pipeline` | 일반 (`false`) | Task 생성 → 구현 그룹, 구현 그룹의 제출 → 리뷰 그룹. 두 케이블 모두 작성자를 제외합니다. |
 | 02 | [`02-tool-failure-tapout-and-carry.toml`](../examples/patches/02-tool-failure-tapout-and-carry.toml) | `watch` | 일반 (`false`) | `tool:*` 실패 → `GATE(group_has_idle)` → 구조 그룹(그룹이 모두 바쁘면 게이트가 닫혀 신호를 버림) + 성공은 `carry` 로 다음 턴에 동봉 |
 | 03 | [`03-operator-before-tool-hook.toml`](../examples/patches/03-operator-before-tool-hook.toml) | `watch` | 운영자 (`true`) | `[[inserts]]` 전역 `scope = "all"` · `point = "before_tool"` 및 그룹별 `before_tool:<tool>` 훅 선언 (읽어서 보여 주기만 함, 서버는 저장하지 않음) |
-| 04 | [`04-addon-bidirectional-loop.toml`](../examples/patches/04-addon-bidirectional-loop.toml) | `watch` | 일반 (`false`) | Add-on 이상 감지 → 분석 그룹 → `SWITCH` 판정 분기 → `in.refresh` / `route_owner` |
+| 04 | [`04-addon-bidirectional-loop.toml`](../examples/patches/04-addon-bidirectional-loop.toml) | `watch` | 일반 (`false`) | Add-on 이상 감지 → 분석 그룹 → 해당 그룹이 제출한 작업의 `SWITCH` 판정 분기 → `in.refresh` / `route_owner` |
 | 05 | [`05-goal-campaign-join-and-gate.toml`](../examples/patches/05-goal-campaign-join-and-gate.toml) | `pipeline` | 일반 (`false`) | `group:builders.out.task_submitted`(impl)와 `domain:verifier.out.verdict_approved`(verify)를 `JOIN(["impl", "verify"])` 으로 기다린 뒤 `GATE("approval_clear")` 배포 관문. verify 슬롯은 모든 Task 의 승인을 들어서, 구현 그룹이 내지 않은 Task 의 승인은 짝 없이 남습니다 |
 | 06 | [`06-watch-radar-idle-and-stall.toml`](../examples/patches/06-watch-radar-idle-and-stall.toml) | `pipeline` | 일반 (`false`) | 작업 제출(`domain:tasks.out.task_submitted`)을 `at_tick` 으로 순찰 그룹에 전달(작성자 본인 제외) + 그룹이 모두 쉬면(`all_idle`) Add-on 갱신 + `stalled` 즉시 에스컬레이션 |
 

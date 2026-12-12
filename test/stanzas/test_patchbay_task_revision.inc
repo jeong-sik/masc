@@ -5,4 +5,4 @@
 (test
  (name test_patchbay_task_revision)
  (modules test_patchbay_task_revision)
- (libraries masc_test_deps))
+ (libraries masc_test_deps masc_schedule masc.patchbay_stage))

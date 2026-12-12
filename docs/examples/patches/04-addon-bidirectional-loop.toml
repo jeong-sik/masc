@@ -21,7 +21,7 @@ exclude_actor = false
 
 [[cables]]
 id = "c-triage-switch"
-from = "domain:verifier.out.all"
+from = "group:triage-analysts.out.all"
 to = "utility:obs-switch.in.trigger"
 wake = "now"
 when = "any"

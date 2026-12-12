@@ -239,6 +239,63 @@ let test_every_join_slot_has_a_cable dir () =
   in
   Alcotest.(check (list string)) "join slots nothing plugs into" [] unfed
 
+let run_example name groups =
+  let patch = { (parse_patch examples_dir name) with Toml.enabled = true } in
+  let rosters = List.map (fun (group_id, names) ->
+    let group_id = match FC.validate_slug group_id with
+      | Ok id -> id | Error reason -> Alcotest.fail reason in
+    { Patchbay_engine.group_id; members =
+      List.map (fun name -> name, Patchbay_engine.Member_idle) names }) groups in
+  fun state input ->
+    Patchbay_engine.step_trigger ~patches:[patch] ~rosters
+      ~eval_gate:(fun _ -> true) ~owner_of_subject:(fun ~subject_key:_ -> None)
+      state (Patchbay_producer.envelope input)
+
+let example_effects effects =
+  List.map (function
+    | Patchbay_engine.Wake_keeper {keeper_name; _} -> "wake " ^ keeper_name
+    | Trigger_addon_refresh {run_id; installation_id; _} ->
+        "refresh " ^ run_id ^ "/" ^ installation_id
+    | Trigger_fusion_deliberate _ | Trigger_addon_act _ | Quorum_understaffed _
+    | Enqueued_group_inbox _ | Emit_derived_trigger _ ->
+        Alcotest.fail "unexpected example delivery") effects
+
+let test_creation_then_handoff () =
+  let module P = Patchbay_producer in
+  let step = run_example "01-starter-group-handoff.toml"
+      ["builders", ["builder"; "peer"]; "reviewers", ["reviewer"]] in
+  let move state move actor event_id expected =
+    let next, effects = step state (P.Task_moved {
+        event_id; task_id = "task"; move; goal_ids = [];
+        revision_digest = event_id; actor = Some actor }) in
+    Alcotest.(check (list string)) "only the intended desk wakes"
+      ["wake " ^ expected] (example_effects effects);
+    next
+  in
+  let state = move Patchbay_engine.empty_state P.Created "coordinator" "create" "builder" in
+  ignore (move state P.Submitted "builder" "submit" "reviewer")
+
+let test_only_triage_verdicts_drive_the_probe () =
+  let module P = Patchbay_producer in
+  let step = run_example "04-addon-bidirectional-loop.toml"
+      ["triage-analysts", ["triage"]] in
+  let effects producer verdict =
+    step Patchbay_engine.empty_state (P.Verdict_given {
+      event_id = "decision"; task_id = "incident"; verification_id = "check";
+      verdict; goal_ids = []; producer = Some producer; actor = Some "judge" })
+    |> snd
+  in
+  List.iter (fun verdict ->
+    Alcotest.(check int) "another group's verdict cannot launch triage work" 0
+      (List.length (effects "outsider" verdict)))
+    [Patchbay_signal.Verdict_approved; Verdict_rejected];
+  Alcotest.(check (list string)) "approved triage refreshes its probe"
+    ["refresh telemetry/metrics-probe"]
+    (example_effects (effects "triage" Patchbay_signal.Verdict_approved));
+  Alcotest.(check (list string)) "rejection returns to triage"
+    ["wake triage"]
+    (example_effects (effects "triage" Patchbay_signal.Verdict_rejected))
+
 let suite_for label dir =
   ( label
   , [ Alcotest.test_case "the directory holds patches" `Quick
@@ -259,6 +316,12 @@ let () =
   Alcotest.run "patchbay_example_patches"
     [ suite_for "docs/examples/patches" examples_dir
     ; suite_for "fixtures/patchbay_scenarios" scenarios_dir
+    ; ( "example routing"
+      , [ Alcotest.test_case "creation and submission go to distinct desks" `Quick
+            test_creation_then_handoff
+        ; Alcotest.test_case "only triage verdicts control the probe" `Quick
+            test_only_triage_verdicts_drive_the_probe
+        ] )
     ; ( "office scenarios"
       , [ Alcotest.test_case "every scenario has its start and end named"
             `Quick test_every_scenario_has_its_start_and_end_named

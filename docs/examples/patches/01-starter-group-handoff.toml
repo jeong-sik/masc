@@ -1,6 +1,6 @@
 [patch]
 name = "입문 · 그룹 바통 터치"
-description = "Task submitted -> builders -> reviewers handoff with exclude_actor"
+description = "Task creation wakes a builder. A builder submission wakes a reviewer. Both exclude the actor."
 enabled = false
 operator_authority = false
 archetype = "pipeline"
@@ -8,7 +8,7 @@ cover = "design-atelier"
 
 [[cables]]
 id = "c-task-to-builders"
-from = "domain:tasks.out.task_submitted"
+from = "domain:tasks.out.task_created"
 to = "group:builders.in.dispatch_one"
 wake = "now"
 when = "any"

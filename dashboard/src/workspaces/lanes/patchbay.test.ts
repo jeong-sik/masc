@@ -1632,6 +1632,7 @@ describe('PatchbayRack DOM integration', () => {
     })
     expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(7)
     expect(container.querySelector('[data-testid="pb-mod-group-stem-synths"]')?.textContent).toContain('작곡·신스')
+    expect(container.querySelector('[data-testid="pb-mod-group-studio-leads"]')?.textContent).toContain('제작 책임자')
 
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))

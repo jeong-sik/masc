@@ -1138,7 +1138,10 @@ let announce_stall st ~patch_id ~cable_id ~scope ~target ~source env =
   if all_roots_visited visit env || Scoped_map.find_opt key st.stall_announcements = Some value
   then st, None
   else
-    let id = Yojson.Safe.to_string (`List [`String patch_id; `String cable_id; `String value]) in
+    (* The same content can be held again after an intervening revision.
+       Each announcement owns the evidence and receipt of its own input. *)
+    let id = Yojson.Safe.to_string
+        (`List [`String patch_id; `String cable_id; `String value; `String env.event_id]) in
     let causes = List.map (fun (root : Patchbay_signal.causal_root) ->
       {root with visits = List.sort_uniq Stdlib.compare (visit :: root.visits)}) (roots_of_event env)
       |> List.sort_uniq Stdlib.compare in
@@ -1212,18 +1215,17 @@ let check_sample_hold ?(returned = false) st ~patch_id ~(cable : Patchbay_signal
     | Patchbay_wake_laws.Block_announce -> `Stalled
     | Patchbay_wake_laws.Block_quiet -> `Quiet
 
-let record_sample_hold st ~patch_id ~cable_id (env : Patchbay_signal.trigger_envelope) = function
-  | None -> st
-  | Some latest_revision ->
-      let key = patch_id, cable_id, env.subject_key in
-      let update previous =
-        let phases = Option.fold ~none:[] ~some:(fun held -> held.goal_phases) previous in
-        let goal_phases = match goal_phase_of_input env with
-          | None -> phases
-          | Some phase -> (phase, latest_revision) :: List.remove_assoc phase phases in
-        Some { latest_revision; goal_phases }
-      in
-      { st with sample_hold_digests = Scoped_map.update key update st.sample_hold_digests }
+let record_sample_hold st ~patch_id ~cable_id (env : Patchbay_signal.trigger_envelope)
+    ~latest_revision =
+  let key = patch_id, cable_id, env.subject_key in
+  let update previous =
+    let phases = Option.fold ~none:[] ~some:(fun held -> held.goal_phases) previous in
+    let goal_phases = match goal_phase_of_input env with
+      | None -> phases
+      | Some phase -> (phase, latest_revision) :: List.remove_assoc phase phases in
+    Some { latest_revision; goal_phases }
+  in
+  { st with sample_hold_digests = Scoped_map.update key update st.sample_hold_digests }
 
 let sanitize_now_unix = function
   | Some ts when Float.is_finite ts -> Some ts
@@ -1242,22 +1244,32 @@ let record_cable_activity st ~(patch_id : string) ~(cable_id : string)
 let record_dispatch st ~patch_id ~(cable : Patchbay_signal.cable)
     ~(env : Patchbay_signal.trigger_envelope) ~fired_at digest_opt =
   let cable_id = cable.id in
-  let scope = hold_scope cable env in
-  let key = stall_key ~patch_id ~cable_id scope env in
-  let st = match Scoped_map.find_opt key st.stall_announcements with
-    | Some previous when not (String.equal previous (hold_value scope env)) ->
+  let clear_changed_announcement st scope value =
+    let key = stall_key ~patch_id ~cable_id scope env in
+    match Scoped_map.find_opt key st.stall_announcements with
+    | Some previous when not (String.equal previous value) ->
         { st with stall_announcements = Scoped_map.remove key st.stall_announcements }
     | None | Some _ -> st
   in
-  let st1 =
-    record_sample_hold st ~patch_id ~cable_id env digest_opt
-  in
-  let digest =
+  let st, digest =
     match digest_opt with
-    | Some d -> d
-    | None -> Patchbay_signal.envelope_revision_digest env
+    | None -> st, Patchbay_signal.envelope_revision_digest env
+    | Some digest ->
+        (* A changed Task creates a root. A later unchanged submission from
+           outside a turn has no root. Record the content in both cases so
+           the subject comparison and its announcement use one key space.
+           Causal visits and the activity trace still follow the active roots. *)
+        let st, latest_revision =
+          match hold_scope cable env with
+          | Subject_revision -> st, digest
+          | Active_roots _ as scope ->
+              clear_changed_announcement st scope digest,
+              Patchbay_signal.envelope_revision_digest env
+        in
+        let st = clear_changed_announcement st Subject_revision latest_revision in
+        record_sample_hold st ~patch_id ~cable_id env ~latest_revision, digest
   in
-  record_cable_activity st1 ~patch_id ~cable_id ~subject_key:env.subject_key
+  record_cable_activity st ~patch_id ~cable_id ~subject_key:env.subject_key
     ~digest ~fired_at
 
 let upsert_slot ~slot ~env arrivals =

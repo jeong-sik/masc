@@ -1339,6 +1339,29 @@ describe('Proposal A+ Shell components', () => {
     expect(container.querySelector('[data-testid="mobile-subtabs"]')).toBeNull()
   })
 
+  it('retains the Personal Keeper across desktop links, mobile selection and return to list', async () => {
+    viewportWidth.value = 1280
+    navigate('/keepers/worker%2Fbot/chat?scope=personal&section=sandbox')
+    await act(async () => { render(h(TopBar, {}), { container }) })
+    const config = container.querySelector<HTMLAnchorElement>('[data-subtab="config"]')!
+    expect(config.getAttribute('href')).toBe('#/keepers/worker%2Fbot/config?scope=personal')
+    fireEvent.click(config)
+    expect(currentRoute.value.entityId).toBe('worker/bot')
+    expect(currentRoute.value.entityTab).toBe('config')
+    expect(currentRoute.value.query).toEqual({ scope: 'personal' })
+    await act(async () => { viewportWidth.value = 375 })
+    const mobile = container.querySelector<HTMLElement>('[data-keeper-detail-nav]')!
+    const picker = mobile.querySelector('select')!
+    expect(picker.value).toBe('/keepers/worker%2Fbot/config?scope=personal')
+    fireEvent.change(picker, { target: { value: '/keepers/worker%2Fbot/chat?scope=personal' } })
+    expect(currentRoute.value.entityTab).toBe('chat')
+    expect(currentRoute.value.query).toEqual({ scope: 'personal' })
+    expect(mobile.querySelector('a')?.getAttribute('href')).toBe('#/keepers?scope=personal')
+    await act(async () => { navigate('/keepers/worker%2Fbot/chat') })
+    expect(picker.value).toBe('/keepers/worker%2Fbot/chat')
+    expect(mobile.querySelector('a')?.getAttribute('href')).toBe('#/keepers')
+  })
+
   it('tracks browser window focus/blur via data-window-focused on .ap-shell', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(hitlJson({ version: '0.83.0' }))
     window.innerWidth = 1440

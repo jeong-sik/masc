@@ -50,6 +50,7 @@ import {
   evaluateRouteAccess,
   isRouteLockedForSession,
   navigate,
+  routeAddress,
 } from '../routes/router'
 import { PopoverMenu } from '../components/primitives/popover-menu'
 import { preloadWorkspaceSubroute } from '../workspaces/registry'
@@ -492,13 +493,18 @@ export function TopBar(): ReactElement {
   const win = timeWindow.value
   const diskPressure = diskPressureSummary.value
 
+  // The name alone can also identify an Operator Keeper. Retain the
+  // selected scope across tabs, without carrying a tab's filters along.
+  const keeperAddress = (path: string) => route.query.scope === 'personal'
+    ? routeAddress({ path, query: { scope: 'personal' } })
+    : path
   // L1 sub-tabs: workspace subtabs OR Keeper entity tabs when on `/keepers/:name/*`.
   // Account subtabs (Profile / PATs / Members / Invites / Allowlist) only apply when signed in.
   const subtabs = route.workspace === 'keepers' && route.entityId
     ? KEEPER_ENTITY_TABS.map((tab) => ({
         id: tab,
         label: KEEPER_ENTITY_TAB_LABELS[tab],
-        path: keeperPath(route.entityId!, tab),
+        path: keeperAddress(keeperPath(route.entityId!, tab)),
         active: route.entityTab === tab,
         access: 'member' as const,
         locked: false,
@@ -755,7 +761,7 @@ export function TopBar(): ReactElement {
         >
           ${route.workspace === 'keepers' && route.entityId
             ? html`
-                <a className="ap-subtab" href="#/keepers">‹ Keeper 목록</a>
+                <a className="ap-subtab" href=${`#${keeperAddress(ROUTE.keepers)}`}>‹ Keeper 목록</a>
                 <select
                   className="ap-select"
                   aria-label="Keeper 상세 탭"

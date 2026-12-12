@@ -10,6 +10,11 @@ type status =
   | Receiver_refused
   | Awaiting_receipt
   | Outcome_unknown
+  | Authority_unverified
+  | Authority_unavailable
+  | Authority_changed
+  | Worker_not_ready
+  | Request_target_conflict
 [@@deriving enumerate]
 
 let status_name = function
@@ -17,12 +22,22 @@ let status_name = function
   | Receiver_refused -> "RECEIVER_REFUSED"
   | Awaiting_receipt -> "AWAITING_RECEIPT"
   | Outcome_unknown -> "OUTCOME_UNKNOWN"
+  | Authority_unverified -> "AUTHORITY_UNVERIFIED"
+  | Authority_unavailable -> "AUTHORITY_UNAVAILABLE"
+  | Authority_changed -> "AUTHORITY_CHANGED"
+  | Worker_not_ready -> "WORKER_NOT_READY"
+  | Request_target_conflict -> "REQUEST_TARGET_CONFLICT"
 
 let status = function
   | E.Ready -> Ready
   | E.Receiver_refused _ -> Receiver_refused
   | E.Awaiting_receipt _ -> Awaiting_receipt
   | E.Outcome_unknown _ -> Outcome_unknown
+  | E.Addon_act_held E.Authority_unverified -> Authority_unverified
+  | E.Addon_act_held E.Authority_unavailable -> Authority_unavailable
+  | E.Addon_act_held E.Authority_changed -> Authority_changed
+  | E.Addon_act_held E.Worker_not_ready -> Worker_not_ready
+  | E.Addon_act_held E.Request_target_conflict -> Request_target_conflict
 
 let target = function
   | E.Keeper { name; _ } -> FC.module_addr_to_string (FC.Mod_keeper name)
@@ -52,6 +67,16 @@ let refusal_hint = function
 let detail (row : E.pending_delivery) =
   match row.status with
   | E.Ready -> None
+  | E.Addon_act_held E.Authority_unverified ->
+      Some "요청 당시 실행 권한을 확인할 수 없어 자동으로 다시 보내지 않습니다. 원래 요청과 연결 권한을 확인하세요."
+  | E.Addon_act_held E.Authority_unavailable ->
+      Some "원래 연결의 권한 정보를 읽을 수 없습니다. 설치와 권한 저장소를 확인하세요."
+  | E.Addon_act_held E.Authority_changed ->
+      Some "실행 패키지나 연결 권한이 바뀌었습니다. 이전 요청은 변경된 연결로 보내지 않습니다."
+  | E.Addon_act_held E.Worker_not_ready ->
+      Some "워커가 요청을 받기 전에 대기 중입니다. 준비되면 원래 권한으로 다시 확인합니다."
+  | E.Addon_act_held E.Request_target_conflict ->
+      Some "같은 요청 번호가 다른 수신처나 입력에 쓰였습니다. 기존 영수증과 배선을 확인하세요. 자동으로 다시 보내지 않습니다."
   | E.Receiver_refused _ -> Some (refusal_hint row.target)
   | E.Awaiting_receipt _ ->
       Some "새로 요청하기 전에 수신자가 처리 중인 작업과 영수증을 확인하세요."

@@ -6680,6 +6680,31 @@ let test_patchbay_pending_deliveries () =
   write (E.settle_delivery waiting ~id:instance.id None);
   Alcotest.(check bool) "acknowledged delivery disappears" true
     (read "PatchbayStateLoaded" = `List []);
+  let patch = Patchbay_toml.parse_toml ~id:"ops" {|[patch]
+name = "Publish"
+operator_authority = true
+[[cables]]
+id = "publish"
+from = "domain:tasks.out.task_submitted"
+to = "addon:ops/probe.in.act:send"
+|} |> Result.get_ok in
+  let selected,effects = E.step_trigger ~patches:[patch] ~rosters:[]
+      ~eval_gate:(fun _ -> true) ~owner_of_subject:(fun ~subject_key:_ -> None) E.empty_state envelope in
+  let fingerprint = Agent_core_sha256.(digest_string "private grant" |> to_hex) in
+  List.iter (fun (reason,word) ->
+    let addon_executor_for ~run_id:_ ~installation_id:_ ~action_id:_ =
+      if reason = E.Authority_unverified then E.Unverified_action else E.Webhook_action fingerprint in
+    let state, queued = E.stage_deliveries ~addon_executor_for ~now:2. ~due_for:(fun _ -> None) selected effects in
+    let delivery = only queued in
+    write (E.settle_delivery state ~id:delivery.id (Some (E.Addon_act_held reason)));
+    let row = read "PatchbayStateLoaded" |> gql_list |> only in
+    Alcotest.(check string) "typed action hold" word (gql_member "status" row |> gql_string);
+    Alcotest.(check bool) "safe action guidance" true (Option.is_some (gql_string_opt (gql_member "detail" row)));
+    Alcotest.(check bool) "no private grant in the reading" false
+      (String_util.contains_substring (Yojson.Safe.to_string row) fingerprint))
+    [ E.Authority_unverified, "AUTHORITY_UNVERIFIED"; E.Authority_unavailable, "AUTHORITY_UNAVAILABLE";
+      E.Authority_changed, "AUTHORITY_CHANGED"; E.Worker_not_ready, "WORKER_NOT_READY";
+      E.Request_target_conflict, "REQUEST_TARGET_CONFLICT" ];
   List.iter (fun contents ->
     write_raw path contents;
     List.iter (fun caller ->

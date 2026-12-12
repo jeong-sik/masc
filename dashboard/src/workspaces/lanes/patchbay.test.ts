@@ -3525,6 +3525,22 @@ describe('PatchbayRack DOM integration', () => {
     expect(leavePage()).toBe(true)
   })
 
+  it('distinguishes an unadmitted worker from holds requiring operator attention', async () => {
+    const input = pendingGroup()
+    const selected = input.pendingDeliveries![0]!
+    const statuses = ['WORKER_NOT_READY', 'AUTHORITY_UNAVAILABLE', 'AUTHORITY_UNVERIFIED',
+      'AUTHORITY_CHANGED', 'REQUEST_TARGET_CONFLICT'] as const
+    await mountRack({ ...input, pendingDeliveries: statuses.map((status, i) => ({
+      ...selected, deliveryId: String(i), status, detail: null,
+    })) })
+    await openDeliveryList()
+    const queue = container.querySelector<HTMLElement>('.pb-deliveries')!
+    expect(queue.querySelector('[data-status="WORKER_NOT_READY"]')).not.toBeNull()
+    await act(async () => { fireEvent.click(within(queue).getByRole('button', { name: /확인 필요/ })) })
+    expect(queue.querySelector('[data-status="WORKER_NOT_READY"]')).toBeNull()
+    for (const status of statuses.slice(1)) expect(queue.querySelector(`[data-status="${status}"]`)).not.toBeNull()
+  })
+
   it('retires receiver details after an acknowledgement or loss of visibility', async () => {
     const first = refusedDelivery()
     const next = { current: first }

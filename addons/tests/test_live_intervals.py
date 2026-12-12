@@ -4,6 +4,8 @@ import asyncio
 from contextlib import closing
 import hashlib
 import json
+from pathlib import Path
+import runpy
 import unittest
 from unittest.mock import AsyncMock,patch
 
@@ -53,6 +55,10 @@ class IntervalTests(Harness,unittest.IsolatedAsyncioTestCase):
         self.assertEqual(music["valid_until"],self.now-1+LEASE)
         self.assertEqual(self.link.public(self.now+LEASE)["kind"],"waiting")
         self.assertFalse(self.journal.playlist()["tracks"])
+        self.assertEqual(self.journal.interludes()["tracks"], [
+            {"start": START, "placed": self.now, "title": "태양"}])
+        self.assertFalse(self.journal.interludes(self.now)["tracks"])
+        self.assertEqual(self.journal.archive(START)["intervals"][0]["played"], self.now)
         current=cue(self.journal.mode, identity("booked"),"song", self.now, self.track.seconds, HOST,
                     self.invite,HOST,"다음 곡입니다.",self.track)
         self.link.send(self.now,current)
@@ -61,6 +67,22 @@ class IntervalTests(Harness,unittest.IsolatedAsyncioTestCase):
         await self.loop.tick(self.now)
         self.assertIsNone(self.loop.item)
         self.assertIsNone(packet(self.loop.link.path)["item"])
+
+    async def test_private_read_does_not_promote_notice_only_or_create_missing_archive(self):
+        self.open()
+        self.link.send(self.now, None)
+        await self.loop.tick(self.now)
+        self.assertEqual(self.journal.interludes(), {"tracks": [], "before": None})
+        read = runpy.run_path(str(Path(__file__).parents[2] / "scripts/live-radio-records.py"))["read"]
+        archive = read(self.root, "rehearsal", START)
+        self.assertIsNone(archive["closing_words"])
+        self.assertIsNone(archive["intervals"][0]["played"])
+        self.assertIn("태양", archive["intervals"][0]["words"])
+        with self.assertRaises(ValueError):
+            read(self.root, "live", START)
+        self.assertFalse((self.root / "records/live").exists())
+        with self.assertRaises(ValueError):
+            read(self.root, "rehearsal", START + 1)
 
     async def test_hold_revocation_and_incomplete_id_never_enable_music(self):
         self.link.send(self.now,None)
@@ -82,7 +104,9 @@ class IntervalTests(Harness,unittest.IsolatedAsyncioTestCase):
         self.stage.close()
         self.journal.announce(call["ticket"],self.now,1,identity("close"),8000)
         self.advance(1)
+        self.assertIsNone(self.journal.archive(START)["closing_words"])
         self.journal.finish(call["ticket"],self.now)
+        self.assertEqual(self.journal.archive(START)["closing_words"], "오늘은 여기까지입니다.")
         studio=Studio(self.stage,self.journal,self.library,self.voice)
         studio.begin(self.now)
         studio.tick()

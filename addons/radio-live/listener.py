@@ -165,6 +165,11 @@ def application(radio, origin):
             cursor = float(cursor)
             if not math.isfinite(cursor) or cursor < 0:
                 raise ValueError("Invalid cursor")
+        kind = request.query.get("kind", "songs")
+        if kind == "intervals":
+            return web.json_response(radio.journal.interludes(cursor))
+        if kind != "songs":
+            raise ValueError("Unknown playlist")
         return web.json_response(radio.playlist(cursor))
 
     async def choose(request):

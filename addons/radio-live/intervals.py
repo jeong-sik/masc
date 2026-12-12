@@ -46,6 +46,7 @@ class Intervals:
           ticket TEXT PRIMARY KEY,start INTEGER NOT NULL,host TEXT NOT NULL,words TEXT NOT NULL,
           title TEXT NOT NULL,track TEXT NOT NULL,announced REAL NOT NULL,recording TEXT NOT NULL,
           size INTEGER NOT NULL,retired INTEGER,played REAL,ended REAL)""")
+        self.db.execute("CREATE INDEX IF NOT EXISTS by_interlude ON intervals(played) WHERE played IS NOT NULL")
 
     def gap(self, now):
         return self.link.gap(now)

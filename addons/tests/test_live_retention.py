@@ -22,7 +22,7 @@ class RetentionTests(unittest.TestCase):
         self.j = self.enterContext(closing(Journal(self.root, "live")))
         self.db = self.j.db
         self.db.executescript("""
-          CREATE TABLE intervals(ticket TEXT,announced REAL,ended REAL,track TEXT,words TEXT,
+          CREATE TABLE intervals(ticket TEXT,start INTEGER,announced REAL,ended REAL,track TEXT,words TEXT,
                                 recording TEXT,size INTEGER,retired INTEGER);
           CREATE TABLE appearances(ticket TEXT,start INTEGER,ended REAL,status TEXT,words TEXT,
                                   recording TEXT,size INTEGER,retired INTEGER,voiced REAL);
@@ -125,10 +125,14 @@ class RetentionTests(unittest.TestCase):
                     self.db.execute(f"INSERT INTO {kind}({fields}) VALUES(?,?,?,?,?,?,?)",
                                     (key, self.end - 1, self.end, "cut" if kind == "appearances" else master.name,
                                      "spoken", self.digest, len(self.audio)))
+                    if kind == "intervals":
+                        self.db.execute("UPDATE intervals SET start=? WHERE ticket=?", (START, key))
         self.assertEqual(collect(self.root, "live", self.end + 7*DAY)["retired"], 3)
         self.assertEqual(master.read_bytes(), self.audio)
         self.assertEqual(self.db.execute("SELECT words FROM appearances").fetchone()[0], "spoken")
-        self.assertEqual(self.db.execute("SELECT track FROM intervals").fetchone()[0], master.name)
+        original, = self.j.archive(START)["intervals"]
+        self.assertEqual((original["track"], original["words"]), (master.name, "spoken"))
+        self.assertIsNotNone(original["retired"])
         self.assertEqual(collect(self.root, "rehearsal", self.end+KEEP)["retired"], 0)
 
     def test_interrupted_transfer_can_resume_after_the_first_file_expires(self):

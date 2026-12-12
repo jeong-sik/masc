@@ -92,6 +92,10 @@ li {display:flex;justify-content:space-between;gap:.8rem;align-items:center;bord
 li button {min-width:4.6rem;font-size:.92rem;padding:.45rem .8rem}
 li span {display:block;color:var(--soft);font-size:.82rem}
 li time {flex:none;color:var(--blue);white-space:pre-line}
+.trackKind {display:flex;gap:.6rem;flex-wrap:wrap;margin-top:1rem}
+.trackKind button {font-size:.85rem;padding:.5rem .85rem}
+.trackKind [aria-pressed=false] {color:var(--soft);background:transparent;border-color:var(--line)}
+.trackKind [aria-pressed=true] {color:var(--ink);background:var(--mint);border-color:var(--mint)}
 #tracks {max-height:23rem;overflow-y:auto;scrollbar-color:#484f56 transparent;padding-right:.35rem}
 #tracks li {justify-content:flex-start}
 #tracks a {color:var(--paper)}

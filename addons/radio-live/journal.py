@@ -315,17 +315,43 @@ class Journal:
                        FROM breaks b LEFT JOIN music m ON b.ticket=m.ticket
                        WHERE b.start=? AND b.status='finished' ORDER BY b.voiced DESC LIMIT 2""", (slot(now),))]
 
+    def interludes(self, before=None, limit=12):
+        """Published original music only. A spoken ident by itself does not count."""
+        if not has_table(self.db, "intervals"):
+            return {"tracks": [], "before": None}
+        rows = self.db.execute("""SELECT start,played AS placed,title FROM intervals
+                                WHERE played IS NOT NULL AND played<? ORDER BY played DESC LIMIT ?""",
+                               (before if before is not None else float("inf"), limit + 1)).fetchall()
+        return {"tracks": [dict(r) for r in rows[:limit]], "before": rows[limit-1]["placed"] if len(rows)>limit else None}
+
     def archive(self, start):
-        panels = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='appearances'").fetchone()
-        return {"panels": [dict(r) for r in self.db.execute(
-                    "SELECT * FROM appearances WHERE start=? ORDER BY voiced", (start,))] if panels else [],
-                "votes": dict(self.db.execute("SELECT vote,count(*) FROM feedback WHERE start=? GROUP BY vote", (start,))),
-                "requests": [dict(r) for r in self.db.execute(
-                    "SELECT at,selection,taken_by FROM choices WHERE start=? ORDER BY at", (start,))],
-                "breaks": [{**dict(r), "programme": json.loads(r["programme"])} for r in self.db.execute(
-                    "SELECT * FROM breaks WHERE start=? ORDER BY issued", (start,))],
-                "songs": [dict(r) for r in self.db.execute("SELECT * FROM music WHERE start=? ORDER BY placed", (start,))],
-                "catalogue_requests": [dict(r) for r in self.db.execute(
-                    "SELECT * FROM requests_to_verify WHERE start=? ORDER BY at", (start,))],
-                "decisions": [dict(r) for r in self.db.execute(
-                    "SELECT at,action,ticket FROM transitions WHERE start=? ORDER BY seq", (start,))]}
+        return episode(self.db, start)
+
+
+def has_table(db, name):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def episode(db, start):
+    """Read one broadcast from an existing connection, including its unfinished turns."""
+    number(start)
+
+    def rows(query):
+        return [dict(row) for row in db.execute(query, (start,))]
+
+    breaks = rows("SELECT * FROM breaks WHERE start=? ORDER BY issued")
+    for turn in breaks:
+        turn["programme"] = json.loads(turn["programme"])
+    ending = next((b for b in reversed(breaks) if b["kind"] == "close" and b["status"] == "finished"), None)
+    return {
+        "start": start,
+        "closing_words": ending["words"] if ending else None,
+        "panels": rows("SELECT * FROM appearances WHERE start=? ORDER BY voiced") if has_table(db, "appearances") else [],
+        "intervals": rows("SELECT * FROM intervals WHERE start=? ORDER BY announced") if has_table(db, "intervals") else [],
+        "votes": dict(db.execute("SELECT vote,count(*) FROM feedback WHERE start=? GROUP BY vote", (start,))),
+        "requests": rows("SELECT at,selection,taken_by FROM choices WHERE start=? ORDER BY at"),
+        "breaks": breaks,
+        "songs": rows("SELECT * FROM music WHERE start=? ORDER BY placed"),
+        "catalogue_requests": rows("SELECT * FROM requests_to_verify WHERE start=? ORDER BY at"),
+        "decisions": rows("SELECT at,action,ticket FROM transitions WHERE start=? ORDER BY seq"),
+    }

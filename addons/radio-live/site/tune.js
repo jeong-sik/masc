@@ -175,9 +175,29 @@ $('discover').addEventListener('click',async()=>{
   } finally { $('discover').disabled=false }
 })
 
+let originals=false
+function changeList(next) {
+  if (next===originals) return
+  originals=next
+  $('records').setAttribute('aria-pressed',String(!next))
+  $('originals').setAttribute('aria-pressed',String(next))
+  $('tracks').replaceChildren()
+  $('more').hidden=true
+  message('historyNotice','목록을 불러오고 있습니다.')
+  historyPage()
+}
+$('records').addEventListener('click',()=>changeList(false))
+$('originals').addEventListener('click',()=>changeList(true))
+
 function track(item) {
   const row = node('li')
   const stamp = date.format(item.placed*1000).split('/').reverse().join('.')+'\n'+time(item.placed)
+  if (originals) {
+    const info=node('div',item.title)
+    info.append(node('span','주파수 24 · 방송국 연주곡'))
+    row.append(node('time',stamp),info)
+    return row
+  }
   const link = node('a',item.title+' ↗')
   link.target='_blank'
   link.rel='noopener noreferrer'
@@ -192,15 +212,23 @@ async function historyPage(more=false) {
   const version=++historyVersion
   $('more').disabled=true
   try {
-    const page=await access('/playlist'+(more ? '?before='+nextHistory : ''))
+    const params=new URLSearchParams()
+    if (originals) params.set('kind','intervals')
+    if (more) params.set('before',nextHistory)
+    const page=await access('/playlist'+(params.size ? '?'+params : ''))
     if (version!==historyVersion) return
     if (!more) $('tracks').replaceChildren()
     $('tracks').append(...page.tracks.map(track))
     nextHistory=page.before
     $('more').hidden=!nextHistory
-    message('historyNotice', $('tracks').childElementCount
-      ? '곡 소개가 끝나고 방송에 나간 순서입니다. 최근 곡이 위에 있어요.'
-      : '새 생방송의 첫 선곡이 여기에 기록됩니다.')
+    const filled=$('tracks').childElementCount>0
+    if (originals) {
+      message('historyNotice',filled ? '시작 전에 안내한 방송국 자작곡입니다. DJ가 돌아오면 곡이 끝나기 전에도 방송을 이어갑니다.'
+        : '안내 후 실제로 시작한 자작곡이 여기에 기록됩니다.')
+    } else {
+      message('historyNotice',filled ? '곡 소개가 끝나고 방송에 나간 순서입니다. 최근 곡이 위에 있어요.'
+        : '새 생방송의 첫 선곡이 여기에 기록됩니다.')
+    }
   } catch { message('historyNotice','선곡표를 불러오지 못했습니다.') }
   finally { $('more').disabled=false }
 }
@@ -296,7 +324,7 @@ async function update() {
     const air=data.mode==='off' ? {kind:'off'} : await access('/on-air')
     if (data.mode!=='off' && air.start!==data.shows[0].start) { period=500; return }
     if (data.mode!=='off' && !['voice','song'].includes(air.kind)) period=3000
-    const song=air.kind==='song' ? air.id : null
+    const song=air.kind==='song' || air.interval==='music' ? air.id : null
     if (current?.mode!==data.mode || song!==lastSong) historyPage()
     lastSong=song
     show(data,air)

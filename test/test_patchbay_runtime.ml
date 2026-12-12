@@ -369,12 +369,13 @@ let test_scheduled_cable_wakes () =
     |> Schedule_occurrence_id.to_string
   in
   let cable ref_cable_id : Patchbay_engine.cable_ref = { ref_patch_id = "p"; ref_cable_id } in
+  let route due_at primary : Patchbay_engine.schedule_wake =
+    { primary_cable = cable primary; other_cables = [cable "shared"]
+    ; active_cables = [cable "shared"]; wake_at = due_at }
+  in
   let accepted ?(keeper_name = "alpha") due_at primary : Schedule_domain.wake_record =
     let post_id = occurrence due_at in
-    let patchbay_route : Patchbay_engine.schedule_wake =
-      { primary_cable = cable primary; other_cables = [cable "shared"]
-      ; active_cables = [cable "shared"]; wake_at = due_at }
-    in
+    let patchbay_route = route due_at primary in
     let detail =
       R.dispatch_receipt_to_yojson
         (Keeper_wake_enqueued
@@ -440,7 +441,42 @@ let test_scheduled_cable_wakes () =
   Alcotest.(check (list string)) "unrouted occurrence of the same instance" [] (queued 400.);
   let edited = {request with schedule_instance_id = "edited"; prior_instance_ids = [schedule_instance_id]} in
   Alcotest.(check (list string)) "a content edit retains the previous pending occurrence"
-    ["current"; "shared"] (queued ~ledger:{state with schedules = [edited]} 300.)
+    ["current"; "shared"] (queued ~ledger:{state with schedules = [edited]} 300.);
+  (* The queue persisted before settlement and there is no time to retry. *)
+  let expired = {request with status = Expired; expires_at = Some 401.} in
+  let pending due_at =
+    Masc.Keeper_schedule_input.for_routed_occurrence
+      ~patchbay_route:(Some (route due_at "current")) ~request
+      ~occurrence_id:(occurrence due_at) ~due_at ~arrived_at:due_at
+    |> Result.get_ok |> snd
+  in
+  let cables = ["p", "current"; "p", "shared"; "p", "spoof"] in
+  let waiting ?(visible = true) ledger queue =
+    let read_queue keeper =
+      if not visible then Alcotest.fail "read a hidden Keeper queue";
+      Alcotest.(check string) "only the recipient" "alpha" keeper;
+      Ok queue
+    in
+    let result = Queued_wakes.queued_of_state ~readable:(fun _ -> visible) ~cables ~read_queue ledger in
+    List.map (fun (row : Queued_wakes.queued_wake) -> row.cable_id) result.queued
+    |> List.sort String.compare
+  in
+  List.iter (fun settlement ->
+    let attempt = { (accepted 400. "spoof") with status = Wake_failed;
+      settlement_kind = Some settlement; detail = None } in
+    let ledger = { state with schedules = [expired]; wakes = [attempt]; updated_at = 402. } in
+    let queue due_at = Keeper_event_queue.enqueue Keeper_event_queue.empty (pending due_at) in
+    let check = Alcotest.(check (list string)) in
+    check "the pending receipt identifies both cables" ["current"; "shared"] (waiting ledger (queue 400.));
+    check "the failed attempt alone is insufficient" [] (waiting ledger Keeper_event_queue.empty);
+    check "the queue must prove this occurrence" [] (waiting ledger (queue 300.));
+    check "hidden after expiry" [] (waiting ~visible:false ledger (queue 400.));
+    check "a cancellation withdraws the wake" []
+      (waiting {ledger with schedules = [{expired with status = Cancelled}]} (queue 400.));
+    let history = Cable_wakes.wakes_of_state ~readable:(fun _ -> true) ledger
+        ~patch_id:"p" ~cable_id:"current" ~limit:10 in
+    Alcotest.(check int) "no successful dispatch was recorded" 0 history.total)
+    [Schedule_domain.Process_interrupted; Retryable_failure]
 
 let test_queued_wakes_follow_the_keeper_queue () =
   let request ?(kind = Schedule_domain.System) ~schedule_id ~requester ~keeper () =

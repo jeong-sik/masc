@@ -49,6 +49,8 @@ val keeper_memory_search_with_outcome
     Each receipt has the previous digest, path, time and reason. A full receipt
     larger than [limit] can be paged with [keeper_artifact_read]. A cursor
     rejected after a committed invalidation also returns this evidence.
+    A change of writer table at the final read check suppresses matches,
+    absence and retrieval events. Confirmed removals remain in the failure.
 
     [source=current] returns bounded pages. Pass [next_cursor] with the same
     query to continue; the cursor binds the Keeper, workspace and current corpus
@@ -73,6 +75,8 @@ val keeper_context_status_json
   -> meta:Keeper_meta_contract.keeper_meta
   -> ctx_work:Keeper_types.working_context
   -> string
+(** Raises [Failure "memory_store_changed"] if the final status check sees
+    a different writer table or directory. *)
 
 (** Explicit memory write surface.
 

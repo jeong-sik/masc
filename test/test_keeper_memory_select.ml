@@ -441,6 +441,7 @@ let test_source_freshness mode () =
     check int "source-bound result does not manufacture ordinary Retrieved identity" 3 (List.length events)
   | Other_table ->
     check int "no answer about the previous table" 0 (List.length (rows "selected" output));
+    check string "previous writer status withheld" "writer_changed" (text "state" (member "memory_writer" output));
     check int "all old verdicts withheld" 4 (List.length (rows "deferred" output));
     check bool "the new owner has not been assessed" true (member "incomplete" output = `Bool true);
     check bool "no superseded snapshot advertised" true (member "snapshot_revision" output = `Null)

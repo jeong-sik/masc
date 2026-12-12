@@ -351,6 +351,10 @@ class Receipts:
     def prepare_panel(self, request_id, plan):
         previous = self.panel_draft(request_id)
         if previous is None:
+            # A saved Patchbay program owns its request before playback starts.
+            # Adding guests now would make its already frozen arguments invalid.
+            if self.program(request_id) is not None:
+                raise Refusal("request_conflict", "This request already has a prepared program")
             self.db.execute("INSERT INTO panel_drafts (request_id, plan) VALUES (?, ?)", (request_id, json.dumps(plan)))
         elif previous["plan"] != plan:
             raise Refusal("request_conflict", "This request ID already names another panel plan")

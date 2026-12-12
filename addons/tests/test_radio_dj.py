@@ -313,6 +313,25 @@ raise SystemExit(1)
         self.assertEqual([event for event in self.events() if event.startswith("begin ")],
                          ["begin hello", "begin one", "begin next", "begin two", "begin goodnight"])
 
+    def test_prepared_program_cannot_be_replaced_by_a_panel_draft(self):
+        self.close()
+        voices = self.root / "panel.toml"
+        voices.write_text('keepers = ["guest"]\n')
+        options = ("--patchbay", "--runtime-tts", sys.executable, "--runtime-base-path", str(self.root),
+                   "--panel-voices", str(voices))
+        self.launch(options)
+        plan = self.plan("reserved")
+        program = self.call("radio_start", plan)["patchbay_subject"]
+        self.close()
+        self.launch(options)
+        draft = {**plan, "guests": ["guest"]}
+        request = draft.pop("request_id")
+        self.call("radio_panel_plan", {"request_id": request, "plan": draft}, error="request_conflict")
+        self.assertEqual(self.call("radio_panel_plan", {"request_id": request})["phase"], "not_found")
+        self.assertEqual(self.patchbay_act(program)["result"]["phase"], "accepted")
+        self.wait_for(lambda status: status["phase"] == "completed")
+        self.assertEqual(self.events().count("begin one"), 1)
+
     def test_patchbay_refuses_cancelled_or_changed_programs(self):
         self.close()
         self.launch(("--patchbay",))

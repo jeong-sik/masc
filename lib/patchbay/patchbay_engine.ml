@@ -1125,52 +1125,38 @@ let wake_mode_of_cable (cable : Patchbay_signal.cable) =
 
 let check_sample_hold ?(returned = false) st ~patch_id ~(cable : Patchbay_signal.cable)
     ~(env : Patchbay_signal.trigger_envelope) =
-  match env.fact with
-  | Schedule_tick _ ->
-      (* The scheduler checkpoint dedupes this occurrence before routing.
-         Avoid keeping a sample-hold row for every tick. *)
-      `Deliver None
-  | Patch_stalled -> if returned then `Quiet else `Deliver None
-  | Patchbay_signal.Tool_called _
-  | Patchbay_signal.Tool_succeeded _
-  | Patchbay_signal.Tool_failed _
-  | Patchbay_signal.Turn_closed
-  | Patchbay_signal.Task_submitted
-  | Patchbay_signal.Task_created
-  | Patchbay_signal.Task_transitioned _
-  | Patchbay_signal.Goal_phase_changed _
-  | Patchbay_signal.Goal_criterion_reviewed
-  | Patchbay_signal.Verification_verdict _
-  | Patchbay_signal.Addon_output_committed _
-  | Patchbay_signal.Addon_action_completed _
-  | Patchbay_signal.Fusion_finished _
-  | Patchbay_signal.Group_all_idle
-  | Patchbay_signal.Barrier_released ->
-      let kind = wake_target_kind cable.to_jack.target in
-      let causal_wake = env.causes <> [] && kind = Patchbay_wake_laws.Turn_bearing
-                        && cable.wake <> Patchbay_first_class.Wake_carry in
-      let digest = if causal_wake then hold_value env
-        else Patchbay_signal.envelope_revision_digest env in
-      let repeated = if causal_wake then returned
-        else
-          match Scoped_map.find_opt (patch_id, cable.id, env.subject_key) st.sample_hold_digests with
-          | None -> false
-          | Some held ->
-              (match goal_phase_of_input env with
-               | None -> String.equal held.latest_revision digest
-               | Some phase -> List.assoc_opt phase held.goal_phases = Some digest)
-      in
-      let announced = Scoped_map.find_opt (announcement_key ~patch_id cable env)
-          st.stall_announcements = Some digest in
-      let hold = if repeated then Patchbay_wake_laws.Held_same announced
-                 else Patchbay_wake_laws.No_hold in
-      let decision =
-        Patchbay_wake_laws.decide (wake_mode_of_cable cable) (wake_target_kind cable.to_jack.target) false hold
-      in
-      match decision with
-      | Patchbay_wake_laws.Deliver | Patchbay_wake_laws.Coalesce -> `Deliver (Some digest)
-      | Patchbay_wake_laws.Block_announce -> `Stalled
-      | Patchbay_wake_laws.Block_quiet -> `Quiet
+  if Option.is_some (Patchbay_signal.schedule_tick_of_fact env.fact) then
+    (* The scheduler checkpoint dedupes this occurrence before routing. *)
+    `Deliver None
+  else if is_patch_stalled_fact env.fact then
+    if returned then `Quiet else `Deliver None
+  else
+    let kind = wake_target_kind cable.to_jack.target in
+    let causal_wake = env.causes <> [] && kind = Patchbay_wake_laws.Turn_bearing
+                      && cable.wake <> Patchbay_first_class.Wake_carry in
+    let digest = if causal_wake then hold_value env
+      else Patchbay_signal.envelope_revision_digest env in
+    let repeated = if causal_wake then returned
+      else
+        match Scoped_map.find_opt (patch_id, cable.id, env.subject_key) st.sample_hold_digests with
+        | None -> false
+        | Some held ->
+            (match goal_phase_of_input env with
+             | None -> String.equal held.latest_revision digest
+             | Some phase -> List.assoc_opt phase held.goal_phases = Some digest)
+    in
+    let announced = Scoped_map.find_opt (announcement_key ~patch_id cable env)
+        st.stall_announcements = Some digest in
+    let hold = if repeated then Patchbay_wake_laws.Held_same announced
+               else Patchbay_wake_laws.No_hold in
+    let decision =
+      Patchbay_wake_laws.decide (wake_mode_of_cable cable) (wake_target_kind cable.to_jack.target) false hold
+    in
+    match decision with
+    | Patchbay_wake_laws.Deliver -> `Deliver (Some digest)
+    | Patchbay_wake_laws.Coalesce -> `Deliver (Some digest)
+    | Patchbay_wake_laws.Block_announce -> `Stalled
+    | Patchbay_wake_laws.Block_quiet -> `Quiet
 
 let record_sample_hold st ~patch_id ~cable_id (env : Patchbay_signal.trigger_envelope) = function
   | None -> st

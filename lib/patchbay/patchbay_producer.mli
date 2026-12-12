@@ -35,17 +35,17 @@ type goal_move =
   | Criterion_reviewed  (** Rings [out.criterion_reviewed]. *)
 
 (** Each constructor fixes the module an event comes from and the fact it
-    carries. [event_id] is the observer's: a process counter for a Task move,
-    a verdict, a tool call or a closed turn, and a digest of the commit or the
-    request for an add-on, so an add-on signal sent again keeps its id, and
-    the ledger row's id for a Goal. *)
+    carries. The backlog retains the original occurrence for a Task creation
+    or move. A verdict uses the verification ID, a closed turn its turn
+    reference when available, an add-on its commit or request digest, and
+    a Goal the ledger row's ID. *)
 type t =
   | Task_moved of {
       event_id : string;
       task_id : string;
       move : task_move;
       goal_ids : string list;
-          (** The Goals the Task is linked to when the move is heard. A
+          (** The Goals the Task was linked to at the move. A
               creation names the Goal it was created under. *)
       revision_digest : string;
           (** Of the move: its action and its details without the fields
@@ -62,7 +62,7 @@ type t =
       verification_id : string;
       verdict : Patchbay_signal.verdict;
       goal_ids : string list;
-          (** The Goals the Task is linked to when the verdict is heard. *)
+          (** The Goals the Task was linked to at the verdict. *)
       producer : string option;
           (** The Keeper whose work was judged, when known. Blank strings are
               normalized to [None]. *)
@@ -146,6 +146,11 @@ type t =
           [domain:goals] too. One row of [goal_events.jsonl] is one event. *)
 
 val envelope : t -> Patchbay_signal.trigger_envelope
+
+val task_event :
+  event_id:string -> task_id:string -> work:Patchbay_task_input.work ->
+  goal_ids:string list -> revision_digest:string -> actor:string option -> Patchbay_signal.trigger_envelope
+(** Reconstitute the committed Task fact without consulting a later Task revision. *)
 
 val produces : Patchbay_first_class.out_jack -> bool
 (** Whether some constructor rings [jack] through {!Patchbay_signal.heard_at}

@@ -5,67 +5,170 @@ include Patchbay_causes
 let text s = String.trim s <> ""
 let unique values = List.compare_lengths values (List.sort_uniq Stdlib.compare values) = 0
 
-type work = Submitted | Completed | Claimed | Started | Cancelled | Released [@@deriving yojson, show]
+type work =
+  | Submitted | Completed | Claimed | Started | Cancelled | Released
+  | Created | Approved of string | Rejected of string
+  [@@deriving yojson, show]
 let move : Action.t -> work = function
   | Submit_for_verification -> Submitted | Done_action -> Completed
   | Claim -> Claimed | Start -> Started | Cancel -> Cancelled | Release -> Released
-let action : work -> Action.t = function
-  | Submitted -> Submit_for_verification | Completed -> Done_action
-  | Claimed -> Claim | Started -> Start | Cancelled -> Cancel | Released -> Release
+let action : work -> Action.t option = function
+  | Submitted -> Some Submit_for_verification | Completed -> Some Done_action
+  | Claimed -> Some Claim | Started -> Some Start | Cancelled -> Some Cancel | Released -> Some Release
+  | Created | Approved _ | Rejected _ -> None
 let is_progress = function
   | Submitted | Completed -> true
-  | Claimed | Started | Cancelled | Released -> false
+  | Claimed | Started | Cancelled | Released | Created | Approved _ | Rejected _ -> false
+
+type links = Known of string list | Awaiting_index [@@deriving show]
+let links_to_yojson = function
+  | Known ids -> `List (List.map (fun id -> `String id) ids)
+  | Awaiting_index -> `Null
+
+let links_of_yojson = function
+  | `Null -> Ok Awaiting_index
+  | `List raw ->
+      let rec parse acc = function
+        | [] -> Ok (Known (List.rev acc))
+        | `String id :: rest when text id -> parse (id :: acc) rest
+        | _ :: _ -> Error "invalid Task Goal identity" in
+      parse [] raw
+  | _ -> Error "invalid Task Goal links"
+
 type intent = {
   event_id : string; observed_at : float; task_id : string; work : work;
-  actor : string option; owner : string option; goal_ids : string list;
+  actor : string option; owner : string option; goal_ids : links;
   revision_digest : string; canonical_details : string option [@default None];
   causes : causal_root list; turn_ref : string option;
 } [@@deriving yojson, show]
-type evidence = { occurrence : string; task : string; action : Action.t; revision : string; details : string }
-  [@@deriving yojson]
+(* Transition evidence uses the public Task action tag. A creation or a
+   decision has its own closed form and is never an agent action. *)
+type event_kind = work
+let event_kind_to_yojson work = match action work with
+  | Some action -> Action.to_yojson action
+  | None -> work_to_yojson work
 
-let check_evidence (row : evidence) =
+let event_kind_of_yojson = function
+  | `String _ as raw -> Action.of_yojson raw |> Result.map move
+  | raw ->
+      Result.bind (work_of_yojson raw) (function
+        | (Created | Approved _ | Rejected _) as work -> Ok work
+        | Submitted | Completed | Claimed | Started | Cancelled | Released ->
+            Error "Task transition evidence requires its action tag")
+
+type evidence = { occurrence : string; task : string; work : event_kind [@key "action"];
+                  revision : string; details : string } [@@deriving yojson]
+
+(* The public routing fields and private source are committed together.
+   Creation has one optional Goal and no assignee. The verdict authority
+   acts on the producer's work, so the two identities need separate checks. *)
+let matches_routing (input:intent) fields =
+  let field key = List.assoc_opt key fields in
+  match input.work with
+  | Created ->
+      let creator_matches = match field "created_by" with
+        | Some `Null -> input.actor = None
+        | Some (`String name) -> input.actor = (if text name then Some name else None)
+        | None | Some _ -> false in
+      let goal_matches = match field "goal_id", input.goal_ids with
+        | Some `Null, Known [] -> true
+        | Some (`String id), Known [goal] -> String.equal id goal
+        | _, (Known _ | Awaiting_index) -> false in
+      input.owner = None && creator_matches && goal_matches
+  | Approved producer | Rejected producer ->
+      input.owner = Some producer &&
+      (match input.actor with
+       | Some actor -> field "authority_actor" = Some (`String actor)
+       | None -> false)
+  | Submitted | Completed | Claimed | Started | Cancelled | Released -> true
+
+let check_evidence ?input (row : evidence) =
   match Yojson.Safe.from_string row.details with
   | `Assoc fields as details ->
       let names = List.map fst fields in
-      let status name = match List.assoc_opt name fields with Some (`String s) -> text s | _ -> false in
-      if text row.occurrence && text row.task && unique names && status "from_status" && status "to_status"
-         && Yojson.Safe.to_string (Revision.canonicalize_json_for_digest details) = row.details
-         && Revision.task_transition_revision_digest ~task_id:row.task
-              ~action_tag:(Action.to_string row.action) ~details = row.revision
-      then Ok row else Error "Task transition evidence does not match its canonical revision"
-  | _ -> Error "Task transition evidence requires an object"
+      let get name = List.assoc_opt name fields in
+      let status name = match get name with Some (`String s) -> text s | _ -> false in
+      let field name value = get name = Some (`String value) in
+      let string_field name = match get name with Some (`String _) -> true | _ -> false in
+      let trimmed name = match get name with
+        | Some (`String s) -> s <> "" && String.equal s (String.trim s)
+        | _ -> false in
+      let only keys = List.for_all (fun name -> List.mem name keys) names in
+      (* Creation writes nullable identities explicitly. The verdict writer
+         omits optional fields and keeps the evaluator's JSON evidence opaque. *)
+      let creation () =
+        only ["task_id"; "title"; "priority"; "created_by"; "goal_id"; "predecessor_task_id"]
+        && field "task_id" row.task && string_field "title"
+        && (match get "priority" with Some (`Int _) -> true | _ -> false)
+        && (get "created_by" = Some `Null || string_field "created_by")
+        && List.for_all (fun key -> get key = Some `Null || trimmed key)
+             ["goal_id"; "predecessor_task_id"]
+        && Revision.task_created_revision_digest ~task_id:row.task = row.revision in
+      let decision producer verdict extra =
+        only [ "task_id"; "producer"; "authority_kind"; "authority_actor"; "verification_id";
+               "verdict"; "evaluator_runtime"; "evidence_reads"; extra ] &&
+        text producer && field "task_id" row.task && field "producer" producer
+        && field "verification_id" row.occurrence && field "verdict" verdict
+        && row.revision = row.occurrence && status "authority_actor"
+        && (match get "authority_kind" with
+            | Some (`String kind) -> Option.is_some (Shared_types.Completion_authority_kind.of_string kind)
+            | _ -> false)
+        && (get "evaluator_runtime" = None || string_field "evaluator_runtime") in
+      let matches = match row.work with
+        | Created -> creation ()
+        | Approved producer -> decision producer "approved" "notes" &&
+            (get "notes" = None || trimmed "notes")
+        | Rejected producer -> decision producer "rejected" "reason" && status "reason"
+        | Submitted | Completed | Claimed | Started | Cancelled | Released ->
+            status "from_status" && status "to_status"
+            && Yojson.Safe.to_string (Revision.canonicalize_json_for_digest details) = row.details
+            && Option.fold ~none:false ~some:(fun a ->
+                Revision.task_transition_revision_digest ~task_id:row.task
+                  ~action_tag:(Action.to_string a) ~details = row.revision) (action row.work) in
+      if text row.occurrence && text row.task && unique names && matches
+         && Option.fold ~none:true ~some:(fun input -> matches_routing input fields) input
+      then Ok row else Error "Task evidence does not match its committed source"
+  | _ -> Error "Task evidence requires an object"
   | exception Yojson.Json_error detail -> Error detail
 
 let decode_evidence = evidence_of_yojson
 let evidence_of_yojson = function
   | `Assoc fields as raw when List.sort String.compare (List.map fst fields)
                               = ["action"; "details"; "occurrence"; "revision"; "task"] ->
-      Result.bind (decode_evidence raw) check_evidence
+      Result.bind (decode_evidence raw) (fun row -> check_evidence row)
   | _ -> Error "frozen Task input has unknown, repeated or missing fields"
 let capture ~occurrence ~task ~action ~revision ~details =
   let details = Yojson.Safe.to_string (Revision.canonicalize_json_for_digest details) in
-  check_evidence {occurrence; task; action; revision; details}
+  check_evidence {occurrence; task; work=move action; revision; details}
 
 let evidence (input : intent) = match input.canonical_details with
-  | None -> Ok None
+  | None when is_progress input.work -> Ok None
+  | None -> Error "committed Task source has no private record"
   | Some details ->
-      check_evidence {occurrence=input.event_id; task=input.task_id; action=action input.work;
-                        revision=input.revision_digest; details} |> Result.map Option.some
+      check_evidence ~input {occurrence=input.event_id; task=input.task_id; work=input.work;
+                      revision=input.revision_digest; details} |> Result.map Option.some
 
 let contents (row : evidence) =
-  `Assoc ["task_id", `String row.task; "transition", `String (Action.to_string row.action);
-          "details", Yojson.Safe.from_string row.details]
+  let details = Yojson.Safe.from_string row.details in
+  match action row.work with
+  | Some action ->
+      `Assoc ["task_id", `String row.task; "transition", `String (Action.to_string action);
+              "details", details]
+  | None -> details
 
 type committed = { sequence : int; input : intent; changed : bool } [@@deriving yojson, show]
 type latest = { keeper : string; task : string; digest : string } [@@deriving yojson, show]
 type t = { latest : latest list; pending : committed list } [@@deriving yojson, show]
 let empty = { latest = []; pending = [] }
 let record ~sequence input state =
+  (* An ACK removes one row and advances the backlog revision by one.
+     Thus next revision + pending count never decreases, even when we
+     ACK the newest creation ahead of a batch of unacknowledged moves.
+     Existing rows are ordered, so also advance past their last sequence. *)
   let sequence = List.fold_left (fun next (prior:committed) ->
-    if prior.sequence < next then next else
-    if prior.sequence = max_int then invalid_arg "committed Task source sequence exhausted"
-    else prior.sequence + 1) sequence state.pending in
+    let bound = max next prior.sequence in
+    if bound = max_int then invalid_arg "committed Task source sequence exhausted"
+    else bound + 1) sequence state.pending in
   let latest, changed = match input.actor, is_progress input.work with
     | None, _ | Some _, false -> state.latest, false
     | Some keeper, true ->
@@ -77,9 +180,40 @@ let record ~sequence input state =
              List.filter (fun r -> not (matches r)) state.latest, true) in
   let row = { sequence; input; changed } in
   { latest; pending = state.pending @ [row] }, row
+let awaiting ~task_id row =
+  row.input.goal_ids = Awaiting_index && String.equal task_id row.input.task_id
+
+let has_pending_links state ~task_id = List.exists (awaiting ~task_id) state.pending
+
+let freeze_pending_links state ~lookup =
+  let changed, pending = List.fold_left_map (fun changed row ->
+    match row.input.goal_ids with
+    | Known _ -> changed, row
+    | Awaiting_index ->
+        match lookup ~task_id:row.input.task_id with
+        | None -> changed, row
+        | Some goal_ids -> true, {row with input={row.input with goal_ids=Known goal_ids}})
+      false state.pending in
+  if changed then Some {state with pending} else None
+
+let resolve_links state ~task_id ~goal_ids =
+  let lookup ~task_id:id = if String.equal task_id id then Some goal_ids else None in
+  Option.value ~default:state (freeze_pending_links state ~lookup)
+
 let head state = List.nth_opt state.pending 0
+let independent_creation state =
+  (* Only the first creation may advance its checkpoint. Even a reused
+     Task identity cannot pass an earlier outstanding fact for that Task. *)
+  match List.find_opt (fun row -> row.input.work = Created) state.pending with
+  | Some row when not (List.exists (fun earlier ->
+      earlier.sequence < row.sequence && String.equal earlier.input.task_id row.input.task_id)
+      state.pending) -> Some row
+  | Some _ | None -> None
+
 let acknowledge row state = match state.pending with
   | first :: pending when first = row -> { state with pending }
+  | first :: _ when first.input.goal_ids = Awaiting_index && independent_creation state = Some row ->
+      {state with pending=List.filter (fun item -> item.sequence <> row.sequence) state.pending}
   | [] | _ :: _ -> state
 
 let public_to_yojson state =
@@ -93,11 +227,14 @@ let decode = of_yojson
 let of_yojson json =
   let valid_input row =
     let i = row.input in
-    row.sequence > 0 && (Option.is_some i.canonical_details || is_progress i.work)
-    && Result.is_ok (evidence i) && text i.event_id && text i.task_id && text i.revision_digest
+    row.sequence > 0 && Result.is_ok (evidence i)
+    && text i.event_id && text i.task_id && text i.revision_digest
     && Float.is_finite i.observed_at && Option.fold ~none:true ~some:text i.actor
     && Option.fold ~none:true ~some:text i.owner && Option.fold ~none:true ~some:text i.turn_ref
-    && List.for_all text i.goal_ids && unique i.goal_ids && List.for_all valid_root i.causes && unique i.causes
+    && (match i.goal_ids with
+        | Known ids -> List.for_all text ids && unique ids
+        | Awaiting_index -> i.work <> Created)
+    && List.for_all valid_root i.causes && unique i.causes
     && (not row.changed || (Option.is_some i.actor && is_progress i.work)) in
   match decode json with
   | Error _ as err -> err

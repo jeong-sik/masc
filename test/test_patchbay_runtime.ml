@@ -925,6 +925,28 @@ let test_turn_closed_before_the_first_request_gets_a_minted_id () =
       Alcotest.failf "expected only the turn_closed receipt, got %d"
         (List.length ids)
 
+let submit_for_review config ~producer ~task_id =
+  let moved result = result |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore in
+  moved (Workspace_task.claim_task_r config ~agent_name:producer ~task_id ~auto_start:true ());
+  moved (Workspace_task.transition_task_r config ~task_id ~agent_name:producer
+    ~action:Masc_domain.Submit_for_verification ~notes:"note:committed-output"
+    ~prepare_verification_request:(Masc.Verification_protocol.create_submit_request ~config) ());
+  match Workspace_backlog.find_task_in_backlog_opt (Workspace_backlog.read_backlog config) task_id with
+  | Some { task_status=Masc_domain.AwaitingVerification row; _ } -> row.verification_id
+  | Some { task_status=(Todo | Claimed _ | InProgress _ | Done _ | Cancelled _); _ } | None ->
+      Alcotest.fail "the Task did not enter verification"
+
+let decide_task config ~task_id ~verification_id ~verdict =
+  Workspace_task.commit_verdict_r config ~task_id ~verification_id ~verdict
+    ~authority:(Masc_domain.System_llm_agent {agent_run_id="judge-9"}) ~notes:"shipped" ()
+  |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore
+
+let review_task ?goal_id config =
+  let created = Workspace.add_task_with_result ?goal_id config ~title:"verify the output"
+      ~priority:2 ~description:"" |> Result.map_error Workspace.add_task_error_to_string |> Result.get_ok in
+  let task_id = created.Workspace.task_id in
+  task_id, submit_for_review config ~producer:"builder-a" ~task_id
+
 (* A verification is answered once, so the verdict event is named by the
    verification's id. *)
 let test_verdict_event_is_named_by_its_verification () =
@@ -934,16 +956,15 @@ let test_verdict_event_is_named_by_its_verification () =
       carry_cable ~id:"c-verdict" ~from:"domain:verifier.out.verdict_approved"
         ~to_:"keeper:lead.in.inbox";
     ];
-  with_installed_runtime ~config (fun () ->
-      (Atomic.get Workspace_hooks.verification_notify_verdict_fn)
-        config ~task_id:"task-v1" ~producer:"builder-a"
-        ~authority:(Masc_domain.System_llm_agent { agent_run_id = "judge-9" })
-        ~verification_id:"vrf-1" ~decision:(`Approve "shipped"));
+  let task_id, verification_id = with_installed_runtime ~config (fun () ->
+      let task_id, verification_id = review_task config in
+      decide_task config ~task_id ~verification_id ~verdict:Masc_domain.Verdict_approved;
+      task_id, verification_id) in
   check_lines "the lead reads which task was approved, and by whom"
-    [ "- Task task-v1 was approved in verification by judge-9." ]
+    [ Printf.sprintf "- Task %s was approved in verification by judge-9." task_id ]
     (pending_lines ~config "lead");
   check_receipt_ids "the verdict's receipt names the verification"
-    [ ("c-verdict", "vrf-1") ]
+    [ ("c-verdict", verification_id) ]
     (pending_receipt_ids ~config_root "lead")
 
 (* A wake's title and message and a carry line come from one renderer: the
@@ -1480,6 +1501,7 @@ let test_runtime_only_bootstrap_routes_empty_registered_fleet () =
     let keepers = (trusted :> Authz_zone.snapshot).state.keepers in
     Alcotest.(check bool) "both registration namespaces are empty" true
       (Authz_keeper_state.operator_engine_names keepers = [] && Authz_keeper_state.all keepers = []);
+    Patchbay_runtime.install ();
     let previous = Atomic.get Workspace_hooks.observe_task_created_fn in
     Atomic.set Workspace_hooks.observe_task_created_fn
       (Patchbay_runtime.chain_task_created (fun _ ~created_by:_ ~task_id:_ ~goal_id:_ -> ()));
@@ -1757,12 +1779,10 @@ let test_install_chains_prior_task_transition_hook () =
      to = \"keeper:toolwatch.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
      exclude_actor = false\n";
   let prior_calls = ref 0 in
-  (* The hook [install] puts in place, built on a counting hook. Calling it
-     directly checks the chaining whichever case installed first, and leaves
-     the process-wide hooks as they are. *)
-  let hook =
-    Patchbay_runtime.chain_task_transition (fun _cfg _observation ->
-        incr prior_calls)
+  let hook config observation =
+    let prior = Atomic.exchange Workspace_hooks.observe_task_fn (fun _ _ -> incr prior_calls) in
+    Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.observe_task_fn prior)
+      (publish_committed_move config observation)
   in
   (* [install] chains once per process: a second call changes no hook and
      registers no second tool observer (one receipt per tool call below). *)
@@ -1957,19 +1977,13 @@ let test_runtime_heard_at_keeper_and_group_jacks () =
       saved_task := Some (Atomic.get Workspace_hooks.observe_task_fn);
       saved_verdict :=
         Some (Atomic.get Workspace_hooks.verification_notify_verdict_fn);
-      publish_committed_move
-        config
-        (submitted_move ~notes:"ship" ~agent_name:"builder-a"
-           ~task_id:"task-h1" ()) ();
+      let task_id, verification_id = review_task config in
       (* Both keeper:builder-a and group:builders cables match, but reviewer is
          woken at most once for that event_id. *)
       Alcotest.(check int)
         "reviewer woken once across keeper+group cables" 1
         (List.length (read_schedules config));
-      (Atomic.get Workspace_hooks.verification_notify_verdict_fn) config
-        ~task_id:"task-h1" ~producer:"builder-a"
-        ~authority:(Masc_domain.System_llm_agent { agent_run_id = "judge-9" })
-        ~verification_id:"ver-h1" ~decision:(`Approve "shipped");
+      decide_task config ~task_id ~verification_id ~verdict:Masc_domain.Verdict_approved;
       let lead_carry =
         match
           Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"lead"
@@ -2138,6 +2152,7 @@ let test_a_task_the_coordinator_creates_wakes_one_worker () =
   (* The hook [install] puts in place, on a counting hook. Setting it directly
      checks the chaining whichever test installed first. *)
   let prior_calls = ref 0 in
+  Patchbay_runtime.install ();
   with_created_observer
     (Patchbay_runtime.chain_task_created
        (fun _config ~created_by:_ ~task_id:_ ~goal_id:_ -> incr prior_calls))
@@ -2522,6 +2537,7 @@ let test_a_goal_filter_hears_tasks_created_under_its_goal () =
         Alcotest.failf "add_task_with_result: %s"
           (Workspace.add_task_error_to_string err)
   in
+  Patchbay_runtime.install ();
   with_created_observer
     (Patchbay_runtime.chain_task_created
        (fun _config ~created_by:_ ~task_id:_ ~goal_id:_ -> ()))
@@ -2563,10 +2579,8 @@ let test_a_goal_filter_hears_a_submitted_task_linked_to_its_goal () =
         Alcotest.failf "add_task_with_result: %s"
           (Workspace.add_task_error_to_string err)
   in
-  Patchbay_runtime.chain_task_transition
-    (fun _config _observation -> ())
-    config
-    (submitted_move ~agent_name:"builder" ~task_id ());
+  with_installed_runtime ~config (fun () ->
+      ignore (submit_for_review config ~producer:"builder" ~task_id));
   Alcotest.(check (list string))
     "only the goal-1 cable wakes its Keeper" [ "planner" ]
     (woken_keepers config)
@@ -2599,10 +2613,8 @@ let test_a_goal_filter_hears_an_approved_task_linked_to_its_goal () =
           (Workspace.add_task_error_to_string err)
   in
   with_installed_runtime ~config (fun () ->
-      (Atomic.get Workspace_hooks.verification_notify_verdict_fn)
-        config ~task_id ~producer:"builder"
-        ~authority:(Masc_domain.System_llm_agent { agent_run_id = "judge-1" })
-        ~verification_id:"vrf-goal-1" ~decision:(`Approve "shipped"));
+      let verification_id = submit_for_review config ~producer:"builder" ~task_id in
+      decide_task config ~task_id ~verification_id ~verdict:Masc_domain.Verdict_approved);
   Alcotest.(check (list string))
     "only the goal-1 cable wakes its Keeper" [ "approver" ]
     (woken_keepers config)
@@ -3020,17 +3032,22 @@ let read_selected_fusion base_path expected run_id =
   finish ~config "carry-reader" (Some Audit.Turn_substantive) passive;
   check_visible "carry consumption" false (snd (context "carry-reader" []))
 
+let acquire_task_review ~masc_dir origin =
+  let module F = Patchbay_fusion_receipt in
+  let revision = S.envelope_revision_digest origin in
+  let native = F.enqueue ~masc_dir ~patch_id:"input" ~cable_id:"deliberate" ~preset_slug:"review"
+    ~subject_key:origin.subject_key ~input_revision_digest:revision ~inputs:[] ~event:origin |> Result.get_ok |> Option.get in
+  ignore (Result.get_ok (F.acquire_dispatch ~masc_dir ~patch_id:native.patch_id ~cable_id:native.cable_id
+    ~preset_slug:native.preset_slug ~subject_key:native.subject_key ~input_revision_digest:revision));
+  native
+
 let test_fusion_result_reaches_only_selected_keepers () =
   let module F = Patchbay_fusion_receipt in
   let module Evidence = Fusion_evidence_store in
   List.iter (fun settled -> with_workspace_env (fun ~env ~base_path ~config_root ~config ->
     let masc_dir = Workspace.masc_dir config in
     let origin = task_submitted ~event_id:"reviewed-input" ~task_id:"task-result" in
-    let revision = S.envelope_revision_digest origin in
-    let native = F.enqueue ~masc_dir ~patch_id:"input" ~cable_id:"deliberate" ~preset_slug:"review"
-      ~subject_key:origin.subject_key ~input_revision_digest:revision ~inputs:[] ~event:origin |> Result.get_ok |> Option.get in
-    ignore (Result.get_ok (F.acquire_dispatch ~masc_dir ~patch_id:native.patch_id ~cable_id:native.cable_id
-      ~preset_slug:native.preset_slug ~subject_key:native.subject_key ~input_revision_digest:revision));
+    let native = acquire_task_review ~masc_dir origin in
     let port,expected,stored = if settled then
       let open Fusion_types in
       let answer = "Keep the original conclusion." in
@@ -3100,6 +3117,184 @@ let test_fusion_result_reaches_only_selected_keepers () =
     emit ~config ~now:t0 forged;
     Alcotest.(check bool) "reusing a genuine pointer on an unrelated terminal grants no result" false
       (Sys.file_exists (carry_path ~config_root "forged-reader")))) [true;false]
+
+let test_repeated_submission_in_one_turn () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let module E = Patchbay_engine in
+  let keeper_name = "maker" in
+  let start_task title =
+    let task_id = create_one config title in
+    Workspace_task.claim_task_r config ~agent_name:keeper_name ~task_id ~auto_start:true ()
+    |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore;
+    task_id in
+  let original = start_task "submitted work" and other = start_task "fresh cause" in
+  write_carry_patch ~config_root ~name:"review" [
+    {|[[cables]]
+id="submission"
+from="domain:tasks.out.task_submitted"
+to="keeper:reviewer.in.inbox"
+wake="now"
+|};
+    carry_cable ~id:"notice" ~from:"keeper:reviewer.out.stalled" ~to_:"keeper:audit.in.inbox"];
+  let read_state () = read_raw (Patchbay_runtime.state_file_path ~config_root)
+    |> Yojson.Safe.from_string |> E.state_of_yojson |> Result.get_ok |> E.state_to_yojson in
+  let submitted () =
+    submit_domain_task config ~keeper_name original;
+    match Workspace_backlog.find_task_in_backlog_opt (Workspace_backlog.read_backlog config) original with
+    | Some {task_status=Masc_domain.AwaitingVerification row;_} -> row.verification_id
+    | _ -> Alcotest.fail "the Task did not enter verification" in
+  let reject verification_id =
+    Workspace.commit_verdict_r config ~task_id:original ~verification_id
+      ~authority:(Masc_domain.Human_operator {operator_id="operator"})
+      ~verdict:(Masc_domain.Verdict_rejected {reason="missing evidence"}) ()
+    |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore in
+  with_installed_runtime ~config (fun () ->
+    Patchbay_runtime.with_turn_causality ~keeper_name (fun () ->
+      let started,_ = start ~config keeper_name in
+      let first = submitted () in
+      Alcotest.(check int) "one selected reviewer" 1 (schedule_count config);
+      ignore (read_state ());
+      reject first;
+      let second = submitted () in
+      Alcotest.(check bool) "a new verification exists" true (first <> second);
+      Alcotest.(check int) "the same roots cannot wake that reviewer twice" 1 (schedule_count config);
+      Alcotest.(check int) "the hold is announced once" 1 (List.length (pending_receipt_ids ~config_root "audit"));
+      reject second;
+      submit_domain_task config ~keeper_name other;
+      Alcotest.(check int) "another Task has its own cable sample" 2 (schedule_count config);
+      let third = submitted () in
+      Alcotest.(check int) "a new cause can carry the same result to the same reviewer" 3 (schedule_count config);
+      reject third;
+      ignore (submitted ());
+      Alcotest.(check int) "the replacement sample holds its own repeat" 3 (schedule_count config);
+      finish ~config keeper_name (Some Audit.Turn_cancelled) started));
+  let state = read_state () in
+  Alcotest.(check bool) "no turn stays open for Task receipts" true (json_member "code_turns" state = `List []);
+  Alcotest.(check int) "only the latest submission per subject remains" 2
+    (json_member "sample_hold_digests" state |> json_list |> List.length)
+
+let test_submission_visits_only_selected_members () =
+  let module E = Patchbay_engine in
+  let patch = Patchbay_toml.parse_toml ~id:"review" {|[patch]
+name="Review"
+[[cables]]
+id="read"
+from="domain:tasks.out.task_submitted"
+to="group:reviewers.in.dispatch_one"
+|} |> Result.get_ok in
+  let group_id = FC.validate_slug "reviewers" |> Result.get_ok in
+  let input = task_submitted ~event_id:"first" ~task_id:"work" in
+  let step event_id causes expected state =
+    let state, effects = E.step_trigger ~patches:[patch] ~eval_gate:(fun _ -> true)
+      ~rosters:[{group_id;members=["alice",E.Member_idle;"bob",E.Member_idle]}]
+      ~owner_of_subject:(fun ~subject_key:_ -> None) state {input with event_id;causes} in
+    let state, staged = E.stage_deliveries ~now:t0 ~due_for:(fun _ -> Some t0) state effects in
+    Alcotest.(check (list string)) event_id expected
+      (List.filter_map (function E.Wake_keeper wake -> Some wake.keeper_name | _ -> None) effects);
+    List.fold_left (fun st (row:E.pending_delivery) -> E.settle_delivery st ~id:row.id None)
+      state staged |> E.state_to_yojson |> E.state_of_yojson |> Result.get_ok in
+  let roots = E.roots_of_event input in
+  let fresh = E.roots_of_event {input with event_id="other-origin"} in
+  ignore (E.empty_state |> step "first" roots ["alice"] |> step "second" roots ["bob"]
+    |> step "both already selected" roots [] |> step "independent work" fresh ["alice"])
+
+let test_unscoped_task_dependencies () =
+  let module E = Patchbay_engine in
+  let module I = Patchbay_task_input in
+  let reopen state = E.state_to_yojson state |> E.state_of_yojson |> Result.get_ok in
+  let move sequence keeper turn_ref state =
+    let event_id = Printf.sprintf "move-%d" sequence and task_id = Printf.sprintf "task-%d" sequence in
+    let actor = Some keeper and revision_digest = "rev-" ^ event_id in
+    let _,row = I.record ~sequence {event_id;task_id;actor;owner=actor;work=Submitted;turn_ref;
+      revision_digest;goal_ids=Known [];canonical_details=None;observed_at=t0;causes=[]} I.empty in
+    let event = Patchbay_producer.task_event ~event_id ~task_id ~actor ~work:Submitted
+      ~revision_digest ~goal_ids:[] in
+    E.accept_task_input state row event |> Result.get_ok in
+  let close keeper_name revision state =
+    let event = Patchbay_producer.envelope (Keeper_turn_closed {keeper_name;event_id="close-" ^ keeper_name}) in
+    E.enqueue_source state ~now:t0 ~order:(E.Follows_task revision) ~owner:Owner_in_backlog event in
+  let take deferred expected state =
+    let selected = E.first_ready_source ~deferred state |> Option.get in
+    Alcotest.(check string) "the first independently routable source" expected selected.envelope.event_id;
+    E.take_source ~deferred state selected.sequence |> Option.get |> reopen in
+  let held = move 1 "alice" None E.empty_state in
+  let deferred = [(Option.get (E.first_source held)).sequence] in
+  let other_turn state = state |> move 3 "bob" (Some "bob#1")
+    |> close "alice" 2 |> close "bob" 3 |> reopen
+    |> take deferred "move-3" |> take deferred "close-bob" in
+  List.iter (fun turn ->
+    let state = held |> move 2 "alice" turn |> other_turn in
+    Alcotest.(check bool) "a second Task cannot pass the same actor's unscoped move" true
+      (Option.is_none (E.first_ready_source ~deferred state));
+    ignore (state |> take [] "move-1" |> take [] "move-2" |> take [] "close-alice"))
+    [None; Some "alice#1"];
+  (* A saved v3 queue may already have routed Alice's second move. Its
+     absent row and the high watermark cannot clear her earlier move. *)
+  let state = other_turn held in
+  Alcotest.(check bool) "an earlier ambiguous move still holds Alice's close" true
+    (Option.is_none (E.first_ready_source ~deferred state));
+  ignore (state |> take [] "move-1" |> take [] "close-alice");
+  ignore (E.empty_state |> move 1 "alice" (Some "alice#1")
+    |> move 2 "alice" (Some "alice#2") |> close "alice" 2
+    |> take deferred "move-2" |> take deferred "close-alice")
+
+let test_private_join_defers_only_its_closing_task () =
+  with_workspace_env @@ fun ~env ~base_path ~config_root ~config ->
+  let module E = Patchbay_engine in
+  let held = create_one config "needs the private result" in
+  let other = create_one config "independent claim" in
+  let masc_dir = Workspace.masc_dir config in
+  let origin = task_submitted ~event_id:"reviewed-input" ~task_id:held in
+  let native = acquire_task_review ~masc_dir origin in
+  ignore (Patchbay_fusion_receipt.record_degraded ~masc_dir ~request_id:native.request_id
+    ~reason:(Fusion_evidence_store.Ref_resolution_failed {ref_kind="task";ref_id=held;detail="unavailable"})
+    |> Result.get_ok);
+  write_carry_patch ~config_root ~name:"joined" [
+    {|[[utilities]]
+id="both"
+kind="join"
+slots=["result","task"]
+[[cables]]
+id="result-slot"
+from="fusion:review.out.degraded"
+to="utility:both.in.slot:result"
+[[cables]]
+id="task-slot"
+from="domain:tasks.out.task_claimed"
+to="utility:both.in.slot:task"
+|};
+    carry_cable ~id:"private" ~from:"utility:both.out.fire" ~to_:"keeper:private-reader.in.inbox";
+    carry_cable ~id:"public" ~from:"domain:tasks.out.task_claimed" ~to_:"keeper:public-reader.in.inbox"];
+  let subjects keeper = read_carry_items (carry_path ~config_root keeper)
+    |> List.map (fun item -> json_member "subject_key" item |> json_string) in
+  let pending () = read_raw (Patchbay_runtime.state_file_path ~config_root)
+    |> Yojson.Safe.from_string |> E.state_of_yojson |> Result.get_ok |> E.first_source in
+  let claim agent_name task_id =
+    Workspace_task.claim_task_r config ~agent_name ~task_id ()
+    |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore in
+  let retry () = Patchbay_runtime.retry_pending_deliveries ~config
+    |> Result.map_error Patchbay_runtime.emit_error_to_string |> Result.get_ok in
+  with_installed_runtime ~config (fun () ->
+    Eio.Switch.run (fun sw ->
+      let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~invocation:_ = Alcotest.fail "unexpected computation" in
+      Masc.Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net:(Eio.Stdenv.net env)
+        ~compute ~request_id:native.request_id |> Result.get_ok);
+    Runtime_account_access.For_testing.with_published (Runtime_account_access.Host_tool {base_path}) (fun () ->
+      claim "maker-a" held;
+      claim "maker-b" other;
+      retry ();
+      let source = Option.get (pending ()) in
+      Alcotest.(check string) "only the closing Task waits for a Keeper principal" held source.envelope.subject_key;
+      Alcotest.(check bool) "no private delivery before identity resolution" false
+        (Sys.file_exists (carry_path ~config_root "private-reader"));
+      Alcotest.(check (list string)) "only the other claim was delivered" [other] (subjects "public-reader"));
+    retry ();
+    retry ());
+  Alcotest.(check bool) "the original Join closed after recovery" true (Option.is_none (pending ()));
+  Alcotest.(check (list string)) "the private result reached its original Task once"
+    [held] (subjects "private-reader");
+  Alcotest.(check (list string)) "each public claim arrived once"
+    (List.sort String.compare [held;other]) (List.sort String.compare (subjects "public-reader"))
 
 let test_causal_revisions_survive_process_exit () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
@@ -3939,6 +4134,44 @@ let run_task_recovery_child operation base_path task_id =
        ignore (Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config)));
   Unix._exit 0
 
+let run_task_child ~base_path ~task_id mode =
+  let exe = Unix.realpath Sys.executable_name in
+  let pid = Unix.create_process exe [|exe; mode; base_path; task_id|] Unix.stdin Unix.stdout Unix.stderr in
+  match snd (Masc_test_deps.waitpid_nointr pid) with
+  | Unix.WEXITED 0 -> () | _ -> Alcotest.fail ("child failed " ^ mode)
+
+let outbox_rows config =
+  let module I = Patchbay_task_input in
+  let rec collect state = match I.head state with
+    | None -> []
+    | Some row -> row :: collect (I.acknowledge row state) in
+  collect (Workspace_backlog.read_backlog_r config |> Result.get_ok).patchbay_task_inputs
+
+let reject_rewritten_task_input label (row:Patchbay_task_input.committed) input =
+  let module I = Patchbay_task_input in
+  let state, _ = I.record ~sequence:row.sequence input I.empty in
+  Alcotest.(check bool) label true (Result.is_error (I.of_yojson (I.to_yojson state)))
+
+let reject_rewritten_task_details label (row:Patchbay_task_input.committed) edit =
+  let module I = Patchbay_task_input in
+  let evidence = I.evidence row.input |> Result.get_ok |> Option.get in
+  let fields = Yojson.Safe.from_string evidence.details |> Yojson.Safe.Util.to_assoc in
+  let details = Yojson.Safe.to_string (`Assoc (edit fields)) in
+  reject_rewritten_task_input (label ^ " in the outbox")
+    row {row.input with canonical_details=Some details};
+  let retained = I.evidence_to_yojson evidence |> Yojson.Safe.Util.to_assoc in
+  let rewritten = `Assoc (("details", `String details) :: List.remove_assoc "details" retained) in
+  Alcotest.(check bool) (label ^ " in retained evidence") true
+    (Result.is_error (I.evidence_of_yojson rewritten))
+
+let cut_task_ack config event_id =
+  let interrupted = Workspace_patchbay_task_outbox.drain config ~accept:(fun row ->
+    Result.get_ok (Patchbay_runtime.receive_committed_task ~config row);
+    if row.input.event_id = event_id then Error "the process stopped before acknowledging this row"
+    else Ok ()) in
+  Alcotest.(check bool) "engine acceptance precedes the outstanding acknowledgement" true
+    (Result.is_error interrupted && (List.hd (outbox_rows config)).input.event_id = event_id)
+
 let test_task_outbox_after_engine_and_ack_failure () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
   ignore (Workspace.init config ~agent_name:(Some "worker"));
@@ -3948,11 +4181,7 @@ let test_task_outbox_after_engine_and_ack_failure () =
   write_carry_patch ~config_root ~name:"source"
     [carry_cable ~id:"one" ~from:"domain:tasks.out.task_submitted" ~to_:"keeper:audit.in.inbox"];
   let state_path = Patchbay_runtime.state_file_path ~config_root in
-  let exe = Unix.realpath Sys.executable_name in
-  let child mode =
-    let pid = Unix.create_process exe [|exe; mode; base_path; task_id|] Unix.stdin Unix.stdout Unix.stderr in
-    match snd (Masc_test_deps.waitpid_nointr pid) with
-    | Unix.WEXITED 0 -> () | _ -> Alcotest.fail ("child failed " ^ mode) in
+  let child = run_task_child ~base_path ~task_id in
   write_raw state_path "{invalid engine";
   child "--commit-patchbay-task";
   let pending () = Patchbay_task_input.head (Workspace_backlog.read_backlog config).patchbay_task_inputs in
@@ -3962,10 +4191,8 @@ let test_task_outbox_after_engine_and_ack_failure () =
   Alcotest.(check bool) "no receiver while the engine is unusable" false
     (Sys.file_exists (carry_path ~config_root "audit"));
   write_raw state_path (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson Patchbay_engine.empty_state));
-  let interrupted = Workspace_patchbay_task_outbox.drain config ~accept:(fun row ->
-    let _ = Result.get_ok (Patchbay_runtime.receive_committed_task ~config row) in
-    Error "stop after accepted source and before backlog acknowledgement") in
-  Alcotest.(check bool) "source survives the acknowledgement cut" true (Result.is_error interrupted && pending () = Some row);
+  cut_task_ack config row.input.event_id;
+  Alcotest.(check bool) "source survives the acknowledgement cut" true (pending () = Some row);
   child "--recover-patchbay-task";
   Alcotest.(check bool) "backlog source acknowledged after process replay" true (pending () = None);
   match read_carry_items (carry_path ~config_root "audit") with
@@ -3974,6 +4201,272 @@ let test_task_outbox_after_engine_and_ack_failure () =
       Alcotest.(check string) "the committed Task revision survived" row.input.revision_digest
         (List.hd (json_member "refs" receipt |> json_list) |> json_member "revision_digest" |> json_string)
   | rows -> Alcotest.failf "expected one source receipt after two recoveries, got %d" (List.length rows)
+
+let link_cable ~id ~from ~keeper ~goal_id =
+  Printf.sprintf
+    "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=\"carry\"\nwhen=%S\nexclude_actor=false\n"
+    id from ("keeper:" ^ keeper ^ ".in.inbox") ("goal:" ^ goal_id)
+
+let test_creation_outbox_recovery () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let module I = Patchbay_task_input in
+  write_carry_patch ~config_root ~name:"source"
+    [carry_cable ~id:"all" ~from:"keeper:planner.out.task_created" ~to_:"keeper:audit.in.inbox";
+     link_cable ~id:"linked" ~from:"domain:tasks.out.task_created" ~keeper:"linked" ~goal_id:"goal-b"];
+  let path = Patchbay_runtime.state_file_path ~config_root in
+  write_raw path "{invalid";
+  let task_id, batch = with_installed_runtime ~config (fun () ->
+    let single = create_one ~created_by:"planner" config "first" in
+    let result = Workspace.batch_add_tasks_with_contracts_result ~created_by:"planner" config
+        ["second",2,"",None,Some "goal-b"; "third",2,"",None,None]
+      |> Result.map_error Workspace.batch_add_tasks_error_to_string |> Result.get_ok in
+    single, result.Workspace.task_ids) in
+  let rows = outbox_rows config in
+  Alcotest.(check (list string)) "each Task in the same primary batch has its own ordered source"
+    (task_id :: batch) (List.map (fun (row:I.committed) -> row.input.task_id) rows);
+  let ids = List.map (fun (row:I.committed) ->
+      Alcotest.(check bool) "creation retains the creator and never counts as progress" true
+        (row.input.work = Created && not row.changed && row.input.actor = Some "planner");
+      reject_rewritten_task_input "a different creator cannot acquire the original creation"
+        row {row.input with actor=Some "impostor"};
+      let goal_ids = if row.input.goal_ids = Known [] then I.Known ["goal-b"] else I.Known [] in
+      reject_rewritten_task_input "a stored creation cannot gain or lose a Goal"
+        row {row.input with goal_ids};
+      reject_rewritten_task_details "creation without title" row (List.remove_assoc "title");
+      reject_rewritten_task_details "creation without explicit predecessor" row (List.remove_assoc "predecessor_task_id");
+      reject_rewritten_task_details "creation with unexpected fields" row
+        (fun fields -> ("notes", `String "added later") :: fields);
+      reject_rewritten_task_details "creation with string priority" row
+        (fun fields -> ("priority", `String "2") :: List.remove_assoc "priority" fields);
+      row.input.event_id) rows in
+  Alcotest.(check int) "the three creation IDs are distinct" 3 (List.length (List.sort_uniq String.compare ids));
+  Unix.unlink path;
+  cut_task_ack config (List.hd ids);
+  run_task_child ~base_path ~task_id "--recover-patchbay-task";
+  check_receipt_ids "the actual creator's cable replayed the original batch in order"
+    (List.map (fun id -> "all", id) ids) (pending_receipt_ids ~config_root "audit");
+  check_receipt_ids "the Goal filter receives only its original creation"
+    ["linked", List.nth ids 1] (pending_receipt_ids ~config_root "linked");
+  Alcotest.(check bool) "every creation is acknowledged" true (outbox_rows config = [])
+
+let test_verdict_outbox_recovery () =
+  List.iter (fun verdict ->
+    with_workspace @@ fun ~base_path ~config_root ~config ->
+    let module I = Patchbay_task_input in
+    let expected, port = match verdict with
+      | Masc_domain.Verdict_approved -> I.Approved "builder-a", "verdict_approved"
+      | Verdict_rejected _ -> I.Rejected "builder-a", "verdict_rejected" in
+    write_carry_patch ~config_root ~name:"source"
+      [link_cable ~id:"decision" ~from:("keeper:builder-a.out." ^ port) ~keeper:"reviewer" ~goal_id:"goal-a";
+       carry_cable ~id:"done" ~from:"domain:tasks.out.task_done" ~to_:"keeper:done-reader.in.inbox"];
+    let path = Patchbay_runtime.state_file_path ~config_root in
+    let task_id, verification_id, prior = with_installed_runtime ~config (fun () ->
+      let task_id, verification_id = review_task ~goal_id:"goal-a" config in
+      let prior = read_raw path in
+      write_raw path "{invalid";
+      decide_task config ~task_id ~verification_id ~verdict;
+      task_id, verification_id, prior) in
+    let rows = outbox_rows config in
+    let decision = match verdict, rows with
+      | Verdict_approved, [done_row; decision] when done_row.input.work=Completed -> decision
+      | Verdict_rejected _, [decision] -> decision
+      | (Verdict_approved | Verdict_rejected _), _ -> Alcotest.fail "wrong set of facts for the verdict" in
+    Alcotest.(check bool) "the verdict has its own durable producer, authority, Goal and original ID" true
+      (decision.input.event_id = verification_id && decision.input.work = expected && not decision.changed
+       && decision.input.actor = Some "judge-9" && decision.input.owner = Some "builder-a"
+       && decision.input.goal_ids = Known ["goal-a"]);
+    reject_rewritten_task_input "a verdict cannot exchange its deciding authority for the producer"
+      decision {decision.input with actor=decision.input.owner};
+    reject_rewritten_task_input "an evaluator cannot inherit the producer's work"
+      decision {decision.input with owner=decision.input.actor};
+    reject_rewritten_task_details "missing verdict authority kind" decision (List.remove_assoc "authority_kind");
+    reject_rewritten_task_details "unknown verdict authority kind" decision
+      (fun fields -> ("authority_kind", `String "reviewer") :: List.remove_assoc "authority_kind" fields);
+    reject_rewritten_task_details "untyped evaluator runtime" decision
+      (fun fields -> ("evaluator_runtime", `Int 1) :: List.remove_assoc "evaluator_runtime" fields);
+    (match verdict with
+     | Verdict_approved ->
+         reject_rewritten_task_details "approval with empty notes" decision
+           (fun fields -> ("notes", `String "") :: List.remove_assoc "notes" fields);
+         reject_rewritten_task_details "approval carrying a rejection reason" decision
+           (fun fields -> ("reason", `String "missing output") :: fields)
+     | Verdict_rejected _ ->
+         reject_rewritten_task_details "rejection without reason" decision (List.remove_assoc "reason");
+         reject_rewritten_task_details "rejection carrying approval notes" decision
+           (fun fields -> ("notes", `String "accepted") :: fields));
+    Workspace_goal_index.write_goal_task_links config [];
+    write_raw path prior;
+    cut_task_ack config verification_id;
+    run_task_child ~base_path ~task_id "--recover-patchbay-task";
+    check_receipt_ids "only the producer's original approval or rejection is routed"
+      ["decision", verification_id] (pending_receipt_ids ~config_root "reviewer");
+    Alcotest.(check bool) "only approval publishes task_done" (verdict=Masc_domain.Verdict_approved)
+      (Sys.file_exists (carry_path ~config_root "done-reader"));
+    Alcotest.(check bool) "the verdict was acknowledged" true (outbox_rows config = []))
+    [Masc_domain.Verdict_approved; Verdict_rejected {reason="missing output"}]
+
+let test_unreadable_task_links_wait_for_primary () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let goal_id = "goal-a" in
+  write_carry_patch ~config_root ~name:"source"
+    [link_cable ~id:"submission" ~from:"domain:tasks.out.task_submitted" ~keeper:"planner" ~goal_id];
+  let task_id, original = with_installed_runtime ~config (fun () ->
+    let created = Workspace.add_task_with_result ~goal_id config ~title:"linked work"
+        ~priority:2 ~description:"" |> Result.map_error Workspace.add_task_error_to_string |> Result.get_ok in
+    let task_id = created.Workspace.task_id in
+    Workspace_task.claim_task_r config ~agent_name:"worker" ~task_id ~auto_start:true ()
+      |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore;
+    let links = Workspace_goal_index.goal_task_links_path config in
+    let original = read_raw links in
+    write_raw links "{unreadable";
+    submit_domain_task config ~keeper_name:"worker" task_id;
+    task_id,original) in
+  let row = match outbox_rows config with
+    | [row] when row.input.goal_ids = Awaiting_index -> row
+    | _ -> Alcotest.fail "a damaged registry was accepted as an authoritative Goal snapshot" in
+  Alcotest.(check bool) "the recovery link copy cannot authorize routing" false
+    (Sys.file_exists (carry_path ~config_root "planner"));
+  write_raw (Workspace_goal_index.goal_task_links_path config) original;
+  cut_task_ack config row.input.event_id;
+  Workspace_goal_index.write_goal_task_links config [];
+  run_task_child ~base_path ~task_id "--recover-patchbay-task";
+  check_receipt_ids "the recovered binding was frozen before the cut"
+    ["submission", row.input.event_id] (pending_receipt_ids ~config_root "planner")
+
+let test_goal_deletion_freezes_pending_task_links () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let module I = Patchbay_task_input in
+  let create_goal title =
+    let goal,_,_ = Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "planner")
+        ~title ~measure:Goal_measure_fixture.measure ~procedure:"observe" () |> Result.get_ok in
+    goal.id in
+  let goal_id = create_goal "Delete after repair" and shared = create_goal "Retain this Goal" in
+  write_carry_patch ~config_root ~name:"source"
+    [link_cable ~id:"before" ~from:"domain:tasks.out.task_submitted" ~keeper:"original" ~goal_id;
+     link_cable ~id:"shared" ~from:"domain:tasks.out.task_submitted" ~keeper:"other" ~goal_id:shared];
+  let links = Workspace_goal_index.goal_task_links_path config in
+  let task_id, original = with_installed_runtime ~config (fun () ->
+    let created = Masc.Task.Goal_assignment.add_task_with_result config ~goal_id ~title:"linked"
+        ~priority:2 ~description:"" |> Result.map_error Workspace_task.add_task_error_to_string |> Result.get_ok in
+    let task_id = created.task_id in
+    Workspace_goal_index.write_goal_task_links_result config [goal_id,[task_id]; shared,[task_id]] |> Result.get_ok;
+    let original = read_raw links in
+    write_raw links "{unreadable";
+    Workspace_task.claim_task_r config ~agent_name:"worker" ~task_id ~auto_start:true ()
+      |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore;
+    submit_domain_task config ~keeper_name:"worker" task_id;
+    task_id,original) in
+  let rows = outbox_rows config in
+  let submission = match rows with
+    | [claim;start;submit] when claim.input.work=Claimed && start.input.work=Started && submit.input.work=Submitted
+        && List.for_all (fun (row:I.committed) -> row.input.goal_ids=Awaiting_index) rows -> submit
+    | _ -> Alcotest.fail "the three original moves did not wait for the primary links" in
+  write_raw links original;
+  (match Goal_store.delete_goal config ~goal_id with
+   | Ok Deleted -> ()
+   | Ok (Deleted_with_orphaned_links detail) -> Alcotest.fail detail
+   | Error e -> Alcotest.fail (Goal_store.delete_goal_error_to_string e));
+  Alcotest.(check (list string)) "the live registry has already been pruned" [shared]
+    (Workspace_goal_index.task_goals_authoritative_r config ~task_id |> Result.get_ok);
+  let frozen = outbox_rows config in
+  Alcotest.(check bool) "every original move retained its full pre-prune membership" true
+    (List.map (fun (row:I.committed) -> row.input.event_id) rows =
+     List.map (fun (row:I.committed) -> row.input.event_id) frozen
+     && List.for_all (fun (row:I.committed) ->
+          row.input.goal_ids=Known (List.sort String.compare [goal_id;shared])) frozen);
+  cut_task_ack config submission.input.event_id;
+  run_task_child ~base_path ~task_id "--recover-patchbay-task";
+  check_receipt_ids "the removed Goal's cable sees the pre-deletion fact exactly once"
+    ["before",submission.input.event_id] (pending_receipt_ids ~config_root "original");
+  check_receipt_ids "the surviving Goal also receives the same occurrence once"
+    ["shared",submission.input.event_id] (pending_receipt_ids ~config_root "other")
+
+let test_unlinked_creations_pass_waiting_moves () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let module I = Patchbay_task_input in
+  (* Three claim+start commits allocate six sequences. Until they are
+     acknowledged, the last sequence can exceed the backlog revision. *)
+  let tasks = List.map (create_one config) ["first";"second";"third"] in
+  Workspace_goal_index.write_goal_task_links_result config [] |> Result.get_ok;
+  let links = Workspace_goal_index.goal_task_links_path config in
+  let original = read_raw links in
+  write_carry_patch ~config_root ~name:"source"
+    [carry_cable ~id:"created" ~from:"keeper:planner.out.task_created" ~to_:"keeper:observer.in.inbox";
+     carry_cable ~id:"started" ~from:"domain:tasks.out.task_started" ~to_:"keeper:audit.in.inbox"];
+  let path = Patchbay_runtime.state_file_path ~config_root in
+  let waiting, early, last = with_installed_runtime ~config (fun () ->
+    write_raw links "{unreadable";
+    List.iteri (fun i task_id ->
+      Workspace_task.claim_task_r config ~agent_name:("worker-" ^ string_of_int i) ~task_id ~auto_start:true ()
+      |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore) tasks;
+    let waiting = outbox_rows config in
+    Alcotest.(check int) "all moves remain in the Task authority" 6 (List.length waiting);
+    let create title = create_one ~created_by:"planner" config title in
+    ignore (create "ready one");
+    ignore (create "ready two");
+    let early = pending_receipt_ids ~config_root "observer" in
+    Alcotest.(check int) "both independent creations reached their receiver before repair" 2 (List.length early);
+    Alcotest.(check bool) "the two ACKs retained every blocked move" true (outbox_rows config=waiting);
+    let snapshot = read_raw path in
+    Alcotest.(check bool) "creations did not satisfy a turn's Task barrier" true
+      (json_member "routed_task_sequence" (Yojson.Safe.from_string snapshot) = `Int 0);
+    write_raw path "{invalid engine";
+    let task_id = create "interrupted" in
+    write_raw path snapshot;
+    let last = match List.rev (outbox_rows config) with
+      | row :: prior when row.input.task_id=task_id && row.input.work=Created
+          && row.input.goal_ids=Known [] && List.rev prior=waiting -> row
+      | _ -> Alcotest.fail "the interrupted creation was not committed behind the blocked moves" in
+    waiting,early,last) in
+  let interrupted = Workspace_patchbay_task_outbox.drain config ~accept:(fun row ->
+    Alcotest.(check bool) "only the independent creation can cross the blocked head" true (row=last);
+    Patchbay_runtime.receive_committed_task ~config row |> Result.get_ok;
+    Error "exit after engine admission, before backlog ACK") in
+  Alcotest.(check bool) "the lost ACK leaves both streams intact" true
+    (Result.is_error interrupted && outbox_rows config=waiting @ [last]);
+  let queued () = json_member "pending_sources" (Yojson.Safe.from_string (read_raw path)) |> json_list in
+  let before_retry = queued () in
+  Patchbay_runtime.receive_committed_task ~config last |> Result.get_ok;
+  Alcotest.(check bool) "reaccepting the exact creation cannot allocate a second engine source" true
+    (List.length before_retry=1 && queued ()=before_retry);
+  write_raw links original;
+  run_task_child ~base_path ~task_id:last.input.task_id "--recover-patchbay-task";
+  check_receipt_ids "the earlier moves recover in order without losing the creation checkpoint"
+    (List.filter_map (fun (row:I.committed) ->
+         if row.input.work=Started then Some ("started",row.input.event_id) else None) waiting)
+    (pending_receipt_ids ~config_root "audit");
+  check_receipt_ids "the replayed creation fired once across the lost ACK"
+    (early @ ["created",last.input.event_id]) (pending_receipt_ids ~config_root "observer");
+  Alcotest.(check bool) "both streams finished" true (outbox_rows config=[])
+
+let test_later_assignment_does_not_rewrite_a_pending_submission () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let goal,_,_ = Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "planner")
+      ~title:"Link after submission" ~measure:Goal_measure_fixture.measure ~procedure:"observe" () |> Result.get_ok in
+  write_carry_patch ~config_root ~name:"source"
+    [carry_cable ~id:"all" ~from:"domain:tasks.out.task_submitted" ~to_:"keeper:audit.in.inbox";
+     link_cable ~id:"later" ~from:"domain:tasks.out.task_submitted" ~keeper:"planner" ~goal_id:goal.id];
+  let task_id = with_installed_runtime ~config (fun () ->
+    let task_id = create_one config "originally unlinked" in
+    Workspace_task.claim_task_r config ~agent_name:"worker" ~task_id ~auto_start:true ()
+      |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore;
+    let links = Workspace_goal_index.goal_task_links_path config in
+    Workspace_goal_index.write_goal_task_links_result config [] |> Result.get_ok;
+    let original = read_raw links in
+    write_raw links "{unreadable";
+    submit_domain_task config ~keeper_name:"worker" task_id;
+    write_raw links original;
+    Masc.Task.Goal_assignment.set_task_goal config ~task_id ~goal_id:goal.id
+      |> Result.map_error Masc.Task.Goal_assignment.set_task_goal_error_to_string |> Result.get_ok;
+    task_id) in
+  let row = match outbox_rows config with
+    | [row] when row.input.goal_ids = Known [] -> row
+    | _ -> Alcotest.fail "the original goalless source lost its identity" in
+  run_task_child ~base_path ~task_id "--recover-patchbay-task";
+  check_receipt_ids "the original submission reached its audience"
+    ["all", row.input.event_id] (pending_receipt_ids ~config_root "audit");
+  Alcotest.(check bool) "the later assignment cannot wake the Goal cable retroactively"
+    false (Sys.file_exists (carry_path ~config_root "planner"))
 
 let () =
   match Array.to_list Sys.argv with
@@ -3999,6 +4492,16 @@ let () =
           Alcotest.test_case "failure before the prompt retains the selected source" `Quick test_preprompt_failure_preserves_selected_root;
           Alcotest.test_case "Board and Goal output is attributed by committed content" `Quick test_board_and_measure_content_are_attributable;
           Alcotest.test_case "Task backlog retains the source through admission and acknowledgement failures" `Quick test_task_outbox_after_engine_and_ack_failure;
+          Alcotest.test_case "a private Join holds its closing Task and lets another claim through" `Quick test_private_join_defers_only_its_closing_task;
+          Alcotest.test_case "unscoped v3 Task moves preserve their actor's order" `Quick test_unscoped_task_dependencies;
+          Alcotest.test_case "a repeated submission in the same turn remembers the selected reviewer" `Quick test_repeated_submission_in_one_turn;
+          Alcotest.test_case "dispatch_one reserves only the selected member for a submission" `Quick test_submission_visits_only_selected_members;
+          Alcotest.test_case "single and batch creation survive admission failure and replay" `Quick test_creation_outbox_recovery;
+          Alcotest.test_case "approval and rejection survive a lost acknowledgement" `Quick test_verdict_outbox_recovery;
+          Alcotest.test_case "an unreadable Task link waits for the authoritative primary" `Quick test_unreadable_task_links_wait_for_primary;
+          Alcotest.test_case "Goal deletion freezes repaired Task links before pruning" `Quick test_goal_deletion_freezes_pending_task_links;
+          Alcotest.test_case "goalless creations pass blocked moves and survive a lost ACK" `Quick test_unlinked_creations_pass_waiting_moves;
+          Alcotest.test_case "a later assignment cannot change a pending Task occurrence" `Quick test_later_assignment_does_not_rewrite_a_pending_submission;
           Alcotest.test_case "a departed closer's group hands its original input to a live peer" `Quick test_group_survives_departing_closer;
           Alcotest.test_case "a group settles its queued sibling after a reserved wake and restart" `Quick
             test_group_settles_reserved_sibling_after_restart;

@@ -257,6 +257,9 @@ let add_task_unannounced_with_result
                  backlog.task_creation_receipts @ [{creation_request_id;created_task_id=task_id}] in
              let new_backlog =
                { backlog with tasks = backlog.tasks @ [ new_task ]; task_creation_receipts } in
+             let new_backlog, after_primary_commit =
+               Workspace_task_observation.stage_inputs config new_backlog
+                 [ Workspace_hooks.Creation { task = new_task; goal_id } ] in
              (* Scope [Cancel.protect] strictly to the irreversible goal-link
                 + backlog commit + rollback settlement, never across lock
                 acquisition or read/validation. *)
@@ -277,7 +280,7 @@ let add_task_unannounced_with_result
                          msg
                          (rollback_goal_links config [ task_id, goal_id ])))
                | Ok () -> (
-                 match write_backlog_result config new_backlog with
+                 match write_backlog_result ?after_primary_commit config new_backlog with
                  | Error msg ->
                      (* Rollback the goal link we just wrote so the registry does
                         not reference a task that was not durably published. *)
@@ -430,6 +433,10 @@ let batch_add_tasks_unannounced_with_result ?created_by config tasks =
           let added_tasks = List.map fst added_tasks_with_goal_ids in
           (* [write_backlog] stamps version/last_updated at the commit point. *)
           let new_backlog = { backlog with tasks = backlog.tasks @ added_tasks } in
+          let new_backlog, after_primary_commit =
+            Workspace_task_observation.stage_inputs config new_backlog
+              (List.map (fun (task, goal_id) -> Workspace_hooks.Creation { task; goal_id })
+                 added_tasks_with_goal_ids) in
           protect_task_create_settlement (fun () ->
             match
               Workspace_goal_index.link_tasks_to_goals_result
@@ -449,7 +456,7 @@ let batch_add_tasks_unannounced_with_result ?created_by config tasks =
                             (fun ((task : Masc_domain.task), goal_id) -> task.id, goal_id)
                             added_tasks_with_goal_ids))))
             | Ok () -> (
-              match write_backlog_result config new_backlog with
+              match write_backlog_result ?after_primary_commit config new_backlog with
               | Error msg ->
                   (* Rollback goal links for the tasks that were just linked so
                      the registry does not reference unpublished tasks. *)

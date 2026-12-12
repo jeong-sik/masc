@@ -161,7 +161,12 @@ type group_idle_check = {
   group : Patchbay_first_class.slug;
 }
 type source_owner = Owner_in_backlog | Owner_at_event of string option
-type source_order = Independent_source | Requested_addon_output | Commits_task of int | Follows_task of int
+type source_order =
+  | Independent_source
+  | Requested_addon_output
+  | Commits_task of int
+  | Commits_turn_task of { revision : int; turn_ref : string }
+  | Follows_task of int
 type pending_source = private {
   sequence : int;
   order : source_order;
@@ -205,13 +210,21 @@ val accept_webhook_source : state -> previous:string option -> receipt:string ->
 (** Transfer an immutable receipt into the real source FIFO in the same state
     change as its predecessor checkpoint. An absent checkpoint means this
     workspace has never accepted an authenticated webhook source. *)
+
 val accept_task_input : state -> Patchbay_task_input.committed -> Patchbay_signal.trigger_envelope -> (state, string) result
+(** Checkpoint creations separately so a blocked move can still be accepted
+    after an unrelated creation. Neither stream can overwrite the other's
+    pending acknowledgement or advance the other's routing watermark. *)
+
 val first_source : state -> pending_source option
 val first_ready_source : ?deferred:int list -> state -> pending_source option
 val take_source : ?deferred:int list -> state -> int -> state option
 (** Sources held for routing inputs or signed occurrence authority remain durable.
-    Later Task commits cannot pass the earliest unsettled Task commit. Selection
-    and removal use the same deferred set for this drain pass. *)
+    Creation, moves and decisions keep their order per Task. Moves also
+    keep their order within a turn. A move without a turn reference may
+    belong to any turn by its actor. A dependent source waits for its own
+    revision and earlier unscoped moves that may belong to that turn.
+    Selection and removal use the same deferred set for this drain pass. *)
 
 type goal_replay = New_event | Already_routed | Identity_conflict
 

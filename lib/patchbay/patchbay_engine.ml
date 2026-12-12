@@ -148,7 +148,12 @@ type group_idle_check = {
   group : Patchbay_first_class.slug;
 }
 type source_owner = Owner_in_backlog | Owner_at_event of string option
-type source_order = Independent_source | Requested_addon_output | Commits_task of int | Follows_task of int
+type source_order =
+  | Independent_source
+  | Requested_addon_output
+  | Commits_task of int
+  | Commits_turn_task of { revision : int; turn_ref : string }
+  | Follows_task of int
 type pending_source = {
   sequence : int;
   order : source_order;
@@ -282,11 +287,14 @@ module Join_map = Map.Make (struct
   let compare = Stdlib.compare
 end)
 
+type submission_sample = { identity : string; recipients : string list }
+
 (* Each declared Goal phase has its own reading on an all/phase_changed
    cable. A neighbouring phase cannot overwrite the last input of this one. *)
 type held_input = {
   latest_revision : string;
   goal_phases : (Patchbay_signal.goal_phase * string) list;
+  submission : submission_sample option;
 }
 
 module Code_map = Map.Make (String)
@@ -326,6 +334,7 @@ type state = {
   sources : pending_source Delivery_map.t;
   task_outputs : string Cable_map.t;
   last_task_input : (int * string) option;
+  last_task_creation : (int * string) option;
   routed_task_sequence : int;
   inputs : Patchbay_frozen_input.t list Input_map.t;
   last_goal_event : Patchbay_signal.trigger_envelope option;
@@ -350,6 +359,7 @@ let empty_state =
     sources = Delivery_map.empty;
     task_outputs = Cable_map.empty;
     last_task_input = None;
+    last_task_creation = None;
     routed_task_sequence = 0;
     inputs = Input_map.empty;
     last_goal_event = None;
@@ -437,6 +447,50 @@ let remember_task_output st ~keeper_name ~task_id ~revision_digest =
 let same_root (left : Patchbay_signal.causal_root) (right : Patchbay_signal.causal_root) =
   String.equal left.root_event_id right.root_event_id
   && String.equal left.revision_digest right.revision_digest
+
+let identity_of_root (root : Patchbay_signal.causal_root) =
+  root.root_event_id, root.revision_digest
+
+let active_roots_digest (env : Patchbay_signal.trigger_envelope) =
+  let ids = List.map identity_of_root env.causes |> List.sort_uniq Stdlib.compare in
+  let rows = List.map (fun (id, revision) -> `List [`String id; `String revision]) ids in
+  Agent_core_sha256.(digest_string (Yojson.Safe.to_string (`List rows)) |> to_hex)
+
+(* A submitter can repeat a submission before any receiver has returned
+   its receipt. Keep only this cable's current submission and the actual
+   Keepers selected for these roots. A new cause replaces this reading. *)
+let submission_identity (env : Patchbay_signal.trigger_envelope) =
+  if env.causes = [] || not (Patchbay_signal.out_port_matches_fact
+      Patchbay_first_class.Out_task_submitted env.fact) then None
+  else Some (Patchbay_task_input.Revision.sha256_hex_parts
+      [Patchbay_signal.envelope_revision_digest env; active_roots_digest env])
+
+let submission_with_visits st ~patch_id ~cable_id (env : Patchbay_signal.trigger_envelope) =
+  match Scoped_map.find_opt (patch_id,cable_id,env.subject_key) st.sample_hold_digests with
+  | Some {submission=Some {identity;recipients=(_::_ as recipients)};_}
+    when submission_identity env = Some identity ->
+      let visits = List.map (fun keeper ->
+        {Patchbay_signal.patch_id; cable_id; recipient=Keeper_visit keeper}) recipients in
+      let causes = List.map (fun (root:Patchbay_signal.causal_root) ->
+        {root with visits=List.sort_uniq Stdlib.compare (visits @ root.visits)}) env.causes in
+      {env with causes=Patchbay_signal.merge_causal_roots causes}
+  | Some _ | None -> env
+
+let reserve_submission_delivery st (wake:keeper_wake) =
+  if wake.wake = Patchbay_first_class.Wake_carry then st else
+  match submission_identity wake.envelope with
+  | None -> st
+  | Some identity ->
+      let reserve samples cable =
+        let key = cable.ref_patch_id,cable.ref_cable_id,wake.envelope.subject_key in
+        match Scoped_map.find_opt key samples with
+        | Some ({submission=Some current;_} as held) when String.equal current.identity identity ->
+            let recipients = List.sort_uniq String.compare (wake.keeper_name :: current.recipients) in
+            Scoped_map.add key {held with submission=Some {identity;recipients}} samples
+        | None | Some _ -> samples in
+      let sample_hold_digests = List.fold_left reserve st.sample_hold_digests
+          (cable_of_wake wake :: wake.active_via) in
+      {st with sample_hold_digests}
 
 (* Only roots already present in this input acquire visits. Separate work
    entering through the same cable remains an independent delivery. *)
@@ -660,25 +714,91 @@ let settle_measurement st ((w : Patchbay_causes.Measurement.t),resolution) =
     end) st.sources in
   if !changed then {st with sources} else st
 
+module Source_ids = Set.Make (String)
+module Source_numbers = Set.Make (Int)
+
+module Pending_tasks = struct
+  module By_actor = Map.Make (struct
+    type t = string option
+    let compare = Option.compare String.compare
+  end)
+
+  type t = {
+    revisions : Source_numbers.t;
+    earliest : int By_actor.t;
+    unscoped : int By_actor.t;
+  }
+
+  let of_sources sources =
+    let remember actor revision =
+      By_actor.update actor (function None -> Some revision | Some old -> Some (min old revision)) in
+    Delivery_map.fold (fun _ (row:pending_source) acc ->
+      let add revision unscoped =
+        { revisions = Source_numbers.add revision acc.revisions;
+          earliest = remember row.envelope.actor revision acc.earliest;
+          unscoped } in
+      match row.order with
+      | Commits_task revision -> add revision (remember row.envelope.actor revision acc.unscoped)
+      | Commits_turn_task {revision;_} -> add revision acc.unscoped
+      | Independent_source | Requested_addon_output | Follows_task _ -> acc)
+      sources { revisions=Source_numbers.empty; earliest=By_actor.empty; unscoped=By_actor.empty }
+
+  (* A v3 commit without a turn reference may belong to any turn of
+     that actor. Absence of an actor cannot establish independence. *)
+  let precedes index actor revision =
+    let before n = n < revision in
+    let earlier key = Option.fold ~none:false ~some:before (By_actor.find_opt key index) in
+    match actor with
+    | Some _ -> earlier actor || earlier None
+    | None -> By_actor.exists (fun _ n -> before n) index
+end
+
 let first_ready_source ?(deferred=[]) st =
-  (* A Task commit cannot overtake an earlier Task source even if that source
-     is waiting on configuration or a witness. Independent inputs may pass it. *)
-  let first_task = Delivery_map.to_seq st.sources |> Seq.find_map (fun (_, (source:pending_source)) ->
-    match source.order with Commits_task _ -> Some source.sequence
-    | Independent_source | Requested_addon_output | Follows_task _ -> None) in
-  st.sources |> Delivery_map.to_seq |> Seq.find_map (fun (_, (source:pending_source)) ->
-    if List.mem source.sequence deferred || Option.is_some source.idle_check
-       || source.required_board <> [] || source.required_measurements <> [] then None else match source.order with
-    | Independent_source | Requested_addon_output -> Some source
-    | Commits_task _ when first_task = Some source.sequence -> Some source
-    | Follows_task required when required <= st.routed_task_sequence -> Some source
-    | Commits_task _ | Follows_task _ -> None)
+  (* Moves enter the engine in backlog order. A later move can route first
+     only for another Task and another turn. Thus each turn's last observed
+     sequence still covers every earlier move in that turn. The persisted
+     maximum alone cannot release a follower while its exact row is held.
+     The dependency indexes exist only for this pass over pending rows. *)
+  let pending = lazy (Pending_tasks.of_sources st.sources) in
+  let deferred = Source_numbers.of_list deferred in
+  let rec select tasks turns rows =
+    match rows () with
+    | Seq.Nil -> None
+    | Seq.Cons ((_, (source:pending_source)), rest) ->
+      let ready = not (Source_numbers.mem source.sequence deferred)
+        && Option.is_none source.idle_check && source.required_board = []
+        && source.required_measurements = [] in
+      let move ?revision turn =
+        let task = source.envelope.subject_key in
+        let ambiguous revision =
+          let index = Lazy.force pending in
+          let earlier = if Option.is_none turn then index.earliest else index.unscoped in
+          Pending_tasks.precedes earlier source.envelope.actor revision in
+        if ready && not (Source_ids.mem task tasks)
+           && not (Option.fold ~none:false ~some:(fun id -> Source_ids.mem id turns) turn)
+           && (Source_ids.is_empty tasks || not (Option.fold ~none:false ~some:ambiguous revision))
+        then Some source
+        else select (Source_ids.add task tasks)
+          (Option.fold ~none:turns ~some:(fun id -> Source_ids.add id turns) turn) rest in
+      match source.order with
+      | Independent_source when Patchbay_signal.out_port_matches_fact
+          Patchbay_first_class.Out_task_created source.envelope.fact -> move None
+      | Commits_task revision -> move ~revision None
+      | Commits_turn_task {turn_ref;revision} -> move ~revision (Some turn_ref)
+      | Independent_source | Requested_addon_output ->
+          if ready then Some source else select tasks turns rest
+      | Follows_task required ->
+          if ready && required <= st.routed_task_sequence
+             && not (Source_numbers.mem required (Lazy.force pending).revisions)
+             && not (Pending_tasks.precedes (Lazy.force pending).unscoped source.envelope.actor required)
+          then Some source else select tasks turns rest in
+  select Source_ids.empty Source_ids.empty (Delivery_map.to_seq st.sources)
 
 let take_source ?(deferred=[]) st sequence =
   match first_ready_source ~deferred st with
   | Some first when first.sequence = sequence ->
       let routed_task_sequence = match first.order with
-        | Commits_task revision -> revision
+        | Commits_task revision | Commits_turn_task {revision;_} -> max revision st.routed_task_sequence
         | Independent_source | Requested_addon_output | Follows_task _ -> st.routed_task_sequence in
       let code_turns =
         match first.code_turn_ref with
@@ -709,8 +829,9 @@ let retain_input st ~(event:Patchbay_signal.trigger_envelope) input =
 let retain_goal_input st ~event input = retain_input st ~event (Patchbay_frozen_input.Goal input)
 
 let retain_task_input st ~(event:Patchbay_signal.trigger_envelope) (input:Patchbay_task_input.evidence) =
-  let source, fact = Patchbay_producer.task_voice (Patchbay_producer.task_move_of_action input.action) in
-  if Patchbay_first_class.equal_module_addr event.source source && event.fact = fact
+  let expected = Patchbay_producer.task_event ~event_id:input.occurrence ~task_id:input.task
+      ~work:input.work ~goal_ids:[] ~revision_digest:input.revision ~actor:event.actor in
+  if Patchbay_first_class.equal_module_addr event.source expected.source && event.fact = expected.fact
      && String.equal event.subject_key input.task
   then retain_input st ~event (Patchbay_frozen_input.Task input)
   else Error "committed Task input disagrees with its source envelope"
@@ -719,17 +840,29 @@ let accept_task_input st (row : Patchbay_task_input.committed) envelope =
   let json = Patchbay_task_input.committed_to_yojson row |> Yojson.Safe.to_string in
   let digest = Agent_core_sha256.(digest_string json |> to_hex) in
   let ( let* ) = Result.bind in
-  match st.last_task_input with
+  (* A creation may pass an unrelated move waiting on Goal links. Its
+     acceptance must neither advance the move checkpoint nor lose the ACK
+     record needed when that move recovers first after a process exit. *)
+  let checkpoint = Some (row.sequence, digest) in
+  let previous, next, order, owner = match row.input.work with
+    | Created -> st.last_task_creation, {st with last_task_creation=checkpoint},
+        Independent_source, Owner_in_backlog
+    | Approved _ | Rejected _ | Submitted | Completed | Claimed | Started | Cancelled | Released ->
+        let order = match row.input.turn_ref with
+          | None -> Commits_task row.sequence
+          | Some turn_ref -> Commits_turn_task {revision=row.sequence; turn_ref} in
+        st.last_task_input, {st with last_task_input=checkpoint},
+        order, Owner_at_event row.input.owner in
+  match previous with
   | Some (sequence, previous) when sequence = row.sequence ->
       if String.equal previous digest then Ok st else Error "Task source content conflicts with its committed revision"
   | Some (sequence, _) when sequence > row.sequence -> Error "Task source regressed behind the engine checkpoint"
   | None | Some _ ->
       let* evidence = Patchbay_task_input.evidence row.input in
-      let* st = match evidence with
-        | None -> Ok st
-        | Some witness -> retain_task_input st ~event:envelope witness in
-      let st = enqueue_source ~order:(Commits_task row.sequence) st ~now:row.input.observed_at ~owner:(Owner_at_event row.input.owner) envelope in
-      Ok { st with last_task_input = Some (row.sequence, digest) }
+      let* next = match evidence with
+        | None -> Ok next
+        | Some witness -> retain_task_input next ~event:envelope witness in
+      Ok (enqueue_source ~order next ~now:row.input.observed_at ~owner envelope)
 
 let inherit_inputs st ~from (event:Patchbay_signal.trigger_envelope) =
   if Input_map.mem event.event_id st.inputs then st else
@@ -814,7 +947,7 @@ let stage_deliveries ?goal_event ?(recipient_for = fun _ -> Public_input) ~now ~
   in
   let stage (state, staged) action =
     let state = match action with
-      | Wake_keeper wake -> reserve_code_delivery state wake
+      | Wake_keeper wake -> reserve_submission_delivery (reserve_code_delivery state wake) wake
       | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _
       | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _ -> state in
     match command action with
@@ -1121,9 +1254,6 @@ module Root_revision = Set.Make (struct
   let compare = Stdlib.compare
 end)
 
-let identity_of_root (root : Patchbay_signal.causal_root) =
-  root.root_event_id, root.revision_digest
-
 let all_roots_visited visit (env : Patchbay_signal.trigger_envelope) =
   let all, reached =
     List.fold_left (fun (all, reached) root ->
@@ -1147,10 +1277,7 @@ type hold_scope =
 let hold_value scope (env : Patchbay_signal.trigger_envelope) =
   match scope with
   | Subject_revision -> Patchbay_signal.envelope_revision_digest env
-  | Active_roots _ ->
-      let ids = List.map identity_of_root env.causes |> List.sort_uniq Stdlib.compare in
-      let rows = List.map (fun (id, revision) -> `List [`String id; `String revision]) ids in
-      Agent_core_sha256.(digest_string (Yojson.Safe.to_string (`List rows)) |> to_hex)
+  | Active_roots _ -> active_roots_digest env
 
 let goal_phase_of_input (env : Patchbay_signal.trigger_envelope) =
   let open Patchbay_signal in
@@ -1263,7 +1390,16 @@ let check_sample_hold ?(returned = false) st ~patch_id ~(cable : Patchbay_signal
     | Patchbay_wake_laws.Block_announce -> `Stalled
     | Patchbay_wake_laws.Block_quiet -> `Quiet
 
-let record_sample_hold st ~patch_id ~cable_id (env : Patchbay_signal.trigger_envelope)
+let submission_sample scope env previous =
+  match scope with
+  | Subject_revision -> None
+  | Active_roots _ ->
+      Option.map (fun identity ->
+        match Option.bind previous (fun held -> held.submission) with
+        | Some current when String.equal current.identity identity -> current
+        | Some _ | None -> {identity; recipients=[]}) (submission_identity env)
+
+let record_sample_hold st ~patch_id ~cable_id ~scope (env : Patchbay_signal.trigger_envelope)
     ~latest_revision =
   let key = patch_id, cable_id, env.subject_key in
   let update previous =
@@ -1271,7 +1407,7 @@ let record_sample_hold st ~patch_id ~cable_id (env : Patchbay_signal.trigger_env
     let goal_phases = match goal_phase_of_input env with
       | None -> phases
       | Some phase -> (phase, latest_revision) :: List.remove_assoc phase phases in
-    Some { latest_revision; goal_phases }
+    Some { latest_revision; goal_phases; submission=submission_sample scope env previous }
   in
   { st with sample_hold_digests = Scoped_map.update key update st.sample_hold_digests }
 
@@ -1307,15 +1443,16 @@ let record_dispatch st ~patch_id ~(cable : Patchbay_signal.cable)
            outside a turn has no root. Record the content in both cases so
            the subject comparison and its announcement use one key space.
            Causal visits and the activity trace still follow the active roots. *)
+        let scope = hold_scope cable env in
         let st, latest_revision =
-          match hold_scope cable env with
+          match scope with
           | Subject_revision -> st, digest
-          | Active_roots _ as scope ->
+          | Active_roots _ ->
               clear_changed_announcement st scope digest,
               Patchbay_signal.envelope_revision_digest env
         in
         let st = clear_changed_announcement st Subject_revision latest_revision in
-        record_sample_hold st ~patch_id ~cable_id env ~latest_revision, digest
+        record_sample_hold st ~patch_id ~cable_id ~scope env ~latest_revision, digest
   in
   record_cable_activity st ~patch_id ~cable_id ~subject_key:env.subject_key
     ~digest ~fired_at
@@ -1526,6 +1663,9 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
   and deliver_cable ~allow_stall_route ~stall_source ~visited_utilities
       ~(patch : Patchbay_toml.patch_doc) st (cable : Patchbay_signal.cable)
       (env : Patchbay_signal.trigger_envelope) =
+    let env = match hold_scope cable env with
+      | Active_roots _ -> submission_with_visits st ~patch_id:patch.id ~cable_id:cable.id env
+      | Subject_revision -> env in
     match cable.to_jack.target with
     | Patchbay_first_class.Mod_keeper keeper_name -> (
         match cable.to_jack.port with
@@ -2067,7 +2207,10 @@ let has_pending_group_inputs st = not (Group_map.is_empty st.group_inboxes)
 module Inbox_ids = Set.Make (String)
 
 let reserved_inbox_item st (item : group_inbox_item) =
-  {item with envelope = envelope_with_reserved_visits st item.envelope}
+  let envelope = envelope_with_reserved_visits st item.envelope in
+  let envelope = if item.wake = Patchbay_first_class.Wake_carry then envelope else
+    submission_with_visits st ~patch_id:item.patch_id ~cable_id:item.cable_id envelope in
+  {item with envelope}
 
 let reconcile_group_inboxes ~observed ~rosters ~unreadable_members ?idle_group ~now st =
   let settle_group next (roster : group_roster) =
@@ -2846,7 +2989,20 @@ let decode_held_input i row =
   let ctx = Printf.sprintf "sample_hold_digests[%d]" i in
   let* fields = expect_json_assoc ~ctx row in
   let* key, latest_revision =
-    decode_digest_row ~section:"sample_hold_digests" i (`Assoc (List.remove_assoc "goal_phases" fields)) in
+    let base = fields |> List.remove_assoc "goal_phases" |> List.remove_assoc "submission" in
+    decode_digest_row ~section:"sample_hold_digests" i (`Assoc base) in
+  let* submission = match List.assoc_opt "submission" fields with
+    | None -> Ok None
+    | Some raw ->
+        let ctx = ctx ^ ".submission" in
+        let* fields = expect_json_assoc ~ctx raw in
+        let* () = check_allowed_fields ~ctx ~allowed:["identity";"recipients"] fields in
+        let* identity = require_string ~ctx fields "identity" in
+        let* names = require_list ~ctx fields "recipients" in
+        let* recipients = map_result_indexed (fun _ -> expect_json_string ~ctx) names in
+        if valid_receipt_digest identity && not (List.exists is_blank recipients)
+           && recipients = List.sort_uniq String.compare recipients
+        then Ok (Some {identity;recipients}) else Error (ctx ^ ": invalid submission receipt") in
   let* goal_phases = match List.assoc_opt "goal_phases" fields with
     | None -> Ok []
     | Some raw ->
@@ -2861,7 +3017,7 @@ let decode_held_input i row =
               | Some _ | None -> Error (ctx ^ ": invalid or repeated Goal phase " ^ label)
         in read [] phases
   in
-  Ok (key, {latest_revision; goal_phases})
+  Ok (key, {latest_revision; goal_phases; submission})
 
 let decode_cable_activity_row i row =
   let rctx = Printf.sprintf "cable_activity[%d]" i in
@@ -3143,6 +3299,8 @@ let source_to_yojson (source:pending_source) =
     | Requested_addon_output -> `Assoc ["kind", `String "requested_addon_output"]
     | Independent_source -> `Assoc ["kind", `String "independent"]
     | Commits_task revision -> `Assoc ["kind", `String "commits_task"; "revision", `Int revision]
+    | Commits_turn_task {revision;turn_ref} ->
+        `Assoc ["kind", `String "commits_turn_task"; "revision", `Int revision; "turn_ref", `String turn_ref]
     | Follows_task revision -> `Assoc ["kind", `String "follows_task"; "revision", `Int revision] in
   let idle_check = Option.map (fun check -> `Assoc ["close_id",`String check.close_id;
       "keeper",`String check.keeper; "group",`String (Patchbay_first_class.slug_to_string check.group)]) source.idle_check in
@@ -3171,6 +3329,12 @@ let source_of_yojson i raw =
     match kind with
     | "requested_addon_output" -> let+ () = check_allowed_fields ~ctx ~allowed:["kind"] fields in Requested_addon_output
     | "independent" -> let+ () = check_allowed_fields ~ctx ~allowed:["kind"] fields in Independent_source
+    | "commits_turn_task" ->
+        let* () = check_allowed_fields ~ctx ~allowed:["kind";"revision";"turn_ref"] fields in
+        let* revision = require_int ~ctx fields "revision" in
+        let* turn_ref = require_non_blank_string ~ctx fields "turn_ref" in
+        if revision > 0 then Ok (Commits_turn_task {revision;turn_ref})
+        else Error (ctx ^ ": expected a committed Task revision")
     | "commits_task" | "follows_task" ->
         let* () = check_allowed_fields ~ctx ~allowed:["kind";"revision"] fields in
         let* n = require_int ~ctx fields "revision" in
@@ -3319,6 +3483,11 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
       | phases ->
           ["goal_phases", `Assoc (List.map (fun (phase, digest) ->
             Patchbay_signal.goal_phase_to_string phase, `String digest) phases)] in
+    let extra = match held.submission with
+      | None -> extra
+      | Some {identity;recipients} ->
+          ("submission", `Assoc ["identity",`String identity;
+            "recipients",`List (List.map (fun name -> `String name) recipients)]) :: extra in
     held.latest_revision, extra) st.sample_hold_digests in
   let announcements = encode_digest_map (fun d -> d, []) st.stall_announcements in
   let activity =
@@ -3357,6 +3526,11 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
   let webhook = match st.last_webhook_receipt with
     | None -> []
     | Some digest -> ["last_webhook_receipt", `String digest] in
+  let task_checkpoint (sequence,digest) =
+    `Assoc ["sequence", `Int sequence; "digest", `String digest] in
+  let creation = match st.last_task_creation with
+    | None -> []
+    | Some checkpoint -> ["last_task_creation", task_checkpoint checkpoint] in
   let terminals key accept = match Code_map.bindings st.terminal_sources
       |> List.filter (fun (_,row) -> accept row.event) with
     | [] -> []
@@ -3373,7 +3547,7 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
                   | Wake_scheduled_keeper route ->
                       `Assoc ["occurrence", `String occurrence_id; "route", schedule_wake_to_yojson route])) ]
   in
-  `Assoc (observations @ webhook @ schedules @ terminals "addon_terminal_sources" Patchbay_signal.is_addon_action_terminal
+  `Assoc (observations @ webhook @ creation @ schedules @ terminals "addon_terminal_sources" Patchbay_signal.is_addon_action_terminal
     @ terminals "fusion_sources" Patchbay_signal.is_fusion_terminal @
     [
       ("version", `Int state_version);
@@ -3383,8 +3557,7 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
       ("task_outputs", `List (Cable_map.bindings st.task_outputs |> List.map (fun ((keeper, task), digest) ->
          `Assoc ["keeper", `String keeper; "task_id", `String task; "revision_digest", `String digest])));
       ("routed_task_sequence", `Int st.routed_task_sequence);
-      ("last_task_input", Option.fold ~none:`Null ~some:(fun (sequence,digest) ->
-         `Assoc ["sequence", `Int sequence; "digest", `String digest]) st.last_task_input);
+      ("last_task_input", Option.fold ~none:`Null ~some:task_checkpoint st.last_task_input);
       ("pending_sources", `List (List.map (fun (_, source) -> source_to_yojson source) (Delivery_map.bindings st.sources)));
       ("goal_inputs", `List (Input_map.bindings st.inputs |> List.map (fun (event_id, rows) ->
         `Assoc ["event_id",`String event_id;"rows",`List (List.map Patchbay_frozen_input.to_yojson rows)])));
@@ -3419,6 +3592,7 @@ let state_of_yojson j =
           "task_outputs";
           "routed_task_sequence";
           "last_task_input";
+          "last_task_creation";
           "pending_sources";
           "code_sources";
           "code_turns";
@@ -3538,15 +3712,19 @@ let state_of_yojson j =
       let+ digest = require_non_blank_string ~ctx fields "revision_digest" in
       (keeper, task), digest) rows in
   let* task_outputs = build_unique_cable_map ~section:"task_outputs" rows in
+  let task_checkpoint ~ctx raw =
+    let* f = expect_json_assoc ~ctx raw in
+    let* () = check_allowed_fields ~ctx ~allowed:["sequence"; "digest"] f in
+    let* seq = require_int ~ctx f "sequence" in
+    let* digest = require_non_blank_string ~ctx f "digest" in
+    if seq > 0 then Ok (Some (seq, digest)) else Error "invalid Task source commit sequence" in
   let* raw = require_field ~ctx fields "last_task_input" in
   let* last_task_input = match raw with
     | `Null -> Ok None
-    | _ -> let ctx = "last_task_input" in
-        let* f = expect_json_assoc ~ctx raw in
-        let* () = check_allowed_fields ~ctx ~allowed:["sequence"; "digest"] f in
-        let* seq = require_int ~ctx f "sequence" in
-        let* digest = require_non_blank_string ~ctx f "digest" in
-        if seq > 0 then Ok (Some (seq, digest)) else Error "invalid Task source commit sequence" in
+    | _ -> task_checkpoint ~ctx:"last_task_input" raw in
+  let* last_task_creation = match List.assoc_opt "last_task_creation" fields with
+    | None -> Ok None
+    | Some raw -> task_checkpoint ~ctx:"last_task_creation" raw in
   let* routed_task_sequence = require_int ~ctx fields "routed_task_sequence" in
   let* () = if routed_task_sequence >= 0 && routed_task_sequence <= Option.fold ~none:0 ~some:fst last_task_input
     then Ok () else Error "routed Task revision exceeds the accepted source checkpoint" in
@@ -3640,6 +3818,7 @@ let state_of_yojson j =
     code_sources;
     sources;
     last_task_input;
+    last_task_creation;
     routed_task_sequence;
     task_outputs;
     inputs;

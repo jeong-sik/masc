@@ -126,10 +126,8 @@ let find_task_record ~config ~task_id match_row =
          | None, None -> Error (Unresolvable "the exact revision was not retained in Task history"))
   in search None
 
-let verification_input ~config (pointer : FC.payload_ref) =
-  let* request = verification_record ~config pointer.id in
-  let* expected = Option.to_result ~none:(Unresolvable "unrecognized verification revision")
-    (Patchbay_signal.verdict_of_string pointer.revision_digest) in
+let verification_history ~config ~(request:Verification.verification_request) ~expected
+    (pointer : FC.payload_ref) =
   let field = Json_util.assoc_member_opt in
   let authoritative source =
     match Workspace_task_loop_event.of_json source with
@@ -148,6 +146,26 @@ let verification_input ~config (pointer : FC.payload_ref) =
           && Option.equal Patchbay_signal.equal_verdict (Patchbay_signal.verdict_of_string verdict) (Some expected) ->
         Some (`Assoc ["request",Verification.request_to_yojson request; "verdict",row])
     | _ -> None)
+
+(* The Task commit precedes its activity and audit projections. A receiver
+   already holding the decision must never depend on either projection. *)
+let verification_input ~config ~inputs (pointer : FC.payload_ref) =
+  let* request = verification_record ~config pointer.id in
+  let* expected = Option.to_result ~none:(Unresolvable "unrecognized verification revision")
+    (Patchbay_signal.verdict_of_string pointer.revision_digest) in
+  match List.find_opt (fun (row:Patchbay_task_input.evidence) -> row.occurrence = request.id)
+      (Patchbay_frozen_input.tasks inputs) with
+  | None -> verification_history ~config ~request ~expected pointer
+  | Some row ->
+      let agrees = match row.work, expected with
+        | Approved producer, Patchbay_signal.Verdict_approved
+        | Rejected producer, Verdict_rejected -> String.equal producer request.worker
+        | Approved _, Verdict_rejected | Rejected _, Verdict_approved
+        | (Created | Claimed | Started | Submitted | Cancelled | Released | Completed), _ -> false in
+      if agrees && String.equal row.task request.task_id then
+        Ok (`Assoc ["request",Verification.request_to_yojson request;
+                    "verdict",Patchbay_task_input.contents row])
+      else Error (Unresolvable "the retained verdict disagrees with its verification request")
 
 (* What a [task] pointer's revision names, read back from the forms
    [Patchbay_revision] writes: a verdict points to its immutable submission,
@@ -169,6 +187,16 @@ let task_revision (pointer : FC.payload_ref) =
 
 let task_input ~config ~(event:Patchbay_signal.trigger_envelope) ~inputs (pointer : FC.payload_ref) =
   let* revision = unresolvable (task_revision pointer) in
+  let matching = List.filter (fun (row:Patchbay_task_input.evidence) ->
+      Patchbay_frozen_input.matches_ref (Task row) pointer
+      && (not (FC.equal_module_addr event.source Mod_tasks) || event.event_id=row.occurrence))
+      (Patchbay_frozen_input.tasks inputs) in
+  let* retained = match matching with
+    | [] -> Ok None
+    | first :: rest ->
+        if List.for_all (fun (other:Patchbay_task_input.evidence) -> other.details=first.details) rest
+        then Ok (Some (Patchbay_task_input.contents first))
+        else Error (Unresolvable "one Task revision has conflicting canonical evidence") in
   match revision with
   | Submission verification_id ->
       let* request = verification_record ~config verification_id in
@@ -178,24 +206,19 @@ let task_input ~config ~(event:Patchbay_signal.trigger_envelope) ~inputs (pointe
       if not (String.equal pointer.revision_digest
                 (Patchbay_revision.task_created_revision_digest ~task_id:pointer.id))
       then Error (Unresolvable "the creation revision names another Task")
-      else
+      else (match retained with
+      | Some created -> Ok (`Assoc ["task_id", `String pointer.id; "created", created])
+      | None ->
         let field = Json_util.assoc_member_opt in
         let created = `String (Event_kind.Task.to_string Event_kind.Task.Created) in
         find_task_record ~config ~task_id:pointer.id (fun ~source _ ->
           if field "kind" source = Some created
              && Option.bind (field "subject" source) (field "id") = Some (`String pointer.id)
-          then Some (`Assoc ["task_id",`String pointer.id;"created",source]) else None)
+          then Some (`Assoc ["task_id",`String pointer.id;"created",source]) else None))
   | Transition action ->
-      let matching = List.filter (fun (row:Patchbay_task_input.evidence) ->
-            Patchbay_frozen_input.matches_ref (Task row) pointer
-            && (not (FC.equal_module_addr event.source Mod_tasks) || event.event_id=row.occurrence))
-          (Patchbay_frozen_input.tasks inputs) in
-      (match matching with
-       | first :: rest ->
-           if List.for_all (fun (other:Patchbay_task_input.evidence) -> other.details=first.details) rest
-           then Ok (Patchbay_task_input.contents first)
-           else Error (Unresolvable "one Task revision has conflicting canonical evidence")
-       | [] ->
+      (match retained with
+       | Some record -> Ok record
+       | None ->
            let action_tag = Masc_domain.task_action_to_string action in
            let accept details = Patchbay_revision.task_transition_revision_digest ~task_id:pointer.id
                ~action_tag ~details = pointer.revision_digest in
@@ -229,7 +252,7 @@ let resolve ~config ~(event:Patchbay_signal.trigger_envelope) ~inputs (pointer :
        | Some evidence when String.equal evidence.revision_digest pointer.revision_digest ->
            Ok (item (Evidence.terminal_record_to_yojson evidence.record))
        | Some _ -> Error (Unresolvable "the Fusion evidence has another revision"))
-  | FC.Verification_ref -> Result.map item (verification_input ~config pointer)
+  | FC.Verification_ref -> Result.map item (verification_input ~config ~inputs pointer)
   | FC.Task_ref -> Result.map item (task_input ~config ~event ~inputs pointer)
   | FC.Addon_output_ref ->
       let* webhook = unreadable (Lane_webhook_ingress_store.read_event_ref

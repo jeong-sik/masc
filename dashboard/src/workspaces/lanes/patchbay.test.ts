@@ -3549,6 +3549,41 @@ describe('PatchbayRack DOM integration', () => {
     expect(leavePage()).toBe(true)
   })
 
+  it('applies a typed name to the newly announced wiring and keeps the server description', async () => {
+    const snapshot = pendingGroup()
+    const other = snapshot.patches[1]!
+    const updated = { ...other, description: 'remote description',
+      cables: other.cables.map((c) => ({ ...c, toJack: 'keeper:updated.in.inbox' })) }
+    const { send, transport } = await mountListening(snapshot, {
+      current: { ...snapshot, patches: [snapshot.patches[0]!, updated] },
+    })
+    await choosePatch(other.id)
+    await act(async () => { fireEvent.click(q('patchbay-rename-btn')!) })
+    await act(async () => { fireEvent.input(q('patchbay-rename-name')!, { target: { value: 'my title' } }) })
+    await send(patchbayChanged())
+    await act(async () => { fireEvent.submit(q('patchbay-rename-form')!) })
+    await act(async () => { fireEvent.click(saveButton()) })
+    const toml = vi.mocked(transport.savePatch).mock.calls[0]![1]
+    expect(toml).toContain('name = "my title"')
+    expect(toml).toContain('description = "remote description"')
+    expect(toml).toContain('to = "keeper:updated.in.inbox"')
+    expect(toml).not.toContain(IN_JACK)
+  })
+
+  it('does not rename a replacement patch when the original disappears', async () => {
+    const { send, transport } = await mountListening(pendingGroup(), { current: blankRackSnapshot() })
+    await choosePatch('triage')
+    await act(async () => { fireEvent.click(q('patchbay-rename-btn')!) })
+    await act(async () => { fireEvent.input(q('patchbay-rename-name')!, { target: { value: 'keep for me' } }) })
+    await send(patchbayChanged())
+    await act(async () => { fireEvent.submit(q('patchbay-rename-form')!) })
+    expect(patchSelect().value).toBe('blank-rack')
+    expect((q('patchbay-rename-name') as HTMLInputElement).value).toBe('keep for me')
+    expect(q('patchbay-error')).not.toBeNull()
+    expect(leavePage()).toBe(false)
+    expect(transport.savePatch).not.toHaveBeenCalled()
+  })
+
   it('keeps a typed new patch ID until its form is submitted or cancelled', async () => {
     await mountRack(pendingGroup())
     await act(async () => { fireEvent.click(q('patchbay-new-patch-btn')!) })
@@ -3565,8 +3600,10 @@ describe('PatchbayRack DOM integration', () => {
     expect(q('patchbay-unsaved-ask')).not.toBeNull()
   })
 
-  it('does not replace typed group fields with a receipt', async () => {
-    await mountRack(pendingGroup())
+  it('protects typed group fields and releases that form on loss of admin access', async () => {
+    const input = pendingGroup()
+    const transport = makeMockTransport([])
+    await mountRack(input, { transport })
     await act(async () => { fireEvent.click(q('pb-add-menu-btn')!) })
     await act(async () => { fireEvent.click(q('pb-add-group')!) })
     const controls = () => within(q('pb-group-form')!).getAllByRole('textbox') as HTMLInputElement[]
@@ -3575,6 +3612,12 @@ describe('PatchbayRack DOM integration', () => {
     expect(controls()[1]!.value).toBe('release team')
     expect(document.activeElement).toBe(controls()[0])
     expect(patchSelect().value).toBe('blank-rack')
+    await mountRack(input, { transport, isAdmin: false })
+    expect(q('pb-group-form')).toBeNull()
+    await choosePatch('triage')
+    expect(patchSelect().value).toBe('triage')
+    await mountRack(input, { transport, isAdmin: true })
+    expect(q('pb-group-form')).toBeNull()
   })
 
   it('restores the edited delivery cable from a preset without asking to discard that same patch', async () => {
@@ -3627,6 +3670,53 @@ describe('PatchbayRack DOM integration', () => {
     },
   )
 
+  it('keeps typing begun after the move was requested, even if saving has already started', async () => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const base = makeMockTransport([])
+    const transport: PatchbayTransport = { ...base, savePatch: async (...args) => {
+      await held
+      return base.savePatch(...args)
+    } }
+    await mountRack(pendingGroup(), { transport })
+    await connectByDrag()
+    await act(async () => { fireEvent.click(q('patchbay-rename-btn')!) })
+    await inspectFirst()
+    await act(async () => { fireEvent.click(q('patchbay-unsaved-save')!) })
+    await act(async () => { fireEvent.input(q('patchbay-rename-name')!, { target: { value: 'after save' } }) })
+    expect(q('patchbay-unsaved-ask')).toBeNull()
+    await act(async () => { release() })
+    expect(patchSelect().value).toBe('blank-rack')
+    expect((q('patchbay-rename-name') as HTMLInputElement).value).toBe('after save')
+  })
+
+  it.each(['removed', 'rewired'])('uses the latest patch list after the destination was %s during save', async (change) => {
+    const snapshot = pendingGroup()
+    const destination = snapshot.patches[1]!
+    const next = { current: change === 'removed' ? blankRackSnapshot() : {
+      ...snapshot, patches: [snapshot.patches[0]!, { ...destination, cables: [] }],
+    } }
+    const { send, transport } = await mountListening(snapshot, next)
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    vi.mocked(transport.savePatch).mockImplementationOnce(async (id, toml) => {
+      await held
+      return ok({ kind: 'saved', patch: { ...storedWithCable().patches[0]!, id, toml } })
+    })
+    await connectByDrag()
+    await choosePatch(destination.id)
+    await act(async () => { fireEvent.click(q('patchbay-unsaved-save')!) })
+    await send(patchbayChanged())
+    await act(async () => { release() })
+    if (change === 'removed') {
+      expect(patchSelect().value).toBe('blank-rack')
+      expect(q('patchbay-error')).not.toBeNull()
+    } else {
+      expect(patchSelect().value).toBe(destination.id)
+      expect(cableCount()).toBe(0)
+    }
+  })
+
   it('saves a newer edit to the just-created patch without creating it twice', async () => {
     let release!: () => void
     const held = new Promise<void>((resolve) => { release = resolve })
@@ -3644,6 +3734,8 @@ describe('PatchbayRack DOM integration', () => {
     await connectByDrag()
     await inspectFirst()
     await act(async () => { fireEvent.click(q('patchbay-unsaved-save')!) })
+    expect((q('pb-preset-menu-btn') as HTMLButtonElement).disabled).toBe(true)
+    expect((q('pb-walkthrough-menu-btn') as HTMLButtonElement).disabled).toBe(true)
     await act(async () => { fireEvent.click(q('pb-wake-AT_TICK')!) })
     await act(async () => { release() })
     expect(patchSelect().value).toBe(requests[0]!.id)

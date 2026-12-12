@@ -764,10 +764,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const blockedToastRef = useRef<number | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [pendingMove, setPendingMove] = useState<PendingMove | null>(null)
-  // A save acknowledges one immutable draft and, optionally, one navigation.
-  // The user can keep editing or cancel that navigation while the request runs.
-  const latestEditor = useRef({ draft, pendingMove })
-  latestEditor.current = { draft, pendingMove }
   const [openPopover, setOpenPopover] = useState<OpenPopover>(null)
   const [aiGenerating, setAiGenerating] = useState(false)
   const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
@@ -775,8 +771,16 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const [suggestedSlug, setSuggestedSlug] = useState<string | null>(null)
   const creatingPatch = suggestedSlug !== null
-  // The name and description being typed in the rename strip; null when it is closed.
-  const [renaming, setRenaming] = useState<{ readonly name: string; readonly description: string } | null>(null)
+  // The form owns the fields the user has typed. Untouched fields and wiring
+  // still come from the latest copy of this particular patch.
+  const [renaming, setRenaming] = useState<{
+    readonly initial: Pick<PatchbayPatch, 'id' | 'name' | 'description'>
+    readonly name?: string
+    readonly description?: string
+  } | null>(null)
+  const renameBase = renaming !== null && draft?.id === renaming.initial.id ? draft : renaming?.initial
+  const renameName = renaming?.name ?? renameBase?.name ?? ''
+  const renameDescription = renaming?.description ?? renameBase?.description ?? ''
   const [newPatchSlug, setNewPatchSlug] = useState('')
   const [showToml, setShowToml] = useState(false)
   // 'shelf' is the editing surface. 'stage' draws the same patch on the
@@ -798,9 +802,16 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // These fields have not yet reached the patch or its dirty flag. Only the
   // form's own submit or cancel should decide what happens to typed input.
   const formInput = useRef<HTMLInputElement>(null)
-  const hasFormInput = (renaming !== null && (renaming.name !== draft?.name || renaming.description !== draft?.description))
+  const hasFormInput = (renaming !== null && (renameName !== renameBase?.name || renameDescription !== renameBase?.description))
     || (creatingPatch && newPatchSlug !== suggestedSlug)
-    || (creatingGroup && !!(newGroupId || newGroupName || newGroupGoals))
+    || (props.isAdmin && creatingGroup && !!(newGroupId || newGroupName || newGroupGoals))
+  useEffect(() => {
+    if (props.isAdmin) return
+    setCreatingGroup(false)
+    setNewGroupId('')
+    setNewGroupName('')
+    setNewGroupGoals('')
+  }, [props.isAdmin])
   const keepFormBeforeMove = () => {
     if (!hasFormInput) return false
     setOpenPopover(null)
@@ -994,8 +1005,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setIsNewPatch(false)
     setDirty(false)
     setConfirmDelete(false)
-    clearBar2Modes()
-  }, [clearBar2Modes, setSnapshot])
+    // Keep unsubmitted fields, even if a concurrent delete removed their
+    // owner. The rename form will not apply them to the replacement patch.
+    if (!hasFormInput) clearBar2Modes()
+  }, [clearBar2Modes, hasFormInput, setSnapshot])
 
   // Use one reader for mount, manual refresh and observer frames. Otherwise
   // Relay can join a read after a receipt to a request sent before it.
@@ -1007,6 +1020,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       requestedRead.current = null
       setLoading(false)
       if (request !== 'refresh') takeFreeId(request.takenId, res.ok ? res.value : null)
+      else if (res.ok && hasFormInput) syncFromAnnouncedChange(res.value)
       else if (res.ok) syncFromSnapshot(res.value)
       else setLoadError(res.error.message)
       return
@@ -1186,8 +1200,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // Edits that a step to another patch would drop. A preset preview and a
   // walkthrough are sandboxes: the patch they set aside comes back on the way out.
   const editsOnRack = dirty && draft !== null && activePreset === null && !inWalkthrough
-  editsOnRackRef.current = editsOnRack || hasFormInput
-  draftHeldRef.current = editsOnRack || hasFormInput || isNewPatch || activePreset !== null || inWalkthrough
+  editsOnRackRef.current = editsOnRack
+  draftHeldRef.current = editsOnRack || isNewPatch || activePreset !== null || inWalkthrough
   const liveGroups = snapshot?.groups ?? []
   const presetPreview = useMemo(
     () => (activePreset !== null ? buildPresetPreviewGroups(activePreset, liveGroups) : null),
@@ -1212,15 +1226,18 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const roleByGroupId = presetPreview?.roleByGroupId ?? walkthroughPreview?.roleByGroupId ?? null
   const patches = snapshot?.patches ?? []
   const deliveries = props.isAdmin ? snapshot?.pendingDeliveries ?? null : null
-  // A save or a private receipt may finish while a move awaits confirmation.
-  const latestDeliveryView = useRef({ deliveries, patches })
-  latestDeliveryView.current = { deliveries, patches }
+  // A save acknowledges one immutable draft and one navigation. The user
+  // can edit or cancel, and the destination or its receipt can change.
+  const editor = { draft, pendingMove, hasFormInput, deliveries, patches }
+  const latestEditor = useRef(editor)
+  latestEditor.current = editor
   useEffect(() => {
-    if (pendingMove?.kind === 'delivery' && !deliveries?.some((row) => isSelectedDelivery(row, pendingMove.selection))) {
-      setPendingMove(null)
-    }
     if (deliveries === null) setInspection(null)
-  }, [deliveries, pendingMove])
+    if (pendingMove === null) return
+    const lostReceipt = pendingMove.kind === 'delivery'
+      && !deliveries?.some((row) => isSelectedDelivery(row, pendingMove.selection))
+    if (lostReceipt || hasFormInput) setPendingMove(null)
+  }, [deliveries, hasFormInput, pendingMove])
   // A patch file that could not be read is not among `patches`, and still holds its id.
   const takenPatchIds = useMemo(
     () => [
@@ -2089,9 +2106,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
     openStoredPatch(patchId)
   }
 
-  const openStoredPatch = (patchId: string, stored = patches) => {
+  const openStoredPatch = (patchId: string, stored = latestEditor.current.patches) => {
     const found = stored.find((p) => p.id === patchId)
-    if (!found) return
+    if (!found) {
+      setOpError('열려던 패치가 목록에서 사라졌습니다. 다른 패치를 선택해 주세요.')
+      return
+    }
     savedBeforePresetRef.current = null
     savedBeforeWalkthroughRef.current = null
     setActivePresetId(null)
@@ -2109,7 +2129,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   const inspectDelivery = (move: Extract<PendingMove, { kind: 'delivery' }>, held: PatchbayPatch | null) => {
-    const current = latestDeliveryView.current
+    const current = latestEditor.current
     const row = current.deliveries?.find((r) => isSelectedDelivery(r, move.selection))
     const saved = current.patches.find((p) => p.id === row?.patchId)
     if (!row || !saved || !saved.cables.some((c) => sameDeliveryCable(row, saved.id, c))) {
@@ -2273,6 +2293,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       setNotice({ kind: 'hooks_block_save' })
       return false
     }
+    setOpenPopover(null)
     setSaving(true)
     setOpError(null)
     const toml = renderPatchToml(draft)
@@ -2308,15 +2329,15 @@ export function PatchbayRack(props: PatchbayRackProps) {
             patches: nextPatches,
           }
         })
-        const editor = latestEditor.current
-        if (editor.draft !== draft) {
+        const current = latestEditor.current
+        if (current.draft !== draft) {
           // The server owns the submitted version. Keep newer local edits,
           // including when this was the first save of a newly created patch.
-          if (editor.draft?.id === saved.id) {
+          if (current.draft?.id === saved.id) {
             setIsNewPatch(false)
             pushShellToast('저장 요청 뒤에 바꾼 내용은 초안에 남아 있습니다.', 'info')
           }
-          if (editor.pendingMove === move) setPendingMove(null)
+          if (current.pendingMove === move) setPendingMove(null)
           return false
         }
         setDraft(clonePatch(saved))
@@ -2331,7 +2352,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             : `저장됨: ${saved.name || saved.id} · 꺼져 있습니다. 「켜기」를 누르고 저장하면 동작합니다.`,
           'success',
         )
-        return move === undefined || editor.pendingMove === move
+        return move === undefined || (current.pendingMove === move && !current.hasFormInput)
       }
       case 'validation_failure':
       case 'authority_denied':
@@ -4166,19 +4187,23 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const handleRename = (event: SyntheticEvent) => {
     event.preventDefault()
     if (renaming === null) return
-    const name = renaming.name.trim()
+    if (draft?.id !== renaming.initial.id) {
+      setOpError('이름을 바꾸던 패치가 사라졌습니다. 입력을 복사하고 취소해 주세요.')
+      return
+    }
+    const name = renameName.trim()
     if (name === '') {
       setOpError('패치 이름을 적어 주세요')
       return
     }
-    const description = renaming.description.trim()
+    const description = renameDescription.trim()
     mutateDraft((prev) => ({ ...prev, name, description }))
     setOpError(null)
     setRenaming(null)
   }
 
   const renderBar2 = () => {
-    if (renaming !== null && draft !== null) {
+    if (renaming !== null) {
       return html`
         <form className="pb-bar2 pb-bar2--active" data-testid="patchbay-rename-form" onSubmit=${handleRename}>
           <span className="pb-bar-label">패치 이름</span>
@@ -4188,7 +4213,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             ref=${formInput}
             data-testid="patchbay-rename-name"
             aria-label="패치 이름"
-            value=${renaming.name}
+            value=${renameName}
             onInput=${(e: SyntheticEvent<HTMLInputElement>) => setRenaming({ ...renaming, name: e.currentTarget.value })}
           />
           <input
@@ -4197,10 +4222,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
             data-testid="patchbay-rename-description"
             aria-label="패치 설명"
             placeholder="설명 (선택)"
-            value=${renaming.description}
+            value=${renameDescription}
             onInput=${(e: SyntheticEvent<HTMLInputElement>) => setRenaming({ ...renaming, description: e.currentTarget.value })}
           />
-          <span className="pb-route-text mono" title="패치 ID 는 저장한 뒤 바꿀 수 없습니다">ID ${draft.id}</span>
+          <span className="pb-route-text mono" title="패치 ID 는 저장한 뒤 바꿀 수 없습니다">ID ${renaming.initial.id}</span>
           <button type="submit" className="pb-btn pb-btn--primary">적용</button>
           <button type="button" className="pb-btn" onClick=${() => setRenaming(null)}>취소</button>
         </form>
@@ -4859,7 +4884,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 aria-label="패치 선택"
                 title=${pickedPatchName}
                 value=${activePreset !== null ? `__preset__:${activePreset.id}` : (selectedPatchId ?? '')}
-                disabled=${patches.length === 0 && !isNewPatch && activePreset === null}
+                disabled=${saving || (patches.length === 0 && !isNewPatch && activePreset === null)}
                 onChange=${(e: SyntheticEvent<HTMLSelectElement>) => handleSelectPatch(e.currentTarget.value)}
               >
                 ${activePreset !== null && html`
@@ -4944,7 +4969,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 onClick=${() => {
                   if (keepFormBeforeMove()) return
                   clearBar2Modes()
-                  setRenaming({ name: draft.name, description: draft.description })
+                  const { id, name, description } = draft
+                  setRenaming({ initial: { id, name, description } })
                 }}
               >
                 이름
@@ -4955,6 +4981,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 type="button"
                 className="pb-btn"
                 data-testid="pb-preset-menu-btn"
+                disabled=${saving}
                 aria-expanded=${openPopover === 'preset'}
                 aria-pressed=${activePreset !== null}
                 onClick=${() => setOpenPopover((p) => (p === 'preset' ? null : 'preset'))}
@@ -5053,6 +5080,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 type="button"
                 className="pb-btn"
                 data-testid="pb-walkthrough-menu-btn"
+                disabled=${saving}
                 aria-expanded=${openPopover === 'walkthrough'}
                 aria-pressed=${inWalkthrough}
                 onClick=${() => setOpenPopover((p) => (p === 'walkthrough' ? null : 'walkthrough'))}

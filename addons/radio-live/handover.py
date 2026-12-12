@@ -39,9 +39,10 @@ def transferring(link, item, now):
                 or request["item"] != item):
             return False
         published = link.read(now)
-        if not published or published.pop("valid_until") != request["expires"]:
+        if not published or published.pop("valid_until") < request["expires"] or published != item:
             return False
-        return published == item
+        link.send(now, item, transfer_end=request["expires"])
+        return True
     except (ValueError, OSError, KeyError, TypeError, RecursionError):
         return False
 
@@ -91,7 +92,12 @@ def resume(link, now, *, clock=None):
         if (not now <= at < handoff["expires"] or assignment(roster(link.folder, link.plan), slot(at)) != host):
             journal.cut(key, at, "transfer_expired")
             return None
-        link.send(at, item)
+        link.send(at, item, transfer_end=handoff["expires"])
+        after = clock()
+        if not at <= after < handoff["expires"] or not link.read(after):
+            journal.cut(key, after, "transfer_expired")
+            link.send(after, None, stopped=True)
+            return None
     return item
 
 

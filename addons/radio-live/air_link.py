@@ -69,14 +69,19 @@ class Link:
             ticket, deadline = call["ticket"], call["deadline"]
         return (start, host["host"], host["invitation"], closing, deadline, ticket)
 
-    def send(self, now, item, *, stopped=False, closing=False):
+    def send(self, now, item, *, stopped=False, closing=False, transfer_end=None):
         record = {"updated": now, "format": self.plan.revision, "item": item}
+        if transfer_end is not None:
+            if not item or item["kind"] != "song" or not now < transfer_end <= now + LEASE:
+                raise ValueError("Only running songs can cross a short handover")
+            record["transfer_end"] = transfer_end
         primary = self.path == self.journal.root / "current.json"
         if primary and item is None and not stopped:
             source = self.source(now, closing)
             if source and (not closing or self.journal.closed_show(source[0])):
                 record.update(scope=identity(self.mode, source), closing=closing)
         same = (self.last and item == self.last["item"] and record.get("scope") == self.last.get("scope")
+                and self.last.get("transfer_end") == transfer_end
                 and 0 <= now - self.last["updated"] < LEASE)
         if same and now - self.last["updated"] < LEASE / 3:
             return
@@ -136,6 +141,10 @@ class Link:
                                                "interval" if item.get("interval") == "music" else item["kind"])):
                 return None
             valid = min(doc["updated"] + LEASE, item["until"], item["start"] + SLOT)
+            if "transfer_end" in doc:
+                if interval or item["kind"] != "song" or not now < doc["transfer_end"] <= doc["updated"] + LEASE:
+                    return None
+                valid = min(valid, doc["transfer_end"])
             if item.get("appearance"):
                 grant = panel_grant(self.folder, self.plan, now)
                 if not grant:

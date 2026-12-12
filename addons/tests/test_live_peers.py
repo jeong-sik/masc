@@ -394,6 +394,26 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.live.playlist()["tracks"]), 1)
         replacement.cut("stop")
 
+    async def test_renewal_after_transfer_request_does_not_extend_its_grant(self):
+        await self.invite_panel()
+        request(self.studio.link, self.now)
+        end = self.studio.link.public(self.now)["valid_until"]
+        self.advance(4)
+        self.studio.tick()
+        self.studio.cut("studio_closed")
+        self.assertEqual(self.studio.link.public(self.now)["valid_until"], end)
+        self.advance(4)
+        second = Studio(self.stage, self.live, self.library, self)
+        send = second.link.send
+        def delayed(at, item, **kwargs):
+            if item:
+                self.advance(3)
+            send(at, item, **kwargs)
+        with patch.object(second.link, "send", delayed):
+            second.begin(self.now)
+        self.assertIsNone(second.link.read(self.now))
+        self.assertIsNone(second.on)
+
     async def test_expired_during_shutdown_never_restores_the_song(self):
         await self.invite_panel()
         request(self.studio.link, self.now)

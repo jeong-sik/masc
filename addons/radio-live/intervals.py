@@ -22,6 +22,7 @@ from exchange import directory, packet, token
 from journal import Journal
 from radio_plan import KST, SLOT, Plan, exact, identity, plain
 from speech_service import Voices
+from retention import maintain
 from stage import exclusive
 
 LOG = logging.getLogger("intervals")
@@ -235,7 +236,12 @@ async def run(args):
     audio = directory(home / "intervals")
     with exclusive(audio), contextlib.closing(Journal(directory(home / "records"), "live")) as journal:
         service = Voices(home, args.ffmpeg, key=os.environ.pop("ELEVENLABS_API_KEY", None))
-        await Intervals(journal, folder, Plan.load(), audio, service).run()
+        cleanup = asyncio.create_task(maintain(home / "records"))
+        try:
+            await Intervals(journal, folder, Plan.load(), audio, service).run()
+        finally:
+            cleanup.cancel()
+            await asyncio.gather(cleanup, return_exceptions=True)
 
 
 if __name__ == "__main__":

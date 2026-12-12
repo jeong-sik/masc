@@ -589,6 +589,18 @@ val login_environment : account_home:string -> (string array, error) result
     creates the account in. It starts no CLI itself, and no turn or probe runs
     on it: those take an {!authorized_account}. *)
 
+val validate_turn_inputs :
+  dynamic_tools:dynamic_tool list ->
+  images:image_input list ->
+  (unit, error) result
+(** Check the tool names and images before a login probe, even when the
+    caller defers composing its prompt until the account is admitted. *)
+
+val validate_prompt :
+  config -> session_mode:session_mode -> prompt:string -> (unit, error) result
+(** Check the process settings, session and composed prompt. {!validate_turn}
+    combines this check with {!validate_turn_inputs}. *)
+
 val validate_turn :
   ?dynamic_tools:dynamic_tool list ->
   ?session_mode:session_mode ->

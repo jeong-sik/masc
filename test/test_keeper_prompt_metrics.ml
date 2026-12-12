@@ -1212,13 +1212,17 @@ let test_prompt_context_presence_for_owner_distinguishes_official_client () =
       failf "%s (after prepare_turn): %s" label (Agent_core.Error.to_string err)
     | Ok prepared ->
       check_projection "ACP after prepare_turn" prepared.messages;
-      match Masc.Keeper_official_client_host.project_turn_history
-              ~runtime_label:"claude-code-path"
-              ~model_input_projection:(Some (fun ~tools:_ messages ->
-                check_projection "Claude Code after admission" messages;
-                Ok messages))
-              prepared with
-      | Ok _ -> ()
+      let after_admission = ref None in
+      match
+        Masc.Keeper_official_client_host.project_turn_history
+          ~runtime_label:"claude-code-path"
+          ~model_input_projection:
+            (Some (fun ~tools:_ messages ->
+               after_admission := Some messages;
+               Ok messages))
+          prepared
+      with
+      | Ok _ -> check_projection "Claude Code after admission" (Option.get !after_admission)
       | Error err ->
         failf "%s (after admission): %s" label (Agent_core.Error.to_string err)
   in

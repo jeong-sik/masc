@@ -3559,7 +3559,7 @@ let validate_process_config config =
   else Ok ()
 ;;
 
-let validate_config config ~session_mode ~prompt =
+let validate_prompt config ~session_mode ~prompt =
   let* () = validate_process_config config in
   if String.trim prompt = ""
   then Error (Invalid_config "prompt must not be empty")
@@ -3597,13 +3597,17 @@ let validate_dynamic_tools tools =
   loop [] tools
 ;;
 
-let validate_turn ?(dynamic_tools = []) ?(session_mode = Start) config ~prompt ~images =
-  let* () = validate_config config ~session_mode ~prompt in
+let validate_turn_inputs ~dynamic_tools ~images =
   let* () =
     Runtime_official_client_tool.validate_image_inputs images
     |> Result.map_error (fun detail -> Invalid_config detail)
   in
   validate_dynamic_tools dynamic_tools
+;;
+
+let validate_turn ?(dynamic_tools = []) ?(session_mode = Start) config ~prompt ~images =
+  let* () = validate_prompt config ~session_mode ~prompt in
+  validate_turn_inputs ~dynamic_tools ~images
 ;;
 
 let probe_subscription ~mgr ~clock ~cwd ~account config =

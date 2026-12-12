@@ -3790,6 +3790,7 @@ let test_spawn_failure_fences_claim () =
 
 let run_direct_attempt
       ?admission_timeout_s
+      ?goal_blocks
       ?on_memory_capacity_refusal
       ?required_native_posture ?on_native_task_observation ?on_child_content_observation ?on_event
       ?hooks
@@ -3853,7 +3854,7 @@ let run_direct_attempt
                     ~keeper_name:"claude-pre-dispatch"
                     ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
                     ~goal
-                    ~goal_blocks:None
+                    ~goal_blocks
                     (* Defaults to non-empty text. The keeper mainline refuses a
                        composed system prompt that comes out blank rather than
                        omitting [--system-prompt] and running the turn under
@@ -6097,6 +6098,34 @@ let test_blank_system_prompt_is_refused_not_defaulted () =
          | Ok _ -> fail "blank system prompt was sent as the client default"))
 ;;
 
+let test_bad_inputs_precede_login () =
+  let base_path = temp_workspace () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_tree base_path)
+    (fun () ->
+       with_fixture ~auth_first_body:{|{"loggedIn":false}|} [] (fun cli_path ->
+         let check_input ?goal_blocks ~tools expected =
+           let attempt =
+             run_direct_attempt ~base_path ~cli_path ~goal:"INPUT" ?goal_blocks ~tools ()
+           in
+           match attempt.result with
+           | Error (Agent_core.Error.Config (Agent_core.Error.InvalidConfig { field; _ })) ->
+             check string "input error survives a signed-out account" expected field
+           | Error error -> fail (Agent_core.Error.to_string error)
+           | Ok _ -> fail "invalid input reached the model"
+         in
+         let image =
+           Agent_core.Types.Image
+             { media_type = "image/png"
+             ; source = Agent_core.Types.Url "https://fixture.invalid/x.png" }
+         in
+         check_input ~goal_blocks:[image] ~tools:[] "goal_blocks";
+         let tool = repeated_tool () in
+         check_input ~tools:[tool; tool] "claude_code";
+         check bool "bad inputs start no login probe" false
+           (Sys.file_exists (cli_path ^ ".auth-first"))))
+;;
+
 let test_provider_terminal_after_repeated_reads_keeps_root_context () =
   let base_path = temp_workspace () in
   let calls = ref 0 in
@@ -8214,6 +8243,10 @@ let () =
             "the admitted turn uses its first login check"
             `Quick
             test_admitted_turn_uses_its_first_login_check
+        ; test_case
+            "invalid images and duplicate tools are refused before a login probe"
+            `Quick
+            test_bad_inputs_precede_login
         ; test_case
             "subscription spawn failure is pre-dispatch"
             `Quick

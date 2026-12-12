@@ -14,7 +14,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { apiGet, apiMutate, currentSessionEpoch, isEpochCurrent } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -115,6 +115,16 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   useEffect(() => () => { drawn.current = false }, [])
   const [draft, setDraft] = useState('')
   const [open, setOpen] = useState(false)
+  const card = useRef<HTMLElement>(null)
+  const editorId = useId()
+  useLayoutEffect(() => {
+    const section = card.current
+    if (!open || !section) return
+    // A delayed read must not pull the user back from another control.
+    const { activeElement, body } = section.ownerDocument
+    if (activeElement !== body && !section.contains(activeElement)) return
+    section.scrollIntoView?.({ block: 'start', inline: 'nearest' })
+  }, [open])
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
   const enabledNow = enabledToGoBy(seen === null ? null : seen.document, props.listedRevision, props.enabled)
@@ -313,16 +323,18 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
 
   const rows = Math.min(MAX_ROWS, Math.max(MIN_ROWS, draft.split('\n').length + 1))
   return html`
-    <section className="wka-card rack-declaration" aria-label="선언 파일" data-testid="addon-declaration">
+    <section ref=${card} className="wka-card rack-declaration" aria-label="선언 파일" data-testid="addon-declaration">
       <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
         <h3>선언 파일</h3>
         <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
           <button type="button" className="btn-ghost" data-testid="addon-declaration-power" disabled=${busy || dirty}
             title=${dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : undefined}
             onClick=${() => void switchPower()}>${enabledNow ? '끄기' : '켜기'}</button>
-          ${open
-            ? html`<button type="button" className="btn-ghost" disabled=${busy} onClick=${() => { setOpen(false); setNotice(null) }}>닫기</button>`
-            : html`<button type="button" className="btn-ghost" disabled=${busy} onClick=${() => void openEditor()}>열기</button>`}
+          <button type="button" className="btn-ghost" disabled=${busy} aria-expanded=${open}
+            aria-controls=${open ? editorId : undefined} onClick=${() => {
+              if (open) { setOpen(false); setNotice(null) }
+              else void openEditor()
+            }}>${open ? '닫기' : '열기'}</button>
         </div>
       </div>
       ${notice !== null && html`
@@ -331,6 +343,18 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       ${awaitsServer && html`
         <div className="dtable-absent" data-testid="addon-declaration-awaits-server">
           파일은 ${enabledNow ? '켜짐' : '꺼짐'}이고, 서버는 아직 ${props.enabled ? '켜짐' : '꺼짐'}으로 알고 있어요. 서버가 설정을 다시 읽으면 바뀌어요.
+        </div>
+      `}
+      ${open && read !== null && html`
+        <textarea id=${editorId} className="rack-declaration-text mono" aria-label="선언 TOML" spellCheck=${false} rows=${rows} readOnly=${busy}
+          value=${draft} onInput=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}></textarea>
+        ${read.messages.map((message, idx) => html`<div key=${idx} className="rack-reason">${message}</div>`)}
+        <div className="rack-declaration-foot">
+          <span className="mono">${read.fileName} · ${read.sourceRevision.slice(0, REVISION_SHOWN)}</span>
+          <span style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+            <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => void openEditor()}>다시 읽기</button>
+            <button type="button" className="btn-primary" disabled=${busy || !dirty} onClick=${() => void during(async () => { await save(read, draft) })}>저장</button>
+          </span>
         </div>
       `}
       <div className="rack-declaration-run" data-testid="addon-declaration-run">
@@ -372,18 +396,6 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       `}
       ${recordRows !== null && html`
         <${AddonRecordsSection} rows=${recordRows} locked=${inputsLocked} onChange=${changeInput} />
-      `}
-      ${open && read !== null && html`
-        <textarea className="rack-declaration-text mono" aria-label="선언 TOML" spellCheck=${false} rows=${rows} readOnly=${busy}
-          value=${draft} onInput=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}></textarea>
-        ${read.messages.map((message, idx) => html`<div key=${idx} className="rack-reason">${message}</div>`)}
-        <div className="rack-declaration-foot">
-          <span className="mono">${read.fileName} · ${read.sourceRevision.slice(0, REVISION_SHOWN)}</span>
-          <span style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-            <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => void openEditor()}>다시 읽기</button>
-            <button type="button" className="btn-primary" disabled=${busy || !dirty} onClick=${() => void during(async () => { await save(read, draft) })}>저장</button>
-          </span>
-        </div>
       `}
     </section>
   `

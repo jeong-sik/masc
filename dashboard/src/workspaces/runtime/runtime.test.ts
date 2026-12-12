@@ -3115,6 +3115,30 @@ describe('workspaces/runtime', () => {
     expect(joinButton().textContent?.trim()).toBe('선 옮기기')
   })
 
+  it('brings the declaration into view once on open and keeps the editing position during input', async () => {
+    const { card, saves } = await mountInputs([])
+    const toggle = Array.from(card().querySelectorAll('button')).find(button => button.textContent?.trim() === '열기')!
+    const reveal = vi.fn()
+    card().scrollIntoView = reveal
+    await act(() => { toggle.focus(); toggle.click() })
+    await vi.waitFor(() => expect(card().querySelector('textarea')).not.toBeNull())
+    const editor = card().querySelector<HTMLTextAreaElement>('textarea[aria-label="선언 TOML"]')!
+    expect(reveal).toHaveBeenCalledTimes(1)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.getAttribute('aria-controls')).toBe(editor.id)
+    await act(() => {
+      editor.focus()
+      editor.value += '# draft\n'
+      editor.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(document.activeElement).toBe(editor)
+    expect(reveal).toHaveBeenCalledTimes(1)
+    await act(() => toggle.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(card().querySelector('textarea')).toBeNull()
+    expect(saves).toEqual([])
+  })
+
   it('locks the inputs and the text while a change is out, and the inputs while the text holds an edit', async () => {
     const scores = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
     const whole = { source_id: 'whole', kind: 'lane_output', installation_id: 'producer', selection: 'latest_completed' }

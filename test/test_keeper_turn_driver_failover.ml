@@ -6885,7 +6885,7 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
         (Operation.Operation_id.equal operation_id actual && now () < old_deadline)))) [false; true]
 ;;
 
-let test_direct_retry_resumes_after_another_operation () =
+let test_direct_retry_resumes_after_another_operation ~remove_candidate () =
   let open Masc in
   let module Owner = Keeper_owner in
   let module Registry = Keeper_owner_registry in
@@ -6956,6 +6956,27 @@ let test_direct_retry_resumes_after_another_operation () =
   save 2 (id "another-operation") newer;
   claim ();
   let load () = Retry.load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id in
+  if remove_candidate then (
+    let pending () = Owner.direct_runtime_retry owner ~operation_id
+      |> require "read pending retry" |> Option.get in
+    let observed = pending () in
+    let head () =
+      let path = Store.agent_core_checkpoint_path ~session_dir ~session_id in
+      In_channel.with_open_bin path In_channel.input_all
+    in
+    let before = head () in
+    (* Keep the assignment name, but remove every saved candidate. *)
+    reload_runtime_config (config ["shared_b.test_model"]);
+    Alcotest.(check bool) "an unavailable suffix cannot resume" true (Result.is_error (load ()));
+    Alcotest.(check bool) "the newer scope and messages remain byte-for-byte intact" true
+      (String.equal before (head ()));
+    Alcotest.(check bool) "the failed load did not consume the retry" true
+      (pending () = observed);
+    let retained = Store.load_retained_exact_snapshot ~session_dir ~reference:observed.checkpoint
+      |> require "read original checkpoint after refusal" in
+    Alcotest.(check bool) "original input and result are still available" true
+      (Store.exact_snapshot_messages retained = original);
+    reload_runtime_config (config candidates));
   let resumed = load () |> require "resume the original operation" |> Option.get in
   let checkpoint = Retry.checkpoint resumed in
   Retry.For_testing.validate_scope ~operation_id checkpoint |> require "restore original scope";
@@ -10684,7 +10705,9 @@ let () =
           Alcotest.test_case "direct retry retains in-flight dispatch witness" `Quick
             test_direct_retry_retains_turn_entry_dispatch_witness;
           Alcotest.test_case "direct retry preserves another operation's newer history" `Quick
-            test_direct_retry_resumes_after_another_operation;
+            (test_direct_retry_resumes_after_another_operation ~remove_candidate:false);
+          Alcotest.test_case "removed retry candidate leaves the newer checkpoint alone" `Quick
+            (test_direct_retry_resumes_after_another_operation ~remove_candidate:true);
           Alcotest.test_case "direct retry owner follows recovery and reassignment" `Quick
             test_direct_retry_owner_revalidates_recovery_and_reassignment;
           Alcotest.test_case "provider wait follows dispatch changes and recovery" `Quick

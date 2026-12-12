@@ -14,6 +14,7 @@ import signal
 import socket
 import subprocess
 import time
+import traceback
 import urllib.request
 
 
@@ -48,7 +49,9 @@ require(identity['source_commit'] == args.source_sha, 'dashboard commit differs'
 identities = set(re.findall(rb'MASC_SOURCE_IDENTITY=([0-9a-f]{40}/(?:clean|modified:[0-9a-f]{40}));', binary.read_bytes()))
 require(identities == {f'{args.source_sha}/clean'.encode()}, 'binary is not the exact clean source')
 # Refuse edited drivers: the evidence names the actual committed inputs.
-inputs = ['scripts/patchbay-installed-acceptance.py', 'dashboard/e2e/patchbay-installed.mjs',
+report_script = 'scripts/patchbay_installed_report.py'
+inputs = ['scripts/patchbay-installed-acceptance.py', report_script,
+          'dashboard/e2e/patchbay-installed.mjs',
           'scripts/lib/install-dashboard-beside-binary.sh', 'test/fixtures/item-http/runtime.toml']
 manifest = {'source_sha': args.source_sha, 'binary_sha256': digest(binary),
             'dashboard_identity': identity, 'inputs': {}, 'runs': [], 'passed': False,
@@ -66,13 +69,16 @@ install_server_and_dashboard "$2" "$3" "$4" workspace
 
 
 def save_manifest():
-    (evidence / 'acceptance.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    pending = private / 'acceptance.json'
+    pending.write_text(json.dumps(manifest, indent=2) + '\n')
+    pending.replace(evidence / 'acceptance.json')
 
 
 # Only process groups created by this probe are signalled. Keep the registry
 # until cleanup completes, including a signal arriving during Popen itself.
 owned = {}
 launching = False
+finalizing = False
 cancelled = None
 
 
@@ -81,7 +87,7 @@ def terminated(signum, _frame):
     cancelled = signum
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    if not launching:
+    if not launching and not finalizing:
         raise SystemExit(128 + signum)
 
 
@@ -128,6 +134,39 @@ def run_owned(command, *, input=None, timeout=None, capture_output=False, check=
         return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
     finally:
         stop_owned(process)
+
+
+def publish_results():
+    # A signal can arrive while we read and encode screenshots. Stage them
+    # privately. Commit only after the probe's final disposition is known.
+    global exit_code
+    try:
+        if report_script in manifest['inputs']:
+            from patchbay_installed_report import write_report
+            pending = private / 'index.html'
+            complete = write_report(evidence, manifest, pending)
+            if manifest['passed'] and not complete:
+                manifest.update(passed=False, stage='report', failure_kind='incomplete_evidence')
+                exit_code = 1
+            # All child processes and evidence reads have finished. Freeze
+            # the result for the renames and the single stdout receipt.
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            if cancelled is not None and complete:
+                write_report(evidence, dict(manifest, passed=False), pending)
+            pending.replace(evidence / 'index.html')
+    except Exception:
+        if manifest['passed']:
+            manifest.update(passed=False, stage='report', failure_kind='report_failed')
+        exit_code = 1
+        (private / 'report-error.log').write_text(traceback.format_exc())
+    finally:
+        if cancelled is not None:
+            manifest.update(passed=False, cancelled_signal=cancelled)
+            exit_code = 128 + cancelled
+        save_manifest()
+        print(json.dumps({'kind': 'a12-installed-acceptance', **manifest},
+                         separators=(',', ':')), flush=True)
 
 
 signal.signal(signal.SIGTERM, terminated)
@@ -270,18 +309,13 @@ except Exception as error:
                                 else 'child_timeout' if isinstance(error, subprocess.TimeoutExpired)
                                 else 'probe_failed')
     # Keep Python's original diagnosis private too; no exception string is public.
-    import traceback
     (private / 'probe-error.log').write_text(traceback.format_exc())
 finally:
+    finalizing = True
     # Signal-driven SystemExit also reaches here. Unwind nested browser/server
     # cleanup first, then cover cancellation during installer/readiness spawn.
     for process in reversed(list(owned.values())):
         stop_owned(process)
-    if cancelled is not None:
-        manifest['passed'] = False
-        manifest['cancelled_signal'] = cancelled
-    save_manifest()
-    print(json.dumps({'kind': 'a12-installed-acceptance', **manifest},
-                     separators=(',', ':')), flush=True)
+    publish_results()
 if exit_code:
     raise SystemExit(exit_code)

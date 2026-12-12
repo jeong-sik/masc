@@ -6,6 +6,29 @@ on the branch containing the commit under evaluation. The runtime target builds
 the workflow ref and ignores `candidate_sha`. This option adds no scheduled or
 pull-request workflow.
 
+## Open the result
+
+Download `a12-installed-<target>-<commit>-attempt-<n>` from the run, unzip it,
+and open **`index.html`** in a browser. The file embeds its screenshots. It
+works on its own without a server, login or network connection.
+
+1. Check the source commit and the overall result. Select **설치 1** or
+   **설치 2** to inspect that installation.
+2. Compare the preview with the saved patch. **원본 크기로 보기** shows the
+   desktop captures at their original size. Scroll inside either image to
+   inspect individual jacks.
+3. Expand the **320px** section to see each menu while its keyboard target
+   has focus. The screenshots show the isolated test workspace. They cannot
+   send a webhook, trigger a schedule or modify a patch.
+
+**미확인** means the probe lacks the evidence for that check. **실패** marks
+a recorded failure. For **확인 미완료**, keep the archive and inspect
+`acceptance.json` and the corresponding run's browser receipts. A missing or
+damaged receipt or screenshot cannot produce a passing report. A run stopped
+before the report writer is verified may have no HTML.
+
+## What the probe exercises
+
 The workflow builds the production server and Dashboard from that ref and runs
 `scripts/patchbay-installed-acceptance.py`. It creates two independent private
 HOME/XDG directories, installation prefixes and workspaces. Each installation
@@ -30,7 +53,8 @@ phases. This keeps Secure session cookie handling consistent on HTTP loopback.
 After a clean shutdown, the driver writes a version-2 engine state and five
 disabled patch files, then restarts that installation.
 
-- The saved IT Studio patch must retain its eight cables.
+- The saved IT Studio patch must still be disabled. The eight cable IDs and
+  both endpoints must match the first saved readback, including after restart.
 - The `schedule:probe.out.tick` cable must load with its direct Keeper inbox
   destination. The patch stays disabled. This checks the stored address only.
   It does not exercise a running schedule.
@@ -40,12 +64,14 @@ disabled patch files, then restarts that installation.
 - GraphQL must report the version-2 state as malformed, and the file must
   remain byte-for-byte unchanged after shutdown.
 
-`a12-installed-<target>-<commit>-attempt-<n>` contains only `evidence/`:
+The workflow uploads only the contents of `evidence/`.
 
+- `index.html` is the standalone view. Its images are limited to the named
+  captures whose bytes match the Playwright receipt for that installation.
 - `acceptance.json`: source commit, binary digest, Dashboard identity, harness
   digests, two isolated locations, exit codes and an aggregate `passed` result.
 - `run-1/` and `run-2/`: browser results, GraphQL save/reopen and refusal readbacks,
-  preview and reopened screenshots.
+  preview and reopened screenshots, and five `menu-*.png` captures per installation.
 
 The sibling `private/` tree holds disposable auth files and raw process logs and
 is **not uploaded**. Playwright errors can include request/response cookies and

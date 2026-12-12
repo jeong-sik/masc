@@ -2167,6 +2167,21 @@ let test_idle_pulse_after_equal_length_replacement () =
   check (list string) "a lost cursor stays visible until operator recovery" [ "E3" ] (alarms_of rested)
 ;;
 
+let test_idle_pulse_lost_file () =
+  let place = started_place () in
+  let value = booted ~lane:(declared [ fast ]) place ~at:100.0 in
+  let path = turns_path place in
+  Sys.remove path;
+  let probing =
+    step "a failed observation needs a checked reader" place value Pulse
+      ~state:"asking #1, holding: " ~fiber:"start #1"
+  in
+  match Masc.Librarian_question_units.units ~turns_path:path ~width:All
+          (Store.tail (open_store probing)) with
+  | Error (Turn_log_fault (Turn_log_replaced { observed = None; _ })) -> ()
+  | _ -> fail "the missing file was silently treated as an empty log"
+;;
+
 let restart place value ~observed = Machine.restart_reading place value ~at:400.0 ~observed
 
 let test_restart_on_another_turn_log () =
@@ -2832,6 +2847,7 @@ let () =
         ; test_case "idle, a closed turn" `Quick test_idle_turn_closed
         ; test_case "idle, the pulse" `Quick test_idle_pulse
         ; test_case "idle, a same-length replacement" `Quick test_idle_pulse_after_equal_length_replacement
+        ; test_case "idle, lost turn file" `Quick test_idle_pulse_lost_file
         ; test_case "idle, a new declaration" `Quick test_idle_declaration_changed
         ; test_case "asking, a closed turn and the pulse" `Quick test_asking_turn_closed_and_pulse
         ; test_case "asking, another question side" `Quick

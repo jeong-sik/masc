@@ -360,13 +360,33 @@ let live t ~sw =
              ; asked
              })
     in
+    (* Resolve the worker inside the cancellation race. Losing a ticket
+       still cancels its worker. An ordinary callback exception must not
+       cancel the switch shared with the writer's owner. *)
+    let finish () =
+      let module Completion = Librarian_progress_laws.Completion in
+      let reserved (exn, _) = Llm_provider.Reserved_exn.contains_reserved exn in
+      let failed () : Machine.ended =
+        match asking.asked with
+        | Read asked -> Read_ended { asked; result = Ask_failed Raised }
+        | Room _ -> Room_ended (Room_failed Raised)
+      in
+      let outcome =
+        match asked () with
+        | result -> Completion.Returned result
+        | exception exn -> Completion.Threw (exn, Printexc.get_raw_backtrace ())
+      in
+      match Completion.resolve reserved failed outcome with
+      | Send result -> Some result
+      | Interrupt (exn, trace) -> Printexc.raise_with_backtrace exn trace
+    in
     Eio.Fiber.fork_daemon ~sw (fun () ->
       (match
          Eio.Fiber.first
            (fun () ->
               Eio.Promise.await cancelled;
               None)
-           (fun () -> Some (asked ()))
+           finish
        with
        | Some result -> Eio.Stream.add t.mailbox (Ask_ended { ask = asking.ask; result })
        | None -> ());

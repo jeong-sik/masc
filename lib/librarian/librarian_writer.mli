@@ -65,8 +65,9 @@ type status =
       {!declaration_changed}.
     - [ask] asks one question ({!Librarian_ask.run}) about the Keeper's
       stores [stores]. It and [ask_room] run in a fiber under the writer's
-      switch, so they answer every failure as a result: only cancellation
-      and the reserved exceptions ({!Llm_provider.Reserved_exn}) leave them.
+      switch. The writer also turns an ordinary exception escaping
+      either callback into the matching [Raised] result. Cancellation
+      and reserved exceptions ({!Llm_provider.Reserved_exn}) propagate.
     - [start_turn_log] is the store start's first step
       ({!Keeper_turn_log_store_start.run}), run before every boot: the first
       and the one a [Resume] does. [Error] stops the store as

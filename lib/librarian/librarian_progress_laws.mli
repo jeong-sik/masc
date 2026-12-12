@@ -61,3 +61,18 @@ module Pulse :
  sig
   val changed : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
  end
+
+module Completion :
+ sig
+  type ('a, 'x) outcome =
+  | Returned of 'a
+  | Threw of 'x
+
+  type ('a, 'x) decision =
+  | Send of 'a
+  | Interrupt of 'x
+
+  val resolve :
+    ('a2 -> bool) -> (unit -> 'a1) -> ('a1, 'a2) outcome -> ('a1, 'a2)
+    decision
+ end

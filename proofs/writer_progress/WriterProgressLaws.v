@@ -295,3 +295,163 @@ Theorem length_alone_is_insufficient :
   changed by_version (Some old) (Some new) = true.
 Proof. split; reflexivity. Qed.
 End Pulse.
+
+(** The result of one invocation, inside the cancellation race.
+    Reserved exceptions leave the switch with their original backtrace.
+    Every other synchronous exception becomes a typed unsuccessful answer. *)
+Module Completion.
+Inductive outcome (A X : Type) := Returned (response : A) | Threw (error : X).
+Arguments Returned {A X} _.
+Arguments Threw {A X} _.
+Inductive decision (A X : Type) := Send (response : A) | Interrupt (error : X).
+Arguments Send {A X} _.
+Arguments Interrupt {A X} _.
+Section One.
+Context {A X : Type} (reserved : X -> bool) (failed : unit -> A).
+Definition resolve result :=
+  match result with
+  | Returned answer => Send answer
+  | Threw x => if reserved x then Interrupt x else Send (failed tt)
+  end.
+
+Theorem worker_result a : resolve (Returned a) = Send a.
+Proof. reflexivity. Qed.
+
+Theorem recoverable x :
+  resolve (Threw x) = Send (failed tt) <-> reserved x = false.
+Proof. cbn. destruct (reserved x); intuition discriminate. Qed.
+
+Theorem cancellation result x :
+  resolve result = Interrupt x <-> result = Threw x /\ reserved x = true.
+Proof.
+  destruct result as [a|y]; cbn; [intuition discriminate|].
+  destruct (reserved y) eqn:E; intuition congruence.
+Qed.
+
+(** Project the owner of a single ticket. It is in a worker before the
+    callback wins the race. Afterwards the mailbox has a finite prefix
+    of earlier events. Later arrivals are irrelevant to this projection.
+    Detach covers cancellation, replacement and writer shutdown. *)
+Inductive state :=
+  | Worker
+  | Mailbox (response : A) (ahead : nat)
+  | Finished.
+Inductive event :=
+  | Other
+  | Detach
+  | Callback (answer : outcome A X) (ahead : nat)
+  | Service.
+
+Inductive step : event -> state -> state -> Prop :=
+| Pause s : step Other s s
+| Leave s : step Detach s Finished
+| Post answer n result :
+    resolve answer = Send result ->
+    step (Callback answer n) Worker (Mailbox result n)
+| Abort answer n x :
+    resolve answer = Interrupt x ->
+    step (Callback answer n) Worker Finished
+| Earlier a n : step Service (Mailbox a (S n)) (Mailbox a n)
+| Consume a : step Service (Mailbox a 0) Finished.
+
+Theorem returned_at_back n a s :
+  step (Callback (Returned a) n) Worker s -> s = Mailbox a n.
+Proof. inversion 1; subst; cbn in *; congruence. Qed.
+
+Theorem raised_at_back n x s :
+  reserved x = false -> step (Callback (Threw x) n) Worker s ->
+  s = Mailbox (failed tt) n.
+Proof. intro E. inversion 1; subst; cbn in *; rewrite E in *; congruence. Qed.
+
+Theorem no_duplicate a n event s :
+  step event (Mailbox a n) s ->
+  (forall b k, event <> Callback b k) /\
+  (s = Finished \/ exists m, s = Mailbox a m /\ m <= n).
+Proof.
+  inversion 1; subst; split; try discriminate; auto;
+  (right; eexists; split; [reflexivity|lia]).
+Qed.
+
+Theorem final event s : step event Finished s -> s = Finished.
+Proof. now inversion 1. Qed.
+
+Section Fair.
+Variables (run : nat -> state) (activity : nat -> event).
+Hypothesis legal : forall i, step (activity i) (run i) (run (S i)).
+
+(** The worker terminates or is cancelled. Once a callback is queued
+    the owner thread continues serving its FIFO, including earlier I/O,
+    or the owner releases this ticket. These assumptions allow arbitrarily
+    many intervening ticks. *)
+Hypothesis worker_returns : forall i, run i = Worker ->
+  exists j, i <= j /\ activity j <> Other.
+Hypothesis owner_runs : forall i a n, run i = Mailbox a n ->
+  exists j, i <= j /\ activity j <> Other.
+
+Lemma next i :
+  run i <> Finished ->
+  exists j, i <= j /\ run j = run i /\ activity j <> Other.
+Proof.
+  intro P.
+  assert (W : exists j, i <= j /\ activity j <> Other).
+  { destruct (run i) eqn:E; [now apply worker_returns|eapply owner_runs; eauto|contradiction]. }
+  destruct W as [k [L K]].
+  assert (F : forall j, i <= j -> run j = run i \/
+      exists t, i <= t /\ run t = run i /\ activity t <> Other).
+  { intros j H. induction H as [|n N IH]; [auto|].
+    destruct IH as [E|]; [|auto]. pose proof (legal n) as T.
+    destruct (activity n) eqn:A0; try (right; exists n; intuition congruence).
+    inversion T. left. congruence. }
+  destruct (F k L) as [E|]; [exists k; auto|auto].
+Qed.
+
+Lemma queued_ends a n i :
+  run i = Mailbox a n -> exists j, i <= j /\ run j = Finished.
+Proof.
+  revert i. induction n as [|n IH]; intros i H;
+    destruct (@next i ltac:(rewrite H; discriminate)) as [k [I [E N]]];
+    pose proof (legal k) as L; rewrite E,H in L; inversion L; subst;
+    try contradiction; try (exists (S k); split; [lia|congruence]).
+  destruct (IH (S k) ltac:(congruence)) as [j [J F]].
+  exists j. split; [lia|exact F].
+Qed.
+
+Theorem every_ask_ends i : exists j, i <= j /\ run j = Finished.
+Proof.
+  destruct (run i) eqn:H; [|eapply queued_ends; eauto|exists i; auto].
+  destruct (@next i ltac:(rewrite H; discriminate)) as [k [I [E N]]].
+  pose proof (legal k) as L. rewrite E,H in L. inversion L; subst;
+    try contradiction; try (exists (S k); split; [lia|congruence]).
+  assert (Q : exists j, S k <= j /\ run j = Finished)
+    by (eapply queued_ends; eauto).
+  destruct Q as [j [J F]]. exists j. split; [lia|exact F].
+Qed.
+
+Theorem finished_stays i j : i <= j -> run i = Finished -> run j = Finished.
+Proof.
+  intros N E. induction N as [|n _ IH]; auto.
+  pose proof (legal n) as T. rewrite IH in T. now apply final in T.
+Qed.
+
+Theorem callback_once i j result other n m :
+  activity i = Callback result n ->
+  activity j = Callback other m ->
+  i = j.
+Proof.
+  assert (lost : forall i result n j, activity i = Callback result n ->
+      i < j -> run j <> Worker).
+  { intros k v p l A0 N.
+    induction N as [|q _ IH].
+    - pose proof (legal k) as T. rewrite A0 in T. inversion T; congruence.
+    - pose proof (legal q) as T. inversion T; congruence. }
+  intros I J. pose proof (legal i) as TI. pose proof (legal j) as TJ.
+  rewrite I in TI. rewrite J in TJ.
+  assert (WI : run i = Worker) by (inversion TI; congruence).
+  assert (WJ : run j = Worker) by (inversion TJ; congruence).
+  destruct (Nat.lt_trichotomy i j) as [L|[E|G]]; auto.
+  - exfalso. exact (lost i result n j I L WJ).
+  - exfalso. exact (lost j other m i J G WI).
+Qed.
+End Fair.
+End One.
+End Completion.

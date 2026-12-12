@@ -341,7 +341,7 @@ let counted fixture =
 ;;
 
 (* The table the server runs, for the fixture's one Keeper. *)
-let table ?sw ?(registered = String.equal keeper_id) fixture ask =
+let table ?sw ?(registered = String.equal keeper_id) ?ask_room fixture ask =
   Writers.create
     ~sw:(Option.value sw ~default:fixture.sw)
     ~now:Unix.gettimeofday
@@ -349,7 +349,7 @@ let table ?sw ?(registered = String.equal keeper_id) fixture ask =
     ~place:(fun (_ : string) -> fixture.place)
     ~stores:(fun (_ : string) -> fixture.stores)
     ~ask
-    ~ask_room:(Ask.run_room fixture.env)
+    ~ask_room:(Option.value ask_room ~default:(Ask.run_room fixture.env))
     ~start_turn_log:(fun (_ : string) -> Ok ())
 ;;
 
@@ -460,6 +460,60 @@ let late_answers () =
 let requests fixture = Fixture.request_bodies fixture.server
 
 (* {1 The cases} *)
+
+let test_worker_exception_ends_only_its_ask () =
+  with_fixture ~reply:echo
+  @@ fun fixture ->
+  let first = Atomic.make true in
+  let ask input =
+    if Atomic.exchange first false then failwith "read worker failed"
+    else Ask.run fixture.env input
+  in
+  let writers = table ~ask_room:(fun _ -> failwith "room worker failed") fixture ask in
+  Writers.declaration_changed writers (Some (declared ()));
+  write writers "first write";
+  let (_ : int) = close_turn fixture 1 chat_text in
+  Writers.turn_closed writers keeper_id;
+  let await label predicate =
+    until fixture label (fun () ->
+      match List.assoc_opt keeper_id (Writers.held writers) with
+      | Some (Writer.Held state) when predicate state -> Some ()
+      | _ -> None)
+  in
+  await "the failed read has a typed end" (fun state ->
+    match state.state, state.last_read with
+    | Resting _, Some (Ask_failed Raised) -> true
+    | _ -> false);
+  write writers "a write while resting";
+  Writers.pulse writers [ keeper_id ];
+  await_commit fixture writers 3;
+  Writers.compaction_epoch_advanced writers keeper_id ~epoch_id:1;
+  await "the failed structural question returns to reading" (fun state ->
+    match state.state, state.last_room with
+    | Idle _, Some Not_judged -> true
+    | _ -> false);
+  write writers "after the room exception";
+  check (list string) "each failure kept its cursor and the mailbox stayed open"
+    [ "direct"; "direct"; "read"; "direct" ] (causes fixture);
+  check int "only the pulse retry reached the provider" 1 (List.length (requests fixture))
+;;
+
+let test_worker_interrupt_propagates () =
+  with_fixture ~reply:echo
+  @@ fun fixture ->
+  let (_ : int) = close_turn fixture 1 chat_text in
+  let owner =
+    Writer.create ~now:Unix.gettimeofday ~registered:(fun () -> true)
+      ~declared:(fun () -> Some (declared ())) ~stores:fixture.stores
+      ~ask:(fun _ -> raise Sys.Break) ~ask_room:(Ask.run_room fixture.env)
+      ~start_turn_log:(fun () -> Ok ()) fixture.place
+  in
+  match Eio.Time.with_timeout_exn fixture.clock wait_s (fun () -> Writer.run owner) with
+  | () -> fail "a reserved exception was swallowed"
+  | exception Sys.Break ->
+    check bool "the cancelled owner released the store" true (Writer.status owner = Retired);
+    check (list string) "the interrupted read did not commit" [] (causes fixture)
+;;
 
 (* §20 L6: three turns that closed before the writer asks are one question,
    and its answer is one commit. *)
@@ -933,6 +987,8 @@ let () =
     [ ( "asking"
       , [ test_case "three closed turns are one question and one commit" `Quick
             test_three_closed_turns_are_one_question_and_one_commit
+        ; test_case "worker exception ends only its ask" `Quick test_worker_exception_ends_only_its_ask
+        ; test_case "worker interruption propagates" `Quick test_worker_interrupt_propagates
         ; test_case "one unknown name leaves one op out" `Quick test_one_unknown_name_leaves_one_op_out
         ; test_case "a write does not wait for a ten-minute call" `Quick
             test_a_write_does_not_wait_for_a_ten_minute_call

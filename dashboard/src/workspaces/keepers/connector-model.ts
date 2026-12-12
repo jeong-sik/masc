@@ -7,12 +7,15 @@ export const serviceName = {
   slack: 'Slack', asana: 'Asana', notion: 'Notion', gmail: 'Gmail', resend: 'Resend',
   railway: 'Railway', runpod: 'RunPod', cloudflare: 'Cloudflare', aws: 'AWS', sentry: 'Sentry',
   datadog: 'Datadog', amplitude: 'Amplitude', supabase: 'Supabase',
+  spotify: 'Spotify', applemusic: 'Apple Music', youtube: 'YouTube', daw: 'DAW', figma: 'Figma',
+  masc: 'MASC', vscode: 'VS Code', ide: 'IDE', xcode: 'Xcode', adb: 'ADB', playwright: 'Playwright', 'ego-lite': 'ego-lite',
   microsoft: 'Microsoft', google: 'Google', googledocs: 'Google Docs', googleslides: 'Google Slides',
   googlecalendar: 'Google Calendar', dropbox: 'Dropbox', icloud: 'iCloud', ppt: 'PowerPoint', hwp: '한글', docs: 'Docs',
 }
 export type Service = keyof typeof serviceName
 export type Row = Record<string, unknown>
 export type ResultKind = 'page' | 'issue' | 'pull_request' | 'file' | 'reference'
+  | 'track' | 'video' | 'design' | 'diagnostic' | 'device' | 'browser' | 'test'
   | 'deployment' | 'instance' | 'log' | 'alert' | 'database'
   | 'task' | 'message' | 'mail' | 'event' | 'folder'
 
@@ -21,9 +24,22 @@ export const columnNames = {
   author: '작성자', owner: '소유자', updated: '날짜', due: '기한', channel: '채널',
   service: '서비스', environment: '환경', region: '리전', instance: '사양', rate: '시간당 비용',
   branch: '브랜치', level: '등급', count: '건수', users: '사용자 수',
+  artist: '아티스트', album: '앨범', duration: '길이', instrument: '악기', clips: '클립',
+  path: '파일', code: '코드', model: '모델', host: '호스트', screen: '크기 (px)',
   sender: '보낸 사람', recipient: '받는 사람', size: '크기', start: '시작', end: '종료', location: '위치',
 }
 export type Dimension = keyof typeof columnNames
+
+export interface Clip {
+  readonly name: string
+  readonly start: number
+  readonly duration: number
+}
+type ItemPreview =
+  | { readonly kind: 'video'; readonly videoId: string }
+  | { readonly kind: 'swatches'; readonly colors: readonly string[] }
+  | { readonly kind: 'timeline'; readonly end: number; readonly clips: readonly Clip[] }
+  | { readonly kind: 'code'; readonly source: string }
 
 export interface ConnectorItem {
   readonly kind: ResultKind
@@ -32,6 +48,7 @@ export interface ConnectorItem {
   readonly metadata: Readonly<Partial<Record<Dimension, string>>>
   readonly excerpt?: string
   readonly timestamp?: string
+  readonly preview?: ItemPreview
 }
 
 export type SheetCell = string | number | boolean | null

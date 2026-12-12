@@ -3,6 +3,8 @@ import {
   collection, date, hasError, isSheetCell, meta, operations, serviceLink, single,
   type ConnectorItem, type ConnectorResult, type Row, type SheetResult, type Template,
 } from './connector-model'
+import { studioTemplates } from './connector-studio'
+import { developmentTemplates } from './connector-development'
 import { operationsTemplates } from './connector-operations'
 import { metricTemplates } from './connector-metrics'
 import { documentTemplates } from './connector-documents'
@@ -31,6 +33,8 @@ const templates = new Map<string, Template>([
   ...documentTemplates,
   ...operationsTemplates,
   ...metricTemplates,
+  ...studioTemplates,
+  ...developmentTemplates,
 ])
 
 export function connectorTemplate(name: string) {

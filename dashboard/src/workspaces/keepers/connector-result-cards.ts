@@ -1,10 +1,15 @@
 import { useState, type ReactNode } from 'react'
-import { Activity, Database, Server, Rocket, TriangleAlert, File, FileText, GitPullRequest, CircleDot, ExternalLink, Link2, CalendarDays, Folder, ListTodo, Mail, MessageSquare } from 'lucide-react'
+import {
+  Activity, CalendarDays, CircleDot, CodeXml, Database, ExternalLink, File, FileText, Folder,
+  GitPullRequest, Link2, ListTodo, Mail, MessageSquare, Monitor, Music, Palette,
+  Rocket, Server, Smartphone, TestTube2, TriangleAlert, Video,
+} from 'lucide-react'
+import { YoutubeEmbedCard } from '../../components/attachments/attachment-cards'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { html } from '../../lib/html'
 import { ConnectorMetrics } from './connector-metric-view'
 import { ConnectorReader } from './connector-reader'
-import { columnNames, serviceName, type Dimension, type ConnectorItem, type ConnectorResult } from './connector-model'
+import { columnNames, serviceName, type Clip, type Dimension, type ConnectorItem, type ConnectorResult } from './connector-model'
 import { ConnectorItemViews } from './connector-item-views'
 import { ConnectorSheet } from './connector-sheet'
 import './connector-result-cards.css'
@@ -12,6 +17,7 @@ import './connector-result-cards.css'
 const iconFor = {
   page: FileText, issue: CircleDot, pull_request: GitPullRequest, file: File, reference: Link2,
   deployment: Rocket, instance: Server, log: Activity, alert: TriangleAlert, database: Database,
+  track: Music, video: Video, design: Palette, diagnostic: CodeXml, device: Smartphone, browser: Monitor, test: TestTube2,
   task: ListTodo, mail: Mail, message: MessageSquare, event: CalendarDays, folder: Folder,
 }
 
@@ -28,14 +34,70 @@ export function ConnectorLabel({ service, operation }: Pick<ConnectorResult, 'se
   `
 }
 
+// Release each lane when its clip ends. A touching pair can share a lane,
+// while simultaneous clips remain separately visible and accessible.
+function timeline(clips: readonly Clip[]) {
+  const starts = [...clips].sort((a, b) => a.start - b.start)
+  const ends = [...clips].sort((a, b) => (a.start + a.duration) - (b.start + b.duration))
+  const assigned = new Map<Clip, number>()
+  const free: number[] = []
+  let next = 0
+  let lanes = 0
+  for (const clip of starts) {
+    while (next < ends.length && ends[next]!.start + ends[next]!.duration <= clip.start) {
+      free.push(assigned.get(ends[next++]!)!)
+    }
+    assigned.set(clip, free.pop() ?? lanes++)
+  }
+  return { assigned, lanes }
+}
+
+function visual(item: ConnectorItem) {
+  const preview = item.preview
+  if (!preview) return null
+  switch (preview.kind) {
+    case 'video':
+      return html`<${YoutubeEmbedCard} key=${preview.videoId} videoId=${preview.videoId} label=${item.title} />`
+    case 'code':
+      return html`<pre dir="ltr" className="connector-snippet"><code>${preview.source}</code></pre>`
+    case 'swatches':
+      return html`
+        <div className="connector-swatches" role="group" aria-label="채우기 색상">
+          ${preview.colors.map(color => html`<span key=${color} className="mono">
+            <i style=${{ backgroundColor: color }} aria-hidden="true" />${color}
+          </span>`)}
+        </div>
+      `
+    case 'timeline': {
+      const { assigned, lanes } = timeline(preview.clips)
+      return html`
+        <div className="connector-timeline" dir="ltr">
+          <div role="group" aria-label=${`${item.title} · 0–${preview.end}초`}
+            style=${{ '--clip-lanes': Math.max(lanes, 1) }}>
+            ${preview.clips.map((clip, i) => {
+              const label = `${clip.name} · ${clip.start}초부터 ${clip.duration}초`
+              return html`<span key=${i} role="img" aria-label=${label} title=${label}
+                style=${{ '--clip-lane': assigned.get(clip), left: `${clip.start / preview.end * 100}%`, width: `${clip.duration / preview.end * 100}%` }}>
+                  ${clip.name}
+                </span>`
+            })}
+          </div>
+          <small className="tnum">${preview.end}초</small>
+        </div>
+      `
+    }
+  }
+}
+
 function resultRow(item: ConnectorItem, index: number) {
   const Icon = iconFor[item.kind]
-  const metadata = Object.keys(item.metadata) as Dimension[]
+  const metadata = (Object.keys(item.metadata) as Dimension[]).filter(field =>
+    !((field === 'host' || field === 'service') && item.metadata[field] === item.title))
   return html`
     <li className="connector-row" key=${index} data-kind=${item.kind}>
       <span className="connector-icon"><${Icon} size=${17} aria-hidden="true" /></span>
       <div className="connector-entry">
-        ${item.href ? html`
+        ${item.preview?.kind === 'video' ? visual(item) : item.href ? html`
           <a href=${item.href} target="_blank" rel="noopener noreferrer" title=${item.href}>
             <bdi>${item.title}</bdi>
             <${ExternalLink} size=${14} aria-hidden="true" />
@@ -50,6 +112,7 @@ function resultRow(item: ConnectorItem, index: number) {
           </div>
         `}
       </div>
+      ${item.preview && item.preview.kind !== 'video' && visual(item)}
       ${item.excerpt && html`<p dir="auto">${item.excerpt}</p>`}
     </li>
   `

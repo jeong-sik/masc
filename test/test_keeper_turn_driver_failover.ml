@@ -3905,7 +3905,7 @@ let test_first_candidate_success_keeps_lane_attempt_index_zero () =
         ~runtime_id:"checkpoint_lane"
         ~runtime_id_of:(fun (runtime : Runtime_instance.t) -> runtime.id)
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-        ~run_attempt:(fun ~idx ~runtime_id:_ runtime ->
+        ~run_attempt:(fun ~idx ~runtime_id:_ (runtime : Runtime_instance.t) ->
           attempt_without_effect
             (Driver.For_testing.selected_runtime_result
                ~official_client_settlement:(native_settlement_fixture runtime.id)

@@ -4,6 +4,7 @@ import { apiMutate } from '../../core/transport'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { isRecord, isStringArray } from '../../lib/type-guards'
 import type { LaneAddonInstanceRow } from './types'
+import { listenerPage, listenerReceipt, type ListenerMessage, type ListenerPage } from './addon-listener'
 
 const path = '/api/v1/lane-addons/operator'
 
@@ -23,12 +24,10 @@ function sameOrigin(): boolean {
   }
 }
 
-function supportsPlayer(raw: unknown): boolean {
-  if (!isRecord(raw) || !isRecord(raw.schema) || !isRecord(raw.schema.properties)) return false
+function playerTools(raw: Record<string, unknown>): readonly string[] {
+  if (!isRecord(raw.schema) || !isRecord(raw.schema.properties)) return []
   const tool = raw.schema.properties.tool
-  if (!isRecord(tool) || tool.type !== 'string' || !isStringArray(tool.enum)) return false
-  const tools = tool.enum
-  return ['media_playbar', 'media_control', 'media_open'].every(name => tools.includes(name))
+  return isRecord(tool) && tool.type === 'string' && isStringArray(tool.enum) ? tool.enum : []
 }
 
 const phases = {
@@ -51,6 +50,7 @@ export interface MediaView {
   readonly progress: { readonly done: number; readonly total: number } | null
   readonly pending: 'skip' | 'stop' | 'interrupt' | null
   readonly passive: boolean
+  readonly mail: ListenerPage | null | undefined
 }
 
 function invalid(): never {
@@ -100,7 +100,8 @@ function decodeMediaView(raw: Record<string, unknown>, passive: boolean): MediaV
   if (progress !== null && (progress.total === 0 || progress.done > progress.total
     || (position !== null && position >= progress.total))) return invalid()
   if ((phase === 'playing' || phase === 'awaiting_listener') && (position === null || !current)) return invalid()
-  return { phase, label: phases[phase], active: raw.active, request, title, current, next: cue(raw.next), position, progress, pending, passive }
+  const mail = raw.mail_error ? undefined : listenerPage(raw.mail, request)
+  return { phase, label: phases[phase], active: raw.active, request, title, current, next: cue(raw.next), position, progress, pending, passive, mail }
 }
 
 function listenerLink(value: unknown): string {
@@ -142,12 +143,28 @@ export function bindMedia(
     current,
     async describe() {
       const description = await call({ mode: 'describe' })
-      if (!isRecord(description) || !supportsPlayer(description)) return null
-      return { effects: description.operator_observation_effects === true }
+      if (!isRecord(description)) return null
+      const tools = playerTools(description)
+      if (!['media_playbar', 'media_control', 'media_open'].every(name => tools.includes(name))) return null
+      return { effects: description.operator_observation_effects === true, mail: tools.includes('media_message') }
     },
     async read() {
       const { result, readOnly } = await invoke('media_playbar', {})
       return decodeMediaView(result, readOnly)
+    },
+    async history(request: string, messageId: string) {
+      const { result } = await invoke('media_playbar', { request_id: request, message_id: messageId })
+      const page = listenerPage(result.mail, request)
+      if (result.protocol !== 'media_playbar_v1' || result.request_id !== request
+        || result.mail_error || page?.item.message_id !== messageId) return invalid()
+      return page
+    },
+    async submit(request: string, message: ListenerMessage) {
+      const { result } = await invoke('media_message', { request_id: request, message })
+      const receipt = listenerReceipt(result, request)
+      if (!receipt || receipt.message_id !== message.message_id
+        || receipt.kind !== message.kind || receipt.text !== message.text) return invalid()
+      return receipt
     },
     async link(request: string) {
       const { result } = await invoke('media_open', { request_id: request })

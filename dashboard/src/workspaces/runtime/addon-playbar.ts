@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { html } from '../../lib/html'
 import { bindMedia, type MediaSession, type MediaView } from './addon-media'
+import { AddonMediaFeedback } from './addon-media-feedback'
 import type { LaneAddonInstanceRow } from './types'
 import './addon-playbar.css'
 
@@ -14,6 +15,7 @@ interface Connection {
   readonly refresh: () => void
   readonly refreshIfPassive: () => void
   readonly effects: boolean
+  readonly mail: boolean
 }
 
 function errorMessage(error: unknown): string {
@@ -67,7 +69,7 @@ export function AddonPlaybar({ instance, epoch }: Props) {
     void session.describe().then(supported => {
       if (!session.current() || !supported) return
       effects = supported.effects
-      setConnection({ session, refresh, refreshIfPassive, effects })
+      setConnection({ session, refresh, refreshIfPassive, effects, mail: supported.mail })
       document.addEventListener('visibilitychange', visible)
     }).catch(error => {
       if (session.current()) setReadError(errorMessage(error))
@@ -151,14 +153,18 @@ function Episode({ view, connection, stale, current }: EpisodeProps) {
   const stopping = busy === 'stop' || accepted?.action === 'stop' || view.pending === 'stop' || view.pending === 'interrupt'
   const skipping = accepted?.action === 'skip' && accepted.position === view.position
   return html`
-    ${view.title && html`<h3>${view.title}</h3>`}
-    ${view.active && !(connection.effects && view.passive) && html`<p>수동 갱신 중입니다. 조작한 뒤 새로고침으로 결과를 확인해 주세요.</p>`}
     ${view.phase === 'idle' && html`<p>방송을 시작한 뒤 새로고침해 주세요.</p>`}
-    ${view.current && html`<div className="addon-playbar-now">
-      <strong>${view.current.label}</strong>
-      ${view.next && html`<span>다음 · ${view.next.label}</span>`}
-    </div>`}
+    ${view.title && html`
+      <div className="addon-playbar-now">
+        <span aria-hidden="true" className="addon-disc"></span>
+        <div>
+          <h3>${view.title}</h3>
+          ${view.current && html`<strong>${view.current.label}</strong>`}
+          ${view.next && html`<p>다음 · ${view.next.label}</p>`}
+        </div>
+      </div>`}
     ${view.progress && html`<div className="addon-playbar-meter">
+      <span>방송 순서</span>
       <progress aria-label="완료한 방송 순서" max=${view.progress.total} value=${view.progress.done} />
       <span>${view.progress.done} / ${view.progress.total}</span>
     </div>`}
@@ -175,7 +181,13 @@ function Episode({ view, connection, stale, current }: EpisodeProps) {
           onClick=${() => void perform('stop')}>${stopping ? '중지 요청됨' : '방송 중지'}</button>
       </div>
       ${view.phase === 'awaiting_listener' && html`<p>방송을 진행하는 Mac에서 청취 페이지를 열어 재생해 주세요.</p>`}
+      ${!(connection.effects && view.passive) && html`<p>수동 갱신 · 조작 후 새로고침으로 결과를 확인하세요.</p>`}
     `}
     ${issue && html`<p role="alert">${issue}</p>`}
+    ${connection.mail && view.request && html`
+      <${AddonMediaFeedback} request=${view.request} session=${connection.session}
+        current=${current} refreshIfPassive=${connection.refreshIfPassive} page=${view.mail}
+        live=${view.active && !stopping} disabled=${stale || view.phase === 'receipt_unavailable'} />
+    `}
   `
 }

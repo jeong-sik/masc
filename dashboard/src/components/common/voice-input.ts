@@ -46,8 +46,14 @@ function microphoneError(cause: unknown): string {
 }
 
 /** The parent keys this control by the authorized draft scope. */
-export function VoiceInput({ onTranscript }: { readonly onTranscript: (text: string) => void }) {
+interface VoiceInputProps {
+  readonly onTranscript: (text: string) => void
+  readonly onActiveChange?: (active: boolean) => void
+}
+
+export function VoiceInput({ onTranscript, onActiveChange }: VoiceInputProps) {
   const [phase, setPhase] = useState<VoicePhase>('idle')
+  useLayoutEffect(() => { onActiveChange?.(phase !== 'idle') }, [onActiveChange, phase])
   const [error, setError] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const active = useRef<VoiceOperation | null>(null)

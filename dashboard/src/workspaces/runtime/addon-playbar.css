@@ -11,25 +11,77 @@
   overflow-wrap: anywhere;
 }
 .addon-playbar h3, .addon-playbar p { margin: 0; }
-.addon-playbar h3 { font-size: var(--fs-15); }
+.addon-playbar h3 { color: var(--brass-fg); font-size: var(--fs-13); }
 .addon-playbar-row, .addon-playbar-now, .addon-playbar-meter {
   display: flex;
   gap: var(--sp-2);
   align-items: center;
 }
-.addon-playbar-row, .addon-playbar-now { flex-wrap: wrap; }
+.addon-playbar-row { flex-wrap: wrap; }
+.addon-playbar-now { gap: var(--sp-3); padding-block: var(--sp-1); }
+.addon-playbar-now > div { display: grid; min-width: 0; gap: var(--sp-1); }
+.addon-playbar-now strong { font-size: var(--fs-16); line-height: var(--lh-tight); }
+.addon-disc {
+  flex: 0 0 clamp(42px, 14%, 62px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+  background:
+    radial-gradient(circle, var(--bg-1) 0 4%, var(--brass-1) 5% 21%, transparent 22%),
+    conic-gradient(from 30deg, transparent, var(--brass-soft), transparent 28%, transparent 50%, var(--brass-soft), transparent 78%),
+    repeating-radial-gradient(circle, var(--bg-0) 0 2px, var(--line-1) 2px 3px);
+}
 .addon-playbar-row > [role="status"] { margin-right: auto; }
 .addon-playbar-live { color: var(--ok-fg); font-weight: 600; }
 .addon-playbar-live::before { content: "●"; margin-right: var(--sp-1); }
 .addon-playbar [role="alert"] { color: var(--err-fg); }
-.addon-playbar-now span, .addon-playbar p, .addon-playbar-meter {
+.addon-playbar p, .addon-playbar-meter {
   color: var(--fg-2);
   font-size: var(--fs-12);
 }
 .addon-playbar-meter { font-variant-numeric: tabular-nums; }
 .addon-playbar-meter progress {
-  accent-color: var(--brass-1);
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--bg-3);
+  overflow: hidden;
   min-width: 0;
   flex: 1;
-  height: .45rem;
+  height: 5px;
+}
+.addon-playbar-meter progress::-webkit-progress-bar { background: var(--bg-3); }
+.addon-playbar-meter progress::-webkit-progress-value { background: var(--brass-1); }
+.addon-playbar-meter progress::-moz-progress-bar { background: var(--brass-1); }
+.addon-feedback, .addon-mail {
+  display: grid;
+  min-width: 0;
+  gap: var(--sp-2);
+}
+.addon-feedback {
+  margin-top: var(--sp-1);
+  border-top: 1px solid var(--line-1);
+  padding-top: var(--sp-3);
+}
+.addon-mail {
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+}
+.addon-mail p { color: var(--fg-1); white-space: pre-wrap; font-size: inherit; }
+.addon-mail [role="status"], .addon-size { color: var(--fg-2); font-size: var(--fs-12); }
+.addon-mail .addon-answer { border-left: 2px solid var(--brass-1); padding-left: var(--sp-2); }
+.addon-send, .addon-size { margin-left: auto; }
+.addon-size { font-variant-numeric: tabular-nums; }
+.addon-feedback textarea {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  padding: var(--sp-2);
+  color: var(--fg-1);
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
 }

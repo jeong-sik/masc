@@ -419,7 +419,7 @@ let inspect_directory_result ~missing_is_empty path =
    missing paths, and I/O errors are never cached and never lose their typed
    error identity. Cached entries live under key prefix ["r:"] in [dir_cache]
    so [clear_dir_cache] / [directories_removed] clears them automatically. *)
-let list_directory_result ~missing_is_empty path =
+let list_directory_result ?(refresh = false) ~missing_is_empty path =
   let key = "r:" ^ path in
   let now_before = Unix.gettimeofday () in
   match inspect_directory_result ~missing_is_empty path with
@@ -432,7 +432,7 @@ let list_directory_result ~missing_is_empty path =
   | Ok (Directory_present st) ->
     let settled_before = dir_stat_is_settled ~now:now_before st in
     let hit =
-      if not settled_before then None
+      if refresh || not settled_before then None
       else
         Stdlib.Mutex.protect dir_cache_mu (fun () ->
           match Hashtbl.find_opt dir_cache key with
@@ -1776,7 +1776,7 @@ let iter_all_entries_result t f =
     ~f:(fun () path -> iter_json_file_entries_result path f)
 ;;
 
-let fold_range_file_paths_result t ~since ~until ~init ~f =
+let fold_range_file_paths_result ?(refresh = false) t ~since ~until ~init ~f =
   let open Result.Syntax in
   match parse_date since, parse_date until with
   | None, _ | _, None -> Error (Invalid_date_range { since; until })
@@ -1811,7 +1811,7 @@ let fold_range_file_paths_result t ~since ~until ~init ~f =
       | (month, year, month_number) :: rest ->
         let month_path = Filename.concat t.base_dir month in
         let* days =
-          list_directory_result ~missing_is_empty:false month_path
+          list_directory_result ~refresh ~missing_is_empty:false month_path
         in
         let selected_days =
           days
@@ -1823,7 +1823,7 @@ let fold_range_file_paths_result t ~since ~until ~init ~f =
         iter_months acc rest
     in
     let* entries =
-      list_directory_result ~missing_is_empty:true t.base_dir
+      list_directory_result ~refresh ~missing_is_empty:true t.base_dir
     in
     entries
     |> List.filter_map (fun month ->
@@ -1835,8 +1835,8 @@ let fold_range_file_paths_result t ~since ~until ~init ~f =
     |> iter_months init
 ;;
 
-let range_day_file_paths_result t ~since ~until =
-  fold_range_file_paths_result t ~since ~until ~init:[]
+let range_day_file_paths_result ?refresh t ~since ~until =
+  fold_range_file_paths_result ?refresh t ~since ~until ~init:[]
     ~f:(fun paths path -> Ok (path :: paths))
   |> Result.map List.rev
 ;;

@@ -1417,6 +1417,12 @@ val fold_jsonl_lines
     [len], so one call never scales with file size. *)
 val read_slice : path:string -> from:int -> len:int -> string
 
+(** A slice under the same append mutex, only when the opened descriptor
+    is a regular file with the observed device and inode. Missing or replaced
+    entries return [None] without reading them. *)
+val read_slice_for_file :
+  file:Unix.stats -> path:string -> from:int -> len:int -> string option
+
 (** [fold_appended_lines ~path ~from ~init ~f] folds [f] over the raw
     non-blank, newline-terminated lines whose bytes start at offset
     [from], returning [(acc, boundary)] where [boundary] is the offset

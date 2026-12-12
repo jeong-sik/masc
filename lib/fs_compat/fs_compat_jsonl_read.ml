@@ -144,28 +144,39 @@ let trimmed_bounds s ofs len =
     Some (l, scan_right stop)
 ;;
 
-let with_open_slice_channel ~path ~open_path f =
-  match Unix.openfile open_path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
+let with_open_slice_channel ?expected ~path ~open_path f =
+  let flags = [ Unix.O_RDONLY; Unix.O_CLOEXEC ] in
+  let flags = if Option.is_some expected then Unix.O_NONBLOCK :: flags else flags in
+  match Unix.openfile open_path flags 0 with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None
   | exception Unix.Unix_error (err, _, _) ->
     raise (Sys_error (Printf.sprintf "%s: %s" path (Unix.error_message err)))
   | fd ->
-    let ic =
-      match Unix.in_channel_of_descr fd with
-      | ic -> ic
-      | exception exn ->
-        let bt = Printexc.get_raw_backtrace () in
-        (try Unix.close fd with Unix.Unix_error _ -> ());
-        Printexc.raise_with_backtrace exn bt
+    let close_fd () = try Unix.close fd with Unix.Unix_error _ -> () in
+    let stats =
+      match Unix.fstat fd with
+      | stats -> stats
+      | exception Unix.Unix_error (err, _, _) ->
+        close_fd ();
+        raise (Sys_error (Printf.sprintf "%s: %s" path (Unix.error_message err)))
     in
-    Stdlib.Fun.protect ~finally:(fun () -> Stdlib.close_in_noerr ic) (fun () ->
-      let stats =
-        match Unix.fstat fd with
-        | stats -> stats
-        | exception Unix.Unix_error (err, _, _) ->
-          raise (Sys_error (Printf.sprintf "%s: %s" path (Unix.error_message err)))
-      in
-      Some (f stats ic))
+    (match expected with
+     | Some (file : Unix.stats)
+       when stats.st_kind <> Unix.S_REG || stats.st_dev <> file.st_dev
+            || stats.st_ino <> file.st_ino ->
+       close_fd ();
+       None
+     | Some _ | None ->
+       let ic =
+         match Unix.in_channel_of_descr fd with
+         | ic -> ic
+         | exception exn ->
+           let bt = Printexc.get_raw_backtrace () in
+           close_fd ();
+           Printexc.raise_with_backtrace exn bt
+       in
+       Stdlib.Fun.protect ~finally:(fun () -> Stdlib.close_in_noerr ic)
+         (fun () -> Some (f stats ic)))
 ;;
 
 let read_channel_slice stats ic ~from ~clamp_beyond_eof ~max_len =
@@ -194,7 +205,7 @@ let read_channel_slice stats ic ~from ~clamp_beyond_eof ~max_len =
   Slice_present { stats; actual_from; data }
 ;;
 
-let read_chunk_under_append_mutex ~label ~path ~key_ref ~from ~clamp_beyond_eof ~max_len =
+let read_chunk_under_append_mutex ~expected ~label ~path ~key_ref ~from ~clamp_beyond_eof ~max_len =
   let read () =
     let key, open_path =
       match key_ref with
@@ -212,7 +223,7 @@ let read_chunk_under_append_mutex ~label ~path ~key_ref ~from ~clamp_beyond_eof 
            key, path)
     in
     with_captured_append_path_mutex key (fun () ->
-      match with_open_slice_channel ~path ~open_path (fun stats ic ->
+      match with_open_slice_channel ?expected ~path ~open_path (fun stats ic ->
         read_channel_slice stats ic ~from ~clamp_beyond_eof ~max_len)
       with
       | None -> Slice_missing
@@ -228,20 +239,22 @@ let read_chunk_under_append_mutex ~label ~path ~key_ref ~from ~clamp_beyond_eof 
    file or an empty clamped range returns "". Serialized under the per-path
    append mutex so closing the read fd never drops an in-process writer's
    POSIX record lock. *)
+let slice ~expected ~path ~from ~len =
+  match
+    read_chunk_under_append_mutex ~expected ~label:"fs-compat-read-slice"
+      ~path ~key_ref:None ~from ~clamp_beyond_eof:true ~max_len:len
+  with
+  | Slice_missing -> None
+  | Slice_present { data; _ } -> Some data
+;;
+
 let read_slice ~path ~from ~len =
   if len <= 0 then ""
-  else
-    match
-      read_chunk_under_append_mutex
-        ~label:"fs-compat-read-slice"
-        ~path
-        ~key_ref:None
-        ~from
-        ~clamp_beyond_eof:true
-        ~max_len:len
-    with
-    | Slice_missing -> ""
-    | Slice_present { stats = _; actual_from = _; data } -> data
+  else Option.value ~default:"" (slice ~expected:None ~path ~from ~len)
+;;
+
+let read_slice_for_file ~file ~path ~from ~len =
+  slice ~expected:(Some file) ~path ~from ~len
 ;;
 
 (* 1 MiB chunks reduce per-chunk open/seek/close and systhread-hop overhead 4x
@@ -350,7 +363,7 @@ let fold_appended_lines_from_chunks ~verify ~read_chunk ~from ~init ~f =
 let fold_appended_lines_impl ~verify ~path ~from ~init ~f =
   let key_ref = ref None in
   let read_chunk =
-    read_chunk_under_append_mutex ~label:"fs-compat-fold-appended"
+    read_chunk_under_append_mutex ~expected:None ~label:"fs-compat-fold-appended"
       ~path ~key_ref:(Some key_ref) ~max_len:streaming_jsonl_chunk_bytes
   in
   fold_appended_lines_from_chunks ~verify ~read_chunk ~from ~init ~f
@@ -441,7 +454,7 @@ let fold_jsonl_lines ~init ~f path =
   in
   let rec loop ~first =
     match
-      read_chunk_under_append_mutex
+      read_chunk_under_append_mutex ~expected:None
         ~label:"fs-compat-fold-jsonl"
         ~path
         ~key_ref:(Some key_ref)

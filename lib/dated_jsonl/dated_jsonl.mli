@@ -468,11 +468,13 @@ val read_recent_lines_result :
     bytes before decoding them again. Malformed JSON still occupies a row. *)
 
 val range_day_file_paths_result :
-  t -> since:string -> until:string -> (string list, read_error) result
+  ?refresh:bool -> t -> since:string -> until:string -> (string list, read_error) result
 (** Enumerate the complete selected dated paths, oldest first. A missing
     store is empty; invalid ranges and failures to inspect or list the store
     or a selected month are errors. Foreign names are ignored, as with
-    {!iter_range_entries_result}. Day files are not opened. *)
+    {!iter_range_entries_result}. Day files are not opened. [refresh:true]
+    reads the selected directories again even when their cached stat matches.
+    It does not invalidate other stores or the writer registry. *)
 
 val range_day_file_paths : t -> since:string -> until:string -> string list
 (** The day files the inclusive [[since, until]] range covers, oldest first,

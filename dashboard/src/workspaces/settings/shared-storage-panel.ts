@@ -126,6 +126,16 @@ export function SharedStoragePanel({ keeper }: { readonly keeper?: string }) {
   const [saving, setSaving] = useState(false)
   const pending = useRef(false)
   const blocked = saving || inventory.kind !== 'value' || inventory.stale
+  const targetFor = (folder: SharedFolder): EditTarget | null => {
+    if (!allowed || !selection || selection.revision !== folder.revision) return null
+    const { target } = selection
+    if (target.kind === 'revoke') return target
+    if (!folder.directoryVerified) return null
+    if (target.kind === 'add') return target
+    // A Keeper can be replaced without a write to the registration.
+    const grant = folder.grants.find(g => g.keeperName === target.grant.keeperName)
+    return grant?.identity === 'CURRENT' ? { kind: 'modify', grant } : null
+  }
   const save = async (edit: GrantEdit) => {
     if (!allowed || blocked || pending.current) return
     pending.current = true
@@ -143,7 +153,7 @@ export function SharedStoragePanel({ keeper }: { readonly keeper?: string }) {
     allowed,
     blocked,
     busy: saving,
-    target: allowed && selection?.revision === folder.revision ? selection.target : null,
+    target: targetFor(folder),
     select: target => {
       setReceipt(null)
       setSelection(target ? { revision: folder.revision, target } : null)
@@ -158,6 +168,9 @@ export function SharedStoragePanel({ keeper }: { readonly keeper?: string }) {
           reading=${inventory.kind === 'loading'}
           onRefresh=${() => {
             setReceipt(null)
+            // Candidate identities and profile eligibility change independently
+            // of a folder's revision. Start a new selection after refreshing.
+            setSelection(null)
             return loadSharedStorage('manual')
           }}
         />

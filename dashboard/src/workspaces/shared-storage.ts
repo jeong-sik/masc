@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { graphql } from 'relay-runtime'
 import type { SharedStorageQuery, SharedStorageQuery$data } from '../__generated__/SharedStorageQuery.graphql'
+import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { authSession, canAccessAdmin, isEpochCurrent, sessionEpoch } from '../core/auth'
 import { subscribeObserverReconnect } from '../core/observer'
 import { fetchRelayQuery } from '../core/relay-environment'
@@ -36,7 +37,7 @@ export async function loadSharedStorage(reason: 'mount' | 'manual' | 'sse'): Pro
   return resourceCache.fetch<Inventory>(
     key,
     async signal => {
-      const result = await fetchRelayQuery<SharedStorageQuery>(query, {}, { signal })
+      const result = await fetchRelayQuery<SharedStorageQuery>(query, {}, { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS })
       return result.ok ? ok(result.value.sharedStorage) : result
     },
     { reason, ttlMs: 0, retainOnRetryableError: true },

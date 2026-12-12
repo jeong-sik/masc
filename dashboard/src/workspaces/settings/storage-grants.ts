@@ -1,4 +1,5 @@
 import { commitMutation, graphql } from 'relay-runtime'
+import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import type { StorageGrantsCandidatesQuery } from '../../__generated__/StorageGrantsCandidatesQuery.graphql'
 import type {
   StorageGrantsChangeMutation,
@@ -41,7 +42,9 @@ export type GrantEdit = StorageGrantsChangeMutation$variables
 export type Receipt = { readonly saved: boolean; readonly text: string }
 
 export async function fetchCandidates(signal: AbortSignal) {
-  const result = await fetchRelayQuery<StorageGrantsCandidatesQuery>(candidatesQuery, {}, { signal })
+  const result = await fetchRelayQuery<StorageGrantsCandidatesQuery>(candidatesQuery, {}, {
+    signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+  })
   return result.ok ? ok(result.value.sharedStorageCandidates) : result
 }
 
@@ -52,6 +55,7 @@ function changeGrant(variables: GrantEdit): Promise<SharedStorageGrantOutcome> {
     commitMutation<StorageGrantsChangeMutation>(getRelayEnvironment(), {
       mutation: changeMutation,
       variables,
+      cacheConfig: { metadata: { timeoutMs: DEFAULT_POST_TIMEOUT_MS } },
       onCompleted(data, errors) {
         resolve(errors?.length ? 'UNCONFIRMED' : data.changeSharedStorageGrant)
       },

@@ -1,11 +1,12 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import type { SharedFolder, StorageGrant } from '../shared-storage'
+import { loadSharedStorage, type SharedFolder, type StorageGrant } from '../shared-storage'
 import { SharedStoragePanel } from './shared-storage-panel'
 import { saveGrant, type GrantEdit } from './storage-grants'
 
@@ -24,6 +25,7 @@ function host(folder: SharedFolder = studio) {
     folder,
     reads: 0,
     candidateReads: 0,
+    candidates: [keeper, { keeperName: 'reviewer', keeperRevision: 'reviewer-1' }],
     writes: [] as GrantEdit[],
     tokens: [] as (string | null)[],
     inventory: (): Response => reply({ sharedStorage: [state.folder] }),
@@ -40,7 +42,7 @@ function host(folder: SharedFolder = studio) {
     }
     if (url.searchParams.get('operationName') === 'StorageGrantsCandidatesQuery') {
       state.candidateReads++
-      return reply({ sharedStorageCandidates: [keeper, { keeperName: 'reviewer', keeperRevision: 'reviewer-1' }] })
+      return reply({ sharedStorageCandidates: state.candidates })
     }
     state.reads++
     return state.inventory()
@@ -64,6 +66,7 @@ describe('Shared storage assignments', () => {
     authSession.value = makeSignedInSession()
   })
   afterEach(() => {
+    vi.useRealTimers()
     cleanup()
     vi.unstubAllGlobals()
     resourceCache.clearAll()
@@ -124,6 +127,33 @@ describe('Shared storage assignments', () => {
     expect(server.writes).toHaveLength(1)
   })
 
+  it('discards the selection on refresh even when only the Keeper roster changed', async () => {
+    const server = host()
+    const view = panel()
+    await choose(view)
+    server.candidates = [{ keeperName: 'newcomer', keeperRevision: 'newcomer-1' }]
+    fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+    const add = await view.findByRole('button', { name: 'Keeper 할당' })
+    await waitFor(() => expect(add.hasAttribute('disabled')).toBe(false))
+    fireEvent.click(add)
+    await view.findByRole('option', { name: 'newcomer' })
+    expect(view.queryByRole('option', { name: 'composer' })).toBeNull()
+    expect(view.getByRole('button', { name: '할당 저장' }).hasAttribute('disabled')).toBe(true)
+    expect(server.writes).toEqual([])
+  })
+
+  it('stops modifying an old identity on a background read but keeps revocation available', async () => {
+    const server = host({ ...studio, grants: [reader] })
+    const view = panel()
+    fireEvent.click(await view.findByRole('button', { name: 'composer 권한 변경' }))
+    await view.findByRole('radio', { name: /읽기 · 추가/ })
+    server.folder = { ...studio, grants: [{ ...reader, identity: 'REPLACED' }] }
+    await loadSharedStorage('sse')
+    await view.findByRole('button', { name: 'composer 권한 회수' })
+    expect(view.queryByRole('form')).toBeNull()
+    expect(server.writes).toEqual([])
+  })
+
   it.each([
     ['REGISTRATION_CHANGED', /다른 변경/],
     ['KEEPER_CHANGED', /ID 또는 도구 설정/],
@@ -156,6 +186,17 @@ describe('Shared storage assignments', () => {
     await view.findByText(/저장 결과를 확인할 수 없습니다/)
     expect(view.getByRole('link', { name: 'composer' })).toBeTruthy()
     expect(server.writes).toHaveLength(1)
+  })
+
+  it('leaves a timed-out mutation unconfirmed and reads back once without submitting twice', async () => {
+    const server = host({ ...studio, grants: [reader] })
+    server.change = () => new Promise<Response>(() => {})
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const receipt = saveGrant({ storage: 'studio', expectedRevision: 'r1', keeperName: 'composer', action: 'REVOKE' })
+    await vi.advanceTimersByTimeAsync(DEFAULT_POST_TIMEOUT_MS)
+    expect(await receipt).toMatchObject({ saved: false, text: expect.stringContaining('저장 결과를 확인할 수 없습니다') })
+    expect(server.writes).toHaveLength(1)
+    expect(server.reads).toBe(1)
   })
 
   it('keeps a shared account read-only and rejects a worker edit before dispatch', async () => {

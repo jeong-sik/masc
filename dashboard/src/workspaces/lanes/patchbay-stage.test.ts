@@ -803,6 +803,30 @@ describe('PatchbayStageView', () => {
     expect(container.querySelector('[data-testid^="pb-stage-gap-"]')).toBeNull()
   })
 
+  it('offers a way back when the server has no schedule to select', async () => {
+    const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
+    const onDocked = vi.fn()
+    await mount({ patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT), dock, dockTargets, onDocked })
+    await click('pb-stage-add')
+    await click('pb-stage-template-SCHEDULE')
+    await targetCalls[0]!.answer(allTake(7))
+    await click('pb-stage-gap-0')
+    await dockCalls[0]!.answer(ok({
+      kind: 'needs_answers',
+      questions: [{ kind: 'select', fieldId: 'schedule_id', prompt: '예약 ID', required: true, options: [], defaultKey: null }],
+      rejected: null,
+    }))
+    expect((q('pb-dockq-input-schedule_id') as HTMLSelectElement).disabled).toBe(true)
+    expect(q('pb-dockq-schedule_id')?.querySelector('[role="status"]')).not.toBeNull()
+    expect((q('pb-dockq-submit') as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => { fireEvent.submit(q('pb-dock-questions')!) })
+    expect(dockCalls).toHaveLength(1)
+    expect(onDocked).not.toHaveBeenCalled()
+    await click('pb-dockq-cancel')
+    expect(q('pb-dock-questions')).toBeNull()
+    expect(q('pb-stage-add')).not.toBeNull()
+  })
+
   it('asks for a schedule ID and displays the source after the server binds it', async () => {
     const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
     const docking = { dock, dockTargets, onDocked: vi.fn() }

@@ -50,6 +50,8 @@ export function PresetRoles({ roster, saving, disabledNote, onChange }: PresetRo
   const descriptionPrefix = useId()
   const term = query.trim().toLowerCase()
   const matches = term ? roster.names.filter(name => name.toLowerCase().includes(term)) : roster.names
+  // If every group is new, the heading already says so.
+  const mixed = roster.creating.length > 0 && roster.creating.length < roster.groups.length
   const changes = new Map(roster.moves)
   const select = (name: string, id: string) => {
     const next = new Map(changes)
@@ -81,13 +83,13 @@ export function PresetRoles({ roster, saving, disabledNote, onChange }: PresetRo
       ${roster.groups.map(group => html`
         <li key=${group.id}>
           <strong>${roster.label(group)}</strong>
-          ${roster.creating.includes(group) && html`<span className="pb-tpl-note">신규</span>`}
+          ${mixed && roster.creating.includes(group) && html`<span className="pb-tpl-note">신규</span>`}
           <span className="pb-sheet-role-desc">${group.role}</span>
         </li>
       `)}
     </ul>
     ${roster.names.length === 0 ? html`
-      <p className="pb-sheet-sub">배정할 Keeper가 없습니다.</p>
+      <p className="pb-sheet-sub" role="status">배정할 Keeper가 없습니다.</p>
     ` : html`
       <details className="pb-sheet-roster" inert=${saving} onKeyDown=${dismiss}>
         <summary>Keeper 배정${changes.size > 0 ? ` · ${changes.size}명 변경` : ' (선택)'}</summary>

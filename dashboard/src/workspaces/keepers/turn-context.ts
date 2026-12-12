@@ -194,7 +194,7 @@ export function decodeWaitingSummary(raw: unknown): KeeperWaitingSummary | null 
 
 // Only the server knows how many rows are future reservations. Older
 // responses carry no such split, and heads are examples, not individual rows.
-export function waitingCountParts(summary: KeeperWaitingSummary): readonly string[] {
+export function waitingBreakdown(summary: KeeperWaitingSummary, unit: '' | '건' = '') {
   const holding = summary.state_holding_count ?? (summary.state === 'idle' ? 0 : summary.count)
   const scheduled = summary.state_holding_count === undefined ? 0 : summary.count - holding
   const errors = summary.diagnostics?.read_error ?? 0
@@ -203,16 +203,21 @@ export function waitingCountParts(summary: KeeperWaitingSummary): readonly strin
   const unread = !errors && summary.heads.some(head => head.source === 'read_error')
   const unobserved = !unavailable && summary.heads.some(head => head.source === 'observation_unavailable')
   const words: string[] = []
-  if (errors || unread) words.push(errors ? `조회 오류 ${errors}` : '조회 오류')
-  if (unavailable || unobserved) words.push(unavailable ? `관측 불가 ${unavailable}` : '관측 불가')
+  if (errors || unread) words.push(errors ? `조회 오류 ${errors}${unit}` : '조회 오류')
+  if (unavailable || unobserved) words.push(unavailable ? `관측 불가 ${unavailable}${unit}` : '관측 불가')
   if (summary.diagnostics === null) {
     if (summary.count) words.push(`목록 ${summary.count}건`)
   } else {
-    if (pending > 0 && !unread && !unobserved) words.push(`대기 ${pending}`)
-    if (scheduled > 0) words.push(`예약 ${scheduled}`)
+    if (pending > 0 && !unread && !unobserved) words.push(`대기 ${pending}${unit}`)
+    if (scheduled > 0) words.push(`예약 ${scheduled}${unit}`)
   }
   if (!words.length && summary.count) words.push(`목록 ${summary.count}건`)
-  return words
+  const diagnostic = errors || unread ? 'read_error' : unavailable || unobserved ? 'observation_unavailable' : null
+  return { holding, parts: words, diagnostic }
+}
+
+export function waitingCountParts(summary: KeeperWaitingSummary): readonly string[] {
+  return waitingBreakdown(summary).parts
 }
 
 export function waitingCounts(summary: KeeperWaitingSummary): string | null {

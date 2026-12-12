@@ -12,6 +12,7 @@ import { observedAbsent, observedValue, resourceCache } from '../../core/resourc
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { keeperPath, ROUTE } from '../../routes/paths'
 import { currentRoute, initAPlusRouter, navigate, resetRouterForTests } from '../../routes/router'
+import { decodeWaitingSummary, startReasonLabel } from '../keepers/turn-context'
 import type { KeeperRosterItem } from '../keepers/types'
 import { rackOf } from '../runtime/addon-rack'
 import type { LaneAddonDeclaration, LaneAddonInstanceRow } from '../runtime/types'
@@ -20,6 +21,7 @@ import { buildFlowList, type FlowRow, type FlowStation } from './lanes-flows'
 import { buildLanesList, keeperActivity, turnViewOf } from './lanes-model'
 import { preloadLanesSubroute } from './index'
 import { addonAct } from './module-lamps'
+import { keeperNowIndex } from './patchbay-keeper-card'
 import type {
   PatchbayCable,
   PatchbayGroup,
@@ -366,6 +368,83 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
     expect(snap.activityByKeeper.get('idle')).toBe('idle')
     expect(snap.summary.runningKeeperCount).toBe(1)
     expect(snap.summary.keeperCount).toBe(8)
+  })
+
+  it('keeps waiting diagnostics visible without counting them as work on the list or rack', () => {
+    const failure = { source: 'read_error', what: '작업 목록 읽기 실패', next_action: 'retry' }
+    const message = { source: 'event_queue_pending', what: '메시지', next_action: 'run_turn' }
+    const mixed = decodeWaitingSummary({
+      state: 'waiting', waiting_count: 9, state_holding_count: 5,
+      sources: { read_error: 2, observation_unavailable: 1, schedule_waiting: 5, event_queue_pending: 1 },
+      waiting_heads: [message, failure],
+    })!
+    const error = decodeWaitingSummary({
+      state: 'waiting', waiting_count: 1, state_holding_count: 1,
+      sources: { read_error: 1 }, waiting_heads: [failure],
+    })!
+    const turn = runningTurn({ tail: '작업 중' })
+    const active = { ...turn, preview: { ...turn.preview, work_context: { task_id: null, start_reasons: ['task_backlog'] } } }
+    const list = buildLanesList({
+      keepers: [
+        makeKeeper('mixed', { waiting_summary: mixed }),
+        makeKeeper('missing-head', { waiting_summary: { ...mixed, heads: mixed.heads.slice(0, 1) } }),
+        makeKeeper('manual', { waiting_summary: {
+          ...mixed, heads: [...mixed.heads, { ...message, next_action: 'operator_start_keeper', what: '수동 시작 필요', due_at: null }],
+        } }),
+        makeKeeper('error', { waiting_summary: error }),
+        makeKeeper('running', { active_turn: active, waiting_summary: error }),
+        makeKeeper('legacy', { waiting_summary: { ...mixed, diagnostics: undefined } }),
+        makeKeeper('unknown', { waiting_summary: { ...mixed, diagnostics: null, heads: [] } }),
+        makeKeeper('future', { waiting_summary: { ...waitingFor(1, { what: '나중', next_action: 'wait_until_due' }), state_holding_count: 0 } }),
+      ],
+      tasks: [], goals: [], rack: null,
+    })
+    const card = (name: string) => list.keepers.find(k => k.name === name)!
+    expect(card('mixed').statusLabel).toContain('조회 오류 2')
+    expect(card('mixed').whatText).toBe(failure.what)
+    expect(card('missing-head').whatText).not.toContain(message.what)
+    expect(card('manual').statusKind).toBe('needs_start')
+    expect(card('manual').whatText).toBe('수동 시작 필요')
+    expect(card('manual').noteText).toContain('조회 오류 2')
+    for (const part of ['관측 불가 1', '대기 2', '예약 4']) {
+      expect(card('mixed').noteText).toContain(part)
+      expect(card('mixed').whyText).toContain(part)
+    }
+    expect(card('error').statusLabel).toContain('조회 오류 1')
+    expect(card('error').whatText).toBe(failure.what)
+    expect(card('error').noteText).toBeNull()
+    expect(card('running').noteText).toContain('조회 오류 1')
+    const now = keeperNowIndex(list.keepers, ['running']).get('running')!
+    expect(now.whyText).toContain('조회 오류 1')
+    expect(now.whyText).toContain(startReasonLabel('task_backlog'))
+    expect(card('legacy').statusLabel).toBe('조회 오류')
+    expect(card('legacy').noteText).not.toContain('대기 5')
+    expect(card('unknown').statusLabel).toBe('목록 9건')
+    expect(card('future')).toBeUndefined()
+  })
+
+  it.each(['', '최근 발화'])('keeps queued work beside the current turn on both cards (tail "%s")', tail => {
+    const waiting = { ...waitingFor(2, { what: '댓글 검토', next_action: 'run_turn' }), count: 6 }
+    const turn = runningTurn({ tail })
+    const started = { ...turn, preview: { ...turn.preview, work_context: { task_id: null, start_reasons: ['task_backlog'] } } }
+    const list = buildLanesList({
+      keepers: [
+        makeKeeper('message', { active_turn: turn, waiting_summary: waiting }),
+        makeKeeper('started', { active_turn: started, waiting_summary: waiting }),
+      ],
+      tasks: [], goals: [], rack: null,
+    })
+    const rows = keeperNowIndex(list.keepers, ['message', 'started'])
+    for (const actor of list.keepers) {
+      expect(actor.statusKind).toBe('running')
+      expect(actor.lastWordsText).toBe(tail || null)
+      for (const count of ['대기 2건', '예약 4건']) {
+        expect(actor.noteText).toContain(count)
+        expect(rows.get(actor.name)?.whyText).toContain(count)
+      }
+    }
+    expect(rows.get('started')?.whyText).toContain(startReasonLabel('task_backlog'))
+    if (tail) expect(rows.get('message')?.whyText).toContain(tail)
   })
 
   it('counts the Goals that need a look and names the Add-ons whose lamp says trouble', () => {
@@ -961,6 +1040,23 @@ describe('WorkflowsTab DOM integration', () => {
   it('draws the same Keeper as idle once the turns are read and none runs', async () => {
     const lamps = await mountKeeperWithTurns(() => jsonResponse({ keepers: [] }))
     expect(lamps.getAttribute('data-act')).toBe('dim')
+  })
+
+  it.each([
+    ['read_error', '기록 읽기 실패', '조회 오류 1'],
+    ['event_queue_pending', '댓글 검토', '대기 1건'],
+  ])('keeps %s visible next to a live turn’s latest words', async (source, what, label) => {
+    await mountKeeperWithTurns(() => jsonResponse({ keepers: [{
+      keeper_name: 'researcher', status: 'ok', turn: runningTurn({ tail: '마지막 발화' }),
+      waiting: {
+        state: 'busy', waiting_count: 1, state_holding_count: 1, sources: { [source]: 1 },
+        waiting_heads: [{ source, what, next_action: source === 'read_error' ? 'retry' : 'run_turn' }],
+      },
+    }] }))
+    const card = q('lanes-spotlight-card-researcher')!
+    expect(card.textContent).toContain('마지막 발화')
+    expect(card.textContent).toContain(label)
+    expect(card.textContent).toContain(what)
   })
 
   it('says no Keeper works only once the turns, their waiting queues and the Tasks behind the cards were read', async () => {

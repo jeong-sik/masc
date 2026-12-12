@@ -115,13 +115,13 @@ describe('Shared folder inventory', () => {
     const view = render(html`<${RoutedSettings} />`)
     await view.findByText(studio.path)
     const nav = within(view.getByRole('navigation', { name: '설정 카테고리' }))
-    fireEvent.click(nav.getByRole('button', { name: /Keepers/ }))
+    fireEvent.click(nav.getByRole('button', { name: /키퍼|Keepers/ }))
     await waitFor(() => expect(currentRoute.value.query).toEqual({ section: 'keepers' }))
     expect(view.queryByText(studio.path)).toBeNull()
-    fireEvent.click(nav.getByRole('button', { name: /Routing/ }))
+    fireEvent.click(nav.getByRole('button', { name: /라우팅|Routing/ }))
     expect(currentRoute.value.query).toEqual({ section: 'routing' })
     navigate(ROUTE.settings)
-    await waitFor(() => expect(nav.getByRole('button', { name: /General/ }).getAttribute('aria-current')).toBe('page'))
+    await waitFor(() => expect(nav.getByRole('button', { name: /일반|General/ }).getAttribute('aria-current')).toBe('page'))
   })
 
   it('keeps a transient failure distinct from a revoked or empty registry', async () => {

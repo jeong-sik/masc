@@ -23,6 +23,7 @@ export interface HostKeyFormProps {
 }
 
 const INPUT_STYLE = {
+  minWidth: 0,
   padding: 'var(--sp-1) var(--sp-2)',
   background: 'var(--input-bg)',
   border: '1px solid var(--input-border)',
@@ -39,11 +40,12 @@ export function HostKeyForm(props: HostKeyFormProps): ReactElement {
         <h3>제공자 API 키 등록 / 갱신 (호스트)</h3>
         <button type="button" className="btn-ghost" onClick=${props.onClose}>닫기</button>
       </div>
-      <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--sp-2)' }}>
+      <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: 'var(--sp-2)' }}>
         <label style=${LABEL_STYLE}>
           <span>제공자</span>
           <input
             type="text"
+            autoFocus
             value=${value.providerId}
             onInput=${(e: SyntheticEvent) => props.onProvider((e.target as HTMLInputElement).value)}
             style=${INPUT_STYLE}
@@ -63,7 +65,7 @@ export function HostKeyForm(props: HostKeyFormProps): ReactElement {
           />
         </label>
       </div>
-      <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
+      <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
         <button type="submit" className="btn-primary" disabled=${props.saving}>
           ${props.saving ? '저장 중…' : '저장'}
         </button>

@@ -80,6 +80,13 @@ As an admin, open **Keepers → Operator**, choose a Keeper and open **Config**.
 The number beside each TOML tab counts the fields it shows. Preview the combined
 diff from all edited tabs before applying the changes.
 
+**Keyboard navigation**
+
+- Tab into the category list. Use Left, Right, Home or End to move, then Enter or Space to select. Tab continues into the panel.
+- Open the runtime picker and search by name. Use Up or Down to move through matches, Enter to choose and Escape to cancel.
+- Use the correction button beside an error to focus the corresponding field, even on another tab.
+- In the workspace **Settings** search box, type `/` to open commands. Up and Down move through matches, Enter runs the command, Escape closes the list and Tab leaves it.
+
 | Tab | What it controls |
 |---|---|
 | Runtime & lanes | Pick one runtime or a failover lane. The assignment goes into `[runtime.assignments]` in `runtime.toml`. Manage lane candidates and their order in workspace routing settings. Clear the context size to follow the runtime setting. |

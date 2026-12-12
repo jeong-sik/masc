@@ -156,7 +156,8 @@
   margin-bottom: var(--sp-2);
 }
 
-.wka-h h3 {
+.wka-h h3,
+.set-inspector-head h2 {
   margin: 0;
   font-size: var(--fs-13);
   font-weight: 600;
@@ -368,12 +369,40 @@
 
 .set-search-wrap {
   position: relative;
-  min-width: 200px;
+  min-width: min(200px, 100%);
+  max-width: 100%;
 }
 
 .set-search {
   width: 100%;
-  min-width: 200px;
+  min-width: 0;
+}
+
+/* An input-driven list should leave its active option readable above
+   the fixed mobile navigation, even in landscape. */
+@media (max-width: 767px), (max-height: 28rem) {
+  .set-head-actions {
+    width: 100%;
+    min-width: 0;
+  }
+  .set-search-wrap {
+    flex: 1 0 100%;
+  }
+  .set-search-wrap .ap-slash-menu {
+    position: static;
+    margin-top: var(--sp-1);
+    max-width: 100%;
+    min-width: 0;
+    max-height: min(300px, 40dvh);
+  }
+}
+
+@media (max-width: 767px) {
+  .set-search-wrap .ap-slash-item {
+    flex-shrink: 0;
+    min-height: var(--mobile-touch-target-min);
+    scroll-margin-bottom: calc(var(--mobile-touch-target-min) + var(--sp-3) + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .set-nav {
@@ -384,13 +413,20 @@
   align-self: start;
 }
 
-.set-nav-mobile {
+.set-nav-desktop {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.set-nav .set-nav-mobile {
   display: none;
-  grid-column: 1 / -1;
 }
 
 .set-nav-btn {
   display: flex;
+  overflow-wrap: anywhere;
   justify-content: space-between;
   align-items: center;
   gap: var(--sp-2);
@@ -421,11 +457,11 @@
 
 .set-nav-count {
   font-size: var(--fs-11);
-  color: var(--fg-3);
+  color: var(--fg-1);
 }
 
 .set-nav-count.is-staged {
-  color: var(--brass-1);
+  color: var(--warn-fg);
 }
 
 .set-unstage-all {
@@ -441,7 +477,25 @@
 }
 
 .set-inspector-head {
+  flex-wrap: wrap;
   margin-bottom: 0;
+}
+
+.set-inspector-head h2 {
+  min-width: min(12rem, 100%);
+}
+
+.set-invalid-fields {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  color: var(--err-fg);
+}
+
+.set-invalid-fields button {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .set-inspector-actions {
@@ -486,6 +540,7 @@
 }
 
 .set-field-title {
+  overflow-wrap: anywhere;
   font-weight: 600;
   font-size: var(--fs-13);
   color: var(--fg-1);
@@ -510,7 +565,7 @@
   font-size: var(--fs-10);
   border: 1px solid var(--idle-border);
   background: var(--idle-soft);
-  color: var(--fg-3);
+  color: var(--fg-1);
 }
 
 .set-pill--env {
@@ -563,12 +618,12 @@
 
 .set-field-input {
   flex: 1 1 200px;
-  min-width: 200px;
+  min-width: min(100%, 200px);
 }
 
 .set-field-textarea {
   flex: 1 1 220px;
-  min-width: 220px;
+  min-width: min(100%, 220px);
 }
 
 .set-field-removed {
@@ -593,6 +648,17 @@
 }
 
 /* Compact Table View for Settings Inspector */
+.set-field-controls > :is(.ap-select, .kp-runtime-target),
+.set-field-controls .kp-runtime-target select {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.set-field-table-wrap:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 .set-field-table-wrap {
   border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
@@ -607,7 +673,7 @@
   font-size: var(--fs-12);
 }
 
-.set-field-table th {
+.set-field-table thead th {
   position: sticky;
   top: 0;
   z-index: 2;
@@ -621,13 +687,20 @@
   white-space: nowrap;
 }
 
-.set-field-table td {
+.set-field-table th[scope="row"] {
+  text-align: left;
+  min-width: 9rem;
+  font-weight: normal;
+}
+
+.set-field-table td,
+.set-field-table th[scope="row"] {
   padding: var(--sp-2) var(--sp-3);
   border-bottom: 1px solid var(--line-1);
   vertical-align: middle;
 }
 
-.set-field-table tr.is-modified td {
+.set-field-table tr.is-modified > * {
   background: var(--brass-soft);
 }
 
@@ -722,10 +795,16 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .set-nav {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .set-nav-desktop {
     display: none;
   }
-  .set-nav-mobile {
+  .set-nav .set-nav-mobile {
     display: block;
+    width: 100%;
+    min-width: 0;
   }
   .set-shell[data-resizable="true"] > .set-split-handle {
     display: none;

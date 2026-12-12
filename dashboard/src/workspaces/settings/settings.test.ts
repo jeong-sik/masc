@@ -158,7 +158,7 @@ describe('workspaces/settings', () => {
       { container },
     )
     const selectEl = await vi.waitFor(() => {
-      const el = container.querySelector<HTMLSelectElement>('select[aria-label="server.log_level"]')
+      const el = container.querySelector<HTMLSelectElement>('[data-field-key="server.log_level"] select')
       expect(el).not.toBeNull()
       return el!
     }, { timeout: 3000 })
@@ -173,7 +173,7 @@ describe('workspaces/settings', () => {
     // Verify all 7 TUI categories exist in left category rail
     const navButtons = Array.from(container.querySelectorAll('nav button'))
     for (const cat of CANONICAL_SETTINGS_CATEGORIES) {
-      expect(navButtons.some((b) => b.textContent?.includes(cat.title))).toBe(true)
+      expect(navButtons.some((b) => b.getAttribute('title') === cat.title && b.textContent?.trim())).toBe(true)
     }
 
     // Verify Appearance Panel Dark/Light + Static High-Contrast toggles update user preferences
@@ -200,6 +200,7 @@ describe('workspaces/settings', () => {
       b.textContent?.includes('Preview Diff (1)'),
     ) as HTMLButtonElement
     expect(previewBtn.disabled).toBe(false)
+    previewBtn.focus()
     previewBtn.click()
     await flushUi(40)
 
@@ -211,11 +212,14 @@ describe('workspaces/settings', () => {
     expect(container.querySelector('[data-testid="settings-unified-diff"]')!.textContent).toContain('+log_level = "debug"')
     expect(container.querySelector('[data-testid="settings-reload-scope-notice"]')!.className).toContain('set-reload-notice--warn')
 
+    expect(document.activeElement).toBe(container.querySelector('[data-testid="settings-dry-run-panel"] h2'))
+
     // Apply Patch (dry_run: false) -> renders snapshot_id receipt
     const applyBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.trim() === 'Apply Patch',
     ) as HTMLButtonElement
     const generationBeforeApply = runtimeTomlSourceGeneration.peek()
+    applyBtn.focus()
     applyBtn.click()
     await flushUi(40)
 
@@ -224,6 +228,8 @@ describe('workspaces/settings', () => {
     // The commit makes other reads of runtime.toml old, such as the host key revision.
     expect(runtimeTomlSourceGeneration.peek()).toBe(generationBeforeApply + 1)
     expect(container.querySelector('[data-testid="settings-apply-receipt"]')!.textContent).toContain('snap-20261124-001')
+
+    expect(document.activeElement).toBe(container.querySelector('[data-testid="settings-apply-receipt"]'))
 
     // Export World Config
     const exportBtn = Array.from(container.querySelectorAll('button')).find((b) =>
@@ -278,12 +284,12 @@ describe('workspaces/settings', () => {
 
     render(html`<${SettingsWorkspace} subroute="runtime" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const input = await vi.waitFor(() => {
-      const field = container.querySelector<HTMLInputElement>('[aria-label="server.port"]')
+      const field = container.querySelector<HTMLInputElement>('[data-field-key="server.port"] input')
       expect(field).not.toBeNull()
       return field!
     })
     expect(input.value).toBe('8935')
-    expect(container.querySelector('[aria-label="server.broken"]')).toBeNull()
+    expect(container.querySelector('[data-field-key="server.broken"] input')).toBeNull()
     const preview = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Preview Diff'))!
     input.value = ''
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -332,7 +338,7 @@ describe('workspaces/settings', () => {
       { container },
     )
     const selectEl = await vi.waitFor(() => {
-      const el = container.querySelector<HTMLSelectElement>('select[aria-label="server.log_level"]')
+      const el = container.querySelector<HTMLSelectElement>('[data-field-key="server.log_level"] select')
       expect(el).not.toBeNull()
       return el!
     }, { timeout: 3000 })
@@ -370,7 +376,7 @@ describe('workspaces/settings', () => {
     render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       const activeCategory = container.querySelector('nav button[aria-current="page"]')
-      expect(activeCategory?.textContent).toContain('Board, Memory & Candle')
+      expect(activeCategory?.getAttribute('title')).toBe('Board, Memory & Candle')
     })
 
     navigate('/settings?key=providers.openai')
@@ -423,7 +429,7 @@ describe('workspaces/settings', () => {
     })
     render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(container.querySelector('select[aria-label="server.log_level"]')).not.toBeNull()
+      expect(container.querySelector('[data-field-key="server.log_level"] select')).not.toBeNull()
     })
     const exportBtns = [...container.querySelectorAll('button')].filter((b) =>
       b.textContent?.includes('Export World Config'),

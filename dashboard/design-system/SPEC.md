@@ -193,7 +193,7 @@ Home과 End는 처음과 끝으로 이동한다. Enter 또는 Space를 누를 �
 | `segmented-control` | `<SegmentedControl>` (`components/primitives/segmented-control.ts`, `.ap-seg`) | `Form.draw` 2–3개 짧은 enum 인라인 세그먼트 | `role="radiogroup"` + roving tabindex, 44px 모바일 터치 타깃 |
 | `inline-validation` | `.ap-field-error`, `.ap-field-hint`, `[aria-invalid="true"]` + `--focus-ring-err` | `Form.validate_field` 실시간 행 오류 + 헤더 오류 카운트(`✕ N`) | 제출 전 실시간 인라인 피드백, 스크린리더 `role="alert"` |
 | `empty-state` / `error-state` | `<EmptyState>`, `<LoadingState>`, `<ErrorState>`, `<ErrorRecoverable>`, `<ErrorFatal>` (`common/feedback-state.ts`) | `Ops_common.draw_observed_empty`, `Table` `?empty_label` | OKLCH 시맨틱 토큰 + 복구 액션 슬롯 |
-| `slash-command-menu` | `<SlashCommandMenu>` (`components/primitives/slash-command-menu.ts`, `.ap-slash-menu`) | `Composer.draw_popup` (`/`·`@` 팝업) | `createCommandSearcher` 하이라이트, 카테고리 그룹, `ArrowUp/Down/Enter/Tab/Esc` |
+| `slash-command-menu` | `<SlashCommandMenu>` (`components/primitives/slash-command-menu.ts`, `.ap-slash-menu`) | `Composer.draw_popup` (`/`·`@` 팝업) | 설정 검색창은 `aria-activedescendant`로 현재 명령을 알린다. ↑·↓ 이동, Enter 실행, Esc 닫기, Tab·Shift+Tab은 실행 없이 이동 |
 | `reduced-motion` | `@media (prefers-reduced-motion: reduce)` + `:root[data-reduce-motion="on"]` | `tui.reduce_motion` | 모든 전환·애니메이션 즉시 비활성화 |
 
 ---

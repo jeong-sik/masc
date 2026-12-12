@@ -10,7 +10,7 @@
  *   (HostProvidersPanel) under Providers & Models. The host's shared folder
  *   inventory has its own route, independent of the runtime schema.
  * - Supports Cards & compact Table views (`SegmentedControl`), responsive mobile
- *   `OverflowTabs` category strip, `/` `SlashCommandMenu` quick-jump commands, and
+ *   category picker, `/` `SlashCommandMenu` quick-jump commands, and
  *   inline validation (`aria-invalid` + `aria-describedby`).
  * - Safe CAS Dry-Run Diff Flow:
  *   Local staging -> Preview Diff (POST /api/v1/config/patch dry_run:true + expected_sha256)
@@ -24,9 +24,11 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type MouseEvent,
   type SyntheticEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
@@ -40,18 +42,19 @@ import {
   sessionEpoch,
 } from '../../core'
 import { currentUiLang, tCommon } from '../../lib/copy'
-import { isImeComposing } from '../../lib/keyboard'
+import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ROUTE, sharedStoragePath } from '../../routes/paths'
 import { currentRoute } from '../../routes/router'
 import { EmptyState, ErrorState, LoadingState } from '../../components/common/feedback-state'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { extractCommandTrigger } from '../../components/primitives/command-search'
-import { OverflowTabs, type OverflowTabItem } from '../../components/primitives/overflow-tabs'
+import { SettingsCategoryNav, type CategoryChoice } from './settings-category-nav'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import {
   filterSlashCommands,
+  slashOptionId,
   SlashCommandMenu,
   type SlashCommandItem,
 } from '../../components/primitives/slash-command-menu'
@@ -59,6 +62,7 @@ import { SplitHandle, useSplitSize } from '../../components/primitives/split-han
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import {
   fetchConfigSchemaApi,
+  isConfigDraftRejection,
   postConfigPatchApi,
   type ConfigFieldSpec as ConfigField,
   type ConfigPatchChange,
@@ -70,6 +74,7 @@ import type { WorkspaceViewProps } from '../types'
 import { AppearancePanel } from './appearance-panel'
 import { HostProvidersPanel } from './host-providers-panel'
 import { SharedStoragePanel } from './shared-storage-panel'
+import { useConfigActionFocus } from './use-config-action-focus'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
 import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
 import {
@@ -93,7 +98,7 @@ export type { ConfigSchemaData } from '../../api/config-schema'
 type FieldDraft = ConfigPatchChange | { readonly op: 'invalid_number'; readonly value: string }
 type SettingsViewMode = 'cards' | 'table'
 
-const storageTab = { id: 'storage', label: 'Storage · 공유 폴더' } as const
+const storageTab = { id: 'storage', label: 'Storage · 공유 폴더', href: `#${sharedStoragePath()}` } as const
 
 interface ConfigPreview {
   readonly target: string
@@ -123,8 +128,12 @@ function formatFieldDisplayValue(field: ConfigField): string {
   return String(field.current_value)
 }
 
-function fieldErrorId(fullKey: string): string {
-  return `set-err-${fullKey.replace(/[^a-zA-Z0-9_-]/g, '-')}`
+function imageCapability(field: ConfigField): 'Image Gen' | 'Vision' | null {
+  if (field.writable || field.kind.type !== 'boolean' || field.current_value !== true) return null
+  const key = field.full_key.toLowerCase()
+  if (key.endsWith('supports_image_input') || key.endsWith('vision_input')) return 'Vision'
+  if (key.endsWith('supports_image_output') || key.endsWith('image_output')) return 'Image Gen'
+  return null
 }
 
 function renderUnifiedDiff(diffText: string) {
@@ -205,8 +214,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const [preview, setPreview] = useState<ConfigPreview | null>(null)
   const [applyResult, setApplyResult] = useState<ConfigPatchResult | null>(null)
   const [casConflict, setCasConflict] = useState<string | null>(null)
-  const [errorBanner, setErrorBanner] = useState<string | null>(null)
+  const [failure, setFailure] = useState<{ message: string; changes?: readonly ConfigPatchChange[] } | null>(null)
   const [busy, setBusy] = useState<'preview' | 'apply' | 'export' | null>(null)
+  const previewButton = useRef<HTMLButtonElement>(null)
+  const { rememberSubmitter, resultRef, errorRef } = useConfigActionFocus(busy !== null)
   const mountedRef = useRef(true)
   const activeTargetRef = useRef(target)
   activeTargetRef.current = target
@@ -232,7 +243,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     setPreview(null)
     setApplyResult(null)
     setCasConflict(null)
-    setErrorBanner(null)
+    setFailure(null)
     setBusy(null)
   }, [target, epoch, adminLocked])
 
@@ -250,6 +261,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const drafts = useMemo(() => Object.values(staged), [staged])
   const hasInvalidNumber = drafts.some((draft) => draft.op === 'invalid_number')
   const stagedList = useMemo(() => drafts.filter((draft) => draft.op !== 'invalid_number'), [drafts])
+  const errorBanner = !failure?.changes || failure.changes === stagedList ? failure?.message : null
   const stagedCount = stagedList.length
   const dryRunResult = preview && !hasInvalidNumber && preview.changes === stagedList
     && preview.target === schemaData?.target && preview.sha256 === schemaData.file_sha256
@@ -279,16 +291,38 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     return activeCategory?.fields ?? []
   }, [categories, activeCategory, effectiveSearchQuery])
 
+  const fieldsRef = useRef<HTMLDivElement>(null)
+  const fieldPrefix = useId()
+  const fieldId = (key: string) => `${fieldPrefix}-${encodeURIComponent(key)}`
+  const pendingField = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (!pendingField.current) return
+    document.getElementById(pendingField.current)?.focus()
+    pendingField.current = null
+  }, [staged, visibleFields])
+
+  const invalidFields = hasInvalidNumber
+    ? categories.flatMap((cat) => cat.fields.filter((field) => staged[field.full_key]?.op === 'invalid_number'))
+    : []
+
+  const focusInvalid = (key: string) => {
+    const current = document.getElementById(fieldId(key))
+    if (current) current.focus()
+    else {
+      pendingField.current = fieldId(key)
+      setSearchQuery(key)
+    }
+  }
+
   const stageFieldChange = (field: ConfigField, nextValue: unknown, remove = false) => {
     const draft: FieldDraft = patchOpForField(field, nextValue, remove)
       ?? { op: 'invalid_number', value: String(nextValue ?? '') }
     setStaged((prev) => ({ ...prev, [field.full_key]: draft }))
     setPreview(null)
-    setCasConflict(null)
-    setErrorBanner(null)
   }
 
   const unstageField = (fullKey: string) => {
+    pendingField.current = fieldId(fullKey)
     setStaged((prev) => {
       const next = { ...prev }
       delete next[fullKey]
@@ -304,7 +338,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     const requestTarget = schemaData.target
     setBusy('preview')
     setPreview(null)
-    setErrorBanner(null)
+    setFailure(null)
     setCasConflict(null)
     setApplyResult(null)
 
@@ -321,7 +355,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       if (res.error.kind === 'conflict_cas') {
         setCasConflict(res.error.message || '설정 파일이 외부에서 변경되었습니다 (409 conflict_cas).')
       } else {
-        setErrorBanner(`Dry-Run 미리보기 실패: ${res.error.message}`)
+        setFailure({
+          message: `Dry-Run 미리보기 실패: ${res.error.message}`,
+          changes: isConfigDraftRejection(res.error) ? stagedList : undefined,
+        })
       }
       return
     }
@@ -339,7 +376,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     const startEpoch = currentSessionEpoch()
     const requestTarget = preview.target
     setBusy('apply')
-    setErrorBanner(null)
+    setFailure(null)
     setCasConflict(null)
 
     const res = await postConfigPatchApi({
@@ -355,7 +392,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       if (res.error.kind === 'conflict_cas') {
         setCasConflict(res.error.message || 'CAS 충돌 (409): 설정 파일 SHA-256이 변경되었습니다.')
       } else {
-        setErrorBanner(`패치 적용 실패: ${res.error.message}`)
+        setFailure({ message: `패치 적용 실패: ${res.error.message}` })
       }
       return
     }
@@ -372,7 +409,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const handleReloadAfterConflict = () => {
     setCasConflict(null)
     setPreview(null)
-    setErrorBanner(null)
+    setFailure(null)
     void loadSchema('manual')
   }
 
@@ -380,12 +417,12 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     if (!canAccessAdmin(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     setBusy('export')
-    setErrorBanner(null)
+    setFailure(null)
     const res = await apiGet<WorldConfigExportResponse>('/api/v1/world/configuration/export')
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setBusy(null)
     if (!res.ok) {
-      setErrorBanner(`월드 설정 내보내기 실패: ${res.error.message}`)
+      setFailure({ message: `월드 설정 내보내기 실패: ${res.error.message}` })
       return
     }
     const payload = res.value
@@ -509,25 +546,47 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     [slashOpen, slashItems, slashTrigger?.query],
   )
 
-  const mobileCategoryTabs = useMemo<readonly OverflowTabItem<string>[]>(() => {
-    const tabs = categories.map((cat) => {
-      const catStaged = cat.fields.filter((f) => f.full_key in staged).length
-      return {
-        id: cat.id,
-        label: settingsCategoryLabel(cat.id, cat.title, uiLang),
-        dirty: catStaged > 0,
-        badge: !schemaData ? undefined : catStaged > 0 ? `*${catStaged}/${cat.field_count}` : cat.field_count,
-      }
-    })
-    return canInspectStorage ? [storageTab, ...tabs] : tabs
+  const activeSlashIndex = Math.min(slashIndex, slashMatches.length - 1)
+  const categoryChoices = useMemo<readonly CategoryChoice[]>(() => {
+    const choices = categories.map((cat) => ({
+      id: cat.id,
+      title: cat.title,
+      label: settingsCategoryLabel(cat.id, cat.title, uiLang),
+      edited: cat.fields.filter((field) => field.full_key in staged).length,
+      count: schemaData ? cat.field_count : undefined,
+    }))
+    return canInspectStorage ? [storageTab, ...choices] : choices
   }, [categories, schemaData, staged, uiLang, canInspectStorage])
+
+  const fieldIdentity = (field: ConfigField) => {
+    const id = fieldId(field.full_key)
+    const hasControl = !imageCapability(field) && staged[field.full_key]?.op !== 'remove'
+    const title = field.label || field.key
+    return html`
+      <div className="set-field-identity">
+        ${hasControl
+          ? html`<label id=${`${id}-label`} className="set-field-title" htmlFor=${id}>${title}</label>`
+          : html`<div id=${`${id}-label`} className="set-field-title">${title}</div>`}
+        ${title !== field.full_key && html`
+          <div id=${`${id}-key`} className="mono set-field-key">${field.full_key}</div>
+        `}
+      </div>
+    `
+  }
 
   const renderFieldInput = (field: ConfigField, compact = false) => {
     const stagedOp = staged[field.full_key]
     const isModified = stagedOp !== undefined
     const isRemoved = stagedOp?.op === 'remove'
     const invalidNumber = stagedOp?.op === 'invalid_number'
-    const errId = invalidNumber ? fieldErrorId(field.full_key) : undefined
+    const id = fieldId(field.full_key)
+    const errId = invalidNumber ? `${id}-error` : undefined
+    const control = {
+      id,
+      'aria-labelledby': (field.label || field.key) === field.full_key ? `${id}-label` : `${id}-label ${id}-key`,
+      'aria-invalid': invalidNumber || undefined,
+      'aria-describedby': [errId, !compact && field.description && `${id}-help`].filter(Boolean).join(' ') || undefined,
+    }
     const currentDisplay = isModified
       ? (isRemoved
           ? `(${tCommon('removed')})`
@@ -537,13 +596,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       : formatFieldDisplayValue(field)
 
     const kind = field.kind
-    const isBool = kind.type === 'boolean'
+    const capability = imageCapability(field)
     const isInt = kind.type === 'integer'
     const disabled = !field.writable || busy === 'apply'
     const renderTextarea = () => html`
       <textarea
         rows=${compact ? 2 : 3}
-        aria-label=${field.full_key}
+        ...${control}
         disabled=${disabled}
         value=${currentDisplay}
         onInput=${(e: SyntheticEvent) => stageFieldChange(field, (e.target as HTMLTextAreaElement).value)}
@@ -553,12 +612,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     const renderInput = (numberStep: 1 | 'any' | null) => html`
       <input
         type=${field.secret ? 'password' : numberStep !== null ? 'number' : 'text'}
-        aria-label=${field.full_key}
-        aria-invalid=${invalidNumber ? 'true' : undefined}
-        aria-describedby=${errId}
+        ...${control}
         disabled=${disabled}
         step=${numberStep ?? undefined}
-        placeholder=${field.secret ? '•••••••• (새 시크릿 입력 시 덮어씀)' : String(field.default_value ?? tCommon('empty'))}
+        placeholder=${field.secret ? (field.writable ? '•••••••• (새 시크릿 입력 시 덮어씀)' : '읽기 전용') : String(field.default_value ?? tCommon('empty'))}
         value=${field.secret && !isModified ? '' : currentDisplay}
         onInput=${(e: SyntheticEvent) => stageFieldChange(field, (e.target as HTMLInputElement).value)}
         className="mono tnum ap-input set-field-input"
@@ -573,7 +630,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             <label className="ap-touch-label set-field-bool">
               <input
                 type="checkbox"
-                aria-label=${field.full_key}
+                ...${control}
                 disabled=${disabled}
                 checked=${isModified ? Boolean(stagedOp.value) : Boolean(field.current_value)}
                 onChange=${(e: SyntheticEvent) => stageFieldChange(field, (e.target as HTMLInputElement).checked)}
@@ -585,7 +642,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           return html`
             <select
               className="ap-select"
-              aria-label=${field.full_key}
+              ...${control}
               disabled=${disabled}
               value=${currentDisplay}
               onChange=${(e: SyntheticEvent) => stageFieldChange(field, (e.target as HTMLSelectElement).value)}
@@ -598,6 +655,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             <${RuntimeTargetSelect}
               className="ap-select"
               label=${field.full_key}
+              control=${control}
               values=${kind.values}
               value=${currentDisplay}
               emptyLabel=${NO_RUNTIME_ASSIGNMENT_LABEL}
@@ -628,18 +686,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       <div className="set-field-controls">
         ${isRemoved
           ? html`<span className="mono set-field-removed">기본값 복원 예정 (remove)</span>`
-          : !field.writable && isBool && field.current_value === true && (
-            field.full_key.toLowerCase().endsWith('supports_image_input')
-            || field.full_key.toLowerCase().endsWith('vision_input')
-            || field.full_key.toLowerCase().endsWith('supports_image_output')
-            || field.full_key.toLowerCase().endsWith('image_output')
-          )
+          : capability
             ? html`
                 <span
-                  className=${`mono rt-cap-chip${(field.full_key.toLowerCase().endsWith('supports_image_output') || field.full_key.toLowerCase().endsWith('image_output')) ? ' rt-cap-chip--gen' : ''}`}
+                  className=${`mono rt-cap-chip${capability === 'Image Gen' ? ' rt-cap-chip--gen' : ''}`}
                   data-testid=${`settings-cap-${field.full_key}`}
                 >
-                  ${(field.full_key.toLowerCase().endsWith('supports_image_output') || field.full_key.toLowerCase().endsWith('image_output')) ? 'Image Gen' : 'Vision'}
+                  ${capability}
                 </span>
               `
           : renderEditor()}
@@ -654,6 +707,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             type="button"
             className="btn-ghost btn-sm set-field-btn"
             disabled=${busy === 'apply'}
+            aria-label=${`${tCommon('resetDefault')} · ${field.label || field.key} (${field.full_key})`}
             onClick=${() => stageFieldChange(field, null, true)}
           >
             ${tCommon('resetDefault')}
@@ -664,6 +718,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             type="button"
             className="btn-ghost btn-sm set-field-btn set-field-btn--revert"
             disabled=${busy === 'apply'}
+            aria-label=${`${tCommon('revertChange')} · ${field.label || field.key} (${field.full_key})`}
             onClick=${() => unstageField(field.full_key)}
           >
             ${tCommon('revertChange')}
@@ -683,10 +738,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         className=${`set-field-card${isModified ? ' is-modified' : ''}`}
       >
         <div className="set-field-head">
-          <div className="set-field-identity">
-            <div className="set-field-title">${field.label || field.key}</div>
-            <div className="mono set-field-key">${field.full_key}</div>
-          </div>
+          ${fieldIdentity(field)}
 
           <div className="set-field-badges">
             <span className=${`mono ${provenanceClass(field.provenance)}`}>${field.provenance}</span>
@@ -701,7 +753,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         </div>
 
         ${field.description && html`
-          <div className="set-field-desc">
+          <div className="set-field-desc" id=${`${fieldId(field.full_key)}-help`}>
             <${MarkdownContent} text=${field.description} />
           </div>
         `}
@@ -712,7 +764,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   }
 
   const renderFieldTable = () => html`
-    <div className="set-field-table-wrap ap-scroll-shadow" data-testid="settings-field-table">
+    <div className="set-field-table-wrap ap-scroll-shadow" ref=${fieldsRef} data-testid="settings-field-table"
+      role="region" aria-label="설정 표" tabIndex=${0}>
       <table className="set-field-table">
         <thead>
           <tr>
@@ -730,10 +783,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
                 data-field-key=${field.full_key}
                 className=${isModified ? 'is-modified' : undefined}
               >
-                <td>
-                  <div className="set-field-title">${field.label || field.key}</div>
-                  <div className="mono set-field-key">${field.full_key}</div>
-                </td>
+                <th scope="row">${fieldIdentity(field)}</th>
                 <td>
                   <div className="set-field-badges">
                     <span className=${`mono ${provenanceClass(field.provenance)}`}>${field.provenance}</span>
@@ -754,7 +804,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   `
 
   const onSearchKeyDown = (event: ReactKeyboardEvent) => {
-    if (!slashOpen || isImeComposing(event)) return
+    if (!isUnmodifiedKeyDown(event)) return
+    if (!slashOpen) {
+      if (isSlashMode && event.key === 'ArrowDown') {
+        event.preventDefault()
+        setSlashDismissed(false)
+      }
+      return
+    }
     if (event.key === 'Escape') {
       event.preventDefault()
       setSlashDismissed(true)
@@ -771,8 +828,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       setSlashIndex((idx) => (idx - 1 + slashMatches.length) % slashMatches.length)
       return
     }
-    if (event.key === 'Enter' || event.key === 'Tab') {
-      const active = slashMatches[Math.max(0, Math.min(slashMatches.length - 1, slashIndex))]
+    if (event.key === 'Enter') {
+      const active = slashMatches[activeSlashIndex]
       if (active && !active.item.disabled) {
         event.preventDefault()
         active.item.onSelect()
@@ -807,8 +864,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       ` : html`
       <header className="ov-head set-full">
         <div>
-          <span className="ov-eyebrow">SYSTEM · SCHEMA-DRIVEN SETTINGS</span>
-          <h1>설정 트리 & CAS Dry-Run Diff 인스펙터</h1>
+          <h1>${props.entityId ? `Keeper 설정 · ${props.entityId}` : '워크스페이스 설정'}</h1>
           <p className="ov-sub">
             대상: <span className="mono">${target}</span> · SHA-256: <span className="mono">${schemaData?.file_sha256 ? schemaData.file_sha256.slice(0, 12) : tCommon('empty')}</span>
           </p>
@@ -822,7 +878,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               aria-label="설정 키 검색"
               aria-autocomplete="list"
               aria-haspopup="listbox"
-              aria-controls=${slashMenuId}
+              aria-controls=${slashOpen ? slashMenuId : undefined}
+              aria-activedescendant=${activeSlashIndex >= 0 ? slashOptionId(slashMenuId, activeSlashIndex) : undefined}
               aria-expanded=${slashOpen ? 'true' : 'false'}
               placeholder="설정 키 검색 또는 /명령…"
               value=${searchQuery}
@@ -831,6 +888,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
                 setSlashIndex(0)
                 setSlashDismissed(false)
               }}
+              onBlur=${() => setSlashDismissed(true)}
               onKeyDown=${onSearchKeyDown}
             />
             <${SlashCommandMenu}
@@ -838,7 +896,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               items=${slashItems}
               query=${slashTrigger?.query ?? ''}
               open=${slashOpen}
-              activeIndex=${slashIndex}
+              activeIndex=${activeSlashIndex}
               onActiveIndexChange=${setSlashIndex}
               ariaLabel="설정 빠른 명령"
               testId="settings-slash-menu"
@@ -858,18 +916,35 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             type="button"
             className="btn-primary"
             disabled=${stagedCount === 0 || hasInvalidNumber || busy !== null || !schemaData}
-            onClick=${() => void handlePreviewDiff()}
+            ref=${previewButton}
+            onClick=${(event: MouseEvent<HTMLButtonElement>) => {
+              rememberSubmitter(event)
+              void handlePreviewDiff()
+            }}
           >
             ${busy === 'preview' ? 'Diff 생성 중…' : `Preview Diff (${stagedCount})`}
           </button>
         </div>
       </header>
 
-      ${errorBanner && html`<${ErrorState} message=${errorBanner} class="set-full" />`}
+      ${!storageSelected && invalidFields.length > 0 && html`
+        <div className="set-full set-invalid-fields">
+          <span>숫자 입력을 확인하세요.</span>
+          ${invalidFields.map((field) => html`
+            <button className="btn-ghost" key=${field.full_key} type="button" onClick=${() => focusInvalid(field.full_key)}>
+              ${field.label || field.key} (${field.full_key}) 수정
+            </button>
+          `)}
+        </div>
+      `}
+
+      ${errorBanner && html`
+        <div className="set-full" ref=${errorRef} tabIndex=${-1}><${ErrorState} message=${errorBanner} /></div>
+      `}
 
       <!-- 409 CAS Conflict Alert -->
       ${casConflict && html`
-        <section className="ap-error set-full set-conflict" data-testid="settings-cas-conflict" role="alert">
+        <section className="ap-error set-full set-conflict" data-testid="settings-cas-conflict" role="alert" ref=${errorRef} tabIndex=${-1}>
           <div>
             <strong>⚠ 409 CAS 충돌 (conflict_cas):</strong> ${casConflict}
           </div>
@@ -884,6 +959,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         <section
           className="wka-card set-full set-receipt"
           data-testid="settings-apply-receipt"
+          ref=${resultRef} tabIndex=${-1}
           role="status"
         >
           <div className="set-receipt-title">
@@ -905,14 +981,20 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           data-testid="settings-dry-run-panel"
         >
           <div className="wka-h set-inspector-head">
-            <h3>Dry-Run Unified Diff 미리보기 (${stagedCount}건 변경)</h3>
+            <h2 ref=${resultRef} tabIndex=${-1}>변경 미리보기 (${stagedCount}건)</h2>
             <div className="set-dry-run-actions">
-              <button type="button" className="btn-ghost" onClick=${() => setPreview(null)}>${tCommon('close')}</button>
+              <button type="button" className="btn-ghost" onClick=${() => {
+                setPreview(null)
+                previewButton.current?.focus()
+              }}>${tCommon('close')}</button>
               <button
                 type="button"
                 className="btn-primary"
                 disabled=${busy !== null || !dryRunResult.changed}
-                onClick=${() => void handleApplyPatch()}
+                onClick=${(event: MouseEvent<HTMLButtonElement>) => {
+                  rememberSubmitter(event)
+                  void handleApplyPatch()
+                }}
               >
                 ${busy === 'apply' ? '적용 중…' : 'Apply Patch'}
               </button>
@@ -945,58 +1027,17 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
       `}
 
-      <!-- Mobile Horizontal Overflow Category Strip -->
-      <div className="set-nav-mobile" data-testid="settings-mobile-nav">
-        <${OverflowTabs}
-          ariaLabel="설정 카테고리 (모바일)"
-          tabs=${mobileCategoryTabs}
-          activeId=${storageSelected ? storageTab.id : activeCategory?.id ?? 'general'}
-          onSelect=${selectCategory}
-        />
-      </div>
-
-      <!-- 2-Pane Category Tree + Property Inspector -->
-      <nav className="set-card-b set-nav" aria-label="설정 카테고리">
-        ${canInspectStorage && html`
-          <a
-            className=${`set-nav-btn${storageSelected ? ' is-active' : ''}`}
-            href=${`#${sharedStoragePath()}`}
-            aria-current=${storageSelected ? 'page' : undefined}
-          >${storageTab.label}</a>
-        `}
-        ${categories.map((cat) => {
-          const isSel = !storageSelected && !effectiveSearchQuery && activeCategory?.id === cat.id
-          const catStagedCount = cat.fields.filter((f) => f.full_key in staged).length
-          return html`
-            <button
-              key=${cat.id}
-              type="button"
-              className=${`set-nav-btn${isSel ? ' is-active' : ''}`}
-              title=${settingsCategoryLabel(cat.id, cat.title)}
-              aria-current=${isSel ? 'page' : undefined}
-              onClick=${() => selectCategory(cat.id)}
-            >
-              <span>${cat.title}</span>
-              ${schemaData && html`<span className=${`mono tnum set-nav-count${catStagedCount > 0 ? ' is-staged' : ''}`}>
-                ${catStagedCount > 0 ? `*${catStagedCount} / ` : ''}${cat.field_count}
-              </span>`}
-            </button>
-          `
-        })}
-
-        ${stagedCount > 0 && html`
-          <button
-            type="button"
-            className="btn-ghost set-unstage-all"
-            onClick=${() => {
-              setStaged({})
-              setPreview(null)
-            }}
-          >
-            스테이징 모두 취소 (${stagedCount})
-          </button>
-        `}
-      </nav>
+      <${SettingsCategoryNav}
+        items=${categoryChoices}
+        current=${storageSelected ? storageTab.id : effectiveSearchQuery ? '' : activeCategory?.id ?? ''}
+        onSelect=${selectCategory}
+        drafts=${drafts.length}
+        applying=${busy === 'apply'}
+        onDiscard=${() => {
+          setStaged({})
+          setPreview(null)
+        }}
+      />
 
       <${SplitHandle}
         id="settings-nav"
@@ -1017,23 +1058,12 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         ? html`<${SharedStoragePanel} keeper=${routeQuery.keeper} />`
         : html`
       <section className="set-card-b set-inspector" aria-label="속성 인스펙터">
-        ${(activeCategory?.id === 'general' && !effectiveSearchQuery) && html`<${AppearancePanel} />`}
-        ${(target === 'runtime' && activeCategory?.id === 'providers' && !effectiveSearchQuery) && html`
-          <${HostProvidersPanel} onNavigate=${props.onNavigate} onSaved=${() => void loadSchema('manual')} />
-        `}
-        ${(target === 'runtime' && activeCategory?.id === 'voice' && !effectiveSearchQuery) && html`
-          <nav className="flex flex-wrap gap-2" aria-label="연동 설정">
-            <a className="btn-ghost" href=${`#${ROUTE.runtimeTools}?section=connectors`}>커넥터 및 바인딩</a>
-            <a className="btn-ghost" href=${`#${ROUTE.runtimeConfig}?section=params`}>실시간 파라미터</a>
-          </nav>
-        `}
-
         <div className="wka-h set-inspector-head">
-          <h3>
+          <h2>
             ${effectiveSearchQuery
               ? `검색 결과: "${effectiveSearchQuery}" (${visibleFields.length})`
-              : `${activeCategory?.title ?? 'Settings'} (${visibleFields.length})`}
-          </h3>
+              : `${activeCategory ? settingsCategoryLabel(activeCategory.id, activeCategory.title) : '설정'} (${visibleFields.length})`}
+          </h2>
           <div className="set-inspector-actions">
             <${SegmentedControl}
               ariaLabel="설정 보기 방식"
@@ -1048,6 +1078,20 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             <${RefreshButton} label="스키마 새로고침" onRefresh=${() => loadSchema('manual')} />
           </div>
         </div>
+
+        ${!effectiveSearchQuery && visibleFields.length > 0 && (activeCategory?.id === 'general' || activeCategory?.id === 'providers') && html`
+          <button type="button" className="sr-only" onClick=${() => fieldsRef.current?.focus()}>설정 항목으로 이동</button>
+        `}
+        ${(activeCategory?.id === 'general' && !effectiveSearchQuery) && html`<${AppearancePanel} />`}
+        ${(target === 'runtime' && activeCategory?.id === 'providers' && !effectiveSearchQuery) && html`
+          <${HostProvidersPanel} onNavigate=${props.onNavigate} onSaved=${() => void loadSchema('manual')} />
+        `}
+        ${(target === 'runtime' && activeCategory?.id === 'voice' && !effectiveSearchQuery) && html`
+          <nav className="flex flex-wrap gap-2" aria-label="연동 설정">
+            <a className="btn-ghost" href=${`#${ROUTE.runtimeTools}?section=connectors`}>커넥터 및 바인딩</a>
+            <a className="btn-ghost" href=${`#${ROUTE.runtimeConfig}?section=params`}>실시간 파라미터</a>
+          </nav>
+        `}
 
         ${schemaObs.kind === 'loading' && html`<${LoadingState}>설정 스키마 불러오는 중…<//>`}
         ${schemaObs.kind === 'failed' && html`
@@ -1065,7 +1109,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         ${visibleFields.length > 0 && (
           viewMode === 'table'
             ? renderFieldTable()
-            : html`<div className="set-field-list">${visibleFields.map(renderFieldRow)}</div>`
+            : html`<div className="set-field-list" ref=${fieldsRef} role="group" aria-label="설정 항목" tabIndex=${-1}>${visibleFields.map(renderFieldRow)}</div>`
         )}
       </section>
       `}

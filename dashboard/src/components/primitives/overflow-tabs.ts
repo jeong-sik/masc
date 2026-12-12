@@ -19,7 +19,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { tCommon } from '../../lib/copy'
-import { isImeComposing } from '../../lib/keyboard'
+import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 
 export interface OverflowTabItem<T extends string = string> {
   readonly id: T
@@ -105,7 +105,7 @@ export function OverflowTabs<T extends string = string>(props: OverflowTabsProps
   }
 
   const onTabKeyDown = (event: ReactKeyboardEvent, index: number) => {
-    if (event.defaultPrevented || isImeComposing(event)) return
+    if (!isUnmodifiedKeyDown(event)) return
     if (event.key === 'ArrowRight') {
       event.preventDefault()
       moveFocus(index, 1)

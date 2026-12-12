@@ -15,7 +15,7 @@ import {
   useRef,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
-import { isImeComposing } from '../../lib/keyboard'
+import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 
 export interface SegmentedOption<T extends string> {
   readonly value: T
@@ -65,7 +65,7 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
   }
 
   const onKeyDown = (event: ReactKeyboardEvent, index: number) => {
-    if (event.defaultPrevented || isImeComposing(event)) return
+    if (!isUnmodifiedKeyDown(event)) return
     if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
       event.preventDefault()
       const next = findNextEnabledIndex(options, index, 1)

@@ -451,9 +451,13 @@ let judge_keeper_visibility ~caller ~scope ~keeper =
        Error
          (Policy_rejected
             (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)))
-let judge_operator_only_visibility ~caller ~scope =
+let judge_operator_only_visibility ~access ~caller ~scope =
   match caller with
-  | Keeper_access.Operator_keeper_turn -> Ok ()
+  (* An operator-owned Keeper retains its own Lane identity. Apply the
+     Inspect/Slice boundary on replay and to downstream installations
+     that inherit operator visibility. *)
+  | Keeper_access.Operator_keeper_turn when can_read access Operator_only -> Ok ()
+  | Keeper_access.Operator_keeper_turn
   | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
   | Keeper_access.Unresolved_turn ->
     Error (Policy_rejected "caller is not authorized for this Keeper")
@@ -495,7 +499,7 @@ let require_visibility_for_caller ~access ~keeper_caller ~scope visibility =
   | Runtime_account_access.Multi_account_zone _ ->
     (match visibility with
      | Shared -> Ok ()
-     | Operator_only -> judge_operator_only_visibility ~caller:keeper_caller ~scope
+     | Operator_only -> judge_operator_only_visibility ~access ~caller:keeper_caller ~scope
      | Keeper_only keeper -> judge_keeper_visibility ~caller:keeper_caller ~scope ~keeper)
 let rec unique_json = function
   | `Assoc fields ->

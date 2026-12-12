@@ -1990,6 +1990,36 @@ let test_shared_storage_admission () =
     | Error _ -> ()
     | Ok _ -> fail "manual Attach is not an operator declaration")
 
+let test_storage_operator_turn () =
+  with_installation ~manifest:storage_manifest ~declaration:("operator_authority=true\n" ^ declaration)
+    (fun clock config _ _ base_path ->
+      await clock (fun () -> cycles config >= 1);
+      let instance = List.hd (Runtime.inventory_live ~config).instances in
+      let target = ["instance_id", `String instance.instance_id] in
+      let store = Lane_addon_store.create ~root:(Filename.concat base_path ".masc/lane-addons") in
+      let bindings = unwrap (Lane_addon_store.bindings store) in
+      let keeper = "studio-helper" in
+      Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[keeper] (fun _ ->
+        let keeper_caller = Keeper_access.caller_of_keeper_turn keeper in
+        check bool "operator-owned turn" true (keeper_caller = Keeper_access.Operator_keeper_turn);
+        let access = Lane_addon_sources.Keeper keeper in
+        let denied operation fields =
+          match Runtime.dispatch ~config ~caller:keeper ~keeper_caller ~access ~operation
+                  (`Assoc (target @ fields)) with
+          | Error (Runtime.Policy_rejected _) -> ()
+          | Error e -> fail ("expected an authority refusal: " ^ Runtime.error_to_string e)
+          | Ok _ -> fail "a Keeper exercised the installation's authority" in
+        denied Runtime.Observe [];
+        denied Runtime.Act ["expected_incarnation", `String instance.incarnation;
+          "request_id", `String "copy"; "action", `Assoc []];
+        denied Runtime.Action_status ["request_id", `String "copy"];
+        let allows access keeper_caller = Result.is_ok
+          (Runtime.authorize_retained_read ~keeper_caller ~bindings ~access (`Assoc target)) in
+        check bool "no subscription read by the Keeper" false (allows access keeper_caller);
+        let operator = Keeper_access.Caller (Masc_test_deps.operator_caller ()) in
+        check bool "operator can still read the same binding" true
+          (allows Lane_addon_sources.Operator_configuration operator)))
+
 let test_shared_storage_host_cycle () =
   let module Storage = Keeper_storage in
   with_installation ~manifest:storage_manifest ~declaration:("operator_authority=true\n" ^ declaration)
@@ -2262,6 +2292,7 @@ let () =
             test_a_package_without_world_asks_is_not_allowed_to_ask ] )
     ; ( "storage"
       , [ test_case "only opted-in operator installations" `Quick test_shared_storage_admission
+        ; test_case "operator Keeper turns cannot borrow installation grants" `Quick test_storage_operator_turn
         ; test_case "storage declaration access follows the manifest" `Quick test_storage_document
         ; test_case "persistent storage cannot become public" `Quick test_private_state_cannot_become_shared
         ; test_case "manifest replacement and mixed Keeper inputs stay private" `Quick test_storage_with_keeper_sources

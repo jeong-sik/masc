@@ -18,3 +18,9 @@ val split :
 (** [Some (prefix, tail)] for a nonempty tail of fresh outside and System
     context. [None] if the tail is absent or other fresh context interrupts
     the prefix. The codec still checks which prefix blocks it can mark. *)
+
+val retained_context_before_results : _ Types.message_with list -> int option
+(** Zero-based index of the latest retained outside context that follows
+    the caller's input, if that turn contains a tool result. Later context
+    supplied between tool calls is already behind the first result.
+    A fresh input does not change the preceding turn's boundary. *)

@@ -30,3 +30,26 @@ let split ~prior_outside messages =
   in
   peel [] (List.rev messages)
 ;;
+
+(* A completed turn can replace its tool results with references. Keep a
+   position before those results, even when another outside observation was
+   appended between two calls. Only the pipeline's retained user carrier
+   immediately after a caller input identifies that position. *)
+let retained_context_before_results (messages : _ message_with list) =
+  let rec has_result = function
+    | [] | { role = User; origin = Conversation; _ } :: _ -> false
+    | { role = Tool; content = ToolResult _ :: _; _ } :: _ -> true
+    | _ :: tail -> has_result tail
+  in
+  let rec scan index candidate = function
+    | [] -> candidate
+    | { role = User; origin = Conversation; _ }
+      :: ({ role = User; origin = Historical_system_context; _ } as context)
+      :: rest
+      when Message_origin_lowering.is_historical_outside_context context ->
+      let candidate = if has_result rest then Some (index + 1) else None in
+      scan (index + 2) candidate rest
+    | _ :: rest -> scan (index + 1) candidate rest
+  in
+  scan 0 None messages
+;;

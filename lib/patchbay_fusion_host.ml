@@ -76,10 +76,14 @@ let addon_action_input ~config ~event_id (pointer : FC.payload_ref) =
         match json with
         | None -> Error (Unresolvable "the native worker result is absent")
         | Some json ->
-            (* The store returned these bytes whole; a decode failure is the
-               record, not the read. *)
+            (* The publisher hashes the canonical result returned by Lane's
+               retained-action decoder. A worker can write object keys in a
+               different order. Verify its input and requester the same way. *)
+            let* receipt = unresolvable (Lane_addon_action.of_json json) in
+            let* () = if receipt.requester = Lane_addon_runtime.patchbay_action_requester then Ok ()
+              else Error (Unresolvable "the worker receipt belongs to another requester") in
             let* state = unresolvable (A.decode_lane_action_receipt ~expected_instance_id:r.instance_id
-              ~expected_request_id:request_id json) in
+              ~expected_request_id:request_id (Lane_addon_action.to_json receipt)) in
             (match state with
              | A.Worker_confirmed {result_json; result_revision_digest} when result_revision_digest = pointer.revision_digest -> Ok result_json
              | Worker_confirmed _ | Worker_queued | Worker_running | Worker_failed_before_effect _ | Worker_outcome_unknown _ ->
@@ -100,7 +104,8 @@ let observation_input ~config ~instance_id ~sequence ~output_id (pointer : FC.pa
   let* id,through,fields = unreadable (Store.binding_sequence binding) in
   let* () = if id = instance_id && sequence <= through then Ok ()
     else Error (Unresolvable "the Lane binding did not commit this observation") in
-  let* () = unresolvable (Lane_addon_runtime.authorize_retained_read ~bindings:snapshot.readable
+  let* inventory = unreadable (Store.read_bindings store) in
+  let* () = unresolvable (Lane_addon_runtime.authorize_retained_read ~bindings:inventory.readable
       ~access:Lane_addon_sources.Operator_configuration binding) in
   let field fields key =
     match List.filter (fun (name,_) -> name = key) fields with

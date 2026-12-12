@@ -144,7 +144,10 @@ let backend ?(before_creation=Fun.id) ?(before_start=Fun.id) worker : Runtime.Fo
       act = (fun ~arguments ->
         worker.calls := arguments :: !(worker.calls);
         Option.iter Eio.Promise.await !(worker.barrier);
-        Ok { Lane_addon_action.status = Package_confirmed; result = obj [ "composed", `Bool true ]; output });
+        (* Store a different key order than the canonical result that the
+           Patchbay receipt hashes when the worker confirms. *)
+        Ok { Lane_addon_action.status = Package_confirmed;
+             result = obj [ "composed", `Bool true; "accepted", `Bool true ]; output });
       stop = (fun () -> Ok (Lane_addon_lifecycle.Released
         { engine = Lane_addon_lifecycle.Docker_engine "fixture-engine"; container_id = Some instance_id }));
       resource = Lane_addon_lifecycle.Container_resource instance_id; host = None } in

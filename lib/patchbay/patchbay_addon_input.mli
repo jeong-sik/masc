@@ -14,6 +14,10 @@ type t = private {
 val observation_identity : instance_id:string -> sequence:int -> output_id:string -> string * string
 (** The event id of the output and the revision shared by the commit. *)
 
+val observation_output : Patchbay_signal.trigger_envelope ->
+  (string * Patchbay_first_class.payload_ref,string) result
+(** The declared output and its sole pointer, checked on admission and replay. *)
+
 val observation : instance_id:string -> sequence:int -> event:Patchbay_signal.trigger_envelope ->
   (t,string) result
 val completion : event:Patchbay_signal.trigger_envelope -> (t,string) result

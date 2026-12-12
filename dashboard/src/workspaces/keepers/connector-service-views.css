@@ -25,6 +25,8 @@
 }
 .connector-occurrences > div {
   display: flex;
+  min-width: 0;
+  overflow-x: auto;
   align-items: stretch;
   gap: 1px;
   background: var(--bg-2);
@@ -32,7 +34,7 @@
   flex: 1;
   height: 2.4rem;
 }
-.connector-occurrences span { flex: 1; display: flex; align-items: end; }
+.connector-occurrences span { flex: 1 0 2px; display: flex; align-items: end; }
 .connector-occurrences i { width: 100%; background: var(--source-color); border-radius: 2px 2px 0 0; }
 .connector-occurrences span:hover { background: var(--source-soft); }
 .connector-layout {

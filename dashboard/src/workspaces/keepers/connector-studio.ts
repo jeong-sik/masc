@@ -117,10 +117,12 @@ function designLayout(frame: Row): DesignLayout | undefined {
     const child = asRecord(raw)
     const part = bounds(child)
     if (!child || !part || child.visible === false || child.opacity === 0 || !Array.isArray(child.fills)) return []
+    const opacity = child.opacity ?? 1
+    if (typeof opacity !== 'number' || !(opacity > 0 && opacity <= 1)) return []
     const fill = child.fills.map(swatch).find(color => color !== null)
     const x = part.x - box.x, y = part.y - box.y
     if (!fill || !Number.isFinite(x) || !Number.isFinite(y)) return []
-    return [{ ...part, x, y, fill }]
+    return [{ ...part, x, y, fill, opacity }]
   })
   return layers.length ? { width: box.width, height: box.height, layers } : undefined
 }

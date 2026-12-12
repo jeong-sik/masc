@@ -51,7 +51,7 @@ export interface DesignBounds {
 export interface DesignLayout {
   readonly width: number
   readonly height: number
-  readonly layers: readonly (DesignBounds & { readonly fill: string })[]
+  readonly layers: readonly (DesignBounds & { readonly fill: string; readonly opacity: number })[]
 }
 
 type ItemPreview =

@@ -57,7 +57,7 @@ describe('Studio and developer tools', () => {
       fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 1 } }] }
     const view = preview('figma_get_node', {
       id: '0:1', type: 'FRAME', name: 'Page', absoluteBoundingBox: { x: 10, y: 35, width: 240, height: 340 },
-      children: [child, { ...child, visible: false }, { ...child, fills: [{ type: 'IMAGE', imageRef: 'ignored' }] }],
+      children: [{ ...child, opacity: 0.1 }, { ...child, opacity: 'invalid' }, { ...child, visible: false }, { ...child, fills: [{ type: 'IMAGE', imageRef: 'ignored' }] }],
     })
     const diagram = view.getByRole('img', { name: /Page.*레이어/ })
     const shapes = diagram.querySelectorAll('rect')
@@ -65,6 +65,7 @@ describe('Studio and developer tools', () => {
     expect(shapes[0]?.getAttribute('x')).toBe('20')
     expect(shapes[0]?.getAttribute('y')).toBe('25')
     expect(shapes[0]?.getAttribute('fill')).toBe('#0000ff')
+    expect(shapes[0]?.getAttribute('opacity')).toBe('0.1')
   })
 
   it('uses a common seconds axis for the clips on every DAW track', () => {

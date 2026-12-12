@@ -117,13 +117,28 @@ describe('Shared folder inventory', () => {
     const view = render(html`<${RoutedSettings} />`)
     await view.findByText(studio.path)
     const nav = within(view.getByRole('navigation', { name: '설정 카테고리' }))
-    fireEvent.click(nav.getByRole('button', { name: /Keepers/ }))
+    fireEvent.click(nav.getByRole('button', { name: /키퍼|Keepers/ }))
     await waitFor(() => expect(currentRoute.value.query).toEqual({ section: 'keepers' }))
     expect(view.queryByText(studio.path)).toBeNull()
-    fireEvent.click(nav.getByRole('button', { name: /Routing/ }))
+    fireEvent.click(nav.getByRole('button', { name: /라우팅|Routing/ }))
     expect(currentRoute.value.query).toEqual({ section: 'routing' })
     navigate(ROUTE.settings)
-    await waitFor(() => expect(nav.getByRole('button', { name: /General/ }).getAttribute('aria-current')).toBe('page'))
+    await waitFor(() => expect(nav.getByRole('button', { name: /일반|General/ }).getAttribute('aria-current')).toBe('page'))
+  })
+
+  it('moves focus to the shared folder heading when the command removes the search input', async () => {
+    serve(() => response({ data: { sharedStorage: [studio] } }))
+    resetRouterForTests(ROUTE.settings)
+    function RoutedSettings() {
+      return html`<${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
+    }
+    const view = render(html`<${RoutedSettings} />`)
+    const search = await view.findByRole('combobox', { name: '설정 키 검색' })
+    search.focus()
+    fireEvent.input(search, { target: { value: '/storage' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    await view.findByText(studio.path)
+    expect(document.activeElement).toBe(view.getByRole('heading', { level: 1 }))
   })
 
   it('keeps a transient failure distinct from a revoked or empty registry', async () => {

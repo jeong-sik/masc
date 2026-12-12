@@ -11,7 +11,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
@@ -38,6 +38,7 @@ import {
 } from '../../api/config-schema'
 import { currentRoute } from '../../routes/router'
 import { reloadScopeNotice } from '../settings/types'
+import { useConfigActionFocus } from '../settings/use-config-action-focus'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
 import { KeeperConfigSections } from './keeper-config-sections'
@@ -327,25 +328,11 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
 
   const configError = !failure?.sent || failure.sent === pendingChanges ? failure?.message : null
 
-  // Disabling a busy submit button can put focus on the document. Restore
-  // the keyboard user's place unless they moved elsewhere during the request.
-  const submitter = useRef<HTMLButtonElement | null>(null)
-  const resultRef = useRef<HTMLDivElement>(null)
-  const errorRef = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const button = submitter.current
-    if (!button || activity !== null) return
-    submitter.current = null
-    const doc = button.ownerDocument
-    if (doc.activeElement !== doc.body && doc.activeElement !== button) return
-    const target = errorRef.current ?? resultRef.current ?? button
-    target.focus()
-  }, [activity, configError, patchResult])
+  const { rememberSubmitter, resultRef, errorRef } = useConfigActionFocus(activity !== null)
 
   const runPatch = async (dryRun: boolean, event: MouseEvent<HTMLButtonElement>) => {
     if (adminLocked || !schema || !canSubmit) return
-    const button = event.currentTarget
-    submitter.current = event.detail === 0 && button === button.ownerDocument.activeElement ? button : null
+    rememberSubmitter(event)
     const sent = pendingChanges
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()

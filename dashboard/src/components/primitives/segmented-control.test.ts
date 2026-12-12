@@ -63,6 +63,8 @@ describe('SegmentedControl', () => {
     )
 
     const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+    radios[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true }))
+    expect(onChange).not.toHaveBeenCalled()
     radios[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     expect(onChange).toHaveBeenCalledWith('comfortable')
 

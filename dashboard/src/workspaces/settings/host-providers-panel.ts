@@ -15,7 +15,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import {
   apiGet,
   authSession,
@@ -73,6 +73,39 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
   const mountedRef = useRef(true)
   const rawConfigAbortRef = useRef<AbortController | null>(null)
 
+  const register = useRef<HTMLButtonElement>(null)
+  const keyTrigger = useRef<HTMLButtonElement | null>(null)
+  const submittedForm = useRef<HTMLFormElement | null>(null)
+  const failure = useRef<HTMLDivElement>(null)
+  const openKeyForm = (button: HTMLButtonElement, providerId: string) => {
+    if (saving) return
+    keyTrigger.current = button
+    setKeyForm({ providerId, secret: '' })
+  }
+  const focusTrigger = () => {
+    const opener = keyTrigger.current
+    const target = opener?.isConnected ? opener : register.current
+    target?.focus()
+    keyTrigger.current = null
+  }
+  const closeKeyForm = () => {
+    if (saving) return
+    setKeyForm(null)
+    focusTrigger()
+  }
+
+  // Wait for the original button to be enabled again. An inventory refresh
+  // may have removed it, or the user may already be in another control.
+  useLayoutEffect(() => {
+    const form = submittedForm.current
+    if (!form || saving) return
+    submittedForm.current = null
+    const doc = form.ownerDocument
+    if (doc.activeElement !== form && doc.activeElement !== doc.body) return
+    if (!keyForm) focusTrigger()
+    else failure.current?.focus()
+  }, [saving, keyForm, banner])
+
   const reloadSourceRevision = () => {
     rawConfigAbortRef.current?.abort()
     const ctrl = new AbortController()
@@ -96,6 +129,8 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
   }, [])
 
   useEffect(() => {
+    submittedForm.current = null
+    keyTrigger.current = null
     setKeyForm(null)
     setBanner(null)
     setSourceRevision(null)
@@ -134,12 +169,17 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
     },
   })
 
-  const saveKey = async (ev: SyntheticEvent) => {
+  const saveKey = async (ev: SyntheticEvent<HTMLFormElement>) => {
     ev.preventDefault()
-    if (!keyForm || !keyForm.providerId.trim() || !keyForm.secret.trim()) return
+    if (saving || !keyForm || !keyForm.providerId.trim() || !keyForm.secret.trim()) return
     if (!canAccessAdmin(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     const providerId = keyForm.providerId.trim()
+    const form = ev.currentTarget
+    if (form.contains(form.ownerDocument.activeElement)) {
+      submittedForm.current = form
+      form.focus()
+    }
     setSaving(true)
     setBanner(null)
 
@@ -199,7 +239,9 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
         <button
           type="button"
           className="btn-primary"
-          onClick=${() => setKeyForm({ providerId: integrations[0]?.id ?? 'openai', secret: '' })}
+          ref=${register}
+          disabled=${saving}
+          onClick=${(e: SyntheticEvent<HTMLButtonElement>) => openKeyForm(e.currentTarget, integrations[0]?.id ?? 'openai')}
         >
           + API 키 등록
         </button>
@@ -208,7 +250,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
         이 서버의 모든 Keeper lane 이 쓰는 키와 CLI 로그인이에요. 내 구독은 Account → 제공자 계정에서 이어요.
       </p>
 
-      ${banner !== null && html`<div role="alert" className="ap-error">${banner}</div>`}
+      ${banner !== null && html`<div role="alert" ref=${failure} tabIndex=${-1} className="ap-error">${banner}</div>`}
 
       ${keyForm !== null && html`
         <${HostKeyForm}
@@ -217,7 +259,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
           loginDisabled=${anyBusy}
           onProvider=${(providerId: string) => setKeyForm((prev) => (prev ? { ...prev, providerId } : prev))}
           onSecret=${(secret: string) => setKeyForm((prev) => (prev ? { ...prev, secret } : prev))}
-          onClose=${() => setKeyForm(null)}
+          onClose=${closeKeyForm}
           onSubmit=${saveKey}
           onLogin=${(providerId: string) => void login.start(providerId)}
         />
@@ -235,9 +277,9 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
           ? null
           : html`<div className="dtable-absent">${inventoryObs.kind === 'loading' ? '불러오는 중…' : '등록된 제공자 인벤토리가 없습니다.'}</div>`)
         : html`
-            <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 'var(--sp-2)' }}>
+            <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(290px, 100%), 1fr))', gap: 'var(--sp-2)' }}>
               ${integrations.map((integ) => html`
-                <div key=${integ.id} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
+                <div key=${integ.id} style=${{ minWidth: 0, overflowWrap: 'anywhere', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
                   <div style=${{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)' }}>
                     <div>
                       <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${integ.display_name}</div>
@@ -255,13 +297,16 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
                     </span>
                   </div>
                   <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
-                    <button type="button" className="btn-ghost" onClick=${() => setKeyForm({ providerId: integ.id, secret: '' })}>
+                    <button type="button" className="btn-ghost" aria-label=${`API 키 · ${integ.display_name} (${integ.id})`}
+                      disabled=${saving} onClick=${(e: SyntheticEvent<HTMLButtonElement>) => openKeyForm(e.currentTarget, integ.id)}>
                       API 키
                     </button>
-                    <button type="button" className="btn-ghost" data-testid=${`host-cli-oauth-${integ.id}`} onClick=${() => void login.start(integ.id)}>
+                    <button type="button" className="btn-ghost" aria-label=${`CLI OAuth · ${integ.display_name} (${integ.id})`}
+                      disabled=${saving} data-testid=${`host-cli-oauth-${integ.id}`} onClick=${() => void login.start(integ.id)}>
                       CLI OAuth
                     </button>
-                    <button type="button" className="btn-ghost" onClick=${() => onNavigate(`${ROUTE.settings}?key=providers.${encodeURIComponent(integ.id)}`)}>
+                    <button type="button" className="btn-ghost" aria-label=${`Open Config Key · ${integ.display_name} (${integ.id})`}
+                      onClick=${() => onNavigate(`${ROUTE.settings}?key=providers.${encodeURIComponent(integ.id)}`)}>
                       Open Config Key
                     </button>
                   </div>

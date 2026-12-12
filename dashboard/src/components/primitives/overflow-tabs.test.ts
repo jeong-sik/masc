@@ -71,6 +71,8 @@ describe('OverflowTabs', () => {
     )
 
     const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    tabs[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true }))
+    expect(onSelect).not.toHaveBeenCalled()
     tabs[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     expect(onSelect).toHaveBeenCalledWith('c')
 

@@ -2,6 +2,7 @@
 
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
+import { tSettingsCategory } from '../../lib/copy'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseRuntimeResolvedResponse } from '../../api/schemas/runtime-resolved'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
@@ -344,7 +345,7 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
       <${SettingsWorkspace} subroute="settings" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
 
-    fireEvent.click(await view.findByRole('button', { name: /Routing & Failover/ }))
+    fireEvent.click(await view.findByRole('button', { name: (name) => name.includes(tSettingsCategory('routing')) }))
     await waitFor(() => {
       expect(view.getByTestId('settings-cap-models.gpt4o.capabilities.supports_image_input').textContent?.trim()).toBe('Vision')
       expect(view.getByTestId('settings-cap-models.gpt4o.capabilities.supports_image_output').textContent?.trim()).toBe('Image Gen')

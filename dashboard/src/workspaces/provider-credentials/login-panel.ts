@@ -5,7 +5,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useState, type ReactElement, type SyntheticEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { RefreshButton } from '../../components/primitives'
 import type { ProviderLogin } from './login-flow'
@@ -20,22 +20,56 @@ export interface LoginPanelProps {
   readonly onVerify: ((integrationId: string, accountRef: string) => void) | null
 }
 
+function loginStatus(receipt: LoginReceipt, cancelPending: boolean, inputBusy: boolean): string {
+  if (cancelPending) return '로그인 취소 결과를 기다리고 있습니다.'
+  switch (receipt.status) {
+    case 'starting': return '로그인 연결 중'
+    case 'running':
+      if (!receipt.streaming) return '연결이 끊겼습니다. 영수증을 새로고침해 결과를 확인하세요.'
+      return inputBusy ? '입력을 전달하고 있습니다.' : '로그인 진행 중'
+    case 'complete': return '로그인 완료'
+    case 'cancelled': return '로그인이 취소됐습니다. 저장된 인증 정보는 별도로 확인하세요.'
+    case 'failed': return '로그인 실패'
+    case 'interrupted': return '로그인 중단'
+    default: return receipt.status
+  }
+}
+
 export function LoginPanel({ login, receipt, onFailure, onVerify }: LoginPanelProps): ReactElement {
   // The code copied last, by login: a new login's code shows as not copied.
   const [copiedCode, setCopiedCode] = useState<string | null>(null)
   const codeKey = `${receipt.loginId}:${receipt.deviceCode ?? ''}`
-  const inputBusy = login.busy === 'login-input'
+  const running = receipt.streaming && receipt.status === 'running' && !!receipt.loginId
+  const inputBusy = login.busy === 'login-input' || !receipt.inputReady || login.cancelPending
+  const hintId = useId()
+  const title = useRef<HTMLHeadingElement>(null)
+  const response = useRef<HTMLInputElement>(null)
+  const status = useRef<HTMLSpanElement>(null)
+  const focusedControl = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (receipt.status === 'starting') title.current?.focus()
+  }, [receipt.status])
+  useLayoutEffect(() => {
+    const previous = focusedControl.current
+    if (!previous) return
+    const doc = previous.ownerDocument
+    if (doc.activeElement !== doc.body && doc.activeElement !== previous) return
+    if (!running && !previous.isConnected) status.current?.focus()
+    else if (running && inputBusy && previous.matches('button:disabled')) response.current?.focus()
+  }, [running, inputBusy])
   return html`
     <section
       className="wka-card"
       data-testid="setup-login-panel"
+      onFocus=${(e: SyntheticEvent) => { focusedControl.current = e.target as HTMLElement }}
       style=${{ borderColor: 'var(--info-border)', background: 'var(--info-soft)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}
     >
       <div className="wka-h">
-        <h3>CLI OAuth 로그인 스트림 · ${receipt.integrationId}</h3>
-        <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-          ${receipt.streaming && html`
-            <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => void login.cancel()}>
+        <h3 ref=${title} tabIndex=${-1} style=${{ overflowWrap: 'anywhere' }}>CLI OAuth 로그인 · ${receipt.integrationId}</h3>
+        <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
+          ${running && html`
+            <button type="button" className="btn-ghost" aria-disabled=${login.cancelPending}
+              style=${{ color: 'var(--err-fg)' }} onClick=${() => void login.cancel()}>
               로그인 취소
             </button>
           `}
@@ -43,12 +77,7 @@ export function LoginPanel({ login, receipt, onFailure, onVerify }: LoginPanelPr
         </div>
       </div>
 
-      <div className="mono" style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-3)' }}>
-        <span>login_id: ${receipt.loginId || '연결 중…'}</span>
-        <span>상태: ${receipt.status}${receipt.streaming ? ' (SSE 실시간)' : ''}</span>
-        ${receipt.authentication && html`<span>인증: ${receipt.authentication}</span>`}
-        ${receipt.accountRef && html`<span>ref: ${receipt.accountRef.slice(0, 12)}…</span>`}
-      </div>
+      <span role="status" ref=${status} tabIndex=${-1}>${loginStatus(receipt, login.cancelPending, inputBusy)}</span>
 
       ${(receipt.authUrl || receipt.deviceCode) && html`
         <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-1)', border: '1px solid var(--line-2)' }}>
@@ -88,16 +117,22 @@ export function LoginPanel({ login, receipt, onFailure, onVerify }: LoginPanelPr
         </div>
       `}
 
-      ${receipt.inputReady && receipt.loginId && html`
+      ${running && html`
+        <span id=${hintId} className="ap-muted">CLI에서 응답을 요청할 때만 입력하세요.</span>
         <form
           data-testid="setup-login-input-form"
+          aria-busy=${inputBusy}
           onSubmit=${login.submitInput}
           style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap', alignItems: 'center' }}
         >
           <input
+            ref=${response}
             type="text"
             aria-label="CLI 로그인 응답 입력"
-            placeholder="인증 코드 또는 응답을 입력하세요…"
+            aria-describedby=${hintId}
+            readOnly=${login.cancelPending}
+            autoComplete="off"
+            placeholder="인증 코드 또는 응답"
             value=${login.inputText}
             onInput=${(e: SyntheticEvent) => login.setInputText((e.target as HTMLInputElement).value)}
             className="mono"
@@ -112,6 +147,17 @@ export function LoginPanel({ login, receipt, onFailure, onVerify }: LoginPanelPr
         </form>
       `}
 
+      <details>
+        <summary>로그인 연결 정보</summary>
+        <div className="mono" style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-3)', overflowWrap: 'anywhere' }}>
+          <span>login_id: ${receipt.loginId || '연결 중…'}</span>
+          <span>상태: ${receipt.status}${receipt.streaming ? ' (SSE 실시간)' : ''}</span>
+          ${!receipt.streaming && receipt.status === 'running' && receipt.message && html`<span>${receipt.message}</span>`}
+          ${receipt.authentication && html`<span>인증: ${receipt.authentication}</span>`}
+          ${receipt.accountRef && html`<span>ref: ${receipt.accountRef.slice(0, 12)}…</span>`}
+        </div>
+      </details>
+
       ${receipt.outputTail && html`
         <details>
           <summary style=${{ cursor: 'pointer', fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>CLI 로그인 출력 로그</summary>
@@ -121,7 +167,7 @@ export function LoginPanel({ login, receipt, onFailure, onVerify }: LoginPanelPr
         </details>
       `}
 
-      <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
+      <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
         ${receipt.loginId && html`
           <${RefreshButton} label="영수증 상태 새로고침" onRefresh=${login.refresh} />
         `}

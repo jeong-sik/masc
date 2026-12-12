@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
+import { fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
@@ -260,6 +260,47 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     expect(container.querySelector('[data-testid="host-key-form"]')).toBeNull()
   })
 
+  it.each([false, true])('protects the submitted form through the write and restores only its own focus (moved=%s)', async (moved) => {
+    let finish!: () => void
+    const pending = new Promise<void>((done) => { finish = done })
+    let writes = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/setup/credential' && init?.method === 'POST') {
+        writes += 1
+        await pending
+        return jsonResponse({ ok: true })
+      }
+      if (url.startsWith('/api/v1/runtime/config/raw')) return jsonResponse({ source_revision: 'rev-a' })
+      if (url.startsWith('/api/v1/setup/inventory')) {
+        return jsonResponse({ integrations: ['alpha', 'beta'].map((id) => ({ id, display_name: id, enabled: true })), account_emails: [] })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    const onSaved = vi.fn()
+    const view = render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${onSaved} />`, { container })
+    const opener = await view.findByRole('button', { name: /API 키 · alpha/ })
+    const other = view.getByRole('button', { name: /API 키 · beta/ })
+    fireEvent.click(opener)
+    const form = view.getByTestId('host-key-form') as HTMLFormElement
+    expect(form.contains(document.activeElement)).toBe(true)
+    fireEvent.input(form.querySelector('input[type="password"]')!, { target: { value: 'demo' } })
+    fireEvent.submit(form)
+    await vi.waitFor(() => expect(writes).toBe(1))
+    expect(document.activeElement).toBe(form)
+    expect(form.querySelector('input:enabled,button:enabled')).toBeNull()
+    expect(other.matches(':disabled')).toBe(true)
+    fireEvent.submit(form)
+    fireEvent.click(other)
+    const outside = view.getAllByRole('button', { name: /Open Config Key/ })[0]!
+    if (moved) outside.focus()
+    finish()
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledOnce())
+    expect(writes).toBe(1)
+    expect(document.activeElement).toBe(moved ? outside : opener)
+    expect(other.matches(':disabled')).toBe(false)
+  })
+
   it('reads the inventory again when the observer stream names it, and not for other topics', async () => {
     const listeners: Array<(frame: observer.ObserverFrame) => void> = []
     vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
@@ -354,21 +395,28 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     expect(sentRevisions).toEqual(['rev-old', 'rev-new'])
   })
 
-  it('frees the key form\'s login button once a running login is cancelled', async () => {
+  async function mountLogin() {
+    let loginStream!: ReadableStreamDefaultController<Uint8Array>
+    const pending: ((response: Response) => void)[] = []
+    const send = (event: string, status?: string) => {
+      const payload = status ? { login_id: 'host-cancel-1', integration_id: 'openai', status } : {}
+      loginStream.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`))
+    }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/v1/setup/host-accounts/login?auth_hints=1' && init?.method === 'POST') {
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(new TextEncoder().encode(
-              `event: started\ndata: ${JSON.stringify({ login_id: 'host-cancel-1', integration_id: 'openai', status: 'running' })}\n\n`,
-            ))
+            loginStream = controller
+            send('started', 'running')
             init.signal?.addEventListener('abort', () => controller.close(), { once: true })
           },
         })
         return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       }
-      if (url === '/api/v1/setup/host-accounts/login/host-cancel-1/cancel') return jsonResponse({ accepted: true }, 202)
+      if (url.startsWith('/api/v1/setup/host-accounts/login/host-cancel-1/')) {
+        return new Promise<Response>((resolve) => { pending.push(resolve) })
+      }
       if (url.startsWith('/api/v1/setup/inventory')) {
         return jsonResponse({ integrations: [{ id: 'openai', display_name: 'OpenAI', enabled: true }], account_emails: [] })
       }
@@ -384,12 +432,95 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       .find((b) => b.textContent?.trim() === 'CLI OAuth 로그인 시작')!
     expect(formLogin().disabled).toBe(false)
 
-    container.querySelector<HTMLButtonElement>('[data-testid="host-cli-oauth-openai"]')!.click()
+    const opener = container.querySelector<HTMLButtonElement>('[data-testid="host-cli-oauth-openai"]')!
+    opener.focus()
+    opener.click()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('host-cancel-1'))
     expect(formLogin().disabled).toBe(true)
+    const panel = container.querySelector<HTMLElement>('[data-testid="setup-login-panel"]')!
+    const cancel = () => buttons(panel).find((b) => b.textContent?.trim() === '로그인 취소')!.click()
+    const reply = async (status: number) => {
+      const respond = await vi.waitFor(() => {
+        expect(pending).toHaveLength(1)
+        return pending[0]!
+      })
+      pending.shift()
+      respond(jsonResponse(status === 202 ? { accepted: true } : { error: 'control refused' }, status))
+      await flushUi()
+    }
+    return { formLogin, panel, cancel, send, reply, opener }
+  }
 
-    buttons(container).find((b) => b.textContent?.trim() === '로그인 취소')!.click()
+  it('frees the key form login button only when the stream confirms cancellation', async () => {
+    const { formLogin, panel, cancel, send, reply, opener } = await mountLogin()
+    expect(document.activeElement).toBe(panel.querySelector('h3'))
+    buttons(panel).find((b) => b.textContent?.trim() === '로그인 취소')!.focus()
+    cancel()
+    await reply(202)
+    expect(formLogin().disabled).toBe(true)
+    expect(panel.textContent).not.toContain('cancelled')
+    expect(panel.querySelector('[role="status"]')?.textContent).toContain('기다리고')
+    send('error', 'cancelled')
     await vi.waitFor(() => expect(formLogin().disabled).toBe(false))
-    expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('cancelled')
+    expect(panel.textContent).toContain('cancelled')
+    expect(document.activeElement).toBe(panel.querySelector('[role="status"]'))
+    expect(panel.querySelector('form')).toBeNull()
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    buttons(panel).find((b) => b.textContent?.trim() === '닫기')!.click()
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener))
+  })
+
+  it.each([404, 409])('keeps the stream and draft when cancellation is refused with %s', async (status) => {
+    const { formLogin, panel, cancel, reply } = await mountLogin()
+    const input = panel.querySelector<HTMLInputElement>('input')!
+    fireEvent.input(input, { target: { value: 'unsent draft' } })
+    cancel()
+    await reply(status)
+    expect(formLogin().disabled).toBe(true)
+    expect(panel.textContent).toContain('running')
+    expect(panel.querySelector('input')?.value).toBe('unsent draft')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('control refused')
+  })
+
+  it.each([202, 409])('keeps a completed login when a late cancel responds with %s', async (status) => {
+    const { formLogin, panel, cancel, send, reply } = await mountLogin()
+    cancel()
+    send('complete', 'complete')
+    await vi.waitFor(() => expect(panel.textContent).toContain('complete'))
+    await reply(status)
+    expect(panel.textContent).toContain('complete')
+    expect(formLogin().disabled).toBe(false)
+    expect(container.textContent).not.toContain('control refused')
+  })
+
+  it.each(['input_ready', 'http'])('allows the first response and keeps focus when %s arrives first', async (first) => {
+    const { panel, send, reply } = await mountLogin()
+    const input = panel.querySelector<HTMLInputElement>('input')!
+    const submit = panel.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    const enter = buttons(panel).find((b) => b.textContent?.trim() === 'Enter 전송')!
+    input.focus()
+    fireEvent.input(input, { target: { value: 'first draft' } })
+    fireEvent.click(submit)
+    expect(enter.disabled).toBe(true)
+    if (first === 'input_ready') {
+      send('input_ready')
+      await flushUi()
+      expect(enter.disabled).toBe(true)
+      await reply(202)
+    } else {
+      await reply(202)
+      expect(enter.disabled).toBe(true)
+      send('input_ready')
+    }
+    await vi.waitFor(() => expect(enter.disabled).toBe(false))
+    expect(input.value).toBe('')
+    expect(document.activeElement).toBe(input)
+    fireEvent.input(input, { target: { value: 'second draft' } })
+    submit.focus()
+    fireEvent.click(submit)
+    await reply(409)
+    expect(input.value).toBe('second draft')
+    expect(submit.disabled).toBe(false)
+    expect(document.activeElement).toBe(input)
   })
 })

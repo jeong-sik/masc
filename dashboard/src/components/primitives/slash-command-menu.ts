@@ -9,7 +9,7 @@
  */
 
 import { html } from '../../lib/html'
-import { Fragment, type ReactNode, type ReactElement, useMemo, type SyntheticEvent } from 'react'
+import { Fragment, type ReactNode, type ReactElement, useLayoutEffect, useMemo, useRef, type SyntheticEvent } from 'react'
 import { tCommon } from '../../lib/copy'
 import { EmptyState } from '../common/feedback-state'
 import { createCommandSearcher, type CommandSearchItem, type CommandSearchMatch } from './command-search'
@@ -68,6 +68,10 @@ export function filterSlashCommands(
   return createCommandSearcher(items).search(query, limit)
 }
 
+export function slashOptionId(listId: string, index: number) {
+  return `${listId}-option-${index}`
+}
+
 export function SlashCommandMenu(props: SlashCommandMenuProps): ReactElement | null {
   const {
     id,
@@ -87,11 +91,15 @@ export function SlashCommandMenu(props: SlashCommandMenuProps): ReactElement | n
   const searcher = useMemo(() => createCommandSearcher(items), [items])
   const matches = useMemo(() => searcher.search(query, limit), [searcher, query, limit])
 
-  if (!open) return null
-
   const clampedActive = matches.length === 0
     ? -1
     : Math.max(0, Math.min(matches.length - 1, activeIndex))
+
+  const activeOption = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (open && id) activeOption.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [open, id, clampedActive, query])
+  if (!open) return null
 
   let lastCategory: string | undefined
 
@@ -116,6 +124,9 @@ export function SlashCommandMenu(props: SlashCommandMenuProps): ReactElement | n
                 <button
                   type="button"
                   role="option"
+                  id=${id ? slashOptionId(id, idx) : undefined}
+                  ref=${isActive ? activeOption : undefined}
+                  tabIndex=${id ? -1 : undefined}
                   className=${`ap-slash-item${isActive ? ' is-selected' : ''}`}
                   aria-selected=${isActive ? 'true' : 'false'}
                   data-active=${isActive ? 'true' : undefined}

@@ -1654,13 +1654,23 @@ let start_impl
      as recovery; the persisted deadline still schedules its wake. *)
   let retry_waits = ref [] in
   let cooling_wake : cooling_retry_wake option ref = ref None in
-  let revalidate_retry_waits () =
+  let revalidate_retry_waits ?claim_at () =
     let changed_any = ref false in
     let rec loop retained pending =
-      retry_waits := List.rev_append retained pending;
       match pending with
-      | [] -> Ok !changed_any
+      | [] ->
+        retry_waits := List.rev retained;
+        Ok !changed_any
+      | ((_, observed, _) as witness) :: rest
+        when (match claim_at, observed.Keeper_semantic_execution.not_before with
+          | Some now, Some deadline -> deadline > now
+          | _ -> false) ->
+        (* Still blocked at this claim. The timer checks for early recovery. *)
+        loop (witness :: retained) rest
       | ((operation_id, observed, revalidate) as witness) :: rest ->
+        (* Preserve progress on a failed read without rebuilding the list
+           for each future deadline that the claim skips. *)
+        retry_waits := List.rev_append retained pending;
         let open Result.Syntax in
         let* current = run_operation_read t ~label:"read direct retry wait witness"
           (fun () -> Chat_operation_store.direct_runtime_retry t.operation_store ~operation_id) in
@@ -3254,6 +3264,14 @@ let start_impl
                 if not (turn_admission_open state)
                 then Ok None
                 else
+                  (* Another submission can reach the queue before the timer.
+                     Use one cutoff so a retry cannot become due between
+                     checking its live wait and selecting the next operation. *)
+                  let open Result.Syntax in
+                  let* () = recover_operation_availability t in
+                  let claim_at = t.now () in
+                  let* changed = revalidate_retry_waits ~claim_at () in
+                  if changed then rearm_cooling_retry_wake ();
                   run_operation_command
                     t
                     ~label:"claim next Keeper chat operation"
@@ -3261,7 +3279,7 @@ let start_impl
                        Chat_operation_store.claim_next
                          ~batch:Keeper_chat_operation_batch.select
                          t.operation_store
-                         ~now:(t.now ()))
+                         ~now:claim_at)
                   |> Result.map fst))
           in
           Eio.Promise.resolve resolve response;

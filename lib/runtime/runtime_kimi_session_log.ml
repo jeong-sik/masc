@@ -205,7 +205,11 @@ module Inputs = Map.Make (struct
     let compare = Option.compare String.compare
   end)
 
-type submission = Untracked | Waiting of Inputs.key | Started
+type submission =
+  | Untracked
+  | Waiting of Inputs.key
+  | Indistinguishable of Inputs.key
+  | Started
 
 type pending_end =
   { key : turn_key
@@ -230,10 +234,10 @@ let expect_prompt m ~text =
   { m with submission = Waiting (Option.map fingerprint text) }
 ;;
 
-let missing_start m =
+let can_still_end m =
   match m.submission with
-  | Waiting _ -> true
-  | Untracked | Started -> false
+  | Waiting _ | Indistinguishable _ | Untracked -> true
+  | Started -> Option.exists (fun p -> p.eligible) m.awaiting_end
 ;;
 
 let mark root ~session_id =
@@ -269,7 +273,7 @@ let mark_next_prompt m =
     let earlier =
       match m.submission with
       | Untracked | Started -> m.earlier
-      | Waiting key ->
+      | Waiting key | Indistinguishable key ->
         Inputs.update key (fun count -> Some (1 + Option.value count ~default:0)) m.earlier
     in
     Ok { m with prompt_offset; awaiting_end; earlier; submission = Untracked })
@@ -472,15 +476,29 @@ let attribute_start m ~byte_offset text =
   let fresh = byte_offset >= m.prompt_offset in
   match m.submission with
   | Untracked -> m, fresh
-  | Waiting _ | Started ->
+  | Waiting _ | Indistinguishable _ | Started ->
     let observed = Option.map fingerprint text in
+    let compatible = function
+      | Some expected ->
+        (match observed with Some actual -> String.equal expected actual | None -> true)
+      | None -> true
+    in
     (match consume_earlier m.earlier observed with
-     | Some earlier -> { m with earlier }, false
+     | Some earlier ->
+       (* When both identical pairs arrive after this RPC began, log
+          order cannot tell which RPC failed. Drain both without letting
+          their order decide the account's quota. *)
+       let submission = match m.submission with
+         | Waiting key when fresh && compatible key -> Indistinguishable key
+         | Waiting _ | Indistinguishable _ | Started | Untracked -> m.submission
+       in
+       { m with earlier; submission }, false
      | None ->
-       (match m.submission, observed with
-        | Waiting (Some expected), Some actual when not (String.equal expected actual) -> m, false
-        | Waiting _, _ when fresh -> { m with submission = Started }, true
-        | Waiting _, _ | Started, _ | Untracked, _ -> m, false))
+       (match m.submission with
+        | Waiting key when fresh && compatible key -> { m with submission = Started }, true
+        | Indistinguishable key when fresh && compatible key ->
+          { m with submission = Started }, false
+        | Waiting _ | Indistinguishable _ | Started | Untracked -> m, false))
 ;;
 
 let begin_turn m record ~byte_offset key text =

@@ -91,12 +91,13 @@ val mark_next_prompt : mark -> (mark, error) result
 (** Associate this mark with one outgoing ACP submission. Pass [Some text]
     only for a single text block. The mark holds a digest, never the body.
     Call after {!mark} or {!mark_next_prompt}, before sending the RPC.
-    Earlier submissions with the same input consume their starts first.
-    A missing start can therefore leave a repeated input unconfirmed. *)
+    Indistinguishable starts after this mark cannot establish a result
+    even if both eventually end. *)
 val expect_prompt : mark -> text:string option -> mark
 
-(** The ACP submission still lacks an attributable start. *)
-val missing_start : mark -> bool
+(** False when further records cannot settle this submission. In
+    particular, overlapping unnumbered starts need no extra polling. *)
+val can_still_end : mark -> bool
 
 (** Only the named, non-retryable quota error on a provider 429 establishes
     that the plan is spent. The host supplies no reset in these fields. *)

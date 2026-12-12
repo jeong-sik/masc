@@ -4581,12 +4581,12 @@ let read_kimi_prompt_until_it_ends ~clock { since; carried_compactions } =
     let* record, next = Runtime_kimi_session_log.read_prompt mark in
     let compactions = counted + record.compactions in
     match record.turn_end with
-    | None when Eio.Time.now clock < deadline ->
+    | None when Runtime_kimi_session_log.can_still_end next && Eio.Time.now clock < deadline ->
       Eio.Time.sleep clock kimi_turn_end_poll_s;
       read next compactions
     | turn_end ->
-      if Runtime_kimi_session_log.missing_start next then
-        Log.Runtime_agent.warn "ACP Kimi: no attributable start for this prompt";
+      if Option.is_none turn_end then
+        Log.Runtime_agent.warn "ACP Kimi: no attributable ending for this prompt";
       (* A known failure leaves its compactions for the next call. Advance
          the file mark so the next call never needs to parse its input again. *)
       let carried_compactions =

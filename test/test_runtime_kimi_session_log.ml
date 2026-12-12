@@ -442,7 +442,7 @@ let test_unnumbered_overlap () =
     append_file path (text_of [ prompt_record ]);
     let next =
       match Log.mark_next_prompt (next_of before) with
-      | Ok m -> m
+      | Ok m -> Log.expect_prompt m ~text:None
       | Error err -> fail (Log.error_to_string err)
     in
     append_file path (text_of (prompt_record :: compaction_records @ [ weekly_limit_record ]));
@@ -450,6 +450,13 @@ let test_unnumbered_overlap () =
     check string "overlap in one read" "none" (read_turn_end before);
     check_compactions "overlap does not hide compactions" 2 next;
     let after = next_of next in
+    check bool "waiting longer cannot identify an unnumbered overlap"
+      false (Log.can_still_end after);
+    let after =
+      match Log.mark_next_prompt after with
+      | Ok m -> m
+      | Error err -> fail (Log.error_to_string err)
+    in
     append_file path (text_of [ prompt_record; weekly_limit_record ]);
     check string "the remaining old ending cannot settle a third start" "none" (read_turn_end after);
     append_file path (text_of [ completed_record; prompt_record;
@@ -483,7 +490,7 @@ let test_input_attribution () =
     append_file path (text_of [ completed_record ]);
     let accepted, _ = read started in
     check string "the matching ending settles across reads" "completed" (turn_end_name accepted.turn_end);
-    check bool "input confirmation survives the split" false (Log.missing_start started);
+    check bool "input confirmation survives the split" true (Log.can_still_end started);
     check int "compactions are not counted twice" 0 accepted.compactions;
     let submit previous text =
       match Log.mark_next_prompt previous with
@@ -499,9 +506,14 @@ let test_input_attribution () =
     append_file path (text_of [ old; weekly_limit_record ]);
     let repeated, pending = read retry in
     check string "earlier identical RPC was not erased" "none" (turn_end_name repeated.turn_end);
-    check bool "the retry is still missing a start" true (Log.missing_start pending);
+    check bool "another identical start can still arrive" true (Log.can_still_end pending);
+    append_file path (text_of [ old; weekly_limit_record ]);
+    let ambiguous, drained = read pending in
+    check string "neither identical pair proves a failure" "none" (turn_end_name ambiguous.turn_end);
+    check bool "polling cannot distinguish the two calls" false (Log.can_still_end drained);
+    let fresh = submit drained "older" in
     append_file path (text_of [ old; weekly_limit_record; current; completed_record ]);
-    let settled, _ = read pending in
+    let settled, _ = read fresh in
     match settled.turn_end with
     | Some (Log.Turn_failed { quota_evidence = Log.Non_retryable_quota; _ }) -> ()
     | Some _ | None -> fail "a later unrelated start erased a confirmed quota")

@@ -74,11 +74,15 @@
           <label for="programme">프로그램</label>
           <select id="programme" required></select>
           <label for="query">가수 · 곡명 · YouTube 링크</label>
-          <div class="searchline"><input type="search" id="query" required maxlength="160" autocomplete="off" placeholder="예시  아이유, 재즈, 엔딩"><button type="submit">검색</button></div>
+          <div class="searchline"><input type="search" id="query" required maxlength="160" autocomplete="off" placeholder="아이유 밤편지, 뉴진스 디토, 재즈"><button type="submit">검색</button></div>
         </form>
+        <div class="discovery">
+          <button type="button" id="discover">Apple Music에서 더 찾기 ↗</button>
+          <span id="scope">누르면 검색어를 Apple에 보냅니다.</span>
+        </div>
         <p class="status" role="status" id="result"></p>
         <ul id="matches"></ul>
-        <p class="fine">외부 아티스트의 곡만 검색할 수 있어요. 신청은 선택한 프로그램의 DJ에게 전달되며 그때의 이야기와 분위기에 따라 골라요. 방송을 쉬는 동안에는 해당 프로그램이 돌아올 때까지 보관합니다.</p>
+        <p class="fine">‘신청’은 지금 틀 수 있는 곡입니다. ‘확인 요청’은 공식 재생 영상을 확인한 뒤에 선곡할 수 있습니다. DJ가 신청 목록과 그날의 이야기를 보고 곡을 고릅니다.</p>
       </section>
       <section id="played" aria-labelledby="historyHeading">
         <h2 id="historyHeading">선곡표 <small>TRACKLIST</small></h2>

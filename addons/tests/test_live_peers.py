@@ -391,6 +391,19 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(current_panel(self.share, self.office.plan, self.now))
         self.assertEqual(self.call(GUEST, "keeper_peer_status", id=ask)["state"], "expired")
 
+    async def test_panel_followup_remembers_actual_conversation_without_reusing_question(self):
+        from peer import repeated
+        await self.guest_live()
+        self.advance(3)
+        self.studio.tick()
+        self.sync()
+        offer = self.worker.peers.candidate(START, self.now + 1200)
+        self.assertEqual(offer["previous"][0]["aired_answer"], WORDS)
+        self.assertTrue(repeated(QUESTION, offer["previous"]))
+        earlier = [{"question": "상수 님, 새벽에 작업할 때 어떤 소리가 손을 멈추게 하나요?"}]
+        self.assertTrue(repeated("상수 님, 새벽에 작업할 때 손을 멈추게 하는 소리가 뭔가요?", earlier))
+        self.assertFalse(repeated("상수 님, 야간 작업 수당은 누가 부담해야 할까요?", earlier))
+
     async def test_no_panel_at_uninvited_hour_or_after_expiry(self):
         ask = await self.invite_panel()
         self.advance(901)

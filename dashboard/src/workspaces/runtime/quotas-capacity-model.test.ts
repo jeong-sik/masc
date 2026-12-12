@@ -203,6 +203,30 @@ describe('computeTurnEconomics', () => {
 })
 
 describe('computeSevenDayCapacity', () => {
+  it('projects the first group to reopen and respects a later server deferral', () => {
+    const short = win({ source: 'antigravity.usage', model_group: { index: 1, count: 2 },
+      window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + HOUR })
+    const weekly = win({ source: 'antigravity.usage', model_group: { index: 0, count: 2 },
+      utilization: { unit: 'percent', value: 100 }, resets_at: NOW + DAY })
+    const remaining = win({ source: 'antigravity.usage', model_group: short.model_group })
+    const metrics = readyMetrics({
+      runtimes: [{ runtime_id: 'ag_1.opus', entry_count: 100, reading_count: 100, total_input_tokens: 1_000_000 }],
+    })
+    const economics = computeTurnEconomics(metrics, keeperCosts(2))
+    const capacity = (windows: ProviderUsageWindow[], wait: number) => {
+      const pools = makePools([scope('ag_1', { standing: standingOf('deferred', 'window', NOW + wait), windows })],
+        [runtime('ag_1.opus', 'ag_1')])
+      return computeSevenDayCapacity({ pools, metrics, history: null, economics, nowUnix: NOW })
+    }
+    const both = [weekly, short, remaining]
+    const first = [{ ...short, model_group: null }]
+    const early = capacity(both, HOUR)
+    expect(early).toMatchObject({ kind: 'ready', safeDailyTurns: 0 })
+    expect(early).toEqual(capacity(first, HOUR))
+    expect(capacity(both, 2 * HOUR)).toEqual(capacity(first, 2 * HOUR))
+    expect(capacity(both, 2 * HOUR)).not.toEqual(early)
+  })
+
   it('excludes an unused weekly allowance in a group with a spent five-hour bucket', () => {
     const limit = (index: number, value: number, short = false) => win({
       model_group: { index, count: 2 },

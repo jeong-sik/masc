@@ -107,7 +107,16 @@ describe('provider pool grouping and human naming', () => {
     const row = (item: ProviderUsageScope) =>
       buildProviderPoolView(enrich([item]), new Map(), NOW).pools[0]!.accounts[0]!
     expect(classifyQuotaScope(blocked, NOW).kind).toBe('exhausted_zero')
-    expect(row(blocked)).toMatchObject({ isUsable: false, effectiveRemainingPct: 0, soonestRecoveryAt: NOW + HOUR })
+    expect(row(blocked)).toMatchObject({
+      isUsable: false, effectiveRemainingPct: 0,
+      soonestRecoveryAt: NOW + HOUR, bottleneckResetAt: NOW + HOUR,
+    })
+    const overlap = { ...blocked, windows: [
+      weekly, limit(0, 100, true), { ...limit(1, 100), resets_at: NOW + 3 * HOUR },
+    ], standing: standingOf('deferred', 'window', NOW + 3 * HOUR) }
+    expect(row(overlap).bottleneckResetAt).toBe(NOW + 3 * HOUR)
+    expect(row({ ...blocked, windows: [weekly, spare, { ...short, resets_at: null }] }).bottleneckResetAt)
+      .toBeNull()
     expect(row({ ...blocked, standing: standingOf('verified') }))
       .toMatchObject({ isUsable: true, effectiveRemainingPct: 0 })
     expect(classifyQuotaScope(blocked, NOW + HOUR).kind).toBe('subscription_zero')

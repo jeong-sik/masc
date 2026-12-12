@@ -920,9 +920,9 @@ function isDisplayOnlyBoosterCredit(w: ProviderUsageWindow): boolean {
   )
 }
 
-/** Only limits in an open group can describe remaining capacity. If all
- * groups are spent, keep their spent limits for display. The server's
- * standing independently decides whether the account may take work. */
+/** Return the windows that can describe current headroom or the earliest
+ * group recovery. The server's standing decides whether calls are deferred.
+ * The full window list stays visible in the account details. */
 export function modelGroupLimits(windows: readonly ProviderUsageWindow[], nowSec: number) {
   const plan = windows.filter(w => w.source === 'antigravity.usage' && w.role === 'gates_model_calls')
   if (plan.length === 0) return null
@@ -933,7 +933,7 @@ export function modelGroupLimits(windows: readonly ProviderUsageWindow[], nowSec
   }
   const { count } = grouped.model_group
   const covered = new Set<number>()
-  const spent = new Set<number>()
+  const blocking = new Map<number, ProviderUsageWindow>()
   const relevant = new Set(windows.filter(w => w.source !== 'antigravity.usage'))
   for (const w of plan) {
     const group = w.model_group
@@ -941,13 +941,27 @@ export function modelGroupLimits(windows: readonly ProviderUsageWindow[], nowSec
       return { exhausted: false, relevant }
     }
     covered.add(group.index)
-    if (isWindowCurrentlySpent(w, nowSec)) spent.add(group.index)
+    if (!isWindowCurrentlySpent(w, nowSec)) continue
+    // One group waits for its last spent limit. A missing reset, or one
+    // already past when the spent value was read, has no trusted end.
+    const prior = blocking.get(group.index)
+    if (!prior || w.resets_at === null || w.resets_at <= nowSec
+      || (prior.resets_at !== null && prior.resets_at > nowSec && w.resets_at > prior.resets_at)) {
+      blocking.set(group.index, w)
+    }
   }
   if (covered.size !== count) return { exhausted: false, relevant }
-  const exhausted = spent.size === count
-  for (const w of plan) {
-    if (w.model_group && (exhausted ? isWindowCurrentlySpent(w, nowSec) : !spent.has(w.model_group.index))) {
-      relevant.add(w)
+  const exhausted = blocking.size === count
+  if (exhausted) {
+    const limits = Array.from(blocking.values())
+    const undated = limits.find(w => w.resets_at === null || w.resets_at <= nowSec)
+    // Once any group reopens, a later weekly reset elsewhere cannot
+    // determine this account's recovery time.
+    relevant.add(undated ?? limits.reduce((a, b) =>
+      a.resets_at !== null && b.resets_at !== null && b.resets_at < a.resets_at ? b : a))
+  } else {
+    for (const w of plan) {
+      if (w.model_group && !blocking.has(w.model_group.index)) relevant.add(w)
     }
   }
   return { exhausted, relevant }

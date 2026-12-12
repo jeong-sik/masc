@@ -53,3 +53,11 @@ let plain_rate_counts (usage : Turn_record.usage) =
         usage.cache_read_input_tokens, usage.cache_creation_input_tokens with
   | Some input, Some output, Some 0, Some 0 when output >= 0 -> Some (input, output)
   | _ -> None
+
+type coverage = { reads : int; other : int; unknown : int }
+
+let coverage ~total ~paired_input ~paired_read =
+  match paired_input, paired_read with
+  | Some input, Some reads when input > 0 && input <= total && reads >= 0 && reads <= input ->
+      Some { reads; other = input - reads; unknown = total - input }
+  | _ -> None

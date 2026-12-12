@@ -291,7 +291,13 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
           in
           let scope =
             match r.usage.scope with
-            | Per_request -> ""
+            | Per_request ->
+                (match r.usage.input_provenance with
+                 | Some Measured_request -> ""
+                 | Some Context_estimate -> Ops_common.say model ~ko:"추정 · " ~en:"Estimate · "
+                 | Some Agent_held_context ->
+                     Ops_common.say model ~ko:"에이전트 집계 · " ~en:"Agent count · "
+                 | None -> Ops_common.say model ~ko:"출처 미상 · " ~en:"Unknown source · ")
             | Turn_total -> Ops_common.say model ~ko:"턴 합계 · " ~en:"Turn total · "
             | Conversation_cumulative ->
                 Ops_common.say model ~ko:"대화 누계 · " ~en:"Session total · "

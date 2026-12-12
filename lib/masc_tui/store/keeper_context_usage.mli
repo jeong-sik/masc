@@ -28,3 +28,9 @@ val cache_hit_ratio : Turn_record.usage -> float option
 val plain_rate_counts : Turn_record.usage -> (int * int) option
 (** Input and output for a measured request with zero reported reads and
     writes. Otherwise the two basic rates alone cannot establish cost. *)
+
+type coverage = { reads : int; other : int; unknown : int }
+
+val coverage : total:int -> paired_input:int option -> paired_read:int option -> coverage option
+(** Partition aggregate input using only observations that reported reads.
+    [other] can include writes. The unpaired remainder stays unknown. *)

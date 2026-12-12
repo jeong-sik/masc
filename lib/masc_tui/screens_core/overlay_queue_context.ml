@@ -537,53 +537,51 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
              | Some r ->
                  let sy = screen_y_for !vy in
                  if !vy >= skip && sy + 3 <= bottom then begin
-                   let cache_r =
-                     match Observed.to_option r.cache_read_tokens with
-                     | Some v -> float_of_int v
-                     | None -> 0.0
+                   (* The efficiency window can include requests with no
+                      cache report. Only the paired denominator can be split. *)
+                   let inputs, hit =
+                     let unknown n =
+                       (Say.make ~ko:"읽기 미상" ~en:"Read unknown",
+                        float_of_int n, Theme.Status_attention)
+                     in
+                     match Keeper_context_usage.coverage ~total:r.input_tokens
+                             ~paired_input:r.cache_paired_input_tokens
+                             ~paired_read:r.cache_paired_read_tokens with
+                     | None -> [unknown r.input_tokens], Observed.unreported
+                     | Some { reads; other; unknown = remainder } ->
+                         let paired =
+                           [ (Say.make ~ko:"캐시 읽기" ~en:"Cache read",
+                              float_of_int reads, Theme.Status_ok)
+                           ; (Say.make ~ko:"그 외 입력" ~en:"Other input",
+                              float_of_int other, Theme.Status_active) ]
+                         in
+                         (if remainder = 0 then paired else paired @ [unknown remainder]),
+                         r.cache_hit_pct
                    in
-                   let cache_w =
-                     match Observed.to_option r.cache_creation_tokens with
-                     | Some v -> float_of_int v
-                     | None -> 0.0
-                   in
-                   let uncached =
-                     Float.max 0.0
-                       (float_of_int r.input_tokens -. cache_r -. cache_w)
+                   let pct = Format_val.format_observed Format_val.Percent hit ~lang in
+                   let writes =
+                     Format_val.format_observed Format_val.Tokens
+                       (Observed.map float_of_int r.cache_creation_tokens) ~lang
                    in
                    let out_tok = float_of_int r.output_tokens in
                    let bar_r = Rect.make ~x:body_r.x ~y:sy ~w:body_r.w ~h:3 in
                    let spec : Chart.Spec.t =
                      {
                        title =
-                         Say.make ~ko:"프롬프트 캐시 구성"
-                           ~en:"Prompt Cache Breakdown";
+                         Say.make ~ko:"Keeper 누적 사용량" ~en:"Keeper usage";
                        kind =
                          Chart.Spec.Stacked_bar
                            {
                              segments =
-                               [
-                                 ( Say.make ~ko:"캐시 읽기" ~en:"Cache Read",
-                                   cache_r,
-                                   Theme.Status_ok );
-                                 ( Say.make ~ko:"캐시 쓰기" ~en:"Cache Write",
-                                   cache_w,
-                                   Theme.Status_active );
-                                 ( Say.make ~ko:"비캐시 입력" ~en:"Uncached",
-                                   uncached,
-                                   Theme.Status_attention );
+                               inputs @ [
                                  ( Say.make ~ko:"출력" ~en:"Output",
                                    out_tok,
                                    Theme.Status_historical );
                                ];
                              total_label =
                                Say.make
-                                 ~ko:(Printf.sprintf "적중률 %s"
-                                        (Format_val.format_observed
-                                           Format_val.Percent r.cache_hit_pct ~lang))
-                                 ~en:(Printf.sprintf "Hit %s"
-                                        (Format_val.format_observed
-                                           Format_val.Percent r.cache_hit_pct ~lang));
+                                 ~ko:(Printf.sprintf "관측 적중률 %s · 쓰기 %s" pct writes)
+                                 ~en:(Printf.sprintf "Reported hit %s · writes %s" pct writes);
                              unit = Format_val.Tokens;
                            };
                        hotkey_hint = None;

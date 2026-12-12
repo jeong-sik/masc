@@ -66,10 +66,25 @@ let test_cache_counts () =
   check (option (pair int int)) "cumulative counts cannot price a request" None
     (Usage.plain_rate_counts { plain with scope = Conversation_cumulative })
 
+let test_coverage () =
+  let split paired_input paired_read =
+    Usage.coverage ~total:200 ~paired_input ~paired_read
+    |> Option.map (fun (c : Usage.coverage) -> c.reads, c.other, c.unknown)
+  in
+  let counts = option (triple int int int) in
+  check counts "partial reporting keeps unpaired input separate"
+    (Some (70, 30, 100)) (split (Some 100) (Some 70));
+  check counts "reported zero is a measured cold input"
+    (Some (0, 200, 0)) (split (Some 200) (Some 0));
+  List.iter (fun (input, read) ->
+    check counts "unusable pair cannot imply cold input" None (split input read))
+    [ None, None; Some 0, Some 0; Some 100, None; Some 100, Some 101; Some 201, Some 30 ]
+
 let () =
   run "keeper context usage"
     [ "observations",
       [ test_case "usage scope" `Quick test_scope
       ; test_case "provenance" `Quick test_provenance
       ; test_case "cache accounting" `Quick test_cache_counts
+      ; test_case "aggregate cache coverage" `Quick test_coverage
       ] ]

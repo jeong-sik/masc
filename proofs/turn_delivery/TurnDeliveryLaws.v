@@ -105,3 +105,77 @@ Theorem interrupted_read rows :
   pending true rows = true.
 Proof. reflexivity. Qed.
 End Head.
+
+(** A content fault at the head stops the question. Once the head
+    succeeded, a later fault stops the range at the last whole span.
+    Each call observes one result; the cursor does not cross the fault. *)
+Section Prefix.
+Context {S C : Type}.
+Variable load : S -> option C.
+
+Fixpoint read_through (seen : list (S*C)) (spans : list S) :=
+  match spans with
+  | [] => rev seen
+  | span :: rest =>
+    match load span with
+    | Some content => read_through ((span,content) :: seen) rest
+    | None => rev seen
+    end
+  end.
+
+Definition successful_after spans := read_through [] spans.
+
+Theorem read_through_prefix seen spans :
+  exists prefix rest,
+    read_through seen spans = rev seen ++ prefix /\
+    spans = map fst prefix ++ rest /\
+    Forall (fun pair => load (fst pair) = Some (snd pair)) prefix /\
+    match rest with [] => True | s :: _ => load s = None end.
+Proof.
+  revert seen. induction spans as [|s spans IH]; intro seen; cbn.
+  - exists [],[]. rewrite app_nil_r. auto.
+  - destruct (load s) as [v|] eqn:E.
+    + destruct (IH ((s,v)::seen)) as [prefix [rest [H [A [B K]]]]].
+      exists ((s,v)::prefix),rest. cbn in H. rewrite H, <- app_assoc. cbn.
+      split; [reflexivity|]. split; [now rewrite A|]. split; auto.
+    + exists [],(s::spans). rewrite app_nil_r. cbn. auto.
+Qed.
+
+Theorem completed_only spans :
+  Forall (fun pair => load (fst pair) = Some (snd pair)) (successful_after spans).
+Proof.
+  destruct (read_through_prefix [] spans) as [xs [ys [H [_ [P _]]]]].
+  unfold successful_after. rewrite H. exact P.
+Qed.
+
+Theorem prefix_exact head value spans :
+  exists rest,
+    head :: spans = map fst ((head,value)::successful_after spans) ++ rest /\
+    match rest with [] => True | s :: _ => load s = None end.
+Proof.
+  destruct (read_through_prefix [] spans) as [xs [ys [H [A [_ F]]]]].
+  exists ys. unfold successful_after. rewrite H. cbn. now rewrite A.
+Qed.
+
+Theorem no_fault_crossed seen before failure later :
+  load failure = None ->
+  read_through seen (before ++ failure :: later) = read_through seen before.
+Proof.
+  intro E. revert seen. induction before as [|s xs IH]; intro seen; cbn.
+  - now rewrite E.
+  - destruct (load s); auto.
+Qed.
+
+Theorem all_successes prefix rest :
+  Forall (fun pair => load (fst pair) = Some (snd pair)) prefix ->
+  (match rest with [] => True | s :: _ => load s = None end) ->
+  successful_after (map fst prefix ++ rest) = prefix.
+Proof.
+  intros H K. unfold successful_after.
+  enough (Q : forall seen, read_through seen (map fst prefix ++ rest) =
+                           rev seen ++ prefix) by apply (Q []).
+  induction H as [|[s v] xs L H IH]; intro seen; cbn.
+  - rewrite app_nil_r. destruct rest; cbn; [reflexivity|now rewrite K].
+  - cbn in L. rewrite L, IH. cbn. now rewrite <- app_assoc.
+Qed.
+End Prefix.

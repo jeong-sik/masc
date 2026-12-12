@@ -9,3 +9,8 @@ Print Assumptions quiet_iff.
 Print Assumptions before_stop.
 Print Assumptions every_unread_seen.
 Print Assumptions interrupted_read.
+Print Assumptions read_through_prefix.
+Print Assumptions completed_only.
+Print Assumptions prefix_exact.
+Print Assumptions no_fault_crossed.
+Print Assumptions all_successes.

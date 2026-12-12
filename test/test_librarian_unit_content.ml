@@ -361,6 +361,51 @@ let test_a_bundle_that_does_not_read () =
     (reading [ slice stored.bundle 2 2 ])
 ;;
 
+(* A later span can fail after the reader already made a whole
+   question. It must not hide that prefix or be counted in its reach. *)
+let test_content_fault_after_work () =
+  with_stores @@ fun stored ->
+  let module Q = Masc.Librarian_question_units in
+  let make line segment =
+    let part = span (Announced_reset { cause = Recovered; segment }) in
+    { part with line; past_line = line + 10 }
+  in
+  let bundle line digest skip take =
+    make line (segment ~record:(checkpoint [ slice digest skip take ]) ())
+  in
+  let first = bundle 10 stored.bundle 0 1 in
+  let empty = make 20 (segment ()) in
+  let empty = { empty with next = { through with closed_messages = 0 } } in
+  let last = bundle 50 stored.bundle 1 1 in
+  let read head after = Q.contents stored.stores ~width:All { before = []; head; after } in
+  let prefix head failure head_items missing =
+    match read head [ empty; failure; last ] with
+    | Error _ -> fail "a later content error suppressed a completed unit"
+    | Ok { reach; offered; units; trace } ->
+      check (list int) "only the prefix" [ 10; 20 ]
+        (List.map (fun (u : Read_unit.t) -> u.line) units);
+      check int "stops at the last empty span" empty.past_line reach.turn_log_offset;
+      check bool "keeps that boundary" true (reach.covered = empty.next);
+      check string "prefix trace" empty.through.trace trace;
+      check (pair int int) "only successfully read, nonempty units"
+        (1, head_items) (offered.units, offered.head_items);
+      check int "only real missing parts" missing (List.length (Read_unit.missing_at units))
+  in
+  let broken = bundle 30 stored.bundle 2 2 in
+  prefix first broken 1 0;
+  prefix (bundle 10 (Objects.digest_of_bytes "absent") 0 1) broken 0 1;
+  (match read broken [ last ] with
+   | Error (Content_unreadable { span }) -> check int "the next head is the fault" 30 span.line
+   | _ -> fail "a bad head is still a fault");
+  Sys.remove stored.external_path;
+  Unix.mkdir stored.external_path 0o700;
+  let offline = make 30 (segment ~external_rows:(range 0 1) ()) in
+  prefix first offline 1 0;
+  match read offline [ last ] with
+  | Error (Content_unread _) -> ()
+  | _ -> fail "an inaccessible head is still a read error"
+;;
+
 (* §5.3: each record reads what its turn left nowhere else. One turn on
    Agent Core reads its checkpoint and the internal file, which holds only
    the reply the checkpoint does not replay, and not the main file, which
@@ -926,6 +971,7 @@ let () =
     [ ( "content"
       , [ test_case "each store in order" `Quick test_each_store_in_order
         ; test_case "what a store does not hold" `Quick test_what_a_store_does_not_hold
+        ; test_case "a later store failure leaves a complete prefix" `Quick test_content_fault_after_work
         ; test_case "a bundle that does not read" `Quick test_a_bundle_that_does_not_read
         ; test_case "each record reads what only it holds" `Quick test_each_record_reads_what_only_it_holds
         ; test_case "layer-2 witness dedup hides redundant chat mirrors cleanly" `Quick

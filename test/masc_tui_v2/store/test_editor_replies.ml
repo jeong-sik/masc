@@ -160,8 +160,97 @@ let test_failed_other_source () =
   List.iter (fun action ->
     let next, _ = receive m (success ~action ~reference:"alpha" m.modal_submission_seq) in
     check bool "alpha cannot clear or retry beta's failed read" true
-      (next.runtime.skill_editor_loaded = m.runtime.skill_editor_loaded))
+      (next.runtime.skill_editor_loaded = m.runtime.skill_editor_loaded);
+    let beta : Wire_runtime.skill_surface_entry =
+      { reference = "beta"; reference_json = Some (`Assoc []); kind = Skill_instruction;
+        summary = None; error = None } in
+    let refreshed, cmds =
+      receive next (Msg.Reply_skills (Ok { state = "ready"; snapshot_revision = None;
+                                            surfaces = [beta]; shadows = []; rejections = [] }))
+    in
+    check bool "the catalog keeps beta's 403" true
+      (refreshed.runtime.skill_editor_loaded = m.runtime.skill_editor_loaded
+       && not (List.exists (function
+          | Cmd.Http_post { req = Cmd.Post_skill_editor_read _; _ } -> true
+          | _ -> false) (Cmd.flatten cmds))))
     [`Save; `Delete; `Create]
+
+let test_created_source_takes_precedence () =
+  let reference = "trailing" in
+  let ref_json source =
+    `Assoc [ "identity", `Assoc [ "source_id", `String source; "package_id", `String reference;
+                                "name", `String reference ];
+             "content_revision", `String "same" ]
+  in
+  let surface source : Wire_runtime.skill_surface_entry =
+    { reference; reference_json = Some (ref_json source); kind = Skill_instruction;
+      summary = None; error = None }
+  in
+  let m = inspecting reference in
+  let loaded : Wire_runtime.skill_editor_loaded =
+    { reference; reference_json = ref_json "late"; snapshot_revision = "r2";
+      source_text = "original"; access = Skill_read_only }
+  in
+  let m = { m with runtime =
+      Runtime_store.apply_skill_editor_loaded ~observed_at:now ~reference loaded m.runtime }
+  in
+  let check_source ~status ~first ~second expected =
+    let next, _ =
+      receive m (Msg.Reply_skill_editor_outcome {
+        action = `Create; reference; modal_submission_id = 31;
+        result = Ok { status; snapshot_revision = Some "r3"; reason = None;
+                      recovery_id = None; audit_status = None; preview = None } })
+    in
+    let seen, cmds =
+      receive next (Msg.Reply_skills (Ok { state = "ready"; snapshot_revision = Some "r3";
+           surfaces = [surface first; surface second]; shadows = []; rejections = [] }))
+    in
+    let reads = Cmd.flatten cmds |> List.filter_map (function
+      | Cmd.Http_post { req = Cmd.Post_skill_editor_read read; _ } ->
+          Some (read.reference, read.reference_json)
+      | _ -> None)
+    in
+    check bool "re-read only a changed source" true (reads = expected);
+    check bool "a duplicate display name cannot authorize a write" true
+      (Option.is_none (Runtime_store.skill_mutation_target ~reference seen.runtime));
+    let fresh = { loaded with reference_json = ref_json first; access = Skill_read_write;
+                              source_text = "new" } in
+    let final =
+      if expected = [] then seen
+      else fst (receive seen (Msg.Reply_skill_editor_loaded { reference; result = Ok fresh }))
+    in
+    check bool "inspector keeps the winning source" true
+      (Runtime_store.skill_editor_loaded_for ~reference final.runtime =
+         Some (if expected = [] then loaded else fresh))
+  in
+  check_source ~status:"created_and_published" ~first:"workspace" ~second:"late"
+    [ reference, ref_json "workspace" ];
+  check_source ~status:"created_but_shadowed" ~first:"late" ~second:"workspace" []
+
+let test_open_draft_does_not_follow_a_new_revision () =
+  let reference = "alpha" in
+  let m = loaded_skill ~requested:reference ~reference in
+  let surface : Wire_runtime.skill_surface_entry =
+    { reference; reference_json = Some (`Assoc ["content_revision", `String "later"]);
+      kind = Skill_instruction; summary = None; error = None }
+  in
+  let check_draft (kind, text) =
+    let opened, _ = Update_nav.open_inline_modal m kind in
+    let modal = Option.map (Model.modal_update_active_field (fun _ -> text)) opened.inline_modal in
+    let next, cmds =
+      receive { opened with inline_modal = modal }
+        (Msg.Reply_skills (Ok { state = "ready"; snapshot_revision = Some "r4";
+                               surfaces = [surface]; shadows = []; rejections = [] }))
+    in
+    check bool "do not substitute the draft's source" true
+      (not (List.exists (function
+        | Cmd.Http_post { req = Cmd.Post_skill_editor_read _; _ } -> true
+        | _ -> false) (Cmd.flatten cmds)));
+    let _, writes = Update_nav_submit.submit_inline_modal ~now next in
+    check bool "a changed revision blocks submission" true (Cmd.flatten writes = [])
+  in
+  List.iter check_draft [Nav.Skill_edit_form { reference }, "local edit";
+                         Nav.Skill_delete_confirm { reference }, "DELETE"]
 
 let test_new_skill_preview () =
   let m = loaded_skill ~requested:"alpha" ~reference:"alpha" in
@@ -184,6 +273,8 @@ let () =
     test_case "unrelated skill write" `Quick test_unrelated_skill_write;
     test_case "saved after closing the editor" `Quick test_saved_after_escape;
     test_case "failed read of a different skill" `Quick test_failed_other_source;
+    test_case "higher-priority skill source" `Quick test_created_source_takes_precedence;
+    test_case "retain draft target on a catalog change" `Quick test_open_draft_does_not_follow_a_new_revision;
     test_case "preview for a new skill" `Quick test_new_skill_preview;
     test_case "skill create" `Quick (check_skill `Create Nav.Skill_create_form);
     test_case "skill save" `Quick (check_skill `Save (Nav.Skill_edit_form { reference = "alpha" }));

@@ -129,6 +129,17 @@ prepare_builder() {
 build_one() {
   arch="$1"
   out="$repo_root/$OUT_DIR/masc-exec-shim-linux-$arch"
+  # The container writes the bytes under this name, and the host installs
+  # them as $out with the mode. The container sets no mode through the bind
+  # mount: Docker Desktop on macOS mounts the directory as type `fakeowner`,
+  # which shows every file as the container user's, and there `install -m 755`
+  # on a file the container has just made ends now and then with "setting
+  # permissions for ...: Operation not permitted". The host copies the file
+  # because it cannot always set the mode in place: on a Linux host whose
+  # user is not the image user, a CI runner for one, the file belongs to the
+  # image user. The umask keeps that file readable to the host user.
+  written="$out.partial"
+  rm -f "$written"
   # A new binary leaves an earlier notice archive describing other bytes.
   rm -f "$repo_root/$OUT_DIR/masc-exec-shim-licenses-linux-$arch.tar.gz"
   prepare_builder "$arch"
@@ -145,7 +156,10 @@ build_one() {
     "${identity_args[@]}" \
     "$tag" \
     sh -lc 'cd /tmp && opam exec --switch=masc-shim -- dune build --root /src --build-dir /tmp/shimbuild bin/masc_exec_shim.exe \
-      && install -m 755 /tmp/shimbuild/default/bin/masc_exec_shim.exe /out/masc-exec-shim-linux-'"$arch"''
+      && umask 022 \
+      && cat /tmp/shimbuild/default/bin/masc_exec_shim.exe > /out/masc-exec-shim-linux-'"$arch"'.partial'
+  install -m 755 "$written" "$out"
+  rm -f "$written"
   # Non-PIE static reports exactly "statically linked". A dynamic binary
   # would resurrect the glibc-version dependency this script exists to
   # remove, and static-pie is rejected on purpose (see the link flags above).

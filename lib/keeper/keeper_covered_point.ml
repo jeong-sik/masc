@@ -41,26 +41,22 @@ type scanning =
    read in part is a [Reset] not read to its end. *)
 let read_unread_lines ~turns_path ~line ~(within : Librarian_log.within) =
   let not_scanned fmt = Printf.ksprintf (fun detail -> Not_scanned { detail }) fmt in
+  let partial =
+    match within with Whole -> false | Item _ | Bound_item _ -> true
+  in
   let step scanning (scanned : Store.scanned) =
     match scanned.line with
     | Error (_ : Store.undecodable) ->
       Scan.Stop (not_scanned "the turn log line at byte %d does not decode" scanned.at)
     | Ok read ->
-      (match scanning, read, within with
-       | At_the_read_unit, Log.Closed _, (Librarian_log.Whole | Librarian_log.Item _)
-       | At_the_read_unit, Log.Reset _, Librarian_log.Whole ->
-         Scan.Continue After_the_read_unit
-       | At_the_read_unit, Log.Reset _, Librarian_log.Item (_ : Librarian_unit.item_name) ->
-         Scan.Stop (Reset_at { offset = scanned.at })
-       | ( At_the_read_unit
-         , (Log.Log_started _ | Log.Opened _)
-         , (Librarian_log.Whole | Librarian_log.Item _) ) ->
+      (match scanning, read, partial with
+       | At_the_read_unit, Log.Closed _, _
+       | At_the_read_unit, Log.Reset _, false -> Scan.Continue After_the_read_unit
+       | At_the_read_unit, Log.Reset _, true
+       | After_the_read_unit, Log.Reset _, _ -> Scan.Stop (Reset_at { offset = scanned.at })
+       | At_the_read_unit, (Log.Log_started _ | Log.Opened _), _ ->
          Scan.Stop (not_scanned "the turn log line at byte %d ends no unit" scanned.at)
-       | After_the_read_unit, Log.Reset _, (Librarian_log.Whole | Librarian_log.Item _) ->
-         Scan.Stop (Reset_at { offset = scanned.at })
-       | ( After_the_read_unit
-         , (Log.Log_started _ | Log.Opened _ | Log.Closed _)
-         , (Librarian_log.Whole | Librarian_log.Item _) ) ->
+       | After_the_read_unit, (Log.Log_started _ | Log.Opened _ | Log.Closed _), _ ->
          Scan.Continue After_the_read_unit)
   in
   if line < 0

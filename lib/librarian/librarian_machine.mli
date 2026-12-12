@@ -416,7 +416,7 @@ type act_refusal =
   | Snapshot_unreadable
   | Not_replaced
   (** The turn log is not the one named, or it is the one reading names and
-      the stored offset is one of its lines: there is nothing to restart. *)
+      the stored position is still usable. *)
   | Turn_log_unread
   (** The turn log could not be read now, so the act's condition was not
       read. Nothing changed. *)
@@ -486,8 +486,8 @@ val adopt
     and the reader, run again from the tail, finds either:
 
     - another turn log than the tail names: a [Skip (Turn_log_replaced _)];
-    - the same one, and the stored offset past its end or not at the start
-      of a line: a [Skip (Position_lost _)].
+    - the same one with an invalid offset, a vanished partial unit
+      or a changed partition: a [Skip (Position_lost _)].
 
     The line names the file and reads it from its first line, as a first
     boot does. It keeps the working state and leaves the snapshot. The

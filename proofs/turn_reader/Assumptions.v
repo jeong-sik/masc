@@ -38,3 +38,8 @@ Print Assumptions identity_first.
 Print Assumptions accepted_cursor.
 Print Assumptions one_file.
 Print Assumptions swapped_at_eof.
+Print Assumptions legacy_hole.
+Print Assumptions stable_hole.
+Print Assumptions verified_suffix.
+Print Assumptions changed_order.
+Print Assumptions flattened_history.

@@ -75,3 +75,5 @@ type admission =
 val check_cursor :
   ('a2 -> 'a2 -> bool) -> 'a2 -> 'a2 option -> 'a1 coverage -> int ->
   admission
+
+val same_partition : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool -> bool

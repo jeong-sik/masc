@@ -181,7 +181,7 @@ let test_the_turn_log_is_asked_at_the_views_position () =
           ( line
           , match within with
             | Librarian_log.Whole -> -1
-            | Librarian_log.Item { Librarian_unit.store = _; at } -> at ))
+            | Librarian_log.Item { at; _ } | Bound_item ({ at; _ }, _) -> at ))
        !asked)
 ;;
 

@@ -166,7 +166,8 @@ type read_error =
   (** [Turn_log_replaced] or [Position_lost]: the file is not the one the
       commit log names, the offset contradicts the covered position, or its
       row is gone. A complete unit may end exactly at EOF. A partial unit
-      may not start there. *)
+      may not start there, and must still have the partition in which
+      the committed item came before the remaining items. *)
   | Unread of { detail : string }
   (** The file could not be read, or it changed while it was read. *)
 
@@ -184,7 +185,8 @@ val has_items : span -> bool
 (** Where reading stands once the unit is read through [within]. [Whole]:
     through its line, [covered] at [next], and the next read starting just
     past the line. [Item _]: [covered] at [from], and the next read starting
-    at the line again, since the unit is not finished. *)
+    at the line again, since the unit is not finished. Its [Bound_item]
+    records the partition used to order the two segments. *)
 val reach : span -> Librarian_log.within -> Librarian_read_result.reach
 
 (** §9.2 "there is something unread": a unit with items was read, or reading

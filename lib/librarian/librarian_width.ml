@@ -30,7 +30,7 @@ type passed = Laws.passed =
 
 let passed offered : Librarian_log.within -> passed = function
   | Whole -> Laws.passed_count offered false
-  | Item (_ : Librarian_unit.item_name) -> Laws.passed_count offered true
+  | Item _ | Bound_item _ -> Laws.passed_count offered true
 ;;
 
 type t = Laws.memory

@@ -17,8 +17,12 @@ module Digest := Agent_core.Checkpoint_objects
 type within =
   | Whole
   | Item of Librarian_unit.item_name
-  (** Through this item: every item before it in the unit's order was read
-      with it. *)
+  (** A content read ends at this item. Also decodes old partial
+      commits, which did not identify the unit's partition. *)
+  | Bound_item of Librarian_unit.item_name * Digest.digest
+  (** Through this item, bound to the ordered store ranges and slices
+      that located it. A new partial commit keeps this evidence even
+      when another write merely carries its position forward. *)
 
 (** The last thing that was read. *)
 type position =
@@ -55,8 +59,8 @@ type hole =
       ; length : int (** The file's length when reading restarted. *)
       }
   (** An operator's [Restart_reading]: the same turn log, and the stored
-      offset is past its end or not at the start of a line. It is read from
-      its first line, so what was read before is read again. *)
+      position is lost, including when the partition of a partly read
+      unit changed. Reading starts over from the first line. *)
   | Line_unreadable of
       { offset : int (** Byte offset of the line in the turn log. *)
       ; sha : Digest.digest

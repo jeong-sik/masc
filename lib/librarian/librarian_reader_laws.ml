@@ -164,3 +164,11 @@ let check_cursor eq expected observed through offset =
     then if consistent through offset then Read_rows else Lost
     else Wrong_file
   | None -> Wrong_file
+
+(** val same_partition :
+    ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool -> bool **)
+
+let same_partition eq saved current intact =
+  match saved with
+  | Some key -> eq key current
+  | None -> intact

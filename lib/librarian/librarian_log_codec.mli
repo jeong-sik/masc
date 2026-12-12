@@ -40,7 +40,11 @@
     whole is [{ "kind": "whole" }], and one read through an item is
     [{ "kind": "item", "store": "history", "at": 1234 }]: [store] is [chat],
     [external], [agent_core], [history] or [internal], and [at] is the
-    item's coordinate in that store ({!Librarian_unit.item_name}).
+    item's coordinate in that store ({!Librarian_unit.item_name}). New
+    partial commits add [partition], the SHA-256 hex digest of the
+    unit's ordered coordinates. A present digest must decode. Older
+    binaries that require the original exact field set cannot open
+    a tail with this field.
 
     ["memory"] is ["not_shown"] for a question that showed one item alone.
     A byte or row part is [history_bytes], [internal_bytes], [chat_bytes] or

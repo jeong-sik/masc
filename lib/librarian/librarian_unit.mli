@@ -91,7 +91,7 @@ type input_fault =
       { offset : int
       ; length : int (** The file's length. *)
       }
-  (** The same file, and the stored offset is past its end or not at the
-      start of a line. *)
+  (** The same file with an invalid cursor, a missing partial unit
+      or a changed ordering of the stores within that unit. *)
   | Content_unreadable of { line : int }
   (** A bundle the unit at [line] names is there and cannot be read now. *)

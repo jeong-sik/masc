@@ -493,3 +493,46 @@ Proof.
     specialize (E old [] (or_intror (or_introl eq_refl))). contradiction.
 Qed.
 End Windows.
+
+(** An item coordinate orders one store. It does not order all stores
+    until the unit's two segments are known. A committed partition is
+    compared before taking any suffix, including a now-empty suffix. *)
+Definition same_partition {D : Type} (eq : D -> D -> bool)
+    (saved : option D) (current : D) (intact : bool) :=
+  match saved with None => intact | Some key => eq key current end.
+
+Theorem legacy_hole {D} eq (now : D) :
+  same_partition eq None now false = false.
+Proof. reflexivity. Qed.
+
+Theorem stable_hole {D} eq (key : D) intact :
+  (forall x y, eq x y = true <-> x = y) ->
+  same_partition eq (Some key) key intact = true.
+Proof. intros E. apply E. reflexivity. Qed.
+
+Theorem verified_suffix {D I} eq (key current : D) intact
+    (items : D -> list I) before name after :
+  (forall x y, eq x y = true <-> x = y) ->
+  same_partition eq (Some key) current intact = true ->
+  items key = before ++ name :: after ->
+  skipn (S (length before)) (items current) = after.
+Proof.
+  intros E H P. unfold same_partition in H. apply E in H. subst.
+  rewrite P. clear P. induction before; cbn; auto.
+Qed.
+
+Theorem changed_order {D I} eq (key current : D) intact (items : D -> list I) :
+  (forall x y, eq x y = true <-> x = y) ->
+  items key <> items current -> same_partition eq (Some key) current intact = false.
+Proof.
+  intros E N. unfold same_partition. destruct (eq key current) eqn:H; auto.
+  apply E in H. congruence.
+Qed.
+
+(** Both units have a legal partial position at History. The remaining
+    checkpoint item moves *before* that position after merging. *)
+Theorem flattened_history {I : Type} (history checkpoint : I) rest :
+  skipn 1 ([history;checkpoint] ++ rest) = checkpoint :: rest /\
+  skipn 2 ([checkpoint;history] ++ rest) = rest /\
+  checkpoint :: rest <> rest.
+Proof. cbn. repeat split. intro H. apply (f_equal (@length I)) in H. cbn in H. lia. Qed.

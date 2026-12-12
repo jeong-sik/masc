@@ -492,6 +492,8 @@ let test_read_only_frame_boundaries () =
         let suffix =
           require_store (Store.read_only_snapshot ~codec ~dir ~previous:initial ())
         in
+        let jobs = (Codec.stats codec).decode_canonical_event in
+        check int "one standalone event per read at a window boundary" 2 jobs.completed;
         check_events "snapshot across a frame boundary" events snapshot.appended_events;
         check_events "suffix across a frame boundary" events suffix.appended_events);
       let wal = Eio.Path.(dir / "events.v1.wal") in
@@ -773,10 +775,15 @@ let test_window_reports_the_first_bad_event () =
     let bytes = Bytes.of_string original in
     let second_start = payload_start second in
     let changed = Event.to_json_string (rewrite_event_seq second 3) in
-    check int "same extent" (String.length (Event.to_json_string second)) (String.length changed);
+    check
+      int
+      "same extent"
+      (String.length (Event.to_json_string second))
+      (String.length changed);
     Bytes.blit_string changed 0 bytes second_start (String.length changed);
     let digest = Agent_core_sha256.(to_raw_string (digest_string changed)) in
-    Bytes.blit_string digest 0 bytes (second_start - String.length digest) (String.length digest);
+    let digest_start = second_start - String.length digest in
+    Bytes.blit_string digest 0 bytes digest_start (String.length digest);
     Bytes.set bytes (payload_start third) '\000';
     let damaged = Bytes.to_string bytes in
     Eio.Path.with_open_out ~create:(`Or_truncate 0o600) wal (fun file ->

@@ -1111,6 +1111,42 @@ type scan_mode =
   | Rebuild_durable_index
   | Read_only_events
 
+let scan_event codec input mode locations ~offset (frame : Frame.t) pending =
+  let following =
+    match mode with
+    | Read_only_events -> Wal_input.buffered_suffix input ~offset:frame.next_offset
+    | Rebuild_durable_index -> ""
+  in
+  if String.length following >= Frame.header_size
+  then (
+    let* replayed =
+      Codec.decode_window codec pending ~following
+      |> Result.map_error (fun failure -> Codec_failure failure)
+    in
+    let+ next = batch_validation_result replayed in
+    next, locations)
+  else (
+    (* This includes every large event. Its independent checksum pass
+       retired the window. Keep the potentially long batch hash on the
+       caller, where each slice yields to the caller's cancellation scope. *)
+    let located = { offset; payload = Replay.payload pending } in
+    let* event = decode_located_payload codec located in
+    Eio.Fiber.check ();
+    let+ next = Replay.accept pending event |> batch_validation_result in
+    match mode with
+    | Read_only_events -> next, locations
+    | Rebuild_durable_index ->
+      let seq = Event.seq event in
+      let location =
+        { seq
+        ; payload_offset = frame.payload_offset
+        ; payload_length = String.length frame.payload
+        ; frame = frame_guard offset frame
+        }
+      in
+      next, Sequence_map.add seq location locations)
+;;
+
 let scan_committed_batches
       codec
       input
@@ -1137,29 +1173,7 @@ let scan_committed_batches
        | Advanced next -> scan next locations
        | Decode pending ->
          let* next, locations =
-           match mode with
-           | Read_only_events ->
-             let following = Wal_input.buffered_suffix input ~offset:frame.next_offset in
-             let* replayed =
-               Codec.decode_window codec pending ~following
-               |> Result.map_error (fun failure -> Codec_failure failure)
-             in
-             let+ next = batch_validation_result replayed in
-             next, locations
-           | Rebuild_durable_index ->
-             let located = { offset; payload = Replay.payload pending } in
-             let* event = decode_located_payload codec located in
-             Eio.Fiber.check ();
-             let+ next = Replay.accept pending event |> batch_validation_result in
-             let seq = Event.seq event in
-             let location =
-               { seq
-               ; payload_offset = frame.payload_offset
-               ; payload_length = String.length frame.payload
-               ; frame = frame_guard offset frame
-               }
-             in
-             next, Sequence_map.add seq location locations
+           scan_event codec input mode locations ~offset frame pending
          in
          Eio.Fiber.yield ();
          scan next locations)

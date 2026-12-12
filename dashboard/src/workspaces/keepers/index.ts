@@ -620,6 +620,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
             <${connectorTimeline.Component}
               key=${listing.kind === 'value' ? JSON.stringify(listing.data.observerInstance ?? null) : 'pending'}
               roster=${rosterItems} loading=${roster.kind === 'loading'} error=${rosterReadError}
+              coverage=${listing.kind === 'value' ? listing.data : undefined}
               retryRoster=${() => void refreshRoster('manual')}
               back=${() => props.onNavigate(ROUTE.keepers)}
               onKeeper=${(name: string) => props.onNavigate(keeperPath(name, 'chat'))} />

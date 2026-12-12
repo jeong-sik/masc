@@ -8,10 +8,12 @@ import { readConnectorCalls, timelinePageReader, type KeeperCalls } from './conn
 import { keeperOwnershipKey } from './keeper-access'
 import { identityConnectionsFailure, loadKeeperIdentityConnections, readKeeperIdentityConnections } from './keeper-identity-connections'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
+import type { KeeperListing } from './keepers-api'
 import type { KeeperRosterItem } from './types'
 
 export interface KeeperConnectorTimelineProps {
   readonly roster: readonly KeeperRosterItem[]
+  readonly coverage?: Pick<KeeperListing, 'total' | 'truncated'>
   readonly loading: boolean
   readonly error?: string
   readonly retryRoster: () => void
@@ -21,6 +23,7 @@ export interface KeeperConnectorTimelineProps {
 
 interface ConnectedProps {
   readonly sources: readonly TimelineSource[]
+  readonly partial?: string
   readonly back: () => void
   readonly onKeeper: (name: string) => void
 }
@@ -41,10 +44,16 @@ export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
       }}>다시 불러오기</button>${back}
     </div>`
   }
+  const total = props.coverage?.total
+  const partial = total !== undefined && total > props.roster.length
+    ? `Keeper 목록 일부만 조회했습니다 (${props.roster.length.toLocaleString()}/${total.toLocaleString()}명).`
+    : props.coverage?.truncated ? 'Keeper 목록 일부만 조회했습니다.' : undefined
   if (!sources.length) {
     const busy = props.loading || (props.roster.length > 0 && read.kind !== 'value')
     return html`<div className="kp-empty" role="status">
-      ${busy ? 'Keeper의 서비스 연결을 확인하고 있습니다…' : '조회할 수 있는 Keeper에 연결된 서비스가 없습니다.'}
+      ${busy ? 'Keeper의 서비스 연결을 확인하고 있습니다…'
+        : partial ? partial + ' 이 범위에서 확인된 연결이 없습니다.' : '조회할 수 있는 Keeper에 연결된 서비스가 없습니다.'}
+      ${partial && !busy && html`<button type="button" className="btn-ghost" onClick=${props.retryRoster}>목록 다시 확인</button>`}
       ${!busy && html`<button type="button" className="btn-ghost"
         onClick=${() => void loadKeeperIdentityConnections('manual')}>연결 다시 확인</button>`}
       ${back}
@@ -54,13 +63,15 @@ export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
   // scope change invalidates the private rows and the mounted page cache.
   const scope = sources.map(s => JSON.stringify([
     s.name, keeperOwnershipKey(s.ownership),
-    s.connections.map(c => JSON.stringify([c.providerId, c.providerLabel, c.state.kind])).sort(),
+    s.connections.map(c => JSON.stringify([c.providerId, c.providerLabel])).sort(),
   ])).sort()
   return html`<${ConnectedTimeline} key=${JSON.stringify([sessionEpoch.value, scope])}
-    sources=${sources} onKeeper=${props.onKeeper} back=${props.back} />`
+    sources=${sources} partial=${partial} onKeeper=${props.onKeeper} back=${props.back} />`
 }
 
 function ConnectedTimeline(props: ConnectedProps) {
+  // Keep the read scope stable. The UI gets the current switch state even
+  // when an in-flight request was started while the service was still on.
   const [sources] = useState(() => props.sources)
   const [read, setRead] = useState({ limit: 50, generation: 0 })
   const [pages, setPages] = useState<ReadonlyMap<string, KeeperCalls>>(() => new Map())
@@ -97,6 +108,7 @@ function ConnectedTimeline(props: ConnectedProps) {
     </button>
   `
   const notice = html`
+    ${props.partial && html`<span className="ct-partial" role="status">${props.partial}</span>`}
     <span role="status">Keeper ${all.filter(p => !p.failed).length}/${sources.length}명 ${busy ? '조회 중' : '조회'}</span>
     <span>각 Keeper의 최근 도구 호출 ${read.limit}건 기준</span>
     ${!busy && all.some(page => page.full) && read.limit < 200 && html`
@@ -107,6 +119,6 @@ function ConnectedTimeline(props: ConnectedProps) {
       ${issues.map(page => html`<div key=${page.name}><bdi>${page.name}</bdi> · ${page.failed ? '조회 실패' : page.warning}</div>`)}
     </details>`}
   `
-  return html`<${ConnectorTimeline} sources=${sources} rows=${rows} busy=${busy} incomplete=${issues.length > 0} notice=${notice}
+  return html`<${ConnectorTimeline} sources=${props.sources} rows=${rows} busy=${busy} incomplete=${!!props.partial || issues.length > 0} notice=${notice}
     renderResult=${render} onKeeper=${props.onKeeper} actions=${actions} />`
 }

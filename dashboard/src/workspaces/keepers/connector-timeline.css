@@ -218,7 +218,8 @@
 .ct-dates + .ct-dates { margin-top: var(--sp-2); }
 .ct-original { color: var(--ct-muted); font-size: var(--fs-13); }
 .ct-original > span { display: inline-block; padding: var(--sp-1) var(--sp-2); }
-.ct-notice summary { cursor: pointer; color: var(--warn-fg); }
+.ct-notice summary, .ct-notice .ct-partial { color: var(--warn-fg); }
+.ct-notice summary { cursor: pointer; }
 .ct-notice details > div { padding-inline-start: var(--sp-3); }
 @container connector-feed (max-width: 33rem) {
   .ct-controls { position: relative; }

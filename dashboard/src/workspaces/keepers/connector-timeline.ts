@@ -1,5 +1,5 @@
 import {
-  memo, useDeferredValue, useEffect, useId, useMemo, useRef, useState,
+  memo, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type ChangeEvent, type ReactNode,
 } from 'react'
 import {
@@ -70,12 +70,21 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
   const next = useRef<HTMLButtonElement>(null)
   const close = () => { setPanel(null); setNeedle('') }
   const start = useRef<HTMLDivElement>(null)
+  const pendingScroll = useRef(false)
   const returnToStart = () => {
-    const node = start.current
-    const top = node?.closest('.ct-pane')?.getBoundingClientRect().top ?? 0
-    if (!panel && node && node.getBoundingClientRect().top < top) node.scrollIntoView?.({ block: 'start' })
+    pendingScroll.current = true
     setLimit(batch)
   }
+  useLayoutEffect(() => {
+    // Keep the picker still during multi-select. Move the list once it
+    // closes, including when closed with Escape or an outside click.
+    if (panel || !pendingScroll.current) return
+    pendingScroll.current = false
+    const node = start.current
+    const pane = node?.closest('.ct-pane')
+    if (pane) pane.scrollTop = 0
+    else if (node && node.getBoundingClientRect().top < 0) node.scrollIntoView?.({ block: 'start' })
+  }, [filters, panel])
   const patch = (values: TimelineFilters) => {
     setFilters(prev => ({ ...prev, ...(values.services ? { tool: undefined } : {}), ...values }))
     returnToStart()
@@ -106,12 +115,14 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
       document.removeEventListener('focusin', outside)
     }
   }, [panel])
-  const services = useMemo(() => {
+  const { services, switches } = useMemo(() => {
     const list = new Map<string, string>()
+    const switches = new Map<string, TimelineSource['connections']>()
     for (const source of sources) {
+      switches.set(source.name, source.connections)
       for (const c of source.connections) list.set(c.providerId, c.providerLabel)
     }
-    return list
+    return { services: list, switches }
   }, [sources])
   const later = useDeferredValue(filters)
   const { results, counts, tools, total } = useMemo(() => timelineOptions(rows, later), [rows, later])
@@ -245,13 +256,14 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
       ${reversedDates ? html`<p role="alert">종료일을 시작일과 같거나 더 늦게 선택하세요.</p>`
         : !shown.length && html`<div className="ct-empty" role="status">
           ${busy ? '커넥터 호출을 확인하고 있습니다…'
-            : incomplete ? '조회가 불완전합니다. 위의 Keeper별 기록 상태를 확인하세요.'
+            : incomplete ? '조회가 불완전합니다. 위의 목록과 기록 상태를 확인하세요.'
               : active || filters.query ? '조건에 맞는 호출이 없습니다.' : '조회한 기록에 커넥터 호출이 없습니다.'}
         </div>`}
       <div className="ct-list">
         ${shown.map((row, i) => {
           const { connection, entry, instant, outcome } = row
           const label = connection.providerLabel
+          const state = switches.get(entry.keeper)?.find(c => c.providerId === connection.providerId)?.state
           const day = instant ? dateLabel.format(instant) : '시각 미기록'
           return html`<div key=${row.id}>
             ${(i === 0 || shown[i - 1]?.day !== row.day) && html`<h3 className="ct-day">${day}</h3>`}
@@ -265,7 +277,7 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
                 <span className="ct-operation" title=${entry.tool}>${row.operation}</span>
                 <button type="button" className="ct-keeper" aria-label=${entry.keeper + ' Keeper만 보기'}
                   onClick=${() => patch({ keepers: [entry.keeper] })}>@<bdi>${entry.keeper}</bdi></button>
-                ${connection.state.kind !== 'on' && html`<small>${connection.state.kind === 'off' ? '현재 꺼짐' : '연결 상태 미확인'}</small>`}
+                ${state?.kind !== 'on' && html`<small>${state?.kind === 'off' ? '현재 꺼짐' : '연결 상태 미확인'}</small>`}
                 <span className="ct-outcome" data-state=${outcome} title=${'호출 ' + outcomes[outcome]}>${outcomes[outcome]}</span>
                 ${onKeeper && html`<button type="button" className="ct-go" onClick=${() => onKeeper(entry.keeper)}>대화 열기</button>`}
                 ${onService && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}

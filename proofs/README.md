@@ -189,7 +189,9 @@ OCaml callers with a real executor pool.
 ### Turn reader
 
 The object sweep can start at a saved offset only for the same turn
-log. If it is no longer a line boundary, all rows count. Closed lines
+log. If it is no longer a line boundary, all rows count. The collector
+also replays a partial unit before releasing earlier roots. A missing
+unit or a changed partition can require a restart. Closed lines
 name both slices in the ending session. Reset lines name slices in
 the preceding session. The extracted collector stops on a bad row,
 so the pass never treats unknown roots as empty. The preservation
@@ -213,7 +215,10 @@ encoding and unchanged item order within each declared store range.
 The digest covers the item, ranges, marks and slices. Available content
 can still become missing. A legacy partial turn without a digest needs
 a matching coordinate and either a witnessed reset or exactly one
-declared store, including any history masked by the current split. Arbitrary edits preserving the first row and those
+declared store, including any history masked by the current split.
+A partial reset needs a coordinate in its pre-change sources. Slice
+bounds must fit the same counters used to read content. Arbitrary
+edits preserving the first row and those
 coordinates, including regrowth past an old whole-unit cursor, can
 escape detection. The checks do not grant an atomic filesystem snapshot.
 

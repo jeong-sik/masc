@@ -544,6 +544,55 @@ let test_unread_lines_keep_what_they_point_at () =
       , true
       , true ) ]
 
+(* An older partial commit has no partition digest. The exact coordinate
+   it names must still be in a source of this Reset, before the clear. *)
+let test_legacy_reset_position () =
+  let module Input = Masc.Librarian_unread in
+  let run (store, at, with_bundle, chat_bytes, valid) = with_root (fun root ->
+    let trace = "trace-reader" in
+    let first = only_bundle (save_turns ~root ~session_id:trace ~marker:"first" 1) in
+    let second = only_bundle (save_turns ~root ~session_id:trace ~marker:"second" 1) in
+    let _, at_end = append_turn root ~at_end:(start_log root ~trace) ~trace ~closed:0 first in
+    let covered = mark ~trace (if at = max_int then max_int else 2) in
+    let closed_before =
+      if with_bundle then [ { Turn_log.bundle = second; skip = 0; take = 2 } ] else []
+    in
+    let before = { (mark ~trace (if with_bundle then 4 else 2)) with chat_bytes } in
+    let reset =
+      append_line root ~at_end
+        (Turn_log.Reset
+           { at = 3.0; cause = Announced Cleared; before; after = mark ~trace 0; closed_before })
+    in
+    commit_tail ~cursor:(`Within (Masc.Librarian_log.Item { store; at })) ~covered root
+      ~turn_log:reader_log ~turn_log_offset:reset.last_at;
+    let tail =
+      match Commit_store.read_tail (commit_log_path root) with
+      | Ok (Written { last; _ }) -> last
+      | Ok Nothing_written | Error _ -> fail "expected a commit tail"
+    in
+    let resumed =
+      match Input.read ~turns_path:(turn_log_path root) ~until:To_end tail with
+      | Ok { spans = [ { resume = Some _; _ } ]; _ } -> true
+      | Error (Fault (Position_lost _)) -> false
+      | Ok _ | Error _ -> fail "unexpected result of resuming the reset"
+    in
+    ignore (sweep root : Sweep.report);
+    check bool "the bundle before a lost reset is kept" (not valid)
+      (Sys.file_exists (object_path root trace first));
+    check bool "the reset keeps each declared bundle" with_bundle
+      (Sys.file_exists (object_path root trace second));
+    check bool "only the named coordinate can resume" valid resumed)
+  in
+  List.iter run
+    [ Masc.Librarian_unit.Agent_core, 2, false, 0, false
+    ; Agent_core, 2, false, 5, false
+    ; Agent_core, 2, true, 5, true
+    ; Agent_core, 1, true, 5, false
+    ; Agent_core, 4, true, 0, false
+    ; Agent_core, max_int, true, 0, false
+    ; Chat, 0, true, 5, true
+    ; Chat, 5, true, 5, false ]
+
 (* A [Reset] line's bundles belong to the trace before it and a [Closed]
    line's to the trace after it. *)
 let test_a_line_keeps_its_bundles_in_its_own_trace () = with_root (fun root ->
@@ -728,6 +777,7 @@ let () =
         ] )
     ; ( "unread turn-log lines"
       , [ test_case "unread lines keep what they point at" `Quick test_unread_lines_keep_what_they_point_at
+        ; test_case "a legacy item must still belong to its reset" `Quick test_legacy_reset_position
         ; test_case "a line keeps its bundles in its own trace" `Quick
             test_a_line_keeps_its_bundles_in_its_own_trace
         ; test_case "a turn log it cannot read removes nothing" `Quick

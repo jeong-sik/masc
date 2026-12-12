@@ -161,7 +161,12 @@ type group_idle_check = {
   group : Patchbay_first_class.slug;
 }
 type source_owner = Owner_in_backlog | Owner_at_event of string option
-type source_order = Independent_source | Requested_addon_output | Commits_task of int | Follows_task of int
+type source_order =
+  | Independent_source
+  | Requested_addon_output
+  | Commits_task of int
+  | Commits_turn_task of { revision : int; turn_ref : string }
+  | Follows_task of int
 type pending_source = private {
   sequence : int;
   order : source_order;
@@ -215,10 +220,10 @@ val first_source : state -> pending_source option
 val first_ready_source : ?deferred:int list -> state -> pending_source option
 val take_source : ?deferred:int list -> state -> int -> state option
 (** Sources held for routing inputs or signed occurrence authority remain durable.
-    Moves and decisions follow their Task sequence. A new Task's creation
-    can route independently of an unrelated Task's held move. An earlier
-    creation of that same Task must route before its moves. Selection
-    and removal use the same deferred set for this drain pass. *)
+    Creation, moves and decisions keep their order per Task. Moves also
+    keep their order within a turn. A dependent source waits for its own
+    revision even when another turn has already routed a later one.
+    Selection and removal use the same deferred set for this drain pass. *)
 
 type goal_replay = New_event | Already_routed | Identity_conflict
 

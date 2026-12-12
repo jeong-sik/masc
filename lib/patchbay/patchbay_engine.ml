@@ -148,7 +148,12 @@ type group_idle_check = {
   group : Patchbay_first_class.slug;
 }
 type source_owner = Owner_in_backlog | Owner_at_event of string option
-type source_order = Independent_source | Requested_addon_output | Commits_task of int | Follows_task of int
+type source_order =
+  | Independent_source
+  | Requested_addon_output
+  | Commits_task of int
+  | Commits_turn_task of { revision : int; turn_ref : string }
+  | Follows_task of int
 type pending_source = {
   sequence : int;
   order : source_order;
@@ -653,32 +658,53 @@ let settle_measurement st ((w : Patchbay_causes.Measurement.t),resolution) =
     end) st.sources in
   if !changed then {st with sources} else st
 
+module Source_ids = Set.Make (String)
+module Source_numbers = Set.Make (Int)
+
 let first_ready_source ?(deferred=[]) st =
-  (* A Task commit cannot overtake an earlier Task source even if that source
-     is waiting on configuration or a witness. Independent inputs may pass it. *)
-  let first_task = Delivery_map.to_seq st.sources |> Seq.find_map (fun (_, (source:pending_source)) ->
-    match source.order with Commits_task _ -> Some source.sequence
-    | Independent_source | Requested_addon_output | Follows_task _ -> None) in
-  let waiting_for_creation (source:pending_source) =
-    Delivery_map.to_seq st.sources
-    |> Seq.take_while (fun (seq,_) -> seq < source.sequence)
-    |> Seq.exists (fun (_, (prior:pending_source)) ->
-      String.equal prior.envelope.subject_key source.envelope.subject_key
-      && Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_task_created prior.envelope.fact)
-  in
-  st.sources |> Delivery_map.to_seq |> Seq.find_map (fun (_, (source:pending_source)) ->
-    if List.mem source.sequence deferred || Option.is_some source.idle_check
-       || source.required_board <> [] || source.required_measurements <> [] then None else match source.order with
-    | Independent_source | Requested_addon_output -> Some source
-    | Commits_task _ when first_task = Some source.sequence && not (waiting_for_creation source) -> Some source
-    | Follows_task required when required <= st.routed_task_sequence -> Some source
-    | Commits_task _ | Follows_task _ -> None)
+  (* Moves enter the engine in backlog order. A later move can route first
+     only for another Task and another turn. Thus each turn's last observed
+     sequence still covers every earlier move in that turn. The persisted
+     maximum alone cannot release a follower while its exact row is held.
+     The dependency indexes exist only for this pass over pending rows. *)
+  let pending = lazy (Delivery_map.fold (fun _ (row:pending_source) acc ->
+    match row.order with
+    | Commits_task revision | Commits_turn_task {revision;_} -> Source_numbers.add revision acc
+    | Independent_source | Requested_addon_output | Follows_task _ -> acc)
+    st.sources Source_numbers.empty) in
+  let deferred = Source_numbers.of_list deferred in
+  let rec select tasks turns rows =
+    match rows () with
+    | Seq.Nil -> None
+    | Seq.Cons ((_, (source:pending_source)), rest) ->
+      let ready = not (Source_numbers.mem source.sequence deferred)
+        && Option.is_none source.idle_check && source.required_board = []
+        && source.required_measurements = [] in
+      let move turn =
+        let task = source.envelope.subject_key in
+        if ready && not (Source_ids.mem task tasks)
+           && not (Option.fold ~none:false ~some:(fun id -> Source_ids.mem id turns) turn)
+        then Some source
+        else select (Source_ids.add task tasks)
+          (Option.fold ~none:turns ~some:(fun id -> Source_ids.add id turns) turn) rest in
+      match source.order with
+      | Independent_source when Patchbay_signal.out_port_matches_fact
+          Patchbay_first_class.Out_task_created source.envelope.fact -> move None
+      | Commits_task _ -> move None
+      | Commits_turn_task {turn_ref;_} -> move (Some turn_ref)
+      | Independent_source | Requested_addon_output ->
+          if ready then Some source else select tasks turns rest
+      | Follows_task required ->
+          if ready && required <= st.routed_task_sequence
+             && not (Source_numbers.mem required (Lazy.force pending))
+          then Some source else select tasks turns rest in
+  select Source_ids.empty Source_ids.empty (Delivery_map.to_seq st.sources)
 
 let take_source ?(deferred=[]) st sequence =
   match first_ready_source ~deferred st with
   | Some first when first.sequence = sequence ->
       let routed_task_sequence = match first.order with
-        | Commits_task revision -> revision
+        | Commits_task revision | Commits_turn_task {revision;_} -> max revision st.routed_task_sequence
         | Independent_source | Requested_addon_output | Follows_task _ -> st.routed_task_sequence in
       let code_turns =
         match first.code_turn_ref with
@@ -728,8 +754,11 @@ let accept_task_input st (row : Patchbay_task_input.committed) envelope =
     | Created -> st.last_task_creation, {st with last_task_creation=checkpoint},
         Independent_source, Owner_in_backlog
     | Approved _ | Rejected _ | Submitted | Completed | Claimed | Started | Cancelled | Released ->
+        let order = match row.input.turn_ref with
+          | None -> Commits_task row.sequence
+          | Some turn_ref -> Commits_turn_task {revision=row.sequence; turn_ref} in
         st.last_task_input, {st with last_task_input=checkpoint},
-        Commits_task row.sequence, Owner_at_event row.input.owner in
+        order, Owner_at_event row.input.owner in
   match previous with
   | Some (sequence, previous) when sequence = row.sequence ->
       if String.equal previous digest then Ok st else Error "Task source content conflicts with its committed revision"
@@ -3110,6 +3139,8 @@ let source_to_yojson (source:pending_source) =
     | Requested_addon_output -> `Assoc ["kind", `String "requested_addon_output"]
     | Independent_source -> `Assoc ["kind", `String "independent"]
     | Commits_task revision -> `Assoc ["kind", `String "commits_task"; "revision", `Int revision]
+    | Commits_turn_task {revision;turn_ref} ->
+        `Assoc ["kind", `String "commits_turn_task"; "revision", `Int revision; "turn_ref", `String turn_ref]
     | Follows_task revision -> `Assoc ["kind", `String "follows_task"; "revision", `Int revision] in
   let idle_check = Option.map (fun check -> `Assoc ["close_id",`String check.close_id;
       "keeper",`String check.keeper; "group",`String (Patchbay_first_class.slug_to_string check.group)]) source.idle_check in
@@ -3138,6 +3169,12 @@ let source_of_yojson i raw =
     match kind with
     | "requested_addon_output" -> let+ () = check_allowed_fields ~ctx ~allowed:["kind"] fields in Requested_addon_output
     | "independent" -> let+ () = check_allowed_fields ~ctx ~allowed:["kind"] fields in Independent_source
+    | "commits_turn_task" ->
+        let* () = check_allowed_fields ~ctx ~allowed:["kind";"revision";"turn_ref"] fields in
+        let* revision = require_int ~ctx fields "revision" in
+        let* turn_ref = require_non_blank_string ~ctx fields "turn_ref" in
+        if revision > 0 then Ok (Commits_turn_task {revision;turn_ref})
+        else Error (ctx ^ ": expected a committed Task revision")
     | "commits_task" | "follows_task" ->
         let* () = check_allowed_fields ~ctx ~allowed:["kind";"revision"] fields in
         let* n = require_int ~ctx fields "revision" in

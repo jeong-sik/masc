@@ -3792,6 +3792,11 @@ let outbox_rows config =
     | Some row -> row :: collect (I.acknowledge row state) in
   collect (Workspace_backlog.read_backlog_r config |> Result.get_ok).patchbay_task_inputs
 
+let reject_rewritten_task_input label (row:Patchbay_task_input.committed) input =
+  let module I = Patchbay_task_input in
+  let state, _ = I.record ~sequence:row.sequence input I.empty in
+  Alcotest.(check bool) label true (Result.is_error (I.of_yojson (I.to_yojson state)))
+
 let cut_task_ack config event_id =
   let interrupted = Workspace_patchbay_task_outbox.drain config ~accept:(fun row ->
     Result.get_ok (Patchbay_runtime.receive_committed_task ~config row);
@@ -3855,6 +3860,11 @@ let test_creation_outbox_recovery () =
   let ids = List.map (fun (row:I.committed) ->
       Alcotest.(check bool) "creation retains the creator and never counts as progress" true
         (row.input.work = Created && not row.changed && row.input.actor = Some "planner");
+      reject_rewritten_task_input "a different creator cannot acquire the original creation"
+        row {row.input with actor=Some "impostor"};
+      let goal_ids = if row.input.goal_ids = Known [] then I.Known ["goal-b"] else I.Known [] in
+      reject_rewritten_task_input "a stored creation cannot gain or lose a Goal"
+        row {row.input with goal_ids};
       row.input.event_id) rows in
   Alcotest.(check int) "the three creation IDs are distinct" 3 (List.length (List.sort_uniq String.compare ids));
   Unix.unlink path;
@@ -3892,6 +3902,10 @@ let test_verdict_outbox_recovery () =
       (decision.input.event_id = verification_id && decision.input.work = expected && not decision.changed
        && decision.input.actor = Some "judge-9" && decision.input.owner = Some "builder-a"
        && decision.input.goal_ids = Known ["goal-a"]);
+    reject_rewritten_task_input "a verdict cannot exchange its deciding authority for the producer"
+      decision {decision.input with actor=decision.input.owner};
+    reject_rewritten_task_input "an evaluator cannot inherit the producer's work"
+      decision {decision.input with owner=decision.input.actor};
     Workspace_goal_index.write_goal_task_links config [];
     write_raw path prior;
     cut_task_ack config verification_id;

@@ -1742,6 +1742,15 @@ describe('PatchbayRack DOM integration', () => {
     })
     expect(container.querySelector('[data-testid="pb-preset-sheet"]')).not.toBeNull()
 
+    // The destination is an existing, renamed group, not the preset's default name.
+    const target = container.querySelector<HTMLSelectElement>('[data-testid="pb-preset-keeper-k-jiwon"]')!
+    const existing = target.querySelector('option[value="app-builders"]')!
+    expect(existing.textContent).toContain('App Builders Live')
+    expect(existing.textContent).toContain('app-builders')
+    expect(container.querySelector('.pb-sheet-groups')!.textContent).toContain('App Builders Live')
+    const member = container.querySelector<HTMLSelectElement>('[data-testid="pb-preset-keeper-real-dev-1"]')!
+    expect(member.selectedOptions[0]?.textContent).toContain('App Builders Live')
+
     // Assign `k-jiwon` to `code-review` and `k-taeho` to `sre-release`.
     await act(async () => {
       fireEvent.change(container.querySelector('[data-testid="pb-preset-keeper-k-jiwon"]')!, { target: { value: 'code-review' } })
@@ -4648,6 +4657,29 @@ describe('PatchbayRack DOM integration', () => {
     if (order === 'save first') await act(async () => { releaseRead() })
     expect(sheet.contains(q('pb-preset-sheet-error'))).toBe(true)
     expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not repeat an accepted move on retry after an external group change', async () => {
+    const first = makeFixtureSnapshot()
+    const next = { current: first }
+    const { transport, send } = await mountListening(first, next)
+    vi.mocked(transport.savePatch).mockResolvedValueOnce(ok({ kind: 'storage_failure', reason: 'disk_full' }))
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    await act(async () => { fireEvent.change(q('pb-preset-keeper-b-1')!, { target: { value: 'code-review' } }) })
+    const apply = async () => {
+      await act(async () => { fireEvent.click(q('pb-preset-sheet-submit')!) })
+    }
+    await apply()
+    expect(q('pb-preset-sheet-error')).not.toBeNull()
+    expect(transport.setKeeperGroup).toHaveBeenCalledTimes(1)
+    // Another administrator moved b-1 back to builders before the retry.
+    await send(patchbayChanged())
+    expect(q('pb-preset-sheet-skip')).toBeNull()
+    await apply()
+    expect(transport.savePatch).toHaveBeenCalledTimes(2)
+    expect(transport.setKeeperGroup).toHaveBeenCalledTimes(1)
   })
 
   it('blocks a stale role assignment after its Keeper loses the profile', async () => {

@@ -2010,6 +2010,17 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
     const failPresetApply = (baseMsg: string, toastPrefix?: string) => {
       applyGroupAndRoleProgressToSnapshot(createdGroups, assignedPairs)
+      // A later external move must not turn an accepted assignment back
+      // into a pending write on retry.
+      if (assignedPairs.length > 0) {
+        setPresetChoices(previous => {
+          const next = new Map(previous)
+          for (const { keeperName, groupId } of assignedPairs) {
+            if (next.get(keeperName) === groupId) next.delete(keeperName)
+          }
+          return next
+        })
+      }
       finishPresetApply()
       const fullMsg = `${baseMsg}${formatPartialAppliedSuffix(createdGroups.length, assignedPairs.length)}`
       setPresetSheetError(fullMsg)

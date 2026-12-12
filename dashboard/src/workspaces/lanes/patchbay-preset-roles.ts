@@ -20,9 +20,15 @@ export function presetRoster(
   const moves = [...choices].filter(([name, id]) => current.get(name)?.id !== id)
   const invalid = moves.filter(([name, id]) =>
     !names.includes(name) || !canJoin(name) || !groups.some(group => group.id === id))
-  const existing = new Set(live.map(group => group.id))
+  const existing = new Map(live.map(group => [group.id, group]))
+  const label = (group: { id: string; name: string }) => {
+    const stored = existing.get(group.id)
+    if (!stored) return group.name
+    const name = stored.name.trim()
+    return name && name !== stored.id ? `${name} (${stored.id})` : stored.id
+  }
   const creating = groups.filter(group => !existing.has(group.id)).length
-  return { current, groups, names, canJoin, moves, invalid, existing, creating }
+  return { current, groups, names, canJoin, moves, invalid, existing, creating, label }
 }
 
 interface PresetRolesProps {
@@ -63,7 +69,7 @@ export function PresetRoles({ roster, saving, disabledNote, onChange }: PresetRo
     <ul className="pb-sheet-groups">
       ${roster.groups.map(group => html`
         <li key=${group.id}>
-          <strong>${group.name}</strong>
+          <strong>${roster.label(group)}</strong>
           ${roster.creating < roster.groups.length && !roster.existing.has(group.id) && html`<span className="pb-tpl-note">신규</span>`}
           <span className="pb-sheet-role-desc">${group.role}</span>
         </li>
@@ -86,9 +92,9 @@ export function PresetRoles({ roster, saving, disabledNote, onChange }: PresetRo
                   aria-describedby=${blocked ? `${descriptionPrefix}-${encodeURIComponent(name)}` : undefined}
                   disabled=${saving || blocked} value=${changes.get(name) ?? ''}
                   onChange=${(e: SyntheticEvent<HTMLSelectElement>) => select(name, e.currentTarget.value)}>
-                  <option value="">${current ? `유지 · ${current.name || current.id}` : '배정 안 함'}</option>
+                  <option value="">${current ? `유지 · ${roster.label(current)}` : '배정 안 함'}</option>
                   ${roster.groups.filter(group => group.id !== current?.id).map(group => html`
-                    <option key=${group.id} value=${group.id}>${group.name}</option>
+                    <option key=${group.id} value=${group.id}>${roster.label(group)}</option>
                   `)}
                 </select>
                 ${blocked && html`<span id=${`${descriptionPrefix}-${encodeURIComponent(name)}`} className="pb-tpl-note">${disabledNote}</span>`}

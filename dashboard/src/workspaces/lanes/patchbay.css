@@ -1155,6 +1155,7 @@
 }
 
 .pb-sheet-groups li {
+  overflow-wrap: anywhere;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

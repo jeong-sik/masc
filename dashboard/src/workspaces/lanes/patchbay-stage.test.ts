@@ -1178,7 +1178,7 @@ describe('PatchbayStageView', () => {
     const card = q('pb-stage-card-keeper:loner')!.querySelector('[data-testid="pb-keeper-card-loner"]')!
     expect(card.textContent).toContain('배포 로그를 읽는 중')
     // Its cables end at the Keeper itself, and it has no patchbay read of a model turn.
-    expect(card.textContent).toContain('이 패치에서 이 Keeper 로 들어오는 신호선')
+    expect(card.textContent).toContain('Keeper로 들어오는 신호')
     expect(card.textContent).toContain('작업 제출 → keeper:loner')
     expect(card.querySelector('[data-testid="pb-keeper-card-turn-loner"]')).toBeNull()
 

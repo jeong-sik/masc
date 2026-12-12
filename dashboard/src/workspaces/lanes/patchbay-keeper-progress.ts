@@ -35,7 +35,7 @@ export function keeperDot(facts: KeeperCardFacts, turn: PatchbayMemberStatus | n
 
 const UNKNOWN_NOW = '지금 하는 일을 알 수 없어요'
 
-/** The chip's title: the Keeper, what it is doing now in the words its dot follows, and that a press opens its card. */
+/** The button names the Keeper and its status. aria-expanded reports the card state. */
 export function keeperChipTitle(name: string, facts: KeeperCardFacts, turn: PatchbayMemberStatus | null): string {
   const now =
     facts.kind === 'row'
@@ -45,7 +45,7 @@ export function keeperChipTitle(name: string, facts: KeeperCardFacts, turn: Patc
         : turn === null
           ? UNKNOWN_NOW
           : turnText(turn)
-  return `${name} · ${now} · 눌러서 자세히 봐요`
+  return `${name} · ${now}`
 }
 
 /**

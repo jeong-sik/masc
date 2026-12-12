@@ -152,17 +152,16 @@ export interface KeeperNowCardProps {
 }
 
 export const KEEPER_CARD_TEXT = {
-  unread: 'Lanes 목록을 아직 다 읽지 못해서 지금 하는 일을 알 수 없어요.',
-  untold: '이 Keeper 의 턴을 읽지 못해서 지금 하는 일을 알 수 없어요.',
-  quiet: 'Lanes 목록에 이 Keeper 의 일이 올라와 있지 않아요. 진행 중인 턴도 없어요.',
-  noContext: '목록에 적힌 상황이 없어요',
-  noPatch: '열린 패치가 없어서 신호선을 보여 줄 수 없어요',
-  noInboundGroup: '이 패치에는 이 그룹으로 들어오는 신호선이 없어요',
-  noInboundKeeper: '이 패치에는 이 Keeper 로 들어오는 신호선이 없어요',
-  inboundGroup: '이 패치에서 이 그룹으로 들어오는 신호선',
-  inboundKeeper: '이 패치에서 이 Keeper 로 들어오는 신호선',
-  patchOff: '이 패치는 꺼져 있어서 신호가 통과하지 않아요',
-  neverPassed: '아직 통과한 신호가 없어요',
+  unread: 'Lanes 목록을 다 읽지 못했습니다.',
+  untold: 'Keeper의 턴 상태를 읽지 못했습니다.',
+  quiet: '진행 중인 턴이나 작업이 없습니다.',
+  noContext: '기록 없음',
+  noPatch: '열린 패치가 없습니다.',
+  noInbound: '이 패치에서 받는 신호가 없습니다.',
+  inboundGroup: '그룹으로 들어오는 신호',
+  inboundKeeper: 'Keeper로 들어오는 신호',
+  patchOff: '패치가 꺼져 있어 신호를 전달하지 않습니다.',
+  neverPassed: '통과 이력 없음',
 } as const
 
 export function KeeperNowCard(props: KeeperNowCardProps) {
@@ -252,7 +251,7 @@ export function KeeperNowCard(props: KeeperNowCardProps) {
         ${inbound.kind === 'patch' && !inbound.enabled && html`<span className="pb-keeper-card-note">${KEEPER_CARD_TEXT.patchOff}</span>`}
         ${inbound.kind === 'patch' && inbound.lines.length === 0 && html`
           <span className="pb-keeper-card-note">
-            ${props.inboundTo === 'group' ? KEEPER_CARD_TEXT.noInboundGroup : KEEPER_CARD_TEXT.noInboundKeeper}
+            ${KEEPER_CARD_TEXT.noInbound}
           </span>
         `}
         ${inbound.kind === 'patch' && inbound.lines.length > 0 && html`

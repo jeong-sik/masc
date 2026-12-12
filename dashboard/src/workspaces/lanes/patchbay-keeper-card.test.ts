@@ -155,19 +155,19 @@ describe('KeeperNowCard', () => {
   it('says the group has no inbound cable in the open patch', () => {
     const { container } = renderCard()
     expect(container.textContent).toContain(KEEPER_CARD_TEXT.inboundGroup)
-    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noInboundGroup)
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noInbound)
   })
 
   it('names the Keeper itself as where the cables end for a Keeper in no group', () => {
     const { container } = renderCard({ inboundTo: 'keeper', turn: null })
     expect(container.textContent).toContain(KEEPER_CARD_TEXT.inboundKeeper)
-    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noInboundKeeper)
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noInbound)
   })
 
   it('says there is no patch instead of claiming the patch has no cable', () => {
     const { container } = renderCard({ inbound: { kind: 'no_patch' } })
     expect(container.textContent).toContain(KEEPER_CARD_TEXT.noPatch)
-    expect(container.textContent).not.toContain(KEEPER_CARD_TEXT.noInboundGroup)
+    expect(container.textContent).not.toContain(KEEPER_CARD_TEXT.noInbound)
   })
 
   it('says a disabled patch passes no signal', () => {

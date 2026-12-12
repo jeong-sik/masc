@@ -6312,7 +6312,7 @@ describe('PatchbayRack DOM integration', () => {
     it('says it cannot tell while the list has not read its lanes', async () => {
       await mountWithKeeperNow(null)
       await click(memberEl('builders:b-2'))
-      expect(cardText('b-2')).toContain('Lanes 목록을 아직 다 읽지 못해서')
+      expect(cardText('b-2')).toContain(KEEPER_CARD_TEXT.unread)
     })
 
     it('reads a member the list holds with no card as running no turn, though the patchbay last read it busy', async () => {
@@ -6355,7 +6355,7 @@ describe('PatchbayRack DOM integration', () => {
       // r-1 is IDLE in the group snapshot and the list says it has a task in progress.
       expect(memberEl('reviewers:r-1').dataset.status).toBe('idle')
       expect(memberEl('reviewers:r-1').textContent).toContain('작업 진행')
-      expect(memberEl('reviewers:r-1').title).toBe('r-1 · 작업 진행 · task-42 검토 중 · 눌러서 자세히 봐요')
+      expect(memberEl('reviewers:r-1').title).toBe('r-1 · 작업 진행 · task-42 검토 중')
       await click(memberEl('reviewers:r-1'))
       expect(cardText('r-1')).toContain('task-42 검토 중')
       expect(cardText('r-1')).not.toContain('진행 중인 턴이 없어요')
@@ -6464,7 +6464,7 @@ describe('PatchbayRack DOM integration', () => {
       })
       const chip = container.querySelector<HTMLElement>('[data-testid="pb-direct-keeper-solo"]')!
       expect(chip.dataset.status).toBe('idle')
-      expect(chip.title).toBe('solo · 진행 중인 턴이 없어요 · 눌러서 자세히 봐요')
+      expect(chip.title).toBe('solo · 진행 중인 턴이 없어요')
     })
 
     it('keeps an armed out jack when a member is pressed, because a member is not empty rack', async () => {
@@ -6541,7 +6541,7 @@ describe('PatchbayRack DOM integration', () => {
       const lines = container.querySelectorAll('[data-testid="pb-keeper-card-b-1"] .pb-keeper-card-inbound li')
       // Only `reject-to-builders` ends at group:builders, and it has never fired.
       expect(lines).toHaveLength(1)
-      expect(lines[0]?.textContent).toContain('아직 통과한 신호가 없어요')
+      expect(lines[0]?.textContent).toContain(KEEPER_CARD_TEXT.neverPassed)
       expect(lines[0]?.textContent).toContain('즉시 깨움')
 
       await click(memberEl('reviewers:r-1'))

@@ -316,7 +316,7 @@ type replaying =
    are read again, each as an announced [Reset], which is in order anywhere.
    One of them that does not read now is a file that changed between the
    two reads. *)
-let replay ~reader ~start ~turn ~closed ~expected_row =
+let replay ~reader ~start ~turn ~closed ~past_closed ~expected_row =
   let ended state bytes =
     match state with
     | Before_opened -> No_opened
@@ -351,9 +351,15 @@ let replay ~reader ~start ~turn ~closed ~expected_row =
          | Error (_ : Log.order_error) -> not_read state ~at bytes)
   in
   match Store.scan_from reader ~from:turn ~require_row:true ~init:(Before_opened, 0) ~f:read with
-  | Ok (Stopped replayed) -> replayed
+  | Ok (Stopped (Ok No_opened)) | Error (Not_a_row_start _) ->
+    (* A bad reference is skippable only if the referencing Closed is
+       still there. A truncation between the two scans is a failed read. *)
+    (match Store.confirm_row reader ~at:closed ~past:past_closed ~matches:(String.equal expected_row) with
+     | Ok () -> Ok No_opened
+     | Error error -> read_failed error)
+  | Ok (Stopped (Ok (Replayed _ as replayed))) -> Ok replayed
+  | Ok (Stopped (Error error)) -> Error error
   | Ok (Reached_end ((_ : replaying), (_ : int))) -> read_failed Scan.Moved
-  | Error (Not_a_row_start { from = (_ : int); length = (_ : int) }) -> Ok No_opened
   | Error (Scan_failed error) -> read_failed error
 ;;
 
@@ -443,7 +449,7 @@ let on_line ~reader ~until ~start walk ~at ~past ~row (line : Log.line) =
     if not (Laws.earlier turn start)
     then on_known ~until walk Between_turns ~at ~past ~row line
     else (
-      match replay ~reader ~start ~turn ~closed:at ~expected_row:row with
+      match replay ~reader ~start ~turn ~closed:at ~past_closed:past ~expected_row:row with
       | Error error -> Scan.Stop (Error error)
       | Ok No_opened -> refused walk ~at ~past ~row (Out_of_order Closed_without_open)
       | Ok (Replayed { known; bytes }) ->

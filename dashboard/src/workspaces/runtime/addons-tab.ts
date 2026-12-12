@@ -50,6 +50,7 @@ import { AddonBrowserPanel } from './addon-browser-panel'
 import { AddonDeclarationCard } from './addon-declaration-card'
 import { mediaCandidate } from './addon-media'
 import { AddonPlaybar } from './addon-playbar'
+import { SharedStoragePanel } from '../settings/shared-storage-panel'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import {
   type DetachTarget,
@@ -1389,6 +1390,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
             ${moduleFacts}
           </details>`
         : moduleFacts}
+
+      ${canAdminAddons && selectedModule?.installationId && selectedModule.storageRevision && html`
+        <${SharedStoragePanel} key=${JSON.stringify([epoch, selectedModule.id, selectedModule.storageRevision])}
+          addon=${{ installationId: selectedModule.installationId, workerRevision: selectedModule.storageRevision }} />
+      `}
 
       ${selectedModule !== null && rack !== null && selectedModule.sourcePath !== null && selectedModule.enabled !== null && canAdminAddons && html`
         <${AddonDeclarationCard}

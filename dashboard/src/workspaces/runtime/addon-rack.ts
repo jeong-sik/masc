@@ -163,6 +163,8 @@ export interface RackModule {
   readonly sourcePath: string | null
   /** The revision of the declaration file as the server last read it; null when no declaration names the worker. */
   readonly sourceRevision: string | null
+  /** Only an opted-in declaration with a known worker revision can be assigned here. */
+  readonly storageRevision?: string
   /** The declaration's `enabled`; null for a worker no declaration names. */
   readonly enabled: boolean | null
   readonly lamp: RackLamp
@@ -418,6 +420,8 @@ function moduleOf(
     title: declaration?.title ?? record?.title ?? id,
     sourcePath: declaration?.source_path ?? null,
     sourceRevision: declaration?.source_revision ?? null,
+    ...(declaration?.package?.shared_storage === true && declaration.desired_revision
+      ? { storageRevision: declaration.desired_revision } : {}),
     enabled: declaration?.enabled ?? null,
     lamp: lampOf(line, live, workerHidden),
     application: line?.state ?? null,

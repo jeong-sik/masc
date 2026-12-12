@@ -107,6 +107,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "setupInventory", Holds Masc_domain.CanAdmin)
   ; ("Query", "sharedStorage", Holds Masc_domain.CanAdmin)
   ; ("Query", "sharedStorageCandidates", Holds Masc_domain.CanAdmin)
+  ; ("Query", "sharedStorageAddons", Holds Masc_domain.CanAdmin)
   ; ("Query", "toolQuality", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperEfficiency", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperCosts", Holds Masc_domain.CanReadState)
@@ -151,6 +152,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Mutation", "setKeeperGroup", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "generateLaneCover", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "changeSharedStorageGrant", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "changeSharedStorageAddonGrant", Holds Masc_domain.CanAdmin)
   ]
 
 (* ------------------------------------------------------------------------- *)
@@ -12578,14 +12580,11 @@ let shared_storage_field =
         Keeper_storage.inspect ~base_path:live.workspace_config.base_path ~reads_keeper
         |> Result.map_error Keeper_storage.error_message)
 
-let storage_candidates_field, change_storage_grant_field =
+let storage_candidate_fields, storage_mutation_fields =
   Graphql_shared_storage.make_grant_fields ~authorize:(fun ctx ~parent ~field ->
     match authorize_entry ctx ~parent ~field with
     | Error msg -> Error msg
-    | Ok live ->
-        (match live.reads_keeper with
-         | None -> Error "Keeper read judge is not configured"
-         | Some reads_keeper -> Ok (live.workspace_config.base_path, reads_keeper)))
+    | Ok live -> Ok (live.workspace_config, live.reads_keeper))
 
 let patchbay_queued_wakes_field =
   Graphql_patchbay_queued_wakes.make_field ~read:(fun ctx ->
@@ -14113,7 +14112,7 @@ let wrap_skill_catalog = function
 
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"
-    ~mutations:(patchbay_mutation_fields @ [change_storage_grant_field])
+    ~mutations:(patchbay_mutation_fields @ storage_mutation_fields)
     ([ Schema.io_field "node"
         ~typ:node_typ
         ~args:Arg.[ Arg.arg "id" ~typ:(Arg.non_null Arg.guid) ]
@@ -15428,9 +15427,8 @@ let schema : ctx Schema.schema =
       ; keeper_identity_connections_field
       ; keeper_addon_subscriptions_field
       ; shared_storage_field
-      ; storage_candidates_field
-      ; patchbay_queued_wakes_field
-      ])
+      ]
+    @ storage_candidate_fields @ [patchbay_queued_wakes_field])
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)

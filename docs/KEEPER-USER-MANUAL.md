@@ -658,7 +658,7 @@ The list shows the registered names and IDs, including any retired Keepers.
 
 Use the server CLI to register a folder, change its path or remove it.
 Then refresh **Settings → Storage** (`#/settings/storage`) in the Dashboard.
-Admins with write access can manage one Keeper at a time.
+Admins with write access can manage Keeper and Lane Add-on grants individually.
 
 1. Select **Keeper 할당** on the folder. Choose a Keeper that has started at
    least once and whose operator profile permits `keeper_artifact_transfer`.
@@ -674,6 +674,25 @@ If the Dashboard cannot verify the ID, check the Keeper before granting access.
 If another operator edited the registration, check the latest permissions
 and select the change again. A verified path means the server recognizes the
 registered local folder. Check cloud sync progress in the sync app.
+
+**Connect a Lane Add-on**
+
+1. Use a package such as the [Shared folders example](../addons/shared-folders/README.md)
+   that declares `shared_storage = true` under `[world]`. Set
+   `operator_authority = true` at the top of the installation declaration.
+   Only the operator can see this installation.
+2. In **Settings → Storage**, select **Add-on 할당** and choose a running
+   installation. You can also open the installation in **Lanes → Add-ons**
+   and select **공유 폴더 → 폴더 연결**. Read is the default. For a destination
+   folder select **읽기 · 추가** to allow new files, then **할당 저장**.
+3. For the example's **copy** action, check the observation after the
+   queue receipt. A completed copy shows `storage_add · ok`. There is no
+   overwrite, delete or automatic execution when files change.
+4. Grants are bound to the installation ID and worker configuration revision.
+   Revoke and reassign after a configuration change. You can revoke in
+   **Storage** after uninstalling. Revocation takes effect on the next request.
+   Running `masc storage set` again on an existing name replaces all Keeper
+   and Lane grants for it. Use the Dashboard for individual changes.
 
 The server leaves the folder off every sandbox mount list. Each Keeper uses
 `keeper_artifact_transfer` to copy a file between that folder and its own

@@ -1435,6 +1435,7 @@ type Mutation {
   setKeeperGroup(groupId: String, keeperName: String!): SetKeeperGroupResult!
   generateLaneCover(archetype: PatchbayLaneArchetype, title: String!, topic: String): GenerateLaneCoverResult!
   changeSharedStorageGrant(action: SharedStorageGrantAction!, expectedRevision: String!, keeperName: String!, keeperRevision: String, storage: String!): SharedStorageGrantOutcome!
+  changeSharedStorageAddonGrant(action: SharedStorageGrantAction!, expectedRevision: String!, installationId: String!, storage: String!, workerRevision: String): SharedStorageGrantOutcome!
 }
 
 interface Node {
@@ -2540,6 +2541,7 @@ type Query {
   keeperAddonSubscriptions: [KeeperAddonSubscription!]!
   sharedStorage: [SharedStorageFolder!]!
   sharedStorageCandidates: [SharedStorageCandidate!]!
+  sharedStorageAddons: [SharedStorageAddon!]!
   patchbayQueuedWakes: PatchbayQueuedWakesResult!
 }
 
@@ -3035,6 +3037,17 @@ enum SharedStorageAccess {
   READ_WRITE
 }
 
+type SharedStorageAddon {
+  installationId: String!
+  workerRevision: String!
+}
+
+type SharedStorageAddonGrant {
+  installationId: String!
+  workerRevision: String!
+  access: SharedStorageAccess!
+}
+
 type SharedStorageCandidate {
   keeperName: String!
   keeperRevision: String!
@@ -3046,6 +3059,7 @@ type SharedStorageFolder {
   revision: String!
   directoryVerified: Boolean!
   grants: [SharedStorageGrant!]!
+  laneGrants: [SharedStorageAddonGrant!]!
 }
 
 type SharedStorageGrant {
@@ -3064,6 +3078,7 @@ enum SharedStorageGrantOutcome {
   SAVED
   REGISTRATION_CHANGED
   KEEPER_CHANGED
+  ADDON_CHANGED
   DIRECTORY_UNAVAILABLE
   UNCONFIRMED
 }

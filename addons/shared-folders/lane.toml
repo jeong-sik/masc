@@ -17,3 +17,14 @@ cpus = 0.5
 memory_bytes = 134217728
 pids = 16
 max_reply_bytes = 4194304
+
+[interface]
+presentation = '''{
+  "description": "액션 접수 후 전송 결과를 확인하세요. 복사는 storage_add 단계의 ok가 완료를 뜻합니다.",
+  "readings": [
+    {"lane_id":"storage/transfers","path":["stage"],"label":"단계","format":"text"},
+    {"lane_id":"storage/transfers","path":["status"],"label":"결과","format":"text"},
+    {"lane_id":"storage/transfers","path":["bytes"],"label":"파일 크기","format":"number","unit":"B"},
+    {"lane_id":"storage/transfers","path":["sha256"],"label":"SHA-256","format":"text"}
+  ]
+}'''

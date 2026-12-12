@@ -207,7 +207,9 @@ val handle_query :
     [Query.keeperAddonSubscriptions], [Query.sharedStorageCandidates],
     [Mutation.changeSharedStorageGrant] or a [KeeperToolApproval] node fail
     closed with a GraphQL error. [Query.sharedStorage] still answers saved
-    grants to an administrator, with every identity unverified.
+    grants to an administrator, with every Keeper identity unverified.
+    [Query.sharedStorageAddons] and [Mutation.changeSharedStorageAddonGrant]
+    use operator installations from this workspace independently of Keepers.
     [board_reader] is the caller's Board reader;
     when it is omitted, queries selecting [Query.boardHearths] fail closed with
     a GraphQL error.

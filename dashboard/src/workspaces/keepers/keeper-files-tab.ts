@@ -188,7 +188,7 @@ function AnswerPanel(props: {
 function KeeperSharedFolders({ keeperName }: KeeperFilesTabProps) {
   const inventory = useSharedStorage()
   const notice = storageNotice(inventory)
-  const entries = inventory.kind === 'value' ? inventory.data.flatMap(folder => {
+  const entries = inventory.kind === 'value' ? inventory.data.sharedStorage.flatMap(folder => {
     const grant = folder.grants.find(g => g.keeperName === keeperName)
     if (!grant) return []
     const warning = identityWarning(grant) ?? (folder.directoryVerified ? null : '경로 확인 필요')

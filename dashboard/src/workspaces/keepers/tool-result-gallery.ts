@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Images } from 'lucide-react'
 import { buildAttachmentAuthHeaders } from '../../api/attachments'
+import { fetchWithTimeout } from '../../api/core'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { useInViewOnce } from '../../components/attachments/attachment-cards'
 import { authSession, canAccessAdmin, isEpochCurrent, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
@@ -12,12 +14,13 @@ import type { ToolImage, ToolImagePage } from './tool-result-images'
 async function readRaster(image: ToolImage, signal: AbortSignal): Promise<Blob> {
   // Only the server-produced content address is used. The artifact route
   // enforces admin access and verifies the stored bytes against this digest.
-  const response = await fetch(resolveWorkspaceUrl(`/api/v1/artifact-bytes/${image.sha256}`), {
-    credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+  const buffer = await fetchWithTimeout(resolveWorkspaceUrl(`/api/v1/artifact-bytes/${image.sha256}`), {
+    credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error',
     headers: buildAttachmentAuthHeaders('GET'), signal,
+  }, DEFAULT_GET_TIMEOUT_MS, async response => {
+    if (!response.ok) throw new Error('Image unavailable')
+    return response.arrayBuffer()
   })
-  if (!response.ok) throw new Error('Image unavailable')
-  const buffer = await response.arrayBuffer()
   const header = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 16))
   if (buffer.byteLength !== image.bytes || !matchesRasterHeader(image.mime, String.fromCharCode(...header))) {
     throw new Error('Invalid raster')
@@ -51,19 +54,21 @@ export function ToolResultGallery({ gallery, label }: {
     const current = () => !controller.signal.aborted && isEpochCurrent(gallery.epoch)
       && canAccessAdmin(authSession.peek())
     let loading = false
+    const update = () => setLoaded({ page: gallery, loading, images: slots.filter(Boolean), retry: readMissing })
     const readMissing = async () => {
       if (!current() || loading) return
       loading = true
-      setLoaded({ page: gallery, loading, images: slots.filter(Boolean), retry: readMissing })
+      update()
       await Promise.allSettled(gallery.images.map(async (image, i) => {
         if (slots[i]) return
         const blob = await readRaster(image, controller.signal)
         if (!current()) return
         slots[i] = { src: URL.createObjectURL(blob), mime: image.mime, title: `이미지 ${i + 1}` }
+        update()
       }))
       if (!current()) return
       loading = false
-      setLoaded({ page: gallery, loading, images: slots.filter(Boolean), retry: readMissing })
+      update()
     }
     void readMissing()
     return () => {

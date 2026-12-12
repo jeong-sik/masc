@@ -434,13 +434,20 @@ describe('Private native images in the original tool result', () => {
       total_bytes: content.length, eof: true, content },
   }
   const fetchImage = () => new Response(Uint8Array.from(atob(base64), c => c.charCodeAt(0)))
-  function server(response: unknown, bytes: (signal?: AbortSignal | null) => Response | Promise<Response> = fetchImage) {
+  function server(response: unknown, bytes: (signal?: AbortSignal | null) => Response | Promise<Response> = fetchImage,
+    group?: 'turn' | 'activity') {
     const calls: string[] = []
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/chat/history/page')) return jsonResponse({
-        messages: [{ id: 'frame', role: 'assistant', ts: 1, content: 'Captured', blocks: [
-          { t: 'trace', trace: [{ kind: 'tool', name: tool, execution_id: executionId, status: 'ok', result: content }] },
+        messages: group === 'activity' ? [
+          { id: 'frame', role: 'tool', ts: 1, tool_call_name: tool, execution_id: executionId, content: '{}' },
+          { id: 'other', role: 'tool', ts: 2, tool_call_name: 'Read', content: '{}' },
+        ] : [{ id: 'frame', role: 'assistant', ts: 1, content: 'Captured', blocks: [
+          { t: 'trace', trace: [
+            { kind: 'tool', name: tool, execution_id: executionId, status: 'ok', result: content },
+            ...(group === 'turn' ? [{ kind: 'tool', name: 'Read', status: 'ok', result: 'done' }] : []),
+          ] },
         ] }],
         has_more: false, next_cursor: null,
       })
@@ -508,6 +515,40 @@ describe('Private native images in the original tool result', () => {
     await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:verified-frame'))
   })
 
+  it.each(['turn', 'activity'] as const)('releases images and aborts hidden reads on closing a %s group', async group => {
+    let request: AbortSignal | undefined
+    let first = true
+    const calls = server(page, signal => {
+      if (first) {
+        first = false
+        return fetchImage()
+      }
+      request = signal ?? undefined
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('closed')))
+      })
+    }, group)
+    const view = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const outer = group === 'turn'
+      ? await view.findByTestId('chat-turn-tool-group') as HTMLDetailsElement
+      : (await view.findByTestId('chat-tool-group')).querySelector('details')!
+    const toggle = (el: HTMLDetailsElement, open: boolean) => {
+      el.open = open
+      fireEvent(el, new Event('toggle'))
+    }
+    toggle(outer, true)
+    const card = (await view.findAllByTestId('chat-tool-card'))[0] as HTMLDetailsElement
+    toggle(card, true)
+    await view.findByRole('img', { name: '이미지 1' })
+    toggle(outer, false)
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:verified-frame'))
+    toggle(outer, true)
+    await waitFor(() => expect(request?.aborted).toBe(false))
+    toggle(outer, false)
+    await waitFor(() => expect(request?.aborted).toBe(true))
+    expect(calls.filter(path => path === 'original')).toHaveLength(1)
+  })
+
   it('keeps the raw output readable on failed bytes and releases a successful retry when the session changes', async () => {
     let fail = true
     const calls = server(page, () => fail ? new Response('unavailable', { status: 404 }) : fetchImage())
@@ -524,13 +565,34 @@ describe('Private native images in the original tool result', () => {
     expect(view.queryByRole('img', { name: '이미지 1' })).toBeNull()
   })
 
+  const second = { sha256: '1e85ec81b9800b4c443d39caca0d0926089a3ac201120db1ceb45b93789480b8',
+    bytes: 34, mime_type: 'image/gif' }
+  const gifResponse = () => new Response(Uint8Array.from(
+    atob('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='), c => c.charCodeAt(0)))
+
+  it('shows the second image while the first is pending and keeps the selection as the first arrives', async () => {
+    let finish!: (response: Response) => void
+    const first = new Promise<Response>(resolve => { finish = resolve })
+    const next = [first, gifResponse()]
+    vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:second')
+    server({ ...page, mcp_images: [image, second] }, () => next.shift()!)
+    const view = inspector()
+    const thumb = await view.findByRole('button', { name: '이미지 2 크게 보기' })
+    thumb.focus()
+    fireEvent.click(thumb)
+    const dialog = await view.findByRole('dialog')
+    expect(dialog.querySelector('img')?.getAttribute('src')).toBe('blob:second')
+    finish(fetchImage())
+    await view.findByText('2 / 2')
+    expect(dialog.querySelector('img')?.getAttribute('src')).toBe('blob:second')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(thumb))
+  })
+
   it('retries only the missing image and keeps available previews open', async () => {
-    const gif = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
-    const other = { sha256: '1e85ec81b9800b4c443d39caca0d0926089a3ac201120db1ceb45b93789480b8',
-      bytes: 34, mime_type: 'image/gif' }
-    const next = [fetchImage(), new Response('expired', { status: 404 }),
-      new Response(Uint8Array.from(atob(gif), c => c.charCodeAt(0)))]
-    const calls = server({ ...page, mcp_images: [image, other] }, () => next.shift()!)
+    vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:first')
+    const next = [fetchImage(), new Response('expired', { status: 404 }), gifResponse()]
+    const calls = server({ ...page, mcp_images: [image, second] }, () => next.shift()!)
     const view = inspector()
     const retry = await view.findByRole('button', { name: '다시 시도' })
     const original = view.getByRole('img', { name: '이미지 1' })
@@ -538,7 +600,7 @@ describe('Private native images in the original tool result', () => {
     expect(await view.findByRole('img', { name: '이미지 2' })).toBeTruthy()
     expect(view.getByRole('img', { name: '이미지 1' })).toBe(original)
     expect(calls.filter(path => path.endsWith(image.sha256))).toHaveLength(1)
-    expect(calls.filter(path => path.endsWith(other.sha256))).toHaveLength(2)
+    expect(calls.filter(path => path.endsWith(second.sha256))).toHaveLength(2)
     expect(URL.revokeObjectURL).not.toHaveBeenCalled()
   })
 
@@ -707,7 +769,9 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
     expect(group.querySelector('.connector-results')).toBeNull()
   })
 
-  it.each(['summary', 'pending', 'late'])('loads only live connector results when the turn finishes (%s)', async mode => {
+  it.each(['summary', 'pending', 'late', 'image-pending', 'image-late'])('loads only live connector results when the turn finishes (%s)', async scenario => {
+    const image = scenario.startsWith('image-')
+    const mode = scenario.replace('image-', '')
     const requested: string[] = []
     let finish!: () => void
     let resolveEarly!: (response: Response) => void
@@ -716,7 +780,7 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
       start(controller) {
         const masc = { toolStreamScope: 0, toolCallBlockIndex: 0 }
         const frames = [
-          { type: 'TOOL_CALL_START', toolCallName: 'github_search_issues', metadata: { masc } },
+          { type: 'TOOL_CALL_START', toolCallName: image ? 'example_capture' : 'github_search_issues', metadata: { masc } },
           { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { ...masc, executionId: 'issues', isError: false } },
           { type: 'TOOL_CALL_START', toolCallName: 'Read', metadata: { masc: { ...masc, toolCallBlockIndex: 1 } } },
           { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { ...masc, toolCallBlockIndex: 1, executionId: 'read' } },
@@ -742,6 +806,17 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
         const id = new URL(url, 'http://localhost').searchParams.get('execution_id')!
         requested.push(id)
         if (mode !== 'summary' && requested.length === 1) return early
+        if (image) {
+          const content = '[MCP image: image/png, 68 bytes]'
+          const digest = '2'.repeat(64)
+          return jsonResponse({
+            keeper: 'code-reviewer-sister', execution_id: id, state: 'page', source_id: '9'.repeat(64),
+            body_sha256: digest, recorded_bytes: content.length, is_error: false,
+            mcp_images: [{ sha256: '3'.repeat(64), mime_type: 'image/png', bytes: 68 }],
+            page: { ok: true, sha256: digest, offset: 0, next_offset: content.length,
+              total_bytes: content.length, eof: true, content, encoding: 'utf-8' },
+          })
+        }
         const content = JSON.stringify({ items: [{ number: 75, title: 'Export stems', html_url: 'https://github.com/demo/repo/issues/75' }] })
         return jsonResponse({
           keeper: 'code-reviewer-sister', execution_id: id, state: 'page', source_id: '9'.repeat(64),
@@ -771,8 +846,10 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
         resolveEarly(pending())
       }
     }
-    const link = await view.findByRole('link', { name: '#75 · Export stems' })
-    expect(link.closest('details')?.open).toBe(true)
+    const result = image
+      ? await view.findByRole('group', { name: '도구 이미지' })
+      : await view.findByRole('link', { name: '#75 · Export stems' })
+    expect(result.closest('details')?.open).toBe(true)
     expect(requested).toEqual(mode === 'summary' ? ['issues'] : ['issues', 'issues'])
   })
 

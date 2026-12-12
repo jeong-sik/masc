@@ -322,8 +322,9 @@ let never_stops () : (unit, no_stop) result = Ok ()
    config; it stays a distinct, correctly-labeled case rather than folding
    back into [Not_an_official_client] for a caller that dispatches a
    [runtime_id] the loader never validated (e.g. a test-injected value). *)
-let run_gated ?runner ?observe ~before_dispatch ~base_dir ~runtime_id ~system_prompt ~requirement ~prompt () =
-  match Runtime.get_runtime_by_id runtime_id with
+let run_gated ?runner ?observe ~before_dispatch ~base_dir ~runtime_id ~selected ~system_prompt
+      ~requirement ~prompt () =
+  match selected with
   | None -> Error (Slot_failed (Unknown_runtime { runtime_id }))
   | Some runtime ->
     (match Runtime_execution.checkpoint_owner runtime.Runtime_instance.execution with
@@ -366,14 +367,25 @@ let run_gated ?runner ?observe ~before_dispatch ~base_dir ~runtime_id ~system_pr
                 Error (Slot_failed (Invalid_json_output { runtime_id; detail }))))))
 ;;
 
-let run ?runner ?observe ~base_dir ~runtime_id ~system_prompt ~requirement ~prompt () =
+let run_once ?runner ?observe ~base_dir ~runtime_id ~selected ~system_prompt ~requirement ~prompt () =
   match
-    run_gated ?runner ?observe ~before_dispatch:never_stops ~base_dir ~runtime_id ~system_prompt
+    run_gated ?runner ?observe ~before_dispatch:never_stops ~base_dir ~runtime_id ~selected ~system_prompt
       ~requirement ~prompt ()
   with
   | Ok value -> Ok value
   | Error (Slot_failed failure) -> Error failure
   | Error (Stopped _) -> .
+;;
+
+let run ?runner ?observe ~base_dir ~runtime_id ~system_prompt ~requirement ~prompt () =
+  run_once ?runner ?observe ~base_dir ~runtime_id ~selected:(Runtime.get_runtime_by_id runtime_id)
+    ~system_prompt ~requirement ~prompt ()
+;;
+
+let run_selected ?runner ?observe ~base_dir ~(runtime : Runtime_instance.t) ~system_prompt
+      ~requirement ~prompt () =
+  run_once ?runner ?observe ~base_dir ~runtime_id:runtime.id ~selected:(Some runtime)
+    ~system_prompt ~requirement ~prompt ()
 ;;
 
 let order_slots_at ~now slots =
@@ -417,7 +429,8 @@ let walk_gated ?runner ?observe ~before_dispatch ~base_dir ~cli_slots ~system_pr
     | [] -> Error (Slots_exhausted (List.rev failures))
     | runtime_id :: rest ->
       (match
-         run_gated ?runner ?observe ~before_dispatch ~base_dir ~runtime_id ~system_prompt
+         run_gated ?runner ?observe ~before_dispatch ~base_dir ~runtime_id
+           ~selected:(Runtime.get_runtime_by_id runtime_id) ~system_prompt
            ~requirement ~prompt ()
        with
        | Ok value ->

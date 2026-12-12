@@ -40,6 +40,12 @@ val run_cli :
 (** [run_cli]'s parsed JSON is still [Unresolved] until its caller supplies
     the domain verdict with {!cli_outcome}. Times describe client invocation,
     never an unobserved remote provider dispatch or endpoint. *)
+val run_selected_cli :
+  ?runner:Keeper_lane_cli_oneshot.runner ->
+  base_dir:string -> runtime:Runtime_instance.t -> system_prompt:string ->
+  requirement:Agent_core.Exact_output.output_requirement -> prompt:string -> unit ->
+  (Yojson.Safe.t, Keeper_lane_cli_oneshot.failure) result
+(** The same capture for a runtime already selected by the walk. *)
 val cli_outcome : slot_id:string -> Exact_lane_slot_observation.outcome -> unit
 val http_not_sent : slot_id:string -> Keeper_exact_walk_failure.local_rejection -> unit
 (** Record an HTTP slot a walk passed before any flow named it

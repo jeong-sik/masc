@@ -265,6 +265,9 @@ let visit_cli
      source; it is matched so that every pair is written. *)
   | None, (Some (_ : Runtime_instance.t) | None) | Some (_ : Provider_admission.seat), None ->
     Exact_lane_walk.Advance (unservable ~runtime_id runtime)
+  | Some (_ : Provider_admission.seat), Some (runtime : Runtime_instance.t)
+    when not (String.equal runtime.id runtime_id) ->
+    Exact_lane_walk.Advance (unservable ~runtime_id None)
   | Some (_ : Provider_admission.seat), Some (runtime : Runtime_instance.t) ->
     (match cli_request with
      | None -> Exact_lane_walk.Advance (Cli_unfit { runtime_id })
@@ -274,10 +277,10 @@ let visit_cli
         | Ok () ->
           let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
           (match
-             Exact_lane_slot_capture.run_cli
+             Exact_lane_slot_capture.run_selected_cli
                ?runner
                ~base_dir
-               ~runtime_id
+               ~runtime
                ~system_prompt
                ~requirement
                ~prompt

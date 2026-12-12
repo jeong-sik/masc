@@ -140,7 +140,8 @@ type ('accepted, 'rejection, 'record_error) walk_result =
     flow candidate at all is [Http_unfit] and the walk moves on.
 
     {b CLI visit.} Without [cli_request] the slot is [Cli_unfit]. Otherwise
-    [before_cli_visit] records the visit, then the client runs once and
+    [before_cli_visit] records the visit. The runtime selected for the seat
+    stays the dispatch target even across a reload. It runs once and
     [validate_cli] reads its JSON value. A refusal of the account's
     standing notes a rate limit on the runtime's own cell, as an HTTP 429
     does, so the next order rests the slot; an answer clears the cell.

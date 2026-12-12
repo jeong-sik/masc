@@ -1,0 +1,146 @@
+name = "주파수 24"
+timezone = "Asia/Seoul"
+anchor = 2026-12-12
+prepare_minutes = 240
+reminders = [120, 60, 30, 15, 5]
+reserve = ["orbit", "rain", "window", "platform", "postcard"]
+
+[desks]
+director = "fm-chief"
+scheduler = "fm-calendar"
+programmer = "fm-grid"
+editor = "fm-editor"
+booker = "fm-casting"
+writer = "fm-writer"
+
+[[hosts]]
+name = "fm-dawn"
+perspective = "지역 공동체와 돌봄을 먼저 보는 진보적 시각"
+style = "목소리를 낮추고 사물 하나로 이야기를 연다"
+voice = "Yuna"
+genres = ["ambient", "soul"]
+
+[[hosts]]
+name = "fm-market"
+perspective = "선택의 자유와 자영업을 중시하는 시장 자유주의"
+style = "생활비와 기회비용을 짚고 구체적 반례를 묻는다"
+voice = "Eddy (한국어(한국))"
+genres = ["funk", "jazz"]
+
+[[hosts]]
+name = "fm-green"
+perspective = "생태와 세대 간 책임을 중시하는 녹색 정치"
+style = "현장의 소리를 묘사하고 대안 두 개를 비교한다"
+voice = "Flo (한국어(한국))"
+genres = ["folk", "ambient"]
+
+[[hosts]]
+name = "fm-square"
+perspective = "절차와 시민의 자유를 지키는 중도 자유주의"
+style = "양쪽 주장을 가장 강하게 정리하고 모순을 묻는다"
+voice = "Reed (한국어(한국))"
+genres = ["jazz", "folk"]
+
+[[hosts]]
+name = "fm-night"
+perspective = "지역 전통과 재정 책임을 중시하는 보수적 관점"
+style = "경험담과 반문을 오가며 작은 합의를 찾는다"
+voice = "Sandy (한국어(한국))"
+genres = ["soul", "funk"]
+
+[[guests]]
+name = "fm-union"
+perspective = "노동권과 시간 빈곤, 진보적 시각"
+style = "일하는 사람의 하루를 기준으로 반문한다"
+voice = "Shelley (한국어(한국))"
+
+[[guests]]
+name = "fm-shop"
+perspective = "소상공인의 자율성과 고용 비용, 시장주의"
+style = "실제로 부담할 비용과 선택을 구분한다"
+voice = "Rocko (한국어(한국))"
+
+[[guests]]
+name = "fm-town"
+perspective = "지역 자치와 세대 간 약속, 공동체 보수"
+style = "빠진 이해관계자와 장기 영향을 찾는다"
+voice = "Grandpa (한국어(한국))"
+
+[[guests]]
+name = "fm-lab"
+perspective = "실증주의와 공공 혁신, 당파적 결론 유보"
+style = "확인된 사실과 가설을 나누고 검증 방법을 제시한다"
+voice = "Grandma (한국어(한국))"
+
+# The first show begins at local midnight on the anchor date. Each lasts 7,200 seconds.
+[[shows]]
+title = "새벽의 불빛"
+audience = "야간 근무자와 귀갓길 청취자"
+topic = "심야 교통과 이동권"
+stance = "야간 노동의 관점에서 비용과 접근권을 함께 본다"
+
+[[shows]]
+title = "잠들지 않는 방"
+audience = "밤을 지새우는 창작자"
+topic = "도시의 소음과 공연장"
+stance = "표현의 자유와 휴식의 권리를 저울질한다"
+
+[[shows]]
+title = "첫차를 기다리며"
+audience = "새벽 배송과 청소 일을 하는 사람"
+topic = "아침 시장과 물류"
+stance = "안전과 작업 자율성을 따져 본다"
+
+[[shows]]
+title = "아침의 선택"
+audience = "일찍 출근하는 직장인"
+topic = "대중교통 요금과 배차"
+stance = "공공 투자와 재정 책임을 대조한다"
+
+[[shows]]
+title = "출근길 광장"
+audience = "통근자와 등교하는 학생"
+topic = "원격 근무와 지역 상권"
+stance = "선택권과 도시의 변화를 짚는다"
+
+[[shows]]
+title = "동네의 발견"
+audience = "가게를 여는 사람과 단골"
+topic = "동네 시장과 온라인 주문"
+stance = "소상공인과 소비자의 발언권을 맞춘다"
+
+[[shows]]
+title = "점심의 원탁"
+audience = "짧은 점심 휴식을 즐기는 청취자"
+topic = "공공 급식과 먹거리 가격"
+stance = "분배 효과와 선택의 자유를 살핀다"
+
+[[shows]]
+title = "오후의 실험실"
+audience = "연구자와 새로운 일을 배우는 사람"
+topic = "학교의 인공지능 사용"
+stance = "실험의 가치와 교육 격차를 함께 묻는다"
+
+[[shows]]
+title = "하교 종소리"
+audience = "학생과 돌봄을 맡은 가족"
+topic = "방과 후 공간과 마을 도서관"
+stance = "돌봄 책임을 누가 나눌지 토론한다"
+
+[[shows]]
+title = "퇴근선"
+audience = "퇴근하는 직장인과 교대 근무자"
+topic = "단축 근무와 임금"
+stance = "노동과 경영의 협상 조건을 짚는다"
+
+[[shows]]
+title = "저녁의 논쟁"
+audience = "저녁 식탁에서 시사를 듣는 가족"
+topic = "빈집을 공공 주택으로 바꾸는 방안"
+stance = "재산권과 주거권의 쟁점을 구분한다"
+
+[[shows]]
+title = "마지막 전철"
+audience = "하루를 정리하는 혼자 사는 청취자"
+topic = "고립과 공동체 공간"
+stance = "사생활과 지역 돌봄 사이의 선을 찾는다"

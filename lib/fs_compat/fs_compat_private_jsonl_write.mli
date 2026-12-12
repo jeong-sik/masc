@@ -97,6 +97,12 @@ val append_private_jsonl_durable_stable_result :
   string ->
   (Private_jsonl_cursor.t, private_jsonl_transaction_error) result
 
+val append_private_jsonl_durable_stable_wait_result :
+  revalidate:(unit -> bool) ->
+  string ->
+  string ->
+  (Private_jsonl_cursor.t, private_jsonl_transaction_error) result
+
 val append_private_jsonl_durable_observed_result :
   string -> string ->
   (Private_jsonl_cursor.t * private_jsonl_append_observation option,

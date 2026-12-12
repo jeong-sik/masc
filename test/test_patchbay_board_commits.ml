@@ -53,13 +53,16 @@ let child mode base =
     failwith "the production creation never reached the requested cut")
 
 let mkbase () = Filename.temp_dir "masc-board-work-" ""
-let launch mode expected base =
-  let path = Sys.executable_name in
-  let child = Unix.create_process path [|path;"--board-commit-cut";mode;base|]
-      Unix.stdin Unix.stdout Unix.stderr in
+let check_exit expected child =
   match snd (Safe_ops.waitpid_nointr child) with
   | Unix.WEXITED code -> Alcotest.(check int) "child stopped at the exact writer cut" expected code
   | _ -> Alcotest.fail "child did not exit normally"
+
+let start_child mode base output =
+  let path = Sys.executable_name in
+  Unix.create_process path [|path;"--board-commit-cut";mode;base|] Unix.stdin output Unix.stderr
+
+let launch mode expected base = check_exit expected (start_child mode base Unix.stdout)
 
 let rejected_input_path base = Filename.concat base "captured-source.json"
 
@@ -143,7 +146,7 @@ let add_receipt path w =
   let line = Yojson.Safe.to_string (Board_work_ref.to_yojson w) ^ "\n" in
   ignore (Result.get_ok (Fs_compat.append_private_jsonl_durable_stable_result path line))
 
-let competing_writer_child ~block_receipt base =
+let competing_writer_child cut base =
   Mirage_crypto_rng_unix.use_default ();
   run_eio (fun () ->
     let s = store base in
@@ -157,26 +160,77 @@ let competing_writer_child ~block_receipt base =
              comment's provisional append and its exact-cursor confirmation. *)
           Dispatch.set_work_capture (fun ~author:_ ~content:_ -> None);
           let other = require (comment (store base) parent "independent reply") in
-          if block_receipt then Unix.mkdir (rejection_path s) 0o700;
+          if cut = `Blocked then Unix.mkdir (rejection_path s) 0o700;
           Yojson.Safe.to_file (Filename.concat base "other.json")
             (`String (Board.Comment_id.to_string other.id))
       | Work.Rejected when w = get_ref base -> Unix._exit 26
       | Work.Rejected | Work.Confirmed -> failwith "unexpected Board resolution");
-    match comment s parent "must not count as progress" with
-    | Error (Board.Io_error _) when block_receipt -> Unix._exit 27
-    | Error _ | Ok _ -> failwith "confirmation did not report its rejection")
+    let confirm () =
+      match comment s parent "must not count as progress" with
+      | Error (Board.Io_error _) when cut = `Blocked -> Unix._exit 27
+      | Error _ | Ok _ -> failwith "confirmation did not report its rejection" in
+    if cut <> `Contended then confirm () else
+      (* A sibling fiber can run while the filesystem worker waits. Signal
+         the parent only once that worker owns the actual path mutex. *)
+      let path = rejection_path s in
+      let rec signal_wait () =
+        if Fs_compat.Owned_private_jsonl_for_testing.path_mutex_available path
+        then (Eio.Fiber.yield (); signal_wait ())
+        else print_endline "W" in
+      Eio.Fiber.both confirm signal_wait)
 
-let verify_overlapping_close () =
+let wait_for_writer read =
+  (* The pipe controls the cut. Bound only a deadlock in the test. *)
+  let deadline = Unix.gettimeofday () +. 10. in
+  let signal = Bytes.create 1 in
+  let rec wait () =
+    let remaining = deadline -. Unix.gettimeofday () in
+    if remaining <= 0. then false else
+      try
+        let ready, _, _ = Unix.select [read] [] [] remaining in
+        ready <> [] && Unix.read read signal 0 1 = 1 && Bytes.get signal 0 = 'W'
+      with Unix.Unix_error (Unix.EINTR, _, _) -> wait () in
+  wait ()
+
+let launch_contended base =
+  let path = Filename.concat base ".masc/board_comment_rejections.jsonl" in
+  ignore (Result.get_ok (Fs_compat.read_private_jsonl_durable_locked_result path ~after:None));
+  let lock = Unix.openfile (Fs_compat.private_jsonl_lock_path path) [Unix.O_RDWR; Unix.O_CLOEXEC] 0 in
+  let child, waiting = Fun.protect ~finally:(fun () -> Unix.close lock) (fun () ->
+    Unix.lockf lock Unix.F_TLOCK 0;
+    let read, write = Unix.pipe ~cloexec:true () in
+    Fun.protect ~finally:(fun () -> Unix.close read) (fun () ->
+      let child = Fun.protect ~finally:(fun () -> Unix.close write) (fun () ->
+        start_child "contended" base write) in
+      let waiting = wait_for_writer read in
+      (* The ledger holder must still be able to read the other store's
+         provisional row before releasing its own lock. *)
+      if waiting then run_eio (fun () ->
+        let w = get_ref base in
+        let comment_id = Board_work_ref.event_id w in
+        let row = Work.New_comment (require (Board.get_comment (store base) ~comment_id)) in
+        check "the comments lock was already released" true
+          (Work.reference row = Some w && Work.committed row = None));
+      child, waiting)) in
+  check_exit 26 child;
+  check "the writer yielded while waiting for the ledger" true waiting
+
+let verify_overlapping_close ~contended () =
   let base = mkbase () in
-  launch "competing-writer" 26 base;
+  if contended then launch_contended base else launch "competing-writer" 26 base;
   run_eio (fun () ->
     let w = get_ref base in
     let state = Yojson.Safe.from_file (rejected_input_path base) |> Engine.state_of_yojson |> Result.get_ok in
     check "the close was saved while the comment was provisional" true
       (Engine.board_witnesses state = [w] && Engine.first_ready_source state = None);
     let comment_id = Yojson.Safe.from_file (Filename.concat base "other.json") |> Yojson.Safe.Util.to_string in
-    let other = require (Board.get_comment (store base) ~comment_id) in
+    let s = store base in
+    let other = require (Board.get_comment s ~comment_id) in
     Alcotest.(check string) "the other writer's row survives" "independent reply" other.content;
+    let receipts = Result.get_ok (Fs_compat.read_private_jsonl_durable_locked_result
+      (rejection_path s) ~after:None) in
+    Alcotest.(check string) "one exact rejection was committed"
+      (Yojson.Safe.to_string (Board_work_ref.to_yojson w) ^ "\n") receipts.bytes;
     check "restart recovers the exact rejection" true (value base w = Work.Rejected);
     let changed = {w with revision="other-content"} in
     check "the rejection cannot release a different revision" true
@@ -293,14 +347,18 @@ let verify_confirmed mode () =
 
 let () = match Array.to_list Sys.argv with
   | [_;"--board-commit-cut";"refused";base] -> rejected_child base
-  | [_;"--board-commit-cut";"competing-writer";base] -> competing_writer_child ~block_receipt:false base
-  | [_;"--board-commit-cut";"blocked-receipt";base] -> competing_writer_child ~block_receipt:true base
+  | [_;"--board-commit-cut";"competing-writer";base] -> competing_writer_child `Normal base
+  | [_;"--board-commit-cut";"contended";base] -> competing_writer_child `Contended base
+  | [_;"--board-commit-cut";"blocked-receipt";base] -> competing_writer_child `Blocked base
   | [_;"--board-commit-cut";mode;base] -> child mode base
   | _ -> Alcotest.run "Patchbay Board work" ["commit and restart",
       [ Alcotest.test_case "post committed before callback exits" `Quick (verify_confirmed "post");
         Alcotest.test_case "comment final confirmation before callback exits" `Quick (verify_confirmed "comment");
         Alcotest.test_case "provisional comment never counts as work" `Quick (verify_pending "provisional" 23);
         Alcotest.test_case "rejected comment cleanup releases the original source on restart" `Quick verify_rejected_cleanup;
-        Alcotest.test_case "refused confirmation releases an overlapping close on restart" `Quick verify_overlapping_close;
+        Alcotest.test_case "refused confirmation releases an overlapping close on restart" `Quick
+          (verify_overlapping_close ~contended:false);
+        Alcotest.test_case "a competing ledger lock delays one rejection through restart" `Quick
+          (verify_overlapping_close ~contended:true);
         Alcotest.test_case "only a durable matching rejection releases a provisional row" `Quick verify_missing_rejection;
         Alcotest.test_case "an exact rejection survives removal of the parent" `Quick verify_removed_comment ]]

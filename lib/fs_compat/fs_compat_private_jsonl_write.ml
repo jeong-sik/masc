@@ -857,13 +857,13 @@ let append_private_jsonl_locked_with_io
 ;;
 
 let append_private_jsonl_durable_stable_with_io
-      ?(observe=ignore) ~io path ~precondition suffix =
+      ?(observe=ignore) ?wait_and_revalidate ~io path ~precondition suffix =
   if String.equal suffix ""
      || not (Char.equal suffix.[String.length suffix - 1] '\n')
   then Error Invalid_transaction_suffix
   else
     let success cursor = Cursor_succeeded cursor in
-    with_private_jsonl_stable_lock ~io ~success
+    with_private_jsonl_stable_lock ?wait_and_revalidate ~io ~success
       path (fun ~dir ~path ->
         append_private_jsonl_locked_with_io ~observe ~io ~dir path ~precondition ~success suffix)
 ;;
@@ -892,6 +892,11 @@ let append_private_jsonl_durable_at_snapshot_with_io ~io path ~expected suffix =
 
 let append_private_jsonl_durable_stable_result path suffix =
   append_private_jsonl_durable_stable_with_io
+    ~io:private_jsonl_transaction_unix_io path ~precondition:Append_without_precondition suffix
+;;
+
+let append_private_jsonl_durable_stable_wait_result ~revalidate path suffix =
+  append_private_jsonl_durable_stable_with_io ~wait_and_revalidate:revalidate
     ~io:private_jsonl_transaction_unix_io path ~precondition:Append_without_precondition suffix
 ;;
 

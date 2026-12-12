@@ -153,17 +153,40 @@ let competing_writer parent =
        | Fs.Transaction_append_failed _) -> 2)
   | Ok _ -> 3
 
+let competing_status parent =
+  (* Exec starts a new mutex registry. Forking with a held in-process mutex
+     could only prove a deadlock in the inherited test process. *)
+  let pid = Unix.create_process Sys.executable_name
+      [| Sys.executable_name; "--compete-with-guard"; parent |]
+      Unix.stdin Unix.stdout Unix.stderr in
+  let rec wait () = match Unix.waitpid [] pid with
+    | _, status -> status
+    | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait () in
+  wait ()
+
+let test_waiting_append_revalidates root =
+  let path, expected, _ = seed root in
+  let suffix = "{\"new\":true}\n" in
+  let append revalidate = Fs.append_private_jsonl_durable_stable_wait_result ~revalidate path suffix in
+  let competitor = ref None in
+  let refused = append (fun () -> competitor := Some (competing_status path); false) in
+  check bool "an ordinary writer still fails fast while revalidation owns the lock"
+    true (!competitor = Some (Unix.WEXITED 0));
+  check bool "lost authority refused the append"
+    true (refused = Error (Fs.Transaction_path_binding_changed {path}));
+  let cause = Failure "cancel admission" in
+  (match append (fun () -> raise (Eio.Cancel.Cancelled cause)) with
+   | exception Eio.Cancel.Cancelled exn -> check bool "original cancellation" true (exn == cause)
+   | Ok _ | Error _ -> fail "cancellation was swallowed");
+  check string "neither interrupted operation appended" (content_string expected) (read path);
+  ignore (require_write (append (fun () -> true)));
+  check string "the next writer appends once" (content_string expected ^ suffix) (read path)
+
 let test_separate_process_excluded root =
   let parent, expected, child = seed root in
   let f () =
     let written = record child () in
-    (* Exec starts a new mutex registry. Forking with a held in-process mutex
-       could only prove a deadlock in the inherited test process. *)
-    let pid = Unix.create_process Sys.executable_name
-        [| Sys.executable_name; "--compete-with-guard"; parent |]
-        Unix.stdin Unix.stdout Unix.stderr in
-    let _, status = Unix.waitpid [] pid in
-    written, status in
+    written, competing_status parent in
   (match Fs.with_private_jsonl_snapshot_guard_result parent ~expected ~f with
    | Fs.Guard_executed { value = (written, status); cleanup_failures } ->
      ignore (require_write written);
@@ -515,6 +538,8 @@ let () =
       case "multi-piece snapshot fences like one string (T2)"
         test_multi_piece_snapshot_fences_like_one_string;
       case "separate process writer excluded through child write" test_separate_process_excluded;
+      case "a waiting append revalidates under the lock and honors cancellation"
+        test_waiting_append_revalidates;
       case "known child survives reserved guard cleanup" test_known_child_cleanup;
       case "unknown child and reserved guard cleanup both survive" test_unknown_child_cleanup
     ]; "dependency append", [

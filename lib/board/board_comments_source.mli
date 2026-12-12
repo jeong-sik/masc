@@ -66,7 +66,9 @@ val confirm : store -> original:append_receipt -> comment -> append_receipt writ
 
 val record_rejection : store -> original:append_receipt -> Board_work_ref.t -> unit write_outcome
 (** Record a definitive confirmation nonwrite without changing the comment
-    cursor. Never called for an unknown write or a committed final row. *)
+    cursor. Wait for competing rejection ledger users and revalidate the
+    original workspace before recording. Never called for an unknown write
+    or a committed final row. *)
 
 val read_rejections : store -> (Board_work_ref.t list, string) result
 (** Only an exact receipt can settle a provisional or since-removed comment.

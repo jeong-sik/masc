@@ -707,7 +707,7 @@ let rec try_lock_whole_file fd =
 
 (* The caller owns the canonical data-path mutex. Keep every independent
    admission descriptor closed before this process-scoped POSIX lock opens. *)
-let private_jsonl_with_stable_lock_fd_under_mutex ~io ~success ~dir ~path f =
+let private_jsonl_with_stable_lock_fd_under_mutex ?wait_and_revalidate ~io ~success ~dir ~path f =
   let lock_path = private_jsonl_lock_path path in
   match private_jsonl_open_stable_lock lock_path with
   | Error _ as error -> error
@@ -725,7 +725,9 @@ let private_jsonl_with_stable_lock_fd_under_mutex ~io ~success ~dir ~path f =
          in
          let* acquired =
            private_jsonl_capture Acquire_stable_lock (fun () ->
-             try_lock_whole_file stable_lock.fd)
+             match wait_and_revalidate with
+             | None -> try_lock_whole_file stable_lock.fd
+             | Some _ -> lock_whole_file stable_lock.fd; true)
            |> Result.map_error (fun failure -> Private_jsonl_operation_failed failure)
          in
          if not acquired then Error (Stable_lock_contended { lock_path })
@@ -733,6 +735,14 @@ let private_jsonl_with_stable_lock_fd_under_mutex ~io ~success ~dir ~path f =
            let* () =
              private_jsonl_validate_open_binding
                ~operation:Inspect_stable_lock ~path:lock_path stable_lock.fd
+           in
+           let* () =
+             match wait_and_revalidate with
+             | None -> Ok ()
+             | Some check ->
+               let* valid = private_jsonl_capture Inspect_transaction_path check
+                 |> Result.map_error (fun failure -> Private_jsonl_operation_failed failure) in
+               if valid then Ok () else Error (Transaction_path_binding_changed { path })
            in
            let* () = private_jsonl_prepare_stable_lock ~io ~dir ~path:lock_path stable_lock in
            f ~dir ~path ~lock_fd:stable_lock.fd)
@@ -755,13 +765,13 @@ let private_jsonl_with_prepared_path requested_path f =
        f ~dir ~path)
 ;;
 
-let with_private_jsonl_stable_lock_fd ~io ~success requested_path f =
+let with_private_jsonl_stable_lock_fd ?wait_and_revalidate ~io ~success requested_path f =
   run_blocking_private_file_transaction
     ~label:"fs-compat-private-jsonl-transaction" ~path:requested_path
     (fun () ->
        private_jsonl_with_prepared_path requested_path (fun ~dir ~path ->
          with_append_path_mutex path (fun () ->
-           private_jsonl_with_stable_lock_fd_under_mutex ~io ~success ~dir ~path f)))
+           private_jsonl_with_stable_lock_fd_under_mutex ?wait_and_revalidate ~io ~success ~dir ~path f)))
 ;;
 
 let with_private_jsonl_admitted_stable_lock
@@ -779,8 +789,8 @@ let with_private_jsonl_admitted_stable_lock
            |> Result.map_error map_transaction_error))
 ;;
 
-let with_private_jsonl_stable_lock ~io ~success requested_path f =
-  with_private_jsonl_stable_lock_fd ~io ~success requested_path
+let with_private_jsonl_stable_lock ?wait_and_revalidate ~io ~success requested_path f =
+  with_private_jsonl_stable_lock_fd ?wait_and_revalidate ~io ~success requested_path
     (fun ~dir ~path ~lock_fd:_ -> f ~dir ~path)
 ;;
 

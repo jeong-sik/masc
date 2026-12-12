@@ -18,6 +18,7 @@ import time
 import tomllib
 
 from protocol import InvalidInput, object_value, stable_id
+from elevenlabs_player import ElevenLabsProcess, ElevenLabsVoice
 from listener import Listener, Result
 from media import Provider, ProviderTrack, provider_track
 
@@ -156,12 +157,27 @@ class Speech:
 Segment = Speech | Track
 
 
+def speech_voice(mac_voice: str | None, key_file: Path | None, voice_id: str | None):
+    if key_file is None and voice_id is None:
+        return mac_voice
+    if mac_voice is not None or key_file is None or voice_id is None:
+        raise InvalidInput("Use --elevenlabs-key-file and --elevenlabs-voice-id together in place of --voice")
+    return ElevenLabsVoice(key_file, voice_id)
+
+
 class MacPlayer:
-    def __init__(self, voice: str | None):
-        say = shutil.which("say", path=os.defpath)
+    def __init__(self, voice: str | ElevenLabsVoice | None):
         afplay = shutil.which("afplay", path=os.defpath)
-        if say is None or afplay is None:
-            raise InvalidInput("Radio DJ requires the macOS say and afplay players")
+        if afplay is None:
+            raise InvalidInput("Radio DJ requires the macOS afplay player")
+        self.afplay = afplay
+        self.elevenlabs = isinstance(voice, ElevenLabsVoice)
+        if isinstance(voice, ElevenLabsVoice):
+            self.speech = voice.command(afplay)
+            return
+        say = shutil.which("say", path=os.defpath)
+        if say is None:
+            raise InvalidInput("Radio DJ requires macOS say for local speech")
         if voice is not None:
             try:
                 listing = subprocess.check_output([say, "-v", "?"], text=True)
@@ -171,17 +187,18 @@ class MacPlayer:
                      if len(parts := line.split("#", 1)[0].rsplit(maxsplit=1)) == 2]
             if voice.casefold() not in names:
                 raise InvalidInput("Choose an installed voice from say -v '?'")
-        self.say = [say, "-f", "-"] if voice is None else [say, "-v", voice, "-f", "-"]
-        self.afplay = afplay
+        self.speech = [say, "-f", "-"] if voice is None else [say, "-v", voice, "-f", "-"]
 
-    def start(self, segment: Segment, catalog: Catalog):
+    def start(self, segment: Segment, catalog: Catalog, *, speech_log: Path):
         stdio = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
         match segment:
             case Speech(value):
                 with tempfile.TemporaryFile() as speech:
                     speech.write(value.encode("utf-8"))
                     speech.seek(0)
-                    return subprocess.Popen(self.say, stdin=speech, **stdio)
+                    if self.elevenlabs:
+                        return ElevenLabsProcess(self.speech, speech, speech_log)
+                    return subprocess.Popen(self.speech, stdin=speech, **stdio)
             case Track():
                 return subprocess.Popen([self.afplay, str(catalog.audio_path(segment))],
                                         stdin=subprocess.DEVNULL, **stdio)
@@ -410,12 +427,14 @@ class Radio:
                         assert self.soloist is not None
                         playback.child = self.soloist.start(spotify_uri, self.receipts.directory / "soloist.log")
                     else:
-                        playback.child = self.player.start(segment, self.catalog)
+                        playback.child = self.player.start(segment, self.catalog,
+                                                           speech_log=self.receipts.directory / "speech.log")
                 except (OSError, InvalidInput):
                     error = "spotify_start_failed" if spotify_uri is not None else "audio_start_failed"
                     self.receipts.finish(request, Phase.FAILED, error)
                     return
-                exit_code = await asyncio.to_thread(playback.child.wait)
+                child = playback.child
+                exit_code = await asyncio.to_thread(child.wait)
                 playback.child = None
                 control = playback.control
                 if exit_code == 0:
@@ -425,7 +444,8 @@ class Radio:
                         self.receipts.advance(request, skipped=True)
                 else:
                     player = "spotify" if spotify_uri is not None else "audio"
-                    self.receipts.finish(request, Phase.FAILED, f"{player}_exit_{exit_code}")
+                    error = child.synthesis_error if isinstance(child, ElevenLabsProcess) else None
+                    self.receipts.finish(request, Phase.FAILED, error or f"{player}_exit_{exit_code}")
                     return
                 if control in (Control.STOP, Control.INTERRUPT):
                     break

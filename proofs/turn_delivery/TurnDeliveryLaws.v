@@ -179,3 +179,189 @@ Proof.
   - cbn in L. rewrite L, IH. cbn. now rewrite <- app_assoc.
 Qed.
 End Prefix.
+
+(** A line pass requires two independent observations. The forward
+    reader must have reached the very line the operator named before
+    any nonempty unit. The writer's tail must allow the line to be
+    passed. It can still be blocked at a different line. *)
+Inductive tail_read :=
+| Ends_at (complete_bytes : nat)
+| Rejected_at (position : nat)
+| Cannot_read
+| No_log.
+
+Inductive verdict := Revalidate | Wrong_line | Repair | Retry.
+Definition same_line requested found past :=
+  (requested =? found) && (found <? past).
+
+Definition tail_check found past tail :=
+  match tail with
+  | Ends_at last => if past <=? last then Revalidate else Wrong_line
+  | Rejected_at pos => if pos =? found then Repair else Revalidate
+  | Cannot_read => Retry
+  | No_log => Wrong_line
+  end.
+
+Theorem exact_target requested found past :
+  same_line requested found past = true <-> requested = found /\ found < past.
+Proof. unfold same_line. rewrite andb_true_iff, Nat.eqb_eq, Nat.ltb_lt. tauto. Qed.
+
+Theorem accepted_tail found past t :
+  tail_check found past t = Revalidate <->
+  match t with
+  | Ends_at n => past <= n
+  | Rejected_at pos => pos <> found
+  | _ => False
+  end.
+Proof.
+  destruct t as [n|pos| |]; cbn; try (intuition congruence).
+  - destruct (past <=? n) eqn:E.
+    + apply Nat.leb_le in E. intuition.
+    + apply Nat.leb_gt in E. intuition (discriminate || lia).
+  - destruct (pos =? found) eqn:E.
+    + apply Nat.eqb_eq in E. intuition congruence.
+    + apply Nat.eqb_neq in E. intuition.
+Qed.
+
+Theorem writer_blocked found past t :
+  tail_check found past t = Repair <-> t = Rejected_at found.
+Proof.
+  destruct t as [n|pos| |]; cbn; try (intuition congruence).
+  - destruct (past <=? n); intuition congruence.
+  - destruct (pos =? found) eqn:E.
+    + apply Nat.eqb_eq in E. intuition congruence.
+    + apply Nat.eqb_neq in E. intuition congruence.
+Qed.
+
+Section Passage.
+Context {S M D : Type}.
+Variable holds : S -> bool.
+
+Inductive stop :=
+| Exhausted
+| Unknown (line past : nat) (before after : M)
+| Bad (line past : nat) (mark : M) (digest : D).
+
+Inductive passage :=
+| Finished
+| Question (before : list S) (head : S) (after : list S)
+| Record_gap (line past : nat) (before after : M)
+| Require_operator (line past : nat) (mark : M) (digest : D).
+
+Definition at_stop barrier :=
+  match barrier with
+  | Exhausted => Finished
+  | Unknown line past b a => Record_gap line past b a
+  | Bad line past m sha => Require_operator line past m sha
+  end.
+
+Definition dispatch spans barrier :=
+  match select holds spans with
+  | Some (before,x,after) => Question before x after
+  | None => at_stop barrier
+  end.
+
+Theorem gap_only_after_empty spans barrier i j b a :
+  dispatch spans barrier = Record_gap i j b a <->
+  Forall (fun x => holds x = false) spans /\ barrier = Unknown i j b a.
+Proof.
+  unfold dispatch, select. rewrite <- (seek_none holds [] spans).
+  destruct (seek holds [] spans) as [[[before x] after]|]; destruct barrier;
+    cbn; intuition congruence.
+Qed.
+
+Theorem line_only_after_empty spans barrier i j m sha :
+  dispatch spans barrier = Require_operator i j m sha <->
+  Forall (fun x => holds x = false) spans /\ barrier = Bad i j m sha.
+Proof.
+  unfold dispatch, select. rewrite <- (seek_none holds [] spans).
+  destruct (seek holds [] spans) as [[[before x] after]|]; destruct barrier;
+    cbn; intuition congruence.
+Qed.
+
+Definition line_skip spans barrier requested tail confirmed :=
+  match dispatch spans barrier with
+  | Require_operator i j m sha =>
+    if same_line requested i j then
+      match tail_check i j tail with
+      | Revalidate => if confirmed : bool then Some (i,j,m,sha) else None
+      | _ => None
+      end
+    else None
+  | _ => None
+  end.
+
+Theorem skip_line_only_undecodable spans barrier requested tail confirmed i j m sha :
+  line_skip spans barrier requested tail confirmed = Some (i,j,m,sha) <->
+  Forall (fun x => holds x = false) spans /\ barrier = Bad i j m sha /\
+  requested = i /\ i < j /\ tail_check i j tail = Revalidate /\ confirmed = true.
+Proof.
+  unfold line_skip. split.
+  - destruct (dispatch spans barrier) as [| | |n p a d] eqn:H; try discriminate.
+    destruct (same_line requested n p) eqn:E; [|discriminate].
+    destruct (tail_check n p tail) eqn:T; try discriminate.
+    destruct confirmed; [|discriminate]. intro K. inversion K; subst.
+    apply line_only_after_empty in H. apply exact_target in E. intuition.
+  - intros [F [B [-> [L [T ->]]]]].
+    rewrite (proj2 (line_only_after_empty spans barrier i j m sha) (conj F B)).
+    rewrite (proj2 (exact_target i i j) (conj eq_refl L)), T. reflexivity.
+Qed.
+
+Theorem no_quiet_bad spans i j m sha :
+  dispatch spans (Bad i j m sha) <> Finished.
+Proof.
+  unfold dispatch. destruct (select holds spans) as [[[a b] c]|]; discriminate.
+Qed.
+
+Theorem no_quiet_unknown spans i j b a :
+  dispatch spans (Unknown i j b a) <> Finished.
+Proof.
+  unfold dispatch. destruct (select holds spans) as [[[p x] rest]|]; discriminate.
+Qed.
+End Passage.
+
+(** Between the tail read and the final check the file may have
+    gained bytes. If bytes needed for the old decision disappeared
+    we may no longer assume the writer can get past the target. *)
+Definition retained tail length :=
+  match tail with
+  | Ends_at last => last <=? length
+  | Rejected_at pos => pos <? length
+  | Cannot_read | No_log => false
+  end.
+
+Definition confirm tail length (same_id same_row : bool) :=
+  same_id && retained tail length && same_row.
+
+Theorem confirmed_unchanged tail length sid row :
+  confirm tail length sid row = true <->
+  sid = true /\ row = true /\
+  match tail with
+  | Ends_at last => last <= length
+  | Rejected_at pos => pos < length
+  | Cannot_read | No_log => False
+  end.
+Proof.
+  unfold confirm. rewrite !andb_true_iff. destruct tail; unfold retained;
+    try rewrite Nat.leb_le; try rewrite Nat.ltb_lt; intuition congruence.
+Qed.
+
+Theorem append_still_valid tail length extra :
+  confirm tail length true true = true ->
+  confirm tail (length + extra) true true = true.
+Proof.
+  rewrite !confirmed_unchanged. destruct tail; intuition lia.
+Qed.
+
+Theorem passed_line_confirmed {S M D} (holds : S -> bool) spans barrier requested
+  tail length sid row i j (m : M) (sha : D) :
+  line_skip holds spans barrier requested tail (confirm tail length sid row) =
+    Some (i,j,m,sha) ->
+  requested = i /\ i < j /\ sid = true /\ row = true /\
+  barrier = Bad i j m sha /\ tail <> Rejected_at i /\
+  Forall (fun x => holds x = false) spans.
+Proof.
+  rewrite skip_line_only_undecodable, confirmed_unchanged.
+  intros [E [B [R [L [T [I [H P]]]]]]]. repeat split; auto.
+  intro U. subst. rewrite (proj2 (writer_blocked i j _) eq_refl) in T. discriminate.
+Qed.

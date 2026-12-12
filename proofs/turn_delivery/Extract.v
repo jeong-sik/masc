@@ -16,4 +16,6 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_delivery_laws.ml"
   select pending
-  successful_after.
+  successful_after
+  same_line tail_check dispatch
+  confirm.

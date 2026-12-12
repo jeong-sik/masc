@@ -1,3 +1,7 @@
+module Laws = Librarian_delivery_laws
+module Log = Keeper_turn_log_store
+module Digest = Agent_core.Checkpoint_objects
+
 let ( let* ) = Result.bind
 
 type range =
@@ -6,8 +10,17 @@ type range =
   ; after : Librarian_unread.span list
   }
 
+type no_head = (Keeper_turn_log.mark, Digest.digest) Laws.stop
+
+let barrier : Librarian_unread.stop -> no_head = function
+  | Log_end | Limit_reached -> Exhausted
+  | Unannounced_reset { line; past_line; before; after } -> Unknown (line, past_line, before, after)
+  | Unreadable_line { offset; past_line; from; sha; reason = (_ : Librarian_unread.unreadable) } ->
+    Bad (offset, past_line, from, sha)
+;;
+
 type units_error =
-  | No_head of Librarian_unread.stop
+  | No_head of no_head
   | Turn_log_fault of Librarian_unit.input_fault
   | Turn_log_unread of { detail : string }
 
@@ -22,9 +35,76 @@ let units ~turns_path ~(width : Librarian_width.width) tail =
   | Error (Fault fault) -> Error (Turn_log_fault fault)
   | Error (Unread { detail }) -> Error (Turn_log_unread { detail })
   | Ok { spans; stop; bytes = (_ : int) } ->
-    (match Librarian_delivery_laws.select Librarian_unread.has_items spans with
-     | Some ((before, head), after) -> Ok { before; head; after }
-     | None -> Error (No_head stop))
+    (match Laws.dispatch Librarian_unread.has_items spans (barrier stop) with
+     | Question (before, head, after) -> Ok { before; head; after }
+     | Finished -> Error (No_head Exhausted)
+     | Record_gap (line, past, before, after) -> Error (No_head (Unknown (line, past, before, after)))
+     | Require_operator (line, past, from, sha) -> Error (No_head (Bad (line, past, from, sha))))
+;;
+
+type line =
+  { path : string
+  ; id : Keeper_turn_log.Log_id.t
+  ; at : int
+  ; past : int
+  ; from : Keeper_turn_log.mark
+  ; sha : Digest.digest
+  ; tail : Laws.tail_read
+  }
+
+type refusal =
+  | Wrong_line
+  | Writer_blocked
+  | Read_failed
+
+(* Only the append path knows whether this fault prevents all future
+   writes. A later Closed may already have put the row behind its scan. *)
+let writer_tail path : Laws.tail_read =
+  match Log.read_tail path with
+  | Ok (Written { rows_end; _ }) -> Ends_at rows_end
+  | Error (Row_undecodable { offset; reason = (_ : Log.undecodable) }) -> Rejected_at offset
+  | Error (Read_failed _ | Moved_while_reading) -> Cannot_read
+  | Ok Nothing_written | Error Log_start_missing -> No_log
+;;
+
+let probe_line ~turns_path ~offset cursor =
+  match units ~turns_path ~width:Librarian_width.head_item cursor with
+  | Error (Turn_log_unread _) -> Error Read_failed
+  | Error (No_head (Bad (at, past, from, sha))) when Laws.same_line offset at past ->
+    let id =
+      match cursor with
+      | Started { turn_log; _ } | Committed { turn_log; _ } -> turn_log
+    in
+    let tail = writer_tail turns_path in
+    (match Laws.tail_check at past tail with
+     | Revalidate -> Ok { path = turns_path; id; at; past; from; sha; tail }
+     | Repair -> Error Writer_blocked
+     | Wrong_line -> Error Wrong_line
+     | Retry -> Error Read_failed)
+  | Error (No_head (Exhausted | Unknown _ | Bad _) | Turn_log_fault _) | Ok _ ->
+    Error Wrong_line
+;;
+
+let confirm_line { path; id; at; past; from; sha; tail } =
+  match Log.read_for_scan path with
+  | Error (Read_failed _ | Moved_while_reading) -> Error Read_failed
+  | Error (Row_undecodable _ | Log_start_missing) | Ok None -> Error Wrong_line
+  | Ok (Some reader) ->
+    let same_id = Keeper_turn_log.Log_id.equal reader.start.id id in
+    let matches row = String.equal (Digest.digest_of_bytes row :> string) (sha :> string) in
+    let* same_row =
+      match Log.confirm_row reader ~at ~past ~matches with
+      | Ok () -> Ok true
+      | Error Moved -> Ok false
+      | Error (Read_failed _) -> Error Read_failed
+    in
+    if Laws.confirm tail reader.length same_id same_row
+    then
+      let reach : Librarian_read_result.reach =
+        { line = at; within = Whole; covered = from; turn_log_offset = past }
+      in
+      Ok (Librarian_log.Line_unreadable { offset = at; sha }, reach)
+    else Error Wrong_line
 ;;
 
 type contents =

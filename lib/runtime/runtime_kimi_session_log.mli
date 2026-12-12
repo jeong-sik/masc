@@ -141,15 +141,19 @@ type prompt_record =
           mark ([turn.prompt]). A numbered start accepts only the same
           [turnId] and [agentId]. An unrelated end leaves that start pending.
           A matching numbered end takes precedence over an unnumbered
-          start in the same agent. An unnumbered start overlapping any
-          other start of that agent cannot establish a result. *)
+          start in the same agent. A missing agent ID cannot distinguish
+          overlapping starts or establish a match to a named agent.
+          An unnumbered start overlapping any other start of that agent
+          cannot establish a result. *)
   }
 
 (** [read_prompt mark] reads the records written after [mark] and returns
     what they say about the prompt. At the first new start it also checks
     the prefix for unclosed turns, without counting old events. A malformed
     prefix or one larger than the slice limit leaves unnumbered results
-    unassigned. Keep the returned mark for the next read. Its offset is
+    unassigned. Valid starts on either side of a malformed history row
+    still count towards duplicate keys. Keep the returned mark for the
+    next read. Its offset is
     the end of the last whole record read. A prompt still waiting for its
     ending continues across reads from that mark. A different opened file returns
     {!Record_replaced}. Only records ending in a newline

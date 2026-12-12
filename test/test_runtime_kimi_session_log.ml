@@ -630,6 +630,49 @@ let test_duplicate_before_mark () =
       (read_turn_end before))
 ;;
 
+let test_incomplete_agent_id () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    let unnamed = {|{"type":"turn.prompt","turnId":0}|} in
+    let named = {|{"type":"turn.prompt","agentId":"main","turnId":0}|} in
+    let other = {|{"type":"turn.prompt","agentId":"sibling","turnId":0}|} in
+    let missing_agent_end = {|{"type":"turn.ended","turnId":0,"reason":"completed"}|} in
+    let check_pair label prior current ending expected =
+      write_file path (text_of [ metadata_record ~version:"1.5"; binding_record; prior ]);
+      let before = Log.expect_prompt (mark_of home) ~text:None in
+      append_file path (text_of [ current ]);
+      let pending = next_of before in
+      append_file path (text_of [ ending ]);
+      check string label expected (read_turn_end before);
+      check string (label ^ " across slices") expected (read_turn_end pending)
+    in
+    check_pair "late named failure after an unidentified start" unnamed prompt_record
+      weekly_limit_record "none";
+    check_pair "same number with unknown earlier agent" unnamed named weekly_limit_record "none";
+    check_pair "same number with unknown later agent" named unnamed missing_agent_end "none";
+    check_pair "distinct known agents can reuse a number" other named
+      {|{"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed"}|} "completed")
+;;
+
+let test_history_hole_around_open_key () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    let started = {|{"type":"turn.prompt","agentId":"main","turnId":0}|} in
+    List.iter (fun history ->
+      write_file path (text_of (metadata_record ~version:"1.5" :: history));
+      let before = Log.expect_prompt (mark_of home) ~text:None in
+      append_file path (text_of (started :: compaction_records @ [ weekly_limit_record ]));
+      check string "a damaged row cannot hide a duplicate key" "none" (read_turn_end before);
+      check_compactions "only new compactions count" 2 before;
+      let next = match Log.mark_next_prompt (next_of before) with
+        | Ok m -> Log.expect_prompt m ~text:(Some "B")
+        | Error err -> fail (Log.error_to_string err)
+      in
+      append_file path (text_of [ text_b; completed_record ]);
+      check string "another number can still finish" "completed" (read_turn_end next))
+      [ [ started; "bad old row" ]; [ "bad old row"; started ] ])
+;;
+
 let test_unreadable_history () =
   with_home (fun home ->
     let path = record_path home ~workspace ~id:session_id in
@@ -1130,6 +1173,8 @@ let () =
                ~middle:([ prompt_record; completed_record ], "A", []) ~retry:"A")
         ; test_case "a prompt was pending before the first mark" `Quick test_reattached_prompt
         ; test_case "a duplicate number across a cold mark" `Quick test_duplicate_before_mark
+        ; test_case "overlapping starts with a missing agent ID" `Quick test_incomplete_agent_id
+        ; test_case "open keys on both sides of a history hole" `Quick test_history_hole_around_open_key
         ; test_case "unreadable history leaves new compactions intact" `Quick test_unreadable_history
         ; test_case "a recorded input identifies a late prompt" `Quick test_input_attribution
         ; test_case "a late prompt start cannot recycle a failure" `Quick

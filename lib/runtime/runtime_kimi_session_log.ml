@@ -200,9 +200,21 @@ module Open_turns = Map.Make (struct
       | order -> order
   end)
 
+(* A missing agent cannot establish that two starts are independent.
+   Only exact agent equality can close a start in [close_start]. *)
 let overlaps current other =
-  Option.equal String.equal current.agent other.agent
+  (match current.agent, other.agent with
+   | Some a, Some b -> String.equal a b
+   | None, _ | Some _, None -> true)
   && (Option.is_none current.turn || Option.equal Int.equal current.turn other.turn)
+;;
+
+let already_open key turns =
+  match key.agent, key.turn with
+  | Some _, Some _ ->
+    Open_turns.mem key turns || Open_turns.mem { key with agent = None } turns
+  | None, _ | Some _, None ->
+    Open_turns.exists (fun other _ -> overlaps key other) turns
 ;;
 
 (* A failed RPC may still produce a complete prompt record after a later
@@ -528,27 +540,27 @@ let close_start turns key =
    recover open keys once, without replaying old counts or results.
    Incomplete history cannot establish that an unnumbered start is alone. *)
 let recover_open_turns m ~before =
-  let unknown = Ok { m with history = Incomplete } in
-  if before > max_slice_bytes then unknown
+  let finish history open_turns = Ok { m with history; open_turns } in
+  if before > max_slice_bytes then finish Incomplete m.open_turns
   else
     Eio_guard.run_in_systhread_with_cancel_check ~label:__FUNCTION__ @@ fun ~check ->
     with_marked_record m (fun ic _ ->
-      let rec read open_turns =
+      let rec read history open_turns =
         check ();
         let byte_offset = pos_in ic in
-        if byte_offset = before then Ok { m with history = Recovered; open_turns }
-        else if byte_offset > before then unknown
+        if byte_offset = before then finish history open_turns
+        else if byte_offset > before then finish Incomplete open_turns
         else match In_channel.input_line ic with
-          | None -> unknown
-          | Some "" -> read open_turns
+          | None -> finish Incomplete open_turns
+          | Some "" -> read history open_turns
           | Some line ->
             (match decode_record ~byte_offset line with
-             | Ok (Prompt_started (key, _)) -> read (add_start open_turns key)
-             | Ok (Turn_ended (key, _)) -> read (fst (close_start open_turns key))
-             | Ok (Compaction_began | Compaction_applied | Other_event) -> read open_turns
-             | Error _ -> unknown)
+             | Ok (Prompt_started (key, _)) -> read history (add_start open_turns key)
+             | Ok (Turn_ended (key, _)) -> read history (fst (close_start open_turns key))
+             | Ok (Compaction_began | Compaction_applied | Other_event) -> read history open_turns
+             | Error _ -> read Incomplete open_turns)
       in
-      read Open_turns.empty)
+      read Recovered Open_turns.empty)
 ;;
 
 (* Each start needs an ending, even after its RPC has stopped waiting.
@@ -559,11 +571,7 @@ let begin_turn m record ~byte_offset key text =
   let awaiting_end =
     if eligible then
       let ambiguous =
-        match key.turn with
-        | Some _ -> Open_turns.mem key m.open_turns
-        | None ->
-          m.history <> Recovered
-          || Open_turns.exists (fun other _ -> overlaps key other) m.open_turns
+        (m.history <> Recovered && Option.is_none key.turn) || already_open key m.open_turns
       in
       if ambiguous then None else Some key
     else match m.awaiting_end with

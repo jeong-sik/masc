@@ -222,3 +222,99 @@ Proof.
   intros E O P T H L. apply unread_readable; [assumption|].
   destruct (proj1 (handoff_order head log) O _ _ _ P T) as [I|[I J]]; auto.
 Qed.
+
+(** The same byte offset can be just past one unit or the beginning of
+    a unit whose last item has not been read. [First] refers to the
+    Log_started row. Every unit starts strictly after it. *)
+Inductive coverage (I : Type) :=
+| First
+| Entire (at_byte : nat)
+| Inside (at_byte : nat) (name : I).
+Arguments First {I}.
+Arguments Entire {I} _.
+Arguments Inside {I} _ _.
+
+Definition consistent {I} (through : coverage I) (offset : nat) :=
+  match through with
+  | First => offset =? 0
+  | Entire row => (0 <? row) && (row <? offset)
+  | Inside row _ => (0 <? row) && (row =? offset)
+  end.
+
+Definition needs_row {I} (through : coverage I) :=
+  match through with Inside _ _ => true | _ => false end.
+
+Definition usable {I} (through : coverage I) offset (present : bool) :=
+  consistent through offset && (negb (needs_row through) || present).
+
+Definition resume {I} (through : coverage I) row :=
+  match through with
+  | Inside start name => if start =? row then Some name else None
+  | First | Entire _ => None
+  end.
+
+Definition advance {M : Type} (row past : nat) (before after : M) (whole : bool) :=
+  if whole then (past,after) else (row,before).
+
+Theorem exact_cursor {I} (through : coverage I) offset present :
+  usable through offset present = true <->
+    match through with
+    | First => offset = 0
+    | Entire row => 0 < row < offset
+    | Inside row _ => 0 < row /\ row = offset /\ present = true
+    end.
+Proof.
+  destruct through; unfold usable, consistent, needs_row;
+    cbn [negb orb]; rewrite ?andb_true_iff, ?Nat.eqb_eq, ?Nat.ltb_lt; tauto.
+Qed.
+
+Theorem resume_iff {I} (through : coverage I) row name :
+  resume through row = Some name <-> through = Inside row name.
+Proof.
+  destruct through as [|at0|at0 item]; cbn; try (split; congruence).
+  destruct (at0 =? row) eqn:E.
+  - apply Nat.eqb_eq in E. split; congruence.
+  - apply Nat.eqb_neq in E. split; congruence.
+Qed.
+
+Theorem reach_whole {I M} (before after : M) row past :
+  0 < row < past ->
+  let '(offset,covered) := advance row past before after true in
+  usable (@Entire I row) offset false = true /\ covered = after /\ row < offset.
+Proof. intros H. unfold advance. rewrite exact_cursor. tauto. Qed.
+
+Theorem reach_inside {I M} (before after : M) (name : I) row past :
+  0 < row < past ->
+  let '(offset,covered) := advance row past before after false in
+  usable (Inside row name) offset true = true /\ covered = before /\
+  resume (Inside row name) offset = Some name /\ offset < past.
+Proof. intros H. unfold advance. rewrite exact_cursor, resume_iff. intuition. Qed.
+
+Theorem partial_at_end {I} row offset (i : I) :
+  usable (Inside row i) offset false = false.
+Proof. unfold usable, needs_row. now rewrite andb_false_r. Qed.
+
+(** The locked scanner accepts offsets at complete row boundaries only.
+    Width counts the newline even for a damaged row with an empty body. *)
+Fixpoint byte_length (widths : list nat) :=
+  match widths with [] => 0 | w :: rest => S w + byte_length rest end.
+
+Theorem boundary_unique prefix suffix :
+  byte_length (prefix ++ suffix) = byte_length prefix + byte_length suffix /\
+  (byte_length (prefix ++ suffix) = byte_length prefix <-> suffix = []).
+Proof.
+  assert (H : byte_length (prefix ++ suffix) = byte_length prefix + byte_length suffix).
+  { induction prefix; cbn; lia. }
+  split; [assumption|]. rewrite H. destruct suffix; cbn; [intuition|].
+  split; [lia|discriminate].
+Qed.
+
+Theorem precise_boundary rows left unread left' unread' :
+  rows = left ++ unread -> rows = left' ++ unread' ->
+  byte_length left = byte_length left' -> left = left' /\ unread = unread'.
+Proof.
+  intros -> E. revert left' E. induction left as [|w left IH]; intros [|w' left'] E L;
+    cbn in L; try lia.
+  - intuition.
+  - inversion E; subst. specialize (IH left' ltac:(congruence) ltac:(lia)). intuition congruence.
+Qed.

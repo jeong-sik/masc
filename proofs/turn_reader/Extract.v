@@ -18,4 +18,5 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_reader_laws.ml"
   root_from sweep_row retry_from_start
-  take_lock allow_sweep.
+  take_lock allow_sweep
+  consistent needs_row usable resume advance.

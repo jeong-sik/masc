@@ -18,3 +18,10 @@ Print Assumptions handoff_order.
 Print Assumptions old_snapshot_gap.
 Print Assumptions locked_sweep.
 Print Assumptions handoff_preserved.
+Print Assumptions exact_cursor.
+Print Assumptions resume_iff.
+Print Assumptions reach_whole.
+Print Assumptions reach_inside.
+Print Assumptions partial_at_end.
+Print Assumptions boundary_unique.
+Print Assumptions precise_boundary.

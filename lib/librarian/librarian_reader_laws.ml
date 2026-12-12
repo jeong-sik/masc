@@ -61,3 +61,42 @@ let take_lock busy gate_unchanged =
 
 let allow_sweep busy canonical_unchanged retained_unchanged =
   (&&) ((&&) (negb busy) canonical_unchanged) retained_unchanged
+
+type 'i coverage =
+| First
+| Entire of int
+| Inside of int * 'i
+
+(** val consistent : 'a1 coverage -> int -> bool **)
+
+let consistent through offset =
+  match through with
+  | First -> (=) offset 0
+  | Entire row -> (&&) ((<) 0 row) ((<) row offset)
+  | Inside (row, _) -> (&&) ((<) 0 row) ((=) row offset)
+
+(** val needs_row : 'a1 coverage -> bool **)
+
+let needs_row = function
+| First -> false
+| Entire _ -> false
+| Inside (_, _) -> true
+
+(** val usable : 'a1 coverage -> int -> bool -> bool **)
+
+let usable through offset present =
+  (&&) (consistent through offset) ((||) (negb (needs_row through)) present)
+
+(** val resume : 'a1 coverage -> int -> 'a1 option **)
+
+let resume through row =
+  match through with
+  | First -> None
+  | Entire _ -> None
+  | Inside (start, name) -> if (=) start row then Some name else None
+
+(** val advance : int -> int -> 'a1 -> 'a1 -> bool -> int * 'a1 **)
+
+let advance row past before after = function
+| true -> (past, after)
+| false -> (row, before)

@@ -307,12 +307,17 @@ let test_the_view_gives_the_continuity () =
   (match read (Point.Front_unresolved (Point.Other_trace { covered = "another-trace" })) with
    | Driver.No_read_end, Some (Driver.Read_end_unresolved (Point.Other_trace _)) -> ()
    | _ -> fail "a read end on another trace gave a read end");
-  (match Driver.continuity_of_read (Error `Booting) with
-   | Driver.No_read_end, Some (Driver.No_view `Booting) -> ()
-   | _ -> fail "a writer still opening its store gave a read end");
-  (match Driver.continuity_of_read (Error (`Stopped Masc.Librarian_store.Memory_unreadable)) with
-   | Driver.No_read_end, Some (Driver.No_view (`Stopped Masc.Librarian_store.Memory_unreadable)) -> ()
-   | _ -> fail "a stopped store gave a read end");
+  List.iter (fun reason ->
+    match Driver.continuity_of_read (Error reason) with
+    | (Driver.No_read_end as continuity), Some (Driver.No_view reported) when reported = reason ->
+      let request = read_end_view continuity messages in
+      (match request.composed.origin with
+       | Front.Turn_start { end_atom = 0 } -> ()
+       | _ -> fail "a missing writer held back the request");
+      check bool "no absent writer sent a summary" false
+        (List.exists Runtime_model_input_tail_window.is_working_state (wire request))
+    | _ -> fail "the writer was unavailable but the turn did not fall back")
+    [ `Writers_not_started; `No_writer; `Booting; `Stopped Masc.Librarian_store.Memory_unreadable ];
   (match (read_end_view (fst (read Point.Nothing_read)) messages).composed.origin with
    | Front.Turn_start { end_atom = 0 } -> ()
    | _ -> fail "a turn with no read end did not start at its own boundary")

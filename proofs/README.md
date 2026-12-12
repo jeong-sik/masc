@@ -48,7 +48,7 @@ OCaml via `ExtrOcamlBasic`.
 | `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 21 |
 | `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml` | 19 |
 | `patchbay_join` | `proofs/patchbay_join/PatchbayJoinLaws.v` | `lib/patchbay_join_laws/patchbay_join_laws.{ml,mli}` | `lib/patchbay/patchbay_engine.ml` | 11 |
-| `writer_observation` | `proofs/writer_observation/WriterObservationLaws.v` | `lib/librarian/librarian_observation_laws.{ml,mli}` | `lib/keeper/keeper_tool_memory_runtime.ml` | 58 |
+| `writer_observation` | `proofs/writer_observation/WriterObservationLaws.v` | `lib/librarian/librarian_observation_laws.{ml,mli}` | `keeper_memory_observation.ml`, `librarian_archive.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` | 64 |
 | `row_facts` | `proofs/row_facts/RowFactsLaws.v` | `lib/core/fact_cell_laws.{ml,mli}` | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` | 52 |
 | `curator_narrowing` | `proofs/curator_narrowing/CuratorNarrowingLaws.v` | `lib/workspace_memory/workspace_memory_narrowing_laws.{ml,mli}` | `lib/workspace_memory/workspace_memory_narrowing.ml` | 77 |
 | `turn_reader` | `proofs/turn_reader/TurnReaderLaws.v` | `lib/librarian/librarian_reader_laws.{ml,mli}` | `lib/keeper/keeper_unread_turn_bundles.ml`, `lib/librarian/librarian_unread.ml` | 56 |
@@ -187,6 +187,43 @@ Eio scheduling and the atomic primitives are outside that argument.
 settles. `check_wait` separates the caller deadline from the current slot's
 monotonic age. The cache claim, cancellation and lane tests exercise the
 OCaml callers with a real executor pool.
+
+### Writer observations and requests
+
+`WriterObservationLaws.Window` tracks one Keeper across two samples
+of the writer's quiet interval. A completed event publishes a fresh
+identity even if no snapshot changed. An unmarked result needs the
+same interval, revision and byte digest. The adapter samples the
+registry without requesting a writer. A stable standalone read is
+marked and can still report a local result. Selection checks admission
+before sending candidates, then checks the actual file again before
+returning a choice. A source-bound fact has its own validation.
+
+`whole_suffix` and `folding_cannot_hide_loss` give the sequence
+obligation after deduplication. Recorded damage survives compaction.
+`loss_iff` and `discard_old_exits` keep an unknown earlier history
+from becoming evidence of withdrawal. A partial archive binds its
+witnessed suffix to the final removals in the coverage footer. The
+OCaml adapter computes their order, checks the digest and replays
+the current journal separately if its sequence numbers overlap an
+older incarnation. See [recovery](../docs/guides/KEEPER-MEMORY-RECOVERY.md).
+
+`Front.complete_window` requires a real unit and rules out resets
+between a request and its read end. A whole reset at the read end
+counts as consumed only when the request follows it. `Front.joins`
+checks the next offset and mark or asks the reader to verify a partial
+partition. `Turn.send` selects a request start in the driver.
+`Turn.all_requests_run` and `Turn.no_writer_event_required` count
+every request even if a booting or stopped writer publishes nothing.
+
+These laws assume a single writer, fresh log IDs and interval identities,
+cooperative append and compaction, faithful decoding, hash equality and
+contiguous locked scan windows. They do not prove filesystem operations,
+hashes, the ranking algorithm, or scheduler behavior. A whole unit has no
+stored row digest. A rewrite preserving its ID, offsets and complete mark
+may go undetected. The turn result assumes registry lookup and finite
+local reads return. It says nothing about provider availability or time
+to finish the turn.
 
 ### Turn log, reader and journal together
 

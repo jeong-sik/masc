@@ -399,3 +399,32 @@ module Front =
     then (&&) ((=) expected line) partition_ok
     else (&&) ((=) expected past) (same covered after)
  end
+
+module Turn =
+ struct
+  type 'problem location =
+  | No_unit
+  | Unresolved of 'problem
+  | Covered of int
+
+  type ('failure, 'problem, 'summary) observed =
+  | No_view of 'failure
+  | View of 'problem location * 'summary option
+
+  type ('failure, 'problem) note =
+  | Unavailable of 'failure
+  | Nothing_read
+  | Invalid of 'problem
+
+  (** val send :
+      (('a1, 'a2) note -> 'a4) -> (int -> 'a3 option -> 'a4) -> ('a1, 'a2,
+      'a3) observed -> 'a4 **)
+
+  let send fallback carry = function
+  | No_view reason -> fallback (Unavailable reason)
+  | View (place, state) ->
+    (match place with
+     | No_unit -> fallback Nothing_read
+     | Unresolved reason -> fallback (Invalid reason)
+     | Covered point -> carry point state)
+ end

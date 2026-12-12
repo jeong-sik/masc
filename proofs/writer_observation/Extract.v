@@ -26,4 +26,5 @@ Extraction "librarian_observation_laws.ml"
   inherit_origin may_vanish
   witnessed covered_after
   Front.start Front.reached Front.inspect Front.anchor Front.behind Front.resolve
-  Front.joins.
+  Front.joins
+  Turn.send.

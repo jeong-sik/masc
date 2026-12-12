@@ -184,18 +184,27 @@ type continuity_note =
    place in this history carries the working state: the working state stands
    in for the atoms before that place, and without one it stands in for
    nothing. *)
-let continuity_of_read = function
-  | Ok
-      { Keeper_covered_point.place = Keeper_covered_point.Covered { end_atom }
-      ; working_state
-      } -> Covered { end_atom; working_state }, None
-  | Ok { Keeper_covered_point.place = Keeper_covered_point.Nothing_read; working_state = _ } ->
-    No_read_end, Some Nothing_read
-  | Ok
-      { Keeper_covered_point.place = Keeper_covered_point.Front_unresolved unresolved
-      ; working_state = _
-      } -> No_read_end, Some (Read_end_unresolved unresolved)
-  | Error no_view -> No_read_end, Some (No_view no_view)
+let continuity_of_read read =
+  let module Turn = Librarian_observation_laws.Turn in
+  let observed =
+    match read with
+    | Error reason -> Turn.No_view reason
+    | Ok { Keeper_covered_point.place; working_state } ->
+      let point =
+        match place with
+        | Covered { end_atom } -> Turn.Covered end_atom
+        | Nothing_read -> Turn.No_unit
+        | Front_unresolved unresolved -> Turn.Unresolved unresolved
+      in
+      Turn.View (point, working_state)
+  in
+  let fallback : (_, _) Turn.note -> continuity * continuity_note option = function
+    | Unavailable reason -> No_read_end, Some (No_view reason)
+    | Nothing_read -> No_read_end, Some Nothing_read
+    | Invalid unresolved -> No_read_end, Some (Read_end_unresolved unresolved)
+  in
+  Turn.send fallback (fun end_atom working_state -> Covered { end_atom; working_state }, None)
+    observed
 ;;
 
 let store_stop_to_string = function

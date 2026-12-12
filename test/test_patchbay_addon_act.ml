@@ -1625,7 +1625,7 @@ to="fusion:fixture.in.deliberate"
       let events = fusion_refusals config_root in
       check bool "one original terminal, one derived Join" true
         (List.exists Patchbay_signal.is_addon_action_terminal events
-         && List.exists (fun (event:Patchbay_signal.trigger_envelope) -> event.fact = Barrier_released) events);
+         && List.exists (fun (event:Patchbay_signal.trigger_envelope) -> Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_utility_fire event.fact) events);
       let prompts = resume_fusion ~clock ~config ~config_root in
       check int "both receivers resolved every input before the model boundary" 2 (List.length prompts);
       List.iter (fun items ->

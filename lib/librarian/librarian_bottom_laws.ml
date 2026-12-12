@@ -368,14 +368,16 @@ let fits r s shown u h =
       ((&&) ((=) u (Stdlib.Int.succ 0)) ((=) h (Stdlib.Int.succ 0))))
 
 (** val fill :
-    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a3) -> ('a1, 'a2) facts -> ('a1 -> 'a3)
-    -> 'a1 -> 'a1 * 'a3 **)
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a3) -> 'a3 -> ('a1, 'a2) facts -> ('a1
+    -> 'a3 option) -> 'a1 -> 'a1 * 'a3 **)
 
-let fill eq_key replay cached visit k =
+let fill eq_key replay not_called cached visit k =
   (k,
     (match find_fact eq_key k cached with
      | Some f -> replay f
-     | None -> visit k))
+     | None -> (match visit k with
+                | Some v -> v
+                | None -> not_called)))
 
 (** val to_votes :
     ('a3 -> 'a2 vote) -> ('a1 * 'a3) list -> ('a1 * 'a2 vote) list **)

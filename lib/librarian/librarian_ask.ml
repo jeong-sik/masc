@@ -219,15 +219,14 @@ let stop_detail : (Librarian_answer.rejection, no_callback_error) Exact_lane_slo
    not reach has none. *)
 let outcomes (lane : Lane.t) ~known ~http ~cli =
   let replay fact : Librarian_slot_outcome.unanswered = Refused (Sized fact) in
+  let not_called : Librarian_slot_outcome.unanswered = Silent Not_called in
   let outcome visits visit =
-    Librarian_bottom_laws.fill Lane.equal_slot_key replay known (fun (key : Lane.slot_key) ->
-      let found =
-        List.find_map (fun (id, seen) -> if String.equal id key.id then Some seen else None) visits
-      in
-      Visit.classify_unanswered
-        (match found with
-         | Some seen -> visit seen
-         | None -> Visit.Not_visited))
+    Librarian_bottom_laws.fill Lane.equal_slot_key replay not_called known
+      (fun (key : Lane.slot_key) ->
+        List.find_map
+          (fun (id, seen) ->
+             if String.equal id key.id then Some (Visit.classify_unanswered (visit seen)) else None)
+          visits)
   in
   List.map (outcome http (fun seen -> Visit.Http seen)) lane.http
   @ List.map (outcome cli (fun seen -> Visit.Cli seen)) lane.cli

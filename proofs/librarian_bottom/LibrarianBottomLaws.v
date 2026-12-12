@@ -560,10 +560,13 @@ Variable classify : Observation -> vote Fact.
 Variable replay : Fact -> Observation.
 Hypothesis replay_ok : forall f, classify (replay f) = Measured f.
 
-Definition fill (cached : @facts Key Fact) (visit : Key -> Observation) k :=
+Variable not_called : Observation.
+Hypothesis not_called_ok : classify not_called = Quiet.
+
+Definition fill (cached : @facts Key Fact) (visit : Key -> option Observation) k :=
   (k, match find_fact eq_key k cached with
       | Some f => replay f
-      | None => visit k
+      | None => match visit k with Some v => v | None => not_called end
       end).
 
 Definition to_votes (rows : list (Key * Observation)) :=
@@ -573,7 +576,7 @@ Record walk := {
   kind : which;
   asked : Question;
   issued : list Key;
-  observed : Key -> Observation
+  observed : Key -> option Observation
 }.
 
 Local Notation store := (@memory Key Fact Question).
@@ -587,11 +590,14 @@ Definition after m a := learn eq_key same m (kind a) (asked a) (report m a).
 (** Events carry the memory at the time of the call. Replaying from it
     does not add an observation to the history. *)
 Definition claims := which -> Question -> Key -> Fact -> Prop.
+Definition measured a k f :=
+  exists v, observed a k = Some v /\ classify v = Measured f.
+
 Definition extend (said : claims) m a : claims :=
   fun w q k f =>
     said w q k f \/
     (w = kind a /\ q = asked a /\ In k (scheduled m a) /\
-     classify (observed a k) = Measured f).
+     measured a k f).
 
 Definition supported (m : store) (said : claims) :=
   forall w q k f, In (k,f) (known same m w q) -> said w q k f.
@@ -599,7 +605,7 @@ Definition supported (m : store) (said : claims) :=
 Theorem filled_source m a k f :
   In (k, Measured f) (report m a) ->
   In (k,f) (prior m a) \/
-  (In k (scheduled m a) /\ classify (observed a k) = Measured f).
+  (In k (scheduled m a) /\ measured a k f).
 Proof.
   unfold report, to_votes. rewrite in_map_iff.
   intros [[x v] [E I]]. cbn in E. inversion E; subst x.
@@ -609,7 +615,10 @@ Proof.
   destruct (find_fact eq_key k (prior m a)) as [g|] eqn:Z.
   - rewrite replay_ok in *. left. replace f with g by congruence.
     now apply (find_fact_source eq_key key_ok).
-  - right. split; [|congruence]. unfold scheduled. now apply call_exact.
+  - right. split; [unfold scheduled; now apply call_exact|].
+    destruct (observed a k) as [value|] eqn:V.
+    + exists value. split; congruence.
+    + rewrite not_called_ok in *. discriminate.
 Qed.
 
 Theorem report_source m said a k f :
@@ -637,7 +646,7 @@ Qed.
     provider need not give a deterministic answer to a retry. *)
 Variable capable : Key -> Fact -> Prop.
 Definition typed m a :=
-  forall k f, In k (scheduled m a) -> classify (observed a k) = Measured f -> capable k f.
+  forall k f, In k (scheduled m a) -> measured a k f -> capable k f.
 
 Definition none_said : claims := fun _ _ _ _ => False.
 
@@ -728,7 +737,7 @@ Proof.
 Qed.
 
 Theorem no_silence_as_fact m a k f :
-  classify (observed a k) <> Measured f ->
+  ~ measured a k f ->
   In (k,f) (prior (after m a) a) -> In (k,f) (prior m a).
 Proof.
   intros N I. unfold prior, after in I.
@@ -752,4 +761,31 @@ Theorem reset_reopens a k :
 Proof.
   unfold scheduled, prior. rewrite call_exact. destruct (kind a); cbn; tauto.
 Qed.
+Theorem unvisited_stays_unknown m a k :
+  observed a k = None -> find_fact eq_key k (prior m a) = None ->
+  find_fact eq_key k (prior (after m a) a) = None.
+Proof.
+  intros V F. rewrite (absent_iff eq_key key_ok) in *.
+  intros f I. apply (F f). apply no_silence_as_fact; [|exact I].
+  intros [v [H _]]. congruence.
+Qed.
+
+Theorem unvisited_blocks m a k c b u ks :
+  In k (scheduled m a) -> observed a k = None -> In k ks ->
+  ~ uses_size (resolve m a c b u ks).
+Proof.
+  intros S V I D. unfold resolve in D.
+  apply (sizing_exact eq_key key_ok) in D as [_ [_ [_ [_ E]]]].
+  destruct (E k I) as [f F].
+  assert (H : In (k,Measured f) (matches eq_key k (report m a))) by (rewrite F; now left).
+  apply (matches_in eq_key key_ok) in H as [H _].
+  apply filled_source in H as [C|[_ [v [P _]]]].
+  - exact (no_cached_request m a k f C S).
+  - congruence.
+Qed.
+
+Theorem visited_subset m a k f :
+  ~ In k (scheduled m a) ->
+  ~ extend none_said m a (kind a) (asked a) k f.
+Proof. unfold extend, none_said. tauto. Qed.
 End Walks.

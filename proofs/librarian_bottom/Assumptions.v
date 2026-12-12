@@ -59,3 +59,6 @@ Print Assumptions unsized_lane_stays_above.
 Print Assumptions no_silence_as_fact.
 Print Assumptions no_repeat_on_unique_size.
 Print Assumptions reset_reopens.
+Print Assumptions unvisited_stays_unknown.
+Print Assumptions unvisited_blocks.
+Print Assumptions visited_subset.

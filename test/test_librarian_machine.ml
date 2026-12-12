@@ -1930,48 +1930,6 @@ let write_bad_line place =
 
 let skip_line place value ~offset = Machine.skip_line place value ~at:400.0 ~offset
 
-(* The line stands where a turn's [Opened] would be, and the turn's [Closed]
-   names it. Reading stops on the line. The act passes it by its offset, and
-   the turn is asked about without what the line said. *)
-let test_skip_line_passes_the_line_reading_stops_on () =
-  let place = started_place () in
-  let bad = write_bad_line place in
-  let (_ : int) =
-    append place ~at_end:(length place)
-      (Turn_log.Closed
-         { turn = bad; at = 102.0; outcome = Completed; after = mark 64; unattributed = []; own = [] })
-  in
-  let asking = booted ~lane:(declared [ fast ]) place ~at:100.0 in
-  let resting =
-    step "the ask that met the line" place asking
-      (ended asking 1 (Input_fault (Line_unreadable { offset = bad })))
-      ~state:"resting, holding: " ~fiber:"cancel"
-  in
-  let same, answer = skip_line place resting ~offset:(bad + 1) in
-  check string "an offset that is not the line's" "not the faulted line" (act_text answer);
-  check string "leaves how the last ask ended"
-    (Printf.sprintf "input fault: line at %d" bad)
-    (last_read_text same);
-  let passed, answer = skip_line place resting ~offset:bad in
-  check string "the line's offset" "done" (act_text answer);
-  check string "asks about the turn the line opened" "asking #2, holding: " (state_text passed);
-  check string "and forgets how the last ask ended" "none" (last_read_text passed);
-  let line = last_commit passed in
-  check string "the line says which line was passed"
-    (Printf.sprintf "skip: the line at %d, %s" bad (hex (Digest.digest_of_bytes bad_row)))
-    (cause_text line.cause);
-  check int "reading goes on just past it" (bad + String.length bad_row + 1) line.turn_log_offset;
-  (match Unread.read ~turns_path:(turns_path place) ~until:To_end (Log.Committed line) with
-   | Ok { spans = [ { source = Turn { opened = Opened_passed; unattributed; own; _ }; _ } ]; _ } ->
-     check int "without the opening all chat is unattributed" 64 unattributed.chat.until;
-     check int "the turn cannot claim chat" own.chat.until own.chat.from
-   | _ -> fail "the passed opening was not replayed");
-  let same, answer = skip_line place passed ~offset:bad in
-  check string "a line reading stands past" "not the faulted line" (act_text answer);
-  check string "leaves the ask out" "keep"
-    (fiber_text (Machine.fiber_change ~before:passed ~after:same))
-;;
-
 let test_recheck_line () =
   let module Q = Masc.Librarian_question_units in
   let exercise change expected =
@@ -2019,6 +1977,71 @@ let test_recheck_line () =
     "changed";
   exercise (fun _ path _ _ -> Sys.remove path; Unix.mkdir path 0o700) "unavailable";
   exercise (fun place _ _ _ -> close_turn place ~from:32 ~until:64) "confirmed"
+;;
+
+let test_fragment_cannot_shield_a_bad_line () =
+  let module Q = Masc.Librarian_question_units in
+  let place = started_place () in
+  let bad = write_bad_line place in
+  let second = write_bad_line place in
+  let path = turns_path place in
+  let cursor = Store.tail (open_store (booted ~lane:(declared [ fast ]) place ~at:100.0)) in
+  let probe () = Q.probe_line ~turns_path:path ~offset:bad cursor in
+  let line =
+    match probe () with
+    | Ok line -> line
+    | Error _ -> fail "the second bad row stopped the writer first"
+  in
+  check bool "the first row could be passed" true (Result.is_ok (Q.confirm_line line));
+  Unix.truncate path (second + String.length bad_row);
+  (match probe () with
+   | Error Writer_blocked -> ()
+   | Ok _ | Error _ -> fail "only a fragment follows, so the writer stops on the first row");
+  match Q.confirm_line line with
+  | Error Wrong_line -> ()
+  | Ok _ | Error _ -> fail "the original tail decision has become invalid"
+;;
+
+(* The line stands where a turn's [Opened] would be, and the turn's [Closed]
+   names it. Reading stops on the line. The act passes it by its offset, and
+   the turn is asked about without what the line said. *)
+let test_skip_line_passes_the_line_reading_stops_on () =
+  let place = started_place () in
+  let bad = write_bad_line place in
+  let (_ : int) =
+    append place ~at_end:(length place)
+      (Turn_log.Closed
+         { turn = bad; at = 102.0; outcome = Completed; after = mark 64; unattributed = []; own = [] })
+  in
+  let asking = booted ~lane:(declared [ fast ]) place ~at:100.0 in
+  let resting =
+    step "the ask that met the line" place asking
+      (ended asking 1 (Input_fault (Line_unreadable { offset = bad })))
+      ~state:"resting, holding: " ~fiber:"cancel"
+  in
+  let same, answer = skip_line place resting ~offset:(bad + 1) in
+  check string "an offset that is not the line's" "not the faulted line" (act_text answer);
+  check string "leaves how the last ask ended"
+    (Printf.sprintf "input fault: line at %d" bad)
+    (last_read_text same);
+  let passed, answer = skip_line place resting ~offset:bad in
+  check string "the line's offset" "done" (act_text answer);
+  check string "asks about the turn the line opened" "asking #2, holding: " (state_text passed);
+  check string "and forgets how the last ask ended" "none" (last_read_text passed);
+  let line = last_commit passed in
+  check string "the line says which line was passed"
+    (Printf.sprintf "skip: the line at %d, %s" bad (hex (Digest.digest_of_bytes bad_row)))
+    (cause_text line.cause);
+  check int "reading goes on just past it" (bad + String.length bad_row + 1) line.turn_log_offset;
+  (match Unread.read ~turns_path:(turns_path place) ~until:To_end (Log.Committed line) with
+   | Ok { spans = [ { source = Turn { opened = Opened_passed; unattributed; own; _ }; _ } ]; _ } ->
+     check int "without the opening all chat is unattributed" 64 unattributed.chat.until;
+     check int "the turn cannot claim chat" own.chat.until own.chat.from
+   | _ -> fail "the passed opening was not replayed");
+  let same, answer = skip_line place passed ~offset:bad in
+  check string "a line reading stands past" "not the faulted line" (act_text answer);
+  check string "leaves the ask out" "keep"
+    (fiber_text (Machine.fiber_change ~before:passed ~after:same))
 ;;
 
 (* A hole after the opening might have been a reset. Keep the metadata,
@@ -2465,6 +2488,8 @@ let () =
         ; test_case "a skip of the line the turn log stops on" `Quick
             test_skip_line_does_not_pass_the_line_the_turn_log_stops_on
         ; test_case "a changed line cannot be passed" `Quick test_recheck_line
+        ; test_case "a fragment cannot shield a bad line" `Quick
+            test_fragment_cannot_shield_a_bad_line
         ; test_case "a skip of any other line" `Quick test_skip_line_passes_no_other_line
         ] )
     ]

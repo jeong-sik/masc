@@ -53,3 +53,5 @@ val dispatch :
 val retained : tail_read -> int -> bool
 
 val confirm : tail_read -> int -> bool -> bool -> bool
+
+val confirm_window : tail_read -> bool -> int option -> bool

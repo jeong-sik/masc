@@ -28,6 +28,17 @@ type error =
 
 val error_to_string : error -> string
 
+(** Return the end of the last complete row observed in the same
+    locked read as the prefix and target row. Moved covers a missing,
+    truncated or changed row. [matches] sees the bytes without LF. *)
+val confirm_row_end
+  :  string
+  -> prefix:string
+  -> at:int
+  -> past:int
+  -> matches:(string -> bool)
+  -> (int, error) result
+
 val inline_chunk_bytes : int
 val max_chunk_bytes : int
 

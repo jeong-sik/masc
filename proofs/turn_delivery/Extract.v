@@ -18,4 +18,5 @@ Extraction "librarian_delivery_laws.ml"
   select pending
   successful_after
   same_line tail_check dispatch
-  confirm.
+  confirm
+  confirm_window.

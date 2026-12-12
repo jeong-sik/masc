@@ -291,7 +291,7 @@ Definition line_skip spans barrier requested tail confirmed :=
   | _ => None
   end.
 
-Theorem skip_line_only_undecodable spans barrier requested tail confirmed i j m sha :
+Theorem skip_only_rejected_line spans barrier requested tail confirmed i j m sha :
   line_skip spans barrier requested tail confirmed = Some (i,j,m,sha) <->
   Forall (fun x => holds x = false) spans /\ barrier = Bad i j m sha /\
   requested = i /\ i < j /\ tail_check i j tail = Revalidate /\ confirmed = true.
@@ -321,24 +321,24 @@ Qed.
 End Passage.
 
 (** Between the tail read and the final check the file may have
-    gained bytes. If bytes needed for the old decision disappeared
+    gained complete rows. If rows needed for the old decision disappeared
     we may no longer assume the writer can get past the target. *)
-Definition retained tail length :=
+Definition retained tail rows_end :=
   match tail with
-  | Ends_at last => last <=? length
-  | Rejected_at pos => pos <? length
+  | Ends_at last => last <=? rows_end
+  | Rejected_at pos => pos <? rows_end
   | Cannot_read | No_log => false
   end.
 
-Definition confirm tail length (same_id same_row : bool) :=
-  same_id && retained tail length && same_row.
+Definition confirm tail rows_end (same_id same_row : bool) :=
+  same_id && retained tail rows_end && same_row.
 
-Theorem confirmed_unchanged tail length sid row :
-  confirm tail length sid row = true <->
+Theorem confirmed_unchanged tail rows_end sid row :
+  confirm tail rows_end sid row = true <->
   sid = true /\ row = true /\
   match tail with
-  | Ends_at last => last <= length
-  | Rejected_at pos => pos < length
+  | Ends_at last => last <= rows_end
+  | Rejected_at pos => pos < rows_end
   | Cannot_read | No_log => False
   end.
 Proof.
@@ -346,22 +346,47 @@ Proof.
     try rewrite Nat.leb_le; try rewrite Nat.ltb_lt; intuition congruence.
 Qed.
 
-Theorem append_still_valid tail length extra :
-  confirm tail length true true = true ->
-  confirm tail (length + extra) true true = true.
+Theorem append_still_valid tail rows_end extra :
+  confirm tail rows_end true true = true ->
+  confirm tail (rows_end + extra) true true = true.
 Proof.
   rewrite !confirmed_unchanged. destruct tail; intuition lia.
 Qed.
 
 Theorem passed_line_confirmed {S M D} (holds : S -> bool) spans barrier requested
-  tail length sid row i j (m : M) (sha : D) :
-  line_skip holds spans barrier requested tail (confirm tail length sid row) =
+  tail rows_end sid row i j (m : M) (sha : D) :
+  line_skip holds spans barrier requested tail (confirm tail rows_end sid row) =
     Some (i,j,m,sha) ->
   requested = i /\ i < j /\ sid = true /\ row = true /\
   barrier = Bad i j m sha /\ tail <> Rejected_at i /\
   Forall (fun x => holds x = false) spans.
 Proof.
-  rewrite skip_line_only_undecodable, confirmed_unchanged.
+  rewrite skip_only_rejected_line, confirmed_unchanged.
   intros [E [B [R [L [T [I [H P]]]]]]]. repeat split; auto.
   intro U. subst. rewrite (proj2 (writer_blocked i j _) eq_refl) in T. discriminate.
+Qed.
+
+Theorem trailing_fragment_is_not_a_row pos :
+  confirm (Rejected_at pos) pos true true = false.
+Proof. unfold confirm, retained. now rewrite Nat.ltb_irrefl. Qed.
+
+Theorem unchanged_last_line last :
+  confirm (Ends_at last) last true true = true.
+Proof. unfold confirm, retained. now rewrite Nat.leb_refl. Qed.
+
+Definition confirm_window tail same_id observed :=
+  match observed with
+  | Some rows_end => confirm tail rows_end same_id true
+  | None => false
+  end.
+
+Theorem confirmed_window tail same_id observed :
+  confirm_window tail same_id observed = true <->
+  exists rows_end, observed = Some rows_end /\ same_id = true /\ retained tail rows_end = true.
+Proof.
+  destruct observed as [n|]; unfold confirm_window, confirm.
+  - rewrite !andb_true_iff. split.
+    + intuition eauto.
+    + intros [x [K [A B]]]. inversion K; subst. auto.
+  - split; [discriminate|intros [? [K _]]; discriminate].
 Qed.

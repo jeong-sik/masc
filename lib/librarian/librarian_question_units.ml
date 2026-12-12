@@ -92,13 +92,13 @@ let confirm_line { path; id; at; past; from; sha; tail } =
   | Ok (Some reader) ->
     let same_id = Keeper_turn_log.Log_id.equal reader.start.id id in
     let matches row = String.equal (Digest.digest_of_bytes row :> string) (sha :> string) in
-    let* same_row =
-      match Log.confirm_row reader ~at ~past ~matches with
-      | Ok () -> Ok true
-      | Error Moved -> Ok false
+    let* rows_end =
+      match Private_jsonl_scan.confirm_row_end path ~prefix:reader.prefix ~at ~past ~matches with
+      | Ok rows_end -> Ok (Some rows_end)
+      | Error Moved -> Ok None
       | Error (Read_failed _) -> Error Read_failed
     in
-    if Laws.confirm tail reader.length same_id same_row
+    if Laws.confirm_window tail same_id rows_end
     then
       let reach : Librarian_read_result.reach =
         { line = at; within = Whole; covered = from; turn_log_offset = past }

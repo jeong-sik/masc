@@ -107,14 +107,20 @@ let dispatch holds spans barrier =
 
 (** val retained : tail_read -> int -> bool **)
 
-let retained tail length =
+let retained tail rows_end =
   match tail with
-  | Ends_at last -> (<=) last length
-  | Rejected_at pos -> (<) pos length
+  | Ends_at last -> (<=) last rows_end
+  | Rejected_at pos -> (<) pos rows_end
   | Cannot_read -> false
   | No_log -> false
 
 (** val confirm : tail_read -> int -> bool -> bool -> bool **)
 
-let confirm tail length same_id same_row =
-  (&&) ((&&) same_id (retained tail length)) same_row
+let confirm tail rows_end same_id same_row =
+  (&&) ((&&) same_id (retained tail rows_end)) same_row
+
+(** val confirm_window : tail_read -> bool -> int option -> bool **)
+
+let confirm_window tail same_id = function
+| Some rows_end -> confirm tail rows_end same_id true
+| None -> false

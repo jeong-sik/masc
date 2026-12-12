@@ -145,6 +145,35 @@ it('rejects untrusted links and never applies a late private link after a worksp
   expect(screen.queryByRole('link')).toBeNull()
 })
 
+it.each([401, 403])('ends the private player session on operator denial %d and describes again on retry', async status => {
+  const { fetch, calls } = stub(() => snapshot)
+  const screen = await openPlayer()
+  const open = await screen.findByRole('button', { name: '청취 링크 받기' })
+  fetch.mockResolvedValueOnce(Response.json({ error: 'permission denied' }, { status }))
+  fireEvent.click(open)
+  await screen.findByRole('alert')
+  expect(screen.queryByText(snapshot.title)).toBeNull()
+  expect(screen.queryByRole('button', { name: '방송 중지' })).toBeNull()
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  expect(calls.map(call => call.tool)).toEqual(['media_playbar'])
+  fireEvent.click(screen.getByRole('button', { name: '새로고침' }))
+  await screen.findByRole('button', { name: '플레이어 열기' })
+  expect(JSON.parse(String(fetch.mock.lastCall?.[1].body))).toMatchObject({ mode: 'describe' })
+  expect(calls.map(call => call.tool)).toEqual(['media_playbar'])
+})
+
+it('keeps the selected stop action available after a temporary read failure', async () => {
+  const { fetch, calls } = stub(() => snapshot, commands, false)
+  const screen = await openPlayer()
+  await screen.findByRole('button', { name: '방송 중지' })
+  fetch.mockResolvedValueOnce(Response.json({ error: 'unavailable' }, { status: 503 }))
+  fireEvent.click(screen.getByRole('button', { name: '새로고침' }))
+  await screen.findByRole('alert')
+  fireEvent.click(screen.getByRole('button', { name: '방송 중지' }))
+  await waitFor(() => expect(calls.at(-1)).toEqual(
+    { tool: 'media_control', arguments: { request_id: 'episode', control: { command: 'stop' } } }))
+})
+
 it('treats unknown playback states as unreadable and keeps stop available during a receipt outage', async () => {
   let down = false
   stub(() => down ? { protocol: snapshot.protocol, active: true, request_id: 'episode', phase: 'receipt_unavailable' }

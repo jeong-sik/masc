@@ -29,7 +29,13 @@ export function AddonPlaybar({ instance, epoch }: Props) {
   const latest = useRef<MediaView | null>(null)
   useLayoutEffect(() => {
     const lifetime = new AbortController()
-    const session = bindMedia(instance, epoch, lifetime.signal)
+    const session = bindMedia(instance, epoch, lifetime.signal, () => {
+      disconnect()
+      latest.current = null
+      setConnection(null)
+      setView(null)
+      setReadError('플레이어 접근 권한을 확인할 수 없습니다. 권한을 확인한 뒤 새로고침해 주세요.')
+    })
     if (!session) return
     let effects = false
     let generation = 0
@@ -66,11 +72,12 @@ export function AddonPlaybar({ instance, epoch }: Props) {
     }).catch(error => {
       if (session.current()) setReadError(errorMessage(error))
     })
-    return () => {
+    function disconnect() {
       lifetime.abort()
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', visible)
     }
+    return disconnect
   }, [epoch, instance.instance_id, instance.incarnation, attempt])
 
   if (!connection && !readError) return null

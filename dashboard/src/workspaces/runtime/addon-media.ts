@@ -111,7 +111,9 @@ function listenerLink(value: unknown): string {
   return value
 }
 
-export function bindMedia(instance: LaneAddonInstanceRow, epoch: number, signal: AbortSignal) {
+export function bindMedia(
+  instance: LaneAddonInstanceRow, epoch: number, signal: AbortSignal, onDenied: () => void,
+) {
   if (!mediaCandidate(instance) || !sameOrigin() || !canAccessAdmin(authSession.peek())) return null
   const current = () => !signal.aborted && isEpochCurrent(epoch) && sameOrigin() && canAccessAdmin(authSession.peek())
   const address = { instance_id: instance.instance_id, expected_incarnation: instance.incarnation }
@@ -120,7 +122,11 @@ export function bindMedia(instance: LaneAddonInstanceRow, epoch: number, signal:
     const response = await apiMutate<unknown>('POST', path, { ...address, ...body },
       { signal, cache: 'no-store', timeoutMs: DEFAULT_POST_TIMEOUT_MS })
     if (!current()) throw new Error('연결된 작업공간이 바뀌었습니다.')
-    if (!response.ok) throw new Error('처리 결과를 확인하지 못했습니다. 새로고침으로 방송 상태를 확인해 주세요.')
+    if (!response.ok) {
+      // The operator can deny access before the workspace session refreshes.
+      if (response.error.status === 401 || response.error.status === 403) onDenied()
+      throw new Error('처리 결과를 확인하지 못했습니다. 새로고침으로 방송 상태를 확인해 주세요.')
+    }
     return response.value
   }
   const invoke = async (tool: string, args: Record<string, unknown>) => {

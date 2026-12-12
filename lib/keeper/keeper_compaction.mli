@@ -97,7 +97,9 @@ val trigger_to_json : compaction_trigger -> Yojson.Safe.t
 val trigger_of_json : Yojson.Safe.t -> (compaction_trigger, string) result
 
 (** Render an immutable {!compaction_anchor} as a pinned [Agent_core.Types.message]
-    tagged with {!Runtime_model_input_tail_window.compaction_anchor_metadata}. *)
+    tagged with {!Runtime_model_input_tail_window.compaction_anchor_metadata}.
+    Each run of observations from one atom starts with its name. Indented
+    continuations keep that attribution until the next named atom. *)
 val anchor_to_message : compaction_anchor -> Agent_core.Types.message
 
 val compaction_bytes_per_token : int

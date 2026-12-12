@@ -1674,8 +1674,9 @@ let test_auto_start_after_engine_failure () = with_workspace (fun _env config ->
   let backlog = Workspace.read_backlog config in
   let creation = I.head backlog.patchbay_task_inputs |> Option.get in
   check bool "the prior creation also survived" true (creation.input.work=Created && not creation.changed);
-  let claim = I.head (I.acknowledge creation backlog.patchbay_task_inputs) |> Option.get in
-  let start = I.head (I.acknowledge claim backlog.patchbay_task_inputs) |> Option.get in
+  let after_creation = I.acknowledge creation backlog.patchbay_task_inputs in
+  let claim = I.head after_creation |> Option.get in
+  let start = I.head (I.acknowledge claim after_creation) |> Option.get in
   check bool "one primary commit retained two ordered moves" true
     (claim.input.work=Claimed && start.input.work=Started && claim.sequence < start.sequence
      && claim.input.event_id <> start.input.event_id && not claim.changed && not start.changed);
@@ -1776,12 +1777,16 @@ let test_group_membership_read_holds_only_related_sources whole_directory () = w
     write_text (Filename.concat root "patches/work.toml")
       ("[patch]\nname=\"Work\"\nenabled=true\n"
        ^ routing_cable "broadcast" "keeper:coordinator.out.task_created" "group:workers.in.broadcast"
+       ^ routing_cable "claim" "domain:tasks.out.task_claimed" "keeper:claim-reader.in.inbox"
        ^ routing_cable "independent" "keeper:other.out.task_created" "keeper:observer.in.inbox");
     let path = if whole_directory then keepers else Filename.concat keepers "worker-b.toml" in
     obstruct_routing_path ~directory:(not whole_directory) path (fun () ->
-      ignore (routing_created config ~by:"coordinator");
+      let task_id = routing_created config ~by:"coordinator" in
       check bool "the actual creation hook retains its occurrence" true (Option.is_some (Patchbay_engine.first_source (routing_engine config)));
       check int "no partial broadcast" 0 (routing_carry_count config "worker-a");
+      Workspace_task.claim_task_r config ~agent_name:"worker-a" ~task_id ()
+        |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore;
+      check int "a direct claim cannot pass its own held creation" 0 (routing_carry_count config "claim-reader");
       ignore (routing_created config ~by:"other");
       check int "a direct cable does not depend on this roster" 1 (routing_carry_count config "observer");
       (match Patchbay_runtime.retry_pending_deliveries ~config with
@@ -1790,6 +1795,7 @@ let test_group_membership_read_holds_only_related_sources whole_directory () = w
        | Ok () -> fail "recovery discarded an unknown member"));
     run_task_child "--retry-routing-inputs" config.base_path;
     List.iter (fun keeper -> check int "each original member receives once" 1 (routing_carry_count config keeper)) ["worker-a";"worker-b"];
+    check int "the claim follows the recovered creation" 1 (routing_carry_count config "claim-reader");
     check bool "the source left durable custody after routing" true (Option.is_none (Patchbay_engine.first_source (routing_engine config)));
     ignore (Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config));
     check int "recovery did not repeat the broadcast" 1 (routing_carry_count config "worker-b")))

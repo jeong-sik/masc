@@ -4103,6 +4103,112 @@ let test_unreadable_task_links_wait_for_primary () =
   check_receipt_ids "the recovered binding was frozen before the cut"
     ["submission", row.input.event_id] (pending_receipt_ids ~config_root "planner")
 
+let test_goal_deletion_freezes_pending_task_links () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let module I = Patchbay_task_input in
+  let create_goal title =
+    let goal,_,_ = Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "planner")
+        ~title ~measure:Goal_measure_fixture.measure ~procedure:"observe" () |> Result.get_ok in
+    goal.id in
+  let goal_id = create_goal "Delete after repair" and shared = create_goal "Retain this Goal" in
+  write_carry_patch ~config_root ~name:"source"
+    [link_cable ~id:"before" ~from:"domain:tasks.out.task_submitted" ~keeper:"original" ~goal_id;
+     link_cable ~id:"shared" ~from:"domain:tasks.out.task_submitted" ~keeper:"other" ~goal_id:shared];
+  let links = Workspace_goal_index.goal_task_links_path config in
+  let task_id, original = with_installed_runtime ~config (fun () ->
+    let created = Masc.Task.Goal_assignment.add_task_with_result config ~goal_id ~title:"linked"
+        ~priority:2 ~description:"" |> Result.map_error Workspace_task.add_task_error_to_string |> Result.get_ok in
+    let task_id = created.task_id in
+    Workspace_goal_index.write_goal_task_links_result config [goal_id,[task_id]; shared,[task_id]] |> Result.get_ok;
+    let original = read_raw links in
+    write_raw links "{unreadable";
+    Workspace_task.claim_task_r config ~agent_name:"worker" ~task_id ~auto_start:true ()
+      |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore;
+    submit_domain_task config ~keeper_name:"worker" task_id;
+    task_id,original) in
+  let rows = outbox_rows config in
+  let submission = match rows with
+    | [claim;start;submit] when claim.input.work=Claimed && start.input.work=Started && submit.input.work=Submitted
+        && List.for_all (fun (row:I.committed) -> row.input.goal_ids=Awaiting_index) rows -> submit
+    | _ -> Alcotest.fail "the three original moves did not wait for the primary links" in
+  write_raw links original;
+  (match Goal_store.delete_goal config ~goal_id with
+   | Ok Deleted -> ()
+   | Ok (Deleted_with_orphaned_links detail) -> Alcotest.fail detail
+   | Error e -> Alcotest.fail (Goal_store.delete_goal_error_to_string e));
+  Alcotest.(check (list string)) "the live registry has already been pruned" [shared]
+    (Workspace_goal_index.task_goals_authoritative_r config ~task_id |> Result.get_ok);
+  let frozen = outbox_rows config in
+  Alcotest.(check bool) "every original move retained its full pre-prune membership" true
+    (List.map (fun (row:I.committed) -> row.input.event_id) rows =
+     List.map (fun (row:I.committed) -> row.input.event_id) frozen
+     && List.for_all (fun (row:I.committed) ->
+          row.input.goal_ids=Known (List.sort String.compare [goal_id;shared])) frozen);
+  cut_task_ack config submission.input.event_id;
+  run_task_child ~base_path ~task_id "--recover-patchbay-task";
+  check_receipt_ids "the removed Goal's cable sees the pre-deletion fact exactly once"
+    ["before",submission.input.event_id] (pending_receipt_ids ~config_root "original");
+  check_receipt_ids "the surviving Goal also receives the same occurrence once"
+    ["shared",submission.input.event_id] (pending_receipt_ids ~config_root "other")
+
+let test_unlinked_creations_pass_waiting_moves () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let module I = Patchbay_task_input in
+  (* Three claim+start commits allocate six sequences. Until they are
+     acknowledged, the last sequence can exceed the backlog revision. *)
+  let tasks = List.map (create_one config) ["first";"second";"third"] in
+  Workspace_goal_index.write_goal_task_links_result config [] |> Result.get_ok;
+  let links = Workspace_goal_index.goal_task_links_path config in
+  let original = read_raw links in
+  write_carry_patch ~config_root ~name:"source"
+    [carry_cable ~id:"created" ~from:"keeper:planner.out.task_created" ~to_:"keeper:observer.in.inbox";
+     carry_cable ~id:"started" ~from:"domain:tasks.out.task_started" ~to_:"keeper:audit.in.inbox"];
+  let path = Patchbay_runtime.state_file_path ~config_root in
+  let waiting, early, last = with_installed_runtime ~config (fun () ->
+    write_raw links "{unreadable";
+    List.iteri (fun i task_id ->
+      Workspace_task.claim_task_r config ~agent_name:("worker-" ^ string_of_int i) ~task_id ~auto_start:true ()
+      |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore) tasks;
+    let waiting = outbox_rows config in
+    Alcotest.(check int) "all moves remain in the Task authority" 6 (List.length waiting);
+    let create title = create_one ~created_by:"planner" config title in
+    ignore (create "ready one");
+    ignore (create "ready two");
+    let early = pending_receipt_ids ~config_root "observer" in
+    Alcotest.(check int) "both independent creations reached their receiver before repair" 2 (List.length early);
+    Alcotest.(check bool) "the two ACKs retained every blocked move" true (outbox_rows config=waiting);
+    let snapshot = read_raw path in
+    Alcotest.(check bool) "creations did not satisfy a turn's Task barrier" true
+      (json_member "routed_task_sequence" (Yojson.Safe.from_string snapshot) = `Int 0);
+    write_raw path "{invalid engine";
+    let task_id = create "interrupted" in
+    write_raw path snapshot;
+    let last = match List.rev (outbox_rows config) with
+      | row :: prior when row.input.task_id=task_id && row.input.work=Created
+          && row.input.goal_ids=Known [] && List.rev prior=waiting -> row
+      | _ -> Alcotest.fail "the interrupted creation was not committed behind the blocked moves" in
+    waiting,early,last) in
+  let interrupted = Workspace_patchbay_task_outbox.drain config ~accept:(fun row ->
+    Alcotest.(check bool) "only the independent creation can cross the blocked head" true (row=last);
+    Patchbay_runtime.receive_committed_task ~config row |> Result.get_ok;
+    Error "exit after engine admission, before backlog ACK") in
+  Alcotest.(check bool) "the lost ACK leaves both streams intact" true
+    (Result.is_error interrupted && outbox_rows config=waiting @ [last]);
+  let queued () = json_member "pending_sources" (Yojson.Safe.from_string (read_raw path)) |> json_list in
+  let before_retry = queued () in
+  Patchbay_runtime.receive_committed_task ~config last |> Result.get_ok;
+  Alcotest.(check bool) "reaccepting the exact creation cannot allocate a second engine source" true
+    (List.length before_retry=1 && queued ()=before_retry);
+  write_raw links original;
+  run_task_child ~base_path ~task_id:last.input.task_id "--recover-patchbay-task";
+  check_receipt_ids "the earlier moves recover in order without losing the creation checkpoint"
+    (List.filter_map (fun (row:I.committed) ->
+         if row.input.work=Started then Some ("started",row.input.event_id) else None) waiting)
+    (pending_receipt_ids ~config_root "audit");
+  check_receipt_ids "the replayed creation fired once across the lost ACK"
+    (early @ ["created",last.input.event_id]) (pending_receipt_ids ~config_root "observer");
+  Alcotest.(check bool) "both streams finished" true (outbox_rows config=[])
+
 let test_later_assignment_does_not_rewrite_a_pending_submission () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
   let goal,_,_ = Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "planner")
@@ -4159,6 +4265,8 @@ let () =
           Alcotest.test_case "single and batch creation survive admission failure and replay" `Quick test_creation_outbox_recovery;
           Alcotest.test_case "approval and rejection survive a lost acknowledgement" `Quick test_verdict_outbox_recovery;
           Alcotest.test_case "an unreadable Task link waits for the authoritative primary" `Quick test_unreadable_task_links_wait_for_primary;
+          Alcotest.test_case "Goal deletion freezes repaired Task links before pruning" `Quick test_goal_deletion_freezes_pending_task_links;
+          Alcotest.test_case "goalless creations pass blocked moves and survive a lost ACK" `Quick test_unlinked_creations_pass_waiting_moves;
           Alcotest.test_case "a later assignment cannot change a pending Task occurrence" `Quick test_later_assignment_does_not_rewrite_a_pending_submission;
           Alcotest.test_case "a departed closer's group hands its original input to a live peer" `Quick test_group_survives_departing_closer;
           Alcotest.test_case "a group settles its queued sibling after a reserved wake and restart" `Quick

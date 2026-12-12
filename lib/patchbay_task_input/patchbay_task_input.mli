@@ -52,14 +52,25 @@ type t
 val empty : t
 val record : sequence:int -> intent -> t -> t * committed
 (** The backlog revision is the lower bound. Several observations in one
-    primary commit (claim then start) each get their own ordered sequence. *)
+    primary commit (claim then start) each get their own ordered sequence.
+    A creation acknowledged ahead of those moves cannot release its number. *)
 
 val has_pending_links : t -> task_id:string -> bool
 val resolve_links : t -> task_id:string -> goal_ids:string list -> t
 (** Bind only sources still waiting for this Task's authoritative links. *)
 
+val freeze_pending_links : t -> lookup:(task_id:string -> string list option) -> t option
+(** Apply one authoritative registry snapshot to every affected waiting row.
+    [None] from [lookup] leaves that Task alone. No changes yield [None]. *)
+
 val head : t -> committed option
+val independent_creation : t -> committed option
+(** The earliest creation, provided no earlier fact names the same Task. *)
+
 val acknowledge : committed -> t -> t
+(** Acknowledge the exact head, or the first independent creation when
+    the head is waiting on its Goal links. All other rows stay pending. *)
+
 val committed_to_yojson : committed -> Yojson.Safe.t
 val of_yojson : Yojson.Safe.t -> (t, string) result
 val to_yojson : t -> Yojson.Safe.t

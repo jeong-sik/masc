@@ -324,3 +324,32 @@ it('reconciles an ambiguous submission with an authoritative reply without clear
   expect(draft.value).toBe('다음 요청')
   expect(screen.queryByRole('alert')).toBeNull()
 })
+
+it.each([401, 403])('clears private mail and drops a pending microphone grant on operator denial %d', async status => {
+  const devices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
+  let grant!: (stream: MediaStream) => void
+  const pending = new Promise<MediaStream>(resolve => { grant = resolve })
+  const getUserMedia = vi.fn(() => pending)
+  const stop = vi.fn()
+  const start = vi.fn()
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } })
+  vi.stubGlobal('MediaRecorder', class { start() { start() } })
+  try {
+    const { fetch } = stub(() => ({ ...snapshot, mail: { item: letter, older: null, newer: null } }), commands, false)
+    const screen = await openPlayer()
+    await screen.findByText(letter.text)
+    fireEvent.click(screen.getByRole('button', { name: '마이크' }))
+    expect(getUserMedia).toHaveBeenCalledOnce()
+    fetch.mockResolvedValueOnce(Response.json({ error: 'permission denied' }, { status }))
+    fireEvent.click(screen.getByRole('button', { name: '새로고침' }))
+    await screen.findByRole('alert')
+    expect(screen.queryByText(letter.text)).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    await act(async () => { grant({ getTracks: () => [{ stop }] } as unknown as MediaStream) })
+    expect(start).not.toHaveBeenCalled()
+    expect(stop).toHaveBeenCalledOnce()
+  } finally {
+    if (devices) Object.defineProperty(navigator, 'mediaDevices', devices)
+    else Reflect.deleteProperty(navigator, 'mediaDevices')
+  }
+})

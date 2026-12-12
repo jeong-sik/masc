@@ -47,11 +47,13 @@ function microphoneError(cause: unknown): string {
 
 /** The parent keys this control by the authorized draft scope. */
 interface VoiceInputProps {
+  /** Private controls can lose access before React removes the pane. */
+  readonly signal?: AbortSignal
   readonly onTranscript: (text: string) => void
   readonly onActiveChange?: (active: boolean) => void
 }
 
-export function VoiceInput({ onTranscript, onActiveChange }: VoiceInputProps) {
+export function VoiceInput({ onTranscript, onActiveChange, signal }: VoiceInputProps) {
   const [phase, setPhase] = useState<VoicePhase>('idle')
   useLayoutEffect(() => { onActiveChange?.(phase !== 'idle') }, [onActiveChange, phase])
   const [error, setError] = useState<string | null>(null)
@@ -62,7 +64,7 @@ export function VoiceInput({ onTranscript, onActiveChange }: VoiceInputProps) {
     && isEpochCurrent(operation.epoch) && canAccessAdmin(authSession.peek())
 
   const begin = (initial: VoicePhase): VoiceOperation | null => {
-    if (active.current || !canAccessAdmin(authSession.peek())) return null
+    if (signal?.aborted || active.current || !canAccessAdmin(authSession.peek())) return null
     const operation = {
       epoch: currentSessionEpoch(), abort: new AbortController(),
       stream: null, recorder: null, timeout: null, finishRequested: false,
@@ -82,7 +84,13 @@ export function VoiceInput({ onTranscript, onActiveChange }: VoiceInputProps) {
     }
   }, [])
 
-  useLayoutEffect(() => clear, [clear])
+  useLayoutEffect(() => {
+    signal?.addEventListener('abort', clear, { once: true })
+    return () => {
+      signal?.removeEventListener('abort', clear)
+      clear()
+    }
+  }, [clear, signal])
 
   const finish = (operation: VoiceOperation, message: string | null = null) => {
     if (!owns(operation)) return

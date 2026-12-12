@@ -81,3 +81,27 @@ it('stops an oversized recording without uploading it', async () => {
   expect(stop).toHaveBeenCalledOnce()
   expect(fetchAudio).not.toHaveBeenCalled()
 })
+
+it('releases a live recorder immediately when its owner revokes access before unmount', async () => {
+  const owner = new AbortController()
+  const start = vi.fn()
+  const stop = vi.fn()
+  const trackStop = vi.fn()
+  vi.stubGlobal('MediaRecorder', class {
+    state = 'recording'
+    start = start
+    stop = stop
+  })
+  const getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop: trackStop }] }))
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } })
+  const onTranscript = vi.fn()
+  const view = render(html`<${VoiceInput} signal=${owner.signal} onTranscript=${onTranscript} />`)
+  await act(async () => { fireEvent.click(view.getByRole('button', { name: '마이크' })) })
+  expect(start).toHaveBeenCalledOnce()
+  owner.abort()
+  expect(stop).toHaveBeenCalledOnce()
+  expect(trackStop).toHaveBeenCalledOnce()
+  view.unmount()
+  expect(trackStop).toHaveBeenCalledOnce()
+  expect(onTranscript).not.toHaveBeenCalled()
+})

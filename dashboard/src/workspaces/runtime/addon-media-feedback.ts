@@ -176,7 +176,7 @@ export function AddonMediaFeedback({ request, session, current, refresh, refresh
           onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => setDraft(event.currentTarget.value)} />
         ${live && html`
           <div className="addon-playbar-row">
-            ${!sending && html`<${VoiceInput} onActiveChange=${setRecording}
+            ${!sending && html`<${VoiceInput} signal=${session.signal} onActiveChange=${setRecording}
               onTranscript=${(value: string) => setDraft(previous => previous ? previous + ' ' + value : value)} />`}
             <button type="button" className="btn-primary addon-send" disabled=${!canSend || navigating}
               onClick=${() => void submit()}>${sending ? '접수 중…' : kind === 'question' ? '질문 보내기' : '의견 보내기'}</button>

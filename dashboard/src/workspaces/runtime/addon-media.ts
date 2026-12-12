@@ -141,6 +141,7 @@ export function bindMedia(
   }
   return {
     current,
+    signal,
     async describe() {
       const description = await call({ mode: 'describe' })
       if (!isRecord(description)) return null

@@ -229,8 +229,11 @@ async function historyPage(more=false) {
       message('historyNotice',filled ? '곡 소개가 끝나고 방송에 나간 순서입니다. 최근 곡이 위에 있어요.'
         : '새 생방송의 첫 선곡이 여기에 기록됩니다.')
     }
-  } catch { message('historyNotice','선곡표를 불러오지 못했습니다.') }
-  finally { $('more').disabled=false }
+  } catch {
+    if (version===historyVersion) message('historyNotice','선곡표를 불러오지 못했습니다.')
+  } finally {
+    if (version===historyVersion) $('more').disabled=false
+  }
 }
 $('more').addEventListener('click',()=>historyPage(true))
 document.querySelectorAll('[data-vote]').forEach(button=>button.addEventListener('click',async()=>{
@@ -241,7 +244,7 @@ document.querySelectorAll('[data-vote]').forEach(button=>button.addEventListener
   } catch { message('feedback','전달을 확인하지 못했어요.') }
 }))
 
-const receiver=new Receiver(access,historyPage)
+const receiver=new Receiver(access,()=>{ if (!originals) historyPage() })
 $('tune').addEventListener('click',()=>receiver.toggle())
 const compact=new URLSearchParams(location.search).get('player')==='1'
 const pip=window.documentPictureInPicture
@@ -324,8 +327,9 @@ async function update() {
     const air=data.mode==='off' ? {kind:'off'} : await access('/on-air')
     if (data.mode!=='off' && air.start!==data.shows[0].start) { period=500; return }
     if (data.mode!=='off' && !['voice','song'].includes(air.kind)) period=3000
-    const song=air.kind==='song' || air.interval==='music' ? air.id : null
-    if (current?.mode!==data.mode || song!==lastSong) historyPage()
+    const song=air.kind==='song' ? air.id : null
+    const changed=originals ? current?.last_interlude!==data.last_interlude : song!==lastSong
+    if (current?.mode!==data.mode || changed) historyPage()
     lastSong=song
     show(data,air)
   } catch {

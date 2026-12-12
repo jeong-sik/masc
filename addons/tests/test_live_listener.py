@@ -43,6 +43,7 @@ class ListenerTests(Harness, unittest.IsolatedAsyncioTestCase):
                     VALUES(?,?,?,?,?,?,?,?,?,?)""", [
                 (identity(i), START, HOST, "private", str(i), identity("music"), self.now+i,
                  identity("voice"), 1234, self.now+i+1 if i else None) for i in range(14)])
+        self.assertEqual((await (await request("/station", headers=self.host)).json())["last_interlude"], self.now+14)
         page = await (await request("/playlist?kind=intervals", headers=self.host)).json()
         self.assertEqual(page["tracks"][0], {"title": "13", "placed": self.now+14, "start": START})
         more = await request("/playlist?kind=intervals&before="+str(page["before"]), headers=self.host)

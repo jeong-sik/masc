@@ -97,10 +97,28 @@ class RadioUpgrade(unittest.TestCase):
         self.cli(*self.reuse, "--write", failed=True)
         self.assertEqual(fresh, self.path.read_text())
 
-    def test_never_launches_a_runtime_inherited_from_a_manifest(self):
+    def renderer(self, option="--status-fd=FD", exit_code=0):
         binary = self.base / "runtime"
-        binary.write_text("#!/bin/sh\ntouch invoked\n")
+        binary.write_text(
+            "#!/bin/sh\n"
+            'printf "%s\\n" "$*" >> invoked\n'
+            '[ "$*" = "voice-render --help=plain" ] || exit 1\n'
+            f"printf '%s\\n' '       {option}'\n"
+            f"exit {exit_code}\n"
+        )
         binary.chmod(0o700)
+        return binary
+
+    def test_runtime_must_support_an_inherited_status_descriptor(self):
+        for option, code in [("--agent=KEEPER", 0), ("--status-fd-old=FD", 0), ("--status-fd=FD", 1)]:
+            with self.subTest(option=option, code=code):
+                error = self.cli(*self.source, "--runtime-tts", self.renderer(option, code), "--write", failed=True)
+                self.assertIn("--status-fd", error)
+                self.assertFalse(self.path.exists())
+        self.assertEqual(["voice-render --help=plain"] * 3, (self.base / "invoked").read_text().splitlines())
+
+    def test_never_launches_a_runtime_inherited_from_a_manifest(self):
+        binary = self.renderer()
         before = self.cli(*self.source, "--runtime-tts", binary, "--write")
         invoked = self.base / "invoked"
         invoked.unlink()
@@ -118,7 +136,7 @@ class RadioUpgrade(unittest.TestCase):
         before = self.cli(*self.source, "--elevenlabs-key-file", key, "--elevenlabs-voice-id", "host",
                           "--panel-voices", voices, "--write")
         key.unlink()
-        fresh = self.cli(*self.reuse, "--runtime-tts", "/usr/bin/true")
+        fresh = self.cli(*self.reuse, "--runtime-tts", self.renderer())
         self.assertEqual(before, self.path.read_text())
         manifest = self.manifest(fresh)
         command = tomllib.loads(manifest.read_text())["command"]

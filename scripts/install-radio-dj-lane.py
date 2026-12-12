@@ -177,10 +177,12 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
     runtime_voice = RuntimeVoice(runtime_tts, base_path, keeper) if runtime_tts is not None else None
     selected = speech_voice(voice, elevenlabs_key_file, elevenlabs_voice_id, runtime_voice)
     if runtime_voice is not None:
+        # Probe the command the worker will use without contacting a voice provider.
         supported = subprocess.run([str(runtime_tts), "voice-render", "--help=plain"],
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if supported.returncode != 0:
-            raise ValueError("Runtime TTS requires a MASC executable with the voice-render command")
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if supported.returncode != 0 or not any(
+                line.lstrip().startswith(b"--status-fd=") for line in supported.stdout.splitlines()):
+            raise ValueError("Runtime TTS requires a MASC executable with voice-render --status-fd support")
     panel_config = panel_voices_file.read_bytes() if panel_voices_file is not None else None
     if runtime_guests is not None:
         panel_config = ("keepers = " + json.dumps(runtime_guests, ensure_ascii=False) + "\n").encode("utf-8")

@@ -209,6 +209,22 @@ let same_provenance
        b.Keeper_own_recent_actions.trace_id
 ;;
 
+(* Two distinct argument objects can share a shortened preview. Leave the
+   reason in their digest entries when the usual coordinates would no
+   longer distinguish them. *)
+let ambiguous_refusal_preview failures (digest : Keeper_own_recent_actions.failure_digest) preview =
+  List.exists
+    (fun (other : Keeper_own_recent_actions.failure_digest) ->
+       other.failure_last_turn = digest.failure_last_turn
+       && String.equal other.failure_tool digest.failure_tool
+       && same_provenance other.failure_provenance digest.failure_provenance
+       && other.failure_input <> digest.failure_input
+       && match other.failure_input with
+          | Arguments input -> String.equal (rejected_digest_input input) preview
+          | Artifact_reference | Unstated_input -> false)
+    failures
+;;
+
 let add_tool_to_run run tool =
   match run.run_tools_newest_first with
   | (last_tool, count) :: earlier when String.equal last_tool tool ->
@@ -296,18 +312,13 @@ let format_own_recent_actions_turn ~current_task_id (turn : Keeper_own_recent_ac
       (* Check the template that actually rendered this row. An override
          may omit the reason or its attribution. In that case keep the
          digest's original detail, as on a failed render. *)
-      let rendered = Prompt_registry.resolve_and_render_prompt_template key vars in
-      let visible =
-        match rendered with
-        | Error _ -> false
-        | Ok (resolution, _) ->
-          List.for_all
-            (fun (variable, _) -> Prompt_registry.resolution_references_variable resolution ~variable)
-            vars
-      in
-      add_own_row
-        { rows with details_visible = rows.details_visible && visible }
-        (fragment_text key (Result.map snd rendered))
+      (match Prompt_registry.resolve_and_render_prompt_template
+               ~required_variables:(List.map fst vars) key vars with
+       | Ok (_, row) -> add_own_row rows row
+       | Error _ ->
+         (* Respect a shorter override. Its row alone cannot replace the
+            digest's reason, even if the template changes on the retry. *)
+         add_own_row { rows with details_visible = false } (render_fragment key vars))
     | Deferred_call, (Arguments _ | Artifact_reference | Unstated_input) ->
       add_own_row
         rows
@@ -1755,12 +1766,14 @@ let format_recent_actions_section ~current_task_id own_recent_actions
                       " "
                       [ "-"; digest.failure_tool; "×" ^ count; "@" ^ last_turn; provenance ])
              | Keeper_own_recent_actions.Arguments input ->
-               let detail_suffix =
-                 match details_in_rows, digest.failure_detail with
-                 | true, _ | false, None -> ""
-                 | false, Some detail -> " — " ^ detail
-               in
                let input = rejected_digest_input input in
+               let detail_suffix =
+                 match digest.failure_detail with
+                 | None -> ""
+                 | Some _ when details_in_rows
+                               && not (ambiguous_refusal_preview failures digest input) -> ""
+                 | Some detail -> " — " ^ detail
+               in
                render
                  Prompt_names.keeper_observation_rejected_digest_row
                  [ "provenance", provenance

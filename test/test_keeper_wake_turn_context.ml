@@ -287,6 +287,21 @@ let test_failure_digest_dedupes_and_counts () =
   let needle = "docker_cat_failed: No such file or directory" in
   check int "one reason per recorded failure without a second copy in the digest"
     5 (count_occurrences ~needle section);
+  let rejected position suffix =
+    call ~source_position:position ~tool:"Edit"
+      ~input:(String.make 1024 'x' ^ suffix)
+      ~outcome:(Masc.Keeper_own_recent_actions.Failed_call (Some ("reason-" ^ suffix)))
+  in
+  let ambiguous =
+    { observation with WO.own_recent_actions =
+        Ok [action_turn 375 [rejected 1 "alpha"; rejected 2 "beta"]] }
+    |> user_message |> own_recent_actions_section
+  in
+  List.iter
+    (fun suffix ->
+      check int "colliding previews keep distinct reasons in the digest"
+        2 (count_occurrences ~needle:("reason-" ^ suffix) ambiguous))
+    ["alpha"; "beta"];
   let key = Prompt_names.keeper_world_own_recent_actions_turn_rejected_detail_row in
   Fun.protect ~finally:(fun () -> Prompt_registry.clear_prompt_override key) (fun () ->
     match Prompt_registry.set_override key "{{turn_id}} {{tool}} {{input}} {{provenance}}" with

@@ -14,4 +14,8 @@ Extraction "keeper_receipt_wait_state_laws.ml"
   all_events
   derive_awaiting
   derive_task
+  visible_to
+  first_conflict
+  register_once
+  resolve_matching
   step.

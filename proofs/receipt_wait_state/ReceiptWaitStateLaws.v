@@ -1460,3 +1460,211 @@ Proof.
   - intros t [Ht | [Ht | Ht]]; subst t;
       simpl; exists Tk_cancelled; split; reflexivity.
 Qed.
+
+(** * Execution-scoped receipt ownership
+
+    The journal builds a checked partial map from active obligations.
+    It refuses duplicate owner rows before using this decision. A repeated
+    request by the same execution keeps its first entry and arrival state.
+    A different execution must not read that receipt or acquire it by
+    listing other free requests first. Inspection of all receipts is a
+    separate read-only path, never a turn's delivery policy. *)
+Section Owners.
+Variables scope request : Type.
+Variable same_scope : scope -> scope -> bool.
+Variable same_request : request -> request -> bool.
+
+Definition visible_to (viewer owner : option scope) : bool :=
+  match owner with
+  | None => true
+  | Some holder =>
+    match viewer with
+    | None => false
+    | Some reader => same_scope reader holder
+    end
+  end.
+
+Definition owner_index := request -> option scope.
+
+Fixpoint first_conflict (owners : owner_index) (who : scope) (batch : list request)
+    : option request :=
+  match batch with
+  | [] => None
+  | r :: rest =>
+    if visible_to (Some who) (owners r)
+    then first_conflict owners who rest
+    else Some r
+  end.
+
+Definition reserve (owners : owner_index) who batch : owner_index :=
+  match first_conflict owners who batch with
+  | Some _ => owners
+  | None => fun r =>
+    if existsb (same_request r) batch then Some who else owners r
+  end.
+
+Definition release (owners : owner_index) who : owner_index :=
+  fun r =>
+    if visible_to (Some who) (owners r) then None else owners r.
+
+Hypothesis scopes : forall x y, same_scope x y = true <-> x = y.
+Hypothesis requests : forall x y, same_request x y = true <-> x = y.
+
+Theorem delivery_scope viewer owner :
+  visible_to viewer owner = true <-> owner = None \/ viewer = owner.
+Proof.
+  destruct viewer, owner; simpl; try (intuition congruence).
+  rewrite scopes. intuition congruence.
+Qed.
+
+Theorem patrol_cannot_ack_owned holder :
+  visible_to None (Some holder) = false.
+Proof. reflexivity. Qed.
+
+Theorem accepted_batch_exact owners who batch :
+  first_conflict owners who batch = None <->
+  forall r, In r batch -> owners r = None \/ owners r = Some who.
+Proof.
+  induction batch as [|r rest IH].
+  - simpl. split; [intros _ x H; contradiction|reflexivity].
+  - simpl. destruct (visible_to (Some who) (owners r)) eqn:V.
+    + apply delivery_scope in V. rewrite IH. split.
+      * intros H x [<-|I]; [intuition congruence|apply H; exact I].
+      * intros H x I. apply H. right; exact I.
+    + split; [discriminate|intro H].
+      specialize (H r (or_introl eq_refl)).
+      assert (visible_to (Some who) (owners r) = true) by
+        (apply delivery_scope; intuition congruence).
+      congruence.
+Qed.
+
+Theorem conflicting_wait_is_atomic owners who batch holder r :
+  In r batch -> owners r = Some holder -> who <> holder ->
+  forall q, reserve owners who batch q = owners q.
+Proof.
+  intros I H Diff q. unfold reserve.
+  destruct (first_conflict owners who batch) eqn:C; [reflexivity|].
+  apply (proj1 (accepted_batch_exact _ _ _) C r) in I. intuition congruence.
+Qed.
+
+Lemma member_exact r batch :
+  existsb (same_request r) batch = true <-> In r batch.
+Proof.
+  rewrite existsb_exists. split.
+  - intros (x & I & E). apply requests in E. subst; exact I.
+  - intro I. exists r. split; [exact I|apply requests; reflexivity].
+Qed.
+
+Theorem reserved_all_and_only owners who batch :
+  first_conflict owners who batch = None ->
+  (forall r, In r batch -> reserve owners who batch r = Some who) /\
+  (forall r, ~ In r batch -> reserve owners who batch r = owners r).
+Proof.
+  intro H. unfold reserve. rewrite H. split.
+  - intros r I. apply member_exact in I. rewrite I. reflexivity.
+  - intros r N. destruct (existsb (same_request r) batch) eqn:B; [|reflexivity].
+    apply member_exact in B. contradiction.
+Qed.
+
+Theorem every_grant_preserves_owners owners who batch holder r :
+  owners r = Some holder -> reserve owners who batch r = Some holder.
+Proof.
+  intro H. unfold reserve. destruct (first_conflict owners who batch) eqn:C;
+    [exact H|]. destruct (existsb (same_request r) batch) eqn:B; [|exact H].
+  apply member_exact in B. apply (proj1 (accepted_batch_exact _ _ _) C r) in B.
+  intuition congruence.
+Qed.
+
+Theorem owner_release_exact owners who r :
+  (owners r = Some who -> release owners who r = None) /\
+  (owners r <> Some who -> release owners who r = owners r).
+Proof.
+  unfold release. destruct (visible_to (Some who) (owners r)) eqn:V.
+  - apply delivery_scope in V. intuition congruence.
+  - split; [|reflexivity]. intro H. rewrite H in V.
+    simpl in V. rewrite (proj2 (scopes who who) eq_refl) in V. discriminate.
+Qed.
+
+(** Former duplicate-wait mutation, from a reachable first grant. *)
+Theorem two_executions_cannot_share first second r q :
+  first <> second ->
+  let empty := fun _ : request => @None scope in
+  let assigned := reserve empty first [r] in
+  assigned r = Some first /\
+  first_conflict assigned second [q; r] <> None /\
+  reserve assigned second [q; r] q = assigned q /\
+  visible_to (Some second) (assigned r) = false /\
+  visible_to None (release assigned first r) = true.
+Proof.
+  intros D empty assigned.
+  assert (A : assigned r = Some first).
+  { apply (proj1 (reserved_all_and_only empty first [r] eq_refl)); left; reflexivity. }
+  split; [exact A|]. split.
+  - intro N. pose proof (proj1 (accepted_batch_exact _ _ _) N r
+        (or_intror (or_introl eq_refl))). intuition congruence.
+  - split.
+    + eapply conflicting_wait_is_atomic; [right; left; reflexivity|exact A|congruence].
+    + split.
+      * rewrite A. simpl. destruct (same_scope second first) eqn:E;
+          [apply scopes in E; congruence|reflexivity].
+      * rewrite (proj1 (owner_release_exact _ _ _) A). reflexivity.
+Qed.
+End Owners.
+
+(** Stable row order and first-arrival wins. The store calls these
+    operations on its native semantic rows with equality on request IDs. *)
+Section Obligations.
+Variable row : Type.
+Variable matches : row -> bool.
+
+Definition register_once (entry : row) (entries : list row) :=
+  if existsb matches entries then entries else entries ++ [entry].
+
+Definition resolve_matching (pending : row -> bool) (arrive : row -> row) (entry : row) :=
+  if matches entry then
+    if pending entry then arrive entry else entry
+  else entry.
+
+Theorem repeated_wait_keeps_receipt e rows :
+  matches e = true ->
+  register_once e (register_once e rows) = register_once e rows.
+Proof.
+  intros M. unfold register_once. destruct (existsb matches rows) eqn:B.
+  - rewrite B. reflexivity.
+  - rewrite existsb_app, B. simpl. rewrite M. reflexivity.
+Qed.
+
+Theorem register_once_unique e rows :
+  matches e = true -> filter matches rows = [] ->
+  filter matches (register_once e rows) = [e].
+Proof.
+  intros E N. unfold register_once.
+  destruct (existsb matches rows) eqn:B.
+  - apply existsb_exists in B. destruct B as (x & I & M).
+    assert (In x (filter matches rows)) by (apply filter_In; auto).
+    rewrite N in H. contradiction.
+  - rewrite filter_app, N. simpl. rewrite E. reflexivity.
+Qed.
+
+Theorem first_arrival_wins pending arrive later e :
+  (forall x, pending (arrive x) = false) ->
+  resolve_matching pending later (resolve_matching pending arrive e) =
+  resolve_matching pending arrive e.
+Proof.
+  intro H. unfold resolve_matching.
+  destruct (matches e) eqn:M; [destruct (pending e) eqn:P|];
+    rewrite ?M, ?P, ?H; try reflexivity.
+  destruct (matches (arrive e)); reflexivity.
+Qed.
+
+Theorem resolve_preserves_other_requests pending arrive rows :
+  (forall x, matches (arrive x) = matches x) ->
+  filter (fun e => negb (matches e)) (map (resolve_matching pending arrive) rows) =
+  filter (fun e => negb (matches e)) rows.
+Proof.
+  intros H. induction rows as [|e rows IH]; simpl; [reflexivity|].
+  unfold resolve_matching in *. destruct (matches e) eqn:E.
+  - destruct (pending e); rewrite ?H, E, IH; reflexivity.
+  - rewrite E, IH. reflexivity.
+Qed.
+End Obligations.

@@ -18,3 +18,15 @@ Print Assumptions stays_and_rejected_complete_characterization_iff.
 Print Assumptions store_projection_commutes_with_step.
 Print Assumptions tla_composite_slot_ownership_safety_and_bug_models.
 Print Assumptions universal_bounded_completion_and_wait_resume_reachability.
+Print Assumptions delivery_scope.
+Print Assumptions patrol_cannot_ack_owned.
+Print Assumptions accepted_batch_exact.
+Print Assumptions conflicting_wait_is_atomic.
+Print Assumptions reserved_all_and_only.
+Print Assumptions every_grant_preserves_owners.
+Print Assumptions owner_release_exact.
+Print Assumptions two_executions_cannot_share.
+Print Assumptions repeated_wait_keeps_receipt.
+Print Assumptions register_once_unique.
+Print Assumptions first_arrival_wins.
+Print Assumptions resolve_preserves_other_requests.

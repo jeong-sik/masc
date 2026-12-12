@@ -120,6 +120,17 @@ val dashboard_shell_payload_json :
   ?light:bool ->
   Workspace.config -> Yojson.Safe.t
 
+type shell_payloads =
+  { shell : Yojson.Safe.t
+  ; shell_light : Yojson.Safe.t
+  }
+
+val dashboard_shell_payloads : Workspace.config -> shell_payloads
+(** Build both views for one publication. Status, task and rejection counts,
+    persisted Keeper count and profiles are shared only within this call.
+    The light view keeps its own agent and runtime projections and omits
+    the board and verification scans. *)
+
 (** The two fields the shell payload's scorecard carries about rejections
     nobody has answered. ["unanswered_rejections"] counts those the backlog
     holds, delivered or not. ["oldest_unanswered_rejection_at"] is when the

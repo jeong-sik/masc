@@ -20,7 +20,7 @@ val install :
 
 module For_testing : sig
   type readers = {
-    shell : light:bool -> Workspace.config -> Yojson.Safe.t;
+    shell : Workspace.config -> Server_dashboard_http_core.shell_payloads;
     tools : Workspace.config -> Dashboard_snapshot.tools_result;
     telemetry : now:float -> Workspace.config -> Telemetry_unified.summary_observation;
     cost_24h : now:float -> Workspace.config -> Server_model_metrics_stream.cost_24h_observation;

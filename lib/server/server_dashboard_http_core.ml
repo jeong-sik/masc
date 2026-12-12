@@ -208,7 +208,7 @@ let unanswered_rejection_scorecard_fields rejections =
   ]
 ;;
 
-let tasks_24h_rollup_json ~now (tasks : Masc_domain.task list) : Yojson.Safe.t =
+let task_scorecard ~now tasks =
   let ( done_24h
       , done_total
       , in_progress
@@ -219,7 +219,7 @@ let tasks_24h_rollup_json ~now (tasks : Masc_domain.task list) : Yojson.Safe.t =
     =
     tasks_24h_rollup ~now tasks
   in
-  `Assoc
+  done_24h,
     [ "tasks_done_24h", `Int done_24h
     ; "tasks_done_total", `Int done_total
     ; "tasks_in_progress", `Int in_progress
@@ -228,6 +228,11 @@ let tasks_24h_rollup_json ~now (tasks : Masc_domain.task list) : Yojson.Safe.t =
     ; "tasks_todo", `Int todo
     ; "tasks_cancelled", `Int cancelled
     ]
+;;
+
+let tasks_24h_rollup_json ~now tasks : Yojson.Safe.t =
+  let _, fields = task_scorecard ~now tasks in
+  `Assoc fields
 ;;
 
 let keeper_groups_to_json (groups : Keeper_types_profile.keeper_group list) : Yojson.Safe.t =
@@ -333,12 +338,38 @@ let cost_24h_usd_in_process ~base_path ~now : float option =
   | _ -> None
 ;;
 
-let dashboard_shell_payload_json
-      ?timing
-      ?(light = false)
-      (config : Workspace.config)
-  : Yojson.Safe.t
-  =
+type shell_payloads =
+  { shell : Yojson.Safe.t
+  ; shell_light : Yojson.Safe.t
+  }
+
+type shell_tasks =
+  { count : int
+  ; done_24h : int
+  ; scorecard : (string * Yojson.Safe.t) list
+  ; rejections : (string * Yojson.Safe.t) list
+  }
+
+let read_shell_tasks ~now config =
+  let tasks, rejections = Workspace.get_tasks_with_unanswered_rejections_safe config in
+  let done_24h, scorecard = task_scorecard ~now tasks in
+  { count = List.length tasks
+  ; done_24h
+  ; scorecard
+  ; rejections = unanswered_rejection_scorecard_fields rejections
+  }
+;;
+
+(* Keep the values for only one publication. The second view uses the same
+   task window and profile declarations even if a write arrives in between. *)
+type shell_inputs =
+  { status : Yojson.Safe.t
+  ; tasks : shell_tasks
+  ; persisted_keepers : int option
+  ; profiles : Keeper_types_profile.keeper_profile_snapshot
+  }
+
+let render_shell ?timing ~light ~inputs (config : Workspace.config) =
   let cache_key = dashboard_shell_cache_key ~light config in
   let trace = shell_projection_trace_start ~cache_key in
   let started_at = Unix.gettimeofday () in
@@ -367,6 +398,12 @@ let dashboard_shell_payload_json
       record_timing label elapsed_ms;
       raise exn
   in
+  let common label read select =
+    measure_ms label (fun () ->
+      match inputs with
+      | None -> read ()
+      | Some (shared : shell_inputs) -> select shared)
+  in
   let measure_json_projection label f =
     measure_ms label (fun () ->
       try f () with
@@ -384,7 +421,7 @@ let dashboard_shell_payload_json
        cancel sibling fibers and poison shared Eio mutexes. Retain parallelism
        only for projection-style reads that are safe to drop to `Null`. *)
     let status_json, status_ms =
-      measure_ms "status" (fun () -> dashboard_shell_status_json config)
+      common "status" (fun () -> dashboard_shell_status_json config) (fun s -> s.status)
     in
     let general_agents, agents_ms =
       if light
@@ -395,21 +432,19 @@ let dashboard_shell_payload_json
         in
         dashboard_general_agent_count agents, agents_ms)
     in
-    let (tasks, unanswered_rejections), tasks_ms =
-      measure_ms "tasks" (fun () ->
-        Workspace.get_tasks_with_unanswered_rejections_safe config)
+    let tasks, tasks_ms =
+      common "tasks" (fun () -> read_shell_tasks ~now:started_at config) (fun s -> s.tasks)
     in
     let persisted_keepers, persisted_keepers_ms =
-      measure_ms "persisted_keepers" (fun () -> keeper_count config)
+      common "persisted_keepers" (fun () -> keeper_count config) (fun s -> s.persisted_keepers)
     in
-    let (configured_keepers, profile_snapshot), configured_keepers_ms =
-      measure_ms "configured_keepers" (fun () ->
-        let snapshot =
-          Keeper_types_profile.read_keeper_profile_snapshot
-            ~base_path:config.Workspace.base_path
-        in
-        List.length (Keeper_types_profile.snapshot_configured_keeper_names snapshot), Some snapshot)
+    let profile_snapshot, configured_keepers_ms =
+      common "configured_keepers"
+        (fun () -> Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path)
+        (fun s -> s.profiles)
     in
+    let configured_names = Keeper_types_profile.snapshot_configured_keeper_names profile_snapshot in
+    let configured_keepers = List.length configured_names in
     let config_resolution_r = ref (`Null, 0) in
     let runtime_resolution_r = ref (`Null, 0) in
     let active_keepers, keepers_ms =
@@ -417,7 +452,7 @@ let dashboard_shell_payload_json
       then (
         let runtime_resolution_json, runtime_resolution_ms =
           measure_json_projection "runtime_resolution" (fun () ->
-            Server_dashboard_http_runtime_info.light_runtime_resolution_json ?profile_snapshot config)
+            Server_dashboard_http_runtime_info.light_runtime_resolution_json ~profile_snapshot config)
         in
         runtime_resolution_r := (runtime_resolution_json, runtime_resolution_ms);
         ( Option.value
@@ -459,26 +494,6 @@ let dashboard_shell_payload_json
         ];
     let config_resolution_json, config_resolution_ms = !config_resolution_r in
     let runtime_resolution_json, runtime_resolution_ms = !runtime_resolution_r in
-    let ( tasks_done_24h
-        , done_total
-        , in_progress
-        , claimed
-        , awaiting_verification
-        , todo
-        , cancelled )
-      =
-      tasks_24h_rollup ~now:started_at tasks
-    in
-    let profile_snapshot =
-      match profile_snapshot with
-      | Some snap -> snap
-      | None ->
-        Keeper_types_profile.read_keeper_profile_snapshot
-          ~base_path:config.Workspace.base_path
-    in
-    let configured_names =
-      Keeper_types_profile.snapshot_configured_keeper_names profile_snapshot
-    in
     let scorecard_24h_json, scorecard_24h_ms =
       measure_ms "scorecard_24h" (fun () ->
         let turns_24h_opt =
@@ -502,35 +517,27 @@ let dashboard_shell_payload_json
           (match turns_24h_opt with
            | Some turns_24h -> [ "turns_24h", `Int turns_24h ]
            | None -> [])
-          @ unanswered_rejection_scorecard_fields unanswered_rejections
+          @ tasks.rejections
           @ [ "verifications_passed_24h", Json_util.int_opt_to_json verif_passed_opt
             ; "verifications_rejected_24h", Json_util.int_opt_to_json verif_rejected_opt
             ; "board_posts_24h", Json_util.int_opt_to_json board_posts_opt
             ; "cost_24h_usd", Json_util.float_opt_to_json cost_24h_opt
             ]
         in
-        `Assoc
-          ([ "tasks_done_24h", `Int tasks_done_24h
-           ; "tasks_done_total", `Int done_total
-           ; "tasks_in_progress", `Int in_progress
-           ; "tasks_claimed", `Int claimed
-           ; "tasks_awaiting_verification", `Int awaiting_verification
-           ; "tasks_todo", `Int todo
-           ; "tasks_cancelled", `Int cancelled
-           ]
-           @ additive_fields))
+        `Assoc (tasks.scorecard @ additive_fields))
     in
     let groups_json = keeper_groups_of_snapshot profile_snapshot configured_names in
     shell_projection_trace_finish trace Shell_trace_finished;
-    `Assoc
+    { status = status_json; tasks; persisted_keepers; profiles = profile_snapshot },
+    (`Assoc
       [ "generated_at", `String (Masc_domain.now_iso ())
       ; "status", status_json
       ; "paths", dashboard_shell_paths_json config
       ; ( "counts"
         , `Assoc
             [ "agents", `Int general_agents
-            ; "tasks", `Int (List.length tasks)
-            ; "tasks_done_24h", `Int tasks_done_24h
+            ; "tasks", `Int tasks.count
+            ; "tasks_done_24h", `Int tasks.done_24h
             ; "keepers", `Int active_keepers
             ; "persisted_keepers", Json_util.int_opt_to_json persisted_keepers
             ; "total_runtimes", `Int (general_agents + active_keepers)
@@ -561,7 +568,7 @@ let dashboard_shell_payload_json
             ; "scorecard_24h_ms", `Int scorecard_24h_ms
             ; "light", `Bool light
             ]
-            @ shell_projection_trace_diagnostics cache_key)
+            @ shell_projection_trace_diagnostics cache_key))
   with
   | payload -> payload
   | exception (Eio.Cancel.Cancelled _ as e) ->
@@ -570,6 +577,16 @@ let dashboard_shell_payload_json
   | exception exn ->
     shell_projection_trace_finish trace Shell_trace_failed;
     raise exn
+;;
+
+let dashboard_shell_payload_json ?timing ?(light = false) config =
+  snd (render_shell ?timing ~light ~inputs:None config)
+;;
+
+let dashboard_shell_payloads config =
+  let inputs, shell = render_shell ~light:false ~inputs:None config in
+  let _, shell_light = render_shell ~light:true ~inputs:(Some inputs) config in
+  { shell; shell_light }
 ;;
 
 let dashboard_shell_http_json

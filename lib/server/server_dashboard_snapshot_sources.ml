@@ -47,14 +47,14 @@ let components_of_input input =
 ;;
 
 type readers = {
-  shell : light:bool -> Workspace.config -> Yojson.Safe.t;
+  shell : Workspace.config -> Server_dashboard_http_core.shell_payloads;
   tools : Workspace.config -> Dashboard_snapshot.tools_result;
   telemetry : now:float -> Workspace.config -> Telemetry_unified.summary_observation;
   cost_24h : now:float -> Workspace.config -> Server_model_metrics_stream.cost_24h_observation;
 }
 
 let readers = ref {
-  shell = (fun ~light config -> Server_dashboard_http_core.dashboard_shell_payload_json ~light config);
+  shell = Server_dashboard_http_core.dashboard_shell_payloads;
   tools = (fun config -> Server_dashboard_http_runtime_info.dashboard_tools_http_result
     ~read_policy:Dashboard_projection_read.Current config);
   telemetry = (fun ~now config ->
@@ -114,10 +114,7 @@ type tools_read =
 (* [Pool_wait] attributes time to the submitting function. Keep each
    component's name stable and take the clock sample on the worker. *)
 let read_shell config () =
-  Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-    let shell = (!readers).shell ~light:false config in
-    let shell_light = (!readers).shell ~light:true config in
-    shell, shell_light))
+  Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () -> (!readers).shell config))
 
 let read_tools config publisher () =
   Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
@@ -218,7 +215,7 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
       Proactive_refresh.start_on_change ~sw ~clock ~changes:shell_changes
         ~config:shell_config
         ~compute:(read_shell config)
-        ~on_result:(fun (shell, shell_light) ->
+        ~on_result:(fun { Server_dashboard_http_core.shell; shell_light } ->
           mark_shell_settled ();
           if is_current () then (
             Dashboard_snapshot.publish_shell publisher ~shell ~shell_light;
@@ -268,7 +265,7 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
 
 module For_testing = struct
   type nonrec readers = readers = {
-    shell : light:bool -> Workspace.config -> Yojson.Safe.t;
+    shell : Workspace.config -> Server_dashboard_http_core.shell_payloads;
     tools : Workspace.config -> Dashboard_snapshot.tools_result;
     telemetry : now:float -> Workspace.config -> Telemetry_unified.summary_observation;
     cost_24h : now:float -> Workspace.config -> Server_model_metrics_stream.cost_24h_observation;

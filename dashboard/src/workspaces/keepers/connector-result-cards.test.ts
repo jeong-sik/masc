@@ -118,6 +118,18 @@ describe('Connected service results in tool details', () => {
     expect(within(table).queryByText('1')).toBeNull()
   })
 
+  it('selects a category and a measure on different column pages', () => {
+    const view = inspect('googlesheets_get_values', { range: 'Long', values: [
+      ['West', 'W', null, null, null, null, null, 7, 10], ['East', 'E', null, null, null, null, null, 4, 20],
+    ] })
+    fireEvent.click(view.getByRole('radio', { name: '차트' }))
+    fireEvent.change(view.getByRole('combobox', { name: '항목' }), { target: { value: '1' } })
+    fireEvent.click(view.getByRole('button', { name: '다음 열' }))
+    expect(view.getByRole('img', { name: '열 9' }).textContent).toContain('열 9 (W): 10')
+    fireEvent.change(view.getByRole('combobox', { name: '항목' }), { target: { value: '0' } })
+    expect(view.getByRole('img', { name: '열 9' }).textContent).toContain('열 9 (East): 20')
+  })
+
   it('preserves small and close values on both charts and their hover readouts', () => {
     const view = inspect('googlesheets_get_values', { range: 'Rate', values: [['A', 1e-10], ['B', 4e-10]] })
     fireEvent.click(view.getByRole('radio', { name: '차트' }))

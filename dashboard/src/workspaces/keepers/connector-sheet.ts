@@ -25,7 +25,35 @@ function numeric(cell: SheetCell | undefined): number | null {
     ? value : null
 }
 
-function SheetChart({ rows, fields }: { readonly rows: readonly Cells[]; readonly fields: readonly Field[] }) {
+function columnPage(start: number, width: number, headings: Cells | undefined): Field[] {
+  const visible = Array.from({ length: Math.min(width - start, COLUMN_PAGE) }, (_, i) => {
+    const index = start + i
+    const value = headings?.[index]
+    return { index, label: value == null || value === '' ? `열 ${index + 1}` : String(value) }
+  })
+  return visible.map(field => visible.some(other => other !== field && other.label === field.label)
+    ? { ...field, label: `${field.label} (${field.index + 1}열)` } : field)
+}
+
+function pagePicker(label: string, start: number, width: number, change: (value: number) => void) {
+  return html`
+    <label>${label}
+      <select value=${String(start)} onChange=${(e: ChangeEvent<HTMLSelectElement>) => change(Number(e.currentTarget.value))}>
+        ${Array.from({ length: Math.ceil(width / COLUMN_PAGE) }, (_, i) => {
+          const from = i * COLUMN_PAGE
+          return html`<option key=${i} value=${String(from)}>${from + 1}–${Math.min(width, from + COLUMN_PAGE)}열</option>`
+        })}
+      </select>
+    </label>
+  `
+}
+
+function SheetChart({ rows, fields, width, headings }: {
+  readonly rows: readonly Cells[]
+  readonly fields: readonly Field[]
+  readonly width: number
+  readonly headings?: Cells
+}) {
   const [series, setSeries] = useState<number | null>(null)
   const [category, setCategory] = useState<number | null>(null)
   const [chartType, setChartType] = useState<'line' | 'bar'>('bar')
@@ -37,7 +65,9 @@ function SheetChart({ rows, fields }: { readonly rows: readonly Cells[]; readonl
     <p className="connector-note">표에 보이는 열 중 모든 행에 숫자가 있는 열이 필요합니다. 첫 행이 제목이면 ‘첫 행을 열 이름으로’를 선택하세요.</p>
   `
   const { index: y, label: title } = selected
-  const x = category ?? (y === fields[0]?.index ? -1 : fields[0]!.index)
+  const x = category !== null && category < width ? category : (y === 0 ? -1 : 0)
+  const offset = Math.floor(Math.max(0, x) / COLUMN_PAGE) * COLUMN_PAGE
+  const categories = columnPage(offset, width, headings)
   const from = start >= rows.length ? 0 : start
   const visible = rows.slice(from, from + CHART_PAGE)
   const block = {
@@ -47,10 +77,11 @@ function SheetChart({ rows, fields }: { readonly rows: readonly Cells[]; readonl
   }
   return html`
     <div className="connector-controls">
+      ${width > COLUMN_PAGE && pagePicker('항목 범위', offset, width, setCategory)}
       <label>항목
         <select value=${String(x)} onChange=${(e: ChangeEvent<HTMLSelectElement>) => setCategory(Number(e.currentTarget.value))}>
           <option value="-1">행 번호</option>
-          ${fields.map(({ label, index: i }) => html`<option key=${i} value=${String(i)}>${label}</option>`)}
+          ${categories.map(({ label, index: i }) => html`<option key=${i} value=${String(i)}>${label}</option>`)}
         </select>
       </label>
       <label>값
@@ -82,15 +113,8 @@ export function ConnectorSheet({ sheet }: { readonly sheet: SheetResult }) {
   const width = useMemo(() => sheet.rows.reduce((max, row) => Math.max(max, row.length), 0), [sheet.rows])
   const start = offset >= width ? 0 : offset
   const end = Math.min(width, start + COLUMN_PAGE)
-  const fields = useMemo(() => {
-    const visible = Array.from({ length: end - start }, (_, i) => {
-      const index = start + i
-      const value = header ? sheet.rows[0]?.[index] : null
-      return { index, label: value == null || value === '' ? `열 ${index + 1}` : String(value) }
-    })
-    return visible.map(field => visible.some(other => other !== field && other.label === field.label)
-      ? { ...field, label: `${field.label} (${field.index + 1}열)` } : field)
-  }, [header, sheet.rows, start, end])
+  const headings = header ? sheet.rows[0] : undefined
+  const fields = useMemo(() => columnPage(start, width, headings), [start, width, headings])
   const columns = useMemo((): DataTableColumn<Cells>[] => fields.map(({ label, index }) => ({
     id: String(index), header: label, width: '8rem',
     accessor: row => row[index], cell: row => row[index] == null ? '—' : String(row[index]),
@@ -112,20 +136,13 @@ export function ConnectorSheet({ sheet }: { readonly sheet: SheetResult }) {
       <div className="connector-controls">
         <button type="button" className="btn-ghost" disabled=${start === 0}
           onClick=${() => setOffset(start - COLUMN_PAGE)}>이전 열</button>
-        <label>표시할 열
-          <select value=${String(start)} onChange=${(e: ChangeEvent<HTMLSelectElement>) => setOffset(Number(e.currentTarget.value))}>
-            ${Array.from({ length: Math.ceil(width / COLUMN_PAGE) }, (_, i) => {
-              const from = i * COLUMN_PAGE
-              return html`<option key=${i} value=${String(from)}>${from + 1}–${Math.min(width, from + COLUMN_PAGE)}열</option>`
-            })}
-          </select>
-        </label>
+        ${pagePicker(mode === 'table' ? '표시할 열' : '값 범위', start, width, setOffset)}
         <button type="button" className="btn-ghost" disabled=${end === width}
           onClick=${() => setOffset(end)}>다음 열</button>
       </div>
     `}
     ${mode === 'table'
       ? html`<${DataTable} caption=${sheet.range} className="connector-grid" data=${rows} columns=${columns} maxHeight="min(45dvh, 25rem)" />`
-      : html`<${SheetChart} key=${String(header) + start} rows=${rows} fields=${fields} />`}
+      : html`<${SheetChart} key=${String(header)} rows=${rows} fields=${fields} width=${width} headings=${headings} />`}
   `
 }

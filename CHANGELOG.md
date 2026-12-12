@@ -1,5 +1,202 @@
 ## [Unreleased]
 
+## [0.83.61] - 2026-12-12
+
+### Added
+
+- Operators can filter pending Patchbay deliveries and open the original cable from the dashboard. Changed wiring and missing endpoint history are identified before navigation (#58560).
+- Operators can register a folder with `masc storage set --unassigned` and manage one Keeper grant at a time through the admin API. A change to the registration or the selected Keeper prevents a stale grant. Revoking the last grant keeps the folder and its files (#58583).
+- Dashboard admins can assign, change and revoke Keeper access under Settings → Storage. The editor offers read access or read access with permission to add new files and checks the saved result against the server (#58584).
+- Keep listener questions and feedback in the assigned Radio DJ inbox. Show answers privately or read them once after a song. (#58591)
+- Wake the Radio DJ through an optional signed Patchbay notification when a listener sends a question or opinion. (#58592)
+- Open a personal Radio DJ PlayBar to see the current speaker and song, control playback and read listener replies. (#58593)
+- Keeper tool details show recorded Atlassian, GitHub and Google Drive results as linked cards and keep the original response available (#58605).
+- Keeper chat shows connector result cards after a tool finishes and can load complete results from earlier turns on demand (#58606).
+- Lane Add-ons can mark private read replies so opening a view does not publish duplicate observations. (#58618)
+- Operators can see playback, open a private listener and control the selected media Add-on from Lanes. (#58619)
+- Listeners can send questions and feedback from the PlayBar, edit microphone transcripts and follow replies. (#58620)
+- Radio DJ 설치기에 `--reuse-installed` 옵션을 추가했습니다. 기존 선곡·음성·패널 설정을 읽어 새 패키지와 선언 변경안을 준비할 수 있습니다. (#58631)
+- GraphQL `Query.runtimeProbe(force)` reports the latest provider checks, their status and transport, the totals and the cache age. It requires `CanReadState`. A skipped provider has `reachable` set to `null`. Before the first result, `cacheAgeSec` is `null`. With `force: true`, the server returns the current result and requests a refresh unless the last result is at most 10 seconds old. (#58635)
+- Operator-only Lane Add-ons can list and read granted folders and add new files through the host without a sandbox mount. The Shared folders example inspects a file or copies it to a new name on demand (#58642).
+- Operators can connect local folders to a running Lane Add-on in Settings or directly from its installation, update or revoke access, and match the example's transfer result to the original action request (#58643).
+- GraphQL `Query.toolSeries(bucket, sinceHours)` returns the tool-call series the chart draws: per bucket, the call, failure and deferred counts and the p95 latency, which is `null` for a bucket with no calls. `bucket` is `HOUR` or `DAY`; `sinceHours` defaults to 24 and is checked as the REST route checks it. It requires `CanReadState` (#58654).
+- Explore Keeper connector results as sortable tables, drill into grouped counts and plot returned Google Sheets ranges in chat and tool details (#58704).
+- Read messages, tasks, mail, files and paginated document or slide text in service-specific Keeper result views (#58705).
+- Compare deployments, instances and logs, explore Supabase query rows and switch between tables and charts for Datadog and Amplitude metrics (#58706).
+- Inspect track metadata, DAW clips, Figma fills, device and IDE diagnostics, browser tabs and test results, with click-to-play YouTube cards (#58707).
+- Browse images in Keeper tool results and attachments, zoom and rotate without changing originals and navigate by keyboard (#58708).
+- Slack: a Keeper can have its own Slack app. Its `app_token` and `bot_token` go in the server-only file `<base>/.masc/connectors/slack/apps/<keeper>.toml`, and the Keeper must have no shared-app binding rows. The server opens one Socket Mode connection per app, gives that app's mentions, thread replies and direct messages to that Keeper without binding rows, and sends the Keeper's replies with that app's bot token. App files that do not start, and apps that close, are named in the Slack connector `error`. Replies resumed after restart wait for app discovery and verification. The Keeper's Slack tools (post, react) still refuse until the next layer (#58720).
+- Keeper가 MCP 도구 응답에서 사용자와 모델이 함께 볼 수 있는 이미지를 구분합니다 (#58722).
+- Keeper가 호출별로 검증한 이미지 미리보기를 도구 기록과 함께 보관합니다 (#58723).
+- 관리자가 Keeper 도구의 원문을 열 때 같은 실행에 속한 이미지 목록을 첫 페이지에서 받습니다 (#58724).
+- Keeper 채팅과 도구 상세에서 MCP 도구가 반환한 이미지 원본을 넘겨 보고, 열리지 않은 이미지만 다시 불러올 수 있습니다 (#58738).
+- GraphQL `Query.modelsMetrics(windowMinutes, bucketMinutes)` returns the per-model inference metrics the model spend chart draws: the window, bucket width and entry totals, and per model the counts, throughput, latency percentiles, token sums, cached-input pair, cost, tool calls and time buckets. A model is named by its public runtime lane label, never by its model key. `bucketMinutes` defaults to 0 (no buckets); the window and width are checked as the REST route checks them. It requires `CanReadState` (#58763).
+
+### Changed
+
+- Keeper summaries label consecutive observations from the same archived message group once and restore the label when earlier rows roll off (#58580).
+- Work opens schedules in a dedicated tab beside Tasks. Keeper history links keep their filters, and notifications open the referenced schedule instance when available (#58588).
+- Keeper skill and tool descriptions keep the same order when discovery returns the same entries in a different order. Tool placement and skill lookup are unchanged (#58598).
+- Keeper failure summaries avoid repeating details already in the corresponding turn. Ambiguous previews and shorter custom templates still keep the reason (#58599).
+- Slack `mention_or_thread`: a person's thread reply that does not mention the app now starts a turn only in a thread the Keeper joined (the app's bot opened it, or the Keeper's attention log has a triggered row in it); any other thread reply is ambient and still wakes the Keeper. A labelled bot mention `<@bot|name>` now counts as a mention (#58628).
+- Dashboard cards and controls share spacing. Single-select arrows leave room for labels. Korean text wraps between words and long identifiers can still break on narrow screens. (#58658)
+- `scripts/install-local-build.sh` installs the server when the Dashboard does not match its source: a Dashboard built from another checkout state is installed with a warning, and a failed Dashboard build or a checkout with no readable Dashboard keeps the one in the prefix, also with a warning. When the checkout changed during the build, the Dashboard is built from it as it is now. A guest exec shim that must be rebuilt from a checkout that no longer is the server's source still stops the install, now before the Dashboard is built; install such a workspace with `--from origin/main` (#58664)
+- The Slack connector names list (`GET /api/v1/gate/connector/names`) returns `workspace_ids`, the team ids of the shared app and of every open Keeper app, instead of `current_workspace_id` (#58720).
+- Shorter Keeper buttons and details distinguish the Patchbay member indicator from a current turn that Lanes could not read. (#58727)
+- Keeper 결과 카드에서 발생 건수, 사용자 수, 클립 수와 숫자로 된 진단 등급·코드를 항목명과 함께 표시합니다 (#58749).
+- Task submission guidance now explains how to record a result once and how to include a public PR link in verification evidence. (#58752).
+- Broadcast tool descriptions now show who receives context when the sender leaves out a name or mixes a mention with `@@all`. Delivery rules stay the same. (#58753).
+- Each active Keeper schedule now opens from its title and due time. Expand it to read the full title and repeat rule or to edit or cancel the schedule. (#58777)
+
+### Fixed
+
+- Keep dotted and spaced schedule IDs distinct in Patchbay and require a direct Keeper inbox connection. (#58519)
+- Route Patchbay wakes through the original schedule so cancellation, pending intervals, and replies keep their occurrence identity. (#58520)
+- When a required Patchbay selection has no available options, the form explains how to find a usable schedule and prevents an empty submission. (#58520)
+- Keep a queued Patchbay wake visible if its schedule expires after enqueue and before a failed dispatch can retry. Successful dispatch history stays unchanged. (#58520)
+- Patchbay now restores Goal and Keeper addresses with domain-valid punctuation, pairs concurrent Add-on replies with their original input, and stops asynchronous stall reports from reopening their own cycle (#58558).
+- An interrupted Keeper measurement can now release its waiting turn when a different Goal write took the reserved revision. Incomplete or conflicting evidence keeps the affected turn pending (#58559).
+- Task creation and verification decisions now survive Patchbay storage failures in the backlog outbox, preserving the original evidence, Goal links, and turn ordering (#58561).
+- Pending Add-on actions wait for worker admission and retain the original package or webhook authority. The dashboard explains why a changed or conflicting destination is held (#58562).
+- Fusion now reads the original Add-on observation or action evidence after a Join and checks that the retained occurrence still matches its output (#58563).
+- Keyboard users can enter a dashboard menu, browse its actions and return to the opener with Escape. Holding Enter no longer activates the first action as the menu opens (#58565).
+- The command palette keeps focus in search while arrow keys select commands. Tab reaches Close, and narrow screens show command names above their paths (#58565).
+- Dashboard controls show a system focus outline and underline selected tabs in forced colors mode (#58565).
+- Keyboard navigation now keeps the selected Keeper scope and the active tab in sync across dashboard views. Narrow panes offer a compact view selector, and landscape screens keep the roster usable (#58566).
+- Keeper configuration and creation now link controls to their labels and errors, preserve focus through slow requests and let you browse runtime choices without tabbing through the entire list (#58567).
+- Workspace Settings now exposes all categories in a compact mobile picker, keeps keyboard navigation in view and lets Tab leave command search without running a command (#58568).
+- The CLI login panel accepts the first reply, keeps keyboard focus when sending it and waits for confirmation before reporting a cancellation (#58568).
+- Task updates and reruns reject ambiguous identities without rewriting other rows (#58571).
+- Restoring archived Tasks respects deletion receipts. New Tasks reserve their full number range and invalid verdicts leave both backlog copies readable (#58573).
+- After a Keeper compacts its history, supported providers can keep the cache boundary before fresh turn context, including when a tool result ends the retained history (#58579).
+- The Add-ons rack names each browser task space and keeps the selected connection, tab list and scroll position visible when unrelated workers refresh (#58586).
+- A partial schedule list no longer reports unseen schedules as ended. The dashboard still reports confirmed runs and failures on the visible page (#58588).
+- Accept the host's action context on the first Radio DJ observation so Patchbay installations can attach. (#58592)
+- Direct Keeper prompts omit a transcript copy only when that operation supplied the same text. Batch members, separate media questions and resumed requests keep their own evidence (#58597).
+- Prevent a competing Keeper execution from registering a wait on an already owned request, even in a batch (#58601).
+- Keep newly owned results available when an earlier Keeper turn acknowledges a stale outbox snapshot (#58603).
+- Codex and Claude Code preserve independently reported cache reads and writes for the latest request, including when only one field is available (#58608).
+- The Keeper input ledger pairs cache reads with the latest request and leaves an unreported read unknown, including requests with new turn context (#58609).
+- The Keeper context and queue views separate request occupancy from turn and conversation totals, label estimates and distinguish input with unknown cache reads (#58610).
+- Late prompt, parameter and skill writes preserve newer TUI drafts. Skill edits and deletes retain their original source and revision (#58612).
+- The TUI keeps overlapping skill reads separate across revisions and reconnects and discards obsolete draft previews (#58615).
+- Clear stale in-memory facts when a writer fails to calculate the updated value after an append (#58622).
+- Preserve existing segments on failed rotation, reject split records before writing and refresh selections after malformed rows move (#58624).
+- Keeper cache badges and charts use measured input only. Estimates, held context and legacy rows keep their available counters without a fabricated hit rate. (#58638).
+- The Keeper dashboard aligns context and cache charts by time and distinguishes occupancy drops from recorded compaction. (#58639).
+- Keeper Debug shows cache counts for the displayed prompt capture, even when the capture and recent turn lists cover different turns. (#58640).
+- Operator-owned Keeper turns now respect operator-only Lane visibility when requesting actions and reading saved results (#58642).
+- Patchbay keeps unfinished forms and edits made during a save when operators inspect a pending delivery. Cancelling a move now leaves the current patch open (#58645).
+- Keep both halves and unsent suffixes after an interrupted curator pass and consume each answer only once (#58647).
+- Preserve learned limits on unasked curator batches and distinguish a quiet retry from new work (#58648).
+- Serialize curator publication with prompt resets and forget confirmed removals even when no lane is ready (#58649).
+- Keep unreadable sources separate and protect live curator batches from duplicate startup recovery (#58650).
+- Start recovery in the owner daemon and verify curator progress and refusal history across passes (#58651).
+- Continue classifying other facts when the only slot available to one fact is resting (#58652).
+- The command palette opens Patchbay and supported settings directly. Compact Account and Observability pages use one section selector, and keyboard users can scroll cache details. (#58659)
+- Keeper Config and Tools prioritize connected services and warnings, with a searchable list of other providers. Late roster reads keep the chosen Keeper and a failed app registration keeps the draft. (#58660)
+- Patchbay menus stay on screen and return keyboard focus. Holding Enter or Escape over a menu no longer submits or discards the draft underneath. Add-ons shows module inputs and outputs. New connections skip unsupported tool and Board events while saved cables remain inspectable. (#58661)
+- Keep Librarian width limits on zero movement and apply the extracted two-level narrowing rules (#58669).
+- Stop a Librarian read on an unrepresentable checkpoint or resume position before it can move the cursor (#58673).
+- Patchbay keeps the new patch ID you typed when a preset disappears from the server during preview (#58675).
+- Keepers sharing an endpoint warn once about unchanged shim release skew. A new release, a confirmed reboot or a recurrence after repair can trigger another warning. (#58677).
+- Overlapping SSH readiness checks for the same Keeper now share one pass when caching is enabled. A workspace reset prevents a pending check from overwriting the new result. (#58678).
+- Keeper OAuth waits for you to submit a name or pick it from the list. A late list no longer looks up a partial name or interrupts typing. (#58685)
+- A later 429 response can no longer erase an overlapping Retry-After deadline. Keeper retries retain a later local throttle without turning it into a provider reset. (#58687).
+- When a saved tool result moves to a second model, the retry receives its own refusal and input evidence. The original invocation journal retains its owner. (#58688).
+- A queued Keeper request now respects a later retry time reported on the same route and retains its saved checkpoint. (#58689).
+- Applying a patchbay preset keeps the dialog on screen, holds keyboard focus and preserves existing edits through retries and refreshes. (#58691)
+- Preset assignments use one searchable row per Keeper. Existing groups show their saved names and IDs, and retries skip completed moves. (#58692)
+- The Keeper status menu shows full reasons on demand. Scheduled work and unavailable reads are counted separately from queued work. (#58693)
+- Use unique per-slot size observations for Librarian verdicts, request selection and refusal memory (#58695).
+- Check the originating read and current declaration before Librarian descends or skips a head item (#58696).
+- Keep an exact lane CLI visit on the runtime that received the account seat through catalog reloads (#58697).
+- Compare the resolved CLI target before a Librarian walk and keep size evidence across display-only changes (#58698).
+- Reject inconsistent or over-limit one-item refusals while allowing ranges with a missing first span (#58699).
+- Scope CLI prompt-size evidence to the selected account route without using credential values (#58701).
+- Clear the previous Librarian refusal alarm when a disjoint request completes and immediately retries on the original lane (#58702).
+- On narrow screens the tool card shows its connection count and expands for details without releasing a selected output or shifting cable ends. Keeper status labels stay with their counts. (#58710)
+- A preset now pauses before writing when its group settings could not be read. An unrelated group error does not block it. (#58710)
+- Lanes and Patchbay distinguish queued work from scheduled work and read failures. Counts remain visible when a Keeper starts speaking. Preset assignments announce an empty roster. (#58711)
+- A deferred Keeper request whose saved candidates are already gone leaves the newer conversation intact when it cannot resume. (#58713).
+- Keeper group creation can now refuse a duplicate ID at the moment of writing. The existing group's instructions and goals stay intact. (#58715)
+- Applying a preset, creating a group, or assigning a Keeper to a new group now stops if someone else already took the ID. You can keep the draft and choose a different ID. (#58716)
+- Slack: when `auth.test` fails transiently at server start (a network drop, HTTP 429 or 5xx, Slack `ratelimited`), the shared app gateway and the Slack poll lane retry it with the connection backoff. Before, the gateway opened without the bot user id and the poll lane did not start until the next restart (#58718).
+- Opening a Keeper card reveals the details and keeps keyboard focus visible, even across Patchbay columns. Closing it returns focus to the right button. Holding Enter no longer reopens it. (#58726)
+- Detect history replacement below an open turn's baseline before purging or naming checkpoint messages (#58729).
+- Reject overflowing segment totals and preserve every message when a turn range crosses bundle boundaries (#58731).
+- Reject foreign checkpoint sessions, mismatched segment digests and stale terminal chains before naming a turn (#58732).
+- Keep unread messages intact on invalid purge boundaries and discard obsolete reset plans after a closing save (#58733).
+- Keep the tool-call read index when a ledger day file rotates or is removed during a read. The read lists the day files again instead of deleting and rebuilding the index (#58734).
+- Bind turn completion to the log id, opening offset and turn reference so a late finish cannot close another turn (#58735).
+- Keepers skip projecting conversation history and loading retained tool results when Claude Code cannot confirm a login. Each new attempt checks the account again. (#58740).
+- Restore the Keeper tail bridge's comparison with the last turn-log boundary after the turn writer moved to Rocq (#58742).
+- Keeper의 Slack·Google 검색 등에서 다음 페이지가 남아 있으면 현재 페이지가 비어 있어도 이어지는 결과가 있다고 안내합니다 (#58748).
+- Recheck the selected ledger file before returning Keeper tool calls so replacement rows are included and ongoing rotation releases the read lock without deleting the index (#58751).
+- Keeper의 Datadog 검색 카드에서 v1 로그의 본문과 다음 페이지 안내를 함께 표시합니다 (#58766).
+- Keep the old checkpoint bundle if a reset hands it to the unread log during a periodic sweep (#58756).
+- Recognize a lost partial unit even when its saved offset equals the restored end of the turn log (#58757).
+- Reject mixed-file turn scans and record the observed length of a missing partial row (#58760).
+- Bind partial Memory reads to their original store partition and stop for recovery when an older cursor has ambiguous ordering (#58761).
+- The schedule editor keeps keyboard focus inside a pending request, points to invalid inputs, and keeps daily, Cron and interval drafts separate when switching repeat modes. (#58776)
+- Holding Escape to dismiss a schedule dialog now keeps focus on the action that opened it. Press Escape again to return to the list. (#58777)
+
+### Performance
+
+- The VST phrase observer skips automatic work on an unchanged MIDI snapshot while still processing new events and explicit observations (#58587).
+- The metric store reuses a structured hash across series and histogram lookups, reducing allocation on repeated observations (#58629).
+- A Keeper turn that holds an input checkpoint reference reads only the retained head and compares the chain its own stored bytes give over the first messages, instead of decoding the retained checkpoint every turn; when the chain does not show the prefix, the retained messages are decoded and compared as before (#58663)
+- OpenAI-compatible text requests skip construction of unused multimedia parts and sanitize user text once (#58665).
+- Provider text sanitization checks clean text in larger blocks while preserving invalid UTF-8 repair and control character handling (#58666).
+- Provider-independent model lookups use an immutable index and keep the existing provider permission checks (#58668).
+- On Apple systems, hashing a string uses the system SHA-256 implementation with bounded updates and the same digest format (#58680).
+- HTTP provider requests encode long strings in larger blocks while preserving field order, escaping and streaming validation (#58681).
+- Keeper history size checks count long JSON string values without copying them, and preserve the versioned message and digest formats (#58682).
+- The official-client turn bridge gains a tail entry point: given only the checkpoint tail, it bridges the same turns the whole history would, or answers `Whole_history_required` when a pending turn closed before the tail, a recovering purge followed its close, or the head was replaced after the turn log's last line; nothing calls it yet (#58737)
+- Dashboard schedule reads use the same queue owner and batched reaction evidence for each occurrence (#58743).
+- The signed-in schedule failure read returns only the current failed attempts, including failed Keeper turns after successful dispatch (#58744).
+- The Inbox checks all current schedule failures in one request and reports incomplete responses as unavailable (#58745).
+- Dashboard schedule observations resolve exact receipts in one cancellable system thread job, preserving owner transfers and file checks (#58746).
+- Checkpoint saves write long JSON strings in blocks while preserving the existing message bytes and digests (#58779).
+- Repeated checkpoint saves can reuse encoded messages whose long bodies differ in a short identifier near either end (#58780).
+- Checkpoint restore and save validation scan long JSON strings in blocks and retain the same decoding and integrity checks (#58781).
+- Messages with repeated content and different leading metadata strings can reuse their respective checkpoint encodings (#58782).
+- Nested tool results restore text and failure details without repeatedly decoding each child subtree (#58794).
+- Complete execution events validate their decoded payload once during construction while standalone readers retain their checks (#58795).
+
+### Documentation
+
+- Radio DJ 문서에 DJ와 패널의 한국어 음성 선택, 청취자 사연 전사 설정, 방송 전 로컬 음성 확인 절차를 추가했습니다. (#58632)
+- Follow a failed build from a signed webhook to a Keeper in the English and Korean Dashboard tours. The Patchbay guide includes a replay check and a routable webhook example. (#58657)
+
+### Internal
+
+- Rocq now checks Task ownership across interleaved submissions and reviews. Manual and scheduled claims share the extracted start decision (#58572).
+- The TUI handles overlay dismissal and Keeper configuration refetches in one private module (#58575).
+- The TUI handles Back by focus, active detail and workspace return state in separate functions (#58576).
+- A Keeper checkpoint save now returns digests of the exact head bytes and the full stored history, including the prefix before a saved tail. Model retries after tool results skip decoding when the head bytes match. A changed head must load successfully and retain the same content (#58578).
+- `scripts/dune-local.sh` no longer stops with exit 75 when a process only has `_build/.lock` open. It tries the lock Dune takes for a build and refuses only while that lock is held, or while a running container mounts the build directory and a process has the file open (#58582).
+- The Slack gateway's connection state, bot identity, workspace id and startup error move from process-wide globals into a per-app table (`Slack_apps`, keyed by `Slack_app.t`), whose setters announce their own changes; only the shared app is used, so status output and change notifications are unchanged (#58590).
+- Use the extracted receipt dispatch and restart decisions when selecting queued and interrupted Keeper operations (#58602).
+- The TUI isolates Keeper lifecycle, control and checkpoint responses behind typed interfaces (#58613).
+- Runtime write responses in the TUI share one exhaustive mapping of forms to actions (#58614).
+- A Keeper turn that holds a tail of its checkpoint names it, retains it and persists it as the whole stored history, from the tail's own read proof and the save's written proof instead of the store's kept proofs; a checkpoint off the tail's read or a tail whose base left the canonical is refused (#58617)
+- Use checked row windows, selection and byte limits for Keeper memory and decision records (#58623).
+- Replace the bounded Keeper row-fact checks with Rocq trace proofs and fifteen reproducible failure witnesses (#58625).
+- A typed metric index preserves ordered label identity and keeps the stable string encoding available (#58627).
+- Use verified curator slot selection, refusal evidence and narrowing decisions for workspace memory (#58646).
+- Verify inner and outer Librarian range bounds and cover missing rows and in-flight declaration changes (#58670).
+- Prove that a rejected Librarian prefix stays excluded as more unread units arrive (#58671).
+- Replace the twelve bounded Librarian width checks with Rocq proofs of progress and executable failure witnesses (#58674).
+- Trace Librarian size evidence to typed slot observations and treat a missing visit as silence in the extracted replay rule (#58700).
+- Slack: a closed app's reason is a typed `close_reason`, `hello` carries the app id, and a gateway can be set to close on a rejected `apps.connections.open` instead of retrying. The shared app still retries every failure (#58719).
+- Use the extracted turn log schedule and validator to preserve order across interrupted appends (#58730).
+- Derive the roots of unread turn bundles from a checked Rocq collector (#58755).
+- Check replayed closing rows and preserve unclaimed message order across a damaged opening (#58758).
+- Check the first row of a turn log under each forward scan window's lock (#58759).
+- The internal checkpoint codec now exposes only the operations its callers use and keeps the encoding memo abstract (#58792).
+- Durable execution events and provider snapshots share a private content block codec with the existing wire format (#58793).
+
 ## [0.83.60] - 2026-12-12
 
 ### Added

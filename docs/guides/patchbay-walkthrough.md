@@ -29,8 +29,10 @@
 ## 1. 출력, 입력과 전달 시점
 
 도구는 출력만 제공합니다. `tool:masc_lane_act.out.failed`를
-`group:incident-group.in.dispatch_one`에 연결하면 해당 도구의 실행이 실패했을 때
-대응 그룹에서 한 명을 깨웁니다. 어떤 도구를 실행할지는 Keeper가 정합니다.
+`group:incident-group.in.dispatch_one`에 연결하면 실패 소식을 쉬는 멤버 한 명에게 전달합니다.
+모두 바쁘면 그룹 받은함에서 기다립니다. 이때 신호를 건너뛰려면
+[예제 02](../examples/patches/02-tool-failure-tapout-and-carry.toml)처럼
+`group_has_idle` 게이트를 추가하세요. 실행할 도구는 Keeper가 정합니다.
 
 <details>
 <summary>예약 ID에 점이나 공백이 있거나 원래 대화에 회신해야 할 때</summary>

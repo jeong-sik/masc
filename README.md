@@ -83,7 +83,7 @@ signal and any pending handoff.
 | A signed [Webhook Add-on](docs/guides/lane-webhooks.md) event | Keeper inbox | Read the event now or carry it into the next turn. |
 | A Task submitted by the builders | An idle reviewer in a group | Hand off the work and exclude the author. |
 | A [tool failure](docs/examples/patches/02-tool-failure-tapout-and-carry.toml) | A gate checking for an idle responder | Wake a responder when one is available. |
-| A schedule tick with `delivery = "patchbay"` | The schedule owner's inbox | Route a recurring alarm through a visible cable. |
+| A schedule tick with `delivery = "patchbay"` | The inbox of the Keeper named in the schedule | Route a recurring alarm through a visible cable. |
 | A Task submission or a Fusion result | Webhook Add-on's `send` action | Deliver to the operator-configured HTTPS receiver. |
 
 For a Keeper, `now` requests an immediate turn, `at_tick` waits for its next

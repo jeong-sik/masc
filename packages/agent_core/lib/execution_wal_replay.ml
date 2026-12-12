@@ -112,7 +112,7 @@ let batch_commit_of_string ~offset payload =
 
 type batch =
   { progress : Batch.in_progress
-  ; footer : Batch.footer
+  ; header : Batch.header
   ; context : Sha256.ctx
   }
 
@@ -163,8 +163,7 @@ let step t (frame : Frame.t) =
        let+ progress =
          Batch.start ~offset ~committed_seq ~correlation_id:t.correlation_id header
        in
-       let footer = footer_of_header header in
-       advance (In_batch { progress; footer; context = Sha256.empty })
+       advance (In_batch { progress; header; context = Sha256.empty })
      | Metadata | Event_record | Batch_commit ->
        corrupt ~offset "expected a batch begin frame")
   | In_batch batch ->
@@ -175,12 +174,14 @@ let step t (frame : Frame.t) =
   | Awaiting_footer { progress; expected; digest } ->
     (match frame.kind with
      | Batch_commit ->
-       (* Only a byte-exact footer can skip parsing. Never re-encode an
-          unbounded ID from an earlier window to check a short footer.
-          Both paths still check the actual event digest in [Batch.finish]. *)
+       (* Bound both strings from the earlier header before re-encoding.
+          The hex reader can accept whitespace between digits. Only a
+          byte-exact footer can skip parsing, and both paths still check
+          the digest of the actual events in [Batch.finish]. *)
        let* footer =
          if String.length frame.payload <= Sys.io_buffer_size
             && String.length expected.batch_id <= String.length frame.payload
+            && String.length expected.events_sha256 = String.length digest
             && String.equal frame.payload (batch_commit_to_string expected)
          then Ok expected
          else batch_commit_of_string ~offset frame.payload
@@ -195,9 +196,11 @@ let payload pending = pending.frame.payload
 
 let accept { before; frame; batch } event =
   let+ progress = Batch.accept_event batch.progress ~offset:before.offset event in
-  let finish digest = Awaiting_footer { progress; expected = batch.footer; digest } in
+  let finish digest =
+    Awaiting_footer { progress; expected = footer_of_header batch.header; digest }
+  in
   let phase =
-    if batch.footer.count = 1
+    if batch.header.count = 1
     then finish (Frame.single_payload_digest frame.payload)
     else (
       let context = Frame.feed_payload_digest batch.context frame.payload in

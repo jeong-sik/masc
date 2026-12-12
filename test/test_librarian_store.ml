@@ -1383,6 +1383,11 @@ let test_inconsistent_row () =
   List.iter (fun (label, line) -> reject label (Log.Committed line))
     [ "a zero sequence", { first with seq = 0 }
     ; "a nonzero offset before the first unit", { first with turn_log_offset = 31 }
+    ; "the turn-log header is not a complete unit",
+      { first with covers_through = Through { line = 0; within = Whole }; turn_log_offset = 1 }
+    ; "the turn-log header has no items",
+      { first with covers_through = Through { line = 0; within = Item { store = Chat; at = 0 } }
+                 ; turn_log_offset = 0 }
     ; "a complete unit still pending", { first with covers_through = past; turn_log_offset = 30 }
     ; "a partial unit already passed", { first with covers_through = inside; turn_log_offset = 31 }
     ; "a direct write must replace the snapshot", { first with basis = first.after }

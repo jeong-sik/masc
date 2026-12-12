@@ -277,10 +277,12 @@ Record effects := Effects {
   facts : bool; notes : bool; promotions : bool }.
 Inductive fault := Bad_sequence | Bad_position | Bad_effects | Bad_snapshot.
 
+(** Byte zero belongs to Log_started. As in TurnReaderLaws.consistent,
+    only a later row can contain a complete or partial unit. *)
 Definition position (p : point) (offset : nat) :=
   match p with Origin => offset =? 0
-  | Complete line => line <? offset
-  | Inside line => line =? offset
+  | Complete line => (0 <? line) && (line <? offset)
+  | Inside line => (0 <? line) && (line =? offset)
   end.
 
 Definition first (p : point) := match p with Origin => true | _ => false end.
@@ -335,12 +337,15 @@ Theorem well_positioned seq why e unchanged p offset :
   check seq why e unchanged p offset = None ->
   match p with
   | Origin => offset = 0
-  | Inside line => offset = line
-  | Complete line => line < offset
+  | Inside line => 0 < line /\ offset = line
+  | Complete line => 0 < line < offset
   end.
 Proof.
   rewrite valid. unfold place. rewrite andb_true_iff. intros [_ [[P _] _]].
-  destruct p; cbn in P; [apply Nat.eqb_eq in P|apply Nat.ltb_lt in P|apply Nat.eqb_eq in P]; auto.
+  destruct p; unfold position in P.
+  - now apply Nat.eqb_eq.
+  - now rewrite andb_true_iff, !Nat.ltb_lt in P.
+  - rewrite andb_true_iff, Nat.ltb_lt, Nat.eqb_eq in P. intuition.
 Qed.
 
 Theorem nonempty_read seq e unchanged offset :

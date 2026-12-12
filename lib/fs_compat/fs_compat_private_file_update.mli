@@ -101,7 +101,7 @@ val update_existing_private_file_durable_locked_with_io_for_testing :
   ('a option, private_jsonl_transaction_error) private_file_transaction_outcome
 
 val rewrite_private_file_durable_locked_result :
-  string -> (string -> string option * 'a) -> ('a, string) result
+  ?strict:bool -> string -> (string -> string option * 'a) -> ('a, string) result
 
 type private_jsonl_append_error =
   | Incomplete_jsonl_tail
@@ -123,6 +123,7 @@ val append_private_jsonl_durable_locked_with_end_offset_result :
   (int, private_jsonl_append_error) private_file_transaction_outcome
 
 val append_private_jsonl_durable_locked_at_end_offset_result :
+  ?validate_last_row:(string option -> (unit, string) result) ->
   string ->
   expected_end_offset:int ->
   string ->

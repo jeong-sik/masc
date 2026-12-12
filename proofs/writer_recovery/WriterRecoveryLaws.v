@@ -130,3 +130,77 @@ Theorem boot_table :
   open_image Nat.eqb (Some 80) (7,90) (6,80) (Some (7,91)) true = None /\
   open_image Nat.eqb (Some 80) (7,90) (6,80) (Some (7,90)) false = None.
 Proof. repeat split. Qed.
+
+(** End offsets are checked by the private storage transaction.
+    Replacing a row can leave the offset unchanged. Its raw digest
+    must be compared before cutting a fragment or appending a line. *)
+Module Tail.
+Definition accepts {D} (same : D -> D -> bool) (expected : D) (observed : option D) :=
+  match observed with None => false | Some actual => same expected actual end.
+
+Record file (D : Type) :=
+  File { past : nat; tip : option D; incomplete : nat }.
+Arguments File {D} _ _ _.
+Definition prior {D} (same : D -> D -> bool)
+    (offset : nat) (last : option D) (disk : file D) :=
+  Nat.eqb offset (past disk) &&
+  match last with
+  | None => Nat.eqb offset 0
+  | Some digest => accepts same digest (tip disk)
+  end.
+
+Definition append {D} (same : D -> D -> bool)
+    (offset : nat) (last : option D) (disk : file D) (candidate : D) (size : nat) :=
+  if prior same offset last disk
+  then (true, File (offset + size) (Some candidate) 0)
+  else (false, disk).
+
+Section Guard.
+Context {D : Type} (same : D -> D -> bool)
+    (eq : forall a b, same a b = true <-> a = b).
+
+Theorem accepts_iff expected current :
+  accepts same expected current = true <-> current = Some expected.
+Proof. destruct current; cbn; [rewrite eq|]; intuition congruence. Qed.
+
+Theorem held_slot offset last disk candidate size after :
+  append same offset (Some last) disk candidate size = (true, after) <->
+  past disk = offset /\ tip disk = Some last /\
+  after = File (offset + size) (Some candidate) 0.
+Proof.
+  unfold append, prior. destruct (_ && _) eqn:E.
+  - rewrite andb_true_iff, Nat.eqb_eq, accepts_iff in E. intuition congruence.
+  - split; [discriminate|]. intros [P [T _]]. rewrite P,T,Nat.eqb_refl in E.
+    unfold accepts in E. now rewrite (proj2 (eq _ _) eq_refl) in E.
+Qed.
+
+Theorem no_cut_on_replacement offset last disk candidate size :
+  past disk <> offset \/ tip disk <> Some last ->
+  append same offset (Some last) disk candidate size = (false, disk).
+Proof.
+  intro M. unfold append. destruct (prior _ _ _ _) eqn:E; [|reflexivity].
+  unfold prior in E. rewrite andb_true_iff,Nat.eqb_eq,accepts_iff in E. intuition congruence.
+Qed.
+
+Theorem fresh_only_at_zero offset disk candidate size after :
+  append same offset None disk candidate size = (true,after) ->
+  offset = 0 /\ past disk = 0 /\ incomplete after = 0.
+Proof.
+  unfold append, prior. destruct (_ && _) eqn:E; [|discriminate].
+  rewrite andb_true_iff,!Nat.eqb_eq in E. intros H. inversion H; subst; cbn; lia.
+Qed.
+
+Theorem refused_then_restored offset held swapped fragment next n :
+  held <> swapped ->
+  let broken := File offset (Some swapped) fragment in
+  let restored := File offset (Some held) fragment in
+  append same offset (Some held) broken next n = (false,broken) /\
+  append same offset (Some held) restored next n =
+    (true, File (offset + n) (Some next) 0).
+Proof.
+  intros H; cbn. split.
+  - apply no_cut_on_replacement. right. cbn. congruence.
+  - apply held_slot. repeat split.
+Qed.
+End Guard.
+End Tail.

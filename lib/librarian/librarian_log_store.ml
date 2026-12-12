@@ -1,5 +1,6 @@
 module Log = Librarian_log
 module Codec = Librarian_log_codec
+module Digest = Agent_core.Checkpoint_objects
 
 let suffix = ".memory-log.jsonl"
 let archive_suffix = ".memory-archive.jsonl"
@@ -25,6 +26,7 @@ type tail =
   | Written of
       { rows_end : int
       ; last_at : int
+      ; row_sha : Agent_core.Checkpoint_objects.digest
       ; last : Log.line
       }
 
@@ -40,6 +42,7 @@ type read_error =
   | Tail_undecodable of
       { offset : int
       ; rows_end : int
+      ; row_sha : Agent_core.Checkpoint_objects.digest
       ; reason : undecodable
       }
   | Moved_while_reading
@@ -62,9 +65,10 @@ let window path ~from ~previous_row_wanted =
 ;;
 
 let tail_row ~offset ~rows_end row =
+  let row_sha = Digest.digest_of_bytes row in
   match decode row with
-  | Ok last -> Ok (Written { rows_end; last_at = offset; last })
-  | Error reason -> Error (Tail_undecodable { offset; rows_end; reason })
+  | Ok last -> Ok (Written { rows_end; last_at = offset; row_sha; last })
+  | Error reason -> Error (Tail_undecodable { offset; rows_end; row_sha; reason })
 ;;
 
 let confirmed_tail path =
@@ -89,7 +93,8 @@ let read_tail path =
   | Window_present { rows_end; _ } ->
     let* second = window path ~from:rows_end ~previous_row_wanted:(Nearest_accepted (fun (_ : string) -> true)) in
     (match second with
-     | Window_missing -> Ok Nothing_written
+     | Window_missing -> Error Moved_while_reading
+     | Window_present { rows_end = now; _ } when rows_end <> now -> Error Moved_while_reading
      | Window_present { from_starts_row = false; _ }
      | Window_present { from_starts_row = true; previous_row = None; _ } ->
        Error Moved_while_reading
@@ -137,11 +142,25 @@ type append_error =
 
 type appended =
   { new_end : int
+  ; row_sha : Agent_core.Checkpoint_objects.digest
   ; at : int
   }
 
-let append ~path ~at_end line =
-  let row = Yojson.Safe.to_string (Codec.to_json line) ^ "\n" in
+let validate_previous expected row =
+  let same (left : Digest.digest) (right : Digest.digest) =
+    String.equal (left :> string) (right :> string) in
+  if Librarian_recovery_laws.Tail.accepts same expected (Option.map Digest.digest_of_bytes row)
+  then Ok ()
+  else Error "Memory journal predecessor changed at the same offset"
+;;
+
+let encode line =
+  let bytes = Yojson.Safe.to_string (Codec.to_json line) in
+  bytes ^ "\n", Digest.digest_of_bytes bytes
+;;
+
+let append ?previous ~path ~at_end line =
+  let row, row_sha = encode line in
   let dir = Filename.dirname path in
   (* The offset-checked append does not create its directory. *)
   match Fs_compat.mkdir_p dir with
@@ -149,14 +168,17 @@ let append ~path ~at_end line =
   | exception exn -> Error (Directory_unavailable { path = dir; detail = Printexc.to_string exn })
   | () ->
     (match
-       Fs_compat.append_private_jsonl_durable_locked_at_end_offset_result path
+       Fs_compat.append_private_jsonl_durable_locked_at_end_offset_result
+         ?validate_last_row:(Option.map validate_previous previous) path
          ~expected_end_offset:at_end row
      with
+     | exception ((Unix.Unix_error _ | Sys_error _ | End_of_file) as exn) ->
+       Error (Write_failed { path; detail = Printexc.to_string exn })
      (* The line is on disk. A cleanup failure is about the descriptor, and
         calling it a write failure would invite a second append. *)
      | Fs_compat.Private_file_succeeded new_end
      | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = new_end; _ } ->
-       Ok { new_end; at = new_end - String.length row }
+       Ok { new_end; row_sha; at = new_end - String.length row }
      | Fs_compat.Private_file_failed (Fs_compat.End_offset_mismatch { expected; actual })
      | Fs_compat.Private_file_failed_with_cleanup_failure
          { error = Fs_compat.End_offset_mismatch { expected; actual }; _ } ->
@@ -186,17 +208,36 @@ let append ~path ~at_end line =
        Error (Write_failed { path; detail = Fs_compat.private_jsonl_append_error_to_string error }))
 ;;
 
-let rewrite_compacted ~path ~at_end line =
-  let row = Yojson.Safe.to_string (Codec.to_json line) ^ "\n" in
+let last_row bytes =
+  let last = String.length bytes - 1 in
+  if last < 0 || bytes.[last] <> '\n' then None
+  else
+    let first =
+      match String.rindex_from_opt bytes (last - 1) '\n' with
+      | None -> 0
+      | Some prior -> prior + 1
+    in
+    Some (String.sub bytes first (last - first))
+;;
+
+let rewrite_compacted ?previous ~path ~at_end line =
+  let row, row_sha = encode line in
   let dir = Filename.dirname path in
   match Fs_compat.mkdir_p dir with
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception exn -> Error (Directory_unavailable { path = dir; detail = Printexc.to_string exn })
   | () ->
-    (match Fs_compat.rewrite_private_file_durable_locked_result path (fun original ->
+    (match Fs_compat.rewrite_private_file_durable_locked_result ~strict:true path (fun original ->
        let actual = String.length original in
        if actual <> at_end then None, Error (End_moved { expected = at_end; actual })
-       else Some row, Ok { new_end = String.length row; at = 0 }) with
+       else
+         let valid = Option.fold ~none:(Ok ())
+             ~some:(fun expected -> validate_previous expected (last_row original)) previous in
+         match valid with
+         | Error detail -> None, Error (Write_failed { path; detail })
+         | Ok () -> Some row, Ok { new_end = String.length row; row_sha; at = 0 }) with
+     | exception ((Unix.Unix_error _ | Sys_error _ | End_of_file) as exn) ->
+       Error (Write_failed { path; detail = Printexc.to_string exn })
      | Ok outcome -> outcome
      | Error detail -> Error (Write_failed { path; detail }))
 ;;

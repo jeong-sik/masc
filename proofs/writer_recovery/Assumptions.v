@@ -9,3 +9,8 @@ Print Assumptions ready_exact.
 Print Assumptions recovery_idempotent.
 Print Assumptions publication_required.
 Print Assumptions boot_table.
+Print Assumptions Tail.accepts_iff.
+Print Assumptions Tail.held_slot.
+Print Assumptions Tail.no_cut_on_replacement.
+Print Assumptions Tail.fresh_only_at_zero.
+Print Assumptions Tail.refused_then_restored.

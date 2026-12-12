@@ -2560,10 +2560,12 @@ val update_existing_private_file_durable_locked_with_io_for_testing :
     succeeds, so a failed rewrite never leaves a partially written ledger. This
     coordinates in-process writers only; unlike the append primitive it does not
     hold a whole-file lock across the read/rewrite, so a second OS process must
-    not write the same path concurrently. Returns the rename failure message on
-    [Error]; [decide] exceptions still propagate. *)
+    not write the same path concurrently. With [strict=true], uses
+    {!save_file_atomic_strict} and reports sync failures, including after
+    the rename. Re-read on failure before retrying. Exceptions from
+    [decide] still propagate. *)
 val rewrite_private_file_durable_locked_result :
-  string -> (string -> string option * 'a) -> ('a, string) result
+  ?strict:bool -> string -> (string -> string option * 'a) -> ('a, string) result
 
 type private_jsonl_append_error =
   | Incomplete_jsonl_tail
@@ -2592,7 +2594,7 @@ type private_jsonl_append_error =
     appends and fsyncs with rollback on failure. Every transaction also fsyncs
     the parent directory. Runtime cost is proportional to [suffix], not to
     historical file size; only the append that cuts a torn tail reads the
-    existing file, once, to find the last ['\n']. From an Eio
+    tail backwards to find the last ['\n']. From an Eio
     fiber, the entire blocking lock/write/fsync transaction runs in a system
     thread, including directory creation and in-process mutex acquisition, so
     one contended file cannot stop unrelated fibers. Non-Eio callers execute
@@ -2613,8 +2615,12 @@ val append_private_jsonl_durable_locked_with_end_offset_result :
     not touched. A caller whose offset is the full length of such a file
     counted the fragment as a row: it is refused with [Incomplete_jsonl_tail]
     and the file is left as it is. The successful result is the committed
-    newline-end byte offset. *)
+    newline-end byte offset. When supplied, [validate_last_row] runs
+    after the offset check under the same lock, before any cut or append.
+    It receives the last complete row without LF or [None] for no rows.
+    It must not reenter the store. Refusal leaves any fragment intact. *)
 val append_private_jsonl_durable_locked_at_end_offset_result :
+  ?validate_last_row:(string option -> (unit, string) result) ->
   string ->
   expected_end_offset:int ->
   string ->

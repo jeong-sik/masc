@@ -66,9 +66,9 @@ let new_path () =
 
 let read_error_text : Store.read_error -> string = function
   | Read_failed { detail; _ } -> "read failed: " ^ detail
-  | Tail_undecodable { offset; rows_end; reason = Not_json } ->
+  | Tail_undecodable { offset; rows_end; reason = Not_json; _ } ->
     Printf.sprintf "tail at %d to %d is not JSON" offset rows_end
-  | Tail_undecodable { offset; rows_end = (_ : int); reason = Malformed error } ->
+  | Tail_undecodable { offset; rows_end = (_ : int); reason = Malformed error; _ } ->
     Printf.sprintf "tail at %d: %s" offset
       (Masc.Keeper_memory_os_types.wire_error_to_string error)
   | Moved_while_reading -> "moved while reading"
@@ -86,7 +86,7 @@ let tail_text path =
   match Store.read_tail path with
   | Error error -> read_error_text error
   | Ok Nothing_written -> "nothing written"
-  | Ok (Written { rows_end; last_at; last }) ->
+  | Ok (Written { rows_end; last_at; last; _ }) ->
     Printf.sprintf "end %d, tail at %d, %s" rows_end last_at
       (match last with
        | Started _ -> "started"
@@ -290,6 +290,50 @@ let test_scan_of_a_file_that_goes_away () =
   | Ok seen -> failf "a scan whose file went away was taken as whole at %d lines" seen
 ;;
 
+let test_guard_at_replacement () =
+  let path = new_path () in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree (Filename.dirname path))
+  @@ fun () ->
+  let replace bytes = Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc bytes) in
+  let first = appended path ~at_end:0 started in
+  let second = appended path ~at_end:first.new_end (committed 1) in
+  let original = file_bytes path in
+  let newer = Yojson.Safe.to_string (Codec.to_json (committed 2)) ^ "\n" in
+  let swapped = String.sub original 0 first.new_end ^ newer in
+  check int "same offset" second.new_end (String.length swapped);
+  replace swapped;
+  let rewrite () =
+    Store.rewrite_compacted ~previous:second.row_sha ~path ~at_end:second.new_end (committed 3)
+  in
+  (match rewrite () with
+   | Error (Write_failed _) -> ()
+   | Ok _ | Error _ -> fail "checkpoint replaced a changed row");
+  check string "journal survives" swapped (file_bytes path);
+  replace original;
+  let checkpoint = match rewrite () with
+    | Ok written -> written
+    | Error e -> fail (append_error_text e)
+  in
+  (match Store.append ~previous:checkpoint.row_sha ~path ~at_end:checkpoint.new_end (committed 4) with
+   | Ok _ -> ()
+   | Error e -> fail (append_error_text e));
+  replace "broken\n";
+  let digest = match Store.confirmed_tail path with
+    | Error (Tail_undecodable { row_sha; _ }) -> row_sha
+    | _ -> fail "expected a damaged predecessor"
+  in
+  replace "edited\ncut";
+  (match Store.append ~previous:digest ~path ~at_end:7 started with
+   | Error (Write_failed _) -> ()
+   | _ -> fail "adoption appended past a different damaged row");
+  check string "still damaged" "edited\ncut" (file_bytes path);
+  Sys.remove path;
+  (match Store.append ~previous:digest ~path ~at_end:7 started with
+   | Error (End_moved { actual = 0; _ }) -> ()
+   | _ -> fail "a missing predecessor was accepted");
+  check bool "no new journal" false (Sys.file_exists path)
+;;
+
 let test_path () =
   check string "beside the snapshot" "/keepers/keeper-a.memory-log.jsonl"
     (Store.path_for_keepers_dir ~keepers_dir:"/keepers" ~keeper_id:"keeper-a")
@@ -305,6 +349,7 @@ let () =
         ] )
     ; ( "append"
       , [ test_case "a stale end writes nothing" `Quick test_stale_end_writes_nothing
+        ; test_case "guard at checkpoint and adoption" `Quick test_guard_at_replacement
         ; test_case "a file replaced by one that ends in a fragment" `Quick
             test_replaced_by_a_file_that_ends_in_a_fragment
         ] )

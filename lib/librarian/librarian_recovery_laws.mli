@@ -19,3 +19,8 @@ type resolution =
 
 val recover :
   ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 image -> 'a1 image -> resolution
+
+module Tail :
+ sig
+  val accepts : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool
+ end

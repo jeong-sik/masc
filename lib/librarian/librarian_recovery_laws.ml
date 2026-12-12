@@ -42,3 +42,12 @@ let recover same basis named observed =
              else Conflict)
              (fst named))
         | None -> Conflict)
+
+module Tail =
+ struct
+  (** val accepts : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool **)
+
+  let accepts same expected = function
+  | Some actual -> same expected actual
+  | None -> false
+ end

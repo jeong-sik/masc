@@ -287,6 +287,43 @@ let test_private_jsonl_append_at_exact_end_offset () =
   check string "exact append bytes" (original ^ suffix) (Fs_compat.load_file path)
 ;;
 
+let test_validate_last_row_before_cut () =
+  let exercise prior wanted fragment =
+    let original = prior ^ fragment in
+    with_temp_jsonl original @@ fun path ->
+    let seen = ref [] in
+    let append ~accept offset =
+      let validate_last_row row =
+        seen := row :: !seen;
+        if accept && row = wanted then Ok () else Error "previous row changed"
+      in
+      Fs_compat.append_private_jsonl_durable_locked_at_end_offset_result path
+        ~expected_end_offset:offset ~validate_last_row "next\n"
+    in
+    let offset = String.length prior in
+    (match append ~accept:true (String.length original + 1) with
+     | Private_file_failed (End_offset_mismatch _) -> ()
+     | _ -> fail "the offset was stale");
+    check bool "no comparison of an unrelated slot" true (!seen = []);
+    (match append ~accept:false offset with
+     | Private_file_failed (Existing_jsonl_refused _) -> ()
+     | _ -> fail "validator refusal should stop the transaction");
+    check bool "only the final complete row" true (!seen = [wanted]);
+    check bool "even the unfinished part survives" true (Fs_compat.load_file path = original);
+    match append ~accept:true offset with
+    | Private_file_succeeded past ->
+      check int "accepted the checked row" (offset + 5) past;
+      check bool "cut only the fragment" true (Fs_compat.load_file path = prior ^ "next\n")
+    | _ -> fail "the validated append failed"
+  in
+  let long = String.make 70001 'x' in
+  exercise "" None "";
+  exercise "" None long;
+  exercise "old\n\n" (Some "") "torn";
+  exercise ("older\n" ^ long ^ "\n") (Some long) "";
+  exercise "older\nlast\n" (Some "last") long
+;;
+
 let test_private_jsonl_append_rejects_stale_end_offset () =
   let original = "{\"row\":1}\n" in
   with_temp_jsonl original @@ fun path ->
@@ -2331,6 +2368,7 @@ let () =
             "private JSONL append accepts exact end offset"
             `Quick
             test_private_jsonl_append_at_exact_end_offset
+        ; test_case "last complete row checked before a cut" `Quick test_validate_last_row_before_cut
         ; test_case
             "private JSONL append rejects stale end offset"
             `Quick

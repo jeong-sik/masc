@@ -535,7 +535,7 @@ let update_locked ?clock ~store_error ~keepers_dir ~keeper_id ~on_commit build =
     let* next, changed, outcome = build previous in
     if changed then (
       let+ snapshot = Result.map_error store_error (save_snapshot path next) in
-      on_commit snapshot;
+      on_commit snapshot outcome;
       snapshot, outcome)
     else Ok (next, outcome))
 ;;
@@ -549,28 +549,45 @@ let install_commit_observer observer =
   Lockfree_atomic.update health_commit_observers (fun active -> (token, observer) :: active);
   fun () -> Lockfree_atomic.update health_commit_observers (List.remove_assq token)
 
-let with_commit_notification ~keepers_dir ~keeper_id write =
+module Publication = Keeper_memory_budget_laws.Publication
+
+let capture f =
+  match f () with
+  | value -> Publication.Returned value
+  | exception exn -> Publication.Threw (exn, Printexc.get_raw_backtrace ())
+;;
+
+let with_cleanup work cleanup =
+  let result = capture work in
+  let cleaned = capture cleanup in
+  match Publication.finish Eio.Exn.combine result cleaned with
+  | Returned value -> value
+  | Threw (exn, trace) -> Printexc.raise_with_backtrace exn trace
+;;
+
+let with_commit_notification ?(on_saved = ignore) ~keepers_dir ~keeper_id write =
   Fs_compat.mkdir_p keepers_dir;
-  let notification_keepers_dir = Unix.realpath keepers_dir in
-  let committed = ref None in
+  let keepers_dir = Unix.realpath keepers_dir in
+  let committed = ref Publication.Not_written in
   let notify_after_write () =
-    Option.iter (fun revision ->
-      Keeper_memory_commit_notifications.notify_committed
-        { keepers_dir = notification_keepers_dir; keeper_id; store = Source_bound; revision }) !committed;
+    let state, receipt = Publication.publish !committed in
+    committed := state;
+    Option.iter (fun (revision, outcome) ->
+      with_cleanup
+        (fun () ->
+          Keeper_memory_commit_notifications.notify_committed
+            { keepers_dir; keeper_id; store = Source_bound; revision })
+        (fun () -> on_saved outcome)) receipt;
     match Atomic.get health_commit_observers with
     | [] -> ()
-    | (_, observer) :: _ -> observer ~keepers_dir:notification_keepers_dir ~keeper_id
+    | (_, observer) :: _ -> observer ~keepers_dir ~keeper_id
   in
-  (* Mark the authoritative write inside the transaction; dispatch only after
-     its locks unwind, including an exception raised by lock cleanup. *)
-  match write (fun snapshot -> committed := Some snapshot.revision) with
-  | result ->
-      notify_after_write ();
-      result
-  | exception exn ->
-    let backtrace = Printexc.get_raw_backtrace () in
-    notify_after_write ();
-    Printexc.raise_with_backtrace exn backtrace
+  (* Only the successful save under the source lock marks the receipt.
+     The observer can reenter this store after the mark is taken. *)
+  let on_commit (snapshot : t) outcome =
+    committed := Publication.Saved (snapshot.revision, outcome)
+  in
+  with_cleanup (fun () -> write ~keepers_dir on_commit) notify_after_write
 ;;
 
 let upsert_file_fact
@@ -597,11 +614,7 @@ let upsert_file_fact
       (Store_write_failed
          "source-bound memory timestamp must be finite and non-negative")
   else
-      let location : Keeper_memory_os_render.location =
-        { base_path = config.Workspace.base_path; keepers_dir }
-      in
-      let molt_outcome = ref None in
-      let propose incoming_source (previous : t option) =
+      let propose location incoming_source (previous : t option) =
         let previous_facts, previous_invalidations, revision, first_seen =
           match previous with
           | None -> [], [], 1, now
@@ -658,7 +671,6 @@ let upsert_file_fact
                  ~hard_limit_bytes
                  ~reason)
         in
-        molt_outcome := Some budget_outcome;
         Ok
           ( { revision
             ; updated_at = now
@@ -667,10 +679,10 @@ let upsert_file_fact
             ; invalidations
             }
           , true
-          , () )
+          , (location, budget_outcome) )
       in
       let store_error detail = Store_write_failed detail in
-      let build previous =
+      let build location previous =
         let* content = read_source ~config ~meta ~source_path
           |> Result.map_error (fun failure -> Source_read_failed failure) in
         let observed = Keeper_memory_file.digest content in
@@ -678,19 +690,18 @@ let upsert_file_fact
         | Some expected when expected <> observed -> Error Source_changed_since_read
         | Some _ | None ->
           let source = { path = source_path; sha256 = Keeper_memory_file.digest_to_wire observed } in
-          Result.map_error store_error (propose source previous)
+          Result.map_error store_error (propose location source previous)
       in
-      let result = with_commit_notification ~keepers_dir ~keeper_id:meta.Keeper_meta_contract.name
-        (fun on_commit -> update_locked ?clock ~store_error ~keepers_dir
-            ~keeper_id:meta.name ~on_commit build) |> Result.map fst
+      let keeper_id = meta.Keeper_meta_contract.name in
+      let on_saved (location, outcome) =
+        Keeper_memory_os_render.notify_molt_if_recommended ~location ~keeper_id outcome
       in
-      (match result, !molt_outcome with
-       | Ok _, Some outcome ->
-         Keeper_memory_os_render.notify_molt_if_recommended
-           ~location ~keeper_id:meta.Keeper_meta_contract.name
-           outcome
-       | Ok _, None | Error _, (Some _ | None) -> ());
-      result
+      with_commit_notification ~on_saved ~keepers_dir ~keeper_id (fun ~keepers_dir on_commit ->
+        let location : Keeper_memory_os_render.location =
+          { base_path = config.Workspace.base_path; keepers_dir }
+        in
+        update_locked ?clock ~store_error ~keepers_dir ~keeper_id ~on_commit (build location))
+      |> Result.map fst
 ;;
 
 (* Whether a revalidation pass still asks its sources. The first read the
@@ -738,7 +749,7 @@ let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () 
   else
     let+ snapshot, (unverified_paths, invalidated_sources) =
       with_commit_notification
-        ~keepers_dir ~keeper_id:meta.Keeper_meta_contract.name (fun on_commit ->
+        ~keepers_dir ~keeper_id:meta.Keeper_meta_contract.name (fun ~keepers_dir on_commit ->
       update_locked ~store_error:Fun.id
         ?clock
         ~keepers_dir
@@ -880,7 +891,7 @@ let retire_delivered_invalidations ?clock ~keepers_dir ~keeper_id ~delivered () 
   | [] -> Ok 0
   | _ :: _ ->
     let+ _snapshot, retired_count =
-      with_commit_notification ~keepers_dir ~keeper_id (fun on_commit ->
+      with_commit_notification ~keepers_dir ~keeper_id (fun ~keepers_dir on_commit ->
         update_locked ~store_error:Fun.id
           ?clock
           ~keepers_dir

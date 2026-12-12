@@ -152,10 +152,12 @@ val read_for_keepers_dir :
     a mismatch returns [Source_changed_since_read] before changing memory. A
     successful replacement clears the pending invalidation for that path.
 
-    [ordinary_facts] is read under the aggregate lock, then the proposed
-    combined rendered facts are checked against the configured commit budget.
-    Over-budget growth is rejected without changing either snapshot; a strict
-    reduction can commit so an already over-budget store can recover. *)
+    The source-store lock covers one observation of [ordinary_facts] and the
+    proposed and previous aggregate payloads. The ordinary writer can advance
+    independently. Only growth above the emergency limit without a healthy
+    receiver is refused. A confirmed save owns its growth notification even
+    when lock cleanup or the revision callback raises. Delivery is attempted
+    after the lock unwinds, before the attempt observer. *)
 val upsert_file_fact :
   ?clock:float Eio.Time.clock_ty Eio.Resource.t
   -> ?expected_sha256:Keeper_memory_file.digest

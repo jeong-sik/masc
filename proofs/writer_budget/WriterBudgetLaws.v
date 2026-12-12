@@ -180,3 +180,87 @@ Theorem two_roots :
   select Nat.eqb entries has true 3 4 = None.
 Proof. repeat split. Qed.
 End Routing.
+
+(** A saved row owns its announcement independently of the outcome of
+    the lock cleanup. The first callback may unwind. Its sibling still
+    runs, with both failures returned to the host when needed. *)
+Module Publication.
+Inductive completion (A E : Type) := Returned (value : A) | Threw (cause : E).
+Arguments Returned {A E} _.
+Arguments Threw {A E} _.
+Section Exit.
+Context {A E : Type} (combine : E -> E -> E).
+
+Definition finish (primary : completion A E) (cleanup : completion unit E) :=
+  match primary, cleanup with
+  | Returned a, Returned _ => Returned a
+  | Threw e, Returned _ => Threw e
+  | Returned _, Threw e => Threw e
+  | Threw a, Threw b => Threw (combine a b)
+  end.
+
+Theorem primary_result r : finish r (Returned tt) = r.
+Proof. destruct r; reflexivity. Qed.
+
+Theorem no_false_success r c a :
+  finish r c = Returned a <-> r = Returned a /\ c = Returned tt.
+Proof. destruct r, c as [[]|]; cbn; intuition congruence. Qed.
+
+Theorem two_failures first second :
+  finish (Threw first) (Threw second) = Threw (combine first second).
+Proof. reflexivity. Qed.
+End Exit.
+
+Section Transaction.
+Context {Receipt A E : Type}.
+Inductive boundary :=
+  | Not_written
+  | Saved (row : Receipt)
+  | Dispatched.
+Definition publish state :=
+  match state with
+  | Saved row => (Dispatched, Some row)
+  | Not_written | Dispatched => (Dispatched, None)
+  end.
+
+Theorem only_after_save s row :
+  snd (publish s) = Some row <-> s = Saved row.
+Proof. destruct s; cbn; intuition congruence. Qed.
+
+Theorem at_most_once s :
+  snd (publish (fst (publish s))) = None.
+Proof. destruct s; reflexivity. Qed.
+
+Variable combine : E -> E -> E.
+Variables announce signal : Receipt -> completion unit E.
+
+Definition notify s :=
+  match snd (publish s) with
+  | Some row => finish combine (announce row) (signal row)
+  | None => Returned tt
+  end.
+Definition unwind (result : completion A E) state :=
+  finish combine result (notify state).
+
+Theorem no_publication_before_rename r : unwind r Not_written = r.
+Proof. apply primary_result. Qed.
+
+Theorem cleanup_failed row exn :
+  announce row = Returned tt -> signal row = Returned tt ->
+  unwind (Threw exn) (Saved row) = Threw exn.
+Proof. intros X Y. unfold unwind, notify. cbn. now rewrite X, Y. Qed.
+
+Theorem notified_when_saved row r a :
+  unwind r (Saved row) = Returned a <->
+  r = Returned a /\ announce row = Returned tt /\ signal row = Returned tt.
+Proof. unfold unwind, notify. cbn [publish snd]. rewrite !no_false_success. tauto. Qed.
+
+Theorem signal_after_cancellation a e row :
+  announce row = Threw e -> signal row = Returned tt ->
+  unwind (Returned a) (Saved row) = Threw e.
+Proof. intros X Y. unfold unwind, notify. cbn. now rewrite X,Y. Qed.
+
+Theorem reentry s r : unwind r (fst (publish s)) = r.
+Proof. unfold unwind, notify. rewrite at_most_once. apply primary_result. Qed.
+End Transaction.
+End Publication.

@@ -31,6 +31,15 @@ describe('External activity contract', () => {
     expect(timelineOptions(rows, { services: ['webhook'], tool: 'receipt:webhook_out' }).results).toEqual([rows[1]])
   })
 
+  it('keeps the rest of the page and its cursor when a channel has no displayable name', () => {
+    const page = decode([{ ...incoming, label: ' \u200f ' }, webhook], webhook.id)
+    expect(page.entries.map(entry => entry.label)).toEqual([null, 'deploy'])
+    expect(page.next).toBe(webhook.id)
+    expect(() => decode([{ ...incoming, label: 1 }])).toThrow()
+    expect(() => decode([{ ...webhook, label: '\u200f' }])).toThrow()
+    expect(() => decode([{ ...webhook, installation: '\u200f' }])).toThrow()
+  })
+
   it('requires a valid source, scope and receipt outcome', () => {
     for (const invalid of [
       { ...incoming, service: 'mystery' }, { ...incoming, keeper: null }, { ...incoming, id: 'broken' },

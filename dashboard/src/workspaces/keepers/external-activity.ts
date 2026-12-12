@@ -37,9 +37,9 @@ function id(value: unknown): string {
   return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) ? value : invalid()
 }
 
-function label(value: unknown): string {
+function label(value: unknown): string | null {
   if (typeof value !== 'string') return invalid()
-  return sanitizeConnectorLabel(value) ?? invalid()
+  return sanitizeConnectorLabel(value)
 }
 
 function decodeReceipt(value: unknown): Receipt {
@@ -50,7 +50,7 @@ function decodeReceipt(value: unknown): Receipt {
   const base = { id: id(value.id), ts, label: value.label === null ? null : label(value.label) }
   if (service === 'webhook') {
     if (!base.label) return invalid()
-    const port = { ...base, service, keeper, installation: label(installation) } as const
+    const port = { ...base, service, keeper, installation: label(installation) ?? invalid() } as const
     if (kind === 'webhook_in' && state === 'received' && http === null) return { ...port, kind, state, http }
     if (kind !== 'webhook_out') return invalid()
     if (http !== null && (typeof http !== 'number' || !Number.isInteger(http) || http < 100 || http > 599)) return invalid()

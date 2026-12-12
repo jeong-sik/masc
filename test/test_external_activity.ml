@@ -54,6 +54,19 @@ let reception_and_dispatch () =
   check bool "cannot trust an exposed index" true
     (A.page ~base_path ~readers:[keeper] ~before:None = Error A.Unavailable)
 
+let resumed_reply () =
+  in_workspace @@ fun base_path _ ->
+  let reply first_seq at outcome =
+    let key = External_activity_capture.reply_key ~operation_id:"operation" ~first_seq in
+    A.observe ~base_path ~owner:keeper ~key ~at (chat (Reply outcome))
+  in
+  reply 0 1. Confirmed;
+  reply 7 2. Unconfirmed;
+  reply 7 3. Confirmed;
+  let rows = entries (read ~base_path ~readers:[keeper] None) in
+  check (list string) "one outcome per reply, including the resumed segment"
+    ["unconfirmed"; "confirmed"] (List.map (field "state") rows)
+
 let continuation () =
   in_workspace @@ fun base_path _ ->
   for i = 1 to 101 do
@@ -103,6 +116,7 @@ let interleaved () =
 let () =
   run "external activity" [
     "timeline", [test_case "scoped receipts" `Quick reception_and_dispatch;
+                 test_case "resumed reply" `Quick resumed_reply;
                  test_case "workspace cursor" `Quick workspace_cursor;
                  test_case "overlapping time windows" `Quick interleaved;
                  test_case "private cursor" `Quick continuation]]

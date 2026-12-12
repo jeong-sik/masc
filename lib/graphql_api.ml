@@ -90,6 +90,8 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "keeperBoardAttention", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperWaitingInventory", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperToolStats", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperToolCalls", Holds Masc_domain.CanAdmin)
+  ; ("Query", "keeperToolCallsByExecutionIds", Holds Masc_domain.CanAdmin)
   ; ("Query", "keeperTurnRecords", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperCheckpoints", Holds Masc_domain.CanAdmin)
   ; ("Query", "keeperPromptCaptures", Holds Masc_domain.CanAdmin)
@@ -12500,6 +12502,154 @@ let keeper_cost_window_typ =
           ~resolve:(fun _ (v : Keeper_cost_view.t) -> v.keepers)
       ]
 
+(* One Keeper's tool-call log as [Keeper_tool_call_view] reads it. A row's
+   result is one enum: the record's execution disposition when it has one, its
+   wire outcome otherwise. [inputJson] is the tool's arguments as JSON text:
+   they have no schema of their own. *)
+let keeper_tool_call_outcome_name = function
+  | Keeper_tool_call_view.Succeeded -> "SUCCEEDED"
+  | Keeper_tool_call_view.Deferred -> "DEFERRED"
+  | Keeper_tool_call_view.Failed -> "FAILED"
+  | Keeper_tool_call_view.Unsettled -> "UNSETTLED"
+  | Keeper_tool_call_view.Malformed -> "MALFORMED"
+
+let keeper_tool_call_outcome_typ =
+  Schema.enum "KeeperToolCallOutcome"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (keeper_tool_call_outcome_name v) ~value:v)
+         Keeper_tool_call_view.all_of_outcome)
+
+let keeper_tool_failure_class_name = function
+  | Keeper_tool_call_view.Dependency_unavailable -> "DEPENDENCY_UNAVAILABLE"
+  | Keeper_tool_call_view.Policy_rejection -> "POLICY_REJECTION"
+  | Keeper_tool_call_view.Runtime_failure -> "RUNTIME_FAILURE"
+  | Keeper_tool_call_view.Workflow_rejection -> "WORKFLOW_REJECTION"
+  | Keeper_tool_call_view.Operator_cancelled -> "OPERATOR_CANCELLED"
+
+let keeper_tool_failure_class_typ =
+  Schema.enum "KeeperToolFailureClass"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (keeper_tool_failure_class_name v) ~value:v)
+         Keeper_tool_call_view.all_of_failure_class)
+
+let keeper_tool_execution_mode_name = function
+  | Keeper_tool_call_view.Concurrent -> "CONCURRENT"
+  | Keeper_tool_call_view.Serial -> "SERIAL"
+
+let keeper_tool_execution_mode_typ =
+  Schema.enum "KeeperToolExecutionMode"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (keeper_tool_execution_mode_name v) ~value:v)
+         Keeper_tool_call_view.all_of_execution_mode)
+
+let keeper_tool_call_line_range_typ =
+  Schema.obj "KeeperToolCallLineRange"
+    ~fields:
+      [ Schema.field "startLine"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.line_range) -> r.start_line)
+      ; Schema.field "endLine"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.line_range) -> r.end_line)
+      ]
+
+let keeper_tool_call_file_target_typ =
+  Schema.obj "KeeperToolCallFileTarget"
+    ~fields:
+      [ Schema.field "path"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Keeper_tool_call_view.file_target) -> t.path)
+      ; Schema.field "lines" ~typ:keeper_tool_call_line_range_typ ~args:Arg.[]
+          ~resolve:(fun _ (t : Keeper_tool_call_view.file_target) -> t.lines)
+      ]
+
+let keeper_tool_call_typ =
+  Schema.obj "KeeperToolCall"
+    ~fields:
+      [ Schema.field "ts"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.ts)
+      ; Schema.field "tool"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.tool)
+      ; Schema.field "executionId" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.execution_id)
+      ; Schema.field "toolUseId" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.tool_use_id)
+      ; Schema.field "turnKind" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.turn_kind)
+      ; Schema.field "durationMs" ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.duration_ms)
+      ; Schema.field "outcome"
+          ~typ:(Schema.non_null keeper_tool_call_outcome_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.outcome)
+      ; Schema.field "failureClass" ~typ:keeper_tool_failure_class_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.failure_class)
+      ; Schema.field "executionMode" ~typ:keeper_tool_execution_mode_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.execution_mode)
+      ; Schema.field "batchIndex" ~typ:Schema.int ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.batch_index)
+      ; Schema.field "batchSize" ~typ:Schema.int ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.batch_size)
+      ; Schema.field "definitionSource" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.definition_source)
+      ; Schema.field "inputJson"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.input_json)
+      ; Schema.field "output"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.output)
+      ; Schema.field "resultBytes" ~typ:Schema.int ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.result_bytes)
+      ; Schema.field "truncatedTo" ~typ:Schema.int ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.truncated_to)
+      ; Schema.field "fileTarget" ~typ:keeper_tool_call_file_target_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.file_target)
+      ]
+
+(* [staleReason] is null when the source is not stale, as in
+   [KeeperToolStats]. *)
+let keeper_tool_calls_typ =
+  Schema.obj "KeeperToolCalls"
+    ~fields:
+      [ Schema.field "keeper"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_call_view.page) -> p.keeper)
+      ; Schema.field "count"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_call_view.page) -> p.count)
+      ; Schema.field "health"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_call_view.page) -> p.status.health)
+      ; Schema.field "staleReason" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_call_view.page) ->
+            if p.status.stale_reason = "" then None
+            else Some p.status.stale_reason)
+      ; Schema.field "calls"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_tool_call_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_call_view.page) -> p.rows)
+      ]
+
 let harness_health_snapshot_typ =
   Schema.obj "HarnessHealthSnapshot"
     ~fields:
@@ -15344,6 +15494,58 @@ let schema : ctx Schema.schema =
                          (Option.value
                             ~default:Keeper_tool_stats.default_window_hours
                             window_hours))))
+    ; Schema.io_field "keeperToolCalls"
+        ~typ:(Schema.non_null keeper_tool_calls_typ)
+        ~args:
+          Arg.
+            [ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string)
+            ; Arg.arg "limit" ~typ:Arg.int
+            ]
+        ~resolve:(fun info () keeper limit ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"keeperToolCalls"
+          with
+          | Error msg -> Error msg
+          | Ok live -> (
+              let limit =
+                Option.value ~default:Keeper_tool_call_view.default_limit limit
+                |> max 1
+                |> min Keeper_tool_call_view.max_limit
+              in
+              match
+                read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
+                    Keeper_tool_call_view.read_page ~config:live.workspace_config
+                      ~keeper_name:keeper ~limit)
+              with
+              | Error msg -> Error msg
+              | Ok (Error error) -> Error (Keeper_tool_call_view.error_message error)
+              | Ok (Ok page) -> Ok page))
+    ; Schema.io_field "keeperToolCallsByExecutionIds"
+        ~typ:
+          (Schema.non_null
+             (Schema.list (Schema.non_null keeper_tool_call_typ)))
+        ~args:
+          Arg.
+            [ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string)
+            ; Arg.arg "executionIds"
+                ~typ:(Arg.non_null (Arg.list (Arg.non_null Arg.string)))
+            ]
+        ~resolve:(fun info () keeper execution_ids ->
+          match
+            authorize_entry info.ctx ~parent:"Query"
+              ~field:"keeperToolCallsByExecutionIds"
+          with
+          | Error msg -> Error msg
+          | Ok live -> (
+              match
+                read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
+                    Keeper_tool_call_view.read_by_execution_ids
+                      ~config:live.workspace_config ~keeper_name:keeper
+                      ~execution_ids)
+              with
+              | Error msg -> Error msg
+              | Ok (Error error) -> Error (Keeper_tool_call_view.error_message error)
+              | Ok (Ok rows) -> Ok rows))
     ; Schema.io_field "keeperTurnRecords"
         ~typ:(Schema.non_null keeper_turn_records_typ)
         ~args:

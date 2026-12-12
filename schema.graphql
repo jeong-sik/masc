@@ -1227,6 +1227,65 @@ type KeeperToolApprovalModes {
   restoreError: String
 }
 
+type KeeperToolCall {
+  ts: Float!
+  tool: String!
+  executionId: String
+  toolUseId: String
+  turnKind: String
+  durationMs: Float
+  outcome: KeeperToolCallOutcome!
+  failureClass: KeeperToolFailureClass
+  executionMode: KeeperToolExecutionMode
+  batchIndex: Int
+  batchSize: Int
+  definitionSource: String
+  inputJson: String!
+  output: String!
+  resultBytes: Int
+  truncatedTo: Int
+  fileTarget: KeeperToolCallFileTarget
+}
+
+type KeeperToolCallFileTarget {
+  path: String!
+  lines: KeeperToolCallLineRange
+}
+
+type KeeperToolCallLineRange {
+  startLine: Int!
+  endLine: Int!
+}
+
+enum KeeperToolCallOutcome {
+  SUCCEEDED
+  DEFERRED
+  FAILED
+  UNSETTLED
+  MALFORMED
+}
+
+type KeeperToolCalls {
+  keeper: String!
+  count: Int!
+  health: String!
+  staleReason: String
+  calls: [KeeperToolCall!]!
+}
+
+enum KeeperToolExecutionMode {
+  CONCURRENT
+  SERIAL
+}
+
+enum KeeperToolFailureClass {
+  DEPENDENCY_UNAVAILABLE
+  POLICY_REJECTION
+  RUNTIME_FAILURE
+  WORKFLOW_REJECTION
+  OPERATOR_CANCELLED
+}
+
 type KeeperToolHourlyBucket {
   hour: String!
   callCount: Int!
@@ -2436,6 +2495,8 @@ type Query {
   keeperBoardAttention(keeper: String!): KeeperBoardAttention!
   keeperWaitingInventory(keeper: String!): KeeperWaitingInventory!
   keeperToolStats(keeper: String!, windowHours: Int): KeeperToolStats!
+  keeperToolCalls(keeper: String!, limit: Int): KeeperToolCalls!
+  keeperToolCallsByExecutionIds(executionIds: [String!]!, keeper: String!): [KeeperToolCall!]!
   keeperTurnRecords(keeper: String!, limit: Int): KeeperTurnRecords!
   keeperCheckpoints(keeper: String!): KeeperCheckpoints!
   keeperPromptCaptures(keeper: String!, limit: Int): PromptCaptureIndex!

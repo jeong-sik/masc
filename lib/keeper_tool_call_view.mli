@@ -1,0 +1,131 @@
+(** One Keeper's tool-call log, as a typed value.
+
+    The log stores one JSON row per call. [GET /api/v1/keepers/:name/tool-calls]
+    answers those rows as they are, and the dashboard reads every key of them.
+    This module reads the keys a client needs for one call and refuses a row
+    whose keys it cannot read, so [Query.keeperToolCalls] answers typed
+    fields and no JSON of the log's own shape.
+
+    The row's result is {!Tool_result.recorded_call_outcome}: the record's
+    execution disposition when it has one, its wire outcome otherwise. A
+    client never classifies a disposition string itself. The three enums below
+    carry no payload so GraphQL can list their values; each is converted from
+    its source type by a match with no catch-all. *)
+
+type outcome =
+  | Succeeded
+  | Deferred
+  | Failed
+  | Unsettled
+  | Malformed
+[@@deriving enumerate]
+(** [Unsettled] is a record with no outcome yet; [Malformed] is a record whose
+    outcome fields the strict decoders refuse. *)
+
+type failure_class =
+  | Dependency_unavailable
+  | Policy_rejection
+  | Runtime_failure
+  | Workflow_rejection
+  | Operator_cancelled
+[@@deriving enumerate]
+
+type execution_mode =
+  | Concurrent
+  | Serial
+[@@deriving enumerate]
+
+type line_range = { start_line : int; end_line : int }
+
+type file_target =
+  { path : string
+  ; lines : line_range option
+  }
+(** The file a filesystem tool resolved when it ran. *)
+
+type row =
+  { ts : float  (** Unix seconds the row was written. *)
+  ; tool : string
+  ; execution_id : string option
+  ; tool_use_id : string option
+  ; turn_kind : string option
+  ; duration_ms : float option
+  ; outcome : outcome
+  ; failure_class : failure_class option
+  ; execution_mode : execution_mode option
+  ; batch_index : int option
+  ; batch_size : int option
+  ; definition_source : string option
+  ; input_json : string
+        (** The tool's arguments as JSON text; ["null"] when the row has none.
+            Tool arguments have no schema of their own, so this is text. *)
+  ; output : string
+        (** A string output as is; any other JSON as its text; [""] when absent. *)
+  ; result_bytes : int option
+  ; truncated_to : int option
+  ; file_target : file_target option
+  }
+
+val row_of_json : Yojson.Safe.t -> (row, string) result
+(** Read one log row. A field of the wrong JSON type, a [failure_class] or
+    [execution_mode] spelling no variant has, or a row with no [tool] is an
+    [Error] naming the key. An absent optional key is [None]. *)
+
+type source_status =
+  { latest_ts : float option  (** The newest row's [ts]. *)
+  ; latest_age_s : float option
+  ; coverage_gaps : Yojson.Safe.t list
+        (** The recorded gaps for this Keeper's tool-call source, as the store
+            answers them. *)
+  ; health : string
+  ; stale_reason : string
+        (** [""] when the source is not stale. *)
+  }
+
+val source_status :
+  masc_root:string
+  -> keeper_name:string
+  -> now:float
+  -> Yojson.Safe.t list
+  -> source_status
+(** How current the tool-call source is for [keeper_name], from the rows just
+    read. The REST route and GraphQL both answer it from here. *)
+
+type error =
+  | Store_unavailable of string
+      (** The read index could not be built or read. Not answered as an empty
+          list: a Keeper that made no calls is a different fact. *)
+  | Row_unreadable of string
+      (** A stored row has a key this module cannot read. *)
+  | Invalid_request of string
+
+val error_message : error -> string
+
+type page =
+  { keeper : string
+  ; count : int
+  ; status : source_status
+  ; rows : row list  (** Oldest first, as the log answers them. *)
+  }
+
+val read_page :
+  config:Workspace.config -> keeper_name:string -> limit:int -> (page, error) result
+(** The [limit] most recent rows of one Keeper. [limit] is not clamped here. *)
+
+val default_limit : int
+(** The rows [read_page] is asked for when the caller names no limit. *)
+
+val max_limit : int
+(** The most rows one page takes; a caller clamps its [limit] to it. *)
+
+val max_execution_ids : int
+(** The most identities one lookup takes. *)
+
+val read_by_execution_ids :
+  config:Workspace.config
+  -> keeper_name:string
+  -> execution_ids:string list
+  -> (row list, error) result
+(** The rows whose execution identity is in [execution_ids], across the whole
+    ledger. An identity with no row gives no row. More than {!max_execution_ids}
+    identities, a blank one, or a repeated one is an [Error]. *)

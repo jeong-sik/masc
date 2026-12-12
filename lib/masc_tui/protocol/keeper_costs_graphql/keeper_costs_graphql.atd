@@ -1,0 +1,43 @@
+(* TUI read model for GraphQL [Query.keeperCosts].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [keeper_costs_graphql_query.ml] and
+   [keeper_costs_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~window_minutes].
+
+   A sum is null when no sample in the window reported it. The three counts
+   say how many samples reported the value, gave null, or could not be read,
+   so a sum of null never reads as 0. *)
+
+type sample_counts = {
+  reported : int;
+  unreported : int;
+  unread : int;
+}
+
+type row = {
+  keeper_name <json name="keeperName"> : string;
+  sample_count <json name="sampleCount"> : int;
+  total_tokens <json name="totalTokens"> : int nullable;
+  total_cost_usd <json name="totalCostUsd"> : float nullable;
+  tokens_samples <json name="tokensSamples"> : sample_counts;
+  cost_samples <json name="costSamples"> : sample_counts;
+}
+
+type window = {
+  window_minutes <json name="windowMinutes"> : int;
+  generated_at <json name="generatedAt"> : float;
+  keepers : row list;
+}
+
+type query_variables = {
+  window_minutes <json name="windowMinutes"> : int;
+}
+
+type query_root = {
+  keeper_costs <json name="keeperCosts"> : window;
+}

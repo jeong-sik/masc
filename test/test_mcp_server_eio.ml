@@ -4965,6 +4965,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
       ; msg_type = "broadcast"
       ; content = Printf.sprintf "msg-%d" i
       ; mention = None
+      ; routing = Masc_domain.Resolve_mentions []
       ; mention_delivery = Masc_domain.Mention_passive
       ; timestamp = "2026-11-22T00:00:00Z"
       ; expires_at = None

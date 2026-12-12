@@ -196,6 +196,10 @@ module For_testing : sig
   val broadcast_mention_wakeup_action :
     string option -> [ `Suppress_no_target | `Wake_keeper of string ]
 
+  val confirm_workspace_mention :
+    base_path:string -> recipient:Keeper_id.Keeper_name.t -> request_id:string ->
+    (unit, string) result
+
   val deliver_broadcast_mention :
     config:Workspace.config ->
     base_path:string ->
@@ -209,7 +213,7 @@ module For_testing : sig
     sender_authority:Lane_addon_broadcast_delivery.sender_authority -> Workspace_broadcast.broadcast_delivery ->
     keeper_name:string -> (unit,string) result
   val project_workspace_message_to_fleet :
-    base_path:string ->
+    config:Workspace.config ->
     registered_keepers:(unit -> (string * string) list) ->
     Workspace_broadcast.broadcast_delivery ->
     unit
@@ -222,12 +226,9 @@ module For_testing : sig
     registered_keepers:(unit -> (string * string) list) ->
     Workspace_broadcast.broadcast_delivery ->
     Workspace_broadcast.mention_delivery
-  (** The handler the server installs for committed workspace messages: the
-      mention delivery, then the fleet projection once
-      {!mention_transcript_settled} says the mention path owes no transcript a
-      stamped row. *)
-
-  val mention_transcript_settled : Workspace_broadcast.mention_delivery -> bool
+  (** The installed handler. The first mention owns the durable receipt.
+      Only additional named listeners get context copies of an addressed
+      message. Failure to resolve a name never widens the audience. *)
 
   val install_workspace_message_mutation_invalidation :
     state:Mcp_server.server_state -> sw:Eio.Switch.t ->

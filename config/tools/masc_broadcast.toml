@@ -1,17 +1,14 @@
 name = "masc_broadcast"
 title = "Broadcast Message"
 description = """
-Send a message visible to ALL agents via SSE push.
+Publish to the workspace (use masc_keeper_msg for a direct Keeper request).
 
-Usage rules:
-- Call \
-`masc_status` first to verify state before invoking this tool.
-- Use \
-`@agent_name` syntax to ping a specific agent.
-- Use for status updates \
-(e.g. starting/done/blocker).
-- Use to request help or review from another \
-agent."""
+Check masc_status first. The workspace log and stream remain shared.
+An unaddressed announcement or @@all enters the fleet context. With @name
+only the named Keepers get context. Only the first address can trigger a wake
+and has a delivery receipt. Use single-word aliases such as @리뷰어.
+An unknown name stays in the shared log. An unsupported @@selector or
+no usable name after @ prevents publication. Quote literal addresses in backticks."""
 
 [[params]]
 name = "agent_name"
@@ -23,7 +20,7 @@ description = "Your agent name"
 name = "content"
 type = "string"
 required = true
-description = "Broadcast body text (use @mention for specific agents) Write readable prose with natural word spacing (including Korean) and paragraph breaks. Shorten sentences instead of removing spaces. Preserve quoted text, code, paths, and identifiers exactly."
+description = "Workspace-visible text. Use @alice @bob to limit Keeper context, or no address for the fleet. Quote literal @text in backticks. Write readable prose with natural word spacing (including Korean) and paragraph breaks. Shorten sentences instead of removing spaces. Preserve quoted text, code, paths, and identifiers exactly."
 
 [[params]]
 name = "task_cache_subject_agent"
@@ -40,13 +37,13 @@ Optional typed cache signal: task ID observed as active in the subject agent \
 cache. Must be supplied together with task_cache_subject_agent."""
 
 [agent_core_projection]
-description = "Broadcast a message to all active agents. Use when sharing status updates, workspace signals, or requesting help from any available agent."
+description = "Publish a workspace-visible announcement. Use @name or a single-word alias like @리뷰어 to limit Keeper context. Only @@all is a valid fleet selector."
 
 [[agent_core_projection.params]]
 name = "content"
 type = "string"
 required = true
-description = "Broadcast body text Write readable prose with natural word spacing (including Korean) and paragraph breaks. Shorten sentences instead of removing spaces. Preserve quoted text, code, paths, and identifiers exactly."
+description = "Workspace-visible text. Use @alice @bob to limit Keeper context, or no address for the fleet. Quote literal @text in backticks. Write readable prose with natural word spacing (including Korean) and paragraph breaks. Shorten sentences instead of removing spaces. Preserve quoted text, code, paths, and identifiers exactly."
 
 [[agent_core_projection.params]]
 name = "task_cache_subject_agent"

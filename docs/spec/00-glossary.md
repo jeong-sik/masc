@@ -2585,12 +2585,16 @@ status: reference
 
 **Broadcast**
 : 이 저장소에서 서로 다른 넷을 가리킨다. 문장에 어느 것인지 함께 적는다.
-  (1) 워크스페이스 broadcast: `Workspace.broadcast
-  ~audience:Workspace_broadcast.Fleet_conversation`으로 모든 Keeper의 대화창에 닿는
-  발화. 입구는 Keeper 도구 `keeper_broadcast`, MCP 도구 `masc_broadcast`, 운영자
-  제어(`lib/operator/operator_control.ml`), dashboard HTTP
-  (`lib/server/server_routes_http_dashboard_handlers.ml`)다. (2) SSE broadcast: 서버가 연결된 client
-  전부의 stream에 event를 밀어 넣는 전송 동작(`09-server-transport.md`).
+  (1) 워크스페이스 broadcast는 `Workspace.broadcast`로 공유 기록에 쓰는 메시지다.
+  `keeper_broadcast`, `masc_broadcast`, 운영자 제어, 대시보드 HTTP에서 보낸 대화는
+  주소가 없거나 `@@all`이면 등록된 Keeper들에게 공지로 들어간다. `@alpha @beta`로
+  지정하면 첫 대상만 호출과 접수 결과를 갖고, 나머지 등록된 대상은 다음 관찰에서
+  미처리 멘션으로 읽는다. 잘못된 이름이 전원 공지로 바뀌지 않는다.
+  일반 멘션은 Keeper가 설정한 별칭으로도 전달된다. 문서 댓글이 수신 Keeper를
+  이미 지정한 경우에는 별칭을 다시 찾지 않고 재시도에도 해당 Keeper 이름을 쓴다.
+  멘션을 붙여도 워크스페이스 기록과 스트림의 공개 범위는 그대로다.
+  (2) SSE broadcast는 서버가 연결된 client의 stream에 event를 보내는 전송 동작이다
+  (`09-server-transport.md`).
   (3) Board `audience`의 `Broadcast`: 글을 특정 대상 없이 모두에게 라우팅하는 값
   (`lib/board_types/board_types.mli`). 이 값은 제목·본문의 `@@all` 주소에서 나온다
   (`Board_addressing.parse`, `lib/board_addressing/board_addressing.ml`). `@@` 선택자를

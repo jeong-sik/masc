@@ -250,25 +250,31 @@ Ready가 되면 기본으로 켭니다. 일반 PR은 GitHub의 Auto-merge 예약
 리뷰어는 승인 전에 소스와 남은 지적을 확인합니다. Release/Tag는 전체 검증 후 수동으로 병합합니다.
 
 작업 선택은 [PR 순찰 스킬](../../.agents/skills/masc-pr-patrol/SKILL.md)을 따릅니다.
-MASC 리뷰 요청은 현재 코드 리뷰 전문 Keeper의 이름과 역할을 확인한 뒤 각 대상에게
-MASC 내부 Board·Broadcast 또는 호출자가 사용할 수 있는 직접 메시지로 전달합니다.
-Keeper 호출자는 `masc_keeper_delegate`의 `target="<Keeper>"`와
-`prompt`를 사용합니다. 운영자·외부 클라이언트는 자신의 도구 표면에 노출된 경우에만
-`masc_keeper_msg`의 `name`과 `message`를 사용합니다. 현재 호출자의 도구 권한을 확인하세요.
-요청에는 PR 링크, 현재 head/base와 Native Stack 범위, 맡길 관점, 검증 근거와 미검증 범위를
-적습니다. 공통 Board 게시물에 범위를 모아도 되지만 대상에게 전달됐는지 미확인이면 사용
-가능한 직접 메시지로 각 Keeper에게 게시물을 참조해 요청합니다. Board 본문을 재조회하거나
-`masc_keeper_delegate_status`에 원래 target과 operation ID를 넣어 읽고 대상과 영수증을
-기록합니다. 접수나 `queued`는 제출 사실이며 리뷰 완료나 공식 승인이 아닙니다.
+리뷰를 맡길 Keeper의 이름과 역할을 확인합니다. 권한이 있으면 지정한 대상에게 직접
+요청합니다. Keeper는 `masc_keeper_delegate`의 `target`과 `prompt`, 운영자와 외부
+클라이언트는 `masc_keeper_msg`의 `name`과 `message`를 사용합니다. 원래 대상과
+operation ID로 `masc_keeper_delegate_status`를 확인하세요. 권한이 거절된 요청을
+워크스페이스에 옮겨 게시하지 않습니다.
 
-Broadcast는 구조화된 응답의 `request_id`, `seq`, `mention`, `mention_delivery`,
-`fanout_state`를 읽고 기록합니다. 한 Broadcast가 라우팅하는 mention은 한 대상이므로
-다른 `@` 표기까지 각 Keeper에게 전달됐다고 세지 않습니다. 정확한 대상과 mention이
-일치하고 `mention_delivery.kind`가 `accepted` 또는 `already_accepted`일 때만 접수로
-기록합니다. passive·pending·deferred·rejected는 구분하며 `ok=true`나
-`fanout_state=finished`만으로 개별 접수를 확정하지 않습니다. 공통 안내로 Broadcast를
-쓴다면 각 Keeper의 요청은 직접 메시지 operation과 재조회로 확인합니다. 결과가 불확실한
-요청을 다시 보내기 전에는 기존 효과부터 확인하세요.
+PR 링크, 현재 head/base와 Native Stack 범위, 각자 맡을 관점, 검증 근거와 미검증
+범위를 적습니다. 리뷰어끼리만 함께 논의할 때는 `masc_board_post`에
+`visibility="direct"`와 각 대상이 받는 `@이름`을 명시합니다. 응답의 `audience`와
+`unresolved`를 확인하고 글을 다시 읽습니다. 대상과 접수 결과를 기록하고 재시도
+전에 기존 효과를 확인하세요. 글 등록과 `queued`는 제출만 뜻합니다. 실제 리뷰 결과는
+GitHub에서 확인합니다.
+
+Broadcast는 워크스페이스에 공개할 공지에 씁니다. 멘션은 Keeper 컨텍스트만 좁힙니다.
+워크스페이스 기록과 스트림은 그대로 공유됩니다. `@alpha @beta`로 쓰면 첫 대상만
+깨움과 `mention_delivery` 접수 결과를 갖습니다. 나머지 등록된 대상은 다음 관찰에서
+미처리 멘션으로 읽습니다. 주소가 없거나 `@@all`을 쓰면 전원 공지로 들어갑니다.
+주소는 공백으로 구분합니다. 영문자, 숫자, `_`, `-`로 된 이름이나 `@리뷰어`처럼
+공백 없는 한글 별칭을 쓰세요. 등록되지 않은 이름은 워크스페이스에 기록되며
+전원에게 전달되지 않습니다. `@@리뷰어`처럼 지원하지 않는 선택자를 쓰거나
+`@alpha/path`처럼 사용할 수 없는 주소만 쓰면 글 전체가 게시되지 않습니다.
+문자 그대로인 `@이름`은 백틱으로 감싸세요. `request_id`, `seq`, `mention`,
+`mention_delivery`, `fanout_state`를 기록하세요. 정확한 대상의 `accepted` 또는
+`already_accepted`만 접수로 셉니다. passive·pending·deferred·rejected는 구분하고
+`fanout_state=finished`만으로 개별 접수를 확정하지 않습니다.
 
 GitHub 사용자·팀 리뷰 요청도 계정 배정 기록으로 쓰지만 Keeper 내부 전달이나 실행·리뷰·승인
 완료를 대신하지 않습니다. 직접 메시지로 받은 PR도 아직 열려 있는지 먼저 확인합니다. head가 바뀐 CR은 실제 작성 Keeper가 확인되면

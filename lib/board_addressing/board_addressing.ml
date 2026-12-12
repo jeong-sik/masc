@@ -9,22 +9,40 @@ let target_prefix = "@"
 let broadcast_selector_prefix = "@@"
 let broadcast_all_selector = "all"
 
-let trim_token_edges value =
+let is_non_ascii = function
+  | '\x80' .. '\xff' -> true
+  | _ -> false
+;;
+
+let trim_edges ~workspace value =
   let is_word = function
     | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '@' | '_' | '-' -> true
+    (* Trimming a path separator could turn [/@@all] into an announcement. *)
+    | '/' | '\\' -> workspace
     | _ -> false
   in
   let length = String.length value in
   let first = ref 0 in
   let last = ref (length - 1) in
-  while !first < length && not (is_word value.[!first]) do
+  (* A non-ASCII local part still makes this an email, not an address. *)
+  while !first < length && not (is_word value.[!first])
+        && not (workspace && is_non_ascii value.[!first]) do
     incr first
   done;
-  while !last >= !first && not (is_word value.[!last]) do
+  (* Keep the whole alias when it starts in another script. An ASCII handle
+     can still take a Korean particle. Never shorten a selector to [@@all]. *)
+  let keep_suffix =
+    workspace && !first + 1 < length && value.[!first] = '@'
+    && (value.[!first + 1] = '@' || is_non_ascii value.[!first + 1])
+  in
+  let keep_last c = is_word c || (keep_suffix && is_non_ascii c) in
+  while !last >= !first && not (keep_last value.[!last]) do
     decr last
   done;
   if !last < !first then "" else String.sub value !first (!last - !first + 1)
 ;;
+
+let trim_token_edges = trim_edges ~workspace:false
 
 (* Markdown code spans and fences are not address text. A comment that
    mentions `@internals/libs/datadogRum`, `@/lib/constants` or `@@` is
@@ -86,16 +104,23 @@ let blank_code_regions text =
   Bytes.to_string buffer
 ;;
 
-let tokens_of_text text =
+let tokenize ~workspace text =
   let text = blank_code_regions text in
   text
   |> String.map (function
     | '\t' | '\n' | '\r' -> ' '
     | character -> character)
   |> String.split_on_char ' '
-  |> List.map trim_token_edges
-  |> List.filter (fun token -> not (String.equal token ""))
+  |> List.filter_map (fun word ->
+    (* Only a literal [@@] can be a bare hunk marker. *)
+    if workspace && String.equal word broadcast_selector_prefix then None
+    else
+      match trim_edges ~workspace word with
+      | "" -> None
+      | token -> Some token)
 ;;
+
+let tokens_of_text = tokenize ~workspace:false
 
 type raw_address =
   | No_explicit_address
@@ -137,8 +162,7 @@ let target_of_token token =
   else None
 ;;
 
-let parse text =
-  let tokens = tokens_of_text text in
+let parse_tokens tokens =
   let selectors =
     tokens |> List.filter_map selector_of_token |> List.sort_uniq String.compare
   in
@@ -151,6 +175,8 @@ let parse text =
     | [] -> No_explicit_address
     | targets -> Raw_targets targets)
 ;;
+
+let parse text = parse_tokens (tokens_of_text text)
 
 (* The sinks of a routed name build file names from it unchanged: a Keeper's
    metadata path is the name plus a suffix. Only the characters the removed
@@ -168,6 +194,35 @@ let is_routable_selector name =
 let is_routable_target name =
   (not (String.equal name ""))
   && String.for_all (fun character -> is_name_character character || character = '-') name
+;;
+
+let is_workspace_target name =
+  is_routable_target name
+  || (String.length name > 0
+      && is_non_ascii name.[0]
+      && String.is_valid_utf_8 name
+      && String.for_all (fun c -> is_non_ascii c || is_name_character c || c = '-') name)
+;;
+
+type workspace_address =
+  | Unaddressed
+  | Explicit_all
+  | Addressed of { primary : string; context_mentions : string list }
+  | Invalid_address
+  | Unsupported_selector
+
+let workspace_address text =
+  let tokens = tokenize ~workspace:true text in
+  match parse_tokens tokens with
+  | Broadcast_all -> Explicit_all
+  | Unsupported_broadcast _ -> Unsupported_selector
+  | No_explicit_address ->
+    (* An empty address must not widen delivery to the entire fleet. *)
+    if List.mem target_prefix tokens then Invalid_address else Unaddressed
+  | Raw_targets candidates ->
+    (match List.filter is_workspace_target candidates with
+     | [] -> Invalid_address
+     | primary :: context_mentions -> Addressed { primary; context_mentions })
 ;;
 
 (* A consumer that notifies one recipient routes on one name, the first one

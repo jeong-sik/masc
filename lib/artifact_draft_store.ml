@@ -257,7 +257,7 @@ let lookup_mention_statuses ~config ~artifact_id ~(threads : thread_view list) =
     in
     let status =
       match
-        Workspace_broadcast.find_broadcast
+        Workspace_broadcast.find_broadcast ~recipient:m.keeper
           ~request_id:m.request_id config ~from_agent ~content
       with
       | Ok (Some d) -> Delivered d.mention_delivery

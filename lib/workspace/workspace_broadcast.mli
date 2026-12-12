@@ -12,6 +12,10 @@ val broadcast_error_to_string : broadcast_error -> string
 type mention_delivery_deferred =
   | Handler_unavailable
   | Target_state_unavailable
+  | Ambiguous_alias
+      (** Multiple Keepers claim the text address. A producer-selected
+          Keeper with that spelling does not depend on alias resolution.
+          The public delivery reason remains [target_state_unavailable]. *)
   | Intake_store_unavailable
   | Workspace_status_unavailable
   | Handler_failed
@@ -31,11 +35,9 @@ type mention_delivery =
   | Deferred of mention_delivery_deferred
   | Rejected of mention_delivery_rejected
 
-(** Whether a committed message is conversation the fleet should see in its
-    Keeper windows, or a record of something the system did. Declared by the
-    producer; never derived from the message text. A call site that declares
-    nothing is a [System_record], so a new producer cannot silently fan a
-    machine announcement out to every Keeper's transcript. *)
+(** The producer declares conversation or a system record. Only unaddressed
+    conversation and explicit [@@all] announcements enter every Keeper window.
+    The workspace log and its subscribers still see addressed broadcasts. *)
 type audience =
   | Fleet_conversation
   | System_record
@@ -71,6 +73,9 @@ type broadcast_delivery =
   ; sender_origin : Masc_domain.broadcast_sender_origin option
   ; content : string
   ; mention : string option
+  ; routing : Masc_domain.broadcast_routing
+      (** The stored recipient policy. [mention_delivery] always describes the
+          single [mention], never the additional context recipients. *)
   ; msg_type : string
   ; mention_delivery : mention_delivery
   ; fanout_state : fanout_state
@@ -164,14 +169,19 @@ val broadcast : ?trace_context:string ->
            from_agent:string -> content:string ->
            (broadcast_delivery, broadcast_error) result
 
-val find_broadcast : request_id:string -> Workspace_utils_backend_setup.config ->
+val find_broadcast : ?recipient:Keeper_id.Keeper_name.t ->
+  request_id:string -> Workspace_utils_backend_setup.config ->
   from_agent:string -> content:string -> (broadcast_delivery option, broadcast_error) result
-(** Read the exact authoritative committed row without publishing. Missing is
-    [Ok None]; unavailable, corrupt and contradictory rows remain errors. *)
+(** Read the authoritative committed row without publishing. Pass [recipient]
+    for an exact Keeper delivery. A different name or addressing mode is a
+    conflict, even with identical text. An acceptance with no recorded mode
+    requires evidence of direct intake at the named Keeper. A missing row
+    returns [Ok None]. Reading a receipt never rewrites it or triggers delivery. *)
 
 val validate_deferred_fleet_content : string -> (unit,broadcast_error) result
-(** Check before durable admission. The Lane caller supplies a host-authored
-    stored-artifact marker; selected report text is kept inside its artifact. *)
+(** Only unaddressed text can enter the deferred host's recipient journal.
+    Reject malformed addresses before admitting a message that cannot commit.
+    The Lane caller supplies a host-authored stored-artifact marker. *)
 type fleet_delivery_mode = Immediate_fleet | Deferred_fleet
 val broadcast_once :
   ?fleet_delivery:fleet_delivery_mode -> request_id:string ->
@@ -196,10 +206,11 @@ val broadcast_once_to_keeper :
   from_agent:string ->
   content:string ->
   (broadcast_delivery, broadcast_error) result
-(** Producer-targeted fleet conversation broadcast to one explicit Keeper
-    recipient, bypassing {!Board_addressing.routing_target} text parsing while
-    preserving exact [request_id] idempotency, mention outbox durability, and
-    predecessor ordering without changing the persisted message schema. *)
+(** Producer-targeted fleet conversation broadcast to one explicit Keeper.
+    Neither mention aliases nor addresses inside the body can change the
+    recipient. A retry of an unrecorded route keeps a terminal receipt or
+    binds the pending row to this same Keeper before dispatch.
+    Preserves exact [request_id] idempotency, outbox durability and ordering. *)
 
 val broadcast_to_keepers :
   Workspace_utils_backend_setup.config ->

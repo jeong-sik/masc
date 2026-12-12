@@ -1,9 +1,9 @@
 name = "masc_keeper_msg"
 description = """
-Send a direct message to a keeper. Submits the message as an async chat \
-operation and returns operation_id immediately; poll \
-masc_keeper_delegate_status with this keeper name as target and this \
-operation_id to observe the turn settle."""
+Send a request or review directly to one Keeper and get its operation_id.
+
+Read masc_keeper_delegate_status with this Keeper as target and the returned
+operation_id to check completion. If access is denied, keep the request private."""
 
 [[params]]
 name = "name"

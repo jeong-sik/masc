@@ -39,8 +39,7 @@ type raw_address =
   | Raw_targets of string list
       (** Direct-address candidate names (leading ['@'] stripped), in
           token order, case preserved, not yet validated or deduplicated.
-          A bare ["@"] yields the empty candidate; whether that is
-          malformed or simply not an id is the caller id type's call. *)
+          A bare ["@"] is skipped. *)
   | Broadcast_all  (** Every [@@] selector was [all] (case-insensitive). *)
   | Unsupported_broadcast of string list
       (** At least one [@@] selector was not [all].  Selectors are
@@ -55,6 +54,27 @@ val parse : string -> raw_address
     whole signal — the otherwise-valid direct targets are deliberately
     NOT surfaced, because partially routing an ambiguous address would
     silently reinterpret the author's intent. *)
+
+type workspace_address =
+  | Unaddressed
+  | Explicit_all
+  | Addressed of { primary : string; context_mentions : string list }
+  | Invalid_address
+  | Unsupported_selector
+
+val workspace_address : string -> workspace_address
+(** The first routable name owns the delivery receipt. Later names, in token
+    order, narrow the set of additional context recipients. [@@all] wins over
+    direct names and stays distinct from an unaddressed message so a host
+    that owns its audience can reject all explicit addresses before admission.
+    A bare diff marker [@@] is prose. Keep single-token aliases such as
+    [@리뷰어] intact, while [@alpha에게] still addresses [alpha].
+    An explicit address with no usable name or an unsupported selector
+    is rejected before publication. *)
+
+val is_workspace_target : string -> bool
+(** A routable ASCII target or a single UTF-8 alias starting with a non-ASCII
+    character. An alias is a lookup key, never a Keeper filename. *)
 
 val routing_target : string -> string option
 (** The one name a single-recipient consumer routes on, found in the same

@@ -203,6 +203,7 @@
   masc_backend
   masc_process
   masc_board
+  masc.board_addressing
   masc.board_handlers
   masc.board_tool_adapter
   masc.task_handlers

@@ -7,6 +7,7 @@
 
     Defaults are no-ops or error stubs. *)
 
+module Registry_keeper_name = Keeper_id.Keeper_name
 open Masc_domain
 
 (* ============================================ *)
@@ -180,6 +181,12 @@ let on_task_mutation_fn
 let on_goal_projection_mutation_fn
   : (base_path:string -> unit) Atomic.t
   = Atomic.make (fun ~base_path:_ -> ())
+
+let confirm_workspace_mention_fn
+  : (base_path:string -> recipient:Registry_keeper_name.t -> request_id:string ->
+     (unit, string) result) Atomic.t
+  = Atomic.make (fun ~base_path:_ ~recipient:_ ~request_id:_ ->
+      Error "Keeper intake verification is unavailable")
 
 let on_workspace_message_mutation_fn
   : (Workspace_utils_backend_setup.config ->

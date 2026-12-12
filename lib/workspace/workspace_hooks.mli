@@ -141,6 +141,13 @@ val on_task_mutation_fn : (unit -> unit) Atomic.t
     Goal store. *)
 val on_goal_projection_mutation_fn : (base_path:string -> unit) Atomic.t
 
+(** Confirm a direct Keeper intake from the transcript when the workspace
+    receipt alone cannot establish its owner. A context copy is insufficient.
+    Unavailable evidence returns [Error] without attempting delivery. *)
+val confirm_workspace_mention_fn :
+  (base_path:string -> recipient:Keeper_id.Keeper_name.t -> request_id:string ->
+   (unit, string) result) Atomic.t
+
 (** A workspace message's authoritative row was committed or its delivery
     state changed. Runtime wiring invalidates projections and emits the
     corresponding refresh signal. *)

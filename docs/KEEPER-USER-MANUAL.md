@@ -483,6 +483,14 @@ Each entry is case-folded and kept whole. A comma inside the string does not
 split it, and nothing rejects the result, so a mistyped list silently routes
 no mentions at all. This one is worth re-reading in your own config.
 
+With the first setting, `@리뷰어 확인 부탁해요` adds workspace broadcast context
+only to that Keeper. Leave a space after a Korean alias. Use a single-word
+name if an alias contains spaces. An unknown first name leaves a workspace
+record and returns a rejected delivery. Messages addressed only to `@@리뷰어` or
+`@alpha/path` used to reach everyone. They are now rejected before publication.
+Use `@@all` for a fleet announcement. All published broadcasts remain visible
+in the workspace log and stream.
+
 ### `board_interests` is targetless discovery, not an address
 
 ```toml

@@ -1,9 +1,10 @@
 name = "keeper_broadcast"
 description = """
-Send a message visible to all agents in the MASC workspace.
+Publish a workspace-visible announcement. Delegate a named request with masc_keeper_delegate.
 
-Use for status \
-updates, announcements, or warnings."""
+Only the first @name can trigger a wake and has a delivery receipt.
+Use single-word aliases such as @리뷰어. An unaddressed announcement or @@all
+enters the fleet context. Other @@selectors prevent publication."""
 
 
 # Held back from the request until the model asks for it by name.
@@ -16,7 +17,7 @@ defer_loading = true
 name = "content"
 type = "string"
 required = true
-description = "Broadcast body text Write readable prose with natural word spacing (including Korean) and paragraph breaks. Shorten sentences instead of removing spaces. Preserve quoted text, code, paths, and identifiers exactly."
+description = "Workspace-visible text. Use @alice @bob to limit Keeper context, or no address for the fleet. Quote literal @text in backticks. Write readable prose with natural word spacing (including Korean) and paragraph breaks. Shorten sentences instead of removing spaces. Preserve quoted text, code, paths, and identifiers exactly."
 min_length = 1
 
 [[params]]

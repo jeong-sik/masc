@@ -210,3 +210,21 @@ val read
   -> until:until
   -> Librarian_log.line
   -> (reading, read_error) result
+
+(** Evidence for a restart is collected from the current disk and
+    cursor, independently of the result of the last question. *)
+type interruption
+
+type refusal =
+  | No_restart
+  | Unavailable
+
+val interruption : turns_path:string -> Librarian_log.line -> (interruption, refusal) result
+
+(** Recheck the operator's target against a valid start. A changed
+    file length or a repaired position invalidates a position fault.
+    Check the full start row and length again after the second scan. *)
+val restart
+  :  interruption
+  -> observed:Keeper_turn_log.Log_id.t
+  -> (Librarian_log.hole * Keeper_turn_log_store.start, refusal) result

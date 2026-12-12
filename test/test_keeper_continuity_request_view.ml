@@ -46,8 +46,8 @@ let measure m = String.length (Yojson.Safe.to_string (Agent_core.Checkpoint.mess
 let encode messages = Yojson.Safe.to_string (`List (List.map Agent_core.Checkpoint.message_to_json messages))
 
 (* A request over [messages] whose writer read all of [source]. *)
-let view ?front ?held_window messages =
-  request_view ?held_window ~continuity:(read_end source_end) ~provider_config
+let view ?front ?held_window ?(continuity = read_end source_end) messages =
+  request_view ?held_window ~continuity ~provider_config
     ~measure_message_bytes:measure ~accepted:None ~front
     ~history_digest_at:(Window.atom_opening_digest messages)
     ~current_turn_results:Driver.Current_turn_verbatim
@@ -415,7 +415,33 @@ let test_a_window_that_stays_keeps_its_working_state () =
     (carried ~held_window:(held ~at:opened_at None) () = []);
   check bool "a window that opened elsewhere carries the read end's" true
     (carried ~held_window:(held ~at:(opened_at + 1) (Some opened_with)) () = current);
-  check bool "with nothing held, the read end's" true (carried () = current)
+  check bool "with nothing held, the read end's" true (carried () = current);
+  let seed : Front.seed =
+    { first_atom = opened_at; source = Front.Ledger
+    ; front = Model_input_front.At_atom (Option.get (Window.atom_opening_digest messages opened_at)) }
+  in
+  let held_window = held ~at:opened_at (Some opened_with) in
+  let fallback : Driver.continuity list =
+    [ fst (Driver.continuity_of_read (Error (`Stopped Masc.Librarian_store.Memory_unreadable)))
+    ; fst (Driver.continuity_of_read (Ok { Point.place = Point.Front_unresolved
+          (Point.Turn_log_unread { detail = "file moved" }); working_state = Some working_state }))
+    ]
+  in
+  List.iter (fun continuity ->
+    List.iter (fun front ->
+      let request = view ?front ~continuity ~held_window messages in
+      (match front, request.composed.origin with
+       | Some expected, Front.Carried source when expected.source = source -> ()
+       | None, Front.Turn_start { end_atom } when end_atom = opened_at -> ()
+       | _ -> fail "the fallback must actually reuse the same opening");
+      check bool "the ledger receives no working state" true
+        (Option.is_none request.composed.working_state);
+      check bool "a fallback at the same atom drops the former summary" false
+        (List.exists Window.is_working_state (wire request)))
+      [ Some seed; Some { seed with source = Front.Turn_start_after_refusal }
+      ; Some { seed with source = Front.This_turn_start_after_refusal }
+      ; Some { seed with source = Front.Turn_start_at_max_context }
+      ; None ]) fallback
 ;;
 
 (* RFC librarian-lifecycle §4.10: a read end is still the Librarian point
@@ -452,7 +478,11 @@ let test_a_start_past_the_read_end_keeps_the_working_state () =
      read end reports the same one. The requests differ all the same: that
      one opens the same range with no working state ahead of it. *)
   let seeded =
-    request_view ~continuity:Driver.No_read_end ~provider_config
+    let held_window : Driver.held_window =
+      { window_opened_at = accepted.first_atom; markers_before = 0
+      ; working_state = Some { Masc.Keeper_model_input_ledger.text = working_state; read_end = source_end } }
+    in
+    request_view ~continuity:Driver.No_read_end ~held_window ~provider_config
       ~measure_message_bytes:measure ~accepted:None ~front:(Some accepted)
       ~history_digest_at:digest_at ~current_turn_results:Driver.Current_turn_verbatim
       ~base_path:(Filename.get_temp_dir_name ())

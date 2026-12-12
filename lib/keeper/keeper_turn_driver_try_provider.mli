@@ -328,7 +328,9 @@ val carried_working_state :
   range_start ->
   Keeper_model_input_ledger.working_state option
 (** The working state a range opened at [start] carries ahead of its atoms.
-    A window that stays, opened where [held_window] says, carries the one it
+    A start with no Librarian point never carries a summary, even when
+    it reuses a previous opening atom. With a valid point, a window
+    that stays, opened where [held_window] says, carries the one it
     carried when it opened, or none when it opened with none: that text
     changes only when the window moves. A compaction anchor is not held with
     it. Every run reads the newest one again, so an epoch another producer
@@ -1073,8 +1075,9 @@ module For_testing : sig
       demotion plan, on the range the checkpoint history chose.
       [past_max_context] goes to {!choose_range_start}; omitted, no window
       moves for size. The turn driver passes it at a turn's first request.
-      [held_window] keeps the working state of a window that stays as it
-      was last sent, and keeps as markers what its last request sent as
+      With a Librarian point, [held_window] keeps the working state of a
+      window that stays as it was last sent. Independently, it keeps as
+      markers what its last request sent as
       markers; omitted, the working state is the snapshot's and the markers
       follow the turn boundary alone. The arguments follow the turn
       boundary either way. *)

@@ -930,4 +930,39 @@ Theorem boot_and_stop {Stop P S} (stop : Stop) p s :
   [Seed (Unavailable Booting); Seed (Unavailable (Stopped stop)); Memory p s;
    Seed (Unavailable Unregistered)].
 Proof. reflexivity. Qed.
+(** A seed or a turn boundary can happen to open at precisely the
+    old window's position. The cached summary requires a usable
+    Librarian point even when those two coordinates coincide. *)
+Definition working_state {Point Text} (render : Point -> option Text)
+    (point : option Point) (staying : option (option Text)) :=
+  match point with
+  | None => None
+  | Some place =>
+    match staying with
+    | Some held => held
+    | None => render place
+    end
+  end.
+
+Theorem no_old_message_after_fallback {F P S Text}
+    (input : observed F P S) reason (render : nat * option S -> option Text) held :
+  delivered input = Seed reason ->
+  working_state render (send (fun _ => None) (fun n s => Some (n,s)) input) held = None.
+Proof.
+  intro E. rewrite (no_summary_on_failure _ _ input E). reflexivity.
+Qed.
+
+Theorem active_window {Point Text} (render : Point -> option Text) p held :
+  working_state render (Some p) (Some held) = held /\
+  working_state render (Some p) None = render p /\
+  working_state render None (Some held) = None.
+Proof. repeat split. Qed.
+
+Theorem same_opening_after_stop :
+  let render := fun n : nat => Some n in
+  working_state render (Some 2) (Some (Some 1)) = Some 1 /\
+  working_state render None (Some (Some 1)) = None /\
+  working_state render (Some 2) (Some None) = None /\
+  working_state render (Some 2) None = Some 2.
+Proof. repeat split. Qed.
 End Turn.

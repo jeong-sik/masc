@@ -64,3 +64,6 @@ Print Assumptions Turn.no_summary_on_failure.
 Print Assumptions Turn.all_requests_run.
 Print Assumptions Turn.no_writer_event_required.
 Print Assumptions Turn.boot_and_stop.
+Print Assumptions Turn.no_old_message_after_fallback.
+Print Assumptions Turn.active_window.
+Print Assumptions Turn.same_opening_after_stop.

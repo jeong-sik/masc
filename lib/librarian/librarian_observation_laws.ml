@@ -427,4 +427,15 @@ module Turn =
      | No_unit -> fallback Nothing_read
      | Unresolved reason -> fallback (Invalid reason)
      | Covered point -> carry point state)
+
+  (** val working_state :
+      ('a1 -> 'a2 option) -> 'a1 option -> 'a2 option option -> 'a2 option **)
+
+  let working_state render point staying =
+    match point with
+    | Some place ->
+      (match staying with
+       | Some held -> held
+       | None -> render place)
+    | None -> None
  end

@@ -122,4 +122,7 @@ module Turn :
   val send :
     (('a1, 'a2) note -> 'a4) -> (int -> 'a3 option -> 'a4) -> ('a1, 'a2, 'a3)
     observed -> 'a4
+
+  val working_state :
+    ('a1 -> 'a2 option) -> 'a1 option -> 'a2 option option -> 'a2 option
  end

@@ -165,7 +165,7 @@ let whole ~from ~through slices = stretch ~slices (ranges ~from ~through)
 
 (* One store's range cut at [at], kept inside it. *)
 let cut ({ from; until } : Librarian_unit.range) at : Librarian_unit.range * Librarian_unit.range =
-  let at = Int.max from (Int.min until at) in
+  let at = Laws.cut from until at in
   { from; until = at }, { from = at; until }
 ;;
 
@@ -181,21 +181,18 @@ type split =
 let turn_segments ~from ~(through : Log.mark) ~split ~unattributed ~own =
   let all = ranges ~from ~through in
   let end_of (range : Librarian_unit.range) = range.until in
-  let (history_at, internal_at, chat_at, external_at), unattributed, own =
+  let trusted = match split with Not_split -> false | At_baseline _ -> true in
+  let unattributed, own = Laws.attribute trusted unattributed own in
+  let history_at, internal_at, chat_at, external_at =
     match split with
-    | Not_split ->
-      ( (end_of all.history, end_of all.internal, end_of all.chat, end_of all.external_rows)
-      , unattributed @ own
-      , [] )
+    | Not_split -> end_of all.history, end_of all.internal, end_of all.chat, end_of all.external_rows
     | At_baseline (baseline : Log.mark) ->
       let same_session = String.equal baseline.session through.session in
       let official range value = if same_session then value else end_of range in
-      ( ( official all.history baseline.history_bytes
-        , official all.internal baseline.internal_bytes
-        , baseline.chat_bytes
-        , baseline.external_rows )
-      , unattributed
-      , own )
+      ( official all.history baseline.history_bytes
+      , official all.internal baseline.internal_bytes
+      , baseline.chat_bytes
+      , baseline.external_rows )
   in
   let history_before, history_after = cut all.history history_at in
   let internal_before, internal_after = cut all.internal internal_at in
@@ -218,16 +215,7 @@ let turn_segments ~from ~(through : Log.mark) ~split ~unattributed ~own =
 (* {1 Where reading stands among the lines} *)
 
 (* What reading has of an open turn's lines before its [Closed] (§5.4). *)
-type turn_start =
-  | Read of
-      { opened : Librarian_read_unit.opened
-      ; baseline : Log.mark
-      }
-  | Read_then_passed of { opened : Librarian_read_unit.opened }
-  (* Reading went past a line after the [Opened] without reading it. That
-     line may have been a [Reset], so the baseline splits nothing. *)
-  | Passed
-  (* Reading went past the [Opened] itself without reading it. *)
+type turn_start = (Librarian_read_unit.opened, Log.mark) Laws.opening
 
 type open_turn =
   { offset : int (** Byte offset of the [Opened] line. *)
@@ -261,7 +249,7 @@ let known_after known ~at : Log.line -> known = function
   | Log_started _ | Closed _ -> Between_turns
   | Opened { runtime; task; stimuli; baseline; _ } ->
     In_turn
-      { turn = { offset = at; opening = Read { opened = { runtime; task; stimuli }; baseline } }
+      { turn = { offset = at; opening = Seen ({ runtime; task; stimuli }, baseline) }
       ; reset_since = false
       }
   | Reset _ ->
@@ -273,13 +261,9 @@ let known_after known ~at : Log.line -> known = function
 (* Where a line that reading went past without reading it leaves reading.
    What the line said is not known. *)
 let known_after_passed : known -> known = function
-  | In_turn { turn = { offset; opening = Read { opened; baseline = (_ : Log.mark) } }; reset_since } ->
-    In_turn { turn = { offset; opening = Read_then_passed { opened } }; reset_since }
-  | ( In_turn
-        { turn = { opening = Read_then_passed _ | Passed; offset = (_ : int) }
-        ; reset_since = (_ : bool)
-        }
-    | Not_started | Between_turns ) as known -> known
+  | In_turn { turn; reset_since } ->
+    In_turn { turn = { turn with opening = Laws.passed turn.opening }; reset_since }
+  | (Not_started | Between_turns) as known -> known
 ;;
 
 (* What a turn's [Closed] takes from the lines before it: what its [Opened]
@@ -287,11 +271,10 @@ let known_after_passed : known -> known = function
 let opened_and_split ({ opening; offset = (_ : int) } : open_turn) ~reset_since
   : Librarian_read_unit.opened_line * split
   =
-  match opening with
-  | Read { opened; baseline } ->
-    Opened_read opened, (if reset_since then Not_split else At_baseline baseline)
-  | Read_then_passed { opened } -> Opened_read opened, Not_split
-  | Passed -> Opened_passed, Not_split
+  match Laws.split opening reset_since with
+  | Some opened, Some baseline -> Opened_read opened, At_baseline baseline
+  | Some opened, None -> Opened_read opened, Not_split
+  | None, _ -> Opened_passed, Not_split
 ;;
 
 type walk =
@@ -333,29 +316,30 @@ type replaying =
    are read again, each as an announced [Reset], which is in order anywhere.
    One of them that does not read now is a file that changed between the
    two reads. *)
-let replay ~turns_path ~start ~turn ~closed =
+let replay ~turns_path ~start ~turn ~closed ~expected_row =
   let ended state bytes =
     match state with
     | Before_opened -> No_opened
     | Replaying known -> Replayed { known; bytes }
   in
   let not_read state ~at bytes : (_, (replayed, read_error) result) Scan.step =
-    if at >= start
+    if not (Laws.earlier at start)
     then Stop (read_failed Scan.Moved)
     else (
       match state with
       | Before_opened ->
         Continue
-          (Replaying (In_turn { turn = { offset = at; opening = Passed }; reset_since = false }), bytes)
+          (Replaying (In_turn { turn = { offset = at; opening = Absent }; reset_since = false }), bytes)
       | Replaying known -> Continue (Replaying (known_after_passed known), bytes))
   in
-  let read (state, bytes) ({ at; past; row = (_ : string); line } : Store.scanned)
+  let read (state, bytes) ({ at; past; row; line } : Store.scanned)
     : (_, (replayed, read_error) result) Scan.step
     =
-    if at >= closed
-    then Stop (Ok (ended state bytes))
-    else (
-      let bytes = bytes + past - at in
+    match Laws.replay_boundary at closed (Int.equal at closed && String.equal row expected_row) with
+    | Found_close -> Stop (Ok (ended state bytes))
+    | Moved -> Stop (read_failed Scan.Moved)
+    | More ->
+      let bytes = bytes + (past - at) in
       match line, state with
       | Error (_ : Store.undecodable), (Before_opened | Replaying _) -> not_read state ~at bytes
       | Ok (Opened _ as opened), Before_opened ->
@@ -364,7 +348,7 @@ let replay ~turns_path ~start ~turn ~closed =
       | Ok line, Replaying known ->
         (match Log.step (position known) ~offset:at line with
          | Ok (_ : Log.position) -> Continue (Replaying (known_after known ~at line), bytes)
-         | Error (_ : Log.order_error) -> not_read state ~at bytes))
+         | Error (_ : Log.order_error) -> not_read state ~at bytes)
   in
   match Store.fold_from turns_path ~from:turn ~init:(Before_opened, 0) ~f:read with
   | Ok (Stopped replayed) -> replayed
@@ -456,10 +440,10 @@ let on_line ~turns_path ~until ~start walk ~at ~past ~row (line : Log.line) =
     on_reset ~until walk ~at ~past ~written ~cause ~before ~after ~closed_before
   | Resumed, (Log_started _ | Opened _) -> on_known ~until walk Between_turns ~at ~past ~row line
   | Resumed, Closed { turn; _ } ->
-    if turn >= start
+    if not (Laws.earlier turn start)
     then on_known ~until walk Between_turns ~at ~past ~row line
     else (
-      match replay ~turns_path ~start ~turn ~closed:at with
+      match replay ~turns_path ~start ~turn ~closed:at ~expected_row:row with
       | Error error -> Scan.Stop (Error error)
       | Ok No_opened -> refused walk ~at ~past ~row (Out_of_order Closed_without_open)
       | Ok (Replayed { known; bytes }) ->
@@ -501,7 +485,7 @@ let read ~turns_path ~until (tail : Librarian_log.line) =
     (match
        Store.fold_from turns_path ~from:start ~init
          ~f:(fun walk ({ at; past; row; line } : Store.scanned) ->
-           let walk = { walk with bytes = walk.bytes + past - at } in
+           let walk = { walk with bytes = walk.bytes + (past - at) } in
            match line with
            | Error reason -> refused walk ~at ~past ~row (Undecodable reason)
            | Ok line -> on_line ~turns_path ~until ~start walk ~at ~past ~row line)

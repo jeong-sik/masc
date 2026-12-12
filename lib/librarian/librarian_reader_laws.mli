@@ -44,3 +44,25 @@ val usable : 'a1 coverage -> int -> bool -> bool
 val resume : 'a1 coverage -> int -> 'a1 option
 
 val advance : int -> int -> 'a1 -> 'a1 -> bool -> int * 'a1
+
+type ('o, 'm) opening =
+| Seen of 'o * 'm
+| Uncertain of 'o
+| Absent
+
+val passed : ('a1, 'a2) opening -> ('a1, 'a2) opening
+
+val split : ('a1, 'a2) opening -> bool -> 'a1 option * 'a2 option
+
+val earlier : int -> int -> bool
+
+type boundary =
+| More
+| Found_close
+| Moved
+
+val replay_boundary : int -> int -> bool -> boundary
+
+val cut : int -> int -> int -> int
+
+val attribute : bool -> 'a1 list -> 'a1 list -> 'a1 list * 'a1 list

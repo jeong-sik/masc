@@ -25,3 +25,12 @@ Print Assumptions reach_inside.
 Print Assumptions partial_at_end.
 Print Assumptions boundary_unique.
 Print Assumptions precise_boundary.
+Print Assumptions replay_metadata.
+Print Assumptions trustworthy_only.
+Print Assumptions no_pass_from_here.
+Print Assumptions same_close.
+Print Assumptions no_later_row.
+Print Assumptions each_byte_once.
+Print Assumptions cut_empty.
+Print Assumptions every_slice_in_order.
+Print Assumptions no_claim_on_replay.

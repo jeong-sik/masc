@@ -1905,10 +1905,55 @@ let test_skip_line_passes_the_line_reading_stops_on () =
     (Printf.sprintf "skip: the line at %d, %s" bad (hex (Digest.digest_of_bytes bad_row)))
     (cause_text line.cause);
   check int "reading goes on just past it" (bad + String.length bad_row + 1) line.turn_log_offset;
+  (match Unread.read ~turns_path:(turns_path place) ~until:To_end (Log.Committed line) with
+   | Ok { spans = [ { source = Turn { opened = Opened_passed; unattributed; own; _ }; _ } ]; _ } ->
+     check int "without the opening all chat is unattributed" 64 unattributed.chat.until;
+     check int "the turn cannot claim chat" own.chat.until own.chat.from
+   | _ -> fail "the passed opening was not replayed");
   let same, answer = skip_line place passed ~offset:bad in
   check string "a line reading stands past" "not the faulted line" (act_text answer);
   check string "leaves the ask out" "keep"
     (fiber_text (Machine.fiber_change ~before:passed ~after:same))
+;;
+
+(* A hole after the opening might have been a reset. Keep the metadata,
+   suppress the split for both ranges and slices, including on replay. *)
+let test_passed_gap_invalidates_the_baseline () =
+  let place = started_place () in
+  let turn =
+    append place ~at_end:(length place)
+      (Turn_log.Opened
+         { at = 101.0
+         ; turn_ref = Ids.Turn_ref.make ~trace_id:"trace-1" ~absolute_turn:7
+         ; runtime = "glm-main"; task = No_task; stimuli = []; baseline = mark 32
+         })
+  in
+  let bad = write_bad_line place in
+  let own : Turn_log.slice = { bundle = Digest.digest_of_bytes "own"; skip = 0; take = 1 } in
+  let prior = { own with bundle = Digest.digest_of_bytes "prior" } in
+  let closed =
+    append place ~at_end:(length place)
+      (Turn_log.Closed
+         { turn; at = 102.0; outcome = Completed; after = mark 64
+         ; unattributed = [ prior ]; own = [ own ] })
+  in
+  let asking = booted ~lane:(declared [ fast ]) place ~at:100.0 in
+  let passed, answer = skip_line place asking ~offset:bad in
+  check string "passed only the gap" "done" (act_text answer);
+  let tail = Store.tail (open_store passed) in
+  match Unread.read ~turns_path:(turns_path place) ~until:To_end tail with
+  | Ok { spans =
+           [ { line; source = Turn { opened = Opened_read opened; unattributed; own = claimed; _ }; _ } ]
+       ; stop = Log_end; _ } ->
+    check int "only the closed row" closed line;
+    check string "the opening is known" "glm-main" opened.runtime;
+    check int "all chat is unattributed" 64 unattributed.chat.until;
+    check int "the turn claims no chat" claimed.chat.until claimed.chat.from;
+    (match unattributed.record, claimed.record with
+     | Every_record { slices; _ }, Official_files _ ->
+       check bool "each original slice once in order" true (slices = [ prior; own ])
+     | _ -> fail "the baseline must not divide checkpoint content")
+  | _ -> fail "the closed unit must survive the hole"
 ;;
 
 (* The line is the last one, so the read of the tail that every append of
@@ -2308,6 +2353,8 @@ let () =
         ; test_case "a restart on an unread turn log" `Quick test_restart_on_an_unread_turn_log
         ; test_case "a skip of the line reading stops on" `Quick
             test_skip_line_passes_the_line_reading_stops_on
+        ; test_case "a passed gap invalidates the baseline but retains the opened metadata"
+            `Quick test_passed_gap_invalidates_the_baseline
         ; test_case "a skip of the line the turn log stops on" `Quick
             test_skip_line_does_not_pass_the_line_the_turn_log_stops_on
         ; test_case "a skip of any other line" `Quick test_skip_line_passes_no_other_line

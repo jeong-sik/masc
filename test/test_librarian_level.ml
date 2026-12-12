@@ -15,6 +15,11 @@ module Turn_store = Masc.Keeper_turn_log_store
 module Registry = Runtime_exact_output_registry
 module Digest = Agent_core.Checkpoint_objects
 
+let cli_binding =
+  Masc.Librarian_memory_lane.cli_binding
+    (Runtime_candidate_backpressure.create_candidate ~binding:Official_client_binding)
+;;
+
 let keeper_id = "keeper-a"
 
 let turn_log =
@@ -73,7 +78,7 @@ let declared ?(prompt = "memory prompt") () : Machine.declared =
       ; http = []
       ; cli =
           [ { id = "claude_code.fast"
-            ; target = Cli { runtime_id = "claude_code.fast"; api_name = "claude-sonnet-5" }
+            ; target = Cli { runtime_id = "claude_code.fast"; api_name = "claude-sonnet-5"; binding = cli_binding }
             ; window = 200_000
             }
           ]

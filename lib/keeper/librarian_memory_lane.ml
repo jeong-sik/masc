@@ -1,6 +1,14 @@
 module Exact = Agent_core.Exact_output
 module Registry = Runtime_exact_output_registry
 
+(* Runtime.preserve_candidate keeps this exact cell only across equivalent
+   bindings. Its mutable observations are neither compared nor exposed. *)
+type cli_binding = Runtime_candidate_backpressure.candidate
+
+let cli_binding candidate = candidate
+let equal_cli_binding left right = left == right
+let pp_cli_binding fmt (_ : cli_binding) = Format.pp_print_string fmt "<cli binding>"
+
 type target =
   | Http of
       { provider_id : string option
@@ -15,6 +23,7 @@ type target =
   | Cli of
       { runtime_id : string
       ; api_name : string
+      ; binding : cli_binding
       }
 [@@deriving eq, show]
 
@@ -85,16 +94,39 @@ let http_key ~reserve (slot : Registry.selected_slot) =
       }
 ;;
 
-(* One read of the active table: the CLI call looks the runtime up the same
-   way when it runs. *)
+let cli_key_of_runtime (runtime : Runtime_instance.t) =
+  let id = runtime.id in
+  match Runtime_instance.resolve_max_context_of_runtime runtime with
+  | None -> Error (Window_unknown { slot = id })
+  | Some (window, _source) ->
+    let target =
+      Cli
+        { runtime_id = id
+        ; api_name = runtime.model.api_name
+        ; binding = cli_binding runtime.candidate_backpressure
+        }
+    in
+    Ok { id; target; window }
+;;
+
 let cli_key id =
   match Runtime.get_runtime_by_id id with
   | None -> Error (Window_unknown { slot = id })
-  | Some (runtime : Runtime_instance.t) ->
-    (match Runtime_instance.resolve_max_context_of_runtime runtime with
-     | None -> Error (Window_unknown { slot = id })
-     | Some (window, _source) ->
-       Ok { id; target = Cli { runtime_id = id; api_name = runtime.model.api_name }; window })
+  | Some runtime -> cli_key_of_runtime runtime
+;;
+
+let matching_slots (lane : t) resolved =
+  let matches keys = function
+    | Error (_ : unavailable) -> false
+    | Ok key -> List.exists (equal_slot_key key) keys
+  in
+  Exact_lane_slots.of_resolved_lane resolved
+  |> List.filter (function
+    | Exact_lane_slots.Http_slot slot ->
+      matches lane.http (http_key ~reserve:lane.question.max_output_tokens slot)
+    | Cli_slot { runtime = Some runtime; runtime_id } ->
+      String.equal runtime_id runtime.id && matches lane.cli (cli_key_of_runtime runtime)
+    | Cli_slot { runtime = None; _ } -> false)
 ;;
 
 (* The first slot that cannot be keyed, in declared order. *)

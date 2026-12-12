@@ -39,12 +39,32 @@ let poll_s = 0.001
 let boot_at = 100.0
 let write_at = 101.0
 
-let runtime_toml ~endpoint ~binding =
+let runtime_toml ~endpoint ~binding ~cli =
+  let cli_slots, client =
+    match cli with
+    | None -> "", ""
+    | Some command ->
+      ( "cli_slots = [\"claude_code.claude-sonnet-5\"]"
+      , Printf.sprintf
+          {|[providers.claude_code]
+protocol = "claude-code"
+command = "%s"
+[models."claude-sonnet-5"]
+api-name = "claude-sonnet-5"
+max-context = 200000
+tools-support = true
+streaming = true
+[claude_code."claude-sonnet-5"]
+max-concurrent = 1
+|}
+          command )
+  in
   Printf.sprintf
     {|[runtime]
 default = "openrouter.fast"
 [runtime.exact_output_lanes.librarian_memory]
 slots = ["openrouter.fast"]
+%s
 max_output_tokens = 1024
 [runtime.exact_output_lanes.board_attention_exact]
 slots = ["openrouter.fast"]
@@ -64,11 +84,14 @@ tools-support = true
 max-context = 128000
 [openrouter.fast]
 %s
+%s
 |}
+    cli_slots
     endpoint
     body_deadline_s
     body_deadline_s
     binding
+    client
 ;;
 
 let log_id =
@@ -139,7 +162,7 @@ type fixture =
 
 (* A Keeper with one unread turn, and a registry whose one Librarian slot is
    a fake provider that answers with [reply]. *)
-let with_fixture ?(binding = "") reply f =
+let with_fixture ?(binding = "") ?cli reply f =
   Eio_main.run
   @@ fun stdenv ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs stdenv);
@@ -168,7 +191,7 @@ let with_fixture ?(binding = "") reply f =
   Llm_provider.Catalog_snapshot.reset ();
   let server = Fixture.start_server ~sw ~net ~clock (Fixture.Reply_with reply) in
   let config_path = Filename.concat root "runtime.toml" in
-  Fs_compat.save_file config_path (runtime_toml ~endpoint:server.base_url ~binding);
+  Fs_compat.save_file config_path (runtime_toml ~endpoint:server.base_url ~binding ~cli);
   (match Runtime.init_default ~config_path with
    | Ok () -> ()
    | Error detail -> failf "runtime initialization: %s" detail);
@@ -408,6 +431,34 @@ let test_a_slot_with_a_fact_is_not_called () =
   check int "same name, changed window" 2 (Fixture.post_count fixture.server)
 ;;
 
+let test_cli_replaced_before_walk () =
+  with_fixture ~cli:"/usr/bin/true" (refuse `Request_entity_too_large)
+  @@ fun fixture ->
+  let state = boot fixture in
+  let config_path = Filename.concat fixture.env.base_dir "replacement.toml" in
+  Fs_compat.save_file config_path
+    (runtime_toml ~endpoint:fixture.server.base_url ~binding:"" ~cli:(Some "/usr/bin/false"));
+  (match Runtime.init_default ~config_path with
+   | Ok () -> ()
+   | Error detail -> failf "runtime replacement: %s" detail);
+  let result = Ask.run fixture.env (input fixture (tail_of state)) in
+  check int "the original HTTP slot is called" 1 (Fixture.post_count fixture.server);
+  match result with
+  | No_answer
+      { slots =
+          [ _, Refused (Sized Input_too_large)
+          ; { id = "claude_code.claude-sonnet-5"; _ }, Silent Not_called
+          ] as slots
+      ; question = _
+      } ->
+    (match Librarian_bottom.fold fixture.lane slots with
+     | Not_all -> ()
+     | Input | All_not_input -> fail "the replacement did not give a size fact")
+  | Answered _ | No_answer _ | Nothing_to_ask | Nothing_readable _ | Span_unknown _
+  | Memory_diverged _ | Snapshot_fault _ | Input_fault _ | Ask_failed _ ->
+    failf "expected only an HTTP refusal, got %s" (result_text result)
+;;
+
 let test_question_id_and_snapshot_after_a_write () =
   with_fixture (refuse `Request_entity_too_large)
   @@ fun fixture ->
@@ -615,6 +666,7 @@ let () =
         ; test_case "a size refusal is the slot's outcome" `Quick test_a_size_refusal_is_the_slots_outcome
         ; test_case "a slot with a fact is not called" `Quick test_a_slot_with_a_fact_is_not_called
         ; test_case "question ids across a direct write" `Quick test_question_id_and_snapshot_after_a_write
+        ; test_case "CLI replaced before the walk" `Quick test_cli_replaced_before_walk
         ; test_case "the item alone is sent without Memory" `Quick
             test_the_item_alone_is_sent_without_memory
         ; test_case "a slot says nothing" `Quick test_a_slot_says_nothing

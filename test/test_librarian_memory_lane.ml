@@ -114,6 +114,24 @@ let replace_cli root command =
   Fs_compat.save_file path (runtime_toml ~lane:mixed_lane ~command ());
   init_runtime path
 
+let test_a_cli_binding_belongs_to_its_size_fact () =
+  with_registry (runtime_toml ~lane:mixed_lane ()) (fun ~root registry ->
+    let before, resolved =
+      Lane.resolve ~prompt:"memory prompt" ~answer_schemas:schemas registry |> require_ok "original"
+    in
+    let eligible () = List.map Exact_lane_slots.id (Lane.matching_slots before resolved) in
+    replace_cli root "/usr/bin/true";
+    let same = resolve registry |> require_ok "republished" in
+    check bool "identical publication keeps the fact" true (Lane.equal before same);
+    check (list string) "the same client is eligible" [ fast; cli ] (eligible ());
+    replace_cli root "/usr/bin/false";
+    let after = resolve registry |> require_ok "replaced" in
+    check bool "same name, model and window with a different command" false
+      (Lane.equal before after);
+    check (list string) "only the original HTTP target is still eligible" [ fast ] (eligible ());
+    check (list string) "a new declaration admits the new runtime" [ fast; cli ]
+      (List.map Exact_lane_slots.id (Lane.matching_slots after resolved)))
+
 let test_the_cli_visit_uses_its_seat_runtime () =
   let module Slots = Exact_lane_slots in
   let module Exact = Agent_core.Exact_output in
@@ -250,7 +268,7 @@ let test_the_question_side_comes_from_the_declaration () =
        resolved.http);
   check string "prompt is the caller's" "memory prompt" resolved.question.prompt;
   match resolved.cli with
-  | [ { id; target = Lane.Cli { runtime_id; api_name }; window } ] ->
+  | [ { id; target = Lane.Cli { runtime_id; api_name; _ }; window } ] ->
     check string "CLI slot id" cli id;
     check string "the runtime it calls" cli runtime_id;
     check string "the model it starts" "claude-sonnet-5" api_name;
@@ -332,6 +350,8 @@ let () =
             test_the_first_slot_without_a_window_names_the_lane_unknown
         ; test_case "a CLI slot without a runtime leaves no value" `Quick
             test_a_cli_slot_without_a_runtime_leaves_no_value
+        ; test_case "a CLI binding belongs to its size fact" `Quick
+            test_a_cli_binding_belongs_to_its_size_fact
         ; test_case "the CLI visit uses its seat runtime" `Quick test_the_cli_visit_uses_its_seat_runtime
         ; test_case "a lane with no admitted slot" `Quick test_a_lane_with_no_admitted_slot
         ; test_case "a table without a reserve" `Quick test_a_table_without_a_reserve

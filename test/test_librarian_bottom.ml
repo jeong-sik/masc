@@ -6,8 +6,13 @@ module Bottom = Masc.Librarian_bottom
 module Lane = Masc.Librarian_memory_lane
 module Outcome = Masc.Librarian_slot_outcome
 
+let cli_binding =
+  Masc.Librarian_memory_lane.cli_binding
+    (Runtime_candidate_backpressure.create_candidate ~binding:Official_client_binding)
+;;
+
 let slot id : Lane.slot_key =
-  { id; target = Cli { runtime_id = id; api_name = "claude-haiku-5" }; window = 200_000 }
+  { id; target = Cli { runtime_id = id; api_name = "claude-haiku-5"; binding = cli_binding }; window = 200_000 }
 ;;
 
 let fast = slot "claude_code.fast"

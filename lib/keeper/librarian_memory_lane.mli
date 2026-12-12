@@ -13,6 +13,14 @@
     order the lane walks, so a reorder gives a different value, and so does
     a slot whose resolved window changes. *)
 
+(** Process-local identity of the materialized CLI binding. A catalog
+    publication reuses it for the same configuration and account. Changing
+    the executable, client protocol or model yields a fresh binding.
+    Backpressure observations never enter the comparison or the printer. *)
+type cli_binding
+
+val cli_binding : Runtime_candidate_backpressure.candidate -> cli_binding
+
 (** What a slot calls. *)
 type target =
   | Http of
@@ -32,6 +40,7 @@ type target =
   | Cli of
       { runtime_id : string
       ; api_name : string
+      ; binding : cli_binding
       }
       (** The official-client runtime and the model it starts. The client is
           never sent [max_tokens], so a CLI target has no reserve: the client
@@ -50,7 +59,7 @@ type slot_key =
             reads {!Runtime_instance.resolve_max_context_of_runtime} of the
             runtime table active when {!resolve} runs (binding, then
             provider, then model, then the capability catalog), which is the
-            table its call reads too. Config load refuses a [slots] id on
+            binding checked before the lane walk. Config load refuses a [slots] id on
             this lane that names no runtime ([Runtime.runtime_slot_references]). *)
   }
 [@@deriving eq, show]
@@ -121,6 +130,11 @@ val resolve
     registry. CLI windows and model names come from the runtime table active
     when this is called, so a caller resolves again after every publication
     it acts on. *)
+
+val matching_slots : t -> Runtime_exact_output_registry.resolved_lane -> Exact_lane_slots.t list
+(** Materialize the selected subset of the lane for a walk. Keep only
+    slots matching the original target and window. A CLI runtime replaced
+    since {!resolve} cannot speak for the old key. *)
 
 val lane_held : now:float -> Runtime_exact_output_registry.resolved_lane -> bool
 (** Every slot of [lane] (the admitted HTTP slots and the declared CLI slots)

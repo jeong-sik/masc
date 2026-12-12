@@ -770,7 +770,7 @@ Agent-Core 는 다섯 곳을 고친다. 이 스택의 작은 층 하나이고 #5
 type target =
   | Http of { provider_id : string option; model_id : string; provider_kind : Provider_kind.t
             ; endpoint : string; reserve : int }   (* reserve: lane 의 출력 몫 R *)
-  | Cli of { runtime_id : string; api_name : string }
+  | Cli of { runtime_id : string; api_name : string; binding : cli_binding }
 type slot_key = { id : string; target : target; window : int }
   (* lane 값이 푼 slot. 하나라도 바뀌면 다른 key 다 *)
 type judged = { question : Question_id.t; facts : (slot_key * size_fact) list }
@@ -778,11 +778,12 @@ type bottom = { with_memory : judged option; alone : judged option }  (* 맨 앞
 ```
 
 - HTTP slot 의 `reserve` 는 lane 의 R 이고 slot 마다 다르지 않다. 보내기 전에 세는 slot 은 R 로 세고, 세지 않는 provider 도 입력과 `max_tokens` 의 합으로 창을 잰다. 그래서 R 이 바뀌면 HTTP slot 의 key 가 모두 바뀌고 그 크기 사실을 다시 묻는다. CLI slot 은 `max_tokens` 를 받지 않아서 `reserve` 가 없다.
+- CLI의 `binding`은 프로세스 안에서 런타임이 같은 공급자·모델·바인딩·계정 선택에 유지하는 후보의 식별자다. 호출 제한 상태가 바뀌어도 식별자는 유지된다. 명령이나 클라이언트가 바뀌면 같은 이름과 창에서도 새 후보가 된다. 걷기 직전에 선언 당시의 키와 대조하고, 일치한 런타임을 자리 확보부터 실행까지 사용한다.
 - 기억하는 것은 한 항목짜리 질문에 대한 `Refused (Sized _)` 뿐이다.
   - 한 항목보다 넓은 질문의 거절은 기억하지 않는다. 바로 폭을 줄이므로 그 질문을 다시 묻지 않는다.
   - `Unsized` 는 기억하지 않는다. 400 은 크기를 말하지 않고, provider 는 지나가는 일(다 쓴 quota)도 400 으로 알린다. 그 slot 에는 pulse 마다 다시 묻는다. 400 이면 요청 하나가 들고 생성은 없다. 모델이 내용을 거절한 stop reason 이면 생성도 하나 든다.
   - 말 없음은 기억하지 않는다.
-- 사실은 질문 id 와 slot key 아래에 둔다. 질문 id 는 질문 바이트의 hash 다. Memory 가 바뀌거나 선언이 바뀌면 id 가 다르고, slot 이 바뀌면 key 가 다르다. 그래서 그런 때에 지울 것이 없다. key 는 부를 때의 slot 값이다. 지금 선언에 없는 key 의 사실은 찾지 않는다. 기록은 다른 질문 id 의 크기 사실이 올 때만 갈아 쓴다.
+- 사실은 질문 id 와 slot key 아래에 둔다. 질문 id 는 실제로 보여 주는 선언·내용과 단위 바이트의 해시로 만든다. 항목만 보여 주면 Memory 변경에도 같은 id 를 쓸 수 있다. 결과를 판정할 때는 현재 스냅샷과 질문의 기준을 따로 대조한다. 그래서 그런 때에 지울 것이 없다. key 는 부를 때의 slot 값이다. 지금 선언에 없는 key 의 사실은 찾지 않는다. 기록은 다른 질문 id 의 크기 사실이 올 때만 갈아 쓴다.
 - `bottom` 을 비우는 때는 셋이다. 읽은 자리가 움직였다, 운영자가 `Resume` 했다, boot 했다.
 - 묻기는 `bottom` 을 받는다. 질문을 만든 뒤, 그 질문 id 아래에 사실이 있는 slot 은 HTTP 든 CLI 든 부르지 않는다. 걷기에는 남은 slot 만 넘기고, 뺀 slot 의 결과는 그 사실로 채운다. 부를 slot 이 없으면 아무도 부르지 않고 그 사실들로 끝난다. 그 결과는 `Refused_by_lane` 이다.
 

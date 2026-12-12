@@ -17,6 +17,7 @@ import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
 
 import { graphql, readInlineData } from 'relay-runtime'
 import { batch } from '@preact/signals-react'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { err, ok, type Result } from '../../lib/result'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
 import { fetchRelayQuery } from '../../core/relay-environment'
@@ -611,7 +612,10 @@ export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<vo
     ),
     resourceCache.fetch<readonly PulseKeeperRow[]>(
       PULSE_CACHE_KEYS.keepers,
-      (signal) => wrapResult(apiGet('/api/v1/gate/keepers?detailed=true', { signal, decode: decodePulseKeepers })),
+      // Keepers may join this same GET after the operator leaves Pulse.
+      (signal) => wrapResult(apiGet('/api/v1/gate/keepers?detailed=true', {
+        signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, decode: decodePulseKeepers,
+      })),
       { ttlMs: 12_000, topics: PULSE_RESOURCE_TOPICS.keepers, reason, retainOnRetryableError: true },
     ),
     resourceCache.fetch<readonly PulseKeeperCostRow[]>(

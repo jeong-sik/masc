@@ -36,8 +36,13 @@ from huggingface_hub import snapshot_download
 for model in ["mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit", "mlx-community/Qwen3-ASR-0.6B-4bit"]:
     snapshot_download(model)
 PY
-"$HOME/.venvs/masc-radio/bin/mlx_audio.server" --host 127.0.0.1 --port 8051
+"$HOME/.venvs/masc-radio/bin/python" scripts/radio-mlx-server.py --port 8051
 ```
+
+저장소 루트에서 실행하는 [로컬 서버](../../scripts/radio-mlx-server.py)는
+`127.0.0.1`에서만 요청을 받습니다. MLX Audio가 MP3를 만들 때 긴 멘트의 입력과
+FFmpeg의 출력이 서로 기다리는 상황을 피하려고, 인코딩 전에 한 멘트의 음성을 임시 파일에
+받습니다. 이 파일은 인코더가 끝나면 사라집니다. 다른 프로그램의 FFmpeg 설정은 바뀌지 않습니다.
 
 첫 요청에 모델을 내려받는 시간이 겹치지 않도록 위 명령은 서버를 시작하기 전에 모델을 받습니다.
 MASC의 [HTTP 음성 전송](../../lib/voice_bridge_core/voice_bridge_transport.ml)은 합성과 전사 요청에
@@ -66,6 +71,8 @@ MASC의 [HTTP 음성 전송](../../lib/voice_bridge_core/voice_bridge_transport.
 다음은 로컬 음성만 쓰는 워크스페이스의 `.masc/config/runtime.toml` 예시입니다.
 `MASC_CONFIG_DIR`를 쓰는 경우에는 해당 설정 디렉터리의 `runtime.toml`을 확인하세요.
 서버와 명령을 실행하는 셸이 같은 워크스페이스와 설정을 읽어야 합니다.
+HTTP 프록시를 쓰는 환경에서는 MASC 서버와 검증 셸 모두 `no_proxy` 또는 `NO_PROXY`의
+기존 목록에 `127.0.0.1`이 있는지 확인하세요. 위 예열 명령에서 지정한 프록시 제외는 해당 요청에만 적용됩니다.
 이미 `[voice.tts]`나 `[voice.stt]`가 있다면 같은 표를 중복으로 붙이지 마세요.
 사용 중인 공급자를 유지하려면 엔드포인트를 추가하고 해당 공급자용 목소리와 모델을 지정합니다.
 활성 엔드포인트는 순서대로 시도하므로 음성 데이터를 외부로 보내고 싶지 않다면
@@ -124,15 +131,18 @@ masc voice-verify --base-path "$base" --agent guest --message "함께 음악을 
 오류 코드를 오디오와 분리합니다. 스피커를 켜지 않으며 선택한 공급자에서 한 번 더 합성합니다.
 
 ```sh
-out="$(mktemp -d)" && {
+(
+  out="$(mktemp -d)" || exit 1
   if printf '%s' '오늘의 첫 곡을 들을게요.' | masc voice-render --base-path "$base" --agent radio-dj \
       --status-fd 3 3>"$out/status" >"$out/dj.mp3"
   then
     file "$out/dj.mp3"
   else
+    rc=$?
     cat "$out/status" >&2
+    exit "$rc"
   fi
-}
+)
 ```
 
 기존 애드온을 런타임 음성으로 전환하려면 아래 명령을 실행합니다.

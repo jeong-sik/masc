@@ -84,10 +84,12 @@ val waiting : memory -> bool
 (** Whether a tick pass has something to ask (model [Waiting]): a waiting
     fact, or a place that is not set aside. *)
 
-val reconcile_pending : memory -> pending:fact list -> memory
+val reconcile_pending : ?unavailable:(fact -> bool) -> memory -> pending:fact list -> memory
 (** Apply a successful ledger observation even when there is no lane to
     walk or nothing to ask. Retain only pending identities. Keep the
-    generation and learned size and retire any previously issued pass. *)
+    generation and learned size and retire any previously issued pass.
+    [unavailable] preserves evidence for identities whose store could not
+    be read. An absent file is a confirmed empty observation. *)
 
 (** One pass's work list. Each successful decision issues a new work list
     bound to the returned memory. A superseded list cannot apply its answer
@@ -99,7 +101,8 @@ val live : ?stopped:bool -> memory -> pass -> bool
     before admitting an answer to the ledger. *)
 
 val start
-  :  memory
+  :  ?unavailable:(fact -> bool)
+  -> memory
   -> generation:generation
   -> slots:slot list
   -> wake:wake
@@ -111,6 +114,8 @@ val start
     A [generation] or [slots] unlike the memory's empties the memory first.
     The memory keeps only the pending facts: a fact that left them is
     forgotten, and asked as a new fact if it comes back (RFC §4.3).
+    An [unavailable] fact retains its evidence separately and is never
+    dispatched until the next positive observation.
 
     [Commit]: one batch of the facts that are in no place and do not wait.
     [Tick]: one batch of those facts and the waiting ones together, then each

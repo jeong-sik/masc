@@ -132,5 +132,9 @@ module For_testing : sig
   (** Atomically check idle and subscribe under the owner's mutex. *)
 
   val is_idle : base_path:string -> bool
+
+  val publication_available : base_path:string -> bool
+  (** Nonblocking probe for a subscriber testing reset reentrancy. *)
+
   val stop : base_path:string -> unit
 end

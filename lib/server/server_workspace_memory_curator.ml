@@ -602,7 +602,7 @@ let record_current_answer ~base_path ~(owner : owner) ~pass ~sent ~batch assignm
    memory names none. A failure of masc's own ends the pass: what the memory
    took so far stays, and the requests the pass had not asked are made again
    by the next pass. *)
-let classify ~base_path ~(owner : owner) ~woken_by ~context
+let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
     ~(reconciliation : Ledger.reconciliation) (lane : resolved_lane_execution) =
   let slots = Slots.of_resolved_lane lane.resolved in
   let pending_of =
@@ -615,6 +615,7 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context
     Stdlib.Mutex.protect owner.mutex (fun () ->
       let memory, pass =
         Narrowing.start
+          ~unavailable
           owner.memory
           ~generation:{ Narrowing.lane = lane.generation; requests = owner.requests }
           ~slots:(List.map Slots.id slots)
@@ -743,24 +744,53 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context
     else Drained
 ;;
 
+module Keeper_ids = Set.Make (String)
+
+(* Discovery can succeed while a single store is unreadable. Missing is
+   a positive observation of absence. Departure logs describe history and
+   do not decide whether a current snapshot was observed. *)
+let unreadable_stores context =
+  let add id state set =
+    match state with
+    | Context.Unavailable _ -> Keeper_ids.add id set
+    | Context.Missing | Context.Available _ -> set
+  in
+  let ordinary, bound =
+    List.fold_left
+      (fun (ordinary, bound) (keeper : Context.keeper) ->
+        add keeper.keeper_id keeper.ordinary ordinary,
+        add keeper.keeper_id keeper.source_bound bound)
+      (Keeper_ids.empty, Keeper_ids.empty)
+      (Context.keepers context)
+  in
+  let unavailable = function
+    | Ledger.Ordinary { keeper_id; _ } -> Keeper_ids.mem keeper_id ordinary
+    | Ledger.Source_bound { keeper_id; _ } -> Keeper_ids.mem keeper_id bound
+  in
+  unavailable, not (Keeper_ids.is_empty ordinary && Keeper_ids.is_empty bound)
+;;
+
 let run_classification ~base_path ~(owner : owner) ~woken_by =
   match run_reconciliation ~base_path with
-  | Error detail -> Host_failed (Reading, detail)
+  | Error detail -> Host_failed (Reading, detail), false
   | Ok (context, reconciliation) ->
+    let unavailable, partial = unreadable_stores context in
     (* A successful observation can retire old refusals even if this pass
        cannot issue a request. A read error gives no such evidence. *)
     let without_walk result =
       let pending = List.map (fun (f : Ledger.pending_fact) -> f.fact) reconciliation.new_facts in
       Stdlib.Mutex.protect owner.mutex (fun () ->
-        owner.memory <- Narrowing.reconcile_pending owner.memory ~pending);
+        owner.memory <- Narrowing.reconcile_pending ~unavailable owner.memory ~pending);
       result
     in
     (match reconciliation.new_facts with
-     | [] -> without_walk Nothing_pending
+     | [] -> without_walk Nothing_pending, partial
      | _ :: _ ->
        (match resolve_lane_execution () with
-        | Lane_unready standing -> without_walk (Not_asked standing)
-        | Lane_ready lane -> classify ~base_path ~owner ~woken_by ~context ~reconciliation lane))
+        | Lane_unready standing -> without_walk (Not_asked standing), false
+        | Lane_ready lane ->
+          classify ~base_path ~owner ~woken_by ~context ~unavailable ~reconciliation lane,
+          partial))
 ;;
 
 (* Accept a slot's briefing for [batch] and write it with its log entry. *)
@@ -791,9 +821,7 @@ let publish ~base_path ~directory batch ~text =
            ~entries
            ~apply_state:(fun () -> Briefing.save ~directory next_state))
      with
-     | Ok () ->
-       Mcp_server_eio_resource.notify_world_memory_updated ();
-       Briefing_moved
+     | Ok () -> Briefing_moved
      | Error detail -> Briefing_failed detail)
 ;;
 
@@ -849,7 +877,8 @@ let brief ~base_path ~(owner : owner) ~epoch ~woken_by ~directory ~render
         | Http_answered { slot_id = _; success } -> success.accepted
         | Cli_answered { runtime_id = _; accepted } -> accepted
       in
-      publish_if_current owner ~epoch (fun () ->
+      let completed =
+        publish_if_current owner ~epoch (fun () ->
           let result = publish ~base_path ~directory batch ~text in
           (match result with
            | Briefing_moved ->
@@ -857,7 +886,16 @@ let brief ~base_path ~(owner : owner) ~epoch ~woken_by ~directory ~render
                owner.briefing <- Briefing_narrowing.answered owner.briefing ~generation)
            | Briefing_idle | Briefing_waits | Briefing_stands | Briefing_failed _ -> ());
           result)
-      |> Option.value ~default:Briefing_idle
+      in
+      (* Subscriber sends may block or request a reset. Publication is
+         complete and the guard must have been released first. *)
+      (match completed with
+       | Some Briefing_moved ->
+         Mcp_server_eio_resource.notify_world_memory_updated ();
+         Briefing_moved
+       | Some (Briefing_failed _ | Briefing_idle | Briefing_waits | Briefing_stands as result) ->
+         result
+       | None -> Briefing_idle)
     | Ok (Exhausted { passed; standing = _ }) ->
       (match heard ~word:briefing_word passed with
        | Error stopped -> Briefing_failed (flow_detail stopped)
@@ -967,7 +1005,7 @@ let run_briefing ~base_path ~(owner : owner) ~woken_by =
 let run_pass ~base_path ~(owner : owner) ~woken_by =
   let started_at = Time_compat.now () in
   set_activity owner (Reading_stores { since = started_at });
-  let classified =
+  let classified, retry_reads =
     match run_classification ~base_path ~owner ~woken_by with
     | classified -> classified
     | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
@@ -1007,7 +1045,7 @@ let run_pass ~base_path ~(owner : owner) ~woken_by =
       Log.Server.error "workspace curator briefing: %s" detail;
       false, true
   in
-  briefed, awaits_tick classified || briefing_retry
+  briefed, retry_reads || awaits_tick classified || briefing_retry
 ;;
 
 (* The caller holds [owner.mutex]. Resolving promises happens after releasing
@@ -1083,7 +1121,7 @@ let wake_for_commit owner (event : Keeper_memory_commit_notifications.event) =
 
 let realpath_offloaded path = io (fun () -> Unix.realpath path)
 
-let request ~base_path =
+let reset_and_wake ~base_path =
   match realpath_offloaded base_path with
   | base_path ->
     let owner =
@@ -1103,6 +1141,14 @@ let request ~base_path =
        wake owner Narrowing.Commit)
   | exception Unix.Unix_error (error, operation, _) ->
     Unavailable (operation ^ ": " ^ Unix.error_message error)
+;;
+
+(* A prompt override is already durable when it asks for this reset.
+   Protect waiting for publication as well as the mutation and wake. *)
+let request ~base_path =
+  match Eio_guard.execution_context () with
+  | Eio_fiber -> Eio.Cancel.protect (fun () -> reset_and_wake ~base_path)
+  | Non_eio -> reset_and_wake ~base_path
 ;;
 
 let retry_pending_observations ~base_path =
@@ -1254,7 +1300,6 @@ let start ~sw ~config =
         try Unix.realpath raw_keepers with
         | Unix.Unix_error (Unix.ENOENT, _, _) -> raw_keepers
       in
-      recover_startup_log ~base_path:base;
       base, keepers)
   in
   let owner =
@@ -1306,6 +1351,9 @@ let start ~sw ~config =
       unsubscribe_commits ();
       unsubscribe_lane ();
       Stdlib.Mutex.protect owners_mutex (fun () -> Hashtbl.remove owners base_path));
+    (* Only the admitted owner can classify a prepared batch as abandoned.
+       A second start may overlap a live writer after prepare. *)
+    io (fun () -> recover_startup_log ~base_path);
     Eio.Fiber.fork_daemon ~sw (fun () ->
       let rec drain () =
         let next =
@@ -1379,6 +1427,13 @@ module For_testing = struct
     | Some (owner : owner) ->
       Stdlib.Mutex.protect owner.mutex (fun () ->
         Option.is_none owner.pending && not owner.in_flight)
+  ;;
+
+  let publication_available ~base_path =
+    match find ~base_path with
+    | None -> false
+    | Some (owner : owner) ->
+      Option.is_some (Cross_context_mutex.try_with_lock owner.publication ignore)
   ;;
 
   let snapshot ~base_path =

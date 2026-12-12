@@ -410,6 +410,27 @@ let test_reconcile_without_a_walk () =
   Alcotest.(check bool) "stop also bars a current answer" false (N.live ~stopped:true memory pass)
 ;;
 
+let test_partial_place () =
+  let pending = [ 1; 2; 3; 4 ] in
+  let memory, pass = start (fresh ()) pending in
+  let memory, _ = run memory pass ~reply:(fun sent _ ->
+    if List.length sent = 4 then Heard [ "a", N.Unsized ] else Heard []) in
+  (* A missing head in one place, a missing tail in the other. *)
+  let unavailable f = List.mem f (facts [ 1; 4 ]) in
+  let memory, pass =
+    N.start ~unavailable memory ~generation:first_lane ~slots:[ "a" ] ~wake:N.Tick
+      ~pending:(facts [ 2; 3 ])
+  in
+  let memory, sent = run memory pass ~reply:(fun _ _ -> Answered) in
+  check_batches "the readable siblings can both advance" [ [ 2 ]; [ 3 ] ] sent;
+  let memory, pass = start memory [ 1; 4; 5 ] in
+  let memory, sent = run memory pass ~reply:(fun _ _ -> Answered) in
+  check_batches "restored siblings stay separate from new work" [ [ 5 ] ] sent;
+  let memory, pass = start ~wake:N.Tick memory [ 1; 4 ] in
+  let _, sent = run memory pass ~reply:(fun _ _ -> Answered) in
+  check_batches "restored siblings never rejoin" [ [ 1 ]; [ 4 ] ] sent
+;;
+
 let test_tick_wins () =
   Alcotest.(check bool) "tick with commit" true (N.combine_wake N.Commit N.Tick = N.Tick);
   Alcotest.(check bool) "commit with commit" true (N.combine_wake N.Commit N.Commit = N.Commit)
@@ -442,6 +463,7 @@ let () =
         ; Alcotest.test_case "unique pending" `Quick test_unique_pending
         ; Alcotest.test_case "tick wins" `Quick test_tick_wins
         ; Alcotest.test_case "reconcile without a walk" `Quick test_reconcile_without_a_walk
+        ; Alcotest.test_case "partial place" `Quick test_partial_place
         ] )
     ]
 ;;

@@ -123,6 +123,17 @@ type state
 
 type evidence_recipient = Public_input | Unregistered_recipient | Recipient of string
 
+type addon_executor = Package_action | Webhook_action of string | Unverified_action
+(** [Webhook_action] holds only the private authority digest at selection.
+    [Unverified_action] can reconcile an existing receipt but cannot acquire
+    new authority, even if the installation later has a valid grant. *)
+
+type addon_act_hold =
+  | Authority_unverified
+  | Authority_unavailable
+  | Authority_changed
+  | Worker_not_ready
+
 type delivery_target =
   | Keeper of {
       name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list;
@@ -132,12 +143,13 @@ type delivery_target =
   | Addon_observation of { run_id : string; installation_id : string; instance_id : string }
   | Addon_act of {
       authority : act_authority; run_id : string; installation_id : string;
-      action_id : string; request_id : string; revision_digest : string;
+      action_id : string; request_id : string; revision_digest : string; executor : addon_executor;
     }
   | Fusion of { authority : act_authority; preset : Patchbay_first_class.slug; graph : Fusion_seat_graph.t option; revision_digest : string }
 
 type delivery_status =
   | Ready
+  | Addon_act_held of addon_act_hold
   | Receiver_refused of string
   | Awaiting_receipt of string
   | Outcome_unknown of string
@@ -262,11 +274,13 @@ val note_schedule_routed : state -> schedule_id:string -> occurrence_id:string -
     reuses its original cable even if the operator has since edited the patch. *)
 
 val stage_deliveries :
-  ?goal_event:Patchbay_signal.trigger_envelope -> ?recipient_for:(keeper_wake -> evidence_recipient) -> now:float ->
+  ?goal_event:Patchbay_signal.trigger_envelope -> ?recipient_for:(keeper_wake -> evidence_recipient) ->
+  ?addon_executor_for:(run_id:string -> installation_id:string -> action_id:string -> addon_executor) ->
+  now:float ->
   due_for:(keeper_wake -> float option) ->
   state -> dispatched_effect list -> state * pending_delivery list
-(** Allocate an identity and freeze the recipient and timing of each external
-    delivery. Engine-local effects already belong to the same state write. *)
+(** Allocate an identity and freeze the recipient, executor and timing of each
+    external delivery. An Act without a selection remains unverified. *)
 
 (** Live producer custody: retain/enqueue atomically, record staged receiver IDs
     with routing, and release only after their durable ACK and producer ACK. *)

@@ -1,5 +1,6 @@
 module AC = Patchbay_addon_chain
 module AD = Patchbay_addon_driver
+module E = Patchbay_engine
 
 let ( let* ) = Result.bind
 
@@ -18,27 +19,22 @@ let with_request ~config ~masc_dir ~request_id f =
   let* path = AC.receipt_path ~masc_dir ~request_id in
   Workspace_utils.with_file_lock config path (fun () -> with_ledger f)
 
-let lane ?request ?terminal ?prepared ~(config : Workspace.config) () : AD.lane =
-  let call operation body =
-    Lane_addon_runtime.dispatch ~caller:requester
-      ~access:Lane_addon_sources.Operator_configuration ~config ~operation body
-  in
-  { inspect =
-      (fun () ->
-        call Lane_addon_runtime.Inspect (`Assoc [])
-        |> Result.map_error Lane_addon_runtime.error_to_string)
+let ready_instances ~config ~webhook (req : AD.request) =
+  Lane_addon_runtime.ready_patchbay_instances ~config ~run_id:req.run_id
+    ~installation_id:req.installation_id ~action_id:req.action_id ~webhook
+
+let lane ?request ?prepared ~(config : Workspace.config) () : AD.lane =
+  { ready_instances =
+      (fun () -> match request with
+        | None -> []
+        | Some req -> ready_instances ~config ~webhook:(Option.is_some prepared) req)
   ; act =
       (fun body ->
         let dispatch = match request with
           | None -> Error (Lane_addon_runtime.Request_rejected "receipt recovery cannot submit an action")
           | Some (req : AD.request) ->
-              let prepare_host () = match prepared with
-                | Some action -> Ok action
-                | None -> Patchbay_webhook_outbound.prepare ~config ?terminal req
-                  |> Result.map_error (fun error -> Lane_addon_runtime.Policy_rejected
-                      (Patchbay_webhook_outbound.error_to_string error)) in
               Lane_addon_runtime.dispatch_patchbay_act ~config ~run_id:req.run_id
-                ~installation_id:req.installation_id ~action_id:req.action_id ~prepare_host body in
+                ~installation_id:req.installation_id ~action_id:req.action_id ~host_action:prepared body in
         match dispatch with
         | Ok json -> Ok json
         | Error (Lane_addon_runtime.Request_rejected detail)
@@ -215,23 +211,38 @@ let advance ~(config : Workspace.config) ~masc_dir ~request_id =
   with_request ~config ~masc_dir ~request_id (fun () ->
       AD.advance_request ~masc_dir ~lane:(lane ~config ()) ~request_id)
 
-let accept_act ?event ~(config : Workspace.config) (req : AD.request) =
+type act_error = Held of E.addon_act_hold | Refused of string
+
+let prepare_lane ~config ~executor ~terminal (req : AD.request) =
+  let module W = Patchbay_webhook_outbound in
+  match executor with
+  | E.Unverified_action -> Error (Held Authority_unverified)
+  | E.Package_action | E.Webhook_action _ ->
+      (match W.prepare ~config ~executor ?terminal req with
+       | Ok prepared -> Ok (lane ~request:req ?prepared ~config ())
+       | Error (W.Fusion_evidence _ as error) -> Error (Refused (W.error_to_string error))
+       | Error (W.Binding Identity_unavailable) when ready_instances ~config ~webhook:true req = [] ->
+           Error (Held Worker_not_ready)
+       | Error (W.Binding (Authority_changed | Owner_mismatch | Direction_mismatch
+                         | Operator_authority_required | Protocol_mismatch)) -> Error (Held Authority_changed)
+       | Error (W.Binding (Identity_unavailable | Binding_unavailable | Configuration_unavailable
+                         | Credential_unavailable | Invalid_signature)) -> Error (Held Authority_unavailable))
+
+let accept_act ?event ~executor ~(config : Workspace.config) (req : AD.request) =
   let masc_dir = Workspace.masc_dir config in
   let request_id = req.request_id in
   let terminal = Option.bind event Patchbay_webhook_outbound.terminal_of_event in
-  let* prepared = match terminal with
-    | None -> Ok None
-    | Some terminal ->
-        let* existing = AC.read_receipt ~masc_dir ~request_id in
-        (match existing with
-        | Some _ -> Ok None
-        | None -> Patchbay_webhook_outbound.preflight ~config ~terminal req
-                 |> Result.map_error Patchbay_webhook_outbound.error_to_string) in
+  (* Once the ledger has custody only reconcile its recorded worker. A
+     changed or missing grant cannot suppress an existing confirmation. *)
+  let* existing = AC.read_receipt ~masc_dir ~request_id |> Result.map_error (fun s -> Refused s) in
+  let* selected = match existing with
+    | Some _ -> Ok (lane ~config ())
+    | None -> prepare_lane ~config ~executor ~terminal req in
   match with_request ~config ~masc_dir ~request_id (fun () ->
-          AD.dispatch ~masc_dir ~lane:(lane ~request:req ?terminal ?prepared ~config ()) req) with
-  | Ok (AD.Not_dispatched AD.No_live_instance) -> Error "no live add-on instance"
+          AD.dispatch ~masc_dir ~lane:selected req) with
+  | Ok (AD.Not_dispatched AD.No_live_instance) -> Error (Held Worker_not_ready)
   | Ok (AD.Not_dispatched (AD.Ambiguous_instances ids)) ->
-      Error ("several live add-on instances: " ^ String.concat ", " ids)
+      Error (Refused ("several live add-on instances: " ^ String.concat ", " ids))
   | Ok (AD.Dispatched progress) ->
       conclude ~config ~request_id (Ok (Some progress));
       Ok ()
@@ -239,13 +250,7 @@ let accept_act ?event ~(config : Workspace.config) (req : AD.request) =
       (* A worker may already hold the action. Reconcile its durable request
          on retry; the driver never sends Act again for an existing receipt. *)
       conclude ~config ~request_id (advance ~config ~masc_dir ~request_id);
-      Error detail
-
-let dispatch_act ~(config : Workspace.config) (req : AD.request) =
-  guarded ~what:("addon act dispatch request_id=" ^ req.request_id) (fun () ->
-      match accept_act ~config req with
-      | Ok () -> ()
-      | Error detail -> Log.Keeper.warn "patchbay_addon_host: addon act request_id=%s: %s" req.request_id detail)
+      Error (Refused detail)
 
 let settle ~(config : Workspace.config) ~request_id =
   let masc_dir = Workspace.masc_dir config in

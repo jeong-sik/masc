@@ -193,18 +193,15 @@ let selected_binding ~config (req : Patchbay_addon_driver.request) =
   Binding.find_outbound ~config ~run_id:req.run_id
     ~installation_id:req.installation_id ~action_id:req.action_id
 
-let prepare ~config ?terminal req =
+let prepare ~config ~(executor : Patchbay_engine.addon_executor) ?terminal req =
   let* selected = Result.map_error (fun e -> Binding e) (selected_binding ~config req) in
-  match selected with
-  | None -> Error (Binding Binding.Authority_changed)
-  | Some selected -> prepare_bound ~config ?terminal req selected
-
-let preflight ~config ~terminal req =
-  match selected_binding ~config req with
-  | Ok (Some selected) -> Result.map Option.some (prepare_bound ~config ~terminal req selected)
-  (* A package Act has no dependency on the webhook configuration. Only the
-     applied instance may choose a host adapter. That path authorizes again. *)
-  | Ok None | Error _ -> Ok None
+  match executor, selected with
+  | Package_action, None -> Ok None
+  | Webhook_action revision, Some selected
+    when String.equal revision (Binding.outbound_connection selected).authority_revision ->
+      Result.map Option.some (prepare_bound ~config ?terminal req selected)
+  | Package_action, Some _ | Webhook_action _, (None | Some _)
+  | Unverified_action, (None | Some _) -> Error (Binding Binding.Authority_changed)
 
 module For_testing = struct
   type nonrec transport = transport = {

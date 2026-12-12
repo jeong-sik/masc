@@ -3893,6 +3893,10 @@ let declaration_visibilities declarations =
     | Ok visibility -> Some (d.id, visibility)
     | Error _ -> None) declarations
 
+let declared_keeper_owner ~declarations declaration =
+  let+ visibility = declaration_desired_visibility declarations [] declaration in
+  match visibility with Keeper_only keeper -> Some keeper | Shared | Operator_only -> None
+
 let filter_visible_declarations ~access declarations =
   match access with
   | Lane_addon_sources.Operator_configuration -> declarations
@@ -5146,14 +5150,28 @@ let enqueue_action ?caller ?(origin = Caller_action) m args =
           wake ~request:Run_actions e;
           Ok (Lane_addon_action.to_json receipt)))
 
-let dispatch_patchbay_act ~config ~run_id ~installation_id ~action_id ~prepare_host json =
+let ready_for_patchbay_act (e : entry) ~action_id ~webhook =
+  e.running && Bool.equal (List.mem action_id e.webhook_actions) webhook
+  && (match readiness e with Ready _ -> true | Unready _ | Gone -> false)
+
+let ready_patchbay_instances ~config ~run_id ~installation_id ~action_id ~webhook =
+  Eio_context.run_on_owner_domain (fun () ->
+    let matches (e : entry) = match e.configuration with
+      | Some owner -> String.equal owner.id installation_id && String.equal e.run_id run_id
+      | None -> false in
+    match List.filter matches (entries (manager config)) with
+    | [] -> []
+    | [e] -> if ready_for_patchbay_act e ~action_id ~webhook then [e.instance_id] else []
+    | (_ :: _ :: _ as ambiguous) ->
+        List.map (fun (e : entry) -> e.instance_id) ambiguous |> List.sort String.compare)
+
+let dispatch_patchbay_act ~config ~run_id ~installation_id ~action_id ~host_action json =
   Eio_context.run_on_owner_domain (fun () ->
     let* fields = request_result (object_ json) in
     let m = manager config in
     let* e = request_result (find m fields) in
-    let* host_action =
-      if List.mem action_id e.webhook_actions then Result.map Option.some (prepare_host ())
-      else Ok None in
+    let* () = if ready_for_patchbay_act e ~action_id ~webhook:(Option.is_some host_action)
+      then Ok () else Error (Request_rejected "selected Lane worker is not ready for this executor") in
     let* () = match host_action with
       | None ->
           let access = Lane_addon_sources.Operator_configuration in

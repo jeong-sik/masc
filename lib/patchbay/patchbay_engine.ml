@@ -113,6 +113,14 @@ type dispatched_effect =
 
 type evidence_recipient = Public_input | Unregistered_recipient | Recipient of string
 
+type addon_executor = Package_action | Webhook_action of string | Unverified_action
+
+type addon_act_hold =
+  | Authority_unverified
+  | Authority_unavailable
+  | Authority_changed
+  | Worker_not_ready
+
 type delivery_target =
   | Keeper of {
       name : string; wake : Patchbay_first_class.wake_mode; also_via : cable_ref list;
@@ -122,12 +130,13 @@ type delivery_target =
   | Addon_observation of { run_id : string; installation_id : string; instance_id : string }
   | Addon_act of {
       authority : act_authority; run_id : string; installation_id : string;
-      action_id : string; request_id : string; revision_digest : string;
+      action_id : string; request_id : string; revision_digest : string; executor : addon_executor;
     }
   | Fusion of { authority : act_authority; preset : Patchbay_first_class.slug; graph : Fusion_seat_graph.t option; revision_digest : string }
 
 type delivery_status =
   | Ready
+  | Addon_act_held of addon_act_hold
   | Receiver_refused of string
   | Awaiting_receipt of string
   | Outcome_unknown of string
@@ -926,7 +935,9 @@ let note_schedule_routed st ~schedule_id ~occurrence_id decision =
   { st with last_schedule_occurrences =
       Code_map.add schedule_id (occurrence_id, decision) st.last_schedule_occurrences }
 
-let stage_deliveries ?goal_event ?(recipient_for = fun _ -> Public_input) ~now ~due_for st effects =
+let stage_deliveries ?goal_event ?(recipient_for = fun _ -> Public_input)
+    ?(addon_executor_for = fun ~run_id:_ ~installation_id:_ ~action_id:_ -> Unverified_action)
+    ~now ~due_for st effects =
   let make ~primary ~endpoints ~event target = Some (primary, endpoints, event, target) in
   let cable patch_id cable_id = { ref_patch_id = patch_id; ref_cable_id = cable_id } in
   let command = function
@@ -937,8 +948,9 @@ let stage_deliveries ?goal_event ?(recipient_for = fun _ -> Public_input) ~now ~
         make ~primary:(cable r.patch_id r.cable_id) ~endpoints:(Some r.endpoints) ~event:r.envelope
           (Addon_refresh { run_id = r.run_id; installation_id = r.installation_id })
     | Trigger_addon_act r ->
+        let executor = addon_executor_for ~run_id:r.run_id ~installation_id:r.installation_id ~action_id:r.action_id in
         make ~primary:(cable r.patch_id r.cable_id) ~endpoints:(Some r.endpoints) ~event:r.envelope
-          (Addon_act { authority = r.authority; run_id = r.run_id; installation_id = r.installation_id;
+          (Addon_act { authority = r.authority; executor; run_id = r.run_id; installation_id = r.installation_id;
                        action_id = r.action_id; request_id = r.request_id; revision_digest = r.revision_digest })
     | Trigger_fusion_deliberate r ->
         make ~primary:(cable r.patch_id r.cable_id) ~endpoints:(Some r.endpoints) ~event:r.envelope
@@ -953,9 +965,21 @@ let stage_deliveries ?goal_event ?(recipient_for = fun _ -> Public_input) ~now ~
     match command action with
     | None -> (state, staged)
     | Some (primary, endpoints, event, target) ->
-        let id, state = alloc_seq state in
-        let item = { id; planned_at = now; endpoints; primary; event; target; status = Ready } in
-        ({ state with deliveries = Delivery_map.add id item state.deliveries }, item :: staged)
+        (* If the same Act returns after intervening work, its first plan
+           still owns the ID, source and executor until Lane takes custody. *)
+        let original = match target with
+          | Addon_act current ->
+              Delivery_map.to_seq state.deliveries |> Seq.find_map (fun (_, (item : pending_delivery)) ->
+                match item.target with
+                | Addon_act prior when String.equal prior.request_id current.request_id -> Some item
+                | Addon_act _ | Keeper _ | Addon_refresh _ | Addon_observation _ | Fusion _ -> None)
+          | Keeper _ | Addon_refresh _ | Addon_observation _ | Fusion _ -> None in
+        match original with
+        | Some item -> state, item :: staged
+        | None ->
+            let id, state = alloc_seq state in
+            let item = { id; planned_at = now; endpoints; primary; event; target; status = Ready } in
+            ({ state with deliveries = Delivery_map.add id item state.deliveries }, item :: staged)
   in
   let st = match goal_event with None -> st | Some _ -> { st with last_goal_event = goal_event } in
   let state, staged = List.fold_left stage (st, []) effects in
@@ -3152,6 +3176,13 @@ let encode_digest_map entry map =
    transition or Goal phase. *)
 let status_json = function
   | Ready -> `Assoc [ "kind", `String "ready" ]
+  | Addon_act_held reason ->
+      let reason = match reason with
+        | Authority_unverified -> "authority_unverified"
+        | Authority_unavailable -> "authority_unavailable"
+        | Authority_changed -> "authority_changed"
+        | Worker_not_ready -> "worker_not_ready" in
+      `Assoc [ "kind", `String "addon_act_held"; "reason", `String reason ]
   | Receiver_refused detail -> `Assoc [ "kind", `String "receiver_refused"; "detail", `String detail ]
   | Awaiting_receipt detail -> `Assoc [ "kind", `String "awaiting_receipt"; "detail", `String detail ]
   | Outcome_unknown detail -> `Assoc [ "kind", `String "outcome_unknown"; "detail", `String detail ]
@@ -3173,8 +3204,12 @@ let delivery_json (item : pending_delivery) =
     | Addon_observation { run_id; installation_id; instance_id } ->
         [ "kind", `String "addon_observation"; "run_id", `String run_id;
           "installation_id", `String installation_id; "instance_id", `String instance_id ]
-    | Addon_act { authority = Operator_declared; run_id; installation_id; action_id; request_id; revision_digest } ->
-        [ "kind", `String "addon_act"; "authority", `String "operator_declared"; "run_id", `String run_id; "installation_id", `String installation_id;
+    | Addon_act { authority = Operator_declared; executor; run_id; installation_id; action_id; request_id; revision_digest } ->
+        let executor = match executor with
+          | Unverified_action -> []
+          | Package_action -> ["executor", `String "package"]
+          | Webhook_action digest -> ["executor", `Assoc ["webhook_authority_revision", `String digest]] in
+        executor @ [ "kind", `String "addon_act"; "authority", `String "operator_declared"; "run_id", `String run_id; "installation_id", `String installation_id;
           "action_id", `String action_id; "request_id", `String request_id; "revision_digest", `String revision_digest ]
     | Fusion { authority = Operator_declared; preset; graph; revision_digest } ->
         [ "kind", `String "fusion"; "authority", `String "operator_declared"; "preset", `String (Patchbay_first_class.slug_to_string preset);
@@ -3250,14 +3285,22 @@ let delivery_of_json index json =
         let* installation_id = text "installation_id" in
         let+ instance_id = text "instance_id" in Addon_observation { run_id; installation_id; instance_id }
     | "addon_act" ->
-        let* () = exact [ "authority"; "run_id"; "installation_id"; "action_id"; "request_id"; "revision_digest" ] in
+        let* () = exact [ "authority"; "run_id"; "installation_id"; "action_id"; "request_id"; "revision_digest"; "executor" ] in
         let* authority = authority () in
+        let* executor = match List.assoc_opt "executor" t with
+          (* Missing proof can never authorize a new dispatch. Recovery may
+             still acknowledge a receipt that already belongs to Lane. *)
+          | None -> Ok Unverified_action
+          | Some (`String "package") -> Ok Package_action
+          | Some (`Assoc ["webhook_authority_revision", `String digest])
+            when valid_receipt_digest digest -> Ok (Webhook_action digest)
+          | Some _ -> Error (ctx ^ ": invalid Act executor") in
         let* run_id = text "run_id" in
         let* installation_id = text "installation_id" in
         let* action_id = text "action_id" in
         let* request_id = text "request_id" in
         let+ revision_digest = text "revision_digest" in
-        Addon_act { authority; run_id; installation_id; action_id; request_id; revision_digest }
+        Addon_act { authority; executor; run_id; installation_id; action_id; request_id; revision_digest }
     | "fusion" ->
         let* () = exact [ "authority"; "preset"; "revision_digest"; "graph" ] in
         let* authority = authority () in
@@ -3281,6 +3324,16 @@ let delivery_of_json index json =
     in
     match kind with
     | "ready" -> let+ () = check_allowed_fields ~ctx ~allowed:[ "kind" ] fields in Ready
+    | "addon_act_held" ->
+        let* () = check_allowed_fields ~ctx ~allowed:["kind"; "reason"] fields in
+        let* reason = require_string ~ctx fields "reason" in
+        (match target, reason with
+         | Addon_act {executor=Unverified_action; _}, "authority_unverified" -> Ok (Addon_act_held Authority_unverified)
+         | Addon_act _, "authority_unavailable" -> Ok (Addon_act_held Authority_unavailable)
+         | Addon_act _, "authority_changed" -> Ok (Addon_act_held Authority_changed)
+         | Addon_act _, "worker_not_ready" -> Ok (Addon_act_held Worker_not_ready)
+         | (Addon_act _ | Keeper _ | Addon_refresh _ | Addon_observation _ | Fusion _), _ ->
+             Error (ctx ^ ": invalid Act hold"))
     | "receiver_refused" -> detail (fun s -> Receiver_refused s)
     | "awaiting_receipt" -> detail (fun s -> Awaiting_receipt s)
     | "outcome_unknown" -> detail (fun s -> Outcome_unknown s)

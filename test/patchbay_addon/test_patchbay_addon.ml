@@ -857,7 +857,7 @@ let test_unreadable_receipts_do_not_stop_recovery () =
 
 type lane_script =
   { mutable live : string list
-  ; mutable inspect_calls : int
+  ; mutable selection_calls : int
   ; mutable act_bodies : Yojson.Safe.t list
   ; mutable status_calls : (string * string) list
   ; mutable act_answer : unit -> (Yojson.Safe.t, AD.act_error) result
@@ -866,33 +866,18 @@ type lane_script =
 
 let new_lane_script ~live =
   { live
-  ; inspect_calls = 0
+  ; selection_calls = 0
   ; act_bodies = []
   ; status_calls = []
   ; act_answer = (fun () -> Alcotest.fail "Act was not expected")
   ; status_answer = (fun () -> Alcotest.fail "Action_status was not expected")
   }
 
-let inspect_snapshot live : Yojson.Safe.t =
-  `Assoc
-    [ ( "instances"
-      , `List
-          (List.map
-             (fun instance_id ->
-                `Assoc
-                  [ ("instance_id", `String instance_id)
-                  ; ("run_id", `String "run-1")
-                  ; ("runtime_presence", `String "live")
-                  ; ("configuration", `Assoc [ ("id", `String "judge") ])
-                  ])
-             live) )
-    ]
-
 let scripted_lane (script : lane_script) : AD.lane =
-  { inspect =
+  { ready_instances =
       (fun () ->
-        script.inspect_calls <- script.inspect_calls + 1;
-        Ok (inspect_snapshot script.live))
+        script.selection_calls <- script.selection_calls + 1;
+        List.sort String.compare script.live)
   ; act =
       (fun body ->
         script.act_bodies <- body :: script.act_bodies;
@@ -959,7 +944,7 @@ let test_driver_dispatch_to_completion () =
     let first = waiting "dispatch" (dispatched "dispatch" (AD.dispatch ~masc_dir ~lane req)) in
     Alcotest.(check string) "fixed to the one live instance" "inst-a" first.instance_id;
     check_phase "worker holds it" AC.Dispatched_to_worker first.phase;
-    Alcotest.(check int) "one Inspect" 1 script.inspect_calls;
+    Alcotest.(check int) "one ready-worker selection" 1 script.selection_calls;
     (match script.act_bodies with
      | [ body ] ->
        let fields = assoc_fields "act body" body in
@@ -1003,7 +988,7 @@ let test_driver_dispatch_to_completion () =
     (* The same request again starts nothing. *)
     script.live <- [ "inst-z" ];
     let _ = closed "replay" (dispatched "replay" (AD.dispatch ~masc_dir ~lane req)) in
-    Alcotest.(check int) "Inspect not repeated" 1 script.inspect_calls;
+    Alcotest.(check int) "worker selection not repeated" 1 script.selection_calls;
     Alcotest.(check int) "Act not repeated" 1 (List.length script.act_bodies);
     Alcotest.(check bool) "an unknown request has nothing to advance" true
       (Option.is_none
@@ -1094,7 +1079,7 @@ let test_driver_keeps_instance_and_closes_lost_requests () =
     script.status_answer <- (fun () -> Ok (Some (worker_answer ~request_id "running")));
     let again = waiting "in flight" (dispatched "in flight" (AD.dispatch ~masc_dir ~lane req)) in
     Alcotest.(check string) "instance unchanged" "inst-a" again.instance_id;
-    Alcotest.(check int) "Inspect not repeated" 1 script.inspect_calls;
+    Alcotest.(check int) "worker selection not repeated" 1 script.selection_calls;
     Alcotest.(check int) "Act not repeated" 1 (List.length script.act_bodies);
     (match script.status_calls with
      | (instance_id, _) :: _ -> Alcotest.(check string) "asked inst-a" "inst-a" instance_id

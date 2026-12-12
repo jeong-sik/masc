@@ -700,9 +700,10 @@ let record_probe_answer t (answer : probe_answer) =
     { next_state = { latest; previous_boot_id; last_boot_change_at }; result = change })
   in
   match prior, change with
-  | Some previous, (Boot_unreported | Boot_first | Boot_unchanged)
-    when Option.equal String.equal previous.release answer.release -> ()
-  | _ -> warn_on_release_skew t answer.release
+  | None, _ | Some _, Boot_changed -> warn_on_release_skew t answer.release
+  | Some previous, (Boot_unreported | Boot_first | Boot_unchanged) ->
+    if not (Option.equal String.equal previous.release answer.release)
+    then warn_on_release_skew t answer.release
 ;;
 
 let record_probe_failure shared ~at ~detail =

@@ -196,6 +196,29 @@
   box-shadow: var(--shadow-2);
 }
 
+/* Forced colors remove the inset shadows many compact controls use for
+   focus. Keep the ring inside clipped rows and distinguish the selected
+   tab from a different tab being explored with the arrow keys. */
+@media (forced-colors: active) {
+  :focus-visible,
+  [role="listbox"] [role="option"][aria-selected="true"] {
+    outline: 2px solid Highlight !important;
+    outline-offset: -3px !important;
+  }
+
+  :is(input, textarea, select):focus-visible {
+    outline-offset: 2px !important;
+  }
+
+  [role="tab"][aria-selected="true"],
+  [role="toolbar"] [aria-pressed="true"],
+  [role="menuitemradio"][aria-checked="true"],
+  nav [aria-current="page"] {
+    text-decoration: underline 2px;
+    text-underline-offset: 0.16em;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

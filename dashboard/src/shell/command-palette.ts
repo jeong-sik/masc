@@ -78,7 +78,7 @@ export interface PaletteCommand extends CommandSearchItem {
 }
 
 import { ROUTE } from '../routes/paths'
-import { isImeComposing } from '../lib/keyboard'
+import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/keyboard'
 
 export function buildPaletteCommands(session: AuthSession): readonly PaletteCommand[] {
   const cmds: PaletteCommand[] = []
@@ -637,25 +637,50 @@ export function CommandPalette(): ReactElement | null {
     setQuery('')
     setSelectedIdx(0)
     queueMicrotask(() => inputRef.current?.focus())
+  }, [open])
+
+  // Enter can close the palette on keydown. The next repeat then targets
+  // the restored button, so keep ownership of that key through keyup.
+  useEffect(() => {
+    let heldEnter = false
+    const release = () => { heldEnter = false }
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === 'Enter') release()
+    }
     const onWindowKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return
-      if (event.key === 'Escape') {
+      const dialog = dialogRef.current
+      if (event.key === 'Enter') {
+        const valid = !event.defaultPrevented && !isImeComposing(event)
+        if (!event.repeat) {
+          // A native button accepts Shift+Enter as well. Releasing Shift
+          // while still holding Enter must not change who owns that press.
+          heldEnter = valid && event.target instanceof Node && !!dialog?.contains(event.target)
+            && (event.target instanceof HTMLButtonElement || isUnmodifiedKeyDown(event))
+        } else if (heldEnter && valid) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      } else if (dialog && isDismissEscape(event)) {
         event.preventDefault()
         event.stopPropagation()
         closeCommandPalette()
       }
     }
     window.addEventListener('keydown', onWindowKeyDown, true)
+    window.addEventListener('keyup', onKeyUp, true)
+    window.addEventListener('blur', release)
     return () => {
       window.removeEventListener('keydown', onWindowKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
+      window.removeEventListener('blur', release)
     }
-  }, [open])
+  }, [])
 
   useEffect(() => {
     if (!open) return
     const selectedEl = listRef.current?.querySelector('.ap-cmdk-item.is-selected') as HTMLElement | null
     selectedEl?.scrollIntoView?.({ block: 'nearest' })
-  }, [selectedIdx, open])
+  }, [selectedIdx, open, query])
 
   if (!open) return null
 
@@ -666,13 +691,7 @@ export function CommandPalette(): ReactElement | null {
   }
 
   const onKeyDown = (event: ReactKeyboardEvent) => {
-    if (isImeComposing(event)) return
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      closeCommandPalette()
-      return
-    }
+    if (!isUnmodifiedKeyDown(event)) return
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       setSelectedIdx((i) => (results.length === 0 ? 0 : (i + 1) % results.length))
@@ -685,7 +704,7 @@ export function CommandPalette(): ReactElement | null {
     }
     if (event.key === 'Enter') {
       event.preventDefault()
-      execute(results[selectedIdx]?.item)
+      if (!event.repeat) execute(results[selectedIdx]?.item)
     }
   }
 
@@ -704,7 +723,6 @@ export function CommandPalette(): ReactElement | null {
         role="dialog"
         aria-modal="true"
         aria-label="명령 팔레트"
-        onKeyDown=${onKeyDown}
       >
         <div className="ap-cmdk-input-row">
           <${ShellIcon} name="search" size=${16} className="ap-muted" />
@@ -713,18 +731,24 @@ export function CommandPalette(): ReactElement | null {
             type="text"
             className="ap-cmdk-input"
             role="combobox"
-            aria-expanded="true"
-            aria-controls="ap-cmdk-list"
+            aria-label="명령 검색"
+            aria-describedby="ap-cmdk-keys"
+            aria-expanded=${results.length > 0}
+            aria-controls=${results.length > 0 ? 'ap-cmdk-list' : undefined}
             aria-activedescendant=${results[selectedIdx] ? `ap-cmdk-opt-${selectedIdx}` : undefined}
             aria-autocomplete="list"
-            placeholder="Search routes, Account:, Provider:, Setting:, theme, or actions…"
+            placeholder="화면, 계정, 설정 검색…"
             value=${query}
+            onKeyDown=${onKeyDown}
             onInput=${(event: SyntheticEvent) => setQuery((event.currentTarget as HTMLInputElement).value)}
           />
-          <kbd className="ap-kbd">ESC</kbd>
+          <button type="button" className="ap-cmdk-close" aria-label="명령 팔레트 닫기 (Esc)" onClick=${closeCommandPalette}>
+            <kbd className="ap-kbd">Esc</kbd>
+          </button>
         </div>
 
-        <div ref=${listRef} id="ap-cmdk-list" className="ap-cmdk-list" role="listbox" aria-label="명령 결과">
+        <div ref=${listRef} id="ap-cmdk-list" className="ap-cmdk-list"
+          role=${results.length > 0 ? 'listbox' : 'status'} aria-label=${results.length > 0 ? '명령 결과' : undefined}>
           ${results.length === 0
             ? html`<div className="ap-cmdk-empty">일치하는 명령이 없습니다.</div>`
             : results.map((match, idx) => {
@@ -736,10 +760,14 @@ export function CommandPalette(): ReactElement | null {
                     id=${`ap-cmdk-opt-${idx}`}
                     type="button"
                     role="option"
+                    tabIndex=${-1}
                     aria-selected=${selected ? 'true' : 'false'}
                     className=${`ap-cmdk-item${selected ? ' is-selected' : ''}${item.locked ? ' is-locked' : ''}`}
                     data-command-id=${item.id}
-                    onMouseEnter=${() => setSelectedIdx(idx)}
+                    onMouseDown=${(event: ReactMouseEvent) => {
+                      if (event.button === 0) event.preventDefault()
+                    }}
+                    onMouseMove=${() => setSelectedIdx(idx)}
                     onClick=${() => execute(item)}
                   >
                     <div className="ap-cmdk-item-main">
@@ -759,8 +787,8 @@ export function CommandPalette(): ReactElement | null {
         </div>
 
         <footer className="ap-cmdk-foot">
-          <span>↑↓ 이동 · ↵ 실행 · ESC 닫기</span>
-          <span className="mono">Account: ≠ Provider:</span>
+          <span id="ap-cmdk-keys">↑↓ 이동 · Enter 실행 · Esc 닫기</span>
+          <span className="mono">Account: · Provider: · Setting:</span>
         </footer>
       </div>
     </div>

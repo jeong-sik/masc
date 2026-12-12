@@ -484,17 +484,19 @@ describe('Proposal A+ Shell components', () => {
       render(h('div', {}, h(FastApprovalStrip, {}), h(CommandPalette, {})), { container })
     })
 
-    const dialog = container.querySelector('.ap-cmdk-dialog') as HTMLElement
+    const input = container.querySelector('.ap-cmdk-input') as HTMLInputElement
     // IME composing Enter must NOT execute or close CommandPalette
     await act(async () => {
-      fireEvent.keyDown(dialog, { key: 'Enter', isComposing: true })
+      fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+      fireEvent.keyDown(input, { key: 'Enter', repeat: true })
+      fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true })
     })
     expect(commandPaletteOpen.value).toBe(true)
 
     // ArrowDown scrolls selected command into view
     scrollSpy.mockClear()
     await act(async () => {
-      fireEvent.keyDown(dialog, { key: 'ArrowDown' })
+      fireEvent.keyDown(input, { key: 'ArrowDown' })
     })
     expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' })
 
@@ -1447,12 +1449,11 @@ describe('Proposal A+ Shell components', () => {
       render(h(CommandPalette, {}), { container })
     })
     const input = container.querySelector('.ap-cmdk-input') as HTMLInputElement
-    const dialog = container.querySelector('.ap-cmdk-dialog') as HTMLElement
     expect(input.getAttribute('aria-activedescendant')).toBe('ap-cmdk-opt-0')
     expect(container.querySelector('#ap-cmdk-opt-0')?.getAttribute('aria-selected')).toBe('true')
 
     await act(async () => {
-      fireEvent.keyDown(dialog, { key: 'ArrowDown' })
+      fireEvent.keyDown(input, { key: 'ArrowDown' })
     })
     expect(input.getAttribute('aria-activedescendant')).toBe('ap-cmdk-opt-1')
     expect(container.querySelector('#ap-cmdk-opt-1')?.getAttribute('aria-selected')).toBe('true')

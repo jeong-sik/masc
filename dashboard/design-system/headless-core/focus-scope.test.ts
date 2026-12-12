@@ -42,6 +42,21 @@ describe('createFocusScope', () => {
     expect(scope.tabbables().map((el) => el.id)).toEqual(['b1', 'a1', 'b3'])
   })
 
+  it('returns the first input before action buttons and skips nested controls behind closed disclosures', () => {
+    container.innerHTML = '<input id="query"><button id="cancel">Cancel</button><button id="ok">OK</button>'
+    const scope = createFocusScope({ containerRef: () => container })
+    expect(scope.tabbables().map((el) => el.id)).toEqual(['query', 'cancel', 'ok'])
+    container.insertAdjacentHTML('beforeend', `
+      <details><summary id="advanced">Advanced</summary>
+        <details><summary id="nested">Nested</summary></details>
+      </details>
+    `)
+    expect(scope.tabbables().map((el) => el.id)).toEqual(['query', 'cancel', 'ok', 'advanced'])
+    container.querySelector('details')!.open = true
+    scope.focusLast()
+    expect(document.activeElement?.id).toBe('nested')
+  })
+
   it('activate() with initialFocus="first" focuses the first tabbable', () => {
     const scope = createFocusScope({ containerRef: () => container })
     scope.activate()
@@ -97,6 +112,33 @@ describe('createFocusScope', () => {
       new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }),
     )
     expect(document.activeElement?.id).toBe('b1')
+    scope.deactivate()
+  })
+
+  it('follows a native disclosure and keeps a programmatically focused edge inside the dialog', () => {
+    container.innerHTML = `
+      <h2 tabindex="-1">Title</h2>
+      <button id="toggle">Open actions</button>
+      <details><summary>More</summary><button id="nested">Edit</button></details>
+      <button tabindex="-2" role="menuitem">Last action</button>
+      <div hidden><button>Unavailable</button></div>
+    `
+    const scope = createFocusScope({ containerRef: () => container })
+    scope.activate()
+    const tab = (el: HTMLElement, shiftKey = false) => {
+      el.focus()
+      return el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true }))
+    }
+    const summary = container.querySelector('summary')!
+    expect(tab(container.querySelector('h2')!, true)).toBe(false)
+    expect(document.activeElement).toBe(summary)
+    expect(tab(container.querySelector<HTMLElement>('[role=menuitem]')!)).toBe(false)
+    expect(document.activeElement?.id).toBe('toggle')
+    expect(tab(summary)).toBe(false)
+    container.querySelector('details')!.open = true
+    expect(tab(summary)).toBe(true)
+    expect(tab(container.querySelector<HTMLElement>('#nested')!)).toBe(false)
+    expect(document.activeElement?.id).toBe('toggle')
     scope.deactivate()
   })
 

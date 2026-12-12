@@ -1190,9 +1190,23 @@
   outline: none;
 }
 
+.ap-cmdk-close {
+  display: grid;
+  place-items: center;
+  min-width: 36px;
+  min-height: 32px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.ap-cmdk-close:hover {
+  background: var(--bg-3);
+}
+
 .ap-cmdk-list {
   flex: 1 1 auto;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--sp-2);
   display: flex;
   flex-direction: column;
@@ -1214,6 +1228,7 @@
 
 .ap-cmdk-item {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
@@ -1230,7 +1245,7 @@
 
 .ap-cmdk-item.is-selected {
   background: var(--bg-3);
-  border-color: var(--line-2);
+  border-color: var(--focus);
 }
 
 .ap-cmdk-item.is-locked {
@@ -1294,6 +1309,25 @@
   background: var(--bg-1);
   font-size: var(--fs-11);
   color: var(--fg-3);
+}
+
+@media (max-width: 600px) {
+  .ap-cmdk-dialog { max-height: 82dvh; }
+  .ap-cmdk-input-row { padding: var(--sp-1) var(--sp-3); }
+  .ap-cmdk-close { min-width: 44px; min-height: 44px; }
+  .ap-cmdk-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--sp-1);
+    min-height: 44px;
+  }
+  .ap-cmdk-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .ap-cmdk-item-meta { justify-content: space-between; }
+  .ap-cmdk-sub { max-width: none; }
+  .ap-cmdk-foot .mono { display: none; }
 }
 
 /* ── Quick-Peek Overlay Bodies (Queue&Ctx, Incidents, Generic Inspect) ── */

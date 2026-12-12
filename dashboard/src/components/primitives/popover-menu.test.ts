@@ -120,6 +120,34 @@ describe('PopoverMenu primitive', () => {
     expect(container.querySelector('[data-testid="pm-menu"]')).toBeNull()
   })
 
+  it('places native button activation on the first enabled action and respects modified keys', () => {
+    const view = render(html`
+      <${PopoverMenu} triggerLabel="Open" ariaLabel="Open" items=${[
+        { id: 'unavailable', label: 'Unavailable', disabled: true, onSelect: vi.fn() },
+        { id: 'open', label: 'Open file', onSelect: vi.fn() },
+        { id: 'close', label: 'Close file', onSelect: vi.fn() },
+      ]} />
+    `, { container })
+    const trigger = view.getByRole('button')
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'ArrowDown', altKey: true })
+    expect(view.queryByRole('menu')).toBeNull()
+    fireEvent.click(trigger, { detail: 0 })
+    const action = view.getByRole('menuitem', { name: 'Open file' })
+    expect(document.activeElement).toBe(action)
+    expect(fireEvent.keyDown(action, { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(action, { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(action, { key: 'End', ctrlKey: true })).toBe(true)
+    expect(document.activeElement).toBe(action)
+    fireEvent.keyDown(action, { key: 'Escape', keyCode: 229 })
+    expect(view.queryByRole('menu')).not.toBeNull()
+    fireEvent.keyDown(action, { key: 'Escape' })
+    expect(document.activeElement).toBe(trigger)
+    expect(fireEvent.keyDown(trigger, { key: 'Enter', repeat: true })).toBe(false)
+    fireEvent.keyDown(trigger, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(view.getByRole('menuitem', { name: 'Close file' }))
+  })
+
   it('supports controlled open state and custom children render function', async () => {
     const onOpenChange = vi.fn()
     const renderControlled = (open: boolean) => html`
@@ -270,6 +298,44 @@ describe('PopoverMenu primitive', () => {
     }
   })
 
+  it('keeps Tab from a final menu item inside an overlay drawer', () => {
+    const view = render(html`
+      <${QuickPeekDrawer} mode="overlay" open=${true} title="Inspector" onClose=${vi.fn()}>
+        <${PopoverMenu} triggerLabel="Actions" ariaLabel="Actions" items=${[
+          { id: 'one', label: 'Open file', onSelect: vi.fn() },
+          { id: 'two', label: 'Save file', onSelect: vi.fn() },
+        ]} />
+      <//>
+      <button>Outside</button>
+    `, { container })
+    fireEvent.click(view.getByRole('button', { name: 'Actions' }))
+    fireEvent.keyDown(view.getByRole('menu'), { key: 'End' })
+    const last = view.getByRole('menuitem', { name: 'Save file' })
+    expect(document.activeElement).toBe(last)
+    expect(fireEvent.keyDown(last, { key: 'Tab' })).toBe(false)
+    expect(view.queryByRole('menu')).toBeNull()
+    expect(view.getByRole('dialog').contains(document.activeElement)).toBe(true)
+  })
+
+  it('dismisses only the innermost menu on Escape', () => {
+    const view = render(html`
+      <${PopoverMenu} role="dialog" triggerLabel="Filters" ariaLabel="Filters">
+        <${PopoverMenu} triggerLabel="Sort" ariaLabel="Sort"
+          items=${[{ id: 'date', label: 'Date', onSelect: vi.fn() }]} />
+      <//>
+    `, { container })
+    const outer = view.getByRole('button', { name: 'Filters' })
+    fireEvent.click(outer)
+    const trigger = view.getByRole('button', { name: 'Sort' })
+    fireEvent.click(trigger)
+    fireEvent.keyDown(view.getByRole('menuitem'), { key: 'Escape' })
+    expect(view.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    fireEvent.keyDown(trigger, { key: 'Escape' })
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(outer)
+  })
+
   it('QuickPeekDrawer styles subtitle with .qpeek-sub', async () => {
     await act(async () => {
       render(
@@ -352,11 +418,34 @@ describe('PopoverMenu primitive', () => {
     })
     expect(container.querySelector('[data-testid="dlg-popover"]')).not.toBeNull()
 
-    // Tabbing forward past the last focusable closes the dialog popover
+    // The browser can still reach a disclosure or other native tabbable.
     last.focus()
+    const outside = document.createElement('button')
+    container.appendChild(outside)
     await act(async () => {
       fireEvent.keyDown(popover, { key: 'Tab' })
+      outside.focus()
     })
     expect(container.querySelector('[data-testid="dlg-popover"]')).toBeNull()
+    expect(document.activeElement).toBe(outside)
+  })
+
+  it('moves focus inside a status dialog and dismisses on Shift+Tab back to the trigger', () => {
+    const view = render(html`
+      <${PopoverMenu} triggerLabel="Details" ariaLabel="Details" role="dialog">
+        <details><summary>More</summary>Diagnostics</details>
+      <//>
+    `, { container })
+    const trigger = view.getByRole('button', { name: 'Details' })
+    fireEvent.click(trigger)
+    const dialog = view.getByRole('dialog')
+    expect(document.activeElement).toBe(dialog)
+    const summary = view.getByText('More')
+    act(() => { summary.focus() })
+    expect(fireEvent.keyDown(summary, { key: 'ArrowDown' })).toBe(true)
+    fireEvent.keyDown(summary, { key: 'Tab', shiftKey: true })
+    act(() => { trigger.focus() })
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
   })
 })

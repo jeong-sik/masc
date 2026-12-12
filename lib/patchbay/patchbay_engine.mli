@@ -217,6 +217,10 @@ val enqueue_source : ?required_measurements:Patchbay_causes.Measurement.t list -
     close and pending source obligations determine the receipt lifetime. *)
 
 val addon_observation_checkpoint : state -> instance_id:string -> (int * string) option
+val enqueue_addon_observation : state -> instance_id:string -> sequence:int -> observed_at:float ->
+  Patchbay_signal.trigger_envelope -> (state,string) result
+(** Retain the exact native observation coordinates with an independent source. *)
+
 val accept_addon_observation : state -> instance_id:string -> previous:int option -> sequence:int ->
   digest:string -> observed_at:float -> Patchbay_signal.trigger_envelope list -> (state,string) result
 (** Transfer one binding commit and all of its named outputs in the same state write. *)
@@ -251,7 +255,7 @@ val retain_goal_input : state -> event:Patchbay_signal.trigger_envelope -> Patch
 val retain_task_input : state -> event:Patchbay_signal.trigger_envelope -> Patchbay_task_input.evidence -> (state,string) result
 val frozen_inputs_for_event : state -> event_id:string -> Patchbay_frozen_input.t list
 val goal_inputs_for_event : state -> event_id:string -> Patchbay_goal_input.t list
-(** Private custody for the last Goal checkpoint and live Task and Goal references.
+(** Private custody for the last Goal checkpoint and live domain references.
     Never serialize these rows through envelope or wake codecs. *)
 val goal_replay : state -> Patchbay_signal.trigger_envelope -> goal_replay
 type schedule_wake = {
@@ -289,7 +293,8 @@ val stage_deliveries :
 
 (** Live producer custody: retain/enqueue atomically, record staged receiver IDs
     with routing, and release only after their durable ACK and producer ACK. *)
-val retain_terminal_source : state -> now:float -> Patchbay_signal.trigger_envelope -> (state,string) result
+val retain_terminal_source : ?subject_inputs:Patchbay_frozen_input.t list ->
+  state -> now:float -> Patchbay_signal.trigger_envelope -> (state,string) result
 val note_terminal_source_routed : state -> event:Patchbay_signal.trigger_envelope -> deliveries:pending_delivery list -> state
 val terminal_source_deliveries : state -> event_id:string -> pending_delivery list
 val terminal_source_ready : state -> event_id:string -> bool

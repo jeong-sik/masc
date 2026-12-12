@@ -112,6 +112,15 @@ type worker = { calls : Yojson.Safe.t list ref; barrier : unit Eio.Promise.t opt
 
 let output : Lane_addon_types.output = { rows = []; coverage = [] }
 
+let observed_output package sequence =
+  let row lane_id : Lane_addon_types.row =
+    {id=lane_id;lane_id;kind=Value;title=lane_id ^ string_of_int sequence;
+     observed_at=float_of_int sequence;subject_id="sample";clock=None;actor=None;
+     fields=[];evidence=[];related_ids=[]} in
+  if List.mem_assoc "review" package.Lane_addon_types.outputs then
+    {output with rows=[row "selected";row "private"]}
+  else output
+
 let backend ?(before_creation=Fun.id) ?(before_start=Fun.id) worker : Runtime.For_testing.backend = {
   start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
     let connection : Runtime.For_testing.connection = {browser=None;
@@ -121,7 +130,7 @@ let backend ?(before_creation=Fun.id) ?(before_start=Fun.id) worker : Runtime.Fo
       observe = (fun ~binding:_ ~sources:_ ->
         incr worker.observations;
         Option.iter Eio.Promise.await !(worker.observation_barrier);
-        Ok output);
+        Ok (observed_output package !(worker.observations)));
       exported_tools = (fun () ->
         List.map (fun name -> Mcp_protocol.Mcp_types.tool_of_yojson
           (obj ["name",str name;"description",str "fixture export";"inputSchema",object_schema []]) |> unwrap)
@@ -1483,6 +1492,147 @@ to="addon:desk/composer.in.act:compose"
       request_id,envelope
   | _ -> fail "Goal catch-up did not dispatch its exact webhook action"
 
+(* Delay the native handoff until a later observation has committed or the
+   original Goal ledger has rotated. The next offer reads only saved state. *)
+let hold_fusion root f =
+  Masc_test_rbac_fixture.with_fixture ~base_path:root (fun _ ->
+    let masc_dir = Workspace.masc_dir (Workspace.default_config root) in
+    write (Patchbay_fusion_receipt.receipts_dir ~masc_dir) "receiver unavailable";
+    f ())
+
+let fusion_refusals config_root =
+  if not (Sys.file_exists (Patchbay_runtime.state_file_path ~config_root)) then []
+  else pending config_root |> List.filter_map (fun (row:Patchbay_engine.pending_delivery) ->
+      match row.target,row.status with
+      | Fusion _, Receiver_refused _ -> Some row.event
+      | Fusion _, (Ready | Awaiting_receipt _ | Outcome_unknown _)
+      | (Keeper _ | Addon_act _ | Addon_refresh _ | Addon_observation _),_ -> None)
+
+let resume_fusion ~clock ~config ~config_root =
+  let module F = Patchbay_fusion_receipt in
+  let prompted = ref [] in
+  let compute ~base_dir:_ ~sw:_ ~net:_ ~policy:_ ~(invocation:F.patchbay_fusion_invocation) =
+    prompted := (Yojson.Safe.from_string invocation.prompt |> member "evidence"
+                 |> Yojson.Safe.Util.to_list) :: !prompted;
+    Fusion_orchestrator.Compute_denied Fusion_types.Disabled in
+  Sys.remove (F.receipts_dir ~masc_dir:(Workspace.masc_dir config));
+  Patchbay_fusion_host.For_testing.with_compute compute (fun () ->
+    await clock (fun () -> retry config; pending config_root = []);
+    retry config);
+  !prompted
+
+let observation_review = {|[patch]
+name="Review each observation"
+enabled=true
+operator_authority=true
+[[cables]]
+id="inspect"
+from="addon:desk/composer.out.review"
+to="fusion:fixture.in.deliberate"
+|}
+
+let with_observation_review f =
+  let manifest = manifest ^ "\n[world.outputs.review]\nlanes=[\"selected\"]\n" in
+  with_chain ~manifest ~initial_patch:observation_review ~with_workspace:hold_fusion f
+
+let test_fusion_reads_the_selected_rows_of_each_commit () =
+  with_observation_review
+    (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+      await clock (fun () -> List.length (fusion_refusals config_root) = 1);
+      goal_refresh config config_root;
+      await clock (fun () -> List.length (fusion_refusals config_root) = 2);
+      let prompts = resume_fusion ~clock ~config ~config_root in
+      let selected = List.map (function
+        | [item] ->
+            check string "exact declared port" "desk/composer:review" (text "id" item);
+            let record = member "record" item in
+            check bool "no worker sources in the prompt" true (member "sources" record = `Null);
+            (match member "rows" record |> Yojson.Safe.Util.to_list with
+             | [row] -> text "title" row
+             | _ -> fail "the named port must select exactly its own lane")
+        | _ -> fail "one reference per observation") prompts in
+      check (list string) "attach and named refresh retain their own row across handoff"
+        ["selected1";"selected2"] (List.sort String.compare selected);
+      check int "no additional observation on evidence replay" 2 !(worker.observations))
+
+let test_fusion_rejects_uncommitted_observation () =
+  with_observation_review (fun ~clock ~config ~config_root ~worker:_ ~declare:_ ->
+    let module Store = Lane_addon_store in
+    await clock (fun () -> List.length (fusion_refusals config_root) = 1);
+    let instance_id = Option.get (live_instance config) in
+    let store = Store.of_config config in
+    let binding = List.hd (Store.read_binding store ~instance_id |> unwrap).readable in
+    let _,_,fields = Store.binding_sequence binding |> unwrap in
+    (* A sequence file alone is not a commit. Its publication authority must
+       still cover that immutable sequence when the receiver reads it. *)
+    let before = obj (("observation_seq",`Int 0) :: List.remove_assoc "observation_seq" fields) in
+    Store.save_binding store ~instance_id before |> unwrap;
+    let prompts = resume_fusion ~clock ~config ~config_root in
+    Store.save_binding store ~instance_id binding |> unwrap;
+    check int "no model receives an uncommitted row" 0 (List.length prompts);
+    let masc_dir = Workspace.masc_dir config in
+    let run_id = match Patchbay_fusion_receipt.request_ids ~masc_dir |> unwrap with
+      | [id] -> id | _ -> fail "expected one original request" in
+    let evidence = Fusion_evidence_store.read_terminal ~masc_dir ~run_id () |> unwrap in
+    check bool "the original pointer received a terminal refusal" true
+      (match evidence.record.body with
+       | Degraded_terminal (Ref_resolution_failed {ref_id;_}) -> ref_id = "desk/composer:review"
+       | Degraded_terminal _ | Settled_evidence _ -> false))
+
+let test_fusion_reads_action_and_goal_across_join () =
+  let initial_patch = {|[patch]
+name="Review action with its Goal"
+enabled=true
+operator_authority=true
+[[utilities]]
+id="pair"
+kind="join"
+slots=["goal","result"]
+[[cables]]
+id="goal"
+from="domain:goals.out.paused"
+to="utility:pair.in.slot:goal"
+[[cables]]
+id="result"
+from="addon:desk/composer.out.action_completed:compose"
+to="utility:pair.in.slot:result"
+[[cables]]
+id="joined"
+from="utility:pair.out.fire"
+to="fusion:fixture.in.deliberate"
+[[cables]]
+id="direct"
+from="addon:desk/composer.out.action_completed:compose"
+to="fusion:fixture.in.deliberate"
+|} in
+  with_chain ~initial_patch ~with_workspace:hold_fusion
+    (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+      let hold,release = Eio.Promise.create () in
+      worker.barrier := Some hold;
+      let request_id,goal = deliver_committed_goal ~config ~config_root in
+      await clock (fun () -> !(worker.calls) <> []);
+      let receipt = AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id |> unwrap |> Option.get in
+      check (list string) "native action retains only its original private subject" [goal.event_id]
+        (List.map Patchbay_frozen_input.event_id receipt.subject_inputs);
+      let worker_request = List.hd !(worker.calls) |> member "action" in
+      check bool "the worker sees references only" true (member "subject_inputs" worker_request = `Null);
+      Sys.remove (Goal_store.goal_events_path config);
+      Eio.Promise.resolve release ();
+      await clock (fun () -> List.length (fusion_refusals config_root) = 2);
+      let events = fusion_refusals config_root in
+      check bool "one original terminal, one derived Join" true
+        (List.exists Patchbay_signal.is_addon_action_terminal events
+         && List.exists (fun (event:Patchbay_signal.trigger_envelope) -> event.fact = Barrier_released) events);
+      let prompts = resume_fusion ~clock ~config ~config_root in
+      check int "both receivers resolved every input before the model boundary" 2 (List.length prompts);
+      List.iter (fun items ->
+        let find id = List.find (fun item -> text "id" item = id) items |> member "record" in
+        check string "original Goal occurrence" goal.event_id (find goal.subject_key |> text "event_id");
+        check bool "confirmed action result" true (member "composed" (find "desk/composer:act:compose") = `Bool true))
+        prompts;
+      check closed "the confirmed source was acknowledged" Confirmed (ledger config request_id);
+      check int "no duplicate worker execution" 1 (List.length !(worker.calls)))
+
 let held_engine_message = "named-output recovery observed the parent's engine lock"
 
 let witness_engine_owner state_path =
@@ -2714,6 +2864,13 @@ let () =
             test_a_started_observation_with_unknown_outcome_is_not_reissued
         ; test_case "an observation an ended instance never ran goes to the next instance" `Quick
             test_an_observation_an_ended_instance_never_ran_goes_to_the_next_instance ] )
+    ; ( "Fusion Add-on inputs", [
+          test_case "a later commit cannot change the selected observation" `Quick
+            test_fusion_reads_the_selected_rows_of_each_commit;
+          test_case "an uncommitted observation never reaches the model" `Quick
+            test_fusion_rejects_uncommitted_observation;
+          test_case "action and Goal evidence survive Join and delayed delivery" `Quick
+            test_fusion_reads_action_and_goal_across_join ] )
     ; ( "Fusion terminal routing", [
           test_case "unreadable directory retains the original terminal through restart" `Quick
             (test_fusion_terminal_route_recovery Directory_unreadable);

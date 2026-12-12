@@ -588,12 +588,7 @@ let lane_output ~store ~max_bytes ~resolve_lane_output ~id ~installation_id ~out
     | Some name -> (match List.assoc_opt name captured.outputs with
         | Some selection -> Ok selection
         | None -> Error ("upstream package does not expose output_id: " ^ name)) in
-  let selected = match selection with
-    | Lane_addon_types.All_lanes -> captured.output
-    | Lane_addon_types.Selected_lanes lanes ->
-        let identities = List.map (fun lane -> captured.instance_id ^ "/" ^ lane) lanes in
-        { captured.output with rows = List.filter (fun (row : Lane_addon_types.row) ->
-            List.mem row.lane_id identities) captured.output.rows } in
+  let selected = Lane_addon_types.select_output ~instance_id:captured.instance_id selection captured.output in
   let producer = `Assoc ["installation_id", `String captured.installation_id;
     "instance_id", `String captured.instance_id; "run_id", `String captured.run_id;
     "configuration_revision", `String captured.configuration_revision;

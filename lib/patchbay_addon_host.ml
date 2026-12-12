@@ -89,13 +89,14 @@ let log_closed (receipt : AC.chain_receipt) =
       ()
 
 type terminal_receiver = {
-  receive : config:Workspace.config -> Patchbay_signal.trigger_envelope -> (bool, string) result;
+  receive : config:Workspace.config -> subject_inputs:Patchbay_frozen_input.t list ->
+    Patchbay_signal.trigger_envelope -> (bool, string) result;
   forget : config:Workspace.config -> event_id:string -> (unit, string) result;
   after_release : config:Workspace.config -> event_id:string -> (unit, string) result;
 }
 
 let terminal_receiver = Atomic.make {
-  receive = (fun ~config:_ _ -> Error "Add-on terminal receiver is not installed");
+  receive = (fun ~config:_ ~subject_inputs:_ _ -> Error "Add-on terminal receiver is not installed");
   forget = (fun ~config:_ ~event_id:_ -> Error "Add-on terminal receiver is not installed");
   after_release = (fun ~config:_ ~event_id:_ -> Error "Add-on terminal receiver is not installed");
 }
@@ -149,7 +150,7 @@ let publish_terminal ~config ~request_id ~acknowledged_event =
     let* pending = if emitted then forget () else
       let* ready = match acknowledged_event with
         | Some _ -> Ok true
-        | None -> receiver.receive ~config event in
+        | None -> receiver.receive ~config ~subject_inputs:row.subject_inputs event in
       if not ready then begin
         Option.iter (fun hook -> hook ()) (Eio.Fiber.get terminal_pending);
         Ok (Some event.event_id)
@@ -235,7 +236,7 @@ let prepare_lane ~config ~executor ~terminal (req : AD.request) =
        | Error (W.Binding (Identity_unavailable | Binding_unavailable | Configuration_unavailable
                          | Credential_unavailable | Invalid_signature)) -> Error (Held Authority_unavailable))
 
-let accept_act ?event ~executor ~(config : Workspace.config) (req : AD.request) =
+let accept_act ?inputs ?event ~executor ~(config : Workspace.config) (req : AD.request) =
   let masc_dir = Workspace.masc_dir config in
   let request_id = req.request_id in
   let terminal = Option.bind event Patchbay_webhook_outbound.terminal_of_event in
@@ -249,7 +250,7 @@ let accept_act ?event ~executor ~(config : Workspace.config) (req : AD.request) 
         Ok (lane ~config ())
     | Some {phase=AC.Waiting_for_worker; _} | None -> prepare_lane ~config ~executor ~terminal req in
   match with_request ~config ~masc_dir ~request_id (fun () ->
-          AD.dispatch ~masc_dir ~lane:selected req) with
+          AD.dispatch ?inputs ~masc_dir ~lane:selected req) with
   | Ok (AD.Not_dispatched AD.No_live_instance) -> Error (Held Worker_not_ready)
   | Ok (AD.Not_dispatched AD.Request_target_conflict) -> Error (Held Request_target_conflict)
   | Ok (AD.Not_dispatched (AD.Ambiguous_instances ids)) ->
@@ -269,12 +270,6 @@ let settle ~(config : Workspace.config) ~request_id =
       conclude ~config ~request_id
         (advance ~config ~masc_dir ~request_id))
 
-(* Length-prefixed, so two different lists of parts never give the same bytes. *)
-let digest_of_parts parts =
-  AC.sha256_hex
-    (String.concat ""
-       (List.map (fun part -> Printf.sprintf "%d:%s" (String.length part) part) parts))
-
 (* One commit of one instance is one revision, and one commit of one output is
    one event. An output whose name no jack can hold gives [None]: no cable
    listens to it by name. *)
@@ -285,22 +280,20 @@ let output_envelope ~parents ~run_id ~installation_id ~instance_id ~seq ~output_
     ; port = Patchbay_first_class.Out_addon_output output_id
     }
   in
-  let sequence = string_of_int seq in
   match Patchbay_first_class.validate_out_jack jack with
   | Error _ -> None
   | Ok () -> (
+      let event_id,revision_digest =
+        Patchbay_addon_input.observation_identity ~instance_id ~sequence:seq ~output_id in
       match
-        AC.make_observation_output_ref ~run_id ~installation_id ~output_id
-          ~revision_digest:(digest_of_parts [ instance_id; sequence ])
+        AC.make_observation_output_ref ~run_id ~installation_id ~output_id ~revision_digest
       with
       | Error _ -> None
       | Ok output_ref ->
           Some
             (Patchbay_producer.envelope
                (Patchbay_producer.Addon_output_committed
-                  { parents; event_id =
-                      "pb-addon-out-"
-                      ^ digest_of_parts [ instance_id; sequence; output_id ]
+                  { parents; event_id
                   ; run_id
                   ; installation_id
                   ; output_id

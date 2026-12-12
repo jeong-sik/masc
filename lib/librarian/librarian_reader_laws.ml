@@ -100,3 +100,50 @@ let resume through row =
 let advance row past before after = function
 | true -> (past, after)
 | false -> (row, before)
+
+type ('o, 'm) opening =
+| Seen of 'o * 'm
+| Uncertain of 'o
+| Absent
+
+(** val passed : ('a1, 'a2) opening -> ('a1, 'a2) opening **)
+
+let passed o = match o with
+| Seen (opened, _) -> Uncertain opened
+| Uncertain _ -> o
+| Absent -> o
+
+(** val split : ('a1, 'a2) opening -> bool -> 'a1 option * 'a2 option **)
+
+let split o reset =
+  match o with
+  | Seen (opened, m) -> ((Some opened), (if reset then None else Some m))
+  | Uncertain opened -> ((Some opened), None)
+  | Absent -> (None, None)
+
+(** val earlier : int -> int -> bool **)
+
+let earlier =
+  (<)
+
+type boundary =
+| More
+| Found_close
+| Moved
+
+(** val replay_boundary : int -> int -> bool -> boundary **)
+
+let replay_boundary row closed same_bytes =
+  if (<) row closed
+  then More
+  else if (&&) ((=) row closed) same_bytes then Found_close else Moved
+
+(** val cut : int -> int -> int -> int **)
+
+let cut start stop at_byte =
+  Stdlib.Int.max start (Stdlib.Int.min stop at_byte)
+
+(** val attribute : bool -> 'a1 list -> 'a1 list -> 'a1 list * 'a1 list **)
+
+let attribute trusted before owned =
+  if trusted then (before, owned) else ((Stdlib.List.append before owned), [])

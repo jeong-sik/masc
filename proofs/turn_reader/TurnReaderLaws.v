@@ -318,3 +318,111 @@ Proof.
   - intuition.
   - inversion E; subst. specialize (IH left' ltac:(congruence) ltac:(lia)). intuition congruence.
 Qed.
+
+(** Reconstruct a turn whose opening precedes the resume offset. The
+    payload of an opening survives an unreadable row in the same turn,
+    but the split may be stale: the skipped row could have been a reset. *)
+Inductive opening (O M : Type) :=
+| Seen (opened : O) (baseline : M)
+| Uncertain (opened : O)
+| Absent.
+Arguments Seen {O M} _ _.
+Arguments Uncertain {O M} _.
+Arguments Absent {O M}.
+
+Definition passed {O M} (o : opening O M) :=
+  match o with
+  | Seen opened _ => Uncertain opened
+  | _ => o
+  end.
+
+Definition split {O M} (o : opening O M) (reset : bool) :=
+  match o with
+  | Seen opened m => (Some opened, if reset then None else Some m)
+  | Uncertain opened => (Some opened,None)
+  | Absent => (None,None)
+  end.
+
+Inductive intervening := Reset_seen | Passed_row.
+Fixpoint replay {O M} (o : opening O M) reset rows :=
+  match rows with
+  | [] => split o reset
+  | Reset_seen :: rest => replay o true rest
+  | Passed_row :: rest => replay (passed o) reset rest
+  end.
+
+Theorem replay_metadata {O M} (o : opening O M) reset rows :
+  fst (replay o reset rows) = fst (split o false).
+Proof.
+  revert o reset. induction rows as [|r rows IH]; intros o reset.
+  - destruct o; reflexivity.
+  - destruct r; cbn; rewrite IH; destruct o; reflexivity.
+Qed.
+
+Theorem trustworthy_only {O M} (o : opening O M) reset rows m :
+  snd (replay o reset rows) = Some m <->
+  (exists payload, o = Seen payload m) /\ reset = false /\ rows = [].
+Proof.
+  revert o reset. induction rows as [|r rows IH]; intros o reset.
+  - destruct o, reset; cbn; split; try discriminate;
+      try (intros [[a E] [H _]]; congruence).
+    intros E. inversion E. eauto.
+  - destruct r; cbn; rewrite IH; destruct o; cbn; firstorder congruence.
+Qed.
+
+Definition earlier row start := row <? start.
+Inductive boundary := More | Found_close | Moved.
+Definition replay_boundary row closed (same_bytes : bool) :=
+  if row <? closed then More
+  else if (row =? closed) && same_bytes then Found_close else Moved.
+
+Theorem no_pass_from_here row start :
+  earlier row start = true <-> row < start.
+Proof. apply Nat.ltb_lt. Qed.
+
+Theorem same_close row closed same :
+  replay_boundary row closed same = Found_close <->
+  row = closed /\ same = true.
+Proof.
+  unfold replay_boundary. destruct (row <? closed) eqn:E.
+  - apply Nat.ltb_lt in E. intuition (discriminate || lia).
+  - destruct ((row =? closed) && same) eqn:K.
+    + rewrite andb_true_iff, Nat.eqb_eq in K. tauto.
+    + rewrite andb_false_iff, Nat.eqb_neq in K. intuition congruence.
+Qed.
+
+Theorem no_later_row row closed same :
+  closed < row -> replay_boundary row closed same = Moved.
+Proof.
+  intro H. unfold replay_boundary. rewrite (proj2 (Nat.ltb_ge row closed) ltac:(lia)).
+  rewrite (proj2 (Nat.eqb_neq row closed) ltac:(lia)). reflexivity.
+Qed.
+
+Definition cut start stop at_byte := Nat.max start (Nat.min stop at_byte).
+Definition attribute {B} (trusted : bool) (before owned : list B) :=
+  if trusted then (before,owned) else (before ++ owned, []).
+
+Theorem each_byte_once start stop at_byte i :
+  start <= i < stop ->
+  let mid := cut start stop at_byte in
+  (start <= i < mid \/ mid <= i < stop) /\
+  ~(start <= i < mid /\ mid <= i < stop) /\
+  (mid <= i < stop <-> at_byte <= i).
+Proof. unfold cut; lia. Qed.
+
+Theorem cut_empty start stop at_byte :
+  stop <= start -> cut start stop at_byte = start.
+Proof. unfold cut; lia. Qed.
+
+Theorem every_slice_in_order {B} trust (before owned : list B) :
+  let '(lefts,rights) := attribute trust before owned in lefts ++ rights = before ++ owned.
+Proof. destruct trust; cbn; auto using app_nil_r. Qed.
+
+Theorem no_claim_on_replay {O M B} (o : opening O M) reset rows (before owned : list B) :
+  (rows <> [] \/ reset = true \/ o = Absent) ->
+  attribute (if snd (replay o reset rows) then true else false) before owned =
+    (before ++ owned,[]).
+Proof.
+  intro H. destruct (snd (replay o reset rows)) eqn:P; [|reflexivity].
+  apply trustworthy_only in P. firstorder congruence.
+Qed.

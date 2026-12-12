@@ -35,14 +35,16 @@ let direct t ~offset length =
   Cstruct.to_string buffer
 ;;
 
+let window_position window offset =
+  let delta = Int64.sub offset window.start in
+  if delta >= 0L && delta < Int64.of_int window.valid
+  then Int64.to_int delta
+  else window.valid
+;;
+
 let read_window t window ~offset length =
   Eio.Fiber.check ();
-  let delta = Int64.sub offset window.start in
-  let pos =
-    if delta >= 0L && delta < Int64.of_int window.valid
-    then Int64.to_int delta
-    else window.valid
-  in
+  let pos = window_position window offset in
   let available = window.valid - pos in
   if length <= available
   then Cstruct.to_string ~off:pos ~len:length window.bytes
@@ -71,19 +73,36 @@ let read t ~offset length =
   | None | Some _ -> direct t ~offset length
 ;;
 
-(* Large payloads require independent file reads for the streaming checksum
-   and the bytes returned to the decoder. Neither pass uses read-ahead. *)
+(* The header read can already contain the start of a large payload.
+   Retire the window and hash that prefix before reusing the buffer for
+   the rest of this pass. The decoder's second read stays direct. *)
+let checksum_buffer t ~offset ~length =
+  match t.window with
+  | Some window when length > Int64.of_int (Cstruct.length window.bytes) ->
+    Eio.Fiber.check ();
+    let pos = window_position window offset in
+    let available = window.valid - pos in
+    window.valid <- 0;
+    let context =
+      if available = 0
+      then Sha256.empty
+      else (
+        let prefix = Cstruct.sub window.bytes pos available in
+        Sha256.feed_bigstring Sha256.empty (Cstruct.to_bigarray prefix))
+    in
+    window.bytes, context, Int64.of_int available
+  | None | Some _ ->
+    let size = Int64.min length (Int64.of_int Sys.io_buffer_size) in
+    Cstruct.create (Int64.to_int size), Sha256.empty, 0L
+;;
+
 let sha256 t ~offset ~length =
   check_range t ~offset ~length;
   if Int64.equal length 0L
   then Sha256.(to_raw_string (get empty))
   else (
-    let buffer_length =
-      if Int64.compare length (Int64.of_int Sys.io_buffer_size) > 0
-      then Sys.io_buffer_size
-      else Int64.to_int length
-    in
-    let buffer = Cstruct.create buffer_length in
+    let buffer, context, covered = checksum_buffer t ~offset ~length in
+    let buffer_length = Cstruct.length buffer in
     let rec read context file_offset remaining =
       if Int64.equal remaining 0L
       then Sha256.(to_raw_string (get context))
@@ -105,5 +124,5 @@ let sha256 t ~offset ~length =
           (Int64.add file_offset (Int64.of_int chunk_length))
           (Int64.sub remaining (Int64.of_int chunk_length)))
     in
-    read Sha256.empty offset length)
+    read context (Int64.add offset covered) (Int64.sub length covered))
 ;;

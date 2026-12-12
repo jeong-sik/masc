@@ -16,5 +16,7 @@ val limit : t -> int64
 val read : t -> offset:int64 -> int -> string
 
 (** Hash a file slice without allocating a string of the claimed size.
-    The frame decoder separately verifies the bytes it returns. *)
+    A scan may consume an already buffered prefix of a large frame.
+    The decoder independently rereads and checks the complete payload
+    before returning it. *)
 val sha256 : t -> offset:int64 -> length:int64 -> string

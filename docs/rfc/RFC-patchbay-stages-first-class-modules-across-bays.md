@@ -497,6 +497,8 @@ cursor:
 
 ### 7.4 지우는 모듈·포트·ref kind
 
+**2026-12-12 구현 대조.** 아래 목록과 생성자 수는 12월 8일에 생산자가 없던 시점의 결정이다. 이후 [#58478](https://github.com/jeong-sik/masc/pull/58478)과 [#58519](https://github.com/jeong-sik/masc/pull/58519)에서 일정 회차 생산자가 생겼다. `Patchbay_producer.Schedule_due`는 `Schedule_occurrence_ref`를 실어 `schedule:<id>.out.tick`을 울린다. 현재 일정 모듈은 `out.tick`과 `out.all`을 지원하며 받는 쪽은 Keeper의 `in.inbox`여야 한다. `out.failed`는 거절한다. 현행 배선은 [패치베이 안내](../guides/patchbay-walkthrough.md), 저장 파일 검사는 [설치본 인수 절차](../guides/PATCHBAY-INSTALLED-ACCEPTANCE.md)를 따른다.
+
 운영자 결정(2026-12-08): 만들 계획이 없는 잭은 문법에서 지운다. 패치베이 세션(Fusion·Add-on·Lanes 화면 담당)과 이 작업 모두 Schedule·Connector·Candle·Artifacts 생산자를 만들 계획이 없다.
 
 - 모듈: `schedule:<id>`, `connector:*`, `domain:candle`, `domain:artifacts`. 모두 지우면 `module_addr` 는 10개 생성자다.

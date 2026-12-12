@@ -734,6 +734,7 @@
     font-size: var(--fs-11);
   }
 
+  .hst-store-table .hst-num { text-wrap: balance; }
   .hst-store-table .hst-time { font-size: var(--fs-11); }
   .hst-compact-label { display: inline; }
   .hst-share { grid-column: 1 / -1; grid-row: 3; }

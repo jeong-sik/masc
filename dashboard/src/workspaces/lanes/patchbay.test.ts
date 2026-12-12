@@ -3620,6 +3620,29 @@ describe('PatchbayRack DOM integration', () => {
     expect(q('pb-group-form')).toBeNull()
   })
 
+  it('acknowledges the submitted group without erasing new input in the form', async () => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const base = makeMockTransport([])
+    const transport: PatchbayTransport = {
+      ...base,
+      saveGroup: async (row) => { await held; return base.saveGroup(row) },
+    }
+    await mountRack(pendingGroup(), { transport })
+    await act(async () => { fireEvent.click(q('pb-add-menu-btn')!) })
+    await act(async () => { fireEvent.click(q('pb-add-group')!) })
+    const field = (label: string) => within(q('pb-group-form')!).getByLabelText(label) as HTMLInputElement
+    await act(async () => { fireEvent.input(field('그룹 ID'), { target: { value: 'delivery-team' } }) })
+    await act(async () => { fireEvent.submit(q('pb-group-form')!) })
+    await act(async () => { fireEvent.input(field('그룹 이름'), { target: { value: 'new name' } }) })
+    await act(async () => { release() })
+    expect(field('그룹 이름').value).toBe('new name')
+    expect(field('그룹 ID').value).toBe('delivery-team')
+    await act(async () => { fireEvent.submit(q('pb-group-form')!) })
+    expect(q('pb-group-form')).toBeNull()
+    expect(vi.mocked(base.saveGroup).mock.calls.map(([row]) => row.name)).toEqual(['delivery-team', 'new name'])
+  })
+
   it('restores the edited delivery cable from a preset without asking to discard that same patch', async () => {
     await mountRack({ ...pendingGroup(), templates: [...shippedPresetTemplates] })
     await inspectFirst()

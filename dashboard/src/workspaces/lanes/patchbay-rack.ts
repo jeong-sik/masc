@@ -790,27 +790,25 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // layout of that very document, so the stages draw it without asking again.
   const laidOutDraftRef = useRef<PatchbayPatch | null>(null)
 
-  const [creatingGroup, setCreatingGroup] = useState(false)
+  const [newGroup, setNewGroup] = useState<{
+    readonly id: string
+    readonly name: string
+    readonly goals: string
+  } | null>(null)
+  const creatingGroup = newGroup !== null
   // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
   const [fullscreen, setFullscreen] = useState(false)
   // The member whose status card is open, as `<group id>:<member name>`; one card at a time.
   const [openKeeperKey, setOpenKeeperKey] = useState<string | null>(null)
-  const [newGroupId, setNewGroupId] = useState('')
-  const [newGroupName, setNewGroupName] = useState('')
-  const [newGroupGoals, setNewGroupGoals] = useState('')
 
   // These fields have not yet reached the patch or its dirty flag. Only the
   // form's own submit or cancel should decide what happens to typed input.
   const formInput = useRef<HTMLInputElement>(null)
   const hasFormInput = (renaming !== null && (renameName !== renameBase?.name || renameDescription !== renameBase?.description))
     || (creatingPatch && newPatchSlug !== suggestedSlug)
-    || (props.isAdmin && creatingGroup && !!(newGroupId || newGroupName || newGroupGoals))
+    || (props.isAdmin && newGroup !== null && !!(newGroup.id || newGroup.name || newGroup.goals))
   useEffect(() => {
-    if (props.isAdmin) return
-    setCreatingGroup(false)
-    setNewGroupId('')
-    setNewGroupName('')
-    setNewGroupGoals('')
+    if (!props.isAdmin) setNewGroup(null)
   }, [props.isAdmin])
   const keepFormBeforeMove = () => {
     if (!hasFormInput) return false
@@ -906,7 +904,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setHoveredInJack(null)
     setPointer(null)
     setSuggestedSlug(null)
-    setCreatingGroup(false)
+    setNewGroup(null)
     setPendingMove(null)
     setRenaming(null)
   }, [])
@@ -1147,7 +1145,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       } else if (creatingPatch) {
         setSuggestedSlug(null)
       } else if (creatingGroup) {
-        setCreatingGroup(false)
+        setNewGroup(null)
       } else if (activePresetId !== null) {
         exitPresetPreview()
       } else if (activeWalkthroughId !== null) {
@@ -2434,13 +2432,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const handleCreateGroup = async (event: SyntheticEvent) => {
     event.preventDefault()
-    if (!props.isAdmin || saving) return
-    const gid = newGroupId.trim().toLowerCase()
+    if (!props.isAdmin || saving || newGroup === null) return
+    const gid = newGroup.id.trim().toLowerCase()
     if (!validatePatchSlug(gid)) {
       setOpError('그룹 ID는 영소문자·숫자·하이픈만 가능합니다')
       return
     }
-    const goalsList = newGroupGoals
+    const goalsList = newGroup.goals
       .split(',')
       .map((s) => s.trim())
       .filter((s) => s.length > 0)
@@ -2448,7 +2446,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setOpError(null)
     const res = await transport.saveGroup({
       id: gid,
-      name: newGroupName.trim() || gid,
+      name: newGroup.name.trim() || gid,
       description: '',
       instructions: '',
       goals: goalsList,
@@ -2471,10 +2469,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
             : [...prev.groups, saved],
         }
       })
-      setCreatingGroup(false)
-      setNewGroupId('')
-      setNewGroupName('')
-      setNewGroupGoals('')
+      // Clear only the submitted form. The user may have typed again or
+      // opened another group before this response arrived.
+      setNewGroup((current) => current === newGroup ? null : current)
       pushShellToast(`그룹 추가됨: ${saved.name || saved.id}`, 'success')
     } else {
       setOpError(res.value.reason)
@@ -2619,7 +2616,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       dropCableInHand()
       setOpenPopover(null)
       setConfirmDelete(false)
-      setCreatingGroup(false)
+      setNewGroup(null)
       setSelectedInsertId(null)
     }
     setChosenMode({ key: shownPatchKey, mode: next })
@@ -2642,7 +2639,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setSelectedInsertId(null)
     setPinnedFlowId(null)
     setSuggestedSlug(null)
-    setCreatingGroup(false)
+    setNewGroup(null)
     setArmedOutJack(jack)
     setHoveredInJack(null)
     return true
@@ -4251,7 +4248,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       `
     }
 
-    if (creatingGroup && props.isAdmin) {
+    if (newGroup !== null && props.isAdmin) {
       return html`
         <form className="pb-bar2 pb-bar2--active" data-testid="pb-group-form" onSubmit=${(e: SyntheticEvent) => void handleCreateGroup(e)}>
           <span className="pb-bar-label">새 그룹</span>
@@ -4261,27 +4258,27 @@ export function PatchbayRack(props: PatchbayRackProps) {
             ref=${formInput}
             aria-label="그룹 ID"
             placeholder="reviewers"
-            value=${newGroupId}
-            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewGroupId(e.currentTarget.value)}
+            value=${newGroup.id}
+            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewGroup({ ...newGroup, id: e.currentTarget.value })}
           />
           <input
             type="text"
             className="pb-quiet-input"
             aria-label="그룹 이름"
             placeholder="코드 리뷰 그룹"
-            value=${newGroupName}
-            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewGroupName(e.currentTarget.value)}
+            value=${newGroup.name}
+            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewGroup({ ...newGroup, name: e.currentTarget.value })}
           />
           <input
             type="text"
             className="pb-quiet-input mono"
             aria-label="연결 목표 ID"
             placeholder="g-1, g-2"
-            value=${newGroupGoals}
-            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewGroupGoals(e.currentTarget.value)}
+            value=${newGroup.goals}
+            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewGroup({ ...newGroup, goals: e.currentTarget.value })}
           />
           <button type="submit" className="pb-btn pb-btn--primary" disabled=${saving}>그룹 저장</button>
-          <button type="button" className="pb-btn" onClick=${() => setCreatingGroup(false)}>취소</button>
+          <button type="button" className="pb-btn" onClick=${() => setNewGroup(null)}>취소</button>
         </form>
       `
     }
@@ -5200,7 +5197,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                           setOpenPopover(null)
                           if (keepFormBeforeMove()) return
                           clearBar2Modes()
-                          setCreatingGroup(true)
+                          setNewGroup({ id: '', name: '', goals: '' })
                         }}
                       >
                         <span className="pb-pop-title">새 그룹</span>

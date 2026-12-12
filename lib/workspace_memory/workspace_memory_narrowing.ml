@@ -53,15 +53,15 @@ type item =
 type memory =
   { generation : generation
   ; lane_slots : slot list
-  ; places : group list
+  ; revision : unit ref
+  ; places : group Fact_map.t
   ; refused : Slot_set.t Fact_map.t
   ; quiet : Fact_set.t
   ; kept_size : Request.size
   }
 
 type pass =
-  { started_on : generation
-  ; pass_slots : slot list
+  { issued_for : unit ref
   ; todo : item list
   }
 
@@ -78,13 +78,14 @@ type error =
 let error_to_string = function
   | No_item -> "the pass has no request out"
   | Not_a_prefix_of_the_request ->
-    "the facts sent are empty or not the first facts of the pass's request"
+    "the facts sent must be a nonempty prefix within the request size"
 ;;
 
 let empty generation ~slots =
   { generation
   ; lane_slots = slots
-  ; places = []
+  ; revision = ref ()
+  ; places = Fact_map.empty
   ; refused = Fact_map.empty
   ; quiet = Fact_set.empty
   ; kept_size = Request.Fill_frame
@@ -128,16 +129,17 @@ let waits memory group =
 ;;
 
 let set_aside memory =
-  List.filter_map
-    (fun group ->
+  Fact_map.fold
+    (fun _ group acc ->
        match group.members with
-       | [ fact ] when all_refused memory fact -> Some fact
-       | [ _ ] | [] | _ :: _ :: _ -> None)
+       | [ fact ] when all_refused memory fact -> fact :: acc
+       | [ _ ] | [] | _ :: _ :: _ -> acc)
     memory.places
+    []
 ;;
 
 let waiting memory =
-  (not (Fact_set.is_empty memory.quiet)) || List.exists (waits memory) memory.places
+  not (Fact_set.is_empty memory.quiet) || Fact_map.exists (fun _ -> waits memory) memory.places
 ;;
 
 let same_generation left right =
@@ -149,12 +151,32 @@ let holds memory ~generation ~slots =
   && List.equal String.equal memory.lane_slots slots
 ;;
 
-let live memory pass = holds memory ~generation:pass.started_on ~slots:pass.pass_slots
+(* A fresh allocation identifies the one outstanding request. No counter
+   can wrap and a generation reset never reuses an old token. *)
+let live memory pass = memory.revision == pass.issued_for
 
-let without gone places =
-  List.filter
-    (fun group -> not (List.exists (fun fact -> Fact_set.mem fact gone) group.members))
-    places
+let issue memory todo =
+  let revision = ref () in
+  { memory with revision }, { issued_for = revision; todo }
+;;
+
+(* Different places never overlap. An answered prefix therefore touches
+   at most the place keyed by its first member. *)
+let save group places =
+  match group.members with
+  | [] -> places
+  | first :: _ -> Fact_map.add first group places
+;;
+
+let unique_pending pending =
+  let seen, rev =
+    List.fold_left
+      (fun (seen, rev) fact ->
+        if Fact_set.mem fact seen then seen, rev else Fact_set.add fact seen, fact :: rev)
+      (Fact_set.empty, [])
+      pending
+  in
+  seen, List.rev rev
 ;;
 
 let fresh_item = function
@@ -164,15 +186,13 @@ let fresh_item = function
 
 let start memory ~generation ~slots ~wake ~pending =
   let memory = if holds memory ~generation ~slots then memory else empty generation ~slots in
-  let pending_set = Fact_set.of_list pending in
+  let pending_set, pending = unique_pending pending in
   let still fact = Fact_set.mem fact pending_set in
   let places =
-    List.filter_map
-      (fun group ->
-         match List.filter still group.members with
-         | [] -> None
-         | _ :: _ as members -> Some { group with members })
+    Fact_map.fold
+      (fun _ group kept -> save { group with members = List.filter still group.members } kept)
       memory.places
+      Fact_map.empty
   in
   let memory =
     { memory with
@@ -182,38 +202,34 @@ let start memory ~generation ~slots ~wake ~pending =
     }
   in
   let placed =
-    List.fold_left
-      (fun set group -> List.fold_left (fun set fact -> Fact_set.add fact set) set group.members)
-      Fact_set.empty
+    Fact_map.fold
+      (fun _ group set -> List.fold_left (fun acc fact -> Fact_set.add fact acc) set group.members)
       places
+      Fact_set.empty
   in
-  let pass todo = { started_on = generation; pass_slots = slots; todo } in
-  match wake with
-  | Commit ->
-    let fresh =
-      List.filter
-        (fun fact -> not (Fact_set.mem fact placed || Fact_set.mem fact memory.quiet))
-        pending
-    in
-    memory, pass (fresh_item fresh)
-  | Tick ->
-    let pool = List.filter (fun fact -> not (Fact_set.mem fact placed)) pending in
-    let by_first =
-      List.fold_left
-        (fun map group ->
-           match group.members with
-           | first :: _ when waits memory group -> Fact_map.add first group map
-           | _ :: _ | [] -> map)
-        Fact_map.empty
-        places
-    in
-    let back =
+  let pool =
+    List.filter
+      (fun fact ->
+         not (Fact_set.mem fact placed)
+         && (match wake with Tick -> true | Commit -> not (Fact_set.mem fact memory.quiet)))
+      pending
+  in
+  let back =
+    match wake with
+    | Commit -> []
+    | Tick ->
       List.filter_map
         (fun fact ->
-           Option.map (fun group -> { group; as_is = true }) (Fact_map.find_opt fact by_first))
+           match Fact_map.find_opt fact places with
+           | Some group when waits memory group -> Some { group; as_is = true }
+           | Some _ | None -> None)
         pending
-    in
-    { memory with quiet = Fact_set.empty }, pass (fresh_item pool @ back)
+  in
+  issue memory (fresh_item pool @ back)
+;;
+
+let item_size memory item =
+  if item.as_is then Request.Up_to (List.length item.group.members) else memory.kept_size
 ;;
 
 let next memory pass =
@@ -223,35 +239,36 @@ let next memory pass =
     match pass.todo with
     | [] -> None
     | item :: _ ->
-      let size =
-        if item.as_is then Request.Up_to (List.length item.group.members) else memory.kept_size
-      in
+      let size = item_size memory item in
       Some { facts = item.group.members; size; slots = walked memory item.group.members })
 ;;
 
-let rec rest_after ~sent members =
-  match sent, members with
-  | [], rest -> Some rest
-  | _ :: _, [] -> None
-  | fact :: sent, member :: members ->
-    if Ledger.compare_fact_ref fact member = 0 then rest_after ~sent members else None
-;;
-
-(* The batch asked and the list after it. Model [Cut], generalized: the
-   frame or the kept size may have held only the first facts of the head;
-   the rest stays next, made again rather than kept as it is. *)
-let take pass ~sent =
+(* Apply a frame cut to the issued item only. Save its unasked suffix
+   when it came from a place, even if the host never starts another walk. *)
+let take memory pass ~sent =
   match pass.todo, sent with
   | [], _ -> Error No_item
   | _ :: _, [] -> Error Not_a_prefix_of_the_request
-  | item :: later, _ :: _ ->
-    (match rest_after ~sent item.group.members with
-     | None -> Error Not_a_prefix_of_the_request
-     | Some [] -> Ok (item.group, later)
-     | Some (_ :: _ as rest) ->
-       Ok
-         ( { item.group with members = sent }
-         , { group = { item.group with members = rest }; as_is = false } :: later ))
+  | item :: later, first :: _ ->
+    let cap = match item_size memory item with
+      | Request.Fill_frame -> None
+      | Request.Up_to count -> Some count
+    in
+    let equal x y = Ledger.compare_fact_ref x y = 0 in
+    match Laws.take_request equal cap sent item.group.members with
+    | None -> Error Not_a_prefix_of_the_request
+    | Some rest ->
+      let suffix = { item.group with members = rest } in
+      let later = match rest with
+        | [] -> later
+        | _ :: _ -> { group = suffix; as_is = false } :: later
+      in
+      let fixed = Fact_map.mem first memory.places in
+      let places =
+        if fixed then save suffix (Fact_map.remove first memory.places) else memory.places
+      in
+      let quiet = List.fold_left (fun acc fact -> Fact_set.remove fact acc) memory.quiet sent in
+      Ok ({ memory with places; quiet }, { item.group with members = sent }, later, fixed)
 ;;
 
 let ended pass = { pass with todo = [] }
@@ -261,21 +278,15 @@ let answered memory pass ~sent =
   then Ok (memory, ended pass)
   else
     Result.map
-      (fun (asked, later) ->
-         let gone = Fact_set.of_list asked.members in
+      (fun (memory, asked, later, _) ->
+         let refused = List.fold_left (fun map fact -> Fact_map.remove fact map) memory.refused sent in
          let kept_size =
            if Laws.remember_size asked.chain
-           then Request.Up_to (List.length asked.members)
+           then Request.Up_to (List.length sent)
            else memory.kept_size
          in
-         ( { memory with
-             places = without gone memory.places
-           ; refused = Fact_map.filter (fun fact _ -> not (Fact_set.mem fact gone)) memory.refused
-           ; quiet = Fact_set.diff memory.quiet gone
-           ; kept_size
-           }
-         , { pass with todo = later } ))
-      (take pass ~sent)
+         issue { memory with refused; kept_size } later)
+      (take memory pass ~sent)
 ;;
 
 let word_of heard slot =
@@ -286,28 +297,16 @@ let word_of heard slot =
 
 (* Model [Narrow]: the older half next as it is, then the newer half made
    again on its own. *)
-let narrow memory pass ~asked ~later ~chain =
-  let half = List.length asked.members / 2 in
-  let older = { members = List.take half asked.members; chain } in
-  let newer = { members = List.drop half asked.members; chain } in
-  ( { memory with places = without (Fact_set.of_list asked.members) memory.places }
-  , { pass with todo = { group = older; as_is = true } :: { group = newer; as_is = false } :: later }
-  )
+let narrow memory ~asked ~later ~chain =
+  let left, right = Laws.halves asked.members in
+  let older = { members = left; chain } and newer = { members = right; chain } in
+  let places = memory.places |> save older |> save newer in
+  issue { memory with places }
+    ({ group = older; as_is = true } :: { group = newer; as_is = false } :: later)
 ;;
 
-let fixed_single memory fact =
-  List.exists
-    (fun group ->
-       match group.members with
-       | [ member ] -> Ledger.compare_fact_ref member fact = 0
-       | [] | _ :: _ :: _ -> false)
-    memory.places
-;;
-
-let place memory pass ~asked ~later ~refused =
-  let gone = Fact_set.of_list asked.members in
-  ( { memory with places = asked :: without gone memory.places; refused }
-  , { pass with todo = later } )
+let place memory ~asked ~later ~refused =
+  issue { memory with places = save asked memory.places; refused } later
 ;;
 
 let mark_refusals memory fact words =
@@ -328,25 +327,24 @@ let unanswered memory pass ~sent ~heard =
   then Ok (memory, ended pass)
   else
     Result.map
-      (fun (asked, later) ->
+      (fun (memory, asked, later, fixed) ->
          let words = List.map (fun slot -> slot, word_of heard slot) (walked memory asked.members) in
          let single =
            match asked.members with
            | [ fact ] -> Some fact
            | [] | _ :: _ :: _ -> None
          in
-         let fixed = Option.fold ~none:false ~some:(fixed_single memory) single in
          match
            Laws.decide_unanswered (Option.is_some single) fixed asked.chain (List.map snd words)
          with
-         | Laws.Divide chain -> narrow memory pass ~asked ~later ~chain
+         | Laws.Divide chain -> narrow memory ~asked ~later ~chain
          | Laws.Wait_for_tick ->
            let quiet = Fact_set.union memory.quiet (Fact_set.of_list asked.members) in
-           { memory with quiet }, { pass with todo = later }
-         | Laws.Keep_place -> place memory pass ~asked ~later ~refused:memory.refused
+           issue { memory with quiet } later
+         | Laws.Keep_place -> place memory ~asked ~later ~refused:memory.refused
          | Laws.Keep_single ->
            let refused = Option.fold ~none:memory.refused
                ~some:(fun fact -> mark_refusals memory fact words) single in
-           place memory pass ~asked ~later ~refused)
-      (take pass ~sent)
+           place memory ~asked ~later ~refused)
+      (take memory pass ~sent)
 ;;

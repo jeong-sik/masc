@@ -84,7 +84,9 @@ val waiting : memory -> bool
 (** Whether a tick pass has something to ask (model [Waiting]): a waiting
     fact, or a place that is not set aside. *)
 
-(** One pass's work list. *)
+(** One pass's work list. Each successful decision issues a new work list
+    bound to the returned memory. A superseded list cannot apply its answer
+    again, even if the lane and slot list did not change. *)
 type pass
 
 val start
@@ -104,7 +106,9 @@ val start
     [Commit]: one batch of the facts that are in no place and do not wait.
     [Tick]: one batch of those facts and the waiting ones together, then each
     place that is not set aside as it is, oldest first. The waiting facts are
-    taken out of the memory. *)
+    retained until each request consumes them, so a tick interrupted before
+    its first walk does not make them eligible for a commit. Each identity
+    occurs once, at its first position in [pending]. *)
 
 (** The next request of a pass. [facts] in pending order; prepare at most
     [size] of them. [slots] are the slots to walk: for one fact, those that
@@ -125,7 +129,7 @@ type error =
   | No_item  (** The pass has no request out. *)
   | Not_a_prefix_of_the_request
   (** The facts sent are empty or not the first facts of {!next}'s
-      request. *)
+      request, or exceed the request's size. *)
 
 val error_to_string : error -> string
 
@@ -149,7 +153,9 @@ val unanswered
 
     - Two facts or more, and a slot had a word (model [Narrow]): the older
       half is asked next as it is, then the newer half is made again on its
-      own. Neither half takes in facts that come after it in the list.
+      own. Neither half takes in facts that come after it in the list. The memory
+      holds both halves immediately, so an interrupted pass cannot rebuild
+      their parent. A frame cut leaves the unsent suffix in its own place.
     - Two facts or more, and every slot was quiet (model [AllQuiet]): a fresh
       batch leaves its facts waiting for the tick; a narrowed one is kept as
       a place and asked as it is on the tick.

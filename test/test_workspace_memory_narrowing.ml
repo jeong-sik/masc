@@ -296,6 +296,79 @@ let test_slot_pairs () =
     words
 ;;
 
+let accepted = function Ok answer -> answer | Error e -> Alcotest.fail (N.error_to_string e)
+
+let test_interrupted_split () =
+  let pending = [ 1; 2; 3; 4 ] in
+  let memory, pass = start (fresh ()) pending in
+  let memory, _ =
+    accepted (N.unanswered memory pass ~sent:(facts pending) ~heard:[ "a", N.Sized ])
+  in
+  (* The next walk did not run. The owner can stop when the provider rests
+     or an internal failure interrupts the pass. *)
+  let memory, pass = start ~wake:N.Tick memory (pending @ [ 5 ]) in
+  let memory, sent = run memory pass ~reply:(fun _ _ -> Answered) in
+  check_batches "new arrivals do not rebuild the refused batch" [ [ 5 ]; [ 1; 2 ]; [ 3; 4 ] ] sent;
+  Alcotest.check size "keeps the original size evidence" (Request.Up_to 2) (N.size memory)
+;;
+
+let test_interrupted_prefix () =
+  let pending = [ 1; 2; 3; 4; 5; 6 ] in
+  let memory, pass = start (fresh ()) pending in
+  let memory, _ =
+    run memory pass ~reply:(fun rows _ ->
+      if List.length rows = 6 then Heard [ "a", N.Unsized ] else Heard [])
+  in
+  let memory, pass = start ~wake:N.Tick memory pending in
+  let memory, _ = accepted (N.answered memory pass ~sent:(facts [ 1 ])) in
+  let memory, pass = start memory [ 2; 3; 4; 5; 6; 7 ] in
+  let memory, sent = run memory pass ~reply:(fun _ _ -> Answered) in
+  check_batches "the unsent remainder cannot join new work" [ [ 7 ] ] sent;
+  let memory, pass = start ~wake:N.Tick memory [ 2; 3; 4; 5; 6 ] in
+  let _, sent = run memory pass ~reply:(fun _ _ -> Answered) in
+  check_batches "both surviving siblings stay intact" [ [ 2; 3 ]; [ 4; 5; 6 ] ] sent
+;;
+
+let test_interrupted_quiet_tick () =
+  let memory, pass = start (fresh ()) [ 1; 2 ] in
+  let memory, _ = run memory pass ~reply:(fun _ _ -> Heard []) in
+  let memory, _ = start ~wake:N.Tick memory [ 1; 2 ] in
+  let memory, pass = start memory [ 1; 2; 3 ] in
+  let _, sent = run memory pass ~reply:(fun _ _ -> Answered) in
+  check_batches "an unstarted walk does not spend a tick" [ [ 3 ] ] sent
+;;
+
+let test_response_is_single_use () =
+  let memory, stale = start (fresh ()) [ 1; 2 ] in
+  let memory, current =
+    accepted (N.unanswered memory stale ~sent:(facts [ 1; 2 ]) ~heard:[ "a", N.Sized ])
+  in
+  let memory, ignored = accepted (N.answered memory stale ~sent:(facts [ 1; 2 ])) in
+  Alcotest.(check bool) "an earlier question cannot be applied twice" true
+    (Option.is_none (N.next memory ignored));
+  let _, sent = run memory current ~reply:(fun _ _ -> Answered) in
+  check_batches "the real continuation survives" [ [ 1 ]; [ 2 ] ] sent;
+  let reset = N.restart memory ~requests:first_lane.requests in
+  Alcotest.(check bool) "even an identical generation cannot revive a stale pass" true
+    (Option.is_none (N.next reset current))
+;;
+
+let test_sent_cannot_exceed_size () =
+  let memory, pass = start (fresh ()) [ 1; 2; 3; 4 ] in
+  let memory, _ = run memory pass ~reply:(refuse_over_two N.Sized) in
+  let memory, pass = start memory [ 5; 6; 7 ] in
+  let sent = facts [ 5; 6; 7 ] in
+  Alcotest.(check bool) "answer cannot exceed Up_to" true (Result.is_error (N.answered memory pass ~sent));
+  Alcotest.(check bool) "nor can a rejection" true
+    (Result.is_error (N.unanswered memory pass ~sent ~heard:[ "a", N.Unsized ]))
+;;
+
+let test_unique_pending () =
+  let memory, pass = start (fresh ()) [ 2; 1; 2; 3; 1 ] in
+  let _, sent = run memory pass ~reply:(fun _ _ -> Answered) in
+  check_batches "one position per pending identity, in first-seen order" [ [ 2; 1; 3 ] ] sent
+;;
+
 let test_tick_wins () =
   Alcotest.(check bool) "tick with commit" true (N.combine_wake N.Commit N.Tick = N.Tick);
   Alcotest.(check bool) "commit with commit" true (N.combine_wake N.Commit N.Commit = N.Commit)
@@ -318,6 +391,12 @@ let () =
         ; Alcotest.test_case "a fact change forgets" `Quick test_fact_change_forgets
         ; Alcotest.test_case "the facts sent lead the request" `Quick test_sent_must_lead_the_request
         ; Alcotest.test_case "all pairs of slot outcomes" `Quick test_slot_pairs
+        ; Alcotest.test_case "interrupted split" `Quick test_interrupted_split
+        ; Alcotest.test_case "interrupted prefix" `Quick test_interrupted_prefix
+        ; Alcotest.test_case "interrupted quiet tick" `Quick test_interrupted_quiet_tick
+        ; Alcotest.test_case "response is single use" `Quick test_response_is_single_use
+        ; Alcotest.test_case "sent cannot exceed size" `Quick test_sent_cannot_exceed_size
+        ; Alcotest.test_case "unique pending" `Quick test_unique_pending
         ; Alcotest.test_case "tick wins" `Quick test_tick_wins
         ] )
     ]

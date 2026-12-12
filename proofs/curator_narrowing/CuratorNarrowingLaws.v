@@ -204,3 +204,97 @@ Qed.
 Theorem mixed_cannot_become_sized words :
   descend Other words = Other.
 Proof. reflexivity. Qed.
+
+(** The provider only sees the nonempty prefix that survived both the
+    remembered limit and the actual rendered frame. A reply for a longer
+    prefix must not consume the unsent suffix. *)
+Section Requests.
+Context {Fact : Type}.
+Variable equal : Fact -> Fact -> bool.
+Hypothesis equal_spec : forall x y, equal x y = true <-> x = y.
+
+Fixpoint rest_after (sent facts : list Fact) :=
+  match sent with
+  | [] => Some facts
+  | x :: xs =>
+      match facts with
+      | [] => None
+      | y :: ys => if equal x y then rest_after xs ys else None
+      end
+  end.
+
+Definition within (cap : option nat) count :=
+  match cap with None => true | Some n => count <=? n end.
+
+Definition take_request cap sent facts :=
+  match sent with
+  | [] => None
+  | _ :: _ => if within cap (length sent) then rest_after sent facts else None
+  end.
+
+Lemma prefix_reconstruction sent xs rest :
+  rest_after sent xs = Some rest <-> xs = sent ++ rest.
+Proof.
+  revert xs. induction sent as [|x sent IH]; intros xs.
+  - cbn. split; congruence.
+  - destruct xs as [|y ys]; [cbn; split; discriminate|].
+    cbn. destruct (equal x y) eqn:E.
+    + apply equal_spec in E. subst. rewrite IH. split; congruence.
+    + split; [discriminate|]. intro H. inversion H; subst.
+      rewrite (proj2 (equal_spec x x) eq_refl) in E. discriminate.
+Qed.
+
+Theorem sent_exact cap sent facts rest :
+  take_request cap sent facts = Some rest <->
+  sent <> [] /\ within cap (length sent) = true /\ facts = sent ++ rest.
+Proof.
+  unfold take_request. destruct sent; [intuition discriminate|].
+  destruct (within _ _); [rewrite prefix_reconstruction|]; intuition discriminate.
+Qed.
+
+Theorem cap_enforced n sent facts rest :
+  take_request (Some n) sent facts = Some rest -> length sent <= n.
+Proof. rewrite sent_exact. intros [_ [E _]]. now apply Nat.leb_le. Qed.
+
+Definition halves (sent : list Fact) :=
+  let n := Nat.div2 (length sent) in (firstn n sent, skipn n sent).
+
+Theorem ordered_split sent :
+  fst (halves sent) ++ snd (halves sent) = sent.
+Proof. apply firstn_skipn. Qed.
+
+Theorem proper_split sent :
+  2 <= length sent ->
+  0 < length (fst (halves sent)) < length sent /\
+  0 < length (snd (halves sent)) < length sent.
+Proof.
+  intros H. unfold halves. cbn [fst snd]. rewrite length_firstn, length_skipn.
+  pose proof (Nat.lt_div2 (length sent) ltac:(lia)) as L.
+  assert (0 < Nat.div2 (length sent)) by
+    (destruct (length sent) as [|[|n]] in H |- *; [lia|lia|apply Nat.lt_0_succ]).
+  lia.
+Qed.
+
+(** [work] counts the unresolved nodes in the worst full binary tree.
+    Even if the request frame cuts off an additional suffix, the weight
+    of all children together falls strictly below their parent's. *)
+Definition weight (xs : list Fact) := 2 * length xs - 1.
+
+Theorem split_work sent :
+  2 <= length sent ->
+  weight sent = S (weight (fst (halves sent)) + weight (snd (halves sent))).
+Proof.
+  intros H. pose proof (proper_split sent H) as P.
+  pose proof (f_equal (@length Fact) (ordered_split sent)) as E.
+  rewrite length_app in E. unfold weight. lia.
+Qed.
+
+Theorem partial_consumption cap sent facts rest :
+  take_request cap sent facts = Some rest ->
+  weight rest < weight facts /\ weight sent + weight rest <= weight facts.
+Proof.
+  rewrite sent_exact. intros [L [_ ->]]. unfold weight. rewrite length_app.
+  destruct sent; [contradiction|]. cbn. lia.
+Qed.
+
+End Requests.

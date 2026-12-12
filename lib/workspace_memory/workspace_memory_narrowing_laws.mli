@@ -7,6 +7,10 @@ val snd : ('a1 * 'a2) -> 'a2
 
 
 
+module Nat :
+ sig
+ end
+
 val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
@@ -14,6 +18,8 @@ val existsb : ('a1 -> bool) -> 'a1 list -> bool
 val forallb : ('a1 -> bool) -> 'a1 list -> bool
 
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
+
 
 type wake =
 | Commit
@@ -56,3 +62,14 @@ val descend : chain -> word list -> chain
 val decide_unanswered : bool -> bool -> chain -> word list -> disposition
 
 val remember_size : chain -> bool
+
+val rest_after :
+  ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> 'a1 list option
+
+val within : int option -> int -> bool
+
+val take_request :
+  ('a1 -> 'a1 -> bool) -> int option -> 'a1 list -> 'a1 list -> 'a1 list
+  option
+
+val halves : 'a1 list -> 'a1 list * 'a1 list

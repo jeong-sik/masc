@@ -464,6 +464,20 @@ sources=[]
     check int "a currently authenticated retry after key rotation retains original work" 202 second;
     check string "same original ID" event_id (response_field "event_id" ack);
     check string "retry state" "already_retained" (response_field "state" ack);
+    let activity headers =
+      send ~meth:"GET" ~path:"/api/v1/external-activity" ~headers ~body:"" in
+    let status,activity_json = activity admin in
+    check int "admin reads inbound activity" 200 status;
+    let rows = Yojson.Safe.Util.(Yojson.Safe.from_string activity_json |> member "entries" |> to_list
+      |> List.filter (fun row -> member "kind" row = `String "webhook_in")) in
+    check int "key rotation and retry show one occurrence" 1 (List.length rows);
+    let receipt = List.hd rows in
+    check string "declared port" binding Yojson.Safe.Util.(member "label" receipt |> to_string);
+    check bool "neither payload nor signature nor authority" true
+      (List.for_all (fun field -> Yojson.Safe.Util.member field receipt = `Null)
+         ["payload";"body";"signature";"principal";"headers";"url"]);
+    let status,_ = activity (Masc_test_rbac_fixture.worker_headers fx) in
+    check int "member cannot read operator traffic" 403 status;
     recover ();
     check int "a cable installed later cannot receive the old delivery" 0 (count "late-reader");
     check int "replay through TCP does not add another schedule for the original event"

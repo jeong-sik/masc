@@ -1358,6 +1358,19 @@ let check_posted ~key ~request_id (envelope : Patchbay_signal.trigger_envelope) 
       (Yojson.Safe.sort (`List (List.map Patchbay_addon_chain.payload_ref_to_yojson envelope.refs))));
   payload
 
+let check_webhook_activity config expected code =
+  let page = match External_activity.page ~base_path:config.Workspace.base_path
+      ~readers:[Installation] ~before:None with
+    | Ok page -> page
+    | Error _ -> fail "could not read webhook activity" in
+  let rows = member "entries" page |> Yojson.Safe.Util.to_list
+    |> List.filter (fun row -> text "kind" row = "webhook_out") in
+  check int "one user-visible dispatch" 1 (List.length rows);
+  let row = List.hd rows in
+  check string "transport outcome" expected (text "state" row);
+  check (option int) "HTTP status" code (member "http_status" row |> Yojson.Safe.Util.to_int_option);
+  check string "webhook binding" webhook_label (text "label" row)
+
 let test_webhook_confirmed_recovery () =
   with_webhook (fun ~clock ~config ~config_root ~worker ~declare:_ ->
     with_receiver accepted (fun posts ->
@@ -1372,6 +1385,7 @@ let test_webhook_confirmed_recovery () =
               | Some receipt -> receipt.state = Lane_addon_action.Confirmed | None -> false);
             request_id) in
       let payload = check_posted ~key:fixture_key ~request_id envelope posts in
+      check_webhook_activity config "confirmed" (Some 202);
       let connection = member "connection" payload in
       check (list string) "the receiving installation's declared connection" ["desk";"composer";webhook_label]
         (List.map (fun field -> text field connection) ["run_id";"installation_id";"binding_id"]);
@@ -2608,6 +2622,7 @@ let test_webhook_unknown_is_not_replayed () =
       ignore (check_posted ~key:fixture_key ~request_id envelope posts);
       Patchbay_runtime.recover_addon_acts ~config;
       check int "the ambiguous external request was sent once" 1 (List.length !posts);
+      check_webhook_activity config "unconfirmed" None;
       check int "the ordinary worker did not run" 0 (List.length !(worker.calls));
       check delivery "an ambiguous response publishes no acceptance" [] (told_reader ~config_root)))
 

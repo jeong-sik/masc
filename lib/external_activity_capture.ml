@@ -1,0 +1,65 @@
+module A = External_activity
+
+type observation = {
+  base_path : string;
+  owner : A.owner;
+  key : string;
+  at : float;
+  event : A.event;
+}
+
+let write { base_path; owner; key; at; event } =
+  A.observe ~base_path ~owner ~key ~at event
+
+let sink = Atomic.make write
+
+(* Keep one bounded window of metadata in memory. The source itself owns
+   retry and delivery, even when this index is busy or unavailable. *)
+let install ~sw =
+  let capacity = 100 in
+  let pending = Eio.Stream.create capacity in
+  let producers = Stdlib.Mutex.create () in
+  let offer row =
+    let accepted = Stdlib.Mutex.protect producers (fun () ->
+      if Eio.Stream.length pending >= capacity then false
+      else (Eio.Stream.add pending row; true)) in
+    if not accepted then Log.Keeper.warn "external activity queue full, observation dropped" in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    let rec loop () = write (Eio.Stream.take pending); loop () in
+    loop ());
+  Eio.Switch.on_release sw (fun () ->
+    ignore (Atomic.compare_and_set sink offer write : bool));
+  Atomic.set sink offer
+
+let observe build =
+  match (Atomic.get sink) (build ()) with
+  | () -> ()
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception _ -> Log.Keeper.warn "external activity capture unavailable"
+
+let room = function
+  | Surface_ref.Discord { guild_id = Some _; channel_name; _ }
+  | Surface_ref.Slack { channel_name; _ } -> channel_name
+  | Discord { guild_id = None; _ } | Dashboard _ | Webhook _
+  | Agent | Broadcast | Gate _ -> None
+
+let chat ~base_path ~keeper ?room ?key channel =
+  let owner = match A.keeper keeper with
+    | result -> result
+    | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+    | exception _ -> None in
+  fun interaction ->
+    Option.iter (fun owner ->
+      observe (fun () ->
+        let key = match key with Some id -> id | None -> Random_id.uuid_v7 () in
+        { base_path; owner; key; at = Time_compat.now ();
+          event = A.Chat { channel; room; interaction } })) owner
+
+let webhook ~base_path ~(connection : Lane_webhook_binding.connection) ~key ~at delivery =
+  observe (fun () ->
+    let owner = match connection.identity with
+      | Installation -> A.Installation
+      | Keeper name -> A.Keeper { name; principal = connection.principal_fingerprint } in
+    let installation = connection.installation_id and binding = connection.binding_id in
+    let key = Yojson.Safe.to_string (`List [`String installation; `String binding; `String key]) in
+    { base_path; owner; key; at; event = A.Webhook { installation; binding; delivery } })

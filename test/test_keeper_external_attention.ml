@@ -87,6 +87,23 @@ let with_temp_base name f =
     ~finally:(fun () -> try remove_tree base_path with _ -> ())
     (fun () -> f base_path)
 
+let test_discord_ambient_activity () =
+  with_temp_base "discord-ambient-activity" @@ fun base_path ->
+  let message = item ~external_message:(external_message "msg-1") ~urgency:A.Ambient () in
+  Alcotest.(check bool) "message retained" true (A.record ~base_path message = `Recorded);
+  let module Activity = Masc.External_activity in
+  let readers = Option.to_list (Activity.keeper message.keeper_name) in
+  match Activity.page ~base_path ~readers ~before:None with
+  | Error _ -> Alcotest.fail "could not read activity"
+  | Ok page ->
+      let open Yojson.Safe.Util in
+      let rows = page |> member "entries" |> to_list in
+      Alcotest.(check int) "one observation" 1 (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check string) "observed channel" "discord" (member "service" row |> to_string);
+      Alcotest.(check string) "no claim that the Keeper replied" "ambient" (member "kind" row |> to_string);
+      Alcotest.(check bool) "omit private text" true (member "content" row = `Null)
+
 let test_account_requires_matching_origin () =
   with_temp_base "keeper-external-attention-account" @@ fun base_path ->
   let user_id = "900000000000000001" in
@@ -531,6 +548,7 @@ let () =
       );
       ( "store",
         [
+          Alcotest.test_case "passive Discord activity" `Quick test_discord_ambient_activity;
           Alcotest.test_case "unsupported account keys preserve stored observations" `Quick
             test_unsupported_account_does_not_hide_stored_observations;
           Alcotest.test_case "tail boundary preserves a complete first row" `Quick

@@ -32,6 +32,7 @@ val adapter_loop :
   ?reply_to_message_id:string ->
   events:Keeper_chat_events.t ->
   ?base_url:string ->
+  ?on_visible_reply:((unit, error) result -> unit) ->
   ?on_send_result:((unit, error) result -> unit) ->
   unit ->
   unit
@@ -74,6 +75,9 @@ val adapter_loop :
     draft POST failed without an id leaves a landed draft as it is: asking
     again past the window would create a message only to delete it.
 
+    [on_visible_reply] observes the transport result of an answer, status
+    or rich message at run completion. A discarded draft or a silent turn
+    has no such result.
     [on_send_result] is invoked once at terminal delivery. The primary reply
     must deliver its final text or error, including any overflow, or delete
     its draft. When [reply_to_message_id] is present, [Run_finished] also
@@ -124,6 +128,7 @@ module For_testing : sig
     ?now:(unit -> float) ->
     ?sleep:(float -> unit) ->
     ?fresh_nonce:(unit -> Discord_rest_client.nonce) ->
+    ?on_visible_reply:((unit, error) result -> unit) ->
     ?on_send_result:((unit, error) result -> unit) ->
     unit ->
     unit

@@ -247,7 +247,7 @@ let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) reply
   Masc.Keeper_chat_events.Reply_details
     { reply; turn_outcome; turn_ref = answer_turn; terminal_stream_scope = None }
 
-let run_adapter ?stream_transport ?set_activity_status events ~send_plain
+let run_adapter ?on_visible_reply ?stream_transport ?set_activity_status events ~send_plain
     ~send_blocks =
   Eio_main.run @@ fun _env ->
   let stream = Masc.Keeper_chat_events.create () in
@@ -257,14 +257,16 @@ let run_adapter ?stream_transport ?set_activity_status events ~send_plain
   let outcomes = ref [] in
   S.adapter_loop ~keeper_name:feedback_keeper ~events:stream ~send_plain ~send_blocks
     ?stream_transport ?set_activity_status
+    ?on_visible_reply
     ~on_send_result:(fun result -> outcomes := result :: !outcomes)
     ();
   List.rev !outcomes
 
 let test_adapter_terminal_success_once () =
   let sends = ref [] in
+  let visible = ref [] in
   let outcomes =
-    run_adapter
+    run_adapter ~on_visible_reply:(fun r -> visible := Result.is_ok r :: !visible)
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-1"; thread_id = "thread-1" }
       ; Masc.Keeper_chat_events.Text_delta {text="done"; response=Server_text}
@@ -277,6 +279,7 @@ let test_adapter_terminal_success_once () =
         sends := ("blocks", content) :: !sends;
         Ok ())
   in
+  check (list bool) "visible delivery receipts" [true] !visible;
   check int "one terminal callback" 1 (List.length outcomes);
   check bool "terminal callback succeeds" true (outcomes = [ Ok () ]);
   check (list (pair string string)) "one final blocks send"
@@ -480,8 +483,9 @@ let test_adapter_settles_when_the_bus_closes_without_a_terminal () =
 
 let test_adapter_empty_terminal_settles_ok () =
   let sends = ref 0 in
+  let visible = ref [] in
   let outcomes =
-    run_adapter
+    run_adapter ~on_visible_reply:(fun r -> visible := Result.is_ok r :: !visible)
       [ Masc.Keeper_chat_events.Run_finished { run_id = "run-empty" } ]
       ~send_plain:(fun ~content:_ ->
         incr sends;
@@ -490,6 +494,7 @@ let test_adapter_empty_terminal_settles_ok () =
         incr sends;
         Ok ())
   in
+  check (list bool) "visible delivery receipts" [] !visible;
   check int "empty terminal makes no Slack call" 0 !sends;
   check bool "empty terminal settles Ok ()" true (outcomes = [ Ok () ])
 

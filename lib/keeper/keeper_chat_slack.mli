@@ -75,6 +75,7 @@ val adapter_loop :
   keeper_name:string ->
   events:Keeper_chat_events.t ->
   ?base_url:string ->
+  ?on_visible_reply:((unit, error) result -> unit) ->
   ?on_send_result:((unit, error) result -> unit) ->
   unit ->
   unit
@@ -111,6 +112,9 @@ val adapter_loop :
     [base_url] is used to build public voice-audio URLs; when omitted the
     configured {!Env_config_core.masc_http_base_url} is used.
 
+    [on_visible_reply] observes the transport result of an answer, status
+    or rich message at run completion. A discarded draft or a silent turn
+    has no such result.
     [on_send_result] is invoked exactly once for the terminal
     [Run_finished]/[Event_error] delivery. Interim protocol diagnostics do not
     settle the callback, so an earlier diagnostic cannot hide a later final
@@ -188,6 +192,7 @@ module For_testing : sig
     send_blocks:(content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
     ?set_activity_status:(status:session_status -> (unit, error) result) ->
     ?base_url:string ->
+    ?on_visible_reply:((unit, error) result -> unit) ->
     ?on_send_result:((unit, error) result -> unit) ->
     unit ->
     unit

@@ -5,7 +5,7 @@ module D = Masc.Keeper_chat_discord.For_testing
 let contains haystack needle =
   String_util.contains_substring haystack needle
 
-let run_adapter ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
+let run_adapter ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
     ?(real_clock = false)
     ?(note_target = fun _ -> ()) ?(send_embed = fun ~reply_to_message_id:_ _ -> Ok ())
     ?(delete_message = fun ~message_id -> failf "unexpected delete of %s" message_id)
@@ -28,6 +28,7 @@ let run_adapter ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
       note_target reply_to_message_id;
       send_message ~content)
     ?show_activity ?clock ?now ?sleep ?fresh_nonce
+    ?on_visible_reply
     ~on_send_result:(fun result -> outcomes := result :: !outcomes) ();
   List.rev !outcomes
 
@@ -244,8 +245,9 @@ let test_rich_embeds_cut_long_hangul_between_characters () =
 
 let test_terminal_callback_once_for_fallback_post () =
   let final_posts = ref [] in
+  let visible = ref [] in
   let outcomes =
-    run_adapter
+    run_adapter ~on_visible_reply:(fun r -> visible := Result.is_ok r :: !visible)
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-fallback"; thread_id = "thread-fallback" }
       ; Masc.Keeper_chat_events.Text_delta {text="hello"; response=Server_text}
@@ -259,6 +261,7 @@ let test_terminal_callback_once_for_fallback_post () =
         final_posts := content :: !final_posts;
         Ok ())
   in
+  check (list bool) "visible delivery receipts" [true] !visible;
   check_single_ok "fallback terminal result" outcomes;
   check (list string) "one final POST" [ "hello" ] (List.rev !final_posts)
 
@@ -431,8 +434,9 @@ let test_adapter_settles_when_the_bus_closes_without_a_terminal () =
 
 let test_adapter_empty_terminal_settles_ok () =
   let sends = ref 0 in
+  let visible = ref [] in
   let outcomes =
-    run_adapter
+    run_adapter ~on_visible_reply:(fun r -> visible := Result.is_ok r :: !visible)
       [ Masc.Keeper_chat_events.Run_finished { run_id = "run-empty" } ]
       ~post_message:(fun ~nonce:_ ~content:_ ->
         incr sends;
@@ -444,6 +448,7 @@ let test_adapter_empty_terminal_settles_ok () =
         incr sends;
         Ok ())
   in
+  check (list bool) "visible delivery receipts" [] !visible;
   check int "empty terminal makes no Discord call" 0 !sends;
   check_single_ok "empty terminal settles Ok ()" outcomes
 
@@ -473,8 +478,9 @@ let test_completed_external_effect_settles_without_duplicate_send () =
 
 let test_terminal_callback_reports_final_patch_failure () =
   let patch_calls = ref 0 in
+  let visible = ref [] in
   let outcomes =
-    run_adapter
+    run_adapter ~on_visible_reply:(fun r -> visible := Result.is_ok r :: !visible)
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-patch"; thread_id = "thread-patch" }
       ; Masc.Keeper_chat_events.Text_delta {text="hello "; response=Server_text}
@@ -491,6 +497,7 @@ let test_terminal_callback_reports_final_patch_failure () =
         Error (Discord_rest_client.Network "final patch failed"))
       ~send_message:(fun ~content:_ -> fail "no overflow expected")
   in
+  check (list bool) "visible delivery receipts" [false] !visible;
   check int "one final PATCH" 1 !patch_calls;
   check_single_network_error "final PATCH failure" "final patch failed" outcomes
 

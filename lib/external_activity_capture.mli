@@ -1,0 +1,19 @@
+(** Passive observation after the connector has accepted a message or
+    reported an actual send. Do not pass message text or transport errors. *)
+val install : sw:Eio.Switch.t -> unit
+(** The server's bounded metadata queue takes disk I/O off delivery fibers.
+    Standalone calls without a server switch write their observations inline. *)
+
+val room : Surface_ref.t -> string option
+(** Only channel names on Slack and Discord, never DM addresses. *)
+
+val chat :
+  base_path:string -> keeper:string -> ?room:string -> ?key:string ->
+  External_activity.channel -> (External_activity.interaction -> unit)
+(** Capture before admission or dispatch so reassignment during a send
+    cannot attribute the result to a later owner. Without [key], a new
+    observation identifies this one transport attempt. *)
+
+val webhook :
+  base_path:string -> connection:Lane_webhook_binding.connection ->
+  key:string -> at:float -> External_activity.webhook -> unit

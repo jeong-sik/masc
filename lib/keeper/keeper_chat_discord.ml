@@ -302,7 +302,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     (* NDT-OK: a nonce is an opaque Discord dedupe key; nothing branches on
        its value. Tests inject [fresh_nonce]. *)
     ?(fresh_nonce = Discord_rest_client.fresh_nonce)
-    ?(on_send_result = fun _ -> ()) () =
+    ?(on_visible_reply = fun _ -> ()) ?(on_send_result = fun _ -> ()) () =
   let post_reply = post_message ~reply_to_message_id in
   let send_reply = send_message ~reply_to_message_id in
   (* Waiting out the edit interval needs a clock. Without one (and without an
@@ -316,8 +316,10 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
   (* A terminal write is the last one this reply gets, so it waits out one
      429 instead of leaving a live preview in the channel. *)
   let finally_write request = Discord_rest_client.with_rate_limit_wait ?clock request in
+  let sent_rich = ref false in
   let rich_delivery = ref (Ok ()) in
   let note_rich_delivery outcome =
+    sent_rich := true;
     rich_delivery := combine_delivery_results !rich_delivery outcome;
     match outcome with
     | Ok () -> ()
@@ -528,15 +530,15 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
               in
               combine_delivery_results head_result (send_rest rest)
         in
-        let final_result, reply_text =
+        let final_result, reply_text, visible =
           match Keeper_chat_reply_draft.final draft with
           | Some (Keeper_chat_blocks.Connector_text text) ->
-              deliver (delivered_messages text), Some text
+              deliver (delivered_messages text), Some text, true
           | Some (Keeper_chat_blocks.Connector_status { kind }) ->
               deliver
                 (delivered_messages
                    (Keeper_chat_blocks.status_kind_connector_text kind)),
-              None
+              None, true
           | Some Keeper_chat_blocks.Connector_no_visible_reply | None ->
               (* The turn left no answer in this channel: an external effect
                  delivered it elsewhere, the Keeper chose silence, or the run
@@ -551,7 +553,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                 | Not_requested | Unanswered (Retry_available | Retry_spent) ->
                     Ok ()
               in
-              cleanup, None
+              cleanup, None, false
         in
         let final_result =
           if Option.is_some reply_to_message_id
@@ -559,6 +561,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
           else final_result
         in
         on_send_result final_result;
+        if visible then on_visible_reply final_result
+        else if !sent_rich then on_visible_reply !rich_delivery;
         (match reply_text with
          | Some text
            when Option.is_none reply_to_message_id || Result.is_ok final_result ->
@@ -714,7 +718,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
   | _ -> run ()
 
 let adapter_loop ~clock ~token ~channel_id ?reply_to_message_id ~events ?base_url
-    ?(on_send_result = fun _ -> ()) () =
+    ?on_visible_reply ?(on_send_result = fun _ -> ()) () =
   adapter_loop_with_transport ?reply_to_message_id ~events
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
       Discord_rest_client.with_rate_limit_wait ~clock (fun () ->
@@ -732,7 +736,7 @@ let adapter_loop ~clock ~token ~channel_id ?reply_to_message_id ~events ?base_ur
       |> Result.map (fun _ -> ()))
     ~show_activity:(fun () ->
       Discord_rest_client.trigger_typing ~clock ~token ~channel_id ())
-    ~clock ?base_url ~on_send_result ()
+    ~clock ?base_url ?on_visible_reply ~on_send_result ()
 
 module For_testing = struct
   let streaming_patch_content = streaming_patch_content

@@ -3193,6 +3193,15 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
             in
             let closed = ref false in
             let delivery, resolve_delivery = Eio.Promise.create () in
+            let observe_reply channel =
+              let observe =
+                External_activity_capture.chat ~base_path ~keeper:keeper_name
+                  ?room:(External_activity_capture.room operation_payload.source.surface)
+                  ~key:operation_id channel in
+              fun result ->
+                observe (External_activity.Reply
+                  (match result with Ok () -> Confirmed | Error _ -> Unconfirmed))
+            in
             let settle_delivery result =
               (* See terminal delivery race: the first resolver is authoritative. *)
               ignore (Eio.Promise.try_resolve resolve_delivery result : bool)
@@ -3247,6 +3256,7 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                 | Some token ->
                   fork_adapter (fun () ->
                     Keeper_chat_discord.adapter_loop
+                      ~on_visible_reply:(observe_reply Discord)
                       ~clock
                       ~token
                       ~channel_id
@@ -3277,6 +3287,7 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                 | Ok token ->
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop
+                      ~on_visible_reply:(observe_reply Slack)
                       ~clock
                       ~token
                       ~channel:channel_id
@@ -3311,6 +3322,7 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                 and Slack ones, which is why iMessage has no
                 [Keeper_chat_*] adapter module beside theirs. *)
              | Keeper_continuation_channel.Telegram {bot_user_id;chat_id;message_thread_id;direct_messages_topic_id;reply_to_message_id;_} ->
+               let observe = observe_reply Telegram in
                fork_adapter (fun () ->
                  let load_blocks turn_ref =
                    let select (row:Keeper_chat_store.chat_message) =
@@ -3329,10 +3341,13 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                      | [] -> Error "Telegram terminal assistant row is not persisted"
                      | _::_ -> Error "Telegram terminal assistant row is ambiguous") in
                  settle_delivery (Keeper_chat_telegram.deliver ~events ~load_blocks ~send:(fun messages ->
-                   Channel_gate_telegram_state.send_message ~clock ~bot_user_id ~chat_id
+                   let sent = Channel_gate_telegram_state.send_message ~clock ~bot_user_id ~chat_id
                      ~message_thread_id ~direct_messages_topic_id ~reply_to_message_id ~html:true ~messages ()
-                   |> Result.map_error (Format.asprintf "%a" Channel_gate_telegram_state.pp_send_error))))
+                     |> Result.map_error (Format.asprintf "%a" Channel_gate_telegram_state.pp_send_error) in
+                   observe sent;
+                   sent)))
              | Keeper_continuation_channel.Imessage { chat_guid; _ } ->
+               let observe = observe_reply Imessage in
                (match Channel_gate_imessage_state.reply_target ~chat_guid with
                 | Error detail ->
                   settle_delivery (Error detail);
@@ -3353,10 +3368,11 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                               would be worse than sending none. *)
                            | None -> Ok ()
                            | Some reply ->
-                             Channel_gate_imessage_state.send_message
+                             let sent = Channel_gate_imessage_state.send_message
                                ~chat_guid:target_chat_guid ~content:reply ()
-                             |> Result.map_error
-                                  Imessage_applescript.error_to_string)
+                               |> Result.map_error Imessage_applescript.error_to_string in
+                             observe sent;
+                             sent)
                       | Keeper_chat_run_signal.Failed message ->
                         settle_delivery (Error message)
                       | Keeper_chat_run_signal.Progress -> loop reply

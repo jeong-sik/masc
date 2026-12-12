@@ -1658,6 +1658,11 @@ let replay_connector_post_with_senders
     Keeper_tool_execution.success
       (Keeper_surface_post.ok_json ~surface:connector ?message_id ())
   in
+  let post channel =
+    let observe = External_activity_capture.chat
+        ~base_path:config.Workspace.base_path ~keeper:meta.name channel in
+    fun outcome -> observe (External_activity.Post outcome)
+  in
   (* [effect_disposition] decides whether the keeper may correct and retry
      inside the same provider turn ({!Keeper_runtime_failure_route}: a proven
      pre-effect rejection must never reach the terminal effect boundary), so
@@ -1695,18 +1700,21 @@ let replay_connector_post_with_senders
       ?gate_context ?gate_grant ~input
       ~call_summary:(connector_post_call_summary replay)
     @@ fun () ->
+    let observe = post (match Keeper_native_origin_reply.protocol route with
+      | `Telegram -> Telegram | `Imessage -> Imessage) in
     (match Keeper_native_origin_reply.check_binding ~keeper_name:meta.name route with
-     | Error detail -> fail (Keeper_native_origin_reply.connector route)
+     | Error detail -> observe Not_sent; fail (Keeper_native_origin_reply.connector route)
          ~effect_disposition:Tool_result.Proven_pre_effect detail
      | Ok () ->
        match Eio_context.get_clock_opt () with
-       | None -> fail (Keeper_native_origin_reply.connector route)
+       | None -> observe Not_sent; fail (Keeper_native_origin_reply.connector route)
            ~effect_disposition:Tool_result.Proven_pre_effect "native reply requires the runtime clock"
        | Some clock ->
          match Keeper_native_origin_reply.send ~clock route ~content with
-         | Error detail -> fail (Keeper_native_origin_reply.connector route)
+         | Error detail -> observe Unconfirmed; fail (Keeper_native_origin_reply.connector route)
              ~effect_disposition:Tool_result.Effect_outcome_unknown detail
          | Ok () ->
+           observe Confirmed;
            match Keeper_chat_store.append_assistant_message_result
              ~base_dir:config.Workspace.base_path ~keeper_name:meta.name ~content
              ~conversation_id:(Keeper_native_origin_reply.conversation_id route)
@@ -1725,11 +1733,13 @@ let replay_connector_post_with_senders
       ~input
       ~call_summary:(connector_post_call_summary replay)
     @@ fun () ->
+    let observe = post Discord in
     (* Read after approval: the bytes sent are the bytes stored now. A
        missing or unreadable file, or audio that does not transcode, stops
        the post before anything is sent. *)
     (match Keeper_discord_post_files.prepare ~base_path:config.Workspace.base_path files with
     | Error detail ->
+      observe Not_sent;
       fail Keeper_surface_post.discord_label
         ~effect_disposition:Tool_result.Proven_pre_effect detail
     | Ok attachments ->
@@ -1777,6 +1787,9 @@ let replay_connector_post_with_senders
          Format.asprintf "%a" Channel_gate_discord_state.pp_send_error send_error
        in
        let failed disposition =
+         observe (match disposition with
+           | Tool_result.Proven_pre_effect -> Not_sent
+           | Proven_post_effect | Effect_outcome_unknown -> Unconfirmed);
          fail Keeper_surface_post.discord_label ~effect_disposition:disposition detail
        in
        (match send_error with
@@ -1789,6 +1802,7 @@ let replay_connector_post_with_senders
              then Tool_result.Proven_pre_effect
              else Tool_result.Effect_outcome_unknown)
         | Channel_gate_discord_state.Partially_posted { posted = first, rest; _ } ->
+          observe Unconfirmed;
           let posted_text =
             String.concat
               "\n"
@@ -1803,6 +1817,7 @@ let replay_connector_post_with_senders
                 ^ persist_detail)
            | Ok () -> fail_partial Keeper_surface_post.discord_label detail))
      | Error (Channel_gate_discord_state.Voice_failed_after_text _ as post_error) ->
+       observe Unconfirmed;
        (* Discord returned the text's id, so the text is in the channel: the
           Keeper is told so and the conversation records it, or posting the
           text again would show it twice. *)
@@ -1815,6 +1830,7 @@ let replay_connector_post_with_senders
             (detail ^ "; local chat persistence of the text also failed: " ^ persist_detail)
         | Ok () -> fail_partial Keeper_surface_post.discord_label detail)
      | Ok message_id ->
+       observe Confirmed;
        (match record_posted_text content with
         | Error detail ->
           fail_after_effect
@@ -1832,6 +1848,7 @@ let replay_connector_post_with_senders
       ~input
       ~call_summary:(connector_post_call_summary replay)
     @@ fun () ->
+    let observe = post Slack in
     let send_result =
       match slack_send with
       | Some send -> Ok (send ~thread_ts ~channel:channel_id ~content ~blocks ~mention_user_ids)
@@ -1850,16 +1867,21 @@ let replay_connector_post_with_senders
     in
     (match send_result with
      | Error token_error ->
+       observe Not_sent;
        Keeper_tool_execution.failure
          ~class_:Tool_result.Runtime_failure
          ~effect_disposition:Tool_result.Proven_pre_effect
          (Keeper_surface_post.error_json (Slack_app.token_error_to_string token_error))
      | Ok (Error send_error) ->
+       observe (match Keeper_chat_slack.effect_disposition send_error with
+         | Tool_result.Proven_pre_effect -> Not_sent
+         | Proven_post_effect | Effect_outcome_unknown -> Unconfirmed);
        fail
          Keeper_surface_post.slack_label
          ~effect_disposition:(Keeper_chat_slack.effect_disposition send_error)
          (Format.asprintf "%a" Keeper_chat_slack.pp_error send_error)
      | Ok (Ok ()) ->
+       observe Confirmed;
        let surface, conversation_id =
          slack_post_chat_route
            ~base_dir:config.Workspace.base_path

@@ -750,7 +750,7 @@ let adapter_loop_with_transport
        content:string -> blocks:Yojson.Safe.t list -> (unit, error) result)
     ?set_activity_status
     ?base_url
-    ?(on_send_result = fun _ -> ()) () =
+    ?(on_visible_reply = fun _ -> ()) ?(on_send_result = fun _ -> ()) () =
   let tool_trail = ref (Keeper_chat_tool_trail.create ()) in
   let cards = ref (Keeper_chat_slack_cards.create ()) in
   let initial_stream =
@@ -1196,7 +1196,7 @@ let adapter_loop_with_transport
         loop ()
     | Run_finished { run_id = _ } ->
         let event_blocks = List.rev !acc_blocks in
-        let result =
+        let result, visible =
           match Keeper_chat_reply_draft.final !draft with
           | Some (Keeper_chat_blocks.Connector_text reply) ->
             (* The answer, and only the answer, can be rated. *)
@@ -1212,24 +1212,25 @@ let adapter_loop_with_transport
                      (Ids.Turn_ref.to_string turn);
                    [])
             in
-            deliver_reply ~reply ~event_blocks ~feedback
+            deliver_reply ~reply ~event_blocks ~feedback, true
           | Some (Keeper_chat_blocks.Connector_status status) ->
             (* The status stands in for the turn's text as a block of its
                own. *)
-            deliver_blocks ~blocks:(event_blocks @ [ status_block_json status ])
+            deliver_blocks ~blocks:(event_blocks @ [ status_block_json status ]), true
           | Some Keeper_chat_blocks.Connector_no_visible_reply | None ->
             (match !settled_by_effect, event_blocks with
              | false, _ :: _ ->
                (* Links, images and audio the turn produced still go out,
                   as Discord sends them when they arrive. *)
-               deliver_blocks ~blocks:event_blocks
+               deliver_blocks ~blocks:event_blocks, true
              | true, _ | false, [] ->
                (* The turn left no answer here: an external effect
                   delivered it, the Keeper chose silence, or the run ended
                   without one. The stream messages and their cards go away. *)
-               discard_streams ())
+               discard_streams (), false)
         in
         on_send_result result;
+        if visible then on_visible_reply result;
         end_activity ();
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->
@@ -1369,7 +1370,7 @@ let stream_recipient ~direct_messages_team_id ~team_id ~user_id =
   | None, (Some _ | None) -> None
 
 let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient ~keeper_name ~events
-    ?base_url ?on_send_result () =
+    ?base_url ?on_visible_reply ?on_send_result () =
   let set_activity_status =
     match thread_ts with
     | Some thread_ts ->
@@ -1412,7 +1413,7 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient ~keeper_name ~even
       send_message ~clock ?thread_ts ~token ~channel ~content ())
     ~send_blocks:(fun ~content ~blocks ->
       send_message_with_blocks ~clock ?thread_ts ~token ~channel ~content ~blocks ())
-    ~keeper_name ~events ?set_activity_status ?base_url ?on_send_result ()
+    ~keeper_name ~events ?set_activity_status ?base_url ?on_visible_reply ?on_send_result ()
 
 module For_testing = struct
   type nonrec stream_transport = stream_transport =

@@ -660,7 +660,20 @@ let record_with_clock ~now ~base_path item =
 ;;
 
 let record ~base_path item =
-  record_with_clock ~now:Time_compat.now ~base_path item
+  let surface = item.conversation.surface in
+  let capture channel =
+    External_activity_capture.chat ~base_path ~keeper:item.keeper_name
+      ?room:(External_activity_capture.room surface) ~key:item.event_id channel in
+  let notify = match surface with
+    | Discord _ -> capture Discord
+    | Slack _ -> capture Slack
+    | Dashboard _ | Webhook _ | Agent | Broadcast | Gate _ -> ignore in
+  let result = record_with_clock ~now:Time_compat.now ~base_path item in
+  (match result with
+   | `Recorded ->
+       notify (match item.urgency with Ambient -> Ambient | Direct_message | Mention | System -> Message)
+   | `Duplicate _ | `Error _ -> ());
+  result
 ;;
 
 module For_testing = struct

@@ -10,7 +10,6 @@
     Extracted from Keeper_context_runtime as part of #4955 god-file split. *)
 
 open Keeper_meta_contract
-open Keeper_context_core
 
 type post_turn_lifecycle = {
   updated_meta : keeper_meta;
@@ -32,6 +31,23 @@ let durable_checkpoint_bytes ~(config : Workspace.config) ~(meta : keeper_meta) 
   | Error error ->
     Error (Keeper_checkpoint_store.checkpoint_load_error_to_string error)
 
+(* The stored head's count, like the byte count above. The checkpoint the
+   turn saved holds only a tail when the turn read one, so its length is not
+   the history's. *)
+let durable_message_count ~(config : Workspace.config) ~(meta : keeper_meta) =
+  let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+  let session_dir = Keeper_types_support.keeper_session_dir config trace_id in
+  Keeper_checkpoint_store.canonical_message_count ~session_dir ~session_id:trace_id
+  |> Result.map_error Keeper_checkpoint_store.checkpoint_load_error_to_string
+
+let unavailable ~(meta : keeper_meta) ~what ~phase detail =
+  Log.Keeper.warn "keeper:%s checkpoint %s unavailable: %s" meta.name what detail;
+  Otel_metric_store.inc_counter
+    Keeper_metrics.(to_string PostTurnWireinFailures)
+    ~labels:[("keeper", meta.name); ("phase", phase)]
+    ();
+  None
+
 let apply_post_turn_lifecycle
     ~(config : Workspace.config)
     ~(meta : keeper_meta)
@@ -44,23 +60,17 @@ let apply_post_turn_lifecycle
         checkpoint_bytes = None;
         message_count = None;
       }
-  | Some cp ->
-      let ctx = context_of_agent_core_checkpoint cp in
-      let base_meta = meta in
-      let meta_after_context_check = base_meta in
+  | Some _ ->
       {
-        updated_meta = meta_after_context_check;
+        updated_meta = meta;
         checkpoint_bytes =
           (match durable_checkpoint_bytes ~config ~meta with
            | Ok bytes -> bytes
            | Error detail ->
-             Log.Keeper.warn
-               "keeper:%s checkpoint byte count unavailable: %s"
-               meta.name detail;
-             Otel_metric_store.inc_counter
-               Keeper_metrics.(to_string PostTurnWireinFailures)
-               ~labels:[("keeper", meta.name); ("phase", "checkpoint_bytes")]
-               ();
-             None);
-        message_count = Some (message_count ctx);
+             unavailable ~meta ~what:"byte count" ~phase:"checkpoint_bytes" detail);
+        message_count =
+          (match durable_message_count ~config ~meta with
+           | Ok count -> count
+           | Error detail ->
+             unavailable ~meta ~what:"message count" ~phase:"checkpoint_messages" detail);
       }

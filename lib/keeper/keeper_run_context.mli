@@ -28,6 +28,11 @@ type run_context =
             its end context carries. *)
   ; workspace_root : string
   ; ctx_work : working_context
+  ; history : Keeper_turn_history.t
+        (** How the turn's checkpoints are saved: whole, or as a tail after
+            its base. Its checkpoint is [ctx_work]'s, and its
+            {!Keeper_turn_history.first_message} is [ctx_work]'s
+            [first_message]. *)
   ; resume_agent_core_checkpoint : Agent_core.Checkpoint.t option
   ; start_turn_count : int
   ; receipt_started_at : string

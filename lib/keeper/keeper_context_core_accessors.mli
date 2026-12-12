@@ -17,6 +17,8 @@ type session_context = Keeper_types.session_context
    the values [Keeper_context_core_accessors] defines itself. *)
 include module type of Keeper_context_core_history
 
+(** The messages of the stored history up to the context's last: those
+    before its first ([first_message]) and those it holds. *)
 val message_count : working_context -> int
 
 (** Construct a fresh working context with the given system prompt.

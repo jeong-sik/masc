@@ -22,9 +22,10 @@ let persist_message = Keeper_context_core.persist_message
 let persist_tool_observation = Keeper_context_core.persist_tool_observation
 
 let context_of_agent_core_checkpoint = Keeper_context_core.context_of_agent_core_checkpoint
+let context_of_turn_history = Keeper_context_core.context_of_turn_history
 
 type checkpoint_load = Keeper_context_core.checkpoint_load =
-  | Checkpoint_loaded of working_context
+  | Checkpoint_loaded of Keeper_turn_history.t
   | Checkpoint_absent
   | Checkpoint_unread of Keeper_checkpoint_store.checkpoint_load_error
 

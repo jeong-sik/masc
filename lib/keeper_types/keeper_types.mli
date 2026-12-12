@@ -31,6 +31,10 @@ type tool_call_entry = {
 
 type working_context = {
   checkpoint : Agent_core.Checkpoint.t;
+  first_message : int;
+      (** How many messages of the stored history come before
+          [checkpoint]'s first: 0 when [checkpoint] holds the whole history,
+          the tail's base when it holds a tail. *)
 }
 
 type session_context = {

@@ -38,7 +38,9 @@ type tool_call_entry =
 (* ================================================================ *)
 
 type working_context =
-  { checkpoint : Agent_core.Checkpoint.t }
+  { checkpoint : Agent_core.Checkpoint.t
+  ; first_message : int
+  }
 
 type session_context =
   { session_id : string

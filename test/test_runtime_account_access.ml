@@ -40,6 +40,38 @@ let postures =
   Runtime_native_tools.[ Native_none; Native_read; Native_full ]
 ;;
 
+let check_prompt_route (type c) (client : c Account.client) ~home ~directory ~endpoint ~key =
+  let save name = name, Sys.getenv_opt name in
+  let saved = List.map save [ directory; endpoint; key ] in
+  let restore = function
+    | name, Some value -> Unix.putenv name value
+    | name, None -> Unix.unsetenv name
+  in
+  Fun.protect ~finally:(fun () -> List.iter restore saved) @@ fun () ->
+  let capture declaration =
+    match Account.capture ~client ~declaration with
+    | Ok captured -> Access.seal captured
+    | Error detail -> Alcotest.failf "account capture failed: %s" detail
+  in
+  Unix.putenv directory home;
+  Unix.putenv endpoint "https://first.invalid";
+  Unix.putenv key "synthetic-one";
+  let original = capture None in
+  let fingerprint = Access.prompt_route_fingerprint in
+  let before = fingerprint original in
+  let explicit = capture (Some home) in
+  Alcotest.(check string) "same directory" (Access.home original) (Access.home explicit);
+  let same sealed = String.equal before (fingerprint sealed) in
+  Alcotest.(check bool) "different home selection" false (same explicit);
+  Unix.putenv key "synthetic-two";
+  Alcotest.(check bool) "no credentials in the size key" true (same (capture None));
+  Unix.putenv endpoint "https://second.invalid";
+  Alcotest.(check bool) "the existing capture is frozen" true (same original);
+  Alcotest.(check bool) "different projected endpoint" false (same (capture None));
+  Alcotest.(check bool) "the explicit home still excludes the inherited endpoint" true
+    (String.equal (fingerprint explicit) (fingerprint (capture (Some home))))
+;;
+
 let test_published_once () =
   Eio_main.run (fun _env ->
     let root = Filename.temp_dir "runtime-account-access-" "" in
@@ -50,6 +82,10 @@ let test_published_once () =
         let home = Filename.concat root "claude-home" in
         Unix.mkdir base_path 0o700;
         Unix.mkdir home 0o700;
+        check_prompt_route Account.Claude_code ~home ~directory:"CLAUDE_CONFIG_DIR"
+          ~endpoint:"ANTHROPIC_BASE_URL" ~key:"ANTHROPIC_API_KEY";
+        check_prompt_route Account.Codex ~home ~directory:"CODEX_HOME"
+          ~endpoint:"OPENAI_BASE_URL" ~key:"OPENAI_API_KEY";
         let host_base =
           match
             Authz_boot_mode_read.tool

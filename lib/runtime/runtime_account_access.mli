@@ -54,6 +54,13 @@ val seal_person
 (** The home of a sealed account. It carries no credential. *)
 val home : 'client sealed -> string
 
+val prompt_route_fingerprint : 'client sealed -> string
+(** A SHA-256 fingerprint for reusing a refusal about prompt size. It
+    covers the selected home and its source, and a fixed set of projected
+    endpoint and model selectors. It never reads credentials or the live
+    process environment. It cannot authorize a dispatch or establish
+    account equality for reload. *)
+
 val claude_quota_scope :
   Runtime_official_account.claude_code sealed -> Runtime_quota_window.scope
 (** The quota location of the selected Claude Code account. A person's

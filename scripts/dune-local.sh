@@ -135,7 +135,7 @@ _print_lock_holders() {
   pids="$(lsof -t "$lock_file" 2>/dev/null | sort -u || true)"
   [[ -n "$pids" ]] || return 0
 
-  printf '[dune-local] %s lock holder(s):\n' "$label" >&2
+  printf '[dune-local] processes with the %s lock file open:\n' "$label" >&2
   local pid row
   while IFS= read -r pid; do
     [[ "$pid" =~ ^[0-9]+$ ]] || continue
@@ -146,6 +146,34 @@ _print_lock_holders() {
       printf '[dune-local]   pid=%s (process exited before ps snapshot)\n' "$pid" >&2
     fi
   done <<< "$pids"
+}
+
+# Prints held, free or unknown: whether a process holds the flock(2) that
+# Dune takes on its build-dir lock file. An open file is not a held lock: a
+# Docker Desktop VM keeps read handles on files its containers once looked
+# up, so lsof lists the VM for a lock file nobody holds.
+# Limits: a lock taken by a dune inside a Docker Desktop container is not
+# visible from the host, so a containerized dune building this same
+# directory reads as free (masc's Docker sandboxes mount each Keeper's own
+# playground, not a host checkout). The probe holds the lock while `true`
+# runs, so a dune started outside this wrapper in that moment reports the
+# build dir as locked.
+_build_lock_state() {
+  local lock_file="$1"
+  local status=0
+  if command -v lockf >/dev/null 2>&1; then
+    lockf -s -k -n -t 0 "$lock_file" true 2>/dev/null || status=$?
+  elif command -v flock >/dev/null 2>&1; then
+    flock -n -E 75 "$lock_file" true 2>/dev/null || status=$?
+  else
+    printf 'unknown\n'
+    return 0
+  fi
+  case "$status" in
+    0) printf 'free\n' ;;
+    75) printf 'held\n' ;;
+    *) printf 'unknown\n' ;;
+  esac
 }
 
 # This throttle is scoped by the canonical worktree path. Dune already gives
@@ -219,37 +247,35 @@ if [[ "${GITHUB_ACTIONS:-}" != "true" \
       && "${_subcommand}" != "clean" ]]; then
   _build_lock="${DUNE_BUILD_DIR:-$repo_root/_build}/.lock"
   if [[ -f "${_build_lock}" ]]; then
-    _lock_holders=""
-    _lock_probe=0
-    if command -v lsof >/dev/null 2>&1; then
-      _lock_probe=1
-      _lock_holders="$(lsof -t "${_build_lock}" 2>/dev/null | sort -u || true)"
-    fi
-    if [[ "${_lock_probe}" -eq 1 && -n "${_lock_holders}" ]]; then
-      printf '[dune-local] live Dune build-dir lock holder(s) on %s\n' \
-        "${_build_lock}" >&2
-      _print_lock_holders "${_build_lock}" "Dune build-dir"
-      if [[ "${MASC_DUNE_ALLOW_LIVE_BUILD_LOCK:-0}" != "1" ]]; then
-        printf '[dune-local] refusing to wait behind a live _build/.lock holder outside the local wrapper\n' >&2
-        printf '[dune-local] stop the bare `dune` process or set MASC_DUNE_ALLOW_LIVE_BUILD_LOCK=1 to wait anyway\n' >&2
-        exit 75
-      fi
-      printf '[dune-local] continuing because MASC_DUNE_ALLOW_LIVE_BUILD_LOCK=1\n' >&2
-    elif [[ "${_lock_probe}" -eq 1 ]]; then
-      printf '[dune-local] removing stale _build/.lock (no dune process running)\n' >&2
-      rm -f "${_build_lock}"
-    else
-      _has_dune=0
-      if command -v pgrep >/dev/null 2>&1; then
-        if pgrep -x dune >/dev/null 2>&1; then _has_dune=1; fi
-      elif command -v ps >/dev/null 2>&1; then
-        if grep -q '[d]une' <<<"$(ps aux 2>/dev/null)"; then _has_dune=1; fi
-      fi
-      if [[ "${_has_dune}" -eq 0 ]]; then
-        printf '[dune-local] removing stale _build/.lock (no dune process running)\n' >&2
+    case "$(_build_lock_state "${_build_lock}")" in
+      held)
+        printf '[dune-local] a live process holds the Dune build-dir lock %s\n' \
+          "${_build_lock}" >&2
+        _print_lock_holders "${_build_lock}" "Dune build-dir"
+        if [[ "${MASC_DUNE_ALLOW_LIVE_BUILD_LOCK:-0}" != "1" ]]; then
+          printf '[dune-local] refusing to wait behind a live _build/.lock holder outside the local wrapper\n' >&2
+          printf '[dune-local] stop the bare `dune` process or set MASC_DUNE_ALLOW_LIVE_BUILD_LOCK=1 to wait anyway\n' >&2
+          exit 75
+        fi
+        printf '[dune-local] continuing because MASC_DUNE_ALLOW_LIVE_BUILD_LOCK=1\n' >&2
+        ;;
+      free)
+        printf '[dune-local] removing stale _build/.lock (no process holds its lock)\n' >&2
         rm -f "${_build_lock}"
-      fi
-    fi
+        ;;
+      unknown)
+        _has_dune=0
+        if command -v pgrep >/dev/null 2>&1; then
+          if pgrep -x dune >/dev/null 2>&1; then _has_dune=1; fi
+        elif command -v ps >/dev/null 2>&1; then
+          if grep -q '[d]une' <<<"$(ps aux 2>/dev/null)"; then _has_dune=1; fi
+        fi
+        if [[ "${_has_dune}" -eq 0 ]]; then
+          printf '[dune-local] removing stale _build/.lock (no dune process running)\n' >&2
+          rm -f "${_build_lock}"
+        fi
+        ;;
+    esac
   fi
   # Stale RPC daemon sockets: ~/.local/share/dune/rpc/<pid>.csexp
   # If the PID in the filename is not a running process, the daemon is dead.

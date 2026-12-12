@@ -99,9 +99,18 @@ type asked =
       commit via {!Librarian_store.commit_molt}
       followed by {!Librarian_store.compact_log}. *)
 
+(** One allocation shared by an outstanding ask and its callback.
+    The positive number shown in health responses can wrap. Only the
+    ticket identifies an ask, including across a stop or resume. *)
+module Ticket : sig
+  type t
+  val issue : after:int -> t
+  val number : t -> int
+end
+
 (** The ask that is out. *)
 type asking =
-  { ask : int (** Its number. A writer never gives a number twice. *)
+  { ask : Ticket.t
   ; since : float (** When it started. *)
   ; lane : declared
   (** The declaration it started with: the lane value its question carries
@@ -145,7 +154,7 @@ type state =
 type t =
   { state : state
   ; lane : declared option (** [None]: no lane value is declared. *)
-  ; last_ask : int (** The last number an ask was given. *)
+  ; last_ask : int (** Last display number, initially zero. *)
   ; narrowing : Librarian_width.t
   (** The ranges the lane refused. A boot starts with none; another lane
       value and an adoption empty it. A pulse, a direct write and a
@@ -199,10 +208,9 @@ val boot : place -> at:float -> (Librarian_store.t, Librarian_store.stop) result
     is kept but [lane], the declaration the writer holds, and [last_ask]. The
     narrowing starts empty.
 
-    [last_ask] is the last number this writer's mailbox can still hold an
-    answer for: 0 for a new writer. A resumed writer passes its own, because
-    an answer to an ask it cancelled can still be in the mailbox, and a
-    number given again would make that answer current. *)
+    [last_ask] continues the display sequence after a resume. It rolls
+    over to one after [Int.max_int]. Late callbacks retain their original
+    ticket even when another ask displays the same number. *)
 val booted
   :  place
   -> at:float
@@ -232,7 +240,7 @@ type event =
   | Turn_closed (** A [Closed] or a [Reset] line was appended to the turn log. *)
   | Pulse
   | Ask_ended of
-      { ask : int
+      { ask : Ticket.t
       ; result : ended
       }
   | Declaration_changed of declared option
@@ -253,13 +261,13 @@ type event =
     {b The next ask} (§9.2). The turn log's length is read first. With no
     lane value the writer is [Idle] with that length. Otherwise the turn log
     is read from the tail ({!Librarian_unread.read} up to the first unit
-    with items): something unread is [Asking] with the number after
+    with items): something unread is [Asking] with a fresh ticket following
     [last_ask], at the width {!Librarian_width.next} gives, with the size
     facts held; nothing is [Idle] with the length read first, so a turn
     appended during the read is not counted as seen. The head item alone is
     asked the same way, only on the bottom's verdict below.
 
-    {b A late answer.} An [Ask_ended] whose number is not the current ask's
+    {b A late answer.} An [Ask_ended] whose ticket differs from the current ask's
     is dropped in every state. One that carried an answer is counted
     ([LibrarianLateAnswers], by keeper).
 
@@ -591,8 +599,8 @@ type fiber_change =
   | Cancel (** The ask that was out is not the current one any more. *)
   | Cancel_then_start of asking
 
-(** Read from the numbers of the ask before and after the step: the same
-    number is [Keep], another is [Cancel_then_start], an ask only before is
+(** Compare the tickets before and after the step. The same
+    ticket is [Keep], another is [Cancel_then_start], an ask only before is
     [Cancel], only after is [Start]. Cancelling an ask that has ended does
     nothing. Whether to ask is decided only by the state. *)
 val fiber_change : before:t -> after:t -> fiber_change

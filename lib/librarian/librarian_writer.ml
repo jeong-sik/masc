@@ -45,7 +45,7 @@ type event =
   (* The writer reads the declaration when it takes this: of two that come
      close together, the one taken last carries the newer value. *)
   | Ask_ended of
-      { ask : int
+      { ask : Machine.Ticket.t
       ; result : Machine.ended
       }
   | Write of

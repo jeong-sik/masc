@@ -1318,9 +1318,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
   editsOnRackRef.current = editsOnRack
   draftHeldRef.current = editsOnRack || isNewPatch || activePreset !== null || inWalkthrough
   const liveGroups = snapshot?.groups ?? []
+  // A template update changes the practice example immediately. The ordinary
+  // editor keeps its own draft, including the groups that draft still needs.
   const presetPreview = useMemo(
-    () => (activePreset !== null ? buildPresetPreviewGroups(activePreset, liveGroups) : null),
-    [activePreset, liveGroups],
+    () => (activePreset !== null ? buildPresetPreviewGroups(activePreset, liveGroups, draft?.cables) : null),
+    [activePreset, liveGroups, draft?.cables],
   )
   const walkthroughPreview = useMemo(
     () => (activeWalkthrough !== null ? buildWalkthroughSandboxGroups(activeWalkthrough, liveGroups) : null),
@@ -4298,8 +4300,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
   }, [patches, snapshot?.outJacks, liveGroups, goalPhases, nowSec])
 
   const expandedSig = [...expandedStrips].sort().join(',')
+  // A changed jack can replace a socket without resizing either module.
+  const wiredJackSignature = useMemo(() => JSON.stringify([...wiredJacks]), [wiredJacks])
   const layoutSignature = [
     rackMode,
+    wiredJackSignature,
     // In 보기 the shelves hold the modules the cables name; a cable added elsewhere adds a card to measure.
     viewing ? [...shelfScope].sort().join(',') : '',
     activePresetId ?? '',

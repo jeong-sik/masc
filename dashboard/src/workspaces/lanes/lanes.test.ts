@@ -1943,6 +1943,7 @@ describe('WorkflowsTab DOM integration', () => {
     const source = () => q('pb-jack-domain:tasks.out.task_cancelled')
     await waitFor(() => expect(source()).not.toBeNull())
     expect(q('pb-jack-group:triage.in.dispatch_one')).not.toBeNull()
+    expect(q('pb-jack-group:triage.out.task_submitted')).not.toBeNull()
     expect(q('pb-jack-keeper:coordinator.in.inbox')).not.toBeNull()
     expect(q('pb-jack-tool:masc_board_post.out.succeeded')).not.toBeNull()
     expect(q('pb-jack-addon:telemetry/metrics-probe.in.refresh')).not.toBeNull()

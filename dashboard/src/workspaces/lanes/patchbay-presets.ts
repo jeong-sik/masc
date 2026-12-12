@@ -377,6 +377,7 @@ export function findPatchbayPreset(presets: readonly PatchbayPreset[], id: strin
 export function buildPresetPreviewGroups(
   preset: PatchbayPreset,
   liveGroups: readonly PatchbayGroup[],
+  displayedCables: PatchbayPatch['cables'] = preset.patch.cables,
 ): {
   readonly groups: readonly PatchbayGroup[]
   readonly roleByGroupId: ReadonlyMap<string, string>
@@ -388,7 +389,7 @@ export function buildPresetPreviewGroups(
   // A server template may name a group before the dashboard has role copy for it.
   // This affects preview endpoints only. The assignment sheet still owns its declared roles.
   const roles = new Map(preset.groups.map((spec) => [spec.id, spec]))
-  const ids = new Set([...roles.keys(), ...wiredGroupIds(preset.patch.cables)])
+  const ids = new Set([...roles.keys(), ...wiredGroupIds(displayedCables)])
   const groups: PatchbayGroup[] = [...ids].map((id) => {
     const spec = roles.get(id)
     if (spec) roleByGroupId.set(id, spec.role)

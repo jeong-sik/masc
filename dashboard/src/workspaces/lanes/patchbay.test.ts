@@ -4103,6 +4103,42 @@ describe('PatchbayRack DOM integration', () => {
     expect(fullscreen.getAttribute('aria-pressed')).toBe('false')
   })
 
+  it('remeasures a saved cable when only its source jack changes inside the same module', async () => {
+    const first = storedWithCable()
+    const patch = first.patches[0]!
+    const fromJack = 'domain:tasks.out.task_created'
+    const changed = { ...patch, cables: [{ ...patch.cables[0]!, fromJack }] }
+    const { send } = await mountListening(first, { current: { ...first, patches: [changed] } })
+    await waitFor(() => expect(cableCount()).toBe(1))
+    await send(patchbayChanged())
+    await waitFor(() => {
+      expect(jackEl(fromJack)).not.toBeNull()
+      expect(cableCount()).toBe(1)
+    })
+  })
+
+  it('draws the group of the open preset draft when a new template names a different group', async () => {
+    const base = storedWithCable()
+    const seed = base.patches[0]!
+    const templateId = 'preset-it-studio'
+    const snapshot = (toJack: string) => ({
+      ...base,
+      templates: [{ templateId, patch: { ...seed, id: templateId, cables: [{ ...seed.cables[0]!, toJack }] } }],
+    })
+    const before = 'group:triage.in.dispatch_one'
+    const after = 'group:escalation.in.dispatch_one'
+    const { send, synced } = await mountListening(snapshot(before), { current: snapshot(after) })
+    await act(async () => { fireEvent.click(q('pb-preset-menu-btn')!) })
+    await act(async () => { fireEvent.click(q(`pb-preset-${templateId}`)!) })
+    expect(jackEl(before)).not.toBeNull()
+    synced.mockClear()
+    await send(patchbayChanged())
+    await waitFor(() => expect(synced).toHaveBeenCalled())
+    expect(jackEl(before)).not.toBeNull()
+    expect(jackEl(after)).toBeNull()
+    expect(cableCount()).toBe(1)
+  })
+
   it('keeps unsaved edits through an announced change and says nothing about it', async () => {
     const next = { current: blankRackSnapshot() }
     const { transport, send } = await mountListening(blankRackSnapshot(), next)

@@ -14,7 +14,13 @@ let grant ~base_path access raw =
       Error (Printf.sprintf "Cannot verify the identity of Keeper %s. Check that it has started in this workspace." keeper_name)
 ;;
 
-let set base_path name path readers writers =
+let set base_path name path readers writers unassigned =
+  let* () = match unassigned, readers, writers with
+    | true, [], [] -> Ok ()
+    | true, _, _ -> Error "Use --unassigned alone, without --read or --write."
+    | false, [], [] -> Error "Choose --read or --write for a Keeper, or explicitly use --unassigned."
+    | false, _, _ -> Ok ()
+  in
   let rec collect grants = function
     | [] -> Storage.set ~base_path ~name ~path ~grants:(List.rev grants)
             |> Result.map_error Storage.error_message
@@ -37,7 +43,9 @@ let list base_path =
   in
   List.iter (fun (folder : Storage.folder) ->
     Printf.printf "%s\t%s\t%s\n" folder.name (Yojson.Safe.to_string (`String folder.path))
-      (String.concat ", " (List.map describe folder.grants))) folders;
+      (match folder.grants with
+       | [] -> "(unassigned)"
+       | grants -> String.concat ", " (List.map describe grants))) folders;
   Ok ()
 ;;
 
@@ -53,13 +61,15 @@ let cmd ~base_path =
   let keepers option_name doc = Arg.(value & opt_all string [] & info [option_name] ~docv:"KEEPER" ~doc) in
   let readers = keepers "read" "Allow this Keeper to list and copy in files. May be repeated." in
   let writers = keepers "write" "Allow this Keeper to read and add files. May be repeated." in
+  let unassigned = Arg.(value & flag & info ["unassigned"]
+    ~doc:"Register with no Keeper access. Replaces all previous grants for this name.") in
   let subcommand name doc action =
     let finish = function Ok () -> 0 | Error detail -> prerr_endline detail; 1 in
     Cmd.v (Cmd.info name ~doc) Term.(const finish $ action)
   in
   Cmd.group (Cmd.info "storage" ~doc:"Share host folders with selected Keepers without mounting them in sandboxes.")
     [ subcommand "set" "Register a folder or replace its path and all Keeper permissions."
-        Term.(const set $ base_path $ name $ path $ readers $ writers)
+        Term.(const set $ base_path $ name $ path $ readers $ writers $ unassigned)
     ; subcommand "list" "Print registered folders and stored Keeper names, IDs and permissions."
         Term.(const list $ base_path)
     ; subcommand "remove" "Revoke a registration and leave the directory and its files in place."

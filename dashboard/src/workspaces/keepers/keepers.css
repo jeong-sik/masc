@@ -746,6 +746,15 @@
   cursor: pointer;
 }
 
+.kp-status-label {
+  text-wrap: balance;
+}
+
+.kp-status-label > span {
+  display: inline-block;
+  margin-inline-start: var(--sp-1);
+}
+
 .kp-status-waiting {
   border-top: 1px solid var(--line-1);
   padding-top: var(--sp-2);

@@ -194,7 +194,7 @@ export function decodeWaitingSummary(raw: unknown): KeeperWaitingSummary | null 
 
 // Only the server knows how many rows are future reservations. Older
 // responses carry no such split, and heads are examples, not individual rows.
-export function waitingCounts(summary: KeeperWaitingSummary): string | null {
+export function waitingCountParts(summary: KeeperWaitingSummary): readonly string[] {
   const holding = summary.state_holding_count ?? (summary.state === 'idle' ? 0 : summary.count)
   const scheduled = summary.state_holding_count === undefined ? 0 : summary.count - holding
   const errors = summary.diagnostics?.read_error ?? 0
@@ -211,7 +211,12 @@ export function waitingCounts(summary: KeeperWaitingSummary): string | null {
     if (pending > 0 && !unread && !unobserved) words.push(`대기 ${pending}`)
     if (scheduled > 0) words.push(`예약 ${scheduled}`)
   }
-  return words.length === 0 ? null : words.join(' · ')
+  if (!words.length && summary.count) words.push(`목록 ${summary.count}건`)
+  return words
+}
+
+export function waitingCounts(summary: KeeperWaitingSummary): string | null {
+  return waitingCountParts(summary).join(' · ') || null
 }
 
 /** The turns read's `waiting_errors`: when it is not empty, no Keeper's

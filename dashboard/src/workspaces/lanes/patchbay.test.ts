@@ -1168,6 +1168,10 @@ describe('PatchbayRack DOM integration', () => {
       fireEvent.click(outJack)
     })
     expect(outJack.dataset.armed).toBe('true')
+    const info = container.querySelector<HTMLDetailsElement>('[data-testid="pb-mod-tools"] details')!
+    await act(async () => { fireEvent.click(info.querySelector('summary')!) })
+    expect(info.open).toBe(true)
+    expect(outJack.dataset.armed).toBe('true')
     const inActJack = container.querySelector('[data-testid="pb-jack-addon:run1/wkbl.in.act:publish_card"]') as HTMLButtonElement
     expect(inActJack).not.toBeNull()
     expect(inActJack.dataset.compat).toBe('yes')
@@ -4680,6 +4684,62 @@ describe('PatchbayRack DOM integration', () => {
     await apply()
     expect(transport.savePatch).toHaveBeenCalledTimes(2)
     expect(transport.setKeeperGroup).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['app-builders', 'invalid_toml', 'pb-preset-sheet-submit'],
+    ['app-builders', 'io_error', 'pb-preset-sheet-skip'],
+    ['groups', 'dir_error', 'pb-preset-sheet-skip'],
+  ])('does not replace an unread preset group (%s, %s) via %s', async (idOrFile, reason, action) => {
+    const transport = makeMockTransport([])
+    await mountRack({
+      ...makeFixtureSnapshot(),
+      refusedGroups: [{ idOrFile, reason, detail: 'unreadable' }],
+    }, { transport })
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    await act(async () => { fireEvent.change(q('pb-preset-keeper-b-1')!, { target: { value: 'code-review' } }) })
+    await act(async () => { fireEvent.click(q(action)!) })
+    expect(transport.saveGroup).not.toHaveBeenCalled()
+    expect(transport.setKeeperGroup).not.toHaveBeenCalled()
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    expect(within(q('pb-preset-sheet')!).getByRole('alert')).toBeTruthy()
+  })
+
+  it('can still apply a preset when an unrelated group is unreadable', async () => {
+    const transport = makeMockTransport([])
+    await mountRack({
+      ...makeFixtureSnapshot(),
+      refusedGroups: [{ idOrFile: 'unrelated', reason: 'invalid_toml', detail: null }],
+    }, { transport })
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply', 'pb-preset-sheet-submit']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    expect(transport.saveGroup).toHaveBeenCalledWith(expect.objectContaining({ id: 'app-builders' }))
+    expect(transport.savePatch).toHaveBeenCalledTimes(1)
+  })
+
+  it('rechecks group availability after the assignment sheet opens', async () => {
+    const first = makeFixtureSnapshot()
+    const next: { current: PatchbaySnapshot } = {
+      current: { ...first, refusedGroups: [{ idOrFile: 'code-review', reason: 'io_error', detail: null }] },
+    }
+    const { send, transport } = await mountListening(first, next)
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    await send(patchbayChanged())
+    const apply = async () => {
+      await act(async () => { fireEvent.click(q('pb-preset-sheet-submit')!) })
+    }
+    await apply()
+    expect(transport.saveGroup).not.toHaveBeenCalled()
+    next.current = { ...first, groups: [...first.groups, { ...first.groups[0]!, id: 'code-review', members: [] }] }
+    await send(patchbayChanged())
+    await apply()
+    expect(transport.saveGroup).not.toHaveBeenCalledWith(expect.objectContaining({ id: 'code-review' }))
+    expect(transport.savePatch).toHaveBeenCalledTimes(1)
   })
 
   it('blocks a stale role assignment after its Keeper loses the profile', async () => {

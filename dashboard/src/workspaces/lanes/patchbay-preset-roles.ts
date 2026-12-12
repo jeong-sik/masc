@@ -1,13 +1,14 @@
 import { useId, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { isDismissEscape } from '../../lib/keyboard'
-import type { PatchbayGroup } from './patchbay-model'
+import type { PatchbayGroup, PatchbayRefusedFile } from './patchbay-model'
 import type { PresetGroupSpec } from './patchbay-presets'
 
 // The server moves one Keeper to one group. Only explicit changes may become
 // writes. Existing members, including assignments from a partial save, stay put.
 export function presetRoster(
   live: readonly PatchbayGroup[],
+  refused: readonly PatchbayRefusedFile[],
   groups: readonly PresetGroupSpec[],
   names: readonly string[],
   canJoin: (name: string) => boolean,
@@ -27,8 +28,13 @@ export function presetRoster(
     const name = stored.name.trim()
     return name && name !== stored.id ? `${name} (${stored.id})` : stored.id
   }
-  const creating = groups.filter(group => !existing.has(group.id)).length
-  return { current, groups, names, canJoin, moves, invalid, existing, creating, label }
+  // A failed read also omits a group from the live list. Neither Apply
+  // action may replace its configuration, even when no Keepers move.
+  const missing = groups.filter(group => !existing.has(group.id))
+  const unread = missing.filter(group =>
+    refused.some(file => file.reason === 'dir_error' || file.idOrFile === group.id))
+  const creating = unread.length ? [] : missing
+  return { current, groups, names, canJoin, moves, invalid, creating, unread, label }
 }
 
 interface PresetRolesProps {
@@ -66,16 +72,23 @@ export function PresetRoles({ roster, saving, disabledNote, onChange }: PresetRo
   }
 
   return html`
+    ${roster.unread.length > 0 && html`
+      <div role="alert" className="pb-alert">
+        ${roster.unread.map(group => group.id).join(', ')} 그룹 설정을 읽지 못했습니다. 설정을 확인한 뒤 목록을 새로고침해 주세요.
+      </div>
+    `}
     <ul className="pb-sheet-groups">
       ${roster.groups.map(group => html`
         <li key=${group.id}>
           <strong>${roster.label(group)}</strong>
-          ${roster.creating < roster.groups.length && !roster.existing.has(group.id) && html`<span className="pb-tpl-note">신규</span>`}
+          ${roster.creating.includes(group) && html`<span className="pb-tpl-note">신규</span>`}
           <span className="pb-sheet-role-desc">${group.role}</span>
         </li>
       `)}
     </ul>
-    ${roster.names.length > 0 && html`
+    ${roster.names.length === 0 ? html`
+      <p className="pb-sheet-sub">배정할 Keeper가 없습니다.</p>
+    ` : html`
       <details className="pb-sheet-roster" inert=${saving} onKeyDown=${dismiss}>
         <summary>Keeper 배정${changes.size > 0 ? ` · ${changes.size}명 변경` : ' (선택)'}</summary>
         <div className="pb-roster-list">

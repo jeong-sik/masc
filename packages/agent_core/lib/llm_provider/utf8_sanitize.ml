@@ -284,6 +284,11 @@ let%test "byte scan preserves the scalar decoder's first repair at every offset"
       && List.for_all
            (fun suffix -> check (prefix ^ String.make 96 'x' ^ "한글" ^ suffix))
            [ "😀😀끝"; "끝\xF0\x9F\x98"; "끝\xFF\n"; "\xC0\x80정상적인마지막" ]
+      && List.for_all
+           (fun len ->
+              let suffix = "\xFF" ^ String.make (len - i - 4) 'x' ^ "\xF0\x9F\x98" in
+              check (prefix ^ suffix))
+           [ 63; 64; 65 ]
       && position (i + 1))
   in
   position 0

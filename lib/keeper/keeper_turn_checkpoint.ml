@@ -8,6 +8,15 @@ type input_owner =
   | Native_owner
   | Keeper_owner of (Producer.t, Producer.error) result
 
+(* The last save this writer made: the stage it saved, the checkpoint the
+   save returned (the tail only, for a tail save), and the content digest of
+   the head it wrote, which is the whole stored history's. *)
+type persisted =
+  { stage : Agent_core.Agent.checkpoint_stage
+  ; stored : Agent_core.Checkpoint.t
+  ; content_digest : Agent_core.Checkpoint_objects.digest
+  }
+
 type t =
   { keeper_name : string
   ; session_dir : string
@@ -18,7 +27,7 @@ type t =
   ; cadence : Keeper_checkpoint_cadence.state
   ; clock : Mtime_clock.counter
   ; progress : Keeper_checkpoint_progress.t
-  ; mutable last_persisted : (Agent_core.Agent.checkpoint_stage * Agent_core.Checkpoint.t) option
+  ; mutable last_persisted : persisted option
   ; mutable input_owner : input_owner
   ; working_context : Yojson.Safe.t option
   ; on_stage : (Agent_core.Agent.checkpoint_stage -> unit) option
@@ -41,26 +50,30 @@ let create ~base_path ~keeper_name ~session_dir ~trace_id ~turn_id ~turn_log
   }
 
 let progress t = t.progress
-let last_persisted t = Option.map snd t.last_persisted
+let last_persisted t = Option.map (fun persisted -> persisted.stored) t.last_persisted
 
+(* The head's content digest covers the session, the turn count and every
+   message, so an equal digest means the canonical head is the one this
+   writer's save wrote. Reading it parses the head alone, so objects the head
+   names are not checked again: this save wrote them before the head. *)
 let saved_tool_boundary_is_current t ~turn =
   match t.last_persisted with
-  | Some ((After_tool_results_appended | After_context_injection), checkpoint)
-    when checkpoint.turn_count = turn ->
-    let module Store = Keeper_checkpoint_store in
-    (match Store.exact_snapshot_of_value ~expected_session_id:t.trace_id checkpoint with
+  | Some { stage = After_tool_results_appended | After_context_injection; stored; content_digest }
+    when stored.turn_count = turn ->
+    (match
+       Keeper_checkpoint_store.load_agent_core_content_digest ~session_dir:t.session_dir
+         ~session_id:(Keeper_id.Trace_id.to_string t.trace_id)
+     with
      | Error _ -> false
-     | Ok expected ->
-       match Store.load_agent_core_exact_snapshot ~session_dir:t.session_dir
-               ~session_id:(Keeper_id.Trace_id.to_string t.trace_id) with
-       | Error _ -> false
-       | Ok current ->
-         Keeper_checkpoint_ref.equal
-           (Store.exact_snapshot_reference expected)
-           (Store.exact_snapshot_reference current))
-  | Some ((After_assistant_collected | After_input_wait_changed
+     | Ok current -> String.equal (current :> string) (content_digest :> string))
+  | Some
+      { stage =
+          ( After_assistant_collected | After_input_wait_changed
           | After_rejected_response_dropped | After_tool_results_appended
-          | After_context_injection), _) | None -> false
+          | After_context_injection )
+      ; _
+      }
+  | None -> false
 let elapsed_s t = Mtime.Span.to_float_ns (Mtime_clock.count t.clock) /. 1e9
 
 let observe_stop_reason t hooks =
@@ -130,10 +143,10 @@ let save_closing t closing (checkpoint : Agent_core.Checkpoint.t) =
 
 let persist t ~stage ~stage_label checkpoint =
   match write t ~boundary:Agent_core.Checkpoint_objects.Turn_continues ~stage_label checkpoint with
-  | Ok (Keeper_checkpoint_store.Saved { checkpoint = stored; _ }) ->
+  | Ok (Keeper_checkpoint_store.Saved { checkpoint = stored; content_digest; _ }) ->
       Keeper_turn_log_turn.note_open_save t.turn_log;
       Keeper_checkpoint_cadence.record_persisted t.cadence ~stage ~checkpoint ~now_s:(elapsed_s t);
-      t.last_persisted <- Some (stage, stored);
+      t.last_persisted <- Some { stage; stored; content_digest };
       Keeper_checkpoint_progress.record_saved t.progress stage;
       Ok ()
   | Ok (Keeper_checkpoint_store.Stale_noop _) ->

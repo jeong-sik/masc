@@ -392,7 +392,7 @@ S3d 는 여덟 PR 로 나눈다. 턴이 전체를 읽는 동안 S3d4 와 S3d8 �
 |---|---|
 | S3d1 | `Keeper_turn_history` 와 저장 함수. 턴 writer 가 history 로 저장한다. working context 가 `first_message` 를 들고, manifest·Session·memory 상태는 `first_message + 길이`, post-turn 은 디스크 head 에서 센다 |
 | S3d2 | `first_message` 를 forecast `read_range` 와 요청 `openings` 로 넘긴다. driver, try_provider, official host(Codex, Claude Code), ACP 가 받는다. ACP 는 Start 목록이 canonical handoff 이면 0, 턴 자기 목록(handoff 가 비었거나 못 읽은 경우 포함)이면 턴의 번호다. 단독 forecast 는 전체를 읽으니 0 이다 |
-| S3d3 | 저장 결과가 content digest 를 든다. `saved_tool_boundary_is_current` 는 head 만 견준다. `exact_reference` 와 꼬리 retain 은 턴 자기 증명으로만 만든다 |
+| S3d3 | 두 PR 이다. S3d3a: 저장 결과가 쓴 head 의 content digest 를 든다(꼬리 저장도 전체 이력의 것). `saved_tool_boundary_is_current` 는 그 digest 와 잠금 아래 읽은 head 의 digest 만 견준다. 메시지를 디코드하지 않는다. S3d3b: `exact_reference` 와 꼬리 retain 은 턴 자기 증명으로만 만든다 |
 | S3d4 | agent_core `chain_at`·`head_chain`. 입력 producer 와 direct continuation 의 앞부분 검사를 chain 으로. 지금 걸리는 매 턴 전체 decode 가 여기서 사라진다 |
 | S3d5 | `Full_required` 처리(턴 시작 전체 로드). bridge, hydrate, admission 을 꼬리로. base 앞 열린 묶음을 막는 방법을 정한다 |
 | S3d6 | `full_view`. compaction 생산자가 그것과 메시지 번호 eviction 을 받는다 |

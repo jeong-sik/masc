@@ -165,6 +165,31 @@ let stored_bodies ~session_dir =
 let check_saved label expected_route outcome =
   check string label ("saved " ^ expected_route) (outcome_to_string outcome)
 
+(* A tail save's outcome names the content of the whole stored history: a
+   fresh digest of the whole history decoded from the file, which no kept
+   proof covers, and the digest of the stored head. *)
+let check_names_the_stored_content ~session_dir label outcome =
+  match outcome with
+  | Ok (Store.Saved { content_digest; _ }) ->
+    (match
+       ( Store.load_agent_core_exact_snapshot ~session_dir ~session_id
+       , Store.load_agent_core_content_digest ~session_dir ~session_id )
+     with
+     | Ok whole, Ok head ->
+       (match
+          Store.exact_snapshot_of_value
+            ~expected_session_id:(Keeper_id.Trace_id.of_string session_id |> Result.get_ok)
+            (Store.exact_snapshot_checkpoint whole)
+        with
+        | Ok fresh ->
+          check string (label ^ ": a fresh digest of the whole history")
+            (Store.exact_snapshot_reference fresh).sha256 (content_digest :> string)
+        | Error error -> failf "%s: %s" label (Store.checkpoint_ref_load_error_to_string error));
+       check string (label ^ ": the stored head's") (head :> string) (content_digest :> string)
+     | Error error, _ | _, Error error ->
+       failf "%s: %s" label (Store.checkpoint_ref_load_error_to_string error))
+  | Ok (Store.Stale_noop _) | Error _ -> failf "%s: the save did not save" label
+
 let check_refused label expected outcome =
   check string label ("refused: " ^ expected) (outcome_to_string outcome)
 
@@ -185,7 +210,9 @@ let test_a_tail_saved_onto_its_head_keeps_the_messages_before_it () =
       (List.filteri (fun index _ -> index >= 6) (bodies (turns 5)))
       (bodies tail.checkpoint.messages);
     let next = with_turn tail "turn 5" in
-    check_saved "the tail's save" "onto_head" (save_tail ~session_dir next);
+    let outcome = save_tail ~session_dir next in
+    check_saved "the tail's save" "onto_head" outcome;
+    check_names_the_stored_content ~session_dir "the tail's save onto its head" outcome;
     check (list string) "the files hold every turn" (bodies (turns 6)) (stored_bodies ~session_dir);
     check_saved "the save after it" "onto_head" (save_tail ~session_dir (with_turn next "turn 6"));
     check (list string) "the files hold every turn after the second save" (bodies (turns 7))
@@ -202,8 +229,9 @@ let test_a_tail_saved_after_another_writer_keeps_the_messages_before_its_base ()
     let tail = load_tail ~session_dir ~from:6 in
     save_other ~session_dir ~turn_count:5 (turns 5 @ turn_messages "the other writer");
     let next = with_turn tail "turn 5" in
-    check_saved "the tail's save after the other writer" "after_base:not_proven"
-      (save_tail ~session_dir next);
+    let outcome = save_tail ~session_dir next in
+    check_saved "the tail's save after the other writer" "after_base:not_proven" outcome;
+    check_names_the_stored_content ~session_dir "the tail's save after its base" outcome;
     check (list string) "the files hold the turns before the base and the tail's" (bodies (turns 6))
       (stored_bodies ~session_dir);
     check_saved "the save after it" "onto_head" (save_tail ~session_dir (with_turn next "turn 6")))

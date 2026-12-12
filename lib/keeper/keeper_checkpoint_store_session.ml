@@ -47,6 +47,7 @@ type save_agent_core_outcome =
       ; canonical_bytes : int
       ; plan_route : plan_route
       ; checkpoint : Agent_core.Checkpoint.t
+      ; content_digest : Agent_core.Checkpoint_objects.digest
       }
   | Stale_noop of { incoming_turn_count : int; known_turn_count : int }
 

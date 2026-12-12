@@ -106,6 +106,12 @@ type save_agent_core_outcome =
             stored history reads this, not the value it passed. For
             {!save_agent_core_tail_for_keeper} it is the tail only: the file
             also holds the messages before the tail's base. *)
+      ; content_digest : Agent_core.Checkpoint_objects.digest
+        (** The content digest of the head the save wrote
+            ({!Agent_core.Checkpoint_objects.head_content_digest}): the
+            whole stored history's, also for a tail save. A later read of
+            the canonical head with the same digest holds what this save
+            wrote. *)
       }
   | Stale_noop of { incoming_turn_count : int; known_turn_count : int }
 
@@ -619,6 +625,18 @@ val load_agent_core_exact_snapshot :
   session_dir:string ->
   session_id:string ->
   (exact_checkpoint_snapshot, checkpoint_ref_load_error) result
+
+(** The canonical head's content digest
+    ({!Agent_core.Checkpoint_objects.head_content_digest}), read under the
+    session lock. Only the head is parsed: no object is read and no message
+    is decoded, so a missing or damaged object the head names goes unseen.
+    A head of another session is refused as {!load_agent_core_exact_snapshot}
+    refuses it. A save's [content_digest] equal to it means the canonical
+    head is the one that save wrote. *)
+val load_agent_core_content_digest :
+  session_dir:string ->
+  session_id:string ->
+  (Agent_core.Checkpoint_objects.digest, checkpoint_ref_load_error) result
 
 type canonical_history_boundary =
   { closed_messages : int

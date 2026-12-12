@@ -125,6 +125,35 @@ let with_agent_core_exact_snapshot ~session_dir ~session_id f =
 let load_agent_core_exact_snapshot ~session_dir ~session_id =
   with_agent_core_exact_snapshot ~session_dir ~session_id Fun.id
 
+(* Only the head is parsed: no object is read and no message is decoded, so
+   the read costs the head's size whatever the history's. *)
+let load_agent_core_content_digest ~session_dir ~session_id =
+  match Keeper_id.Trace_id.of_string session_id with
+  | Error reason -> Error (Ref_identity_invalid (Session_id_invalid reason))
+  | Ok expected_session_id ->
+    let read_head session_dir =
+      let canonical_path =
+        agent_core_checkpoint_path
+          ~session_dir
+          ~session_id:(Keeper_id.Trace_id.to_string expected_session_id)
+      in
+      match load_canonical_bytes_strict canonical_path with
+      | Error error -> Error (Ref_read_failed error)
+      | Ok None -> Error Ref_not_found
+      | Ok (Some ((_ : canonical_identity), head_bytes)) ->
+        (match head_of_bytes_off_scheduler head_bytes with
+         | Error error -> Error (Ref_read_failed (classify_objects_error error))
+         | Ok (head : Objects.head) ->
+           (match Keeper_id.Trace_id.of_string head.header.session_id with
+            | Error reason -> Error (Ref_identity_invalid (Session_id_invalid reason))
+            | Ok actual when not (Keeper_id.Trace_id.equal actual expected_session_id) ->
+              Error (Ref_session_mismatch { expected = expected_session_id; actual })
+            | Ok (_ : Keeper_id.Trace_id.t) -> Ok (Objects.head_content_digest head)))
+    in
+    (match with_session_lock ~session_dir read_head with
+     | Ok result -> result
+     | Error detail -> Error (Ref_lock_failed detail))
+
 type canonical_history_boundary =
   { closed_messages : int
   ; open_messages : int

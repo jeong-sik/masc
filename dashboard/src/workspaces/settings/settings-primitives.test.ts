@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
+import { fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { resetRouterForTests } from '../../routes/router'
+import { ROUTE } from '../../routes/paths'
 import { resetShellStateForTests } from '../../shell/shell-state'
-import { SettingsWorkspace } from './index'
+import { CANONICAL_SETTINGS_CATEGORIES, SettingsWorkspace } from './index'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -93,7 +94,8 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
   })
 
   it('toggles Cards <-> Table via SegmentedControl, wires aria-describedby on invalid number, and supports / slash quick-jump + OverflowTabs', async () => {
-    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const onNavigate = vi.fn()
+    render(html`<${SettingsWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
 
     const portInput = await vi.waitFor(() => {
       const el = container.querySelector<HTMLInputElement>('input[aria-label="server.port"]')
@@ -103,7 +105,7 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
 
     // Inline validation links aria-invalid + aria-describedby -> .ap-field-error
     portInput.value = ''
-    portInput.dispatchEvent(new Event('input', { bubbles: true }))
+    fireEvent.input(portInput)
     await vi.waitFor(() => {
       expect(portInput.getAttribute('aria-invalid')).toBe('true')
       const errId = portInput.getAttribute('aria-describedby')
@@ -113,7 +115,7 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
 
     // Switch to dense Table view via SegmentedControl
     const tableBtn = container.querySelector<HTMLButtonElement>('[data-testid="settings-view-table"]')!
-    tableBtn.click()
+    fireEvent.click(tableBtn)
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="settings-field-table"]')).not.toBeNull()
     })
@@ -121,18 +123,23 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
     // Type /providers in search box -> opens SlashCommandMenu and Enter jumps to providers category
     const searchInput = container.querySelector<HTMLInputElement>('input[aria-label="설정 키 검색"]')!
     searchInput.value = '/prov'
-    searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    fireEvent.input(searchInput)
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="settings-slash-menu"]')).not.toBeNull()
     })
-    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    fireEvent.keyDown(searchInput, { key: 'Enter' })
     await vi.waitFor(() => {
       expect(container.querySelector('[data-field-key="providers.openai.model"]')).not.toBeNull()
     })
 
-    // Mobile OverflowTabs renders all 7 canonical categories
+    // The mobile strip reaches each schema category and the host inventory.
+    onNavigate.mockClear()
     const mobileTabs = container.querySelectorAll('[data-testid="settings-mobile-nav"] [role="tab"]')
-    expect(mobileTabs.length).toBe(7)
+    for (const tab of mobileTabs) fireEvent.click(tab)
+    for (const { id } of CANONICAL_SETTINGS_CATEGORIES) {
+      expect(onNavigate).toHaveBeenCalledWith(`${ROUTE.settings}?section=${id}`)
+    }
+    expect(onNavigate).toHaveBeenCalledWith(ROUTE.sharedStorage)
   })
 
   it('uses valid combobox ARIA wiring and previews the latest staged value via /diff after re-editing the same field', async () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, expect, it, vi } from 'vitest'
 import { currentSessionEpoch } from '../../core/auth'
@@ -49,6 +49,57 @@ it('retries a retained image in the same workspace after an HTTP 503', async () 
   expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull()
   await waitFor(() => expect(document.activeElement).toBe(trigger))
   expect(fireEvent.keyDown(trigger, { key: 'Enter', repeat: true })).toBe(false)
+})
+
+it('keeps the thumbnail after the original fails and retries only the original inside the viewer', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined)
+  const path = '/api/v1/attachments/att_' + 'c'.repeat(64)
+  let sequence = 0
+  vi.stubGlobal('URL', class extends URL {
+    static override createObjectURL() { return `blob:preview-${++sequence}` }
+    static override revokeObjectURL = vi.fn()
+  })
+  const image = () => new Response(new Uint8Array([137, 80, 78, 71]), { headers: { 'Content-Type': 'image/png' } })
+  let first!: (response: Response) => void
+  let retry!: (response: Response) => void
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(image())
+    .mockImplementationOnce(() => new Promise(resolve => { first = resolve }))
+    .mockImplementationOnce(() => new Promise(resolve => { retry = resolve }))
+  vi.stubGlobal('fetch', fetch)
+  const view = render(html`<${WorkspaceChatImage}
+    path=${path} caption="문서" workspaceEpoch=${currentSessionEpoch()} />`)
+  const opener = await view.findByRole('button', { name: '문서 크게 보기' })
+  fireEvent.click(opener)
+  const dialog = await view.findByRole('dialog')
+  const preview = within(dialog)
+  const displayed = () => preview.getByRole('img').getAttribute('src')
+  const thumb = displayed()
+  expect(thumb).toBe(opener.querySelector('img')!.getAttribute('src'))
+  expect(preview.getByRole('button', { name: /축소판.*1:1/ })).toBeTruthy()
+  fireEvent.click(preview.getByRole('button', { name: '확대' }))
+  await act(async () => { first(new Response(null, { status: 503 })) })
+  expect(displayed()).toBe(thumb)
+  const button = await preview.findByRole('button', { name: '원본 다시 불러오기' })
+  button.focus()
+  fireEvent.click(button)
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+  expect(dialog.contains(document.activeElement)).toBe(true)
+  expect(preview.queryByRole('button', { name: '원본 다시 불러오기' })).toBeNull()
+  await act(async () => { retry(image()) })
+  await waitFor(() => expect(displayed()).not.toBe(thumb))
+  expect(preview.getByTestId('lightbox-zoom-level').textContent?.trim()).toBe('150%')
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+    window.location.origin + path + '?max_px=640',
+    window.location.origin + path,
+    window.location.origin + path,
+  ])
+  expect(getWorkspaceMediaCacheStats().activeLeases).toBe(2)
+  fireEvent.click(preview.getByRole('button', { name: '닫기' }))
+  await waitFor(() => expect(document.activeElement).toBe(opener))
+  expect(getWorkspaceMediaCacheStats().activeLeases).toBe(1)
+  view.unmount()
+  expect(getWorkspaceMediaCacheStats().activeLeases).toBe(0)
 })
 
 it('reuses the shared LRU cache across remounts and releases leases on unmount', async () => {

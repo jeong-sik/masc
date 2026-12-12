@@ -49,6 +49,8 @@ export type MediaLightboxContent =
       readonly src: string
       readonly alt: string
       readonly hotspots?: readonly ImageHotspot[]
+      /** The displayed pixels are a thumbnail until the original is available. */
+      readonly thumbnail?: 'loading' | { readonly retry: () => void }
     }
   | {
       readonly kind: 'video'
@@ -206,7 +208,9 @@ function LightboxBody({
   }, [isImage, gallery, labelledBy])
 
   const zoomed = isImage && !failed && zoom.kind === 'percent'
-  const toggleLabel = zoom.kind === 'fit' ? '원본 크기 (1:1)' : '화면에 맞추기'
+  const thumbnail = isImage && !failed ? content.thumbnail : undefined
+  const toggleLabel = zoom.kind !== 'fit' ? '화면에 맞추기'
+    : thumbnail ? '축소판 크기 (1:1)' : '이미지 크기 (1:1)'
   const detailsId = `${labelledBy}-details`
   const showDetails = Boolean(footer && expanded)
   const onKeyDown = (event: ReactKeyboardEvent) => {
@@ -410,6 +414,20 @@ function LightboxBody({
         </div>
         ${content.kind === 'video' && !footer && actions && html`
           <div className="media-lightbox-files justify-end">${actions}</div>
+        `}
+        ${thumbnail && html`
+          <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+            <span role="status">${thumbnail === 'loading'
+              ? '축소판 · 원본 불러오는 중…'
+              : '원본을 불러오지 못했습니다. 축소판 표시 중'}</span>
+            ${thumbnail !== 'loading' && html`
+              <button type="button" className="btn-ghost btn-compact" onKeyDown=${preventRepeatedEnter}
+                onClick=${() => {
+                  close.current?.focus()
+                  thumbnail.retry()
+                }}>원본 다시 불러오기</button>
+            `}
+          </div>
         `}
         ${errorBanner && html`
           <div className="ap-error" role="alert" data-testid="lightbox-download-error">${errorBanner}</div>

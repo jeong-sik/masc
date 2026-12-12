@@ -1971,6 +1971,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         setPresetProgress(`그룹 생성 중 (${i + 1}/${missingSpecs.length})…`)
         const gRes = await transport.saveGroup({
           id: spec.id,
+          createOnly: true,
           name: spec.name,
           description: spec.description,
           instructions: spec.instructions,
@@ -2472,6 +2473,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setOpError(null)
     const res = await transport.saveGroup({
       id: gid,
+      createOnly: true,
       name: newGroup.name.trim() || gid,
       description: '',
       instructions: '',

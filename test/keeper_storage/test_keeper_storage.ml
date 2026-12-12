@@ -124,6 +124,131 @@ let test_config_mount ~base_path ~root ~path =
   ignore (ok (resolve ()))
 ;;
 
+module Exchange = Masc.Keeper_host_exchange
+
+let transferred = function
+  | Ok result -> result
+  | Error reason -> Alcotest.fail (Exchange.error_message reason)
+;;
+
+let share ~base_path ~directory (g : Storage.grant) =
+  Exchange.select ~base_path ~keeper:(Name.to_string g.keeper) ~uid:(Some g.uid)
+    ~access:g.access (Shared {storage = "team"; directory}) |> transferred
+;;
+
+let test_transfer ~base_path ~root ~path =
+  let a = grant "editor" Read_write and b = grant "reviewer" Read in
+  ok (Storage.set ~base_path ~name:"team" ~path ~grants:[a; b]);
+  let subdir = "첫 앨범" in
+  Unix.mkdir (Filename.concat path subdir) 0o755;
+  let dir = share ~base_path ~directory:[] b in
+  let listing = transferred (Exchange.incoming dir ~max_bytes:4) in
+  Alcotest.(check (list string)) "existing subfolder" [subdir] listing.directories;
+  let open_folder = share ~base_path ~directory:[subdir] in
+  let writer = open_folder a and reader = open_folder b in
+  let name = "1번.bin" and content = "a\000\255b" in
+  let send content = Exchange.send writer ~name ~content in
+  let delivered = transferred (send content) in
+  let retry = transferred (send content) in
+  Alcotest.(check string) "same-content retry" delivered.sha256 retry.sha256;
+  Alcotest.(check bool) "conflict" true (send "zzzz" = Error Exchange.Different_file);
+  let listed = transferred (Exchange.incoming reader ~max_bytes:4) in
+  Alcotest.(check (list (pair string int))) "file and size" [name, 4] listed.files;
+  Alcotest.(check (list string)) "no staging state in shared folder" [] listed.directories;
+  let receive max_bytes = Exchange.receive reader ~name ~max_bytes in
+  Alcotest.(check string) "another Keeper gets original bytes" content (transferred (receive 4));
+  Alcotest.(check bool) "limit is enforced" true (receive 3 = Error Exchange.Too_large);
+  Alcotest.(check bool) "read-only grant" true
+    (Exchange.send reader ~name:"refused" ~content = Error (Storage_error Denied));
+  let send_empty = Exchange.send writer ~name:"empty" ~content:"" in
+  ignore (transferred send_empty);
+  Alcotest.(check string) "empty file" "" (transferred (Exchange.receive reader ~name:"empty" ~max_bytes:4));
+  Alcotest.(check bool) "private exchange not provisioned" false
+    (Sys.file_exists (Filename.concat root "keeper-exchange"))
+;;
+
+let test_concurrent ~base_path ~root:_ ~path =
+  let a = grant "alpha" Read_write and b = grant "beta" Read_write in
+  ok (Storage.set ~base_path ~name:"team" ~path ~grants:[a; b]);
+  let writer g = share ~base_path ~directory:[] g in
+  let first = writer a and second = writer b in
+  let put which name content () = Exchange.send which ~name ~content in
+  let both f g =
+    let left, right = Eio.Fiber.pair f g in
+    ignore (transferred left);
+    ignore (transferred right)
+  in
+  Unix.mkdir (Filename.concat path "nested") 0o700;
+  let nested = share ~base_path ~directory:["nested"] b in
+  both (put first "track" "top") (put nested "track" "nested");
+  both (put first "left" "first") (put second "right" "second");
+  both (put first "same" "same") (put second "same" "same");
+  let name = "competing" in
+  let a, b = Eio.Fiber.pair (put first name "first") (put second name "second") in
+  let winner content reason =
+    if reason = Exchange.Different_file then content else Alcotest.fail (Exchange.error_message reason)
+  in
+  let expected = match a, b with
+    | Ok _, Error reason -> winner "first" reason
+    | Error reason, Ok _ -> winner "second" reason
+    | Ok _, Ok _ -> Alcotest.fail "two different writes both succeeded"
+    | Error left, Error right ->
+        Alcotest.failf "both writes failed: %s / %s" (Exchange.error_message left) (Exchange.error_message right)
+  in
+  Alcotest.(check string) "one complete winner" expected (Fs_compat.load_file (Filename.concat path name))
+;;
+
+let test_storage_requests () =
+  let decode fields = Masc.Keeper_peer_artifact_request.of_json (`Assoc fields) in
+  let storage = "storage", `String "team" and path = "path", `String "notes/a.txt" in
+  let get = "action", `String "from_storage" in
+  let rejected why fields = Alcotest.(check bool) why true (Result.is_error (decode fields)) in
+  rejected "storage name missing" [get; path];
+  rejected "duplicate storage selector" [get; path; storage; storage];
+  rejected "no implicit downgrade to private exchange" ["action", `String "to_host"; path; storage];
+  rejected "no caller-selected Keeper" ["action", `String "storage_list"; "keeper", `String "other"];
+  rejected "no absolute sandbox path" [get; storage; "path", `String "/absolute"];
+  rejected "no traversal in filename" [get; storage; path; "name", `String "../a"];
+  rejected "invalid digest" [get; storage; path; "sha256", `String "bad"];
+  List.iter (fun value ->
+    rejected "invalid shared subfolder" [get; path; storage; "directory", `String value])
+    ["/absolute"; "a/../b"; "a//b"; "."; ""; "a\\b"; "a\000b"]
+;;
+
+let test_no_escape ~base_path ~root ~path =
+  let a = grant "writer" Read_write in
+  ok (Storage.set ~base_path ~name:"team" ~path ~grants:[a]);
+  let file = Filename.concat root "private" in
+  Fs_compat.save_file file "secret";
+  let child name = Filename.concat path name in
+  Unix.symlink root (child "link");
+  Unix.symlink file (child "symbolic");
+  Unix.link file (child "hard");
+  Unix.mkfifo (child "pipe") 0o600;
+  let folder = share ~base_path ~directory:[] a in
+  let refused label r = Alcotest.(check bool) label true (Result.is_error r) in
+  let list folder = Exchange.incoming folder ~max_bytes:32 in
+  let listing = transferred (list folder) in
+  Alcotest.(check (list string)) "only regular files and directories are usable"
+    ["hard"; "link"; "pipe"; "symbolic"] (List.sort String.compare listing.unavailable);
+  List.iter (fun name ->
+    refused "unsafe read" (Exchange.receive folder ~name ~max_bytes:32);
+    refused "unsafe write" (Exchange.send folder ~name ~content:"new"))
+    ["symbolic"; "hard"; "pipe"; "../private"; "/absolute"; "a/b"; "a\\b"; ".."; "."];
+  let link = share ~base_path ~directory:["link"] a in
+  refused "symlinked directory listing" (list link);
+  refused "symlinked directory read" (Exchange.receive link ~name:"private" ~max_bytes:32);
+  refused "symlinked directory write" (Exchange.send link ~name:"escape" ~content:"no");
+  Alcotest.(check bool) "no outside write" false (Sys.file_exists (Filename.concat root "escape"));
+  Alcotest.(check string) "original preserved" "secret" (Fs_compat.load_file file);
+  Unix.rename path (path ^ ".old");
+  Unix.mkdir path 0o700;
+  Fs_compat.save_file (child "other") "unrelated";
+  refused "swap after authorization (list)" (list folder);
+  refused "swap after authorization (read)" (Exchange.receive folder ~name:"other" ~max_bytes:32);
+  refused "swap after authorization (write)" (Exchange.send folder ~name:"new" ~content:"no")
+;;
+
 let () =
   Eio_main.run @@ fun env ->
   let fs = Eio.Stdenv.fs env in
@@ -133,6 +258,12 @@ let () =
       [ Alcotest.test_case "share, revoke and preserve host data" `Quick (with_workspace fs test_grants)
       ; Alcotest.test_case "refuse unsafe or ambiguous declarations" `Quick (with_workspace fs test_authority)
       ; Alcotest.test_case "keep shares and registry outside mounted config" `Quick (with_workspace fs test_config_mount)
+      ]
+    ; "transfer",
+      [ Alcotest.test_case "invalid selectors fail before transfer" `Quick test_storage_requests
+      ; Alcotest.test_case "two Keepers share bytes and preserve conflicts" `Quick (with_workspace fs test_transfer)
+      ; Alcotest.test_case "simultaneous publications" `Quick (with_workspace fs test_concurrent)
+      ; Alcotest.test_case "confine names and pin the selected directory" `Quick (with_workspace fs test_no_escape)
       ]
     ]
 ;;

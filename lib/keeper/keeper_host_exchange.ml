@@ -145,7 +145,7 @@ let with_shared_dir (binding : Keeper_storage.binding) directory use =
           if not (owned_directory held && held.dev = dev && held.ino = ino)
           then Error Unavailable else
           match rest with
-          | [] -> use fs dir
+          | [] -> use fs dir held
           | name :: tail ->
               let path = Eio.Path.(dir / name) in
               let next = Eio.Path.stat ~follow:false path in
@@ -159,7 +159,7 @@ let with_shared_dir (binding : Keeper_storage.binding) directory use =
 (* Directory browsing must not open every file. On a sync drive even a
    read-only open may start downloading a file that is only online. *)
 let shared_incoming binding directory ~max_bytes =
-  with_shared_dir binding directory @@ fun _ dir ->
+  with_shared_dir binding directory @@ fun _ dir _ ->
   let classify name acc =
     if not (valid_leaf name) then acc else
     let skip () = {acc with unavailable = name :: acc.unavailable} in
@@ -232,7 +232,12 @@ let send folder ~name ~content =
   | Exchange t -> send_private t ~name ~content
   | Storage {binding = {access = Read; _}; _} -> Error (Storage_error Denied)
   | Storage {binding = ({access = Read_write; _} as binding); directory} ->
-      with_shared_dir binding directory @@ fun fs outbox ->
+      with_shared_dir binding directory @@ fun fs outbox held ->
+      (* Exclusive creation takes a non-waiting lease on the physical parent,
+         even for two distinct new names. Queue cooperating Keeper publishers
+         by that same identity. No lock file goes into the synced folder. *)
+      let key = Printf.sprintf "keeper-storage:%Ld:%Ld" held.dev held.ino in
+      File_lock_eio.with_mutex_canonical key @@ fun () ->
       Eio.Path.with_open_dir Eio.Path.(fs / Filename.dirname binding.registry) @@ fun state ->
       with_private_child state (Filename.basename binding.registry) @@ fun registry_root ->
       publish ~fs ~registry_root ~outbox ~root:binding.directory

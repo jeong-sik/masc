@@ -793,10 +793,7 @@ let test_a_memo_projects_as_the_comment_line_the_file_received () =
   | Change.Edited _ | Change.Written _ | Change.Materialized _ | Change.Received_from_host -> fail "expected Inserted"
 ;;
 
-(* [keeper_artifact_transfer] is one handler with two actions. [materialize]
-   writes a blob's bytes into a file; [export] reads a file into the blob
-   store. The action is a field of the call's input, so the handler alone
-   cannot tell them apart, and the projection reads the action. *)
+(* A transfer changes the Keeper tree only when it writes to the sandbox. *)
 let materialize_input ?(sha256 = String.make 64 'a') () =
   `Assoc
     [ ("action", `String "materialize")
@@ -815,6 +812,21 @@ let test_materialize_is_a_file_change () =
   | Change.Received_from_host -> fail "expected Materialized"
   | Change.Materialized { sha256 } -> check string "blob sha256" (String.make 64 'a') sha256
   | Change.Edited _ | Change.Written _ | Change.Inserted _ -> fail "expected Materialized"
+;;
+
+let test_storage_transfers () =
+  let invoke fields =
+    row ~descriptor_id:"keeper.artifact.transfer" ~target_path:"out/poster.png" (`Assoc fields)
+  in
+  let storage = "storage", `String "studio" and path = "path", `String "out/poster.png" in
+  let change = change_of (invoke ["action", `String "from_storage"; storage; path]) in
+  check bool "shared input is a host receipt" true (change.kind = Change.Received_from_host);
+  List.iter (fun fields ->
+    check bool "no local write" true (classify (invoke fields) = Change.Not_a_file_change))
+    [ ["action", `String "storage_list"]
+    ; ["action", `String "storage_files"; storage]
+    ; ["action", `String "to_storage"; storage; path]
+    ]
 ;;
 
 let test_export_is_not_a_file_change () =
@@ -928,6 +940,7 @@ let () =
             test_materialize_is_a_file_change
         ; test_case "export is not a file change" `Quick
             test_export_is_not_a_file_change
+        ; test_case "shared folder receipts" `Quick test_storage_transfers
         ; test_case "export uses the handler request contract" `Quick
             test_export_uses_the_handlers_request_contract
         ; test_case "unknown action is unreadable" `Quick

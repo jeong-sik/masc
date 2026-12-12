@@ -8133,9 +8133,10 @@ let test_peer_artifact_materializes_exact_binary () =
   with_exec_fixture ~process:true "peer-artifact" (fun ~config ~meta ~publication_recovery ~ctx_work ->
     Masc_test_deps.write_sandbox_image_catalog ~base_path:config.Masc.Workspace.base_path
       [ "base", "alpine:peer-fixture" ];
+    let sender_id = Keeper_id.Uid.generate () and peer_id = Keeper_id.Uid.generate () in
     let sender = { meta with sandbox_profile = Keeper_types_profile_sandbox.Docker;
-      sandbox_image = Some "base" } in
-    let peer = { sender with name = "receiving-peer" } in
+      sandbox_image = Some "base"; keeper_id = Some sender_id } in
+    let peer = { sender with name = "receiving-peer"; keeper_id = Some peer_id } in
     (* The materialize write lands in the peer's own playground bind, which the
        sandbox creates when the peer registers; this fixture builds the peer
        inline, so it owns creating that root the same way. *)
@@ -8327,6 +8328,45 @@ let test_peer_artifact_materializes_exact_binary () =
     check bool "other Keeper's outgoing directory is independent" false
       (Sys.file_exists (Filename.concat (Filename.concat (room sender.name) "from-keeper") "answer.bin"));
     check bool "private file absent from peer blob store" true
+      (Tool_blob_store.fetch store ~sha256:Agent_core_sha256.(to_hex (digest_string secret)) = Ok None);
+    (* The same transfer tool reaches an operator-selected folder on the
+       host. The Docker fixture above knows only the two sandbox trees. *)
+    let shared = Filename.concat config.base_path "Shared" in
+    Fs_compat.mkdir_p (Filename.concat shared "renders");
+    let grant name uid access =
+      Masc.Keeper_storage.{ keeper = Result.get_ok (Keeper_id.Keeper_name.of_string name); uid; access }
+    in
+    (match Masc.Keeper_storage.set ~base_path:config.base_path ~name:"studio" ~path:shared
+             ~grants:[grant peer.name peer_id Read_write; grant sender.name sender_id Read] with
+     | Ok () -> ()
+     | Error reason -> fail (Masc.Keeper_storage.error_message reason));
+    let storage = ["storage", `String "studio"; "directory", `String "renders"] in
+    let listing = call (`Assoc ["action", `String "storage_list"]) in
+    check bool "writer sees only alias and access" true
+      (Yojson.Safe.equal (listing |> member "storages")
+         (`List [`Assoc ["name", `String "studio"; "access", `String "read_write"]]));
+    let sent = call (`Assoc (storage @ ["action", `String "to_storage";
+                         "path", `String "received-private.bin"; "name", `String "take.bin"])) in
+    let by_reader fields = Agent_core.Tool.execute
+        ~invocation:(composition_invocation ~completion:Agent_core.Tool_contract.Continue_after_success)
+        transfer (`Assoc (storage @ fields)) in
+    let available = match by_reader ["action", `String "storage_files"] with
+      | Ok output -> structured_tool_output_exn ~base_path:config.base_path output.content
+      | Error error -> fail error.Agent_core.Types.message in
+    check (list string) "reader browses the shared folder" ["take.bin"]
+      (available |> member "files" |> to_list |> List.map (fun entry -> entry |> member "name" |> to_string));
+    let fetch digest = by_reader ["action", `String "from_storage"; "path", `String "shared.bin";
+                                   "name", `String "take.bin"; "sha256", digest] in
+    let target = Filename.concat source_root "shared.bin" in
+    check bool "mismatched digest refused" true (Result.is_error (fetch (`String (String.make 64 '0'))));
+    check bool "invalid transfer never reached sandbox writer" false (Sys.file_exists target);
+    (match fetch (member "sha256" sent) with
+     | Ok _ -> ()
+     | Error error -> fail error.Agent_core.Types.message);
+    check string "reader received exact shared bytes" secret (Fs_compat.load_file target);
+    check bool "reader cannot publish" true
+      (Result.is_error (by_reader ["action", `String "to_storage"; "path", `String "shared.bin"]));
+    check bool "no peer blob from shared folder" true
       (Tool_blob_store.fetch store ~sha256:Agent_core_sha256.(to_hex (digest_string secret)) = Ok None);
     let sha256 = (reference :> string) in
     let blob = Filename.concat (Filename.concat (Tool_blob_store.root_dir store) (String.sub sha256 0 2)) sha256 in

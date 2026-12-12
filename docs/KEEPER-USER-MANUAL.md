@@ -613,9 +613,35 @@ The host keeps the declaration in `<base-path>/.masc/storage/studio.toml`,
 outside the configuration directory mounted in Docker. The folder must be
 owned by the server user, closed to group and other writes, and separate
 from both the workspace's `.masc` tree and its effective configuration root.
-Choose the actual folder, not a symbolic link. If a replacement or remount
+Select the actual folder. Symbolic links are refused. If a replacement or remount
 changes its device or inode, inspect the folder before running `set` again.
 The list shows the registered names and IDs, including any retired Keepers.
+
+The server leaves the folder off every sandbox mount list. Each Keeper uses
+`keeper_artifact_transfer` to copy a file between that folder and its own
+work tree. For example, with an existing `renders` folder in `studio`,
+`composer` can send a take and `reviewer` can pick it up.
+
+| Keeper | Arguments to `keeper_artifact_transfer` |
+| --- | --- |
+| Either | `{"action":"storage_list"}` |
+| composer | `{"action":"to_storage","storage":"studio","directory":"renders","path":"mix/take.wav"}` |
+| reviewer | `{"action":"storage_files","storage":"studio","directory":"renders"}` |
+| reviewer | `{"action":"from_storage","storage":"studio","directory":"renders","name":"take.wav","path":"review/take.wav"}` |
+
+Omit `directory` for the shared root. `name` is one filename and defaults to
+the last part of `path`. `from_storage` writes through the usual sandbox
+writer and can replace a file there. Pass the `sha256` returned by
+`to_storage` to require those exact bytes. Sending the same bytes again is
+safe. To publish different bytes, choose another name. There is no delete
+operation on shared files.
+
+Use existing directories and regular files owned by the service account,
+with no group or other write permission. Links, special files and files over
+`[peer_artifact].max_bytes` are unavailable. The server lists metadata only.
+Keep the selected content locally available, since opening a cloud-only file
+can trigger a download. Success confirms a local copy. The host's sync client
+handles cloud delivery and conflicts on other devices.
 
 ### Exchange files with the host
 

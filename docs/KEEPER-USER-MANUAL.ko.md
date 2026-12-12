@@ -515,6 +515,29 @@ Docker에 마운트하는 설정 디렉터리와 분리해 `<base-path>/.masc/st
 장치 번호 또는 inode가 바뀌면 내용을 확인한 뒤 `set`으로 다시 등록합니다.
 `list`에는 삭제한 Keeper도 등록 당시의 이름과 ID로 표시됩니다.
 
+이 폴더는 샌드박스에 마운트되지 않습니다. 각 Keeper가 `keeper_artifact_transfer`로
+자기 작업 폴더와 공유 폴더 사이에서 파일을 복사합니다. 예를 들어 `studio`에
+`renders` 폴더가 있으면 `composer`가 녹음 파일을 올리고 `reviewer`가 받아 볼 수 있습니다.
+
+| 호출하는 Keeper | `keeper_artifact_transfer` 인자 |
+| --- | --- |
+| 둘 다 | `{"action":"storage_list"}` |
+| composer | `{"action":"to_storage","storage":"studio","directory":"renders","path":"mix/take.wav"}` |
+| reviewer | `{"action":"storage_files","storage":"studio","directory":"renders"}` |
+| reviewer | `{"action":"from_storage","storage":"studio","directory":"renders","name":"take.wav","path":"review/take.wav"}` |
+
+`directory`를 생략하면 공유 폴더의 최상위를 사용합니다. `name`에는 파일명 하나만
+적으며 생략하면 `path`의 마지막 이름을 씁니다. `from_storage`는 평소 쓰기 절차를
+거쳐 샌드박스의 기존 파일을 교체할 수 있습니다. 받을 때 `to_storage`가 반환한
+`sha256`을 함께 보내면 내용이 일치할 때만 씁니다. 공유 폴더에는 같은 내용을 다시
+보낼 수 있고, 내용이 다르면 새 이름을 써야 합니다. 공유 파일을 삭제하는 기능은 없습니다.
+
+하위 폴더와 파일에도 같은 소유자와 쓰기 권한 조건을 적용합니다. 링크, 특수 파일,
+`[peer_artifact].max_bytes`를 초과한 파일은 전송할 수 없습니다. 목록을 볼 때는 파일
+본문을 열지 않습니다. 온라인 전용 파일을 열면 다운로드가 시작될 수 있으니 필요한
+자료는 이 컴퓨터에 보관하세요. 전송 성공은 로컬 복사가 끝났다는 뜻입니다. 다른
+기기와의 동기화와 충돌 처리는 호스트의 클라우드 앱이 맡습니다.
+
 ### 호스트와 파일 주고받기
 
 서버 호스트에서 `masc keeper-files scout`를 실행하면 현재 워크스페이스에 Scout 전용 교환 폴더를 만들고 위치를 출력합니다. 워크스페이스는 `--base-path PATH`로 선택할 수도 있습니다. 서버를 실행하는 사용자 계정으로 Finder나 파일 관리자에서 이 폴더를 여세요.

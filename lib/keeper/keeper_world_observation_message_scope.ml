@@ -127,7 +127,39 @@ let preview_text text =
   |> short_preview ~max_len:recent_direct_content_max_len
 ;;
 
+(* The admitted user input already has its own message. Only the exact
+   Operation/Accepted_user slot is that input. Identical text in an older
+   operation, unkeyed rows, and evidence from this operation still belong. *)
+let operation_request_id :
+    Keeper_chat_delivery_identity.delivery_key -> Keeper_chat_delivery_identity.Request_id.t option =
+  function
+  | Operation request_id -> Some request_id
+  | Operation_checkpoint _
+  | Operation_native _
+  | Fusion_run _
+  | Workspace_message _
+  | Connector_message _
+  | Approval_lifecycle _
+  | Autonomous_turn _ -> None
+;;
+
+let is_current_user_input current_input (m : Keeper_chat_store.chat_message) =
+  match current_input, m.delivery_provenance with
+  | Some input, Some { Keeper_chat_delivery_identity.delivery_key; transcript_slot } ->
+    (match operation_request_id delivery_key with
+     | Some request_id ->
+       Keeper_chat_delivery_identity.transcript_slot_equal transcript_slot Accepted_user
+       && m.role = Keeper_chat_store.Role.User
+       && Keeper_invocation_contract.direct_message_supplies_input
+            input
+            ~request_id
+            ~content:m.content
+     | None -> false)
+  | None, _ | Some _, None -> false
+;;
+
 let recent_direct_conversation_of_messages
+      ?current_input
       ?(limit = default_recent_direct_limit)
       (messages : Keeper_chat_store.chat_message list)
   : recent_direct_line list
@@ -135,6 +167,7 @@ let recent_direct_conversation_of_messages
   messages
   |> List.filter (fun (m : Keeper_chat_store.chat_message) ->
     is_conversation_row m
+    && not (is_current_user_input current_input m)
     && not (m.mentions <> []
             && Option.equal Surface_ref.equal m.surface (Some Surface_ref.Broadcast)))
   |> List.filter_map (fun (m : Keeper_chat_store.chat_message) ->
@@ -169,6 +202,7 @@ let recent_direct_conversation_of_messages
 ;;
 
 let collect_recent_direct_conversation
+      ?current_input
       ?limit
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
@@ -178,7 +212,7 @@ let collect_recent_direct_conversation
   (* Select direct conversation before the limit. A burst of addressed copies
      or passive rows must not displace the last exchange. *)
   Keeper_chat_store.load_all ~base_dir:config.base_path ~keeper_name:meta.name
-  |> recent_direct_conversation_of_messages ?limit
+  |> recent_direct_conversation_of_messages ?current_input ?limit
 ;;
 
 let render_recent_direct_conversation_context

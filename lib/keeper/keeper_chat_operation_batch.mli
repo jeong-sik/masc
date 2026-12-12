@@ -4,6 +4,10 @@
     of messages admitted after it. The store excludes continuations. *)
 val select : Keeper_chat_operation_store.batch_selector
 
+val supplies_message : message:string -> user_blocks:Keeper_multimodal_input.user_input_block list -> bool
+(** Whether this member contributes its own message to the combined input.
+    An identical text block from a different member does not count. *)
+
 val run_id : Keeper_chat_operation.Operation_id.t -> string
 (** [keeper-operation-run-<operation id>]: the run an operation is, which its
     turns' [Run_started] and the wire's [RUN_STARTED] and run end name. *)

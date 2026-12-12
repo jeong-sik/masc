@@ -3877,7 +3877,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.input(search, { target: { value: 'slAcK' } })
     const settings = cfg.getByRole('button', { name: 'Slack 앱 설정' })
     fireEvent.click(settings)
-    const client = cfg.getByLabelText('Keeper OAuth Client ID')
+    const client = cfg.getByLabelText('OAuth Client ID')
     expect(document.activeElement).toBe(client)
     fireEvent.keyDown(client, { key: 'Escape', isComposing: true })
     expect(document.activeElement).toBe(client)

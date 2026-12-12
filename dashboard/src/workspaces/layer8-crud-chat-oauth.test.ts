@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { html } from '../lib/html'
-import { render } from '@testing-library/react'
+import { fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
@@ -1491,26 +1491,18 @@ candidates = ["safe.model"]
     expect(keeperSelect.value).toBe('sangsu')
 
     // Guided Custom OAuth App drawer shows callback URL and POSTs /api/v1/keepers/oauth/client
-    const appSetupBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.trim() === '앱 설정',
-    ) as HTMLButtonElement
-    appSetupBtn.click()
-    await flushUi(20)
-    const clientForm = container.querySelector('[data-testid="tools-oauth-client-form"]')!
+    const ui = within(container)
+    fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
+    fireEvent.click(await ui.findByRole('button', { name: 'Slack 앱 설정' }))
+    const clientForm = await ui.findByRole('form', { name: 'Slack 앱 설정' })
     expect(clientForm.textContent).toContain('http://127.0.0.1:8935/oauth/callback')
-    const clientIdInput = clientForm.querySelector('input[aria-label="OAuth Client ID"]') as HTMLInputElement
-    clientIdInput.value = 'my-slack-client-id'
-    clientIdInput.dispatchEvent(new Event('input', { bubbles: true }))
-    await flushUi(15)
-    ;(clientForm.querySelector('button[type="submit"]') as HTMLButtonElement).click()
+    fireEvent.input(within(clientForm).getByLabelText('OAuth Client ID'), { target: { value: 'my-slack-client-id' } })
+    fireEvent.click(within(clientForm).getByRole('button', { name: '공용 앱 저장' }))
     await flushUi(40)
     expect(clientBodies).toEqual([{ provider: 'slack', client_id: 'my-slack-client-id' }])
 
     // Open the Slack popup and wait for the current server attempt to complete.
-    const connectButtons = [...container.querySelectorAll('button')].filter((b) =>
-      b.textContent?.trim() === 'OAuth 연결',
-    ) as HTMLButtonElement[]
-    connectButtons[0]!.click()
+    fireEvent.click(await ui.findByRole('button', { name: 'Slack 연결' }))
     await flushUi(40)
     expect(popupMock.location.href).toBe('https://slack.com/oauth/v2/authorize?state=st-1')
 
@@ -1535,10 +1527,7 @@ candidates = ["safe.model"]
     expect(container.textContent).toContain('연결됨 · 도구 1개')
 
     // Click GitHub OAuth Connect -> streams /github-login SSE + waits for event:complete + chains /oauth-login {provider:'github'}!
-    const ghConnectBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.trim() === 'OAuth 연결',
-    ) as HTMLButtonElement
-    ghConnectBtn.click()
+    fireEvent.click(await ui.findByRole('button', { name: 'GitHub 연결' }))
     await flushUi(60)
     expect(githubStreamCalled).toBe(true)
     expect(oauthLoginBodies).toContainEqual({ provider: 'github' })
@@ -1547,14 +1536,8 @@ candidates = ["safe.model"]
     // KeeperConfigTab also exposes guided OAuth App drawer WITH copyable Callback URL
     render(null, { container })
     render(html`<${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
-    await waitFor(() => (container.textContent ?? '').includes('Slack'))
-    expect(container.textContent).toContain('Slack')
-    const cfgAppBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.trim() === '앱 설정',
-    ) as HTMLButtonElement
-    cfgAppBtn.click()
-    await waitFor(() => container.querySelector('[data-testid="keeper-oauth-callback-url"]') !== null)
-    expect(container.querySelector('[data-testid="keeper-oauth-callback-url"]')!.textContent).toContain(
+    fireEvent.click(await ui.findByRole('button', { name: 'Slack 앱 설정' }))
+    expect((await ui.findByRole('form', { name: 'Slack 앱 설정' })).textContent).toContain(
       'http://127.0.0.1:8935/oauth/callback',
     )
 
@@ -1612,51 +1595,25 @@ candidates = ["safe.model"]
       if (!tab) throw new Error('OAuth tab not ready')
       tab.click()
     })
-    await vi.waitFor(() => expect(container.textContent).toContain('Slack'))
-
-    const toolsSetupBtns = () =>
-      [...container.querySelectorAll('button')].filter((b) => b.textContent?.trim() === '앱 설정') as HTMLButtonElement[]
-    expect(toolsSetupBtns()).toHaveLength(3)
-
-    // Slack row carries https callback override despite local top-level callback
-    toolsSetupBtns()[0]!.click()
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="tools-oauth-client-form"]')).not.toBeNull())
-    expect(container.querySelector('[data-testid="tools-oauth-client-form"]')!.textContent).toContain(httpsCb)
-    expect(container.querySelector('[data-testid="tools-oauth-client-form"]')!.textContent).not.toContain(localCb)
-
-    // Calendly row carries callback problem -> displays problem instead of misleading local http fallback
-    toolsSetupBtns()[1]!.click()
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="tools-oauth-callback-problem"]')).not.toBeNull())
-    expect(container.querySelector('[data-testid="tools-oauth-callback-problem"]')!.textContent).toContain(missingHttpsProblem)
-    expect(container.querySelector('[data-testid="tools-oauth-client-form"]')!.textContent).not.toContain(localCb)
-
-    // Linear row has no row override -> inherits top-level local callback
-    toolsSetupBtns()[2]!.click()
-    await vi.waitFor(() =>
-      expect(container.querySelector('[data-testid="tools-oauth-client-form"]')!.textContent).toContain(localCb),
-    )
-
-    // KeeperConfigTab enforces the same per-row callback precedence
+    async function checkCallbackPrecedence() {
+      const ui = within(container)
+      fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
+      for (const [label, expected] of [['Slack', httpsCb], ['Calendly', missingHttpsProblem], ['Linear', localCb]]) {
+        const name = `${label} 앱 설정`
+        const open = await ui.findByRole('button', { name })
+        fireEvent.click(open)
+        const clientForm = await ui.findByRole('form', { name })
+        expect(clientForm.textContent).toContain(expected)
+        if (label !== 'Linear') expect(clientForm.textContent).not.toContain(localCb)
+        if (label === 'Calendly') expect(within(clientForm).queryByRole('button', { name: '복사' })).toBeNull()
+        fireEvent.click(within(clientForm).getByRole('button', { name: '닫기' }))
+        await vi.waitFor(() => expect(clientForm.isConnected).toBe(false))
+      }
+    }
+    await checkCallbackPrecedence()
     render(null, { container })
     render(html`<${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
-    await waitFor(() => (container.textContent ?? '').includes('Calendly'))
-
-    const cfgSetupBtns = () =>
-      [...container.querySelectorAll('button')].filter((b) => b.textContent?.trim() === '앱 설정') as HTMLButtonElement[]
-    expect(cfgSetupBtns()).toHaveLength(3)
-
-    cfgSetupBtns()[0]!.click()
-    await waitFor(() => container.querySelector('[data-testid="keeper-oauth-callback-url"]') !== null)
-    expect(container.querySelector('[data-testid="keeper-oauth-callback-url"]')!.textContent).toContain(httpsCb)
-
-    cfgSetupBtns()[1]!.click()
-    await waitFor(() => container.querySelector('[data-testid="keeper-oauth-callback-problem"]') !== null)
-    expect(container.querySelector('[data-testid="keeper-oauth-callback-problem"]')!.textContent).toContain(missingHttpsProblem)
-    expect(container.querySelector('[data-testid="keeper-oauth-callback-url"]')).toBeNull()
-
-    cfgSetupBtns()[2]!.click()
-    await waitFor(() => container.querySelector('[data-testid="keeper-oauth-callback-url"]') !== null)
-    expect(container.querySelector('[data-testid="keeper-oauth-callback-url"]')!.textContent).toContain(localCb)
+    await checkCallbackPrecedence()
   })
 
   it('switching Keepers cancels the old OAuth flow and ignores a late attached-tools read', async () => {
@@ -1692,8 +1649,9 @@ candidates = ["safe.model"]
       if (!tab) throw new Error('OAuth tab not ready')
       tab.click()
     })
-    await vi.waitFor(() => expect(container.textContent).toContain('provider-alpha'))
-    click('OAuth 연결')
+    const ui = within(container)
+    fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
+    fireEvent.click(await ui.findByRole('button', { name: 'provider-alpha 연결' }))
     await vi.waitFor(() => expect(container.querySelector('[data-testid="tools-oauth-active-flow"]')).not.toBeNull())
     delayAlpha = true
     click('조회')
@@ -1702,6 +1660,7 @@ candidates = ["safe.model"]
     const select = container.querySelector<HTMLSelectElement>('select[aria-label="OAuth 대상 Keeper"]')!
     select.value = 'beta'
     select.dispatchEvent(new Event('change', { bubbles: true }))
+    fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
     await vi.waitFor(() => expect(container.textContent).toContain('provider-beta'))
     finishAlpha!(jsonResponse({ providers: [provider('stale-provider-alpha')] }))
     window.dispatchEvent(new MessageEvent('message', {

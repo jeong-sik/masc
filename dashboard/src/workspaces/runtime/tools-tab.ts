@@ -19,6 +19,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type SyntheticEvent,
 } from 'react'
@@ -33,7 +34,8 @@ import type { ToolsTabMcpClientsQuery } from '../../__generated__/ToolsTabMcpCli
 import type { ToolsTabMcpClients_snapshot$key } from '../../__generated__/ToolsTabMcpClients_snapshot.graphql'
 import type { ToolsTabMcpClientRow_client$key } from '../../__generated__/ToolsTabMcpClientRow_client.graphql'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
-import { IdentityMark } from '../../components/common/identity-mark'
+import { OAuthServiceList } from '../../components/common/oauth-service-list'
+import { OAuthClientForm, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
@@ -599,16 +601,9 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const [oauthCallbackUrl, setOauthCallbackUrl] = useState<string | null>(null)
   const [oauthLoading, setOauthLoading] = useState(false)
   const [activeOAuthFlow, setActiveOAuthFlow] = useState<ActiveKeeperOAuthFlow | null>(null)
-  const [clientDrawer, setClientDrawer] = useState<{
-    readonly provider: string
-    readonly providerLabel: string
-    readonly clientId: string
-    readonly clientSecret: string
-    readonly scopes: string
-    readonly callbackUrl: string | null
-    readonly callbackProblem: string | null
-  } | null>(null)
+  const [clientDrawer, setClientDrawer] = useState<OAuthClientDraft | null>(null)
   const [clientBusy, setClientBusy] = useState(false)
+  const oauthFocus = useOAuthFocus(oauthProviders, clientDrawer)
   const oauthFlowRef = useRef<KeeperOAuthFlowHandle | null>(null)
 
   const selectedOAuthTarget = useRef<OAuthTarget | null>(null)
@@ -910,6 +905,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     )
     if (request.signal.aborted || !isCurrentOAuthTarget(target)) return
     setOauthLoading(false)
+    oauthFocus.capture()
     if (res.ok) {
       setOauthProviders(res.value.providers ?? [])
       setOauthCallbackUrl(typeof res.value.callback?.url === 'string' ? res.value.callback.url : null)
@@ -1208,7 +1204,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
   const handleSaveOAuthClient = async (ev: SyntheticEvent) => {
     ev.preventDefault()
-    if (!hasAdminToolsAccess() || !clientDrawer || !clientDrawer.clientId.trim()) return
+    if (!hasAdminToolsAccess() || !clientDrawer || clientBusy || !clientDrawer.clientId.trim()) return
     const target = selectedOAuthTarget.current
     setClientBusy(true)
     const res = await saveKeeperOAuthClient({
@@ -1225,6 +1221,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     }
     setBanner(null)
     pushShellToast(`${clientDrawer.providerLabel} OAuth 앱이 등록되었습니다. 이제 바로 연결할 수 있습니다.`, 'success')
+    oauthFocus.restoreAfterSave()
     setClientDrawer(null)
     if (oauthKeeper.trim()) void loadKeeperOAuth(oauthKeeper)
   }
@@ -1533,10 +1530,11 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       `}
 
       ${section === 'oauth' && canReadMember && html`
-        <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+        <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+          <h2 className="ap-card-title" ref=${oauthFocus.heading} tabIndex=${-1}>OAuth 연결</h2>
           ${!canAdminTools && html`
             <div className="dtable-absent" data-testid="tools-oauth-admin-locked" role="status">
-              OAuth 앱 설정·연결·스위치·해제는 관리자 전용입니다. 현재 연결 상태만 조회할 수 있습니다.
+              관리자만 연결을 변경할 수 있습니다.
             </div>
           `}
           <form
@@ -1546,7 +1544,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             }}
             style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center', flexWrap: 'wrap' }}
           >
-            <label style=${{ fontSize: 'var(--fs-12)' }}>Keeper:</label>
+            <span>Keeper</span>
             ${keeperOptions.length > 0
               ? html`
                   <select
@@ -1626,124 +1624,68 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             </div>
           `}
 
-          ${clientDrawer && html`
-            <form
-              data-testid="tools-oauth-client-form"
+          ${canAdminTools && clientDrawer && html`
+            <${OAuthClientForm}
+              draft=${clientDrawer}
+              busy=${clientBusy}
+              focus=${oauthFocus}
+              onClose=${() => setClientDrawer(null)}
+              onEdit=${setClientDrawer}
               onSubmit=${handleSaveOAuthClient}
-              style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-3)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--brass-border)', background: 'var(--bg-1)' }}
-            >
-              <div className="wka-h">
-                <strong style=${{ fontSize: 'var(--fs-12)' }}>내 OAuth 앱 등록 · ${clientDrawer.providerLabel}</strong>
-                <button type="button" className="btn-ghost" onClick=${() => setClientDrawer(null)}>닫기</button>
-              </div>
-              ${clientDrawer.callbackUrl && html`
-                <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)', overflowWrap: 'anywhere' }}>
-                  Callback URL: ${clientDrawer.callbackUrl}
-                </div>
-              `}
-              ${!clientDrawer.callbackUrl && clientDrawer.callbackProblem && html`
-                <div className="mono" data-testid="tools-oauth-callback-problem" style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--err-soft)', borderRadius: 'var(--radius-sm)', overflowWrap: 'anywhere' }}>
-                  Callback 오류: ${clientDrawer.callbackProblem}
-                </div>
-              `}
-              <input
-                type="text"
-                aria-label="OAuth Client ID"
-                placeholder="Client ID (필수)"
-                required
-                value=${clientDrawer.clientId}
-                onInput=${(e: SyntheticEvent) => {
-                  const clientId = (e.target as HTMLInputElement).value
-                  setClientDrawer((cur) => (cur ? { ...cur, clientId } : null))
-                }}
-                className="mono"
-                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-              />
-              <input
-                type="password"
-                aria-label="OAuth Client Secret"
-                placeholder="Client Secret (공개 PKCE 앱이면 비워두세요)"
-                value=${clientDrawer.clientSecret}
-                onInput=${(e: SyntheticEvent) => {
-                  const clientSecret = (e.target as HTMLInputElement).value
-                  setClientDrawer((cur) => (cur ? { ...cur, clientSecret } : null))
-                }}
-                className="mono"
-                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-              />
-              <input
-                type="text"
-                aria-label="OAuth Scopes"
-                placeholder="Scopes (선택, 공백 구분)"
-                value=${clientDrawer.scopes}
-                onInput=${(e: SyntheticEvent) => {
-                  const scopes = (e.target as HTMLInputElement).value
-                  setClientDrawer((cur) => (cur ? { ...cur, scopes } : null))
-                }}
-                className="mono"
-                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-              />
-              <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-                <button type="submit" className="btn-primary" disabled=${clientBusy}>
-                  ${clientBusy ? '저장 중…' : 'OAuth 앱 저장'}
-                </button>
-              </div>
-            </form>
+            />
           `}
 
           ${oauthProviders.length === 0
             ? html`<div className="dtable-absent">${oauthLoading ? '불러오는 중…' : '연결 가능한 OAuth 제공자가 없습니다.'}</div>`
-            : oauthProviders.map((p) => html`
-                <div key=${p.provider} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', flexWrap: 'wrap' }}>
-                  <div>
-                    <div className="identity-named">
-                      <${IdentityMark} providerId=${p.provider} providerLabel=${p.provider_label ?? p.provider} />
-                      <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${p.provider_label ?? p.provider}</div>
-                    </div>
-                    <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                      ${p.problem
-                        ? `오류: ${p.problem}`
-                        : p.attached
-                          ? `연결됨 · 도구 ${p.tools?.length ?? 0}개 · ${p.switch_problem ? `스위치 오류: ${p.switch_problem}` : (p.enabled === false ? '꺼짐' : '켜짐')}`
-                          : '미연결'}
-                    </div>
-                  </div>
-                  ${canAdminTools && html`
-                    <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+            : html`
+              <${OAuthServiceList}
+                key=${oauthKeeper}
+                providers=${oauthProviders}
+                renderActions=${canAdminTools ? (p: KeeperOAuthProviderRow) => html`
+                    <div className="ap-service-actions">
                       ${p.provider !== 'github' && html`
                         <button
                           type="button"
                           className="btn-ghost"
-                          onClick=${() => setClientDrawer({
-                            provider: p.provider,
-                            providerLabel: p.provider_label ?? p.provider,
-                            clientId: '',
-                            clientSecret: '',
-                            scopes: '',
-                            callbackUrl: p.callback?.problem
-                              ? null
-                              : (p.callback?.url ?? oauthCallbackUrl),
-                            callbackProblem: p.callback?.problem ?? null,
-                          })}
+                          disabled=${clientDrawer !== null}
+                          aria-label=${`${p.provider_label ?? p.provider} 앱 설정`}
+                          onClick=${(event: ReactMouseEvent<HTMLButtonElement>) => {
+                            oauthFocus.opener.current = event.currentTarget
+                            setClientDrawer({
+                              provider: p.provider,
+                              providerLabel: p.provider_label ?? p.provider,
+                              clientId: '',
+                              clientSecret: '',
+                              scopes: '',
+                              callbackUrl: p.callback?.problem
+                                ? null
+                                : (p.callback?.url ?? oauthCallbackUrl),
+                              callbackProblem: p.callback?.problem ?? null,
+                            })
+                          }}
                         >
                           앱 설정
                         </button>
                       `}
                       ${!p.problem && (!p.attached
-                        ? html`<button type="button" className="btn-primary" onClick=${() => handleOAuthAttach(p)}>OAuth 연결</button>`
+                        ? html`<button type="button" className="btn-primary" aria-label=${`${p.provider_label ?? p.provider} 연결`}
+                            onClick=${() => handleOAuthAttach(p)}>연결</button>`
                         : html`
-                            <button type="button" className="btn-ghost" onClick=${() => void handleOAuthSwitch(p.provider, p.enabled === false)}>
+                            <button type="button" className="btn-ghost" disabled=${p.switch_problem != null}
+                              aria-label=${`${p.provider_label ?? p.provider} ${p.enabled === false ? '켜기' : '끄기'}`}
+                              onClick=${() => void handleOAuthSwitch(p.provider, p.enabled === false)}>
                               ${p.enabled === false ? '켜기' : '끄기'}
                             </button>
-                            <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => void handleOAuthDisconnect(p.provider)}>
+                            <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }} aria-label=${`${p.provider_label ?? p.provider} 연결 해제`}
+                              onClick=${() => void handleOAuthDisconnect(p.provider)}>
                               연결 해제
                             </button>
                           `)}
                     </div>
-                  `}
-                </div>
-              `)}
-        </div>
+                ` : undefined}
+              />
+            `}
+        </section>
       `}
 
       ${section === 'quality' && canReadMember && html`

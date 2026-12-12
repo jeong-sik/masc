@@ -704,6 +704,62 @@ let test_layer2_dedup_invariant_under_first_items_and_resume () =
     stepped
 ;;
 
+let test_width_after_store_loss () =
+  with_empty_stores
+  @@ fun base_dir _session _session_dir stores ->
+  let module W = Masc.Librarian_width in
+  let module Q = Masc.Librarian_question_units in
+  let path = Masc.Keeper_chat_store.chat_path ~base_dir ~keeper_name in
+  let speaker : Masc.Keeper_chat_store.speaker =
+    { speaker_id = Some "owner"; speaker_name = Some "Owner"; speaker_authority = Owner }
+  in
+  let append content =
+    Masc.Keeper_chat_store.append_user_message ~base_dir ~keeper_name ~content ~speaker ();
+    size path
+  in
+  ignore (append "first");
+  let mid = append "second" in
+  ignore (append "third");
+  let last = append "fourth" in
+  let unit_at from until =
+    span (Announced_reset { cause = Recovered; segment = segment ~chat:(range from until) () })
+  in
+  let read width head after =
+    match Q.contents stores ~width { before = []; head; after } with
+    | Ok contents -> contents
+    | Error _ -> fail "expected a typed read"
+  in
+  let whole = unit_at 0 last in
+  let first = read W.All whole [] in
+  check int "read all rows" 4 first.offered.head_items;
+  let half =
+    match W.breadth first.offered with
+    | One_item -> fail "expected four items"
+    | Wider wider -> W.next (W.refused W.empty ~asked:All wider)
+  in
+  let before = read half whole [] in
+  check int "half a stable head" 2 before.offered.head_items;
+  (match before.reach.within with
+   | Item _ -> ()
+   | Whole -> fail "a stable prefix must leave the next two items");
+  Unix.truncate path mid;
+  let changed = read half whole [] in
+  check int "only two readable rows remain" 2 changed.offered.head_items;
+  (match changed.reach.within with
+   | Whole -> ()
+   | Item _ -> fail "the missing end is accounted for");
+  check bool "missing bytes stay explicit" true (Read_unit.missing_at changed.units <> []);
+  let sparse = read W.All (unit_at mid last) [ unit_at 0 mid ] in
+  check int "nonempty spans still count" 2 sparse.offered.units;
+  check int "missing head contributes no readable item" 0 sparse.offered.head_items;
+  match W.breadth sparse.offered with
+  | Wider wider ->
+    (match W.next (W.refused W.empty ~asked:All wider) with
+     | Units k -> check int "narrow by spans" 1 (k :> int)
+     | All | Items _ -> fail "expected exactly the first span")
+  | One_item -> fail "the second span still holds work"
+;;
+
 let () =
   run "librarian_unit_content"
     [ ( "content"
@@ -717,6 +773,7 @@ let () =
             test_layer2_preserves_concurrent_op_and_request_failure_drops_external_dupe
         ; test_case "layer-2 dedup invariant under First_items and resume" `Quick
             test_layer2_dedup_invariant_under_first_items_and_resume
+        ; test_case "width after store loss" `Quick test_width_after_store_loss
         ] )
     ]
 ;;

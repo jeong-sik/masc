@@ -102,6 +102,23 @@ let test_no_progress_keeps_ranges () =
     [ Width.Whole_units 0; Head_items 0; Whole_units min_int; Head_items min_int ]
 ;;
 
+let test_in_flight_after_change () =
+  let reject state asked q =
+    match Width.breadth q with
+    | One_item -> fail "expected wider"
+    | Wider wider -> Width.refused state ~asked wider
+  in
+  let start = reject Width.empty All (carried 1 6) in
+  let issued = Width.next start in
+  let changed = reject Width.empty issued (carried 1 3) in
+  check string "an old item offer can narrow after a declaration" "1 items"
+    (width_text (Width.next changed));
+  let after = Width.committed changed (Head_items 1) in
+  check string "remaining items" "2 items" (width_text (Width.next after));
+  let done_ = Width.committed after (Head_items 2) in
+  check string "no phantom unit level" "all" (width_text (Width.next done_))
+;;
+
 let test_counter_limit () =
   let n = max_int in
   let half = max_int / 2 in
@@ -121,6 +138,7 @@ let () =
         ; test_case "one item is the bottom" `Quick test_one_item_is_the_bottom
         ; test_case "no progress keeps ranges" `Quick test_no_progress_keeps_ranges
         ; test_case "machine count limit" `Quick test_counter_limit
+        ; test_case "declaration during item walk" `Quick test_in_flight_after_change
         ] )
     ]
 ;;

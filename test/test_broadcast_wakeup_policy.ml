@@ -33,7 +33,7 @@ let delivery ~target ~request_id ~seq ~content : Workspace_broadcast.broadcast_d
   ; sender_origin = None
   ; content
   ; mention = Some target
-  ; context_mentions = []
+  ; routing = Masc_domain.Resolve_mentions []
   ; msg_type = "broadcast"
   ; mention_delivery = Workspace_broadcast.Pending
   ; fanout_state = Workspace_broadcast.Fanout_active
@@ -490,7 +490,7 @@ let fleet_delivery ~request_id ~from_agent ~content
   ; sender_origin = None
   ; content
   ; mention = None
-  ; context_mentions = []
+  ; routing = Masc_domain.Resolve_mentions []
   ; msg_type = "broadcast"
   ; mention_delivery = Workspace_broadcast.Passive
   ; fanout_state = Workspace_broadcast.Fanout_active
@@ -844,6 +844,8 @@ let test_bad_address_is_not_a_fleet_announcement () =
 
 let test_producer_address_ignores_body () =
   with_workspace @@ fun config ->
+  configure_mention_targets config "alpha" [ "review" ];
+  configure_mention_targets config "beta" [ "alpha" ];
   with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
   let recipient = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
   let request_id = "wmsg-" ^ String.make 32 'b' in
@@ -857,8 +859,71 @@ let test_producer_address_ignores_body () =
   let base_path = config.Workspace.base_path in
   check int "producer target only" 1
     (count_delivery_rows ~base_path ~keeper_name:"alpha" ~request_id);
-  check int "quoted name cannot widen the audience" 0
-    (count_delivery_rows ~base_path ~keeper_name:"beta" ~request_id)
+  check int "neither alias ownership nor quoted names can redirect a producer" 0
+    (count_delivery_rows ~base_path ~keeper_name:"beta" ~request_id);
+  let module Scope = Keeper_world_observation_message_scope in
+  let messages = Keeper_chat_store.load_all ~base_dir:base_path ~keeper_name:"alpha" in
+  check (list string) "the selected Keeper can read the request via its configured targets"
+    [ first.content ]
+    (Scope.pending_messages_of_messages ~targets:[ "review" ] messages
+     |> List.map (fun (m : Scope.pending_message) -> m.content))
+;;
+
+let test_exact_keeper_recovery_does_not_follow_an_alias () =
+  with_workspace @@ fun config ->
+  configure_mention_targets config "alpha" [ "review" ];
+  configure_mention_targets config "beta" [ "alpha" ];
+  with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
+  let recipient = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
+  let from_agent = "external-agent" and content = "@alpha please review" in
+  let exact request_id =
+    Workspace_broadcast.broadcast_once_to_keeper ~request_id ~recipient config ~from_agent ~content
+  and ordinary request_id =
+    Workspace_broadcast.broadcast_once ~request_id config ~from_agent ~content
+  in
+  let expect_conflict = function
+    | Error (Workspace_broadcast.Broadcast_policy_rejected _) -> ()
+    | Error error -> fail (Workspace.broadcast_error_to_string error)
+    | Ok _ -> fail "a request id changed recipient or addressing mode"
+  in
+  let request_id = "wmsg-" ^ String.make 32 'c' in
+  (* Interrupt after the outbox write, before the workspace row exists. *)
+  let previous = Workspace_broadcast.For_testing.replace_write_json_commit
+    (fun _ _ _ -> Error "fixture workspace commit interrupted") in
+  let initial =
+    Fun.protect
+      ~finally:(fun () ->
+        let (_ : Workspace_utils_backend_setup.config -> string -> Yojson.Safe.t ->
+            (Workspace_utils.write_json_commit, string) result) =
+          Workspace_broadcast.For_testing.replace_write_json_commit previous in
+        ())
+      (fun () -> exact request_id |> committed)
+  in
+  check bool "outbox owns the interrupted delivery" true
+    (initial.mention_delivery = Workspace_broadcast.Deferred Workspace_broadcast.Workspace_status_unavailable);
+  expect_conflict (ordinary request_id);
+  (match Workspace_broadcast.reconcile_pending_mentions config with
+   | Error detail -> fail detail
+   | Ok report -> check int "one recovered exact target" 1 report.accepted);
+  let rows request_id keeper_name =
+    count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name ~request_id
+  in
+  check (list int) "recovery keeps the producer's identity" [ 1; 0 ]
+    (List.map (rows request_id) [ "alpha"; "beta" ]);
+  expect_conflict (ordinary request_id);
+  let lookup recipient =
+    Workspace_broadcast.find_broadcast ~recipient ~request_id config ~from_agent ~content
+  in
+  (match lookup recipient with
+   | Ok (Some receipt) -> check int "receipt keeps the original sequence" initial.seq receipt.seq
+   | Ok None -> fail "the recovered receipt is missing"
+   | Error error -> fail (Workspace.broadcast_error_to_string error));
+  expect_conflict (lookup (Keeper_id.Keeper_name.of_string "beta" |> Result.get_ok));
+  let ordinary_id = "wmsg-" ^ String.make 32 'd' in
+  let _ = ordinary ordinary_id |> committed in
+  expect_conflict (exact ordinary_id);
+  check (list int) "a text mention still goes to the alias owner" [ 0; 1 ]
+    (List.map (rows ordinary_id) [ "alpha"; "beta" ])
 ;;
 
 let speaker_of_row ~base_path ~keeper_name ~request_id =
@@ -1376,6 +1441,8 @@ let () =
             test_bad_address_is_not_a_fleet_announcement
         ; test_case "producer recipient wins over text and selectors" `Quick
             test_producer_address_ignores_body
+        ; test_case "producer identity survives outbox recovery and request retries" `Quick
+            test_exact_keeper_recovery_does_not_follow_an_alias
         ; test_case "deferred Keeper identity matches ordinary projection" `Quick
             test_deferred_keeper_identity_matches_ordinary_projection
         ; test_case "a Keeper's broadcast is Keeper speech" `Quick

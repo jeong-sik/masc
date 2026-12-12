@@ -190,6 +190,24 @@ let resolve_broadcast_mention_target ~config
      | Ok (Some _ | None) ->
        lookup_alias ~mention_target:name)
 
+(* The artifact producer already selected a Keeper. A different Keeper can
+   answer to that name as an alias, but cannot own the artifact receipt. *)
+let resolve_primary_recipient ~config ~routing target =
+  match routing with
+  | Masc_domain.Resolve_mentions _ -> resolve_broadcast_mention_target ~config target
+  | Exact_keeper ->
+    (match Keeper_id.Keeper_name.of_string target with
+     | Error _ -> Ok None
+     | Ok keeper ->
+       let name = Keeper_id.Keeper_name.to_string keeper in
+       match Keeper_meta_store.read_effective_meta_presence config name with
+       | Error detail | Ok (Meta_not_current detail) -> Error detail
+       | Ok Meta_absent -> Ok None
+       | Ok (Meta_present meta) ->
+         if String.equal name meta.name then Ok (Some (name, meta))
+         else Error "Keeper metadata does not match the selected recipient")
+;;
+
 (* Producers with authority record how they observed the sender. Rows
    without an origin keep their registry lookup. *)
 let workspace_message_speaker ~is_registered_keeper ~from_agent ~sender_origin
@@ -230,7 +248,7 @@ let deliver_broadcast_mention
       |> Result.map (fun request_id ->
         Keeper_chat_delivery_identity.Workspace_message request_id)
     in
-    (match resolve_broadcast_mention_target ~config requested_target with
+    (match resolve_primary_recipient ~config ~routing:delivery.routing requested_target with
      | Error message ->
        Log.Keeper.error
          "broadcast mention target metadata is unavailable; delivery deferred keeper=%s request_id=%s seq=%d: %s"
@@ -538,17 +556,18 @@ let project_workspace_message_to_fleet ~config ~registered_keepers
   let project context_for =
     project_workspace_rows ~config ~registered_keepers ~context_for delivery
   in
-  match delivery.audience, delivery.mention, delivery.context_mentions with
+  match delivery.audience, delivery.mention, delivery.routing with
   | Workspace_broadcast.System_record, _, _
-  | Fleet_conversation, Some _, [] -> ()
-  | Fleet_conversation, None, [] ->
+  | Fleet_conversation, _, Masc_domain.Exact_keeper
+  | Fleet_conversation, Some _, Resolve_mentions [] -> ()
+  | Fleet_conversation, None, Resolve_mentions [] ->
     project (fun _ -> Some (Keeper_chat_store.Passive_context, []))
-  | Fleet_conversation, Some _, names ->
+  | Fleet_conversation, Some _, Resolve_mentions names ->
     let targets = context_recipients ~config ~request_id:delivery.request_id names in
     project (fun name ->
       List.assoc_opt name targets
       |> Option.map (fun id -> Keeper_chat_store.Parse_mentions, [ id ]))
-  | Fleet_conversation, None, _ :: _ ->
+  | Fleet_conversation, None, Resolve_mentions (_ :: _) ->
     Log.Keeper.error "broadcast has context targets without a primary request_id=%s"
       delivery.request_id
 ;;

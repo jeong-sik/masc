@@ -83,7 +83,7 @@ type broadcast_delivery =
   ; sender_origin : Masc_domain.broadcast_sender_origin option
   ; content : string
   ; mention : string option
-  ; context_mentions : string list
+  ; routing : Masc_domain.broadcast_routing
   ; msg_type : string
   ; mention_delivery : mention_delivery
   ; fanout_state : fanout_state
@@ -278,7 +278,7 @@ let delivery_of_message ~audience (message : Masc_domain.message) =
   ; sender_origin = message.sender_origin
   ; content = message.content
   ; mention = message.mention
-  ; context_mentions = message.context_mentions
+  ; routing = message.routing
   ; msg_type = message.msg_type
   ; mention_delivery =
       (match message.mention with None -> Passive | Some _ -> Pending)
@@ -442,9 +442,9 @@ let reconcile_persisted_mention config message =
   match message.Masc_domain.mention_delivery with
   | Mention_pending ->
     (* Only a conversation can carry additional context recipients. *)
-    let audience = match message.context_mentions with
-      | [] -> System_record
-      | _ :: _ -> Fleet_conversation
+    let audience = match message.routing with
+      | Exact_keeper | Resolve_mentions [] -> System_record
+      | Resolve_mentions (_ :: _) -> Fleet_conversation
     in
     Some (deliver_committed_mention ~audience config message)
   | Mention_passive | Mention_accepted | Mention_rejected ->
@@ -829,7 +829,7 @@ let rewrite_task_cache_signal config ~msg_type ~task_cache_signal ~content =
 type fleet_delivery_mode = Immediate_fleet | Deferred_fleet
 
 let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_delivery ~msg_type ~audience ~sender_origin
-    config ~from_agent ~content ~mention ~context_mentions ~deferred_by_predecessor =
+    config ~from_agent ~content ~mention ~routing ~deferred_by_predecessor =
   let started_at = Time_compat.now () in
   let observe final_msg_type =
     let elapsed_s = Float.max 0.0 (Time_compat.now () -. started_at) in
@@ -867,7 +867,7 @@ let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_deliv
     msg_type = stored_msg_type;
     content = stored_content;
     mention;
-    context_mentions;
+    routing;
     mention_delivery =
       (match mention with None -> Mention_passive | Some _ -> Mention_pending);
     timestamp = now_iso ();
@@ -883,7 +883,7 @@ let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_deliv
     ; sender_origin
     ; content = stored_content
     ; mention
-    ; context_mentions
+    ; routing
     ; msg_type = stored_msg_type
     ; mention_delivery =
         (match mention with None -> Passive | Some _ -> Pending)
@@ -962,7 +962,16 @@ let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_deliv
        | Immediate_fleet -> Fanout_finished
        | Deferred_fleet -> Fanout_not_started) })
 
-let find_broadcast_message ~request_id config ~from_agent ~content =
+let matches_recipient recipient (delivery : broadcast_delivery) =
+  match recipient, delivery.mention, delivery.routing with
+  | None, _, Resolve_mentions _ -> Ok ()
+  | Some keeper, Some actual, Exact_keeper
+    when String.equal actual (Registry_keeper_name.to_string keeper) -> Ok ()
+  | None, _, Exact_keeper | Some _, _, _ ->
+    Error (Broadcast_policy_rejected "Broadcast request identity already names a different recipient")
+;;
+
+let find_broadcast_message ~recipient ~request_id config ~from_agent ~content =
   ensure_initialized config;
   let audience = Fleet_conversation in
   let open Result.Syntax in
@@ -988,6 +997,7 @@ let find_broadcast_message ~request_id config ~from_agent ~content =
           Error (Broadcast_policy_rejected "Broadcast request identity already names different content")
         else
           let delivery = delivery_of_message ~audience message in
+          let* () = matches_recipient recipient delivery in
           let mention_delivery = match message.mention_delivery with
             | Mention_passive -> Passive | Mention_pending -> Pending
             | Mention_accepted -> Already_accepted
@@ -1018,12 +1028,13 @@ let find_mention_outbox_message ~request_id config ~from_agent ~content =
    quotes another name. System activity keeps its single notification path. *)
 let broadcast_addresses ~audience ~explicit_mention content =
   match explicit_mention, audience with
-  | Some keeper, _ -> Ok (Some (Registry_keeper_name.to_string keeper), [])
-  | None, System_record -> Ok (Board_addressing.routing_target content, [])
+  | Some keeper, _ -> Ok (Some (Registry_keeper_name.to_string keeper), Exact_keeper)
+  | None, System_record -> Ok (Board_addressing.routing_target content, Resolve_mentions [])
   | None, Fleet_conversation ->
     (match Board_addressing.workspace_address content with
-     | Unaddressed | Explicit_all -> Ok (None, [])
-     | Addressed { primary; context_mentions } -> Ok (Some primary, context_mentions)
+     | Unaddressed | Explicit_all -> Ok (None, Resolve_mentions [])
+     | Addressed { primary; context_mentions } ->
+       Ok (Some primary, Resolve_mentions context_mentions)
      | Invalid_address ->
        Error (Broadcast_policy_rejected
          "Use space-separated @names with ASCII letters, digits, _ or -. Quote literal @text in backticks.")
@@ -1041,7 +1052,7 @@ let broadcast_internal ?trace_context ?request_id ?on_committed ?(fleet_delivery
      cannot overtake an older explicit mention. Passive fanout remains
      unsynchronized. *)
   let open Result.Syntax in
-  let* mention, context_mentions = broadcast_addresses ~audience ~explicit_mention content in
+  let* mention, routing = broadcast_addresses ~audience ~explicit_mention content in
   match rewrite_task_cache_signal config ~msg_type ~task_cache_signal ~content with
   | Error _ as error -> error
   | Ok (content, msg_type) ->
@@ -1055,7 +1066,7 @@ let broadcast_internal ?trace_context ?request_id ?on_committed ?(fleet_delivery
         ~from_agent
         ~content
         ~mention
-        ~context_mentions
+        ~routing
         ~deferred_by_predecessor
     in
     (match mention with
@@ -1139,8 +1150,8 @@ let validate_deferred_fleet_content content =
     Error (Broadcast_policy_rejected "deferred Fleet publication cannot carry a mention")
 ;;
 
-let find_broadcast ~request_id config ~from_agent ~content =
-  Result.map (Option.map snd) (find_broadcast_message ~request_id config ~from_agent ~content)
+let find_broadcast ?recipient ~request_id config ~from_agent ~content =
+  Result.map (Option.map snd) (find_broadcast_message ~recipient ~request_id config ~from_agent ~content)
 
 type broadcast_lookup =
   | Committed_broadcast of message * broadcast_delivery
@@ -1163,26 +1174,17 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
   let* () = match fleet_delivery with
     | Deferred_fleet -> validate_deferred_fleet_content content
     | Immediate_fleet -> Ok () in
-  let matches_explicit_recipient (delivery : broadcast_delivery) =
-    match explicit_mention, delivery.mention, delivery.context_mentions with
-    | None, _, _ -> Ok ()
-    | Some keeper, Some actual, []
-      when String.equal actual (Registry_keeper_name.to_string keeper) -> Ok ()
-    | Some _, _, _ ->
-      Error (Broadcast_policy_rejected "Broadcast request identity already names a different recipient")
-  in
   let lookup () =
-    let* found = find_broadcast_message ~request_id config ~from_agent ~content in
+    let* found = find_broadcast_message ~recipient:explicit_mention ~request_id config ~from_agent ~content in
     match found with
     | Some (message, delivery) ->
-        let* () = matches_explicit_recipient delivery in
         Ok (Some (Committed_broadcast (message, delivery)))
     | None ->
         let* outbox = find_mention_outbox_message ~request_id config ~from_agent ~content in
         (match outbox with
          | None -> Ok None
          | Some deferred_delivery ->
-             let* () = matches_explicit_recipient deferred_delivery in
+             let* () = matches_recipient explicit_mention deferred_delivery in
              Ok (Some (Deferred_outbox deferred_delivery))) in
   let replay message delivery =
     (* Each Keeper's transcript projects by the persisted request ID. Replaying

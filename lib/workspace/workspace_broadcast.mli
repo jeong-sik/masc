@@ -69,9 +69,9 @@ type broadcast_delivery =
   ; sender_origin : Masc_domain.broadcast_sender_origin option
   ; content : string
   ; mention : string option
-  ; context_mentions : string list
-      (** Additional explicit addresses for transcript context only.
-          [mention_delivery] always describes the single [mention]. *)
+  ; routing : Masc_domain.broadcast_routing
+      (** The stored recipient policy. [mention_delivery] always describes the
+          single [mention], never the additional context recipients. *)
   ; msg_type : string
   ; mention_delivery : mention_delivery
   ; fanout_state : fanout_state
@@ -165,10 +165,12 @@ val broadcast : ?trace_context:string ->
            from_agent:string -> content:string ->
            (broadcast_delivery, broadcast_error) result
 
-val find_broadcast : request_id:string -> Workspace_utils_backend_setup.config ->
+val find_broadcast : ?recipient:Keeper_id.Keeper_name.t ->
+  request_id:string -> Workspace_utils_backend_setup.config ->
   from_agent:string -> content:string -> (broadcast_delivery option, broadcast_error) result
-(** Read the exact authoritative committed row without publishing. Missing is
-    [Ok None]; unavailable, corrupt and contradictory rows remain errors. *)
+(** Read the authoritative committed row without publishing. Pass [recipient]
+    for an exact Keeper delivery. A different name or addressing mode is a
+    conflict, even with identical text. A missing row returns [Ok None]. *)
 
 val validate_deferred_fleet_content : string -> (unit,broadcast_error) result
 (** Only unaddressed text can enter the deferred host's recipient journal.
@@ -198,8 +200,9 @@ val broadcast_once_to_keeper :
   from_agent:string ->
   content:string ->
   (broadcast_delivery, broadcast_error) result
-(** Producer-targeted fleet conversation broadcast to one explicit Keeper
-    recipient. Addresses inside the body cannot widen this recipient set.
+(** Producer-targeted fleet conversation broadcast to one explicit Keeper.
+    Neither mention aliases nor addresses inside the body can change the
+    recipient. Retry and recovery use the same exact Keeper name.
     Preserves exact [request_id] idempotency, outbox durability and ordering. *)
 
 val broadcast_to_keepers :

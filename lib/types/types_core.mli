@@ -356,6 +356,14 @@ type broadcast_sender_origin =
   | External_request
   | Authenticated_operator
 
+(** How to interpret a message's [mention], including on outbox replay.
+    [Resolve_mentions] carries any additional addresses for context only.
+    [Exact_keeper] names the Keeper selected by the producer. An alias must
+    never redirect its receipt or its transcript row to another Keeper. *)
+type broadcast_routing =
+  | Resolve_mentions of string list
+  | Exact_keeper
+
 type message =
   { request_id : string
   ; seq : int
@@ -364,10 +372,7 @@ type message =
   ; msg_type : string [@key "type"] [@default "broadcast"]
   ; content : string
   ; mention : string option [@default None]
-  ; context_mentions : string list [@default []]
-      (** Other names addressed by this broadcast. The first name in [mention]
-          owns the durable wake and receipt. Explicit producer targets never
-          acquire additional recipients from the body. *)
+  ; routing : broadcast_routing [@default (Resolve_mentions [])]
   ; mention_delivery : message_mention_delivery
   ; timestamp : string
   ; trace_context : string option [@default None]

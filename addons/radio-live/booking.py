@@ -32,6 +32,10 @@ def connect(path):
         CREATE TABLE IF NOT EXISTS notifications(
           id TEXT PRIMARY KEY, kind TEXT NOT NULL, host TEXT NOT NULL, ticket TEXT NOT NULL,
           issued INTEGER NOT NULL, tried INTEGER, receipt TEXT);
+        CREATE TABLE IF NOT EXISTS microphone_calls(
+          ticket TEXT PRIMARY KEY, deadline INTEGER NOT NULL,
+          closed INTEGER, presented INTEGER, focus TEXT);
+        CREATE INDEX IF NOT EXISTS open_microphone ON microphone_calls(ticket) WHERE closed IS NULL;
         CREATE TABLE IF NOT EXISTS answers(
           ticket TEXT PRIMARY KEY, host TEXT NOT NULL, start INTEGER NOT NULL, mode TEXT NOT NULL,
           issued INTEGER NOT NULL, deadline INTEGER NOT NULL, submitted INTEGER NOT NULL,

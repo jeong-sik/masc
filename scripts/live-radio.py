@@ -17,11 +17,11 @@ def perform(args):
     if action == "grid":
         return operator.call("live_radio_grid")
     if action == "invite":
-        start = args.since
-        if start is None:
-            start = operator.call("live_radio_grid")["rows"][0]["start"]
-        return operator.call("live_radio_invite", since=start, request=args.request, host=args.host,
-                             indexes=args.slots if args.slots is not None else list(range(12)))
+        extra = {"since": args.since} if args.since is not None else {}
+        return operator.call("live_radio_invite", request=args.request, host=args.host,
+                             indexes=args.slots if args.slots is not None else list(range(12)), **extra)
+    if action == "lookup":
+        return operator.call("live_radio_booking", request=args.request)
     if action == "focus":
         return operator.call("live_radio_focus", start=args.start, subject=args.subject)
     return operator.call("live_radio_" + action, ticket=args.ticket)
@@ -33,6 +33,7 @@ if __name__ == "__main__":
     parser.add_argument("--masc-port", type=int, required=True)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("grid")
+    commands.add_parser("lookup").add_argument("request")
     invite = commands.add_parser("invite", help="Send one explicit recurring hosting invitation")
     invite.add_argument("--host", required=True)
     invite.add_argument("--slots", type=int, nargs="+", help="Daily KST slots, midnight is 0, 22:00 is 11")

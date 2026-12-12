@@ -175,6 +175,20 @@ let test_process_start () =
     (plan_text ~tail:(written (mark 5)) ~now:(mark ~trace:"b" 0) Process_start)
 ;;
 
+let test_bridge_at_unit_boundary () =
+  let replaced ~point trace count =
+    Writer.head_was_replaced ~point ~trace ~closed_messages:count
+  in
+  List.iter
+    (fun n ->
+       let point = mark ~chat_bytes:42 n in
+       check bool "same count" false (replaced ~point "a" n);
+       check bool "a longer head" false (replaced ~point "a" max_int);
+       check bool "other trace" true (replaced ~point "b" max_int);
+       if n > 0 then check bool "shorter" true (replaced ~point "a" (n - 1)))
+    [ 0; 1; 7; max_int ]
+;;
+
 (* The reset keeps the other stores where the last line left them, and its
    history part is the empty mark of the new head. *)
 let test_replaced_head () =
@@ -915,6 +929,7 @@ let () =
         ; test_case "admission" `Quick test_admission
         ; test_case "ending" `Quick test_ending
         ; test_case "process start" `Quick test_process_start
+        ; test_case "the bridge compares the unit boundary" `Quick test_bridge_at_unit_boundary
         ; test_case "a replaced head" `Quick test_replaced_head
         ; test_case "a reset inside the turn" `Quick test_reset_inside_the_turn
         ; test_case "an announced reset" `Quick test_announced_reset

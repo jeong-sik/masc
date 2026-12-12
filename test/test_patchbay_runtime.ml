@@ -1133,8 +1133,8 @@ let test_every_fact_reads_as_work () =
     match Patchbay_runtime.emit_schedule_tick ~config ~pass:Claimed ~now:1_700_000_101.0
        ~due_at:1_700_000_100.0 ~needs_reply:false
        ~schedule_id:"radio-clock" ~occurrence_id ~keeper_name:"gamma" ~message with
-    | Ok Patchbay_engine.Tick_only -> ()
-    | Ok (Wake_scheduled_keeper _) -> Alcotest.fail "a passive tick must not wake a Keeper"
+    | Ok { decision = Patchbay_engine.Tick_only; _ } -> ()
+    | Ok { decision = Wake_scheduled_keeper _; _ } -> Alcotest.fail "a passive tick must not wake a Keeper"
     | Error detail -> Alcotest.fail detail
   in
   emit "before-cabling";
@@ -1172,17 +1172,19 @@ when = "any"
   expect_retry "a carry receipt cannot own a reply";
   check_lines "a private request is not left in general carry" [] (pending_lines ~config "gamma");
   connect "at_tick";
-  let deliver pass = match emit pass with
-    | Ok (Patchbay_engine.Wake_scheduled_keeper route) -> route
-    | Ok Tick_only -> Alcotest.fail "an active inbox is required"
+  let deliver pass ~fresh = match emit pass with
+    | Ok { decision = Patchbay_engine.Wake_scheduled_keeper route; newly_routed } ->
+        Alcotest.(check bool) "only a new claim records activity" fresh newly_routed;
+        route
+    | Ok { decision = Tick_only; _ } -> Alcotest.fail "an active inbox is required"
     | Error detail -> Alcotest.fail detail in
-  ignore (deliver Preview);
+  ignore (deliver Preview ~fresh:false);
   connect "carry";
   expect_retry "a preview never freezes an unclaimed route";
   connect "now";
-  let original = deliver Claimed in
+  let original = deliver Claimed ~fresh:true in
   connect "carry";
-  Alcotest.(check bool) "a claimed route survives rewiring" true (deliver Claimed = original);
+  Alcotest.(check bool) "a claimed route survives rewiring" true (deliver Claimed ~fresh:false = original);
   Alcotest.(check int) "no derived schedule escapes the original" 0 (schedule_count config)
 
 (* Only a row actually rendered into this turn may be consumed, including

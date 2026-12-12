@@ -937,22 +937,28 @@ let dispatch_patchbay_tick config ~now (signal : Schedule_runner.wake_signal)
       (request : Schedule_domain.schedule_request) ~commit_acceptance payload =
   let schedule_id = request.schedule_id in
   let occurrence_id = Schedule_occurrence_id.to_string signal.occurrence_id in
-  let* decision =
+  let* tick =
     patchbay_tick config ~pass:Claimed ~now ~occurrence_id request payload
     |> Result.map_error (fun detail -> Schedule_runner.Retryable_dispatch_failure detail)
   in
-  match decision with
-  | Patchbay_engine.Wake_scheduled_keeper route when route.wake_at > now ->
-      (* The cable changed between the due scan and this claim. *)
-      retryable_dispatch_failure "the selected Keeper's next tick has not arrived"
-  | Wake_scheduled_keeper patchbay_route ->
-      let* accepted =
-        dispatch_keeper_wake ~patchbay_route config ~now signal request ~commit_acceptance payload
+  match tick.decision with
+  | Patchbay_engine.Wake_scheduled_keeper patchbay_route ->
+      let intake () =
+        if patchbay_route.wake_at > now then
+          (* The cable changed between the due scan and this claim. *)
+          retryable_dispatch_failure "the selected Keeper's next tick has not arrived"
+        else
+          dispatch_keeper_wake ~patchbay_route config ~now signal request ~commit_acceptance payload
       in
-      (* The rack reads the accepted schedule receipt and the Keeper queue
-         together. A retry can commit both without routing the cable again. *)
-      Workspace_dataset_event.announce Workspace_dataset_event.Patchbay;
-      Ok accepted
+      (* A new route records cable activity even if intake fails and the
+         operator then cancels. A successful retry adds the receipt and
+         queue entry. Announce once when both change in the same attempt. *)
+      let announce () = Workspace_dataset_event.announce Workspace_dataset_event.Patchbay in
+      if tick.newly_routed then Fun.protect intake ~finally:announce
+      else
+        let+ accepted = intake () in
+        announce ();
+        accepted
   | Tick_only ->
       let detail =
         dispatch_receipt_to_yojson
@@ -1155,9 +1161,9 @@ let patchbay_tick_hold config ~now ~occurrence_id request =
   | Ok (P.Keeper_wake, payload) when body_keeper_wake_route payload = Ok P.Patchbay_route ->
       let occurrence_id = Schedule_occurrence_id.to_string occurrence_id in
       (match patchbay_tick config ~pass:Preview ~now ~occurrence_id request payload with
-       | Ok (Patchbay_engine.Wake_scheduled_keeper route) when route.wake_at > now ->
+       | Ok { decision = Patchbay_engine.Wake_scheduled_keeper route; _ } when route.wake_at > now ->
            Some (Schedule_runner.Waiting_until route.wake_at)
-       | Ok (Wake_scheduled_keeper _ | Tick_only) | Error _ -> None)
+       | Ok { decision = (Wake_scheduled_keeper _ | Tick_only); _ } | Error _ -> None)
   | Ok (P.Keeper_wake, _) | Ok (P.Lane_act, _) | Error _ -> None
 ;;
 

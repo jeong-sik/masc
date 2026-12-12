@@ -1686,9 +1686,9 @@ let stage_trigger ~config ~config_root ~enabled_patches ~now ~from_goal_ledger
                      if json = E.state_to_yojson loaded then Ok (effects, deliveries, false)
                      else let+ () = save_state_unlocked ~config_root json in effects, deliveries, true)))
 
-(* Scheduling and ordinary triggers use the same delivery and notification
-   path outside the state lock. The scheduler publishes active wakes only
-   after queue admission and the schedule receipt are both durable. *)
+(* Ordinary triggers and passive ticks share delivery and notification
+   outside the state lock. The scheduler handles active cable notifications
+   once the outcome of intake is known. *)
 let publish_routing ~config ~config_root ~enabled_patches = function
   | Ok ([], [], false) -> Ok []
   | (Ok _ | Error _) as step_res -> (
@@ -2017,6 +2017,10 @@ let emit_trigger ~config ?now envelope =
   route_trigger ~config ?now ~subject_owner:Owner_in_backlog envelope
 
 type schedule_pass = Preview | Claimed
+type schedule_tick = {
+  decision : Patchbay_engine.schedule_decision;
+  newly_routed : bool;
+}
 
 let emit_schedule_tick ~config ~pass ~now ~due_at ~schedule_id ~occurrence_id ~keeper_name
     ~message ~needs_reply =
@@ -2027,7 +2031,7 @@ let emit_schedule_tick ~config ~pass ~now ~due_at ~schedule_id ~occurrence_id ~k
   let route () =
     let* snapshot = load_state_unlocked ~config_root in
     match decision snapshot with
-    | Some selected -> Ok selected
+    | Some decision -> Ok { decision; newly_routed = false }
     | None ->
         let* patches = readable_patches ~config_root in
         let needs = schedule_needs ~schedule_id ~keeper_name patches in
@@ -2042,21 +2046,25 @@ let emit_schedule_tick ~config ~pass ~now ~due_at ~schedule_id ~occurrence_id ~k
           routed, selected, passive
         in
         match pass with
-        | Preview -> let+ _, selected, _ = plan snapshot in selected
+        | Preview ->
+            let+ _, decision, _ = plan snapshot in
+            { decision; newly_routed = false }
         | Claimed ->
-            let* selected, passive, deliveries = with_state_lock ~config_root (fun () ->
+            let* tick, passive, deliveries = with_state_lock ~config_root (fun () ->
               let* state = load_state_unlocked ~config_root in
               match decision state with
-              | Some selected -> Ok (selected, [], [])
+              | Some decision -> Ok ({ decision; newly_routed = false }, [], [])
               | None ->
                   let* routed, selected, passive = plan state in
                   let* staged, deliveries = stage_deliveries ~now routed passive in
                   let next = E.note_schedule_routed staged ~schedule_id ~occurrence_id selected in
                   let+ () = save_state_unlocked ~config_root (E.state_to_yojson next) in
-                  selected, passive, deliveries) in
+                  { decision = selected; newly_routed = true }, passive, deliveries) in
+            (* An unmatched tick only freezes the occurrence against rewiring.
+               No cable fired and the rack has no delivery to read. *)
             let+ _ = publish_routing ~config ~config_root ~enabled_patches:patches
                 (Ok (passive, deliveries, deliveries <> [])) in
-            selected
+            tick
   in
   (try route () with
    | Routing_input_unavailable detail -> Error (refused Routing_inputs_unavailable detail))

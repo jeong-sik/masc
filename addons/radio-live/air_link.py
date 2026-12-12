@@ -13,6 +13,7 @@ from panel_link import panel_grant
 from radio_plan import SLOT, identity, slot
 
 LEASE = 10
+IDENT_LEAD = 5
 
 
 class Gap(NamedTuple):
@@ -69,24 +70,34 @@ class Link:
             ticket, deadline = call["ticket"], call["deadline"]
         return (start, host["host"], host["invitation"], closing, deadline, ticket)
 
-    def send(self, now, item, *, stopped=False, closing=False, transfer_end=None):
+    def send(self, now, item, *, stopped=False, closing=False, transfer_end=None, prepare=False):
         record = {"updated": now, "format": self.plan.revision, "item": item}
         if transfer_end is not None:
             if not item or item["kind"] != "song" or not now < transfer_end <= now + LEASE:
                 raise ValueError("Only running songs can cross a short handover")
             record["transfer_end"] = transfer_end
         primary = self.path == self.journal.root / "current.json"
-        if primary and item is None and not stopped:
+        # An ending song can grant synthesis for its unanswered next microphone.
+        # It remains the only playable cue until the studio actually yields.
+        standby = (prepare and not closing and transfer_end is None and item
+                   and item["kind"] == "song" and 0 < item["until"] - now <= IDENT_LEAD)
+        if primary and (item is None or standby) and not stopped:
             source = self.source(now, closing)
             if source and (not closing or self.journal.closed_show(source[0])):
-                record.update(scope=identity(self.mode, source), closing=closing)
+                if not standby or (item["host"] == source[1] and item["invitation"] == source[2]
+                                   and item["start"] == source[0] and item["until"] + 15 < source[4]):
+                    record.update(scope=identity(self.mode, source), closing=closing)
         same = (self.last and item == self.last["item"] and record.get("scope") == self.last.get("scope")
                 and self.last.get("transfer_end") == transfer_end
                 and 0 <= now - self.last["updated"] < LEASE)
         if same and now - self.last["updated"] < LEASE / 3:
             return
         if "scope" in record:
-            record["generation"] = self.last["generation"] if same else secrets.token_hex(32)
+            handoff = (item is None and self.last and self.last.get("scope") == record["scope"]
+                       and self.last["item"] and self.last["item"]["kind"] == "song"
+                       and now >= self.last["item"]["until"] and 0 <= now - self.last["updated"] < LEASE
+                       and packet(self.path) == self.last)
+            record["generation"] = self.last["generation"] if same or handoff else secrets.token_hex(32)
         # A stopped clock must also turn off receivers that predate gap grants.
         inactive = primary and item is None and "scope" not in record
         try:
@@ -98,12 +109,15 @@ class Link:
             raise
         self.last = record
 
-    def gap(self, now, *, worker=False):
+    def gap(self, now, *, worker=False, preparing=False):
         """Only an unbroken studio lease for this exact microphone can cover a gap."""
         path = self.journal.root / "current.json"
         doc = packet(path)
-        if (not doc or doc["format"] != self.plan.revision or doc["item"] is not None
-                or not doc.get("generation") or not 0 <= now - doc["updated"] < LEASE):
+        if (not doc or doc["format"] != self.plan.revision or not doc.get("generation")
+                or not 0 <= now - doc["updated"] < LEASE):
+            return None
+        if doc["item"] is not None and not (preparing and doc["item"]["kind"] == "song"
+                                            and not doc["closing"] and "transfer_end" not in doc):
             return None
         source = self.source(now, doc["closing"])
         if not source or doc["scope"] != identity(self.mode, source):

@@ -167,7 +167,8 @@ class Studio:
 
     def publish(self):
         item, previous = self.on, self.link.last
-        self.link.send(self.clock(), item)
+        waiting = self.pending is not None and self.answer is None and self.panel.offer is None
+        self.link.send(self.clock(), item, prepare=waiting)
         if not item or item["kind"] != "voice":
             return
         if self.voice_stamp is None:

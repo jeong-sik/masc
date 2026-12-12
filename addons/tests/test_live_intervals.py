@@ -213,6 +213,64 @@ class IntervalTests(Harness,unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.link.public(self.now)["kind"], "waiting")
         self.assertIsNone(self.loop.gap(self.now))
 
+    def ending_song(self):
+        self.open()
+        song = cue(self.journal.mode, identity("on_air"), "song", self.now, 7, HOST, self.invite, HOST,
+                   "지금 듣고 계십니다.", self.track)
+        self.link.send(self.now, song, prepare=True)
+        return song
+
+    async def test_transition_prepares_one_notice_but_only_plays_after_yield(self):
+        current = self.ending_song()
+        await self.loop.tick(self.now)
+        self.assertIsNone(self.loop.upcoming)
+        self.advance(3)
+        self.link.send(self.now, current, prepare=True)
+        await self.loop.tick(self.now)
+        await self.loop.upcoming
+        self.assertIsNone(self.link.gap(self.now))
+        self.assertEqual(self.link.public(self.now)["id"], current["id"])
+        self.assertEqual(self.journal.archive(START)["intervals"], [])
+        self.assertFalse(list(self.journal.audio.iterdir()))
+        await self.loop.tick(self.now)
+        self.advance(4)
+        self.link.send(self.now, None)
+        await self.loop.tick(self.now)
+        self.assertEqual(self.link.public(self.now)["interval"], "notice")
+        self.assertEqual(self.voice.produce.await_count, 1)
+        self.advance(1)
+        await self.loop.tick(self.now)
+        self.assertEqual(self.link.public(self.now)["interval"], "music")
+
+    async def test_dj_reply_cancels_standby_even_if_the_same_song_is_still_playing(self):
+        current = self.ending_song()
+        self.advance(3)
+        self.link.send(self.now, current, prepare=True)
+        await self.loop.tick(self.now)
+        await self.loop.upcoming
+        self.link.send(self.now, current)
+        await self.loop.tick(self.now)
+        self.assertIsNone(self.loop.upcoming)
+        self.assertIsNone(self.loop.item)
+        self.assertEqual(self.link.public(self.now)["id"], current["id"])
+        self.assertEqual(self.journal.archive(START)["intervals"], [])
+
+    async def test_changed_microphone_must_discard_synthesized_identification(self):
+        current = self.ending_song()
+        self.advance(3)
+        self.link.send(self.now, current, prepare=True)
+        await self.loop.tick(self.now)
+        await self.loop.upcoming
+        self.advance(4)
+        self.stage.close()
+        self.open()
+        self.link.send(self.now, None)
+        await self.loop.tick(self.now)
+        self.assertIsNone(self.loop.item)
+        self.assertIsNone(self.loop.upcoming)
+        await self.loop.tick(self.now)
+        self.assertEqual(self.voice.produce.await_count, 2)
+
     async def test_prepare_one_next_announcement_before_music_ends(self):
         await self.launch_notice()
         started, resume = asyncio.Event(), asyncio.Event()

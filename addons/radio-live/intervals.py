@@ -39,6 +39,7 @@ class Intervals:
         self.link = Link(journal, plan, folder, None)
         self.cover = None
         self.upcoming = None
+        self.expected = None
         self.link.path = self.j.root / "interval.json"
         self.track = None
         self.item = None
@@ -79,7 +80,7 @@ class Intervals:
         return secrets.choice(pool)
 
     def stop(self, now):
-        task, self.upcoming = self.upcoming, None
+        task, self.upcoming, self.expected = self.upcoming, None, None
         if task:
             task.cancel()
             task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
@@ -95,7 +96,7 @@ class Intervals:
                                 (now, previous["ticket"]))
 
     async def prepare(self, gap):
-        if self.gap(time.time()) != gap:
+        if self.link.gap(time.time(), preparing=True) != gap:
             return None
         start, closing = gap.start, gap.closing
         song = self.pick()
@@ -113,7 +114,7 @@ class Intervals:
         )[count % 4]
 
         def authorized():
-            return self.link.gap(time.time(), worker=True) == gap
+            return self.link.gap(time.time(), worker=True, preparing=True) == gap
 
         if self.j.mode == "live":
             recording = await self.voices.produce("station", words, live=authorized)
@@ -122,7 +123,7 @@ class Intervals:
         return (song, words, recording) if recording else None
 
     async def announce(self, gap):
-        task, self.upcoming = self.upcoming, None
+        task, self.upcoming, self.expected = self.upcoming, None, None
         prepared = await task if task else await self.prepare(gap)
         if not prepared or self.gap(time.time()) != gap:
             return
@@ -188,7 +189,18 @@ class Intervals:
 
     async def tick(self, now):
         gap = self.gap(now)
-        if not gap or (self.cover and gap != self.cover) or (self.item and not self.continuous(now)):
+        if (self.cover and gap != self.cover) or (self.item and not self.continuous(now)):
+            self.stop(now)
+            return
+        if not gap:
+            standby = self.link.gap(now, preparing=True)
+            if not standby or self.expected != standby:
+                self.stop(now)
+            if standby and not self.upcoming:
+                self.expected = standby
+                self.upcoming = asyncio.create_task(self.prepare(standby))
+            return
+        if self.expected and gap != self.expected:
             self.stop(now)
             return
         if self.item and self.item["until"] <= now:
@@ -208,6 +220,7 @@ class Intervals:
             return
         if (self.item["interval"] == "music" and self.upcoming is None
                 and self.item["until"] - now <= NOTICE_LEAD and gap.deadline - self.item["until"] > 15):
+            self.expected = gap
             self.upcoming = asyncio.create_task(self.prepare(gap))
 
     async def run(self):

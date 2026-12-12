@@ -25,6 +25,7 @@ export const columnNames = {
   status: '상태', project: '프로젝트', space: '공간', type: '유형', assignee: '담당자',
   author: '작성자', owner: '소유자', updated: '날짜', due: '기한', channel: '채널',
   service: '서비스', environment: '환경', region: '리전', instance: '사양', rate: '시간당 비용',
+  firstSeen: '처음 감지', lastSeen: '마지막 감지', commit: '커밋', runNumber: '실행 번호',
   branch: '브랜치', level: '등급', count: '건수', users: '사용자 수',
   artist: '아티스트', album: '앨범', duration: '길이', instrument: '악기', clips: '클립',
   path: '파일', code: '코드', model: '모델', host: '호스트', screen: '크기 (px)',
@@ -41,9 +42,22 @@ export interface Clip {
   readonly start: number
   readonly duration: number
 }
+export interface DesignBounds {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+export interface DesignLayout {
+  readonly width: number
+  readonly height: number
+  readonly layers: readonly (DesignBounds & { readonly fill: string; readonly opacity: number })[]
+}
+
 type ItemPreview =
   | { readonly kind: 'video'; readonly videoId: string }
-  | { readonly kind: 'swatches'; readonly colors: readonly string[] }
+  | { readonly kind: 'swatches'; readonly colors: readonly string[]; readonly layout?: DesignLayout }
+  | { readonly kind: 'occurrences'; readonly period: string; readonly buckets: readonly (readonly [string, number])[] }
   | { readonly kind: 'timeline'; readonly end: number; readonly clips: readonly Clip[] }
   | { readonly kind: 'code'; readonly source: string }
 

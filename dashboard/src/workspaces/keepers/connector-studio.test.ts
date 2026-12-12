@@ -40,6 +40,34 @@ describe('Studio and developer tools', () => {
     expect(view.getByRole('group', { name: '채우기 색상' }).textContent).toBe('#ff800080')
   })
 
+  it('draws only uniformly spaced Sentry occurrence buckets, preserving zero and the lifetime count', () => {
+    const fields = { title: 'Timeout', shortId: 'API-2', count: '52', firstSeen: '2026-10-02T00:00:00Z' }
+    const view = preview('sentry_search_issues', { issues: [
+      { ...fields, stats: { '24h': [[1710000000, 4], [1710003600, 0], [1710007200, 2]] } },
+      { ...fields, shortId: 'API-3', stats: { '24h': [[1710000000, 1], [1710003600, 1], [1710010800, 2]] } },
+      { ...fields, shortId: 'API-4', stats: { '24h': [[1710000000, -1], [1710003600, 0]] } },
+    ] })
+    expect(view.getByRole('img', { name: /24h.*4, 0, 2/ })).toBeTruthy()
+    expect(view.getAllByText('건수 52')).toHaveLength(3)
+    expect(view.getAllByText('2026-10-02')).toHaveLength(3)
+  })
+
+  it('uses only the returned child bounds and solid colors for a Figma layout', () => {
+    const child = { type: 'RECTANGLE', name: 'Hero', absoluteBoundingBox: { x: 30, y: 60, width: 80, height: 24 },
+      fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 1 } }] }
+    const view = preview('figma_get_node', {
+      id: '0:1', type: 'FRAME', name: 'Page', absoluteBoundingBox: { x: 10, y: 35, width: 240, height: 340 },
+      children: [{ ...child, opacity: 0.1 }, { ...child, opacity: 'invalid' }, { ...child, visible: false }, { ...child, fills: [{ type: 'IMAGE', imageRef: 'ignored' }] }],
+    })
+    const diagram = view.getByRole('img', { name: /Page.*레이어/ })
+    const shapes = diagram.querySelectorAll('rect')
+    expect(shapes).toHaveLength(1)
+    expect(shapes[0]?.getAttribute('x')).toBe('20')
+    expect(shapes[0]?.getAttribute('y')).toBe('25')
+    expect(shapes[0]?.getAttribute('fill')).toBe('#0000ff')
+    expect(shapes[0]?.getAttribute('opacity')).toBe('0.1')
+  })
+
   it('uses a common seconds axis for the clips on every DAW track', () => {
     const view = preview('daw_list_tracks', { tracks: [
       { name: 'Drums', clips: [{ name: 'Fill', start: 6, duration: 2 }] },

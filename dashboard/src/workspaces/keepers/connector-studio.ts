@@ -3,7 +3,7 @@ import { isValidYoutubeVideoId } from '../../lib/keeper-media'
 import { formatPlaybackTime } from '../../components/common/alphatab-score'
 import {
   collection, date, hasError, list, meta, operations, serviceLink, single,
-  type Clip, type ConnectorItem, type Registration, type Row, type Template,
+  type Clip, type ConnectorItem, type DesignBounds, type DesignLayout, type Registration, type Row, type Template,
 } from './connector-model'
 
 function duration(raw: unknown) {
@@ -99,17 +99,46 @@ function swatch(fill: unknown): string | null {
   return hex.endsWith('ff') ? hex.slice(0, 7) : hex
 }
 
+function bounds(row: Row | null): DesignBounds | undefined {
+  const rect = asRecord(row?.absoluteBoundingBox)
+  if (!rect) return
+  const { x, y, width, height } = rect
+  if (typeof x !== 'number' || typeof y !== 'number' || typeof width !== 'number' || typeof height !== 'number'
+    || width <= 0 || height <= 0 || ![x, y, width, height].every(Number.isFinite)) return
+  return { x, y, width, height }
+}
+
+// A diagram of directly contained, solid layers. No image URLs, SVG source,
+// text, effects or inferred pixels are taken from a connected file.
+function designLayout(frame: Row): DesignLayout | undefined {
+  const box = bounds(frame)
+  if (!box || !Array.isArray(frame.children)) return
+  const layers = frame.children.flatMap(raw => {
+    const child = asRecord(raw)
+    const part = bounds(child)
+    if (!child || !part || child.visible === false || child.opacity === 0 || !Array.isArray(child.fills)) return []
+    const opacity = child.opacity ?? 1
+    if (typeof opacity !== 'number' || !(opacity > 0 && opacity <= 1)) return []
+    const fill = child.fills.map(swatch).find(color => color !== null)
+    const x = part.x - box.x, y = part.y - box.y
+    if (!fill || !Number.isFinite(x) || !Number.isFinite(y)) return []
+    return [{ ...part, x, y, fill, opacity }]
+  })
+  return layers.length ? { width: box.width, height: box.height, layers } : undefined
+}
+
 function design(row: Row): ConnectorItem | null {
   const title = asString(row.name)
   if (!title || !asString(row.id) || !asString(row.type)) return null
   const rect = asRecord(row.absoluteBoundingBox)
   const colors = Array.isArray(row.fills) ? [...new Set(row.fills.map(swatch).filter((c): c is string => c !== null))] : []
+  const layout = designLayout(row)
   const size = Number.isFinite(rect?.width) && Number.isFinite(rect?.height)
     ? `${rect?.width} × ${rect?.height}` : undefined
   return {
     kind: 'design', title, href: serviceLink(row.url, 'www.figma.com', 'figma.com'),
     metadata: meta({ type: row.type, screen: size }), excerpt: asString(row.description),
-    preview: colors.length ? { kind: 'swatches', colors } : undefined,
+    preview: colors.length || layout ? { kind: 'swatches', colors, layout } : undefined,
   }
 }
 

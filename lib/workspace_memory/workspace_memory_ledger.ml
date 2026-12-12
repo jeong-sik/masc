@@ -643,50 +643,30 @@ let observe ~base_path =
 
 (* Reconciliation *)
 
-let claim_sha256 claim = Agent_core_sha256.(digest_string claim |> to_hex)
+module Inventory = Workspace_memory_inventory
+let claim_sha256 = Inventory.claim_sha256
 
-type store_key =
-  | Ordinary_store of string
-  | Source_bound_store of string
-
-let store_key = function
-  | Ordinary { keeper_id; _ } -> Ordinary_store keeper_id
-  | Source_bound { keeper_id; _ } -> Source_bound_store keeper_id
-
-let same_store a b =
-  match a, b with
-  | Ordinary_store a, Ordinary_store b | Source_bound_store a, Source_bound_store b ->
-    String.equal a b
-  | Ordinary_store _, Source_bound_store _ | Source_bound_store _, Ordinary_store _ -> false
-
-(* [None] is a store this run could not read. [Missing] is a read store that
-   holds nothing. *)
 let facts_of_observation observation facts =
   match observation with
-  | Workspace_memory_context.Unavailable _ -> None
-  | Workspace_memory_context.Missing -> Some []
-  | Workspace_memory_context.Available snapshot -> Some (facts snapshot)
+  | Inventory.Unavailable _ | Inventory.Missing -> []
+  | Inventory.Available snapshot -> facts snapshot
 
 (* Each fact carries its store's [first_seen] so new facts can be taken oldest
    first. The ordinary store keeps it while the claim stays. The source store
    keeps it only while the source file's sha256 also stays, so a pending
    source-bound fact whose file changes is first seen again at that change,
    under the same ledger identity. *)
-let observe_keeper (keeper : Workspace_memory_context.keeper) =
+let observe_keeper (keeper : Inventory.keeper) =
   let keeper_id = keeper.keeper_id in
-  [ ( Ordinary_store keeper_id
-    , facts_of_observation keeper.ordinary (fun (snapshot : Keeper_memory_os_current.t) ->
-        List.map (fun (fact : Keeper_memory_os_types.fact) ->
-          { fact = Ordinary { keeper_id; claim_sha256 = claim_sha256 fact.claim }
-          ; claim = fact.claim }, fact.first_seen)
-          snapshot.facts) )
-  ; ( Source_bound_store keeper_id
-    , facts_of_observation keeper.source_bound (fun (snapshot : Keeper_memory_source_current.t) ->
-        List.map (fun (fact : Keeper_memory_source_current.fact) ->
-          { fact = Source_bound
-                { keeper_id; path = fact.source.path; claim_sha256 = claim_sha256 fact.claim }
-          ; claim = fact.claim }, fact.first_seen)
-          snapshot.facts) ) ]
+  facts_of_observation keeper.ordinary (fun (snapshot : Keeper_memory_os_current.t) ->
+    List.map (fun (fact : Keeper_memory_os_types.fact) ->
+      { fact = Ordinary { keeper_id; claim_sha256 = claim_sha256 fact.claim }
+      ; claim = fact.claim }, fact.first_seen) snapshot.facts)
+  @ facts_of_observation keeper.source_bound (fun (snapshot : Keeper_memory_source_current.t) ->
+    List.map (fun (fact : Keeper_memory_source_current.fact) ->
+      { fact = Source_bound
+          { keeper_id; path = fact.source.path; claim_sha256 = claim_sha256 fact.claim }
+      ; claim = fact.claim }, fact.first_seen) snapshot.facts)
 
 (* What each Keeper's departures keep in the ledger (RFC
    shared-ledger-keeps-support-through-molt-and-revise §3.1, §3.2).
@@ -702,7 +682,7 @@ let observe_keeper (keeper : Workspace_memory_context.keeper) =
      as an unreadable snapshot does. *)
 let observe_departures t keepers =
   List.fold_left
-    (fun (kept, previous, carried, unknown) (keeper : Workspace_memory_context.keeper) ->
+    (fun (kept, previous, carried) (keeper : Inventory.keeper) ->
        let keeper_id = keeper.keeper_id in
        let ref_of (fact : Keeper_memory_os_types.fact) =
          Ordinary { keeper_id; claim_sha256 = claim_sha256 fact.claim }
@@ -713,25 +693,23 @@ let observe_departures t keepers =
           snapshot only. *)
        let own_current =
          match keeper.ordinary with
-         | Workspace_memory_context.Available (snapshot : Keeper_memory_os_current.t) ->
+         | Inventory.Available (snapshot : Keeper_memory_os_current.t) ->
            List.fold_left
              (fun map (fact : Keeper_memory_os_types.fact) ->
                 String_map.add (Keeper_memory_os_types.memory_id fact) (ref_of fact) map)
              String_map.empty
              snapshot.facts
-         | Workspace_memory_context.Missing | Workspace_memory_context.Unavailable _ -> String_map.empty
+         | Inventory.Missing | Inventory.Unavailable _ -> String_map.empty
        in
        match keeper.departures with
-       | Workspace_memory_context.Unavailable _ ->
-         kept, previous, carried, Ordinary_store keeper_id :: unknown
-       | Workspace_memory_context.Missing -> kept, previous, carried, unknown
-       | Workspace_memory_context.Available departures ->
+       | Inventory.Unavailable _ | Inventory.Missing -> kept, previous, carried
+       | Inventory.Available departures ->
          let kept =
            List.fold_left (fun kept fact -> Fact_map.add (ref_of fact) () kept) kept departures.molted
          in
          let kept, previous, carried =
            List.fold_left
-             (fun (kept, previous, carried) (absorbed : Workspace_memory_context.absorbed) ->
+             (fun (kept, previous, carried) (absorbed : Inventory.absorbed) ->
                 let earlier = ref_of absorbed.earlier in
                 let earlier_claim =
                   match Fact_map.find_opt earlier t.dispositions with
@@ -764,40 +742,38 @@ let observe_departures t keepers =
              (kept, previous, carried)
              departures.absorbed
          in
-         kept, previous, carried, unknown)
-    (Fact_map.empty, Fact_map.empty, Fact_map.empty, [])
+         kept, previous, carried)
+    (Fact_map.empty, Fact_map.empty, Fact_map.empty)
     keepers
 
 let reconcile_detailed t keepers =
-  let stores = List.concat_map observe_keeper keepers in
-  let kept, previous_claims, carried, departures_unknown = observe_departures t keepers in
-  let unreadable =
-    List.filter_map (fun (key, facts) -> match facts with None -> Some key | Some _ -> None) stores
-    @ departures_unknown
-  in
-  (* A store may list one claim twice; its identity is one fact. *)
+  let support = Inventory.support keepers in
+  let kept, previous_claims, carried = observe_departures t keepers in
+  (* A store may list one claim twice. Its identity is one fact. *)
   let current, observed_order =
     List.fold_left
-      (fun (current, order) (_, facts) ->
+      (fun (current, order) keeper ->
          List.fold_left
            (fun (current, order) ((pending : pending_fact), first_seen) ->
               if Fact_map.mem pending.fact current then current, order
               else Fact_map.add pending.fact () current, (pending, first_seen) :: order)
-           (current, order)
-           (Option.to_list facts |> List.concat))
-      (Fact_map.empty, [])
-      stores
+           (current, order) (observe_keeper keeper))
+      (Fact_map.empty, []) keepers
   in
   let observed = List.rev observed_order in
   let current_facts = List.map fst observed in
   let vanished =
     Fact_map.fold
       (fun fact _ vanished ->
-         if Fact_map.mem fact current
-            || Fact_map.mem fact kept
-            || List.exists (same_store (store_key fact)) unreadable
-         then vanished
-         else fact :: vanished)
+         let keeper_id, source =
+           match fact with
+           | Source_bound { keeper_id; _ } -> keeper_id, Inventory.File_claim
+           | Ordinary { keeper_id; claim_sha256 } -> keeper_id, Inventory.Ordinary_claim claim_sha256
+         in
+         if Inventory.may_retire support ~keeper_id ~source
+              ~current:(Fact_map.mem fact current) ~kept:(Fact_map.mem fact kept)
+         then fact :: vanished
+         else vanished)
       t.dispositions
       []
     |> List.rev
@@ -887,11 +863,11 @@ type ordinary_absence =
 
 let ordinary_absence ledger keepers =
   let available_stores, missing_stores, unavailable_stores =
-    List.fold_left (fun (available, missing, unavailable) (keeper : Workspace_memory_context.keeper) ->
+    List.fold_left (fun (available, missing, unavailable) (keeper : Inventory.keeper) ->
       match keeper.ordinary with
-      | Workspace_memory_context.Available _ -> available + 1, missing, unavailable
-      | Workspace_memory_context.Missing -> available, missing + 1, unavailable
-      | Workspace_memory_context.Unavailable _ -> available, missing, unavailable + 1)
+      | Inventory.Available _ -> available + 1, missing, unavailable
+      | Inventory.Missing -> available, missing + 1, unavailable
+      | Inventory.Unavailable _ -> available, missing, unavailable + 1)
       (0, 0, 0) keepers in
   let facts, absent = List.fold_left (fun (facts, absent) (row : pending_fact) ->
     match row.fact with

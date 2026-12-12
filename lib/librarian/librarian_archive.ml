@@ -396,6 +396,7 @@ let remember_raw ~origin ~at ~after_seq raw opaque =
 
 type journal =
   { live : (int * Log.line) option
+  ; suffix_covered : bool
   ; continuous : bool
   }
 
@@ -404,13 +405,24 @@ let scan_unlocked path =
   (* A checkpoint publishes the archive first. Capturing live before cold
      therefore sees either copy of every committed sequence, including when
      another process is between the two atomic renames. *)
+  let origin_known = ref true in
   let* live, live_opaque, live_lines, _, last =
     Log_store.fold_with_raw path ~init:([], Opaque_rows.empty, 0, 0, None)
       ~f:(fun (changes, opaque, count, after_seq, _) row raw ->
         let past = row.Log_store.at + String.length raw + 1 in
         match row.Log_store.line with
-        | Ok (Log.Started _ as line) -> changes, opaque, count + 1, after_seq, Some (past, line)
+        | Ok (Log.Started { at; turn_log; revision; snapshot; _ } as line) ->
+          let empty = Librarian_envelope.empty ~at ~turn_log in
+          let fresh = revision = empty.revision && snapshot = Librarian_envelope.digest empty in
+          origin_known :=
+            Librarian_observation_laws.inherit_origin !origin_known (count = 0) fresh;
+          changes, opaque, count + 1, after_seq, Some (past, line)
         | Ok (Committed commit as line) ->
+          (if count = 0 then
+             match commit.cause with
+             | Checkpoint _ -> ()
+             | Direct _ | Read _ | Make_room _ | Skip _ | Adopt _ | Molt_and_synthesize _ ->
+               origin_known := false);
           Change.of_commit ~line_at:row.at commit :: changes, opaque, count + 1, commit.seq,
           Some (past, line)
         | Error _ ->
@@ -512,7 +524,16 @@ let scan_unlocked path =
   let unsequenced = List.rev old |> List.filter (fun (e : left) ->
     not (Hashtbl.mem known (Types.memory_id e.fact, e.removal, e.at))) in
   let retained = { opaque; conflicts; counts_match } in
-  Ok ({ unsequenced; changes; unreadable; live_lines; folded; id_counts; retained }, last)
+  let history = { unsequenced; changes; unreadable; live_lines; folded; id_counts; retained } in
+  (* A new Started row may name an imported snapshot or the last file
+     that survived log loss. A subsequent checkpoint replaces this row,
+     so retain the cut in the counters even before the first fold. *)
+  let history =
+    if !origin_known then history
+    else { history with id_counts = Some (Memory_id_clset.mark_lower_bound
+                                           (id_counts_through history [])) }
+  in
+  Ok (history, last)
 ;;
 
 let history_unlocked path = Result.map fst (scan_unlocked path)
@@ -536,10 +557,11 @@ let read_with_journal path ~current =
     | Some counts -> Memory_id_clset.has_exact_coverage counts ~through_seq:(through_seq history.folded)
     | None -> Option.is_none history.folded && List.is_empty history.unsequenced
   in
-  let continuous =
-    prefix_known && history.retained.counts_match
+  let suffix_covered =
+    history.retained.counts_match
     && Librarian_observation_laws.covers sequence (through_seq history.folded) last_seq
          history.changes
   in
-  Ok (left_of_history history ~current, { live; continuous })
+  Ok (left_of_history history ~current,
+      { live; suffix_covered; continuous = prefix_known && suffix_covered })
 ;;

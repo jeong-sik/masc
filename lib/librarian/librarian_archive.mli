@@ -102,6 +102,9 @@ type journal =
   { live : (int * Librarian_log.line) option
   (** End position and decoded last complete row of the live scan.
       [None] if missing or undecodable. *)
+  ; suffix_covered : bool
+  (** The sequence after the retained boundary has no gap. Specific
+      departures may still be visible even if older ones are unknown. *)
   ; continuous : bool
   (** The merged sequence suffix is complete after a known prefix.
       A legacy fold with only lower bounds cannot establish absence. *)

@@ -44,3 +44,16 @@ val exact_tail :
 val with_history : 'a1 assessment -> bool -> 'a1 assessment
 
 val may_fold : ('a1 -> int) -> int -> int -> 'a1 list -> bool -> bool -> bool
+
+type inventory =
+| Joined
+| Current_only
+| Split_store
+
+val inventory_read :
+  ('a1 -> 'a1 -> bool) -> (int * 'a1) option -> (int * 'a1) option -> bool ->
+  int -> inventory
+
+val inherit_origin : bool -> bool -> bool -> bool
+
+val may_vanish : bool -> bool -> bool -> bool -> bool -> bool

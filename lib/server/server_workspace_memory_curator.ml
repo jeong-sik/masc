@@ -746,8 +746,8 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
 module Keeper_ids = Set.Make (String)
 
 (* Discovery can succeed while a single store is unreadable. Missing is
-   a positive observation of absence. Departure logs describe history and
-   do not decide whether a current snapshot was observed. *)
+   a positive observation of absence. Retry missing evidence about
+   departures independently of the current facts used for narrowing. *)
 let unreadable_stores context =
   let add id state set =
     match state with
@@ -766,7 +766,13 @@ let unreadable_stores context =
     | Ledger.Ordinary { keeper_id; _ } -> Keeper_ids.mem keeper_id ordinary
     | Ledger.Source_bound { keeper_id; _ } -> Keeper_ids.mem keeper_id bound
   in
-  unavailable, not (Keeper_ids.is_empty ordinary && Keeper_ids.is_empty bound)
+  let history_unread =
+    List.exists (fun (keeper : Context.keeper) ->
+      match keeper.departures with
+      | Context.Unavailable _ -> true
+      | Missing | Available _ -> false) (Context.keepers context)
+  in
+  unavailable, history_unread || not (Keeper_ids.is_empty ordinary && Keeper_ids.is_empty bound)
 ;;
 
 let run_classification ~base_path ~(owner : owner) ~woken_by =
@@ -786,7 +792,7 @@ let run_classification ~base_path ~(owner : owner) ~woken_by =
      | [] -> without_walk Nothing_pending, partial
      | _ :: _ ->
        (match resolve_lane_execution () with
-        | Lane_unready standing -> without_walk (Not_asked standing), false
+        | Lane_unready standing -> without_walk (Not_asked standing), partial
         | Lane_ready lane ->
           classify ~base_path ~owner ~woken_by ~context ~unavailable ~reconciliation lane,
           partial))

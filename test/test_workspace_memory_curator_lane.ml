@@ -754,6 +754,24 @@ let test_briefing_waits_for_the_slot_that_did_not_refuse () =
       check int "the answer publishes the briefing" 1 (published_entries base_path)))
 ;;
 
+(* A changed snapshot alone cannot tell the ledger whether a fact
+   left by molt or by retraction. Let the store record an actual exit. *)
+let retract_fixture ~base_path ~config ~keeper_id claim =
+  let turns_dir = Workspace.keepers_runtime_dir config in
+  let memory_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Masc_test_deps.start_turn_log ~keepers_dir:turns_dir ~keeper_name:keeper_id
+    ~trace_id:"curator-test-fixture" ~closed_messages:0;
+  let module Machine = Librarian_machine in
+  let at = 1_700_000_010. in
+  let place : Machine.place = { memory_dir; turns_dir; keeper_id } in
+  let state = Machine.booted place ~at ~lane:None ~last_ask:0 (Machine.boot place ~at) in
+  let id = Types.memory_id_of_claim claim in
+  match Machine.write place state ~at ~by:Keeper ~trace:"curator-test-fixture"
+          (Retract { id; reason = "obsolete" }) with
+  | _, Written _ -> ()
+  | _ -> fail "the fixture retraction did not commit"
+;;
+
 let test_startup_recovery_and_partial_member_survival () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let log_path = Log_store.log_path ~base_path in
@@ -800,7 +818,7 @@ let test_startup_recovery_and_partial_member_survival () =
         | Curator.For_testing.Owner_idle c -> c
         | Owner_stopped | Owner_missing -> fail "curator should be idle"
       in
-      commit_facts ~base_path ~keeper_id:"reviewer" [];
+      retract_fixture ~base_path ~config ~keeper_id:"reviewer" "Build uses dune";
       ignore (Curator.request ~base_path);
       (match Curator.For_testing.await_idle ~after:checkpoint ~base_path () with
        | Curator.For_testing.Owner_idle _ -> ()
@@ -894,6 +912,32 @@ let test_unreadable_is_not_removed () =
       other [ "Available"; "Another" ];
       check int "the restored refusal was not retried" 1 (count_of [ "Unchanged" ] (asked ()));
       check int "the restored refusal still stands" 1 (set_aside base_path)))
+;;
+
+let test_departure_retry () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let server, asked = scene_server ~sw ~net ~clock (fun _ -> answered) in
+    publish_lane base_path [ server.base_url ];
+    let keeper_id = "departure" in
+    let claim = "Published before the cut" in
+    commit_facts ~base_path ~keeper_id [ claim ];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check int "the fact supports one claim" 1 (claim_count base_path);
+      check bool "standalone snapshots do not spin" false (snapshot base_path).observation_retry;
+      retract_fixture ~base_path ~config ~keeper_id claim;
+      let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+      let path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
+      Unix.rename path (path ^ ".saved");
+      Unix.mkdir path 0o700;
+      after_pass ~clock base_path (fun () -> ignore (Curator.request ~base_path));
+      check int "the read failure is not a departure" 1 (claim_count base_path);
+      check bool "unreadable history alone needs a retry" true (snapshot base_path).observation_retry;
+      Unix.rmdir path;
+      Unix.rename (path ^ ".saved") path;
+      tick ~clock base_path;
+      check int "the next tick sees the durable retraction" 0 (claim_count base_path);
+      check bool "reconciliation cleared the retry" false (snapshot base_path).observation_retry;
+      check int "the classified claim was never resubmitted" 1 (count_of [ claim ] (asked ()))))
 ;;
 
 let test_notification_can_request_reset () =
@@ -1176,6 +1220,7 @@ let () =
             test_transient_retry_and_idle_barrier
         ; test_case "vanished refusal is forgotten" `Quick test_vanished_refusal_is_forgotten
         ; test_case "reconcile without lane" `Quick test_reconcile_without_lane
+        ; test_case "a history-only failure is retried" `Quick test_departure_retry
         ; test_case "partial reads keep refusal evidence" `Quick test_unreadable_is_not_removed
         ; test_case "duplicate start preserves a live batch" `Quick test_second_start_leaves_live_batch
         ; test_case "owner survives starter cancellation" `Quick test_starter_cancelled

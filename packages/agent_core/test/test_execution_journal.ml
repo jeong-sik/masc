@@ -406,6 +406,56 @@ let make_manual_event
   require_codec_ok (Event.make ?causes ~envelope payload)
 ;;
 
+let test_nested_result_roundtrip () =
+  let open Llm_provider.Types in
+  let result id content outcome blocks =
+    ToolResult
+      { tool_use_id = id
+      ; content
+      ; outcome
+      ; json = Some (`String "transient")
+      ; content_blocks = Some blocks
+      }
+  in
+  let failure =
+    Tool_failed { failure_kind = Recoverable_tool_error; error_class = Some Transient }
+  in
+  let nested =
+    result "outer" "summary" Tool_succeeded
+      [ Text "first"
+      ; result "inner" "different from the text blocks" failure
+          [ Text "inner"; ReasoningDetails { reasoning_content = Some " "; details = [] } ]
+      ; result "last" "" Tool_succeeded []
+      ]
+  in
+  let event =
+    make_manual_event
+      ~event_id:(id Event.Event_id.of_string "execution-event-nested")
+      ~run_id:(id Event.Run_id.of_string "execution-run-nested")
+      ~seq:1
+      (Event.Node_updated
+         { node_id = id Event.Node_id.of_string "execution-node-nested"
+         ; update = Event.Tool_result nested })
+  in
+  let encoded = Event.to_json_string event in
+  let decoded = require_codec_ok (Event.of_json_string encoded) in
+  check string "canonical nested result" encoded (Event.to_json_string decoded);
+  match Event.payload decoded with
+  | Event.Node_updated
+      { update =
+          Event.Tool_result
+            (ToolResult
+               { json = None
+               ; content_blocks = Some
+                   [ Text "first"
+                   ; ToolResult { outcome; json = None; content = "different from the text blocks"; _ }
+                   ; ToolResult { content_blocks = Some []; _ } ]
+               ; _ })
+      ; _ } ->
+    check bool "inner failure provenance survives" true (outcome = failure)
+  | _ -> fail "nested results changed during event decoding"
+;;
+
 let test_reducer_rejects_sequence_and_unknown_parent_event () =
   let run_id = id Event.Run_id.of_string "execution-run-manual" in
   let root_id = id Event.Node_id.of_string "execution-node-manual" in
@@ -2291,6 +2341,7 @@ let () =
             "round-trip and exact schema"
             `Quick
             test_codec_roundtrip_and_exactness
+        ; test_case "nested tool results retain durable fields" `Quick test_nested_result_roundtrip
         ; test_case
             "reducer rejects gaps and dangling causality"
             `Quick

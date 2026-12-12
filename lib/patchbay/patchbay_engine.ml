@@ -3444,7 +3444,7 @@ let source_of_yojson i raw =
     | value -> Error (ctx ^ ": unknown kind " ^ value) in
   let* raw = require_field ~ctx fields "envelope" in
   let* envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") raw in
-  let* () = if order<>Requested_addon_output || requested_output_envelope envelope then Ok ()
+  let* () = if order<>Requested_addon_output || Result.is_ok (Patchbay_addon_input.observation_output envelope) then Ok ()
     else Error (ctx ^ ": requested Add-on output has another source or fact") in
   let* raw_check = require_field ~ctx fields "idle_check" in
   let+ idle_check = match raw_check with

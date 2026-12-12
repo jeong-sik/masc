@@ -33,18 +33,23 @@ let make ~event_id ~(pointer : FC.payload_ref) origin =
         then Ok input
         else Error "the Add-on observation does not identify the committed revision"
 
-let observation ~instance_id ~sequence ~(event : S.trigger_envelope) =
+let observation_output (event : S.trigger_envelope) =
   match event.fact with
   | Addon_output_committed {output_id} ->
       (match event.refs with
-       | [pointer] when pointer.id = event.subject_key
+       | [pointer] when FC.equal_payload_ref_kind pointer.kind Addon_output_ref
+                        && pointer.id = event.subject_key
                         && Result.is_ok (FC.validate_out_jack {owner=event.source;port=Out_addon_output output_id}) ->
-           make ~event_id:event.event_id ~pointer (Observation {instance_id; sequence; output_id})
+           Ok (output_id,pointer)
        | _ -> Error "the Lane observation has no unique output reference")
   | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed | Task_created | Task_submitted
   | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _
   | Addon_action_completed _ | Fusion_finished _ | Group_all_idle | Patch_stalled
   | Barrier_released | Schedule_tick _ -> Error "expected a committed Lane observation"
+
+let observation ~instance_id ~sequence ~event =
+  Result.bind (observation_output event) (fun (output_id,pointer) ->
+    make ~event_id:event.event_id ~pointer (Observation {instance_id; sequence; output_id}))
 
 let completion ~(event : S.trigger_envelope) =
   match event.refs with

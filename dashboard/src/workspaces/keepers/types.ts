@@ -450,7 +450,8 @@ export interface KeeperToolCallEntry {
   readonly tool: string
   readonly duration_ms: number
   readonly wire_outcome: string
-  readonly disposition?: 'completed' | 'deferred' | 'failed'
+  /** Only an absent decision permits a fallback to the wire outcome. */
+  readonly disposition?: 'completed' | 'deferred' | 'failed' | 'malformed'
   readonly failure_class?: string
   readonly execution_id?: string
   readonly trace_id?: string

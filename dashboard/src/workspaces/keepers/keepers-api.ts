@@ -2865,11 +2865,14 @@ export function fetchKeeperToolCallsApi(keeper: string, limit = 50, signal?: Abo
             keeper: asStr(item.keeper) ?? keeper,
             tool: asStr(item.tool) ?? 'unknown',
             duration_ms: asNum(item.duration_ms) ?? 0,
-            wire_outcome: asStr(item.wire_outcome) ?? 'unknown',
-            disposition:
-              item.disposition === 'completed' || item.disposition === 'deferred' || item.disposition === 'failed'
-                ? item.disposition
-                : undefined,
+            // Keep presence and spelling intact for recordedToolOutcome.
+            // Dropping a malformed decision can promote an approval to success.
+            wire_outcome: !Object.hasOwn(item, 'wire_outcome') ? 'unknown'
+              : typeof item.wire_outcome === 'string' ? item.wire_outcome : 'malformed',
+            ...(Object.hasOwn(item, 'disposition') && {
+              disposition: item.disposition === 'completed' || item.disposition === 'deferred' || item.disposition === 'failed'
+                ? item.disposition : 'malformed',
+            }),
             failure_class: asStr(item.failure_class) ?? undefined,
             execution_id: asStr(item.execution_id) ?? undefined,
             trace_id: asStr(item.trace_id) ?? undefined,

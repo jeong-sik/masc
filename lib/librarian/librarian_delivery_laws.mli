@@ -119,3 +119,10 @@ val allows_restart :
   ('a1 -> 'a1 -> bool) -> ('a1, 'a2) cause -> 'a1 -> int -> 'a1 -> bool
 
 val item_advanced : bool -> bool -> int -> int -> bool
+
+type resolution =
+| Recorded
+| Did_not_land
+| Diverged
+
+val resolve : int -> int -> int -> bool -> bool -> resolution

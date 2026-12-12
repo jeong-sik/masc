@@ -1,10 +1,24 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
 (** val fst : ('a1 * 'a2) -> 'a1 **)
 
 let fst = function
 | (x, _) -> x
 
 
+
+module Nat =
+ struct
+  (** val ltb : int -> int -> bool **)
+
+  let ltb n m =
+    (<=) (Stdlib.Int.succ n) m
+ end
 
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
 
@@ -101,6 +115,21 @@ let locate target =
 
 let replace_if_selected target updated row =
   if target row then updated else row
+
+(** val can_stage_verdict :
+    ('a1 -> bool) -> bool -> bool -> 'a1 list -> bool **)
+
+let can_stage_verdict target producer_present verification_present approvals =
+  (&&) ((&&) producer_present verification_present)
+    (negb (existsb target approvals))
+
+(** val allocation_start : int -> int -> int -> int option **)
+
+let allocation_start ceiling highest count =
+  if (&&) ((&&) (Nat.ltb 0 count) ((<=) count ceiling))
+       ((<=) highest ((fun n m -> Stdlib.max 0 (n-m)) ceiling count))
+  then Some (Stdlib.Int.succ highest)
+  else None
 
 (** val claim_decision_for_status :
     ('a1, 'a2, 'a3, 'a4) status -> ('a1, 'a2, 'a3, 'a4) claim_decision **)

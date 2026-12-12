@@ -6,7 +6,8 @@
 
 open Masc_domain
 
-(** Parse a [task-N] identifier into its integer suffix.
+(** Parse a [task-N] identifier into its integer suffix after trimming
+    surrounding whitespace. A padded stored id still reserves its number.
     Returns [None] when the string does not match the [task-N] form
     (missing prefix, empty suffix, or non-integer suffix). *)
 val task_id_to_int : string -> int option
@@ -26,7 +27,9 @@ val read_archived_task_r :
 val read_archived_task_status_r :
   Workspace_utils_backend_setup.config -> task_id:string ->
   (Masc_domain.task_status option, string) result
-(** Exact read-only status lookup. The immutable archive identity index shares
+(** Exact read-only status lookup. An alias or repeated id field naming
+    the requested identity also prevents a positive result.
+    The immutable archive identity index shares
     the existing file-version cache policy and is invalidated by archive writes.
     Only the requested Task body is decoded. Duplicate requested identities,
     malformed requested rows and unreadable storage are errors. An unidentified
@@ -42,9 +45,10 @@ val read_archived_task_status_r :
 
     [Ok ()] means the archive now holds [tasks]. [Error] means the caller must
     not treat them as archived: the existing file could not be read, or the
-    write failed. A missing file is an empty archive; a file that is blank,
-    does not parse, or has no [tasks] list is an [Error] and is left as it was,
-    never replaced by a new archive holding only [tasks].
+    write failed, or a target id is blank, padded or ambiguous in either
+    the incoming batch or the archive. A missing file is an empty archive;
+    a file that is blank, does not parse, or lacks a unique [tasks] list
+    is an [Error] and is left as it was.
     [Ok ()] without touching the file when [tasks] is empty. *)
 val append_archive_tasks :
   Workspace_utils_backend_setup.config -> task list -> (unit, string) result
@@ -57,7 +61,24 @@ val append_archive_tasks :
 val read_orphaned_nonterminal_tasks :
   Workspace_utils_backend_setup.config -> task list
 
+type archive_gc_inputs =
+  { orphan_candidates : task list
+  ; live_task_ids : Workspace_backlog.Task_id_set.t
+  ; blocked_task_ids : Workspace_backlog.Task_id_set.t
+  }
+
+(** Read non-terminal candidates and the set of identities GC must leave
+    untouched, under the caller's backlog lock. [live_task_ids] contains
+    the canonical ids in the backlog. [blocked_task_ids] uses trimmed keys.
+    Repeated or noncanonical ids in either store block a move, including
+    archive rows that cannot be decoded as Tasks. A single canonical copy
+    in each store is normal during crash recovery. *)
+val read_archive_for_gc :
+  Workspace_utils_backend_setup.config -> live:task list ->
+  (archive_gc_inputs, string) result
+
 (** Remove archive entries whose task id is in [ids], under the archive lock.
+    A blank, padded or ambiguous target is an [Error] before any drop.
     Entries without an [id] field are preserved (an unreadable line is never
     silently dropped).  A file that cannot be read, is blank, does not parse,
     or has no [tasks] list is an [Error] and is left as it was, never replaced
@@ -66,11 +87,15 @@ val read_orphaned_nonterminal_tasks :
 val drop_archive_tasks :
   Workspace_utils_backend_setup.config -> ids:string list -> (unit, string) result
 
-(** Next task number =
-    [max(existing backlog ids, deletion receipt ids, archive ids,
-    durable event task ids) + 1].
-    Event history remains authoritative after a workspace state restore, so
-    omitting it can alias a new task onto an older lifecycle. Returns [1] when
-    all four sources are empty. *)
+(** Check the number range for [count] consecutive Tasks against a locked
+    snapshot. Returns the first number without writing. Live and archived
+    rows, creation and deletion receipts, and durable events all reserve
+    their sequence numbers. Missing archive storage means no archived Tasks.
+    An unreadable document, an unidentified archive row, a non-positive count
+    or a range beyond [max_int] is an [Error]. *)
+val next_task_number_r :
+  Workspace_utils_backend_setup.config -> backlog -> count:int -> (int, string) result
+
+(** Single-number lookup. Raises [Sys_error] when the range cannot be established. *)
 val next_task_number :
   Workspace_utils_backend_setup.config -> backlog -> int

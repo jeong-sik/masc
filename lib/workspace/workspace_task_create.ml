@@ -23,6 +23,7 @@ type add_task_success =
 type backlog_failure =
   | Backlog_lock_failed of Masc_domain.masc_error
   | Backlog_unreadable of string
+  | Task_numbers_unavailable of string
   | Workspace_not_initialized
 
 type add_task_error =
@@ -61,6 +62,7 @@ type batch_add_tasks_error =
 let backlog_failure_to_string = function
   | Backlog_lock_failed err -> Masc_domain.masc_error_to_string err
   | Backlog_unreadable detail -> detail
+  | Task_numbers_unavailable detail -> "Task number allocation failed: " ^ detail
   | Workspace_not_initialized -> "workspace is not initialized"
 ;;
 
@@ -223,9 +225,12 @@ let add_task_unannounced_with_result
            with
            | Error e -> Error e
            | Ok () ->
-             let task_id =
-               Printf.sprintf "task-%03d" (next_task_number config backlog)
+             let open Result.Syntax in
+             let* number =
+               next_task_number_r config backlog ~count:1
+               |> Result.map_error (fun detail -> Backlog_read_failed (Task_numbers_unavailable detail))
              in
+             let task_id = Printf.sprintf "task-%03d" number in
              let contract =
                Option.map Workspace_task_classify.normalize_task_contract contract
              in
@@ -383,13 +388,19 @@ let batch_add_tasks_unannounced_with_result ?created_by config tasks =
         match read_backlog_r config with
         | Error detail ->
           Error (Batch_backlog_read_failed (Backlog_unreadable detail))
+        | Ok _ when tasks = [] ->
+          Ok { value = { task_ids = []; summary = "Added 0 tasks"; count = 0 }
+             ; created_by; created = [] }
         | Ok backlog ->
-          let next_num = ref (next_task_number config backlog) in
+          let open Result.Syntax in
+          let* first =
+            next_task_number_r config backlog ~count:(List.length tasks)
+            |> Result.map_error (fun detail -> Batch_backlog_read_failed (Task_numbers_unavailable detail))
+          in
           let added_tasks_with_goal_ids =
-            List.map
-              (fun (title, priority, description, contract, goal_id) ->
-                 let task_id = Printf.sprintf "task-%03d" !next_num in
-                 incr next_num;
+            List.mapi
+              (fun offset (title, priority, description, contract, goal_id) ->
+                 let task_id = Printf.sprintf "task-%03d" (first + offset) in
                  let contract =
                    Option.map
                      Workspace_task_classify.normalize_task_contract

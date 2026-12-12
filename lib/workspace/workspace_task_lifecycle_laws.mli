@@ -1,7 +1,14 @@
 
+val negb : bool -> bool
+
 val fst : ('a1 * 'a2) -> 'a1
 
 
+
+module Nat :
+ sig
+  val ltb : int -> int -> bool
+ end
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
@@ -80,6 +87,10 @@ type 'a selection =
 val locate : ('a1 -> bool) -> 'a1 list -> 'a1 selection
 
 val replace_if_selected : ('a1 -> bool) -> 'a1 -> 'a1 -> 'a1
+
+val can_stage_verdict : ('a1 -> bool) -> bool -> bool -> 'a1 list -> bool
+
+val allocation_start : int -> int -> int -> int option
 
 val claim_decision_for_status :
   ('a1, 'a2, 'a3, 'a4) status -> ('a1, 'a2, 'a3, 'a4) claim_decision

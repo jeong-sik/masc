@@ -1007,6 +1007,13 @@ let commit_verdict_r
              in
              let producer = decided.Workspace_task_lifecycle.producer in
              let verification_id = decided.Workspace_task_lifecycle.verification_id in
+             let* () =
+               if Workspace_task_lifecycle.can_stage_verdict
+                    ~task_id decided backlog.pending_completion_approvals
+               then Ok ()
+               else Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState
+                 "A verdict needs a producer, a verification id and no outstanding approval for the Task."))
+             in
              (* An approval leaves the producer's handoff where it is: it is the
                 producer's account of the work, and the verdict
                 has its own record. A rejection replaces it with what must be

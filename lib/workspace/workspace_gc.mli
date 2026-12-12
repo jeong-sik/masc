@@ -34,9 +34,9 @@ val heartbeat_message : heartbeat_outcome -> string
 val heartbeat :
   Workspace_utils_backend_setup.config -> agent_name:string -> heartbeat_outcome
 
-(** [tasks-archive.json] could not take the tasks {!gc} was about to archive
-    (unreadable, unparsable, or a failed write). The payload names the file and
-    the cause. The backlog was not changed. *)
+(** [tasks-archive.json] could not be read or safely rewritten. The payload
+    names the file and the cause. A failed restore cleanup is reported after
+    the live backlog commit, as described in {!archive_terminal_tasks}. *)
 exception Task_archive_failed of string
 
 (** Archive terminal backlog tasks without touching any other retention
@@ -49,7 +49,9 @@ exception Task_archive_failed of string
 
     Non-terminal tasks — including [AwaitingVerification] obligations — are
     never archived; a completion authority must still be able to commit a
-    verdict against the live task.
+    verdict against the live task. A repeated, blank or space-padded
+    identity in either store keeps its rows in place. Other identities
+    still move, and the summary reports any withheld moves.
 
     Returns the live task rows after the pass plus a multi-line summary
     string. Write order and locking are {!gc}'s task phase unchanged:
@@ -77,7 +79,8 @@ val archive_terminal_tasks :
     {- self-heal: restore any non-terminal task a prior buggy pass stranded in
        [tasks-archive.json] back into the live backlog}
     {- delete workspace messages older than [days], except messages whose
-       body mentions an open task id}
+       body mentions an open task id, including an archive obligation
+       that could not be restored unambiguously}
     {- run the backend pubsub retention cleanup (a no-op for the filesystem
        backend)}}
 

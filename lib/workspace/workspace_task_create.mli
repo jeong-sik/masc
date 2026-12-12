@@ -20,6 +20,8 @@ type add_task_success =
 type backlog_failure =
   | Backlog_lock_failed of Masc_domain.masc_error
   | Backlog_unreadable of string
+  | Task_numbers_unavailable of string
+      (** No safe range can be reserved from live, archived and historical ids. *)
   | Workspace_not_initialized
 
 val backlog_failure_to_string : backlog_failure -> string

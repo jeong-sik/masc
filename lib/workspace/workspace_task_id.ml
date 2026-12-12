@@ -5,77 +5,90 @@
 open Masc_domain
 open Workspace_utils
 
-let task_id_to_int id =
+module Laws = Workspace_task_lifecycle_laws
+
+type task_number = Number of int | Unnumbered | Out_of_range
+
+let task_number id =
+  let id = String.trim id in
   let prefix = "task-" in
   let prefix_len = String.length prefix in
-  if String.length id <= prefix_len then None
-  else if not (String.starts_with ~prefix id) then None
-  else int_of_string_opt (String.sub id prefix_len (String.length id - prefix_len))
+  if String.length id <= prefix_len || not (String.starts_with ~prefix id)
+  then Unnumbered
+  else
+    let suffix = String.sub id prefix_len (String.length id - prefix_len) in
+    match int_of_string_opt suffix with
+    | Some n -> Number n
+    | None when String.for_all Char.Ascii.is_digit suffix -> Out_of_range
+    | None -> Unnumbered
 
-(** Extract the raw task-entry JSON list from a parsed archive document.
-    The archive is the [{"tasks": [...]}] envelope; the bare-[`List] shape
-    that predated it is no longer read.  Single source for the archive
-    readers/writers so the shape cannot drift between them. *)
-let archive_entries_of_json json =
-  match Json_util.assoc_member_opt "tasks" json with
-  | Some (`List tasks) -> tasks
-  | _ -> []
+let task_id_to_int id =
+  match task_number id with
+  | Number n -> Some n
+  | Out_of_range | Unnumbered -> None
+
+(* A missing file is empty. A writer must never turn a failed read or
+   duplicate tasks fields into permission to replace the archive. *)
+let read_archive_entries_r config =
+  match read_json_doc config (archive_path config) with
+  | Ok None -> Ok []
+  | Error error -> Error (json_doc_error_to_string error)
+  | Ok (Some (`Assoc fields)) ->
+    (match Laws.locate (fun (key, _) -> String.equal key "tasks") fields with
+     | Unique (_, `List entries) -> Ok entries
+     | Unique _ | Missing | Ambiguous -> Error "archive needs one tasks list")
+  | Ok (Some _) -> Error "archive must be an object"
 
 let read_archive_entries config =
-  if not (path_exists config (archive_path config)) then []
-  else archive_entries_of_json (read_json config (archive_path config))
+  match read_archive_entries_r config with
+  | Ok rows -> rows
+  | Error detail ->
+    Log.Workspace.warn "could not list tasks-archive.json: %s" detail;
+    []
+
+let id_field fields = Laws.locate (fun (key, _) -> String.equal key "id") fields
+
+let archive_identity_of_row (row : Yojson.Safe.t) =
+  match row with
+  | `Assoc fields ->
+    (match id_field fields with
+     | Unique (_, `String id) when String.trim id <> "" -> Some id
+     | Unique _ | Missing | Ambiguous -> None)
+  | _ -> None
 
 let read_archive_task_ids config =
   List.filter_map (fun task ->
-    match Json_util.get_string task "id" with
+    match archive_identity_of_row task with
     | Some id -> task_id_to_int id
     | None -> None
   ) (read_archive_entries config)
 
-(* The archive rows a writer is about to rewrite. A missing file is an empty
-   archive. A file that cannot be read, is blank, does not parse, or has no
-   [tasks] list is an error: a writer that took any of those for an empty
-   archive would replace the file and drop every row in it. *)
-let read_archive_entries_for_write config =
-  match read_json_doc config (archive_path config) with
-  | Ok None -> Ok []
-  | Error error -> Error (json_doc_error_to_string error)
-  | Ok (Some json) ->
-    (match Json_util.assoc_member_opt "tasks" json with
-     | Some (`List tasks) -> Ok tasks
-     | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _)
-     | None -> Error "the document has no \"tasks\" list")
-
 module Archive_ids = Map.Make (String)
-module Archive_id_set = Set.Make (String)
-type archive_identity = Unique of Yojson.Safe.t | Duplicate
+module Archive_id_set = Workspace_backlog.Task_id_set
+type archive_identity = Unique of Yojson.Safe.t | Ambiguous
 type archive_index = { rows : archive_identity Archive_ids.t; unidentified : bool }
 
 let archive_status_cache : archive_index File_version_cache.t = File_version_cache.create ()
 
 let archive_index config =
   let decode () =
-    let entries = match read_json_doc config (archive_path config) with
-      | Ok None -> Ok []
-      | Error error -> Error (json_doc_error_to_string error)
-      | Ok (Some (`Assoc fields)) ->
-          (match List.filter (fun (key, _) -> key = "tasks") fields with
-           | [_, `List entries] -> Ok entries
-           | _ -> Error "archive needs one tasks list")
-      | Ok (Some _) -> Error "archive must be an object" in
-    entries |> Result.map (fun entries ->
+    read_archive_entries_r config |> Result.map (fun entries ->
       List.fold_left (fun index row ->
-        let identity = match row with
-          | `Assoc fields ->
-              (match List.filter (fun (key, _) -> key = "id") fields with
-               | [_, `String id] when String.trim id <> "" -> Some id
-               | _ -> None)
-          | _ -> None in
-        match identity with
-        | None -> { index with unidentified = true }
+        match archive_identity_of_row row with
+        | None ->
+            let rows = match row with
+              | `Assoc fields ->
+                List.fold_left (fun rows -> function
+                  | "id", `String id -> Archive_ids.add (String.trim id) Ambiguous rows
+                  | _ -> rows) index.rows fields
+              | _ -> index.rows
+            in
+            { rows; unidentified = true }
         | Some id ->
-            let entry = if Archive_ids.mem id index.rows then Duplicate else Unique row in
-            { index with rows = Archive_ids.add id entry index.rows })
+            let key = String.trim id in
+            let entry =
+              if key <> id || Archive_ids.mem key index.rows then Ambiguous else Unique row in
+            { index with rows = Archive_ids.add key entry index.rows })
         { rows = Archive_ids.empty; unidentified = false } entries) in
   match config.backend with
   | Memory _ -> decode ()
@@ -84,8 +97,9 @@ let archive_index config =
 let read_archived_task_row_r config ~task_id =
   let open Result.Syntax in
   let* index = archive_index config in
-  match Archive_ids.find_opt task_id index.rows with
-  | Some Duplicate -> Error "archive contains duplicate requested Task identities"
+  match Archive_ids.find_opt (String.trim task_id) index.rows with
+  | _ when String.trim task_id <> task_id -> Error "archive lookup needs a canonical Task id"
+  | Some Ambiguous -> Error "archive contains ambiguous requested Task identities"
   | Some (Unique row) -> Ok (Some row)
   | None when index.unidentified -> Error "archive has unidentified rows; requested Task absence is unconfirmed"
   | None -> Ok None
@@ -104,61 +118,65 @@ let read_archived_task_status_r config ~task_id =
       let* _task = task_of_yojson row in
       Task_status_observation.of_yojson row |> Result.map Option.some
 
-(** Append tasks to archive file (tasks-archive.json).
+(* Index each snapshot once. First-row indexes and decoding only the
+   non-terminal rows would both hide collisions with terminal or malformed
+   siblings. A padded spelling also reserves its canonical key. *)
+let track_id (seen, blocked) id =
+  let key = String.trim id in
+  if key = "" || key <> id || Archive_id_set.mem key seen then
+    seen, Archive_id_set.add key blocked
+  else Archive_id_set.add key seen, blocked
 
-    The read->merge->write sequence is wrapped in [with_file_lock] so
-    concurrent callers cannot lose each other's archive entries. *)
+let task_ids tasks =
+  List.fold_left (fun index (task : task) -> track_id index task.id)
+    (Archive_id_set.empty, Archive_id_set.empty) tasks
+
+let archive_conflicts entries =
+  let track ((seen, blocked) as index) (row : Yojson.Safe.t) =
+    match row with
+    | `Assoc fields ->
+      (match id_field fields with
+       | Unique (_, `String id) -> track_id index id
+       | Ambiguous ->
+         (* A repeated field cannot authorize a write under either name. *)
+         seen, List.fold_left (fun blocked -> function
+           | "id", `String id -> Archive_id_set.add (String.trim id) blocked
+           | _ -> blocked) blocked fields
+       | Missing | Unique _ -> index)
+    | _ -> index
+  in
+  snd (List.fold_left track (Archive_id_set.empty, Archive_id_set.empty) entries)
+
+(* Recheck the targets against the rows actually being replaced, while the
+   archive lock is held. An unrelated damaged row is always copied through. *)
+let keep_other_rows (targets, blocked) entries =
+  let conflicts = Archive_id_set.union blocked
+      (Archive_id_set.inter targets (archive_conflicts entries)) in
+  match Archive_id_set.choose_opt conflicts with
+  | Some id -> Error (Printf.sprintf
+      "tasks-archive.json: refusing an ambiguous or noncanonical Task id %S" id)
+  | None ->
+    Ok (List.filter (fun row ->
+      match Json_util.get_string row "id" with
+      | Some id -> not (Archive_id_set.mem id targets)
+      | None -> true) entries)
+
 let append_archive_tasks config (tasks : task list) =
   if tasks = [] then Ok ()
   else
     let arch_path = archive_path config in
     with_file_lock config arch_path (fun () ->
-      match read_archive_entries_for_write config with
+      match read_archive_entries_r config with
       | Error detail ->
         Error
           (Printf.sprintf
              "tasks-archive.json could not be read, so nothing was appended: %s"
              detail)
       | Ok existing_rows ->
-        let new_rows = List.map task_to_yojson tasks in
-        let id_of row = Json_util.get_string row "id" in
-        let incoming =
-          List.fold_left
-            (fun acc row ->
-               match id_of row with
-               | Some id -> Archive_id_set.add id acc
-               | None -> acc)
-            Archive_id_set.empty
-            new_rows
-        in
-        (* The rows given are the current copies, so each replaces the archive
-           row with the same id, whatever that row holds: an older copy, or a
-           row that does not decode as a Task. Every other row stays as it is,
-           rows with no id and repeated ids included. This is not the place to
-           drop them, the rule [drop_archive_tasks] applies to the same file. *)
-        let kept =
-          List.filter
-            (fun row ->
-              match id_of row with
-              | Some id -> not (Archive_id_set.mem id incoming)
-              | None -> true)
-            existing_rows
-        in
-        let _seen, rev_appended =
-          List.fold_left
-            (fun (seen, acc) row ->
-              match id_of row with
-              | Some id ->
-                if Archive_id_set.mem id seen
-                then seen, acc
-                else Archive_id_set.add id seen, row :: acc
-              | None -> seen, row :: acc)
-            (Archive_id_set.empty, [])
-            new_rows
-        in
-        let appended = List.rev rev_appended in
+        let open Result.Syntax in
+        let* kept = keep_other_rows (task_ids tasks) existing_rows in
         let archive_json = `Assoc [
-          ("tasks", `List (kept @ appended));
+          ("tasks", `List (kept @ List.map task_to_yojson tasks));
           ("last_updated", `String (now_iso ()));
         ] in
         Fun.protect ~finally:(fun () -> File_version_cache.forget archive_status_cache arch_path)
@@ -175,12 +193,30 @@ let append_archive_tasks config (tasks : task list) =
     both stores (recovered by dedup on the next pass) rather than losing it.
     Entries that fail to parse are skipped here and preserved by
     {!drop_archive_tasks}. *)
-let read_orphaned_nonterminal_tasks config : task list =
+let nonterminal_tasks entries =
   List.filter_map (fun entry ->
     match task_of_yojson entry with
     | Ok task when not (task_status_is_terminal task.task_status) -> Some task
     | Ok _ | Error _ -> None
-  ) (read_archive_entries config)
+  ) entries
+
+let read_orphaned_nonterminal_tasks config =
+  nonterminal_tasks (read_archive_entries config)
+
+type archive_gc_inputs =
+  { orphan_candidates : task list
+  ; live_task_ids : Workspace_backlog.Task_id_set.t
+  ; blocked_task_ids : Workspace_backlog.Task_id_set.t
+  }
+
+let read_archive_for_gc config ~live =
+  let open Result.Syntax in
+  let+ entries = read_archive_entries_r config in
+  let live_task_ids, blocked = task_ids live in
+  { orphan_candidates = nonterminal_tasks entries
+  ; live_task_ids
+  ; blocked_task_ids = Archive_id_set.union blocked (archive_conflicts entries)
+  }
 
 (** Remove archive entries whose task id is in [ids], under the archive lock.
     Entries without an [id] field are preserved — an unreadable archive line is
@@ -192,19 +228,17 @@ let drop_archive_tasks config ~ids =
   else
     let arch_path = archive_path config in
     with_file_lock config arch_path (fun () ->
-      match read_archive_entries_for_write config with
+      match read_archive_entries_r config with
       | Error detail ->
         Error
           (Printf.sprintf
              "tasks-archive.json could not be read, so nothing was dropped: %s"
              detail)
       | Ok entries ->
-        let id_set = Archive_id_set.of_list ids in
-        let kept = List.filter (fun entry ->
-          match Json_util.get_string entry "id" with
-          | Some id -> not (Archive_id_set.mem id id_set)
-          | None -> true
-        ) entries in
+        let open Result.Syntax in
+        let targets = List.fold_left track_id
+            (Archive_id_set.empty, Archive_id_set.empty) ids in
+        let* kept = keep_other_rows targets entries in
         let archive_json = `Assoc [
           ("tasks", `List kept);
           ("last_updated", `String (now_iso ()));
@@ -254,16 +288,21 @@ let evict_oldest_event_max_id_locked () =
   | Some key -> Hashtbl.remove event_max_id_cache key
   | None -> ()
 
-let max_task_id_of_event_json acc json =
-  let check acc = function
-    | Some id ->
-      (match task_id_to_int id with
-       | Some n when n > acc -> n
-       | Some _ | None -> acc)
-    | None -> acc
-  in
-  let acc = check acc (Json_util.get_string json "task") in
-  check acc (Json_util.get_string json "task_id")
+exception Task_number_out_of_range
+
+let observe_id acc id =
+  match task_number id with
+  | Number n -> max acc n
+  | Unnumbered -> acc
+  | Out_of_range -> raise Task_number_out_of_range
+
+let max_task_id_of_event_json acc (json : Yojson.Safe.t) =
+  match json with
+  | `Assoc fields ->
+    List.fold_left (fun acc -> function
+      | ("task" | "task_id"), `String id -> observe_id acc id
+      | _ -> acc) acc fields
+  | _ -> acc
 
 let scan_max_task_id_range content ~start_pos ~end_pos ~init =
   let rec loop line_start acc =
@@ -419,23 +458,39 @@ let event_history_max_task_id config =
       month_dirs;
     !max_id
 
-let next_task_number config (backlog : backlog) =
-  let backlog_ids = List.filter_map (fun (task : task) -> task_id_to_int task.id) backlog.tasks in
-  let receipt_ids = List.filter_map (fun receipt ->
-    task_id_to_int (Masc_domain.task_deletion_task_id_to_string receipt.deleted_task_id))
-    backlog.task_deletion_receipts in
-  let creation_ids = List.filter_map (fun receipt -> task_id_to_int receipt.created_task_id) backlog.task_creation_receipts in
-  let archive_ids = read_archive_task_ids config in
-  (* Event history outlives both the live backlog and its archive after a
-     workspace restore. Reusing an id that history still names aliases two
-     unrelated task lifecycles in [masc_task_history]. *)
-  let event_max_id = event_history_max_task_id config in
-  let max_list acc l = List.fold_left max acc l in
-  let max_id =
-    event_max_id
-    |> Fun.flip max_list backlog_ids
-    |> Fun.flip max_list receipt_ids
-    |> Fun.flip max_list creation_ids
-    |> Fun.flip max_list archive_ids
+let next_task_number_r config (backlog : backlog) ~count =
+  let open Result.Syntax in
+  let rec archive_max acc = function
+    | [] -> Ok acc
+    | row :: rest ->
+      (match archive_identity_of_row row with
+       | Some id -> archive_max (observe_id acc id) rest
+       | None -> Error "tasks-archive.json: a Task row needs one nonblank id")
   in
-  max_id + 1
+  if count <= 0 then Error "Task allocation needs a positive count"
+  else try
+    let* entries = read_archive_entries_r config
+      |> Result.map_error (fun detail -> "tasks-archive.json: " ^ detail) in
+    let* highest = archive_max 0 entries in
+    let highest = List.fold_left (fun acc (task : task) -> observe_id acc task.id)
+        highest backlog.tasks in
+    let highest = List.fold_left (fun acc receipt ->
+        observe_id acc (task_deletion_task_id_to_string receipt.deleted_task_id))
+        highest backlog.task_deletion_receipts in
+    let highest = List.fold_left (fun acc receipt -> observe_id acc receipt.created_task_id)
+        highest backlog.task_creation_receipts in
+    (* History outlives a restored backlog. Check the last number before
+       adding even one, so a batch cannot cross the signed integer limit. *)
+    let highest = max highest (event_history_max_task_id config) in
+    match Laws.allocation_start max_int highest count with
+    | None -> Error "Task number range exhausted"
+    | Some first -> Ok first
+  with
+  | Task_number_out_of_range -> Error "Stored Task number exceeds the integer range"
+  | (Sys_error _ | Unix.Unix_error _ | Eio.Io _) as error ->
+    Error (Printexc.to_string error)
+
+let next_task_number config backlog =
+  match next_task_number_r config backlog ~count:1 with
+  | Ok n -> n
+  | Error detail -> raise (Sys_error detail)

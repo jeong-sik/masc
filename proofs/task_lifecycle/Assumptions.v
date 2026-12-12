@@ -35,3 +35,7 @@ Print Assumptions pending_has_answer_and_retry.
 Print Assumptions rejected_can_resubmit.
 Print Assumptions pending_and_closed_exclude_active.
 Print Assumptions simultaneous_work_and_review.
+Print Assumptions allocation_exact.
+Print Assumptions allocation_fresh_and_bounded.
+Print Assumptions distinct_offsets.
+Print Assumptions verdict_outbox_safe.

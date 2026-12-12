@@ -1,5 +1,12 @@
 open Result.Syntax
 
+let freeze_links config (backlog:Masc_domain.backlog) ~task_id =
+  if not (Patchbay_task_input.has_pending_links backlog.patchbay_task_inputs ~task_id) then Ok ()
+  else
+    let* goal_ids = Workspace_goal_index.task_goals_authoritative_r config ~task_id in
+    let patchbay_task_inputs = Patchbay_task_input.resolve_links backlog.patchbay_task_inputs ~task_id ~goal_ids in
+    let+ _ = Workspace_backlog.write_backlog_result config {backlog with patchbay_task_inputs} in ()
+
 let drain config ~accept =
   let lock_path = Workspace_backlog.backlog_lock_path config in
   let rec drain_one () =
@@ -7,6 +14,10 @@ let drain config ~accept =
       let* backlog = Workspace_backlog.read_backlog_r config in
       match Patchbay_task_input.head backlog.patchbay_task_inputs with
       | None -> Ok false
+      | Some row when row.input.goal_ids = Awaiting_index ->
+          (* Commit the binding before the first acceptance. A failed ACK
+             must replay byte-for-byte even after later link mutations. *)
+          let+ () = freeze_links config backlog ~task_id:row.input.task_id in true
       | Some row ->
           let* () = accept row in
           let patchbay_task_inputs = Patchbay_task_input.acknowledge row backlog.patchbay_task_inputs in

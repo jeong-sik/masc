@@ -5,36 +5,84 @@ include Patchbay_causes
 let text s = String.trim s <> ""
 let unique values = List.compare_lengths values (List.sort_uniq Stdlib.compare values) = 0
 
-type work = Submitted | Completed | Claimed | Started | Cancelled | Released [@@deriving yojson, show]
+type work =
+  | Submitted | Completed | Claimed | Started | Cancelled | Released
+  | Created | Approved of string | Rejected of string
+  [@@deriving yojson, show]
 let move : Action.t -> work = function
   | Submit_for_verification -> Submitted | Done_action -> Completed
   | Claim -> Claimed | Start -> Started | Cancel -> Cancelled | Release -> Released
-let action : work -> Action.t = function
-  | Submitted -> Submit_for_verification | Completed -> Done_action
-  | Claimed -> Claim | Started -> Start | Cancelled -> Cancel | Released -> Release
+let action : work -> Action.t option = function
+  | Submitted -> Some Submit_for_verification | Completed -> Some Done_action
+  | Claimed -> Some Claim | Started -> Some Start | Cancelled -> Some Cancel | Released -> Some Release
+  | Created | Approved _ | Rejected _ -> None
 let is_progress = function
   | Submitted | Completed -> true
-  | Claimed | Started | Cancelled | Released -> false
+  | Claimed | Started | Cancelled | Released | Created | Approved _ | Rejected _ -> false
+
+type links = Known of string list | Awaiting_index [@@deriving show]
+let links_to_yojson = function
+  | Known ids -> `List (List.map (fun id -> `String id) ids)
+  | Awaiting_index -> `Null
+
+let links_of_yojson = function
+  | `Null -> Ok Awaiting_index
+  | `List raw ->
+      let rec parse acc = function
+        | [] -> Ok (Known (List.rev acc))
+        | `String id :: rest when text id -> parse (id :: acc) rest
+        | _ :: _ -> Error "invalid Task Goal identity" in
+      parse [] raw
+  | _ -> Error "invalid Task Goal links"
+
 type intent = {
   event_id : string; observed_at : float; task_id : string; work : work;
-  actor : string option; owner : string option; goal_ids : string list;
+  actor : string option; owner : string option; goal_ids : links;
   revision_digest : string; canonical_details : string option [@default None];
   causes : causal_root list; turn_ref : string option;
 } [@@deriving yojson, show]
-type evidence = { occurrence : string; task : string; action : Action.t; revision : string; details : string }
-  [@@deriving yojson]
+(* Transition evidence uses the public Task action tag. A creation or a
+   decision has its own closed form and is never an agent action. *)
+type event_kind = work
+let event_kind_to_yojson work = match action work with
+  | Some action -> Action.to_yojson action
+  | None -> work_to_yojson work
+
+let event_kind_of_yojson = function
+  | `String _ as raw -> Action.of_yojson raw |> Result.map move
+  | raw ->
+      Result.bind (work_of_yojson raw) (function
+        | (Created | Approved _ | Rejected _) as work -> Ok work
+        | Submitted | Completed | Claimed | Started | Cancelled | Released ->
+            Error "Task transition evidence requires its action tag")
+
+type evidence = { occurrence : string; task : string; work : event_kind [@key "action"];
+                  revision : string; details : string } [@@deriving yojson]
 
 let check_evidence (row : evidence) =
   match Yojson.Safe.from_string row.details with
   | `Assoc fields as details ->
       let names = List.map fst fields in
       let status name = match List.assoc_opt name fields with Some (`String s) -> text s | _ -> false in
-      if text row.occurrence && text row.task && unique names && status "from_status" && status "to_status"
-         && Yojson.Safe.to_string (Revision.canonicalize_json_for_digest details) = row.details
-         && Revision.task_transition_revision_digest ~task_id:row.task
-              ~action_tag:(Action.to_string row.action) ~details = row.revision
-      then Ok row else Error "Task transition evidence does not match its canonical revision"
-  | _ -> Error "Task transition evidence requires an object"
+      let field name value = List.assoc_opt name fields = Some (`String value) in
+      let decision producer verdict =
+        text producer && field "task_id" row.task && field "producer" producer
+        && field "verification_id" row.occurrence && field "verdict" verdict
+        && row.revision = row.occurrence && status "authority_actor" in
+      let matches = match row.work with
+        | Created -> field "task_id" row.task
+            && Revision.task_created_revision_digest ~task_id:row.task = row.revision
+        | Approved producer -> decision producer "approved"
+        | Rejected producer -> decision producer "rejected" && status "reason"
+        | Submitted | Completed | Claimed | Started | Cancelled | Released ->
+            status "from_status" && status "to_status"
+            && Yojson.Safe.to_string (Revision.canonicalize_json_for_digest details) = row.details
+            && Option.fold ~none:false ~some:(fun a ->
+                Revision.task_transition_revision_digest ~task_id:row.task
+                  ~action_tag:(Action.to_string a) ~details = row.revision) (action row.work) in
+      if text row.occurrence && text row.task && unique names && matches
+      then Ok row else Error "Task evidence does not match its committed source"
+  | _ -> Error "Task evidence requires an object"
   | exception Yojson.Json_error detail -> Error detail
 
 let decode_evidence = evidence_of_yojson
@@ -45,17 +93,21 @@ let evidence_of_yojson = function
   | _ -> Error "frozen Task input has unknown, repeated or missing fields"
 let capture ~occurrence ~task ~action ~revision ~details =
   let details = Yojson.Safe.to_string (Revision.canonicalize_json_for_digest details) in
-  check_evidence {occurrence; task; action; revision; details}
+  check_evidence {occurrence; task; work=move action; revision; details}
 
 let evidence (input : intent) = match input.canonical_details with
   | None -> Ok None
   | Some details ->
-      check_evidence {occurrence=input.event_id; task=input.task_id; action=action input.work;
-                        revision=input.revision_digest; details} |> Result.map Option.some
+      check_evidence {occurrence=input.event_id; task=input.task_id; work=input.work;
+                      revision=input.revision_digest; details} |> Result.map Option.some
 
 let contents (row : evidence) =
-  `Assoc ["task_id", `String row.task; "transition", `String (Action.to_string row.action);
-          "details", Yojson.Safe.from_string row.details]
+  let details = Yojson.Safe.from_string row.details in
+  match action row.work with
+  | Some action ->
+      `Assoc ["task_id", `String row.task; "transition", `String (Action.to_string action);
+              "details", details]
+  | None -> details
 
 type committed = { sequence : int; input : intent; changed : bool } [@@deriving yojson, show]
 type latest = { keeper : string; task : string; digest : string } [@@deriving yojson, show]
@@ -77,6 +129,17 @@ let record ~sequence input state =
              List.filter (fun r -> not (matches r)) state.latest, true) in
   let row = { sequence; input; changed } in
   { latest; pending = state.pending @ [row] }, row
+let awaiting ~task_id row =
+  row.input.goal_ids = Awaiting_index && String.equal task_id row.input.task_id
+
+let has_pending_links state ~task_id = List.exists (awaiting ~task_id) state.pending
+
+let resolve_links state ~task_id ~goal_ids =
+  let pending = List.map (fun row ->
+    if awaiting ~task_id row then {row with input={row.input with goal_ids=Known goal_ids}}
+    else row) state.pending in
+  { state with pending }
+
 let head state = List.nth_opt state.pending 0
 let acknowledge row state = match state.pending with
   | first :: pending when first = row -> { state with pending }
@@ -97,7 +160,10 @@ let of_yojson json =
     && Result.is_ok (evidence i) && text i.event_id && text i.task_id && text i.revision_digest
     && Float.is_finite i.observed_at && Option.fold ~none:true ~some:text i.actor
     && Option.fold ~none:true ~some:text i.owner && Option.fold ~none:true ~some:text i.turn_ref
-    && List.for_all text i.goal_ids && unique i.goal_ids && List.for_all valid_root i.causes && unique i.causes
+    && (match i.goal_ids with
+        | Known ids -> List.for_all text ids && unique ids
+        | Awaiting_index -> i.work <> Created)
+    && List.for_all valid_root i.causes && unique i.causes
     && (not row.changed || (Option.is_some i.actor && is_progress i.work)) in
   match decode json with
   | Error _ as err -> err

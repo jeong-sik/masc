@@ -216,7 +216,7 @@ let first_appearances keys =
   |> List.rev
 ;;
 
-let stage_source config (backlog : Masc_domain.backlog) observation =
+let stage_input config (backlog : Masc_domain.backlog) observation =
   match (Atomic.get Workspace_hooks.prepare_patchbay_task_source_fn) config observation with
   | None -> backlog, None
   | Some (intent, committed) ->
@@ -224,14 +224,20 @@ let stage_source config (backlog : Masc_domain.backlog) observation =
           ~sequence:(backlog.version + 1) intent backlog.patchbay_task_inputs in
       { backlog with patchbay_task_inputs }, Some (fun () -> committed row)
 
-let stage_sources config backlog observations =
+let stage_inputs config backlog observations =
   let backlog, callbacks = List.fold_left (fun (backlog, callbacks) observation ->
-    let backlog, committed = stage_source config backlog observation in
+    let backlog, committed = stage_input config backlog observation in
     backlog, Option.fold ~none:callbacks ~some:(fun notify -> notify :: callbacks) committed)
     (backlog, []) observations in
   match callbacks with
   | [] -> backlog, None
   | _ :: _ -> backlog, Some (fun () -> List.iter (fun notify -> notify ()) (List.rev callbacks))
+
+let stage_source config backlog observation =
+  stage_input config backlog (Workspace_hooks.Transition observation)
+
+let stage_sources config backlog observations =
+  stage_inputs config backlog (List.map (fun move -> Workspace_hooks.Transition move) observations)
 
 let with_backlog_lock config commit =
   let lock_path = Workspace_backlog.backlog_lock_path config in

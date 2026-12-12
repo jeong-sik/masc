@@ -210,7 +210,8 @@ val first_source : state -> pending_source option
 val first_ready_source : ?deferred:int list -> state -> pending_source option
 val take_source : ?deferred:int list -> state -> int -> state option
 (** Sources held for routing inputs or signed occurrence authority remain durable.
-    Later Task commits cannot pass the earliest unsettled Task commit. Selection
+    Moves and decisions follow their Task sequence. A new Task's creation
+    can route independently of an unrelated Task's held move. Selection
     and removal use the same deferred set for this drain pass. *)
 
 type goal_replay = New_event | Already_routed | Identity_conflict

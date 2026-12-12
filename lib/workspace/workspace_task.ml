@@ -68,8 +68,15 @@ let settle_task_deletion_locked config backlog (receipt : task_deletion_receipt)
       else match write_backlog_result config pending with
         | Ok receipt -> Ok (receipt_errors receipt)
         | Error message -> Error (Masc_domain.System (Masc_domain.System_error.IoError message)) in
+    let prune_links () =
+      let* () =
+        if Patchbay_task_input.has_pending_links pending.patchbay_task_inputs ~task_id then
+          let* current = read_backlog_r config in
+          Workspace_patchbay_task_outbox.freeze_links config current ~task_id
+        else Ok () in
+      Workspace_goal_index.prune_links_for_task_result config ~task_id in
     let domain_errors =
-      (match Workspace_goal_index.prune_links_for_task_result config ~task_id with Ok () -> [] | Error e -> [e])
+      (match prune_links () with Ok () -> [] | Error e -> [e])
       @ (match Task_cache_invariant.clear_stale_agent_task_for_task_result config
            ~cause:Task_cache_invariant.After_commit ~task_id
            ~status:(match task with Some task -> task.task_status | None -> Masc_domain.Todo)

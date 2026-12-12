@@ -1238,7 +1238,7 @@ let test_earlier_task_outbox_hash () =
   let revision_digest = Input.Revision.task_transition_revision_digest ~task_id
       ~action_tag:(Input.Action.to_string action) ~details in
   let input : Input.intent = {event_id="task-occurrence"; observed_at=42.; task_id; work=Submitted;
-      actor=Some "worker"; owner=Some "worker"; goal_ids=[]; revision_digest; canonical_details=None;
+      actor=Some "worker"; owner=Some "worker"; goal_ids=Known []; revision_digest; canonical_details=None;
       causes=[]; turn_ref=None} in
   let state, row = Input.record ~sequence:1 input Input.empty in
   let raw = Input.committed_to_yojson row in
@@ -1484,9 +1484,13 @@ let task_transition_fusion recovery () = with_workspace (fun env config ->
   let expected = List.map (fun (row:E.pending_delivery) ->
     let inputs = E.frozen_inputs_for_event (engine ()) ~event_id:row.event.event_id in
     let records = Patchbay_frozen_input.tasks inputs in
-    let moves = List.map (fun (r:Patchbay_task_input.evidence) -> Patchbay_task_input.Action.to_string r.action) records
-                |> List.sort String.compare in
+    let moves = List.filter_map (fun (r:Patchbay_task_input.evidence) ->
+        Option.map Patchbay_task_input.Action.to_string (Patchbay_task_input.action r.work)) records
+      |> List.sort String.compare in
     let label = row.primary.ref_cable_id in
+    if label = "reviewed" then
+      check bool "the Join also carries the producer's committed approval" true
+        (List.exists (fun (r:Patchbay_task_input.evidence) -> r.work = Approved "builder") records);
     let expected_moves = match label with
       | "direct" | "reviewed" -> ["submit_for_verification"]
       | "started" -> ["start"]
@@ -1602,7 +1606,7 @@ let task_transition_fusion recovery () = with_workspace (fun env config ->
          check int "unreadable historical source ran no judge" 0 !judge_calls;
          Unix.unlink audit;
          let start_id, _ = List.find (fun (_,rows) -> List.exists
-             (fun (row:Patchbay_task_input.evidence) -> row.action=Start) rows) expected in
+             (fun (row:Patchbay_task_input.evidence) -> row.work=Started) rows) expected in
          let rec start_line path =
            if Sys.is_directory path then Sys.readdir path |> Array.to_list
              |> List.find_map (fun name -> start_line (Filename.concat path name))
@@ -1632,13 +1636,13 @@ let task_transition_fusion recovery () = with_workspace (fun env config ->
          Fs_compat.remove_tree audit;
          Unix.rename saved audit;
          let submission = List.concat_map snd expected
-           |> List.find (fun (row:Patchbay_task_input.evidence) -> row.action = Submit_for_verification) in
+           |> List.find (fun (row:Patchbay_task_input.evidence) -> row.work = Submitted) in
          let original = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string submission.details) in
          let other = `Assoc (["event_family",`String "task_transition"; "transition",`String "submit_for_verification";
                                "task_id",`String submission.task; "agent_id",`String "builder";
                                "notes",`String "later audit row with a different revision"]
                               @ List.remove_assoc "notes" original) in
-         Audit_log.log_action config ~agent_id:"builder" ~action:(Audit_log.task_transition_action submission.action)
+         Audit_log.log_action config ~agent_id:"builder" ~action:(Audit_log.task_transition_action Submit_for_verification)
            ~details:other ~outcome:Audit_log.Success ());
     List.iter (fun (request_id,_) ->
       Patchbay_fusion_host.For_testing.run_once ~config ~sw ~net ~compute:Compute.compute_for_patch ~request_id |> unwrap;
@@ -1651,7 +1655,8 @@ let task_transition_fusion recovery () = with_workspace (fun env config ->
       (match recovery with Fresh_task -> 1 | Existing_queue -> 0) (List.length !verified_ids);
     check int "every receiver obligation acknowledged" 0 (List.length (E.pending_deliveries (engine ())));
     let expected_records = List.map (fun (_,rows) ->
-      List.map Patchbay_task_input.contents rows |> List.sort Stdlib.compare) expected in
+      rows |> List.filter (fun (r:Patchbay_task_input.evidence) -> Option.is_some (Patchbay_task_input.action r.work))
+           |> List.map Patchbay_task_input.contents |> List.sort Stdlib.compare) expected in
     check bool "each panel got its exact, digest-verified initial transition or Join pair" true
       (List.sort Stdlib.compare expected_records = List.sort Stdlib.compare !seen);
     let raw = E.state_to_yojson (engine ()) |> Yojson.Safe.Util.member "goal_inputs" in
@@ -1667,7 +1672,9 @@ let test_auto_start_after_engine_failure () = with_workspace (fun _env config ->
   write_text path "{unreadable engine";
   run_task_child "--commit-auto-start" config.base_path;
   let backlog = Workspace.read_backlog config in
-  let claim = I.head backlog.patchbay_task_inputs |> Option.get in
+  let creation = I.head backlog.patchbay_task_inputs |> Option.get in
+  check bool "the prior creation also survived" true (creation.input.work=Created && not creation.changed);
+  let claim = I.head (I.acknowledge creation backlog.patchbay_task_inputs) |> Option.get in
   let start = I.head (I.acknowledge claim backlog.patchbay_task_inputs) |> Option.get in
   check bool "one primary commit retained two ordered moves" true
     (claim.input.work=Claimed && start.input.work=Started && claim.sequence < start.sequence
@@ -1748,9 +1755,8 @@ let routing_fixture config f =
     write_text (Filename.concat root "groups/workers.toml") "[group]\nname=\"Workers\"\n";
     List.iter (fun name -> write_text (Filename.concat keepers (name ^ ".toml"))
       (Printf.sprintf "[keeper]\nname=%S\ngroup=\"workers\"\ninstructions=\"work\"\n" name)) ["worker-a";"worker-b"];
-    let previous = Atomic.get Workspace_hooks.observe_task_created_fn in
-    Atomic.set Workspace_hooks.observe_task_created_fn (Patchbay_runtime.chain_task_created (fun _ ~created_by:_ ~task_id:_ ~goal_id:_ -> ()));
-    Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.observe_task_created_fn previous) (fun () -> f keepers)
+    Patchbay_runtime.install ();
+    f keepers
 
 let routing_carry_count config keeper =
   let path = Patchbay_runtime.carry_file_path ~config_root:(config_root config) ~keeper_name:keeper |> Result.get_ok in
@@ -1797,15 +1803,16 @@ let test_unavailable_task_route_preserves_order_and_independent_input () = with_
       ^ routing_cable "later" "domain:tasks.out.task_cancelled" "keeper:later.in.inbox"
       ^ routing_cable "independent" "keeper:other.out.task_created" "keeper:observer.in.inbox");
     let input event_id work : I.intent =
-      let action = I.action work in
+      let action = Option.get (I.action work) in
       let details = `Assoc ["from_status",`String "claimed"; "to_status",`String (I.Action.to_string action)] in
-      {event_id;observed_at=42.;task_id="task-ordered";work;actor=Some "coordinator";owner=Some "coordinator";goal_ids=[];
+      {event_id;observed_at=42.;task_id="task-ordered";work;actor=Some "coordinator";owner=Some "coordinator";goal_ids=Known [];
        revision_digest=I.Revision.task_transition_revision_digest ~task_id:"task-ordered" ~action_tag:(I.Action.to_string action) ~details;
        canonical_details=Some (Yojson.Safe.to_string details);causes=[];turn_ref=None} in
-    let outbox, first = I.record ~sequence:1 (input "first-start" Started) I.empty in
-    let _, later = I.record ~sequence:2 (input "later-cancel" Cancelled) outbox in
-    ignore (Result.get_ok (Patchbay_runtime.receive_committed_task ~config first));
-    ignore (Result.get_ok (Patchbay_runtime.receive_committed_task ~config later));
+    let outbox, _ = I.record ~sequence:1 (input "first-start" Started) I.empty in
+    let patchbay_task_inputs, later = I.record ~sequence:2 (input "later-cancel" Cancelled) outbox in
+    Workspace_backlog.write_backlog config {(Workspace.read_backlog config) with patchbay_task_inputs};
+    ignore (Result.get_ok (Workspace_patchbay_task_outbox.drain config ~accept:(fun row ->
+      Patchbay_runtime.receive_committed_task ~config row |> Result.map_error Patchbay_runtime.emit_error_to_string)));
     (* The independent producer is also queued, not delivered before the pass. *)
     obstruct_routing_path ~directory:true patch (fun () -> ignore (routing_created config ~by:"other"));
     obstruct_routing_path ~directory:true (Filename.concat keepers "worker-b.toml") (fun () ->
@@ -1887,24 +1894,18 @@ let test_owner_lookup_cannot_fall_back_after_backlog_read_failure () = with_work
     check (list (pair string (list string))) "one enabled patch with its Task-bearing cable"
       ["owner", ["owner"]] (List.filter_map (fun (p : Patchbay_toml.patch_doc) ->
         if p.enabled then Some (p.id, List.map (fun (c : Patchbay_signal.cable) -> c.id) p.cables) else None) scan.active_patches);
-    (* Creation has its own occurrence, but route_owner reads the current Task.
-       Hold the real post-commit notification across a subsequent claim. *)
-    let notify = Atomic.get Workspace_hooks.observe_task_created_fn in
-    let delayed = ref None in
-    let task_id = Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.observe_task_created_fn notify)
-      (fun () ->
-         Atomic.set Workspace_hooks.observe_task_created_fn (fun config ~created_by ~task_id ~goal_id ->
-             delayed := Some (fun () -> notify config ~created_by ~task_id ~goal_id));
-         routing_created config ~by:"planner") in
-    Workspace_task.claim_task_r config ~agent_name:"worker-b" ~task_id ()
-      |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore;
-    Patchbay_runtime.retry_pending_deliveries ~config |> Result.get_ok;
+    (* Keep both sources queued while the patch is unreadable. A claim can
+       now drain the creation outbox before its own post-commit callback. *)
+    let task_id = obstruct_routing_path ~directory:true (Filename.concat root "patches/owner.toml") (fun () ->
+      let task_id = routing_created config ~by:"planner" in
+      Workspace_task.claim_task_r config ~agent_name:"worker-b" ~task_id ()
+        |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore;
+      task_id) in
     let performer backlog =
       Option.bind (Workspace_backlog.find_task_in_backlog_opt backlog task_id)
         (fun task -> Masc_domain.task_performer_of_status task.task_status) in
     check (option string) "the committed Task belongs to worker-b" (Some "worker-b")
       (performer (Workspace_backlog.read_backlog_r config |> Result.get_ok));
-    let publish = match !delayed with Some f -> f | None -> fail "the Task writer did not notify creation" in
     let held () = match Patchbay_engine.first_source (routing_engine config) with
       | Some row when row.owner = Patchbay_engine.Owner_in_backlog && row.envelope.subject_key = task_id
           && Patchbay_signal.out_port_matches_fact FC.Out_task_created row.envelope.fact -> row.envelope
@@ -1924,7 +1925,7 @@ let test_owner_lookup_cannot_fall_back_after_backlog_read_failure () = with_work
         (routing_carry_count config "worker-a" + routing_carry_count config "worker-b") in
     let primary = Workspace_backlog.backlog_path config in
     let occurrence = obstruct_routing_path ~directory:true primary (fun () ->
-      publish (); check_refusal (); (held ()).event_id) in
+      check_refusal (); (held ()).event_id) in
     obstruct_routing_path ~directory:false primary (fun () ->
       write_text primary "{\"tasks\":false}";
       check_refusal ();

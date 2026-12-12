@@ -258,6 +258,22 @@ let envelope : t -> S.trigger_envelope = function
         actor;
       }
 
+let task_event ~event_id ~task_id ~(work:Patchbay_task_input.work) ~goal_ids ~revision_digest ~actor =
+  let movement move = envelope (Task_moved
+    { event_id; task_id; move; goal_ids; revision_digest; actor }) in
+  let decision producer verdict = envelope (Verdict_given
+    { event_id; task_id; verification_id=event_id; verdict; goal_ids; producer=Some producer; actor }) in
+  match work with
+  | Created -> movement Created
+  | Approved producer -> decision producer S.Verdict_approved
+  | Rejected producer -> decision producer S.Verdict_rejected
+  | Submitted -> movement Submitted
+  | Completed -> movement (Transitioned S.Task_done)
+  | Claimed -> movement (Transitioned S.Task_claimed)
+  | Started -> movement (Transitioned S.Task_started)
+  | Cancelled -> movement (Transitioned S.Task_cancelled)
+  | Released -> movement (Transitioned S.Task_released)
+
 let task_moves =
   Created :: Submitted
   :: List.map

@@ -709,8 +709,9 @@ let retain_input st ~(event:Patchbay_signal.trigger_envelope) input =
 let retain_goal_input st ~event input = retain_input st ~event (Patchbay_frozen_input.Goal input)
 
 let retain_task_input st ~(event:Patchbay_signal.trigger_envelope) (input:Patchbay_task_input.evidence) =
-  let source, fact = Patchbay_producer.task_voice (Patchbay_producer.task_move_of_action input.action) in
-  if Patchbay_first_class.equal_module_addr event.source source && event.fact = fact
+  let expected = Patchbay_producer.task_event ~event_id:input.occurrence ~task_id:input.task
+      ~work:input.work ~goal_ids:[] ~revision_digest:input.revision ~actor:event.actor in
+  if Patchbay_first_class.equal_module_addr event.source expected.source && event.fact = expected.fact
      && String.equal event.subject_key input.task
   then retain_input st ~event (Patchbay_frozen_input.Task input)
   else Error "committed Task input disagrees with its source envelope"
@@ -728,7 +729,11 @@ let accept_task_input st (row : Patchbay_task_input.committed) envelope =
       let* st = match evidence with
         | None -> Ok st
         | Some witness -> retain_task_input st ~event:envelope witness in
-      let st = enqueue_source ~order:(Commits_task row.sequence) st ~now:row.input.observed_at ~owner:(Owner_at_event row.input.owner) envelope in
+      let order, owner = match row.input.work with
+        | Created -> Independent_source, Owner_in_backlog
+        | Approved _ | Rejected _ | Submitted | Completed | Claimed | Started | Cancelled | Released ->
+            Commits_task row.sequence, Owner_at_event row.input.owner in
+      let st = enqueue_source ~order st ~now:row.input.observed_at ~owner envelope in
       Ok { st with last_task_input = Some (row.sequence, digest) }
 
 let inherit_inputs st ~from (event:Patchbay_signal.trigger_envelope) =

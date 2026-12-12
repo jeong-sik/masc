@@ -2586,8 +2586,10 @@ status: reference
 **Broadcast**
 : 이 저장소에서 서로 다른 넷을 가리킨다. 문장에 어느 것인지 함께 적는다.
   (1) 워크스페이스 broadcast는 `Workspace.broadcast`로 공유 기록에 쓰는 메시지다.
-  `keeper_broadcast`, `masc_broadcast`, 운영자 제어, 대시보드 HTTP에서 보낸 대화는
-  주소가 없거나 `@@all`이면 등록된 Keeper들에게 공지로 들어간다. `@alpha @beta`로
+  외부 `masc_broadcast`와 HTTP 요청에 주소가 없으면 `workspace_only=true`로
+  기록과 스트림에만 공개한다. `@@all`을 쓰면 등록된 Keeper에게 공지로 들어간다.
+  `keeper_broadcast`와 브라우저 관리자가 직접 확인한 방송은 주소가 없어도 전원에게 전달한다.
+  `@alpha @beta`로
   지정하면 첫 대상만 호출과 접수 결과를 갖고, 나머지 등록된 대상은 다음 관찰에서
   미처리 멘션으로 읽는다. 잘못된 이름이 전원 공지로 바뀌지 않는다.
   일반 멘션은 Keeper가 설정한 별칭으로도 전달된다. 문서 댓글이 수신 Keeper를

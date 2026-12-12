@@ -4,66 +4,6 @@ let workspace_name = "Workspace timeline"
 
 let take = List.take
 
-let is_space = function
-  | ' ' | '\t' | '\r' | '\n' -> true
-  | _ -> false
-;;
-
-let words s =
-  let len = String.length s in
-  let rec skip i = if i < len && is_space s.[i] then skip (i + 1) else i in
-  let rec take_word acc i =
-    let i = skip i in
-    if i >= len
-    then List.rev acc
-    else (
-      let j = ref i in
-      while !j < len && not (is_space s.[!j]) do
-        incr j
-      done;
-      take_word (String.sub s i (!j - i) :: acc) !j)
-  in
-  take_word [] 0
-;;
-
-let is_mention_punct = function
-  | ',' | ';' | ':' | '.' | '!' | '?'
-  | ')' | ']' | '}' | '>'
-  | '(' | '[' | '{' | '<'
-  | '"' | '\'' | '`' -> true
-  | _ -> false
-;;
-
-let strip_mention_punct s =
-  (* Strip both leading and trailing punctuation so common shapes like
-     "(@bob)", "@bob!", '"@bob"' resolve to the same target. The
-     previous helper trimmed only the trailing side and a smaller set
-     of characters, dropping otherwise-valid mentions or polluting
-     extracted targets with punctuation. *)
-  let len = String.length s in
-  let rec left i = if i < len && is_mention_punct s.[i] then left (i + 1) else i in
-  let lo = left 0 in
-  let rec right i =
-    if i < lo then lo - 1
-    else if is_mention_punct s.[i] then right (i - 1)
-    else i
-  in
-  let hi = right (len - 1) in
-  if hi < lo then "" else String.sub s lo (hi - lo + 1)
-;;
-
-let mention_of_word word =
-  let trimmed_word = strip_mention_punct word in
-  if String.length trimmed_word <= 1 || trimmed_word.[0] <> '@'
-  then None
-  else (
-    let target =
-      String.sub trimmed_word 1 (String.length trimmed_word - 1)
-      |> strip_mention_punct
-    in
-    if target = "" then None else Some target)
-;;
-
 let unique_preserving_order xs =
   let rec loop seen acc = function
     | [] -> List.rev acc
@@ -73,20 +13,16 @@ let unique_preserving_order xs =
   loop [] [] xs
 ;;
 
-(* Every agent name this message mentions: the typed [mention] field first,
-   then [@word] tokens parsed from the body, deduplicated in order. Private to
-   this module. A dashboard read model that needs mentions adds this to the
-   [.mli] rather than growing its own content scanner (#27324). *)
+(* Use the destinations committed by the producer. The text may include
+   code spans, an overridden name or a quoted recipient, or it may have
+   been rewritten by a task-cache signal. *)
 let mentions_of_message (msg : Masc_domain.message) =
-  let body_mentions =
-    msg.content |> words |> List.filter_map mention_of_word
-  in
-  let direct =
-    match msg.mention with
-    | Some value -> Option.to_list (String_util.trim_nonempty value)
-    | _ -> []
-  in
-  unique_preserving_order (direct @ body_mentions)
+  match msg.workspace_only, String_util.option_trim msg.mention with
+  | true, _ | false, None -> []
+  | false, Some primary ->
+    (match msg.routing with
+     | Masc_domain.Resolve_mentions names -> unique_preserving_order (primary :: names)
+     | Exact_keeper | Routing_unrecorded -> [ primary ])
 ;;
 
 let message_id (msg : Masc_domain.message) = Printf.sprintf "msg-%09d" msg.seq

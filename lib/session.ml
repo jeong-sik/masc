@@ -64,7 +64,12 @@ type msg =
   | Update_activity of string * bool option * float
   | Check_rate_limit_req of string * rate_limit_category * agent_role * float * (bool * int) resolver
   | Get_rate_limit_status_req of string * agent_role * float * Yojson.Safe.t resolver
-  | Push_message of { from_agent: string; content: string; mention: string option; timestamp: string; reply: string list resolver }
+  | Push_message of
+      { from_agent : string
+      ; recipients : Set_util.StringSet.t option
+      ; notification : Yojson.Safe.t
+      ; reply : string list resolver
+      }
   | Push_notification of Yojson.Safe.t * int resolver
   | Get_session of string * session option resolver
   | Get_sessions of session AgentMap.t resolver
@@ -236,36 +241,26 @@ let process_msg ~restore_scopes config state msg =
       Eio.Promise.resolve_ok p state.sessions;
       state
 
-  | Push_message { from_agent; content; mention; timestamp; reply } ->
-      let notification = `Assoc [
-        ("type", `String "masc/message");
-        ("from", `String from_agent);
-        ("content", `String content);
-        ("mention", Json_util.string_opt_to_json mention);
-        ("timestamp", `String timestamp);
-      ] in
+  | Push_message { from_agent; recipients; notification; reply } ->
       let targets = ref [] in
-      AgentMap.iter (fun name session ->
-        if name <> from_agent then begin
-          let should_send = match mention with
-            | None -> true
-            | Some m -> m = name
+      let send name session =
+        if not (String.equal name from_agent) then begin
+          let rec try_add st =
+            if Eio.Stream.length st >= max_notification_queue then begin
+              ignore (drop_oldest_event ~agent_name:name ~kind:Message st);
+              try_add st
+            end else
+              Eio.Stream.add st notification
           in
-          if should_send then begin
-            let rec try_add st ev =
-              if Eio.Stream.length st >= max_notification_queue then begin
-                let (_ : Yojson.Safe.t option) =
-                  drop_oldest_event ~agent_name:name ~kind:Message st
-                in
-                try_add st ev
-              end else
-                Eio.Stream.add st ev
-            in
-            try_add session.message_queue notification;
-            targets := name :: !targets
-          end
+          try_add session.message_queue;
+          targets := name :: !targets
         end
-      ) state.sessions;
+      in
+      (match recipients with
+       | None -> AgentMap.iter send state.sessions
+       | Some names ->
+         Set_util.StringSet.iter (fun name ->
+           Option.iter (send name) (AgentMap.find_opt name state.sessions)) names);
       if !targets <> [] then
         Log.Session.debug "Pushed to: %s" (String.concat ", " !targets);
       Eio.Promise.resolve_ok reply !targets;
@@ -480,9 +475,25 @@ let get_rate_limit_status registry ~agent_name ~role =
   dispatch registry (Get_rate_limit_status_req (agent_name, role, Time_compat.now (), r));
   await_exn_if_needed p
 
-let push_message registry ~from_agent ~content ~mention =
+let push_message ?request_id ?(context_mentions = []) registry ~from_agent ~content ~mention =
+  let recipients = match mention, context_mentions with
+    | None, [] -> None
+    | _ -> Some (Set_util.StringSet.of_list (Option.to_list mention @ context_mentions))
+  in
+  let fields =
+    [ "type", `String "masc/message"
+    ; "from", `String from_agent
+    ; "content", `String content
+    ; "mention", Json_util.string_opt_to_json mention
+    ; "timestamp", `String (now_iso ())
+    ]
+  in
+  let notification = match request_id with
+    | None -> `Assoc fields
+    | Some id -> `Assoc (("request_id", `String id) :: fields)
+  in
   let p, r = Eio.Promise.create () in
-  dispatch registry (Push_message { from_agent; content; mention; timestamp = now_iso (); reply = r });
+  dispatch registry (Push_message { from_agent; recipients; notification; reply = r });
   await_exn_if_needed p
 
 let push_notification_to_active_agents registry ~(event : Yojson.Safe.t) =

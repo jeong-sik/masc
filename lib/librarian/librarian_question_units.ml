@@ -11,14 +11,6 @@ type units_error =
   | Turn_log_fault of Librarian_unit.input_fault
   | Turn_log_unread of { detail : string }
 
-let rec head_of before = function
-  | [] -> None
-  | span :: rest ->
-    if Librarian_unread.has_items span
-    then Some { before = List.rev before; head = span; after = rest }
-    else head_of (span :: before) rest
-;;
-
 let units ~turns_path ~(width : Librarian_width.width) tail =
   let until : Librarian_unread.until =
     match width with
@@ -30,8 +22,8 @@ let units ~turns_path ~(width : Librarian_width.width) tail =
   | Error (Fault fault) -> Error (Turn_log_fault fault)
   | Error (Unread { detail }) -> Error (Turn_log_unread { detail })
   | Ok { spans; stop; bytes = (_ : int) } ->
-    (match head_of [] spans with
-     | Some range -> Ok range
+    (match Librarian_delivery_laws.select Librarian_unread.has_items spans with
+     | Some ((before, head), after) -> Ok { before; head; after }
      | None -> Error (No_head stop))
 ;;
 

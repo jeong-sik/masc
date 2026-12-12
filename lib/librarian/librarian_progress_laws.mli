@@ -56,3 +56,8 @@ val alarms : (bool -> bool -> bool -> bool) -> writer -> alarm list
 val serious : alarm -> bool
 
 val level : alarm list -> severity
+
+module Pulse :
+ sig
+  val changed : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
+ end

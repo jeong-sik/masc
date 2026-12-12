@@ -42,7 +42,7 @@
     Committing                        a store commit and the rule of a failed one
     m.lane, Q(l)                      t.lane, the lane value's question side
     m.askNo, m.askLane, m.rs          asking.ask, asking.lane, asking.removed_rev
-    m.seen, FileLen                   Idle's seen_length, the turn log's length
+    m.seen, FileLen                   Idle's seen_turns, the turn log's version
     held                              Librarian_memory_lane.lane_held
     c.gid                             Session.issued in WriterQuestionLaws.v
     msg.no, msg.res                   Ask_ended's ask and result
@@ -125,11 +125,14 @@ type asking =
       that has one under its question's id. *)
   }
 
+(** A hint for an idle pulse, never authority to consume a turn. *)
+type turn_version
+
 type state =
   | Idle of
       { store : Librarian_store.t
-      ; seen_length : int option
-      (** The turn log's length when the last next ask found nothing to
+      ; seen_turns : turn_version option
+      (** The turn log's version when the last next ask found nothing to
           ask. [None]: it could not be read, and the next pulse reads the
           turn log. *)
       }
@@ -258,12 +261,12 @@ type event =
     timeout comes with the same value). One with another value empties the
     narrowing, in every state.
 
-    {b The next ask} (§9.2). The turn log's length is read first. With no
-    lane value the writer is [Idle] with that length. Otherwise the turn log
+    {b The next ask} (§9.2). The turn log's version is read first. With no
+    lane value the writer is [Idle] with that version. Otherwise the turn log
     is read from the tail ({!Librarian_unread.read} up to the first unit
     with items): something unread is [Asking] with a fresh ticket following
     [last_ask], at the width {!Librarian_width.next} gives, with the size
-    facts held; nothing is [Idle] with the length read first, so a turn
+    facts held; nothing is [Idle] with the version read first, so a turn
     appended during the read is not counted as seen. The head item alone is
     asked the same way, only on the bottom's verdict below.
 
@@ -280,7 +283,7 @@ type event =
     {v
     state     event                              next
     Idle      Turn_closed                        the next ask
-    Idle      Pulse                              Idle when the length is the one seen;
+    Idle      Pulse                              Idle with the same file version;
                                                  else the next ask
     Idle      Declaration_changed                held; the next ask
     Asking    Turn_closed, Pulse                 Asking

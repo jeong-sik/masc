@@ -56,7 +56,7 @@ let log_path (place : Machine.place) =
 
 let memory (value : Machine.t) =
   match value.state with
-  | Idle { store; seen_length = (_ : int option) } -> (Store.memory store).facts
+  | Idle { store; seen_turns = (_ : Machine.turn_version option) } -> (Store.memory store).facts
   | Asking _ | Resting _ | Refused_at_bottom _ | Stopped _ ->
     fail "the store of the fixture is not idle"
 ;;

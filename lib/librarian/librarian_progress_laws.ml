@@ -161,3 +161,16 @@ let serious = function
 let level row = match row with
 | [] -> Ok
 | _ :: _ -> if existsb serious row then Error else Warn
+
+module Pulse =
+ struct
+  (** val changed :
+      ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool **)
+
+  let changed same seen now =
+    match seen with
+    | Some a -> (match now with
+                 | Some b -> negb (same a b)
+                 | None -> true)
+    | None -> true
+ end

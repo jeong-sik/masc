@@ -17,3 +17,13 @@ Print Assumptions lane_warning.
 Print Assumptions no_silent_park.
 Print Assumptions parked_level.
 Print Assumptions refused_after_progress.
+Print Assumptions Pulse.unknown_seen.
+Print Assumptions Pulse.unknown_now.
+Print Assumptions Pulse.quiet_version.
+Print Assumptions Pulse.stable_bytes.
+Print Assumptions Pulse.idle_observed.
+Print Assumptions Pulse.idle_no_silent_park.
+Print Assumptions Pulse.replacement_wakes.
+Print Assumptions Pulse.missed_hint.
+Print Assumptions Pulse.sampling_too_late.
+Print Assumptions Pulse.length_alone_is_insufficient.

@@ -44,10 +44,15 @@ type asking =
   ; bottom : Librarian_bottom.t
   }
 
+type turn_version =
+  { file : File_version_cache.version
+  ; changed_at : float
+  }
+
 type state =
   | Idle of
       { store : Store.t
-      ; seen_length : int option
+      ; seen_turns : turn_version option
       }
   | Asking of
       { store : Store.t
@@ -148,6 +153,23 @@ let boot { memory_dir; turns_dir; keeper_id } ~at =
 
 let turns_path { turns_dir; keeper_id; memory_dir = (_ : string) } =
   Keeper_turn_log_store.path_for_keepers_dir ~keepers_dir:turns_dir ~keeper_id
+;;
+
+(* One metadata observation, including replacement at equal length.
+   Only the locked turn-log scan may authorize a read or a cursor move. *)
+let turn_version place =
+  let path = turns_path place in
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    match Unix.lstat path with
+    | stats ->
+      if stats.st_kind = S_REG && stats.st_nlink = 1
+      then Some { file = File_version_cache.version_of_stats stats; changed_at = stats.st_ctime }
+      else None
+    | exception Unix.Unix_error _ -> None)
+;;
+
+let same_turn_version a b =
+  File_version_cache.same_version a.file b.file && Float.equal a.changed_at b.changed_at
 ;;
 
 let molt_trace = function
@@ -255,12 +277,12 @@ let pending_molt_still_needed place store = function
   | Librarian_lifecycle.Compaction_epoch_advanced _ -> true
 ;;
 
-(* §9.2 "the next ask". The length is read before the turn log: read after,
+(* §9.2 "the next ask". Sample the file version before reading the turn log: read after,
    a turn appended in between would count as seen, and with its hint missed
    no pulse would find it. *)
 let ask place t ~at store ~asked =
-  let seen_length = Fs_compat.file_size (turns_path place) in
-  let idle = { t with state = Idle { store; seen_length } } in
+  let seen_turns = turn_version place in
+  let idle = { t with state = Idle { store; seen_turns } } in
   match t.lane with
   | None -> idle
   | Some declared ->
@@ -379,7 +401,7 @@ let booted_with_pending place ~at ~lane ~last_ask ~pending_molt (opened : (Store
   | Error stop -> stopped_with_pending ~lane ~last_ask ~pending_molt stop
   | Ok store ->
     next_ask place
-      { state = Idle { store; seen_length = None }
+      { state = Idle { store; seen_turns = None }
       ; lane
       ; last_ask
       ; narrowing = Librarian_width.empty
@@ -1024,18 +1046,17 @@ let molts_requested_stopped place t stop incoming =
 let table place t ~at event =
   match t.state, event with
   (* Idle, Turn_closed: a unit closed, so the next ask reads it. *)
-  | Idle { store; seen_length = (_ : int option) }, Turn_closed -> next_ask place t ~at store
+  | Idle { store; seen_turns = (_ : turn_version option) }, Turn_closed -> next_ask place t ~at store
   (* Asking, Resting, Refused_at_bottom, Stopped, Turn_closed: the ask that
      is out reads to the end it saw, a rest waits for the pulse, a head item
      every slot sized waits for an event that changes its question, a
      stopped store reads nothing. *)
   | (Asking _ | Resting _ | Refused_at_bottom _ | Stopped _), Turn_closed -> t
-  (* Idle, Pulse: a length other than the one seen, or one not read, is a
-     turn whose hint did not come; the same length is not read. *)
-  | Idle { store; seen_length }, Pulse ->
-    (match seen_length, Fs_compat.file_size (turns_path place) with
-     | Some seen, Some length when Int.equal seen length -> t
-     | (Some _ | None), (Some _ | None) -> next_ask place t ~at store)
+  (* A missing observation, append or replacement calls for the checked reader. *)
+  | Idle { store; seen_turns }, Pulse ->
+    if Librarian_progress_laws.Pulse.changed same_turn_version seen_turns (turn_version place)
+    then next_ask place t ~at store
+    else t
   (* Resting, Pulse: a lane whose every slot a provider holds is not asked. *)
   | Resting store, Pulse ->
     (match t.lane with
@@ -1056,7 +1077,7 @@ let table place t ~at event =
   (* Idle, Resting, Refused_at_bottom, Declaration_changed: the new value is
      held and the next ask reads with it; with no value that is Idle. A size
      fact needs no clearing: a slot of another value has another key. *)
-  | ( (Idle { store; seen_length = (_ : int option) } | Resting store | Refused_at_bottom store)
+  | ( (Idle { store; seen_turns = (_ : turn_version option) } | Resting store | Refused_at_bottom store)
     , Declaration_changed lane ) -> next_ask place { t with lane } ~at store
   (* Asking, Declaration_changed: with the question side the same only the
      slots changed, and the ask goes on. Another question side, or no lane
@@ -1074,7 +1095,7 @@ let table place t ~at event =
      molting ask when open and idle/resting; latch [pending_molt] if an ask is
      currently in flight or no lane is declared yet so requests are never
      silently dropped. Never driven by wall-clock TTL or numeric score weights. *)
-  | ( (Idle { store; seen_length = (_ : int option) } | Resting store | Refused_at_bottom store)
+  | ( (Idle { store; seen_turns = (_ : turn_version option) } | Resting store | Refused_at_bottom store)
     , Molts_requested incoming ) -> molts_requested_open t ~at store incoming
   | Asking _, Molts_requested incoming ->
     { t with pending_molt = Pending_molt_lattice.join t.pending_molt incoming }
@@ -1150,10 +1171,10 @@ let write place t ~at ~by ~trace write =
     | None -> fallback store
   in
   match t.state with
-  | Idle { store; seen_length } ->
+  | Idle { store; seen_turns } ->
     commit store ~after:(fun store (_ : Librarian_log.commit) growth ->
       maybe_start_growth_molt store growth ~fallback:(fun store ->
-        { t with state = Idle { store; seen_length } }))
+        { t with state = Idle { store; seen_turns } }))
   | Asking { store; asking } ->
     commit store ~after:(fun store line growth ->
       let pending_molt =
@@ -1281,7 +1302,7 @@ let restart_from place store ~observed =
 let restart_reading place t ~at ~observed =
   match t.state with
   | Stopped stop -> t, Not_done (Act_unavailable (Store_stopped stop))
-  | Idle { store; seen_length = (_ : int option) }
+  | Idle { store; seen_turns = (_ : turn_version option) }
   | Asking { store; asking = (_ : asking) }
   | Resting store
   | Refused_at_bottom store ->
@@ -1358,7 +1379,7 @@ let skip_from place ~stores store ~by ~target =
 let skip_item place ~stores t ~at ~by ~target =
   match t.state with
   | Stopped stop -> t, Not_done (Act_unavailable (Store_stopped stop))
-  | Idle { store; seen_length = (_ : int option) }
+  | Idle { store; seen_turns = (_ : turn_version option) }
   | Asking { store; asking = (_ : asking) }
   | Resting store
   | Refused_at_bottom store ->
@@ -1392,7 +1413,7 @@ let line_to_pass place store ~offset =
 let skip_line place t ~at ~offset =
   match t.state with
   | Stopped stop -> t, Not_done (Act_unavailable (Store_stopped stop))
-  | Idle { store; seen_length = (_ : int option) }
+  | Idle { store; seen_turns = (_ : turn_version option) }
   | Asking { store; asking = (_ : asking) }
   | Resting store
   | Refused_at_bottom store ->

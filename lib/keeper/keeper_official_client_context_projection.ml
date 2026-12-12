@@ -572,7 +572,7 @@ let carried_summaries ~turn_observation ?composed_context messages =
   carried_context ~turn_observation ~composed_context messages
   |> List.map (fun item ->
     { label = carried_label item.held.Session_store.context
-    ; bytes = String.length (encode_history_message item.message)
+    ; bytes = Keeper_official_client_context_codec.(encoded_length Canonical_source item.message)
     ; sha256_prefix =
         String.sub item.held.Session_store.sha256 0 carried_sha256_prefix_length
     ; resent_every_resume = item.resent_when_held

@@ -30,6 +30,10 @@ val encode : rendering -> Agent_core.Types.message -> string
 (** Encode every role through the same versioned envelope. Raw user bytes never
     occupy the framing layer. *)
 
+val encoded_length : rendering -> Agent_core.Types.message -> int
+(** Byte length of the same versioned envelope as {!encode}, including
+    all escaping and the selected rendering's metadata. *)
+
 val canonical_source_sha256 :
   system_prompt:string ->
   messages:Agent_core.Types.message list ->

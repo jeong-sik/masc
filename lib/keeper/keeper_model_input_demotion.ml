@@ -81,7 +81,7 @@ let bind_completed_arguments ~completed_before ~seed ~replay_prefix messages =
           (match Tool_output.normalized_artifact_ref_of_json input with
            | Tool_output.Not_normalized_artifact_ref ->
              Occurrences.add (message_index, block_index)
-               (target, Yojson.Safe.to_string input) arguments
+               (target, Llm_provider.Compact_json.to_string input) arguments
            | Tool_output.Invalid_normalized_artifact_ref _
            | Tool_output.Decoded_normalized_artifact_ref _ -> arguments)
         | Agent_core.Types.Text _ | Agent_core.Types.Thinking _
@@ -142,7 +142,7 @@ let bind_closed_arguments_in_messages ?demote_before messages =
                  (match Tool_output.normalized_artifact_ref_of_json input with
                   | Tool_output.Not_normalized_artifact_ref ->
                     Occurrences.add (message_index, block_index)
-                      (block, Yojson.Safe.to_string input) acc
+                      (block, Llm_provider.Compact_json.to_string input) acc
                   | Tool_output.Invalid_normalized_artifact_ref _
                   | Tool_output.Decoded_normalized_artifact_ref _ -> acc)
                | Agent_core.Types.Text _ | Agent_core.Types.Thinking _
@@ -232,7 +232,7 @@ let preview_fallback_block (block : Agent_core.Types.content_block) =
     else (
       match Tool_output.normalized_artifact_ref_of_json input with
       | Tool_output.Not_normalized_artifact_ref ->
-        let raw = Yojson.Safe.to_string input in
+        let raw = Llm_provider.Compact_json.to_string input in
         let preview = deterministic_head_tail_preview raw in
         if String.length preview < String.length raw
         then

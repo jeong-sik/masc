@@ -115,6 +115,11 @@ export function DialogOverlay({
       className=${overlayCls}
       data-dialog-overlay=""
       data-state=${state}
+      onPointerDown=${(event: SyntheticEvent) => {
+        // Outside clicks may be declined while saving. Keep focus in the
+        // dialog from the initial press, even if no click follows.
+        if (event.target === event.currentTarget) event.preventDefault()
+      }}
       onClick=${(event: SyntheticEvent) => {
         if (event.target === event.currentTarget) {
           onClose()

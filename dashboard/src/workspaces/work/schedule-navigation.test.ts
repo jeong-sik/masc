@@ -132,13 +132,16 @@ it('checks the target again on submit if the open dialog outlives a schedule inv
 
 it('follows the replacement instance returned by edit even outside the loaded page', async () => {
   const view = open()
-  fireEvent.click(await view.findByRole('button', { name: '수정' }))
+  const edit = await view.findByRole('button', { name: '수정' })
+  edit.focus()
+  fireEvent.click(edit)
   const dialog = await view.findByRole('dialog')
   readDetail = () => detail(row(linked.schedule_id, 'edited', 'Updated meeting'))
   fireEvent.submit(dialog.querySelector('form')!)
   await waitFor(() => expect(view.container.querySelector('.md-detail')?.textContent).toContain('Updated meeting'))
   expect(writes).toMatchObject([{ schedule_id: 'agenda', expected_schedule_instance_id: 'expected' }])
   expect(currentRoute.value.query.instance).toBe('edited')
+  expect(view.getByRole('region', { name: '예약 상세' }).contains(document.activeElement)).toBe(true)
   expect(calls).not.toContain(scheduleDetailPath(first.schedule_id))
 })
 

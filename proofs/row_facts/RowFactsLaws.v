@@ -338,3 +338,151 @@ Proof.
     + split; [lia|intros F; lia].
 Qed.
 End Journal.
+
+(** The physical window is oldest first. A malformed physical line is
+    represented by a value (for JSON, [None]), never silently filtered. *)
+Definition window {X : Type} (k : nat) (xs : list X) :=
+  skipn (length xs - k) xs.
+
+Definition window_step {X : Type} k (held : list X) x :=
+  window k (held ++ [x]).
+
+Theorem window_bound (X : Type) k (xs : list X) :
+  length (window k xs) = Nat.min k (length xs).
+Proof. unfold window. rewrite length_skipn. lia. Qed.
+
+Theorem window_advances (X : Type) k (xs : list X) x :
+  window_step k (window k xs) x = window k (xs ++ [x]).
+Proof.
+  assert (E : window k xs ++ [x] = skipn (length xs - k) (xs ++ [x])).
+  { unfold window. rewrite skipn_app.
+    replace (length xs - k - length xs) with 0 by lia. reflexivity. }
+  unfold window_step. rewrite E. unfold window.
+  rewrite length_skipn, skipn_skipn, length_app. cbn. f_equal. lia.
+Qed.
+
+Definition window_follow {X : Type} k (x : X) held :=
+  Some (window_step k held x).
+
+Theorem all_window_reads (X : Type) k (disk : list X) s :
+  reached (window k) (window_follow k) disk s ->
+  pending s = [] -> agrees (window k) (rows s) (cell s).
+Proof.
+  intros H E. eapply quiescent_agreement; [|exact H|exact E].
+  intros r xs v C. unfold window_follow in C. inversion C; subst. apply window_advances.
+Qed.
+
+(** A decoded row selects a value or is passed over. The outer [None]
+    means decoding failed. Strict search skips both kinds of nonmatch.
+    A writer invalidates on a decoding failure instead of trusting a
+    partial projection of the row. *)
+Definition selected_step {X : Type} (held : option X) (decoded : option (option X)) :=
+  match decoded with
+  | None => None
+  | Some None => Some held
+  | Some (Some value) => Some (Some value)
+  end.
+
+Definition newer {X : Type} (held : option X) (row : option (option X)) :=
+  match row with Some (Some value) => Some value | _ => held end.
+
+Definition latest {X : Type} (xs : list (option (option X))) :=
+  fold_left newer xs None.
+
+Theorem latest_selected (X : Type) xs (r : option (option X)) v :
+  selected_step (latest xs) r = Some v -> v = latest (xs ++ [r]).
+Proof.
+  unfold latest. rewrite fold_left_app.
+  destruct r as [[x|]|]; cbn; intros E; inversion E; reflexivity.
+Qed.
+
+Theorem selected_is_last (X : Type) xs (v : X) tail :
+  Forall (fun r => forall x, r <> Some (Some x)) tail ->
+  latest (xs ++ Some (Some v) :: tail) = Some v.
+Proof.
+  intros H. unfold latest. rewrite fold_left_app. cbn.
+  induction H as [|[[x|]|] tl K _ IH]; cbn; auto.
+  exfalso. apply (K x). reflexivity.
+Qed.
+
+Theorem all_selected_reads (X : Type) (disk : list (option (option X))) s :
+  reached latest (fun r held => selected_step held r) disk s ->
+  pending s = [] -> agrees latest (rows s) (cell s).
+Proof.
+  intros H E. eapply quiescent_agreement; [|exact H|exact E].
+  intros. eapply latest_selected; eauto.
+Qed.
+
+(** The decision record reader drops the first partial line when it
+    starts after byte zero. Include both the row's terminating newline
+    and, for *all* possible prefixes, the delimiter immediately before it.
+    Using subtraction after the lower-bound test avoids overflowing a
+    machine successor at extraction. *)
+Definition decision_visible bytes lines payload :=
+  (1 <=? lines) && (2 <=? bytes) && (payload <=? bytes - 2).
+
+Definition tail_sees bytes lines payload prefix :=
+  0 < lines /\
+  let start := (prefix + payload + 1) - bytes in
+  start = 0 \/ start < prefix.
+
+Theorem decision_visible_exact bytes lines payload :
+  decision_visible bytes lines payload = true <->
+    forall prefix, tail_sees bytes lines payload prefix.
+Proof.
+  unfold decision_visible, tail_sees.
+  rewrite !andb_true_iff, !Nat.leb_le. split.
+  - intros H prefix. cbn. lia.
+  - intro H. specialize (H 1). cbv zeta in H. lia.
+Qed.
+
+Theorem exact_fit_can_be_skipped payload lines :
+  ~ tail_sees (payload + 1) lines payload 1.
+Proof. unfold tail_sees. cbv zeta. lia. Qed.
+
+(** File names can move, but the strict order of physical rows does not
+    change on a size rotation. A trailing fragment counts as its own line
+    before *and* after a writer inserts the missing separator. *)
+Record files (X : Type) := Files
+  { closed_files : list (list X)
+  ; current_lines : list X
+  ; fragment : option X
+  }.
+
+Definition physical {X} (fs : files X) :=
+  concat (closed_files fs) ++
+    (current_lines fs ++ match fragment fs with None => [] | Some r => [r] end).
+
+Definition rotate {X} (fs : files X) :=
+  Files (closed_files fs ++
+        [current_lines fs ++ match fragment fs with None => [] | Some r => [r] end])
+        [] None.
+
+Definition terminate {X} (fs : files X) :=
+  Files (closed_files fs)
+        (current_lines fs ++ match fragment fs with None => [] | Some r => [r] end)
+        None.
+
+Definition write_line {X} (fs : files X) x :=
+  Files (closed_files fs) (current_lines (terminate fs) ++ [x]) None.
+
+Theorem rotation_keeps_lines X (fs : files X) :
+  physical (rotate fs) = physical fs.
+Proof.
+  unfold physical, rotate. cbn. rewrite concat_app. cbn.
+  now rewrite !app_nil_r.
+Qed.
+
+Theorem terminate_preserves_fragment X (fs : files X) :
+  physical (terminate fs) = physical fs.
+Proof. unfold physical, terminate. cbn. now rewrite app_nil_r. Qed.
+
+Theorem append_after_fragment X (fs : files X) x :
+  physical (write_line fs x) = physical fs ++ [x].
+Proof. unfold physical, write_line, terminate. cbn.
+  now rewrite app_nil_r, app_assoc. Qed.
+
+Theorem rotated_window X k (fs : files X) x :
+  window k (physical (write_line (rotate fs) x)) =
+  window_step k (window k (physical fs)) x.
+Proof. now rewrite append_after_fragment, rotation_keeps_lines, window_advances. Qed.

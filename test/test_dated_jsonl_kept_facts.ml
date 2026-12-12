@@ -883,6 +883,31 @@ let test_a_rotation_leaves_the_window_as_it_is () =
   check_the_window_is_the_files "as the strict read says" store
 ;;
 
+let test_two_facts_across_rotated_fragment () =
+  let location = temp_location "djkf_rotate_partial" in
+  let store = D.open_store location in
+  D.append store (row 2);
+  ignore (write_behind_the_store location ~ts:(now ()) "{\"row\":" : string);
+  check window_answer "the unfinished line occupies a slot"
+    ("read and kept", rows [ 2 ] @ [ None ]) (window store);
+  check selection_answer "the newest matching row precedes it"
+    ("read and kept", Some 2) (newest_even_of store);
+  (match D.append_rotating store ~max_current_file_bytes:1 (row 3) with
+   | D.Appended_after_rotation _ -> ()
+   | D.Appended_to_current | D.Skipped_rotation_exhausted _ | D.Skipped_by_append_guard ->
+     fail "expected to rotate the unfinished file");
+  D.append store (row 5);
+  check window_answer "the old match falls out of the window"
+    ("held", None :: rows [ 3; 5 ]) (window store);
+  check selection_answer "the same match is still newest across files"
+    ("held", Some 2) (newest_even_of store);
+  check_the_window_is_the_files "physical lines" store;
+  check_the_newest_even_is_the_files "filtered read" store;
+  D.append store (row 6);
+  check window_answer "the fragment leaves the window" ("held", rows [ 3; 5; 6 ]) (window store);
+  check selection_answer "both projections advance" ("held", Some 6) (newest_even_of store)
+;;
+
 (* A later day file holds the newest row. Today's append goes before it in
    the order the rows are read, so the window is read from the files again
    and the appended row is not its last. *)
@@ -1605,6 +1630,8 @@ let () =
             "a rotation leaves the window as it is"
             `Quick
             test_a_rotation_leaves_the_window_as_it_is
+        ; test_case "a rotated fragment in two projections" `Quick
+            test_two_facts_across_rotated_fragment
         ; test_case
             "a row in an older file takes its place by its file"
             `Quick

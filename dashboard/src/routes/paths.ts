@@ -70,6 +70,12 @@ export function entityPath(tabPath: string, entityId: string): string {
   return `${tabPath}/${encodeURIComponent(entityId)}`
 }
 
+/** Show the saved declaration even if the installation's last worker is in history. */
+export const ADDON_SETTINGS_VIEW = 'settings'
+export function addonSettingsPath(installationId: string): string {
+  return `${entityPath(ROUTE.lanesAddons, installationId)}?view=${ADDON_SETTINGS_VIEW}`
+}
+
 /** The segment after an Add-on installation that opens its Music Studio. */
 export const MUSIC_STUDIO_SEGMENT = 'studio'
 

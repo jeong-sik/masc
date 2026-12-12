@@ -5,6 +5,19 @@ The Webhook Lane gives a patch two jacks. A signed incoming event rings
 typed references to an HTTPS receiver. The installation selects the two keys,
 ports and receiver address.
 
+## Find an existing installation
+
+As an admin, open **Lanes → Add-ons**, choose the installation, then find
+**Webhook 설정** in the detail pane. Check the filename and the saved connections.
+Select **TOML 열기** to review or edit the `[[webhooks]]` entries.
+If the file has no bindings yet, use **선언 파일 → 열기** to add the first one.
+
+From **커넥터 타임라인**, choose **Webhook 설정** on a receipt to go directly
+to that installation's settings. For example, `#/lanes/addons/webhook?view=settings`
+opens the current declaration for the installation named `webhook`, even when
+its last worker is in history. Check the applied revision in Add-ons before
+relying on a change. Opening the settings does not send a webhook.
+
 ## Install the Webhook Lane
 
 Install the packaged worker on a host running MASC with the webhook routes,

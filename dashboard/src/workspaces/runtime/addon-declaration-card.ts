@@ -98,11 +98,11 @@ function savedText(receipt: DeclarationReceipt): string {
   return receipt.unconfirmed === null ? written : `${written} 디스크에 남았는지는 확인하지 못했어요: ${receipt.unconfirmed}`
 }
 
-function SavedWebhooks({ ports }: { ports: readonly WebhookPort[] }) {
+function SavedWebhooks({ fileName, ports }: { fileName: string; ports: readonly WebhookPort[] }) {
   const incoming = ports.filter((hook) => hook.direction === 'inbound').length
   return html`
     <div className="rack-webhooks">
-      <div>선언 파일 기준 · 수신 ${incoming} · 발신 ${ports.length - incoming}</div>
+      <div><bdi className="mono">${fileName}</bdi> 기준 · 수신 ${incoming} · 발신 ${ports.length - incoming}</div>
       <ul aria-label="저장된 Webhook 연결">
         ${ports.map(({ id, direction, port }) => html`
           <li key=${id}>
@@ -376,7 +376,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
           파일은 ${enabledNow ? '켜짐' : '꺼짐'}이고, 서버는 아직 ${props.enabled ? '켜짐' : '꺼짐'}으로 알고 있어요. 서버가 설정을 다시 읽으면 바뀌어요.
         </div>
       `}
-      ${!open && hasWebhooks && html`<${SavedWebhooks} ports=${ports} />`}
+      ${!open && seen && hasWebhooks && html`<${SavedWebhooks} fileName=${seen.document.fileName} ports=${ports} />`}
       ${open && read !== null && html`
         <textarea id=${editorId} className="rack-declaration-text mono" aria-label="선언 TOML" spellCheck=${false} rows=${rows} readOnly=${busy}
           value=${draft} onInput=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}></textarea>

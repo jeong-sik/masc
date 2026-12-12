@@ -1382,14 +1382,14 @@ body[data-resizing="row"] {
 .rack-declaration { display: flex; flex-direction: column; gap: var(--sp-2); }
 .rack-declaration .wka-h h3 { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .rack-declaration .wka-h h3 svg { color: var(--info-fg); }
-.rack-webhooks { font-size: var(--fs-12); color: var(--fg-2); }
+.rack-webhooks { font-size: var(--fs-12); color: var(--fg-2); overflow-wrap: anywhere; }
 .rack-webhooks ul {
   list-style: none; margin: var(--sp-1) 0 var(--sp-2); padding: 0; max-height: 12rem; overflow: auto;
   border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--bg-2);
 }
 .rack-webhooks li {
   display: grid; grid-template-columns: auto 1fr minmax(0, 45%); gap: var(--sp-2); align-items: baseline;
-  padding: var(--sp-2); overflow-wrap: anywhere;
+  padding: var(--sp-2);
 }
 .rack-webhooks li + li { border-top: 1px solid var(--line-2); }
 .rack-webhooks li > :first-child { color: var(--info-fg); }

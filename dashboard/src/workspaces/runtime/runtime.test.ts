@@ -2463,6 +2463,7 @@ describe('workspaces/runtime', () => {
       { id: 'report', direction: 'outbound', port: 'send' },
     ])
     await vi.waitFor(() => expect(card().querySelector('h3')?.textContent).toBe('Webhook 설정'))
+    expect(card().textContent).toContain('quiz.toml 기준')
     expect(card().textContent).toContain('수신 1')
     expect(card().textContent).toContain('발신 1')
     expect(card().textContent).toMatch(/alerts\s*출력\s*received/)
@@ -3339,6 +3340,46 @@ describe('workspaces/runtime', () => {
     expect(glyphOf('plain')?.getAttribute('data-category-glyph')).toBe('uncategorized')
     expect(glyphOf('plain')?.getAttribute('title')).toBe('분류: 기타')
     expect(glyphOf('machine-by-hand')?.getAttribute('data-category-glyph')).toBe('execution_environment')
+  })
+
+  it.each(['old', 'gone'])('resolves a settings link to the saved declaration only, including a retained worker (%s)', async (id) => {
+    const restore = keepRoute()
+    const reads: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/lane-addons/declaration') reads.push(url.searchParams.get('source_path')!)
+      if (url.pathname === '/api/v1/lane-addons') return jsonResponse({
+        configuration: {
+          directory: '/cfg', complete: true, issues: [],
+          declarations: ['other', 'old'].map((name) => ({
+            id: name, source_path: `/cfg/${name}.toml`, enabled: true, instance_id: name,
+            title: name, application: { kind: 'applied', instance_id: name },
+          })),
+        },
+        instances: ['other', 'old'].map((name) => ({
+          addon_id: 'shared', instance_id: name, title: name, revision: 'r1', incarnation: 'i1', run_id: name,
+          runtime_presence: name === 'old' ? 'retained' : 'live', phase: { kind: name === 'old' ? 'retained' : 'attached' },
+          observation_seq: 1, rows_count: 0, action_schema: null,
+        })),
+        rows: [], coverage: [],
+      })
+      return jsonResponse({})
+    }) as typeof fetch
+    try {
+      resetRouterForTests(`/lanes/addons/${id}?view=settings`)
+      render(html`<${RuntimeWorkspace} subroute="addons" entityId=${id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      const editor = () => container.querySelector('[data-testid="addon-declaration"]')
+      if (id === 'old') {
+        await vi.waitFor(() => expect(reads).toEqual(['/cfg/old.toml']))
+        expect(container.querySelector('[data-testid="addon-declaration"], [data-testid="addon-module-facts"]')).toBe(editor())
+      } else {
+        await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-address-missing"]')).not.toBeNull())
+        expect(editor()).toBeNull()
+        expect(reads).toEqual([])
+        fireEvent.click(container.querySelector('button[data-module-id="other"]')!)
+        await vi.waitFor(() => expect(reads).toEqual(['/cfg/other.toml']))
+      }
+    } finally { restore() }
   })
 
   it('opens the past-records list when the addressed installation is retained', async () => {

@@ -57,6 +57,9 @@ type t =
   ; working_state : working_state
   }
 
+(** [removed_since] lists removals in commit order. Resolve references,
+    explicit premises and output ids against the latest removal of each
+    id, even if a later direct write has restored it. *)
 val of_answer
   :  ?is_public_board_post:(Board_types.Post_id.t -> bool)
   -> ?redact:Keeper_secret_redaction.t

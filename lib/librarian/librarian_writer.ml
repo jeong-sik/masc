@@ -461,7 +461,13 @@ let live t ~sw =
      Cancellation and the reserved exceptions go on up. *)
   let stop_on exn ~stopped ~answer =
     let backtrace = Printexc.get_raw_backtrace () in
-    Llm_provider.Reserved_exn.reraise_if_reserved exn;
+    (* Once taken, this request must never be replayed by [Writers].
+       Wake its waiter before [run] publishes [gone], even when the
+       original exception must propagate out of this switch. *)
+    if Llm_provider.Reserved_exn.contains_reserved exn
+    then (
+      answer (Store.Raised { detail = "writer interrupted during event" });
+      Printexc.raise_with_backtrace exn backtrace);
     let raised : Store.raised = { detail = Printexc.to_string exn } in
     let next : Machine.t = stopped (Store.Raised raised) in
     cancel ();
@@ -556,18 +562,16 @@ let run t =
 let ask t event =
   let reply, resolver = Eio.Promise.create () in
   Eio.Stream.add t.mailbox (event resolver);
-  match
+  let won =
     Eio.Fiber.first
       (fun () -> Some (Eio.Promise.await reply))
       (fun () ->
          Eio.Promise.await t.gone;
          None)
-  with
+  in
+  match Librarian_registry_laws.first_answer won (fun () -> Eio.Promise.peek reply) with
   | Some answer -> Answered answer
-  | None ->
-    (match Eio.Promise.peek reply with
-     | Some answer -> Answered answer
-     | None -> Ended)
+  | None -> Ended
 ;;
 
 let turn_closed t = Eio.Stream.add t.mailbox Turn_closed

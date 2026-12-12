@@ -15,4 +15,5 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_registry_laws.ml"
-  route start detach removal.
+  route start detach removal
+  first_answer.

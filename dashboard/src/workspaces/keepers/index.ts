@@ -21,7 +21,6 @@ import {
   useId,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { computed, useSignal, type ReadonlySignal } from '@preact/signals-react'
 import {
@@ -32,7 +31,7 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import { extractObserverTopics, keeperRosterSources, markViewSynced, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
-import { resourceCache } from '../../core/resource-cache'
+import { resourceCache, type Observed } from '../../core/resource-cache'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { currentRoute, KEEPER_ENTITY_TAB_LABELS, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
 import { isMobileViewport } from '../../shell/shell-state'
@@ -56,6 +55,7 @@ import {
   type FleetTurnPreviews,
 } from './fleet-turn-previews'
 import { KeeperRoster, type KeeperRosterProps } from './keeper-roster'
+import { keeperReadError, KeeperRosterNotice } from './keeper-roster-notice'
 import { keeperTurnsObservation } from './turn-elapsed'
 import { KeeperDeletionRecords } from './keeper-deletion-records'
 import { KeeperHeader, type KeeperHeaderProps } from './keeper-header'
@@ -141,6 +141,21 @@ registerSubroutePreloader('keepers', (tab) => {
 
 interface ObservedTurns {
   readonly turnPreviews: ReadonlySignal<FleetTurnPreviews>
+}
+
+function missingTurn(keeper: KeeperRosterItem, rows: ReadonlyMap<string, unknown>) {
+  return !keeper.declaration && keeper.phase === 'running' && !keeper.paused && !rows.has(keeper.name)
+}
+
+function needsTurnRefresh(before: Observed<KeeperListing> | undefined, after: KeeperListing) {
+  if (before?.kind === 'value') {
+    return before.data.rows.length !== after.rows.length
+      || before.data.rows.some((row, i) => row.name !== after.rows[i]?.name)
+  }
+  // A census can predate the first successful listing. Reconcile its gaps
+  // once on recovery. Persistent gaps (e.g. visibility) are for manual retry.
+  const { turns } = readKeeperRosterSources()
+  return turns.kind === 'value' && !turns.stale && after.rows.some(row => missingTurn(row, turns.data))
 }
 
 // The roster with the previews the fleet's turns have sent since the turns
@@ -367,11 +382,10 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         return
       }
       const after = resourceCache.peek<KeeperListing>(keeperRosterSources.listing)
-      if (before?.kind !== 'value' || after?.kind !== 'value') return
-      if (!sameKeeperListingScope(before.data, after.data)) {
+      if (after?.kind !== 'value' || after.refreshError) return
+      if (before?.kind === 'value' && !sameKeeperListingScope(before.data, after.data)) {
         refreshGroups()
-      } else if (before.data.rows.length !== after.data.rows.length
-        || before.data.rows.some((row, i) => row.name !== after.data.rows[i]?.name)) {
+      } else if (needsTurnRefresh(before, after.data)) {
         // A row signal can introduce/remove a Keeper, including at the page boundary.
         // Its control token and waiting inventory come from the turns census.
         resourceCache.invalidateKey(keeperRosterSources.turns)
@@ -458,18 +472,24 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     ? keeperChatDraftScope(activeKeeper, session, epoch) : null
   const composerDraft = useKeeperChatDraft(draftScope)
 
-  const rosterReadError = roster.kind === 'failed'
-    ? roster.error.message
-    : roster.kind === 'absent' || roster.kind === 'unreported'
-      ? roster.reason ?? 'Keeper 목록을 조회할 수 없습니다.'
-      : roster.kind === 'value' ? roster.refreshError?.message : undefined
+  const rosterReadError = keeperReadError(roster)
 
-  const retryDetailRoster = (event: ReactMouseEvent) => {
-    const button = event.currentTarget
-    if (button instanceof HTMLElement && document.activeElement === button) {
-      button.closest<HTMLElement>('.kp-stage')?.focus({ preventScroll: true })
+  const retryListing = async () => {
+    const before = resourceCache.peek<KeeperListing>(keeperRosterSources.listing)
+    const outcome = await refreshSource('listing', 'manual')
+    if (currentSessionEpoch() !== epoch) return
+    if (outcome === 'scope_changed') {
+      setGroupsRevision(previous => previous + 1)
+      return
     }
-    void refreshRoster('manual')
+    const after = resourceCache.peek<KeeperListing>(keeperRosterSources.listing)
+    if (after?.kind !== 'value' || after.refreshError) return
+    // A good or pending turn census can outlive a failed listing. It is
+    // hidden until that listing confirms the workspace again.
+    const census = resourceCache.peek(keeperRosterSources.turns)
+    if ((before?.kind !== 'value' && census?.kind === 'failed') || needsTurnRefresh(before, after.data)) {
+      await refreshSource('turns', 'manual')
+    }
   }
 
   const handleSelectKeeper = useCallback(
@@ -621,7 +641,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
               key=${listing.kind === 'value' ? JSON.stringify(listing.data.observerInstance ?? null) : 'pending'}
               roster=${rosterItems} loading=${roster.kind === 'loading'} error=${rosterReadError}
               coverage=${listing.kind === 'value' ? listing.data : undefined}
-              retryRoster=${() => void refreshRoster('manual')}
+              retryRoster=${() => void retryListing()}
               back=${() => props.onNavigate(ROUTE.keepers)}
               onKeeper=${(name: string) => props.onNavigate(keeperPath(name, 'chat'))} />
           <//>
@@ -630,6 +650,15 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     `
   }
 
+  // One announcement and retry action in a pane the operator can reach.
+  const noticeInDetail = mobile ? Boolean(props.entityId) : activeKeeper === null
+  const turnUnavailable = (keeper: KeeperRosterItem) => turnRows !== null
+    && (turnRows.get(keeper.name)?.status === 'unavailable' || missingTurn(keeper, turnRows))
+  const selectedUnavailable = activeKeeper !== null && turnUnavailable(activeKeeper)
+  const visibleUnavailable = (selectedUnavailable && (!mobile || noticeInDetail))
+    || (!noticeInDetail && filteredRoster.kind === 'value' && filteredRoster.data.some(turnUnavailable))
+  const readNotice = html`<${KeeperRosterNotice} roster=${roster} turns=${turns}
+    unavailable=${visibleUnavailable} retryRoster=${retryListing} retryTurns=${() => refreshSource('turns', 'manual')} />`
   return html`
     <div ref=${workspaceRef} className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="operator" data-keeper-pane=${props.entityId ? 'detail' : 'list'}>
       <${KeeperGroupBar}
@@ -657,6 +686,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
       >
         <${ObservedKeeperRoster}
           scopeSlot=${scopeSwitcher}
+          readNotice=${!noticeInDetail && readNotice}
           footerSlot=${canAccessAdmin(session) && html`
             <${KeeperDeletionRecords} key=${`deletions:${epoch}`} revision=${deletionsRevision} />
           `}
@@ -682,25 +712,17 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         />
 
         <section className="kp-stage" aria-label="Keeper 워크스페이스" tabIndex="-1">
+        ${noticeInDetail && readNotice}
         ${!activeKeeper
           ? html`
               <div className="kp-scroll-pane">
-                ${rosterReadError !== undefined
-                  ? html`
-                      <div className="ap-error" role="alert">
-                        ${rosterReadError}
-                      </div>
-                      <button type="button" className="btn-ghost" onClick=${retryDetailRoster}>목록 다시 불러오기</button>
-                    `
-                  : html`
-                      <div className="kp-empty" role="status">
-                        ${roster.kind === 'loading'
-                          ? 'Keeper 목록 불러오는 중…'
-                          : props.entityId
-                            ? `Keeper 목록에서 ${props.entityId}를 찾을 수 없습니다.`
-                            : '표시할 Keeper를 선택하거나 "+ Create Keeper"로 새로 만드세요.'}
-                      </div>
-                    `}
+                ${roster.kind === 'value' && rosterReadError === undefined && html`
+                  <div className="kp-empty" role="status">
+                    ${props.entityId
+                      ? `Keeper 목록에서 ${props.entityId}를 찾을 수 없습니다.`
+                      : '표시할 Keeper를 선택하거나 "+ Create Keeper"로 새로 만드세요.'}
+                  </div>
+                `}
                 ${props.entityId && html`<a className="btn-ghost" href="#/keepers">목록으로 돌아가기</a>`}
               </div>
             `
@@ -709,7 +731,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                 key=${`hdr:${epoch}:${activeKeeper.name}`}
                 turnPreviews=${fleetTurnPreviews}
                 keeper=${activeKeeper}
-                turnStatus=${turns.kind}
+                turnStatus=${selectedUnavailable ? 'unreported' : turns.kind}
                 panelId=${panelId}
                 activeTab=${activeTab}
                 onSelectTab=${handleSelectTab}

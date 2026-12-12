@@ -11,6 +11,7 @@
   execution_tool_schedule
   execution_bus_observation
   agent_bus_observer
+  execution_wire_block
   execution_event
   execution_runtime
   execution_codec_executor

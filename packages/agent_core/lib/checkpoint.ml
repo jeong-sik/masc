@@ -46,14 +46,14 @@ let to_string = Checkpoint_codec.to_string
 
 let wire_content_block_to_json_result ~scope block =
   let open Result.Syntax in
-  let json = Checkpoint_codec.wire_content_block_to_json block in
+  let json = Execution_wire_block.to_json block in
   let+ () = Checkpoint_codec.validate_checkpoint_json ~context:scope json in
   json
 
 let wire_content_block_of_json json =
   let open Result.Syntax in
   let* () = Checkpoint_codec.validate_checkpoint_json ~context:"Wire content block" json in
-  Checkpoint_codec.wire_content_block_of_json_strict json
+  Execution_wire_block.of_json_strict json
 
 let message_to_json = Checkpoint_codec.message_to_json
 

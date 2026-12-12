@@ -1345,7 +1345,9 @@
 /* Keep the platform picker. Only the collapsed control gets an inset
    chevron, drawn in the text colour so it follows every theme. */
 select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
-  min-block-size: var(--btn-h);
+  /* Allow a picker to keep a larger target set by its view. */
+  :where(&) { min-block-size: var(--btn-h); }
+
   text-overflow: ellipsis;
   padding-inline: var(--sp-3);
 

@@ -15,6 +15,7 @@ import { html } from '../../lib/html'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
   Suspense,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -614,6 +615,13 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const oauthFlowRef = useRef<KeeperOAuthFlowHandle | null>(null)
 
   const selectedOAuthTarget = useRef<OAuthTarget | null>(null)
+  const keeperText = useRef<HTMLInputElement>(null)
+  const focusPickerOnMount = useRef(false)
+  const mountKeeperPicker = useCallback((picker: HTMLSelectElement | null) => {
+    if (!picker || !focusPickerOnMount.current) return
+    focusPickerOnMount.current = false
+    if (document.activeElement === document.body) picker.focus()
+  }, [])
   const oauthRead = useRef<AbortController | null>(null)
   const skillReadRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
@@ -884,6 +892,8 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             // A blank initial selection may default to the first Keeper.
             // A form being edited has no selection, even if the name matches.
             if (!selectedOAuthTarget.current) return
+            // A late list must not take focus back from a different control.
+            focusPickerOnMount.current = keeperText.current === document.activeElement
             if (!targetKeeper) {
               targetKeeper = names[0]!
               setOAuthKeeper(targetKeeper)
@@ -1554,6 +1564,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             onSubmit=${(e: SyntheticEvent) => {
               e.preventDefault()
               if (!oauthKeeper || clientBusy) return
+              focusPickerOnMount.current = oauthKeeperInput.editing && keeperOptions.length > 0
               setOAuthKeeper(oauthKeeper)
               setKeeperOptions(names => withSubmittedKeeper(names, oauthKeeper))
               void loadKeeperOAuth(oauthKeeper)
@@ -1567,7 +1578,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                     className="ap-select"
                     aria-label="OAuth 대상 Keeper"
                     disabled=${clientBusy}
-                    autoFocus=${!oauthKeeper}
+                    ref=${mountKeeperPicker}
                     value=${oauthKeeper}
                     onChange=${(e: SyntheticEvent) => {
                       if (clientBusy) return
@@ -1584,6 +1595,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                   <input
                     type="text"
                     aria-label="OAuth 대상 Keeper"
+                    ref=${keeperText}
                     readOnly=${clientBusy}
                     placeholder="Keeper 이름 입력…"
                     value=${oauthKeeperInput.value}
@@ -1595,7 +1607,10 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                 `}
             <button type="submit" className="btn-primary" disabled=${clientBusy || oauthLoading || !oauthKeeper}>조회</button>
             ${oauthKeeperInput.editing && keeperOptions.length > 0 && html`
-              <button type="button" className="btn-ghost" disabled=${clientBusy} onClick=${() => setOAuthKeeper('')}>
+              <button type="button" className="btn-ghost" disabled=${clientBusy} onClick=${() => {
+                focusPickerOnMount.current = true
+                setOAuthKeeper('')
+              }}>
                 목록에서 선택
               </button>
             `}

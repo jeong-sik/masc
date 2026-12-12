@@ -1656,11 +1656,24 @@ candidates = ["safe.model"]
     fireEvent.submit(field.closest('form')!)
     const select = await ui.findByRole('combobox', target) as HTMLSelectElement
     expect(select.value).toBe(keeper)
+    expect(document.activeElement).toBe(select)
     expect(reads).toEqual([keeper])
     fireEvent.change(select, { target: { value: 'alice' } })
     expect(Array.from(select.options).filter(option => option.value === keeper)).toHaveLength(1)
     fireEvent.change(select, { target: { value: keeper } })
     expect(reads).toEqual([keeper, 'alice', keeper])
+  })
+
+  it('leaves focus at the new control when the Keeper list arrives after submit', async () => {
+    const { ui, field, target, reads, deliver } = await startKeeperInputBeforeRoster()
+    fireEvent.input(field, { target: { value: 'sangsu' } })
+    fireEvent.submit(field.closest('form')!)
+    const tab = ui.getByText('Keeper OAuth')
+    tab.focus()
+    await deliver(['alice'])
+    expect((await ui.findByRole('combobox', target) as HTMLSelectElement).value).toBe('sangsu')
+    expect(document.activeElement).toBe(tab)
+    expect(new Set(reads)).toEqual(new Set(['sangsu']))
   })
 
   it('returns from an empty draft to the roster without querying its first name', async () => {

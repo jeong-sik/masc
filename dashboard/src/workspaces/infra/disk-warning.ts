@@ -75,7 +75,10 @@ const PERCENT_MAX = 100
 
 /** The level, the used share as a bar, and why. Nothing while the disk is
  *  fine or unread. */
-export function DiskWarningLine(props: { readonly hostStorage: Record<string, unknown> | null }) {
+export function DiskWarningLine(props: {
+  readonly hostStorage: Record<string, unknown> | null
+  readonly onOpen: () => void
+}) {
   const decoded = useMemo(() => decodeDiskObservation(props.hostStorage), [props.hostStorage])
   if (decoded === null) return null
   const { level } = classifyDiskPressure(decoded)
@@ -106,6 +109,7 @@ export function DiskWarningLine(props: { readonly hostStorage: Record<string, un
         </div>
       `}
       ${words.length > 0 && html`<span className="tnum">${words.join(' · ')}</span>`}
+      <button type="button" className="btn-ghost" onClick=${props.onOpen}>저장 공간 보기</button>
     </div>
   `
 }

@@ -8,6 +8,7 @@
  * tables and the reports follow (RFC runtime-and-infra-screens D5).
  */
 
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -19,6 +20,7 @@ import {
   currentSessionEpoch,
   formatObserved,
   isEpochCurrent,
+  RETAINED_VALUE_NOTE,
   resourceCache,
   sessionEpoch,
 } from '../../core'
@@ -50,7 +52,8 @@ import {
 import { DockerTable, MicroVmTable, SshPoolTable, UnboundTable, WordPill, WordText } from './sandboxes-tables'
 import { formatUnixTs, type WorkspaceInspectPayload, type WorkspaceViewProps } from './types'
 import './sandboxes.css'
-import { ROUTE, keeperPath } from '../../routes/paths'
+import { HOST_STORAGE_PATH, ROUTE, keeperPath } from '../../routes/paths'
+import { currentRoute } from '../../routes/router'
 
 const SANDBOXES_KEY = 'infra:sandboxes'
 const SANDBOXES_TTL_MS = 15_000
@@ -281,9 +284,16 @@ export function SandboxesTab(props: WorkspaceViewProps) {
       SANDBOXES_KEY,
       (signal) => apiGetV2<SandboxFleetRead>('/api/v1/infra/sandboxes', {
         signal,
+        timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+        cache: reason === 'manual' ? 'no-cache' : undefined,
         decode: decodeSandboxFleet,
       }),
-      { ttlMs: SANDBOXES_TTL_MS, topics: ['infra_sandboxes', 'sandboxes', 'host_disk'], reason },
+      {
+        ttlMs: SANDBOXES_TTL_MS,
+        topics: ['infra_sandboxes', 'sandboxes', 'host_disk'],
+        retainOnRetryableError: true,
+        reason,
+      },
     )
   }
 
@@ -322,8 +332,30 @@ export function SandboxesTab(props: WorkspaceViewProps) {
     void loadSandboxes('manual')
   }
 
-  const read = obs.kind === 'value' ? obs.data : null
+  const read = canReadSandboxes && obs.kind === 'value' ? obs.data : null
   const fleet = read !== null && !('observation' in read) ? read : null
+  const route = currentRoute.value
+  const storageFirst = route.query.section === 'storage'
+  const storageHeading = useRef<HTMLHeadingElement>(null)
+  const origin = useRef<Element | null>(null)
+  const ready = fleet !== null
+  useEffect(() => {
+    origin.current = document.activeElement
+  }, [route])
+  useEffect(() => {
+    if (!storageFirst || !ready) return
+    // The shell resets its scroll on workspace changes. Allow that reset
+    // first and leave focus alone if the operator moved on during the read.
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement !== origin.current && document.activeElement !== document.body) return
+      storageHeading.current?.focus({ preventScroll: true })
+      storageHeading.current?.scrollIntoView({ block: 'start' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [route, storageFirst, ready])
+  const storage = ready && html`
+    <${HostStorageCard} key="storage" headingRef=${storageHeading} hostStorage=${fleet.hostStorage} onInspect=${props.onInspect} />
+  `
   const shimFirst = fleet !== null && shimNeedsAction(fleet.shim)
   const shimOpen = shimOpenPref ?? shimFirst
   const shim = fleet !== null && html`
@@ -336,9 +368,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
       <header className="ov-head">
         <div>
           <h1>샌드박스와 스토리지</h1>
-          <p className="ov-sub">
-            ${fleet ? `마지막 측정: ${formatUnixTs(fleet.probe.measuredAt)}` : '샌드박스 관측 대기 중'}
-          </p>
+          ${fleet && html`<p className="ov-sub">마지막 측정 ${formatUnixTs(fleet.probe.measuredAt)}</p>`}
         </div>
         <div className="sbx-head-actions">
           ${fleet && html`<${WordPill} word=${probeWord(fleet.probe)} testId="sandbox-probe-state" />`}
@@ -355,7 +385,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
               ${probing ? '프로브 실행 중…' : '지금 프로브 실행'}
             </button>
           `}
-          <${RefreshButton} onRefresh=${() => loadSandboxes('manual')} />
+          ${canReadSandboxes && html`<${RefreshButton} onRefresh=${() => loadSandboxes('manual')} />`}
         </div>
       </header>
 
@@ -366,24 +396,32 @@ export function SandboxesTab(props: WorkspaceViewProps) {
       `}
 
       ${!canReadSandboxes
-        ? html`<div className="wka-card dtable-absent" data-testid="sandboxes-admin-locked" role="status">관리자(Admin) 권한이 필요한 플리트 샌드박스 뷰입니다.</div>`
+        ? html`<div className="wka-card dtable-absent" data-testid="sandboxes-admin-locked" role="status">관리자만 볼 수 있습니다.</div>`
         : obs.kind === 'loading'
-          ? html`<div className="wka-card dtable-absent">샌드박스 인벤토리 불러오는 중…</div>`
+          ? html`<div className="wka-card dtable-absent" role="status">불러오는 중…</div>`
           : obs.kind === 'failed'
             ? html`
                 <div className="ap-error" role="alert">
                   ${obs.error.kind === 'forbidden'
-                    ? '관리자(Admin) 권한이 필요한 플리트 샌드박스 뷰입니다 (HTTP 403).'
-                    : `샌드박스 조회 실패: ${obs.error.message}`}
+                    ? '관리자만 볼 수 있습니다 (HTTP 403).'
+                    : obs.error.kind === 'timeout'
+                      ? '응답 시간이 초과됐습니다. 새로고침으로 다시 시도하세요.'
+                      : `샌드박스 조회 실패: ${obs.error.message}`}
                 </div>
               `
             : (obs.kind === 'absent' || obs.kind === 'unreported')
               ? html`<div className="wka-card dtable-absent" data-testid="sandboxes-empty-status" role="status">${formatObserved(obs)}</div>`
               : null}
 
+      ${read && 'observation' in read && html`<div className="ov-sub" role="status">샌드박스 관측 대기 중</div>`}
+      ${canReadSandboxes && obs.kind === 'value' && obs.refreshError && html`
+        <div className="ap-error sev-warn" role="status">${RETAINED_VALUE_NOTE}</div>
+      `}
       ${fleet && html`
         <div className="sbx-body">
-          <${DiskWarningLine} hostStorage=${fleet.hostStorage} />
+          ${storageFirst ? storage : html`
+            <${DiskWarningLine} hostStorage=${fleet.hostStorage} onOpen=${() => onNavigate(HOST_STORAGE_PATH)} />
+          `}
           ${probeFailed && fleet.probe.error !== null && html`
             <div className="ap-error" role="alert">프로브 오류: ${fleet.probe.error}</div>
           `}
@@ -398,7 +436,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
           <${SshPoolTable} pools=${fleet.pools} endpointsUnread=${sshEndpointsUnread(fleet)} onOpen=${openKeeperSandboxConfig} />
           <${DockerTable} keepers=${fleet.docker} onOpen=${openKeeperSandboxConfig} />
 
-          <${HostStorageCard} hostStorage=${fleet.hostStorage} onInspect=${props.onInspect} />
+          ${!storageFirst && storage}
           <${VolumeGcSection}
             fleet=${fleet}
             open=${volumeGcOpen}

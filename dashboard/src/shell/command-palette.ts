@@ -6,7 +6,7 @@
  */
 
 import { html } from '../lib/html'
-import { patchbayPath, ROUTE } from '../routes/paths'
+import { HOST_STORAGE_PATH, patchbayPath, ROUTE } from '../routes/paths'
 import { SETTINGS_CATEGORY_COPY, resolveCopy, type SettingsCategoryKey } from '../lib/copy'
 import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/keyboard'
 import {
@@ -108,6 +108,16 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     })
   }
 
+  cmds.push({
+    id: 'route:host-storage',
+    label: '호스트 스토리지',
+    category: WORKSPACE_NAV_BY_ID.observability.label,
+    keywords: ['host storage', 'disk', 'space', '디스크', '용량', '저장소', '여유 공간'],
+    group: 'Route',
+    destination: HOST_STORAGE_PATH,
+    locked: adminLocked,
+    run: () => navigate(HOST_STORAGE_PATH),
+  })
   const rack = patchbayPath()
   cmds.push({
     id: 'route:patchbay',

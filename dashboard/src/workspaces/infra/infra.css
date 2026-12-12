@@ -490,8 +490,9 @@
   min-width: 0;
 }
 
-.hst-head-title h3 {
+.hst-head-title h2 {
   margin: 0;
+  scroll-margin-block-start: var(--sp-6);
   font-size: var(--fs-13);
   font-weight: 600;
   color: var(--fg-1);

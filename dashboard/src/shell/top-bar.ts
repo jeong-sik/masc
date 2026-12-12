@@ -25,6 +25,7 @@ import {
   activeWorkspaceId,
   authSession,
   bootstrapAuthSession,
+  canAccessAdmin,
   canAccessMemberWorkspace,
   selectWorkspace,
   sessionEpoch,
@@ -475,7 +476,30 @@ function ProvenancePill(): ReactElement {
   `
 }
 
-import { ROUTE, entityPath, keeperPath } from '../routes/paths'
+import { HOST_STORAGE_PATH, ROUTE, entityPath, keeperPath } from '../routes/paths'
+
+function DiskPressurePill({ session }: { readonly session: AuthSession }) {
+  const { level, label, detail } = diskPressureSummary.value
+  if (level === 'ok') return null
+  const tone = level === 'critical' || level === 'exhausted' ? 'ap-pill--err' : 'ap-pill--warn'
+  const icon = html`<span aria-hidden="true">⚠</span>`
+  if (!canAccessAdmin(session)) {
+    return html`
+      <span className=${`ap-pill ap-pill--static ${tone}`} role="status" title=${detail}
+        data-testid="topbar-disk-pressure-pill" data-disk-level=${level}>
+        ${icon}<span className="tnum">${label}</span>
+      </span>
+    `
+  }
+  return html`
+    <button type="button" className=${`ap-pill ${tone}`}
+      aria-label=${`${label} · 호스트 스토리지 보기`} title=${detail}
+      data-testid="topbar-disk-pressure-pill" data-disk-level=${level}
+      onClick=${() => navigate(HOST_STORAGE_PATH)}>
+      ${icon}<span className="ap-pill-label tnum">${label}</span>
+    </button>
+  `
+}
 
 export function TopBar(): ReactElement {
   const route = currentRoute.value
@@ -491,7 +515,6 @@ export function TopBar(): ReactElement {
   const unreadNotif = unreadNotificationCount.value
   const overlay = activeOverlay.value
   const win = timeWindow.value
-  const diskPressure = diskPressureSummary.value
 
   // The name alone can also identify an Operator Keeper. Retain the
   // selected scope across tabs, without carrying a tab's filters along.
@@ -647,20 +670,7 @@ export function TopBar(): ReactElement {
           <kbd className="ap-kbd">⌘K</kbd>
         </button>
 
-        ${diskPressure.level !== 'ok' && html`
-          <button
-            type="button"
-            className=${`ap-pill ${diskPressure.level === 'critical' || diskPressure.level === 'exhausted' ? 'ap-pill--err' : 'ap-pill--warn'}`}
-            aria-label=${`${diskPressure.detail} — Infra 샌드박스 스토리지로 이동`}
-            title=${`${diskPressure.detail} — 클릭하여 스토리지 상세 보기`}
-            data-testid="topbar-disk-pressure-pill"
-            data-disk-level=${diskPressure.level}
-            onClick=${() => navigate(ROUTE.infraSandboxes)}
-          >
-            <span aria-hidden="true">⚠</span>
-            <span className="ap-pill-label tnum">${diskPressure.label}</span>
-          </button>
-        `}
+        <${DiskPressurePill} session=${session} />
 
         <${ServerBootPill} />
         <${ProvenancePill} />

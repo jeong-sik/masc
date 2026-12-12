@@ -41,6 +41,7 @@ export const ROUTE = {
   accountChanges: '/account/changes',
 } as const
 
+export const HOST_STORAGE_PATH = `${ROUTE.infraSandboxes}?section=storage`
 export const LANES_VIEW_QUERY = 'view'
 export const LANES_PATCH_QUERY = 'patch'
 

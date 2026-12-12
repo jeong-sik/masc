@@ -2,8 +2,7 @@
  * Host disk capacity and runtime store observations.
  *
  * - Decodes `host_storage` / `disk_observation` (filesystem probe + ENOSPC observations)
- * - Threshold-colored capacity bar: ok (<80%), warn (80-90% or status=warning),
- *   bad (>=90% or status=degraded|error or ENOSPC > 0)
+ * - Capacity and severity come from the host's observation.
  * - Renders runtime store observations via strict Relay 21 Client Hooks
  *   (`loadQuery` + `usePreloadedQuery` + nested `useFragment` data masking +
  *   non-suspending `fetchQuery` refresh) with the Relay Store as SSOT.
@@ -19,6 +18,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type Ref,
   type ReactNode,
 } from 'react'
 import {
@@ -54,6 +54,7 @@ import './infra.css'
 
 export interface HostStorageCardProps {
   readonly hostStorage: Record<string, unknown> | null
+  readonly headingRef?: Ref<HTMLHeadingElement>
   readonly onInspect?: (payload: WorkspaceInspectPayload) => void
   readonly fetchObservables?: boolean
 }
@@ -748,7 +749,7 @@ export function HostStorageCard(props: HostStorageCardProps) {
     <section className="hst-card" data-testid="sandbox-host-storage" aria-label="호스트 스토리지">
       <div className="hst-head">
         <div className="hst-head-title">
-          <h3>호스트 스토리지</h3>
+          <h2 ref=${props.headingRef} tabIndex=${-1}>호스트 스토리지</h2>
           <span className="hst-badge" data-tone=${tone} data-testid="host-storage-status-badge">
             ${pressureBadgeLabel(pressure.level, decoded !== null)}
           </span>

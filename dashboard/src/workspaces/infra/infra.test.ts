@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   activeViewStreamKey,
@@ -8,14 +8,18 @@ import {
   releaseAllViewStreams,
   resetAuthStateForTests,
   resetObserverStateForTests,
+  RETAINED_VALUE_NOTE,
   resourceCache,
   selectWorkspace,
   setObserverSseInstanceId,
 } from '../../core'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { observerConnected, startObserverStream } from '../../core/observer'
 import { OBSERVER_INSTANCE_HEADER, OBSERVER_IDLE_TIMEOUT_HEADER } from '../../lib/observer-protocol'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { navigate, resetRouterForTests } from '../../routes/router'
+import { HOST_STORAGE_PATH } from '../../routes/paths'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { InfraWorkspace, type WorkspaceInspectPayload } from './index'
 
@@ -69,6 +73,7 @@ describe('workspaces/infra', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     resetObserverStateForTests()
     resetShellStateForTests()
+    resetRouterForTests()
     releaseAllViewStreams()
     resourceCache.clearAll()
     container = document.createElement('div')
@@ -459,7 +464,7 @@ describe('workspaces/infra', () => {
       })
     }) as typeof fetch
 
-    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-disk-warning"]')).not.toBeNull())
 
     // The disk warning is the first line of the tab's body, with a bar.
@@ -493,6 +498,68 @@ describe('workspaces/infra', () => {
       expect(line.querySelector('table, th')).toBeNull()
     }
     expect(container.querySelector('[data-testid="sandbox-docker"]')?.textContent).toContain('Docker 샌드박스를 쓰는 Keeper 없음')
+
+    // Moving the single card keeps its disclosure, rows and query alive.
+    const card = container.querySelector('[data-testid="sandbox-host-storage"]')!
+    const heading = card.querySelector('h2')!
+    warning.querySelector('button')!.click()
+    await vi.waitFor(() => expect(document.activeElement).toBe(heading))
+    expect(container.querySelector('.sbx-body')?.firstElementChild).toBe(card)
+    expect(container.querySelector('[data-testid="sandbox-disk-warning"]')).toBeNull()
+    expect(container.querySelectorAll('[data-testid="sandbox-host-storage"]')).toHaveLength(1)
+    const next = card.querySelector('button')!
+    next.focus()
+    navigate(HOST_STORAGE_PATH)
+    await vi.waitFor(() => expect(document.activeElement).toBe(heading))
+  })
+
+  it('ends a stalled body read, retries, and keeps the last reading visibly stale only on transient errors', async () => {
+    const pending = () => new Response(new ReadableStream(), { headers: { 'Content-Type': 'application/json' } })
+    const calls = [
+      pending(),
+      jsonResponse({
+        schema_version: 1, instance_id: 'storage', generated_at_unix: 1_700_000_300,
+        data: {
+          probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_300 },
+          summary: { ssh_keepers: 0 }, shim_parity: { status: 'matched' },
+          microvm_guests: [], ssh_pools: [], ssh_unbound_keepers: [], docker_keepers: [],
+          volume_gc_report: null, unobserved_reasons: [],
+          host_storage: { status: 'ok', filesystem: { capacity_percent: 40 } },
+        },
+      }),
+      pending(),
+      jsonResponse({}, 403),
+    ]
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
+      String(input) === '/api/v1/infra/sandboxes' ? calls.shift()! : jsonResponse({ data: { runtimeObservables: { stores: [] } } }))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      resetRouterForTests(HOST_STORAGE_PATH)
+      render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+      const refresh = container.querySelector<HTMLButtonElement>('.refresh-btn')!
+      const card = () => container.querySelector('[data-testid="sandbox-host-storage"]')
+      const advance = async () => act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS) })
+      await advance()
+      expect(container.querySelector('[role="alert"]')).not.toBeNull()
+      expect(card()).toBeNull()
+      refresh.focus()
+      refresh.click()
+      await advance()
+      const previous = card()
+      expect(previous).not.toBeNull()
+      expect(document.activeElement).toBe(refresh)
+      refresh.click()
+      await advance()
+      expect(card()).toBe(previous)
+      expect(container.textContent).toContain(RETAINED_VALUE_NOTE)
+      refresh.click()
+      await advance()
+      expect(card()).toBeNull()
+      expect(container.textContent).not.toContain(RETAINED_VALUE_NOTE)
+      expect(calls).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('says a value the server does not count yet in a quiet line, not in the warning box', async () => {

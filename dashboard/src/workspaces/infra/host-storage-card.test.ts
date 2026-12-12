@@ -521,6 +521,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
   })
 
   it('keeps TopBar completely silent when healthy and shows clickable warning pill when pressured', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
     updateHostDiskObservation({
       status: 'ok',
       storage_space_exhaustion_observations_total: 0,
@@ -545,6 +546,20 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     fireEvent.click(pill)
     expect(currentRoute.value.workspace).toBe('observability')
     expect(currentRoute.value.subroute).toBe('sandboxes')
+    expect(currentRoute.value.query.section).toBe('storage')
+  })
+
+  it('reports low space to workers without offering a locked admin route', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    updateHostDiskObservation({ status: 'warning', filesystem: { capacity_percent: 91 } })
+    const view = render(html`<${TopBar} />`)
+    const notice = await view.findByTestId('topbar-disk-pressure-pill')
+    expect(notice.getAttribute('role')).toBe('status')
+    expect(notice.textContent).toContain('91%')
+    expect(notice.tabIndex).toBe(-1)
+    const before = currentRoute.value
+    fireEvent.click(notice)
+    expect(currentRoute.value).toBe(before)
   })
 
   it('follows the server when it says the disk is fine, whatever the used share', async () => {

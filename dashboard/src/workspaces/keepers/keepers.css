@@ -2692,7 +2692,7 @@ details[open] > .kp-sub-summary::before {
     align-items: start;
   }
 
-  .kp-personal-fields > :is(.ap-error, .kp-notice) {
+  .kp-personal-fields > .kp-notice {
     grid-column: 1 / -1;
   }
 

@@ -13,6 +13,7 @@
  */
 
 import { KeeperDetailTabs } from './keeper-detail-tabs'
+import { useKeeperCreateFocus } from './use-keeper-create-focus'
 import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
 import {
@@ -925,6 +926,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [nameError, setNameError] = useState<string | null>(null)
+  const focus = useKeeperCreateFocus(error)
   const modalRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const submitAbortRef = useRef<AbortController | null>(null)
@@ -976,6 +978,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
     const ctrl = new AbortController()
     submitAbortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
+    focus.pending()
     setBusy(true)
     setError(null)
 
@@ -1056,13 +1059,9 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
         </div>
 
         <div className="kp-create-fields kp-personal-fields">
-          ${(nameError || error) && html`
-            <div id=${`${id}-error`} className="ap-error" role="alert" data-testid="ma-create-keeper-error">${nameError ?? error}</div>
-          `}
-
           <label className="kp-kv-box">
             <span className="kp-kv-k">개인 Keeper 이름</span>
-            <span id=${`${id}-hint`} className="kp-roster-sub">필수 · 영문 소문자, 숫자, 마침표, _, -</span>
+            <span id=${`${id}-hint`} className="kp-roster-sub">필수 · 영문 소문자, 숫자, 기호 . _ -</span>
             <input
               ref=${inputRef}
               type="text"
@@ -1106,7 +1105,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
               ${menu.placeholder}. 만든 뒤 <strong>Account → 제공자 계정</strong>에서 계정을 연결하고 검증해요.
               <button
                 type="button"
-                className="btn-ghost kp-toggle-btn"
+                className="btn-ghost"
                 onClick=${() => {
                   props.onClose()
                   props.onNavigate(ROUTE.accountProviders)
@@ -1117,7 +1116,10 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
             </div>
           `}
         </div>
-        <div className="kp-lifecycle-bar">
+        ${(nameError || error) && html`
+          <div id=${`${id}-error`} className="ap-error" ...${focus.alert} data-testid="ma-create-keeper-error">${nameError ?? error}</div>
+        `}
+        <div className="kp-lifecycle-bar" ...${focus.actions}>
           <button type="button" className="btn-ghost" disabled=${busy} onClick=${props.onClose}>
             취소
           </button>

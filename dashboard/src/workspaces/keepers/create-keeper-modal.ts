@@ -19,6 +19,7 @@ import {
 } from '../../api/config-schema'
 import { err, ok, type Result } from '../../lib/result'
 import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
+import { useKeeperCreateFocus } from './use-keeper-create-focus'
 
 export interface CreateKeeperModalProps {
   readonly onClose: () => void
@@ -91,7 +92,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
   const mountedRef = useRef(true)
   const modalRef = useRef<HTMLDivElement>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
-  const actionErrorRef = useRef<HTMLDivElement>(null)
+  const focus = useKeeperCreateFocus(schema && !invalidName ? error : null)
   const onCloseRef = useRef(props.onClose)
   onCloseRef.current = props.onClose
 
@@ -142,10 +143,6 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     return () => { active = false }
   }, [])
 
-  useEffect(() => {
-    if (error && !invalidName) actionErrorRef.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [error, invalidName])
-
   const runtimeField = useMemo((): ConfigFieldSpec | null => {
     const found = schema?.categories
       .flatMap((c) => c.fields)
@@ -179,6 +176,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
       return
     }
     busyRef.current = true
+    focus.pending()
     setBusy(true)
     setError(null)
     try {
@@ -270,9 +268,9 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
               `}
         </div>
         ${schema && error && html`
-          <div id=${`${id}-error`} ref=${actionErrorRef} className="ap-error" role="alert">${error}</div>
+          <div id=${`${id}-error`} className="ap-error" ...${focus.alert}>${error}</div>
         `}
-        <div className="kp-lifecycle-bar">
+        <div className="kp-lifecycle-bar" ...${focus.actions}>
           <button type="submit" className="btn-primary" disabled=${busy || !schema}>
             ${busy ? '만드는 중…' : '만들기'}
           </button>

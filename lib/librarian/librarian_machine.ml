@@ -1039,6 +1039,7 @@ let decide place t ~at event =
 
 type unavailable =
   | Store_stopped of Store.stop
+  | Writers_closed
   | Keeper_retired
 
 type write_answer =

@@ -26,6 +26,19 @@ Definition route {Writer} (closed : bool) (live : option Writer)
 Definition start (closed : bool) (registered : unit -> bool) :=
   negb closed && registered tt.
 
+Inductive miss := Table_closed | Not_registered.
+Definition explain (closed : bool) := if closed then Table_closed else Not_registered.
+
+Theorem missing_while_open {W} closed (current : option W) reg :
+  route closed current reg = Unavailable ->
+  explain closed = Not_registered <-> closed = false /\ current = None /\ reg tt = false.
+Proof. destruct closed,current; cbn; try destruct (reg tt); intuition congruence. Qed.
+
+Theorem refused_start closed reg :
+  start closed reg = false ->
+  explain closed = Not_registered <-> closed = false /\ reg tt = false.
+Proof. destruct closed; cbn; destruct (reg tt); intuition congruence. Qed.
+
 Definition detach {Writer} (same : Writer -> Writer -> bool) retiring current :=
   match current with None => false | Some w => same w retiring end.
 
@@ -320,13 +333,15 @@ Definition receipt (s : phase) :=
   | _ => None
   end.
 
+Inductive departure := Retirement | Cancelled | Unstarted.
 Inductive event :=
-| Send | Unregistered | Boot | Handle | Take | Write | Respond
-| Interrupt | Depart | Collect | Other.
+| Send | Unregistered | Shutdown | Boot | Handle | Take | Write | Respond
+| Interrupt | Depart (why : departure) | Collect | Other.
 
 Inductive step (registered : bool) : event -> phase -> phase -> Prop :=
 | Queue m ahead : step registered Send Looking (Waiting m ahead)
 | Missing : registered = false -> step registered Unregistered Looking (Done Refused)
+| Closed : step registered Shutdown Looking (Done Refused)
 | Open ahead m : m <> Booting -> step registered Boot (Waiting Booting ahead) (Waiting m ahead)
 | Earlier m m' ahead :
     m <> Booting -> m' <> Booting ->
@@ -334,9 +349,16 @@ Inductive step (registered : bool) : event -> phase -> phase -> Prop :=
 | Protected m ahead :
     m <> Booting -> registered = true ->
     step registered Handle (Waiting m (Retire :: ahead)) (Waiting m ahead)
+| Lookup_failed m ahead :
+    m <> Booting ->
+    step registered Handle (Waiting m (Retire :: ahead)) (Waiting Stopped ahead)
 | Gone m ahead :
-    first_answer None (fun _ => receipt (Waiting m ahead)) = None ->
-    step registered Depart (Waiting m ahead) Looking
+    m <> Booting -> registered = false ->
+    step registered (Depart Retirement) (Waiting m (Retire :: ahead)) Looking
+| Aborted ahead :
+    step registered (Depart Unstarted) (Waiting Booting ahead) Looking
+| Terminated m ahead :
+    step registered (Depart Cancelled) (Waiting m ahead) Looking
 | Receive m : m <> Booting -> step registered Take (Waiting m []) (Taken m)
 | Append : step registered Write (Taken Running) Changed
 | Refuse m : step registered Respond (Taken m) (Answer Refused)
@@ -383,9 +405,9 @@ Qed.
 
 Theorem no_resend_after_take s n k :
   trace s n k -> 0 < n ->
-  forall b a t, step b a s t -> a <> Depart /\ a <> Send /\ a <> Take.
+  forall b a t why, step b a s t -> a <> Depart why /\ a <> Send /\ a <> Take.
 Proof.
-  intros R N b a t T. apply exact_effect in R.
+  intros R N b a t why T. apply exact_effect in R.
   destruct T; cbn in *; intuition (discriminate || lia).
 Qed.
 
@@ -406,18 +428,39 @@ Qed.
     in the prefix samples membership at service, after boot. *)
 Theorem retire_waits m ahead b a t :
   step b a (Waiting m (Retire :: ahead)) t ->
-  a = Handle \/ a = Other \/ a = Boot \/ a = Depart.
-Proof. inversion 1; auto. Qed.
+  a = Handle \/ a = Other \/ a = Boot \/ exists why, a = Depart why.
+Proof. inversion 1; eauto 7. Qed.
 
 Theorem boot_blocks_service b ahead a t :
   step b a (Waiting Booting ahead) t ->
-  a = Other \/ a = Boot \/ a = Depart.
+  a = Other \/ a = Boot \/ a = Depart Cancelled \/ a = Depart Unstarted.
 Proof. inversion 1; subst; intuition. Qed.
 
 Theorem registered_rejects_retire m ahead t :
   step true Handle (Waiting m (Retire :: ahead)) t ->
-  t = Waiting m ahead.
+  t = Waiting m ahead \/ t = Waiting Stopped ahead.
 Proof. inversion 1; auto. Qed.
+
+Theorem retirement_at_head b m ahead t :
+  step b (Depart Retirement) (Waiting m ahead) t ->
+  m <> Booting /\ b = false /\ t = Looking /\
+  exists rest, ahead = Retire :: rest.
+Proof. inversion 1; subst; eauto 7. Qed.
+
+Theorem retry_never_observes_an_answer b s t why :
+  step b (Depart why) s t ->
+  first_answer None (fun _ => receipt s) = None /\ t = Looking.
+Proof. inversion 1; auto. Qed.
+
+Theorem ended_during_boot :
+  trace (Done Refused) 0 0 /\
+  step true (Depart Unstarted) (Waiting Booting []) Looking /\
+  step true Shutdown Looking (Done Refused).
+Proof.
+  split; [|split; constructor].
+  exact (Later (Later (Later Begin (Queue true Booting [])) (Aborted true []))
+    (Closed true)).
+Qed.
 
 Theorem stable_member s t :
   step true Unregistered s t -> False.
@@ -439,10 +482,10 @@ Definition left s :=
   end.
 
 Lemma decreases s t a b :
-  step b a s t -> a <> Depart -> a <> Other -> s <> Looking ->
+  step b a s t -> (forall why, a <> Depart why) -> a <> Other -> s <> Looking ->
   t <> Looking /\ left t < left s.
 Proof.
-  intros T H D P. destruct T; try congruence;
+  intros T H D P. destruct T; try congruence; try (exfalso; eapply H; reflexivity);
   try destruct m; try destruct m'; cbn in *; intuition (discriminate || lia).
 Qed.
 
@@ -476,7 +519,7 @@ Proof.
 Qed.
 
 Variable stable : nat.
-Hypothesis finite_disruptions : forall i, stable <= i -> action i <> Depart.
+Hypothesis finite_disruptions : forall i, stable <= i -> forall why, action i <> Depart why.
 
 Lemma queue_after_send i : stable <= i -> run i <> Looking ->
   exists j r, i <= j /\ run j = Done r.

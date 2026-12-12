@@ -117,6 +117,7 @@ let stop_text : Store.stop -> string = function
 
 let unavailable_text : Machine.unavailable -> string = function
   | Store_stopped stop -> "the store is stopped: " ^ stop_text stop
+  | Writers_closed -> "writers closed"
   | Keeper_retired -> "the keeper is retired"
 ;;
 
@@ -233,6 +234,73 @@ let test_unregistered_keeper_has_no_writer () =
             ~observed:(Digest.digest_of_bytes "anything")));
     check (list string) "no writer was made" [] (statuses f);
     check int "and no file of its Memory" 0 (Array.length (Sys.readdir f.memory_dir)))
+;;
+
+let test_closed_table_is_not_retirement () =
+  with_switch (fun _ ->
+    let f = Eio.Switch.run (fun sw -> fixture ~sw [ "keeper-a" ]) in
+    check (list string) "registry is still live" [ "keeper-a" ] !(f.registered);
+    check string "the workspace switch ended" "writers closed" (write f "keeper-a" port);
+    check string "same reason on operator actions" "writers closed"
+      (act_text (Writers.resume f.writers "keeper-a"));
+    check (list string) "no spurious replacement" [] (statuses f))
+;;
+
+(* Both calls keep the table reference across workspace shutdown. The
+   first has published its candidate but has not confirmed membership.
+   The other has already sent a request to that pending candidate. *)
+let test_closed_during_reservation () =
+  with_switch (fun outer ->
+    let ready, publish = Eio.Promise.create () in
+    let pending, notify = Eio.Promise.create () in
+    let exited, exit = Eio.Promise.create () in
+    let shutdown, finish = Eio.Promise.create () in
+    let boots = ref 0 in
+    Eio.Fiber.fork ~sw:outer (fun () ->
+      Eio.Switch.run (fun sw ->
+        let reserved = ref (fun () -> false) in
+        let before_lookup () =
+          if !reserved () then (
+            Eio.Promise.resolve notify ();
+            Eio.Promise.await exited)
+        in
+        let store_start _ = incr boots; Ok () in
+        let f = fixture ~sw ~before_lookup ~store_start [ "keeper-a" ] in
+        reserved := (fun () -> statuses f <> []);
+        Eio.Promise.resolve publish f;
+        Eio.Promise.await shutdown);
+      Eio.Promise.resolve exit ());
+    let f = Eio.Promise.await ready in
+    let first = Eio.Fiber.fork_promise ~sw:outer (fun () -> write f "keeper-a" port) in
+    Eio.Promise.await pending;
+    let queued = Eio.Fiber.fork_promise ~sw:outer (fun () -> write f "keeper-a" owner) in
+    Eio.Promise.resolve finish ();
+    check string "owner cannot enqueue after shutdown" "writers closed"
+      (Eio.Promise.await_exn first);
+    check string "untouched retry also sees shutdown" "writers closed"
+      (Eio.Promise.await_exn queued);
+    check int "no boot" 0 !boots;
+    check int "no files touched" 0 (Array.length (Sys.readdir f.memory_dir)))
+;;
+
+let test_retire_lookup_fails () =
+  with_switch (fun sw ->
+    let calls = ref 0 in
+    let before_lookup () =
+      incr calls;
+      if !calls = 2 then failwith "membership lookup"
+    in
+    let f = fixture ~sw ~before_lookup [ "keeper-a" ] in
+    calls := 2;
+    check string "opened" "written as commit 1" (write f "keeper-a" port);
+    f.registered := [];
+    calls := 0;
+    check string "retirement cannot release the files" "still registered"
+      (retirement_text (Writers.retire f.writers "keeper-a"));
+    check string "the writer is stopped after the failed lookup"
+      "the store is stopped: raised: Failure(\"membership lookup\")" (write f "keeper-a" owner);
+    check string "a later retirement releases the files" "retired"
+      (retirement_text (Writers.retire f.writers "keeper-a")))
 ;;
 
 (* A second writer for the same Keeper would not get the lock, and its write
@@ -660,6 +728,12 @@ let () =
       , [ test_case "a Keeper that is not registered has no writer" `Quick
             test_unregistered_keeper_has_no_writer
         ; test_case "off and on again" `Quick test_off_and_on_again
+        ; test_case "a closed workspace does not unregister a Keeper" `Quick
+            test_closed_table_is_not_retirement
+        ; test_case "closure during reservation also releases a queued waiter" `Quick
+            test_closed_during_reservation
+        ; test_case "a failed retirement lookup stops the writer" `Quick
+            test_retire_lookup_fails
         ; test_case "retire before the files go" `Quick test_retire_before_the_files_go
         ; test_case "retirement can finish between lookup and publication" `Quick
             test_retire_before_writer_publication

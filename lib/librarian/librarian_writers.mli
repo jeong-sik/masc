@@ -52,7 +52,7 @@ val set_world_promotions_callback
       is asked about for the first time gets its writer here, so this is the
       first answer.
     - [`Stopped _]: the store is stopped.
-    - [`No_writer]: the Keeper is not registered. *)
+    - [`No_writer]: the Keeper is unregistered or this table has closed. *)
 val view
   :  t
   -> string
@@ -62,7 +62,8 @@ val view
     boot when it is booting, and one commit.
 
     [Unavailable Keeper_retired] is the answer for a Keeper that is not
-    registered, and for no other. A writer that ended before it took the
+    registered. [Unavailable Writers_closed] reports a closed table,
+    including when it closed before a queued write ran. A writer that ended before it took the
     write did nothing with it, so the write goes to the Keeper's next
     writer. *)
 val write

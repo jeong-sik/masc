@@ -351,6 +351,8 @@ val decide : place -> t -> at:float -> event -> t
 (** Why a Keeper's Memory takes neither a write nor an act. *)
 type unavailable =
   | Store_stopped of Librarian_store.stop
+  | Writers_closed
+  (** The workspace's writer switch ended. Keeper registration is unknown. *)
   | Keeper_retired
   (** The Keeper is not registered, so it has no writer. No state here
       answers this: a writer that retires ends, and whoever looks for the

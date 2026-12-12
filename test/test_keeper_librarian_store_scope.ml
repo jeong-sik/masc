@@ -355,6 +355,7 @@ let act_text : Act.answer -> string = function
   | Refused Turn_log_stopped_on_line -> "refused: the turn log is stopped on the line"
   | Refused Content_unread -> "refused: content unread"
   | Refused (Act_unavailable (Store_stopped stop)) -> "refused: stopped: " ^ stop_text stop
+  | Refused (Act_unavailable Writers_closed) -> "refused: no writers"
   | Refused (Act_unavailable Keeper_retired) -> "refused: keeper not registered"
   | No_writers -> "no writers"
 ;;
@@ -580,7 +581,7 @@ let test_operator_resumes_and_adopts () =
    | Unavailable (Store_stopped (Log_diverged _)) -> ()
    | Written _ | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _
    | Unavailable (Store_stopped (Memory_unreadable | Log_unreadable | Store_unwritable | Raised _))
-   | Unavailable Keeper_retired ->
+   | Unavailable (Writers_closed | Keeper_retired) ->
      fail "a write on a snapshot the log does not name did not stop the store");
   let diverged =
     "stopped: "

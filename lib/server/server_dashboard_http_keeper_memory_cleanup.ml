@@ -263,6 +263,8 @@ let retract_through_writer ~base_path ~keeper ~actor (parsed : current_memory_re
            stopped_at retraction (Unwritable.Not_a_snapshot refusal) answered
          | Unavailable (Store_stopped stop) ->
            stopped_at retraction (Unwritable.Store_stopped stop) answered
+         | Unavailable Writers_closed ->
+           stopped_at retraction Unwritable.No_writer_in_process answered
          | Unavailable Keeper_retired ->
            stopped_at retraction Unwritable.Keeper_not_registered answered)
     in

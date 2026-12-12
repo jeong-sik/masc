@@ -1622,6 +1622,7 @@ let keeper_memory_write_with_outcome
              :: named_supersedes)
         | Some (Not_a_snapshot refusal) -> unwritable (Not_a_snapshot refusal)
         | Some (Unavailable (Store_stopped stop)) -> unwritable (Store_stopped stop)
+        | Some (Unavailable Writers_closed) -> unwritable No_writer_in_process
         | Some (Unavailable Keeper_retired) -> unwritable Keeper_not_registered
         | exception (Eio.Cancel.Cancelled _ as e) -> raise e
         | exception exn ->
@@ -1716,6 +1717,7 @@ let keeper_memory_retract_with_outcome
      | Some (Refused refusal) -> unwritable (Refused_past_validation refusal)
      | Some (Not_a_snapshot refusal) -> unwritable (Not_a_snapshot refusal)
      | Some (Unavailable (Store_stopped stop)) -> unwritable (Store_stopped stop)
+     | Some (Unavailable Writers_closed) -> unwritable No_writer_in_process
      | Some (Unavailable Keeper_retired) -> unwritable Keeper_not_registered
      | exception (Eio.Cancel.Cancelled _ as error) -> raise error
      | exception exn ->

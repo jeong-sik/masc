@@ -45,3 +45,8 @@ Print Assumptions late_write_cannot_follow_reset.
 Print Assumptions grounded_step.
 Print Assumptions memory_is_of_this_generation.
 Print Assumptions aside_witness.
+Print Assumptions no_narrow_at_bottom.
+Print Assumptions rejection_cuts.
+Print Assumptions history_counted.
+Print Assumptions generation_refusal_bound.
+Print Assumptions earlier_refusal_not_sendable.

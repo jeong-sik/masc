@@ -337,6 +337,9 @@ Inductive refinement : list (list F) -> list (list F) -> Prop :=
   | Reorder blocks blocks' cuts :
       refinement blocks cuts -> Permutation blocks blocks' ->
       refinement blocks' cuts
+  | Regroup_inside old fresh others cuts :
+      refinement (old :: others) cuts -> Permutation old fresh ->
+      refinement (fresh :: others) cuts
   | Branch parent rest cuts left right :
       refinement (parent :: rest) cuts ->
       Permutation parent (left ++ right) ->
@@ -362,6 +365,8 @@ Proof.
   - destruct IHrefinement as [E L]. split.
     + eapply Permutation_trans; [exact E|]. now apply reorder_concat.
     + rewrite <- (Permutation_length H0). exact L.
+  - destruct IHrefinement as [E L]. split; [|exact L].
+    eapply Permutation_trans; [exact E|]. apply Permutation_app_tail. assumption.
   - destruct IHrefinement as [E L]. cbn in *.
     split; [|lia]. rewrite app_assoc.
     eapply Permutation_trans; [exact E|]. now apply Permutation_app_tail.
@@ -400,9 +405,13 @@ Theorem no_parent_rebuilt blocks cuts :
   refinement blocks cuts ->
   forall prior leaf, In prior cuts -> In leaf blocks -> ~ incl prior leaf.
 Proof.
-  intros H. induction H as [|bs bs' cs H IH P|p rest cs l r H IH P L R].
+  intros H. induction H as [|bs bs' cs H IH P|old fresh rest cs H IH P|p rest cs l r H IH P L R].
   - cbn. tauto.
   - intros a b A B. apply (IH a b A). eapply Permutation_in; [apply Permutation_sym; exact P|exact B].
+  - intros a b A [E|B] S.
+    + subst b. eapply (IH a old A (or_introl eq_refl)).
+      intros x I. eapply Permutation_in; [apply Permutation_sym; exact P|auto].
+    + exact (IH a b A (or_intror B) S).
   - intros a b [E|A] B S.
     + subst a. pose proof (no_duplicate_work H) as D. cbn in D.
       pose proof (NoDup_app_remove_r _ _ D) as N.
@@ -444,6 +453,8 @@ Proof.
   - constructor; auto.
   - rewrite Forall_forall in *. intros b I. eapply IHrefinement.
     eapply Permutation_in; [apply Permutation_sym; exact H0|exact I].
+  - inversion IHrefinement; subst. constructor; [|assumption].
+    intro E. subst. apply Permutation_sym, Permutation_nil in H0. contradiction.
   - inversion IHrefinement; subst. repeat constructor; auto.
 Qed.
 
@@ -620,7 +631,7 @@ Definition rank s :=
   end.
 
 Inductive visit : situation -> situation -> Prop :=
-  | Answer n batch : visit (Asking n batch) Classified
+  | Answer n batch : In focus batch -> visit (Asking n batch) Classified
   | Single n fixed previous words :
       decide_unanswered true fixed previous words = Keep_single ->
       visit (Asking n [focus]) At_bottom
@@ -631,9 +642,9 @@ Inductive visit : situation -> situation -> Prop :=
       visit (Asking n batch) (Asking n child)
   | Frame n batch part : In focus part -> incl part batch -> length part < length batch ->
       visit (Asking n batch) (Asking n part)
-  | QuietWalk n batch words : existsb has_word words = false ->
+  | QuietWalk n batch words : In focus batch -> existsb has_word words = false ->
       visit (Asking (S n) batch) (Asking n batch)
-  | Regroup n before after : In focus after -> length after <= bound ->
+  | Regroup n before after : In focus before -> In focus after -> length after <= bound ->
       visit (Asking (S n) before) (Asking n after).
 
 Theorem visits_descend s t : visit s t -> rank t < rank s.
@@ -717,7 +728,7 @@ Proof.
     + pose proof (proj1 (tick_only_when_fresh _ _ _ _) Q) as [_ [S _]].
       specialize (Silence S). destruct n as [|k]; [lia|].
       exists (Asking k [focus]). split; [unfold failed_target; now rewrite Q|].
-      eapply QuietWalk; exact S.
+      eapply QuietWalk; [now left|exact S].
   - destruct (existsb has_word words) eqn:E.
     + assert (D : decide_unanswered false false previous words =
                   Divide (descend previous words)) by (apply narrow_exact; auto).
@@ -729,7 +740,7 @@ Proof.
       * exists (Asking n (snd (halves (x :: y :: rest)))).
         split; [unfold failed_target; rewrite D; auto|]. eapply Descend; eauto.
     + specialize (Silence eq_refl). destruct n as [|k]; [lia|].
-      exists (Asking k (x :: y :: rest)). split; [|eapply QuietWalk; exact E].
+      exists (Asking k (x :: y :: rest)). split; [|eapply QuietWalk; [exact I|exact E]].
       unfold failed_target, decide_unanswered. rewrite E. now destruct previous.
 Qed.
 End Focus.
@@ -844,3 +855,175 @@ Proof.
   exists o. repeat split; auto. now apply mark_provenance.
 Qed.
 End Evidence.
+
+(** The same failed walk reducer drives both accounting and the pass.
+    An answer has already passed validation and reached the ledger. *)
+Inductive walk :=
+  | Accepted
+  | Unanswered (fixed : bool) (prior : chain) (words : list word).
+Inductive effect := Record_answer | Wait | Stand | Split_children.
+
+Definition single {F} (xs : list F) :=
+  match xs with [_] => true | _ => false end.
+
+Definition resolve {F} (xs : list F) outcome :=
+  match outcome with
+  | Accepted => Record_answer
+  | Unanswered fixed prior words =>
+      match decide_unanswered (single xs) fixed prior words with
+      | Wait_for_tick => Wait
+      | Divide _ => Split_children
+      | Keep_place | Keep_single => Stand
+      end
+  end.
+
+Definition rejected outcome :=
+  match outcome with
+  | Accepted => false
+  | Unanswered _ _ words => existsb refused words
+  end.
+
+Theorem no_narrow_at_bottom F (xs : list F) outcome :
+  xs <> [] -> resolve xs outcome = Split_children -> 2 <= length xs.
+Proof.
+  intros N E. destruct xs as [|x [|y rest]]; [contradiction| |cbn; lia].
+  destruct outcome as [|fixed prior words]; [discriminate|].
+  unfold resolve, single in E. destruct (no_singleton_split fixed prior words) as [H|H];
+    rewrite H in E; discriminate.
+Qed.
+
+Theorem rejection_cuts F (xs : list F) outcome :
+  2 <= length xs -> rejected outcome = true -> resolve xs outcome = Split_children.
+Proof.
+  destruct outcome as [|fixed prior words]; [discriminate|].
+  destruct xs as [|x [|y rest]]; cbn; [lia|lia|].
+  intros _ R. apply existsb_exists in R as [w [I A]].
+  assert (E : existsb has_word words = true).
+  { apply heard_exact. exists w. split; [exact I|]. intro Q. subst. discriminate. }
+  unfold decide_unanswered. now rewrite E.
+Qed.
+
+(** An appearance ending in a confirmed removal and a later new arrival
+    are separate occurrences. A transient read failure ends neither an
+    occurrence nor a generation. At every walk, pending work can be
+    reordered and a frame may send any nonempty part of one block. Fresh
+    quiet work can rejoin all later arrivals. Only permanent separation is
+    charged. We keep even finished leaves for the accounting argument. *)
+Section WalkHistory.
+Context {F : Type}.
+Variable eq_dec : forall x y : F, {x = y} + {x <> y}.
+Variable facts : list F.
+Hypothesis distinct : NoDup facts.
+
+Record history := History
+  { leaves : list (list F)
+  ; multiples : list (list F)
+  ; individuals : list F
+  }.
+
+Definition put_rest (rest : list F) (others : list (list F)) :=
+  match rest with [] => others | _ => rest :: others end.
+
+Definition new_leaves (sent rest : list F) others outcome :=
+  let more := put_rest rest others in
+  match resolve sent outcome with
+  | Wait => (sent ++ rest) :: others
+  | Split_children => fst (halves sent) :: snd (halves sent) :: more
+  | Stand | Record_answer => sent :: more
+  end.
+
+Definition remember h sent rest others outcome :=
+  let ls := new_leaves sent rest others outcome in
+  if rejected outcome then
+    match sent with
+    | [f] => History ls (multiples h)
+                 (if in_dec eq_dec f (individuals h) then individuals h else f :: individuals h)
+    | _ :: _ :: _ => History ls (sent :: multiples h) (individuals h)
+    | [] => h
+    end
+  else History ls (multiples h) (individuals h).
+
+Inductive walks : history -> Prop :=
+  | Starting : walks (History [facts] [] [])
+  | Next_walk h parent others sent rest outcome :
+      walks h -> Permutation (leaves h) (parent :: others) ->
+      Permutation parent (sent ++ rest) -> sent <> [] ->
+      walks (remember h sent rest others outcome).
+
+Definition counted h :=
+  exists cuts, refinement facts (leaves h) cuts /\
+    NoDup (multiples h) /\ incl (multiples h) cuts /\
+    NoDup (individuals h) /\ incl (individuals h) facts.
+
+Lemma isolate_sent sent rest others cuts :
+  refinement facts ((sent ++ rest) :: others) cuts -> sent <> [] ->
+  exists added, refinement facts (sent :: put_rest rest others) added /\ incl cuts added.
+Proof.
+  intros R N. destruct rest as [|x xs].
+  - rewrite app_nil_r in R. exists cuts. split; [assumption|apply incl_refl].
+  - exists ((sent ++ x :: xs) :: cuts). split.
+    + eapply Branch; [exact R|reflexivity|exact N|discriminate].
+    + apply incl_tl. apply incl_refl.
+Qed.
+
+Lemma walk_refines sent rest others cuts outcome :
+  refinement facts ((sent ++ rest) :: others) cuts -> sent <> [] ->
+  exists added, refinement facts (new_leaves sent rest others outcome) added /\
+    incl cuts added /\ (2 <= length sent -> rejected outcome = true -> In sent added).
+Proof.
+  intros R N. destruct (@isolate_sent sent rest others cuts R N) as [more [T I]].
+  unfold new_leaves. destruct (resolve sent outcome) eqn:E.
+  - exists more. repeat split; auto. intros L A. rewrite (rejection_cuts sent outcome L A) in E.
+    discriminate.
+  - exists cuts. split; [exact R|]. split; [apply incl_refl|].
+    intros L A. rewrite (rejection_cuts sent outcome L A) in E. discriminate.
+  - exists more. repeat split; auto. intros L A. rewrite (rejection_cuts sent outcome L A) in E.
+    discriminate.
+  - exists (sent :: more). split.
+    + apply narrowing_refines; [exact T|eapply no_narrow_at_bottom; eauto].
+    + split; [apply incl_tl; exact I|intros; now left].
+Qed.
+
+Theorem history_counted h : walks h -> counted h.
+Proof.
+  intros W. induction W as [|h parent others sent rest outcome W IH B P N].
+  - exists []. split; [constructor|]. cbn. repeat split; try constructor; intros x I; inversion I.
+  - destruct IH as [cuts [R [M [I [U V]]]]].
+    assert (A : refinement facts ((sent ++ rest) :: others) cuts).
+    { eapply Regroup_inside; [eapply Reorder; [exact R|exact B]|exact P]. }
+    destruct (@walk_refines sent rest others cuts outcome A N) as [added [T [J L]]].
+    assert (K : incl (multiples h) added) by (eapply incl_tran; eauto).
+    exists added. unfold remember. destruct (rejected outcome) eqn:E.
+    + destruct sent as [|f [|g more]]; [contradiction| |].
+      * assert (F0 : In f facts).
+        { eapply Permutation_in; [apply Permutation_sym; exact (proj1 (partition_preserved A))|].
+          now left. }
+        destruct (in_dec eq_dec f (individuals h)) as [Y|Y]; cbn [multiples leaves individuals].
+        -- auto 6.
+        -- repeat split; auto; [constructor; assumption|now apply incl_cons].
+      * cbn [multiples leaves individuals].
+        assert (Fresh_cut : ~ In (f :: g :: more) (multiples h)).
+        { intro Z. eapply (no_parent_rebuilt distinct A (I _ Z) (or_introl eq_refl)).
+          apply incl_appl. apply incl_refl. }
+        split; [exact T|]. split; [constructor; auto|].
+        split; [apply incl_cons; [apply L; [cbn; lia|reflexivity]|exact K]|auto].
+    + cbn [multiples leaves individuals]. auto 6.
+Qed.
+
+Theorem generation_refusal_bound h :
+  walks h -> facts <> [] ->
+  length (multiples h) + length (individuals h) <= 2 * length facts - 1.
+Proof.
+  intros H N. destruct (history_counted H) as [cuts [R [M [I [U V]]]]].
+  eapply refused_batch_count; eauto.
+Qed.
+
+Theorem earlier_refusal_not_sendable h parent sent :
+  walks h -> In parent (leaves h) -> incl sent parent ->
+  forall old, In old (multiples h) -> ~ incl old sent.
+Proof.
+  intros W P I old H. destruct (history_counted W) as [cuts [T [_ [J _]]]].
+  intro U. apply (no_parent_rebuilt distinct T (J _ H) P).
+  eapply incl_tran; eauto.
+Qed.
+End WalkHistory.

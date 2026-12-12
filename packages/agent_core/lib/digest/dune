@@ -4,11 +4,10 @@
 ; Digestif's string and bytes updates hash their whole argument in one
 ; [@@noalloc] C call that does not release the runtime, so every other domain
 ; waits at the next stop-the-world barrier until the hash ends. These modules
-; feed bounded slices instead. No other stanza lists digestif, and the project
-; sets (implicit_transitive_deps false), so code outside this library cannot
-; name Digestif.
+; feed bounded slices instead. The one-shot SHA-256 primitive polls the
+; runtime between the same slices.
 ;
-; It depends on digestif alone, below every agent_core and masc library. The
+; On Apple systems CommonCrypto is provided by libSystem. The
 ; modules are (wrapped false) under names no other library uses.
 
 (include_subdirs no)
@@ -19,4 +18,5 @@
  (wrapped false)
  (modules agent_core_digest_slices agent_core_sha256 agent_core_md5 agent_core_sha1)
  (private_modules agent_core_digest_slices)
- (libraries digestif))
+ (libraries digestif)
+ (foreign_stubs (language c) (names sha256_stubs)))

@@ -132,9 +132,10 @@ pages, Jira issues, Atlassian Rovo search results, GitHub issues and pull reques
 and Google Drive files. A linked title opens the item in a new tab. Expand the
 sections below the cards to see more matches or the original result.
 
-Open a tool in chat history to load its recorded result. For paginated results,
-load the final page to see the cards. Failed or unrecognized results keep the
-original viewer. Viewing a result never runs the remote tool again.
+Open a tool in chat history to load its recorded result. When MASC splits a
+long record into parts, service cards appear after the last part loads.
+Failed or unrecognized results keep the original viewer. Viewing a result
+never runs the remote tool again.
 
 ### Exploring returned results
 
@@ -185,6 +186,29 @@ Tokens renew before they expire, by the margin the declaration names.
 A tool the service does not mark read-only lands in the approval queue. A
 service that annotates nothing puts all of its tools there, so decide the
 Keeper's approval posture alongside attaching it.
+
+### Comparing the original result with its view
+
+Check the tool name and **결과 원문** (original result) in the inspector.
+These examples use simplified responses. The same tool can return different
+shapes and produce different views.
+
+| Tool name | Example response | What you see |
+| --- | --- | --- |
+| `atlassian_searchConfluenceUsingCql` | `{"results":[{"content":{"id":"42","title":"Release notes"}}]}` | Document card with its title |
+| `slack_search_messages` | `{"messages":{"matches":[],"pagination":{"page":1,"page_count":2}}}` | Empty page with a notice that another page exists |
+| `datadog_search_logs` | `{"logs":[{"content":{"service":"api","message":"Slow request"}}],"nextLogId":"more"}` | Log message and next page notice |
+| `datadog_search_logs` | `{"data":[{"attributes":{"service":"api","message":"Ready","status":"info"}}]}` | Service name, log message and level |
+| `sentry_search_issues` | `{"issues":[{"shortId":"APP-1","title":"Timeout","count":"8","userCount":0}]}` | Count of 8 and user count of 0 |
+| `googlesheets_get_values` | `{"range":"A1:B3","values":[["Day","Runs"],["Mon",4],["Tue",7]]}` | Use the first row as headers to chart runs by day. |
+| `datadog_get_datadog_metric` | `{"series":[{"metric":"rate","pointlist":[[0,0],[1000,null],[2000,3]]}]}` | A time series with a gap between 0 and 3 |
+| `daw_list_tracks` | `{"tracks":[{"name":"Piano","clips":[{"name":"Intro","start":0,"duration":8}]}]}` | An eight-second clip on the piano track |
+| `hwp_read_document` | `{"title":"Brief.hwp","pages":[{"text":"Intro"},{"text":"Notes"}]}` | Two pages of extracted text |
+
+**다음 페이지가 있습니다** means the external service has another page.
+Ask the Keeper for the next page of that search to see more. Clearing a table
+filter restores the rows already received. Loading more of the stored record
+or changing the filter does not run another search.
 
 ## Detaching a service
 

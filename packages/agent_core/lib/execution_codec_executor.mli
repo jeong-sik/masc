@@ -9,6 +9,7 @@ type t
 type operation =
   | Encode_events
   | Decode_canonical_event
+  | Decode_wal_window
   | Compare_canonical_payload
 [@@deriving show]
 
@@ -43,6 +44,7 @@ type operation_stats =
 type stats =
   { encode_events : operation_stats
   ; decode_canonical_event : operation_stats
+  ; decode_wal_window : operation_stats
   ; compare_canonical_payload : operation_stats
   }
 
@@ -58,6 +60,17 @@ val decode_canonical_event
   :  t
   -> string
   -> ((Execution_event.t, decode_failure) result, failure) result
+
+val decode_failure_to_string : decode_failure -> string
+
+(** One read-only WAL job covering a pending event and the buffered bytes
+    after it. No file descriptor or mutable scan buffer reaches the worker.
+    [decode_wal_window] statistics count jobs, not events. *)
+val decode_window
+  :  t
+  -> Execution_wal_replay.pending_event
+  -> following:string
+  -> ((Execution_wal_replay.t, Execution_wal_replay.failure) result, failure) result
 
 val compare_canonical_payload
   :  t

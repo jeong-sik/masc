@@ -12,6 +12,11 @@ val for_scan : _ Eio.File.ro -> limit:int64 -> t
 
 val limit : t -> int64
 
+(** Copy the unread part of the current scan window from [offset].
+    No file access. Empty if [offset] is outside the buffered bytes.
+    A cancelled caller can release its file while a worker holds this string. *)
+val buffered_suffix : t -> offset:int64 -> string
+
 (** Read exactly the requested bytes. Requests outside the prefix are invalid. *)
 val read : t -> offset:int64 -> int -> string
 

@@ -291,6 +291,10 @@ let test_append_reopen_idempotency_and_paging () =
        | Ok Store.Already_committed -> ()
        | _ -> fail "byte-identical retry was not idempotent");
       let initial = require_store (Store.read_only_snapshot ~codec ~dir ()) in
+      let jobs = (Codec.stats codec).decode_wal_window in
+      check int "one window validates both complete batches" 1 jobs.completed;
+      check bool "read-only decode runs off-domain" true
+        (Option.exists (fun id -> id <> Domain.self ()) jobs.last_worker_domain);
       check int "initial read-only watermark" 2 initial.last_seq;
       check_events "initial read-only event order" [ first; second ] initial.appended_events;
       let unchanged (previous : Store.read_only_snapshot) =
@@ -645,7 +649,7 @@ let test_committed_corruption_is_rejected_without_truncation () =
 
 let reframe_final_footer_identity contents =
   let bytes = Bytes.of_string contents in
-  (* Wire fields written by Execution_event_store.encode_frame_header_with_digest:
+  (* Wire fields written by Execution_wal_frame.encode_header_with_digest:
      magic, uint16 version, uint8 kind, uint8 reserved, int64 payload length,
      then the raw SHA-256 digest. Walk declared frame boundaries, not JSON text. *)
   let magic_bytes = String.length "MACE" in
@@ -739,6 +743,64 @@ let test_semantic_footer_corruption_preserves_authoritative_bytes () =
     Eio.Switch.run (fun sw ->
       require_footer_corruption (Store.open_existing ~codec ~sw ~dir));
     unchanged "reopen")
+;;
+
+let test_window_reports_the_first_bad_event () =
+  Eio_main.run
+  @@ fun env ->
+  with_temp_dir env (fun codec dir ->
+    let initial, second, third =
+      Eio.Switch.run (fun sw ->
+        let store = create_store ~codec ~sw ~dir in
+        let writer = attach_store store in
+        match make_four_events (Store.correlation_id store) with
+        | [ first; second; third; fourth ] ->
+          ignore (require_store (Store.append_batch writer ~expected_next_seq:1 [ first ]));
+          let initial = require_store (Store.read_only_snapshot ~codec ~dir ()) in
+          ignore
+            (require_store
+               (Store.append_batch writer ~expected_next_seq:2 [ second; third; fourth ]));
+          initial, second, third
+        | _ -> fail "fixture did not produce four events")
+    in
+    let wal = Eio.Path.(dir / "events.v1.wal") in
+    let original = Eio.Path.load wal in
+    let payload_start event =
+      Str.search_forward (Str.regexp_string (Event.to_json_string event)) original 0
+    in
+    (* Give the second event a valid frame checksum and a wrong sequence.
+       The third event independently has a bad frame checksum. *)
+    let bytes = Bytes.of_string original in
+    let second_start = payload_start second in
+    let changed = Event.to_json_string (rewrite_event_seq second 3) in
+    check int "same extent" (String.length (Event.to_json_string second)) (String.length changed);
+    Bytes.blit_string changed 0 bytes second_start (String.length changed);
+    let digest = Agent_core_sha256.(to_raw_string (digest_string changed)) in
+    Bytes.blit_string digest 0 bytes (second_start - String.length digest) (String.length digest);
+    Bytes.set bytes (payload_start third) '\000';
+    let damaged = Bytes.to_string bytes in
+    Eio.Path.with_open_out ~create:(`Or_truncate 0o600) wal (fun file ->
+      Eio.Flow.copy_string damaged file;
+      Eio.File.sync file);
+    let expected =
+      let header_bytes = 4 + 2 + 1 + 1 + 8 + Agent_core_sha256.digest_size in
+      Int64.of_int (second_start - header_bytes)
+    in
+    let require_first = function
+      | Error (Store.Corrupt_store { offset; detail }) ->
+        check int64 "bad sequence precedes checksum failure" expected offset;
+        detail
+      | Error error -> fail (Store.error_to_string error)
+      | Ok _ -> fail "damaged journal was accepted"
+    in
+    let full = require_first (Store.read_only_snapshot ~codec ~dir ()) in
+    let suffix = require_first (Store.read_only_snapshot ~codec ~dir ~previous:initial ()) in
+    let recovery =
+      Eio.Switch.run (fun sw -> require_first (Store.open_existing ~codec ~sw ~dir))
+    in
+    check string "same rejection on incremental replay" recovery suffix;
+    check string "same rejection across batch boundaries" recovery full;
+    check string "neither reader repairs a committed frame" damaged (Eio.Path.load wal))
 ;;
 
 let test_authoritative_incomplete_frame_is_not_truncated () =
@@ -2113,6 +2175,10 @@ let () =
             "semantic footer corruption preserves authoritative bytes"
             `Quick
             test_semantic_footer_corruption_preserves_authoritative_bytes
+        ; test_case
+            "initial and incremental replay preserve the first corrupt offset"
+            `Quick
+            test_window_reports_the_first_bad_event
         ; test_case
             "authoritative incomplete frame is not truncated"
             `Quick

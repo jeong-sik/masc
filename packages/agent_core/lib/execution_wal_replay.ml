@@ -177,6 +177,41 @@ let accept { before; frame; progress; digest } event =
   }
 ;;
 
+let decode_window first ~following ~check ~decode =
+  let start = first.frame.next_offset in
+  let length = String.length following in
+  let limit = Int64.add start (Int64.of_int length) in
+  let rec consume pending =
+    check ();
+    match decode (payload pending) with
+    | Error detail -> corrupt ~offset:pending.before.offset detail
+    | Ok event ->
+      check ();
+      let* t = accept pending event in
+      next t
+  and next t =
+    check ();
+    let offset = t.offset in
+    let pos = Int64.to_int (Int64.sub offset start) in
+    if length - pos < Frame.header_size
+    then Ok t
+    else (
+      let bytes = String.sub following pos Frame.header_size in
+      let fail detail = { Batch.offset; detail } in
+      let* header = Frame.decode_header ~offset ~limit bytes |> Result.map_error fail in
+      match header with
+      | None -> Ok t
+      | Some header ->
+        let payload = String.sub following (pos + Frame.header_size) header.payload_length in
+        let* frame = Frame.verify header payload |> Result.map_error fail in
+        let* action = step t frame in
+        (match action with
+         | Advanced t -> next t
+         | Decode pending -> consume pending))
+  in
+  consume first
+;;
+
 type boundary =
   | End_of_store
   | Incomplete_frame

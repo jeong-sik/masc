@@ -3206,10 +3206,105 @@ let test_an_unreadable_memory_log_leaves_all_its_current_facts () =
   | _ -> Alcotest.fail "expected the commit log to be named unavailable"
 ;;
 
-(* A write that cannot reach its store is the same dependency failure. The
-   class tells the model that other arguments will not save the claim. A store
-   error does not say whether the new snapshot was moved into place before it,
-   so the commit is reported as unknown rather than as not saved. *)
+(* A preflight failure cannot append. If the request reached the journal
+   and the result could not be confirmed, the next request is different. *)
+let test_unconfirmed_mutation_receipts () =
+  let module Journal = Masc.Librarian_log_store in
+  let module Validation = Masc.Keeper_tool_memory_validation in
+  let run retract =
+    with_temp_dir @@ fun base_path ->
+    let config = Masc.Workspace.default_config base_path in
+    let meta = make_meta "uncertain-writer" in
+    let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+    let path = Journal.path_for_keepers_dir ~keepers_dir ~keeper_id:meta.name in
+    let args = make_args ~title:"" ~content:"The release branch is current." in
+    let first = write_tool ~config ~meta ~args in
+    let memory_id = string_field "memory_id" (Yojson.Safe.from_string first.raw_output) in
+    let commit =
+      match Journal.confirmed_tail path with
+      | Ok (Written { last = Committed line; _ }) -> line
+      | Ok _ | Error _ -> Alcotest.fail "expected a confirmed direct commit"
+    in
+    let evidence : Masc.Librarian_store.recovery = Snapshot_pending commit in
+    let pending = Validation.Recovery_required evidence in
+    let disposition, _ =
+      if retract
+      then Validation.memory_retract_failure_effect (Retract_unwritable pending)
+      else Validation.memory_write_failure_effect (Memory_unwritable pending)
+    in
+    Alcotest.(check bool) "a durable commit must not be retried" true
+      (disposition = Tool_result.Proven_post_effect);
+    let receipt = `Assoc (Validation.recovery_fields evidence) in
+    Alcotest.(check int) "which commit" commit.seq (int_field "commit_seq" receipt);
+    Alcotest.(check int) "which revision" commit.revision (int_field "revision" receipt);
+    let attempt () =
+      if retract
+      then retract_tool ~config ~meta ~args:(make_retract_args ~memory_id ~reason:"moved")
+      else write_tool ~config ~meta ~args
+    in
+    let check why disposition (answer : Masc.Keeper_tool_execution.t) =
+      check_failure_class "store needs recovery" Tool_result.Dependency_unavailable answer;
+      Alcotest.(check bool) "caller sees the matching disposition" true
+        (answer.failure_effect_disposition = disposition);
+      let json = Yojson.Safe.from_string answer.raw_output in
+      Alcotest.(check string) "reason" why (string_field "unwritable" json);
+      Alcotest.(check string) "effect" (Tool_result.failure_effect_disposition_to_string disposition)
+        (string_field "effect_disposition" json);
+      json
+    in
+    let alias = path ^ ".alias" in
+    Unix.link path alias;
+    let uncertain = Fun.protect ~finally:(fun () -> Sys.remove alias) attempt in
+    let json = check "append_unconfirmed" Tool_result.Effect_outcome_unknown uncertain in
+    Alcotest.(check string) "identity for recovery" memory_id (string_field "memory_id" json);
+    ignore (check "store_stopped_store_unwritable" Tool_result.Proven_pre_effect (attempt ()))
+  in
+  run false;
+  run true
+;;
+
+(* The open journal can still grow while its directory is read-only.
+   Publishing a replacement snapshot requires creating a temporary file. *)
+let test_pending_snapshot () =
+  if Unix.geteuid () = 0 then Alcotest.skip ();
+  with_temp_dir (fun base_path ->
+    let config = Masc.Workspace.default_config base_path in
+    let meta = make_meta "pending-writer" in
+    let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+    let file = Current.path_for_keepers_dir ~keepers_dir ~keeper_id:meta.name in
+    let snapshot () = In_channel.with_open_bin file In_channel.input_all in
+    let remember content = write_tool ~config ~meta ~args:(make_args ~title:"" ~content) in
+    ignore (remember "We run the launch." : Masc.Keeper_tool_execution.t);
+    let previous = snapshot () in
+    let perm = (Unix.stat keepers_dir).st_perm in
+    Unix.chmod keepers_dir 0o500;
+    let execution = Fun.protect ~finally:(fun () -> Unix.chmod keepers_dir perm)
+      (fun () -> remember "It is our release.") in
+    let receipt = Yojson.Safe.from_string execution.raw_output in
+    Alcotest.(check string) "needs publication" "snapshot_pending" (string_field "unwritable" receipt);
+    Alcotest.(check int) "second commit durable" 2 (int_field "commit_seq" receipt);
+    Alcotest.(check bool) "no automatic retry" true
+        (execution.failure_effect_disposition = Tool_result.Proven_post_effect);
+    Alcotest.(check string) "same file" previous (snapshot ());
+    let writers =
+      match Masc.Keeper_memory_writers.find ~base_path with
+      | Some writers -> writers
+      | None -> Alcotest.fail "the writer table ended"
+    in
+    (match Masc.Librarian_writers.resume writers meta.name with
+     | Done -> ()
+     | Not_done _ -> Alcotest.fail "resume failed");
+    Alcotest.(check bool) "replay updated the file" true (snapshot () <> previous);
+    let path = Masc.Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:meta.name in
+    match Masc.Librarian_log_store.confirmed_tail path with
+    | Ok (Written { last = Committed line; _ }) ->
+       Alcotest.(check int) "no duplicate" 2 line.seq;
+       Alcotest.(check string) "digest" (line.after :> string)
+         (Agent_core.Checkpoint_objects.digest_of_bytes (snapshot ()) :> string)
+    | Ok _ | Error _ -> Alcotest.fail "lost the original commit")
+;;
+
+(* The snapshot is unreadable before the writer can attempt this mutation. *)
 let test_unwritable_store_is_a_dependency_failure () =
   with_temp_dir
   @@ fun base_path ->
@@ -3661,7 +3756,7 @@ let test_search_versions_the_ordinary_fact_observed_by_each_call () =
     | Direct.Writes { effects; _ } ->
       (match Store.commit_direct store ~by ~at ~trace write effects with
        | Store.Committed { store; _ } -> store
-       | Store.Committed_without_snapshot _ | Store.Stopped _ | Store.Not_a_snapshot _ ->
+       | Store.Recovery_required _ | Store.Stopped _ | Store.Not_a_snapshot _ ->
          Alcotest.fail "the fixture update did not publish Memory")
     | Direct.Already_held | Direct.Already_done | Direct.Already_absent | Direct.Refused _ ->
       Alcotest.fail "the fixture update was not planned"
@@ -4866,6 +4961,14 @@ let () =
             "an unreadable memory log leaves all its current facts"
             `Quick
             test_an_unreadable_memory_log_leaves_all_its_current_facts
+        ; tool_case
+            "uncertain mutation and durable journal receipts"
+            `Quick
+            test_unconfirmed_mutation_receipts
+        ; tool_case
+            "a durable journal receipt survives snapshot publication failure"
+            `Quick
+            test_pending_snapshot
         ; tool_case
             "unwritable store is a dependency failure"
             `Quick

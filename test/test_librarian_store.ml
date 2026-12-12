@@ -136,7 +136,7 @@ let commit store ~at write effects =
 let committed store ~at write =
   match commit store ~at write (plan store ~at write) with
   | Committed { store; line } -> store, line
-  | Committed_without_snapshot (_ : Log.commit) -> fail "the snapshot was not written"
+  | Recovery_required _ -> fail "the commit needs recovery"
   | Stopped stop -> fail ("commit: " ^ stop_text stop)
   | Not_a_snapshot (_ : Envelope.refusal) -> fail "the effects do not make a snapshot"
 ;;
@@ -466,7 +466,7 @@ let test_snapshot_changed_from_outside () =
   let write = remember owner in
   (match commit store ~at:202.0 write (plan store ~at:202.0 write) with
    | Stopped stop -> check string "a commit stops" diverged (stop_text stop)
-   | Committed _ | Committed_without_snapshot _ | Not_a_snapshot _ ->
+   | Committed _ | Recovery_required _ | Not_a_snapshot _ ->
      fail "a commit went on over a snapshot it did not write");
   check string "and appends nothing" log (file_bytes (log_path place));
   check string "boot stops the same way" diverged (boot_text place);
@@ -524,7 +524,7 @@ let test_files_that_cannot_be_read () =
   match commit store ~at:201.0 write (plan store ~at:201.0 write) with
   | Stopped stop ->
     check string "a commit without the snapshot file" "memory unreadable" (stop_text stop)
-  | Committed _ | Committed_without_snapshot _ | Not_a_snapshot _ ->
+  | Committed _ | Recovery_required _ | Not_a_snapshot _ ->
     fail "a commit went on without the snapshot file"
 ;;
 
@@ -554,11 +554,11 @@ let test_log_moved_under_the_store () =
   let snapshot = file_bytes (snapshot_path place) in
   let write = remember port in
   (match commit store ~at:201.0 write (plan store ~at:201.0 write) with
-   | Stopped stop ->
+   | Recovery_required (Append_unconfirmed stop) ->
      check string "the commit stops"
        (stop_text (Log_diverged { expected = held; observed = held }))
        (stop_text stop)
-   | Committed _ | Committed_without_snapshot _ | Not_a_snapshot _ ->
+   | Committed _ | Recovery_required (Snapshot_pending _) | Stopped _ | Not_a_snapshot _ ->
      fail "a commit went on after a line it did not read");
   check string "and appends nothing" log (file_bytes (log_path place));
   check string "and leaves the snapshot" snapshot (file_bytes (snapshot_path place))
@@ -575,7 +575,7 @@ let test_effects_that_make_no_snapshot () =
   | Not_a_snapshot (Facts_inconsistent (_ : string)) ->
     check string "nothing is appended" log (file_bytes (log_path place))
   | Not_a_snapshot (Revision_exhausted | Revision_not_next _ | Not_encodable _) -> fail "refused for another reason"
-  | Committed _ | Committed_without_snapshot _ | Stopped _ ->
+  | Committed _ | Recovery_required _ | Stopped _ ->
     fail "effects that hold one fact twice were committed"
 ;;
 
@@ -617,7 +617,7 @@ let fast = "claude_code.fast"
 let read_committed store ~at plan =
   match Store.commit_read store ~at ~question ~slot:fast plan with
   | Committed { store; line } -> store, line
-  | Committed_without_snapshot (_ : Log.commit) -> fail "the snapshot was not written"
+  | Recovery_required _ -> fail "the commit needs recovery"
   | Stopped stop -> fail ("commit: " ^ stop_text stop)
   | Not_a_snapshot (_ : Envelope.refusal) -> fail "the effects do not make a snapshot"
 ;;
@@ -883,7 +883,7 @@ let test_a_snapshot_whose_read_fails () =
   let write = remember port in
   (match commit store ~at:201.0 write (plan store ~at:201.0 write) with
    | Stopped stop -> check string "a commit" "store unwritable" (stop_text stop)
-   | Committed _ | Committed_without_snapshot _ | Not_a_snapshot _ ->
+   | Committed _ | Recovery_required _ | Not_a_snapshot _ ->
      fail "a commit went on without reading the snapshot");
   let log = file_bytes (log_path later) in
   check string "an adoption" "not adopted: store unwritable"
@@ -968,7 +968,7 @@ let test_visible_commit_requires_confirmation () =
   Unix.link path alias;
   Fun.protect ~finally:(fun () -> Sys.remove alias) (fun () ->
     (match retry () with
-     | Stopped Store_unwritable -> ()
+     | Recovery_required (Append_unconfirmed Store_unwritable) -> ()
      | _ -> fail "a readable but unconfirmed line was acknowledged");
     check string "boot cannot replay from an unconfirmed journal" "store unwritable" (boot_text place);
     check string "snapshot is untouched" before (file_bytes (snapshot_path place)));

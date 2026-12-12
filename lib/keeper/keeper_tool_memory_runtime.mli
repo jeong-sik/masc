@@ -144,6 +144,8 @@ type derivation_rejection = Keeper_tool_memory_validation.derivation_rejection =
 (** Why Memory could not acknowledge the write. Recovery must
     confirm the journal before a failed append can be retried. *)
 type memory_unwritable = Keeper_tool_memory_validation.memory_unwritable =
+  | Recovery_required of Librarian_store.recovery
+  (** The writer took this call. Check its commit evidence before retrying. *)
   | Store_stopped of Librarian_store.stop
   (** The Keeper's store is stopped. An operator resumes or adopts it. *)
   | Keeper_not_registered

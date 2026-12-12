@@ -62,3 +62,19 @@ let first_answer won peek =
   match won with
   | Some a -> Some a
   | None -> peek ()
+
+type ('stop, 'line) recovery =
+| Append_unconfirmed of 'stop
+| Snapshot_pending of 'line
+
+(** val recovery_stop : 'a1 -> ('a1, 'a2) recovery -> 'a1 **)
+
+let recovery_stop unwritable = function
+| Append_unconfirmed reason -> reason
+| Snapshot_pending _ -> unwritable
+
+(** val recovered_line : ('a1, 'a2) recovery -> 'a2 option **)
+
+let recovered_line = function
+| Append_unconfirmed _ -> None
+| Snapshot_pending line -> Some line

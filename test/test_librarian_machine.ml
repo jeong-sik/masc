@@ -252,6 +252,8 @@ let write_text : Machine.write_answer -> string = function
   | Written line -> Printf.sprintf "written as commit %d" line.seq
   | Already_held -> "already held"
   | Already_done -> "already done"
+  | Recovery_required (Append_unconfirmed stop) -> "unconfirmed: " ^ stop_text stop
+  | Recovery_required (Snapshot_pending _) -> "committed in journal"
   | Already_absent -> "already absent"
   | Refused refusal -> "refused: " ^ Direct.refusal_kind refusal
   | Not_a_snapshot (_ : Envelope.refusal) -> "not a snapshot"
@@ -1294,6 +1296,20 @@ let test_write_while_asking () =
   check (list string) "its ops on that fact are left out"
     [ "op 0: removed by commit 2"; "op 1: removed by commit 2" ]
     (List.map not_applied_text (last_commit value).effects.not_applied)
+;;
+
+let test_append_failure_is_distinct_from_a_stopped_store () =
+  let place, value = holding_port () in
+  let log = log_path place in
+  let alias = log ^ ".alias" in
+  Unix.link log alias;
+  Fun.protect ~finally:(fun () -> Sys.remove alias) (fun () ->
+    let stopped, attempted = write place value ~at:202.0 (remember owner) in
+    check string "the attempted append needs confirmation"
+      "unconfirmed: store unwritable" (write_text attempted);
+    let _, blocked = write place stopped ~at:203.0 (remember owner) in
+    check string "no new append while stopped"
+      "the store is stopped: store unwritable" (write_text blocked))
 ;;
 
 let test_write_when_stopped () =
@@ -2517,6 +2533,8 @@ let () =
       , [ test_case "when idle" `Quick test_write_when_idle
         ; test_case "while asking" `Quick test_write_while_asking
         ; test_case "when stopped" `Quick test_write_when_stopped
+        ; test_case "an attempted append is distinct from a stopped store" `Quick
+            test_append_failure_is_distinct_from_a_stopped_store
         ] )
     ; ( "operator"
       , [ test_case "resume" `Quick test_resume

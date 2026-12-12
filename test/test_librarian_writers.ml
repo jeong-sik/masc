@@ -125,6 +125,8 @@ let write_text : Machine.write_answer -> string = function
   | Written line -> Printf.sprintf "written as commit %d" line.seq
   | Already_held -> "already held"
   | Already_done -> "already done"
+  | Recovery_required (Append_unconfirmed stop) -> "unconfirmed: " ^ stop_text stop
+  | Recovery_required (Snapshot_pending _) -> "committed in journal"
   | Already_absent -> "already absent"
   | Refused refusal -> "refused: " ^ Direct.refusal_kind refusal
   | Not_a_snapshot (_ : Envelope.refusal) -> "not a snapshot"
@@ -565,7 +567,7 @@ let test_an_event_that_raises_answers_its_caller () =
     check string "a write before" "written as commit 1" (write f "keeper-a" port);
     raising := true;
     check string "the write whose event raised"
-      "the store is stopped: raised: Failure(\"the clock raised\")" (write f "keeper-a" owner);
+      "unconfirmed: raised: Failure(\"the clock raised\")" (write f "keeper-a" owner);
     raising := false;
     check string "another Keeper's writer goes on" "written as commit 1" (write f "keeper-b" port);
     check string "a resume" "done" (act_text (Writers.resume f.writers "keeper-a"));

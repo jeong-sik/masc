@@ -91,16 +91,18 @@ val boot
   -> at:float
   -> (t, stop) result
 
+(** Either a journal append is unconfirmed, or the line is durable but
+    snapshot publication failed. Both cases stop the writer. The latter
+    requires replay and must never be submitted as a new write. *)
+type recovery = (stop, Librarian_log.commit) Librarian_registry_laws.recovery
+
 type committed =
   | Committed of
       { store : t
       ; line : Librarian_log.commit
       }
-  | Committed_without_snapshot of Librarian_log.commit
-  (** The line is on disk and the snapshot was not written. The write is
-      answered as usual, the store is [Store_unwritable], and {!boot} writes
-      the snapshot from the line. *)
-  | Stopped of stop (** No acknowledgement. A failed sync may leave a line. *)
+  | Recovery_required of recovery
+  | Stopped of stop (** No append was attempted. *)
   | Not_a_snapshot of Librarian_envelope.refusal
   (** The effects do not make a snapshot from Memory. No line was appended
       and the store is as it was. *)
@@ -119,9 +121,9 @@ type committed =
     + The snapshot is written.
 
     On append failure a confirmed row at the expected offset with the
-    same decoded contents completes the commit. A failed confirmation
-    or the unchanged previous line gives [Stopped Store_unwritable].
-    Another line or no file gives [Stopped (Log_diverged _)]. *)
+    same decoded contents completes the commit. Other observations return
+    [Recovery_required (Append_unconfirmed stop)]. A failed snapshot
+    replacement after sync gives [Recovery_required (Snapshot_pending line)]. *)
 val commit_direct
   :  t
   -> at:float

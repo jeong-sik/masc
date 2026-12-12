@@ -69,7 +69,7 @@ let write place state ~at w =
   match Machine.write place state ~at ~by:Effects.Keeper ~trace:"turn" w with
   | state, Written commit -> state, commit
   | ( (_ : Machine.t)
-    , (Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Unavailable _)
+    , (Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Recovery_required _ | Unavailable _)
     ) -> fail "the write of the fixture was not committed"
 ;;
 

@@ -434,8 +434,8 @@ let late place t (result : ended) =
 let settled t store ~after (committed : Store.committed) =
   match committed with
   | Committed { store; line = (_ : Librarian_log.commit) } -> after store
-  | Committed_without_snapshot (_ : Librarian_log.commit) ->
-    stop_machine t Store_unwritable
+  | Recovery_required evidence ->
+    stop_machine t (Librarian_registry_laws.recovery_stop Store.Store_unwritable evidence)
   | Stopped stop -> stop_machine t stop
   | Not_a_snapshot (_ : Librarian_envelope.refusal) -> { t with state = Resting store }
 ;;
@@ -753,8 +753,9 @@ let ended_room place t ~at store (asking : asking) : Room_result.t -> t = functi
             is on disk. *)
          (match committed with
           | Committed { store = (_ : Store.t); line = (_ : Librarian_log.commit) }
-          | Committed_without_snapshot (_ : Librarian_log.commit) -> count_room place Made
-          | Stopped (_ : Store.stop) -> count_room place Store_stopped
+          | Recovery_required (Snapshot_pending _) -> count_room place Made
+          | Recovery_required (Append_unconfirmed _) | Stopped (_ : Store.stop) ->
+            count_room place Store_stopped
           | Not_a_snapshot refusal ->
             room_not_committed place Snapshot_refused
               (Printf.sprintf "the answer of %s: %s" slot (envelope_refusal_text refusal)));
@@ -844,8 +845,9 @@ let ended_molt place t ~at store (asking : asking) ~trigger : Room_result.t -> t
          let committed = Store.commit_molt store ~at ~question ~slot ~trigger plan in
          (match committed with
           | Committed { store = (_ : Store.t); line = (_ : Librarian_log.commit) }
-          | Committed_without_snapshot (_ : Librarian_log.commit) -> count_room place Made
-          | Stopped (_ : Store.stop) -> count_room place Store_stopped
+          | Recovery_required (Snapshot_pending _) -> count_room place Made
+          | Recovery_required (Append_unconfirmed _) | Stopped (_ : Store.stop) ->
+            count_room place Store_stopped
           | Not_a_snapshot refusal ->
             room_not_committed place Snapshot_refused
               (Printf.sprintf "the molt answer of %s: %s" slot (envelope_refusal_text refusal)));
@@ -1044,6 +1046,7 @@ type unavailable =
 
 type write_answer =
   | Written of Librarian_log.commit
+  | Recovery_required of Store.recovery
   | Already_held
   | Already_done
   | Already_absent
@@ -1077,8 +1080,9 @@ let write place t ~at ~by ~trace write =
              ~after_facts:(Store.memory store).facts
          in
          after store line growth, Written line
-       | Committed_without_snapshot line ->
-         stop_machine t Store_unwritable, Written line
+       | Recovery_required evidence ->
+         let stop = Librarian_registry_laws.recovery_stop Store.Store_unwritable evidence in
+         stop_machine t stop, Recovery_required evidence
        | Stopped stop -> stop_machine t stop, Unavailable (Store_stopped stop)
        | Not_a_snapshot refusal -> t, Not_a_snapshot refusal)
   in

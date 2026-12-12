@@ -229,9 +229,8 @@ type retractions_outcome =
   }
 
 (* Each retraction is one direct write to the Keeper's Memory writer, in the
-   order of the request, on the trace [plan_id]. The first one the writer
-   does not take ends the request: the ones before it are committed, and
-   sending the request again finds them not current. *)
+   order of the request, on the trace [plan_id]. A failure stops the
+   batch. Preserve evidence about the last attempted retraction. *)
 let retract_through_writer ~base_path ~keeper ~actor (parsed : current_memory_request) =
   let stopped_at retraction why answered =
     { answered = List.rev answered; stopped = Some (retraction, why) }
@@ -261,6 +260,8 @@ let retract_through_writer ~base_path ~keeper ~actor (parsed : current_memory_re
            stopped_at retraction (Unwritable.Refused_past_validation refusal) answered
          | Not_a_snapshot refusal ->
            stopped_at retraction (Unwritable.Not_a_snapshot refusal) answered
+         | Recovery_required evidence ->
+           stopped_at retraction (Unwritable.Recovery_required evidence) answered
          | Unavailable (Store_stopped stop) ->
            stopped_at retraction (Unwritable.Store_stopped stop) answered
          | Unavailable Writers_closed ->
@@ -286,11 +287,22 @@ let retraction_json (({ memory_id; reason = (_ : string) } : retraction), result
        @ Keeper_tool_memory_runtime.removal_receipt commit.effects)
 ;;
 
-(* A stopped store, a Keeper out of the registry and a process without
-   writers did not take the write. The rest cannot come from a retraction
-   this route parsed. *)
+(* Keep the same failure evidence for the operator and Keeper tools. *)
+let recovery_fields : Unwritable.memory_unwritable -> (string * Yojson.Safe.t) list = function
+  | Recovery_required evidence as reason ->
+    let disposition, message =
+      Unwritable.memory_retract_failure_effect (Retract_unwritable reason)
+    in
+    [ "effect_disposition", `String (Tool_result.failure_effect_disposition_to_string disposition)
+    ; "what_committed", `String message
+    ] @ Unwritable.recovery_fields evidence
+  | Store_stopped _ | Keeper_not_registered | No_writer_in_process
+  | Refused_past_validation _ | Not_a_snapshot _ | Answer_of_another_write -> []
+;;
+
 let status_of_unwritable : Unwritable.memory_unwritable -> Httpun.Status.t = function
-  | Store_stopped _ | Keeper_not_registered | No_writer_in_process -> `Service_unavailable
+  | Recovery_required _ | Store_stopped _ | Keeper_not_registered | No_writer_in_process ->
+    `Service_unavailable
   | Refused_past_validation _ | Not_a_snapshot _ | Answer_of_another_write ->
     `Internal_server_error
 ;;
@@ -334,14 +346,14 @@ let handle_current_memory state ~actor request reqd keeper_name body =
          reqd
          ~status:(status_of_unwritable why)
          (`Assoc
-            [ "ok", `Bool false
+            ([ "ok", `Bool false
             ; Server_refusal.code_field Server_refusal.Code.(Memory_cleanup Memory_unwritable)
             ; "unwritable", `String (Unwritable.memory_unwritable_to_string why)
             ; "keeper", `String keeper_name
             ; "plan_id", `String parsed.plan_id
             ; "stopped_at_memory_id", `String memory_id
             ; answered
-            ]))
+            ] @ recovery_fields why)))
 ;;
 
 let handle_working_context state ~actor request reqd keeper_name body =

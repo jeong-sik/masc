@@ -89,7 +89,7 @@ let refused_by_a_stopped_store config =
   with
   | Unavailable (Store_stopped (_ : Masc.Librarian_store.stop)) -> ()
   | Unavailable (Writers_closed | Keeper_retired) -> fail "the Keeper has no writer"
-  | Written _ | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ ->
+  | Written _ | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Recovery_required _ ->
     fail "the store opened"
 ;;
 

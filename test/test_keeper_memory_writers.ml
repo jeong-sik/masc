@@ -122,6 +122,7 @@ let answer_text : Machine.write_answer -> string = function
   | Written _ -> "written"
   | Already_held -> "already held"
   | Already_done -> "already done"
+  | Recovery_required _ -> "needs recovery"
   | Already_absent -> "already absent"
   | Refused (_ : Direct.refusal) -> "refused"
   | Not_a_snapshot (_ : Masc.Librarian_envelope.refusal) -> "not a snapshot"

@@ -137,14 +137,14 @@ type 'answer asked =
   | Answered of 'answer
   (** An existing answer takes priority when the writer also ends.
       If an event was taken but interrupted before its answer, the
-      caller receives a stopped-store error. Its effects are uncertain
-      and the registry must not resend it. *)
+      caller receives an error. For a write [Recovery_required] carries
+      its uncertain outcome. The registry must not resend it. *)
   | Ended
   (** The writer ended before it took the request. Nothing was done with
       it. Whether the Keeper has another writer is the registry's to say. *)
 
-(** A direct write. Returns when the writer has answered it: for a write
-    that commits, after the line is synced and the snapshot written. *)
+(** [Written] acknowledges a synced line and its snapshot. A synced line
+    with an unsuccessful snapshot write is [Recovery_required]. *)
 val write
   :  t
   -> by:Librarian_effects.actor

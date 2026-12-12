@@ -747,7 +747,7 @@ let test_concurrent_memory_os_readers_and_writers_2_domains () =
     | Masc.Librarian_direct.Writes { effects; _ } ->
       (match Masc.Librarian_store.commit_direct store ~at ~by:Masc.Librarian_effects.Keeper ~trace write effects with
        | Masc.Librarian_store.Committed { store; _ } -> store
-       | Masc.Librarian_store.Committed_without_snapshot _ ->
+       | Masc.Librarian_store.Recovery_required _ ->
          fail "commit_direct wrote without snapshot"
        | Masc.Librarian_store.Stopped _ -> fail "commit_direct stopped unexpectedly"
        | Masc.Librarian_store.Not_a_snapshot _ -> fail "commit_direct rejected snapshot")

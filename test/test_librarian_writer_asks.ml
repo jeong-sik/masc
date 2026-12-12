@@ -402,6 +402,7 @@ let write writers claim =
   | Written (_ : Log_line.commit) -> ()
   | Already_held | Already_done | Already_absent
   | Refused (_ : Direct.refusal)
+  | Recovery_required _
   | Not_a_snapshot (_ : Librarian_envelope.refusal)
   | Unavailable (_ : Machine.unavailable) -> failf "the write of %S was not committed" claim
 ;;

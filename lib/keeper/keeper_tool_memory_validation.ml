@@ -33,6 +33,8 @@ type derivation_rejection =
     confirmation stops the writer. Recovery determines whether the
     write reached the journal. *)
 type memory_unwritable =
+  | Recovery_required of Librarian_store.recovery
+  (** The writer took this call. Check its commit evidence before retrying. *)
   | Store_stopped of Librarian_store.stop
   (** The Keeper's store is stopped. An operator resumes or adopts it. *)
   | Keeper_not_registered
@@ -105,6 +107,8 @@ let memory_write_error_kind_to_string = function
    the digests of a diverged one are the operator's to read, on the Memory
    screen. *)
 let memory_unwritable_to_string = function
+  | Recovery_required (Append_unconfirmed _) -> "append_unconfirmed"
+  | Recovery_required (Snapshot_pending _) -> "snapshot_pending"
   | Store_stopped (Log_diverged _) -> "store_stopped_log_diverged"
   | Store_stopped Memory_unreadable -> "store_stopped_memory_unreadable"
   | Store_stopped Log_unreadable -> "store_stopped_log_unreadable"
@@ -120,11 +124,28 @@ let memory_unwritable_to_string = function
   | Answer_of_another_write -> "answer_of_another_write"
 ;;
 
-(* A stopped store, a Keeper out of the registry and a process without
-   writers are a dependency that did not take the write. The rest cannot
-   come from a turn's write: reaching one is a producer bug. *)
+let recovery_effect evidence =
+  match Librarian_registry_laws.recovered_line evidence with
+  | None ->
+    ( Tool_result.Effect_outcome_unknown
+    , "The writer could not confirm the commit. Recover the store and check the \
+       journal and current fact before deciding whether to retry." )
+  | Some _ ->
+    ( Tool_result.Proven_post_effect
+    , "The journal committed this change. The current snapshot may be behind. \
+       Recover the store before reading it and do not repeat this change." )
+;;
+
+let recovery_fields (evidence : Librarian_store.recovery) =
+  match Librarian_registry_laws.recovered_line evidence with
+  | None -> []
+  | Some line -> [ "commit_seq", `Int line.seq; "revision", `Int line.revision ]
+;;
+
+(* The dependency class says where a call failed. The separate effect
+   disposition says whether the change was durably committed. *)
 let class_of_memory_unwritable = function
-  | Store_stopped _ | Keeper_not_registered | No_writer_in_process ->
+  | Recovery_required _ | Store_stopped _ | Keeper_not_registered | No_writer_in_process ->
     Tool_result.Dependency_unavailable
   | Refused_past_validation _ | Not_a_snapshot _ | Answer_of_another_write ->
     Tool_result.Runtime_failure
@@ -173,21 +194,19 @@ let class_of_memory_write_error_kind = function
   | Commit_receipt_inconsistent | No_memory_write_error -> Tool_result.Runtime_failure
 ;;
 
-(* What a failed write committed, and the same fact told to the model, both
-   follow from why it failed, so one match on the kind decides them and no
-   failure site states either.
+(* Decide the evidence and the explanation together. A stopped
+   dependency may have taken the call that caused it to stop. *)
+let unwritable_effect before = function
+  | Recovery_required evidence -> recovery_effect evidence
+  | Store_stopped _ | Keeper_not_registered | No_writer_in_process
+  | Refused_past_validation _ | Not_a_snapshot _ -> Tool_result.Proven_pre_effect, before
+  | Answer_of_another_write ->
+    ( Tool_result.Effect_outcome_unknown
+    , "The reply did not match the request. Check the journal before retrying." )
+;;
 
-   A refusal means this claim was not committed. It does not mean the store
-   wrote nothing: the ordinary store moves a snapshot this build cannot decode
-   aside, goes on from empty state, and a derivation can then find its
-   premises gone.
-
-   What a repeat write does depends on the store, so a store failure names
-   it. In the ordinary store the same title and content are the same fact
-   (keyed by their SHA-256). In the source-bound store the path is the key: a
-   write for the same path replaces that path's claim. Either store commits
-   another revision for every write. *)
 let memory_write_failure_effect = function
+  | Memory_unwritable reason -> unwritable_effect "The claim was not committed." reason
   | Content_empty
   | Source_path_invalid
   | Source_sha256_invalid
@@ -204,8 +223,7 @@ let memory_write_failure_effect = function
   | Unsupported_derivation
   | Supersedes_invalid
   | Supersedes_with_source_path_unsupported
-  | Supersedes_self
-  | Memory_unwritable _ ->
+  | Supersedes_self ->
     Tool_result.Proven_pre_effect, "The claim was not committed."
   | Supersedes_not_current | Supersedes_premise_of_successor ->
     ( Tool_result.Proven_pre_effect
@@ -552,18 +570,11 @@ let class_of_memory_retract_error_kind = function
   | No_memory_retract_error -> Tool_result.Runtime_failure
 ;;
 
-(* As for a write, one match on the kind decides what committed and what the
-   model is told. A refusal means the retraction was not committed; the store
-   may still have moved aside a snapshot it could not decode, which also
-   leaves the fact absent.
-
-   A fact the snapshot does not hold is the answer for an id that was never
-   current, for one an earlier retraction already removed (including one whose
-   result said it may or may not have committed), and for one that was in a
-   snapshot the store set aside. The model is told all three, so a retry's
-   refusal is not read as proof that the first attempt did nothing. *)
+(* An absent fact alone does not decide what happened on a previous
+   attempt. The current request's effect follows from its own answer. *)
 let memory_retract_failure_effect = function
-  | Memory_id_invalid | Reason_empty | Retract_unwritable _ ->
+  | Retract_unwritable reason -> unwritable_effect "The retraction was not committed." reason
+  | Memory_id_invalid | Reason_empty ->
     Tool_result.Proven_pre_effect, "The retraction was not committed."
   | Fact_not_found ->
     ( Tool_result.Proven_pre_effect
@@ -573,9 +584,9 @@ let memory_retract_failure_effect = function
        or it may have been in a snapshot the store could not read and set aside." )
   | Retract_persistence_failed | No_memory_retract_error ->
     ( Tool_result.Effect_outcome_unknown
-    , "The retraction may or may not have been committed. Search memory for this \
-       fact before retracting it again: if it is gone, this attempt committed and \
-       a second retraction answers fact_not_found." )
+    , "The retraction may have committed. Check the journal and current fact \
+       before deciding whether to retry. An absent fact alone cannot identify \
+       the request that removed it." )
 ;;
 
 type memory_retract_validation =

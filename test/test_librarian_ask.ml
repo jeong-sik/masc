@@ -484,7 +484,7 @@ let test_question_id_and_snapshot_after_a_write () =
   in
   (match result with
    | Written _ -> state := next
-   | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _
+   | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Recovery_required _
    | Unavailable _ -> fail "the direct write was not committed");
   let after, _ = ask bottom Read_item_alone in
   check bool "the same item alone" true (Librarian_question_id.equal alone.id after.id);
@@ -595,7 +595,7 @@ let test_a_direct_write_during_the_read_is_read_again () =
   (match !written with
    | Some (Written (_ : Librarian_log.commit)) -> ()
    | Some
-       ( Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _
+       ( Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Recovery_required _
        | Unavailable _ )
    | None -> fail "the direct write was not committed");
   check string "the slot answers" answered (result_text result);

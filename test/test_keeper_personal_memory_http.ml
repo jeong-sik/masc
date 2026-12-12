@@ -137,7 +137,7 @@ let write_fixture_memory (config : Workspace.config) ~name write =
   in
   match Librarian_writers.write writers name ~by:Librarian_effects.Keeper ~trace:"turn-1" write with
   | Written (_ : Librarian_log.commit) -> ()
-  | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _
+  | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Recovery_required _
   | Unavailable _ -> fail ("the fixture memory write failed for " ^ name)
 ;;
 

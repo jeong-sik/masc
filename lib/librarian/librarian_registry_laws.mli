@@ -28,3 +28,11 @@ type 'writer retirement =
 val removal : bool -> 'a1 option -> 'a1 retirement
 
 val first_answer : 'a1 option -> (unit -> 'a1 option) -> 'a1 option
+
+type ('stop, 'line) recovery =
+| Append_unconfirmed of 'stop
+| Snapshot_pending of 'line
+
+val recovery_stop : 'a1 -> ('a1, 'a2) recovery -> 'a1
+
+val recovered_line : ('a1, 'a2) recovery -> 'a2 option

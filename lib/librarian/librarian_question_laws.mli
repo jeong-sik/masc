@@ -69,3 +69,37 @@ module Withdrawal :
   val first_conflict :
     ('a1 -> 'a2 -> int option) -> 'a2 -> 'a1 list -> int option
  end
+
+module Personal :
+ sig
+  type 'id key =
+  | Unit of int
+  | Claim of 'id
+
+  type 'id proposal =
+  | Scoped of 'id * int * 'id * 'id
+  | Ordinary of 'id * int list
+  | Confirmation of int list
+  | Unattributed
+
+  type verdict =
+  | Accept
+  | Reserved
+  | Withdrawn of int
+
+  val reserve :
+    'a2 -> ('a1 key -> 'a2 -> 'a2) -> 'a2 option -> 'a1 proposal -> 'a2 option
+
+  val collect :
+    'a2 -> ('a1 key -> 'a2 -> 'a2) -> 'a1 proposal list -> 'a2 option
+
+  val reserved : ('a1 key -> 'a2 -> bool) -> 'a2 option -> 'a1 key -> bool
+
+  val guarded : 'a1 option -> bool
+
+  val judge :
+    ('a1 key -> 'a2 -> bool) -> ('a1 -> int option) -> 'a2 option -> 'a1
+    proposal -> verdict
+
+  val publish : 'a1 option -> 'a2 option -> 'a2 option
+ end

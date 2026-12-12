@@ -42,3 +42,11 @@ Print Assumptions Withdrawal.no_undo_retract.
 Print Assumptions Withdrawal.unrelated_preserved.
 Print Assumptions Withdrawal.delayed_dispatch.
 Print Assumptions Withdrawal.forgotten_retraction.
+Print Assumptions Personal.key_exact.
+Print Assumptions Personal.sources_held.
+Print Assumptions Personal.scoped_exact.
+Print Assumptions Personal.no_ordinary_copy.
+Print Assumptions Personal.no_citation.
+Print Assumptions Personal.independent_claim.
+Print Assumptions Personal.withheld_even_if_removed.
+Print Assumptions Personal.no_attribution.

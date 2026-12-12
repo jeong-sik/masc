@@ -301,6 +301,46 @@ let external_person_observation_keeps_its_scope () =
   check bool "refusal bodies and working state do not copy the personal claim" true
     (plan.working_state = Kept
      && List.for_all (fun (_, _, fact) -> Option.is_none fact) plan.effects.not_applied);
+  let withdrawn =
+    Plan.of_answer ~shown:(Read question.shown) ~personal_sources:question.personal_sources
+      ~facts:[] ~removed_since:(List.map (fun fact -> Types.memory_id fact, 17) plan.facts)
+      ~at:item.received_at ~trace_id:"trace-1" parsed
+  in
+  check int "withdrawn personal claims cannot return as ordinary facts" 0
+    (List.length withdrawn.facts);
+  check bool "the refused personal proposal still reserves its source" true
+    (withdrawn.working_state = Kept
+     && List.for_all (fun (_, _, fact) -> Option.is_none fact) withdrawn.effects.not_applied
+     && List.map (fun (n, why, _) -> n, why) withdrawn.effects.not_applied =
+       [ 0, Masc.Librarian_effects.Source_outside_question
+       ; 1, Removed_during_flight { seq = 17 }
+       ; 2, Removed_during_flight { seq = 17 }
+       ; 3, Source_outside_question
+       ; 4, Source_reserved_for_personal_memory
+       ; 5, Source_reserved_for_personal_memory ]);
+  let first = List.hd plan.facts in
+  let ordinary claim unit_name : Answer.op =
+    Add { claim; category = Preference; basis = Observed Transcript; from_units = [ unit_name ] }
+  in
+  let mixed =
+    { parsed with
+      ops = [ ordinary first.claim "u2"; ordinary "same offset" "u1"
+            ; ordinary "independent" "u2"; select 1; select 2 ] }
+  in
+  let one =
+    Plan.of_answer ~shown:(Read question.shown) ~personal_sources:question.personal_sources
+      ~facts:[] ~removed_since:[ Types.memory_id first, 17 ]
+      ~at:item.received_at ~trace_id:"trace-1" mixed
+  in
+  check bool "offset and redacted alias are held even for earlier ordinary ops" true
+    (List.map (fun (n, why, _) -> n, why) one.effects.not_applied =
+       [ 0, Masc.Librarian_effects.Source_reserved_for_personal_memory
+       ; 1, Source_reserved_for_personal_memory
+       ; 3, Removed_during_flight { seq = 17 } ]);
+  check (list string) "a separate observation and the other account are independent"
+    (List.sort String.compare
+       [ Types.memory_id_of_claim "independent"; Types.memory_id (List.nth plan.facts 1) ])
+    (List.map Types.memory_id one.facts |> List.sort String.compare);
   let evidence_for source =
     let scope = Option.get (Attention.original_message_scope source) in
     match List.filter (Types.in_personal_scope scope) plan.facts with

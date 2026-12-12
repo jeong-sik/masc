@@ -2,6 +2,7 @@ open Keeper_memory_os_types
 module Answer = Librarian_answer
 module Effects = Librarian_effects
 module Withdrawal = Librarian_question_laws.Withdrawal
+module Personal = Librarian_question_laws.Personal
 module Lifecycle = Librarian_lifecycle
 module Ids = Set_util.StringSet
 module By_id = Set_util.StringMap
@@ -333,10 +334,9 @@ let screen
           | Some (Remember { claim; category; basis }) when String.trim claim <> "" ->
             let origin = { kind = Injected; trace_id } in
             let fact = { claim; category; first_seen = at; last_seen = at; origin; basis } in
-            let id = memory_id fact in
-            (match By_id.find_opt id removed_since with
-             | Some seq -> Error (Effects.Removed_during_flight { seq })
-             | None -> Ok (Some (New_personal { fact; offset; unredacted_claim_id }), None))
+            (* Reserve the source even if a withdrawal vetoes this fact.
+               The reservation pass uses the materialized scoped id. *)
+            Ok (Some (New_personal { fact; offset; unredacted_claim_id }), None)
           | Some (Remember _ | Supersede _ | Retract _) | None -> Error Effects.Source_outside_question)
        | [] | _ :: _ :: _ -> Error Effects.Source_outside_question)
     | Merge { into = fact; _ } | Revise { into = fact; _ } ->
@@ -474,34 +474,50 @@ let sources_of stated =
     stated
 ;;
 
-let reserve_personal_sources screened =
-  let offsets, claims =
-    List.fold_left (fun (offsets, claims) op ->
+let reserve_personal_sources ~removed_since screened =
+  let classify op =
+    let use : string Personal.proposal =
       match op.states with
       | Some (New_personal { fact; offset; unredacted_claim_id }) ->
-        ( Offsets.add offset offsets
-        , claims |> Ids.add unredacted_claim_id |> Ids.add (memory_id_of_claim fact.claim) )
-      | Some (New_claim _ | Seen_again _) | None -> offsets, claims)
-      (Offsets.empty, Ids.empty) screened
+        Scoped (memory_id fact, offset, unredacted_claim_id, memory_id_of_claim fact.claim)
+      | Some (New_claim (id, _, cited)) -> Ordinary (id, cited)
+      | Some (Seen_again (_, cited)) -> Confirmation cited
+      | None -> Unattributed (* a removal or promotion *)
+    in
+    op, use
   in
-  if Offsets.is_empty offsets
-  then screened, [], false
-  else
-    let reads_reserved offset = Offsets.mem offset offsets in
-    let ordinary_write_uses_reserved_source op =
-      match op.states with
-      | Some (New_claim (id, _, cited)) ->
-        Ids.mem id claims || List.exists reads_reserved cited
-      | Some (Seen_again (_, cited)) -> List.exists reads_reserved cited
-      | Some (New_personal _) -> false
-      | None -> Option.is_some op.promotion || not (List.is_empty op.removes)
+  let add key (offsets, claims) =
+    match key with
+    | Personal.Unit n -> Offsets.add n offsets, claims
+    | Claim id -> offsets, Ids.add id claims
+  in
+  let mem key (offsets, claims) =
+    match key with
+    | Personal.Unit n -> Offsets.mem n offsets
+    | Claim id -> Ids.mem id claims
+  in
+  let scoped op =
+    match op.states with
+    | Some (New_personal _) -> true
+    | Some (New_claim _ | Seen_again _) | None -> false
+  in
+  if not (List.exists scoped screened)
+  then screened, [], None
+  else (
+    let proposals = List.map classify screened in
+    let reserved =
+      Personal.collect (Offsets.empty, Ids.empty) add (List.map snd proposals)
     in
-    let accepted, refused = List.partition_map (fun op ->
-      if ordinary_write_uses_reserved_source op
-      then Either.Right (op.number, Effects.Source_reserved_for_personal_memory, None)
-      else Either.Left op) screened
+    let removed id = By_id.find_opt id removed_since in
+    let accepted, refused =
+      List.partition_map (fun (op, use) ->
+        match Personal.judge mem removed reserved use with
+        | Accept -> Either.Left op
+        | Reserved -> Either.Right (op.number, Effects.Source_reserved_for_personal_memory, None)
+        | Withdrawn seq -> Either.Right (op.number, Effects.Removed_during_flight { seq }, None))
+        proposals
     in
-    accepted, refused, true
+    accepted, refused, reserved)
 ;;
 
 let of_answer
@@ -554,8 +570,8 @@ let of_answer
       ([], [], Ids.empty, 0)
       (List.mapi (fun number op -> number, op) answer.ops)
   in
-  let screened, reserved_refusals, uses_personal_sources =
-    reserve_personal_sources (List.rev screened)
+  let screened, reserved_refusals, reserved =
+    reserve_personal_sources ~removed_since (List.rev screened)
   in
   let rec settle withdrawn =
     let live = List.filter (fun op -> not (Op_numbers.mem op.number withdrawn)) screened in
@@ -691,8 +707,8 @@ let of_answer
                 (right, (_ : Effects.why_not), (_ : Answer.new_fact option)) ->
                  Int.compare left right)
               (let rejected = refused @ reserved_refusals @ withdrawn_ops in
-               if uses_personal_sources
-               then List.map (fun (number, why, _) -> number, why, None) rejected
+               if Personal.guarded reserved
+               then List.map (fun (n, why, body) -> n, why, Personal.publish reserved body) rejected
                else rejected)
         ; sources =
             sources_of
@@ -714,9 +730,11 @@ let of_answer
   ; effects
   ; working_state =
       (match shown, answer.working_state with
-       | Read (Range _), Set _ when uses_personal_sources -> Kept
        | (Read (Range _) | Room _ | Molt _), Keep -> Kept
-       | (Read (Range _) | Room _ | Molt _), Set text -> Replaced text
+       | (Read (Range _) | Room _ | Molt _), Set text ->
+         (match Personal.publish reserved (Some text) with
+          | None -> Kept
+          | Some value -> Replaced value)
        | Read (Item_alone _), Keep -> Alone Untouched
        | Read (Item_alone _), Set (_ : string) -> Alone Not_valid_alone)
   }

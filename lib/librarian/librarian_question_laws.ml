@@ -152,3 +152,81 @@ module Withdrawal =
        | None -> first_conflict0 m tail)
     in first_conflict0
  end
+
+module Personal =
+ struct
+  type 'id key =
+  | Unit of int
+  | Claim of 'id
+
+  type 'id proposal =
+  | Scoped of 'id * int * 'id * 'id
+  | Ordinary of 'id * int list
+  | Confirmation of int list
+  | Unattributed
+
+  type verdict =
+  | Accept
+  | Reserved
+  | Withdrawn of int
+
+  (** val reserve :
+      'a2 -> ('a1 key -> 'a2 -> 'a2) -> 'a2 option -> 'a1 proposal -> 'a2
+      option **)
+
+  let reserve empty put s = function
+  | Scoped (_, offset, original, stored) ->
+    let b = match s with
+            | Some b -> b
+            | None -> empty in
+    Some (put (Unit offset) (put (Claim original) (put (Claim stored) b)))
+  | Ordinary (_, _) -> s
+  | Confirmation _ -> s
+  | Unattributed -> s
+
+  (** val collect :
+      'a2 -> ('a1 key -> 'a2 -> 'a2) -> 'a1 proposal list -> 'a2 option **)
+
+  let collect empty put ps =
+    (fun f rows init -> Stdlib.List.fold_left f init rows)
+      (reserve empty put) ps None
+
+  (** val reserved :
+      ('a1 key -> 'a2 -> bool) -> 'a2 option -> 'a1 key -> bool **)
+
+  let reserved mem s k =
+    match s with
+    | Some bag -> mem k bag
+    | None -> false
+
+  (** val guarded : 'a1 option -> bool **)
+
+  let guarded = function
+  | Some _ -> true
+  | None -> false
+
+  (** val judge :
+      ('a1 key -> 'a2 -> bool) -> ('a1 -> int option) -> 'a2 option -> 'a1
+      proposal -> verdict **)
+
+  let judge mem removed s p =
+    let reads = fun offsets ->
+      existsb (fun n -> reserved mem s (Unit n)) offsets
+    in
+    (match p with
+     | Scoped (id, _, _, _) ->
+       (match removed id with
+        | Some n -> Withdrawn n
+        | None -> Accept)
+     | Ordinary (id, cited) ->
+       if (||) (reserved mem s (Claim id)) (reads cited)
+       then Reserved
+       else Accept
+     | Confirmation cited -> if reads cited then Reserved else Accept
+     | Unattributed -> if guarded s then Reserved else Accept)
+
+  (** val publish : 'a1 option -> 'a2 option -> 'a2 option **)
+
+  let publish s body =
+    if guarded s then None else body
+ end

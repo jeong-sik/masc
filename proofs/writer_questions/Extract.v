@@ -21,4 +21,5 @@ Extraction "librarian_question_laws.ml"
   Envelope.route Envelope.verified
   Refusal.missing Refusal.room
   Withdrawal.record Withdrawal.chronological Withdrawal.fresh Withdrawal.after_alone
-  Withdrawal.index Withdrawal.first_conflict.
+  Withdrawal.index Withdrawal.first_conflict
+  Personal.collect Personal.judge Personal.publish.

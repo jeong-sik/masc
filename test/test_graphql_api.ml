@@ -70,12 +70,12 @@ let read_schema_file () =
 (* A case that tests who calls names its caller; the rest run as the
    operator. *)
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
-    ?read_cache_stats ?keeper_costs ?runtime_probe ?tool_series
+    ?read_cache_stats ?keeper_costs ?runtime_probe ?tool_series ?models_metrics
     ?allow_mutations ?variables_json ?operation_name query =
   let response =
     Graphql_api.handle_query ~config ~caller ?read_cache_stats ?keeper_costs
-      ?runtime_probe ?tool_series ?allow_mutations ?variables_json
-      ?operation_name ~query ()
+      ?runtime_probe ?tool_series ?models_metrics ?allow_mutations
+      ?variables_json ?operation_name ~query ()
   in
   (match response.status with
    | `OK -> ()
@@ -2819,6 +2819,278 @@ let test_tool_series_query () =
       let denied =
         exec_ok ~config ~caller ~tool_series:reader
           "{ toolSeries(bucket: HOUR) { generatedAt } }"
+      in
+      Alcotest.(check bool) (label ^ " is refused") true
+        (List.length (errors denied) >= 1);
+      Alcotest.check asked_t (label ^ " never reaches the reader") [] !asked)
+    [ ("a player", player); ("a worker narrowed away from CanReadState", narrowed) ]
+
+(* Query.modelsMetrics hands the Models view the aggregate of
+   Model_inference_metrics: the window, the bucket width and the entry totals,
+   and per model the row the view draws with its buckets. A model is named by
+   its public runtime-lane label, never by the model key. [bucketMinutes] left
+   out is 0, and both arguments reach the reader as the caller wrote them
+   (inline or as variables). An entry point that supplied no reader, a reader's
+   refusal, an argument left out, and a caller without CanReadState each end in
+   an error, and the last two never reach the reader. *)
+let test_models_metrics_query () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let module M = Model_inference_metrics in
+  let raw_model = "openrouter:secret-model" in
+  let zero_stats model_id : M.model_stats =
+    { model_id
+    ; entry_count = 0
+    ; avg_tok_per_sec = None
+    ; p50_tok_per_sec = None
+    ; p95_tok_per_sec = None
+    ; prompt_avg_tok_per_sec = None
+    ; prompt_p50_tok_per_sec = None
+    ; prompt_p95_tok_per_sec = None
+    ; hw_decode_avg_tok_per_sec = None
+    ; hw_decode_p50_tok_per_sec = None
+    ; hw_decode_p95_tok_per_sec = None
+    ; max_peak_memory_gb = None
+    ; thinking_fraction = None
+    ; avg_latency_ms = None
+    ; p50_latency_ms = None
+    ; p95_latency_ms = None
+    ; total_input_tokens = None
+    ; total_output_tokens = None
+    ; total_cache_read_tokens = None
+    ; cached_input = None
+    ; total_cache_creation_tokens = None
+    ; total_reasoning_tokens = None
+    ; usage_sample_count = 0
+    ; telemetry_sample_count = 0
+    ; usage_missing_count = 0
+    ; telemetry_missing_count = 0
+    ; coverage_status = M.Coverage_full
+    ; primary_coverage_stage = None
+    ; primary_coverage_reason = None
+    ; coverage_reason_counts = []
+    ; success_count = 0
+    ; error_count = 0
+    ; total_cost_usd = None
+    ; avg_tool_calls_per_turn = 0.0
+    ; total_tool_calls = 0
+    ; top_tools = []
+    ; recent_entries = []
+    ; buckets = []
+    }
+  in
+  (* Every number differs from its neighbours, so a field read from the wrong
+     column shows. *)
+  let busy : M.model_stats =
+    { (zero_stats raw_model) with
+      entry_count = 4
+    ; success_count = 3
+    ; error_count = 1
+    ; avg_tok_per_sec = Some 42.5
+    ; p50_latency_ms = Some 110.0
+    ; p95_latency_ms = Some 330.0
+    ; total_input_tokens = Some 1000
+    ; total_output_tokens = Some 200
+    ; total_cache_read_tokens = Some 500
+    ; total_cache_creation_tokens = Some 50
+    ; cached_input =
+        Some { ci_input_tokens = 800; ci_cache_read_tokens = 500; ci_sample_count = 3 }
+    ; total_cost_usd = Some 1.25
+    ; total_tool_calls = 7
+    ; buckets =
+        [ { b_ts_start = 1_790_000_000.0
+          ; b_entry_count = 4
+          ; b_success_count = 3
+          ; b_error_count = 1
+          ; b_p50_latency_ms = Some 105.0
+          ; b_p95_latency_ms = Some 320.0
+          ; b_error_rate = 0.25
+          ; b_total_cost_usd = Some 1.5
+          ; b_cache_hit_ratio = Some 0.625
+          ; b_cached_input =
+              Some { ci_input_tokens = 400; ci_cache_read_tokens = 250; ci_sample_count = 2 }
+          ; b_input_tokens = Some 900
+          ; b_output_tokens = Some 190
+          ; b_cache_read_tokens = Some 450
+          }
+        ]
+    }
+  in
+  let idle : M.model_stats = zero_stats "local:idle" in
+  let aggregate : M.aggregate =
+    { window_minutes = 60
+    ; bucket_minutes = 30
+    ; models = [ busy; idle ]
+    ; total_entries = 4
+    ; total_error_entries = 1
+    ; latency_buckets = []
+    ; cost_read =
+        Ok { malformed_rows = 0; schema_violation_rows = 0; identity_conflict_rows = 0 }
+    }
+  in
+  let asked = ref [] in
+  let reader ~window_minutes ~bucket_minutes =
+    asked := (window_minutes, bucket_minutes) :: !asked;
+    Ok aggregate
+  in
+  let selection =
+    "windowMinutes bucketMinutes totalEntries totalErrorEntries models { \
+     modelId entryCount successCount errorCount avgTokPerSec p50LatencyMs \
+     p95LatencyMs totalInputTokens totalOutputTokens totalCacheReadTokens \
+     totalCacheCreationTokens cachedInput { inputTokens cacheReadTokens \
+     sampleCount } totalCostUsd totalToolCalls buckets { tsStart entryCount \
+     successCount errorCount p50LatencyMs p95LatencyMs errorRate totalCostUsd \
+     cacheHitRatio cachedInput { inputTokens cacheReadTokens sampleCount } \
+     inputTokens outputTokens cacheReadTokens } }"
+  in
+  let errors json =
+    match json |> member "errors" with `Null -> [] | e -> to_list e
+  in
+  let messages json =
+    List.filter_map (fun e -> to_string_option (member "message" e)) (errors json)
+  in
+  let asked_t = Alcotest.(list (pair int int)) in
+  let answered =
+    exec_ok ~config ~models_metrics:reader
+      (Printf.sprintf
+         "{ modelsMetrics(windowMinutes: 60, bucketMinutes: 30) { %s } }"
+         selection)
+  in
+  Alcotest.(check int) "an answered read has no errors" 0
+    (List.length (errors answered));
+  Alcotest.check asked_t "both arguments reach the reader" [ (60, 30) ] !asked;
+  let read = answered |> member "data" |> member "modelsMetrics" in
+  Alcotest.(check (list int)) "the window, bucket and entry totals"
+    [ 60; 30; 4; 1 ]
+    (List.map
+       (fun k -> read |> member k |> to_int)
+       [ "windowMinutes"; "bucketMinutes"; "totalEntries"; "totalErrorEntries" ]);
+  let models = read |> member "models" |> to_list in
+  Alcotest.(check int) "one row per model" 2 (List.length models);
+  let row = List.hd models and quiet = List.nth models 1 in
+  (* The label is a digest of the key, so the same key keeps its label and the
+     key itself is never emitted. *)
+  let expected_label =
+    "runtime_lane_" ^ String.sub (Digest.to_hex (Digest.string raw_model)) 0 12
+  in
+  Alcotest.(check string) "a model is named by its public lane label"
+    expected_label
+    (row |> member "modelId" |> to_string);
+  let body = Yojson.Safe.to_string answered in
+  let mentions needle =
+    let n = String.length needle and h = String.length body in
+    let rec at i = i + n <= h && (String.sub body i n = needle || at (i + 1)) in
+    at 0
+  in
+  Alcotest.(check bool) "the model key is not in the answer" false
+    (mentions "secret-model" || mentions "openrouter");
+  let ints r keys = List.map (fun k -> r |> member k |> to_int) keys in
+  Alcotest.(check (list int)) "the row's counts"
+    [ 4; 3; 1; 7 ]
+    (ints row [ "entryCount"; "successCount"; "errorCount"; "totalToolCalls" ]);
+  Alcotest.(check (list (option int))) "the row's token totals"
+    [ Some 1000; Some 200; Some 500; Some 50 ]
+    (List.map
+       (fun k -> to_int_option (row |> member k))
+       [ "totalInputTokens"; "totalOutputTokens"; "totalCacheReadTokens"
+       ; "totalCacheCreationTokens" ]);
+  Alcotest.(check (list (option (float 0.0)))) "the row's rates, latencies and cost"
+    [ Some 42.5; Some 110.0; Some 330.0; Some 1.25 ]
+    (List.map
+       (fun k -> to_float_option (row |> member k))
+       [ "avgTokPerSec"; "p50LatencyMs"; "p95LatencyMs"; "totalCostUsd" ]);
+  Alcotest.(check (list int)) "the row's cached-input pair" [ 800; 500; 3 ]
+    (ints (row |> member "cachedInput")
+       [ "inputTokens"; "cacheReadTokens"; "sampleCount" ]);
+  let bucket = row |> member "buckets" |> to_list |> List.hd in
+  Alcotest.(check (float 0.0)) "the bucket's start" 1_790_000_000.0
+    (bucket |> member "tsStart" |> to_float);
+  Alcotest.(check (list int)) "the bucket's counts" [ 4; 3; 1 ]
+    (ints bucket [ "entryCount"; "successCount"; "errorCount" ]);
+  Alcotest.(check (list (option (float 0.0)))) "the bucket's latencies, rate, cost and ratio"
+    [ Some 105.0; Some 320.0; Some 0.25; Some 1.5; Some 0.625 ]
+    (List.map
+       (fun k -> to_float_option (bucket |> member k))
+       [ "p50LatencyMs"; "p95LatencyMs"; "errorRate"; "totalCostUsd"
+       ; "cacheHitRatio" ]);
+  Alcotest.(check (list (option int))) "the bucket's token totals"
+    [ Some 900; Some 190; Some 450 ]
+    (List.map
+       (fun k -> to_int_option (bucket |> member k))
+       [ "inputTokens"; "outputTokens"; "cacheReadTokens" ]);
+  Alcotest.(check (list int)) "the bucket's cached-input pair" [ 400; 250; 2 ]
+    (ints (bucket |> member "cachedInput")
+       [ "inputTokens"; "cacheReadTokens"; "sampleCount" ]);
+  Alcotest.(check bool) "a model with nothing reported has null fields, not zeros"
+    true
+    (List.for_all
+       (fun k -> member k quiet = `Null)
+       [ "avgTokPerSec"; "p50LatencyMs"; "p95LatencyMs"; "totalInputTokens"
+       ; "totalOutputTokens"; "totalCacheReadTokens"
+       ; "totalCacheCreationTokens"; "cachedInput"; "totalCostUsd" ]);
+  Alcotest.(check int) "and no buckets" 0
+    (List.length (quiet |> member "buckets" |> to_list));
+  asked := [];
+  ignore
+    (exec_ok ~config ~models_metrics:reader
+       "{ modelsMetrics(windowMinutes: 1440) { windowMinutes } }");
+  Alcotest.check asked_t "a bucket width left out is 0" [ (1440, 0) ] !asked;
+  asked := [];
+  let by_variable =
+    exec_ok ~config ~models_metrics:reader
+      ~variables_json:(`Assoc [ ("w", `Int 30); ("b", `Int 5) ])
+      "query Q($w: Int!, $b: Int) { modelsMetrics(windowMinutes: $w, \
+       bucketMinutes: $b) { windowMinutes } }"
+  in
+  Alcotest.(check int) "variables answer" 0 (List.length (errors by_variable));
+  Alcotest.check asked_t "variables reach the reader" [ (30, 5) ] !asked;
+  Alcotest.(check (list string))
+    "an entry point that supplied no reader fails closed"
+    [ "Models metrics reader is not configured" ]
+    (messages
+       (exec_ok ~config "{ modelsMetrics(windowMinutes: 60) { windowMinutes } }"));
+  let refusal = "window must be between 1 and 10080 minutes" in
+  Alcotest.(check (list string)) "the reader's refusal is the field's error"
+    [ refusal ]
+    (messages
+       (exec_ok ~config
+          ~models_metrics:(fun ~window_minutes:_ ~bucket_minutes:_ -> Error refusal)
+          "{ modelsMetrics(windowMinutes: 99999) { windowMinutes } }"));
+  asked := [];
+  let no_window =
+    Graphql_api.handle_query ~config
+      ~caller:(Masc_test_deps.operator_caller ()) ~models_metrics:reader
+      ~query:"{ modelsMetrics { windowMinutes } }" ()
+  in
+  Alcotest.(check bool) "a window left out is refused" true
+    (match no_window.status with
+     | `Bad_request -> true
+     | `OK ->
+         List.length (errors (Yojson.Safe.from_string no_window.body)) >= 1);
+  Alcotest.check asked_t "and never reaches the reader" [] !asked;
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let player = { worker with Auth_gate.role = Masc_domain.Player } in
+  let ps_id =
+    id_or_fail "ps_id" (Authz_types.Permission_set_id.of_string "ps-no-read-state")
+  in
+  let narrowed =
+    make_worker_caller
+      ~narrowing:
+        (Auth.Narrowed_by
+           { permission_set_id = ps_id
+           ; name = "tasks-write-only"
+           ; permissions =
+               Authz_permission_set_event.Permissions.of_list
+                 [ Masc_domain.CanAddTask ]
+           })
+      ()
+  in
+  asked := [];
+  List.iter
+    (fun (label, caller) ->
+      let denied =
+        exec_ok ~config ~caller ~models_metrics:reader
+          "{ modelsMetrics(windowMinutes: 60) { windowMinutes } }"
       in
       Alcotest.(check bool) (label ^ " is refused") true
         (List.length (errors denied) >= 1);
@@ -8785,6 +9057,10 @@ let () =
     ; ( "toolSeries"
       , [ test_case "hands the chart's buckets over typed, passes width and span through and fails closed without a reader"
             `Quick test_tool_series_query
+        ] )
+    ; ( "modelsMetrics"
+      , [ test_case "hands the Models view's rows over typed under their lane labels, passes the window and bucket through and fails closed without a reader"
+            `Quick test_models_metrics_query
         ] )
     ; ( "personIntegrations"
       , [ test_case "answers a member and refuses a Player and a service"

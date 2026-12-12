@@ -635,6 +635,13 @@ let read_runtime_probe ~force =
 let read_tool_series ~config ~since_hours ~width =
   Server_dashboard_http_agent_api.tool_series_view ~config ~since_hours ~width
 
+(* The per-model inference metrics [Query.modelsMetrics] reads: the value behind
+   GET /api/v1/models/metrics. *)
+let read_models_metrics ~(config : Workspace.config) ~window_minutes
+    ~bucket_minutes =
+  Server_model_metrics_stream.models_metrics_view
+    ~base_path:config.base_path ~window_minutes ~bucket_minutes
+
 let graphql_content_type ~prefers_graphql_response =
   if prefers_graphql_response then graphql_response_content_type
   else graphql_json_content_type
@@ -803,6 +810,8 @@ let handle_get_graphql state request reqd =
                ~runtime_probe:read_runtime_probe
                ~tool_series:
                  (read_tool_series ~config:(Mcp_server.workspace_config state))
+               ~models_metrics:
+                 (read_models_metrics ~config:(Mcp_server.workspace_config state))
                ~reads_keeper
                ~board_reader
                ~authz_state
@@ -845,7 +854,8 @@ let handle_post_graphql state request reqd =
         ~read_cache_stats:Dashboard_cache.stats_snapshot
         ~keeper_costs:(read_keeper_costs ~config)
         ~runtime_probe:read_runtime_probe
-        ~tool_series:(read_tool_series ~config) ~reads_keeper
+        ~tool_series:(read_tool_series ~config)
+        ~models_metrics:(read_models_metrics ~config) ~reads_keeper
         ~board_reader ~authz_state body_str
     in
     let status =

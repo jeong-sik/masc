@@ -396,11 +396,15 @@ let test_a_value_is_encoded_once () =
   (* Repeated templates whose only distinguishing bytes are between
      stride samples. A collision evicts the previous physical record. *)
   let body = String.make 8192 'x' in
+  let occurrence id : Types.message =
+    { (user body) with metadata = [ "occurrence", `String id ] }
+  in
   let messages =
     turn 1 @ turn 2
     @ [ user ("request-001 " ^ body); user ("request-002 " ^ body)
       ; assistant (body ^ " (step 1)"); assistant (body ^ " (step 2)")
       ; user (body ^ "xxx0xxx0"); user (body ^ "xxxpxxxp")
+      ; occurrence "event-01"; occurrence "event-02"
       ]
   in
   let first = plan_ok (O.create_memo ()) O.Turn_continues (checkpoint messages) in

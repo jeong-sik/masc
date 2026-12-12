@@ -120,6 +120,7 @@ type addon_act_hold =
   | Authority_unavailable
   | Authority_changed
   | Worker_not_ready
+  | Request_target_conflict
 
 type delivery_target =
   | Keeper of {
@@ -935,6 +936,32 @@ let note_schedule_routed st ~schedule_id ~occurrence_id decision =
   { st with last_schedule_occurrences =
       Code_map.add schedule_id (occurrence_id, decision) st.last_schedule_occurrences }
 
+(* An Act ID names the cable's operation on one subject revision. The
+   first plan owns its address and executor. A rewired cable cannot make
+   a later terminal wait for the wrong receiver's acknowledgement. *)
+let existing_act st ~(primary : cable_ref) ~(event : Patchbay_signal.trigger_envelope) target =
+  match target with
+  | Keeper _ | Addon_refresh _ | Addon_observation _ | Fusion _ -> None, Ready
+  | Addon_act current ->
+      Delivery_map.fold (fun _ (item : pending_delivery) ((found, _) as result) ->
+        match item.target with
+        | Addon_act prior when String.equal prior.request_id current.request_id ->
+            if String.equal item.primary.ref_patch_id primary.ref_patch_id
+               && String.equal item.primary.ref_cable_id primary.ref_cable_id
+               && String.equal prior.run_id current.run_id
+               && String.equal prior.installation_id current.installation_id
+               && String.equal prior.action_id current.action_id
+               && String.equal prior.revision_digest current.revision_digest
+               && String.equal item.event.subject_key event.subject_key
+               && Option.equal Patchbay_first_class.equal_payload_ref
+                    (subject_pointer item.event) (subject_pointer event)
+            then Some item, item.status
+            else if Option.is_some found || item.status = Addon_act_held Request_target_conflict
+            then result
+            else None, Addon_act_held Request_target_conflict
+        | Addon_act _ | Keeper _ | Addon_refresh _ | Addon_observation _ | Fusion _ -> result)
+        st.deliveries (None, Ready)
+
 let stage_deliveries ?goal_event ?(recipient_for = fun _ -> Public_input)
     ?(addon_executor_for = fun ~run_id:_ ~installation_id:_ ~action_id:_ -> Unverified_action)
     ~now ~due_for st effects =
@@ -965,20 +992,12 @@ let stage_deliveries ?goal_event ?(recipient_for = fun _ -> Public_input)
     match command action with
     | None -> (state, staged)
     | Some (primary, endpoints, event, target) ->
-        (* If the same Act returns after intervening work, its first plan
-           still owns the ID, source and executor until Lane takes custody. *)
-        let original = match target with
-          | Addon_act current ->
-              Delivery_map.to_seq state.deliveries |> Seq.find_map (fun (_, (item : pending_delivery)) ->
-                match item.target with
-                | Addon_act prior when String.equal prior.request_id current.request_id -> Some item
-                | Addon_act _ | Keeper _ | Addon_refresh _ | Addon_observation _ | Fusion _ -> None)
-          | Keeper _ | Addon_refresh _ | Addon_observation _ | Fusion _ -> None in
+        let original, status = existing_act state ~primary ~event target in
         match original with
         | Some item -> state, item :: staged
         | None ->
             let id, state = alloc_seq state in
-            let item = { id; planned_at = now; endpoints; primary; event; target; status = Ready } in
+            let item = { id; planned_at = now; endpoints; primary; event; target; status } in
             ({ state with deliveries = Delivery_map.add id item state.deliveries }, item :: staged)
   in
   let st = match goal_event with None -> st | Some _ -> { st with last_goal_event = goal_event } in
@@ -3181,6 +3200,7 @@ let status_json = function
         | Authority_unverified -> "authority_unverified"
         | Authority_unavailable -> "authority_unavailable"
         | Authority_changed -> "authority_changed"
+        | Request_target_conflict -> "request_target_conflict"
         | Worker_not_ready -> "worker_not_ready" in
       `Assoc [ "kind", `String "addon_act_held"; "reason", `String reason ]
   | Receiver_refused detail -> `Assoc [ "kind", `String "receiver_refused"; "detail", `String detail ]
@@ -3332,6 +3352,7 @@ let delivery_of_json index json =
          | Addon_act {executor=Unverified_action; _}, "authority_unverified" -> Ok (Addon_act_held Authority_unverified)
          | Addon_act _, "authority_unavailable" -> Ok (Addon_act_held Authority_unavailable)
          | Addon_act _, "authority_changed" -> Ok (Addon_act_held Authority_changed)
+         | Addon_act _, "request_target_conflict" -> Ok (Addon_act_held Request_target_conflict)
          | Addon_act _, "worker_not_ready" -> Ok (Addon_act_held Worker_not_ready)
          | (Addon_act _ | Keeper _ | Addon_refresh _ | Addon_observation _ | Fusion _), _ ->
              Error (ctx ^ ": invalid Act hold"))

@@ -809,15 +809,17 @@ type dispatch_admission =
   | Skip_already_emitted of chain_receipt
 
 (* What one request_id names, apart from the worker it was first sent to. *)
-let same_dispatch (a : chain_receipt) (b : chain_receipt) =
-  String.equal a.patch_id b.patch_id
-  && String.equal a.cable_id b.cable_id
-  && String.equal a.run_id b.run_id
-  && String.equal a.installation_id b.installation_id
-  && String.equal a.action_id b.action_id
-  && String.equal a.subject_key b.subject_key
-  && Option.equal FC.equal_payload_ref a.subject_ref b.subject_ref
-  && String.equal a.input_revision_digest b.input_revision_digest
+let matches_dispatch (r : chain_receipt) ~request_id ~patch_id ~cable_id
+    ~run_id ~installation_id ~action_id ~subject_key ~subject_ref ~input_revision_digest =
+  String.equal r.request_id request_id
+  && String.equal r.patch_id patch_id
+  && String.equal r.cable_id cable_id
+  && String.equal r.run_id run_id
+  && String.equal r.installation_id installation_id
+  && String.equal r.action_id action_id
+  && String.equal r.subject_key subject_key
+  && Option.equal FC.equal_payload_ref r.subject_ref subject_ref
+  && String.equal r.input_revision_digest input_revision_digest
 
 let acquire_dispatch
     ~masc_dir
@@ -855,7 +857,8 @@ let acquire_dispatch
     let* () = write_receipt_atomic ~masc_dir proposed in
     Ok (Admit_prepare proposed)
   | Some (existing : chain_receipt) ->
-    if not (same_dispatch existing proposed)
+    if not (matches_dispatch existing ~request_id ~patch_id ~cable_id
+              ~run_id ~installation_id ~action_id ~subject_key ~subject_ref ~input_revision_digest)
     then
       Error
         (Printf.sprintf

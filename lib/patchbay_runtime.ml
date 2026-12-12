@@ -1466,6 +1466,7 @@ let set_delivery ~changed ~config ~config_root id status =
         | Authority_unverified -> "Act authority was not verified at selection"
         | Authority_unavailable -> "original Act authority cannot be verified now"
         | Authority_changed -> "Act executor or authority changed"
+        | Request_target_conflict -> "this Act request ID already belongs to a different target or input"
         | Worker_not_ready -> "selected Act worker is not ready")
   | Some row, Some (Patchbay_engine.Receiver_refused why) -> warn "refused" row why
   | Some row, Some (Patchbay_engine.Outcome_unknown why) -> warn "outcome unknown" row why
@@ -1509,9 +1510,10 @@ let rec offer_delivery ~changed ~ended ~config ~config_root id =
   let accept = function Ok () -> finish None | Error why -> finish (Some (E.Receiver_refused why)) in
   match selected with
   | None -> Ok ()
-  (* Neither an unknown outcome nor missing proof at initial selection can
-     be repaired by offering a request to the current executor. *)
-  | Some ({ E.status = E.Outcome_unknown _ | E.Addon_act_held Authority_unverified; _ }, _) -> Ok ()
+  (* A new offer cannot repair an unknown outcome, missing proof at
+     selection or a request already bound to another target. *)
+  | Some ({ E.status = E.Outcome_unknown _
+            | E.Addon_act_held (Authority_unverified | Request_target_conflict); _ }, _) -> Ok ()
   | Some (({ E.status = E.Ready | E.Receiver_refused _ | E.Awaiting_receipt _
                          | E.Addon_act_held (Authority_unavailable | Authority_changed | Worker_not_ready); _ } as item), inputs) ->
       let patch_id = item.primary.ref_patch_id and cable_id = item.primary.ref_cable_id in

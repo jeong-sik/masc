@@ -170,6 +170,12 @@ let live_instance config =
     | Runtime.Live, Some owner when String.equal owner.id "composer" -> Some instance.instance_id
     | (Runtime.Live | Runtime.Retained), (Some _ | None) -> None) inventory.instances
 
+let first_observation config instance =
+  let store = Lane_addon_store.of_config config in
+  match (Lane_addon_store.read_binding store ~instance_id:instance |> unwrap).readable with
+  | [json] -> let _, seq, _ = Lane_addon_store.binding_sequence json |> unwrap in seq > 0
+  | [] | _ :: _ :: _ -> false
+
 (* A task submission carrying one revision of the task. *)
 let submitted ~task ~revision : Patchbay_signal.trigger_envelope =
   { causes = []; event_id = "ev-" ^ task ^ "-" ^ revision
@@ -281,6 +287,11 @@ let with_chain_env ?(manifest = manifest) ?(declaration = declaration) ?(initial
                 ignore (Runtime.installation_keeper_owner_at_revision ~config
                   ~installation_id:applied.id ~run_id:instance.run_id
                   ~configuration_revision:applied.revision |> unwrap);
+                (* The live entry exists before the backend starts. Its
+                   first committed observation follows actual startup.
+                   Only the explicit startup test owns those barriers. *)
+                if Option.is_none before_creation && Option.is_none before_start then
+                  await clock (fun () -> first_observation config instance.instance_id);
                 f ~env ~sw ~clock ~config ~config_root ~worker ~declare;
                 Sys.remove (Filename.concat directory "composer.toml");
                 reconcile ())))))))))
@@ -662,12 +673,6 @@ let named_receipts store =
       if Filename.check_suffix file ".json" then
         Some (Fs_compat.load_file (Filename.concat dir file) |> Yojson.Safe.from_string)
       else None))
-
-let first_observation config instance =
-  let store = Lane_addon_store.of_config config in
-  match (Lane_addon_store.read_binding store ~instance_id:instance |> unwrap).readable with
-  | [json] -> let _, seq, _ = Lane_addon_store.binding_sequence json |> unwrap in seq > 0
-  | [] | _ :: _ :: _ -> false
 
 let test_goal_refresh_survives_both_handoffs () =
   with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
@@ -2408,6 +2413,64 @@ let test_act_executor_cannot_switch_to_or_from_a_webhook () =
   run ordinary webhook;
   run webhook ordinary
 
+let test_rewired_cable_cannot_reuse_an_act () =
+  let module E = Patchbay_engine in
+  let patch_for action = Printf.sprintf {|[patch]
+name = "Rewired cable"
+enabled = true
+operator_authority = true
+
+[[cables]]
+id = "submitted-acts"
+from = "domain:tasks.out.task_submitted"
+to = "addon:desk/composer.in.act:%s"
+wake = "now"
+exclude_actor = false
+|} action in
+  let rewire config_root action =
+    write (Filename.concat config_root "patches/act-chain.toml") (patch_for action) in
+  let route config revision event_id =
+    let event = submitted ~task:"rewired" ~revision in
+    fire config {event with event_id} in
+  let conflicts config_root =
+    pending config_root |> List.filter_map (fun (item : E.pending_delivery) ->
+      match item.target, item.status with
+      | E.Addon_act act, E.Addon_act_held E.Request_target_conflict ->
+          Some (act.action_id, act.request_id, item.event.event_id)
+      | _ -> None) in
+  let planned = ref None in
+  let with_workspace root f =
+    let config = Workspace.default_config root and config_root = Filename.concat root ".masc/config" in
+    let original = route config "one" "first" in
+    rewire config_root "publish";
+    let fresh = route config "two" "second" in
+    check bool "a different input has a distinct operation" false (String.equal original fresh);
+    check string "replayed input still names the original operation" original (route config "one" "retarget");
+    check bool "a pending plan cannot acknowledge a different port" true
+      (conflicts config_root = ["publish", original, "retarget"]);
+    planned := Some (original, fresh);
+    f () in
+  with_chain ~initial_patch:(patch_for "compose") ~with_workspace
+    (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+      let original, fresh = Option.get !planned in
+      maintenance_pass config;
+      await clock (fun () -> ledger config original = Confirmed && ledger config fresh = Confirmed);
+      rewire config_root "compose";
+      check string "the new target's receipt remains its own" fresh (route config "two" "reverse");
+      check string "the first target can recover its own result" original (route config "one" "return");
+      rewire config_root "publish";
+      check string "the second target can recover its own result" fresh (route config "two" "again");
+      check string "a repeat conflict is still held" original (route config "one" "retarget-again");
+      maintenance_pass config;
+      check bool "each conflict holds its own receiver once across recovery" true
+        (conflicts config_root = ["publish", original, "retarget"; "compose", fresh, "reverse"]
+         && List.length (pending config_root) = 2);
+      let calls = !(worker.calls) |> List.map (fun body ->
+        let action = member "action" body in
+        text "action_id" action, text "source_event_id" action, text "request_id" body) in
+      check bool "each input reached only its first port, once" true
+        (List.sort compare calls = ["compose", "first", original; "publish", "second", fresh]))
+
 let test_selection_lost_before_lane_admission () =
   with_webhook (fun ~clock ~config ~config_root ~worker ~declare ->
     let original = Option.get (live_instance config) and masc_dir = Workspace.masc_dir config in
@@ -2533,7 +2596,9 @@ let test_reconcile_adds_and_removes_a_live_webhook_port () =
       write (Filename.concat directory "composer.toml") bytes;
       await clock (fun () ->
         ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
-        match live_instance config with Some next -> not (String.equal next current) | None -> false) in
+        match live_instance config with
+        | Some next -> not (String.equal next current) && first_observation config next
+        | None -> false) in
     with_receiver accepted (fun posts ->
       let send task =
         let request_id = fire config (submitted ~task ~revision:"rev") in
@@ -2631,6 +2696,8 @@ let () =
             test_act_cannot_inherit_a_later_keeper_grant
         ; test_case "the package and a webhook cannot inherit each other's Act" `Quick
             test_act_executor_cannot_switch_to_or_from_a_webhook
+        ; test_case "a rewired cable cannot inherit another port's pending or accepted Act" `Quick
+            test_rewired_cable_cannot_reuse_an_act
         ; test_case "a worker lost before Lane admission releases only its selection" `Quick
             test_selection_lost_before_lane_admission
         ; test_case "a package Act requires the declared and applied execution revision" `Quick

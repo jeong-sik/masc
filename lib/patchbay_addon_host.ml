@@ -243,12 +243,15 @@ let accept_act ?event ~executor ~(config : Workspace.config) (req : AD.request) 
      changed or missing grant cannot suppress an existing confirmation. *)
   let* existing = AC.read_receipt ~masc_dir ~request_id |> Result.map_error (fun s -> Refused s) in
   let* selected = match existing with
+    | Some receipt when not (AD.matches_receipt req receipt) ->
+        Error (Held Request_target_conflict)
     | Some {phase=AC.Preparing_dispatch | Dispatched_to_worker | Settled_pending_emit _ | Emitted _; _} ->
         Ok (lane ~config ())
     | Some {phase=AC.Waiting_for_worker; _} | None -> prepare_lane ~config ~executor ~terminal req in
   match with_request ~config ~masc_dir ~request_id (fun () ->
           AD.dispatch ~masc_dir ~lane:selected req) with
   | Ok (AD.Not_dispatched AD.No_live_instance) -> Error (Held Worker_not_ready)
+  | Ok (AD.Not_dispatched AD.Request_target_conflict) -> Error (Held Request_target_conflict)
   | Ok (AD.Not_dispatched (AD.Ambiguous_instances ids)) ->
       Error (Refused ("several live add-on instances: " ^ String.concat ", " ids))
   | Ok (AD.Dispatched progress) ->

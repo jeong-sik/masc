@@ -1002,13 +1002,13 @@ let test_driver_needs_exactly_one_live_instance () =
     let none = new_lane_script ~live:[] in
     (match expect_ok "no instance" (AD.dispatch ~masc_dir ~lane:(scripted_lane none) req) with
      | AD.Not_dispatched AD.No_live_instance -> ()
-     | AD.Not_dispatched (AD.Ambiguous_instances _) | AD.Dispatched _ ->
+     | AD.Not_dispatched (AD.Ambiguous_instances _ | AD.Request_target_conflict) | AD.Dispatched _ ->
        Alcotest.fail "expected No_live_instance");
     let two = new_lane_script ~live:[ "inst-b"; "inst-a" ] in
     (match expect_ok "two instances" (AD.dispatch ~masc_dir ~lane:(scripted_lane two) req) with
      | AD.Not_dispatched (AD.Ambiguous_instances ids) ->
        Alcotest.(check (list string)) "both named" [ "inst-a"; "inst-b" ] ids
-     | AD.Not_dispatched AD.No_live_instance | AD.Dispatched _ ->
+     | AD.Not_dispatched (AD.No_live_instance | AD.Request_target_conflict) | AD.Dispatched _ ->
        Alcotest.fail "expected Ambiguous_instances");
     Alcotest.(check int) "no Act without an instance" 0 (List.length none.act_bodies);
     Alcotest.(check int) "no Act with two instances" 0 (List.length two.act_bodies);
@@ -1024,21 +1024,35 @@ let test_driver_reselects_only_before_admission () =
     script.act_answer <- (fun () -> Error AD.Worker_unavailable);
     (match expect_ok "worker retired" (AD.dispatch ~masc_dir ~lane req) with
      | AD.Not_dispatched AD.No_live_instance -> ()
-     | AD.Not_dispatched (AD.Ambiguous_instances _) | AD.Dispatched _ ->
+     | AD.Not_dispatched (AD.Ambiguous_instances _ | AD.Request_target_conflict) | AD.Dispatched _ ->
          Alcotest.fail "Lane has no custody");
     check_phase "original engine request still waiting" AC.Waiting_for_worker
       (stored_phase "deferred" ~masc_dir ~request_id);
+    let check_conflicts () =
+      let expected = script.selection_calls, script.status_calls, script.act_bodies in
+      List.iter (fun other ->
+        match expect_ok "rewired request" (AD.dispatch ~masc_dir ~lane other) with
+        | AD.Not_dispatched AD.Request_target_conflict -> ()
+        | AD.Not_dispatched (AD.No_live_instance | AD.Ambiguous_instances _) | AD.Dispatched _ ->
+            Alcotest.fail "a different port cannot reuse the original request")
+        [{req with run_id="other-run"}; {req with installation_id="other-installation"};
+         {req with action_id="other-action"}; {req with input_revision_digest="other-revision"}];
+      Alcotest.(check bool) "conflicts do not select, poll or contact a worker" true
+        (expected = (script.selection_calls, script.status_calls, script.act_bodies)) in
+    check_conflicts ();
     Alcotest.(check bool) "native recovery cannot answer in place of an absent worker" true
       (Option.is_none (expect_ok "recover deferred" (AD.advance_request ~masc_dir ~lane ~request_id)));
     script.live <- ["inst-b"];
     script.act_answer <- (fun () -> Ok (worker_answer ~instance_id:"inst-b" ~request_id "queued"));
     let queued = waiting "queued" (dispatched "retry" (AD.dispatch ~masc_dir ~lane req)) in
     Alcotest.(check string) "first actual Lane owner" "inst-b" queued.instance_id;
+    check_conflicts ();
     ignore (expect_error "cannot release an admitted request"
       (AC.defer_before_admission ~masc_dir ~request_id ~instance_id:"inst-b"));
     script.live <- ["inst-c"];
     script.status_answer <- (fun () -> Ok (Some (worker_answer ~instance_id:"inst-b" ~request_id "outcome_unknown")));
     let _ = closed "uncertain" (dispatched "reconcile" (AD.dispatch ~masc_dir ~lane req)) in
+    check_conflicts ();
     Alcotest.(check int) "no offers after custody" 2 (List.length script.act_bodies))
 
 let test_driver_refused_and_unanswered_act () =

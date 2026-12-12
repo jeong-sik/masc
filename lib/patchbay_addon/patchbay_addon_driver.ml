@@ -44,6 +44,7 @@ type progress =
 type refusal =
   | No_live_instance
   | Ambiguous_instances of string list
+  | Request_target_conflict
 
 type dispatch_result =
   | Dispatched of progress
@@ -143,9 +144,16 @@ let send ~masc_dir ~lane (req : request) (receipt : AC.chain_receipt) =
             receipt.request_id
             detail))
 
+let matches_receipt (req : request) receipt =
+  AC.matches_dispatch receipt ~request_id:req.request_id ~patch_id:req.patch_id
+    ~cable_id:req.cable_id ~run_id:req.run_id ~installation_id:req.installation_id
+    ~action_id:req.action_id ~subject_key:req.subject_key ~subject_ref:req.subject_ref
+    ~input_revision_digest:req.input_revision_digest
+
 let target_instance ~masc_dir ~lane (req : request) =
   let* existing = AC.read_receipt ~masc_dir ~request_id:req.request_id in
   match existing with
+  | Some receipt when not (matches_receipt req receipt) -> Ok (Error Request_target_conflict)
   | Some {phase=AC.Preparing_dispatch | Dispatched_to_worker | Settled_pending_emit _ | Emitted _; instance_id; _} ->
       Ok (Ok instance_id)
   | None | Some {phase=AC.Waiting_for_worker; _} ->

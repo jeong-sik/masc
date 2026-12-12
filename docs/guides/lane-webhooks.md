@@ -217,6 +217,13 @@ reasons.
 | `authority_unavailable` | Check that the original declaration, owner and credential are readable and active. |
 | `authority_changed` | The executor or approved connection changed. Restoring the original authority resumes this delivery. A fresh operation under the new authority leaves the original delivery pending. |
 | `authority_unverified` | The original delivery has no verified executor. Provisioning a key now cannot release it. Submit a fresh operation after verifying the installation. |
+| `request_target_conflict` | The same patch, cable, subject and revision already identify an operation for another run, installation, action or subject pointer. This conflicting delivery stays held. Submit a new input revision for the new target. |
+
+Rewiring a cable leaves its existing requests with their original targets.
+For example, if revision 1 selected `compose` and revision 2 selected
+`publish`, replaying revision 1 on `publish` cannot borrow the receipt for
+`compose`. Restoring `compose` lets the original request resume or recover
+its existing receipt.
 
 If a selected worker retires before Lane records the action, Lane checks
 that the original worker has no receipt. The chain then records

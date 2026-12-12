@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import {
-  Activity, CalendarDays, CircleDot, CodeXml, Database, ExternalLink, File, FileText, Folder,
+  Activity, BookOpen, CalendarDays, ChevronUp, CircleDot, CodeXml, Database, ExternalLink, File, FileText, Folder,
   GitPullRequest, Link2, ListTodo, Mail, MessageSquare, Monitor, Music, Palette,
   Rocket, Server, Smartphone, TestTube2, TriangleAlert, Video,
 } from 'lucide-react'
@@ -14,7 +14,8 @@ import { IdentityMark } from '../../components/common/identity-mark'
 import { html } from '../../lib/html'
 import { ConnectorMetrics } from './connector-metric-view'
 import { ConnectorReader } from './connector-reader'
-import { columnNames, serviceName, type Clip, type Dimension, type ConnectorItem, type ConnectorResult } from './connector-model'
+import { ConnectorWideView } from './connector-wide-view'
+import { columnNames, serviceName, type Clip, type Dimension, type Service, type ConnectorItem, type ConnectorResult } from './connector-model'
 import { ConnectorItemViews } from './connector-item-views'
 import { ConnectorSheet } from './connector-sheet'
 import './connector-result-cards.css'
@@ -103,18 +104,23 @@ function cardMetadata(field: Dimension, value: string | undefined) {
   return label ? columnNames[field] + ' ' + value : value
 }
 
-function resultRow(item: ConnectorItem, index: number) {
+function ResultRow({ item, service }: { readonly item: ConnectorItem; readonly service: Service }) {
+  const [open, setOpen] = useState(false)
+  const destination = service === 'atlassian'
+    ? (item.kind === 'page' ? 'Confluence' : item.kind === 'issue' ? 'Jira' : 'Atlassian')
+    : serviceName[service]
   const Icon = iconFor[item.kind]
   const metadata = (Object.keys(item.metadata) as Dimension[]).filter(field =>
     !((field === 'host' || field === 'service') && item.metadata[field] === item.title))
   return html`
-    <li className="connector-row" key=${index} data-kind=${item.kind}>
+    <li className="connector-row" data-kind=${item.kind} data-open=${open}>
       <span className="connector-icon"><${Icon} size=${17} aria-hidden="true" /></span>
       <div className="connector-entry">
         ${item.preview?.kind === 'video' ? visual(item) : item.href ? html`
-          <a href=${item.href} target="_blank" rel="noopener noreferrer" title=${item.href}>
+          <a href=${item.href} target="_blank" rel="noopener noreferrer" title=${item.href}
+            aria-label=${item.title} aria-description=${destination + '에서 열기 · 새 탭'}>
             <bdi>${item.title}</bdi>
-            <${ExternalLink} size=${14} aria-hidden="true" />
+            <span className="connector-source">${destination}에서 열기 <${ExternalLink} size=${14} aria-hidden="true" /></span>
           </a>
         ` : html`<strong><bdi>${item.title}</bdi></strong>`}
         ${(metadata.length > 0 || item.timestamp) && html`
@@ -127,15 +133,34 @@ function resultRow(item: ConnectorItem, index: number) {
         `}
       </div>
       ${item.preview && item.preview.kind !== 'video' && visual(item)}
-      ${item.excerpt && html`<p dir="auto">${item.excerpt}</p>`}
+      ${item.excerpt && !open && html`<p dir="auto">${item.excerpt}</p>`}
+      ${(item.excerpt || metadata.length > 0 || item.timestamp) && item.kind !== 'video' && html`
+        <button type="button" className="connector-local" aria-expanded=${open}
+          aria-label=${item.title + (open ? ' 접기' : ' 여기서 보기')} onClick=${() => setOpen(!open)}>
+          <${open ? ChevronUp : BookOpen} size=${14} aria-hidden="true" />
+          ${open ? '접기' : '여기서 보기'}
+        </button>
+        ${open && html`
+          <div className="connector-detail">
+            ${item.excerpt && html`<p dir="auto">${item.excerpt}</p>`}
+            <dl>
+              ${item.timestamp && html`<div><dt>시각 (UTC)</dt><dd>${item.timestamp}</dd></div>`}
+              ${metadata.map(field => html`<div key=${field}><dt>${columnNames[field]}</dt>
+                <dd><bdi>${item.metadata[field]}</bdi></dd></div>`)}
+            </dl>
+          </div>
+        `}
+      `}
     </li>
   `
 }
 
-function Cards({ items }: { readonly items: readonly ConnectorItem[] }) {
+function Cards({ items, service }: { readonly items: readonly ConnectorItem[]; readonly service: Service }) {
   const [visible, setVisible] = useState(PREVIEW_ROWS)
   return html`
-    <ul>${items.slice(0, visible).map(resultRow)}</ul>
+    <ul>${items.slice(0, visible).map((item, index) => html`
+      <${ResultRow} item=${item} service=${service} key=${index} />
+    `)}</ul>
     ${items.length > PREVIEW_ROWS && html`
       <div className="connector-controls">
         ${items.length > visible && html`<button type="button" className="btn-ghost"
@@ -155,8 +180,8 @@ function ConnectorResultCards({ result, showLabel = true, attachments }: {
 }) {
   const { service, operation } = result
   const label = serviceName[service] + ' ' + operation
-  return html`
-    <section className="connector-results" aria-label=${label}>
+  const view = html`
+    <section className="connector-results" data-service=${service} data-view=${result.kind} aria-label=${label}>
       ${showLabel && html`<${ConnectorLabel} service=${service} operation=${operation} />`}
       ${result.kind === 'images' && html`<${ConnectorGallery} images=${result.images} />`}
       ${result.kind === 'attachments' && html`
@@ -173,12 +198,15 @@ function ConnectorResultCards({ result, showLabel = true, attachments }: {
         ${result.page?.more && html`<p>다음 페이지가 있습니다.</p>`}
         ${result.items.length > 0 && html`
           <${ConnectorItemViews} items=${result.items}>
-            <${Cards} items=${result.items} />
+            <${Cards} items=${result.items} service=${service} />
           <//>
         `}
       `}
     </section>
   `
+  if (result.kind === 'images' || result.kind === 'attachments'
+    || (result.kind === 'list' && (!result.items.length || result.items.some(item => item.preview?.kind === 'video')))) return view
+  return html`<${ConnectorWideView} title=${label}>${view}<//>`
 }
 
 export function ConnectorOutput({ result, inChat = false, attachments, gallery, template, children }: {

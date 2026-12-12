@@ -360,3 +360,142 @@
   .connector-thumb:not(:first-child:nth-last-child(odd)) small { display: none; }
   .connector-thumb > span { padding: var(--sp-2); }
 }
+
+/* Long-form text follows the reader's line-length preference. Open tool
+   results can use the rest of the transcript. Collapsing restores the measure. */
+:is(.kp-msg, .kp-activity-single, .kp-activity-group, .kp-live-turn-card):has(.connector-frame, .connector-results) {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.kp-msg:has(.connector-frame, .connector-results) .kp-msg-body {
+  max-width: min(var(--chat-measure, 78ch), 100%);
+}
+.kp-turn-trace:has(.connector-results), .kp-hierarchy-rail:has(.connector-results) {
+  padding-inline-start: var(--sp-1);
+}
+.connector-frame, .connector-window {
+  min-width: 0;
+  font-family: var(--font-sans, system-ui, sans-serif);
+  color: var(--fg-1);
+  overflow-wrap: anywhere;
+}
+.connector-frame {
+  position: relative;
+  container: connector-frame / inline-size;
+}
+.connector-enlarge, .connector-local, .connector-source {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.connector-enlarge, .connector-local {
+  padding: var(--sp-1) var(--sp-2);
+  min-height: 2rem;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+  color: var(--fg-2);
+}
+.connector-enlarge:hover, .connector-local:hover, .connector-local[aria-expanded="true"] {
+  background: var(--bg-3);
+  color: var(--fg-1);
+}
+.connector-local:focus-visible, .connector-enlarge:focus-visible { outline: 2px solid var(--focus); }
+.connector-frame > .connector-enlarge {
+  display: flex;
+  margin: 0 0 var(--sp-2) auto;
+}
+@container connector-frame (min-width: 22rem) {
+  .connector-frame:has(.connector-label) > .connector-enlarge {
+    position: absolute;
+    inset-inline-end: 0;
+    inset-block-start: 0;
+  }
+  .connector-frame .connector-results > .connector-label {
+    max-width: calc(100% - 7rem);
+    min-height: 2rem;
+  }
+}
+.connector-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal, 999);
+  display: grid;
+  padding: clamp(6px, 2vw, 36px);
+  background: rgb(8 13 24 / 45%);
+}
+.connector-window {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  box-sizing: border-box;
+  min-height: 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-lg);
+  background: var(--bg-1);
+  box-shadow: var(--shadow-3);
+}
+.connector-window > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--line-1);
+}
+.connector-window-content {
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(8px, 2vw, 32px);
+}
+.connector-window-content .connector-paper { max-height: none; }
+.connector-window-content .chat-block-chart-svg { max-height: 55dvh; }
+.connector-source {
+  font-size: var(--fs-12);
+  color: var(--info-fg);
+}
+.connector-entry { min-width: 0; }
+.connector-entry > a { flex-wrap: wrap; }
+.connector-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+.connector-row p { grid-column: 2 / -1; white-space: pre-wrap; }
+.connector-row > .connector-local { grid-column: 3; grid-row: 1; }
+.connector-detail { grid-column: 2 / -1; min-width: 0; }
+.connector-detail > p {
+  display: block;
+  white-space: pre-wrap;
+  font-size: var(--fs-14);
+  line-height: 1.75;
+  color: var(--fg-1);
+  overflow: visible;
+}
+.connector-detail dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-3);
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  margin: var(--sp-2) 0 0;
+}
+.connector-detail dl:empty, .connector-row[data-open="true"] .connector-meta { display: none; }
+.connector-detail dt { font-size: var(--fs-12); color: var(--fg-2); }
+.connector-detail dd { margin: 0; font-weight: 500; }
+.connector-results[data-view="list"] { container: connector-list / inline-size; }
+@container connector-list (max-width: 31rem) {
+  .connector-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--sp-2);
+    padding: var(--sp-2);
+  }
+  .connector-row > .connector-local { grid-column: 1 / -1; grid-row: auto; justify-self: end; }
+  .connector-entry > a { gap: var(--sp-1); }
+  .connector-row p, .connector-detail { grid-column: 1 / -1; }
+  .connector-icon { padding: var(--sp-1); }
+}

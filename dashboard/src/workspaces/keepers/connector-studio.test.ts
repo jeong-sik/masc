@@ -22,6 +22,7 @@ describe('Studio and developer tools', () => {
       id: { videoId: 'abcdefghijk' }, snippet: { title: 'Concert', thumbnails: { default: { url: 'https://example.test' } } },
     }] })
     expect(view.container.querySelector('iframe, img')).toBeNull()
+    expect(view.queryByRole('button', { name: /넓게 보기/ })).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
     fireEvent.click(view.getByTestId('youtube-play-btn'))
     expect(view.container.querySelector('iframe')?.src).toBe('https://www.youtube-nocookie.com/embed/abcdefghijk?autoplay=1')
@@ -75,7 +76,8 @@ describe('Studio and developer tools', () => {
     ] })
     expect(view.getByText('main.ts:1:8')).toBeTruthy()
     expect(view.getByText('<button>code</button>')).toBeTruthy()
-    expect(view.container.querySelector('a,button')).toBeNull()
+    expect(view.container.querySelector('a, pre button')).toBeNull()
+    expect(view.queryByRole('button', { name: 'code' })).toBeNull()
   })
 
   it('keeps a failing Playwright test visible within a successful report lookup', () => {

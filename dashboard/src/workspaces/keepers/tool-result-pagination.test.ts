@@ -428,6 +428,163 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
     vi.restoreAllMocks()
   })
 
+  it.each([
+    ['admin', 'tool'], ['admin', 'trace'], ['worker', 'tool'], ['worker', 'trace'],
+  ] as const)('loads a historical connector card on demand for an authorized reader (%s, %s)', async (role, source) => {
+    authSession.value = makeSignedInSession({ role })
+    const tool = 'atlassian_getConfluencePage'
+    const execution = 'confluence-read'
+    const calls: string[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) return jsonResponse({
+        messages: source === 'tool'
+          ? [{ id: 'read', role: 'tool', tool_call_name: tool, execution_id: execution,
+              content: JSON.stringify({ pageId: '12', tool: 'sample', status: 'completed',
+                result: { id: '9', title: 'Example', url: 'https://demo.atlassian.net/wiki/p/9' } }), ts: 100 }]
+          : [{ id: 'read', role: 'assistant', ts: 100, content: 'Fetched', blocks: [
+              { t: 'trace', trace: [{ kind: 'tool', name: tool, execution_id: execution, status: 'ok',
+                args: { pageId: '12' }, result: '{"id":"12","title":"Clipped...' }] },
+            ] }],
+        has_more: false, next_cursor: null,
+      })
+      if (url.includes('/chat/operations')) return jsonResponse({ operations: [] })
+      if (url.includes('/tool-result')) {
+        calls.push(url)
+        const content = JSON.stringify({ id: '12', title: 'Release plan', url: 'https://demo.atlassian.net/wiki/p/12' })
+        return jsonResponse({
+          keeper: 'code-reviewer-sister', execution_id: execution, state: 'page', source_id: '1'.repeat(64),
+          recorded_bytes: content.length, is_error: false, page: { ok: true, offset: 0, next_offset: content.length,
+            total_bytes: content.length, eof: true, content, encoding: 'utf-8' },
+        })
+      }
+      return jsonResponse({})
+    })
+    const view = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const card = await view.findByTestId('chat-tool-card') as HTMLDetailsElement
+    expect(calls).toHaveLength(0)
+    expect(card.open).toBe(false)
+    expect(card.querySelector('.connector-results')).toBeNull()
+    card.open = true
+    fireEvent(card, new Event('toggle'))
+    if (role === 'admin') {
+      const link = await view.findByRole('link', { name: 'Release plan' })
+      expect(link.getAttribute('href')).toBe('https://demo.atlassian.net/wiki/p/12')
+      expect(calls).toHaveLength(1)
+      fireEvent.click(view.getByText('입력과 결과 원문'))
+      expect(card.textContent).toContain('pageId')
+      expect(card.textContent).not.toContain('Clipped')
+    } else {
+      expect(calls).toHaveLength(0)
+      expect(view.queryByRole('link', { name: 'Release plan' })).toBeNull()
+    }
+  })
+
+  it('does not brand a JSON example in an assistant message as an authenticated service result', async () => {
+    const example = { tool: 'atlassian_getConfluencePage', status: 'completed', result: {
+      id: '12', title: 'Example', url: 'https://demo.atlassian.net/wiki/p/12',
+    } }
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (String(input).includes('/chat/history/page')) return jsonResponse({
+        messages: [{ id: 'example', role: 'assistant', content: JSON.stringify(example), ts: 100 }],
+        has_more: false, next_cursor: null,
+      })
+      return jsonResponse({ operations: [] })
+    })
+    const view = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const card = await view.findByTestId('chat-tool-card') as HTMLDetailsElement
+    card.open = true
+    fireEvent(card, new Event('toggle'))
+    expect(card.querySelector('.identity-mark')).toBeNull()
+    expect(view.queryByRole('link', { name: 'Example' })).toBeNull()
+  })
+
+  it('leaves failed and unrecognized connector results collapsed in summary mode', async () => {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (String(input).includes('/chat/history/page')) return jsonResponse({
+        messages: [{ id: 'recorded', role: 'assistant', ts: 100, content: 'Checked', tool_calls: [
+          { name: 'atlassian_getConfluencePage', status: 'err', result: { id: '1', title: 'Partial' } },
+          { name: 'github_list_issues', status: 'ok', result: 'See the stored attachment' },
+        ] }], has_more: false, next_cursor: null,
+      })
+      return jsonResponse({ operations: [] })
+    })
+    const view = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const group = await view.findByTestId('chat-turn-tool-group') as HTMLDetailsElement
+    expect(group.open).toBe(false)
+    expect(group.querySelector('details[open]')).toBeNull()
+    expect(group.querySelector('.connector-results')).toBeNull()
+  })
+
+  it.each(['summary', 'pending', 'late'])('loads only live connector results when the turn finishes (%s)', async mode => {
+    const requested: string[] = []
+    let finish!: () => void
+    let resolveEarly!: (response: Response) => void
+    const early = new Promise<Response>(resolve => { resolveEarly = resolve })
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const masc = { toolStreamScope: 0, toolCallBlockIndex: 0 }
+        const frames = [
+          { type: 'TOOL_CALL_START', toolCallName: 'github_search_issues', metadata: { masc } },
+          { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { ...masc, executionId: 'issues', isError: false } },
+          { type: 'TOOL_CALL_START', toolCallName: 'Read', metadata: { masc: { ...masc, toolCallBlockIndex: 1 } } },
+          { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { ...masc, toolCallBlockIndex: 1, executionId: 'read' } },
+          { type: 'TEXT_MESSAGE_CONTENT', delta: 'Done' },
+          runFinished(),
+        ]
+        const push = (rows: typeof frames) =>
+          controller.enqueue(new TextEncoder().encode(rows.map(f => 'data: ' + JSON.stringify(f) + '\n\n').join('')))
+        push(frames.slice(0, 2))
+        finish = () => {
+          push(frames.slice(2))
+          controller.close()
+        }
+        if (mode === 'summary') finish()
+      },
+    })
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) return jsonResponse({ messages: [], has_more: false, next_cursor: null })
+      if (url.includes('/chat/operations')) return jsonResponse({ operations: [] })
+      if (url.includes('/api/v1/keepers/chat/stream')) return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })
+      if (url.includes('/tool-result')) {
+        const id = new URL(url, 'http://localhost').searchParams.get('execution_id')!
+        requested.push(id)
+        if (mode !== 'summary' && requested.length === 1) return early
+        const content = JSON.stringify({ items: [{ number: 75, title: 'Export stems', html_url: 'https://github.com/demo/repo/issues/75' }] })
+        return jsonResponse({
+          keeper: 'code-reviewer-sister', execution_id: id, state: 'page', source_id: '9'.repeat(64),
+          recorded_bytes: content.length, is_error: false, page: { ok: true, offset: 0, next_offset: content.length,
+            total_bytes: content.length, eof: true, content, encoding: 'utf-8' },
+        })
+      }
+      return jsonResponse({})
+    })
+    const view = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const input = view.getByLabelText('Keeper 채팅 입력')
+    fireEvent.input(input, { target: { value: 'Find issue' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    const pending = () => jsonResponse({ keeper: 'code-reviewer-sister', execution_id: 'issues', state: 'pending' })
+    if (mode !== 'summary') {
+      const card = await view.findByTestId('chat-tool-card') as HTMLDetailsElement
+      card.open = true
+      fireEvent(card, new Event('toggle'))
+      await waitFor(() => expect(requested).toHaveLength(1))
+      if (mode === 'pending') {
+        resolveEarly(pending())
+        await view.findByText(/결과 준비 대기/)
+      }
+      finish()
+      if (mode === 'late') {
+        await waitFor(() => expect(requested).toHaveLength(2))
+        resolveEarly(pending())
+      }
+    }
+    const link = await view.findByRole('link', { name: '#75 · Export stems' })
+    expect(link.closest('details')?.open).toBe(true)
+    expect(requested).toEqual(mode === 'summary' ? ['issues'] : ['issues', 'issues'])
+  })
+
   it('keeps an already-opened tool card open across TOOL_CALL_ADMITTED, TOOL_CALL_ARGS, TOOL_CALL_END, KEEPER_TOOL_RESULT_READY, and multi-tool grouping, and auto-fetches /tool-result live', async () => {
     const encoder = new TextEncoder()
     let streamController: ReadableStreamDefaultController<Uint8Array> | null = null

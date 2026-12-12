@@ -13,8 +13,8 @@ import { StructuredPayloadView } from '../../components/primitives/structured-pa
 import { authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import { prettyFormatPayload, toolResultMarkdownPreview } from './chat-blocks'
+import { ConnectorOutput } from './connector-result-cards'
 import { connectorResult } from './connector-results'
-import { ConnectorResultCards } from './connector-result-cards'
 import { fetchKeeperToolResultApi, recordedToolOutcomeTone } from './keepers-api'
 import {
   TOOL_RESULT_MAX_PAGES_PER_BURST,
@@ -384,13 +384,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
           </div>
         `}
 
-        ${cards ? html`
-          <${ConnectorResultCards} result=${cards} />
-          <details className="connector-original">
-            <summary>결과 원문</summary>
-            ${rawOutput}
-          </details>
-        ` : effectiveOutput
+        ${cards ? html`<${ConnectorOutput} result=${cards}>${rawOutput}<//>` : effectiveOutput
           ? markdown === null ? rawOutput : html`
               <${MarkdownContent} text=${markdown} />
               <details open=${outputExpanded || undefined}>

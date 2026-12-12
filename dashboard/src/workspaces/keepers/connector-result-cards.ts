@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { File, FileText, GitPullRequest, CircleDot, ExternalLink, Link2 } from 'lucide-react'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { html } from '../../lib/html'
@@ -42,7 +43,7 @@ function resultRow(item: ConnectorItem, index: number) {
   `
 }
 
-export function ConnectorResultCards({ result, showLabel = true }: {
+function ConnectorResultCards({ result, showLabel = true }: {
   readonly result: ConnectorResult
   readonly showLabel?: boolean
 }) {
@@ -61,5 +62,19 @@ export function ConnectorResultCards({ result, showLabel = true }: {
         </details>
       `}
     </section>
+  `
+}
+
+export function ConnectorOutput({ result, inChat = false, children }: {
+  readonly result: ConnectorResult
+  readonly inChat?: boolean
+  readonly children: ReactNode
+}) {
+  return html`
+    <${ConnectorResultCards} result=${result} showLabel=${!inChat} />
+    <details className="connector-original">
+      <summary>${inChat ? '입력과 결과 원문' : '결과 원문'}</summary>
+      ${children}
+    </details>
   `
 }

@@ -163,6 +163,8 @@ import {
   compareChatFramePosition,
 } from '../../lib/keeper-chat-frame-position'
 import { turnDoing, turnDoingBesideRows } from './turn-doing'
+import { connectorResult, connectorTemplate, type ConnectorResult } from './connector-results'
+import { ConnectorLabel, ConnectorOutput } from './connector-result-cards'
 import {
   TOOL_RESULT_MAX_PAGES_PER_BURST,
   TOOL_RESULT_PAGE_BYTES,
@@ -1088,7 +1090,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
     }
   }, [canReadPrivateContent, abortAllToolFetches, resetToolResultCache])
 
-  const requestToolResult = useCallback(async (executionId: string, force = false) => {
+  const requestToolResult = useCallback(async (executionId: string, request: 'automatic' | 'explicit' | 'settled' = 'automatic') => {
+    const force = request !== 'automatic'
     if (!canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())) return
     const trimmed = executionId.trim()
     if (!trimmed) return
@@ -1106,7 +1109,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
     toolFetchControllersRef.current.set(trimmed, ctrl)
     updateToolResultCache(trimmed, { status: 'loading' })
     try {
-      const res = await fetchKeeperToolResultApi(targetKeeper, trimmed, TOOL_RESULT_PAGE_BYTES, ctrl.signal)
+      // Keep the settled read separate from the otherwise identical in-flight
+      // preview a second pane may still be awaiting.
+      const res = await fetchKeeperToolResultApi(targetKeeper, trimmed, TOOL_RESULT_PAGE_BYTES, ctrl.signal,
+        request === 'settled' ? { offset: 0 } : undefined)
       if (
         !mountedRef.current
         || activeKeeperRef.current !== targetKeeper
@@ -1324,6 +1330,25 @@ function KeeperChatView(props: KeeperChatTabProps) {
       )
     }
 
+    // TOOL_RESULT_READY can precede the enclosing turn record. A continuation
+    // checkpoint and RUN_FINISHED both follow it. Only inspect this stream.
+    const streamEpoch = currentSessionEpoch()
+    const loadCompletedConnectors = () => {
+      if (disposed || !isEpochCurrent(streamEpoch) || blockPrefsRef.current.tools === 'hidden') return
+      const expanded = expandedCardKeysRef.current
+      if (expanded[`turn-tools:${assistantId}`] === false) return
+      liveTools.forEach((tool, index) => {
+        const id = tool.executionId
+        if (!id || tool.result || !connectorTemplate(tool.name) || toolStatusMeta(tool.status).tone === 'bad') return
+        const key = `${assistantId}:tool:${tool.streamKey ?? index}`
+        if ((expanded[key] ?? expanded[`exec:${id}`]) === false) return
+        const prior = toolResultCacheRef.current[id]
+        if (!prior || prior.status === 'pending' || prior.status === 'loading') {
+          void requestToolResult(id, 'settled')
+        }
+      })
+    }
+
     const callbacks: StreamKeeperChatCallbacks = {
       onBatchBound: opts.onBatchBound,
       onAccepted: (info) => {
@@ -1392,6 +1417,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         }), 'Streaming')
       },
       onContinuationCheckpoint: (message) => {
+        loadCompletedConnectors()
         updateAssistant((m) => ({
           ...m,
           streamNotices: appendStreamNotice(m.streamNotices, {
@@ -1588,9 +1614,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         const matchedBlock = liveTools[slotIdx]
         const cardKey = `${assistantId}:tool:${matchedBlock?.streamKey ?? slotIdx}`
         const explicitOpen = expandedCardKeysRef.current[cardKey]
-        const isCardOpen = explicitOpen !== undefined
-          ? explicitOpen
-          : blockPrefsRef.current.tools === 'full'
+        const isCardOpen = explicitOpen ?? blockPrefsRef.current.tools === 'full'
         if (explicitOpen !== undefined) {
           setCardExpanded(cardKey, explicitOpen, executionId)
         }
@@ -1803,6 +1827,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         markUserDelivered()
         flushPendingDeltas()
         liveTools = liveTools.map(settleToolAtRunEnd)
+        loadCompletedConnectors()
         const snapshotTools = liveTools.length > 0 ? liveTools : undefined
         updateExistingAssistant((m) => ({
           ...m,
@@ -3011,6 +3036,30 @@ function KeeperChatView(props: KeeperChatTabProps) {
     }
   }, [parsedEntries, blockPrefs])
 
+  const templateFor = (tb: ChatToolBlock) =>
+    canReadPrivateContent && !tb.inferredName ? connectorTemplate(tb.name) : undefined
+  const needsOriginal = (tb: ChatToolBlock) => !tb.result || (tb.tracePreview && !!templateFor(tb))
+  // The group, card and result pane share this decision. Never auto-expand
+  // raw arguments, errors, partial results or unrecognised documents.
+  const connectorCards = useMemo(() => {
+    const cards = new Map<ChatToolBlock, ConnectorResult>()
+    if (!canReadPrivateContent || blockPrefs.tools === 'hidden') return cards
+    for (const { blocks } of visibleEntries) {
+      for (const tb of blocks.toolBlocks) {
+        if (tb.inferredName || !connectorTemplate(tb.name)) continue
+        const cached = tb.executionId ? toolResultCache[tb.executionId] : undefined
+        const tone = toolStatusMeta(tb.status).tone
+        if (tone === 'bad') continue
+        if (cached) {
+          if (cached.status !== 'loaded' || !cached.eof || cached.isBinary || cached.isError) continue
+        } else if (tb.tracePreview || tone !== 'ok') continue
+        const text = cached ? cached.displayContent : tb.result
+        const card = text && connectorResult(tb.name, text)
+        if (card) cards.set(tb, card)
+      }
+    }
+    return cards
+  }, [canReadPrivateContent, blockPrefs.tools, visibleEntries, toolResultCache])
   // Bounded auto-hydration for `Tools: full` (latest 8 visible cards) plus
   // immediate hydration for explicitly user-opened cards once `executionId` attaches.
   const explicitExpandedExecIds: string[] = []
@@ -3023,7 +3072,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
       parentOpen: boolean,
     ) => {
       const eid = tb.executionId?.trim()
-      if (!eid || tb.result) return
+      if (!eid || !needsOriginal(tb)) return
       const cardKey = `${keyPrefix}:tool:${tb.streamKey ?? idx}`
       const explicit = expandedCardKeys[cardKey] ?? expandedCardKeys[`exec:${eid}`]
       if (explicit === true) {
@@ -3333,7 +3382,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                   <button
                     type="button"
                     className="btn-ghost kp-toggle-btn"
-                    onClick=${() => void requestToolResult(executionId, true)}
+                    onClick=${() => void requestToolResult(executionId, 'explicit')}
                   >
                     처음부터 다시 불러오기
                   </button>
@@ -3349,7 +3398,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                   <button
                     type="button"
                     className="btn-ghost kp-toggle-btn"
-                    onClick=${() => void requestToolResult(executionId, true)}
+                    onClick=${() => void requestToolResult(executionId, 'explicit')}
                   >
                     처음부터 다시 불러오기
                   </button>
@@ -3383,7 +3432,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           <button
             type="button"
             className="btn-ghost kp-toggle-btn"
-            onClick=${() => void requestToolResult(tb.executionId!, true)}
+            onClick=${() => void requestToolResult(tb.executionId!, 'explicit')}
           >
             다시 확인
           </button>
@@ -3401,7 +3450,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           <button
             type="button"
             className="btn-ghost kp-toggle-btn"
-            onClick=${() => void requestToolResult(tb.executionId!, true)}
+            onClick=${() => void requestToolResult(tb.executionId!, 'explicit')}
           >
             ${cachedRes.sourceChanged ? '처음부터 다시 불러오기' : '다시 시도'}
           </button>
@@ -3414,7 +3463,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
             <button
               type="button"
               className="btn-ghost kp-toggle-btn"
-              onClick=${() => void requestToolResult(tb.executionId!, true)}
+              onClick=${() => void requestToolResult(tb.executionId!, 'explicit')}
             >
               실행 결과 불러오기
             </button>
@@ -3439,16 +3488,18 @@ function KeeperChatView(props: KeeperChatTabProps) {
     `}
   `
 
+  const hasConnectorResult = (tb: ChatToolBlock) => connectorCards.has(tb)
+
   const renderToolCard = (tb: ChatToolBlock, idx: number, keyPrefix: string) => {
     const cachedRes = tb.executionId ? toolResultCache[tb.executionId] : undefined
     const cardKey = `${keyPrefix}:tool:${tb.streamKey ?? idx}`
     const isExpanded =
       expandedCardKeys[cardKey]
       ?? (tb.executionId ? expandedCardKeys[`exec:${tb.executionId}`] : undefined)
-      ?? (blockPrefs.tools === 'full')
+      ?? (blockPrefs.tools === 'full' || hasConnectorResult(tb))
     renderedOpenRef.current.set(cardKey, isExpanded)
     const displayArgs = tb.args ? (isExpanded ? prettyFormatPayload(tb.args) : tb.args) : undefined
-    const displayResult = tb.result ?? (cachedRes?.status === 'loaded' ? cachedRes.displayContent : undefined)
+    const displayResult = cachedRes?.status === 'loaded' ? cachedRes.displayContent : tb.result
     const effectiveStatus =
       cachedRes?.status === 'loaded'
         ? (cachedRes.isError ? 'error' : 'completed')
@@ -3471,10 +3522,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
         el.open
         && canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())
         && tb.executionId
-        && !displayResult
+        && needsOriginal(tb)
         && (!cachedRes || cachedRes.status === 'pending' || cachedRes.status === 'error')
       ) {
-        void requestToolResult(tb.executionId, true)
+        void requestToolResult(tb.executionId, 'explicit')
       }
     }
 
@@ -3598,6 +3649,16 @@ function KeeperChatView(props: KeeperChatTabProps) {
       `
     }
 
+    const template = templateFor(tb)
+    const preview = template && tb.tracePreview && cachedRes?.status !== 'loaded'
+    const cards = connectorCards.get(tb)
+    const original = html`
+      ${displayArgs && renderToolPreSection('args', '입력 (Args)', displayArgs, `${cardKey}:args`)}
+      ${displayResult && renderToolPreSection('result', preview ? '결과 미리보기' : '결과 (Result)', displayResult, `${cardKey}:result`, {
+        cachedRes,
+        executionId: tb.executionId,
+      })}
+    `
     const rawPreviewSource = displayArgs ?? displayResult ?? tb.progressLabel ?? statusMeta.label
     const previewText = summarizeCompact(
       typeof rawPreviewSource === 'string' && rawPreviewSource.length > 512
@@ -3614,18 +3675,18 @@ function KeeperChatView(props: KeeperChatTabProps) {
         onToggle=${handleToggle}
       >
         <summary className="kp-block-summary">
-          <span className="kp-pill" data-tone=${statusMeta.tone}>도구 · ${tb.name}</span>
+          ${template
+            ? html`<${ConnectorLabel} service=${template.service} operation=${template.operation} />`
+            : html`<span className="kp-pill" data-tone=${statusMeta.tone}>도구 · ${tb.name}</span>`}
           <span className="kp-pill" data-tone=${statusMeta.tone}>
             ${tb.progressLabel ?? statusMeta.label}${tb.duration ? ` · ${tb.duration}` : ''}
           </span>
-          <span className="kp-block-preview">${previewText}</span>
+          <span className="kp-block-preview">${template ? tb.name : previewText}</span>
         </summary>
         <div className="kp-block-content">
-          ${displayArgs && renderToolPreSection('args', '입력 (Args)', displayArgs, `${cardKey}:args`)}
-          ${displayResult && renderToolPreSection('result', '결과 (Result)', displayResult, `${cardKey}:result`, {
-            cachedRes,
-            executionId: tb.executionId,
-          })}
+          ${cards && isExpanded
+            ? html`<${ConnectorOutput} result=${cards} inChat=${true}>${original}<//>`
+            : original}
           ${tb.attachments && tb.attachments.length > 0 && html`
             <${AttachmentGallery}
               attachments=${tb.attachments}
@@ -3637,7 +3698,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
             tb,
             cachedRes,
             displayArgs,
-            displayResult,
+            preview ? undefined : displayResult,
             effectiveStatus,
             '결과 불러오는 중…',
             false,
@@ -3792,7 +3853,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
                           </div>
                         `
                       }
-                      const isGroupExpanded = expandedCardKeys[item.id] ?? (blockPrefs.tools === 'full')
+                      const isGroupExpanded = expandedCardKeys[item.id]
+                        ?? (blockPrefs.tools === 'full' || item.toolBlocks.some(hasConnectorResult))
                       renderedOpenRef.current.set(item.id, isGroupExpanded)
                       return html`
                         <div
@@ -3863,7 +3925,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
                     if (hasInFlightTool) autoOpenedGroupsRef.current.add(turnGroupKey)
                     const isTurnGroupOpen =
                       expandedCardKeys[turnGroupKey]
-                      ?? (blockPrefs.tools === 'full' || autoOpenedGroupsRef.current.has(turnGroupKey))
+                      ?? (blockPrefs.tools === 'full' || autoOpenedGroupsRef.current.has(turnGroupKey)
+                        || blocks.toolBlocks.some(hasConnectorResult))
                     renderedOpenRef.current.set(turnGroupKey, isTurnGroupOpen)
 
                     const deliveryLabel = deliveryBadgeLabel(msg.deliveryState)

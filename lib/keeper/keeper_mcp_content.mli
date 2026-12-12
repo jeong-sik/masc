@@ -26,6 +26,14 @@ type block =
     decoded bytes remain a resource; the consumer publishes a readable byte
     artifact without guessing a document or fetching its URI. *)
 
+type shared_image = private
+  { media_type : string
+  ; encoded : string
+  }
+(** A validated native image addressed to both the user and the assistant.
+    [encoded] is the existing canonical base64 payload. The binary type and
+    size still need checking at the attachment storage boundary. *)
+
 type projection = private
   { content : string
     (** Text fallback, including descriptions of visible media and resource
@@ -36,6 +44,9 @@ type projection = private
         unless a visible text item already is that value
         ({!restates_structured}), so it is read once. [None] means no visible
         blocks. *)
+  ; shared_images : shared_image list
+    (** In item order. Empty for failed calls. Neither structured data nor
+        text, attachment identifiers or resource links can add images. *)
   }
 
 val restates_structured : structured:Yojson.Safe.t -> string -> bool

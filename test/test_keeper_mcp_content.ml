@@ -123,6 +123,27 @@ let test_malformed_annotations_and_duplicate_keys_fail_closed () =
 
 let resource fields = `Assoc [ "type", `String "resource"; "resource", `Assoc fields ]
 
+let test_shared_images_keep_original_audience () =
+  let image bytes = media "image" "image/png" bytes in
+  let resource = resource [ "uri", `String "capture:one"; "mimeType", `String "image/png"
+                          ; "blob", `String (Base64.encode_string "embedded") ] in
+  let input = result ~structured:(image "structured")
+      [ image "unrestricted"
+      ; annotated (audience [ "assistant" ]) (image "assistant only")
+      ; annotated (audience [ "user" ]) (image "user only")
+      ; annotated (audience [ "user"; "assistant" ]) resource
+      ; annotated (audience []) (image "neither")
+      ; media "audio" "audio/wav" "audio"
+      ; text (Yojson.Safe.to_string (image "text"))
+      ] in
+  let shared raw =
+    List.map (fun (image : Keeper_mcp_content.shared_image) ->
+      image.media_type, Base64.decode_exn image.encoded) (project raw).shared_images in
+  check (list (pair string string)) "only native images shared by both audiences, in order"
+    [ "image/png", "unrestricted"; "image/png", "embedded" ] (shared input);
+  check (list (pair string string)) "failed calls never supply a gallery"
+    [] (shared {input with is_error = true})
+
 let test_resources_keep_declared_content_and_links () =
   let text_resource = resource [ "uri", `String "memo:one"; "text", `String "memo body" ] in
   let blob mime = resource [ "uri", `String "resource:one"; "mimeType", `String mime
@@ -249,6 +270,7 @@ let () = run "Keeper MCP content"
     [ test_case "mixed content and structured output" `Quick test_mixed_content_keeps_order_and_structured_output
     ; test_case "audience filtering" `Quick test_audience_filters_every_payload_kind
     ; test_case "strict annotations and duplicate fields" `Quick test_malformed_annotations_and_duplicate_keys_fail_closed
+    ; test_case "shared image audiences" `Quick test_shared_images_keep_original_audience
     ; test_case "resources and links" `Quick test_resources_keep_declared_content_and_links
     ; test_case "generic binary resources" `Quick test_generic_binary_resources_preserve_bytes_without_native_guessing
     ; test_case "resource ambiguity and shape" `Quick test_ambiguous_and_malformed_resources_are_refused

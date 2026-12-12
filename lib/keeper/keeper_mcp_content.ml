@@ -7,9 +7,12 @@ type block =
   | Native_block of P.content_block
   | Binary_resource of { uri : string; mime_type : string option; bytes : string }
 
+type shared_image = { media_type : string; encoded : string }
+
 type projection =
   { content : string
   ; content_blocks : block list option
+  ; shared_images : shared_image list
   }
 
 let ( let* ) = Result.bind
@@ -82,6 +85,20 @@ let assistant_visible = function
   | None | Some { Mcp.audience = None; _ } -> true
   | Some { Mcp.audience = Some roles; _ } ->
     List.exists (function Mcp.Assistant -> true | Mcp.User -> false) roles
+
+let user_visible = function
+  | None | Some { Mcp.audience = None; _ } -> true
+  | Some { Mcp.audience = Some roles; _ } ->
+    List.exists (function Mcp.User -> true | Mcp.Assistant -> false) roles
+
+let collect_image images = function
+  | Native_block (P.Image { media_type; source = P.Base64 encoded }) ->
+    { media_type; encoded } :: images
+  | Native_block (P.Image { source = (P.Url _ | P.File_id _); _ }
+                 | P.Text _ | P.Audio _ | P.Document _ | P.ToolUse _
+                 | P.ToolResult _ | P.Thinking _ | P.RedactedThinking _
+                 | P.ReasoningDetails _ | P.ToolReference _)
+  | Binary_resource _ -> images
 
 let annotations = function
   | Mcp.TextContent { annotations; _ }
@@ -239,24 +256,31 @@ let project (result : Mcp_client.tool_result) =
     | `List items -> Ok items
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
       Error "MCP content must be an array" in
-  let rec collect index texts blocks = function
-    | [] -> Ok (List.rev texts, List.rev blocks)
+  let rec collect index texts blocks images = function
+    | [] -> Ok (List.rev texts, List.rev blocks, List.rev images)
     | raw :: rest ->
       let projected =
         let* () = validate_shape raw in
         let* item = match Mcp.tool_content_of_yojson raw with
           | Ok item -> Ok item
           | Error _ -> Error "unsupported or malformed content item" in
-        if assistant_visible (annotations item) then Result.map Option.some (project_item item)
+        let audience = annotations item in
+        if assistant_visible audience then
+          let* text, projected = project_item item in
+          let images =
+            if not result.is_error && user_visible audience
+            then List.fold_left collect_image images projected
+            else images in
+          Ok (Some (text, projected, images))
         else Ok None
       in
       (match projected with
        | Error reason -> Error (Printf.sprintf "MCP content[%d]: %s" index reason)
-       | Ok None -> collect (index + 1) texts blocks rest
-       | Ok (Some (text, projected_blocks)) ->
-         collect (index + 1) (text :: texts) (List.rev_append projected_blocks blocks) rest)
+       | Ok None -> collect (index + 1) texts blocks images rest
+       | Ok (Some (text, projected_blocks, images)) ->
+         collect (index + 1) (text :: texts) (List.rev_append projected_blocks blocks) images rest)
   in
-  let* texts, blocks = collect 0 [] [] items in
+  let* texts, blocks, shared_images = collect 0 [] [] [] items in
   let texts, blocks = match result.structured_content with
     | None -> texts, blocks
     (* [texts] holds only what the assistant may read, so a copy addressed to
@@ -268,4 +292,5 @@ let project (result : Mcp_client.tool_result) =
                  ^ Yojson.Safe.to_string structured in
       texts @ [ text ], blocks @ [ Native_block (P.Text text) ] in
   Ok { content = String.concat "\n" texts
-     ; content_blocks = (match blocks with [] -> None | _ :: _ -> Some blocks) }
+     ; content_blocks = (match blocks with [] -> None | _ :: _ -> Some blocks)
+     ; shared_images }

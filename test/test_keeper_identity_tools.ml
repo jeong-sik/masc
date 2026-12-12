@@ -1664,6 +1664,30 @@ let small_answer_view answer =
     ~accepts_image_input:false ~inline_ceiling_bytes:Common.max_tool_result_wire_bytes answer
   |> fun projection -> projection.Identity_tools.tool_result
 
+let test_images_survive_only_successful_projection () =
+  let encoded = "c2hhcmVkIGJ5dGVz" in
+  let image = `Assoc [ "type", `String "image"; "data", `String encoded
+                     ; "mimeType", `String "image/png" ] in
+  let project ~is_error ~accepts_image_input content =
+    let reply : Mcp_client.tool_result =
+      { is_error; text = ""; content = `List content; structured_content = None } in
+    Identity_tools.tool_result_of_call ~base_path:(temp_base ())
+      ~retain_artifacts:ignore ~accepts_image_input
+      ~inline_ceiling_bytes:Common.max_tool_result_wire_bytes (Ok reply)
+  in
+  List.iter (fun accepts_image_input ->
+    let view = project ~is_error:false ~accepts_image_input [ image ] in
+    (match view.tool_result, view.shared_images with
+     | Ok _, [ shared ] ->
+       check Alcotest.string "same bytes for either model capability" encoded shared.encoded
+     | _ -> Alcotest.fail "successful image projection lost");
+    let failed = project ~is_error:true ~accepts_image_input [ image ] in
+    let malformed = project ~is_error:false ~accepts_image_input [ image; `Null ] in
+    List.iter (fun (p : Identity_tools.call_projection) ->
+      check Alcotest.bool "no display images on failure" true
+        (Result.is_error p.tool_result && p.shared_images = [])) [ failed; malformed ])
+    [ true; false ]
+
 let test_tool_error_does_not_authorize_retry () =
   let result : Mcp_client.tool_result =
     { is_error = true; text = "provider failed"; content = `List []; structured_content = None }
@@ -1817,6 +1841,8 @@ let () =
             test_a_removed_tool_is_not_called_twice;
           Alcotest.test_case "method-not-found rediscovery cannot reattach after disconnect" `Quick
             test_method_not_found_rediscovery_cannot_reattach_after_disconnect;
+          Alcotest.test_case "images survive only successful projection" `Quick
+            test_images_survive_only_successful_projection;
           Alcotest.test_case "tool error does not authorize retry" `Quick
             test_tool_error_does_not_authorize_retry;
           Alcotest.test_case "preflight failure proves no tool request" `Quick

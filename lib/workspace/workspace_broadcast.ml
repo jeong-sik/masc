@@ -1022,7 +1022,7 @@ let broadcast_addresses ~audience ~explicit_mention content =
   | None, System_record -> Ok (Board_addressing.routing_target content, [])
   | None, Fleet_conversation ->
     (match Board_addressing.workspace_address content with
-     | Announcement -> Ok (None, [])
+     | Unaddressed | Explicit_all -> Ok (None, [])
      | Addressed { primary; context_mentions } -> Ok (Some primary, context_mentions)
      | Invalid_address ->
        Error (Broadcast_policy_rejected
@@ -1132,9 +1132,12 @@ let await_exact_request request_id operation =
           Condition.wait operation.ready_condition exact_request_operations_mutex
         done)
 
-let validate_deferred_fleet_content content = match Board_addressing.routing_target content with
-  | Some _ -> Error (Broadcast_policy_rejected "deferred Fleet publication cannot carry a mention")
-  | None -> Ok ()
+let validate_deferred_fleet_content content =
+  match Board_addressing.workspace_address content with
+  | Unaddressed -> Ok ()
+  | Explicit_all | Addressed _ | Invalid_address | Unsupported_selector ->
+    Error (Broadcast_policy_rejected "deferred Fleet publication cannot carry a mention")
+;;
 
 let find_broadcast ~request_id config ~from_agent ~content =
   Result.map (Option.map snd) (find_broadcast_message ~request_id config ~from_agent ~content)

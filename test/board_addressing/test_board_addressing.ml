@@ -58,7 +58,7 @@ let test_workspace_address () =
     "@@ -1 +1 @@ @Review `@ignored` @qa";
   check_address "Korean particle preserves the handle"
     (Addressed { primary = "alpha"; context_mentions = [] }) "@alpha에게 부탁해요";
-  check_address "fleet selector takes precedence" Announcement "@@ALL via @review";
+  check_address "fleet selector takes precedence" Explicit_all "@@ALL via @review";
   check_address "unsupported selector cannot silently broaden the audience"
     Unsupported_selector "@@code-reviewer";
   check_address "unsupported selector cannot be trimmed to a diff marker"
@@ -69,7 +69,7 @@ let test_workspace_address () =
   check_address "unsupported name cannot become a fleet announcement"
     Invalid_address "@리뷰어 확인 부탁해요";
   check_address "code and email are plain text"
-    Announcement "user@example.com ran `dune build @check`"
+    Unaddressed "user@example.com ran `dune build @check`"
 
 let test_parse_targets () =
   check_parse "unaddressed" "none" "plain Board update";

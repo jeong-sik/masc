@@ -180,7 +180,8 @@ let is_routable_target name =
 ;;
 
 type workspace_address =
-  | Announcement
+  | Unaddressed
+  | Explicit_all
   | Addressed of { primary : string; context_mentions : string list }
   | Invalid_address
   | Unsupported_selector
@@ -188,12 +189,12 @@ type workspace_address =
 let workspace_address text =
   let tokens = tokenize ~skip_diff_markers:true text in
   match parse_tokens tokens with
-  | Broadcast_all -> Announcement
+  | Broadcast_all -> Explicit_all
   | Unsupported_broadcast _ -> Unsupported_selector
   | No_explicit_address ->
     (* Edge trimming can leave only the marker for an unsupported name,
        e.g. [@리뷰어]. It is unsafe to interpret that as an announcement. *)
-    if List.mem target_prefix tokens then Invalid_address else Announcement
+    if List.mem target_prefix tokens then Invalid_address else Unaddressed
   | Raw_targets candidates ->
     (match List.filter is_routable_target candidates with
      | [] -> Invalid_address

@@ -171,8 +171,9 @@ val find_broadcast : request_id:string -> Workspace_utils_backend_setup.config -
     [Ok None]; unavailable, corrupt and contradictory rows remain errors. *)
 
 val validate_deferred_fleet_content : string -> (unit,broadcast_error) result
-(** Check before durable admission. The Lane caller supplies a host-authored
-    stored-artifact marker; selected report text is kept inside its artifact. *)
+(** Only unaddressed text can enter the deferred host's recipient journal.
+    Reject malformed addresses before admitting a message that cannot commit.
+    The Lane caller supplies a host-authored stored-artifact marker. *)
 type fleet_delivery_mode = Immediate_fleet | Deferred_fleet
 val broadcast_once :
   ?fleet_delivery:fleet_delivery_mode -> request_id:string ->

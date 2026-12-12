@@ -823,6 +823,8 @@ let test_bad_address_is_not_a_fleet_announcement () =
   with_workspace @@ fun config ->
   with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
   List.iter (fun content ->
+    check bool "malformed address rejected before deferred admission" true
+      (Result.is_error (Workspace_broadcast.validate_deferred_fleet_content content));
     match Workspace.broadcast config ~audience:Workspace_broadcast.Fleet_conversation
             ~from_agent:"external-agent" ~content with
     | Error (Workspace_broadcast.Broadcast_policy_rejected _) -> ()
@@ -830,6 +832,10 @@ let test_bad_address_is_not_a_fleet_announcement () =
     | Ok _ -> fail "an unusable address was published")
     [ "@@code-reviewer"; "@alpha,@beta"; "@@all @@unknown"; "@리뷰어 확인 부탁해요"
     ; "@@리뷰어 확인 부탁해요" ];
+  check bool "an explicit fleet selector cannot override the host's audience" true
+    (Result.is_error (Workspace_broadcast.validate_deferred_fleet_content "@@all @alpha"));
+  check bool "quoted addresses do not change deferred admission" true
+    (Result.is_ok (Workspace_broadcast.validate_deferred_fleet_content "report on `@alpha`"));
   List.iter (fun keeper_name ->
     check int "rejected before projection" 0
       (List.length (Keeper_chat_store.load_all ~base_dir:config.base_path ~keeper_name)))

@@ -56,7 +56,8 @@ val parse : string -> raw_address
     silently reinterpret the author's intent. *)
 
 type workspace_address =
-  | Announcement
+  | Unaddressed
+  | Explicit_all
   | Addressed of { primary : string; context_mentions : string list }
   | Invalid_address
   | Unsupported_selector
@@ -64,8 +65,10 @@ type workspace_address =
 val workspace_address : string -> workspace_address
 (** The first routable name owns the delivery receipt. Later names, in token
     order, narrow the set of additional context recipients. [@@all] wins over
-    direct names. A bare diff marker [@@] is prose. A direct address with no
-    routable name or an unsupported selector cannot become an announcement. *)
+    direct names and stays distinct from an unaddressed message so a host
+    that owns its audience can reject all explicit addresses before admission.
+    A bare diff marker [@@] is prose. A direct address with no routable name
+    or an unsupported selector cannot become an announcement. *)
 
 val routing_target : string -> string option
 (** The one name a single-recipient consumer routes on, found in the same

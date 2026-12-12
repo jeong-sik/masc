@@ -1554,6 +1554,10 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       expect(view.getByTestId('ma-create-keeper-error').textContent).toContain('대문자')
     })
 
+    expect(document.activeElement).toBe(nameInput)
+    expect(nameInput.getAttribute('aria-invalid')).toBe('true')
+    expect(nameInput.getAttribute('aria-describedby')?.split(' ')).toContain(view.getByTestId('ma-create-keeper-error').id)
+
     // Reserved keepers root store dirname blocked case-insensitively
     fireEvent.input(nameInput, { target: { value: 'Tool_Usage' } })
     fireEvent.click(view.getByTestId('ma-create-keeper-submit'))

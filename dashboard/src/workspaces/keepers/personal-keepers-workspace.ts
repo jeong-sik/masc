@@ -919,10 +919,12 @@ interface CreatePersonalKeeperModalProps {
 }
 
 function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
+  const id = useId()
   const [keeperName, setKeeperName] = useState('')
   const [runtimeId, setRuntimeId] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [nameError, setNameError] = useState<string | null>(null)
   const modalRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const submitAbortRef = useRef<AbortController | null>(null)
@@ -961,11 +963,13 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
     if (busy || !isSignedInAccountMember(authSession.peek())) return
     const check = validatePersonalKeeperName(keeperName)
     if (!check.ok) {
-      setError(check.error)
+      setNameError(check.error)
+      inputRef.current?.focus()
       return
     }
     if (props.existingIds.includes(check.value)) {
-      setError(`이미 "${check.value}" 이름의 개인 Keeper가 있습니다.`)
+      setNameError(`이미 "${check.value}" 이름의 개인 Keeper가 있습니다.`)
+      inputRef.current?.focus()
       return
     }
     submitAbortRef.current?.abort('superseded')
@@ -1045,70 +1049,74 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
         if (e.target === e.currentTarget) props.onClose()
       }}
     >
-      <form className="kp-modal" onSubmit=${(e: SyntheticEvent) => void handleSubmit(e)}>
+      <form className="kp-modal kp-create-form" noValidate onSubmit=${(e: SyntheticEvent) => void handleSubmit(e)}>
         <div className="kp-card-head">
-          <h3>+ Create Personal Keeper</h3>
+          <h3>새 개인 Keeper 생성</h3>
           <button type="button" className="btn-ghost" onClick=${props.onClose}>닫기</button>
         </div>
 
-        <p className="kp-roster-sub kp-wrap-text">
-          본인 계정 소유의 개인 Keeper를 생성합니다 (<code>POST /api/v1/auth/keepers</code>).
-        </p>
+        <div className="kp-create-fields kp-personal-fields">
+          ${(nameError || error) && html`
+            <div id=${`${id}-error`} className="ap-error" role="alert" data-testid="ma-create-keeper-error">${nameError ?? error}</div>
+          `}
 
-        ${error && html`<div className="ap-error" role="alert" data-testid="ma-create-keeper-error">${error}</div>`}
-
-        <label className="kp-kv-box">
-          <span className="kp-kv-k">Keeper ID (필수 · 영문 소문자/숫자/._-)</span>
-          <input
-            ref=${inputRef}
-            type="text"
-            className="kp-input"
-            aria-label="개인 Keeper 이름"
-            placeholder="e.g. my-code-reviewer"
-            disabled=${busy}
-            value=${keeperName}
-            onInput=${(e: SyntheticEvent) => {
-              setKeeperName((e.currentTarget as HTMLInputElement).value)
-              if (error) setError(null)
-            }}
-          />
-        </label>
-
-        <label className="kp-kv-box">
-          <span className="kp-kv-k">초기 연결 런타임 (선택)</span>
-          <select
-            className="kp-input"
-            aria-label="초기 연결 런타임"
-            disabled=${busy || props.menu.kind === 'empty'}
-            value=${runtimeId}
-            onChange=${(e: SyntheticEvent) => setRuntimeId((e.currentTarget as HTMLSelectElement).value)}
-          >
-            <option value="">지정 안 함 (생성 후 연결)</option>
-            ${menuChoices(props.menu).map((choice) => html`
-              <option key=${choice.runtimeId} value=${choice.runtimeId}>${choice.label}</option>
-            `)}
-          </select>
-        </label>
-
-        ${props.menu.kind === 'empty' && !menu.connect && html`
-          <div className="kp-notice" data-tone="info" role="note">${menu.placeholder}. 런타임은 만든 뒤에 연결해요.</div>
-        `}
-        ${menu.connect && html`
-          <div className="kp-notice" data-tone="info" role="note">
-            ${menu.placeholder}. 만든 뒤 <strong>Account → 제공자 계정</strong>에서 계정을 연결하고 검증해요.
-            <button
-              type="button"
-              className="btn-ghost kp-toggle-btn"
-              onClick=${() => {
-                props.onClose()
-                props.onNavigate(ROUTE.accountProviders)
+          <label className="kp-kv-box">
+            <span className="kp-kv-k">개인 Keeper 이름</span>
+            <span id=${`${id}-hint`} className="kp-roster-sub">필수 · 영문 소문자, 숫자, 마침표, _, -</span>
+            <input
+              ref=${inputRef}
+              type="text"
+              className="kp-input"
+              aria-label="개인 Keeper 이름"
+              required
+              aria-invalid=${nameError ? true : undefined}
+              aria-describedby=${nameError ? `${id}-error ${id}-hint` : `${id}-hint`}
+              placeholder="e.g. my-code-reviewer"
+              disabled=${busy}
+              value=${keeperName}
+              onInput=${(e: SyntheticEvent) => {
+                setKeeperName((e.currentTarget as HTMLInputElement).value)
+                if (nameError) setNameError(null)
+                if (error) setError(null)
               }}
-            >
-              Account → 제공자 계정 이동
-            </button>
-          </div>
-        `}
+            />
+          </label>
 
+          <label className="kp-kv-box">
+            <span className="kp-kv-k">초기 연결 런타임 (선택)</span>
+            <select
+              className="kp-input"
+              aria-label="초기 연결 런타임"
+              disabled=${busy || props.menu.kind === 'empty'}
+              value=${runtimeId}
+              onChange=${(e: SyntheticEvent) => setRuntimeId((e.currentTarget as HTMLSelectElement).value)}
+            >
+              <option value="">지정 안 함 (생성 후 연결)</option>
+              ${menuChoices(props.menu).map((choice) => html`
+                <option key=${choice.runtimeId} value=${choice.runtimeId}>${choice.label}</option>
+              `)}
+            </select>
+          </label>
+
+          ${props.menu.kind === 'empty' && !menu.connect && html`
+            <div className="kp-notice" data-tone="info" role="note">${menu.placeholder}. 런타임은 만든 뒤에 연결해요.</div>
+          `}
+          ${menu.connect && html`
+            <div className="kp-notice" data-tone="info" role="note">
+              ${menu.placeholder}. 만든 뒤 <strong>Account → 제공자 계정</strong>에서 계정을 연결하고 검증해요.
+              <button
+                type="button"
+                className="btn-ghost kp-toggle-btn"
+                onClick=${() => {
+                  props.onClose()
+                  props.onNavigate(ROUTE.accountProviders)
+                }}
+              >
+                Account → 제공자 계정 이동
+              </button>
+            </div>
+          `}
+        </div>
         <div className="kp-lifecycle-bar">
           <button type="button" className="btn-ghost" disabled=${busy} onClick=${props.onClose}>
             취소

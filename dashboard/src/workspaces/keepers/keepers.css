@@ -2638,6 +2638,71 @@ details[open] > .kp-sub-summary::before {
   min-width: 0;
 }
 
+.kp-create-form > .kp-card-head,
+.kp-create-form > .kp-lifecycle-bar {
+  flex: none;
+}
+
+/* Keep both actions in view on short screens. Leave space for focus rings
+   within the scroller and let long runtime notices wrap. */
+.kp-create-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  overflow-y: auto;
+  margin: calc(-1 * var(--sp-1));
+  padding: var(--sp-1);
+  scroll-padding-block: var(--sp-1);
+}
+
+.kp-create-fields > * {
+  flex: none;
+}
+
+.kp-create-fields :is(.kp-roster-sub, .kp-kv-k),
+.kp-config-card .kp-runtime-target .kp-roster-sub {
+  font: inherit;
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.kp-create-fields [aria-invalid="true"] {
+  border-color: var(--err-fg);
+}
+
+@media (max-height: 28rem) {
+  .kp-modal-backdrop:has(.kp-create-form) {
+    padding-block: var(--sp-2);
+  }
+
+  .kp-create-form {
+    gap: var(--sp-2);
+    max-height: calc(100dvh - var(--sp-4));
+    padding-block: var(--sp-2);
+  }
+}
+
+@media (max-height: 28rem) and (min-width: 32rem) {
+  .kp-operator-fields:has(.kp-field-row),
+  .kp-personal-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    align-items: start;
+  }
+
+  .kp-personal-fields > :is(.ap-error, .kp-notice) {
+    grid-column: 1 / -1;
+  }
+
+  .kp-operator-fields .kp-field-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-1);
+    padding-top: var(--sp-1);
+  }
+}
+
 .kp-empty {
   padding: var(--sp-3);
   border-radius: var(--radius-sm);

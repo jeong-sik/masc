@@ -79,6 +79,24 @@ describe('Keeper creation asks for a name and a runtime', () => {
     })
   })
 
+  it('links a missing name to the prompt, keeps the dialog open and focuses the name for correction', async () => {
+    schema([runtime])
+    const { view, create } = form()
+    const name = view.getByLabelText('이름')
+    const runtimeInput = await view.findByRole('combobox', { name: '런타임' }) as HTMLSelectElement
+    expect(runtimeInput.labels?.[0]?.control).toBe(runtimeInput)
+    fireEvent.input(name, { target: { value: '  ' } })
+    view.getByRole('button', { name: '만들기' }).focus()
+    create()
+    expect(document.activeElement).toBe(name)
+    expect(name.getAttribute('aria-invalid')).toBe('true')
+    expect(name.getAttribute('aria-describedby')).toBe(view.getByRole('alert').id)
+    expect(postConfigPatchApi).not.toHaveBeenCalled()
+    fireEvent.input(name, { target: { value: 'valid' } })
+    expect(name.hasAttribute('aria-invalid')).toBe(false)
+    expect(view.queryByRole('alert')).toBeNull()
+  })
+
   it('shows an apply rejection next to the action that submitted it', async () => {
     schema([runtime])
     vi.mocked(postConfigPatchApi).mockResolvedValueOnce(err({

@@ -257,7 +257,7 @@ export function KeeperSourcePayload(props: {
       <div className="kp-source-outline-body">
         ${view}
         ${open && html`
-          <aside className="kp-outline" aria-label="파일 개요">
+          <section className="kp-outline" aria-label="파일 개요">
             <p className="kp-outline-note" data-testid="code-outline-now">지금 파일의 개요예요. 미리보기는 그때 읽은 내용이라 줄이 다를 수 있어요.</p>
             <${OutlinePanel}
               observed=${resourceCache.observe<readonly OutlineSymbol[]>(outlineKey(props.keeper, source.path)).value}
@@ -266,7 +266,7 @@ export function KeeperSourcePayload(props: {
               onPick=${setPicked}
               onRetry=${() => void loadOutline(props.keeper, source.path, 'manual')}
             />
-          </aside>
+          </section>
         `}
       </div>
     </div>

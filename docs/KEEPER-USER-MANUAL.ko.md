@@ -488,6 +488,33 @@ Auto Judge에서는 `file`, `uniq`, `git ls-remote`, `git cat-file`,
   만들어 주거나 호스트 체크아웃을 sandbox 에 mount 하는 장치는 존재하지
   않는다. playground 가 쓰기 가능한 표면의 전부다.
 
+### 여러 Keeper와 호스트 폴더 공유하기
+
+MASC 서버에 있는 폴더 하나를 고릅니다. Dropbox, Google Drive, iCloud Drive에
+공유 전용 하위 폴더를 만들어도 됩니다. 서버를 실행하는 사용자 계정으로
+워크스페이스에서 다음 명령을 실행하세요. 경로는 이 컴퓨터에서 보이는 실제
+폴더 위치로 바꿉니다. 다른 워크스페이스는 각 명령에 `--base-path PATH`로 지정합니다.
+
+```sh
+masc storage set studio "/path/to/synced/Studio" --write composer --read reviewer
+masc storage list
+```
+
+`--read`는 목록 조회와 파일 가져오기를 허용합니다. `--write`는 여기에 파일 추가도
+허용합니다. 여러 명에게 권한을 주려면 옵션을 반복하세요. 한 번 이상 기동한 Keeper의
+이름과 저장된 ID를 함께 등록합니다. 같은 이름으로 새로 만든 Keeper에게는 권한을
+다시 부여해야 합니다.
+
+`set`을 다시 실행하면 해당 이름의 경로와 **권한 목록 전체**가 바뀝니다.
+`masc storage remove studio`는 등록을 해제합니다. 다음 요청부터 바뀐 권한이
+적용되며 두 명령 모두 폴더와 그 안의 파일을 그대로 둡니다. 호스트는 등록 정보를
+Docker에 마운트하는 설정 디렉터리와 분리해 `<base-path>/.masc/storage/studio.toml`에
+저장합니다. 공유 폴더는 서버 사용자 소유여야 하고 그룹과 기타 사용자의 쓰기 권한이
+없어야 합니다. 워크스페이스의 `.masc` 및 현재 설정 디렉터리와 겹치지 않는 실제
+폴더를 지정하세요. 심볼릭 링크는 등록할 수 없습니다. 폴더 교체나 재마운트로
+장치 번호 또는 inode가 바뀌면 내용을 확인한 뒤 `set`으로 다시 등록합니다.
+`list`에는 삭제한 Keeper도 등록 당시의 이름과 ID로 표시됩니다.
+
 ### 호스트와 파일 주고받기
 
 서버 호스트에서 `masc keeper-files scout`를 실행하면 현재 워크스페이스에 Scout 전용 교환 폴더를 만들고 위치를 출력합니다. 워크스페이스는 `--base-path PATH`로 선택할 수도 있습니다. 서버를 실행하는 사용자 계정으로 Finder나 파일 관리자에서 이 폴더를 여세요.

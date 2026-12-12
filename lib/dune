@@ -160,6 +160,7 @@
   ; Already in this library's link closure through masc.agent_core.
   uucp
   otoml
+  masc.otoml_strings
   masc.sqlite_file
   base64
   graphql

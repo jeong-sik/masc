@@ -182,6 +182,21 @@ class Bank:
     def path(self, clip):
         return asset_path(self.music if clip.speaker is None else self.speech, clip.digest, ".pcm")
 
+    def verify(self, clip):
+        """Hash full files off the clock. A live read only accepts this exact file."""
+        path = self.path(clip)
+        try:
+            with path.open("rb") as stream:
+                info = stream_stat(stream)
+                if info[1] != clip.frames * FRAME_BYTES:
+                    raise AudioError("clip_truncated")
+                if self.verified.get(path) != info:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != clip.digest or stream_stat(stream) != info:
+                        raise AudioError("clip_changed")
+                    self.verified[path] = info
+        except OSError as error:
+            raise AudioError("clip_unavailable") from error
+
     def read(self, clip, position, size):
         path = self.path(clip)
         try:
@@ -190,9 +205,7 @@ class Bank:
                 if info[1] != clip.frames * FRAME_BYTES:
                     raise AudioError("clip_truncated")
                 if self.verified.get(path) != info:
-                    if hashlib.file_digest(stream, "sha256").hexdigest() != clip.digest:
-                        raise AudioError("clip_changed")
-                    self.verified[path] = info
+                    raise AudioError("clip_not_verified")
                 stream.seek(position * FRAME_BYTES)
                 data = stream.read(size * FRAME_BYTES)
                 if len(data) != size * FRAME_BYTES or stream_stat(stream) != info:

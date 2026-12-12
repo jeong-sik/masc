@@ -1,14 +1,18 @@
 """Audio reaching a consumer, including a missing file and off-air time."""
 
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_radio_station import StationFixture
 from editorial import script
+from inputs import Refusal
+from newsroom import Newsroom
 from reel import AudioError, Clip, FRAME_BYTES, RATE, ROUND_FRAMES, Reel
 from studio import Studio
 from transmitter import Transmitter
@@ -37,7 +41,9 @@ class TestOutput(StationFixture):
             self.rounds.append([tone(self.root, (j + 1) * 10 + i, actor, actor=actor, step=step)
                                 for j, (step, actor, _) in enumerate(group)])
         self.reel = Reel.episode(self.rounds, [self.studio.tracks["orbit"], self.studio.tracks["platform"]])
-        self.room.rendered(self.start, self.row["revision"], self.now, reel=self.reel.save(self.root))
+        digest = self.reel.save(self.root)
+        self.room.rendered(self.start, self.row["revision"], self.now, reel=digest)
+        self.studio.warm([digest])
 
     def test_complete_two_hours_including_next_handover(self):
         labels = {}
@@ -97,8 +103,67 @@ class TestOutput(StationFixture):
                          [{"first": self.start + 7200, "until": self.start + 14400}])
         self.assertFalse(resumed.coverage(self.start, self.now)["full_show_emitted"])
 
+    def test_recovery_pages_only_current_management_for_an_old_missing_reel(self):
+        heard = []
+        self.transmitter.emit(self.start, heard.append)
+        sealed = self.room.log(self.start)["edition"]
+        (self.root / (self.room.get(self.start)["reel"] + ".json")).unlink()
+        self.lineup = replace(self.lineup, name="새 채널")
+        self.now = self.start + 1
+        self.restart()
+        resumed = Transmitter(self.room, self.studio, self.studio.warm())
+        resumed.emit(self.now, heard.append)
+        self.assertEqual(heard[-1].source, "reserve")
+        self.assertEqual({p["keeper"] for p in self.outbound()}, {"fm-calendar", "fm-chief"})
+
+        self.lineup = replace(self.lineup, desks={**self.lineup.desks, "director": "fm-chief-next"})
+        self.now += 1
+        self.restart()
+        resumed = Transmitter(self.room, self.studio, self.studio.warm())
+        resumed.emit(self.now, heard.append)
+        self.assertEqual(self.room.log(self.start)["edition"], sealed)
+        self.assertEqual(sorted(p["keeper"] for p in self.outbound()), ["fm-calendar", "fm-chief-next"])
+        for page in self.outbound():
+            self.room.receipt(page["delivery"], self.now, "webhook:confirmed")
+        self.room.take(self.now)
+        self.assertEqual(self.outbound(), [])
+        pages = self.room.log(self.start)["pages"]
+        self.assertEqual({p["keeper"] for p in pages if p["purpose"] == "substitute"},
+                         {"fm-calendar", "fm-chief", "fm-chief-next"})
+
+    def test_same_volume_cannot_start_a_competing_slot(self):
+        self.transmitter.emit(self.start, lambda packet: None)
+        shifted = replace(self.lineup, epoch=self.lineup.epoch + 3600)
+        with self.assertRaises(Refusal) as problem:
+            Newsroom(self.room.db, shifted, self.library)
+        self.assertEqual(problem.exception.code, "clock_alignment")
+        self.lineup = replace(self.lineup, epoch=self.lineup.epoch + 7200)
+        self.now = self.start + 1
+        self.restart()
+        resumed = Transmitter(self.room, self.studio, self.studio.warm())
+        resumed.emit(self.now, lambda packet: None)
+        self.assertEqual(resumed.coverage(self.start, self.now)["primary_seconds"], 2)
+        self.assertEqual(self.room.db.execute("SELECT count(*) FROM editions WHERE feed IS NOT NULL").fetchone()[0], 1)
+
+    def test_published_packet_is_not_repeated_after_receipt_failure(self):
+        heard = []
+        self.transmitter.emit(self.start, heard.append)
+        second = self.start + 2
+        self.room.db.execute("""CREATE TRIGGER reject_receipt BEFORE INSERT ON transmissions
+                                BEGIN SELECT RAISE(ABORT, 'receipt failed'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.transmitter.emit(second, heard.append)
+        self.room.db.execute("DROP TRIGGER reject_receipt")
+        self.transmitter.emit(second, heard.append)
+        self.transmitter.emit(second + 1, heard.append)
+        self.assertEqual([p.second for p in heard], [self.start, second, second + 1])
+        coverage = self.transmitter.coverage(self.start, second + 1)
+        self.assertEqual((coverage["emitted_seconds"], coverage["unobserved_seconds"]), (2, 2))
+        self.assertEqual(coverage["outages"], [{"first": self.start + 1, "until": second + 1}])
+
     def test_interleaved_reads_cross_fades_and_speech_without_drift(self):
         song = tone(self.music, 1000, "long", frames=3 * RATE)
+        self.studio.bank.verify(song)
         tape = Reel.episode(self.rounds, [song])
         boundary = RATE + tape.cues[1].duration
         whole = tape.read(self.studio.bank, boundary - RATE, RATE * 2)

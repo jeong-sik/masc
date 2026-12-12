@@ -40,7 +40,9 @@ def seal_pcm(temporary, directory, title, speaker, step):
         if size % FRAME_BYTES or not any(block.strip(b"\0") for block in iter(lambda: stream.read(65536), b"")):
             raise AudioError("empty_pcm")
     digest = digest_file(temporary)
-    temporary.replace(directory / (digest + ".pcm"))
+    target = directory / (digest + ".pcm")
+    if not target.is_file() or digest_file(target) != digest:
+        temporary.replace(target)
     return Clip(digest, size // FRAME_BYTES, title, speaker, step)
 
 
@@ -87,15 +89,28 @@ class Studio:
         self.reserve = Reel.reserve([self.tracks[name] for name in lineup.reserve])
         self.state = state
 
-    def warm(self):
+    def warm(self, reels=()):
         # Keep one complete, verified reserve song in memory, independent of
         # the filesystem and speech provider once the transmitter is running.
+        backup = None
         for clip in self.reserve.cues[0].clips:
             try:
-                return clip, self.bank.read(clip, 0, clip.frames)
+                self.bank.verify(clip)
+                if backup is None:
+                    backup = clip, self.bank.read(clip, 0, clip.frames)
             except AudioError:
                 continue
-        raise AudioError("no_reserve_audio")
+        if backup is None:
+            raise AudioError("no_reserve_audio")
+        for digest in reels:
+            try:
+                for cue in Reel.load(self.state, digest).cues:
+                    for clip in cue.clips:
+                        self.bank.verify(clip)
+            except AudioError:
+                # Leave it unavailable. The transmitter will record the handover.
+                continue
+        return backup
 
     async def speak(self, step, keeper, message):
         with tempfile.TemporaryDirectory(dir=self.state) as temp:
@@ -121,5 +136,5 @@ class Studio:
         songs = [self.tracks[name] for name in draft[Step.OPEN]["tracks"]]
         reel = Reel.episode(rounds, songs)
         for clip in (*songs, *(c for group in rounds for c in group)):
-            await asyncio.to_thread(self.bank.read, clip, 0, 1)
+            await asyncio.to_thread(self.bank.verify, clip)
         return reel.save(self.state)

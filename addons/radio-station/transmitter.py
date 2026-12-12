@@ -92,7 +92,11 @@ class Transmitter:
 
     def emit(self, second, publish):
         """Publish once for the present second. Never replay missed audio as live."""
-        if self.cursor is not None and second < self.cursor:
+        # Publishing and storing its receipt are separate effects. Even if SQLite
+        # refuses the receipt, do not publish this packet twice in this process.
+        # Leave cursor at the last committed end so the gap remains observable.
+        if ((self.latest is not None and second <= self.latest.second)
+                or (self.cursor is not None and second < self.cursor)):
             return
         packet = self.packet(second)
         publish(packet)
@@ -109,7 +113,9 @@ class Transmitter:
         self.cursor = second + 1
 
     def coverage(self, start, now):
-        self.room.lineup.brief(start)
+        if self.room.lookup(start) is None:
+            # Predictions and slots missed entirely have no stored edition.
+            self.room.lineup.brief(start)
         end = start + SLOT_SECONDS
         spans = [dict(row) for row in self.room.db.execute(
             "SELECT first,until,source,reason FROM transmissions WHERE start=? ORDER BY first", (start,))]

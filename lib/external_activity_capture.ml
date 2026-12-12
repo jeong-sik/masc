@@ -46,6 +46,9 @@ let room = function
   | Discord { guild_id = None; _ } | Dashboard _ | Webhook _
   | Agent | Broadcast | Gate _ -> None
 
+let reply_key ~operation_id ~first_seq =
+  Yojson.Safe.to_string (`List [`String operation_id; `Int first_seq])
+
 let chat ~base_path ~keeper ?room ?key channel =
   let owner = match A.keeper keeper with
     | result -> result

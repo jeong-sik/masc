@@ -181,6 +181,30 @@ or some rows were unreadable. The timeline then covers the returned Keepers.
   becomes available. **저장 참조** reports the size of a separately stored
   response. Expanding it shows the recorded reference only.
 
+### Reading webhooks and channel messages together
+
+**전체** interleaves tool calls and external activity by observation time. Choose
+**수신** for inbound traffic or **발신** for outbound traffic, then choose a
+service. For example, **발신 → Webhook** shows installation and binding names
+and the HTTP status when available. Search a channel name under **수신 → Slack**.
+Use **도구 호출** to return to just the tool result cards.
+
+- Slack and Discord messages, ambient observations, replies and posts can
+  appear even for Keepers without attached tools. Supported Telegram and
+  iMessage paths also record activity. Webhooks with no assigned Keeper
+  appear under **워크스페이스** and drop out when you select a Keeper.
+- **수신됨** means MASC admitted the event. **전송 확인** means the channel
+  reported success or the webhook returned HTTP 2xx. Neither confirms that
+  anyone read it or that downstream work finished. Check the destination
+  before retrying **전송 미확인** to avoid duplicate sends. **발신 안 됨** means
+  the attempt stopped before dispatch.
+- The first page covers the latest 100 receipts. Choose **이전 수발신 더 보기**
+  for older records or **새로고침** for the latest page. Filters and counts cover
+  loaded records. **수발신 다시 시도** retries a failed read while keeping tool results.
+- Capture begins on installation. The activity index omits bodies, headers
+  and URLs. Shutdown, storage errors and a full queue can leave gaps. The
+  timeline never replays deliveries.
+
 ### Exploring returned results
 
 | Result | In the Dashboard |

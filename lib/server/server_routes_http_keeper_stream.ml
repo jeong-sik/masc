@@ -3197,7 +3197,7 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
               let observe =
                 External_activity_capture.chat ~base_path ~keeper:keeper_name
                   ?room:(External_activity_capture.room operation_payload.source.surface)
-                  ~key:operation_id channel in
+                  ~key:(External_activity_capture.reply_key ~operation_id ~first_seq) channel in
               fun result ->
                 observe (External_activity.Reply
                   (match result with Ok () -> Confirmed | Error _ -> Unconfirmed))

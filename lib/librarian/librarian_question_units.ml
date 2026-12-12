@@ -67,7 +67,17 @@ let contents stores ~(width : Librarian_width.width) { before; head; after } =
   in
   let* before = read_whole stores [] before in
   let* head_read = read_content stores head ~take:head_take in
-  let* after = read_whole stores [] after in
+  (* A bad unit cannot become the head for retry or operator action if
+     every question about an earlier unit also fails on it. No bytes of
+     a failed unit contribute to the offered range or move its cursor. *)
+  let after =
+    Librarian_delivery_laws.successful_after
+      (fun span ->
+         match Librarian_unit_content.read stores span ~take:Rest_of_unit with
+         | Ok content -> Some content
+         | Error (Unreadable _ | Unread _) -> None)
+      after
+  in
   let (last : Librarian_unread.span), (ended : Librarian_unit_content.read) =
     match List.rev after with
     | last :: (_ : (Librarian_unread.span * Librarian_unit_content.read) list) -> last

@@ -44,8 +44,10 @@ type contents_error =
   (** A byte file or the external store could not be read, or it changed
       while it was read. *)
 
-(** Only the head is cut by a width of items. Every other unit is read to
-    its end. The reach is where the last unit's read ended. *)
+(** Only the head is cut by a width of items. A content error through
+    the head stops the question. A later error ends it just before that
+    unit, which stays unread. Only complete later units contribute to
+    the reach, the trace and the offered width. *)
 val contents
   :  Librarian_unit_content.stores
   -> width:Librarian_width.width

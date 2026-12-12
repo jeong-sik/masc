@@ -3343,7 +3343,12 @@ describe('workspaces/runtime', () => {
 
     // Detach: the declaration keeps `instance_id: null`; the retained record is still reachable from the address.
     resourceCache.invalidateKey('runtime:lane-addons')
-    payload = { configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [declaration('one', null)] }, instances: [instance('w1', 'retained')], rows: [], coverage: [] }
+    payload = {
+      configuration: { directory: '/cfg/lane-addons', complete: true, issues: [],
+        declarations: [{ ...declaration('one', null), desired_revision: 'rev' }] },
+      instances: [{ ...instance('w1', 'retained'), configuration: { id: 'one', revision: 'rev' } }],
+      rows: [], coverage: [],
+    }
     await act(async () => { await resourceCache.fetch('runtime:lane-addons', (signal) => apiGet('/api/v1/lane-addons', { signal }), { reason: 'manual' }) })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-address-missing"]')).toBeNull())
     expect(container.querySelector('[data-testid="addon-address-opened"]')?.textContent).toContain('one')

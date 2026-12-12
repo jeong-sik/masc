@@ -101,7 +101,8 @@ import type {
 } from './types'
 import { KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY } from './types'
 import { installationAddressOf, readLaneAddons } from './addon-address'
-import { musicStudioPath } from '../../routes/paths'
+import { entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
+import { currentRoute } from '../../routes/router'
 
 function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
   const ctx = 'GET /api/v1/lane-addons/asks'
@@ -232,14 +233,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const createManifestListId = useId()
   // A declared install asks before Detach, because Detach deletes its declaration file (#57322).
   const [detachConfirm, setDetachConfirm] = useState<DetachTarget | null>(null)
-  // A new instance address clears an earlier click choice so the address wins.
-  useEffect(() => {
-    setSelectedModuleId(null)
-    setSelectedId(null)
-    setAttachedSelectId(null)
-    setCreatedSelectSourcePath(null)
-    setDetachConfirm(null)
-  }, [props.entityId])
   const [catalog, setCatalog] = useState<PackageCatalogPayload | null>(null)
   const [preview, setPreview] = useState<PackagePreview | null>(null)
   const [attachRunId, setAttachRunId] = useState('default')
@@ -249,32 +242,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // turns retained (or a declaration whose `instance_id` becomes null after a
   // detach) moves the list without waiting for `kind` to change.
   const [pastOverride, setPastOverride] = useState<boolean | null>(null)
-  useEffect(() => {
+  // A rack pick leaves the URL alone. Only navigating to that installation
+  // again should override the pick. Refreshing the rack keeps the route.
+  const linkRequest = props.entityId === undefined ? undefined : currentRoute.value
+  const [previousLink, setPreviousLink] = useState({ id: props.entityId, linkRequest })
+  if (previousLink.id !== props.entityId || previousLink.linkRequest !== linkRequest) {
+    setPreviousLink({ id: props.entityId, linkRequest })
+    setSelectedModuleId(null)
+    setSelectedId(null)
+    setAttachedSelectId(null)
+    setCreatedSelectSourcePath(null)
+    setDetachConfirm(null)
     setPastOverride(null)
-  }, [props.entityId])
-  // `#/lanes/addons/<installation_id>` names a declaration, not a worker
-  // instance (#56660). Resolve it through `configuration.declarations[]`. After
-  // a detach the declaration keeps `instance_id: null` while the worker's
-  // record stays in `instances[]` as retained under the same `addon_id`, so the
-  // address still reaches that record.
-  const addressedDeclaration = props.entityId !== undefined && addonsObs.kind === 'value'
-    ? addonsObs.data?.configuration?.declarations?.find((d) => d.id === props.entityId)
-    : undefined
-  const addressedInstanceId = (() => {
-    const installationId = props.entityId
-    if (!installationId || addonsObs.kind !== 'value') return undefined
-    const declared = addressedDeclaration?.instance_id
-    if (declared) return declared
-    return addonsObs.data?.instances?.find((i) => i.addon_id === installationId)?.instance_id
-  })()
-  const addressedDeclared = addressedDeclaration !== undefined
-  const addressedRows = (() => {
-    if (addressedInstanceId === undefined || addonsObs.kind !== 'value') return []
-    return addonsObs.data?.instances?.filter((i) => i.instance_id === addressedInstanceId) ?? []
-  })()
-  // A retained installation named by the address is only listed under past
-  // records, so open that list for it; an attached one returns to the live list.
-  const addressedRetained = addressedRows.length > 0 ? addressedRows.every((i) => i.runtime_presence !== 'live') : undefined
+  }
   const setShowPast = (next: boolean) => setPastOverride(next)
   const [bindingText, setBindingText] = useState(EMPTY_BINDING_TEXT)
   const askPromptId = useId()
@@ -425,6 +405,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
     rows: payload.rows ?? [],
   }, asks ?? []), [payload, asks])
   const modules = rack === null ? [] : modulesOf(rack)
+  // After detach the declaration has no live instance. The rack already
+  // resolves its record by owner and revision. Several installations can
+  // share one package, so only use addon_id for an undeclared worker.
+  const addressedDeclaration = configuration?.declarations.find((d) => d.id === props.entityId)
+  const addressedDeclared = addressedDeclaration !== undefined
+  const addressedInstanceId = (() => {
+    if (props.entityId === undefined) return undefined
+    if (!addressedDeclaration) return instances.find((i) => i.addon_id === props.entityId)?.instance_id
+    return addressedDeclaration.instance_id
+      ?? modules.find((m) => m.declared && m.id === addressedDeclaration.id)?.instance?.instance_id
+  })()
+  const addressedRows = addressedInstanceId === undefined ? [] : instances.filter((i) => i.instance_id === addressedInstanceId)
+  const addressedRetained = addressedRows.length > 0 && addressedRows.every((i) => i.runtime_presence !== 'live')
   // null: not read (this session is not the operator's, or the read is out or failed). Not the same as none.
   const subscriptions = rack !== null && subscriptionsObs.kind === 'value' ? linkSubscriptions(rack, subscriptionsObs.data) : null
   // A save replaces the whole configuration and names the revision this render read. The configuration is read
@@ -486,7 +479,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // the user has since opened. Picking the addressed row still follows it.
   const followsAddress = pickedModule === undefined || pickedModule.installationId === props.entityId
     || pickedModule.instance?.instance_id === addressedInstanceId
-  const showPast = pastOverride ?? (followsAddress && addressedRetained === true)
+  const showPast = pastOverride ?? (followsAddress && addressedRetained)
   const selectedModule = showPast
     ? null
     : pickedModule
@@ -506,6 +499,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ?? past[0]
       ?? null
     : selectedModule?.instance ?? null
+  // The link names an installation. Only its resolved record can satisfy
+  // that link in the past list, where rows are otherwise keyed by worker.
+  const selectedPastKey = showPast && addressedDeclared && selectedInstance !== null
+    && selectedInstance.instance_id === addressedInstanceId
+    ? addressedDeclaration.id : selectedInstance?.instance_id
   const selectedAttached = selectedInstance?.runtime_presence === 'live'
   // The rack can fall back to another module for browsing. Never bind
   // private controls to that fallback when a specific target was lost.
@@ -953,8 +951,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
           ? html`<div className="ap-error" role="alert" data-testid="addon-address-missing">
             주소의 Add-on 설치 <span className="mono">${props.entityId}</span> 를 찾을 수 없습니다. 떨어져 나갔거나 이 워크스페이스의 설치가 아닐 수 있어요.
           </div>`
-          : html`<div className="dtable-absent" data-testid="addon-address-opened">
-            주소로 연 설치 <span className="mono">${props.entityId}</span>
+          : html`<div className="wka-h" data-testid="addon-address-opened">
+            <h3>링크 대상 · <span className="mono">${addressedDeclaration.id}</span></h3>
+            <button type="button" className="btn-ghost" data-opens-detail
+              aria-label=${`${addressedDeclaration.id} 다시 열기`}
+              onClick=${() => props.onNavigate(entityPath(ROUTE.lanesAddons, addressedDeclaration.id))}>다시 열기</button>
           </div>`}
       `}
 
@@ -1629,9 +1630,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 detailLabel="상세"
                 defaultMasterWidth=${560}
                 maxMasterWidth=${1100}
-                selectionKey=${selectedModule?.id ?? selectedInstance?.instance_id ?? WHOLE_RACK_KEY}
+                selectionKey=${selectedModule?.id ?? selectedPastKey ?? WHOLE_RACK_KEY}
                 onDetailVisibilityChange=${setDetailVisible}
                 linkedKey=${props.entityId ?? null}
+                linkRequest=${linkRequest}
                 master=${masterPane}
                 detail=${detailPane}
               />

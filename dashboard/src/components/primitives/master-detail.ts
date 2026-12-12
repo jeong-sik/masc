@@ -57,6 +57,8 @@ export interface MasterDetailProps {
   readonly selectionKey?: string | number | null
   /** The item a link to this screen names, `null` for a link to the screen. */
   readonly linkedKey?: string | number | null
+  /** Pass the same object across data refreshes and a new one when the reader follows the link again. */
+  readonly linkRequest?: object
   /** Show the list on narrow screens when the address stops naming an item. */
   readonly showMasterOnUnlink?: boolean
   readonly onReturnToList?: () => void
@@ -155,10 +157,11 @@ export function MasterDetail(props: MasterDetailProps) {
   const linkShowsDetail = awaited !== null && selected !== null && (awaitedIsThere || selected === kept)
   const shownPane: Pane = linkShowsDetail || asked === 'detail' ? 'detail' : 'master'
 
-  // The address changed while this screen is open.
-  const [linkedBefore, setLinkedBefore] = useState(linked)
-  if (linkedBefore !== linked) {
-    setLinkedBefore(linked)
+  // A second visit to the same address also reopens a detail the reader left.
+  const request = linked === null ? undefined : props.linkRequest
+  const [previous, setPrevious] = useState({ linked, request })
+  if (previous.linked !== linked || previous.request !== request) {
+    setPrevious({ linked, request })
     setAwaited(linked)
     if (linked === null) {
       setAsked(props.showMasterOnUnlink ? 'master' : shownPane)

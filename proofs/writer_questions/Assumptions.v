@@ -50,3 +50,11 @@ Print Assumptions Personal.no_citation.
 Print Assumptions Personal.independent_claim.
 Print Assumptions Personal.withheld_even_if_removed.
 Print Assumptions Personal.no_attribution.
+Print Assumptions Settlement.retry_is_live.
+Print Assumptions Settlement.ready_is_safe.
+Print Assumptions Settlement.exact_additions.
+Print Assumptions Settlement.written_ids_are_clear.
+Print Assumptions Settlement.clear_input.
+Print Assumptions Settlement.retry_progress.
+Print Assumptions Settlement.finite_settlement.
+Print Assumptions Settlement.changed_materialization.

@@ -683,3 +683,171 @@ Proof.
 Qed.
 End Sources.
 End Personal.
+
+(** Check the actual materialized facts. This final step needs no
+    correspondence premise between a proposed and a materialized id.
+    On conflict retry without the entire operation: keeping the removal
+    half of a revision would lose the original. *)
+Module Settlement.
+Inductive result (Op Credit Fact : Type) :=
+  | Ready (credit : Credit) (added : list Fact)
+  | Retry (op : Op) (seq : nat).
+Arguments Ready {Op Credit Fact} _ _.
+Arguments Retry {Op Credit Fact} _ _.
+
+Section Addition.
+Context {Op Credit Fact : Type}
+        (emit : Credit -> Op -> Credit * option Fact)
+        (removed : Fact -> option nat).
+
+Fixpoint scan (live : list Op) credit rev_added : result Op Credit Fact :=
+  match live with
+  | [] => Ready credit (rev rev_added)
+  | op :: tail =>
+    let '(next, candidate) := emit credit op in
+    match candidate with
+    | None => scan tail next rev_added
+    | Some fact =>
+      match removed fact with
+      | Some n => Retry op n
+      | None => scan tail next (fact :: rev_added)
+      end
+    end
+  end.
+
+Definition build live credit := scan live credit [].
+
+Lemma safe_rows live credit pending final added :
+  Forall (fun f => removed f = None) pending ->
+  scan live credit pending = Ready final added ->
+  Forall (fun f => removed f = None) added.
+Proof.
+  revert credit pending. induction live as [|op tail IH]; cbn; intros credit pending H.
+  - intro E. injection E as _ <-. now apply Forall_rev.
+  - destruct (emit credit op) as [next [f|]]; [|now apply IH].
+    destruct (removed f) eqn:D; [discriminate|].
+    apply IH. now constructor.
+Qed.
+
+Theorem retry_is_live live credit op n :
+  build live credit = Retry op n -> In op live /\ exists f, removed f = Some n.
+Proof.
+  enough (forall pending, scan live credit pending = Retry op n ->
+      In op live /\ exists f, removed f = Some n) by apply (H []).
+  revert credit. induction live as [|x tail IH]; cbn; [discriminate|].
+  intros credit pending.
+  destruct (emit credit x) as [next [f|]]; [|firstorder].
+  destruct (removed f) eqn:E.
+  - intro H. injection H as -> ->. firstorder.
+  - specialize (IH next (f :: pending)). tauto.
+Qed.
+
+Theorem ready_is_safe live credit final added :
+  build live credit = Ready final added -> forall f, In f added -> removed f = None.
+Proof.
+  intros E. apply Forall_forall.
+  eapply safe_rows; [constructor|exact E].
+Qed.
+
+(** What the old left fold would produce if it never had to retry. *)
+Definition step (state : Credit * list Fact) x :=
+  let '(credit, acc) := state in
+  let '(next, out) := emit credit x in
+  (next, match out with None => acc | Some f => f :: acc end).
+
+Theorem exact_additions live credit final added :
+  build live credit = Ready final added ->
+  fold_left step live (credit, []) = (final, rev added).
+Proof.
+  enough (forall pending, scan live credit pending = Ready final added ->
+    fold_left step live (credit,pending) = (final,rev added)) by apply (H []).
+  revert credit. induction live as [|op tail IH]; intros credit pending; cbn.
+  - intro E. injection E as -> <-. now rewrite rev_involutive.
+  - unfold step. destruct (emit credit op) as [next [f|]]; [|apply IH].
+    destruct (removed f); [discriminate|apply IH].
+Qed.
+End Addition.
+
+Section Written.
+Context {Id Map Op Credit Fact : Type}
+        (empty : Map) (put : Id -> nat -> Map -> Map)
+        (get : Id -> Map -> option nat)
+        (key : Fact -> Id) (emit : Credit -> Op -> Credit * option Fact).
+Hypothesis blank : forall k, get k empty = None.
+Hypothesis hit : forall k n m, get k (put k n m) = Some n.
+Hypothesis miss : forall k j n m, k <> j -> get k (put j n m) = get k m.
+
+Definition check (rows : list (Withdrawal.entry (Id:=Id))) (m : Map) :=
+  match rows with
+  | [] => fun _ : Fact => None
+  | _ :: _ => fun f => get (key f) m
+  end.
+
+Definition prepare rows :=
+  let m := Withdrawal.index empty put rows in (m, check rows m).
+
+Theorem written_ids_are_clear batches live credit final added :
+  let rows := Withdrawal.chronological (fold_left Withdrawal.record batches []) in
+  build emit (snd (prepare rows)) live credit = Ready final added ->
+  forall f n, In f added -> ~ In (key f,n) (concat batches).
+Proof.
+  rewrite Withdrawal.between_issue_and_reply.
+  destruct (concat batches) as [|row rest]; [intros; cbn; tauto|].
+  cbn zeta. intros E f n I.
+  pose proof (@ready_is_safe Op Credit Fact emit
+    (check (row :: rest) (Withdrawal.index empty put (row :: rest))) live credit final added E f I) as V.
+  exact (proj1 (@Withdrawal.lookup_exact Id Map empty put get blank hit miss
+     (key f) (row :: rest)) V n).
+Qed.
+
+Theorem clear_input live credit :
+  exists c facts, build emit (snd (prepare [])) live credit = Ready c facts.
+Proof.
+  destruct (build emit (snd (prepare [])) live credit) as [c facts|op n] eqn:E.
+  - eauto.
+  - apply retry_is_live in E. destruct E as [_ [f H]]. discriminate.
+Qed.
+End Written.
+
+(** Both failed materialization and a lost successor remove a live op
+    and recompute the entire plan. At least one operation disappears
+    on every nonterminal round. *)
+Section Progress.
+Context {Op : Type}.
+
+Lemma filter_le (keep : Op -> bool) live :
+  length (filter keep live) <= length live.
+Proof.
+  induction live; cbn; [lia|]. destruct (keep a); cbn; lia.
+Qed.
+
+Theorem retry_progress (keep : Op -> bool) live op :
+  In op live -> keep op = false -> length (filter keep live) < length live.
+Proof.
+  induction live as [|x live IH]; cbn; [tauto|].
+  intros [<-|I] E.
+  - rewrite E. pose proof (filter_le keep live). lia.
+  - specialize (IH I E). destruct (keep x); cbn; lia.
+Qed.
+
+Inductive retries : list Op -> list Op -> nat -> Prop :=
+| Done live : retries live live 0
+| Remove live op keep final steps :
+    In op live -> keep op = false -> retries (filter keep live) final steps ->
+    retries live final (S steps).
+
+Theorem finite_settlement live final steps :
+  retries live final steps -> steps + length final <= length live.
+Proof.
+  induction 1; [lia|].
+  pose proof (retry_progress keep live op H H0). lia.
+Qed.
+End Progress.
+
+Theorem changed_materialization :
+  let emit := fun (count op : nat) => (S count, Some (S op)) in
+  let removed := fun f => if f =? 4 then Some 27 else None in
+  build emit removed [1;3;5] 0 = Retry 3 27 /\
+  build emit removed [1;5] 0 = Ready 2 [2;6].
+Proof. split; reflexivity. Qed.
+End Settlement.

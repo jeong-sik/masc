@@ -41,7 +41,7 @@ OCaml via `ExtrOcamlBasic`.
 | `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 35 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 24 |
 | `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml` and `librarian_machine.ml` | 99 |
-| `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml` | 50 |
+| `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml` and `librarian_plan.ml` | 58 |
 | `writer_registry` | `proofs/writer_registry/WriterRegistryLaws.v` | `lib/librarian/librarian_registry_laws.{ml,mli}` | `lib/librarian/librarian_writers.ml` | 42 |
 | `patchbay_wake` | `proofs/patchbay_wake/PatchbayWakeLaws.v` | `lib/patchbay/patchbay_wake_laws.{ml,mli}` | `lib/patchbay/patchbay_engine.ml` (`check_sample_hold` calls `decide` with the actual recipient and persisted announcement state) | 21 |
 | `patchbay_heard_at` | `proofs/patchbay_heard_at/PatchbayHeardAtLaws.v` | `lib/patchbay_heard_at_laws/patchbay_heard_at_laws.{ml,mli}` | `lib/patchbay/patchbay_signal.ml` | 8 |
@@ -189,6 +189,33 @@ Eio scheduling and the atomic primitives are outside that argument.
 settles. `check_wait` separates the caller deadline from the current slot's
 monotonic age. The cache claim, cancellation and lane tests exercise the
 OCaml callers with a real executor pool.
+
+### Writer questions
+
+A callback carries a freshly allocated ticket. The display counter
+wraps at the machine limit. `Session` uses an unbounded ordinal for
+allocation and proves at most one consumption per ticket over any
+mailbox history. This uses identity on live allocations. The issuer
+and consumer stay in the same process. The response gate checks the
+question kind, identifiers and issued slots before applying its effects.
+The worker remains responsible for the request contents, walk and reads.
+
+`Withdrawal` records all removals between issue and handling the reply,
+including support loss and repeated removal of the same id. The first
+conflicting reference cites its latest withdrawal. A room or molt reply
+requires an empty history. A read can keep independent operations.
+`Personal` reserves authenticated offsets and the ordinary ids of both
+forms of a scoped claim before charging names or promotion capacity.
+Withdrawal of the scoped proposal keeps that reservation in force.
+The adapter supplies validated attribution and redaction. The test
+compares ids and citations and does not recognize arbitrary paraphrases.
+
+`Settlement.written_ids_are_clear` covers the actual additions produced
+by the extracted fold with an arbitrary materializer. Each retry removes
+at least one live operation and rebuilds the plan from the original
+facts. A direct re-add remains possible. The map and set operations must
+satisfy the usual lookup laws. The journal encoder, provenance checks
+and fact support calculation are separate obligations.
 
 ### Writer observations and requests
 

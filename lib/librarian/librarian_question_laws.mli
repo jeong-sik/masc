@@ -103,3 +103,26 @@ module Personal :
 
   val publish : 'a1 option -> 'a2 option -> 'a2 option
  end
+
+module Settlement :
+ sig
+  type ('op, 'credit, 'fact) result =
+  | Ready of 'credit * 'fact list
+  | Retry of 'op * int
+
+  val scan :
+    ('a2 -> 'a1 -> 'a2 * 'a3 option) -> ('a3 -> int option) -> 'a1 list ->
+    'a2 -> 'a3 list -> ('a1, 'a2, 'a3) result
+
+  val build :
+    ('a2 -> 'a1 -> 'a2 * 'a3 option) -> ('a3 -> int option) -> 'a1 list ->
+    'a2 -> ('a1, 'a2, 'a3) result
+
+  val check :
+    ('a1 -> 'a2 -> int option) -> ('a3 -> 'a1) -> 'a1 Withdrawal.entry list
+    -> 'a2 -> 'a3 -> int option
+
+  val prepare :
+    'a2 -> ('a1 -> int -> 'a2 -> 'a2) -> ('a1 -> 'a2 -> int option) -> ('a3
+    -> 'a1) -> 'a1 Withdrawal.entry list -> 'a2 * ('a3 -> int option)
+ end

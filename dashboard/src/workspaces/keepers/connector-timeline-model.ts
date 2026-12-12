@@ -78,6 +78,7 @@ export interface TimelineFilters {
   readonly query?: string
   readonly from?: string
   readonly to?: string
+  readonly tool?: string
   readonly outcome?: RecordedToolOutcome
   readonly oldest?: boolean
 }
@@ -87,15 +88,36 @@ export function newestFirst(a: TimelineCall, b: TimelineCall) {
   return b.entry.ts - a.entry.ts
 }
 
-export function filterCalls(rows: readonly TimelineCall[], filters: TimelineFilters) {
+// Count all the service choices for the selected Keeper, dates and status.
+// The service and operation narrow the results without hiding alternatives.
+export function timelineOptions(rows: readonly TimelineCall[], filters: TimelineFilters) {
   const keepers = new Set(filters.keepers)
   const services = new Set(filters.services)
+  const singleService = services.size === 1 ? filters.services?.[0] : undefined
   const query = normalize(filters.query ?? '')
-  return rows.filter(row =>
-    (!keepers.size || keepers.has(row.entry.keeper)) && (!services.size || services.has(row.connection.providerId))
-    && (!filters.outcome || filters.outcome === row.outcome)
-    && (!filters.from || row.day >= filters.from)
-    && (!filters.to || (row.day && row.day <= filters.to))
-    && (!query || row.search.includes(query)),
-  ).sort((a, b) => filters.oldest && a.instant && b.instant ? newestFirst(b, a) : newestFirst(a, b))
+  const counts = new Map<string, number>()
+  const tools = new Map<string, string>()
+  const results: TimelineCall[] = []
+  let total = 0
+  for (const row of rows) {
+    const provider = row.connection.providerId
+    if (singleService === provider) tools.set(row.entry.tool, row.operation)
+    if (keepers.size && !keepers.has(row.entry.keeper)) continue
+    if (filters.outcome && filters.outcome !== row.outcome) continue
+    if (filters.from && row.day < filters.from) continue
+    if (filters.to && (!row.day || row.day > filters.to)) continue
+    if (query && !row.search.includes(query)) continue
+    counts.set(provider, (counts.get(provider) ?? 0) + 1)
+    total++
+    if (services.size && !services.has(provider)) continue
+    if (!filters.tool || filters.tool === row.entry.tool) results.push(row)
+  }
+  const names = new Map<string, number>()
+  for (const label of tools.values()) names.set(label, (names.get(label) ?? 0) + 1)
+  for (const [id, label] of tools) {
+    if (singleService && (names.get(label) ?? 0) > 1) tools.set(id, label + ' · ' + id.slice(singleService.length + 1))
+  }
+  if (filters.tool && !tools.has(filters.tool)) tools.set(filters.tool, filters.tool)
+  results.sort((a, b) => filters.oldest && a.instant && b.instant ? newestFirst(b, a) : newestFirst(a, b))
+  return { counts, tools, total, results }
 }

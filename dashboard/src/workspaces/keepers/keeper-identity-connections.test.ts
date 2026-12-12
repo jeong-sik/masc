@@ -142,6 +142,23 @@ describe('Keeper identity connections', () => {
     resourceCache.clearAll()
   })
 
+  it('cancels all pending Relay subscriptions for a replaced instance, even after intervening roster changes', async () => {
+    const pending: { signal: AbortSignal | undefined; finish: () => void }[] = []
+    vi.mocked(fetchRelayQuery).mockImplementation((_query, _vars, opts) => new Promise(resolve => {
+      pending.push({ signal: opts?.signal, finish: () => resolve(ok({ keeperIdentityConnections: [] }) as never) })
+    }))
+    listKeepers(['alpha'], 'first')
+    const one = loadKeeperIdentityConnections('mount')
+    listKeepers(['alpha', 'beta'], 'first')
+    const two = loadKeeperIdentityConnections('mount')
+    listKeepers(['alpha'], 'second')
+    const three = loadKeeperIdentityConnections('mount')
+    expect(pending.map(call => call.signal?.aborted)).toEqual([true, true, false])
+    for (const call of pending.reverse()) call.finish()
+    await Promise.all([one, two, three])
+    expect(readKeeperIdentityConnections().kind).toBe('value')
+  })
+
   it('does not reuse connections from a previous observer with identical Keeper names', async () => {
     listKeepers(['alpha'], 'first')
     answerWith([{ keeper: 'alpha', connections: [{ providerId: 'github', providerLabel: 'GitHub', state: 'ON', detail: null }] }])

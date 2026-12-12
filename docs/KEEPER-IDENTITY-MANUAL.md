@@ -137,6 +137,37 @@ long record into parts, service cards appear after the last part loads.
 Failed or unrecognized results keep the original viewer. Viewing a result
 never runs the remote tool again.
 
+**View here** (여기서 보기) expands the returned text and fields for that item.
+If a search returned only an excerpt, that is all you can read here. A link
+such as **Open in Confluence** appears when the response provides a verifiable
+destination. **Wide view** (넓게 보기) preserves the current table filter or
+document page. Press Esc to return.
+
+### Reading connector activity across Keepers
+
+Admins can open **Keepers → 커넥터 타임라인** at `#/keepers?view=connectors`.
+The timeline includes attached services on the workspace roster for Keepers
+whose private tool history you may read. A switched-off service is marked
+**현재 꺼짐**. Detaching it removes its calls from this view once the list of
+connections refreshes.
+
+- Select one or more **Keepers** and **services** together. Click a Keeper
+  or service name on a result to narrow to that single choice. If one service
+  has multiple operations, choose an operation to focus on it.
+- Dates and ordering use the local time of the recorded tool call. Switch
+  **최신순** to read oldest first. A document's edit date or message timestamp
+  appears inside its card. A successful lookup can still report a failed
+  deployment or test.
+- Search Keeper, service or operation names. **대화 열기** opens that Keeper's
+  chat. **필터 초기화** clears all filters.
+- The first read checks each Keeper's most recent 50 tool calls. Use
+  **이전 호출 50건 더 확인** to extend the window up to 200 calls per Keeper.
+  Date filters operate within that window. Expand the coverage notice to see
+  Keepers with gaps or failed reads and choose **새로고침** to try again.
+- Results load as they approach the viewport. Use **이어서 불러오기** for long
+  responses. Once complete, supported results get a dedicated view. Other
+  operations keep the recorded output under **결과 원문**.
+
 ### Exploring returned results
 
 | Result | In the Dashboard |

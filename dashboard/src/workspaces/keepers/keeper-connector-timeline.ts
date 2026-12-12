@@ -60,7 +60,7 @@ export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
     sources=${sources} onKeeper=${props.onKeeper} back=${props.back} />`
 }
 
-export function ConnectedTimeline(props: ConnectedProps) {
+function ConnectedTimeline(props: ConnectedProps) {
   const [sources] = useState(() => props.sources)
   const [read, setRead] = useState({ limit: 50, generation: 0 })
   const [pages, setPages] = useState<ReadonlyMap<string, KeeperCalls>>(() => new Map())
@@ -89,16 +89,16 @@ export function ConnectedTimeline(props: ConnectedProps) {
     void loadKeeperIdentityConnections('manual')
   }
   const actions = html`
-    <button type="button" disabled=${busy} onClick=${() => refresh(read.limit)}>
-      <${RefreshCw} size=${14} aria-hidden="true" />새로고침
+    <button type="button" disabled=${busy} onClick=${() => refresh(read.limit)} aria-label="새로고침" title="새로고침">
+      <${RefreshCw} size=${14} aria-hidden="true" /><span>새로고침</span>
     </button>
-    <button type="button" onClick=${props.back}>
-      <${ArrowLeft} size=${14} aria-hidden="true" />Keeper 목록
+    <button type="button" onClick=${props.back} aria-label="Keeper 목록" title="Keeper 목록">
+      <${ArrowLeft} size=${14} aria-hidden="true" /><span>Keeper 목록</span>
     </button>
   `
   const notice = html`
-    <span role="status">${busy ? '조회 중' : '조회'} · Keeper ${all.filter(p => !p.failed).length}/${sources.length}명</span>
-    <span>Keeper별 최근 도구 호출 ${read.limit}건에서 찾은 연결 서비스 기록</span>
+    <span role="status">Keeper ${all.filter(p => !p.failed).length}/${sources.length}명 ${busy ? '조회 중' : '조회'}</span>
+    <span>각 Keeper의 최근 도구 호출 ${read.limit}건 기준</span>
     ${!busy && all.some(page => page.full) && read.limit < 200 && html`
       <button type="button" onClick=${() => refresh(Math.min(read.limit + 50, 200))}>이전 호출 50건 더 확인</button>
     `}
@@ -107,6 +107,6 @@ export function ConnectedTimeline(props: ConnectedProps) {
       ${issues.map(page => html`<div key=${page.name}><bdi>${page.name}</bdi> · ${page.failed ? '조회 실패' : page.warning}</div>`)}
     </details>`}
   `
-  return html`<${ConnectorTimeline} sources=${sources} rows=${rows} busy=${busy} notice=${notice}
+  return html`<${ConnectorTimeline} sources=${sources} rows=${rows} busy=${busy} incomplete=${issues.length > 0} notice=${notice}
     renderResult=${render} onKeeper=${props.onKeeper} actions=${actions} />`
 }

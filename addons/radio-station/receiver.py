@@ -17,7 +17,11 @@ from reel import AudioError, Bank, Clip, FRAME_BYTES, RATE
 from transmitter import Packet, Source, memory_packet
 
 
-class IncompatibleStation(Exception):
+class ListenerNotice(Exception):
+    """A local instruction that is safe to print without connection details."""
+
+
+class IncompatibleStation(ListenerNotice):
     """The selected worker cannot deliver timestamped audio."""
 
 
@@ -80,7 +84,7 @@ def reserve(directory):
             return lineup, (clip, bank.read(clip, 0, clip.frames))
         except (AudioError, KeyError):
             continue
-    raise ValueError("The station has no verified spare track for the local listener")
+    raise ListenerNotice("The station has no verified spare track for the local listener")
 
 
 class Receiver:
@@ -109,7 +113,7 @@ class Receiver:
                     return
             try:
                 replacement = reserve(directory)
-            except UNAVAILABLE:
+            except (ListenerNotice, *UNAVAILABLE):
                 replacement = None
             with self.lock:
                 if self.requested != directory:
@@ -121,7 +125,7 @@ class Receiver:
                 return
 
     def receive(self, endpoint, stream=None):
-        warned = False
+        last_notice = None
         while not self.stop.is_set():
             try:
                 if endpoint is None:
@@ -134,16 +138,18 @@ class Receiver:
                 with closing(endpoint.frames() if stream is None else stream) as frames:
                     stream = None
                     for packet, state in frames:
-                        warned = False
+                        last_notice = None
                         if self.stop.is_set():
                             return
                         with self.lock:
                             self.frames.append((packet, state))
-            except IncompatibleStation as error:
-                if not warned:
-                    print(str(error), file=sys.stderr, flush=True)
-                    warned = True
+            except ListenerNotice as error:
+                notice = str(error)
+                if notice != last_notice:
+                    print(notice, file=sys.stderr, flush=True)
+                    last_notice = notice
             except UNAVAILABLE:
+                # Raw transport and decoding errors may contain private data.
                 pass
             endpoint = None
             self.stop.wait(1)

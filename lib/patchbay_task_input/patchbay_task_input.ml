@@ -59,7 +59,30 @@ let event_kind_of_yojson = function
 type evidence = { occurrence : string; task : string; work : event_kind [@key "action"];
                   revision : string; details : string } [@@deriving yojson]
 
-let check_evidence (row : evidence) =
+(* The public routing fields and private source are committed together.
+   Creation has one optional Goal and no assignee. The verdict authority
+   acts on the producer's work, so the two identities need separate checks. *)
+let matches_routing (input:intent) fields =
+  let field key = List.assoc_opt key fields in
+  match input.work with
+  | Created ->
+      let creator_matches = match field "created_by" with
+        | Some `Null -> input.actor = None
+        | Some (`String name) -> input.actor = (if text name then Some name else None)
+        | None | Some _ -> false in
+      let goal_matches = match field "goal_id", input.goal_ids with
+        | Some `Null, Known [] -> true
+        | Some (`String id), Known [goal] -> String.equal id goal
+        | _, (Known _ | Awaiting_index) -> false in
+      input.owner = None && creator_matches && goal_matches
+  | Approved producer | Rejected producer ->
+      input.owner = Some producer &&
+      (match input.actor with
+       | Some actor -> field "authority_actor" = Some (`String actor)
+       | None -> false)
+  | Submitted | Completed | Claimed | Started | Cancelled | Released -> true
+
+let check_evidence ?input (row : evidence) =
   match Yojson.Safe.from_string row.details with
   | `Assoc fields as details ->
       let names = List.map fst fields in
@@ -81,6 +104,7 @@ let check_evidence (row : evidence) =
                 Revision.task_transition_revision_digest ~task_id:row.task
                   ~action_tag:(Action.to_string a) ~details = row.revision) (action row.work) in
       if text row.occurrence && text row.task && unique names && matches
+         && Option.fold ~none:true ~some:(fun input -> matches_routing input fields) input
       then Ok row else Error "Task evidence does not match its committed source"
   | _ -> Error "Task evidence requires an object"
   | exception Yojson.Json_error detail -> Error detail
@@ -89,16 +113,17 @@ let decode_evidence = evidence_of_yojson
 let evidence_of_yojson = function
   | `Assoc fields as raw when List.sort String.compare (List.map fst fields)
                               = ["action"; "details"; "occurrence"; "revision"; "task"] ->
-      Result.bind (decode_evidence raw) check_evidence
+      Result.bind (decode_evidence raw) (fun row -> check_evidence row)
   | _ -> Error "frozen Task input has unknown, repeated or missing fields"
 let capture ~occurrence ~task ~action ~revision ~details =
   let details = Yojson.Safe.to_string (Revision.canonicalize_json_for_digest details) in
   check_evidence {occurrence; task; work=move action; revision; details}
 
 let evidence (input : intent) = match input.canonical_details with
-  | None -> Ok None
+  | None when is_progress input.work -> Ok None
+  | None -> Error "committed Task source has no private record"
   | Some details ->
-      check_evidence {occurrence=input.event_id; task=input.task_id; work=input.work;
+      check_evidence ~input {occurrence=input.event_id; task=input.task_id; work=input.work;
                       revision=input.revision_digest; details} |> Result.map Option.some
 
 let contents (row : evidence) =
@@ -180,8 +205,8 @@ let decode = of_yojson
 let of_yojson json =
   let valid_input row =
     let i = row.input in
-    row.sequence > 0 && (Option.is_some i.canonical_details || is_progress i.work)
-    && Result.is_ok (evidence i) && text i.event_id && text i.task_id && text i.revision_digest
+    row.sequence > 0 && Result.is_ok (evidence i)
+    && text i.event_id && text i.task_id && text i.revision_digest
     && Float.is_finite i.observed_at && Option.fold ~none:true ~some:text i.actor
     && Option.fold ~none:true ~some:text i.owner && Option.fold ~none:true ~some:text i.turn_ref
     && (match i.goal_ids with

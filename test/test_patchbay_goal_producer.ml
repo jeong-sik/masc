@@ -1800,6 +1800,65 @@ let test_group_membership_read_holds_only_related_sources whole_directory () = w
     ignore (Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config));
     check int "recovery did not repeat the broadcast" 1 (routing_carry_count config "worker-b")))
 
+let test_held_creation_allows_an_independent_turn () = with_workspace (fun _ config ->
+  routing_fixture config (fun keepers ->
+    let module P = Patchbay_runtime in
+    let moved result = result |> Result.map_error Masc_domain.masc_error_to_string |> Result.get_ok |> ignore in
+    write_text (Filename.concat (config_root config) "patches/work.toml")
+      ("[patch]\nname=\"Independent turns\"\nenabled=true\n"
+       ^ routing_cable "held" "keeper:coordinator.out.task_created" "group:workers.in.broadcast"
+       ^ routing_cable "claim" "domain:tasks.out.task_claimed" "keeper:claims.in.inbox"
+       ^ routing_cable "submit" "domain:tasks.out.task_submitted" "keeper:submissions.in.inbox"
+       ^ routing_cable "decision" "domain:verifier.out.verdict_approved" "keeper:decisions.in.inbox"
+       ^ routing_cable "first-close" "keeper:maker-a.out.turn_closed" "keeper:first-close.in.inbox"
+       ^ routing_cable "second-close" "keeper:maker-b.out.turn_closed" "keeper:second-close.in.inbox");
+    let turn keeper_name work =
+      P.with_turn_causality ~keeper_name (fun () ->
+        let turn = Ids.Turn_ref.make ~trace_id:keeper_name ~absolute_turn:1 in
+        let started,_ = P.on_keeper_turn_started ~config ~keeper_name ~turn in
+        work ();
+        let required = Option.get (P.required_task_revision started) in
+        let closed = P.prepare_turn_closure ~now:(Time_compat.now ()) ~keeper_name ~started:(Some started) in
+        P.admit_turn_closure ~config closed |> Result.map_error P.emit_error_to_string |> Result.get_ok;
+        required) in
+    let high_water () = routing_engine config |> Patchbay_engine.state_to_yojson
+      |> field "routed_task_sequence" |> Yojson.Safe.Util.to_int in
+    let high = obstruct_routing_path ~directory:true (Filename.concat keepers "worker-b.toml") (fun () ->
+      let held = routing_created config ~by:"coordinator" in
+      let same_turn = routing_created config ~by:"other" in
+      let independent = routing_created config ~by:"other" in
+      let first = turn "maker-a" (fun () ->
+        moved (Workspace_task.claim_task_r config ~agent_name:"maker-a" ~task_id:held ());
+        moved (Workspace_task.claim_task_r config ~agent_name:"maker-a" ~task_id:same_turn ())) in
+      let second = turn "maker-b" (fun () ->
+        let task_id = independent and agent_name = "maker-b" in
+        moved (Workspace_task.claim_task_r config ~agent_name ~task_id ~auto_start:true ());
+        moved (Workspace_task.transition_task_r config ~task_id ~agent_name
+          ~action:Masc_domain.Submit_for_verification ~notes:"independent work"
+          ~prepare_verification_request:(Verification_protocol.create_submit_request ~config) ());
+        let verification_id = match Workspace_backlog.find_task_in_backlog_opt
+            (Workspace_backlog.read_backlog config) task_id with
+          | Some {task_status=Masc_domain.AwaitingVerification v;_} -> v.verification_id
+          | Some {task_status=(Todo | Claimed _ | InProgress _ | Done _ | Cancelled _);_} | None ->
+              fail "missing submission" in
+        moved (Workspace_task.commit_verdict_r config ~task_id ~verification_id
+          ~authority:(Masc_domain.Human_operator {operator_id="reviewer"})
+          ~verdict:Masc_domain.Verdict_approved ~notes:"accepted" ())) in
+      (match P.retry_pending_deliveries ~config with
+       | Error error when P.equal_emit_refusal error.refusal P.Routing_inputs_unavailable -> ()
+       | Error error -> fail (P.emit_error_to_string error)
+       | Ok () -> fail "the unavailable roster was treated as empty");
+      check bool "the independent turn advanced the high-water mark" true (first < second && second <= high_water ());
+      List.iter (fun reader -> check int ("independent " ^ reader) 1 (routing_carry_count config reader))
+        ["claims";"submissions";"decisions";"second-close"];
+      check int "later work did not release the first turn or its second claim" 0 (routing_carry_count config "first-close");
+      high_water ()) in
+    run_task_child "--retry-routing-inputs" config.base_path;
+    check int "older moves cannot lower the high-water mark" high (high_water ());
+    check int "both claims of the first turn followed the original creation" 3 (routing_carry_count config "claims");
+    List.iter (fun reader -> check int ("one delivery after recovery for " ^ reader) 1 (routing_carry_count config reader))
+      ["first-close";"second-close";"submissions";"decisions"]))
+
 let test_unavailable_task_route_preserves_order_and_independent_input () = with_workspace (fun _ config ->
   routing_fixture config (fun keepers ->
     let module I = Patchbay_task_input in
@@ -2048,6 +2107,7 @@ let () = match Array.to_list Sys.argv with
         ; test_case "a missing membership directory retains the actual creation" `Quick (test_group_membership_read_holds_only_related_sources true)
         ; test_case "an unreadable member prevents a partial broadcast" `Quick (test_group_membership_read_holds_only_related_sources false)
         ; test_case "held Task routing preserves its watermark and independent inputs" `Quick test_unavailable_task_route_preserves_order_and_independent_input
+        ; test_case "a held creation preserves only related moves and turn closure" `Quick test_held_creation_allows_an_independent_turn
         ; test_case "an unselected Switch branch cannot hold a healthy recipient" `Quick test_unselected_switch_does_not_require_its_group
         ; test_case "group source aliases wait for their actual producer" `Quick test_group_source_alias_waits_for_the_producer_declaration
         ; test_case "an actual Goal gate preserves unavailable input" `Quick test_actual_goal_gate_waits_without_holding_unrelated_routes

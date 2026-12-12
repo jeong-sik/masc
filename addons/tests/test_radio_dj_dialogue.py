@@ -166,6 +166,12 @@ class RadioDialogueTest(RadioWorkerCase):
     def test_broadcast_only_the_reviewed_guest_paragraph_and_resume_with_it(self):
         self.studio()
         plan = self.draft()
+        # A one-off comment came back with production notes. Ask a fresh
+        # question on this track without replacing the original invitation.
+        invite = {"speaker": "critic", "operation_id": "comment"}
+        self.call("radio_panel_plan", {"request_id": "show", "invite": invite})
+        self.call("radio_panel_plan", {"request_id": "show", "invite": {**invite, "operation_id": "one"}},
+                  error="panel_invite_conflict")
         self.call("radio_dialogue", self.ask("one", "critic", "Before the chorus?"))
         speech = "Listen to the bass."
         raw = "For the producer only.\r\n \r\n" + speech + "\r\n\r\nPrivate note."

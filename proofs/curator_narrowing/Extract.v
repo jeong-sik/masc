@@ -15,4 +15,4 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "workspace_memory_narrowing_laws.ml"
   combine_wake free_for_walk all_refused refusal_marks decide_unanswered remember_size
-  take_request halves in_pool request_cap may_publish.
+  take_request halves in_pool request_cap may_publish lane_at_rest.

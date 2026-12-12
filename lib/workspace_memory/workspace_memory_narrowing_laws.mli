@@ -79,3 +79,5 @@ val in_pool : wake -> bool -> bool -> bool
 val request_cap : bool -> int option -> 'a1 list -> int option
 
 val may_publish : ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> 'a1 -> bool
+
+val lane_at_rest : ('a1 -> bool) -> ('a1 -> bool) -> 'a1 list -> bool

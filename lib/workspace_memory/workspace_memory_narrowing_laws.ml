@@ -213,3 +213,9 @@ let request_cap as_is kept batch =
 
 let may_publish eq stopped issued current =
   if stopped then false else eq issued current
+
+(** val lane_at_rest : ('a1 -> bool) -> ('a1 -> bool) -> 'a1 list -> bool **)
+
+let lane_at_rest exhausted held slots = match slots with
+| [] -> false
+| _ :: _ -> forallb (fun s -> (||) (exhausted s) (held s)) slots

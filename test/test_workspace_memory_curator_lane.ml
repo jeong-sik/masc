@@ -89,12 +89,13 @@ let ready_summary base_path =
 
 let curator_lane_id = Standalone_lane.to_id Standalone_lane.Workspace_memory_curator
 
-let publish_lane ?(lane_id = curator_lane_id) base_path urls =
+let publish_lane ?(lane_id = curator_lane_id) ?runtime_observations base_path urls =
   let slots =
     List.mapi (fun i url -> { F.id = "candidate-" ^ string_of_int i; base_url = url }) urls
   in
   ignore
     (F.publish_registry
+       ?runtime_observations
        ~lane_id
        ~slot_ids:(List.map (fun (s : F.target_fixture) -> s.id) slots)
        (F.resolver_snapshot ~source:base_path slots))
@@ -924,6 +925,46 @@ let test_notification_can_request_reset () =
         check bool "subscriber can reenter without the publication lock" true (Atomic.get queued))))
 ;;
 
+(* The older singleton has a veto on the first slot. The second slot
+   alone is unavailable to it. The later pair can still use the first. *)
+let test_rest_is_local ~stated () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let ready = Atomic.make false in
+    let first, calls =
+      scene_server ~sw ~net ~clock (fun claims body ->
+        match claims with
+        | [ _; _ ] -> if Atomic.get ready then answered body else overloaded
+        | _ -> bad_request)
+    in
+    let second, waits = scene_server ~sw ~net ~clock (fun _ _ -> overloaded) in
+    let candidate =
+      Runtime_candidate_backpressure.create_candidate
+        ~binding:(Http_binding_unavailable "curator-b")
+    in
+    let observation : Runtime_exact_output_registry.runtime_observation =
+      { candidate
+      ; quota_scope = Runtime_quota_window.scope_of_provider_row ~provider_id:"curator-b"
+      ; window = None }
+    in
+    publish_lane ~runtime_observations:[ "candidate-1", observation ]
+      base_path [ first.base_url; second.base_url ];
+    commit_facts ~base_path ~keeper_id:"writer" [ "One"; "Two"; "Three" ];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check (list int) "two places survive the first pass"
+        [ 3; 1; 2 ] (List.map List.length (calls ()));
+      let before = List.length (waits ()) in
+      Atomic.set ready true;
+      if stated then
+        Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:(Some 3600.);
+      tick ~clock base_path;
+      check int "only a callable slot can receive the isolated request"
+        (if stated then before else before + 1) (List.length (waits ()));
+      check (list int) "the singleton's veto does not stall its sibling"
+        [ 3; 1; 2; 2 ] (List.map List.length (calls ()));
+      check int "the pair reached the ledger" 2 (claim_count base_path);
+      check bool "the singleton still waits" true (snapshot base_path).observation_retry))
+;;
+
 let test_starter_cancelled () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let server, asked = scene_server ~sw ~net ~clock (fun _ -> answered) in
@@ -999,6 +1040,32 @@ let test_late_classification () =
       check int "no old classification" 0 (claim_count base_path);
       check int "one new question" 2 (List.length (asked ()));
       check int "only the current refusal survives" 1 (set_aside base_path)))
+;;
+
+let test_reset_mid_split () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let singles = Atomic.make 0 in
+    let server, asked = scene_server ~sw ~net ~clock (fun claims body ->
+      match claims with
+      | [ _ ] ->
+        (match Atomic.fetch_and_add singles 1 with
+         | 0 -> answered body
+         | 1 ->
+           check bool "reset after first commit" true (Curator.request ~base_path = Curator.Queued);
+           answered body
+         | _ -> bad_request)
+      | _ -> bad_request)
+    in
+    publish_lane base_path [ server.base_url ];
+    commit_facts ~base_path ~keeper_id:"writer" [ "One"; "Two" ];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check int "only the first answer reached the ledger" 1 (claim_count base_path);
+      check int "the new generation recorded the refusal" 1 (set_aside base_path);
+      match asked () with
+      | [ [ _; _ ]; [ first ]; [ second ]; [ last ] ] ->
+        check bool "the first fact never returned" true (first <> second);
+        check string "only uncommitted work returned" second last
+      | _ -> fail "expected one split and one retry after reset"))
 ;;
 
 let test_late_briefing () =
@@ -1112,8 +1179,11 @@ let () =
         ; test_case "partial reads keep refusal evidence" `Quick test_unreadable_is_not_removed
         ; test_case "duplicate start preserves a live batch" `Quick test_second_start_leaves_live_batch
         ; test_case "owner survives starter cancellation" `Quick test_starter_cancelled
+        ; test_case "one slot's 503 does not stall a sibling" `Quick (test_rest_is_local ~stated:false)
+        ; test_case "one slot's Retry-After preserves siblings" `Quick (test_rest_is_local ~stated:true)
         ; test_case "briefing sends outside publication" `Quick test_notification_can_request_reset
         ; test_case "late classification" `Quick test_late_classification
+        ; test_case "reset during the second half" `Quick test_reset_mid_split
         ; test_case "late briefing" `Quick test_late_briefing
         ; test_case
             "the Librarian's Memory lane alone starts no curator request"

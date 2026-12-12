@@ -1,9 +1,8 @@
 (** What the workspace memory curator asks next after a walk, which fact it
     sets aside, and what it remembers between passes (RFC
     curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside §4.1 to
-    §4.4, §5). The names follow the model
-    [specs/bug-models/CuratorNarrow.tla]; each function below names the
-    model action it carries out.
+    §4.4, §5). The extracted decisions and proofs live in
+    [proofs/curator_narrowing/CuratorNarrowingLaws.v].
 
     This module decides only. It reads no store, ledger or lane, calls no
     provider, takes no lock and writes no log. The owner holds one {!memory}
@@ -39,6 +38,10 @@ type wake =
 val combine_wake : wake -> wake -> wake
 (** Two wakes before one pass: [Tick] wins, since a tick pass asks the new
     facts as well. *)
+
+val lane_at_rest : exhausted:('a -> bool) -> held:('a -> bool) -> 'a list -> bool
+(** Stop the pass only when every declared slot is covered by a resting
+    walk or by a current provider hold. A veto belongs to one fact. *)
 
 (** How a batch came down to its size (model [chain]). *)
 type chain =

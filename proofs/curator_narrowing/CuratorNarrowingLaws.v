@@ -681,11 +681,64 @@ Definition supports (o : observation) (m : note) :=
   match m with
   | Refusal f s =>
       answered o = false /\ question o = [f] /\ In s (refusal_marks (votes o))
-  | Place batch => batch <> [] /\ incl batch (question o)
-  | Retry f => answered o = false /\ In f (question o)
+  | Place batch => answered o = false /\ batch <> [] /\ incl batch (question o)
+  | Retry f => answered o = false /\ In f (question o) /\
+               existsb has_word (map snd (votes o)) = false
   | Size n => answered o = true /\ n = length (question o) /\
               ancestry (lineage o) Sized_only
   end.
+
+Definition learned (o : observation) (prior : chain) (fixed : bool) :=
+  let xs := question o in
+  if answered o then
+    if remember_size prior then [Size (length xs)] else []
+  else
+    match xs with
+    | [] => []
+    | first :: rest =>
+      match decide_unanswered
+              (match rest with [] => true | _ => false end)
+              fixed prior (map snd (votes o)) with
+      | Wait_for_tick => map Retry xs
+      | Keep_place => [Place xs]
+      | Keep_single => Place xs :: map (Refusal first) (refusal_marks (votes o))
+      | Divide _ => [Place (fst (halves xs)); Place (snd (halves xs))]
+      end
+    end.
+
+Theorem learned_from_walk o prior fixed :
+  ancestry (lineage o) prior -> Forall (supports o) (learned o prior fixed).
+Proof.
+  intros T. unfold learned. destruct (answered o) eqn:A.
+  - destruct prior; cbn [remember_size]; try constructor; [|constructor].
+    cbn. auto.
+  - destruct (question o) as [|f rest] eqn:X; [constructor|].
+    assert (B : supports o (Place (f :: rest))).
+    { cbn. rewrite X. repeat split; [assumption|discriminate|apply incl_refl]. }
+    remember (match rest with [] => true | _ => false end) as single.
+    destruct (decide_unanswered single fixed prior (map snd (votes o))) eqn:D.
+    + apply tick_only_when_fresh in D as [_ [W _]].
+      apply Forall_forall. intros m I. apply in_map_iff in I as [x [E K]].
+      subst m. cbn. rewrite X. auto.
+    + constructor; auto.
+    + assert (L : rest = []).
+      { destruct rest as [|g rest]; [auto|]. subst single.
+        unfold decide_unanswered in D.
+        destruct (existsb _ _); [discriminate|destruct prior; discriminate]. }
+      subst rest. constructor; [exact B|].
+      apply Forall_forall. intros m I. apply in_map_iff in I as [s [E K]].
+      subst m. cbn. auto.
+    + assert (L : 2 <= length (f :: rest)).
+      { destruct rest; [|cbn; lia]. subst single.
+        destruct (no_singleton_split fixed prior (map snd (votes o))); congruence. }
+      set (xs := f :: rest).
+      destruct (proper_split xs L) as [[U _] [V _]].
+      assert (P : incl (fst (halves xs)) xs /\ incl (snd (halves xs)) xs).
+      { split; intros x I; rewrite <- (ordered_split xs); apply in_or_app; auto. }
+      constructor; [|constructor; [|constructor]]; cbn [supports]; rewrite X;
+        split; [assumption| |assumption|]; split; try tauto;
+        intro E; [rewrite E in U|rewrite E in V]; cbn in *; lia.
+Qed.
 
 Record knowledge := Knowledge
   { generation : nat
@@ -701,18 +754,92 @@ Definition grounded m :=
   forall mark, In mark (held m) ->
     exists o, In (generation m, o) (observed m) /\ supports o mark.
 
+(** A partial read, deletion or a frame cut can leave several disjoint
+    descendants of one prior reservation. Their evidence survives even
+    when a missing member was in the middle of that reservation. *)
+Inductive retained_from (before : list note) : note -> Prop :=
+  | Unchanged x : In x before -> retained_from before x
+  | Subgroup parent child : In (Place parent) before ->
+      child <> [] -> incl child parent -> retained_from before (Place child).
+
+Theorem retained_witness m mark :
+  grounded m -> retained_from (held m) mark ->
+  exists o, In (generation m, o) (observed m) /\ supports o mark.
+Proof.
+  intros H R. destruct R; [auto|].
+  destruct (H _ H0) as [o [I [A [_ K]]]]. exists o.
+  split; [exact I|cbn]. repeat split; auto. eapply incl_tran; eauto.
+Qed.
+
+(** Resolve the ancestry against actual earlier splits in this
+    generation. A lineage cannot invent a parent or omit a mixed split.
+    Here, as in the refusal bound, identities denote live occurrences. *)
+Definition parent_split (target : list F) (o : observation) :=
+  answered o = false /\ existsb has_word (map snd (votes o)) = true /\
+  2 <= length (question o) /\ incl target (question o) /\
+  length target < length (question o).
+
+Inductive lineage_of (g : nat) (target : list F)
+  : list (nat * observation) -> list (list word) -> Prop :=
+  | Empty_lineage : lineage_of g target [] []
+  | Earlier o hist trail :
+      parent_split target o -> lineage_of g target hist trail ->
+      lineage_of g target ((g, o) :: hist) (map snd (votes o) :: trail)
+  | Unrelated g' o hist trail :
+      ~ (g = g' /\ parent_split target o) -> lineage_of g target hist trail ->
+      lineage_of g target ((g', o) :: hist) trail.
+
+Lemma lineage_witness g xs hist trail words :
+  lineage_of g xs hist trail ->
+  (In words trail <->
+    exists p, In (g, p) hist /\ parent_split xs p /\ words = map snd (votes p)).
+Proof.
+  intro R. induction R.
+  - split; [contradiction|intros [p [I _]]; inversion I].
+  - split.
+    + intros [E|I]; [exists o; split; [now left|auto]|].
+      apply IHR in I as [p [G K]]. exists p; split; [now right|auto].
+    + intros [p [[E|I] [P K]]]; [inversion E; subst; now left|].
+      right. apply IHR. exists p. auto.
+  - split.
+    + intro I. apply IHR in I as [p [G K]]. exists p. split; [now right|auto].
+    + intros [p [[E|I] [P K]]]; [inversion E; subst; exfalso; now apply H|].
+      apply IHR. exists p. auto.
+Qed.
+
+Theorem actual_size_parents m o prior fixed n :
+  ancestry (lineage o) prior ->
+  lineage_of (generation m) (question o) (observed m) (lineage o) ->
+  In (Size n) (learned o prior fixed) ->
+  answered o = true /\ n = length (question o) /\
+  (exists p, In (generation m,p) (observed m) /\ parent_split (question o) p) /\
+  forall p, In (generation m,p) (observed m) -> parent_split (question o) p ->
+    sized_walk (map snd (votes p)).
+Proof.
+  intros A R I. pose proof (learned_from_walk o fixed A) as L.
+  rewrite Forall_forall in L. destruct (L _ I) as [E [N C]].
+  destruct (proj1 (size_only_from_sized_refusals C) eq_refl) as [P K].
+  rewrite Forall_forall in K. split; [exact E|]. split; [exact N|]. split.
+  - assert (V : exists w, In w (lineage o)).
+    { destruct (lineage o); [contradiction|]. eexists; now left. }
+    destruct V as [w V].
+    apply (lineage_witness w R) in V as [p [G [D _]]]. eauto.
+  - intros p G D. apply K. apply (lineage_witness _ R). exists p. auto.
+Qed.
+
 (** Any earlier notes may be discarded at reconciliation. A new note
     must have a witness in this particular walk, including actual refusal
     votes for an individual fact. *)
 Inductive journal : knowledge -> knowledge -> Prop :=
   | Restart m : journal m (reset m)
-  | Reconcile m kept : incl kept (held m) ->
+  | Reconcile m kept : Forall (retained_from (held m)) kept ->
       journal m (Knowledge (generation m) (S (revision m)) (observed m) kept)
-  | Record_walk m issued closed o retained learned :
+  | Record_walk m issued closed o retained prior fixed :
       may_publish Nat.eqb closed issued (revision m) = true ->
-      incl retained (held m) -> Forall (supports o) learned ->
+      Forall (retained_from (held m)) retained -> ancestry (lineage o) prior ->
+      lineage_of (generation m) (question o) (observed m) (lineage o) ->
       journal m (Knowledge (generation m) (S (revision m))
-                 ((generation m, o) :: observed m) (learned ++ retained))
+                 ((generation m, o) :: observed m) (learned o prior fixed ++ retained))
   | Discard m issued closed :
       may_publish Nat.eqb closed issued (revision m) = false -> journal m m.
 
@@ -729,10 +856,11 @@ Proof. destruct closed; [reflexivity|]. unfold may_publish, reset. cbn.
 Theorem grounded_step m m' : grounded m -> journal m m' -> grounded m'.
 Proof.
   intros H J. destruct J; [intros x I; inversion I| | |assumption].
-  - intros x I. apply H. auto.
+  - intros x I. rewrite Forall_forall in H0. exact (retained_witness H (H0 x I)).
   - intros x I. apply in_app_or in I as [L|R].
-    + exists o. split; [now left|]. rewrite Forall_forall in H2. auto.
-    + destruct (H x (H1 x R)) as [prior [V W]]. exists prior. split; [now right|auto].
+    + exists o. split; [now left|]. pose proof (learned_from_walk o fixed H2) as J.
+      rewrite Forall_forall in J. auto.
+    + rewrite Forall_forall in H1. destruct (retained_witness H (H1 x R)) as [past [V W]]. exists past. split; [now right|auto].
 Qed.
 
 Inductive journal_trace gen ticket : knowledge -> Prop :=
@@ -1346,9 +1474,77 @@ Proof.
   - right. apply load_zero; [lia|exact K].
 Qed.
 
+(** A lane-wide hold or host interruption leaves reservations intact.
+    Unsent fresh members return to the pool they came from. A reset
+    discards every reservation, including an in-flight one. Both retain
+    exactly the answers which reached the ledger before interruption. *)
+Fixpoint restore_pool (was_quiet : F -> bool) (xs : list F) (i : idle) :=
+  match xs with
+  | [] => i
+  | x :: rest =>
+      let r := restore_pool was_quiet rest i in
+      let n := new_facts r in
+      let q := sleeping r in
+      if was_quiet x then Idle n (ledger r) (x :: q) (waiting r) (remaining r)
+      else Idle (x :: n) (ledger r) q (waiting r) (remaining r)
+  end.
+
+Fixpoint restore_queue was_quiet (bs : list item) i :=
+  match bs with
+  | [] => i
+  | Item xs None :: rest =>
+      restore_pool was_quiet xs (restore_queue was_quiet rest i)
+  | b :: rest =>
+      let r := restore_queue was_quiet rest i in
+      Idle (new_facts r) (ledger r) (sleeping r) (b :: waiting r) (remaining r)
+  end.
+
+Lemma restore_pool_inventory w xs i :
+  Permutation (xs ++ inventory i) (inventory (restore_pool w xs i)).
+Proof.
+  induction xs as [|x xs IH]; [reflexivity|].
+  cbn [app restore_pool]. eapply Permutation_trans; [apply perm_skip; exact IH|].
+  destruct (w x); [|reflexivity]. unfold inventory.
+  cbn [new_facts ledger sleeping waiting].
+  rewrite (Permutation_middle (new_facts _)).
+  apply Permutation_app_head. apply Permutation_middle.
+Qed.
+
+Lemma restore_queue_inventory w bs i :
+  Permutation (flatten bs ++ inventory i) (inventory (restore_queue w bs i)).
+Proof.
+  induction bs as [|[xs [c|]] bs IH]; [reflexivity| |];
+    cbn [flatten restore_queue members]; rewrite <- app_assoc;
+    eapply Permutation_trans; [apply Permutation_app_head; exact IH| |apply Permutation_app_head; exact IH|].
+  - unfold inventory. cbn [new_facts ledger sleeping waiting flatten members].
+    rewrite (Permutation_app_swap_app xs (new_facts _)). apply Permutation_app_head.
+    rewrite (Permutation_app_swap_app xs (ledger _)). apply Permutation_app_head.
+    apply Permutation_app_swap_app.
+  - apply restore_pool_inventory.
+Qed.
+
+Definition paused w t := restore_queue w (queue t) (idle_after t).
+Definition restarted t :=
+  Idle (flatten (queue t) ++ quiet t ++ flatten (places t)) (classified t) [] [] (credit t).
+
+Theorem interrupt_inventory i s t w :
+  start_pass i s -> pass_prefix s t ->
+  Permutation (inventory i) (inventory (paused w t)) /\
+  Permutation (inventory i) (inventory (restarted t)) /\
+  ledger (restarted t) = classified t /\ sleeping (restarted t) = [] /\ waiting (restarted t) = [].
+Proof.
+  intros B P. pose proof (Permutation_trans (wake_inventory B) (pass_prefix_inventory P)) as I.
+  split.
+  - eapply Permutation_trans; [exact I|]. exact (restore_queue_inventory w (queue t) (idle_after t)).
+  - split; [|auto]. eapply Permutation_trans; [exact I|].
+    unfold restarted, inventory, due, returned.
+    cbn [new_facts ledger sleeping waiting flatten app].
+    rewrite app_nil_r, <- app_assoc. apply Permutation_app_head. apply Permutation_app_comm.
+Qed.
+
 (** Episodes are complete passes. [fair_pass_ends] justifies this
     projection under weak scheduling of the one owner. [fuel] bounds
-    future arrivals and resets together. It need not be known by the
+    future arrivals, resets and interruptions together. It need not be known by the
     owner. Neither the position of a fact nor its next visit is assumed. *)
 Inductive activity : idle -> nat -> idle -> nat -> Prop :=
   | RunPass i j fuel : episode i j -> activity i fuel j fuel
@@ -1357,7 +1553,13 @@ Inductive activity : idle -> nat -> idle -> nat -> Prop :=
         (Idle (new_facts i ++ [f]) (ledger i) (sleeping i) (waiting i) (remaining i)) fuel
   | Change_generation i xs fuel :
       Permutation (new_facts i ++ sleeping i ++ flatten (waiting i)) xs ->
-      activity i (S fuel) (Idle xs (ledger i) [] [] (remaining i)) fuel.
+      activity i (S fuel) (Idle xs (ledger i) [] [] (remaining i)) fuel
+  | Interrupted i s t w fuel : start_pass i s -> pass_prefix s t ->
+      (forall f, w f = true <-> In f (sleeping i)) ->
+      activity i (S fuel) (paused w t) fuel
+  | Reset_during_pass i s t xs fuel : start_pass i s -> pass_prefix s t ->
+      Permutation (new_facts (restarted t)) xs ->
+      activity i (S fuel) (Idle xs (classified t) [] [] (credit t)) fuel.
 
 Theorem keeps_arrivals i a j b :
   activity i a j b -> incl (inventory i) (inventory j).
@@ -1371,13 +1573,18 @@ Proof.
     rewrite app_nil_r. rewrite <- H. rewrite <- !app_assoc.
     rewrite (Permutation_app_comm (ledger i) (sleeping i ++ flatten (waiting i))) in I.
     now rewrite <- !app_assoc in I.
+  - eapply Permutation_in; [exact (proj1 (interrupt_inventory w H H0))|exact I].
+  - eapply Permutation_in; [|exact I].
+    eapply Permutation_trans;
+      [exact (proj1 (proj2 (interrupt_inventory (fun _ => false) H H0)))|].
+    apply Permutation_app_tail. exact H1.
 Qed.
 
 Lemma activity_decreases i a j b :
   activity i a j b -> 0 < unsettled i ->
   b < a \/ (b = a /\ distance j < distance i).
 Proof.
-  intros K U. destruct K; [right; split; [auto|apply (proj2 (episode_progress H)); auto]|lia|lia].
+  intros K U. destruct K; [right; split; [auto|apply (proj2 (episode_progress H)); auto]|lia|lia|lia|lia].
 Qed.
 
 Theorem system_settles (run : nat -> idle) (fuel : nat -> nat) :
@@ -1417,6 +1624,29 @@ Proof.
   exists j. split; [exact L|apply zero_settles_all; [exact E|]].
   clear E. induction L; [exact I|].
   destruct (Steps m) as [[R _]|A]; [now rewrite <- R|eapply keeps_arrivals; eauto].
+Qed.
+
+Lemma restore_pool_keeps_quiet w xs i f :
+  In f (sleeping (restore_pool w xs i)) <->
+    In f (sleeping i) \/ (In f xs /\ w f = true).
+Proof.
+  induction xs as [|x xs IH]; [cbn; tauto|].
+  cbn [restore_pool In]. destruct (w x) eqn:E; cbn [sleeping In]; rewrite IH;
+    split; intros H; intuition (subst; auto; congruence).
+Qed.
+
+Theorem pause_retains_unasked_quiet i s t w f xs :
+  start_pass i s -> pass_prefix s t ->
+  (forall x, w x = true <-> In x (sleeping i)) ->
+  In (Item xs None) (queue t) -> In f xs -> In f (sleeping i) ->
+  In f (sleeping (paused w t)).
+Proof.
+  intros B P W I X Q. unfold paused. clear B P.
+  generalize (idle_after t). revert I. generalize (queue t).
+  intros bs. induction bs as [|[ys [c|]] bs IH]; intros I r; [contradiction| |].
+  - destruct I as [E|I]; [discriminate|apply IH; auto].
+  - cbn [restore_queue]. apply restore_pool_keeps_quiet.
+    destruct I as [E|I]; [inversion E; subst; right; split; [auto|now apply W]|left; auto].
 Qed.
 
 (** A fresh quiet prefix can rejoin a subsequent arrival on a tick.
@@ -1557,3 +1787,69 @@ Proof.
   intros s D. pose proof (never_retry_a_denied_slot L D) as [K _]. congruence.
 Qed.
 End LiveSlots.
+
+(** A walk with only the slots still eligible for one fact cannot
+    certify that all other work should wait. A slot not consulted in
+    that walk needs independent lane-wide evidence of rest. *)
+Definition lane_at_rest {Slot} (exhausted held : Slot -> bool) (slots : list Slot) :=
+  match slots with
+  | [] => false
+  | _ => forallb (fun s => exhausted s || held s) slots
+  end.
+
+Theorem lane_rest_exact Slot (exhausted held : Slot -> bool) slots :
+  lane_at_rest exhausted held slots = true <->
+  slots <> [] /\ forall s, In s slots -> exhausted s = true \/ held s = true.
+Proof.
+  destruct slots as [|s rest]; [cbn; intuition discriminate|].
+  unfold lane_at_rest. rewrite forallb_forall. split.
+  - intro H. split; [discriminate|intros t I; apply orb_true_iff; auto].
+  - intros [_ H] t I. apply orb_true_iff. auto.
+Qed.
+
+Theorem ready_sibling_continues Slot (exhausted held : Slot -> bool) slots s :
+  In s slots -> exhausted s = false -> held s = false ->
+  lane_at_rest exhausted held slots = false.
+Proof.
+  intros I A B. destruct (lane_at_rest _ _ _) eqn:E; [|reflexivity].
+  apply lane_rest_exact in E as [_ E]. destruct (E _ I); congruence.
+Qed.
+
+(** Replacing a split by a return of the refused parent admits an
+    infinite fair retry with no Quiet slot and no settled member. *)
+Definition resent :=
+  Idle [] [] [] [Item [0;1] (Some Other)] 0.
+
+Definition return_parent i j :=
+  exists s, start_pass i s /\ queue s = [Item [0;1] (Some Other)] /\
+    rejected (Unanswered true Other [Unsized]) = true /\
+    j = Idle [] (classified s) (quiet s) (queue s ++ places s) (credit s).
+
+Theorem resend_loses_progress :
+  exists run : nat -> idle, (forall n, return_parent (run n) (run (S n))) /\
+  (forall n, In 0 (inventory (run n)) /\ ~ settled_at (run n) 0) /\
+  ~ episode (run 0) (run 1).
+Proof.
+  exists (fun _ => resent). split.
+  - intro n. exists (Flight [Item [0;1] (Some Other)] [] [] [] 0).
+    split; [|repeat split].
+    apply (@OnTick nat [] [] [] [Item [0;1] (Some Other)] 0 [] [Item [0;1] (Some Other)] []);
+      reflexivity.
+  - split.
+    + intro n. split; [now left|]. cbn. intros [I|[o [E|I]]]; [contradiction|discriminate|contradiction].
+    + intro E. apply (Nat.lt_irrefl (distance resent)).
+      apply (proj2 (episode_progress E)). cbn. lia.
+Qed.
+
+Theorem one_slot_then_all :
+  let lane := [0;1] in
+  let first := @AtFact nat false (fun _ => false) [] in
+  let next := after_attempt Nat.eqb lane first Fresh
+                 (fun s => if s =? 0 then Sized else Quiet) in
+  let last := after_attempt Nat.eqb lane next Fresh (fun _ => Unsized) in
+  candidates lane next = [1] /\ all_refused (marked next) lane = false /\
+  candidates lane last = [] /\ all_refused (marked last) lane = true /\
+  live Nat.eqb lane last.
+Proof.
+  cbn zeta. repeat split; [apply Attempt; apply Attempt; constructor].
+Qed.

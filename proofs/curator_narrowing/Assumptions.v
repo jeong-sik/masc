@@ -68,3 +68,12 @@ Print Assumptions every_next_call.
 Print Assumptions never_retry_a_denied_slot.
 Print Assumptions set_aside_has_all_witnesses.
 Print Assumptions unresolved_has_full_lane.
+Print Assumptions lane_rest_exact.
+Print Assumptions ready_sibling_continues.
+Print Assumptions learned_from_walk.
+Print Assumptions interrupt_inventory.
+Print Assumptions pause_retains_unasked_quiet.
+Print Assumptions resend_loses_progress.
+Print Assumptions one_slot_then_all.
+Print Assumptions retained_witness.
+Print Assumptions actual_size_parents.

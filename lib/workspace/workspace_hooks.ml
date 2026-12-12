@@ -141,8 +141,20 @@ let observe_task_fn
   : (Workspace_utils_backend_setup.config -> task_observation -> unit) Atomic.t
   = Atomic.make (fun _config _observation -> ())
 
+type patchbay_task_observation =
+  | Transition of task_observation
+  | Creation of { task : Masc_domain.task; goal_id : string option }
+  | Decision of
+      { task_id : string
+      ; producer : string
+      ; verification_id : string
+      ; authority : Masc_domain.completion_authority
+      ; verdict : Masc_domain.completion_verdict
+      ; details : Yojson.Safe.t
+      }
+
 let prepare_patchbay_task_source_fn
-  : (Workspace_utils_backend_setup.config -> task_observation ->
+  : (Workspace_utils_backend_setup.config -> patchbay_task_observation ->
      (Patchbay_task_input.intent * (Patchbay_task_input.committed -> unit)) option) Atomic.t =
   Atomic.make (fun _ _ -> None)
 

@@ -9,9 +9,22 @@ type causal_root = Patchbay_causes.causal_root = { root_event_id : string; revis
 val roots_to_yojson : causal_root list -> Yojson.Safe.t
 val roots_of_yojson : Yojson.Safe.t -> (causal_root list, string) result
 
-type work = Submitted | Completed | Claimed | Started | Cancelled | Released
+type work =
+  | Submitted | Completed | Claimed | Started | Cancelled | Released
+  | Created
+  | Approved of string
+  | Rejected of string
+(** Verdict payloads name the producer. The actor is the deciding authority,
+    and both the event ID and Task revision are the verification ID. *)
+
 val move : Action.t -> work
-val action : work -> Action.t
+val action : work -> Action.t option
+(** Only a Task transition has an agent action. *)
+
+type links = Known of string list | Awaiting_index
+(** [Known []] means authoritatively unlinked. [Awaiting_index] retains the
+    obligation until the primary link registry can be read. *)
+
 type intent = {
   event_id : string;
   observed_at : float;
@@ -19,15 +32,14 @@ type intent = {
   work : work;
   actor : string option;
   owner : string option;
-  goal_ids : string list;
+  goal_ids : links;
   revision_digest : string;
   canonical_details : string option;
-  (** Present for newly committed moves. A row written before private Task
-      custody was introduced has no captured source details. *)
+  (** Private source content, omitted from public projections. *)
   causes : causal_root list;
   turn_ref : string option;
 }
-type evidence = private { occurrence : string; task : string; action : Action.t; revision : string; details : string }
+type evidence = private { occurrence : string; task : string; work : work; revision : string; details : string }
 val capture : occurrence:string -> task:string -> action:Action.t -> revision:string ->
   details:Yojson.Safe.t -> (evidence, string) result
 val evidence : intent -> (evidence option, string) result
@@ -41,6 +53,10 @@ val empty : t
 val record : sequence:int -> intent -> t -> t * committed
 (** The backlog revision is the lower bound. Several observations in one
     primary commit (claim then start) each get their own ordered sequence. *)
+
+val has_pending_links : t -> task_id:string -> bool
+val resolve_links : t -> task_id:string -> goal_ids:string list -> t
+(** Bind only sources still waiting for this Task's authoritative links. *)
 
 val head : t -> committed option
 val acknowledge : committed -> t -> t

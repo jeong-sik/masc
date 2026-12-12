@@ -293,12 +293,12 @@ let verify_pending mode code () =
     let module Task = Patchbay_task_input in
     let task_id = "unrelated-task" and event_id = "unrelated-claim" in
     let work = Task.Claimed and actor = Some "another-keeper" in
-    let action = Task.action work in
+    let action = Option.get (Task.action work) in
     let details = `Assoc ["from_status", `String "todo"; "to_status", `String "claimed"] in
     let revision_digest = Task.Revision.task_transition_revision_digest ~task_id
         ~action_tag:(Task.Action.to_string action) ~details in
     let _, row = Task.record ~sequence:1 {event_id; task_id; observed_at=3.; work; actor; owner=actor;
-        goal_ids=[]; revision_digest; canonical_details=Some (Yojson.Safe.to_string details);
+        goal_ids=Known []; revision_digest; canonical_details=Some (Yojson.Safe.to_string details);
         causes=[]; turn_ref=None} Task.empty in
     let claim = Patchbay_producer.envelope (Task_moved {event_id;task_id;actor;goal_ids=[];
         revision_digest;move=Patchbay_producer.task_move_of_action action}) in

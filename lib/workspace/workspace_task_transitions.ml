@@ -943,6 +943,45 @@ let commit_verdict_r
         label
         (Printexc.to_string exn)
   in
+  let verdict_record ~authority_kind ~authority_actor ~producer ~verification_id =
+    let evaluator_runtime_field =
+      match evaluator_runtime with
+      | None -> []
+      | Some runtime -> [ "evaluator_runtime", `String runtime ]
+    in
+    let authority_fields =
+      [ Workspace_task_loop_event.Key.verdict_task, `String task_id
+      ; "authority_kind", `String authority_kind
+      ; "authority_actor", `String authority_actor
+      ; Event_kind.Task.producer_payload_key, `String producer
+      ; "verification_id", `String verification_id
+      ]
+      @ evaluator_runtime_field
+    in
+    let verdict_fields =
+      let verdict_word =
+        ( Workspace_task_loop_event.Key.verdict
+        , `String
+            (Masc_domain.Completion_verdict_tag.to_string
+               (Masc_domain.completion_verdict_tag verdict)) )
+      in
+      match verdict with
+      | Masc_domain.Verdict_approved ->
+        verdict_word
+        :: (match String.trim notes with
+            | "" -> []
+            | stated -> [ "notes", `String stated ])
+      | Masc_domain.Verdict_rejected { reason } -> [ verdict_word; "reason", `String reason ]
+    in
+    (* The evaluator's evidence stays in private records. The public
+       transition subscription receives only the verdict. *)
+    let evidence_reads_fields =
+      match evidence_reads with
+      | None -> []
+      | Some reads -> [ "evidence_reads", reads ]
+    in
+    verdict_fields, authority_fields @ verdict_fields @ evidence_reads_fields
+  in
   let committed_result =
     Workspace_task_observation.with_backlog_lock config (fun ~record ->
       try
@@ -1106,9 +1145,16 @@ let commit_verdict_r
               | Masc_domain.InProgress _
               | Masc_domain.AwaitingVerification _
               | Masc_domain.Cancelled _ -> None in
-             let new_backlog, after_primary_commit = match observation with
-               | None -> new_backlog, None
-               | Some move -> Workspace_task_observation.stage_source config new_backlog move in
+             let verdict_fields, completion_verdict_fields =
+               verdict_record ~authority_kind ~authority_actor ~producer ~verification_id in
+             let decision = Workspace_hooks.Decision
+                 { task_id; producer; verification_id; authority; verdict;
+                   details = `Assoc completion_verdict_fields } in
+             let inputs = match observation with
+               | None -> [decision]
+               | Some move -> [Workspace_hooks.Transition move; decision] in
+             let new_backlog, after_primary_commit =
+               Workspace_task_observation.stage_inputs config new_backlog inputs in
              write_backlog ?after_primary_commit config new_backlog;
              Option.iter record observation;
              run_post_commit ~authority_actor "producer_task_binding" (fun () ->
@@ -1145,6 +1191,8 @@ let commit_verdict_r
                , producer
                , verification_id
                , now
+               , verdict_fields
+               , completion_verdict_fields
                , replaced_unreadable_handoff_fields ))
       with
       | Eio.Cancel.Cancelled _ as e -> raise e
@@ -1164,6 +1212,8 @@ let commit_verdict_r
       , producer
       , verification_id
       , now
+      , verdict_fields
+      , completion_verdict_fields
       , replaced_unreadable_handoff_fields ) ->
     (* The backlog acquisition has ended. Run cross-subsystem projections and
        terminal reconciliation outside [backlog.json.lock] so Board writes,
@@ -1224,46 +1274,6 @@ let commit_verdict_r
       match verdict with
       | Masc_domain.Verdict_approved -> Event_kind.Task.Approved
       | Masc_domain.Verdict_rejected _ -> Event_kind.Task.Rejected
-    in
-    let evaluator_runtime_field =
-      match evaluator_runtime with
-      | None -> []
-      | Some runtime -> [ "evaluator_runtime", `String runtime ]
-    in
-    let authority_fields =
-      [ Workspace_task_loop_event.Key.verdict_task, `String task_id
-      ; "authority_kind", `String authority_kind
-      ; "authority_actor", `String authority_actor
-      ; Event_kind.Task.producer_payload_key, `String producer
-      ; "verification_id", `String verification_id
-      ]
-      @ evaluator_runtime_field
-    in
-    let verdict_fields =
-      let verdict_word =
-        ( Workspace_task_loop_event.Key.verdict
-        , `String
-            (Masc_domain.Completion_verdict_tag.to_string
-               (Masc_domain.completion_verdict_tag verdict)) )
-      in
-      match verdict with
-      | Masc_domain.Verdict_approved ->
-        verdict_word
-        :: (match String.trim notes with
-            | "" -> []
-            | stated -> [ "notes", `String stated ])
-      | Masc_domain.Verdict_rejected { reason } -> [ verdict_word; "reason", `String reason ]
-    in
-    (* What the evaluator read belongs to the verdict's record. It travels on
-       the activity event and the audit row only: a subscriber to task
-       transitions is told the verdict, not the evidence behind it. *)
-    let evidence_reads_fields =
-      match evidence_reads with
-      | None -> []
-      | Some reads -> [ "evidence_reads", reads ]
-    in
-    let completion_verdict_fields =
-      authority_fields @ verdict_fields @ evidence_reads_fields
     in
     run_post_commit "task_activity" (fun () ->
       emit_task_activity

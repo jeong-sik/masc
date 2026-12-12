@@ -5,6 +5,20 @@
     queue is in commit order, and {!Workspace_hooks.observe_task_fn} is called
     for it only after the lock is released. *)
 
+val stage_inputs :
+  Workspace_utils_backend_setup.config -> Masc_domain.backlog ->
+  Workspace_hooks.patchbay_task_observation list ->
+  Masc_domain.backlog * (unit -> unit) option
+(** Stage the facts of one primary write in their original order. The callback
+    publishes the committed sequence to the originating turn, without I/O. *)
+
+val stage_source :
+  Workspace_utils_backend_setup.config -> Masc_domain.backlog -> Workspace_hooks.task_observation ->
+  Masc_domain.backlog * (unit -> unit) option
+val stage_sources :
+  Workspace_utils_backend_setup.config -> Masc_domain.backlog -> Workspace_hooks.task_observation list ->
+  Masc_domain.backlog * (unit -> unit) option
+
 (** [with_backlog_lock config commit] runs [commit ~record] under the backlog
     lock. [commit] calls [record] for each move right after the backlog write
     that commits it, before anything else it does under the lock, so a move it
@@ -31,13 +45,6 @@
     every move it has not observed is logged as not observed and dropped; a
     calling fiber that was emptying then raises its cancellation. [Error] with
     no lock taken when the backlog's root cannot be resolved. *)
-val stage_source :
-  Workspace_utils_backend_setup.config -> Masc_domain.backlog -> Workspace_hooks.task_observation ->
-  Masc_domain.backlog * (unit -> unit) option
-val stage_sources :
-  Workspace_utils_backend_setup.config -> Masc_domain.backlog -> Workspace_hooks.task_observation list ->
-  Masc_domain.backlog * (unit -> unit) option
-
 val with_backlog_lock
   :  Workspace_utils_backend_setup.config
   -> (record:(Workspace_hooks.task_observation -> unit) -> 'a Masc_domain.masc_result)

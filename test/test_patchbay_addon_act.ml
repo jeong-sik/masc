@@ -1423,8 +1423,10 @@ let submit_committed_task ?(title="A real Task reaches the personal webhook") co
   let input = row.Patchbay_task_input.input in
   check string "the committed Task owns the source row" task_id input.task_id;
   check bool "the primary Task transition was submitted" true (input.work = Patchbay_task_input.Submitted);
+  let goal_ids = match input.goal_ids with
+    | Known ids -> ids | Awaiting_index -> fail "Task authority cannot resolve Goal links" in
   Patchbay_producer.envelope (Task_moved {event_id=input.event_id;task_id=input.task_id;
-    move=Submitted;goal_ids=input.goal_ids;revision_digest=input.revision_digest;actor=input.actor})
+    move=Submitted;goal_ids;revision_digest=input.revision_digest;actor=input.actor})
 
 let deliver_committed_goal ~config ~config_root =
   let actor = Goal_event_row.Person "goal-reviewer" in

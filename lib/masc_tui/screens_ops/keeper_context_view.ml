@@ -298,11 +298,8 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                  | Some Agent_held_context ->
                      Ops_common.say model ~ko:"에이전트 집계 · " ~en:"Agent count · "
                  | None -> Ops_common.say model ~ko:"출처 미상 · " ~en:"Unknown source · ")
-            | Turn_total -> Ops_common.say model ~ko:"턴 합계 · " ~en:"Turn total · "
-            | Conversation_cumulative ->
-                Ops_common.say model ~ko:"대화 누계 · " ~en:"Session total · "
-            | Usage_scope_unavailable ->
-                Ops_common.say model ~ko:"범위 미상 · " ~en:"Unknown scope · "
+            | (Turn_total | Conversation_cumulative | Usage_scope_unavailable) as scope ->
+                Say.resolve model.lang (Keeper_context_usage.scope_label scope) ^ " · "
           in
           let usage_line =
             Printf.sprintf
@@ -1407,12 +1404,20 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
         let push style txt = rows_acc := Text (style, txt) :: !rows_acc in
         let section title = rows_acc := Section title :: !rows_acc in
         let finish_s = Option.value ~default:"—" r.finish_reason in
+        let scope =
+          Say.resolve model.lang (Keeper_context_usage.scope_label r.usage.scope)
+        in
+        let turn_output =
+          match r.turn_output_tokens with
+          | Some _ -> " · TurnOut: " ^ format_tokens_opt ~lang:model.lang r.turn_output_tokens
+          | None -> ""
+        in
         push
           (Typography.anchor ~bg theme)
-          (Printf.sprintf "Finish: %s · Out: %s · TurnOut: %s · ExecIDs: %d"
-             finish_s
+          (Printf.sprintf "Finish: %s · %s Out: %s%s · ExecIDs: %d"
+             finish_s scope
              (format_tokens_opt ~lang:model.lang r.usage.output_tokens)
-             (format_tokens_opt ~lang:model.lang r.turn_output_tokens)
+             turn_output
              (List.length r.execution_ids));
         (match Keeper_context_store.transcript_for_selected_turn st with
         | Some tr when tr.found ->

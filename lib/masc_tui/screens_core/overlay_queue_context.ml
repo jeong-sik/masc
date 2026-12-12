@@ -374,6 +374,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     (fun (r : Wire_runtime.keeper_efficiency_row) ->
                       String.equal r.keeper keeper)
                     eff.keepers
+                  |> Option.map (fun row -> eff.month, row)
             in
             let skip = Int.max 0 model.nav.queue_scroll_offset in
             let vy = ref 0 in
@@ -534,7 +535,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               | None -> ()
             in
             (match eff_row with
-             | Some r ->
+             | Some (month, r) ->
                  let sy = screen_y_for !vy in
                  if !vy >= skip && sy + 3 <= bottom then begin
                    (* The efficiency window can include requests with no
@@ -580,8 +581,8 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                                ];
                              total_label =
                                Say.make
-                                 ~ko:(Printf.sprintf "관측 적중률 %s · 쓰기 %s" pct writes)
-                                 ~en:(Printf.sprintf "Reported hit %s · writes %s" pct writes);
+                                 ~ko:(Printf.sprintf "%s 월간 집계 · 관측 적중률 %s · 쓰기 %s" month pct writes)
+                                 ~en:(Printf.sprintf "%s monthly · reported hit %s · writes %s" month pct writes);
                              unit = Format_val.Tokens;
                            };
                        hotkey_hint = None;
@@ -657,13 +658,22 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    | Keeper_cache_outcome_reading.Ledger_row_unreadable e ->
                        "Cache: ledger err " ^ e
                    | Keeper_cache_outcome_reading.Not_per_request req ->
-                       Printf.sprintf "Cache: session-scoped (%s)" req.runtime_id
-                   | Keeper_cache_outcome_reading.First_request { earlier; _ } -> (
+                       Printf.sprintf "Cache: %s (%s)"
+                         (Say.resolve lang (Keeper_context_usage.scope_label req.scope))
+                         req.runtime_id
+                   | Keeper_cache_outcome_reading.First_request { request; earlier; _ } -> (
                        match earlier with
                        | Keeper_cache_outcome_reading.No_earlier_request
                            { horizon_s } ->
-                           Printf.sprintf "Cache: cold (no prev in %.0fs)"
-                             horizon_s
+                           (* The lookback can end before the matching write. *)
+                           let read =
+                             match request.cache_read_tokens with
+                             | Some n -> Format_val.format_value Format_val.Tokens (float_of_int n)
+                             | None -> say ~ko:"미보고" ~en:"unreported"
+                           in
+                           say
+                             ~ko:(Printf.sprintf "캐시 읽기 %s · %.0f초 내 이전 요청 없음" read horizon_s)
+                             ~en:(Printf.sprintf "Cache read %s · no prior request in %.0fs" read horizon_s)
                        | Keeper_cache_outcome_reading.Earlier
                            { idle; prefix; _ } ->
                            let ttl_s =

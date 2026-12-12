@@ -1,5 +1,12 @@
 open Masc_tui_core
 
+let scope_label (scope : Runtime_usage_scope.t) =
+  match scope with
+  | Per_request -> Say.make ~ko:"요청" ~en:"Request"
+  | Turn_total -> Say.make ~ko:"턴 합계" ~en:"Turn total"
+  | Conversation_cumulative -> Say.make ~ko:"대화 누계" ~en:"Session total"
+  | Usage_scope_unavailable -> Say.make ~ko:"범위 미상" ~en:"Unknown scope"
+
 let window_counts ~provider_window ~configured_window (usage : Turn_record.usage) =
   let window = match provider_window with Some _ -> provider_window | None -> configured_window in
   match usage.scope, usage.input_provenance, usage.input_tokens, window with

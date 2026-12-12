@@ -1,6 +1,9 @@
 (** What one selected turn can prove about context and cache usage. *)
 open Masc_tui_core
 
+val scope_label : Runtime_usage_scope.t -> Say.t
+(** The unit of a reported count, independent of the history available. *)
+
 val window_counts :
   provider_window:int option ->
   configured_window:int option ->

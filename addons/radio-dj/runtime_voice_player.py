@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-from elevenlabs_player import SpeechProcess, play_audio, synthesis_failed
+from elevenlabs_player import SpeechProcess, play_audio, speech_output, synthesis_failed
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,35 @@ def interrupt_synthesis(_signum, _frame):
     raise KeyboardInterrupt
 
 
+def render(command, status, audio):
+    # A signal can arrive after fork but before Popen returns the handle.
+    # Defer interruption across that interval so the renderer always has an owner.
+    stopping = False
+
+    def request_stop(_signum, _frame):
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, request_stop)
+    try:
+        child = subprocess.Popen(command, pass_fds=(status.fileno(),), stdin=sys.stdin.buffer,
+                                 stdout=audio, stderr=subprocess.DEVNULL)
+    except OSError:
+        if stopping:
+            raise KeyboardInterrupt from None
+        raise
+    try:
+        signal.signal(signal.SIGTERM, interrupt_synthesis)
+        if stopping:
+            raise KeyboardInterrupt
+        return child.wait()
+    except BaseException:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        child.kill()
+        child.wait()
+        raise
+
+
 # Only the documented wire codes may reach either the receipt or speech.log.
 # Renderer stderr, stdout and malformed status records can contain private data.
 RENDER_ERRORS = {
@@ -56,23 +85,23 @@ def render_failed(fd, status, returncode):
 
 
 def main():
-    binary, base_path, agent, afplay, status_fd = sys.argv[1:]
+    binary, base_path, agent, afplay, status_fd, *output = sys.argv[1:]
     fd = int(status_fd)
     os.set_inheritable(fd, False)
     signal.signal(signal.SIGTERM, interrupt_synthesis)
     try:
-        with tempfile.TemporaryFile() as audio, tempfile.TemporaryFile() as status:
+        with speech_output(output) as audio, tempfile.TemporaryFile() as status:
             try:
-                subprocess.run([binary, "voice-render", "--base-path", base_path, "--agent", agent,
-                                "--status-fd", str(status.fileno())], pass_fds=(status.fileno(),),
-                               stdin=sys.stdin.buffer, stdout=audio, stderr=subprocess.DEVNULL, check=True)
-            except subprocess.CalledProcessError as error:
-                return render_failed(fd, status, error.returncode)
+                code = render([binary, "voice-render", "--base-path", base_path, "--agent", agent,
+                               "--status-fd", str(status.fileno())], status, audio)
             except OSError:
                 return synthesis_failed(fd, "runtime_tts_start_failed", "Could not start MASC voice-render")
+            if code:
+                return render_failed(fd, status, code)
             if not audio.tell():
                 return synthesis_failed(fd, "runtime_tts_empty_audio", "MASC rendered an empty audio clip (0 bytes)")
-            play_audio(afplay, audio)
+            if not output:
+                play_audio(afplay, audio)
     except KeyboardInterrupt:
         signal.signal(RuntimeVoiceProcess.stop_signal, signal.SIG_DFL)
         os.kill(os.getpid(), RuntimeVoiceProcess.stop_signal)

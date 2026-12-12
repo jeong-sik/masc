@@ -20,16 +20,17 @@ class SynthesisError(ValueError):
 
 
 class SpeechProcess(subprocess.Popen):
-    def __init__(self, command, speech, log_path):
+    def __init__(self, command, speech, log, *, output=None):
         # afplay owns the same PID after exec, so its exit code cannot identify
         # the phase that failed. Only the synthesis helper can write this file.
         self.synthesis_status = tempfile.TemporaryFile()
         self.synthesis_error = None
         try:
-            fd = self.synthesis_status.fileno()
-            with log_path.open("wb") as log:
-                super().__init__([*command, str(fd)], stdin=speech, stdout=subprocess.DEVNULL,
-                                 stderr=log, pass_fds=(fd,))
+            fds = [self.synthesis_status.fileno()]
+            if output is not None:
+                fds.append(output.fileno())
+            super().__init__([*command, *map(str, fds)], stdin=speech, stdout=subprocess.DEVNULL,
+                             stderr=log, pass_fds=fds)
         except BaseException:
             self.synthesis_status.close()
             raise
@@ -102,6 +103,17 @@ def synthesis_failed(fd, code, detail):
     return 1
 
 
+def speech_output(output):
+    if not output:
+        return tempfile.TemporaryFile()
+    # A private descriptor from the parent means render only. The parent
+    # owns the playback decision, including cancellation and listener inserts.
+    destination, = output
+    fd = int(destination)
+    os.set_inheritable(fd, False)
+    return os.fdopen(fd, "w+b")
+
+
 def play_audio(afplay, audio):
     audio.seek(0)
     fd = audio.fileno()
@@ -111,11 +123,11 @@ def play_audio(afplay, audio):
 
 
 def main():
-    key_file, voice_id, afplay, status_fd = sys.argv[1:]
+    key_file, voice_id, afplay, status_fd, *output = sys.argv[1:]
     fd = int(status_fd)
     os.set_inheritable(fd, False)
     try:
-        with tempfile.TemporaryFile() as audio:
+        with speech_output(output) as audio:
             try:
                 voice = ElevenLabsVoice(Path(key_file), voice_id)
                 voice.synthesize(sys.stdin.buffer.read().decode("utf-8"), audio)
@@ -125,7 +137,8 @@ def main():
                 return synthesis_failed(fd, "elevenlabs_timeout", "The ElevenLabs speech request timed out")
             except (OSError, ValueError, http.client.HTTPException):
                 return synthesis_failed(fd, "elevenlabs_request_failed", "The ElevenLabs speech request failed")
-            play_audio(afplay, audio)
+            if not output:
+                play_audio(afplay, audio)
     except OSError:
         print("Radio DJ could not start local speech playback", file=sys.stderr)
         return 1

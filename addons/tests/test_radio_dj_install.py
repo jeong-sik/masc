@@ -97,6 +97,23 @@ class RadioUpgrade(unittest.TestCase):
         self.cli(*self.reuse, "--write", failed=True)
         self.assertEqual(fresh, self.path.read_text())
 
+    def test_speech_prefetch_is_opt_in_and_can_be_removed_on_reuse(self):
+        self.cli(*self.source, "--prefetch-speech", failed=True)
+        key = self.base / "key"
+        key.write_text("private-test-key")
+        key.chmod(0o600)
+        before = self.cli(*self.source, "--patchbay", "--elevenlabs-key-file", key,
+                          "--elevenlabs-voice-id", "host", "--write")
+        enabled = self.cli(*self.reuse, "--prefetch-speech")
+        self.assertIn("--prefetch-speech", tomllib.loads(self.manifest(enabled).read_text())["command"])
+        self.assertTrue((self.manifest(enabled).parent / "speech_queue.py").is_file())
+        self.path.write_text(enabled)
+        self.assertEqual(self.cli(*self.reuse), enabled)
+        self.assertEqual(self.cli(*self.reuse, "--no-prefetch-speech"), before)
+        self.assertIn("play-prepared-show", self.cli("--connect", "playback"))
+        self.cli("--connect", "playback", "--no-prefetch-speech", failed=True)
+        self.assertEqual(self.path.read_text(), enabled)
+
     def renderer(self, option="--status-fd=FD", exit_code=0):
         binary = self.base / "runtime"
         binary.write_text(

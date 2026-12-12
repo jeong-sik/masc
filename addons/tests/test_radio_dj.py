@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import select
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -386,6 +387,176 @@ released_on = 2026-12-11
         self.assertTrue(released.wait(2))
         self.close()
 
+    def launch_prefetch(self, wrapper=MAC_PLAYER_WRAPPER):
+        self.close()
+        renderer = self.root / "masc"
+        renderer.write_text(f"#!{sys.executable}\n" + """
+from pathlib import Path
+import os, sys, time
+
+root = Path(__file__).parent
+line = sys.stdin.read()
+with (root / "rendered").open("a") as f:
+    print(line, file=f)
+if line == "hold":
+    (root / "renderer.pid").write_text(str(os.getpid()))
+    while not (root / "resume").exists():
+        time.sleep(.01)
+if line == "unavailable":
+    os.write(int(sys.argv[sys.argv.index("--status-fd")+1]), b"provider_http_429")
+    print("provider-private", file=sys.stderr)
+    raise SystemExit(1)
+sys.stdout.buffer.write(line.encode())
+""")
+        speaker = self.root / "afplay"
+        speaker.write_text(f"#!{sys.executable}\n" + """
+from pathlib import Path
+import sys, time
+
+root = Path(__file__).parent
+clip = Path(sys.argv[1])
+cue = clip.name if clip.suffix == ".wav" else clip.read_text()
+with (root / "audio-events").open("a") as f:
+    print(cue, file=f)
+if cue == "one.wav":
+    while not (root / "end-song").exists():
+        time.sleep(.01)
+    if (root / "fail-track").exists():
+        raise SystemExit(7)
+""")
+        renderer.chmod(0o700)
+        speaker.chmod(0o700)
+        self.launch(("--prefetch-speech", "--runtime-tts", str(renderer), "--runtime-base-path", str(self.root)),
+                    wrapper=wrapper)
+
+    def test_failed_song_rejects_new_airtime_during_prefetch_cleanup(self):
+        # Hold the window where the renderer is shutting down after an audio failure.
+        self.launch_prefetch(MAC_PLAYER_WRAPPER.replace("from server import main", """
+import asyncio
+from server import main
+from speech_queue import SpeechQueue
+close_queue = SpeechQueue.close
+async def hold_close(self):
+    await close_queue(self)
+    afplay.with_name("cleaning").touch()
+    while not afplay.with_name("released").exists():
+        await asyncio.sleep(.01)
+SpeechQueue.close = hold_close
+"""))
+        self.call("radio_start", self.plan())
+        song = self.wait_for(lambda row: "one.wav" in self.events())
+        self.operator("media_message", {"request_id": "show", "message": {
+            "message_id": "last", "kind": "opinion", "text": "what a tune"}})
+        (self.root / "fail-track").touch()
+        (self.root / "end-song").touch()
+        try:
+            cleaning = self.wait_for(lambda _: (self.root / "cleaning").exists())
+            view = self.operator("media_playbar", {})
+            self.assertEqual((view["active"], view["pending_control"]), (True, "interrupt"))
+            self.operator("media_message", {"request_id": "show", "message": {
+                "message_id": "too-late", "kind": "question", "text": "still there?"}}, failure="show_not_live")
+            args = {"request_id": "show", "message_id": "last", "answer": "thanks"}
+            self.call("radio_reply", {**args, "delivery": "on_air"}, error="no_song_remaining")
+            self.assertEqual(self.call("radio_reply", {**args, "delivery": "screen"})["state"], "answered")
+            self.call("radio_control", {"request_id": "show", "command": "skip",
+                                       "segment_index": song["segment_index"]}, error="stale_segment")
+            self.assertNotEqual(cleaning["phase"], "failed")
+        finally:
+            (self.root / "released").touch()
+        failed = self.wait_for(lambda row: row["phase"] == "failed")
+        self.assertEqual((failed["error"], failed["segments_total"]), ("audio_exit_7", song["segments_total"]))
+        self.call("radio_start", self.plan(request="another"))
+        self.call("radio_control", {"request_id": "another", "command": "stop"})
+
+    def test_prefetch_rejects_messages_after_foreground_renderer_failure(self):
+        self.launch_prefetch(MAC_PLAYER_WRAPPER.replace("from server import main", """
+import time
+from server import main
+from runtime_voice_player import RuntimeVoiceProcess
+wait = RuntimeVoiceProcess.wait
+def hold_result(self):
+    status = wait(self)
+    afplay.with_name("exited").touch()
+    while not afplay.with_name("resume").exists():
+        time.sleep(.01)
+    return status
+RuntimeVoiceProcess.wait = hold_result
+"""))
+        plan = self.plan()
+        plan["tracks"][0]["intro"] = "unavailable"
+        self.call("radio_start", plan)
+        try:
+            self.wait_for(lambda row: (self.root / "exited").exists())
+            view = self.operator("media_playbar", {})
+            self.assertEqual((view["active"], view["pending_control"]), (True, "interrupt"))
+            self.operator("media_message", {"request_id": "show", "message": {
+                "message_id": "late", "kind": "opinion", "text": "hello"}}, failure="show_not_live")
+        finally:
+            (self.root / "resume").touch()
+        failed = self.wait_for(lambda row: row["phase"] == "failed")
+        self.assertEqual((failed["played"], failed["error"]), (0, "runtime_tts_provider_http_429"))
+
+    def test_prefetch_preserves_the_next_intro_when_listener_answers_take_its_place(self):
+        self.launch_prefetch()
+        plan = self.plan()
+        plan["closing"] = "next"  # Equal text can appear twice in the same broadcast.
+        self.call("radio_start", plan)
+        rendered = self.root / "rendered"
+        song = self.wait_for(lambda row: "one.wav" in self.events() and "next" in rendered.read_text())
+        for mid in ("a", "b"):
+            key = {"request_id": "show", "message_id": mid}
+            self.operator("media_message", {"request_id": "show", "message": {
+                "message_id": mid, "kind": "question", "text": "private"}})
+            reply = {**key, "answer": f"reply {mid}", "delivery": "on_air"}
+            for _ in range(2):
+                self.assertEqual(self.call("radio_reply", reply)["state"], "queued")
+        self.wait_for(lambda _: "reply a" in rendered.read_text())
+        self.assertEqual(self.events(), ["hello", "one.wav"])
+        self.call("radio_control", {"request_id": "show", "command": "skip", "segment_index": song["segment_index"]})
+        done = self.wait_for(lambda row: row["phase"] == "completed")
+        self.assertEqual((done["played"], done["skipped"]), (6, 1))
+        self.assertEqual(self.events(), ["hello", "one.wav", "reply a", "reply b", "next", "two.wav", "next"])
+        self.assertCountEqual(rendered.read_text().splitlines(), ["hello", "reply a", "reply b", "next", "next"])
+        for mid in ("a", "b"):
+            item = self.call("radio_inbox", {"request_id": "show", "message_id": mid})["item"]
+            self.assertEqual(item["state"], "spoken")
+
+    def test_prefetch_failure_waits_for_its_turn_and_does_not_repeat_the_charge(self):
+        self.launch_prefetch()
+        plan = self.plan()
+        plan["tracks"][1]["intro"] = "unavailable"
+        self.call("radio_start", plan)
+        rendered = self.root / "rendered"
+        song = self.wait_for(lambda row: "one.wav" in self.events() and "unavailable" in rendered.read_text())
+        self.assertEqual((song["phase"], song["played"], song["track_id"]), ("playing", 1, "one"))
+        (self.root / "end-song").touch()
+        failed = self.wait_for(lambda row: row["phase"] == "failed")
+        self.assertEqual((failed["played"], failed["error"]), (2, "runtime_tts_provider_http_429"))
+        self.assertEqual(self.events(), ["hello", "one.wav"])
+        self.assertEqual(rendered.read_text().splitlines(), ["hello", "unavailable"])
+        self.assertNotIn("provider-private", (self.root / "speech.log").read_text())
+
+    def test_stop_and_detach_release_the_background_renderer_without_speaking(self):
+        for detach in (False, True):
+            with self.subTest(detach=detach):
+                self.launch_prefetch()
+                plan = self.plan(request=f"stop-{detach}")
+                plan["tracks"][1]["intro"] = "hold"
+                self.call("radio_start", plan)
+                pid = self.root / "renderer.pid"
+                self.wait_for(lambda _: pid.exists() and pid.read_text())
+                if detach:
+                    self.close()
+                else:
+                    self.call("radio_control", {"request_id": plan["request_id"], "command": "stop"})
+                    self.wait_for(lambda row: row["phase"] == "stopped")
+                    self.close()
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(pid.read_text()), 0)
+                self.assertEqual(self.events(), ["hello", "one.wav"])
+                pid.unlink()
+                self.log.unlink()
+
     def test_stop_runtime_voice_during_render_and_playback(self):
         self.close()
         renderer = self.root / "masc"
@@ -716,7 +887,7 @@ raise SystemExit(1)
         self.assertEqual((failed["played"], failed["error"]), (1, "audio_exit_5"))
         self.assertNotIn("begin next", self.events())
 
-    def test_elevenlabs_errors_are_distinct_from_local_playback_failure(self):
+    def launch_elevenlabs(self, *options):
         self.close()
         key = self.root / "key"
         key.write_text("test-api-secret", encoding="utf-8")
@@ -725,6 +896,7 @@ raise SystemExit(1)
 from http.client import HTTPResponse
 from io import BytesIO
 from pathlib import Path
+import json
 import runpy
 import sys
 from unittest.mock import Mock, patch
@@ -732,6 +904,10 @@ from unittest.mock import Mock, patch
 helper = sys.argv.pop(1)
 wire = Path(sys.argv[1]).with_name("response.http").read_bytes()
 with patch("http.client.HTTPSConnection") as connect:
+    def record(method, path, *, body, headers):
+        with Path(__file__).with_name("provider-calls").open("a") as calls:
+            print(json.loads(body)["text"], file=calls)
+    connect.return_value.request.side_effect = record
     if wire:
         socket = Mock()
         socket.makefile.return_value = BytesIO(wire)
@@ -773,8 +949,51 @@ with patch.object(ElevenLabsVoice, "command", with_provider_fixture), \
      patch("radio.shutil.which", return_value=str(root / "afplay")):
     main()
 """
-        self.launch(("--elevenlabs-key-file", str(key), "--elevenlabs-voice-id", "test-voice"),
+        self.launch(("--elevenlabs-key-file", str(key), "--elevenlabs-voice-id", "test-voice", *options),
                     wrapper=wrapper)
+
+    def test_prefetch_elevenlabs_plays_only_after_browser_music_and_reuses_the_render(self):
+        self.launch_elevenlabs("--prefetch-speech")
+        speaker = self.root / "afplay"
+        speaker.write_text(f"#!{sys.executable}\n" + """
+from pathlib import Path
+import sys
+with Path(__file__).with_name("audio-events").open("a") as log:
+    print(Path(sys.argv[1]).read_text(), file=log)
+""")
+        response = self.root / "response.http"
+
+        def prepare(body):
+            response.write_bytes(b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: 4\r\n\r\n" + body)
+
+        prepare(b"ID31")
+        show = self.call("radio_start", {"request_id": "show", "title": "Browser show",
+            "tracks": [{"intro": "opening", "url": "https://youtu.be/M7lc1UVf-VE"}], "closing": "end"})
+        origin, token = urldefrag(show["listener_url"])
+        origin = origin.rstrip("/")
+        headers = {"X-Radio-Session": token, "X-Radio-Client": "player",
+                   "Origin": origin, "Content-Type": "application/json"}
+
+        def send(path, body):
+            with urlopen(Request(origin + path, headers=headers, data=json.dumps(body).encode()), timeout=3) as r:
+                return json.load(r)
+
+        waiting = self.wait_for(lambda row: row["phase"] == "awaiting_listener")
+        calls = self.root / "provider-calls"
+        self.assertEqual(calls.read_text().splitlines(), ["opening"])
+        prepare(b"ID32")
+        send("/join", {})
+        for event in ("playing", "paused", "playing"):
+            send("/event", {"index": waiting["segment_index"], "event": event})
+        self.wait_for(lambda row: "end" in calls.read_text())
+        self.assertEqual(self.events(), ["ID31"])
+        send("/event", {"index": waiting["segment_index"], "event": "ended"})
+        self.wait_for(lambda row: row["phase"] == "completed")
+        self.assertEqual(calls.read_text().splitlines(), ["opening", "end"])
+        self.assertEqual(self.events(), ["ID31", "ID32"])
+
+    def test_elevenlabs_errors_are_distinct_from_local_playback_failure(self):
+        self.launch_elevenlabs()
         def response(status, content_type, body):
             return (f"HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\n"
                     f"Content-Length: {len(body)}\r\n\r\n").encode() + body
@@ -1098,6 +1317,35 @@ with (root.parent / "audio-events").open("a") as log:
 
 
 class RuntimeVoiceTest(unittest.TestCase):
+    def test_stop_while_acquiring_the_renderer_reaps_it_before_exit(self):
+        wrapper = """
+import os, signal, subprocess, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv.pop(1))
+from runtime_voice_player import main
+
+popen = subprocess.Popen
+def interrupt_launch(*args, **kwargs):
+    child = popen(*args, **kwargs)
+    Path("renderer.pid").write_text(str(child.pid))
+    os.kill(os.getpid(), signal.SIGTERM)
+    return child
+subprocess.Popen = interrupt_launch
+sys.exit(main())
+"""
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryFile() as status:
+            root = Path(directory)
+            renderer = root / "masc"
+            renderer.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(30)\n")
+            renderer.chmod(0o700)
+            fd = status.fileno()
+            result = subprocess.run([sys.executable, "-B", "-c", wrapper, str(PACKAGE), str(renderer),
+                                     str(root), "guest", str(root / "afplay"), str(fd)],
+                                    stdin=subprocess.DEVNULL, cwd=root, pass_fds=(fd,), timeout=5)
+            self.assertEqual(result.returncode, -signal.SIGTERM)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((root / "renderer.pid").read_text()), 0)
+
     def test_plays_audio_rendered_for_the_selected_keeper(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

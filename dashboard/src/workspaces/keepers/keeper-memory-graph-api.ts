@@ -73,6 +73,8 @@ export type RichOrdinaryMemoryBranch =
   | {
       readonly state: 'present'
       readonly revision: number
+      /** A response bound to this Keeper, without display fallbacks. */
+      readonly observedRevision?: number
       readonly snapshot_sha256: string
       readonly updated_at: number
       readonly facts: readonly RichOrdinaryMemoryFact[]
@@ -336,6 +338,11 @@ export function decodeKeeperMemoryFactsGraph(raw: unknown, keeper: string): Keep
     ordinary = {
       state: 'present',
       revision: asNum(ordRaw.revision) ?? 0,
+      ...(rec.keeper === keeper && typeof ordRaw.revision === 'number'
+        && Number.isSafeInteger(ordRaw.revision) && ordRaw.revision >= 0
+        && Array.isArray(ordRaw.facts) && ordRaw.facts.every(f => isRecord(f)
+          && typeof f.memory_id === 'string' && f.memory_id.length > 0 && typeof f.claim === 'string')
+        ? { observedRevision: ordRaw.revision } : {}),
       snapshot_sha256: asStr(ordRaw.snapshot_sha256) ?? '',
       updated_at: asNum(ordRaw.updated_at) ?? 0,
       facts,

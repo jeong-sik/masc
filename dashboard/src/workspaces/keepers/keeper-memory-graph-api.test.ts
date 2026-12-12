@@ -8,6 +8,19 @@ import {
 } from './keeper-memory-graph-api'
 
 describe('keeper-memory-graph-api strict decoders', () => {
+  it('distinguishes an observed revision from fallbacks used for display', () => {
+    const observed = (raw: unknown) => {
+      const { ordinary } = decodeKeeperMemoryFactsGraph(raw, 'atlas')
+      return ordinary.state === 'present' ? ordinary.observedRevision : undefined
+    }
+    const ordinary = { present: true, revision: 5, facts: [] }
+    expect(observed({ keeper: 'atlas', ordinary })).toBe(5)
+    expect(observed({ ordinary })).toBeUndefined()
+    for (const changed of [{ revision: null }, { revision: '5' }, { revision: 4.5 }, { facts: null }, { facts: [{}] }]) {
+      expect(observed({ keeper: 'atlas', ordinary: { ...ordinary, ...changed } })).toBeUndefined()
+    }
+  })
+
   it('decodes full fact basis, origin, merged_from, and events without dropping fields', () => {
     const decoded = decodeKeeperMemoryFactsGraph(
       {

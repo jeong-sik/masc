@@ -12,6 +12,7 @@
  */
 
 import { PopoverMenu, type PopoverMenuControls } from '../../components/primitives/popover-menu'
+import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
 import { isDismissEscape, isSubmitEnter } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { markViewSynced } from '../../core/observer'
@@ -892,6 +893,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const [activePresetId, setActivePresetId] = useState<string | null>(null)
   const [presetSheetOpen, setPresetSheetOpen] = useState(false)
+  const presetDialog = useRef<HTMLDialogElement>(null)
+  const presetPanel = useRef<HTMLDivElement>(null)
+  const applyPresetButton = useRef<HTMLButtonElement>(null)
+  const patchPicker = useRef<HTMLSelectElement>(null)
   const [presetConflictMode, setPresetConflictMode] = useState<'new' | 'overwrite'>('new')
   const [presetRoleMap, setPresetRoleMap] = useState<Readonly<Record<string, string>>>({})
   const [presetProgress, setPresetProgress] = useState<string | null>(null)
@@ -1049,9 +1054,18 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // Use one reader for mount, manual refresh and observer frames. Otherwise
   // Relay can join a read after a receipt to a request sent before it.
   const requestedRead = useRef<'refresh' | { readonly takenId: string } | null>(null)
+  const refreshAfterPreset = useRef(false)
   const rereads = usePatchbayLiveReread(transport, (res) => {
     if (!mountedRef.current) return
     const request = requestedRead.current
+    // A read between the group writes and the patch write is partial.
+    // Never let it tear down the sheet and expose a different editable patch.
+    if (res.ok && presetSheetOpen && saving && (request === null || request === 'refresh')) {
+      requestedRead.current = null
+      setLoading(false)
+      refreshAfterPreset.current = true
+      return
+    }
     if (request !== null) {
       requestedRead.current = null
       setLoading(false)
@@ -1066,6 +1080,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
       markViewSynced()
     } else setLoadError(res.error.message)
   }, false)
+
+  useEffect(() => {
+    if (saving || !refreshAfterPreset.current) return
+    refreshAfterPreset.current = false
+    rereads.restart(0)
+  }, [rereads, saving])
 
   const skipInitialFetchRef = useRef(props.initialSnapshot !== undefined)
   useEffect(() => {
@@ -1095,6 +1115,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
       'info',
     )
   }, [restored])
+
+  const closePresetSheet = useCallback(() => {
+    if (saving) return
+    setPresetSheetOpen(false)
+    setPresetSheetError(null)
+  }, [saving])
 
   const exitPresetPreview = useCallback(() => {
     const prev = savedBeforePresetRef.current
@@ -1158,11 +1184,16 @@ export function PatchbayRack(props: PatchbayRackProps) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // A key something nearer the reader already handled, such as the module card's Esc, is not the rack's.
-      if (event.repeat || !isDismissEscape(event) || openPopover !== null) return
-      if (presetSheetOpen && !saving) {
-        setPresetSheetOpen(false)
-        setPresetSheetError(null)
-      } else if (armedOutJack !== null) {
+      if (!isDismissEscape(event) || openPopover !== null) return
+      if (presetSheetOpen) {
+        // Keep Escape in this layer while the save is pending, including
+        // the browser's default cancel action on a held key.
+        event.preventDefault()
+        if (!event.repeat) closePresetSheet()
+        return
+      }
+      if (event.repeat) return
+      if (armedOutJack !== null) {
         setArmedOutJack(null)
         setHoveredInJack(null)
         setPointer(null)
@@ -1194,7 +1225,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }, [
     openPopover,
     presetSheetOpen,
-    saving,
+    closePresetSheet,
     armedOutJack,
     confirmDelete,
     selectedInsertId,
@@ -1219,6 +1250,22 @@ export function PatchbayRack(props: PatchbayRackProps) {
     () => (activePresetId !== null ? findPatchbayPreset(presets, activePresetId) : null),
     [activePresetId, presets],
   )
+  const showPresetSheet = presetSheetOpen && activePreset !== null
+  useEffect(() => {
+    const dialog = presetDialog.current
+    if (!showPresetSheet || !dialog) return
+    dialog.showModal()
+    return () => {
+      dialog.close()
+      // Success replaces the preview, including the original Apply button.
+      if (document.activeElement === document.body) {
+        const target = applyPresetButton.current ?? patchPicker.current
+        target?.focus({ preventScroll: true })
+      }
+    }
+  }, [showPresetSheet])
+  useFocusScope({ containerRef: presetPanel, active: showPresetSheet, initialFocus: 'container', restoreFocus: false })
+
   useEffect(() => {
     if (activePresetId !== null && snapshot !== null && activePreset === null) {
       exitPresetPreview()
@@ -1951,6 +1998,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const executeApplyPreset = async (assignKeepers: boolean) => {
     if (activePreset === null || !props.canWrite || saving) return
+    // All the sheet's controls become disabled during a write.
+    presetPanel.current?.focus({ preventScroll: true })
     setSaving(true)
     setPresetSheetError(null)
     setOpError(null)
@@ -4731,7 +4780,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
               <button
                 type="button"
                 className="pb-btn pb-btn--sm pb-btn--primary"
+                ref=${applyPresetButton}
                 data-testid="pb-preset-apply"
+                aria-haspopup="dialog"
                 disabled=${saving}
                 onClick=${openPresetRoleSheet}
               >
@@ -4742,6 +4793,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               type="button"
               className="pb-btn pb-btn--sm"
               data-testid="pb-preset-exit"
+              disabled=${saving}
               onClick=${exitPresetPreview}
             >
               닫기
@@ -4935,6 +4987,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             <div className="pb-select-wrap">
               <select
                 className="pb-select"
+                ref=${patchPicker}
                 data-testid="patchbay-patch-select"
                 aria-label="패치 선택"
                 title=${pickedPatchName}
@@ -5539,23 +5592,26 @@ export function PatchbayRack(props: PatchbayRackProps) {
         <pre className="pb-toml-drawer mono" data-testid="patchbay-toml-preview">${renderPatchToml(draft)}</pre>
       `}
 
-      ${presetSheetOpen && activePreset !== null && html`
-        <div
+      ${showPresetSheet && html`
+        <dialog
+          ref=${presetDialog}
           className="pb-sheet-backdrop"
-          onClick=${() => {
-            if (!saving) {
-              setPresetSheetOpen(false)
-              setPresetSheetError(null)
-            }
+          role="dialog"
+          aria-modal="true"
+          aria-label="프리셋 적용 및 Keeper 배정"
+          onCancel=${(e: SyntheticEvent) => {
+            e.preventDefault()
+            closePresetSheet()
+          }}
+          onClick=${(e: ReactMouseEvent<HTMLDialogElement>) => {
+            if (e.target === e.currentTarget) closePresetSheet()
           }}
         >
           <div
+            ref=${presetPanel}
             className="pb-role-sheet"
             data-testid="pb-preset-sheet"
-            role="dialog"
-            aria-modal="true"
-            aria-label="프리셋 적용 및 Keeper 배정"
-            onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}
+            tabIndex=${-1}
           >
             <header className="pb-sheet-head">
               <div className="pb-sheet-head-lead">
@@ -5569,7 +5625,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 />
                 <div>
                   <div className="pb-sheet-title-row">
-                    <h3 className="pb-sheet-title">${activePreset.shortLabel} 적용</h3>
+                    <h2 className="pb-sheet-title">${activePreset.shortLabel} 적용</h2>
                     <span className="pb-pop-badge" data-archetype=${activePreset.archetype}>
                       ${LANE_ARCHETYPE_META[activePreset.archetype].label}
                     </span>
@@ -5586,10 +5642,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 className="pb-icon-x"
                 disabled=${saving}
                 aria-label="닫기"
-                onClick=${() => {
-                  setPresetSheetOpen(false)
-                  setPresetSheetError(null)
-                }}
+                onClick=${closePresetSheet}
               >×</button>
             </header>
 
@@ -5659,7 +5712,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                         </span>
                         <span className="pb-sheet-role-desc">${spec.role}</span>
                       </div>
-                      <div className="pb-sheet-keepers">
+                      <div className="pb-sheet-keepers" role="group" aria-label=${spec.name}>
                         ${workspaceKeeperNames.length === 0
                           ? html`<span className="pb-empty-note">등록된 Keeper 없음 · 빈 그룹으로 생성</span>`
                           : workspaceKeeperNames.map((kName) => {
@@ -5703,16 +5756,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
             `}
 
             <footer className="pb-sheet-foot">
-              ${presetProgress && html`<span className="pb-sheet-progress">${presetProgress}</span>`}
+              ${presetProgress && html`<span className="pb-sheet-progress" role="status">${presetProgress}</span>`}
               <div className="pb-sheet-actions">
                 <button
                   type="button"
                   className="pb-btn"
                   disabled=${saving}
-                  onClick=${() => {
-                    setPresetSheetOpen(false)
-                    setPresetSheetError(null)
-                  }}
+                  onClick=${closePresetSheet}
                 >
                   취소
                 </button>
@@ -5739,7 +5789,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               </div>
             </footer>
           </div>
-        </div>
+        </dialog>
       `}
 
       ${activeWalkthrough !== null && walkthroughProgress !== null && (() => {

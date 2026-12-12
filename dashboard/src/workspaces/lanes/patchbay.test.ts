@@ -4579,6 +4579,67 @@ describe('PatchbayRack DOM integration', () => {
     expect(patchSelect().selectedOptions[0]?.textContent).toContain('blank-rack')
   })
 
+  it('keeps keyboard focus in the preset sheet and closes one layer at a time', async () => {
+    await mountRack(makeFixtureSnapshot())
+    const click = async (name: string) => {
+      await act(async () => { fireEvent.click(q(name)!) })
+    }
+    await click('pb-preset-menu-btn')
+    await click('pb-preset-preset-it-studio')
+    const apply = q('pb-preset-apply')!
+    apply.focus()
+    await click('pb-preset-apply')
+    const sheet = q('pb-preset-sheet')!
+    expect(sheet.contains(document.activeElement)).toBe(true)
+    const first = within(sheet).getByRole('button', { name: '닫기' })
+    const last = q('pb-preset-sheet-submit')!
+    first.focus()
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(last)
+    fireEvent.keyDown(last, { key: 'Tab' })
+    expect(document.activeElement).toBe(first)
+    for (const marks of [{ repeat: true }, { isComposing: true }, { keyCode: 229 }]) {
+      await act(async () => { fireEvent.keyDown(first, { key: 'Escape', ...marks }) })
+      expect(q('pb-preset-sheet')).toBe(sheet)
+    }
+    await act(async () => { fireEvent.keyDown(first, { key: 'Escape' }) })
+    expect(q('pb-preset-sheet')).toBeNull()
+    expect(document.activeElement).toBe(apply)
+    await act(async () => { fireEvent.keyDown(apply, { key: 'Escape', repeat: true }) })
+    expect(q('pb-preset-apply')).toBe(apply)
+    await act(async () => { fireEvent.keyDown(apply, { key: 'Escape' }) })
+    expect(q('pb-preset-apply')).toBeNull()
+  })
+
+  it('holds a preset during a pending write and reads fresh state after it settles', async () => {
+    const snapshot = makeFixtureSnapshot()
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    let settled = false
+    const transport: PatchbayTransport = {
+      ...makeMockTransport([]),
+      loadSnapshot: vi.fn(async () => ok(settled ? snapshot : { ...snapshot, templates: [] })),
+      savePatch: async () => {
+        await pending
+        settled = true
+        return ok({ kind: 'storage_failure', reason: 'disk_full' })
+      },
+    }
+    const rack = (refreshToken: number) => h(PatchbayRack, {
+      initialSnapshot: snapshot, canWrite: true, isAdmin: false, transport, refreshToken,
+    })
+    const { rerender } = render(rack(0), { container })
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply', 'pb-preset-sheet-submit']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    const sheet = q('pb-preset-sheet')!
+    await act(async () => { rerender(rack(1)) })
+    expect(sheet.isConnected).toBe(true)
+    await act(async () => { finish() })
+    expect(sheet.contains(q('pb-preset-sheet-error'))).toBe(true)
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
+  })
+
   it('does not write a preset preview through the save button', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     await mountRack({ ...makeFixtureSnapshot(), patches: [] }, { savedCalls })
@@ -7820,6 +7881,8 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     const assignedCalls: Array<{ keeperName: string; groupId: string | null }> = []
     const snapshots: PatchbaySnapshot[] = []
     let failSave = true
+    let releaseSave!: () => void
+    const saving = new Promise<void>((resolve) => { releaseSave = resolve })
 
     const transport: PatchbayTransport = {
       loadSnapshot: async () => ok(snap),
@@ -7836,6 +7899,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       },
       savePatch: async (id, toml) => {
         if (failSave) {
+          await saving
           return ok({ kind: 'storage_failure', reason: 'disk_full' })
         }
         return ok({ kind: 'saved', patch: { ...findPatchbayPreset('preset-it-studio')!.patch, id, toml } })
@@ -7873,6 +7937,14 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
     })
 
+    // Group and Keeper changes are committed before the final patch response.
+    // Esc must not restore an editable patch underneath that response.
+    const sheet = container.querySelector<HTMLElement>('[data-testid="pb-preset-sheet"]')!
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="pb-preset-sheet-submit"]')!.disabled).toBe(true)
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
+    expect(sheet.isConnected).toBe(true)
+    expect(sheet.contains(document.activeElement)).toBe(true)
+    await act(async () => { releaseSave() })
     await waitFor(() => {
       expect(container.querySelector('[data-testid="pb-preset-sheet-error"]')).not.toBeNull()
     })
@@ -7901,6 +7973,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     })
     expect(createdGroupIds).toHaveLength(3)
     expect(assignedCalls).toHaveLength(1)
+    expect(document.activeElement).toBe(container.querySelector('[data-testid="patchbay-patch-select"]'))
   })
 
   it('supports credit-aware AI cover generation: success, unavailable circuit-breaker fallback, quiet unavailable mode, transient retry, and draft-switch guard', async () => {

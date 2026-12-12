@@ -23,6 +23,7 @@ type asked =
   | Room of Room_result.asked
 
 module Questions = Librarian_question_laws
+module Withdrawal = Questions.Withdrawal
 
 module Ticket = struct
   (* No mutable content is exposed or updated. The mailbox and its
@@ -38,7 +39,7 @@ type asking =
   { ask : Ticket.t
   ; since : float
   ; lane : declared
-  ; removed_since : (string * int) list
+  ; removed_rev : (string * int) list
   ; asked : asked
   ; bottom : Librarian_bottom.t
   }
@@ -162,7 +163,7 @@ let start_molt t ~at store ~(declared : declared) trigger =
     { ask
     ; since = at
     ; lane = declared
-    ; removed_since = []
+    ; removed_rev = []
     ; asked =
         Room
           { trace = molt_trace trigger
@@ -192,7 +193,7 @@ let start_chunked_room t ~at store ~(declared : declared) ~molt_trigger ~trace ~
     { ask
     ; since = at
     ; lane = declared
-    ; removed_since = []
+    ; removed_rev = []
     ; asked = Room { trace = chunk_trace; molt_trigger; category_filter = Some category }
     ; bottom = t.bottom
     }
@@ -278,7 +279,7 @@ let ask place t ~at store ~asked =
                 { ask
                 ; since = at
                 ; lane = declared
-                ; removed_since = []
+                ; removed_rev = []
                 ; asked = Read asked
                 ; bottom = t.bottom
                 }
@@ -301,7 +302,7 @@ let ask_room t ~at store ~(declared : declared) ~trace =
             { ask
             ; since = at
             ; lane = declared
-            ; removed_since = []
+            ; removed_rev = []
             ; asked = Room { trace; molt_trigger = None; category_filter = None }
             ; bottom = t.bottom
             }
@@ -588,7 +589,7 @@ module Envelope = Questions.Envelope
 
 (* A callback crosses two boundaries. The walk can only speak for slots
    it was sent to. Later, the writer judges refusals using the declaration
-   it holds now. A direct write in between is handled by removed_since. *)
+   it holds now. A direct write in between is handled by removed_rev. *)
 let verified (asking : asking) ended () =
   let response : (Librarian_question_id.t, string) Envelope.response =
     match asking.asked, ended with
@@ -638,7 +639,7 @@ let verified (asking : asking) ended () =
 let after_alone place t ~at store (asking : asking) ~trace =
   match t.lane with
   | Some declared
-    when List.is_empty asking.removed_since && Lane.equal declared.value asking.lane.value ->
+    when Withdrawal.after_alone asking.removed_rev (Lane.equal declared.value asking.lane.value) ->
     ask_room t ~at store ~declared ~trace
   | Some _ | None -> next_ask place t ~at store
 ;;
@@ -656,7 +657,7 @@ let ended_read place t ~at store (asking : asking) ~(asked : Read_result.asked)
         ~shown:(Read question.shown)
         ~personal_sources:question.personal_sources
         ~facts:before_facts
-        ~removed_since:asking.removed_since
+        ~removed_since:(Withdrawal.chronological asking.removed_rev)
         ~at
         ~trace_id:question.trace
         answer
@@ -835,14 +836,14 @@ let room_refusal place t ~at store (asking : asking) ~molt_trigger
    the narrowing and the size facts stay as they are. *)
 let ended_room place t ~at store (asking : asking) : Room_result.t -> t = function
   | Room_answered { question; answer; slot } ->
-    (match asking.removed_since with
-     | _ :: _ as removed ->
+    (match Withdrawal.fresh asking.removed_rev with
+     | false ->
        (* An answer about facts that are gone is not committed (§8.3). *)
        room_not_committed place Stale
          (Printf.sprintf "a direct write removed %d fact(s) while it was asked"
-            (List.length removed));
+            (List.length asking.removed_rev));
        next_ask place { t with last_room = Some Last.Stale } ~at store
-     | [] ->
+     | true ->
        let plan =
          Librarian_plan.of_answer
            ~is_public_board_post
@@ -896,13 +897,13 @@ let ended_room place t ~at store (asking : asking) : Room_result.t -> t = functi
 
 let ended_molt place t ~at store (asking : asking) ~trigger : Room_result.t -> t = function
   | Room_answered { question; answer; slot } ->
-    (match asking.removed_since with
-     | _ :: _ as removed ->
+    (match Withdrawal.fresh asking.removed_rev with
+     | false ->
        room_not_committed place Stale
          (Printf.sprintf "a direct write removed %d fact(s) while molt was asked"
-            (List.length removed));
+            (List.length asking.removed_rev));
        next_ask place { t with last_room = Some Last.Stale } ~at store
-     | [] ->
+     | true ->
        let plan =
          Librarian_plan.of_answer
            ~is_public_board_post
@@ -1164,7 +1165,8 @@ let write place t ~at ~by ~trace write =
         state =
           Asking
             { store
-            ; asking = { asking with removed_since = asking.removed_since @ removed_by line }
+            ; asking =
+                { asking with removed_rev = Withdrawal.record asking.removed_rev (removed_by line) }
             }
       ; pending_molt
       })

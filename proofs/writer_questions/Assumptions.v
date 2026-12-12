@@ -29,3 +29,16 @@ Print Assumptions Refusal.chunks_now.
 Print Assumptions Refusal.no_second_split.
 Print Assumptions Refusal.changed_snapshot.
 Print Assumptions Refusal.lane_narrowed.
+Print Assumptions Withdrawal.direct_batch.
+Print Assumptions Withdrawal.between_issue_and_reply.
+Print Assumptions Withdrawal.room_or_molt.
+Print Assumptions Withdrawal.room_only_after_alone.
+Print Assumptions Withdrawal.latest_removal.
+Print Assumptions Withdrawal.lookup_exact.
+Print Assumptions Withdrawal.gate_exact.
+Print Assumptions Withdrawal.first_reason.
+Print Assumptions Withdrawal.screen_exact.
+Print Assumptions Withdrawal.no_undo_retract.
+Print Assumptions Withdrawal.unrelated_preserved.
+Print Assumptions Withdrawal.delayed_dispatch.
+Print Assumptions Withdrawal.forgotten_retraction.

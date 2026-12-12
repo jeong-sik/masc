@@ -11,10 +11,14 @@ Extract Inlined Constant Init.Nat.sub => "(fun x y -> if x <= y then 0 else x - 
 Extract Inlined Constant PeanoNat.Nat.max => "Stdlib.Int.max".
 Extract Inlined Constant PeanoNat.Nat.min => "Stdlib.Int.min".
 Extract Inlined Constant List.rev => "Stdlib.List.rev".
+Extract Inlined Constant List.rev_append => "Stdlib.List.rev_append".
+Extract Inlined Constant List.fold_left => "(fun f rows init -> Stdlib.List.fold_left f init rows)".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_question_laws.ml"
   number current follow
   Envelope.route Envelope.verified
-  Refusal.missing Refusal.room.
+  Refusal.missing Refusal.room
+  Withdrawal.record Withdrawal.chronological Withdrawal.fresh Withdrawal.after_alone
+  Withdrawal.index Withdrawal.first_conflict.

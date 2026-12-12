@@ -1,6 +1,7 @@
 open Keeper_memory_os_types
 module Answer = Librarian_answer
 module Effects = Librarian_effects
+module Withdrawal = Librarian_question_laws.Withdrawal
 module Lifecycle = Librarian_lifecycle
 module Ids = Set_util.StringSet
 module By_id = Set_util.StringMap
@@ -278,19 +279,22 @@ let screen
   let* mutating_named = resolve_all table (mutating_named_facts op) ~missing:Effects.Unknown_ref in
   let* readonly_named = resolve_all table (read_only_named_facts op) ~missing:Effects.Unknown_ref in
   let all_named = mutating_named @ readonly_named in
-  let stated_claim_id =
+  let stated_ids =
     match op with
     | Answer.Add fact | Merge { into = fact; _ } | Revise { into = fact; _ } ->
-      Some (stated_id ~at ~trace_id fact)
-    | Synthesize { claim; _ } -> Some (memory_id_of_claim claim)
-    | Remember_personal _ | Drop _ | Seen _ | Molt _ | Promote_to_world _ -> None
+      (* Typed callers may supply a basis directly. The wire decoder
+         reserves Derived for Synthesize, whose refs are in all_named. *)
+      let premises =
+        match fact.basis with
+        | Observed _ -> []
+        | Derived ds -> List.concat_map (fun (d : derivation) -> d.premise_ids) ds
+      in
+      stated_id ~at ~trace_id fact :: premises
+    | Synthesize { claim; _ } -> [ memory_id_of_claim claim ]
+    | Remember_personal _ | Drop _ | Seen _ | Molt _ | Promote_to_world _ -> []
   in
   let* () =
-    match
-      List.find_map
-        (fun id -> By_id.find_opt id removed_since)
-        (all_named @ Option.to_list stated_claim_id)
-    with
+    match Withdrawal.first_conflict By_id.find_opt removed_since (all_named @ stated_ids) with
     | Some seq -> Error (Effects.Removed_during_flight { seq })
     | None -> Ok ()
   in
@@ -515,12 +519,7 @@ let of_answer
   let by_id =
     List.fold_left (fun by_id fact -> By_id.add (memory_id fact) fact by_id) By_id.empty facts
   in
-  let removed_since =
-    List.fold_left
-      (fun by_id (id, seq) -> By_id.add id seq by_id)
-      By_id.empty
-      removed_since
-  in
+  let removed_since = Withdrawal.index By_id.empty By_id.add removed_since in
   let screened, refused, (_ : Ids.t), (_ : int) =
     List.fold_left
       (fun (screened, refused, named_before, promotions_accepted) (number, op) ->

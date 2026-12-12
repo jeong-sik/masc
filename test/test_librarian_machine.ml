@@ -1417,6 +1417,39 @@ let test_write_while_asking () =
     (List.map not_applied_text (last_commit value).effects.not_applied)
 ;;
 
+let test_removed_and_restored_while_asking () =
+  let place, value = holding_port () in
+  close_turn place ~from:0 ~until:64;
+  let value =
+    Machine.decide place value ~at:205.0 (Declaration_changed (Some (declared [ fast ])))
+  in
+  let question = question place value in
+  let retract = Direct.Retract { id = Types.memory_id_of_claim port; reason = "moved" } in
+  let next =
+    List.fold_left (fun state (seq, action) ->
+      let state, answer = write place state ~at:(210.0 +. float_of_int seq) action in
+      check string "committed during one ask" (Printf.sprintf "written as commit %d" seq)
+        (write_text answer);
+      state)
+      value [ 2, retract; 3, remember port; 4, retract; 5, remember port ]
+  in
+  let value =
+    Machine.decide place next ~at:300.0
+      (ended next 1
+         (answered question
+            [ Drop { ref_ = "m1"; reason = "stale" }
+            ; Add (stated port)
+            ; Add (stated owner) ]))
+  in
+  let line = last_commit value in
+  check (list string) "both stale ops cite the latest removal"
+    [ "op 0: removed by commit 4"; "op 1: removed by commit 4" ]
+    (List.map not_applied_text line.effects.not_applied);
+  check bool "the direct restoration survives and the independent fact is added" true
+    (List.is_empty line.effects.removed
+     && List.map (fun (f : Types.fact) -> f.claim) line.effects.added = [ owner ])
+;;
+
 let test_append_failure_is_distinct_from_a_stopped_store () =
   let place, value = holding_port () in
   let log = log_path place in
@@ -2810,6 +2843,7 @@ let () =
     ; ( "write"
       , [ test_case "when idle" `Quick test_write_when_idle
         ; test_case "while asking" `Quick test_write_while_asking
+        ; test_case "repeated removals during one ask" `Quick test_removed_and_restored_while_asking
         ; test_case "when stopped" `Quick test_write_when_stopped
         ; test_case "an attempted append is distinct from a stopped store" `Quick
             test_append_failure_is_distinct_from_a_stopped_store

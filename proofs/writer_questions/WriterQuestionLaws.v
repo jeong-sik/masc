@@ -340,3 +340,192 @@ Theorem lane_narrowed :
   room (fun x => x) true (Some false) true true = (true, None).
 Proof. split; reflexivity. Qed.
 End Refusal.
+
+(** A question remembers *every* removal from issue to consumption of
+    its callback. A later direct remember can put the id back into the
+    current snapshot but cannot clear this record. *)
+Module Withdrawal.
+Section Index.
+Context {Id : Type}.
+Definition entry := (Id * nat)%type.
+
+Definition record (pending batch : list entry) := rev_append batch pending.
+Definition chronological (pending : list entry) := rev pending.
+Definition fresh (pending : list entry) :=
+  match pending with [] => true | _ :: _ => false end.
+Definition after_alone pending same_lane := fresh pending && same_lane.
+
+Theorem direct_batch pending batch :
+  chronological (record pending batch) = chronological pending ++ batch.
+Proof. unfold chronological, record. now rewrite rev_append_rev, rev_app_distr, rev_involutive. Qed.
+
+Theorem between_issue_and_reply batches :
+  chronological (fold_left record batches []) = concat batches.
+Proof.
+  enough (forall pending, chronological (fold_left record batches pending) =
+    chronological pending ++ concat batches) by apply (H []).
+  induction batches as [|batch rest IH]; intro pending; cbn.
+  - now rewrite app_nil_r.
+  - now rewrite IH, direct_batch, app_assoc.
+Qed.
+
+Theorem room_or_molt batches :
+  fresh (fold_left record batches []) = true <-> forall b, In b batches -> b = [].
+Proof.
+  rewrite <- (rev_involutive (fold_left record batches [])) at 1.
+  change (fresh (rev (chronological (fold_left record batches []))) = true <-> forall b, In b batches -> b = []).
+  rewrite between_issue_and_reply.
+  assert (E : forall rows : list entry, fresh (rev rows) = true <-> rows = []).
+  { intro rows. split; [|intros ->; reflexivity].
+    destruct (rev rows) eqn:R; [|discriminate].
+    intro. rewrite <- (rev_involutive rows), R. reflexivity. }
+  rewrite E. induction batches as [|b rest IH]; cbn.
+  - intuition.
+  - split.
+    + intros H x [<-|Hin]; apply app_eq_nil in H; [tauto|now apply IH].
+    + intros H. rewrite (H b (or_introl eq_refl)). apply IH. firstorder.
+Qed.
+
+Theorem room_only_after_alone batches same :
+  after_alone (fold_left record batches []) same = true <->
+  (forall b, In b batches -> b = []) /\ same = true.
+Proof. unfold after_alone. now rewrite andb_true_iff, room_or_molt. Qed.
+
+Context {Map : Type} (empty : Map) (put : Id -> nat -> Map -> Map)
+  (get : Id -> Map -> option nat).
+Hypothesis blank : forall k, get k empty = None.
+Hypothesis hit : forall k n m, get k (put k n m) = Some n.
+Hypothesis miss : forall k j n m, k <> j -> get k (put j n m) = get k m.
+
+Definition insert m (row : entry) := put (fst row) (snd row) m.
+Definition index rows := fold_left insert rows empty.
+Definition absent k (rows : list entry) := forall n, ~ In (k,n) rows.
+
+Lemma unchanged k rows m : absent k rows ->
+  get k (fold_left insert rows m) = get k m.
+Proof.
+  revert m. induction rows as [|[j n] rest IH]; cbn; intros m H; auto.
+  rewrite IH.
+  - apply miss. intro E. apply (H n). now left; subst.
+  - intros q I. apply (H q). now right.
+Qed.
+
+Theorem latest_removal k n earlier later :
+  absent k later -> get k (index (earlier ++ (k,n)::later)) = Some n.
+Proof.
+  intro H. unfold index. rewrite fold_left_app. cbn.
+  rewrite unchanged by exact H. apply hit.
+Qed.
+
+Lemma still_marked k n rows m :
+  In (k,n) rows \/ get k m <> None -> get k (fold_left insert rows m) <> None.
+Proof.
+  revert m. induction rows as [|[j q] rest IH]; cbn; intros m H.
+  - tauto.
+  - apply IH. unfold insert. cbn. destruct H as [[E|I]|P].
+    + injection E as -> ->. rewrite hit. right. discriminate.
+    + now left.
+    + right. intro N. apply P. rewrite <- (@miss k j q m) by (intro E; subst; rewrite hit in N; discriminate).
+      exact N.
+Qed.
+
+Theorem lookup_exact k rows :
+  get k (index rows) = None <-> absent k rows.
+Proof.
+  split.
+  - intros H n I. apply (@still_marked k n rows empty (or_introl I)). exact H.
+  - intro H. unfold index. now rewrite unchanged, blank.
+Qed.
+
+(** References are resolved before this gate. A footprint contains the
+    named facts, the proposed output id and any explicit premise ids.
+    Preserve the first conflicting reference and its latest removal. *)
+Fixpoint first_conflict (m : Map) (footprint : list Id) :=
+  match footprint with
+  | [] => None
+  | id :: tail =>
+    match get id m with
+    | None => first_conflict m tail
+    | Some n => Some n
+    end
+  end.
+
+Theorem gate_exact m ids :
+  first_conflict m ids = None <-> forall k, In k ids -> get k m = None.
+Proof.
+  induction ids as [|k tail IH]; cbn; [intuition|].
+  destruct (get k m) eqn:E.
+  - split; [discriminate|]. intro H. specialize (H k (or_introl eq_refl)). congruence.
+  - rewrite IH. firstorder congruence.
+Qed.
+
+Theorem first_reason rows earlier k later n :
+  (forall x, In x earlier -> absent x rows) ->
+  get k (index rows) = Some n ->
+  first_conflict (index rows) (earlier ++ k :: later) = Some n.
+Proof.
+  induction earlier as [|j r IH]; cbn; intros H E.
+  - now rewrite E.
+  - rewrite (proj2 (lookup_exact j rows) (H j (or_introl eq_refl))).
+    apply IH; auto.
+Qed.
+
+Theorem screen_exact batches ids :
+  first_conflict (index (chronological (fold_left record batches []))) ids = None <->
+  forall k n, In k ids -> In (k,n) (concat batches) -> False.
+Proof.
+  rewrite between_issue_and_reply, gate_exact. split.
+  - intros H k n I. apply (proj1 (lookup_exact k _) (H k I) n).
+  - intros H k I. apply lookup_exact. intros n J. exact (H k n I J).
+Qed.
+
+(** [settle] can withdraw further operations. This implication applies
+    to any number of such rounds, even if the same id is now present in
+    the live facts after a direct re-add. *)
+Context {Op : Type} (footprint : Op -> list Id).
+Definition screened batches op :=
+  first_conflict (index (chronological (fold_left record batches []))) (footprint op) = None.
+
+Inductive rounds (batches : list (list entry)) : list Op -> Prop :=
+| Checked live : Forall (screened batches) live -> rounds batches live
+| Withdraw live keep : rounds batches live -> rounds batches (filter keep live).
+
+Theorem no_undo_retract batches live added :
+  rounds batches live ->
+  (forall id, In id added -> exists op, In op live /\ In id (footprint op)) ->
+  forall id n, In (id,n) (concat batches) -> ~ In id added.
+Proof.
+  intros R. assert (H : Forall (screened batches) live).
+  { induction R as [ops H|ops keep _ IH]; auto.
+    rewrite Forall_forall in *. intros op I. apply IH. now apply filter_In in I. }
+  intros A id n I J. destruct (A id J) as [op [O F]].
+  rewrite Forall_forall in H. apply (proj1 (screen_exact batches (footprint op)) (H op O) id n F I).
+Qed.
+
+Theorem unrelated_preserved before after op :
+  (forall k, In k (footprint op) -> absent k (concat after)) ->
+  screened (before ++ after) op <-> screened before op.
+Proof.
+  unfold screened. rewrite !screen_exact, concat_app.
+  intro U. split; intros H k n I J.
+  - apply (H k n I). now apply in_or_app; left.
+  - apply in_app_or in J as [B|A]; [exact (H k n I B)|exact (U k I n A)].
+Qed.
+
+Theorem delayed_dispatch before after op k n :
+  In k (footprint op) -> In (k,n) (concat after) ->
+  ~ screened (before ++ after) op.
+Proof.
+  intros I J H. unfold screened in H. apply (proj1 (screen_exact _ _) H k n I).
+  rewrite concat_app. now apply in_or_app; right.
+Qed.
+End Index.
+
+Theorem forgotten_retraction :
+  let current := [3] in
+  let before := [[(3,2)]; []; [(3,4)]] in
+  In 3 current /\ ~ In (3,4) (concat (skipn 3 before)) /\
+  In (3,4) (chronological (fold_left record before [])) /\
+  fresh (fold_left record before []) = false.
+Proof. cbn. intuition. Qed.
+End Withdrawal.

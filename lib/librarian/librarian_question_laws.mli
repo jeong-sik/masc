@@ -1,4 +1,10 @@
 
+val fst : ('a1 * 'a2) -> 'a1
+
+val snd : ('a1 * 'a2) -> 'a2
+
+
+
 module Nat :
  sig
  end
@@ -42,4 +48,24 @@ module Refusal :
 
   val room :
     ('a1 -> bool) -> 'a1 -> 'a1 option -> bool -> bool -> bool * 'a1 option
+ end
+
+module Withdrawal :
+ sig
+  type 'id entry = 'id * int
+
+  val record : 'a1 entry list -> 'a1 entry list -> 'a1 entry list
+
+  val chronological : 'a1 entry list -> 'a1 entry list
+
+  val fresh : 'a1 entry list -> bool
+
+  val after_alone : 'a1 entry list -> bool -> bool
+
+  val insert : ('a1 -> int -> 'a2 -> 'a2) -> 'a2 -> 'a1 entry -> 'a2
+
+  val index : 'a2 -> ('a1 -> int -> 'a2 -> 'a2) -> 'a1 entry list -> 'a2
+
+  val first_conflict :
+    ('a1 -> 'a2 -> int option) -> 'a2 -> 'a1 list -> int option
  end

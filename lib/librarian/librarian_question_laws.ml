@@ -1,4 +1,16 @@
 
+(** val fst : ('a1 * 'a2) -> 'a1 **)
+
+let fst = function
+| (x, _) -> x
+
+(** val snd : ('a1 * 'a2) -> 'a2 **)
+
+let snd = function
+| (_, y) -> y
+
+
+
 module Nat =
  struct
  end
@@ -89,4 +101,54 @@ module Refusal =
          then Some lane
          else None
        | None -> None))
+ end
+
+module Withdrawal =
+ struct
+  type 'id entry = 'id * int
+
+  (** val record : 'a1 entry list -> 'a1 entry list -> 'a1 entry list **)
+
+  let record pending batch =
+    Stdlib.List.rev_append batch pending
+
+  (** val chronological : 'a1 entry list -> 'a1 entry list **)
+
+  let chronological =
+    Stdlib.List.rev
+
+  (** val fresh : 'a1 entry list -> bool **)
+
+  let fresh = function
+  | [] -> true
+  | _ :: _ -> false
+
+  (** val after_alone : 'a1 entry list -> bool -> bool **)
+
+  let after_alone pending same_lane =
+    (&&) (fresh pending) same_lane
+
+  (** val insert : ('a1 -> int -> 'a2 -> 'a2) -> 'a2 -> 'a1 entry -> 'a2 **)
+
+  let insert put m row =
+    put (fst row) (snd row) m
+
+  (** val index :
+      'a2 -> ('a1 -> int -> 'a2 -> 'a2) -> 'a1 entry list -> 'a2 **)
+
+  let index empty put rows =
+    (fun f rows init -> Stdlib.List.fold_left f init rows) (insert put) rows
+      empty
+
+  (** val first_conflict :
+      ('a1 -> 'a2 -> int option) -> 'a2 -> 'a1 list -> int option **)
+
+  let first_conflict get =
+    let rec first_conflict0 m = function
+    | [] -> None
+    | id :: tail ->
+      (match get id m with
+       | Some n -> Some n
+       | None -> first_conflict0 m tail)
+    in first_conflict0
  end

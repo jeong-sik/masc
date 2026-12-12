@@ -41,7 +41,7 @@
     Start(m, c, fb)                   the next ask, inside these functions
     Committing                        a store commit and the rule of a failed one
     m.lane, Q(l)                      t.lane, the lane value's question side
-    m.askNo, m.askLane, m.rs          asking.ask, asking.lane, asking.removed_since
+    m.askNo, m.askLane, m.rs          asking.ask, asking.lane, asking.removed_rev
     m.seen, FileLen                   Idle's seen_length, the turn log's length
     held                              Librarian_memory_lane.lane_held
     c.gid                             Session.issued in WriterQuestionLaws.v
@@ -115,10 +115,10 @@ type asking =
   ; lane : declared
   (** The declaration it started with: the lane value its question carries
       and the resolution its walk goes through. *)
-  ; removed_since : (string * int) list
+  ; removed_rev : (string * int) list
   (** Every fact a direct write removed while it was out, with the [seq] of
-      the commit that removed it, in commit order: what
-      {!Librarian_plan.of_answer} takes. *)
+      the commit that removed it, newest first. The read plan
+      receives the chronological list. *)
   ; asked : asked
   ; bottom : Librarian_bottom.t
   (** The head item's size facts when it started. The ask calls no slot
@@ -307,7 +307,7 @@ type event =
     The current reading ask's result:
 
     {v
-    Answered          planned ({!Librarian_plan.of_answer} with removed_since),
+    Answered          planned ({!Librarian_plan.of_answer} with the removals in commit order),
                       committed ({!Librarian_store.commit_read}); the narrowing counts
                       what it passed. A range: the next ask. The item alone: the
                       question that makes room at once, when no fact was removed and
@@ -395,7 +395,7 @@ type write_answer =
     - The write is planned against Memory and, when the plan writes,
       committed. The state stays what it was. An answer that writes no line
       leaves the value as it was.
-    - [Asking]: the facts the commit removed join [removed_since] with its
+    - [Asking]: the facts the commit removed join [removed_rev] with its
       [seq], so the answer cannot bring back what was removed while it was
       asked.
     - [Refused_at_bottom]: a commit is followed by the next ask. Memory

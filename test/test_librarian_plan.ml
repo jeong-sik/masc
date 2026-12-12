@@ -305,6 +305,27 @@ let test_removed_during_flight () =
     (claims result.facts)
 ;;
 
+(* The same id is present again, but it was removed after capture. The
+   latest removal wins. Include an explicit basis from a typed caller. *)
+let test_reintroduced_premise () =
+  let lesson = derived "apply the port setting" [ port ] in
+  let result =
+    plan ~removed_since:[ id port, 41; id owner, 43; id port, 47 ]
+      [ Add { (stated lesson.claim) with basis = lesson.basis }
+      ; Synthesize { refs = [ "m1" ]; claim = "remember the port"; category = Lesson
+                   ; rule_id = "rule"; from_units = [] }
+      ; Seen { ref_ = "m2"; from_units = [ "u2" ] }
+      ; Add (stated "independent") ]
+  in
+  check (list string) "only the independent proposal writes" [ "independent" ]
+    (claims result.effects.added);
+  check (list (pair int int)) "same id, latest commit, including read-only premises"
+    [ 0, 47; 1, 47; 2, 43 ]
+    (List.map (function
+       | n, Effects.Removed_during_flight { seq }, _ -> n, seq
+       | _ -> fail "wrong refusal") result.effects.not_applied)
+;;
+
 let test_alone () =
   let shown : Plan.shown = Read (Item_alone { units = [ "u1", 10 ] }) in
   let result =
@@ -901,6 +922,7 @@ let () =
         ; test_case "a refused op does not spend its names" `Quick
             test_a_refused_op_does_not_spend_its_names
         ; test_case "removed during flight" `Quick test_removed_during_flight
+        ; test_case "reintroduced premises" `Quick test_reintroduced_premise
         ; test_case "an answer that saw no Memory" `Quick test_alone
         ; test_case "an answer that saw Memory and no unit" `Quick test_room
         ; test_case "working state" `Quick test_working_state_passes_through

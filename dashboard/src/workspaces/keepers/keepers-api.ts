@@ -18,6 +18,7 @@ import { isSseResponse, readSse } from '../../lib/sse-reader'
 import { type ChatFramePosition, observerFramePosition } from '../../lib/keeper-chat-frame-position'
 import { decodeDiscordReplyOrigin } from './discord-reply'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
+import { readKeeperRosterPages, sameKeeperListingScope } from './keeper-roster-pages'
 import {
   decodeKeeperReplyEvidence,
   decodeKeeperReplyEvidencePart,
@@ -594,9 +595,7 @@ function decodeKeeperListing(raw: unknown, readOrder: number): KeeperListing {
   }
 }
 
-export function sameKeeperListingScope(a: KeeperListing, b: KeeperListing): boolean {
-  return a.observerInstance === b.observerInstance && a.hasCandleProjection === b.hasCandleProjection
-}
+export { sameKeeperListingScope }
 
 const rosterPath = '/api/v1/gate/keepers?detailed=true'
 
@@ -733,7 +732,8 @@ function fetchKeeperListing(
     // The complete endpoint owns membership, order and truncation. A
     // disappeared or previously unlisted name must reconcile there.
     const path = reason === 'sse' || reason === 'manual' ? rosterPath + '&fresh=true' : rosterPath
-    const rawFull = await readListing(path)
+    const readOrder = ++keeperReadOrder
+    const rawFull = await readKeeperRosterPages(path, signal, raw => decodeKeeperListing(raw, readOrder))
     const full = rawFull.ok && previous?.kind === 'value'
       ? (() => {
           const prevByName = new Map(previous.data.rows.map((row) => [row.name, row]))

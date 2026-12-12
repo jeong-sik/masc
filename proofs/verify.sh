@@ -75,7 +75,6 @@ SUITES=(
   "proofs/keeper_scheduling|MascKeeperScheduling|KeeperSchedulingLaws.v|keeper_scheduling_laws|lib/keeper_scheduling_laws|24"
   "proofs/patchbay_wake|MascPatchbayWake|PatchbayWakeLaws.v|patchbay_wake_laws|lib/patchbay|21"
   "proofs/patchbay_heard_at|MascPatchbayHeardAt|PatchbayHeardAtLaws.v|patchbay_heard_at_laws|lib/patchbay_heard_at_laws|8"
-  "proofs/turn_delivery|MascTurnDelivery|TurnDeliveryLaws.v|librarian_delivery_laws|lib/librarian|108"
   "proofs/librarian_bottom|MascLibrarianBottom|LibrarianBottomLaws.v|librarian_bottom_laws|lib/librarian|96"
   "proofs/board_attention|MascBoardAttention|BoardAttentionLaws.v|keeper_board_attention_laws|lib/keeper_board_attention_laws|21"
   "proofs/event_queue_transition|MascEventQueueTransition|EventQueueTransitionLaws.v|keeper_event_queue_transition_laws|lib/keeper_event_queue_transition_laws|19"
@@ -84,6 +83,7 @@ SUITES=(
   "proofs/curator_narrowing|MascCuratorNarrowing|CuratorNarrowingLaws.v|workspace_memory_narrowing_laws|lib/workspace_memory|77"
   "proofs/turn_reader|MascTurnReader|TurnReaderLaws.v|librarian_reader_laws|lib/librarian|56"
   "proofs/librarian_width|MascLibrarianWidth|LibrarianWidthLaws.v|librarian_width_laws|lib/librarian|50"
+  "proofs/turn_delivery|MascTurnDelivery|TurnDeliveryLaws.v|librarian_delivery_laws|lib/librarian|130"
   "proofs/runtime_standing|MascRuntimeStanding|RuntimeStandingLaws.v|runtime_standing_laws|lib/runtime_standing_laws|13"
 )
 
@@ -137,7 +137,19 @@ PY
     cd "$stage"
     # 2. Prove main module and verify zero axioms on every listed theorem.
     coqc -Q . "$logical" "$main_v"
-    coqc -Q . "$logical" Assumptions.v > assumptions.txt
+    # Cross-suite theorems use the modules just verified, in registry
+    # order. Extraction still sees only the standalone decision module.
+    local -a load_path=(-Q . "$logical")
+    if [[ -f Composition.v ]]; then
+      local dep dep_name dep_base
+      for dep in "${SUITES[@]}"; do
+        IFS='|' read -r _ dep_name _ dep_base _ <<< "$dep"
+        [[ "$dep_base" != "$base" ]] || break
+        load_path+=(-Q "$WORK/$dep_base" "$dep_name")
+      done
+      coqc "${load_path[@]}" Composition.v
+    fi
+    coqc "${load_path[@]}" Assumptions.v > assumptions.txt
     cat assumptions.txt
     local closed_count
     closed_count="$(grep -c '^Closed under the global context$' assumptions.txt || true)"

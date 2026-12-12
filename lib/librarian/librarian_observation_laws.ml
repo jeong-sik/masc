@@ -439,3 +439,10 @@ module Turn =
        | None -> render place)
     | None -> None
  end
+
+(** val standalone : int option -> bool -> bool **)
+
+let standalone revision prior =
+  match revision with
+  | Some n -> (&&) ((=) n (Stdlib.Int.succ 0)) (negb prior)
+  | None -> true

@@ -966,3 +966,23 @@ Theorem same_opening_after_stop :
   working_state render (Some 2) None = Some 2.
 Proof. repeat split. Qed.
 End Turn.
+
+(** When a local history search has no live journal it can still
+    describe an empty store or a standalone first snapshot. An
+    advanced revision is evidence that earlier changes are missing. *)
+Definition standalone (revision : option nat) (prior : bool) :=
+  match revision with
+  | None => true
+  | Some n => Nat.eqb n 1 && negb prior
+  end.
+
+Theorem standalone_snapshot n prior :
+  standalone (Some n) prior = true <-> n = 1 /\ prior = false.
+Proof. unfold standalone. now rewrite andb_true_iff, Nat.eqb_eq, negb_true_iff. Qed.
+
+Theorem missing_journal n prior :
+  standalone (Some (S (S n))) prior = false /\
+  standalone (Some 1) true = false /\
+  standalone (Some 1) false = true /\
+  standalone None false = true.
+Proof. repeat split. Qed.

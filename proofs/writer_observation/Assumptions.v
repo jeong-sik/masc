@@ -67,3 +67,5 @@ Print Assumptions Turn.boot_and_stop.
 Print Assumptions Turn.no_old_message_after_fallback.
 Print Assumptions Turn.active_window.
 Print Assumptions Turn.same_opening_after_stop.
+Print Assumptions standalone_snapshot.
+Print Assumptions missing_journal.

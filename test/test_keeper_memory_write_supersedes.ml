@@ -606,7 +606,27 @@ let test_history_before_writer_start () =
   Alcotest.(check bool) "matching bytes restore the superseded fact" true
     (json_field "match_count" (search after "monday") = `Int 1);
   Alcotest.(check bool) "an unrelated query is conclusive again" true
-    (json_field "no_match" (search after "saturday") = `Bool true)
+    (json_field "no_match" (search after "saturday") = `Bool true);
+  let journal = log_path env ~keeper_id:offline.name in
+  Sys.remove journal;
+  let incomplete () =
+    let answer = search after "monday" in
+    Alcotest.(check bool) "lost journal cannot prove no earlier supersession" false
+      (has_field "no_match" answer);
+    Alcotest.(check string) "the snapshot has an earlier revision" "journal_mismatch"
+      (string_field "state" (json_field "memory_writer" answer))
+  in
+  incomplete ();
+  save journal "";
+  incomplete ();
+  save journal "unterminated";
+  incomplete ();
+  Sys.remove journal;
+  let standalone =
+    Masc.Librarian_envelope.empty ~at:200. ~turn_log:(Masc.Keeper_turn_log.Log_id.fresh ()) in
+  let bytes = Yojson.Safe.to_string (Current.to_json standalone) in
+  Alcotest.(check bool) "a standalone initial snapshot remains a local answer" true
+    (json_field "no_match" (search bytes "saturday") = `Bool true)
 ;;
 
 (* What a supersede took out is found by source=absorbed, named with the

@@ -126,3 +126,5 @@ module Turn :
   val working_state :
     ('a1 -> 'a2 option) -> 'a1 option -> 'a2 option option -> 'a2 option
  end
+
+val standalone : int option -> bool -> bool

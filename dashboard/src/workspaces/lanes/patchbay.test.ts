@@ -1744,8 +1744,8 @@ describe('PatchbayRack DOM integration', () => {
 
     // Assign `k-jiwon` to `code-review` and `k-taeho` to `sre-release`.
     await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-pick-code-review-k-jiwon"]') as HTMLButtonElement)
-      fireEvent.click(container.querySelector('[data-testid="pb-pick-sre-release-k-taeho"]') as HTMLButtonElement)
+      fireEvent.change(container.querySelector('[data-testid="pb-preset-keeper-k-jiwon"]')!, { target: { value: 'code-review' } })
+      fireEvent.change(container.querySelector('[data-testid="pb-preset-keeper-k-taeho"]')!, { target: { value: 'sre-release' } })
     })
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
@@ -2358,7 +2358,7 @@ describe('PatchbayRack DOM integration', () => {
         })
       }
       await act(async () => {
-        fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-skip"]') as HTMLButtonElement)
+        fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
       })
     }
 
@@ -2374,7 +2374,7 @@ describe('PatchbayRack DOM integration', () => {
 
     // Applied for real, the preset is listed; choosing to overwrite it is the one save that may replace.
     await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-skip"]') as HTMLButtonElement)
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
     })
     await waitFor(() => {
       expect(container.querySelector('[data-testid="pb-preset-sheet"]')).toBeNull()
@@ -2532,10 +2532,10 @@ describe('PatchbayRack DOM integration', () => {
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
     })
-    const blockedPick = container.querySelector<HTMLButtonElement>('[data-testid^="pb-pick-"][data-testid$="-acct"]')
-    const openPick = container.querySelector<HTMLButtonElement>('[data-testid^="pb-pick-"][data-testid$="-spare"]')
+    const blockedPick = container.querySelector<HTMLSelectElement>('[data-testid="pb-preset-keeper-acct"]')
+    const openPick = container.querySelector<HTMLSelectElement>('[data-testid="pb-preset-keeper-spare"]')
     expect(blockedPick?.disabled).toBe(true)
-    expect(blockedPick?.textContent).toContain('설정 파일이 없어')
+    expect(blockedPick?.closest('label')?.textContent).toContain('설정 파일이 없어')
     expect(openPick?.disabled).toBe(false)
   })
 
@@ -3131,7 +3131,7 @@ describe('PatchbayRack DOM integration', () => {
     })
     expect(container.querySelector('[data-testid="pb-preset-sheet"]')).not.toBeNull()
     await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-skip"]') as HTMLButtonElement)
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
     })
     expect(savedCalls).toHaveLength(1)
     expect(savedCalls[0]!.toml).toContain('id = "server-new-wiring"')
@@ -4648,6 +4648,59 @@ describe('PatchbayRack DOM integration', () => {
     if (order === 'save first') await act(async () => { releaseRead() })
     expect(sheet.contains(q('pb-preset-sheet-error'))).toBe(true)
     expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
+  })
+
+  it('blocks a stale role assignment after its Keeper loses the profile', async () => {
+    const first = { ...makeFixtureSnapshot(), configuredKeeperNames: ['b-1', 'r-1'] }
+    const next = { current: { ...first, configuredKeeperNames: ['r-1'] } }
+    const { transport, send } = await mountListening(first, next)
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    const field = q('pb-preset-keeper-b-1') as HTMLSelectElement
+    await act(async () => { fireEvent.change(field, { target: { value: 'code-review' } }) })
+    await send(patchbayChanged())
+    const submit = q('pb-preset-sheet-submit') as HTMLButtonElement
+    expect(submit.disabled).toBe(true)
+    expect(field.disabled).toBe(true)
+    const warning = within(q('pb-preset-sheet')!).getByRole('alert')
+    await act(async () => { fireEvent.click(within(warning).getByRole('button')) })
+    expect(submit.disabled).toBe(false)
+    await act(async () => { fireEvent.click(submit) })
+    expect(transport.setKeeperGroup).not.toHaveBeenCalled()
+    expect(transport.savePatch).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers one choice per Keeper and separates applying a patch from moving people', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const transport = makeMockTransport(saved)
+    await mountRack(makeFixtureSnapshot(), { transport })
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    const sheet = q('pb-preset-sheet')!
+    expect(q('pb-preset-sheet-skip')).toBeNull()
+    const rows = sheet.querySelector('details')!
+    expect(rows.open).toBe(false)
+    rows.open = true
+    const form = within(sheet)
+    const field = form.getByRole('combobox', { name: 'b-1 그룹' }) as HTMLSelectElement
+    const search = form.getByRole('searchbox')
+    await act(async () => { fireEvent.change(field, { target: { value: 'code-review' } }) })
+    await act(async () => { fireEvent.input(search, { target: { value: 'R-1' } }) })
+    expect(form.queryByRole('combobox', { name: 'b-1 그룹' })).toBeNull()
+    expect(form.getByRole('combobox', { name: 'r-1 그룹' })).not.toBeNull()
+    await act(async () => { fireEvent.keyDown(search, { key: 'Escape' }) })
+    expect((form.getByRole('combobox', { name: 'b-1 그룹' }) as HTMLSelectElement).value).toBe('code-review')
+    await act(async () => { fireEvent.change(q('pb-preset-keeper-b-1')!, { target: { value: '' } }) })
+    expect(q('pb-preset-sheet-skip')).toBeNull()
+    await act(async () => { fireEvent.change(q('pb-preset-keeper-r-1')!, { target: { value: 'app-builders' } }) })
+    await act(async () => { fireEvent.keyDown(search, { key: 'Escape' }) })
+    expect(rows.open).toBe(false)
+    expect(document.activeElement).toBe(rows.querySelector('summary'))
+    await act(async () => { fireEvent.click(q('pb-preset-sheet-skip')!) })
+    expect(transport.setKeeperGroup).not.toHaveBeenCalled()
+    expect(saved.map(p => p.id)).toEqual(['preset-it-studio'])
   })
 
   it('does not write a preset preview through the save button', async () => {
@@ -7727,7 +7780,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(container.querySelector('[data-testid="pb-preset-conflict-box"]')?.textContent).toContain('preset-it-studio-2')
 
     await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-skip"]') as HTMLButtonElement)
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
     })
     await waitFor(() => {
       expect(savedCalls).toHaveLength(1)
@@ -7754,7 +7807,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-mode-overwrite"]') as HTMLInputElement)
     })
     await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-skip"]') as HTMLButtonElement)
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
     })
     await waitFor(() => {
       expect(savedCalls).toHaveLength(2)
@@ -7818,7 +7871,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
         fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
       })
       await act(async () => {
-        fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-skip"]') as HTMLButtonElement)
+        fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
       })
       await waitFor(() => {
         expect(container.querySelector('[data-testid="pb-preset-sheet"]')).toBeNull()
@@ -7974,7 +8027,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
     })
     await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-pick-app-builders-b-1"]') as HTMLButtonElement)
+      fireEvent.change(container.querySelector('[data-testid="pb-preset-keeper-b-1"]')!, { target: { value: 'app-builders' } })
     })
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)

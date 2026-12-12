@@ -32,6 +32,7 @@ import {
 } from 'react'
 import { dismissShellToast, pushShellToast } from '../../shell/shell-state'
 import type { GoalItem } from '../work/types'
+import { PresetRoles, presetRoster } from './patchbay-preset-roles'
 import { CableWakeLog } from './patchbay-cable-wakes'
 import {
   AI_COVER_EXHAUSTED_NOTE,
@@ -898,7 +899,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const applyPresetButton = useRef<HTMLButtonElement>(null)
   const patchPicker = useRef<HTMLSelectElement>(null)
   const [presetConflictMode, setPresetConflictMode] = useState<'new' | 'overwrite'>('new')
-  const [presetRoleMap, setPresetRoleMap] = useState<Readonly<Record<string, string>>>({})
+  const [presetChoices, setPresetChoices] = useState<ReadonlyMap<string, string>>(new Map())
   const [presetProgress, setPresetProgress] = useState<string | null>(null)
   const [presetSheetError, setPresetSheetError] = useState<string | null>(null)
   const savedBeforePresetRef = useRef<{
@@ -1962,29 +1963,16 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const openPresetRoleSheet = () => {
     if (activePreset === null || !props.canWrite || saving) return
-    const initialMap: Record<string, string> = {}
-    const presetGroupIds = new Set(activePreset.groups.map((g) => g.id))
-    for (const lg of liveGroups) {
-      if (!presetGroupIds.has(lg.id)) continue
-      for (const m of lg.members) {
-        initialMap[m.name] = lg.id
-      }
-    }
-    setPresetRoleMap(initialMap)
+    setPresetChoices(new Map())
     setPresetConflictMode('new')
     setPresetSheetError(null)
     setPresetProgress(null)
     setPresetSheetOpen(true)
   }
 
-  const toggleKeeperRoleAssignment = (keeperName: string, groupId: string) => {
-    setPresetRoleMap((prev) => {
-      const next = { ...prev }
-      if (next[keeperName] === groupId) delete next[keeperName]
-      else next[keeperName] = groupId
-      return next
-    })
-  }
+  const roster = showPresetSheet && props.isAdmin
+    ? presetRoster(liveGroups, activePreset.groups, workspaceKeeperNames, canJoinGroup, presetChoices)
+    : null
 
   const applyGroupAndRoleProgressToSnapshot = (
     createdGroups: readonly PatchbayGroup[],
@@ -1998,6 +1986,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const executeApplyPreset = async (assignKeepers: boolean) => {
     if (activePreset === null || !props.canWrite || saving) return
+    if (assignKeepers && roster?.invalid.length) return
     // All the sheet's controls become disabled during a write.
     presetPanel.current?.focus({ preventScroll: true })
     setSaving(true)
@@ -2056,14 +2045,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
         existingIds.add(spec.id)
       }
 
-      if (assignKeepers) {
-        const currentGroupByKeeper = new Map<string, string>()
-        for (const lg of liveGroups) {
-          for (const m of lg.members) currentGroupByKeeper.set(m.name, lg.id)
-        }
-        const toAssign = Object.entries(presetRoleMap).filter(
-          ([kName, gId]) => gId.length > 0 && currentGroupByKeeper.get(kName) !== gId,
-        )
+      if (assignKeepers && roster !== null) {
+        const toAssign = roster.moves
         for (let i = 0; i < toAssign.length; i += 1) {
           const [keeperName, groupId] = toAssign[i]!
           if (transport.setKeeperGroup === undefined) {
@@ -5645,14 +5628,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   <div className="pb-sheet-title-row">
                     <h2 className="pb-sheet-title">${activePreset.shortLabel} 적용</h2>
                     <span className="pb-pop-badge" data-archetype=${activePreset.archetype}>
-                      ${LANE_ARCHETYPE_META[activePreset.archetype].label}
+                      ${roster && roster.groups.length
+                        ? roster.creating ? `그룹 ${roster.creating}개 생성` : '기존 그룹 사용'
+                        : LANE_ARCHETYPE_META[activePreset.archetype].label}
                     </span>
                   </div>
-                  <p className="pb-sheet-sub">
-                    ${props.isAdmin
-                      ? '각 그룹에 배정할 워크스페이스 Keeper를 선택하거나, 빈 그룹으로 먼저 적용할 수 있습니다.'
-                      : '그룹 생성과 Keeper 배정은 운영자 전용입니다. 패치 연결만 저장합니다.'}
-                  </p>
+                  ${!props.isAdmin && html`<p className="pb-sheet-sub">운영자만 그룹과 배정을 바꿀 수 있어 패치만 저장합니다.</p>`}
                 </div>
               </div>
               <button
@@ -5722,54 +5703,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
               </div>
             `}
 
-            ${props.isAdmin && html`
-              <div className="pb-sheet-body">
-                ${activePreset.groups.map((spec) => {
-                  const alreadyExists = liveGroups.some((g) => g.id === spec.id)
-                  return html`
-                    <div key=${spec.id} className="pb-sheet-row" data-testid=${`pb-sheet-role-${spec.id}`}>
-                      <div className="pb-sheet-role">
-                        <span className="pb-sheet-role-name">
-                          ${spec.name}
-                          ${alreadyExists && html`<span className="pb-tpl-note">기존 그룹</span>`}
-                        </span>
-                        <span className="pb-sheet-role-desc">${spec.role}</span>
-                      </div>
-                      <div className="pb-sheet-keepers" role="group" aria-label=${spec.name}>
-                        ${workspaceKeeperNames.length === 0
-                          ? html`<span className="pb-empty-note">등록된 Keeper 없음 · 빈 그룹으로 생성</span>`
-                          : workspaceKeeperNames.map((kName) => {
-                              const assignedHere = presetRoleMap[kName] === spec.id
-                              const assignedOther = presetRoleMap[kName] !== undefined && !assignedHere
-                              const joinable = canJoinGroup(kName)
-                              const otherName = assignedOther
-                                ? activePreset.groups.find((g) => g.id === presetRoleMap[kName])?.name ?? presetRoleMap[kName]
-                                : null
-                              return html`
-                                <button
-                                  key=${kName}
-                                  type="button"
-                                  className="pb-keeper-pick"
-                                  data-testid=${`pb-pick-${spec.id}-${kName}`}
-                                  aria-pressed=${assignedHere}
-                                  data-other=${assignedOther ? 'true' : 'false'}
-                                  disabled=${saving || !joinable}
-                                  title=${!joinable
-                                    ? KEEPER_WITHOUT_PROFILE_NOTE
-                                    : otherName ? `현재 ${otherName}에 선택됨 (클릭하면 이동)` : `${spec.name}에 배정`}
-                                  onClick=${() => toggleKeeperRoleAssignment(kName, spec.id)}
-                                >
-                                  <span className="pb-pick-box" aria-hidden="true">${assignedHere ? '✓' : ''}</span>
-                                  <span>${kName}</span>
-                                  ${!joinable && html`<span className="pb-tpl-note">${KEEPER_WITHOUT_PROFILE_NOTE}</span>`}
-                                </button>
-                              `
-                            })}
-                      </div>
-                    </div>
-                  `
-                })}
-              </div>
+            ${roster !== null && activePreset.groups.length > 0 && html`
+              <${PresetRoles}
+                roster=${roster}
+                saving=${saving}
+                disabledNote=${KEEPER_WITHOUT_PROFILE_NOTE}
+                onChange=${setPresetChoices}
+              />
             `}
 
             ${presetSheetError !== null && html`
@@ -5789,7 +5729,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 >
                   취소
                 </button>
-                ${props.isAdmin && workspaceKeeperNames.length > 0 && html`
+                ${roster !== null && roster.moves.length > 0 && html`
                   <button
                     type="button"
                     className="pb-btn"
@@ -5797,17 +5737,17 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     disabled=${saving}
                     onClick=${() => void executeApplyPreset(false)}
                   >
-                    빈 그룹으로 적용
+                    배정 없이 적용
                   </button>
                 `}
                 <button
                   type="button"
                   className="pb-btn pb-btn--primary"
                   data-testid="pb-preset-sheet-submit"
-                  disabled=${saving}
+                  disabled=${saving || (roster !== null && roster.invalid.length > 0)}
                   onClick=${() => void executeApplyPreset(props.isAdmin)}
                 >
-                  ${saving ? '적용 중…' : (props.isAdmin && Object.keys(presetRoleMap).length > 0 ? '배정 후 적용' : '패치 적용')}
+                  ${saving ? '적용 중…' : (roster !== null && roster.moves.length > 0 ? `${roster.moves.length}명 배정 후 적용` : '패치 적용')}
                 </button>
               </div>
             </footer>

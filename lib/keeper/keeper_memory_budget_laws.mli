@@ -43,3 +43,19 @@ module Publication :
 
   val publish : 'a1 boundary -> 'a1 boundary * 'a1 option
  end
+
+module Notices :
+ sig
+  type 'failure decision =
+  | Log
+  | Defer of 'failure list
+
+  val remember : ('a1 -> bool) -> 'a1 list -> 'a1 -> 'a1 decision
+
+  type 'failure delivery =
+  | Complete
+  | Single of 'failure
+  | Multiple of 'failure list
+
+  val deliver : 'a1 list -> 'a1 delivery
+ end

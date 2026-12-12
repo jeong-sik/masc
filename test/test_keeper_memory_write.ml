@@ -4340,6 +4340,30 @@ let test_source_snapshot_commit_notifications () =
     Alcotest.(check int) "unsubscribe detaches source listener" 4 (List.length !observed))
 ;;
 
+let test_source_tool_preserves_cancellation () =
+  let module Events = Masc.Keeper_memory_commit_notifications in
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "source-interruption" in
+  let source_path = "report.txt" in
+  let sandbox = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  Fs_compat.mkdir_p sandbox;
+  Fs_compat.save_file (Filename.concat sandbox source_path) "evidence";
+  let failure = Fun.Finally_raised (Eio.Cancel.Cancelled Exit) in
+  let stop =
+    Events.subscribe (fun event ->
+      if event.store = Source_bound && String.equal event.keeper_id meta.name then raise failure)
+  in
+  Fun.protect ~finally:stop @@ fun () ->
+  let args = make_source_args ~title:"Observation" ~content:"file was read" ~source_path in
+  Alcotest.check_raises "the tool preserves a wrapped cancellation after save" failure
+    (fun () -> ignore (Runtime.keeper_memory_write_with_outcome ~config ~meta ~args));
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  match Masc.Keeper_memory_source_current.read_for_keepers_dir ~keepers_dir ~keeper_id:meta.name with
+  | Ok (Some snapshot) -> Alcotest.(check int) "already visible" 1 snapshot.revision
+  | Ok None | Error _ -> Alcotest.fail "the source write was not visible"
+;;
+
 let with_molt_observer f =
   let signals = ref [] in
   Render.set_molt_receiver
@@ -4740,7 +4764,8 @@ let () =
   Alcotest.run
     "keeper_memory_write"
     [ ( "commit notification"
-      , [ tool_case "source writes and invalidations notify after locks" `Quick test_source_snapshot_commit_notifications ] )
+      , [ tool_case "source writes and invalidations notify after locks" `Quick test_source_snapshot_commit_notifications
+        ; tool_case "source tool preserves cancellation" `Quick test_source_tool_preserves_cancellation ] )
     ; ( "repeat guard answer"
       , [ tool_case
             "a rewrite receipt has the same answer"

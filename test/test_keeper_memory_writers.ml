@@ -324,12 +324,12 @@ let with_writer_pair body =
     | Ok meta -> meta
     | Error detail -> fail detail
   in
-  let save config size =
+  let save ?(ordinary_facts = fun ~keepers_dir:_ -> Ok []) config size =
     let root = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
     Fs_compat.mkdir_p root;
     let source_path = "source.txt" in
     Fs_compat.save_file (Filename.concat root source_path) "source\n";
-    Source.upsert_file_fact ~ordinary_facts:(fun ~keepers_dir:_ -> Ok []) ~config ~meta
+    Source.upsert_file_fact ~ordinary_facts ~config ~meta
       ~keepers_dir:(directory config) ~now:100.0 ~claim:(String.make size 'v') ~source_path ()
   in
   body ~keeper_id ~left ~right ~active ~stopped ~save
@@ -384,6 +384,52 @@ let test_source_wake_survives_callback_failure () =
     match List.assoc_opt keeper_id (Writers.held active) with
     | Some (Held { pending_molt = { growth = Some _; _ }; _ }) -> ()
     | _ -> fail "a saved signal was dropped on unwind"
+  in
+  exercise false;
+  exercise true
+;;
+
+(* Both failures retain their original causes when dispatch or a source
+   read is cancelled. A failed observer never prevents the source wake. *)
+let test_source_mixed_failures () =
+  let module Events = Masc.Keeper_memory_commit_notifications in
+  let rec causes = function
+    | Eio.Exn.Multiple failures -> List.concat_map (fun (exn, _) -> causes exn) failures
+    | exn -> [ exn ]
+  in
+  let exercise saved =
+    with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped:_ ~save ->
+    let only_source f (event : Events.event) =
+      if event.store = Source_bound && String.equal event.keeper_id keeper_id then f ()
+    in
+    let announced = ref 0 and attempts = ref 0 in
+    let cancelled = Eio.Cancel.Cancelled Not_found in
+    let wrapped = Fun.Finally_raised cancelled in
+    let stop = Events.subscribe (only_source (fun () -> incr announced)) in
+    let first = Events.subscribe (only_source (fun () -> raise cancelled)) in
+    let second = Events.subscribe (only_source (fun () -> raise wrapped)) in
+    let release =
+      Source.install_commit_observer (fun ~keepers_dir:_ ~keeper_id:_ ->
+        incr attempts;
+        raise (if saved then Exit else cancelled))
+    in
+    Fun.protect ~finally:(fun () -> release (); second (); first (); stop ()) @@ fun () ->
+    let ordinary_facts ~keepers_dir:_ = if saved then Ok [] else raise Exit in
+    let failures =
+      match save ~ordinary_facts left 600 with
+      | _ -> fail "mixed failure did not reach the caller"
+      | exception exn ->
+        check bool "nested cancellation is visible" true
+          (Llm_provider.Reserved_exn.contains_cancellation exn);
+        causes exn
+    in
+    check int "all failures once" (if saved then 3 else 2) (List.length failures);
+    check bool "primary and cleanup failure preserved" true
+      (List.memq Exit failures && List.memq cancelled failures && (not saved || List.memq wrapped failures));
+    check int "all subscribers see a saved row" (if saved then 1 else 0) !announced;
+    check int "attempt observer runs once" 1 !attempts;
+    check (list string) "growth follows a successful save only"
+      (if saved then [ keeper_id ] else []) (List.map fst (Writers.statuses active))
   in
   exercise false;
   exercise true
@@ -500,6 +546,7 @@ let () =
       , [ test_case "lives with its switch" `Quick test_table_lives_with_its_switch
         ; test_case "one growth receiver" `Quick test_source_notifies_only_its_workspace
         ; test_case "source wake on callback failure" `Quick test_source_wake_survives_callback_failure
+        ; test_case "source mixed failures" `Quick test_source_mixed_failures
         ; test_case "source location required" `Quick test_source_location_required
         ; test_case "directory pin" `Quick test_retargeted_directory
         ; test_case "local backstop" `Quick test_backstop_is_local

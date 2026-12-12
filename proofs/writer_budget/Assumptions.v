@@ -27,3 +27,8 @@ Print Assumptions Publication.cleanup_failed.
 Print Assumptions Publication.notified_when_saved.
 Print Assumptions Publication.signal_after_cancellation.
 Print Assumptions Publication.reentry.
+Print Assumptions Notices.exactly.
+Print Assumptions Notices.every_reserved.
+Print Assumptions Notices.single_stays_bare.
+Print Assumptions Notices.both_survive.
+Print Assumptions Notices.combined.

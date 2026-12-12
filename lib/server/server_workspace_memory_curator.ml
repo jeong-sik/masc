@@ -1351,10 +1351,11 @@ let start ~sw ~config =
       unsubscribe_commits ();
       unsubscribe_lane ();
       Stdlib.Mutex.protect owners_mutex (fun () -> Hashtbl.remove owners base_path));
-    (* Only the admitted owner can classify a prepared batch as abandoned.
-       A second start may overlap a live writer after prepare. *)
-    io (fun () -> recover_startup_log ~base_path);
     Eio.Fiber.fork_daemon ~sw (fun () ->
+      (* Only the admitted owner can classify a prepared batch as abandoned.
+         Run recovery in the owner's switch. Cancellation of the starter
+         must not strand a registered owner between admission and fork. *)
+      io (fun () -> recover_startup_log ~base_path);
       let rec drain () =
         let next =
           Stdlib.Mutex.protect owner.mutex (fun () ->

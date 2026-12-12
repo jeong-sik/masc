@@ -219,7 +219,6 @@ export function ReposTab(props: WorkspaceViewProps) {
 
   const title = html`
     <div>
-      <span className="ov-eyebrow">6 INFRA · REPOS</span>
       <h1>저장소</h1>
     </div>
   `

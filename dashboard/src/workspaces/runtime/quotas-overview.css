@@ -26,7 +26,7 @@
 .qo-section { padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
 .qo-section + .qo-section { border-top: 1px solid var(--line-1); }
 .qo-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1) var(--sp-3); }
-.qo-head h4 { margin: 0; font-size: var(--fs-13); font-weight: 600; color: var(--fg-1); }
+.qo-head h2 { margin: 0; font-size: var(--fs-13); font-weight: 600; color: var(--fg-1); }
 .qo-aside { display: flex; align-items: baseline; gap: var(--sp-3); color: var(--fg-2); font-size: var(--fs-12); }
 .qo-totals { color: var(--fg-2); font-size: var(--fs-12); }
 

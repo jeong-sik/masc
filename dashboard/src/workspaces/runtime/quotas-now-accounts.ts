@@ -288,7 +288,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
     : `${standingStateLabel('deferred')} ${groups.deferred.length} · 가장 빠른 끝 ${formatQuotaInstant(groups.deferredSoonestUntil, nowUnix)}`
   return html`
     <section className="qo-section qo-now-accounts" data-testid="qo-now-accounts" aria-label="계정">
-      <div className="qo-head"><h4>계정</h4></div>
+      <div className="qo-head"><h2>계정</h2></div>
       ${accounts.kind !== 'ready'
         ? readNotice(accounts)
         : accounts.data.length === 0

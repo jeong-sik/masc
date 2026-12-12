@@ -282,14 +282,13 @@ describe('Account → Activity Log tab', () => {
     expect(captured?.aborted).toBe(true)
   })
 
-  it('is one of the tabs of the mobile tab bar, locked for a Worker', async () => {
+  it('does not fetch account changes when a worker opens a restricted mobile link', async () => {
     signIn('worker')
     viewportWidth.value = 390
-    vi.spyOn(globalThis, 'fetch')
+    const fetch = vi.spyOn(globalThis, 'fetch')
     await mountTab()
-    const tab = Array.from(container.querySelectorAll('[role="tab"]')).find((button) => button.textContent?.includes('활동 기록'))
-    expect(tab).toBeDefined()
-    expect(tab?.getAttribute('data-rbac-locked')).toBe('true')
+    expect(container.querySelector('[data-testid="account-admin-locked"]')).not.toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
   })
 })
 
@@ -317,12 +316,12 @@ describe('Account → Activity Log registration', () => {
     const admin = makeSignedInSession({ accountId: 'u-admin-1', role: 'admin', authMethods: AUTH_METHODS })
     const adminCommand = buildPaletteCommands(admin).find((command) => command.id === 'account:changes')!
     expect(Boolean(adminCommand.locked)).toBe(false)
-    expect(adminCommand.subtitle).toBe('/account/changes')
+    expect(adminCommand.destination).toBe('/account/changes')
 
     for (const session of [makeSignedInSession({ accountId: 'u-worker-1', role: 'worker', authMethods: AUTH_METHODS }), makePlayerSession()]) {
       const command = buildPaletteCommands(session).find((entry) => entry.id === 'account:changes')!
       expect(command.locked).toBe(true)
-      expect(command.subtitle).toBe('/account/changes · Admin only')
+      expect(command.destination).toBe('/account/changes')
     }
   })
 })

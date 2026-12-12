@@ -208,7 +208,7 @@ export function NowRunningTurns(props: NowRunningTurnsProps) {
   return html`
     <section className="qo-section qo-now-running" data-testid="qo-now-running" aria-label="지금 도는 것">
       <header className="qo-head">
-        <h4>지금 도는 것</h4>
+        <h2>지금 도는 것</h2>
         ${view !== null && html`
           <div className="qo-aside">
             <span className="qo-now-running-head tnum" data-testid="qo-now-running-head">${runningTurnsHead(view)}</span>

@@ -1,3 +1,4 @@
+import { SETTINGS_CATEGORY_COPY } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -396,7 +397,7 @@ describe('workspaces/settings', () => {
     render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       const activeCategory = container.querySelector('nav button[aria-current="page"]')
-      expect(activeCategory?.getAttribute('title')).toBe('Board, Memory & Candle')
+      expect(activeCategory?.getAttribute('title')).toBe(SETTINGS_CATEGORY_COPY.board_memory_candle.en)
     })
 
     navigate('/settings?key=providers.openai')

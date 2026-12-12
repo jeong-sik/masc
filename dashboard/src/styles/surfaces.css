@@ -156,7 +156,7 @@
   margin-bottom: var(--sp-2);
 }
 
-.wka-h h3,
+.wka-h :is(h2, h3),
 .set-inspector-head h2 {
   margin: 0;
   font-size: var(--fs-13);

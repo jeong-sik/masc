@@ -2,6 +2,7 @@ import { observerHeaders } from '../../fixtures/observer/headers'
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from '../lib/html'
+import { createCommandSearcher } from '../components/primitives/command-search'
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import {
   activeWorkspaceId,
@@ -24,7 +25,7 @@ import { resourceCache } from '../core/resource-cache'
 import { resetTimeWindowForTests, timeWindow } from '../core/time-window'
 import { apiGet, apiMutate } from '../core/transport'
 import { initUserPrefs, resetUserPrefs } from '../lib/user-prefs'
-import { WORKSPACE_NAV, currentRoute, navigate, resetRouterForTests } from '../routes/router'
+import { currentRoute, navigate, resetRouterForTests } from '../routes/router'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../workspaces/runtime/types'
 import { App, ShellToastHost } from '../app'
 import { CommandPalette, buildPaletteCommands } from './command-palette'
@@ -388,13 +389,40 @@ describe('Proposal A+ Shell components', () => {
     expect(approveBtn.disabled).toBe(true)
   })
 
-  it('CommandPalette indexes all A+ routes, Account:/Provider:/Setting: namespaces, and Theme/HC toggles', async () => {
-    const cmds = buildPaletteCommands(authSession.value)
-    expect(cmds.some((c) => c.label.startsWith('Account:'))).toBe(true)
-    expect(cmds.some((c) => c.label.startsWith('Provider:'))).toBe(true)
-    expect(cmds.some((c) => c.label.startsWith('Setting:'))).toBe(true)
-    expect(cmds.some((c) => c.id === 'theme:high-contrast')).toBe(true)
+  it('finds a single destination by a route or its provider and preference aliases', () => {
+    const commands = buildPaletteCommands(makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS }))
+    const destinations = commands.flatMap(c => c.destination ? [c.destination] : [])
+    expect(new Set(destinations).size).toBe(destinations.length)
+    const search = createCommandSearcher(commands)
+    for (const [term, path] of [
+      ['provider quota', '/observability/quotas'],
+      ['microphone', '/account/profile'],
+      ['패치베이', '/lanes?view=patchbay'],
+      ['설정 페일오버', '/settings?section=routing'],
+    ] as const) {
+      const result = search.search(term).find(match => match.item.destination === path)
+      expect(result?.item.locked).toBe(false)
+      result!.item.run()
+      expect(window.location.hash).toBe(`#${path}`)
+    }
+  })
 
+  it('leaves the palette open and the route unchanged when a restricted command is chosen', async () => {
+    authSession.value = makePlayerSession()
+    navigate('/account/profile')
+    commandPaletteOpen.value = true
+    await act(async () => { render(h(CommandPalette, {}), { container }) })
+    const input = container.querySelector('.ap-cmdk-input')!
+    fireEvent.input(input, { target: { value: '권한 묶음' } })
+    const item = container.querySelector('[data-command-id="account:permission-sets"]')!
+    expect(item.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.click(item)
+    expect(currentRoute.value.path).toBe('/account/profile')
+    expect(commandPaletteOpen.value).toBe(true)
+  })
+
+  it('toggles high contrast from a palette search', async () => {
     commandPaletteOpen.value = true
     await act(async () => {
       render(h(CommandPalette, {}), { container })
@@ -1294,7 +1322,7 @@ describe('Proposal A+ Shell components', () => {
     expect(laneAddonReads()).toBe(1)
   })
 
-  it('renders scrollable .ap-mobile-subtabs and compact PopoverMenu time-window picker on mobile (<768px)', async () => {
+  it('navigates Observability and changes the time window from the mobile top bar', async () => {
     viewportWidth.value = 375
     navigate('/observability/quotas')
 
@@ -1302,21 +1330,11 @@ describe('Proposal A+ Shell components', () => {
       render(h(TopBar, {}), { container })
     })
 
-    // Desktop .ap-subtabs hidden; mobile .ap-mobile-subtabs exposes every Observability L1 sub-tab
-    expect(container.querySelector('.ap-subtabs')).toBeNull()
-    const mobileBar = container.querySelector('[data-testid="mobile-subtabs"]')
-    expect(mobileBar).not.toBeNull()
-    expect(mobileBar?.classList.contains('ap-mobile-subtabs')).toBe(true)
-    expect(Array.from(mobileBar?.querySelectorAll('.ap-subtab') ?? []).map(tab => tab.getAttribute('data-subtab')))
-      .toEqual(WORKSPACE_NAV.find(nav => nav.id === 'observability')?.subtabs.map(tab => tab.id))
-    expect(mobileBar?.querySelector('[data-subtab="quotas"]')?.getAttribute('aria-current')).toBe('page')
-
-    // 1-tap navigation to another L1 sub-tab (/observability/model-lanes)
-    const lanesLink = mobileBar?.querySelector('[data-subtab="model-lanes"]') as HTMLAnchorElement
-    await act(async () => {
-      fireEvent.click(lanesLink)
-    })
-    expect(container.querySelector('[data-subtab="model-lanes"]')?.getAttribute('aria-current')).toBe('page')
+    const picker = container.querySelector<HTMLSelectElement>('[data-testid="mobile-subtabs"] select')!
+    expect(picker.value).toBe('/observability/quotas')
+    fireEvent.change(picker, { target: { value: '/observability/model-lanes' } })
+    expect(currentRoute.value.path).toBe('/observability/model-lanes')
+    expect(picker.value).toBe('/observability/model-lanes')
 
     // Mobile time-window selector uses compact PopoverMenu trigger with data-testid="time-window-pill"
     const winTrigger = container.querySelector('[data-testid="time-window-pill"]') as HTMLButtonElement
@@ -1401,11 +1419,15 @@ describe('Proposal A+ Shell components', () => {
       render(h('div', {}, h(TopBar, {}), h(MobileNav, {})), { container })
     })
 
-    const lockedMembers = container.querySelector('[data-subtab="members"]') as HTMLAnchorElement
-    expect(lockedMembers).not.toBeNull()
-    expect(lockedMembers.getAttribute('data-rbac-locked')).toBe('true')
-    expect(lockedMembers.getAttribute('aria-label')).toContain('(관리자 전용)')
-    expect(lockedMembers.getAttribute('title')).toContain('(관리자 전용)')
+    const account = container.querySelector<HTMLSelectElement>('[data-testid="mobile-subtabs"] select')!
+    const option = (path: string) => Array.from(account.options).find(o => o.value === path)
+    expect(option('/account/members')?.disabled).toBe(true)
+    expect(option('/account/changes')?.disabled).toBe(true)
+    expect(option('/account/providers')?.disabled).toBe(false)
+    await act(async () => { navigate('/account/members') })
+    expect(account.value).toBe('/account/members')
+    fireEvent.change(account, { target: { value: '/account/providers' } })
+    expect(currentRoute.value.path).toBe('/account/providers')
 
     const moreBtn = container.querySelector('[data-testid="mobile-more-trigger"]') as HTMLButtonElement
     expect(moreBtn.getAttribute('aria-label')).toContain('읽지 않은 장애 1건')
@@ -1778,13 +1800,13 @@ describe('Proposal A+ Shell components', () => {
       await act(async () => {
         fireEvent.input(input, { target: { value: 'queue' } })
       })
-      expect(container.textContent).not.toContain('Toggle Queue & Context Quick-Peek')
+      expect(container.querySelector('[data-command-id="action:queue-context"]')).toBeNull()
 
       authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
       await act(async () => {
         render(h(CommandPalette, {}), { container })
       })
-      expect(container.textContent).toContain('Toggle Queue & Context Quick-Peek')
+      expect(container.querySelector('[data-command-id="action:queue-context"]')).not.toBeNull()
     } finally {
       commandPaletteOpen.value = false
       vi.unstubAllGlobals()

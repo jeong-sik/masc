@@ -61,8 +61,8 @@ describe('dashboard copy SSOT (lib/copy.ts)', () => {
   it('resolves workspace, settings, diff, and common copy cleanly in both languages', () => {
     expect(tWorkspace('pulse', 'ko')).toBe('펄스')
     expect(tWorkspace('pulse', 'en')).toBe('Pulse')
-    expect(tSettingsCategory('general', 'ko')).toBe('일반 · UI')
-    expect(tSettingsCategory('general', 'en')).toBe('General & UI')
+    expect(tSettingsCategory('general', 'ko')).toBe(SETTINGS_CATEGORY_COPY.general.ko)
+    expect(tSettingsCategory('general', 'en')).toBe(SETTINGS_CATEGORY_COPY.general.en)
     expect(tDiffStatus('added', 'ko')).toBe('추가됨')
     expect(tDiffStatus('added', 'en')).toBe('Added')
     expect(tCommon('retry', 'ko')).toBe('다시 시도')

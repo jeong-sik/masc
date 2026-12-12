@@ -91,7 +91,7 @@ function SandboxTable<R extends object>(props: {
   return html`
     <section className="v2-sandbox-section" data-testid=${props.testId}>
       <div className="wka-h">
-        <h3>${props.title} (<span className="tnum">${rows.length}</span>)</h3>
+        <h2>${props.title} (<span className="tnum">${rows.length}</span>)</h2>
         ${props.headExtra}
       </div>
       ${shared.length > 0 && html`

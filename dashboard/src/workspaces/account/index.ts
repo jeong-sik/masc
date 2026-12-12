@@ -10,7 +10,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useManualTabs } from '../../components/primitives/use-manual-tabs'
+import { WORKSPACE_NAV_BY_ID } from '../../routes/router'
 import { type ReactElement, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import {
   authSession,
@@ -21,7 +21,7 @@ import {
   type AuthSession,
 } from '../../core/auth'
 import { startObserverStream } from '../../core/observer'
-import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
+import { pushShellToast } from '../../shell/shell-state'
 import type { WorkspaceViewProps } from '../types'
 import { AllowlistTab } from './allowlist-tab'
 import { ChangesTab } from './changes-tab'
@@ -33,7 +33,7 @@ import { ProfileSessionsTab } from './profile-tab'
 import { ProviderAccountsTab } from './provider-accounts-tab'
 import { ROUTE } from '../../routes/paths'
 
-const ADMIN_TABS = new Set(['members', 'permission-sets', 'invites', 'allowlist', 'changes'])
+const accountTabs = WORKSPACE_NAV_BY_ID.account.subtabs
 
 function SignInGate({
   session,
@@ -160,16 +160,12 @@ function SignInGate({
 export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
   const session = authSession.value
   const epoch = sessionEpoch.value
-  const mobile = isMobileViewport.value
   const activeTab = props.subroute || 'profile'
-  const accountTabs = useManualTabs(activeTab)
+  const activeSection = accountTabs.find(tab => tab.id === activeTab)
 
   return html`
     <div className="ap-workspace ap-account-workspace" data-testid="account-workspace">
-      <header className="ap-workspace-head">
-        <span className="ap-eyebrow">SYSTEM · OPERATOR IDENTITY</span>
-        <h1 className="ap-workspace-title">계정과 워크스페이스 접근</h1>
-      </header>
+      <h1 className=${session.kind === 'signed_in' ? 'sr-only' : 'ap-workspace-title'}>계정</h1>
 
       ${session.kind === 'probing' && html`
         <section className="ap-card" role="status">
@@ -216,45 +212,15 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
       ${session.kind === 'signed_in' && (() => {
         const isAdmin = session.role === 'admin'
         const isMember = canAccessMemberWorkspace(session)
-        const isAdminTab = ADMIN_TABS.has(activeTab)
+        const isAdminTab = activeSection?.access === 'admin'
         return html`
-          ${mobile && html`
-            <div className="ap-acct-tabs" ...${accountTabs.list} aria-label="계정 섹션">
-              ${([
-                { id: 'profile', label: 'Profile & Sessions', requires: 'public' as const },
-                { id: 'pats', label: 'Personal Access Tokens', requires: 'member' as const },
-                { id: 'providers', label: '제공자 계정', requires: 'member' as const },
-                { id: 'members', label: 'Members', requires: 'admin' as const },
-                { id: 'permission-sets', label: 'Permission Sets', requires: 'admin' as const },
-                { id: 'invites', label: 'Invites', requires: 'admin' as const },
-                { id: 'allowlist', label: 'Allowlist', requires: 'admin' as const },
-                { id: 'changes', label: '활동 기록', requires: 'admin' as const },
-              ]).map((tab) => {
-                const locked = (tab.requires === 'admin' && !isAdmin) || (tab.requires === 'member' && !isMember)
-                return html`
-                  <button
-                    key=${tab.id}
-                    type="button"
-                    ...${accountTabs.tab(tab.id)}
-                    className=${`ap-acct-tab${activeTab === tab.id ? ' is-active' : ''}${locked ? ' is-locked' : ''}`}
-                    data-rbac-locked=${locked ? 'true' : undefined}
-                    onClick=${() => props.onNavigate(`${ROUTE.account}/${tab.id}`)}
-                  >
-                    <span>${tab.label}</span>
-                    ${locked && html`<span className="ap-acct-lock" aria-label="권한 제한">🔒</span>`}
-                  </button>
-                `
-              })}
-            </div>
-          `}
-
-          <div ...${mobile ? accountTabs.panel : {}} className="ap-tab-body">
+          <div className="ap-tab-body">
           ${isAdminTab && !isAdmin
             ? html`
                 <section className="ap-card" role="status" data-testid="account-admin-locked">
                   <h2 className="ap-card-title">관리자 전용 영역</h2>
                   <p className="ap-muted">
-                    현재 역할(<code className="mono">${session.role}</code>)은 <strong>${activeTab}</strong> 관리 권한이 없습니다.
+                    현재 역할(<code className="mono">${session.role}</code>)은 <strong>${activeSection.label}</strong> 관리 권한이 없습니다.
                     권한 없는 API 요청은 전송하지 않습니다.
                   </p>
                   <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.accountProfile)}>
@@ -262,7 +228,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
                   </button>
                 </section>
               `
-            : (activeTab === 'pats' || activeTab === 'providers') && !isMember
+            : activeSection?.access === 'member' && !isMember
               ? html`
                   <section className="ap-card" role="status" data-testid="account-role-restricted">
                     <h2 className="ap-card-title">멤버 전용 영역</h2>

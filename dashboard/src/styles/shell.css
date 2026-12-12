@@ -215,6 +215,11 @@
   display: none;
 }
 
+.ap-mobile-subtabs .ap-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .ap-mobile-subtabs .ap-subtab {
   height: auto;
   min-height: var(--mobile-touch-target-min);
@@ -642,14 +647,6 @@
   color: var(--brass-1);
 }
 
-.ap-acct-lock {
-  display: inline-flex;
-  align-items: center;
-  margin-left: var(--sp-1);
-  font-size: var(--fs-11);
-  opacity: 0.78;
-}
-
 .tla.ap-fast-tla {
   padding: 0;
   gap: var(--sp-1);
@@ -1047,7 +1044,6 @@
   .ap-pill,
   .ap-win-btn,
   .ap-switcher-trigger,
-  .ap-acct-tab,
   .up-accent-chip,
   .up-tab,
   .set-nav-btn,
@@ -1257,7 +1253,8 @@
 }
 
 .ap-cmdk-item.is-locked {
-  opacity: 0.76;
+  color: var(--fg-2);
+  cursor: not-allowed;
 }
 
 .ap-cmdk-item-main {
@@ -1279,15 +1276,15 @@
 }
 
 .ap-cmdk-label {
+  min-width: 0;
   font-size: var(--fs-13);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .ap-cmdk-mark {
   background: var(--brass-soft);
-  color: var(--brass-1);
+  color: var(--fg-1);
+  font-weight: 600;
   border-radius: var(--radius-xs);
   padding: 0;
 }
@@ -1329,13 +1326,8 @@
     gap: var(--sp-1);
     min-height: 44px;
   }
-  .ap-cmdk-label {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
   .ap-cmdk-item-meta { justify-content: space-between; }
   .ap-cmdk-sub { max-width: none; }
-  .ap-cmdk-foot .mono { display: none; }
 }
 
 /* ── Quick-Peek Overlay Bodies (Queue&Ctx, Incidents, Generic Inspect) ── */
@@ -1592,12 +1584,6 @@
   flex-direction: column;
 }
 
-.ap-workspace-head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-}
-
 .ap-workspace-title {
   margin: 0;
   font-size: var(--fs-20);
@@ -1623,43 +1609,6 @@
   background: var(--info-soft);
   color: var(--fg-1);
   font-size: var(--fs-13);
-}
-
-.ap-acct-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-1);
-  border-bottom: 1px solid var(--line-1);
-  padding-bottom: var(--sp-2);
-}
-
-.ap-acct-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--fg-3);
-  font-size: var(--fs-13);
-  cursor: pointer;
-}
-
-.ap-acct-tab:hover {
-  background: var(--bg-2);
-  color: var(--fg-1);
-}
-
-.ap-acct-tab.is-active {
-  background: var(--selection-bg);
-  border-color: var(--selection-border);
-  color: var(--fg-1);
-  font-weight: 600;
-}
-
-.ap-acct-tab.is-locked {
-  opacity: 0.72;
 }
 
 .ap-acct-stack {

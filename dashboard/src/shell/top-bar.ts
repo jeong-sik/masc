@@ -7,7 +7,7 @@
  *         (visible on telemetry routes `/pulse`, `/runtime/*`, `/knowledge/memory`, `/work/candle`).
  * Right:  TUI Top Rail parity pills: `[⌘K]`, honest Provenance pill (`● LIVE SSE | ◐ SYNCED | ○ SNAPSHOT | STREAM_GAP`
  *         with a connection and build-source popover, in place of a permanent amber top banner), `[Inbox (N)]`,
- *         `[⌘T Queue&Ctx]`, `[I Incidents]`, `[알림 (N)]` (Board·Task verdict·Ask answer·schedule events).
+ *         `[Queue&Ctx]`, `[I Incidents]`, `[알림 (N)]` (Board·Task verdict·Ask answer·schedule events).
  */
 
 import { html } from '../lib/html'
@@ -521,13 +521,18 @@ export function TopBar(): ReactElement {
           locked: isRouteLockedForSession(tab.access, session),
         }))
 
+  const keeperDetail = route.workspace === 'keepers' && !!route.entityId
+  const mobilePicker = keeperDetail ? 'Keeper 상세 탭'
+    : route.workspace === 'account' ? '계정 섹션'
+      : route.workspace === 'observability' ? '관측 섹션' : null
+  const lockReason = (tab: (typeof subtabs)[number]) => tab.access === 'admin' ? '관리자 전용' : '멤버 전용'
+
   const renderSubtabLink = (tab: (typeof subtabs)[number]) => {
     const subtabBadge = route.workspace === 'work' && tab.id === 'inbox'
       ? formattedBadge
       : null
-    const lockReason = tab.access === 'admin' ? '관리자 전용' : '멤버 전용'
     const subtabLabel = tab.locked
-      ? `${tab.label} (${lockReason})`
+      ? `${tab.label} (${lockReason(tab)})`
       : subtabBadge !== null
         ? `${tab.label} (${pendingLabel})`
         : undefined
@@ -589,7 +594,7 @@ export function TopBar(): ReactElement {
         <nav className="ap-subtabs" aria-label=${`${navDef.label} 하위 탭`}
           aria-keyshortcuts="ArrowLeft ArrowRight Home End"
           onKeyDown=${onSubtabKeyDown}
-          data-keeper-detail-nav=${route.workspace === 'keepers' && route.entityId ? '' : undefined}>
+          data-keeper-detail-nav=${keeperDetail ? '' : undefined}>
           ${subtabs.map(renderSubtabLink)}
         </nav>
       `}
@@ -679,8 +684,8 @@ export function TopBar(): ReactElement {
             type="button"
             className=${`ap-pill${overlay?.kind === 'queue_context' ? ' is-active' : ''}`}
             aria-pressed=${overlay?.kind === 'queue_context' ? 'true' : 'false'}
-            aria-label="Queue & Context 빠른 보기 (⌘T)"
-            title="Queue & Context 빠른 보기 (⌘T)"
+            aria-label="대기열과 컨텍스트"
+            title="대기열과 컨텍스트"
             data-testid="queue-ctx-pill"
             onClick=${toggleQueueContextOverlay}
           >
@@ -754,22 +759,26 @@ export function TopBar(): ReactElement {
         <nav
           className="ap-mobile-subtabs"
           aria-label=${`${navDef.label} 하위 탭`}
-          aria-keyshortcuts=${route.workspace === 'keepers' && route.entityId ? undefined : 'ArrowLeft ArrowRight Home End'}
-          onKeyDown=${onSubtabKeyDown}
+          aria-keyshortcuts=${mobilePicker ? undefined : 'ArrowLeft ArrowRight Home End'}
+          onKeyDown=${mobilePicker ? undefined : onSubtabKeyDown}
           data-testid="mobile-subtabs"
-          data-keeper-detail-nav=${route.workspace === 'keepers' && route.entityId ? '' : undefined}
+          data-keeper-detail-nav=${keeperDetail ? '' : undefined}
         >
-          ${route.workspace === 'keepers' && route.entityId
+          ${keeperDetail && html`<a className="ap-subtab" href=${`#${keeperAddress(ROUTE.keepers)}`}>‹ Keeper 목록</a>`}
+          ${mobilePicker
             ? html`
-                <a className="ap-subtab" href=${`#${keeperAddress(ROUTE.keepers)}`}>‹ Keeper 목록</a>
                 <select
                   className="ap-select"
-                  aria-label="Keeper 상세 탭"
+                  aria-label=${mobilePicker}
                   value=${subtabs.find(tab => tab.active)?.path ?? ''}
                   onChange=${(event: SyntheticEvent) => navigate((event.currentTarget as HTMLSelectElement).value)}
                 >
                   ${!subtabs.some(tab => tab.active) && html`<option value="" disabled>탭 선택</option>`}
-                  ${subtabs.map(tab => html`<option key=${tab.id} value=${tab.path}>${tab.label}</option>`)}
+                  ${subtabs.map(tab => html`
+                    <option key=${tab.id} value=${tab.path} disabled=${tab.locked}>
+                      ${tab.locked ? `${tab.label} (${lockReason(tab)})` : tab.label}
+                    </option>
+                  `)}
                 </select>
               `
             : subtabs.map(renderSubtabLink)}

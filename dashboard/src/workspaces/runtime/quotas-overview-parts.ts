@@ -51,7 +51,7 @@ export function Section(props: {
   return html`
     <section className="qo-section" data-testid=${props.testId} aria-label=${props.title}>
       <header className="qo-head">
-        <h4>${props.title}</h4>
+        <h2>${props.title}</h2>
         ${props.aside !== undefined && props.aside !== false && html`<div className="qo-aside">${props.aside}</div>`}
       </header>
       ${props.children}

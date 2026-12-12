@@ -287,17 +287,6 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(container.querySelector('[data-testid="account-admin-locked"]')).not.toBeNull()
     expect(fetchSpy).not.toHaveBeenCalled()
 
-    // Desktop (>=768px) omits duplicate .ap-acct-tabs (TopBar owns Account sub-tabs)
-    expect(container.querySelector('.ap-acct-tabs')).toBeNull()
-
-    // Mobile (<768px) keeps .ap-acct-tabs accessible, with the provider accounts tab
-    await act(async () => {
-      viewportWidth.value = 390
-    })
-    expect(container.querySelector('.ap-acct-tabs')).not.toBeNull()
-    expect([...container.querySelectorAll('.ap-acct-tab')].map((tab) => tab.textContent?.trim()))
-      .toContain('제공자 계정')
-
     // Player is denied Personal Access Tokens tab with zero fetches
     authSession.value = makePlayerSession()
     await act(async () => {

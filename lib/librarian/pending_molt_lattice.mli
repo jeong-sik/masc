@@ -59,6 +59,14 @@ val triggers : t -> Librarian_lifecycle.molt_trigger list
     all. *)
 val primary : t -> Librarian_lifecycle.molt_trigger option
 
+type 'lane plan =
+  | Hold of t
+  | Launch of 'lane * Librarian_lifecycle.molt_trigger
+
+(** Recheck the conditional growth reason. A structural reason never
+    lapses. Without a lane, keep the remaining work until a later event. *)
+val schedule : needed:(growth -> bool) -> 'lane option -> t -> 'lane plan
+
 (** The value with the growth request removed and the structural reasons
     kept. Used when a held growth request is no longer needed because Memory
     shrank below its threshold. *)

@@ -339,3 +339,47 @@ module Molt =
   let offer before incoming =
     ((join before incoming), (wake before incoming))
  end
+
+module Schedule =
+ struct
+  type reason =
+  | Epoch of int
+  | Growth_request of Molt.measurement
+
+  type 'lane plan =
+  | Hold of Molt.held
+  | Launch of 'lane * reason
+
+  (** val primary : Molt.held -> reason option **)
+
+  let primary h =
+    match h.Molt.compaction_epoch with
+    | Some n -> Some (Epoch n)
+    | None ->
+      (match h.Molt.growth with
+       | Some size -> Some (Growth_request size)
+       | None -> None)
+
+  (** val trim : (Molt.measurement -> bool) -> Molt.held -> Molt.held **)
+
+  let trim needed h =
+    match h.Molt.growth with
+    | Some size ->
+      if needed size
+      then h
+      else { Molt.compaction_epoch = h.Molt.compaction_epoch; Molt.growth =
+             None }
+    | None -> h
+
+  (** val schedule :
+      (Molt.measurement -> bool) -> 'a1 option -> Molt.held -> 'a1 plan **)
+
+  let schedule needed lane h =
+    let active = trim needed h in
+    (match lane with
+     | Some l ->
+       (match primary active with
+        | Some why -> Launch (l, why)
+        | None -> Hold active)
+     | None -> Hold active)
+ end

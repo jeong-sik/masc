@@ -494,13 +494,16 @@ type act_answer =
     - [Stopped]: [boot] once more, and {!booted} makes the value again from
       what it returns. The writer passes the boot it ran when it started,
       which takes its lock before it opens the store. [Done] says the boot
-      ran; the state says how it ended.
+      ran. The state says how it ended. The owner supplies [declared] to
+      refresh the lane after boot, including a failed boot. A declaration
+      event may itself have raised before its value was installed.
     - [Resting], [Refused_at_bottom]: the head item's size facts are emptied
       and the next ask follows, which calls every slot again.
     - [Idle], [Asking]: [Not_done Nothing_to_resume], and [boot] is not
       called. *)
 val resume
-  :  place
+  :  ?declared:(unit -> declared option)
+  -> place
   -> boot:(unit -> (Librarian_store.t, Librarian_store.stop) result)
   -> t
   -> at:float

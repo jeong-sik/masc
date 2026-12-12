@@ -841,3 +841,112 @@ Theorem failed_clock :
   wake bottom incoming = true /\ wake incoming old = false.
 Proof. repeat split; reflexivity. Qed.
 End Molt.
+
+(** After a worker settles, a held compaction cannot be lost just
+    because reading has reached a rest or a size stop. Growth alone
+    is conditional on the current store. *)
+Module Schedule.
+Import Molt.
+Inductive reason := Epoch (n : nat) | Growth_request (size : measurement).
+Inductive plan (Lane : Type) :=
+  | Hold (work : held)
+  | Launch (lane : Lane) (cause : reason).
+Arguments Hold {Lane} _.
+Arguments Launch {Lane} _ _.
+
+Definition primary h :=
+  match compaction_epoch h, growth h with
+  | Some n, _ => Some (Epoch n)
+  | None, Some size => Some (Growth_request size)
+  | None, None => None
+  end.
+
+Definition trim (needed : measurement -> bool) h :=
+  match growth h with
+  | Some size => if needed size then h else Held (compaction_epoch h) None
+  | None => h
+  end.
+
+Section Ready.
+Context {Lane : Type} (needed : measurement -> bool).
+Definition schedule (lane : option Lane) h :=
+  let active := trim needed h in
+  match lane, primary active with
+  | Some l, Some why => Launch l why
+  | _, _ => Hold active
+  end.
+
+Theorem no_lane h : schedule None h = Hold (trim needed h).
+Proof. reflexivity. Qed.
+
+Theorem epoch_survives h :
+  compaction_epoch (trim needed h) = compaction_epoch h.
+Proof. unfold trim. destruct (growth h) as [g|]; [destruct (needed g)|]; reflexivity. Qed.
+
+Theorem compaction_first h lane n :
+  schedule (Some lane) h = Launch lane (Epoch n) <-> compaction_epoch h = Some n.
+Proof.
+  unfold schedule, primary. rewrite epoch_survives.
+  destruct (compaction_epoch h), (growth (trim needed h)); intuition congruence.
+Qed.
+
+Theorem only_growth h lane g :
+  schedule (Some lane) h = Launch lane (Growth_request g) <->
+  compaction_epoch h = None /\ growth h = Some g /\ needed g = true.
+Proof.
+  destruct h as [[n|] [v|]]; unfold schedule, trim; cbn;
+    try destruct (needed v) eqn:E; cbn; intuition congruence.
+Qed.
+
+Theorem no_work lane h rest :
+  schedule (Some lane) h = Hold rest -> rest = bottom.
+Proof.
+  unfold schedule. destruct (trim needed h) as [[] []]; cbn; unfold bottom; congruence.
+Qed.
+
+Theorem one_launch lane :
+  schedule (Some lane) bottom = Hold bottom.
+Proof. reflexivity. Qed.
+
+Theorem epoch_after_exception old taken latest lane n :
+  compaction_epoch taken = Some n ->
+  exists k, n <= k /\ schedule (Some lane) (recover old taken latest) = Launch lane (Epoch k).
+Proof.
+  intro E. destruct (recovers_pending old taken latest) as [_ [I _]].
+  assert (C : includes taken (Held (Some n) None)).
+  { destruct taken as [[j|] [g|]]; cbn in E; try discriminate;
+      injection E as ->; unfold includes, join; cbn; now rewrite Nat.max_id. }
+  destruct (unspent_epoch (inherits I C)) as [k [A B]].
+  exists k. split; [exact B|now apply compaction_first].
+Qed.
+
+Theorem epoch_not_stranded before taken latest lane n :
+  compaction_epoch before = Some n ->
+  exists k, n <= k /\ schedule (Some lane) (recover before taken latest) = Launch lane (Epoch k).
+Proof.
+  intro E. unfold recover. rewrite (comm before taken).
+  now apply epoch_after_exception.
+Qed.
+
+Theorem never_dispatch_disabled h lane why :
+  schedule None h <> Launch lane why.
+Proof. discriminate. Qed.
+
+Theorem issued_on_current current h lane why :
+  schedule current h = Launch lane why -> current = Some lane.
+Proof.
+  unfold schedule. destruct current, (primary (trim needed h)); congruence.
+Qed.
+
+Theorem no_lapsed_growth lane g :
+  needed g = false -> schedule (Some lane) (Held None (Some g)) = Hold bottom.
+Proof. intros N. unfold schedule, trim. cbn. now rewrite N. Qed.
+End Ready.
+
+Theorem failed_hint_stale :
+  let pending := Held (Some 7) None in
+  let needed := fun _ : measurement => false in
+  schedule needed (Some true) pending = Launch true (Epoch 7) /\
+  schedule needed (@None bool) pending = Hold pending.
+Proof. split; reflexivity. Qed.
+End Schedule.

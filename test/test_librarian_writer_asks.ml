@@ -533,6 +533,77 @@ let test_real_empty_reads_across_changes () =
   check (list string) "the new turn was read once" [ "direct"; "read" ] (causes fixture)
 ;;
 
+let test_declaration_interrupted_before_publish () =
+  with_fixture ~reply:echo
+  @@ fun fixture ->
+  let lane = Atomic.make None and fail_once = Atomic.make false in
+  let now () =
+    if Atomic.exchange fail_once false then failwith "interrupted lane change";
+    Unix.gettimeofday ()
+  in
+  let rooms = Atomic.make 0 and reads = Atomic.make 0 in
+  let disable_at_boot = Atomic.make false in
+  let start_turn_log () =
+    if Atomic.exchange disable_at_boot false then Atomic.set lane None;
+    Ok ()
+  in
+  let owner =
+    Writer.create ~now ~registered:(fun () -> true)
+      ~declared:(fun () -> Atomic.get lane) ~stores:fixture.stores
+      ~ask:(fun _ -> Atomic.incr reads; Ask_failed Raised)
+      ~ask_room:(fun _ -> Atomic.incr rooms; Room_failed Raised)
+      ~start_turn_log fixture.place
+  in
+  Eio.Fiber.fork_daemon ~sw:fixture.sw (fun () -> Writer.run owner; `Stop_daemon);
+  let written text = Writer.write owner ~by:Keeper ~trace:session (remember text) in
+  let interrupt change =
+    Atomic.set lane change;
+    Atomic.set fail_once true;
+    Writer.declaration_changed owner;
+    (match written "barrier" with
+     | Answered (Unavailable (Store_stopped (Raised _))) -> ()
+     | _ -> fail "the declaration event must fail before the next request");
+    match Writer.resume owner with
+    | Answered Done -> ()
+    | _ -> fail "the stopped store must reopen"
+  in
+  (match written "seed" with
+   | Answered (Written _) -> ()
+   | _ -> fail "the owner did not boot");
+  Writer.compaction_epoch_advanced owner ~epoch_id:7;
+  (match Writer.resume owner with
+   | Answered (Not_done Nothing_to_resume) -> ()
+   | _ -> fail "the epoch must latch in the absence of a lane");
+  interrupt (Some (declared ()));
+  (match Writer.held owner with
+   | Held { lane = Some _; pending_molt; _ } ->
+     check bool "the new lane took the held compaction" true
+       (Pending_molt_lattice.is_bottom pending_molt)
+   | _ -> fail "resume lost the new declaration");
+  until fixture "the resumed owner settled the compaction" (fun () ->
+    match Writer.held owner with
+    | Held { state = Idle _; last_room = Some Not_judged; _ } -> Some ()
+    | _ -> None);
+  let (_ : int) = close_turn fixture 1 chat_text in
+  interrupt None;
+  (match Writer.held owner with
+   | Held { state = Idle _; lane = None; _ } -> ()
+   | _ -> fail "resume resurrected the disabled lane");
+  Writer.compaction_epoch_advanced owner ~epoch_id:9;
+  (match Writer.resume owner with
+   | Answered (Not_done Nothing_to_resume) -> ()
+   | _ -> fail "the next epoch was not latched");
+  Atomic.set disable_at_boot true;
+  interrupt (Some (declared ()));
+  (match Writer.held owner with
+   | Held { state = Idle _; lane = None; pending_molt; _ } ->
+     check (option int) "disabling during the boot leaves work pending"
+       (Some 9) pending_molt.compaction_epoch
+   | _ -> fail "resumption sampled the declaration too early");
+  check int "only the active declaration compacted" 1 (Atomic.get rooms);
+  check int "no reads after disabling the lane" 0 (Atomic.get reads)
+;;
+
 let test_worker_interrupt_propagates () =
   with_fixture ~reply:echo
   @@ fun fixture ->
@@ -1024,6 +1095,7 @@ let () =
             test_three_closed_turns_are_one_question_and_one_commit
         ; test_case "worker exception ends only its ask" `Quick test_worker_exception_ends_only_its_ask
         ; test_case "worker interruption propagates" `Quick test_worker_interrupt_propagates
+        ; test_case "resume samples a lost declaration" `Quick test_declaration_interrupted_before_publish
         ; test_case "real empty reads across changes" `Quick test_real_empty_reads_across_changes
         ; test_case "one unknown name leaves one op out" `Quick test_one_unknown_name_leaves_one_op_out
         ; test_case "a write does not wait for a ten-minute call" `Quick

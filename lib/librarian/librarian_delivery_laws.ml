@@ -282,3 +282,29 @@ let resolve slot last_at rows_end same_candidate same_old =
   if (&&) ((&&) ((=) slot last_at) ((<) slot rows_end)) same_candidate
   then Recorded
   else if (&&) ((=) slot rows_end) same_old then Did_not_land else Diverged
+
+type 'row observation =
+| Unconfirmed
+| Unreadable
+| Empty
+| Synced_row of int * int * 'row
+
+type 'row acknowledgement =
+| Committed of int
+| Need_boot
+| Broken
+| Conflict of 'row option
+
+(** val reconcile :
+    ('a1 -> 'a1 -> bool) -> int -> 'a1 -> 'a1 -> 'a1 observation -> 'a1
+    acknowledgement **)
+
+let reconcile same slot previous candidate = function
+| Unconfirmed -> Need_boot
+| Unreadable -> Broken
+| Empty -> Conflict None
+| Synced_row (at_line, past, row) ->
+  (match resolve slot at_line past (same row candidate) (same row previous) with
+   | Recorded -> Committed past
+   | Did_not_land -> Need_boot
+   | Diverged -> Conflict (Some row))

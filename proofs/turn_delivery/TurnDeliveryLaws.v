@@ -786,3 +786,58 @@ Definition publish {A} (before after : A) outcome :=
 Theorem interrupted {A} (before after : A) outcome :
   outcome <> Recorded -> publish before after outcome = before.
 Proof. destruct outcome; intuition. Qed.
+
+(** Seeing bytes when the write reported an error is not a receipt.
+    Synced_row witnesses both fsyncs and the checked path binding. *)
+Section Durability.
+Context {Row : Type}.
+Variable same : Row -> Row -> bool.
+
+Inductive observation :=
+| Unconfirmed
+| Unreadable
+| Empty
+| Synced_row (at_line past : nat) (row : Row).
+
+Inductive acknowledgement :=
+| Committed (past : nat)
+| Need_boot
+| Broken
+| Conflict (observed : option Row).
+
+Definition reconcile slot previous candidate evidence :=
+  match evidence with
+  | Unconfirmed => Need_boot
+  | Unreadable => Broken
+  | Empty => Conflict None
+  | Synced_row at_line past row =>
+    match resolve slot at_line past (same row candidate) (same row previous) with
+    | Recorded => Committed past
+    | Did_not_land => Need_boot
+    | Diverged => Conflict (Some row)
+    end
+  end.
+
+Theorem requires_sync slot previous candidate evidence past :
+  reconcile slot previous candidate evidence = Committed past <->
+  exists row, evidence = Synced_row slot past row /\ slot < past /\ same row candidate = true.
+Proof.
+  split.
+  - destruct evidence as [| | |i j r]; cbn; try discriminate.
+    destruct (resolve slot i j (same r candidate) (same r previous)) eqn:E; try discriminate.
+    apply recorded_at_slot in E. intro H. inversion H. destruct E as [A [B C]]. exists r.
+    intuition congruence.
+  - intros [row [-> [L C]]]. cbn.
+    rewrite (proj2 (recorded_at_slot slot slot past (same row candidate) (same row previous)))
+      by auto. reflexivity.
+Qed.
+
+Theorem no_unsynced_approval slot previous candidate :
+  reconcile slot previous candidate Unconfirmed = Need_boot.
+Proof. reflexivity. Qed.
+
+Theorem resync_replays_once slot old line next :
+  slot < next -> same line line = true ->
+  reconcile slot old line (Synced_row slot next line) = Committed next.
+Proof. intros H E. apply requires_sync. exists line. auto. Qed.
+End Durability.

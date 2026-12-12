@@ -56,6 +56,11 @@ type read_error =
 (** Reads the tail line and no line before it. *)
 val read_tail : string -> (tail, read_error) result
 
+(** Recover a journal for use by a writer or collector. A returned
+    complete row was synced with its parent under the data lock.
+    A failed sync must not release roots or authorize replay. *)
+val confirmed_tail : string -> (tail, read_error) result
+
 type scanned =
   { at : int (** Byte offset of the line. *)
   ; line : (Librarian_log.line, undecodable) result

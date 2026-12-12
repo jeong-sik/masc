@@ -209,7 +209,7 @@ let boot ~memory_dir ~turns_dir ~keeper_id ~at =
   let snapshot_path =
     Keeper_memory_os_current_layout.path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id
   in
-  match Log_store.read_tail log_path with
+  match Log_store.confirmed_tail log_path with
   | Error (Log_store.Tail_undecodable _) -> Error Log_unreadable
   | Error (Read_failed _ | Moved_while_reading) -> Error Store_unwritable
   | Ok Nothing_written ->
@@ -313,24 +313,31 @@ let prepare (tail : Log.line) reading =
     Ok make
 ;;
 
-(* The error of an append does not say whether the line is on disk: a write
-   whose undo failed can leave it there. The tail does. *)
+(* Rollback can fail after a complete but unsynced row was written.
+   Only a confirmed tail can acknowledge this position. *)
+let reconcile t line =
+  let evidence : Log.line Journal.observation =
+    match Log_store.confirmed_tail t.log_path with
+    | Error (Log_store.Tail_undecodable _) -> Unreadable
+    | Error (Read_failed _ | Moved_while_reading) -> Unconfirmed
+    | Ok Nothing_written -> Empty
+    | Ok (Written { rows_end; last; last_at }) -> Synced_row (last_at, rows_end, last)
+  in
+  let equal left right = String.equal (encoded left) (encoded right) in
+  match Journal.reconcile equal t.log_end t.tail (Log.Committed line) evidence with
+  | Committed past -> Ok past
+  | Need_boot -> Error Store_unwritable
+  | Broken -> Error Log_unreadable
+  | Conflict last ->
+    let expected = Option.fold ~none:t.digest ~some:named last in
+    Error (Log_diverged { expected; observed = t.digest })
+;;
+
 let append t (line : Log.commit) =
   match Log_store.append ~path:t.log_path ~at_end:t.log_end (Committed line) with
   | Ok { new_end; at = (_ : int) } -> Ok new_end
   | Error (Log_store.End_moved _ | Directory_unavailable _ | Write_failed _) ->
-    (match Log_store.read_tail t.log_path with
-     | Error (Log_store.Tail_undecodable _) -> Error Log_unreadable
-     | Error (Read_failed _ | Moved_while_reading) -> Error Store_unwritable
-     | Ok Nothing_written -> Error (Log_diverged { expected = t.digest; observed = t.digest })
-     | Ok (Written { rows_end; last; last_at }) ->
-       let encoded_last = encoded last in
-       let candidate = String.equal encoded_last (encoded (Committed line)) in
-       let previous = Int.equal rows_end t.log_end && String.equal encoded_last (encoded t.tail) in
-       (match Journal.resolve t.log_end last_at rows_end candidate previous with
-        | Recorded -> Ok rows_end
-        | Did_not_land -> Error Store_unwritable
-        | Diverged -> Error (Log_diverged { expected = named last; observed = t.digest })))
+    reconcile t line
 ;;
 
 (* Step 2 of §8.2: the file holds the snapshot the last line names. *)

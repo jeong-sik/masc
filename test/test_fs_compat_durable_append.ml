@@ -2223,6 +2223,45 @@ let test_private_jsonl_rewrite_prep_and_locked_stage_survive_orphan_sweep () =
   check bool "no prep or stage leftovers after commit" false (has_stage_or_prep_entries dir)
 ;;
 
+let test_confirm_last_complete_row () =
+  let path = Filename.temp_file "masc_tail_confirmation" ".jsonl" in
+  Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
+    let original = String.make 70003 'a' ^ "\n" in
+    let final = String.make 65537 'x' in
+    let bytes = original ^ final ^ "\n" ^ String.make 65538 'z' in
+    let replace row = Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc row) in
+    let confirmed expected =
+      match Fs_compat.confirm_private_jsonl_tail_locked_result path with
+      | Private_file_succeeded actual -> check (option (pair int string)) "tail" expected actual
+      | _ -> fail "tail confirmation failed"
+    in
+    let refuse before_sync_file before_sync_parent =
+      match Fs_compat.confirm_private_jsonl_tail_locked_for_testing path
+              ~before_sync_file ~before_sync_parent with
+      | Private_file_failed (Io_failed _) -> ()
+      | _ -> fail "an unconfirmed row was released"
+    in
+    let fail_sync () = raise (Unix.Unix_error (Unix.EIO, "fsync", "confirmation")) in
+    confirmed None;
+    replace "fragment";
+    confirmed None;
+    replace "\n";
+    confirmed (Some (0, ""));
+    replace bytes;
+    confirmed (Some (String.length original, final));
+    let unexpected () = fail "parent synced after data failure" in
+    refuse fail_sync unexpected;
+    refuse ignore fail_sync;
+    check string "no torn suffix repair" bytes (Fs_compat.load_file path);
+    let change () = Sys.remove path; replace bytes in
+    refuse ignore change;
+    confirmed (Some (String.length original, final));
+    Sys.remove path;
+    confirmed None;
+    check bool "absence stays absent" false (Sys.file_exists path);
+    replace "")
+;;
+
 let () =
   match Array.to_list Sys.argv with
   | [ _; "--fifo-probe"; operation; path ] ->
@@ -2237,6 +2276,8 @@ let () =
     [ ( "durable_append"
       , [ test_case "observed append preserves exact locked before/after identity" `Quick
             test_private_jsonl_observed_append_matches_locked_bytes;
+          test_case "confirmed tail holds the file through both syncs" `Quick
+            test_confirm_last_complete_row;
           test_case "success fsyncs" `Quick test_success_fsyncs
         ; test_case
             "partial ENOSPC rolls back and fsyncs"

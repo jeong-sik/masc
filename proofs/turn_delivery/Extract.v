@@ -25,4 +25,5 @@ Extraction "librarian_delivery_laws.ml"
   seal_position
   number_after move allows_pass allows_restart
   item_advanced
-  resolve.
+  resolve
+  reconcile.

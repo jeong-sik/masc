@@ -1221,7 +1221,7 @@ let restart_reading place t ~at ~observed =
               ~at store
           , Done )
         | Error stop ->
-          (* §9.2: the line is not on disk, so the act is refused as the
+          (* §9.2: the line is unconfirmed, so the act is refused as the
              store stops. *)
           stop_machine t stop, Not_done (Act_unavailable (Store_stopped stop))))
 ;;
@@ -1296,7 +1296,7 @@ let skip_item place ~stores t ~at ~by ~target =
           let narrowing = Librarian_width.committed t.narrowing passed in
           next_ask place { (moved t ~narrowing) with last_read = None } ~at store, Done
         | Error stop ->
-          (* §9.2: the line is not on disk, so the act is refused as the
+          (* §9.2: the line is unconfirmed, so the act is refused as the
              store stops. *)
           stop_machine t stop, Not_done (Act_unavailable (Store_stopped stop))))
 ;;
@@ -1330,7 +1330,7 @@ let skip_line place t ~at ~offset =
           ( next_ask place { (moved t ~narrowing:t.narrowing) with last_read = None } ~at store
           , Done )
         | Error stop ->
-          (* §9.2: the line is not on disk, so the act is refused as the
+          (* §9.2: the line is unconfirmed, so the act is refused as the
              store stops. *)
           stop_machine t stop, Not_done (Act_unavailable (Store_stopped stop))))
 ;;

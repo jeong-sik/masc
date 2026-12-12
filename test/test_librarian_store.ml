@@ -931,6 +931,43 @@ let test_adopt_after_an_unreadable_tail () =
   check string "and nothing is appended" log (file_bytes (log_path no_turn_log))
 ;;
 
+let test_visible_commit_requires_confirmation () =
+  let place = started_place () in
+  let initial = booted place in
+  let path = log_path place in
+  let old = file_bytes path in
+  let before = file_bytes (snapshot_path place) in
+  let write = remember port in
+  let retry () = commit initial ~at:201.0 write (plan initial ~at:201.0 write) in
+  (match retry () with Committed _ -> () | _ -> fail "no reference row");
+  let written = file_bytes path in
+  let expected = file_bytes (snapshot_path place) in
+  let suffix = String.sub written (String.length old) (String.length written - String.length old) in
+  write_file path old;
+  write_file (snapshot_path place) before;
+  let fail_io op = raise (Unix.Unix_error (Unix.EIO, op, "uncertain commit")) in
+  let append_io : Fs_compat.durable_append_io_for_testing =
+    { write = Unix.write; fsync = (fun _ -> fail_io "fsync")
+    ; ftruncate = (fun _ _ -> fail_io "ftruncate") }
+  in
+  (match Fs_compat.reconcile_private_file_durable_locked_with_append_io_for_testing
+           ~append_io path (fun _ -> Fs_compat.Append_confirmed (suffix, ())) with
+   | Private_file_failed { rollback_failures = [ _; _ ]; _ } -> ()
+   | _ -> fail "expected append fsync and both rollback operations to fail");
+  check string "visible without a successful fsync" written (file_bytes path);
+  let alias = path ^ ".other" in
+  Unix.link path alias;
+  Fun.protect ~finally:(fun () -> Sys.remove alias) (fun () ->
+    (match retry () with
+     | Stopped Store_unwritable -> ()
+     | _ -> fail "a readable but unconfirmed line was acknowledged");
+    check string "boot cannot replay from an unconfirmed journal" "store unwritable" (boot_text place);
+    check string "snapshot is untouched" before (file_bytes (snapshot_path place)));
+  check string "confirmation now succeeds" "booted" (boot_text place);
+  check string "replay writes the right snapshot" expected (file_bytes (snapshot_path place));
+  check string "no duplicate" written (file_bytes path)
+;;
+
 let test_uncertain_append_belongs_to_one_slot () =
   let place = started_place () in
   let initial = booted place in
@@ -1050,6 +1087,7 @@ let () =
         ] )
     ; ( "commit"
       , [ test_case "commits chain" `Quick test_commits_chain
+        ; test_case "a visible commit needs sync" `Quick test_visible_commit_requires_confirmation
         ; test_case "an ambiguous append" `Quick test_uncertain_append_belongs_to_one_slot
         ; test_case "no revision wrap" `Quick test_no_revision_wrap
         ; test_case "no sequence wrap" `Quick test_no_sequence_wrap

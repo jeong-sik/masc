@@ -1,11 +1,11 @@
 (** One Keeper's Memory on disk: the snapshot and the commit log that names
     it (RFC librarian-call-only-proposes §8.2 steps 2 to 5, §8.6).
 
-    A commit is on disk when its line is. The snapshot is written after the
-    line and from it, so it is at most one line behind, and {!boot} writes it
-    again from that line. If a normal commit or skip reports an append error, its recovery
-    read must find the candidate line at the previous end of the journal.
-    An equal line at a different byte cannot acknowledge the write.
+    A synced commit line authorizes writing its snapshot. If the snapshot
+    is one line behind, {!boot} writes it again from the confirmed tail.
+    An append error requires a matching line at the previous end, synced
+    together with the parent directory. An unconfirmed write may still
+    be visible. Stop and recover before deciding whether to retry.
 
     Nothing here waits, takes the writer's lock or uses Eio. The writer holds
     [<keeper>.memory.lock] for as long as it lives and calls the commits
@@ -100,7 +100,7 @@ type committed =
   (** The line is on disk and the snapshot was not written. The write is
       answered as usual, the store is [Store_unwritable], and {!boot} writes
       the snapshot from the line. *)
-  | Stopped of stop (** No line was appended. *)
+  | Stopped of stop (** No acknowledgement. A failed sync may leave a line. *)
   | Not_a_snapshot of Librarian_envelope.refusal
   (** The effects do not make a snapshot from Memory. No line was appended
       and the store is as it was. *)
@@ -118,10 +118,10 @@ type committed =
     + The line is appended at the end that was read and synced.
     + The snapshot is written.
 
-    When the append fails, the tail is read again. This line there: it was
-    appended. The line it was appended after, at the same end:
-    [Stopped Store_unwritable]. Another line, or no file:
-    [Stopped (Log_diverged _)]. *)
+    On append failure a confirmed row at the expected offset with the
+    same decoded contents completes the commit. A failed confirmation
+    or the unchanged previous line gives [Stopped Store_unwritable].
+    Another line or no file gives [Stopped (Log_diverged _)]. *)
 val commit_direct
   :  t
   -> at:float
@@ -212,7 +212,7 @@ type skipped =
     working state, and leaves the snapshot: [after] is [basis]. A file
     loss belongs to {!commit_restart}. A gap must name [reach.covered]
     and a rejected row its exact line. Both pass a whole row. An [Error]
-    appended no line. *)
+    gives no acknowledgement. Recover before retrying. *)
 val commit_skip
   :  t
   -> at:float
@@ -225,7 +225,7 @@ val commit_skip
     boot does. Like {!commit_skip}, it keeps the working state and leaves
     the snapshot. Only a replacement from the previous file to [start],
     or the loss of the current offset in that file, can restart it.
-    An [Error] appended no line. *)
+    An [Error] gives no acknowledgement. Recover before retrying. *)
 val commit_restart
   :  t
   -> at:float

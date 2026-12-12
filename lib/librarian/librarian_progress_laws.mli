@@ -157,3 +157,17 @@ module Schedule :
   val schedule :
     (Molt.measurement -> bool) -> 'a1 option -> Molt.held -> 'a1 plan
  end
+
+module LaneChange :
+ sig
+  type action =
+  | Retry
+  | Narrow
+  | Pause
+
+  val wide : bool -> bool -> action
+
+  val moved : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool
+
+  val replaced : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool -> bool
+ end

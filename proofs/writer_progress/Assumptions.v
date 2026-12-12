@@ -81,3 +81,8 @@ Print Assumptions Schedule.never_dispatch_disabled.
 Print Assumptions Schedule.issued_on_current.
 Print Assumptions Schedule.no_lapsed_growth.
 Print Assumptions Schedule.failed_hint_stale.
+Print Assumptions LaneChange.no_rest_on_foreign.
+Print Assumptions LaneChange.overlapping.
+Print Assumptions LaneChange.same_walk.
+Print Assumptions LaneChange.preserved.
+Print Assumptions LaneChange.foreign_lane_once_per_change.

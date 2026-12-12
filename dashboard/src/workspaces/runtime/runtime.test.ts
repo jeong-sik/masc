@@ -2817,6 +2817,7 @@ describe('workspaces/runtime', () => {
       editRefusal: null as { readonly status: number; readonly body: Record<string, unknown> } | null,
       /** The run the loader reads from the file. */
       runId: 'world',
+      readHold: null as Promise<void> | null,
       /** Runs once the edit route has its answer: another writer between the edit and the save. */
       afterEdit: null as (() => void) | null,
       /** The edit route waits for this before it answers. */
@@ -2866,6 +2867,7 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/lane-addons/declaration')) {
         if (init?.method !== 'POST') {
           reads.push(url)
+          if (server.readHold) await server.readHold
           return jsonResponse(documentOf(server.text))
         }
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
@@ -3113,6 +3115,49 @@ describe('workspaces/runtime', () => {
     expect(saves).toEqual([])
     expect(idField().value).toBe('scores')
     expect(joinButton().textContent?.trim()).toBe('선 옮기기')
+  })
+
+  it('brings the declaration into view once on open and keeps the editing position during input', async () => {
+    const { card, saves } = await mountInputs([])
+    const toggle = Array.from(card().querySelectorAll('button')).find(button => button.textContent?.trim() === '열기')!
+    const reveal = vi.fn()
+    card().scrollIntoView = reveal
+    await act(() => { toggle.focus(); toggle.click() })
+    await vi.waitFor(() => expect(card().querySelector('textarea')).not.toBeNull())
+    const editor = card().querySelector<HTMLTextAreaElement>('textarea[aria-label="선언 TOML"]')!
+    expect(reveal).toHaveBeenCalledTimes(1)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.getAttribute('aria-controls')).toBe(editor.id)
+    await act(() => {
+      editor.focus()
+      editor.value += '# draft\n'
+      editor.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(document.activeElement).toBe(editor)
+    expect(reveal).toHaveBeenCalledTimes(1)
+    await act(() => toggle.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(card().querySelector('textarea')).toBeNull()
+    expect(saves).toEqual([])
+  })
+
+  it('does not pull a reader back after focusing the inputs while a declaration opens', async () => {
+    const { server, card, reads } = await mountInputs([])
+    let release = () => {}
+    server.readHold = new Promise<void>(resolve => { release = resolve })
+    const reveal = vi.fn()
+    card().scrollIntoView = reveal
+    const toggle = Array.from(card().querySelectorAll('button')).find(button => button.textContent?.trim() === '열기')!
+    const count = reads.length
+    await act(() => { toggle.focus(); toggle.click() })
+    await vi.waitFor(() => expect(reads.length).toBeGreaterThan(count))
+    const summary = card().querySelector<HTMLElement>('summary')!
+    await act(() => { summary.focus(); summary.click() })
+    expect(document.activeElement).toBe(summary)
+    await act(async () => { release() })
+    await vi.waitFor(() => expect(card().querySelector('textarea')).not.toBeNull())
+    expect(document.activeElement).toBe(summary)
+    expect(reveal).not.toHaveBeenCalled()
   })
 
   it('locks the inputs and the text while a change is out, and the inputs while the text holds an edit', async () => {

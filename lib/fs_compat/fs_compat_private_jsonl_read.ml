@@ -494,8 +494,9 @@ let read_private_jsonl_window_locked_result path ~from ~max_rows ~previous_row_w
     (window_reader ~from ~max_rows ~previous_row_wanted)
 ;;
 
-let read_private_jsonl_window_if_prefix_locked_result path ~prefix ~from ~max_rows =
-  let read = window_reader ~from ~max_rows ~previous_row_wanted:No_previous_row in
+let read_private_jsonl_window_if_prefix_locked_result
+    ?(previous_row_wanted = Private_jsonl_window.No_previous_row) path ~prefix ~from ~max_rows =
+  let read = window_reader ~from ~max_rows ~previous_row_wanted in
   read_private_jsonl_locked_with_io
     ~io:private_jsonl_transaction_unix_io
     ~missing:(Some Private_jsonl_window.Window_missing)

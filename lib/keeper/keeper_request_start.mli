@@ -16,7 +16,8 @@
 
 (** Where the Keeper's turn log ended when the request went out. *)
 type log_end =
-  | Ended_at of int
+  | Before_start (** No log identity was available yet. *)
+  | Ended_at of { turn_log : Keeper_turn_log.Log_id.t; offset : int }
   (** Lines that start at this offset or later were written after the
       request. *)
   | Unread (** The tail of the turn log could not be read. *)
@@ -31,7 +32,7 @@ type t =
   ; log_end : log_end
   }
 
-(** The start of a request composed now. Reads the tail of [keeper_name]'s
+(** The start of a request composed now. Reads the start and committed end of [keeper_name]'s
     turn log for {!log_end}, and logs why when that read fails. *)
 val of_request
   :  config:Workspace.config
@@ -57,7 +58,7 @@ type unresolved =
   | Log_end_unread (** The start's {!log_end} is {!Unread}. *)
   | Lines_unread
   (** The turn log lines between the two could not be read, or one of them
-      does not decode. *)
+      does not decode, or the file was replaced or has not started. *)
 
 type standing =
   | Unknown_until_next_request
@@ -82,15 +83,11 @@ type standing =
 (** Which turn log lines decide whether a start and a read end count the same
     messages. *)
 type lines =
-  | From_read_unit of
-      { line : int
-      ; within : Librarian_log.within
-      }
-  (** The writer's read unit was written before the request: from that unit
-      to the end, as {!Keeper_covered_point.read_unread_lines} reads them. *)
-  | From_request of { log_end : int }
-  (** The writer read lines written after the request: every line from
-      [log_end] to the end. *)
+  { turn_log : Keeper_turn_log.Log_id.t
+  ; line : int
+  ; within : Librarian_log.within
+  ; log_end : int
+  }
 
 (** The comparison, with the lines read through [lines_since]. A [Reset]
     after the newer of the two does not change either count, and it still
@@ -100,9 +97,6 @@ val of_view
   -> t
   -> Librarian_writer.view
   -> standing
-
-(** [Reset_at] for the first [Reset] line that starts at [from] or later. *)
-val resets_from : turns_path:string -> from:int -> Keeper_covered_point.unread_lines
 
 (** [keeper_name]'s latest start against [view], the view of its writer the
     caller holds: [None] when the writer is booting, stopped, retired or not

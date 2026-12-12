@@ -233,12 +233,12 @@ let admission a read_ok = function
 
 let rec covers number prev last = function
 | [] -> (=) prev last
-| row :: more ->
+| row0 :: more ->
   ((fun z s n -> if n = 0 then z () else s (n - 1))
      (fun _ -> false)
      (fun p ->
-     if (=) prev p then covers number (number row) last more else false)
-     (number row))
+     if (=) prev p then covers number (number row0) last more else false)
+     (number row0))
 
 (** val exact_tail :
     ('a1 -> 'a1 -> bool) -> int -> 'a1 -> (int * 'a1) option -> bool **)
@@ -308,3 +308,94 @@ let witnessed restarted count backwards =
 let covered_after through = function
 | Some first -> Stdlib.Int.max through first
 | None -> through
+
+module Front =
+ struct
+  type row =
+  | Closes
+  | Resets
+  | Opens
+  | Broken
+
+  type inspection =
+  | Pass
+  | Reset
+  | Reject
+
+  (** val start : int -> int option -> int **)
+
+  let start unit_at = function
+  | Some r -> Stdlib.Int.min unit_at r
+  | None -> unit_at
+
+  (** val reached : int -> int option -> int -> bool **)
+
+  let reached unit_at request past =
+    (&&) ((<) unit_at past)
+      (match request with
+       | Some r -> (<=) r past
+       | None -> true)
+
+  (** val spans : int -> int -> int -> bool **)
+
+  let spans pos begin_ past =
+    (&&) ((<) begin_ pos) ((<) pos past)
+
+  (** val inspect :
+      int -> bool -> int option -> int -> int -> row -> inspection **)
+
+  let inspect unit_at partial request begin_ past event =
+    if (||) ((||) (negb ((<) begin_ past)) (spans unit_at begin_ past))
+         (match request with
+          | Some r -> spans r begin_ past
+          | None -> false)
+    then Reject
+    else (match event with
+          | Closes -> Pass
+          | Resets ->
+            if (&&) ((&&) ((=) unit_at begin_) (negb partial))
+                 (match request with
+                  | Some r -> (<) begin_ r
+                  | None -> true)
+            then Pass
+            else Reset
+          | Opens -> if (=) unit_at begin_ then Reject else Pass
+          | Broken -> Reject)
+
+  (** val anchor : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool **)
+
+  let anchor same expected = function
+  | Some found -> same expected found
+  | None -> false
+
+  (** val behind : int -> int -> bool **)
+
+  let behind sends_from read_end =
+    (<) read_end sends_from
+
+  type 'id view =
+  | Unavailable
+  | At of 'id * int * bool
+
+  type reply =
+  | Continue
+  | Carry
+
+  (** val resolve :
+      ('a1 -> 'a1 -> bool) -> 'a1 view -> 'a1 option -> bool -> reply **)
+
+  let resolve same seen current clean =
+    match seen with
+    | Unavailable -> Continue
+    | At (id, _, _) ->
+      if (&&) (anchor same id current) clean then Carry else Continue
+
+  (** val joins :
+      ('a1 -> 'a1 -> bool) -> int -> int -> int -> 'a1 -> 'a1 -> bool -> bool
+      -> bool **)
+
+  let joins same line past expected covered after partial partition_ok =
+    if partial
+    then (&&) ((=) expected line) partition_ok
+    else (&&) ((=) expected past) (same covered after)
+ end

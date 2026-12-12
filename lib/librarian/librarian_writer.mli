@@ -38,7 +38,9 @@ val lock_path_for_keepers_dir : keepers_dir:string -> keeper_id:string -> string
 (** What a Keeper's request reads: how far the turn log is read, and what the
     Keeper was doing (§11.1). *)
 type view =
-  { covers_through : Librarian_log.position
+  { turn_log : Keeper_turn_log.Log_id.t
+  ; turn_log_offset : int
+  ; covers_through : Librarian_log.position
   ; covered : Keeper_turn_log.mark
   ; working_state : string option
   }

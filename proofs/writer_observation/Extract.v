@@ -24,4 +24,6 @@ Extraction "librarian_observation_laws.ml"
   may_fold
   inventory_read
   inherit_origin may_vanish
-  witnessed covered_after.
+  witnessed covered_after
+  Front.start Front.reached Front.inspect Front.anchor Front.behind Front.resolve
+  Front.joins.

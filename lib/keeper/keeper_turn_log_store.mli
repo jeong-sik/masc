@@ -65,6 +65,10 @@ val read_error_to_string : read_error -> string
     rules produced that is a few lines. *)
 val read_tail : string -> (tail, read_error) result
 
+(** The identity and end of a nonempty turn log with a readable
+    tail. Trailing fragments are outside the request boundary. *)
+val read_for_request : string -> ((Keeper_turn_log.Log_id.t * int) option, read_error) result
+
 (** Samples the log id from the same first window as the end offset.
     A nonempty log must have a readable [Log_started]. A new file uses
     [new_log_id]. An offset from another log never identifies a turn. *)

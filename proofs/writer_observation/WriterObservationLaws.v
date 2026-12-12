@@ -597,3 +597,224 @@ Proof.
   unfold covered_after. rewrite whole_suffix. intros [M H].
   split; [lia|]. split; [lia|]. rewrite M. f_equal; lia.
 Qed.
+
+(** The writer's read end and the Keeper's next request have to
+    describe the same file and message numbering. A byte offset
+    alone survives a replacement by an unrelated turn log. *)
+Module Front.
+Inductive row := Closes | Resets | Opens | Broken.
+Inductive inspection := Pass | Reset | Reject.
+
+Definition start (unit_at : nat) (request : option nat) :=
+  match request with None => unit_at | Some r => Nat.min unit_at r end.
+
+Definition reached (unit_at : nat) (request : option nat) (past : nat) :=
+  Nat.ltb unit_at past &&
+  match request with None => true | Some r => Nat.leb r past end.
+
+Definition spans (pos begin_ past : nat) := Nat.ltb begin_ pos && Nat.ltb pos past.
+
+Definition inspect (unit_at : nat) (partial : bool) (request : option nat)
+    (begin_ past : nat) (event : row) : inspection :=
+  if negb (Nat.ltb begin_ past) || spans unit_at begin_ past ||
+     match request with None => false | Some r => spans r begin_ past end
+  then Reject
+  else
+    match event with
+    | Broken => Reject
+    | Opens => if Nat.eqb unit_at begin_ then Reject else Pass
+    | Closes => Pass
+    | Resets =>
+      if Nat.eqb unit_at begin_ && negb partial &&
+         match request with None => true | Some r => Nat.ltb begin_ r end
+      then Pass else Reset
+    end.
+
+Definition anchor {Id} (same : Id -> Id -> bool) (expected : Id) (file : option Id) :=
+  match file with None => false | Some found => same expected found end.
+
+Theorem anchored {Id} (same : Id -> Id -> bool)
+    (spec : forall a b, same a b = true <-> a = b) expected file :
+  anchor same expected file = true <-> file = Some expected.
+Proof.
+  destruct file; cbn; [rewrite spec|]; intuition congruence.
+Qed.
+
+Theorem passed_row unit_at partial request a b kind :
+  inspect unit_at partial request a b kind = Pass ->
+  a < b /\ ~ (a < unit_at < b) /\
+  (forall r, request = Some r -> ~ (a < r < b)) /\
+  kind <> Broken /\ (kind = Opens -> a <> unit_at) /\
+  (kind = Resets -> a = unit_at /\ partial = false /\
+      forall r, request = Some r -> unit_at < r).
+Proof.
+  unfold inspect.
+  destruct (_ || _) eqn:F; [discriminate|].
+  apply orb_false_iff in F as [F R]. apply orb_false_iff in F as [L U].
+  apply negb_false_iff, Nat.ltb_lt in L.
+  assert (out : forall pos, spans pos a b = false -> ~ (a < pos < b)).
+  { intros x E [A B]. unfold spans in E. apply Nat.ltb_lt in A, B.
+    now rewrite A,B in E. }
+  split; [exact L|]. split; [now apply out|]. split.
+  - intros r E. subst request. now apply out.
+  - destruct kind; try discriminate; try (intuition discriminate).
+    + destruct (_ && _) eqn:E; try discriminate.
+      apply andb_true_iff in E as [E P]. apply andb_true_iff in E as [E K].
+      apply Nat.eqb_eq in E. apply negb_true_iff in K. subst.
+      split; [discriminate|]. split; [discriminate|].
+      intros _. split; [auto|]. split; [auto|]. intros r D. subst. now apply Nat.ltb_lt.
+    + destruct (Nat.eqb unit_at a) eqn:E; try discriminate.
+      apply Nat.eqb_neq in E. intuition congruence.
+Qed.
+
+(** The locked scanner delivers contiguous complete lines. This is
+    the trace whose rows were all passed, before returning No_reset. *)
+Inductive scan (line : nat) (partial : bool) (request : option nat)
+    : nat -> list (nat * row) -> nat -> Prop :=
+| Done offset : scan line partial request offset [] offset
+| More a b last kind rest :
+    inspect line partial request a b kind = Pass ->
+    scan line partial request b rest last ->
+    scan line partial request a ((a,kind) :: rest) last.
+
+Theorem no_intervening_reset u part req first rows last offset :
+  scan u part req first rows last ->
+  In (offset,Resets) rows ->
+  offset = u /\ part = false /\ (forall r, req = Some r -> u < r).
+Proof.
+  intro S. induction S as [|a b end_ event rest P _ IH]; cbn; [tauto|].
+  intros [E|I]; [|auto]. inversion E; subst.
+  apply passed_row in P. destruct P as (_&_&_&_&_&R). now apply R.
+Qed.
+
+Theorem unit_present u part req first rows last :
+  scan u part req first rows last -> first <= u -> u < last ->
+  In (u,Closes) rows \/ In (u,Resets) rows.
+Proof.
+  intro S. induction S as [|a b end_ event rest P _ IH]; intros A B; [lia|].
+  destruct (Nat.eq_dec a u) as [E|E].
+  - subst. apply passed_row in P. destruct P as (_&_&_&K&O&_).
+    destruct event; cbn; intuition congruence.
+  - apply passed_row in P. destruct P as (_&U&_).
+    destruct (IH ltac:(lia) B); cbn; auto.
+Qed.
+
+Theorem complete_window u part req rows last :
+  scan u part req (start u req) rows last -> reached u req last = true ->
+  (In (u,Closes) rows \/ In (u,Resets) rows) /\
+  (forall pos, In (pos,Resets) rows -> pos = u /\ part = false /\
+     forall r, req = Some r -> u < r) /\
+  (forall r, req = Some r -> r <= last).
+Proof.
+  intros S E. unfold reached in E. apply andb_true_iff in E as [U L].
+  apply Nat.ltb_lt in U. split.
+  - eapply unit_present; [exact S| |exact U]. destruct req; cbn; lia.
+  - split; [intros p; now apply (no_intervening_reset p S)|].
+    intros r Eq. subst req. now apply Nat.leb_le.
+Qed.
+
+Theorem crossed_reset_never_covered u part r rows last pos :
+  r <= pos ->
+  scan u part (Some r) (start u (Some r)) rows last ->
+  ~ In (pos,Resets) rows.
+Proof.
+  intros B S I. destruct (no_intervening_reset pos S I) as [E [_ F]].
+  specialize (F r eq_refl). lia.
+Qed.
+
+Theorem past_eof_and_partial_reset :
+  reached 20 None 20 = false /\
+  reached 10 (Some 30) 29 = false /\
+  inspect 10 true None 10 20 Resets = Reset /\
+  inspect 10 false (Some 10) 10 20 Resets = Reset /\
+  inspect 10 false (Some 20) 10 20 Resets = Pass /\
+  inspect 10 false (Some 11) 10 20 Closes = Reject /\
+  inspect 10 false (Some 5) 5 20 Closes = Reject /\
+  inspect 10 false None 10 20 Opens = Reject.
+Proof. repeat split. Qed.
+
+Definition behind (sends_from read_end : nat) := Nat.ltb read_end sends_from.
+
+Theorem message_gap sends read_end :
+  behind sends read_end = true <->
+  exists index, read_end <= index /\ index < sends.
+Proof. unfold behind. rewrite Nat.ltb_lt. split; [intro; exists read_end|intros [i B]]; lia. Qed.
+
+(** A missing writer, boot, stop or retirement never needs a future
+    publish to choose the fallback. A present read end authorizes a
+    summary only after the local scan returned cleanly. *)
+Inductive view (Id : Type) :=
+| Unavailable
+| At (file : Id) (line : nat) (partial : bool).
+Arguments Unavailable {Id}.
+Arguments At {Id} _ _ _.
+
+Inductive reply := Continue | Carry.
+
+Definition resolve {Id} (same : Id -> Id -> bool) (seen : view Id)
+    (current : option Id) (clean : bool) :=
+  match seen with
+  | Unavailable => Continue
+  | At id _ _ => if anchor same id current && clean then Carry else Continue
+  end.
+
+Inductive turn {Id} (same : Id -> Id -> bool) (current : option Id)
+    : view Id -> bool -> reply -> Prop :=
+| WithoutView clean : turn same current Unavailable clean Continue
+| Replaced id pos part clean : anchor same id current = false ->
+    turn same current (At id pos part) clean Continue
+| FailedRead id pos part : turn same current (At id pos part) false Continue
+| ValidRead id pos part : anchor same id current = true ->
+    turn same current (At id pos part) true Carry.
+
+Theorem keeper_never_waits {Id} (same : Id -> Id -> bool) seen current clean :
+  turn same current seen clean (resolve same seen current clean).
+Proof.
+  destruct seen as [|id p k]; cbn; [constructor|].
+  destruct (anchor same id current) eqn:E.
+  - destruct clean; cbn; [apply ValidRead|apply FailedRead]; auto.
+  - now apply Replaced.
+Qed.
+
+Theorem carry_verified_unit {Id} (same : Id -> Id -> bool)
+    (spec : forall a b, same a b = true <-> a = b) id file line part rows last :
+  scan line part None (start line None) rows last ->
+  resolve same (At id line part) file (reached line None last) = Carry ->
+  file = Some id /\
+  (In (line,Closes) rows \/ In (line,Resets) rows) /\
+  (forall p, In (p,Resets) rows -> p = line /\ part = false).
+Proof.
+  intros S. unfold resolve. destruct (_ && _) eqn:E; [|discriminate].
+  apply andb_true_iff in E as [A R]. apply (anchored same spec) in A.
+  destruct (complete_window S R) as (I & K & _). intros _. split; [exact A|].
+  split; [exact I|]. intros p H. specialize (K p H). tauto.
+Qed.
+
+(** Whole units advance past the line to its next mark. Partial
+    units keep the prior mark and require the same partition. *)
+Definition joins {Mark} (same : Mark -> Mark -> bool)
+    (line past expected : nat) (covered after : Mark)
+    (partial partition_ok : bool) :=
+  if partial then Nat.eqb expected line && partition_ok
+  else Nat.eqb expected past && same covered after.
+
+Theorem whole_still_present {Mark} (same : Mark -> Mark -> bool)
+    (spec : forall a b, same a b = true <-> a = b) line past expected covered after k :
+  joins same line past expected covered after false k = true <->
+  expected = past /\ covered = after.
+Proof. unfold joins. now rewrite andb_true_iff, Nat.eqb_eq, spec. Qed.
+
+Theorem resume_same_partition {Mark} (same : Mark -> Mark -> bool)
+    line past expected covered after k :
+  joins same line past expected covered after true k = true <->
+  expected = line /\ k = true.
+Proof. unfold joins. now rewrite andb_true_iff, Nat.eqb_eq. Qed.
+
+Theorem unit_cut_at_same_start :
+  inspect 10 false None 10 40 Resets = Pass /\
+  joins Nat.eqb 10 40 30 8 0 false true = false /\
+  joins Nat.eqb 10 30 30 8 0 false true = false /\
+  joins Nat.eqb 10 40 40 0 0 false true = true.
+Proof. repeat split. Qed.
+
+End Front.

@@ -580,8 +580,7 @@ let checked_reader (cursor : Cursor.t) first =
   | Error Moved_while_reading -> read_failed Scan.Moved
 ;;
 
-let read_from first ~until (tail : Librarian_log.line) =
-  let cursor = Cursor.of_tail tail in
+let read_cursor first ~until (cursor : Cursor.t) =
   let start = cursor.offset in
   match checked_reader cursor first with
   | Error error -> Error error
@@ -627,6 +626,14 @@ let read_from first ~until (tail : Librarian_log.line) =
                             | Unread _ as error))) -> Error error
      | Error (Not_a_row_start { from; length }) -> Error (Fault (Position_lost { offset = from; length }))
      | Error (Scan_failed error) -> read_failed error)
+;;
+
+let read_from first ~until tail = read_cursor first ~until (Cursor.of_tail tail)
+
+let can_resume reader cursor =
+  match read_cursor (Ok (Some reader)) ~until:(First_with_items 1) cursor with
+  | Ok { spans = { resume = Some _; _ } :: _; _ } -> true
+  | Ok _ | Error _ -> false
 ;;
 
 let read ~turns_path ~until tail =
@@ -700,9 +707,7 @@ let sweep_start (reader : Store.reader) tail =
     let cursor = Cursor.of_tail last in
     let intact =
       not (Laws.needs_row cursor.through)
-      || (match read_from (Ok (Some reader)) ~until:(First_with_items 1) last with
-          | Ok { spans = { resume = Some _; _ } :: _; _ } -> true
-          | Ok _ | Error _ -> false)
+      || can_resume reader cursor
     in
     start (Some ((cursor.file, cursor.offset), cursor.through)) intact
 ;;

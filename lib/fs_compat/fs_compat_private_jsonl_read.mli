@@ -121,6 +121,7 @@ val read_private_jsonl_window_locked_result :
   private_file_transaction_outcome
 
 val read_private_jsonl_window_if_prefix_locked_result :
+  ?previous_row_wanted:Private_jsonl_window.previous_row_wanted ->
   string ->
   prefix:string ->
   from:int ->

@@ -30,45 +30,62 @@ type t =
   ; working_state : string option
   }
 
-(* Whether the line at [line] is the unit the view names, or one after it. *)
-type scanning =
-  | At_the_read_unit
-  | After_the_read_unit
+module Front = Librarian_observation_laws.Front
 
-(* A [Reset] starts the count of closed messages again: a clear and a head
-   found below the last mark leave none closed, and a purge that drops what
-   follows a break leaves fewer. The view's count was taken before it. A unit
-   read in part is a [Reset] not read to its end. *)
-let read_unread_lines ~turns_path ~line ~(within : Librarian_log.within) =
+let read_unread_lines ~turns_path ~turn_log ~offset ~covered ~request ~line
+    ~(within : Librarian_log.within) =
   let not_scanned fmt = Printf.ksprintf (fun detail -> Not_scanned { detail }) fmt in
   let partial =
     match within with Whole -> false | Item _ | Bound_item _ -> true
   in
-  let step scanning (scanned : Store.scanned) =
-    match scanned.line with
-    | Error (_ : Store.undecodable) ->
-      Scan.Stop (not_scanned "the turn log line at byte %d does not decode" scanned.at)
-    | Ok read ->
-      (match scanning, read, partial with
-       | At_the_read_unit, Log.Closed _, _
-       | At_the_read_unit, Log.Reset _, false -> Scan.Continue After_the_read_unit
-       | At_the_read_unit, Log.Reset _, true
-       | After_the_read_unit, Log.Reset _, _ -> Scan.Stop (Reset_at { offset = scanned.at })
-       | At_the_read_unit, (Log.Log_started _ | Log.Opened _), _ ->
-         Scan.Stop (not_scanned "the turn log line at byte %d ends no unit" scanned.at)
-       | After_the_read_unit, (Log.Log_started _ | Log.Opened _ | Log.Closed _), _ ->
-         Scan.Continue After_the_read_unit)
+  let step reader (_ : int) (scanned : Store.scanned) =
+    let kind : Front.row =
+      match scanned.line with
+      | Error _ | Ok (Log.Log_started _) -> Broken
+      | Ok (Log.Opened _) -> Opens
+      | Ok (Log.Closed _) -> Closes
+      | Ok (Log.Reset _) -> Resets
+    in
+    match Front.inspect line partial request scanned.at scanned.past kind with
+    | Pass when scanned.at = line ->
+      (match scanned.line with
+       | Ok (Log.Closed { after; _ } | Log.Reset { after; _ }) ->
+         let intact =
+           partial &&
+           Librarian_unread.can_resume reader
+             (Librarian_cursor.of_position ~file:turn_log ~offset ~covered (Through { line; within }))
+         in
+         if Front.joins ( = ) line scanned.past offset covered after partial intact
+         then Scan.Continue scanned.past
+         else Scan.Stop (not_scanned "the unit at byte %d no longer matches the read end" line)
+       | Ok (Log.Log_started _ | Log.Opened _) | Error _ ->
+         Scan.Stop (not_scanned "byte %d ends no unit" line))
+    | Pass -> Scan.Continue scanned.past
+    | Reset -> Scan.Stop (Reset_at { offset = scanned.at })
+    | Reject ->
+      Scan.Stop (not_scanned "invalid turn log row or boundary at byte %d" scanned.at)
   in
-  if line < 0
-  then not_scanned "the read position is byte %d" line
-  else (
-    match Store.fold_from turns_path ~from:line ~init:At_the_read_unit ~f:step with
-    | Ok (Scan.Stopped found) -> found
-    | Ok (Scan.Reached_end After_the_read_unit) -> No_reset
-    | Ok (Scan.Reached_end At_the_read_unit) -> not_scanned "the turn log has no line at byte %d" line
-    | Error (Scan.Not_a_row_start { from; length }) ->
-      not_scanned "byte %d starts no line of the turn log, which is %d bytes long" from length
-    | Error (Scan.Scan_failed error) -> Not_scanned { detail = Scan.error_to_string error })
+  let from = Front.start line request in
+  if from < 0 then not_scanned "negative turn log position %d" from
+  else
+    match Store.read_for_scan turns_path with
+    | Error error -> Not_scanned { detail = Store.read_error_to_string error }
+    | Ok None -> not_scanned "the turn log has no start"
+    | Ok (Some reader) ->
+      let observed = Some reader.start.id in
+      if not (Front.anchor Log.Log_id.equal turn_log observed)
+      then not_scanned "a different turn log occupies this path"
+      else (
+        match Store.scan_from reader ~from ~require_row:true ~init:from ~f:(step reader) with
+        | Ok (Scan.Stopped found) -> found
+        | Ok (Scan.Reached_end past) ->
+          let clean = Front.reached line request past in
+          (match Front.resolve Log.Log_id.equal (At (turn_log, line, partial)) observed clean with
+           | Carry -> No_reset
+           | Continue -> not_scanned "the turn log ended at %d before the named positions" past)
+        | Error (Scan.Not_a_row_start { from; length }) ->
+          not_scanned "byte %d starts no line of the turn log, which is %d bytes long" from length
+        | Error (Scan.Scan_failed error) -> Not_scanned { detail = Scan.error_to_string error })
 ;;
 
 (* The same reading as the turn boundary's ([Keeper_turn_driver_try_provider.
@@ -111,7 +128,7 @@ let of_view
       ~trace_id
       ~openings
       ~unread_lines
-      ({ covers_through; covered; working_state } : Librarian_writer.view)
+      ({ covers_through; covered; working_state; _ } : Librarian_writer.view)
   =
   { place = place_of ~trace_id ~openings ~unread_lines ~covers_through ~covered; working_state }
 ;;
@@ -127,7 +144,9 @@ let read ~(config : Workspace.config) ~keeper_name ~trace_id ~openings =
            ~keepers_dir:(Workspace.keepers_runtime_dir config)
            ~keeper_id:keeper_name
        in
-       Ok (of_view ~trace_id ~openings ~unread_lines:(read_unread_lines ~turns_path) view)
+       let unread_lines = read_unread_lines ~turns_path ~turn_log:view.turn_log
+           ~offset:view.turn_log_offset ~covered:view.covered ~request:None in
+       Ok (of_view ~trace_id ~openings ~unread_lines view)
      | Error ((`Booting | `Stopped (_ : Librarian_store.stop) | `No_writer) as no_view) ->
        Error no_view)
 ;;

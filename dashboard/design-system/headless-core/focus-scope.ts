@@ -22,12 +22,12 @@
 
 const TABBABLE_SELECTOR = [
   'a[href]',
-  'button:not([disabled])',
-  'input:not([disabled]):not([type="hidden"])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  'details > summary:first-of-type',
-  '[tabindex]:not([tabindex="-1"])',
+  'button',
+  'input',
+  'select',
+  'textarea',
+  'summary:first-of-type',
+  '[tabindex]',
   '[contenteditable=""]',
   '[contenteditable="true"]',
 ].join(', ')
@@ -66,9 +66,13 @@ function collectTabbables(container: HTMLElement): HTMLElement[] {
   const matches = container.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR)
   return Array.from(matches).filter((el) => {
     if (el.hasAttribute('tabindex') && el.tabIndex < 0) return false
+    if (el.tagName === 'SUMMARY' && !el.hasAttribute('tabindex') && el.parentElement?.tagName !== 'DETAILS') return false
     if (el.matches(':disabled, input[type="hidden"]') || el.closest('[hidden], [inert]')) return false
-    const closed = el.closest('details:not([open])')
-    if (closed && !closed.querySelector(':scope > summary')?.contains(el)) return false
+    let closed = el.parentElement?.closest('details:not([open])')
+    while (closed) {
+      if (!closed.querySelector(':scope > summary')?.contains(el)) return false
+      closed = closed.parentElement?.closest('details:not([open])')
+    }
     return el.checkVisibility?.({ visibilityProperty: true }) !== false
   })
 }

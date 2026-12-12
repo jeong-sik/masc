@@ -42,6 +42,21 @@ describe('createFocusScope', () => {
     expect(scope.tabbables().map((el) => el.id)).toEqual(['b1', 'a1', 'b3'])
   })
 
+  it('returns the first input before action buttons and skips nested controls behind closed disclosures', () => {
+    container.innerHTML = '<input id="query"><button id="cancel">Cancel</button><button id="ok">OK</button>'
+    const scope = createFocusScope({ containerRef: () => container })
+    expect(scope.tabbables().map((el) => el.id)).toEqual(['query', 'cancel', 'ok'])
+    container.insertAdjacentHTML('beforeend', `
+      <details><summary id="advanced">Advanced</summary>
+        <details><summary id="nested">Nested</summary></details>
+      </details>
+    `)
+    expect(scope.tabbables().map((el) => el.id)).toEqual(['query', 'cancel', 'ok', 'advanced'])
+    container.querySelector('details')!.open = true
+    scope.focusLast()
+    expect(document.activeElement?.id).toBe('nested')
+  })
+
   it('activate() with initialFocus="first" focuses the first tabbable', () => {
     const scope = createFocusScope({ containerRef: () => container })
     scope.activate()

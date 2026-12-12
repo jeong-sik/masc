@@ -275,6 +275,15 @@ type code_turn = {
 
 module Input_map = Map.Make (String)
 
+type schedule_wake = {
+  primary_cable : cable_ref;
+  other_cables : cable_ref list;
+  active_cables : cable_ref list;
+  wake_at : float;
+}
+
+type schedule_decision = Tick_only | Wake_scheduled_keeper of schedule_wake
+
 type terminal_source = { event : Patchbay_signal.trigger_envelope; routed_deliveries : int list option }
 
 type state = {
@@ -287,7 +296,7 @@ type state = {
   routed_task_sequence : int;
   inputs : Patchbay_frozen_input.t list Input_map.t;
   last_goal_event : Patchbay_signal.trigger_envelope option;
-  last_schedule_occurrences : string Code_map.t;
+  last_schedule_occurrences : (string * schedule_decision) Code_map.t;
   last_webhook_receipt : string option;
   addon_observations : (int * string) Code_map.t;
   deliveries : pending_delivery Delivery_map.t;
@@ -709,12 +718,38 @@ let goal_replay st (event : Patchbay_signal.trigger_envelope) =
       if prior = event then Already_routed else Identity_conflict
   | Some _ | None -> New_event
 
-let schedule_already_routed st ~schedule_id ~occurrence_id =
-  Code_map.find_opt schedule_id st.last_schedule_occurrences = Some occurrence_id
+(* The scheduler already owns this occurrence. Only a passive carry needs
+   the ordinary Patchbay outbox. A second one-shot schedule would escape
+   the original schedule's cancellation and recurrence rules. *)
+let scheduled_inbox ~due_for ~keeper_name ~needs_reply effects =
+  let passive () =
+    if needs_reply then
+      Error "Connect the schedule to its Keeper inbox with wake = now or at_tick to retain the reply destination"
+    else Ok (Tick_only, effects)
+  in
+  match effects with
+  | [] -> passive ()
+  | [Wake_keeper wake] when String.equal wake.keeper_name keeper_name ->
+      (match due_for wake with
+       | None -> passive ()
+       | Some wake_at ->
+           let receipt = receipt_of_wake wake in
+           Ok (Wake_scheduled_keeper
+                 { primary_cable = receipt.primary; other_cables = receipt.also_via;
+                   active_cables = receipt.active_via; wake_at }, []))
+  | [Wake_keeper _ | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _
+     | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _]
+  | _ :: _ :: _ ->
+      Error "a schedule can only route to its own Keeper inbox"
 
-let note_schedule_routed st ~schedule_id ~occurrence_id =
+let schedule_decision st ~schedule_id ~occurrence_id =
+  match Code_map.find_opt schedule_id st.last_schedule_occurrences with
+  | Some (prior, decision) when String.equal prior occurrence_id -> Some decision
+  | Some _ | None -> None
+
+let note_schedule_routed st ~schedule_id ~occurrence_id decision =
   { st with last_schedule_occurrences =
-      Code_map.add schedule_id occurrence_id st.last_schedule_occurrences }
+      Code_map.add schedule_id (occurrence_id, decision) st.last_schedule_occurrences }
 
 let stage_deliveries ?goal_event ?(recipient_for = fun _ -> Public_input) ~now ~due_for st effects =
   let make ~primary ~event target = Some (primary, event, target) in
@@ -2519,6 +2554,23 @@ let read_active_via ~ctx fields also_via =
          List.compare_lengths cables (List.sort_uniq compare_cable cables) = 0 then Ok cables
       else Error (ctx ^ ": active_via must name unique secondary cables")
 
+let schedule_wake_to_yojson route =
+  `Assoc ([ "cables", `List (List.map cable_ref_to_yojson (route.primary_cable :: route.other_cables));
+            "wake_at", `Float route.wake_at ] @ active_via_fields route.active_cables)
+
+let schedule_wake_of_yojson json =
+  let ctx = "scheduled Patchbay wake" in
+  let* fields = expect_json_assoc ~ctx json in
+  let* () = check_allowed_fields ~ctx ~allowed:["cables"; "wake_at"; "active_via"] fields in
+  let* raw = require_field ~ctx fields "cables" in
+  let* primary_cable, other_cables = wake_cables_of_yojson ~ctx raw in
+  let* active_cables = read_active_via ~ctx fields other_cables in
+  let* wake_at = require_float_opt ~ctx fields "wake_at" in
+  match wake_at with
+  | Some wake_at when Float.is_finite wake_at ->
+      Ok { primary_cable; other_cables; active_cables; wake_at }
+  | None | Some _ -> Error (ctx ^ ": invalid wake_at")
+
 let wake_receipt_to_yojson (receipt : wake_receipt) =
   `Assoc ([ "cables", wake_cables_to_yojson receipt;
             "event", envelope_to_yojson receipt.event ] @ active_via_fields receipt.active_via)
@@ -3166,7 +3218,11 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
   let schedules = if Code_map.is_empty st.last_schedule_occurrences then [] else
     [ "last_schedule_occurrences",
       `Assoc (Code_map.bindings st.last_schedule_occurrences
-              |> List.map (fun (schedule_id, occurrence_id) -> schedule_id, `String occurrence_id)) ]
+              |> List.map (fun (schedule_id, (occurrence_id, decision)) ->
+                  schedule_id, match decision with
+                  | Tick_only -> `String occurrence_id
+                  | Wake_scheduled_keeper route ->
+                      `Assoc ["occurrence", `String occurrence_id; "route", schedule_wake_to_yojson route])) ]
   in
   `Assoc (observations @ webhook @ schedules @ terminals "addon_terminal_sources" Patchbay_signal.is_addon_action_terminal
     @ terminals "fusion_sources" Patchbay_signal.is_fusion_terminal @
@@ -3256,11 +3312,20 @@ let state_of_yojson j =
         let* rows = expect_json_assoc ~ctx raw in
         List.fold_left (fun result (schedule_id, raw) ->
           let* checkpoints = result in
-          let* occurrence_id = expect_json_string ~ctx raw in
+          let* occurrence_id, decision = match raw with
+            | `String id -> Ok (id, Tick_only)
+            | `Null | `Int _ | `Intlit _ | `Float _ | `Bool _ | `List _ ->
+                Error (ctx ^ ": invalid schedule checkpoint")
+            | `Assoc fields ->
+                let* () = check_allowed_fields ~ctx ~allowed:["occurrence"; "route"] fields in
+                let* id = require_non_blank_string ~ctx fields "occurrence" in
+                let* wire = require_field ~ctx fields "route" in
+                let+ route = schedule_wake_of_yojson wire in
+                id, Wake_scheduled_keeper route in
           if String.trim schedule_id = "" || String.trim occurrence_id = ""
              || Code_map.mem schedule_id checkpoints
           then Error (ctx ^ ": invalid or repeated Schedule checkpoint")
-          else Ok (Code_map.add schedule_id occurrence_id checkpoints))
+          else Ok (Code_map.add schedule_id (occurrence_id, decision) checkpoints))
           (Ok Code_map.empty) rows
   in
   let* last_webhook_receipt =

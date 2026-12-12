@@ -457,6 +457,7 @@ let schedule_keeper_queue_evidence_dashboard_json
               ; post_id
               ; queue
               ; stimulus
+              ; patchbay_route
               ; stimulus_id
               ; reaction_ledger_status = _
               ; result_delivery_policy = _
@@ -533,7 +534,7 @@ let schedule_keeper_queue_evidence_dashboard_json
               if not (String.equal payload_digest (Schedule_domain.payload_digest request.payload))
               then Error "current schedule payload cannot verify the durable occurrence"
               else
-                match Server_schedule_consumers.keeper_wake_stimulus_for_occurrence
+                match Keeper_schedule_input.for_routed_occurrence ~patchbay_route
                     ~request ~occurrence_id:post_id ~due_at ~arrived_at with
                 | Error detail -> Error detail
                 | Ok (_, expected) ->
@@ -655,6 +656,7 @@ let schedule_keeper_reaction_evidence_dashboard_json
               ; post_id
               ; queue = _
               ; stimulus
+              ; patchbay_route = _
               ; stimulus_id
               ; reaction_ledger_status = _
               ; result_delivery_policy = _

@@ -642,6 +642,7 @@ let accept_keeper_wake_occurrence
 let keeper_wake_stimulus_for_occurrence = Keeper_schedule_input.for_occurrence
 
 let dispatch_keeper_wake
+      ?patchbay_route
       config
       ~now
       (signal : Schedule_runner.wake_signal)
@@ -652,7 +653,7 @@ let dispatch_keeper_wake
   let base_path = config.Workspace_utils.base_path in
   let* keeper_name, stimulus =
     terminal_dispatch_result
-      (keeper_wake_stimulus_for_occurrence ~request
+      (Keeper_schedule_input.for_routed_occurrence ~patchbay_route ~request
          ~occurrence_id:(Schedule_occurrence_id.to_string signal.occurrence_id)
          ~due_at:request.due_at ~arrived_at:now)
   in
@@ -741,28 +742,20 @@ let dispatch_keeper_wake
       ~schedule_id:request.schedule_id
       ~keeper_name:activation_keeper_name
       activation_outcome;
-    let detail =
-      `Assoc
-        ([ "kind", `String keeper_wake_enqueued_kind
-         ; "queue", `String keeper_event_queue_label
-         ; "stimulus", `String (Keeper_event_queue.payload_kind_label stimulus.payload)
-         ; "stimulus_id", `String stimulus_id
-         ; "keeper_name", `String keeper_name
-         ; "schedule_instance_id", `String request.schedule_instance_id
-         ; "schedule_id", `String request.schedule_id
-         ; "urgency", `String (Keeper_event_queue.urgency_to_string stimulus.urgency)
-         ; "post_id", `String stimulus.post_id
-         ; ( "result_delivery_policy"
-           , `String
-               (match wake.result_delivery with
-                | None -> "none"
-                | Some _ -> "reply_to_origin") )
-         ; ( "occurrence_status"
-           , `String (keeper_wake_occurrence_status_to_string occurrence_status) )
-         ]
-         @ keeper_wake_activation_outcome_json_fields activation_outcome
-         @ keeper_wake_reaction_ledger_status_json_fields
-             (Some Keeper_wake_reaction_ledger_recorded))
+    let result_delivery_policy = match wake.result_delivery with
+      | None -> Keeper_wake_result_delivery_none
+      | Some _ -> Keeper_wake_result_delivery_reply_to_origin
+    in
+    let detail = dispatch_receipt_to_yojson
+        (Keeper_wake_enqueued
+          { keeper_name; schedule_instance_id = request.schedule_instance_id
+          ; schedule_id = request.schedule_id
+          ; urgency = Keeper_event_queue.urgency_to_string stimulus.urgency
+          ; post_id = stimulus.post_id; queue = keeper_event_queue_label
+          ; stimulus = Keeper_event_queue.payload_kind_label stimulus.payload
+          ; patchbay_route; stimulus_id = Some stimulus_id
+          ; reaction_ledger_status = Some Keeper_wake_reaction_ledger_recorded
+          ; result_delivery_policy; occurrence_status; activation_outcome })
     in
     match acceptance with
     | Wake_required
@@ -929,27 +922,39 @@ let dispatch_keeper_receipt config (request : Schedule_domain.schedule_request)
   Ok (Schedule_runner.Work_accepted { detail; acceptance_commit })
 ;;
 
-let dispatch_patchbay_tick config ~now (signal : Schedule_runner.wake_signal)
-      (request : Schedule_domain.schedule_request) ~commit_acceptance payload
+let patchbay_tick config ~pass ~now ~occurrence_id
+      (request : Schedule_domain.schedule_request) payload
   =
-  let* keeper_name = body_keeper_name payload |> terminal_dispatch_result in
-  let* message =
-    Schedule_payload_projection.body_required_string payload "message"
-    |> terminal_dispatch_result
-  in
+  let* keeper_name = body_keeper_name payload in
+  let* message = Schedule_payload_projection.body_required_string payload "message" in
+  let* result_delivery = Schedule_payload_projection.body_result_delivery payload in
+  Patchbay_runtime.emit_schedule_tick ~config ~pass ~now ~due_at:request.due_at
+    ~schedule_id:request.schedule_id ~occurrence_id ~keeper_name ~message
+    ~needs_reply:(Option.is_some result_delivery)
+;;
+
+let dispatch_patchbay_tick config ~now (signal : Schedule_runner.wake_signal)
+      (request : Schedule_domain.schedule_request) ~commit_acceptance payload =
   let schedule_id = request.schedule_id in
   let occurrence_id = Schedule_occurrence_id.to_string signal.occurrence_id in
-  let* () =
-    Patchbay_runtime.emit_schedule_tick ~config ~now ~schedule_id ~occurrence_id ~keeper_name ~message
+  let* decision =
+    patchbay_tick config ~pass:Claimed ~now ~occurrence_id request payload
     |> Result.map_error (fun detail -> Schedule_runner.Retryable_dispatch_failure detail)
   in
-  let detail =
-    dispatch_receipt_to_yojson
-      (Patchbay_tick_emitted
-         { schedule_id; schedule_instance_id = request.schedule_instance_id; occurrence_id })
-  in
-  let* acceptance_commit = commit_acceptance detail in
-  Ok (Schedule_runner.Work_accepted { detail; acceptance_commit })
+  match decision with
+  | Patchbay_engine.Wake_scheduled_keeper route when route.wake_at > now ->
+      (* The cable changed between the due scan and this claim. *)
+      retryable_dispatch_failure "the selected Keeper's next tick has not arrived"
+  | Wake_scheduled_keeper patchbay_route ->
+      dispatch_keeper_wake ~patchbay_route config ~now signal request ~commit_acceptance payload
+  | Tick_only ->
+      let detail =
+        dispatch_receipt_to_yojson
+          (Patchbay_tick_emitted
+             { schedule_id; schedule_instance_id = request.schedule_instance_id; occurrence_id })
+      in
+      let* acceptance_commit = commit_acceptance detail in
+      Ok (Schedule_runner.Work_accepted { detail; acceptance_commit })
 ;;
 
 let dispatch config ~now signal request ~commit_acceptance =
@@ -1102,7 +1107,7 @@ let fenced_targets (held : Schedule_runner.held list) =
   |> List.filter_map (fun ({ reason; _ } : Schedule_runner.held) ->
     match reason with
     | Schedule_runner.Target_intake_fenced { target; _ } -> Some target
-    | Schedule_runner.Previous_occurrence_unconsumed -> None)
+    | Schedule_runner.Previous_occurrence_unconsumed | Schedule_runner.Waiting_until _ -> None)
   |> List.sort_uniq String.compare
 ;;
 
@@ -1138,13 +1143,25 @@ let resume_fenced_owners config ~newly_held held =
            (Keeper_shutdown_runtime.redrive_error_to_string error)))
 ;;
 
-let defer_wake config ~occurrence_id request =
+let patchbay_tick_hold config ~now ~occurrence_id request =
+  let module P = Schedule_payload_projection in
+  match P.dispatch_view_detailed request with
+  | Ok (P.Keeper_wake, payload) when body_keeper_wake_route payload = Ok P.Patchbay_route ->
+      let occurrence_id = Schedule_occurrence_id.to_string occurrence_id in
+      (match patchbay_tick config ~pass:Preview ~now ~occurrence_id request payload with
+       | Ok (Patchbay_engine.Wake_scheduled_keeper route) when route.wake_at > now ->
+           Some (Schedule_runner.Waiting_until route.wake_at)
+       | Ok (Wake_scheduled_keeper _ | Tick_only) | Error _ -> None)
+  | Ok (P.Keeper_wake, _) | Ok (P.Lane_act, _) | Error _ -> None
+;;
+
+let defer_wake config ~now ~occurrence_id request =
   match target_intake_fence_hold config request with
   | Some _ as fenced -> fenced
   | None ->
     if self_clock_holds config ~occurrence_id request
     then Some Schedule_runner.Previous_occurrence_unconsumed
-    else None
+    else patchbay_tick_hold config ~now ~occurrence_id request
 ;;
 
 let consumer : Schedule_runner.consumer = { accepts; dispatch; defer_wake }

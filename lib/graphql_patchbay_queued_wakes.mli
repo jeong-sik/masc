@@ -49,6 +49,7 @@ type outcome =
       (** The ledger's bytes yield no state. The detail says why. *)
 
 val queued_of_state :
+  readable:(Schedule_domain.schedule_request -> bool) ->
   cables:(string * string) list ->
   read_queue:(string -> (Keeper_event_queue.t, string) result) ->
   Schedule_store.state ->
@@ -62,7 +63,7 @@ val queued_of_state :
     instance. A shared wake has one row for each contributing saved cable, with
     the same schedule and arrival time on all of them. *)
 
-val read : Workspace_utils.config -> outcome
+val read : readable:(Schedule_domain.schedule_request -> bool) -> Workspace_utils.config -> outcome
 (** {!queued_of_state} over the saved patch files, the schedule ledger and
     each named Keeper's queue as the server holds them now. *)
 

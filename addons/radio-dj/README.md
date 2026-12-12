@@ -137,6 +137,10 @@ when = "any"
 
 예약을 Patchbay로 보내려면 **Work → Tasks → Schedules**에서 Keeper를 `radio-dj`로 지정하고 전달 방식으로 **Patchbay 예약 신호**를 선택합니다. `masc_schedule_create`를 쓰면 `"delivery": "patchbay"`를 넣습니다. 같은 패치에 **예약** 모듈을 추가하고 일정 ID를 고릅니다. 일정에 지정한 Keeper의 받은함으로 케이블을 연결하면 해당 Keeper가 주제와 회차 ID를 받아 편성을 시작합니다.
 
+일정 ID에 점이나 공백이 있으면 화면에서 일정을 고를 때 주소를 자동으로 변환합니다. 예를 들어 `radio.am`의 TOML 주소는 `schedule:.radio%2Eam.out.tick`입니다. 원래 대화에 답할 수 있도록 만든 예약은 `wake = "now"` 또는 `wake = "at_tick"`으로 연결하세요. 연결이 없거나 `carry`만 있으면 실행기가 같은 회차를 다시 시도합니다.
+
+반복 예약을 취소하면 `now`나 `at_tick`으로 Keeper의 대기열에 들어가 아직 처리되지 않은 예약 메시지도 회수됩니다. 이미 전달한 `carry` 메모는 남습니다. 재생 중인 방송은 `radio_control`의 `stop`으로 중지하세요.
+
 ```toml
 [[cables]]
 id = "prepare-scheduled-show"

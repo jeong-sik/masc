@@ -2,9 +2,9 @@
 
     A cable that wakes a Keeper now or at its next tick asks the schedule
     ledger for a one-shot wake, naming {!Patchbay_runtime.wake_requester_id}
-    of its (patch, cable) pair as the requester. This field reads those
-    schedules back, newest first. The ledger stays the only record: nothing is
-    stored here.
+    of its (patch, cable) pair as the requester. An existing schedule routed
+    through Patchbay keeps its requester. Its accepted dispatch records which
+    cables contributed to each occurrence. The ledger stays the only record.
 
     Cables that asked for the same wake share one schedule. Its routing
     receipt names each contributing cable. A standalone [carry] writes
@@ -35,17 +35,31 @@ type outcome =
       (** The ledger's bytes yield no state. The detail says why. *)
 
 val cable_requester_ids : Schedule_domain.schedule_request -> string list
-(** Requester IDs to match against saved cables. A receipt must belong to the
+(** Requester IDs for a system wake. A receipt must belong to the
     system schedule's actual primary requester. Each contributing cable shares
     the schedule. A system request without a receipt names only its requester. *)
 
+type contribution =
+  | System_wake
+  | Scheduled_occurrences of { ids : string list; latest : wake }
+
+val contributors :
+  readable:(Schedule_domain.schedule_request -> bool) ->
+  Schedule_store.state -> Schedule_domain.schedule_request -> (string * contribution) list
+(** Each contributing cable's requester ID once. [System_wake] matches a
+    pending wake of the same schedule instance. [Scheduled_occurrences] lists
+    only the occurrence IDs whose accepted dispatch named that cable. [latest]
+    describes the most recent accepted occurrence on this cable. *)
+
 val wakes_of_state :
+  readable:(Schedule_domain.schedule_request -> bool) ->
   Schedule_store.state -> patch_id:string -> cable_id:string -> limit:int -> wakes
-(** The cable's wakes in [state]. Schedules of the same cable id in another
+(** The cable's wakes in [state], one row per schedule. Schedules of the same cable id in another
     patch are not its wakes. Ties in [requested_at] fall back to
     [schedule_id], so the order does not depend on the ledger's. *)
 
 val read :
+  readable:(Schedule_domain.schedule_request -> bool) ->
   Workspace_utils.config -> patch_id:string -> cable_id:string -> limit:int -> outcome
 
 val make_field :

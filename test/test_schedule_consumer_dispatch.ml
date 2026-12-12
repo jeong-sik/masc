@@ -735,15 +735,14 @@ let keeper_receipt_payload_of receipt_key =
 let keeper_receipt_key = "schedule-receipt:consumer-test-1"
 let keeper_receipt_payload = keeper_receipt_payload_of keeper_receipt_key
 
-let test_patchbay_delivery_routes_the_claimed_occurrence () =
-  with_workspace
-  @@ fun config ->
+let patchbay_clock ?(wake="now") ?channel ?(recurrence=Schedule_domain.One_shot) config =
   let base_path = config.Workspace_utils.base_path in
   let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
   let patches = Filename.concat config_root "patches" in
   mkdir_p patches;
-  write_file (Filename.concat patches "radio.toml")
-    {|[patch]
+  let path = Filename.concat patches "radio.toml" in
+  write_file path
+    (Printf.sprintf {|[patch]
 name = "Radio"
 enabled = true
 
@@ -751,7 +750,7 @@ enabled = true
 id = "prepare"
 from = "schedule:radio-clock.out.tick"
 to = "keeper:schedule-keeper.in.inbox"
-wake = "now"
+wake = "%s"
 when = "any"
 
 [[cables]]
@@ -760,34 +759,59 @@ from = "schedule:radio-clock.out.tick"
 to = "keeper:clock-owner.in.inbox"
 wake = "now"
 when = "any"
-|};
-  let message = "Plan today's jazz edition." in
+|} wake);
+  let keeper_name = "schedule-keeper" in
+  ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
   let payload =
     `Assoc
       [ "kind", `String "masc.keeper_wake"
       ; "body", `Assoc
-          [ "keeper_name", `String "schedule-keeper"
-          ; "message", `String message
+          [ "keeper_name", `String keeper_name
+          ; "message", `String "Plan today's jazz edition."
           ; "delivery", `String "patchbay"
           ]
       ]
   in
-  let request =
-    match
-      Schedule_service.create config ~runner_tick_sec ~now:100.0
-        ~schedule_id:"radio-clock" ~requested_at:100.0
-        ~requested_by:(human "operator") ~scheduled_by:(human "operator")
-        ~due_at:200.0 ~payload ~source:Schedule_domain.Operator_request ()
-    with
-    | Ok request -> request
-    | Error err -> fail (Schedule_service.service_error_to_string err)
-  in
+  let payload =
+    Schedule_payload_projection.set_keeper_wake_result_delivery ~payload ~channel |> Result.get_ok in
+  match Schedule_service.create config ~runner_tick_sec ~now:100.0
+      ~schedule_id:"radio-clock" ~requested_at:100.0 ~recurrence
+      ~requested_by:(human "operator") ~scheduled_by:(human "operator")
+      ~due_at:200.0 ~payload ~source:Schedule_domain.Operator_request () with
+  | Ok request -> request, path
+  | Error err -> fail (Schedule_service.service_error_to_string err)
+;;
+
+let radio_channel () =
+  Keeper_continuation_channel.slack ~team_id:(Some "team-1")
+    ~channel_id:"private-radio-channel" ~thread_ts:(Some "1710000000.100")
+    ~user_id:"user-1" |> Result.get_ok
+;;
+
+let queued_radio_wakes config =
+  Keeper_registry_event_queue.snapshot ~base_path:config.Workspace_utils.base_path "schedule-keeper"
+  |> Keeper_event_queue.to_list |> List.filter_map Keeper_event_queue.scheduled_wake
+;;
+
+let cancel_radio_clock config =
+  match Schedule_service.cancel config ~authority:Schedule_store.Operator_authority
+      ~schedule_id:"radio-clock" ~cancelled_by:(human "operator") ~reason:"cancel the show"
+      ~withdraw_queued_wakes:(Keeper_schedule_cancel_withdrawal.run config) with
+  | Ok _ -> ()
+  | Error error -> fail (Schedule_service.service_error_to_string error)
+;;
+
+let test_patchbay_delivery_routes_the_claimed_occurrence ~cancel () =
+  with_workspace @@ fun config ->
+  let keeper_name = "schedule-keeper" in
+  let base_path = config.Workspace_utils.base_path in
+  let channel = radio_channel () in
+  let request, patch_path = patchbay_clock ~channel config in
   let run_clock consumer ~now =
     match (tick_ok config ~consumer ~now).dispatches with
     | [ dispatch ] -> dispatch
     | _ -> fail "expected only the clock's dispatch in this tick"
   in
-  let keeper_name = "schedule-keeper" in
   let while_fenced f =
     let operation_id = Keeper_shutdown_types.Operation_id.generate () in
     (match Keeper_shutdown_intake_fence.begin_shutdown ~base_path ~keeper_name ~operation_id with
@@ -798,11 +822,10 @@ when = "any"
   in
   let held = while_fenced (fun () -> tick_ok config ~now:201.0) in
   check int "a fenced clock stays due" 0 (List.length held.dispatches);
-  let held_occurrence =
-    match held.held with
+  let occurrence = match held.held with
     | [ { signal; reason = Schedule_runner.Target_intake_fenced { target; _ } } ] ->
         check string "the fenced Keeper" keeper_name target;
-        signal.occurrence_id
+        Schedule_occurrence_id.to_string signal.occurrence_id
     | _ -> fail "expected the clock held on the Keeper fence"
   in
   let consumer = Server_schedule_consumers.consumer in
@@ -810,49 +833,100 @@ when = "any"
     { consumer with dispatch = (fun config ~now signal row ~commit_acceptance ->
         while_fenced (fun () -> consumer.dispatch config ~now signal row ~commit_acceptance)) }
   in
-  let dispatch = run_clock fenced_after_claim ~now:211.0 in
-  check string "Patchbay takes custody while the routed wake is blocked" "succeeded"
-    (Schedule_runner.dispatch_status_to_string dispatch.status);
-  let occurrence = Schedule_occurrence_id.to_string dispatch.occurrence_id in
-  check string "the hold keeps the occurrence"
-    (Schedule_occurrence_id.to_string held_occurrence) occurrence;
-  (match Option.map Server_schedule_consumers.dispatch_receipt_of_detail dispatch.detail with
-   | Some (Ok (Server_schedule_consumers.Patchbay_tick_emitted
-               { schedule_id; schedule_instance_id; occurrence_id })) ->
-     check string "clock" request.schedule_id schedule_id;
-     check string "instance" request.schedule_instance_id schedule_instance_id;
-     check string "occurrence" occurrence occurrence_id
-   | _ -> fail "missing Patchbay tick receipt");
-  check int "clock did not directly enqueue a Keeper stimulus" 0
-    (Keeper_event_queue.length (Keeper_registry_event_queue.snapshot ~base_path "schedule-keeper"));
-  let is_routed (row : Schedule_domain.schedule_request) =
-    String.equal row.scheduled_by.id "patchbay:radio/prepare"
-  in
-  let state = Schedule_store.read_state config in
-  check bool "there is no wake while the Keeper refuses intake" false
-    (List.exists is_routed state.schedules);
-  let retry () =
+  let failed = run_clock fenced_after_claim ~now:211.0 in
+  check bool "after a refused admission the original clock owns its retry" true
+    (failed.status = Schedule_runner.Dispatch_failed);
+  check string "the hold keeps the occurrence" occurrence
+    (Schedule_occurrence_id.to_string failed.occurrence_id);
+  check int "nothing in the queue yet" 0 (List.length (queued_radio_wakes config));
+  Sys.remove patch_path;
+  if cancel then cancel_radio_clock config;
+  let retry_outbox () =
     match Patchbay_runtime.retry_pending_deliveries ~config with
     | Ok () -> ()
-    | Error detail -> fail (Patchbay_runtime.emit_error_to_string detail)
+    | Error error -> fail (Patchbay_runtime.emit_error_to_string error)
   in
-  retry ();
-  retry ();
-  let state = Schedule_store.read_state config in
-  check bool "the other Keeper did not receive the clock's private message" false
-    (List.exists
-       (fun (row : Schedule_domain.schedule_request) -> row.scheduled_by.id = "patchbay:radio/other-keeper")
-       state.schedules);
-  match List.filter is_routed state.schedules with
-  | [ row ] ->
-    let expected = Printf.sprintf "Patchbay schedule occurrence %s is due. %s" occurrence message in
-    (match Schedule_payload_projection.dispatch_view_detailed row with
-     | Ok (_, payload) ->
-       check (result string string) "the original occurrence and message" (Ok expected)
-         (Schedule_payload_projection.body_required_string payload "message")
-     | Error rejection -> fail (Schedule_payload_projection.dispatch_rejection_message rejection))
-  | _ -> fail "the pending delivery must write exactly one wake through the cable"
+  retry_outbox ();
+  check int "no separate child can run" 1 (List.length (Schedule_store.read_state config).schedules);
+  let result = tick_ok config ~now:221.0 in
+  retry_outbox ();
+  check int "another Keeper never receives the message" 0
+    (Keeper_registry_event_queue.snapshot ~base_path "clock-owner" |> Keeper_event_queue.length);
+  if cancel then begin
+    check int "no retry of the cancelled tick" 0 (List.length result.dispatches);
+    check int "no message after cancellation" 0 (List.length (queued_radio_wakes config))
+  end else begin
+    let detail = match result.dispatches with
+      | [{ status = Schedule_runner.Dispatch_succeeded; detail = Some detail; _ }] -> detail
+      | _ -> fail "expected successful retry with the original cables"
+    in
+    check bool "external reply coordinates stay out of the receipt" false
+      (String.includes ~affix:"private-radio-channel" (Yojson.Safe.to_string detail));
+    match Server_schedule_consumers.dispatch_receipt_of_detail detail, queued_radio_wakes config with
+    | Ok (Keeper_wake_enqueued { patchbay_route = Some route; post_id; _ }),
+      [{ result_delivery = Some actual; patchbay = Some receipt; message;
+         schedule_id; schedule_instance_id; occurrence_id; _ }] ->
+        check string "original clock" request.schedule_id schedule_id;
+        check string "original instance" request.schedule_instance_id schedule_instance_id;
+        check string "original occurrence" occurrence occurrence_id;
+        check string "the receipt names the queued occurrence" occurrence post_id;
+        check string "the original inbox" "prepare" receipt.primary.ref_cable_id;
+        check bool "the committed route survives removal" true (route.primary_cable = receipt.primary);
+        check bool "same conversation after retry" true (Keeper_continuation_channel.same_route channel actual);
+        check string "the DJ can name its occurrence"
+          (Printf.sprintf "Patchbay schedule occurrence %s is due. Plan today's jazz edition." occurrence) message
+    | _ -> fail "expected exactly one routed Keeper wake"
+  end
 ;;
+
+let test_patchbay_recurring_wake ~reply () =
+  with_workspace @@ fun config ->
+  let channel = if reply then Some (radio_channel ()) else None in
+  let recurrence = Schedule_domain.Interval { interval_sec = 60 } in
+  let request, _ = patchbay_clock ?channel ~recurrence config in
+  let first = tick_ok config ~now:201.0 |> single_occurrence_id in
+  let next = tick_ok config ~now:261.0 in
+  let expected =
+    if reply then begin
+      let second = single_occurrence_id next in
+      check bool "a new reply replaces the earlier one" false (String.equal first second);
+      second
+    end else begin
+      (match next.held with
+       | [{reason = Schedule_runner.Previous_occurrence_unconsumed; _}] -> ()
+       | _ -> fail "an interval waits for its previous occurrence");
+      first
+    end
+  in
+  (match queued_radio_wakes config with
+   | [wake] ->
+       check string "bounded queue" expected wake.occurrence_id;
+       check string "same instance" request.schedule_instance_id wake.schedule_instance_id
+   | _ -> fail "one pending occurrence expected");
+  cancel_radio_clock config;
+  check int "cancelling the clock withdraws its pending show" 0 (List.length (queued_radio_wakes config))
+;;
+
+let test_patchbay_next_tick ~cancel () =
+  with_workspace @@ fun config ->
+  let param = Runtime_settings.keeper_turn_tick_sec in
+  Fun.protect ~finally:(fun () -> Runtime_params.clear param) (fun () ->
+    (match Runtime_params.set param (Env_config_keeper.KeeperKeepalive.Every 60.) with
+     | Ok () -> () | Error why -> fail why);
+    let request, _ = patchbay_clock ~wake:"at_tick" ~channel:(radio_channel ()) config in
+    let boundary = Keeper_keepalive_signal.next_turn_tick ~now:request.due_at ~keeper_name:"schedule-keeper" in
+    let before = tick_ok config ~now:request.due_at in
+    (match before.held with
+     | [{reason = Schedule_runner.Waiting_until until; _}] ->
+         check (float 0.001) "next Keeper tick" boundary until
+     | _ -> fail "the next tick was not held");
+    check int "no early queue admission" 0 (List.length (queued_radio_wakes config));
+    if cancel then cancel_radio_clock config;
+    ignore (tick_ok config ~now:boundary : Schedule_runner.tick_result);
+    check int "only a live schedule fires at the boundary" (if cancel then 0 else 1)
+      (List.length (queued_radio_wakes config)))
+;;
+
 
 let rec queue_holds_schedule_wake queue =
   match Keeper_event_queue.dequeue queue with
@@ -2622,6 +2696,7 @@ let test_fenced_purge_settles_on_the_first_tick_after_its_blocker_is_repaired ()
                  (fun ({ reason; _ } : Schedule_runner.held) ->
                     match reason with
                     | Schedule_runner.Target_intake_fenced { fence_owner; _ } -> fence_owner
+                    | Schedule_runner.Waiting_until _ -> "next delivery boundary"
                     | Schedule_runner.Previous_occurrence_unconsumed ->
                       "previous occurrence")
                  result.held);
@@ -5489,7 +5564,17 @@ let () =
         ; test_case "keeper wake records wake receipt" `Quick
             test_keeper_wake_consumer_records_wake_receipt
         ; test_case "Patchbay delivery routes the claimed occurrence" `Quick
-            test_patchbay_delivery_routes_the_claimed_occurrence
+            (test_patchbay_delivery_routes_the_claimed_occurrence ~cancel:false)
+        ; test_case "cancellation suppresses a refused routed wake" `Quick
+            (test_patchbay_delivery_routes_the_claimed_occurrence ~cancel:true)
+        ; test_case "Patchbay intervals wait for unconsumed work" `Quick
+            (test_patchbay_recurring_wake ~reply:false)
+        ; test_case "a newer routed reply supersedes a queued episode" `Quick
+            (test_patchbay_recurring_wake ~reply:true)
+        ; test_case "an at_tick schedule waits for its Keeper" `Quick
+            (test_patchbay_next_tick ~cancel:false)
+        ; test_case "cancellation before the Keeper tick suppresses admission" `Quick
+            (test_patchbay_next_tick ~cancel:true)
         ; test_case "keeper wake with receipt delivery writes a receipt and no wake message"
             `Quick
             test_keeper_wake_with_receipt_delivery_writes_a_receipt_and_no_wake_message

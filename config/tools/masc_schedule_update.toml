@@ -87,8 +87,9 @@ its queue. receipt writes a tool-result receipt instead of a queue message. \
 Wait for it with keeper_receipt_wait schedule_id. An update keeps the wait. An \
 update that omits delivery sets queue, and a wait for the receipt then ends \
 without one. receipt takes no urgency and needs recurrence_kind one_shot. \
-patchbay emits the due occurrence on schedule:<id>.out.tick so connected \
-cables deliver it."""
+patchbay emits the due occurrence on schedule:<id>.out.tick. Connect it to \
+the scheduled Keeper's inbox with wake now or at_tick for a reply to the \
+original conversation."""
 
 
 [[params]]

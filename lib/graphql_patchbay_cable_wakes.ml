@@ -23,44 +23,112 @@ let newest_first (a : wake) (b : wake) =
   | 0 -> String.compare a.schedule_id b.schedule_id
   | order -> order
 
+let requester_id (cable : Patchbay_engine.cable_ref) =
+  Patchbay_runtime.wake_requester_id ~patch_id:cable.ref_patch_id ~cable_id:cable.ref_cable_id
+
 let cable_requester_ids (request : Schedule_domain.schedule_request) =
-  let id (cable : Patchbay_engine.cable_ref) =
-    Patchbay_runtime.wake_requester_id ~patch_id:cable.ref_patch_id ~cable_id:cable.ref_cable_id
-  in
   match request.source, request.requested_by.kind with
   | Schedule_domain.System_request, System ->
       (match Schedule_payload_projection.patchbay_wake_receipt request with
        | Ok None -> [request.requested_by.id]
-       | Ok (Some receipt) when String.equal request.requested_by.id (id receipt.primary) ->
-           List.map id (receipt.primary :: receipt.also_via)
+       | Ok (Some receipt) when String.equal request.requested_by.id (requester_id receipt.primary) ->
+           List.map requester_id (receipt.primary :: receipt.also_via)
        | Ok (Some _) | Error _ -> [])
   | (Operator_request | Automated_request), _
   | System_request, (Human_operator | Automated_actor) -> []
 
-let wakes_of_state (state : Schedule_store.state) ~patch_id ~cable_id ~limit =
+type contribution =
+  | System_wake
+  | Scheduled_occurrences of { ids : string list; latest : wake }
+
+module String_map = Map.Make (String)
+
+(* A recurring schedule can take different cables on successive ticks. Its
+   current due time may already have advanced beyond the queued occurrence. *)
+let scheduled_contributors state (request : Schedule_domain.schedule_request) instances =
+  let keeper = Schedule_payload_projection.wake_keeper_name request in
+  let current_digest = Schedule_domain.payload_digest request.payload in
+  let record by_cable (wake : Schedule_domain.wake_record) =
+    let payload_digest = wake.payload_digest in
+    match wake.detail with
+    | Some detail when wake.status = Wake_succeeded && wake.settlement_kind = Some Accepted
+                       && (not (String.equal wake.schedule_instance_id request.schedule_instance_id)
+                           || String.equal payload_digest current_digest) ->
+        (match Schedule_dispatch_receipt.dispatch_receipt_of_detail detail with
+         | Ok (Keeper_wake_enqueued
+                 { schedule_id; schedule_instance_id; keeper_name; post_id; stimulus_id
+                 ; patchbay_route = Some route; _ })
+           when String.equal schedule_id request.schedule_id
+                && String.equal schedule_instance_id wake.schedule_instance_id
+                && keeper = Some keeper_name && stimulus_id = Some post_id
+                && String.equal post_id
+                     (Schedule_occurrence_id.make ~schedule_instance_id ~schedule_id
+                        ~due_at:wake.due_at ~payload_digest |> Schedule_occurrence_id.to_string) ->
+             let row =
+               { schedule_id; keeper_name = keeper; requested_at = wake.started_at;
+                 due_at = route.wake_at; status = Schedule_domain.Succeeded } in
+             List.fold_left (fun acc cable ->
+               String_map.update (requester_id cable)
+                 (function
+                   | None -> Some ([post_id], row)
+                   | Some (ids, latest) ->
+                       let latest = if newest_first row latest < 0 then row else latest in
+                       Some (post_id :: ids, latest))
+                 acc) by_cable (route.primary_cable :: route.other_cables)
+         | Ok (Keeper_wake_enqueued _ | Keeper_receipt_delivered _
+              | Lane_act_handed_over _ | Patchbay_tick_emitted _) | Error _ -> by_cable)
+    | Some _ | None -> by_cable
+  in
+  (* An edit preserves prior accepted occurrences. Keep their original
+     evidence only while the same Keeper is still the authorized target. *)
+  List.fold_left (fun map schedule_instance_id ->
+      Schedule_store.wakes_for_schedule_instance state ~schedule_id:request.schedule_id
+        ~schedule_instance_id
+      |> List.fold_left record map) String_map.empty instances
+  |> String_map.bindings
+  |> List.map (fun (id, (ids, latest)) -> id, Scheduled_occurrences { ids; latest })
+
+let contributors ~readable state (request : Schedule_domain.schedule_request) =
+  match Schedule_payload_projection.route_of_payload (Schedule_domain.payload_to_yojson request.payload) with
+  | Error _ -> []
+  | Ok Patchbay_route ->
+      if readable request then
+        scheduled_contributors state request (request.schedule_instance_id :: request.prior_instance_ids)
+      else []
+  | Ok (Queue_route | Receipt_route _) ->
+      match request.source, request.requested_by.kind, request.prior_instance_ids with
+      | System_request, System, _ when readable request ->
+          List.map (fun id -> id, System_wake) (cable_requester_ids request)
+      | (Operator_request | Automated_request), _, (_ :: _ as prior) when readable request ->
+          scheduled_contributors state request prior
+      | (System_request | Operator_request | Automated_request), _, _ -> []
+
+let wakes_of_state ~readable (state : Schedule_store.state) ~patch_id ~cable_id ~limit =
   let requester = Patchbay_runtime.wake_requester_id ~patch_id ~cable_id in
   let mine =
     List.filter_map
       (fun (request : Schedule_domain.schedule_request) ->
-        if List.mem requester (cable_requester_ids request) then
+        match List.assoc_opt requester (contributors ~readable state request) with
+        | None -> None
+        | Some (Scheduled_occurrences { latest; _ }) -> Some latest
+        | Some System_wake ->
           Some
             { schedule_id = request.schedule_id
             ; keeper_name = Schedule_payload_projection.wake_keeper_name request
             ; requested_at = request.requested_at
             ; due_at = request.due_at
             ; status = request.status
-            }
-        else None)
+            })
       state.schedules
   in
   { newest = List.filteri (fun i _ -> i < limit) (List.sort newest_first mine)
   ; total = List.length mine
   }
 
-let read config ~patch_id ~cable_id ~limit =
+let read ~readable config ~patch_id ~cable_id ~limit =
   match Schedule_store.read_state_result config with
   | Error err -> Ledger_unreadable (Schedule_store.read_error_to_string err)
-  | Ok state -> Wakes (wakes_of_state state ~patch_id ~cable_id ~limit)
+  | Ok state -> Wakes (wakes_of_state ~readable state ~patch_id ~cable_id ~limit)
 
 let status_name : Schedule_domain.schedule_status -> string = function
   | Schedule_domain.Scheduled -> "SCHEDULED"

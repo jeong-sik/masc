@@ -242,6 +242,7 @@ type dispatch_receipt =
       ; post_id : string
       ; queue : string
       ; stimulus : string
+      ; patchbay_route : Patchbay_engine.schedule_wake option
       ; stimulus_id : string option
       ; reaction_ledger_status : keeper_wake_reaction_ledger_status option
       ; result_delivery_policy : keeper_wake_result_delivery_policy
@@ -288,6 +289,13 @@ let dispatch_receipt_of_detail = function
       let* post_id = string_field "post_id" fields in
       let* queue = string_field "queue" fields in
       let* stimulus = string_field "stimulus" fields in
+      let* patchbay_route =
+        match List.filter_map (fun (key, value) ->
+            if String.equal key "patchbay_route" then Some value else None) fields with
+        | [] -> Ok None
+        | [wire] -> Patchbay_engine.schedule_wake_of_yojson wire |> Result.map Option.some
+        | _ :: _ :: _ -> Error "duplicate patchbay_route"
+      in
       let* stimulus_id = optional_string_field "stimulus_id" fields in
       let* reaction_ledger_status =
         keeper_wake_reaction_ledger_status_of_fields fields
@@ -328,6 +336,7 @@ let dispatch_receipt_of_detail = function
            ; post_id
            ; queue
            ; stimulus
+           ; patchbay_route
            ; stimulus_id
            ; reaction_ledger_status
            ; result_delivery_policy
@@ -359,6 +368,7 @@ let dispatch_receipt_to_yojson = function
       ; post_id
       ; queue
       ; stimulus
+      ; patchbay_route
       ; stimulus_id
       ; reaction_ledger_status
       ; result_delivery_policy
@@ -385,6 +395,8 @@ let dispatch_receipt_to_yojson = function
        ; ( "occurrence_status"
          , `String (keeper_wake_occurrence_status_to_string occurrence_status) )
        ]
+       @ Option.fold ~none:[] ~some:(fun route ->
+           ["patchbay_route", Patchbay_engine.schedule_wake_to_yojson route]) patchbay_route
        @ keeper_wake_activation_outcome_json_fields activation_outcome
        @ keeper_wake_reaction_ledger_status_json_fields reaction_ledger_status)
   | Lane_act_handed_over

@@ -20,6 +20,8 @@ type wake_signal =
   }
 
 type hold_reason =
+  | Waiting_until of float
+      (** Delivery is aligned to a later boundary. No wake has been claimed. *)
   | Previous_occurrence_unconsumed
       (** The target still holds this schedule's previous occurrence (#36213). *)
   | Target_intake_fenced of
@@ -125,6 +127,7 @@ type consumer =
       (consumer_dispatch_result, consumer_dispatch_error) result
   ; defer_wake :
       Workspace_utils.config ->
+      now:float ->
       occurrence_id:Schedule_occurrence_id.t ->
       Schedule_domain.schedule_request -> hold_reason option
       (** [Some reason] leaves this due schedule unfired this tick. A pure
@@ -165,7 +168,7 @@ val signal_store : Workspace_utils.config -> Dated_jsonl.t
 val wake_signal_of_yojson : Yojson.Safe.t -> (wake_signal, string) result
 
 val hold_reason_to_json : hold_reason -> Yojson.Safe.t
-(** [{"kind": "previous_occurrence_unconsumed"}] or
+(** [{"kind": "waiting_until", "until": _}], [{"kind": "previous_occurrence_unconsumed"}] or
     [{"kind": "target_intake_fenced", "target": _, "fence_owner": _}]. *)
 
 val newly_held : previous:held list -> held list -> held list

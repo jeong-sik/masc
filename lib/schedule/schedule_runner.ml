@@ -17,6 +17,7 @@ type wake_signal =
   }
 
 type hold_reason =
+  | Waiting_until of float
   | Previous_occurrence_unconsumed
       (** The target still holds this schedule's previous occurrence (#36213). *)
   | Target_intake_fenced of
@@ -109,6 +110,7 @@ type consumer =
       (consumer_dispatch_result, consumer_dispatch_error) result
   ; defer_wake :
       Workspace_utils.config ->
+      now:float ->
       occurrence_id:Schedule_occurrence_id.t ->
       Schedule_domain.schedule_request -> hold_reason option
       (** [Some reason] holds this due schedule; see the interface.
@@ -739,7 +741,7 @@ let tick ?consumer ?clock config ~pending_settlements ~now ~retention_days =
           List.partition_map
             (fun ((request, (signal : wake_signal)) as candidate) ->
                match
-                 consumer.defer_wake config ~occurrence_id:signal.occurrence_id request
+                 consumer.defer_wake config ~now ~occurrence_id:signal.occurrence_id request
                with
                | Some reason -> Either.Left { signal; reason }
                | None -> Either.Right candidate)
@@ -781,6 +783,7 @@ let tick ?consumer ?clock config ~pending_settlements ~now ~retention_days =
 ;;
 
 let hold_reason_to_json = function
+  | Waiting_until until -> `Assoc [ "kind", `String "waiting_until"; "until", `Float until ]
   | Previous_occurrence_unconsumed ->
     `Assoc [ "kind", `String "previous_occurrence_unconsumed" ]
   | Target_intake_fenced { target; fence_owner } ->
@@ -793,6 +796,9 @@ let hold_reason_to_json = function
 
 let hold_reason_equal left right =
   match left, right with
+  | Waiting_until a, Waiting_until b -> Float.equal a b
+  | Waiting_until _, (Previous_occurrence_unconsumed | Target_intake_fenced _)
+  | (Previous_occurrence_unconsumed | Target_intake_fenced _), Waiting_until _ -> false
   | Previous_occurrence_unconsumed, Previous_occurrence_unconsumed -> true
   | ( Target_intake_fenced { target; fence_owner }
     , Target_intake_fenced { target = target'; fence_owner = fence_owner' } ) ->

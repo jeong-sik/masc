@@ -457,10 +457,12 @@ type preload_needs = {
   needs_goals : bool;
   needs_approvals : bool;
   needs_tasks : bool;
+  needs_rosters : bool;
 }
 
 let rec collect_gate_needs acc = function
-  | Patchbay_signal.Gate_const _ | Patchbay_signal.Gate_group_has_idle _ -> acc
+  | Patchbay_signal.Gate_const _ -> acc
+  | Patchbay_signal.Gate_group_has_idle _ -> { acc with needs_rosters = true }
   | Patchbay_signal.Gate_goal_phase_is _ -> { acc with needs_goals = true }
   | Patchbay_signal.Gate_approval_clear -> { acc with needs_approvals = true }
   | Patchbay_signal.Gate_all conds ->
@@ -499,7 +501,25 @@ let collect_patch_needs acc (patch : Patchbay_toml.patch_doc) =
 
 let preload_needs_of_patches (patches : Patchbay_toml.patch_doc list) =
   List.fold_left collect_patch_needs
-    { needs_goals = false; needs_approvals = false; needs_tasks = false }
+    { needs_goals = false; needs_approvals = false; needs_tasks = false; needs_rosters = true }
+    patches
+
+(* A clock can only reach its named Keeper. In particular an ungated tick
+   never needs to scan all Keeper declarations or unrelated patches' inputs.
+   Keep the full graph for cycle validation and the actual routing step. *)
+let schedule_needs ~schedule_id ~keeper_name patches =
+  let module FC = Patchbay_first_class in
+  let collect needs (cable : Patchbay_signal.cable) =
+    match cable.gate with
+    | Some gate
+      when FC.equal_module_addr cable.from_jack.owner (FC.Mod_schedule schedule_id)
+        && FC.equal_module_addr cable.to_jack.target (FC.Mod_keeper keeper_name) ->
+        collect_gate_needs needs gate
+    | Some _ | None -> needs
+  in
+  List.fold_left (fun needs (patch:Patchbay_toml.patch_doc) ->
+      List.fold_left collect needs patch.cables)
+    { needs_goals = false; needs_approvals = false; needs_tasks = false; needs_rosters = false }
     patches
 
 let preload_goals ~(config : Workspace.config) =
@@ -728,11 +748,14 @@ let keeper_note_title = function
   | Event_seen { what = _ } -> "Check for work"
   | Scheduled_work _ -> "Scheduled work"
 
+let schedule_wake_message ~occurrence_id ~message =
+  Printf.sprintf "Patchbay schedule occurrence %s is due. %s" occurrence_id message
+
 let keeper_note_sentence = function
   | Work_changed { work; change } -> work ^ " " ^ change ^ "."
   | Event_seen { what } -> what ^ ". Check whether there is work for you."
   | Scheduled_work { occurrence_id; message } ->
-      Printf.sprintf "Patchbay schedule occurrence %s is due. %s" occurrence_id message
+      schedule_wake_message ~occurrence_id ~message
 
 let envelope_note (envelope : Patchbay_signal.trigger_envelope) =
   keeper_note ~event_id:envelope.event_id ~fact:envelope.fact ~refs:envelope.refs
@@ -1579,6 +1602,34 @@ type subject_owner = Patchbay_engine.source_owner =
       (** The performer the event itself names: a Task move's, as the move
           committed it. [None] when it names none. *)
 
+let prepare_trigger_step ~config ~now ~subject_owner ~needs enabled_patches =
+  (* Preload all external workspace reads strictly outside the durable
+     patchbay-state lock to avoid nested I/O or lock-order inversion. *)
+  let rosters,require_membership,require_roster =
+    preload_routing_rosters ~config ~patches:(if needs.needs_rosters then enabled_patches else []) in
+  let goals =
+    if needs.needs_goals then preload_goals ~config else Ok StringMap.empty
+  in
+  let approvals_clear =
+    if needs.needs_approvals then preload_approvals_clear ~config else Ok false
+  in
+  let owner_of_subject =
+    match subject_owner with
+    | Owner_at_event owner ->
+        (* One routing step asks only for the routed envelope's subject:
+           every envelope it derives keeps that [subject_key]. *)
+        fun ~subject_key:_ -> owner
+    | Owner_in_backlog ->
+        make_owner_of_subject
+          ~task_owners:
+            (if needs.needs_tasks then preload_task_owners ~config
+             else Ok StringMap.empty)
+  in
+  let eval_gate = make_eval_gate ~require_roster ~rosters ~goals ~approvals_clear in
+  fun state envelope ->
+    Patchbay_engine.step_trigger ~require_membership ~require_roster
+      ~patches:enabled_patches ~eval_gate ~rosters ~owner_of_subject ~now_unix:now state envelope
+
 let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?goal_input ?queued_source ?(deferred=[]) ~subject_owner
     (envelope : Patchbay_signal.trigger_envelope) :
     (Patchbay_engine.dispatched_effect list, emit_error) result =
@@ -1594,42 +1645,14 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
         | Some _ | None ->
             if Patchbay_signal.is_native_terminal envelope
             then refused Terminal_routes_unavailable error.detail else error) in
-  let schedule =
-    match
-      Patchbay_first_class.schedule_id_of_module_addr envelope.source,
-      Patchbay_signal.schedule_tick_of_fact envelope.fact
-    with
-    | Some schedule_id, Some _ -> Some (schedule_id, envelope.subject_key)
-    | Some _, None | None, (Some _ | None) -> None in
   (* A queued source or producer checkpoint commits its routing decision even
      when no cable is installed. A later patch cannot receive a replay. *)
   match enabled_patches, queued_source with
-  | [], None when not from_goal_ledger && Option.is_none schedule -> Ok []
+  | [], None when not from_goal_ledger -> Ok []
   | [], _ | _ :: _, _ -> (
       let now = match now with Some t -> t | None -> Time_compat.now () in
-      (* Preload all external workspace reads strictly outside the durable
-         patchbay-state lock to avoid nested I/O or lock-order inversion. *)
-      let rosters,require_membership,require_roster = preload_routing_rosters ~config ~patches:enabled_patches in
       let needs = preload_needs_of_patches enabled_patches in
-      let goals =
-        if needs.needs_goals then preload_goals ~config else Ok StringMap.empty
-      in
-      let approvals_clear =
-        if needs.needs_approvals then preload_approvals_clear ~config else Ok false
-      in
-      let owner_of_subject =
-        match subject_owner with
-        | Owner_at_event owner ->
-            (* One routing step asks only for the routed envelope's subject:
-               every envelope it derives keeps that [subject_key]. *)
-            fun ~subject_key:_ -> owner
-        | Owner_in_backlog ->
-            make_owner_of_subject
-              ~task_owners:
-                (if needs.needs_tasks then preload_task_owners ~config
-                 else Ok StringMap.empty)
-      in
-      let eval_gate = make_eval_gate ~require_roster ~rosters ~goals ~approvals_clear in
+      let step = prepare_trigger_step ~config ~now ~subject_owner ~needs enabled_patches in
       let module E = Patchbay_engine in
       let step_res =
         let open Result.Syntax in
@@ -1645,11 +1668,7 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
               | Some source -> E.take_source ~deferred prior source.sequence in
             let replay =
               if from_goal_ledger then E.goal_replay prior envelope
-              else match schedule with
-                | Some (schedule_id, occurrence_id)
-                  when E.schedule_already_routed prior ~schedule_id ~occurrence_id ->
-                    E.Already_routed
-                | Some _ | None -> E.New_event
+              else E.New_event
             in
             match pending, replay with
             | _, E.Identity_conflict ->
@@ -1660,8 +1679,7 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
             | None, E.New_event -> Ok ([], [], false)
             | Some input, E.New_event ->
                 let* routed, effects =
-                  try Ok (E.step_trigger ~require_membership ~require_roster ~patches:enabled_patches ~eval_gate ~rosters
-                      ~owner_of_subject ~now_unix:now input envelope)
+                  try Ok (step input envelope)
                   with Routing_input_unavailable detail -> Error (refused Routing_inputs_unavailable detail) in
                 (* A Join can close on any producer. Resolve private recipients
                    before committing its slots and the native delivery obligations. *)
@@ -1676,10 +1694,6 @@ let route_trigger ~(config : Workspace.config) ?now ?(from_goal_ledger=false) ?g
                  | Ok (next, deliveries) ->
                      let next = match queued_source with
                        | Some _ -> E.note_terminal_source_routed next ~event:envelope ~deliveries
-                       | None -> next in
-                     let next = match schedule with
-                       | Some (schedule_id, occurrence_id) ->
-                           E.note_schedule_routed next ~schedule_id ~occurrence_id
                        | None -> next in
                      let json = E.state_to_yojson next in
                      if json = E.state_to_yojson loaded then Ok (effects, deliveries, false)
@@ -1990,11 +2004,50 @@ let emit_goal_row ~config ~now ?goal_input envelope =
 let emit_trigger ~config ?now envelope =
   route_trigger ~config ?now ~subject_owner:Owner_in_backlog envelope
 
-let emit_schedule_tick ~config ~now ~schedule_id ~occurrence_id ~keeper_name ~message =
-  let envelope = Patchbay_producer.envelope
-      (Schedule_due { schedule_id; occurrence_id; keeper_name; message }) in
-  emit_trigger ~config ~now envelope
-  |> Result.map (fun _ -> ())
+type schedule_pass = Preview | Claimed
+
+let emit_schedule_tick ~config ~pass ~now ~due_at ~schedule_id ~occurrence_id ~keeper_name
+    ~message ~needs_reply =
+  let open Result.Syntax in
+  let module E = Patchbay_engine in
+  let config_root = config_root_of config in
+  let decision state = E.schedule_decision state ~schedule_id ~occurrence_id in
+  let route () =
+    let* snapshot = load_state_unlocked ~config_root in
+    match decision snapshot with
+    | Some selected -> Ok selected
+    | None ->
+        let* patches = readable_patches ~config_root in
+        let needs = schedule_needs ~schedule_id ~keeper_name patches in
+        let step = prepare_trigger_step ~config ~now ~subject_owner:Owner_in_backlog ~needs patches in
+        let event = Patchbay_producer.envelope
+            (Schedule_due { schedule_id; occurrence_id; keeper_name; message }) in
+        let plan state =
+          let routed, effects = step state event in
+          let+ selected, passive =
+            E.scheduled_inbox ~due_for:(due_for ~now:due_at) ~keeper_name ~needs_reply effects
+            |> Result.map_error (refused Keeper_recipient_unavailable) in
+          routed, selected, passive
+        in
+        match pass with
+        | Preview -> let+ _, selected, _ = plan snapshot in selected
+        | Claimed ->
+            let* selected, deliveries, changed = with_state_lock ~config_root (fun () ->
+              let* state = load_state_unlocked ~config_root in
+              match decision state with
+              | Some selected -> Ok (selected, [], false)
+              | None ->
+                  let* routed, selected, passive = plan state in
+                  let* staged, deliveries = stage_deliveries ~now routed passive in
+                  let next = E.note_schedule_routed staged ~schedule_id ~occurrence_id selected in
+                  let+ () = save_state_unlocked ~config_root (E.state_to_yojson next) in
+                  selected, deliveries, true) in
+            let* () = offer_deliveries ~config ~config_root deliveries in
+            if changed && patches <> [] then broadcast_patchbay_updated ~effect_count:(List.length deliveries);
+            Ok selected
+  in
+  (try route () with
+   | Routing_input_unavailable detail -> Error (refused Routing_inputs_unavailable detail))
   |> Result.map_error emit_error_to_string
 
 let emit_best_effort ~label ~config ?now ?(subject_owner = Owner_in_backlog)

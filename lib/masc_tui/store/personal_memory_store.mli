@@ -3,8 +3,9 @@
 
     The rows are private. They live only in {!view}: {!close} and opening
     another view drop them. What outlives a view is the [plan_id] of each
-    retraction still unanswered, so a reply that can no longer arrive is not
-    forgotten without a word.
+    retraction still unanswered and the minimum revision of any Keeper
+    whose retraction was durable but whose snapshot was behind. No
+    account, fact, or reason is retained after closing.
 
     A confirmation starts only on a loaded list, and every way out of that
     list withdraws it, so a fact chosen from one list is never sent against
@@ -16,6 +17,7 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 type listing =
+  | Awaiting_recovery of Wire_personal_memory.recovery
   | Reading
   | Not_sent of Rbac.deny_reason
       (** This session may not read the route, so nothing was asked. *)
@@ -107,7 +109,8 @@ val answer :
     it is the view that sent it. *)
 
 val rereads_after : Wire_personal_memory.retraction_outcome -> bool
-(** Whether the list may differ from the one the request was chosen from. *)
+(** Whether to request an automatic refresh. A recovery receipt needs
+    operator attention before another read. *)
 
 type read_back =
   | Still_listed
@@ -123,3 +126,6 @@ val has_unanswered : t -> bool
     one closed since. *)
 
 val forget_unanswered : t -> t
+
+(** Revision requirements are private to a workspace and session. *)
+val forget_recovery : t -> t

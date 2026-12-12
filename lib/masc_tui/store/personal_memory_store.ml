@@ -3,6 +3,7 @@ open Masc_tui_protocol
 module W = Wire_personal_memory
 
 type listing =
+  | Awaiting_recovery of W.recovery
   | Reading
   | Not_sent of Rbac.deny_reason
   | Failed of W.read_failure
@@ -32,9 +33,10 @@ type t = {
   last_generation : int;
   current : view option;
   unanswered : string list;
+  pending : (string * W.recovery) list;
 }
 
-let empty = { last_generation = 0; current = None; unanswered = [] }
+let empty = { last_generation = 0; current = None; unanswered = []; pending = [] }
 let view t = t.current
 let close t = { t with current = None }
 
@@ -77,7 +79,7 @@ let read_again t =
 let facts (view : view) =
   match view.listing with
   | Loaded (W.Snapshot { facts; revision = _ }) -> facts
-  | Loaded W.No_snapshot | Reading | Not_sent _ | Failed _ -> []
+  | Loaded W.No_snapshot | Awaiting_recovery _ | Reading | Not_sent _ | Failed _ -> []
 
 let selection_index (view : view) =
   Option.bind view.cursor (fun chosen ->
@@ -88,27 +90,36 @@ let selection_index (view : view) =
 let selected (view : view) =
   Option.bind (selection_index view) (List.nth_opt (facts view))
 
+(* A snapshot older than an acknowledged journal line cannot supply
+   another retraction, even when this view reopened since the write. *)
 let observe ~keeper ~generation result t =
-  update
-    (fun (view : view) ->
-      match view.listing with
-      | Reading
-        when view.generation = generation && String.equal view.keeper keeper ->
-          let listing =
-            match result with
-            | Ok inventory -> Loaded inventory
-            | Error failure -> Failed failure
-          in
-          let view = { view with listing } in
-          let cursor =
-            match (view.cursor, facts view) with
-            | None, (first : W.fact) :: _ -> Some first.memory_id
-            | (Some _ as kept), _ -> kept
-            | None, [] -> None
-          in
-          { view with cursor }
-      | Reading | Not_sent _ | Failed _ | Loaded _ -> view)
-    t
+  match t.current with
+  | Some ({ listing = Reading; _ } as view)
+    when view.generation = generation && String.equal view.keeper keeper ->
+      let listing =
+        match result, List.assoc_opt keeper t.pending with
+        | Error failure, _ -> Failed failure
+        | Ok inventory, Some (W.Snapshot_pending { revision; _ } as wait) ->
+            (match inventory with
+             | W.Snapshot row when row.revision >= revision -> Loaded inventory
+             | W.Snapshot _ | W.No_snapshot -> Awaiting_recovery wait)
+        | Ok inventory, (None | Some W.Append_unconfirmed) -> Loaded inventory
+      in
+      let view = { view with listing } in
+      let cursor =
+        match (view.cursor, facts view) with
+        | None, (first : W.fact) :: _ -> Some first.memory_id
+        | (Some _ as kept), _ -> kept
+        | None, [] -> None
+      in
+      let pending =
+        match listing with
+        | Loaded _ -> List.remove_assoc keeper t.pending
+        | Reading | Not_sent _ | Failed _ | Awaiting_recovery _ -> t.pending
+      in
+      { t with current = Some { view with cursor }; pending }
+  | Some { listing = Reading | Not_sent _ | Failed _ | Loaded _ | Awaiting_recovery _; _ }
+  | None -> t
 
 let move ~direction ~page_rows t =
   update
@@ -204,28 +215,40 @@ let send ~plan_id t =
               , request ))
             (W.reason_of_input reason_input))
 
-let answer (request : W.retraction_request) outcome t =
-  let t =
-    { t with
-      unanswered =
-        List.filter
-          (fun sent -> not (String.equal sent request.plan_id))
-          t.unanswered
-    }
-  in
-  update
-    (fun (view : view) ->
-      match view.retraction with
-      | Sending sent when String.equal sent.plan_id request.plan_id ->
-          { view with
-            retraction = Answered { memory_id = request.memory_id; outcome }
-          }
-      | Idle | Confirming _ | Withdrawn | Sending _ | Answered _ -> view)
-    t
+let answer (request : W.retraction_request) (outcome : W.retraction_outcome) t =
+  if not (List.mem request.plan_id t.unanswered) then t
+  else
+    let unanswered = List.filter (fun id -> not (String.equal id request.plan_id)) t.unanswered in
+    let recovery =
+      match outcome with
+      | W.Recovery_required wait -> Some wait
+      | W.Retracted _ | W.Not_current | W.Not_taken _ | W.Rejected _ | W.Unconfirmed _ -> None
+    in
+    let pending =
+      match recovery with
+      | Some (W.Snapshot_pending _ as wait) ->
+          (request.keeper, wait) :: List.remove_assoc request.keeper t.pending
+      | None | Some W.Append_unconfirmed -> t.pending
+    in
+    update
+      (fun (view : view) ->
+        let listing =
+          match recovery with
+          | Some wait when String.equal request.keeper view.keeper -> Awaiting_recovery wait
+          | Some _ | None -> view.listing
+        in
+        let retraction =
+          match view.retraction with
+          | Sending sent when String.equal sent.plan_id request.plan_id ->
+              Answered { memory_id = request.memory_id; outcome }
+          | Idle | Confirming _ | Withdrawn | Sending _ | Answered _ -> view.retraction
+        in
+        { view with listing; retraction })
+      { t with unanswered; pending }
 
 let rereads_after : W.retraction_outcome -> bool = function
   | W.Retracted _ | W.Not_current | W.Not_taken _ | W.Unconfirmed _ -> true
-  | W.Rejected _ -> false
+  | W.Recovery_required _ | W.Rejected _ -> false
 
 type read_back =
   | Still_listed
@@ -234,7 +257,7 @@ type read_back =
 
 let read_back ~memory_id (view : view) =
   match view.listing with
-  | Reading | Not_sent _ | Failed _ -> Not_read
+  | Awaiting_recovery _ | Reading | Not_sent _ | Failed _ -> Not_read
   | Loaded (W.No_snapshot | W.Snapshot _) ->
       if
         List.exists
@@ -249,6 +272,7 @@ let holds_rows t =
   | Some view -> (
       match view.listing with
       | Loaded (W.No_snapshot | W.Snapshot _) -> true
-      | Reading | Not_sent _ | Failed _ -> false)
+      | Awaiting_recovery _ | Reading | Not_sent _ | Failed _ -> false)
 
 let forget_unanswered t = { t with unanswered = [] }
+let forget_recovery t = if t.pending = [] then t else { t with pending = [] }

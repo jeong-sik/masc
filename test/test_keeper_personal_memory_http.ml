@@ -512,14 +512,14 @@ let test_the_terminal_client_reads_and_retracts () =
    | Tui_wire.Retracted { removed_memory_ids; _ } ->
      check bool "the fact left Memory" true (List.mem fact.memory_id removed_memory_ids)
    | Tui_wire.Not_current | Tui_wire.Rejected _ | Tui_wire.Not_taken _
-   | Tui_wire.Unconfirmed _ -> fail "the client did not read a retraction");
+   | Tui_wire.Recovery_required _ | Tui_wire.Unconfirmed _ -> fail "the client did not read a retraction");
   (match read admin with
    | Ok (Tui_wire.Snapshot { facts = []; revision = _ }) -> ()
    | Ok _ | Error _ -> fail "the retracted fact is still listed");
   match post_retraction ~state ~actor request with
   | Tui_wire.Not_current -> ()
   | Tui_wire.Retracted _ | Tui_wire.Rejected _ | Tui_wire.Not_taken _
-  | Tui_wire.Unconfirmed _ -> fail "sending it again does not read as not current"
+  | Tui_wire.Recovery_required _ | Tui_wire.Unconfirmed _ -> fail "sending it again does not read as not current"
 ;;
 
 let test_memory_scenes () =
@@ -1095,7 +1095,7 @@ let test_the_terminal_client_reads_a_write_no_writer_got () =
   | Tui_wire.Not_taken Tui_wire.Keeper_not_registered -> ()
   | Tui_wire.Not_taken Tui_wire.No_writer_in_process
   | Tui_wire.Retracted _ | Tui_wire.Not_current | Tui_wire.Rejected _
-  | Tui_wire.Unconfirmed _ -> fail "an unregistered Keeper does not read as not taken"
+  | Tui_wire.Recovery_required _ | Tui_wire.Unconfirmed _ -> fail "an unregistered Keeper does not read as not taken"
 ;;
 
 let test_reply_memory_formation () =

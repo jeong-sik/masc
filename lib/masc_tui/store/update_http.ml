@@ -288,6 +288,14 @@ let apply_operator_note_save ~now ~keeper ~modal_submission_id result (m : Model
    read after the view, and its rows, are gone. *)
 let personal_retraction_toast : Wire_personal_memory.retraction_outcome -> _ =
   function
+  | Wire_personal_memory.Recovery_required (Snapshot_pending _) ->
+      ( Model.Toast_warning
+      , Say.make ~ko:"철회를 기록했습니다. 스냅샷 복구가 필요합니다"
+          ~en:"Retraction committed. Snapshot recovery is pending" )
+  | Wire_personal_memory.Recovery_required Append_unconfirmed ->
+      ( Model.Toast_warning
+      , Say.make ~ko:"철회 여부를 확인하지 못했습니다. 복구 후 저널을 확인하세요"
+          ~en:"Retraction unconfirmed. Check the journal after recovery" )
   | Wire_personal_memory.Retracted _ ->
       ( Model.Toast_success
       , Say.make ~ko:"개인 기억 fact를 철회했어요"
@@ -336,6 +344,7 @@ let apply_personal_retraction ~now (m : Model.t)
   let next, probes =
     match outcome with
     | Wire_personal_memory.Rejected (401 | 403) -> maybe_recheck_auth ~now next
+    | Wire_personal_memory.Recovery_required _
     | Wire_personal_memory.Rejected _ | Wire_personal_memory.Retracted _
     | Wire_personal_memory.Not_current | Wire_personal_memory.Not_taken _
     | Wire_personal_memory.Unconfirmed _ ->

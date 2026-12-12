@@ -916,15 +916,18 @@ let settle_personal_memory ~now ~(before : Model.t) (after : Model.t) =
         }
     else after
   in
+  let identity_left =
+    epoch_left
+    || not (Option.equal ( = ) before.server_identity.workspace after.server_identity.workspace)
+  in
+  let after =
+    if identity_left || not (Rbac.is_allowed after.auth_session Rbac.Admin_only)
+    then { after with personal_memory = Personal_memory_store.forget_recovery after.personal_memory }
+    else after
+  in
   match Personal_memory_store.view after.personal_memory with
   | None -> after
   | Some _ ->
-      let identity_left =
-        epoch_left
-        || not
-             (Option.equal ( = ) before.server_identity.workspace
-                after.server_identity.workspace)
-      in
       let rows_refused =
         Personal_memory_store.holds_rows after.personal_memory
         && not (Rbac.is_allowed after.auth_session Rbac.Admin_only)

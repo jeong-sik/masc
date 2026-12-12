@@ -260,6 +260,20 @@ let unwritable ?(code = "keeper_not_registered") ?(stopped_at = "mem-a")
 let answered ~status json =
   W.retraction_of_response request ~status ~body:(Yojson.Safe.to_string json)
 
+let recovery_receipt code disposition extra : Yojson.Safe.t =
+  `Assoc
+    (fields (unwritable ~code ())
+     @ [ "effect_disposition", `String disposition
+       ; "what_committed", `String "diagnostic only" ]
+     @ extra)
+
+let deferred =
+  recovery_receipt "snapshot_pending" "proven_post_effect"
+    [ "commit_seq", `Int 9; "revision", `Int 8 ]
+
+let uncertain =
+  recovery_receipt "append_unconfirmed" "effect_outcome_unknown" []
+
 let test_a_matching_receipt_is_read () =
   (match answered ~status:200 (receipt [ retracted_row ]) with
    | W.Retracted { revision; removed_memory_ids; support_invalidations } ->
@@ -268,16 +282,37 @@ let test_a_matching_receipt_is_read () =
          removed_memory_ids;
        Alcotest.(check int) "lost support" 1
          (List.length support_invalidations)
-   | W.Not_current | W.Rejected _ | W.Not_taken _ | W.Unconfirmed _ ->
+   | W.Recovery_required _ | W.Not_current | W.Rejected _ | W.Not_taken _ | W.Unconfirmed _ ->
        Alcotest.fail "not read as retracted");
   Alcotest.(check bool) "not current" true
     (match answered ~status:200 (receipt [ not_current_row ]) with
      | W.Not_current -> true
-     | W.Retracted _ | W.Rejected _ | W.Not_taken _ | W.Unconfirmed _ -> false)
+     | W.Recovery_required _ | W.Retracted _ | W.Rejected _ | W.Not_taken _ | W.Unconfirmed _ -> false)
 
 let unconfirmed = function
   | W.Unconfirmed _ -> true
-  | W.Retracted _ | W.Not_current | W.Rejected _ | W.Not_taken _ -> false
+  | W.Recovery_required _ | W.Retracted _ | W.Not_current | W.Rejected _ | W.Not_taken _ -> false
+
+let test_recovery_requires_matching_evidence () =
+  let read = answered ~status:503 in
+  Alcotest.(check bool) "the line is durable" true
+    (read deferred = W.Recovery_required (W.Snapshot_pending { commit_seq = 9; revision = 8 }));
+  Alcotest.(check bool) "the line is uncertain" true
+    (read uncertain = W.Recovery_required W.Append_unconfirmed);
+  List.iter (fun bad -> Alcotest.(check bool) "no matched recovery evidence" true
+      (unconfirmed (read bad)))
+    [ with_extra deferred; without "revision" deferred
+    ; set "commit_seq" (`Int 0) deferred; set "revision" (`Float 8.) deferred
+    ; set "effect_disposition" (`String "effect_outcome_unknown") deferred
+    ; set "effect_disposition" (`String "proven_post_effect") uncertain
+    ; set "stopped_at_memory_id" (`String "mem-b") deferred
+    ; set "keeper" (`String "beta") uncertain
+    ; set "plan_id" (`String "another") deferred
+    ; set "retractions" (`List [ retracted_row ]) deferred
+    ; `Assoc (("revision", `Int 8) :: fields uncertain)
+    ; `Assoc (("revision", `Int 7) :: fields deferred) ];
+  Alcotest.(check bool) "unexpected status" true
+    (unconfirmed (answered ~status:500 deferred))
 
 let test_a_receipt_that_does_not_match_confirms_nothing () =
   let good = receipt [ retracted_row ] in
@@ -315,14 +350,14 @@ let test_refusals_are_not_success () =
       Alcotest.(check bool) (string_of_int status) true
         (match answered ~status (`Assoc []) with
          | W.Rejected seen -> seen = status
-         | W.Retracted _ | W.Not_current | W.Not_taken _ | W.Unconfirmed _ ->
+         | W.Recovery_required _ | W.Retracted _ | W.Not_current | W.Not_taken _ | W.Unconfirmed _ ->
              false))
     [ 400; 401; 403; 404; 409; 413; 429 ];
   Alcotest.(check bool) "the writer did not take it" true
     (match answered ~status:503 (unwritable ()) with
      | W.Not_taken W.Keeper_not_registered -> true
      | W.Not_taken W.No_writer_in_process
-     | W.Retracted _ | W.Not_current | W.Rejected _ | W.Unconfirmed _ -> false)
+     | W.Recovery_required _ | W.Retracted _ | W.Not_current | W.Rejected _ | W.Unconfirmed _ -> false)
 
 let test_only_a_write_no_writer_got_is_not_taken () =
   Alcotest.(check bool) "no writer in this process" true
@@ -331,7 +366,7 @@ let test_only_a_write_no_writer_got_is_not_taken () =
      with
      | W.Not_taken W.No_writer_in_process -> true
      | W.Not_taken W.Keeper_not_registered
-     | W.Retracted _ | W.Not_current | W.Rejected _ | W.Unconfirmed _ -> false);
+     | W.Recovery_required _ | W.Retracted _ | W.Not_current | W.Rejected _ | W.Unconfirmed _ -> false);
   List.iter
     (fun (status, code) ->
       Alcotest.(check bool) code true
@@ -339,7 +374,7 @@ let test_only_a_write_no_writer_got_is_not_taken () =
          | W.Unconfirmed (W.Unsettled_write seen) -> String.equal seen code
          | W.Unconfirmed
              (W.No_answer _ | W.Unexpected_status _ | W.Unreadable_receipt _)
-         | W.Retracted _ | W.Not_current | W.Rejected _ | W.Not_taken _ ->
+         | W.Recovery_required _ | W.Retracted _ | W.Not_current | W.Rejected _ | W.Not_taken _ ->
              false))
     [ (503, "store_stopped_raised")
     ; (503, "store_stopped_store_unwritable")
@@ -390,7 +425,7 @@ let down t = S.move ~direction:Keymap.Down ~page_rows:10 t
 let is_reading t =
   match (view t).listing with
   | S.Reading -> true
-  | S.Not_sent _ | S.Failed _ | S.Loaded _ -> false
+  | S.Awaiting_recovery _ | S.Not_sent _ | S.Failed _ | S.Loaded _ -> false
 
 let is_idle t =
   match (view t).retraction with
@@ -555,6 +590,42 @@ let test_only_a_refused_write_keeps_the_list () =
         ; support_invalidations = []
         }
     ]
+
+let test_recovery_invalidates_stale_selections () =
+  let before, mine = sent (loaded [ "mem-a" ]) in
+  List.iter (fun body ->
+      let outcome = answered ~status:503 body in
+      let t = S.answer mine outcome before in
+      Alcotest.(check bool) "no immediate reconciliation by GET" false (S.rereads_after outcome);
+      Alcotest.(check bool) "drop the old list" false (S.holds_rows t);
+      Alcotest.(check bool) "cannot retry old selection" true
+        (Option.is_none (confirming_id (S.begin_confirmation t))))
+    [ uncertain; deferred ];
+  let delayed = answered ~status:503 deferred in
+  let other, generation = S.open_reading ~keeper:"beta" (S.close before) in
+  let other = S.answer mine delayed other in
+  let other = S.observe ~keeper:"beta" ~generation (snapshot [ "mem-b" ]) other in
+  Alcotest.(check (option string)) "a different Keeper keeps its own list" (Some "mem-b")
+    (confirming_id (S.begin_confirmation other));
+  let waiting, generation = S.open_reading ~keeper (S.close before) in
+  let waiting = S.answer mine delayed waiting in
+  let late = S.observe ~keeper ~generation (snapshot [ "mem-a" ]) waiting in
+  Alcotest.(check bool) "a read started before recovery cannot replace the warning"
+    false (S.holds_rows late);
+  let t = S.answer mine delayed (S.close before) in
+  let reopened, generation = S.open_reading ~keeper t in
+  let missing = S.observe ~keeper ~generation (Ok W.No_snapshot) reopened in
+  Alcotest.(check bool) "absence cannot clear the revision" false (S.holds_rows missing);
+  let stale = S.observe ~keeper ~generation (snapshot [ "mem-a" ]) reopened in
+  Alcotest.(check bool) "a stale snapshot remains hidden" false (S.holds_rows stale);
+  let again, next = reread stale in
+  let confirmed = S.observe ~keeper ~generation:next
+      (Ok (W.Snapshot { revision = 8; facts = [ fact "mem-b" ] })) again in
+  Alcotest.(check (option string)) "a new revision can be used" (Some "mem-b")
+    (confirming_id (S.begin_confirmation confirmed));
+  let opened, generation = S.open_reading ~keeper (S.forget_recovery t) in
+  Alcotest.(check bool) "another session starts without an old revision" true
+    (S.holds_rows (S.observe ~keeper ~generation (snapshot [ "mem-a" ]) opened))
 
 let test_no_confirmation_while_an_answer_is_out () =
   let t, mine = sent (loaded [ "mem-a" ]) in
@@ -733,7 +804,7 @@ let test_a_session_that_may_not_read_asks_nothing () =
   Alcotest.(check bool) "the view says why" true
     (match S.view (personal m) with
      | Some { listing = S.Not_sent _; _ } -> true
-     | Some { listing = S.Reading | S.Failed _ | S.Loaded _; _ } | None ->
+     | Some { listing = S.Awaiting_recovery _ | S.Reading | S.Failed _ | S.Loaded _; _ } | None ->
          false);
   let demoted = { (with_rows [ "mem-a" ]) with auth_session = worker } in
   let demoted = after demoted Keymap.Input.Down in
@@ -843,6 +914,8 @@ let test_a_toast_carries_no_row_value () =
           ; removed_memory_ids = [ "mem-a"; marker ]
           ; support_invalidations = []
           } )
+    ; ("snapshot pending", W.Recovery_required (W.Snapshot_pending { commit_seq = 9; revision = 8 }))
+    ; ("append unconfirmed", W.Recovery_required W.Append_unconfirmed)
     ; ("not current", W.Not_current)
     ; ("rejected", W.Rejected 400)
     ; ("not taken", W.Not_taken W.No_writer_in_process)
@@ -1044,6 +1117,7 @@ let () =
     ; ( "retraction wire"
       , [ case "one exact fact is named"
             test_the_retraction_names_one_exact_fact
+        ; case "a recovery receipt needs exact evidence" test_recovery_requires_matching_evidence
         ; case "a matching receipt is read" test_a_matching_receipt_is_read
         ; case "a receipt that does not match confirms nothing"
             test_a_receipt_that_does_not_match_confirms_nothing
@@ -1053,6 +1127,7 @@ let () =
         ] )
     ; ( "store"
       , [ case "a late reply changes nothing" test_a_late_reply_changes_nothing
+        ; case "recovery invalidates stale selections" test_recovery_invalidates_stale_selections
         ; case "closing drops the rows" test_closing_drops_the_rows
         ; case "confirming needs a loaded list and a reason"
             test_a_confirmation_needs_a_loaded_list_and_a_reason

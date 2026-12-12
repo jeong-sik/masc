@@ -102,7 +102,12 @@ type unconfirmed =
           may be on disk. The string is the server's code. It is shown, never
           branched on. *)
 
+type recovery =
+  | Snapshot_pending of { commit_seq : int; revision : int }
+  | Append_unconfirmed
+
 type retraction_outcome =
+  | Recovery_required of recovery
   | Retracted of retracted
   | Not_current
       (** The server answered [not_current]: it held no such fact. *)
@@ -116,4 +121,6 @@ type retraction_outcome =
 val retraction_of_response :
   retraction_request -> status:int -> body:string -> retraction_outcome
 (** [Retracted] and [Not_current] need a [200] receipt that names this Keeper,
-    this [plan_id] and exactly this [memory_id]. *)
+    this [plan_id] and exactly this [memory_id]. [Recovery_required]
+    needs their exact 503 receipt, the matching effect disposition and,
+    for a confirmed retraction, the journal sequence and revision. *)

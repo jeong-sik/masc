@@ -193,7 +193,7 @@ let measurement_work_to_yojson work =
           "prior_roots", Patchbay_causes.roots_to_yojson work.origin.prior_roots;
           "content_revision", `String work.revision; "changed_content", `Bool work.changed_content]
 
-let encode ~(previous : Goal_document.goal) (goal : Goal_document.goal) = function
+let encode ~previous_measurement_bound ~(previous : Goal_document.goal) (goal : Goal_document.goal) = function
   | Phase_changed cause ->
       (match phase_changed ~previous goal cause with
        | Some row -> Ok row
@@ -224,6 +224,7 @@ let encode ~(previous : Goal_document.goal) (goal : Goal_document.goal) = functi
         ( Goal_document.Measured
         , `Assoc
             ([ "measurement_id", `String measurement_id
+            ; "previous_measurement_bound", `Int previous_measurement_bound
             ; "goal_id", `String goal.id
             ; "criterion_revision", `String criterion_revision
             ; "observed_value", `String observed_value
@@ -397,6 +398,70 @@ let ledger_row_of_event (event : Goal_document.pending_event) =
              then Ok work else Error "measurement identity conflicts with the recorded work")
     | Created | Updated | Phase | Edited | Proof_reopened | Criterion_reviewed -> Ok None in
   Ok { event_id = event.event_id; goal_id = event.goal_id; recorded; measurement_work }
+
+type commit_evidence =
+  | Other_goal_write
+  | Measurement_write of { work : measurement_work option; previous_bound : int option }
+
+(* Reading a ledger projection only needs a subset of some payloads. Proving
+   that a different writer owned a reserved revision needs its commit data. *)
+let commit_evidence (event : Goal_document.pending_event) =
+  let open Result.Syntax in
+  let invalid () = Error ("invalid Goal commit evidence: " ^ event.event_id) in
+  let payload = event.payload in
+  let* fields = match payload with
+    | `Assoc fields when List.compare_lengths fields
+          (List.sort_uniq (fun (a,_) (b,_) -> String.compare a b) fields) = 0 -> Ok fields
+    | _ -> invalid () in
+  let* row = ledger_row_of_event event in
+  match event.kind with
+  | Measured ->
+      let* _ = caller_of_payload payload in
+      let* _ = text_field payload "recorded_at" in
+      let* previous_bound = match List.assoc_opt "previous_measurement_bound" fields with
+        | None -> Ok None
+        | Some (`Int bound) when bound >= 0 && bound < event.store_revision -> Ok (Some bound)
+        | Some _ -> invalid () in
+      if Json_util.get_string payload "measurement_id" = Some event.event_id
+         && Json_util.get_string payload "goal_id" = Some event.goal_id
+      then Ok (Measurement_write { work=row.measurement_work; previous_bound })
+      else invalid ()
+  | Created | Updated ->
+      let* _ = caller_of_payload payload in
+      let goal_fields = List.remove_assoc "actor" (List.remove_assoc "store_version" fields) in
+      (match Goal_document.goal_of_yojson (`Assoc goal_fields), List.assoc_opt "store_version" fields with
+       | Ok goal, Some (`Int version) when String.equal goal.id event.goal_id
+                                   && version = event.store_revision -> Ok Other_goal_write
+       | _ -> invalid ())
+  | Criterion_reviewed ->
+      let* kind,id = actor_field payload in
+      let* request_id = text_field payload "request_id" in
+      if kind = Criterion_review_actor && String.equal request_id id then Ok Other_goal_write
+      else invalid ()
+  | Phase ->
+      let* _ = text_field payload "cause" in
+      (match List.assoc_opt "previous_phase" fields with
+       | Some previous when Result.is_ok (Goal_phase.of_yojson previous) -> Ok Other_goal_write
+       | Some _ | None -> invalid ())
+  | Proof_reopened ->
+      let* _ = caller_of_payload payload in
+      let* _ = phase_field payload in
+      (match List.assoc_opt "previous_completion" fields with
+       | Some completion -> let* _ = text_field completion "state" in Ok Other_goal_write
+       | None -> invalid ())
+  | Edited ->
+      let* _ = caller_of_payload payload in
+      let changed valid = function
+        | `Assoc ["from",before; "to",after] | `Assoc ["to",after; "from",before] ->
+            valid before && valid after && before <> after
+        | _ -> false in
+      let edit = function
+        | "priority",diff -> changed (function
+            | `Int p -> Goal_document.priority_in_range p | _ -> false) diff
+        | "due_date",diff -> changed (function `String _ | `Null -> true | _ -> false) diff
+        | _ -> false in
+      let edits = List.remove_assoc "actor" fields in
+      if edits <> [] && List.for_all edit edits then Ok Other_goal_write else invalid ()
 
 let ledger_row_of_line line =
   let open Result.Syntax in

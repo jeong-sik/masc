@@ -109,6 +109,7 @@ type state = {
   updated_at : string;
   goals : goal list;
   pending_events : pending_event list;
+  measurement_revision_bound : int option;
 }
 
 let goal_fields (goal : goal) =
@@ -132,12 +133,13 @@ let goal_to_yojson goal = `Assoc (goal_fields goal)
 
 let state_to_yojson (state : state) =
   `Assoc
-    [
+    ([
       ("version", `Int state.version);
       ("updated_at", `String state.updated_at);
       ("goals", `List (List.map goal_to_yojson state.goals));
       ("pending_events", `List (List.map pending_event_to_yojson state.pending_events));
-    ]
+    ] @ Option.to_list (Option.map (fun bound -> "measurement_revision_bound", `Int bound)
+           state.measurement_revision_bound))
 
 (* {1 Decoder}
 
@@ -347,6 +349,11 @@ let state_of_yojson : Yojson.Safe.t -> (state, schema_rejection) result = functi
             collect (goal :: acc) rest
       in
       let* goals = collect [] rows in
+      let* measurement_revision_bound =
+        match Json_util.assoc_member_opt "measurement_revision_bound" json with
+        | None -> Ok None
+        | Some (`Int value) when value >= 0 && value <= version -> Ok (Some value)
+        | Some _ -> rejected ~field:"measurement_revision_bound" "invalid measurement revision bound" in
       let* pending_events =
         let module String_set = Set.Make (String) in
         let rec collect_events seen acc = function
@@ -361,10 +368,14 @@ let state_of_yojson : Yojson.Safe.t -> (state, schema_rejection) result = functi
                   (event :: acc)
                   rest in
         match Json_util.assoc_member_opt "pending_events" json with
-        | None -> Ok []
+        | None when Option.is_none measurement_revision_bound -> Ok []
+        | None -> rejected ~field:"pending_events" "the measured outbox is missing"
         | Some (`List rows) -> collect_events String_set.empty [] rows
         | Some _ -> rejected ~field:"pending_events" "pending_events must be a list" in
-      Ok { version; updated_at; goals; pending_events }
+      (match measurement_revision_bound with
+       | Some bound when List.exists (fun row -> row.kind = Measured && row.store_revision > bound) pending_events ->
+           rejected ~field:"measurement_revision_bound" "the outbox contains a later measurement"
+       | Some _ | None -> Ok { version; updated_at; goals; pending_events; measurement_revision_bound })
   | json ->
       rejected ~field:document_root_field
         ("state is not an object: " ^ Yojson.Safe.to_string json)

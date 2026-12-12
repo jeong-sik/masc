@@ -55,7 +55,7 @@ let goal_in phase id title =
    holds the phase, not the work — so it survives alongside Executing. *)
 let seed_all_phases config =
   Goal_store.write_state config
-    { pending_events = []; version = 1
+    { pending_events = []; measurement_revision_bound = None; version = 1
     ; updated_at = Masc_domain.now_iso ()
     ; goals =
         [ goal_in Goal_phase.Executing "goal-executing" "still work"
@@ -70,7 +70,7 @@ let seed_all_phases config =
    mistaken for an empty list produced some other way. *)
 let seed_terminal_phases_only config =
   Goal_store.write_state config
-    { pending_events = []; version = 1
+    { pending_events = []; measurement_revision_bound = None; version = 1
     ; updated_at = Masc_domain.now_iso ()
     ; goals =
         [ goal_in Goal_phase.Completed "goal-completed" "already achieved"
@@ -326,7 +326,7 @@ let rendered_world_state config =
 let test_no_goal_is_offered_as_work_to_pick_up () =
   with_workspace @@ fun config ->
   Goal_store.write_state config
-    { pending_events = []; version = 1
+    { pending_events = []; measurement_revision_bound = None; version = 1
     ; updated_at = Masc_domain.now_iso ()
     ; goals =
         [ goal_in Goal_phase.Executing "goal-open" "nobody started this"
@@ -370,7 +370,7 @@ max-concurrent = 1
     procedure = "independently reviewed playable audio essays";
     last_review_note = Some "Audio has not yet been played back." } in
   Goal_store.write_state config
-    { pending_events = []; version = 1; updated_at = Masc_domain.now_iso (); goals = [goal] };
+    { pending_events = []; measurement_revision_bound = None; version = 1; updated_at = Masc_domain.now_iso (); goals = [goal] };
   let meta = keeper_meta () in
   let check_criterion expected_metric expected_target expected_review absent_text () =
     let observation = Keeper_world_observation.observe
@@ -397,7 +397,7 @@ max-concurrent = 1
     "\"condition\":\"1\"" "Audio has not yet been played back."
     "Provide an explicit measurable criterion." ();
   Goal_store.write_state config
-    { pending_events = []; version = 1; updated_at = Masc_domain.now_iso ();
+    { pending_events = []; measurement_revision_bound = None; version = 1; updated_at = Masc_domain.now_iso ();
       goals = [{ goal with measure = Goal_measure_fixture.measure; procedure = "read the fixture";
         last_review_note = Some "Provide an explicit measurable criterion." }] };
   check_criterion "\"procedure\":\"read the fixture\""
@@ -526,7 +526,7 @@ let test_goal_measurement_tracks_current_revision_and_read_failure () =
     }
   in
   Goal_store.write_state config
-    { pending_events = []; version = 1
+    { pending_events = []; measurement_revision_bound = None; version = 1
     ; updated_at = Masc_domain.now_iso (); goals = [ declared_goal ]
     };
   let summary () =
@@ -575,7 +575,7 @@ let test_goal_measurement_tracks_current_revision_and_read_failure () =
   check bool "world state labels observation separately from verified completion" true
     (contains_in measured_world "not verified completion or an instruction");
   Goal_store.write_state config
-    { pending_events = []; version = 1
+    { pending_events = []; measurement_revision_bound = None; version = 1
     ; updated_at = Masc_domain.now_iso ()
     ; goals = [ { goal with criterion_revision = "changed-criterion" } ]
     };
@@ -607,7 +607,7 @@ let test_goal_measurement_tracks_current_revision_and_read_failure () =
 let test_a_measurement_or_a_claim_moves_only_the_goal_observations () =
   with_workspace @@ fun config ->
   Goal_store.write_state config
-    { pending_events = []; version = 1
+    { pending_events = []; measurement_revision_bound = None; version = 1
     ; updated_at = Masc_domain.now_iso ()
     ; goals =
         [ { (goal_in Goal_phase.Executing "goal-executing" "still work") with
@@ -694,7 +694,7 @@ let goal_at phase ~priority ~created_at ~updated_at id =
 
 let write_goals config goals =
   Goal_store.write_state config
-    { pending_events = []; version = 1
+    { pending_events = []; measurement_revision_bound = None; version = 1
     ; updated_at = Masc_domain.now_iso (); goals }
 ;;
 

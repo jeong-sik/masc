@@ -43,7 +43,16 @@ let ensure_dirs config =
    write on an [Uninitialized] store; no reader
    builds it. *)
 let default_state : unit -> state = fun () ->
-  { version = 1; updated_at = Masc_domain.now_iso (); goals = []; pending_events = [] }
+  { version = 1; updated_at = Masc_domain.now_iso (); goals = []; pending_events = [];
+    measurement_revision_bound = None }
+
+(* With no prior certificate, the loaded version itself is a conservative
+   upper bound. A non-measurement write carries it forward, including an ACK
+   or deletion that owns a revision without emitting a ledger event. *)
+let measurement_bound (state : state) =
+  match state.measurement_revision_bound with
+  | Some bound -> bound
+  | None -> state.version
 
 (* {1 Source} *)
 
@@ -536,11 +545,11 @@ let commit_state config prepare =
 (* The intents a commit adds to the outbox, in order. The store fills each
    row from the Goal before and after this commit, so a phase row names the
    phases that actually moved. *)
-let pending_rows ~previous (updated : goal) ~revision ~now rows =
+let pending_rows ~previous_measurement_bound ~previous (updated : goal) ~revision ~now rows =
   let rec encode acc = function
     | [] -> Ok (List.rev acc)
     | row :: rest ->
-        (match Goal_event_row.encode ~previous updated row with
+        (match Goal_event_row.encode ~previous_measurement_bound ~previous updated row with
          | Error detail -> Error (Rejected detail)
          | Ok (kind, payload) ->
              let event_id = match row with
@@ -589,15 +598,18 @@ let transact_goal_with_input_state ?effects ?on_primary_commit config ~goal_id f
           | false, [] -> Ok (current, result)
           | true, _ | false, _ :: _ ->
             let revision = state.version + 1 in
-            let* events = pending_rows ~previous:current updated ~revision ~now rows in
+            let previous_measurement_bound = measurement_bound state in
+            let* events = pending_rows ~previous_measurement_bound ~previous:current updated ~revision ~now rows in
+            let measured = List.exists (fun (event : pending_event) -> event.kind = Measured) events in
             let next =
               { version = revision
               ; updated_at = now
               ; goals = if changed then replace_goal state.goals updated else state.goals
               ; pending_events = state.pending_events @ events
+              ; measurement_revision_bound = Some (if measured then revision else previous_measurement_bound)
               } in
             let projection_effect =
-              if changed || List.exists (fun (event : pending_event) -> event.kind = Measured) events
+              if changed || measured
               then Projection_changed else Projection_unchanged in
             let after_primary_commit () = Option.iter (fun notify -> notify updated result) on_primary_commit in
             (match write_state_with_effect ~after_primary_commit ~projection_effect config next with
@@ -623,6 +635,7 @@ let delete_goal config ~goal_id : (delete_goal_outcome, delete_goal_error) resul
               write_state_result
                 config
                 { state with version = state.version + 1
+                ; measurement_revision_bound = Some (measurement_bound state)
                 ; goals =
                     List.filter
                       (fun goal -> not (String.equal goal.id goal_id))
@@ -857,6 +870,7 @@ let flush_pending_events_locked config =
           if changed then projection_source_changed config;
           (match write_state_with_effect ~projection_effect:Projection_unchanged config
                    { state with pending_events = []; version = state.version + 1;
+                     measurement_revision_bound = Some (measurement_bound state);
                      updated_at = Masc_domain.now_iso () } with
            | Ok () -> ()
            | Error detail ->
@@ -999,7 +1013,8 @@ let upsert_goal_with_events config ~actor ?id ?title ?measure ?procedure
           Ok {
             next_state =
               { version = revision; updated_at = now; goals;
-                pending_events = state.pending_events @ pending };
+                pending_events = state.pending_events @ pending;
+                measurement_revision_bound = Some (measurement_bound state) };
             value = goal, action, pending;
           })
 

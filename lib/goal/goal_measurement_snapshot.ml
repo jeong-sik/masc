@@ -155,11 +155,12 @@ let is_measured (event : Goal_document.pending_event) =
 let has_pending (state : Goal_document.state) = List.exists is_measured state.pending_events
 
 let of_pending (event : Goal_document.pending_event) =
-  let witness = match Json_util.assoc_member_opt "turn_work" event.payload with Some _ -> ["turn_work"] | None -> [] in
+  let witness = List.filter (fun field -> Option.is_some (Json_util.assoc_member_opt field event.payload))
+      ["turn_work"; "previous_measurement_bound"] in
   let* payload = fields "measured payload"
     (witness @ [ "measurement_id"; "goal_id"; "criterion_revision"; "observed_value";
       "evidence"; "actor"; "recorded_at" ]) event.payload in
-  let* _ = Goal_event_row.measurement_work_of_payload payload in
+  let* _ = Goal_event_row.commit_evidence event in
   let* id = text payload "measurement_id" in
   let* goal_id = text payload "goal_id" in
   let* criterion_revision = text payload "criterion_revision" in

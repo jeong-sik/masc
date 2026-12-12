@@ -116,6 +116,7 @@ val phase_changed :
     when both share a phase: nothing moved. *)
 
 val encode :
+  previous_measurement_bound:int ->
   previous:Goal_document.goal ->
   Goal_document.goal ->
   t ->
@@ -203,8 +204,14 @@ val is_row_id : string -> bool
 (** The rule {!ledger_row_of_line} holds a row's [event_id] and [goal_id]
     to. *)
 
-val ledger_row_of_event : Goal_document.pending_event -> (ledger_row, string) result
-(** Read a decoded outbox or ledger envelope using the same payload checks. *)
+type commit_evidence =
+  | Other_goal_write
+  | Measurement_write of { work : measurement_work option; previous_bound : int option }
+
+val commit_evidence : Goal_document.pending_event -> (commit_evidence, string) result
+(** Validate the writer's identity and payload before using a competing
+    transaction as proof. A measurement can also attest to the preceding
+    stretch of revisions in which no measurement was committed. *)
 
 val ledger_row_of_line : string -> (ledger_row, string) result
 (** One complete line, without its line break. [Error] says why the line is

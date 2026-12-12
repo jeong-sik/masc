@@ -1538,6 +1538,32 @@ let test_spurious_alone_cannot_skip () =
   check string "neither result committed a skip" bytes (file_bytes (log_path place))
 ;;
 
+let test_no_answer_shape () =
+  let place, value = asking_place () in
+  let bytes = file_bytes (log_path place) in
+  let refusal current ask units head_items =
+    let claimed = { (question place current) with offered = { units; head_items } } in
+    Machine.decide place current ~at:301.0
+      (ended current ask (No_answer { question = claimed; slots = sized Input_too_large }))
+  in
+  let invalid after =
+    check string "rejected before learning" "failed: read failed" (last_read_text after);
+    check int "no cached fact" 0 (facts_held after With_memory)
+  in
+  List.iter
+    (fun (units, items) -> invalid (refusal value 1 units items))
+    [ 1, 0; 1, -1; 0, 1; -1, 1; 2, -1 ];
+  let sparse = refusal value 1 2 0 in
+  check string "missing head with a later visible unit" "1 units" (asked_text sparse);
+  check int "a wider range never seeds the bottom" 0 (facts_held sparse With_memory);
+  invalid (refusal sparse 2 2 1);
+  let narrow = refusal sparse 2 1 6 in
+  check string "one unit may have several items" "3 items" (asked_text narrow);
+  invalid (refusal narrow 3 1 4);
+  invalid (refusal narrow 3 2 1);
+  check string "no position change" bytes (file_bytes (log_path place))
+;;
+
 (* E4 reads the refusal the last ask left, not the writer's state: it stays
    on while the pulse asks the item again (#54141). Other slots are another
    lane value and a write is another Memory, so the refusal is off until an
@@ -2191,6 +2217,7 @@ let () =
         ; test_case "only issued slots can speak" `Quick test_only_issued_slots_can_speak
         ; test_case "E4 on the lane judged at completion" `Quick test_e4_reads_the_judged_lane
         ; test_case "a spurious item-alone result cannot skip" `Quick test_spurious_alone_cannot_skip
+        ; test_case "one-item and sparse ranges" `Quick test_no_answer_shape
         ; test_case "E4 stands while the pulse asks the item again" `Quick
             test_e4_stands_while_the_pulse_asks_the_item_again
         ; test_case "a slot not admitted is a silent slot" `Quick

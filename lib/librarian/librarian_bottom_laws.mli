@@ -9,6 +9,10 @@ val snd : ('a1 * 'a2) -> 'a2
 
 val app : 'a1 list -> 'a1 list -> 'a1 list
 
+module Nat :
+ sig
+ end
+
 val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
@@ -109,3 +113,19 @@ val e4 : bool -> bool -> bool -> bool
 val decision :
   ('a1 -> 'a1 -> bool) -> ('a2 -> bool) -> which -> bool -> bool -> bool ->
   'a1 list -> ('a1, 'a2) votes -> action
+
+type request =
+| Unbounded
+| Unit_limit of int
+| Item_limit of int
+| Item_alone
+
+val request_kind : request -> which
+
+val same_request : request -> request -> bool
+
+val within : request -> int -> int -> bool
+
+val readable : int -> int -> bool
+
+val fits : request -> request -> which -> int -> int -> bool

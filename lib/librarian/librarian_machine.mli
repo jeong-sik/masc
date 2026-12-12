@@ -300,8 +300,8 @@ type event =
                       the lane value is the one the item was asked with; otherwise
                       the next ask
     Nothing_to_ask    the next ask
-    No_answer         Inconsistent question kinds and a purported item alone
-                      of any other size are read failures. Only outcomes from the
+    No_answer         Mismatched requests, unreadable offers and ranges
+                      beyond the issued limit are read failures. Only outcomes from the
                       original walk count. Judge them over the lane declared now.
                       More than one item: one of them refused, narrowed by what the
                       question carried; the next ask. None refused: rest.

@@ -30,6 +30,10 @@ let app x =
     | a :: l1 -> a :: (app0 l1 m)
   in app0 x
 
+module Nat =
+ struct
+ end
+
 (** val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list **)
 
 let flat_map f =
@@ -289,3 +293,68 @@ let e4 unread current same_lane =
 
 let decision eq_key input w current replaced unadmitted keys rows =
   choose w current replaced (judge eq_key input unadmitted keys rows)
+
+type request =
+| Unbounded
+| Unit_limit of int
+| Item_limit of int
+| Item_alone
+
+(** val request_kind : request -> which **)
+
+let request_kind = function
+| Unbounded -> With_memory
+| Unit_limit _ -> With_memory
+| Item_limit _ -> With_memory
+| Item_alone -> Alone
+
+(** val same_request : request -> request -> bool **)
+
+let same_request r s =
+  match r with
+  | Unbounded ->
+    (match s with
+     | Unbounded -> true
+     | Unit_limit _ -> false
+     | Item_limit _ -> false
+     | Item_alone -> false)
+  | Unit_limit n ->
+    (match s with
+     | Unbounded -> false
+     | Unit_limit m -> (=) n m
+     | Item_limit _ -> false
+     | Item_alone -> false)
+  | Item_limit n ->
+    (match s with
+     | Unbounded -> false
+     | Unit_limit _ -> false
+     | Item_limit m -> (=) n m
+     | Item_alone -> false)
+  | Item_alone ->
+    (match s with
+     | Unbounded -> false
+     | Unit_limit _ -> false
+     | Item_limit _ -> false
+     | Item_alone -> true)
+
+(** val within : request -> int -> int -> bool **)
+
+let within r u h =
+  match r with
+  | Unbounded -> true
+  | Unit_limit n -> (<=) u n
+  | Item_limit n -> (&&) ((=) u (Stdlib.Int.succ 0)) ((<=) h n)
+  | Item_alone -> (&&) ((=) u (Stdlib.Int.succ 0)) ((=) h (Stdlib.Int.succ 0))
+
+(** val readable : int -> int -> bool **)
+
+let readable u h =
+  (||) ((<) (Stdlib.Int.succ 0) u)
+    ((&&) ((=) u (Stdlib.Int.succ 0)) ((<) 0 h))
+
+(** val fits : request -> request -> which -> int -> int -> bool **)
+
+let fits r s shown u h =
+  (&&) ((&&) ((&&) (same_request r s) (readable u h)) (within r u h))
+    (consistent (request_kind r) (request_kind s) shown
+      ((&&) ((=) u (Stdlib.Int.succ 0)) ((=) h (Stdlib.Int.succ 0))))

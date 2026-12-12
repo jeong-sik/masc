@@ -3571,14 +3571,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const wiredToolCount = allTools.filter((t) => wiredModuleKeys.has(`tool:${t.toolName}`)).length
     return html`
       <article
-        className="pb-strip-card pb-strip-card--top"
+        className="pb-strip-card pb-strip-card--top pb-strip-card--tools"
         data-testid="pb-mod-tools"
         data-dimmed=${stripDimmed(toolKeys) ? 'true' : 'false'}
         data-unused=${unusedCard(toolKeys)}
       >
         <div className="pb-strip-body" data-pb-zone="top-control">
           <div className="pb-strip-kicker-row">
-            <span className="pb-kicker">도구</span>
+            <h2 className="pb-tool-title">${TOOLS_CARD_TITLE}</h2>
             ${(hiddenCount > 0 || expandedStrips.has(stripKey)) && html`
               <button
                 type="button"
@@ -3591,12 +3591,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
               </button>
             `}
           </div>
-          <h2 className="pb-strip-title">${TOOLS_CARD_TITLE}</h2>
-          <p className="pb-strip-sub" title="출력 전용 탭아웃: Keeper에게 특정 도구 사용을 강제하지 않고 실행 결과 신호만 선택 감지합니다">
-            ${wiredToolCount > 0
-              ? `이벤트 감지 ${wiredToolCount} / ${allTools.length}개 · 도구 선택은 Keeper 자율`
-              : `선택적 이벤트 감지 (${allTools.length}개) · 도구 선택은 Keeper 자율`}
-          </p>
+          <details className="pb-tool-info">
+            <summary>연결 ${wiredToolCount}/${allTools.length}<span className="sr-only"> · 도구 설명</span></summary>
+            <p>도구 선택은 Keeper 자율입니다. 연결한 출력에서 실행 결과만 받습니다.</p>
+          </details>
           ${!viewing && (expandedStrips.has(stripKey) || isFiltering) && html`
             <input
               type="search"

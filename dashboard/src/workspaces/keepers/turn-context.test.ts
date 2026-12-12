@@ -93,6 +93,11 @@ describe('keeper turn context', () => {
     expect(waitingCounts(inconsistent)).not.toMatch(/대기 [0-9]/)
   })
 
+  it('keeps an older idle inventory accessible without guessing how many rows are scheduled', () => {
+    const inventory = decodeWaitingSummary({ state: 'idle', waiting_count: 3, waiting_heads: [head()] })!
+    expect(waitingCounts(inventory)).toBe('목록 3건')
+  })
+
   it('keeps an unreadable waiting inventory apart from nothing waiting', () => {
     expect(decodeWaitingUnavailable([])).toBeNull()
     const unavailable = decodeWaitingUnavailable([head({ what: 'approval queue read failed' })])

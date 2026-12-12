@@ -66,7 +66,7 @@ import { channelsOf, readKeeperChannelBindings } from './keeper-channel-bindings
 import { KeeperChannelChips } from './keeper-channel-chips'
 import { KeeperIdentityChips } from './keeper-identity-chips'
 import { identityConnectionsOf, readKeeperIdentityConnections } from './keeper-identity-connections'
-import { isWaitingUnavailable, waitingCounts } from './turn-context'
+import { isWaitingUnavailable, waitingCountParts } from './turn-context'
 import { isImeComposing } from '../../lib/keyboard'
 import {
   DEBUG_FOLD_LABEL,
@@ -255,18 +255,21 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   else if (canAdminLifecycle && isPaused) restartButton = 'resume'
   const status = keeperStatusSentence({ keeper, turnStatus: props.turnStatus, restartButton })
   const statusWarning = approvalModeRestoreError !== null || status.tone === 'bad' || status.tone === 'unknown'
-  const waitingLabel = waitingUnavailable
-    ? '대기 목록 읽기 실패'
+  const waitingParts = waitingUnavailable
+    ? ['대기 목록 읽기 실패']
     : waitingSummary && waitingSummary.count > 0
-      ? waitingCounts(waitingSummary) ?? `대기 목록 ${waitingSummary.count}건`
-      : null
+      ? waitingCountParts(waitingSummary)
+      : []
+  const waitingLabel = waitingParts.join(' · ') || null
   const metaTriggerClass = approvalMode === 'yolo' || waitingUnavailable
     ? 'kp-meta-trigger kp-meta-trigger--bad'
     : statusWarning || (waitingSummary?.state_holding_count ?? waitingSummary?.count ?? 0) > 0
       ? 'kp-meta-trigger kp-meta-trigger--warn'
       : 'kp-meta-trigger'
   const statusLabel = approvalMode === 'yolo' ? '상태 · ⚠ YOLO' : statusWarning ? '상태 · ⚠' : '상태'
-  const metaTriggerLabel = `${statusLabel}${waitingLabel ? ` · ${waitingLabel}` : ''} ▾`
+  const metaTriggerLabel = html`
+    <span className="kp-status-label">${statusLabel}${waitingParts.map(part => html`<span key=${part}>· ${part}</span>`)} ▾</span>
+  `
   const metaName = waitingLabel ? `Keeper 런타임 상태 세부정보 · ${waitingLabel}` : 'Keeper 런타임 상태 세부정보'
   const overflowActionItems: PopoverMenuItem[] = [
     ...(canInterruptTurn && booted && keeper.active_turn === null

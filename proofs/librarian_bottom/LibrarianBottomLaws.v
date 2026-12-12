@@ -544,3 +544,248 @@ Theorem missing_head n :
 Proof.
   intro H. unfold fits. rewrite (proj2 (can_show n 0) (or_introl H)). reflexivity.
 Qed.
+
+(** Provenance across arbitrary interleavings of completed walks, retries,
+    declarations, writes and explicit clears. A slot that the walk does
+    not reach supplies a quiet observation. Only an actual typed refusal
+    of a key on the call list can introduce a new fact. *)
+Section Walks.
+Context {Key Fact Question Observation : Type}.
+Variable eq_key : Key -> Key -> bool.
+Hypothesis key_ok : forall k s, eq_key k s = true <-> k = s.
+Variable same : Question -> Question -> bool.
+Hypothesis same_ok : forall q r, same q r = true <-> q = r.
+Variable input : Fact -> bool.
+Variable classify : Observation -> vote Fact.
+Variable replay : Fact -> Observation.
+Hypothesis replay_ok : forall f, classify (replay f) = Measured f.
+
+Variable not_called : Observation.
+Hypothesis not_called_ok : classify not_called = Quiet.
+
+Definition fill (cached : @facts Key Fact) (visit : Key -> option Observation) k :=
+  (k, match find_fact eq_key k cached with
+      | Some f => replay f
+      | None => match visit k with Some v => v | None => not_called end
+      end).
+
+Definition to_votes (rows : list (Key * Observation)) :=
+  map (fun row => (fst row, classify (snd row))) rows.
+
+Record walk := {
+  kind : which;
+  asked : Question;
+  issued : list Key;
+  observed : Key -> option Observation
+}.
+
+Local Notation store := (@memory Key Fact Question).
+Definition prior (m : store) a := known same m (kind a) (asked a).
+Definition scheduled m a := call_list eq_key (prior m a) (issued a).
+Definition results m a :=
+  map (fill (prior m a) (observed a)) (issued a).
+Definition report m a := to_votes (select eq_key (issued a) (results m a)).
+Definition after m a := learn eq_key same m (kind a) (asked a) (report m a).
+
+(** Events carry the memory at the time of the call. Replaying from it
+    does not add an observation to the history. *)
+Definition claims := which -> Question -> Key -> Fact -> Prop.
+Definition measured a k f :=
+  exists v, observed a k = Some v /\ classify v = Measured f.
+
+Definition extend (said : claims) m a : claims :=
+  fun w q k f =>
+    said w q k f \/
+    (w = kind a /\ q = asked a /\ In k (scheduled m a) /\
+     measured a k f).
+
+Definition supported (m : store) (said : claims) :=
+  forall w q k f, In (k,f) (known same m w q) -> said w q k f.
+
+Theorem filled_source m a k f :
+  In (k, Measured f) (report m a) ->
+  In (k,f) (prior m a) \/
+  (In k (scheduled m a) /\ measured a k f).
+Proof.
+  unfold report, to_votes. rewrite in_map_iff.
+  intros [[x v] [E I]]. cbn in E. inversion E; subst x.
+  apply (select_exact eq_key key_ok) in I as [I K].
+  unfold results in I. apply in_map_iff in I as [s [H _]].
+  unfold fill in H. inversion H; subst s v.
+  destruct (find_fact eq_key k (prior m a)) as [g|] eqn:Z.
+  - rewrite replay_ok in *. left. replace f with g by congruence.
+    now apply (find_fact_source eq_key key_ok).
+  - right. split; [unfold scheduled; now apply call_exact|].
+    destruct (observed a k) as [value|] eqn:V.
+    + exists value. split; congruence.
+    + rewrite not_called_ok in *. discriminate.
+Qed.
+
+Theorem report_source m said a k f :
+  supported m said ->
+  matches eq_key k (report m a) = [(k, Measured f)] ->
+  extend said m a (kind a) (asked a) k f.
+Proof.
+  intros S M. assert (I : In (k,Measured f) (matches eq_key k (report m a)))
+    by (rewrite M; now left).
+  apply (matches_in eq_key key_ok) in I as [I _].
+  apply filled_source in I as [I|I]; [left; now apply S|right; tauto].
+Qed.
+
+Theorem preserve_support m said a :
+  supported m said -> supported (after m a) (extend said m a).
+Proof.
+  intros S w q k f I. unfold after in I.
+  apply (fact_source eq_key key_ok input same same_ok) in I as [I|[<- [<- M]]].
+  - left. now apply S.
+  - now apply report_source.
+Qed.
+
+(** This is the provider boundary. The capability table only restricts
+    measured observations, never quiet, missing or unsized outcomes. A
+    provider need not give a deterministic answer to a retry. *)
+Variable capable : Key -> Fact -> Prop.
+Definition typed m a :=
+  forall k f, In k (scheduled m a) -> measured a k f -> capable k f.
+
+Definition none_said : claims := fun _ _ _ _ => False.
+
+Inductive history : store -> claims -> Prop :=
+| Boot : history empty none_said
+| Walked : forall m said a, history m said -> typed m a ->
+    history (after m a) (extend said m a)
+| Cleared : forall m said, history m said -> history empty said.
+
+Theorem support_history m said : history m said -> supported m said.
+Proof.
+  intro H. induction H; try (intros w q k f I; destruct w; contradiction).
+  now apply preserve_support.
+Qed.
+
+Theorem said_by_provider m said :
+  history m said -> forall w q k f, said w q k f -> capable k f.
+Proof.
+  intro H. induction H as [|m said a H IH T|m said H IH]; intros w q k f F.
+  - contradiction.
+  - destruct F as [F|[_ [_ [I S]]]]; [now apply (IH _ _ _ _ F)|now apply T].
+  - now apply (IH _ _ _ _ F).
+Qed.
+
+Theorem no_cached_request m a k f :
+  In (k,f) (prior m a) -> ~ In k (scheduled m a).
+Proof. unfold scheduled. now apply (no_call_on_fact eq_key key_ok). Qed.
+
+Theorem suppressed_exact m a k :
+  In k (issued a) ->
+  (~ In k (scheduled m a) <-> exists f, In (k,f) (prior m a)).
+Proof.
+  intro I. split.
+  - intro N. destruct (find_fact eq_key k (prior m a)) as [v|] eqn:F.
+    + exists v. now apply (find_fact_source eq_key key_ok).
+    + exfalso. apply N. unfold scheduled. rewrite call_exact. auto.
+  - intros [f F]. now apply (no_cached_request m a k f).
+Qed.
+
+Theorem suppressed_with_evidence m said a k :
+  history m said -> In k (issued a) -> ~ In k (scheduled m a) ->
+  exists f, said (kind a) (asked a) k f /\ capable k f.
+Proof.
+  intros H I N. apply (suppressed_exact m a k I) in N as [f N].
+  exists f. assert (E : said (kind a) (asked a) k f) by (now apply (support_history H)).
+  split; [assumption|exact (said_by_provider H _ _ _ _ E)].
+Qed.
+
+Definition resolve m a current replaced u ks :=
+  decision eq_key input (kind a) current replaced u ks (report m a).
+
+Theorem descends_only_on_input m said a c b u ks :
+  history m said ->
+  lower (resolve m a c b u ks) ->
+  c = true /\ u = false /\ ks <> [] /\
+  forall k, In k ks ->
+    exists f, extend said m a (kind a) (asked a) k f /\ input f = true.
+Proof.
+  intros H D. unfold resolve in D.
+  apply (descends_exact eq_key key_ok) in D as [C [_ [U [N D]]]].
+  repeat split; try assumption.
+  intros k I. destruct (D k I) as [f [E T]].
+  exists f. split; [|assumption]. apply report_source; [now apply (support_history H)|exact E].
+Qed.
+
+Theorem all_size_evidence m said a c b u ks :
+  history m said -> typed m a -> uses_size (resolve m a c b u ks) ->
+  c = true /\ b = false /\ u = false /\ ks <> [] /\
+  forall k, In k ks ->
+    exists f, extend said m a (kind a) (asked a) k f /\ capable k f.
+Proof.
+  intros H T D. unfold resolve in D.
+  apply (sizing_exact eq_key key_ok) in D as [C [B [U [N D]]]].
+  repeat split; try assumption.
+  intros k I. destruct (D k I) as [f E]. exists f.
+  assert (F : extend said m a (kind a) (asked a) k f).
+  { apply report_source; [now apply (support_history H)|exact E]. }
+  split; [exact F|exact (said_by_provider (Walked H T) _ _ _ _ F)].
+Qed.
+
+Theorem unsized_lane_stays_above m said a c b u ks k :
+  history m said -> typed m a -> In k ks -> (forall f, ~ capable k f) ->
+  ~ uses_size (resolve m a c b u ks).
+Proof.
+  intros H T I N S.
+  destruct (all_size_evidence c b u ks H T S) as [_ [_ [_ [_ P]]]].
+  destruct (P k I) as [f [_ F]]. now apply (N f).
+Qed.
+
+Theorem no_silence_as_fact m a k f :
+  ~ measured a k f ->
+  In (k,f) (prior (after m a) a) -> In (k,f) (prior m a).
+Proof.
+  intros N I. unfold prior, after in I.
+  apply (fact_source eq_key key_ok input same same_ok) in I as [I|[_ [_ M]]]; [exact I|].
+  assert (E : In (k,Measured f) (matches eq_key k (report m a))) by (rewrite M; now left).
+  apply (matches_in eq_key key_ok) in E as [E _].
+  apply filled_source in E. tauto.
+Qed.
+
+Theorem no_repeat_on_unique_size m a k f :
+  matches eq_key k (report m a) = [(k,Measured f)] ->
+  ~ In k (scheduled (after m a) a).
+Proof.
+  intro E. apply (no_cached_request (after m a) a k f).
+  unfold prior, after. apply (learned_or_held eq_key key_ok input same same_ok).
+  left. exact E.
+Qed.
+
+Theorem reset_reopens a k :
+  In k (scheduled empty a) <-> In k (issued a).
+Proof.
+  unfold scheduled, prior. rewrite call_exact. destruct (kind a); cbn; tauto.
+Qed.
+Theorem unvisited_stays_unknown m a k :
+  observed a k = None -> find_fact eq_key k (prior m a) = None ->
+  find_fact eq_key k (prior (after m a) a) = None.
+Proof.
+  intros V F. rewrite (absent_iff eq_key key_ok) in *.
+  intros f I. apply (F f). apply no_silence_as_fact; [|exact I].
+  intros [v [H _]]. congruence.
+Qed.
+
+Theorem unvisited_blocks m a k c b u ks :
+  In k (scheduled m a) -> observed a k = None -> In k ks ->
+  ~ uses_size (resolve m a c b u ks).
+Proof.
+  intros S V I D. unfold resolve in D.
+  apply (sizing_exact eq_key key_ok) in D as [_ [_ [_ [_ E]]]].
+  destruct (E k I) as [f F].
+  assert (H : In (k,Measured f) (matches eq_key k (report m a))) by (rewrite F; now left).
+  apply (matches_in eq_key key_ok) in H as [H _].
+  apply filled_source in H as [C|[_ [v [P _]]]].
+  - exact (no_cached_request m a k f C S).
+  - congruence.
+Qed.
+
+Theorem visited_subset m a k f :
+  ~ In k (scheduled m a) ->
+  ~ extend none_said m a (kind a) (asked a) k f.
+Proof. unfold extend, none_said. tauto. Qed.
+End Walks.

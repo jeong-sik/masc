@@ -17,7 +17,7 @@ let vote : Outcome.unanswered -> Outcome.size_fact Laws.vote = function
   | Silent (_ : Outcome.silence) -> Quiet
 ;;
 
-let votes slots = List.map (fun (key, outcome) -> key, vote outcome) slots
+let votes slots = Laws.to_votes vote slots
 
 let learn t which question slots =
   Laws.learn Lane.equal_slot_key Librarian_question_id.equal t which question (votes slots)

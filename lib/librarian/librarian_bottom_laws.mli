@@ -13,6 +13,8 @@ module Nat :
  sig
  end
 
+val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
+
 val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
@@ -129,3 +131,9 @@ val within : request -> int -> int -> bool
 val readable : int -> int -> bool
 
 val fits : request -> request -> which -> int -> int -> bool
+
+val fill :
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a3) -> 'a3 -> ('a1, 'a2) facts -> ('a1 ->
+  'a3 option) -> 'a1 -> 'a1 * 'a3
+
+val to_votes : ('a3 -> 'a2 vote) -> ('a1 * 'a3) list -> ('a1 * 'a2 vote) list

@@ -34,6 +34,14 @@ module Nat =
  struct
  end
 
+(** val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list **)
+
+let map f =
+  let rec map0 = function
+  | [] -> []
+  | a :: t -> (f a) :: (map0 t)
+  in map0
+
 (** val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list **)
 
 let flat_map f =
@@ -358,3 +366,21 @@ let fits r s shown u h =
   (&&) ((&&) ((&&) (same_request r s) (readable u h)) (within r u h))
     (consistent (request_kind r) (request_kind s) shown
       ((&&) ((=) u (Stdlib.Int.succ 0)) ((=) h (Stdlib.Int.succ 0))))
+
+(** val fill :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a3) -> 'a3 -> ('a1, 'a2) facts -> ('a1
+    -> 'a3 option) -> 'a1 -> 'a1 * 'a3 **)
+
+let fill eq_key replay not_called cached visit k =
+  (k,
+    (match find_fact eq_key k cached with
+     | Some f -> replay f
+     | None -> (match visit k with
+                | Some v -> v
+                | None -> not_called)))
+
+(** val to_votes :
+    ('a3 -> 'a2 vote) -> ('a1 * 'a3) list -> ('a1 * 'a2 vote) list **)
+
+let to_votes classify rows =
+  map (fun row -> ((fst row), (classify (snd row)))) rows

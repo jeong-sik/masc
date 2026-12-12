@@ -10,6 +10,7 @@
 import { decodeKeeperAsksWire } from '../../api/hitl-decoders'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet } from '../../core/transport'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { decodeBoardPost, type BoardPostItem } from '../../workspaces/knowledge/types'
 import {
   decodeSchedulesResponse,
@@ -105,7 +106,7 @@ export async function readOpenAsksFeed(reason: FetchReason): Promise<readonly Op
 export async function readSchedulesFeed(reason: FetchReason): Promise<ScheduleFeed | null> {
   return valueOf(await resourceCache.fetch<ScheduleFeed>(
     schedulesKey,
-    (signal) => apiGet<ScheduleFeed>(SCHEDULES_PATH, { signal, decode: decodeScheduleFeed }),
+    (signal) => apiGet<ScheduleFeed>(SCHEDULES_PATH, { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, decode: decodeScheduleFeed }),
     options(reason),
   ))
 }

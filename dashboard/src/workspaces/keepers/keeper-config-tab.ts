@@ -11,6 +11,7 @@
  */
 
 import { html } from '../../lib/html'
+import { readFailureMessage } from '../../lib/read-failure'
 import { ShellIcon } from '../../shell/icons'
 import { OAuthServiceList } from '../../components/common/oauth-service-list'
 import { OAuthClientForm, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
@@ -197,7 +198,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
         setDrafts({})
       }
       if (schemaRes.error.kind !== 'aborted' && schemaRes.error.kind !== 'epoch_stale') {
-        setFailure({ message: afterApply ? `저장한 설정을 다시 읽지 못했어요. ${schemaRes.error.message}` : schemaRes.error.message })
+        const message = readFailureMessage(schemaRes.error)
+        setFailure({ message: afterApply ? `저장한 설정을 다시 읽지 못했어요. ${message}` : message })
       }
       return
     }
@@ -253,7 +255,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       setOauthCallbackUrl(provRes.value.callbackUrl)
       setProviderReadError(null)
     } else if (provRes.error.kind !== 'aborted' && provRes.error.kind !== 'epoch_stale') {
-      setProviderReadError(`OAuth 연결 조회 실패: ${provRes.error.message}`)
+      setProviderReadError(readFailureMessage(provRes.error))
     }
   }, [keeperName, ownershipKey, captureProviderFocus])
 
@@ -586,7 +588,14 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               관리자만 연결을 변경할 수 있습니다.
             </div>
           `}
-          ${providerReadError && html`<div className="ap-error" role="alert">${providerReadError}</div>`}
+          ${providerReadError && html`
+            <div className="kp-lifecycle-bar">
+              <span className="ap-error" role="alert">
+                ${providers ? '마지막 연결 목록 · 갱신 실패' : '연결 조회 실패'} · ${providerReadError}
+              </span>
+              <${RefreshButton} label="연결 다시 읽기" onRefresh=${loadProviders} />
+            </div>
+          `}
           ${oauthError && html`<div className="ap-error" role="alert">${oauthError}</div>`}
           ${canMutateOAuth && activeOAuthFlow && html`
             <div className="kp-block-card kp-block-card--tool" data-testid="keeper-config-oauth-flow" role="status">

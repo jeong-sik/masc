@@ -1616,6 +1616,35 @@ candidates = ["safe.model"]
     await checkCallbackPrecedence()
   })
 
+  it('retires a failed OAuth lookup on a successful retry for the same Keeper', async () => {
+    let reads = 0
+    let answer!: (reply: Response) => void
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), window.location.origin)
+      if (url.pathname === '/api/v1/gate/keepers') return jsonResponse({ keepers: [{ name: 'studio' }] })
+      if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
+        if (++reads === 1) return jsonResponse({ error: { message: 'service unavailable' } }, 503)
+        return new Promise<Response>(resolve => { answer = resolve })
+      }
+      if (url.pathname === '/api/v1/tool-metrics/series') return jsonResponse({ buckets: [], total: {} })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const ui = within(container)
+    fireEvent.click(await ui.findByText('Keeper OAuth'))
+    expect((await ui.findByText('service unavailable')).closest('[role="alert"]')).not.toBeNull()
+    const retry = ui.getByRole('button', { name: '조회' })
+    retry.focus()
+    fireEvent.click(retry)
+    await vi.waitFor(() => expect(retry.getAttribute('aria-busy')).toBe('true'))
+    fireEvent.click(retry)
+    expect(reads).toBe(2)
+    answer(jsonResponse({ providers: [] }))
+    await ui.findByText('연결 가능한 OAuth 제공자가 없습니다.')
+    expect(ui.queryByText(/service unavailable/)).toBeNull()
+    expect(document.activeElement).toBe(retry)
+  })
+
   it('reloads the Keeper list and the new default when Tools stays open across a session change', async () => {
     let roster = ['first-session']
     const reads: string[] = []

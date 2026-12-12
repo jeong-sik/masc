@@ -37,7 +37,7 @@ import { currentRoute, KEEPER_ENTITY_TAB_LABELS, parseKeeperEntityTab, type Keep
 import { isMobileViewport } from '../../shell/shell-state'
 import { registerSubroutePreloader } from '../registry'
 import type { WorkspaceViewProps } from '../types'
-import { isSignedInAccountMember } from './keeper-access'
+import { canAccessKeeperPrivateContent, isSignedInAccountMember } from './keeper-access'
 import {
   keeperRowName,
   loadKeeperRosterSource,
@@ -153,7 +153,7 @@ function needsTurnRefresh(before: Observed<KeeperListing> | undefined, after: Ke
       || before.data.rows.some((row, i) => row.name !== after.rows[i]?.name)
   }
   // A census can predate the first successful listing. Reconcile its gaps
-  // once on recovery. Persistent gaps (e.g. visibility) are for manual retry.
+  // once on recovery, before deciding which gaps need a manual retry.
   const { turns } = readKeeperRosterSources()
   return turns.kind === 'value' && !turns.stale && after.rows.some(row => missingTurn(row, turns.data))
 }
@@ -655,8 +655,13 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const turnUnavailable = (keeper: KeeperRosterItem) => turnRows !== null
     && (turnRows.get(keeper.name)?.status === 'unavailable' || missingTurn(keeper, turnRows))
   const selectedUnavailable = activeKeeper !== null && turnUnavailable(activeKeeper)
-  const visibleUnavailable = (selectedUnavailable && (!mobile || noticeInDetail))
-    || (!noticeInDetail && filteredRoster.kind === 'value' && filteredRoster.data.some(turnUnavailable))
+  // A row omitted from a successful read is still unknown to the header.
+  // An explicit failure can be retried even when the roster alone cannot
+  // establish that the reader normally sees this turn.
+  const needsRetry = (keeper: KeeperRosterItem) => turnUnavailable(keeper)
+    && (turnRows?.has(keeper.name) || canAccessKeeperPrivateContent(keeper.ownership, session))
+  const visibleUnavailable = (activeKeeper !== null && (!mobile || noticeInDetail) && needsRetry(activeKeeper))
+    || (!noticeInDetail && filteredRoster.kind === 'value' && filteredRoster.data.some(needsRetry))
   const readNotice = html`<${KeeperRosterNotice} roster=${roster} turns=${turns}
     unavailable=${visibleUnavailable} retryRoster=${retryListing} retryTurns=${() => refreshSource('turns', 'manual')} />`
   return html`

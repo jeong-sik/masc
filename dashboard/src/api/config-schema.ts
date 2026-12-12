@@ -1,4 +1,5 @@
 import { apiGetV2, apiMutateV2, type ApiError } from '../core/transport'
+import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import type { Result } from '../lib/result'
 import { isRecord, isStringArray } from '../lib/type-guards'
 
@@ -265,7 +266,7 @@ function decodeConfigPatchResult(raw: unknown, dryRun: boolean): ConfigPatchResu
 export function fetchConfigSchemaApi(target: string, signal?: AbortSignal): Promise<Result<ConfigSchemaData, ApiError>> {
   return apiGetV2<ConfigSchemaData>(
     '/api/v1/config/schema?target=' + encodeURIComponent(target),
-    { decode: decodeConfigSchema, signal },
+    { decode: decodeConfigSchema, signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
   )
 }
 

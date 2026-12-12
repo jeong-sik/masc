@@ -3,11 +3,12 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { READ_LATE_AFTER_MS, useStayedTrue } from '../../core/late-read'
 import type { Observed } from '../../core/resource-cache'
 import { html } from '../../lib/html'
+import { readFailureMessage } from '../../lib/read-failure'
 
 export function keeperReadError(read: Observed<unknown>): string | undefined {
   if (read.kind === 'absent' || read.kind === 'unreported') return read.reason || '조회할 수 없습니다.'
   const error = read.kind === 'failed' ? read.error : read.kind === 'value' ? read.refreshError : undefined
-  return error?.kind === 'timeout' ? '응답 시간이 초과되었습니다.' : error?.message
+  return error && readFailureMessage(error)
 }
 
 // A reply or an observer refresh can remove the button before the user presses it.

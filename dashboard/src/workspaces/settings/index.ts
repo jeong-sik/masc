@@ -20,6 +20,7 @@
  */
 
 import { html } from '../../lib/html'
+import { readFailureMessage } from '../../lib/read-failure'
 import {
   useCallback,
   useEffect,
@@ -1108,7 +1109,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           <${ErrorState}
             message=${schemaObs.error.kind === 'forbidden'
               ? '관리자(Admin) 권한이 필요한 설정 스키마입니다 (HTTP 403).'
-              : `설정 스키마 조회 실패: ${schemaObs.error.message}`}
+              : `설정 스키마 조회 실패 · ${readFailureMessage(schemaObs.error)}`}
           />
         `}
 

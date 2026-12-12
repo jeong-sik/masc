@@ -1314,6 +1314,17 @@ Definition valid rows :=
   forall newer row older, rows = newer ++ row :: older ->
   forall key, In (key,true) row -> earlier older key.
 
+Definition rewrite_at (xs : list atom) i :=
+  firstn i xs ++
+    map (fun a => (fst a,true)) (firstn 1 (skipn i xs)) ++
+    skipn (S i) xs.
+
+(** The write targets the full buffer. Split at the original boundary
+    after the write, even if the admission rule was too permissive. *)
+Definition purge before pending i :=
+  let xs := rewrite_at (before ++ pending) i in
+  (firstn (length before) xs, skipn (length before) xs).
+
 (** [before] ends at the most recent unit boundary. [pending] includes
     both closed data owed to a future unit and the open tail. *)
 Inductive history : list (list atom) -> list atom -> list atom -> Prop :=
@@ -1327,10 +1338,7 @@ Inductive history : list (list atom) -> list atom -> list atom -> Prop :=
 | Purge rows before pending i :
     history rows before pending ->
     i < rewrite_below (length (before ++ pending)) 0 (Some (length before)) ->
-    history rows
-      (firstn i before ++
-        map (fun a => (fst a,true)) (firstn 1 (skipn i before)) ++
-        skipn (S i) before) pending
+    history rows (fst (purge before pending i)) (snd (purge before pending i))
 | Replay rows before pending keep later :
     history rows before pending ->
     incl keep before -> incl later (before ++ pending) ->
@@ -1376,6 +1384,22 @@ Proof.
   cbn. now rewrite app_nil_r.
 Qed.
 
+Theorem purge_split before pending i :
+  i < rewrite_below (length (before ++ pending)) 0 (Some (length before)) ->
+  purge before pending i = (rewrite_at before i,pending).
+Proof.
+  intro I. destruct (prefix_only before pending I) as [L [F S]].
+  assert (P : firstn 1 (skipn i (before ++ pending)) = firstn 1 (skipn i before)).
+  { rewrite skipn_app, firstn_app, length_skipn.
+    replace (1 - (length before - i)) with 0 by lia. now rewrite firstn_O,app_nil_r. }
+  assert (N : length (rewrite_at before i) = length before).
+  { unfold rewrite_at. rewrite !length_app,length_map,!length_firstn,!length_skipn. lia. }
+  unfold purge. assert (A : rewrite_at (before ++ pending) i = rewrite_at before i ++ pending).
+  { unfold rewrite_at. now rewrite P,F,S,!app_assoc. }
+  rewrite A, <- N, firstn_app,skipn_app,Nat.sub_diag,firstn_all,skipn_all.
+  cbn. now rewrite app_nil_r.
+Qed.
+
 Theorem origins rows before pending :
   history rows before pending ->
   valid rows /\ Forall (known rows) before /\ Forall (safe rows) pending.
@@ -1394,7 +1418,8 @@ Proof.
     + rewrite Forall_forall in *. intros y Y.
       assert (X : In y p) by (apply (parts p n); auto).
       destruct (P _ X) as [S|A]; [now left|right; now apply earlier_more].
-  - split; auto. split; [|exact P]. rewrite Forall_forall in *.
+  - rewrite (purge_split b p I). split; auto. split; [|exact P].
+    cbn [fst rewrite_at]. rewrite Forall_forall in *.
     intros y Y. apply in_app_iff in Y. destruct Y as [A|Y].
     + apply B. apply (parts b i); auto.
     + apply in_app_iff in Y. destruct Y as [M|T].
@@ -1404,6 +1429,33 @@ Proof.
   - split; auto. rewrite !Forall_forall in *. split.
     + intros x I. apply B. now apply K.
     + intros x I. apply L in I. apply in_app_iff in I. destruct I; [right; apply B|apply P]; auto.
+Qed.
+
+(** Interpret the exact slices of a closed interval as occurrences
+    with payload provenance. Retain the open tail in [pending]. *)
+Theorem published_slices {T P : Type} (size : T -> nat) (make : T -> nat -> nat -> P)
+    (contents : T -> list atom) (decode : P -> list atom)
+    (len : forall x, length (contents x) = size x)
+    (bytes : forall x lo n, 0 < n -> lo + n <= size x ->
+       decode (make x lo n) = firstn n (skipn lo (contents x)))
+    rows before owed live xs reset baseline :
+  history rows before (owed ++ live) ->
+  flat_map contents xs = before ++ owed ->
+  let lo := length before in
+  let hi := length (before ++ owed) in
+  let mid := split_at reset lo baseline hi in
+  let row := flat_map decode (slices size make xs lo mid ++ slices size make xs mid hi) in
+  history (row :: rows) (before ++ owed) live /\
+  forall key, In (key,true) row -> earlier rows key.
+Proof.
+  intros H F. cbn zeta. rewrite (@split_same_run T size P make _ contents decode len bytes).
+  2: { apply split_bounds. rewrite length_app. lia. }
+  rewrite (@exact_slices T size P make _ contents decode len bytes), F,
+    <- skipn_firstn_comm, firstn_all, skipn_app, skipn_all, Nat.sub_diag.
+  cbn. pose proof (Expose (length owed) H) as E.
+  rewrite firstn_app,skipn_app,firstn_all,skipn_all,Nat.sub_diag in E.
+  cbn in E. rewrite app_nil_r in E. split; [exact E|].
+  exact ((proj1 (origins E)) [] owed rows eq_refl).
 Qed.
 
 Theorem first_named_as_written rows before pending newer row older x :
@@ -1433,10 +1485,7 @@ Proof.
   assert (A : history [] [] [(1,false)]) by (apply (Message 1 Empty)).
   pose proof (Expose 1 A) as B. cbn in B.
   assert (C : history [[(1,false)]] [(1,true)] []).
-  { change (history [[(1,false)]]
-      (firstn 0 [(1,false)] ++ map (fun a => (fst a,true)) (firstn 1 (skipn 0 [(1,false)]))
-        ++ skipn 1 [(1,false)]) []).
-    apply Purge; [exact B|cbn; auto]. }
+  { exact (Purge B (Nat.lt_0_succ 0)). }
   assert (D : history [[(1,false)]] [] [(1,true)]).
   { eapply Replay; [exact C|apply incl_nil_l|apply incl_appl; apply incl_refl]. }
   exact (Expose 1 D).
@@ -1454,7 +1503,9 @@ Qed.
 Theorem purge_above_mark :
   let boundary := 1 in let closed_count := 2 in
   boundary < closed_count /\ rewrite_below 2 0 (Some boundary) <= boundary /\
-  ~ valid [[(2,true)];[(1,false)]].
+  let pending := snd (purge [(1,false)] [(2,false)] boundary) in
+  pending = [(2,true)] /\
+  ~ valid [firstn 1 pending; [(1,false)]].
 Proof.
   cbn. repeat split; try lia.
   intro V. destruct (V [] [(2,true)] [[(1,false)]] eq_refl 2 (or_introl eq_refl))
@@ -1464,7 +1515,9 @@ Qed.
 Theorem purge_open :
   let boundary := 0 in let total_count := 1 in
   boundary < total_count /\ rewrite_below 1 0 (Some boundary) = 0 /\
-  ~ valid [[(3,true)]].
+  let pending := snd (purge [] [(3,false)] boundary) in
+  pending = [(3,true)] /\
+  ~ valid [firstn 1 pending].
 Proof. cbn. repeat split; auto using no_first_rewrite. Qed.
 End Origin.
 
@@ -1491,10 +1544,20 @@ Lemma can_fail_clear : reachable no no failed_clear.
 Proof. eapply Step; [apply can_save|apply Reset_installed]. Qed.
 
 Theorem held_owned :
-  live open_one = [7] /\ closed open_one = [] /\
-  lines (name (save open_one)) = [7] /\
-  split_at false 0 (length (closed open_one)) (length (closed one)) <= 0.
-Proof. cbn. repeat split; lia. Qed.
+  let exited := name open_one in
+  let saved := save exited in
+  let baseline := length (closed exited) in
+  let own := skipn (split_at false (length (prefix exited)) baseline (length (closed saved)))
+                   (closed saved) in
+  reachable no no (name saved) /\
+  live exited = [7] /\ lines exited = [] /\
+  In 7 own /\ lines (name saved) = [7] /\
+  advance (In_turn 4 false) (End_turn 4 true) = inl Between.
+Proof.
+  cbn zeta. split; [|cbn; intuition].
+  eapply Step; [|apply Named]. eapply Step; [|apply Save].
+  eapply Step; [apply can_open|apply Named].
+Qed.
 
 Theorem reset_closes_open :
   live open_one = [7] /\
@@ -1514,12 +1577,36 @@ Theorem process_start_closed_open :
     [Close 2 10].
 Proof. repeat split. Qed.
 
+(** The running turn keeps its admission receipt across log loss.
+    A store start creates a file with no Opened and leaves that turn
+    and its unsaved checkpoint alone. *)
+Record run := Running { log : file nat; ticket : option (nat * nat); checkpoint : state }.
+
+Definition admit_run id offset s :=
+  match @schedule nat nat nat nat (fun n => n) 9 10 (log s) false (Admit 0) with
+  | [Open _] => Running (Written (Some offset)) (Some (id,offset)) (checkpoint s)
+  | _ => s
+  end.
+Definition lose s := Running Empty (ticket s) (checkpoint s).
+Definition store_start s :=
+  if empty_file (log s)
+  then ([Start],Running (Written None) (ticket s) (begin_file (checkpoint s)))
+  else ([],s).
+Definition exit_run id s :=
+  let k := match ticket s with
+           | None => None
+           | Some (f,n) => admitted_offset Nat.eqb id f n
+           end in
+  @schedule nat nat nat nat (fun n => n) 9 10 (log s) false (Finish k 1).
+
 Theorem store_start_during_turn :
-  let old := Written (Some 2) in
-  let after_loss := @Empty nat in
-  @schedule nat nat nat nat (fun n => n) 9 10 old false (Finish (Some 2) 1) = [Close 2 1] /\
-  (if empty_file after_loss then [Start] else []) = [Start] /\
-  @schedule nat nat nat nat (fun n => n) 9 10 (Written None) false (Finish (Some 2) 1) = [].
+  let initial := Running (Written None) None blank in
+  let issued := admit_run 1 2 initial in
+  let in_flight := Running (log issued) (ticket issued) (add (checkpoint issued) 7) in
+  let '(written,started) := store_start (lose in_flight) in
+  exit_run 1 in_flight = [Close 2 1] /\
+  written = [Start] /\ ticket started = Some (1,2) /\
+  live (checkpoint started) = [7] /\ exit_run 2 started = [].
 Proof. repeat split. Qed.
 
 Theorem second_name :

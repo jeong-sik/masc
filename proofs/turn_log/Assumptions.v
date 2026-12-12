@@ -103,3 +103,5 @@ Print Assumptions Cases.remove_session_no_line.
 Print Assumptions Cases.stop_line_deduped.
 Print Assumptions Cases.withdrawn_by_count.
 Print Assumptions Cases.own_after_reset.
+Print Assumptions Origin.purge_split.
+Print Assumptions Origin.published_slices.

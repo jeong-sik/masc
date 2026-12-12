@@ -210,7 +210,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const subscriptionsObs = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   // A click picks a module in the rack, or a record in the past list.
   const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null)
-  const [detailVisible, setDetailVisible] = useState(false)
   const [subscriptionsSaving, setSubscriptionsSaving] = useState(false)
   /** Declaration saves answered after their card was gone: the card that is drawn then reads its file again. */
   const [lateDeclarationSaves, setLateDeclarationSaves] = useState(0)
@@ -1617,7 +1616,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
             <div style=${{ flex: '1 1 0%', minHeight: 0 }}>
               <${MasterDetail}
                 splitId="runtime-addons-rack"
-                onDetailVisibilityChange=${setDetailVisible}
                 masterLabel="Add-on 랙"
                 detailLabel="Add-on 상세"
                 defaultMasterWidth=${560}

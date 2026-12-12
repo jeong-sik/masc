@@ -41,7 +41,7 @@ let is_working_state (message : Agent_core.Types.message) =
   && List.mem_assoc working_state_marker_key message.metadata
 ;;
 
-let compaction_anchor_marker_key = "masc.compaction_anchor.v2"
+let compaction_anchor_marker_key = Llm_provider.Prompt_cache_boundary.compaction_anchor_marker_key
 let compaction_anchor_metadata = [ (compaction_anchor_marker_key, `Bool true) ]
 
 let is_untyped_compaction_anchor (msg : Agent_core.Types.message) =
@@ -50,8 +50,7 @@ let is_untyped_compaction_anchor (msg : Agent_core.Types.message) =
 ;;
 
 let is_compaction_anchor (msg : Agent_core.Types.message) =
-  (msg.origin = Agent_core.Types.Outside_context
-   && List.assoc_opt compaction_anchor_marker_key msg.metadata = Some (`Bool true))
+  Llm_provider.Prompt_cache_boundary.is_compaction_anchor msg
   || is_untyped_compaction_anchor msg
 ;;
 

@@ -554,31 +554,6 @@ let attach_breakpoint_to_last_eligible_item (items : Yojson.Safe.t list) =
   loop [] (List.rev items)
 ;;
 
-(* Split [messages] into [(prefix, trailing_volatile)] ONLY when [messages]
-   ends with a non-empty contiguous suffix of trailing volatile context
-   messages ([System_context] | [Outside_context]) AND zero such messages
-   appear earlier in [prefix]. *)
-let split_trailing_system_context (messages : message list) =
-  let is_trailing_volatile (m : message) =
-    match m.origin with
-    | System_context | Outside_context -> true
-    | Conversation
-    | Historical_system_context
-    | Recovery_instruction
-    | Tool_result_followup
-    | Agent_instruction -> false
-  in
-  let rec take_rev suffix = function
-    | m :: rest when is_trailing_volatile m -> take_rev (m :: suffix) rest
-    | rest -> List.rev rest, suffix
-  in
-  let prefix, trailing = take_rev [] (List.rev messages) in
-  match trailing with
-  | [] -> None
-  | _ :: _ ->
-    if List.exists is_trailing_volatile prefix then None else Some (prefix, trailing)
-;;
-
 (* Output-token budget (clamp WARN included) and sampling-drop policy
    (dialect WARN included) are single-sourced with the Chat Completions
    builder; Responses only renames the budget wire field to
@@ -687,7 +662,7 @@ let build_request_artifact
       && config.cache_system_prompt
       && not has_previous_response_id
     then (
-      match split_trailing_system_context projected_messages with
+      match Prompt_cache_boundary.split ~prior_outside:Only_anchors projected_messages with
       | None ->
         developer_system_items @ List.concat_map input_items_of_message projected_messages, false
       | Some (prefix_messages, trailing_system_context) ->

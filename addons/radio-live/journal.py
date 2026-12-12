@@ -349,6 +349,11 @@ def episode(db, start):
         "panels": rows("SELECT * FROM appearances WHERE start=? ORDER BY voiced") if has_table(db, "appearances") else [],
         "intervals": rows("SELECT * FROM intervals WHERE start=? ORDER BY announced") if has_table(db, "intervals") else [],
         "votes": dict(db.execute("SELECT vote,count(*) FROM feedback WHERE start=? GROUP BY vote", (start,))),
+        # Intake and event time can fall outside the shift that owns the ticket.
+        "fulfilled_requests": rows("""SELECT c.start,c.at,c.selection,c.taken_by FROM choices c
+                                      JOIN music m ON m.ticket=c.taken_by WHERE m.start=? ORDER BY c.at"""),
+        "ticket_decisions": rows("""SELECT t.start,t.at,t.action,t.ticket FROM transitions t
+                                    JOIN breaks b ON b.ticket=t.ticket WHERE b.start=? ORDER BY t.seq"""),
         "requests": rows("SELECT at,selection,taken_by FROM choices WHERE start=? ORDER BY at"),
         "breaks": breaks,
         "songs": rows("SELECT * FROM music WHERE start=? ORDER BY placed"),

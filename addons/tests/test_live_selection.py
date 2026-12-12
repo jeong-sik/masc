@@ -257,6 +257,37 @@ class SelectionTests(Harness, unittest.TestCase):
         self.stage.close()
         return call["ticket"]
 
+    def test_archive_links_a_previous_days_request_to_the_actual_placement(self):
+        j = self.journal
+        yesterday, today = self.now - DAY, self.now
+        j.request(yesterday, identity("held"), self.track.video)
+        j.request(yesterday + 1, identity("waiting"), self.other.video)
+        j.request(today, identity("current"), self.track.video)
+        key = self.submitted()
+        j.announce(key, self.now, 4, identity("voice"), 128)
+        j.finish(key, self.now + 4, self.track)
+        prior, current = j.archive(START - DAY), j.archive(START)
+        self.assertEqual([r["at"] for r in prior["requests"]], [yesterday, yesterday + 1])
+        self.assertEqual(current["requests"], [{"at": today, "selection": self.track.video, "taken_by": key}])
+        self.assertEqual(prior["fulfilled_requests"], [])
+        self.assertEqual(current["fulfilled_requests"], [
+            {"start": START - DAY, "at": yesterday, "selection": self.track.video, "taken_by": key},
+            {"start": START, "at": today, "selection": self.track.video, "taken_by": key}])
+
+    def test_archive_keeps_boundary_decisions_on_the_clock_and_with_their_microphone(self):
+        j = self.journal
+        key = self.submitted()
+        j.note(self.now, "submitted", key)
+        j.note(self.now, "studio_open")
+        j.cancel(key, START + SLOT, "programme_change")
+        prior, following = j.archive(START), j.archive(START + SLOT)
+        self.assertEqual([d["action"] for d in prior["decisions"]], ["submitted", "studio_open"])
+        self.assertEqual(following["decisions"], [{"at": START + SLOT, "action": "programme_change", "ticket": key}])
+        self.assertEqual(prior["ticket_decisions"], [
+            {"start": START, "at": self.now, "action": "submitted", "ticket": key},
+            {"start": START + SLOT, "at": START + SLOT, "action": "programme_change", "ticket": key}])
+        self.assertEqual(following["ticket_decisions"], [])
+
     def test_late_introduction_or_delayed_song_cannot_cross_the_handover(self):
         journal = self.journal
         end = START + SLOT

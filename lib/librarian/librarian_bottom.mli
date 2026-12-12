@@ -9,15 +9,16 @@
     alone, and an ask does not call a slot that has one.
 
     A fact is held under the question's id and the slot's key. Another
-    Memory version or another declaration gives another id, and another
-    slot value another key, so nothing has to be cleared when they change:
-    a fact under an id or key not asked now is not found. The writer
+    rendering of Memory, a changed prompt or a different item can give a
+    different id. The snapshot basis is checked separately. The question
+    asked alone can keep its id across writes. A change of target or window
+    gives the slot another key, even under the same name. The writer
     empties this when reading moves, on an operator's [Resume] and at boot,
     the three times of §7.4.
     Nothing here reads a file or a clock.
 
-    [specs/bug-models/LibrarianBottom.tla] has the same rules: [bottom],
-    [Learn] and [Fold] there are {!t}, {!learn} and {!fold} here. *)
+    The decision functions are extracted from
+    [proofs/librarian_bottom/LibrarianBottomLaws.v]. *)
 
 (** Which of the head item's two questions. *)
 type which =
@@ -36,7 +37,7 @@ val known
   -> Librarian_question_id.t
   -> (Librarian_memory_lane.slot_key * Librarian_slot_outcome.size_fact) list
 
-(** Takes the [Refused (Sized _)] outcomes of a one-item question. Under the
+(** Takes the uniquely attributed [Refused (Sized _)] outcomes of a one-item question. Under the
     id held they join the facts held, a slot's new fact in place of its old
     one; under another id they replace them. A result with no size fact
     changes nothing. A refusal that gives no size and a silence are not
@@ -54,7 +55,7 @@ type verdict =
   | All_not_input (** Each has a size fact, and not every fact is [Input_too_large]. *)
   | Not_all
   (** One has none: it refused without a size, said nothing, was not in the
-      walk, or was declared and not admitted. *)
+      walk, had multiple outcomes, or was declared and not admitted. *)
 
 (** Folds the outcomes of one question over the slots [lane] declares. A
     slot whose fact was held is in [slots] already: the ask filled it from
@@ -64,3 +65,10 @@ val fold
   :  Librarian_memory_lane.t
   -> (Librarian_memory_lane.slot_key * Librarian_slot_outcome.unanswered) list
   -> verdict
+
+(** A slot declared now has no single outcome or explicitly stayed silent.
+    A declared slot that was never admitted also counts as silent. *)
+val silent
+  :  Librarian_memory_lane.t
+  -> (Librarian_memory_lane.slot_key * Librarian_slot_outcome.unanswered) list
+  -> bool

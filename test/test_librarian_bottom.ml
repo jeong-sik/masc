@@ -1,6 +1,5 @@
 (* RFC librarian-call-only-proposes §7.4: the head item's size facts, and the
-   verdict folded over the slots the lane declares now. The same rules are
-   in specs/bug-models/LibrarianBottom.tla: [Learn] and [Fold] there. *)
+   verdict folded over the slots the lane declares now. *)
 
 open Alcotest
 module Bottom = Masc.Librarian_bottom
@@ -112,12 +111,35 @@ let test_only_size_facts_are_kept () =
   check (list string) "and the old id finds none" [] (known_text replaced With_memory first)
 ;;
 
+let test_ambiguous_slot () =
+  let evidence = [ fast, Outcome.Silent Busy; fast, input; wide, input ] in
+  check string "an ambiguous slot cannot justify descending" "not all"
+    (verdict_text (Bottom.fold (lane [ fast; wide ]) evidence));
+  check bool "duplicates count as silence in both orders" true
+    (Bottom.silent (lane [ fast; wide ]) evidence
+     && Bottom.silent (lane [ fast; wide ]) (List.rev evidence));
+  let memory = Bottom.learn Bottom.empty With_memory first evidence in
+  check (list string) "only the uniquely attributed slot may be remembered"
+    [ "claude_code.wide input" ] (known_text memory With_memory first)
+;;
+
+let test_reused_name () =
+  let changed = { fast with window = fast.window / 2 } in
+  let memory = Bottom.learn Bottom.empty With_memory first [ fast, input ] in
+  let observed = Bottom.known memory With_memory first in
+  let outcomes = List.map (fun (s, f) -> s, Outcome.Refused (Sized f)) observed in
+  check string "a changed slot with the same id needs its own outcome" "not all"
+    (verdict_text (Bottom.fold (lane [ changed ]) outcomes))
+;;
+
 let () =
   run "librarian_bottom"
     [ ( "bottom"
       , [ test_case "the verdict reads every slot declared now" `Quick
             test_the_verdict_reads_every_slot_declared_now
         ; test_case "only size facts are kept" `Quick test_only_size_facts_are_kept
+        ; test_case "one result per slot" `Quick test_ambiguous_slot
+        ; test_case "reused name" `Quick test_reused_name
         ] )
     ]
 ;;

@@ -213,19 +213,13 @@ let stop_detail : (Librarian_answer.rejection, no_callback_error) Exact_lane_slo
   | Exact_lane_slots.Record_failed _ -> .
 ;;
 
-let fact_of known (key : Lane.slot_key) =
-  List.find_map
-    (fun (held, fact) -> if Lane.equal_slot_key held key then Some fact else None)
-    known
-;;
-
 (* One outcome for every slot of the lane value, in its order. A slot with a
    size fact under this question was not called, and its fact is its
    outcome. Any other is found among the visits by its id; one the walk did
    not reach has none. *)
 let outcomes (lane : Lane.t) ~known ~http ~cli =
   let outcome visits visit (key : Lane.slot_key) =
-    match fact_of known key with
+    match Librarian_bottom_laws.find_fact Lane.equal_slot_key key known with
     | Some fact -> key, Librarian_slot_outcome.Refused (Sized fact)
     | None ->
       let found =
@@ -246,9 +240,8 @@ let outcomes (lane : Lane.t) ~known ~http ~cli =
    left, nothing is called and the facts are the result. *)
 let to_call (lane : Lane.t) ~known (resolved : Registry.resolved_lane) : Registry.resolved_lane =
   let unknown keys =
-    List.filter_map
-      (fun (key : Lane.slot_key) -> if Option.is_some (fact_of known key) then None else Some key.id)
-      keys
+    Librarian_bottom_laws.call_list Lane.equal_slot_key known keys
+    |> List.map (fun (key : Lane.slot_key) -> key.id)
   in
   let http = unknown lane.http in
   let cli = unknown lane.cli in

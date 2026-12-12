@@ -309,6 +309,8 @@ def connect(args):
     """Connect the saved installation without preparing or running a new worker."""
     path = declaration_path(args.base_path)
     source, declaration, options, manifest = read_installed(path, args.base_path)
+    if declaration.get("operator_authority") is not True:
+        raise ValueError("Connecting Radio DJ requires an operator-authorized declaration")
     validate_ports(options.get("--listener-port", 0), options.get("--listener-wake-port"))
     sys.path[:0] = [str(PACKAGE), str(SOURCE)]
     from install_patch import listener_patch, check_conflicts

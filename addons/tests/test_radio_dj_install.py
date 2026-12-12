@@ -281,6 +281,7 @@ secret_name = "signing"
         self.assertEqual(original, self.path.read_text())
         self.assertIn("--listener-wake-port", self.cli(*args, failed=True))
         for source in ('enabled = false\n' + fresh, fresh.split("[[webhooks]]")[0],
+                       fresh.replace('operator_authority = true', 'operator_authority = false'),
                        fresh.replace('output_id = "mail"', 'output_id = "playback"'),
                        fresh.replace('run_id = "radio-dj"', 'run_id = "broken/jack"'),
                        fresh.replace('run_id = "radio-dj"', 'run_id = "broken:jack"')):

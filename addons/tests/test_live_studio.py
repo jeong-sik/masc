@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from addons.tests.test_live_selection import Harness, HOST, START
 from air_link import LEASE
-from exchange import packet, publish, response_path
+from exchange import APPROVAL, BOOKINGS, packet, publish, response_path
 from journal import Journal
 from radio_plan import SLOT, identity
 from speech_service import Voices
@@ -71,7 +71,7 @@ class StudioTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.office.respond(HOST, ticket, "accept", "진행합니다.", self.now)
         return ticket
 
-    def queue_close(self):
+    def closing_question(self):
         self.office.revoke(None, self.invite, self.now)
         self.invite = self.book(0, "this")
         following = self.book(1, "next")
@@ -79,6 +79,10 @@ class StudioTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.room.tick()
         call = self.stage.call
         self.assertEqual(call["context"]["next_invitation"], following)
+        return following, call
+
+    def queue_close(self):
+        following, call = self.closing_question()
         words = "잠시 뒤 " + call["context"]["next_show"]["title"] + "에서 만나요."
         self.mic.answer(HOST, call["ticket"], {"kind": "close", "story": words, "consent": True}, self.now)
         self.room.tick()
@@ -132,6 +136,96 @@ class StudioTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.journal.closed_show(START))
         self.assertNotEqual(self.stage.call["ticket"], ticket)
         self.assertNotIn("next_show", self.stage.call["context"])
+
+    async def test_withdrawal_after_complete_signoff_does_not_reopen_the_show(self):
+        following, ticket, words = self.queue_close()
+        await self.room.render
+        self.room.tick()
+        self.advance(self.voice_seconds + .1)
+        self.office.revoke(None, following, self.now)
+        self.room.tick()
+        self.assertIsNone(self.stage.call)
+        self.assertTrue(self.room.signed_off)
+        archive = self.journal.archive(START)
+        turn, = archive["breaks"]
+        self.assertEqual((turn["ticket"], turn["status"]), (ticket, "finished"))
+        self.assertEqual(archive["closing_words"], words)
+
+    async def test_late_withdrawal_does_not_complete_an_interrupted_signoff(self):
+        self.voice_seconds = 2 * LEASE
+        following, ticket, _ = self.queue_close()
+        await self.room.render
+        self.room.tick()
+        self.advance(self.voice_seconds + .1)
+        self.office.revoke(None, following, self.now)
+        self.room.tick()
+        self.assertIsNone(self.journal.archive(START)["closing_words"])
+        self.assertNotEqual(self.stage.call["ticket"], ticket)
+        self.assertNotIn("next_show", self.stage.call["context"])
+
+    def test_failed_close_publication_retries_before_replacing_the_question(self):
+        following, call = self.closing_question()
+        self.office.revoke(None, following, self.now)
+        attempts = []
+
+        def transient(path, data):
+            if data is None:
+                attempts.append(path)
+                if len(attempts) == 1:
+                    raise OSError("temporary write failure")
+            publish(path, data)
+
+        with patch("stage.publish", transient):
+            self.room.tick()
+        self.assertEqual(attempts, [self.stage.mic, self.stage.mic])
+        self.assertEqual(packet(self.stage.mic), self.stage.call)
+        self.assertNotEqual(self.stage.call["ticket"], call["ticket"])
+        self.assertNotIn("next_show", self.stage.call["context"])
+
+    def test_uncleared_withdrawn_question_is_unavailable_even_to_the_desk(self):
+        following, call = self.closing_question()
+        self.assertIsNotNone(self.mic.desk(HOST, self.now)["microphone"])
+        self.office.revoke(None, following, self.now)
+        with (patch("stage.publish", side_effect=OSError("offline")),
+              patch.object(Path, "unlink", side_effect=OSError("offline")), self.assertRaises(OSError)):
+            self.room.tick()
+        self.assertEqual(packet(self.stage.mic), call)
+        self.assertIsNone(self.mic.peek(self.now))
+        self.assertIsNone(self.mic.desk(HOST, self.now)["microphone"])
+        self.assertFalse(list(self.mic.pages(self.now)))
+        with self.assertRaises(ValueError):
+            self.mic.answer(HOST, call["ticket"], {"kind": "close", "story": "다음에 또 만나요.",
+                                                   "consent": True}, self.now)
+        self.assertIsNone(self.mic.answered(call["ticket"]))
+        self.room.tick()
+        self.assertNotEqual(self.stage.call["ticket"], call["ticket"])
+
+    def test_retry_does_not_forward_saved_words_for_a_withdrawn_next_show(self):
+        following, call = self.closing_question()
+        form = {"kind": "close", "story": "다음 방송에서 만나요.", "consent": True}
+        self.assertEqual(self.mic.answer(HOST, call["ticket"], form, self.now)["state"], "submitted")
+        path = response_path(self.share, call["ticket"])
+        path.unlink()
+        self.office.revoke(None, following, self.now)
+        self.assertEqual(self.mic.answer(HOST, call["ticket"], form, self.now)["state"], "recorded")
+        self.assertFalse(path.exists())
+
+    def test_old_booking_snapshot_cannot_restore_a_withdrawn_closing_question(self):
+        following, call = self.closing_question()
+        prior = {name: packet(self.share / name) for name in (BOOKINGS, APPROVAL)}
+        self.office.revoke(None, following, self.now)
+        for name, value in prior.items():
+            publish(self.share / name, value)
+        self.assertIsNone(self.mic.active(self.now))
+        self.assertIsNone(self.mic.desk(HOST, self.now)["microphone"])
+        self.assertEqual(packet(self.stage.mic), call)
+
+    def test_persistent_publish_failure_removes_the_old_microphone(self):
+        self.closing_question()
+        with patch("stage.publish", side_effect=OSError("full disk")):
+            self.stage.close()
+        self.assertIsNone(packet(self.stage.mic))
+        self.assertIsNone(self.mic.peek(self.now))
 
     def late_selection(self, *, longer, queued=False):
         self.advance(START + SLOT - 245 - self.now)

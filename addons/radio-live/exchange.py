@@ -141,15 +141,24 @@ def current_call(folder, plan, now, bookings):
     if token(call["ticket"]) != identity("live-mic-v1", {k: v for k, v in call.items() if k != "ticket"}):
         return None
     host = assignment(bookings, call["start"])
-    if (not host or host != assignment(roster(folder, plan), call["start"])
+    published = roster(folder, plan)
+    if (not host or host != assignment(published, call["start"])
             or host["host"] != call["host"] or host["invitation"] != call["invitation"]
             or call["mode"] not in ("rehearsal", "live") or call["format"] != plan.revision
             or type(call["issued"]) is not int or type(call["deadline"]) is not int
             or call["issued"] < host["accepted"]
             or not call["start"] <= call["issued"] <= now < call["deadline"] <= call["start"] + SLOT):
         return None
-    if not isinstance(call["context"], dict):
+    context = call["context"]
+    if not isinstance(context, dict):
         raise ValueError("Invalid microphone context")
+    if "next_invitation" in context or "next_show" in context:
+        start = call["start"] + SLOT
+        following = assignment(bookings, start)
+        if (not following or following != assignment(published, start)
+                or following["invitation"] != context.get("next_invitation")
+                or following["accepted"] > call["issued"]):
+            return None
     return call
 
 

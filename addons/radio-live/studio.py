@@ -280,11 +280,11 @@ class Studio:
     def take(self, now):
         if not self.pending:
             return
-        if not self.stage.authorized():
-            self.cancel("microphone_closed")
-            return
         if not self.next_booked(self.pending["start"], self.pending["context"]):
             self.cancel("next_booking_changed")
+            return
+        if not self.stage.authorized():
+            self.cancel("microphone_closed")
             return
         if self.answer is None:
             reply = self.stage.receive()
@@ -392,7 +392,7 @@ class Studio:
             host = self.stage.offered(start)
             if not host or host["invitation"] != self.on["invitation"] or host["host"] != self.on["host"]:
                 self.cut("booking_withdrawn")
-            elif not self.next_booked(start, self.on):
+            elif now < self.on["until"] and not self.next_booked(start, self.on):
                 self.cut("next_booking_changed")
             else:
                 self.advance(now)

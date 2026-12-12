@@ -445,6 +445,7 @@ type delete_patch_outcome =
 type save_group_outcome =
   | Save_group_ok of group_view
   | Save_group_validation_failure of string
+  | Save_group_created_sync_failed of string
 
 type delete_group_outcome =
   | Delete_group_ok of string
@@ -2645,7 +2646,7 @@ let check_group_goals ~(config : Workspace_utils.config) goals =
           | [] -> Group_goals_exist
           | missing -> Group_goals_missing missing))
 
-let save_keeper_group ~(config : Workspace_utils.config) ~id ~name ~description
+let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name ~description
     ~instructions ~goals : save_group_outcome =
   let base_path = config.base_path in
   let config_root = config_root_of config in
@@ -2671,8 +2672,17 @@ let save_keeper_group ~(config : Workspace_utils.config) ~id ~name ~description
               goals;
             }
           in
-          match Keeper_group_config.save_atomic ~config_root group with
-          | Error reason -> Save_group_validation_failure reason
+          let saved =
+            if create_only then Keeper_group_config.create_atomic ~config_root group
+            else
+              Keeper_group_config.save_atomic ~config_root group
+              |> Result.map_error (fun reason -> Keeper_group_config.Write_refused reason)
+          in
+          match saved with
+          | Error (Keeper_group_config.Write_refused reason) ->
+              Save_group_validation_failure reason
+          | Error (Keeper_group_config.Created_sync_failed reason) ->
+              Save_group_created_sync_failed reason
           | Ok () ->
               let normalized =
                 {
@@ -2821,7 +2831,8 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
    racks read the patchbay again. A group seat needs no call here: its write
    invalidates the Keeper declaration snapshots, which announces it. This
    runs on the resolver's fiber, after the write and outside the patches
-   lock; a refused or failed write stored nothing and announces nothing. *)
+   lock. A group that was published still invalidates the inventory if
+   the subsequent directory sync fails. Refusals publish nothing. *)
 let announce_stored () =
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
@@ -4217,24 +4228,30 @@ let make_fields (type ctx)
             ; arg "description" ~typ:(non_null string)
             ; arg "instructions" ~typ:(non_null string)
             ; arg "goals" ~typ:(non_null (list (non_null string)))
+            ; arg "createOnly" ~typ:bool
+                ~doc:"Refuse to replace any existing group file. Omit or pass false to edit a group."
             ]
-        ~resolve:(fun info () id name description instructions goals ->
+        ~resolve:(fun info () id name description instructions goals create_only ->
           match authorize_group_write info.ctx with
           | Error msg -> Error msg
           | Ok config ->
               let outcome =
                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                   (fun () ->
-                    save_keeper_group ~config ~id ~name ~description
+                    save_keeper_group ~config ~create_only:(Option.value create_only ~default:false)
+                      ~id ~name ~description
                       ~instructions ~goals)
               in
-              Ok
-                (match outcome with
-                | Save_group_ok group ->
-                    announce_stored ();
-                    save_group_as_success group
-                | Save_group_validation_failure reason ->
-                    save_group_as_validation_failure reason))
+              (match outcome with
+              | Save_group_ok group ->
+                  announce_stored ();
+                  Ok (save_group_as_success group)
+              | Save_group_validation_failure reason ->
+                  Ok (save_group_as_validation_failure reason)
+              | Save_group_created_sync_failed reason ->
+                  announce_stored ();
+                  Log.Keeper.warn "group %s created, directory sync failed: %s" id reason;
+                  Error "Group created but directory sync failed. Refresh the group list."))
     ; Schema.io_field "deleteKeeperGroup"
         ~typ:(Schema.non_null delete_keeper_group_result_typ)
         ~args:Arg.[ arg "id" ~typ:(non_null string) ]

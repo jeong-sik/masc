@@ -436,7 +436,7 @@ let scan_dir ~config_root =
         dir_error = None;
       }
 
-let save_atomic ~config_root (group : t) =
+let prepare_group_file ~config_root (group : t) =
   let trimmed_name = String.trim group.name in
   if String.equal trimmed_name "" then
     Error "[group].name must not be blank"
@@ -455,7 +455,32 @@ let save_atomic ~config_root (group : t) =
               { group with name = trimmed_name; goals = normalized_goals }
             in
             let path = group_file_path ~config_root ~id:group.id in
-            Fs_compat.save_file_atomic path (to_toml_string normalized))
+            Ok (path, to_toml_string normalized))
+
+let save_atomic ~config_root group =
+  match prepare_group_file ~config_root group with
+  | Error _ as err -> err
+  | Ok (path, contents) -> Fs_compat.save_file_atomic path contents
+
+type create_error =
+  | Write_refused of string
+  | Created_sync_failed of string
+
+let create_atomic ~config_root group =
+  match prepare_group_file ~config_root group with
+  | Error reason -> Error (Write_refused reason)
+  | Ok (path, contents) ->
+      match Fs_compat.create_file_atomic_staged path contents with
+      | Ok () -> Ok ()
+      | Error { stage = Before_rename; exception_ = Unix.Unix_error (code, _, _); _ }
+        when code = Unix.EEXIST ->
+          Error (Write_refused
+                   (Printf.sprintf "Group %s already exists. Refresh the group list."
+                      (FC.slug_to_string group.id)))
+      | Error ({ stage = Before_rename; _ } as failure) ->
+          Error (Write_refused (Fs_compat.atomic_replace_failure_to_string failure))
+      | Error ({ stage = After_rename; _ } as failure) ->
+          Error (Created_sync_failed (Fs_compat.atomic_replace_failure_to_string failure))
 
 type delete_error =
   | Group_not_found of FC.slug

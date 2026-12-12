@@ -6703,14 +6703,16 @@ let test_patchbay_keeper_group_mutations () =
         $name: String!,
         $description: String!,
         $instructions: String!,
-        $goals: [String!]!
+        $goals: [String!]!,
+        $createOnly: Boolean
       ) {
         saveKeeperGroup(
           id: $id,
           name: $name,
           description: $description,
           instructions: $instructions,
-          goals: $goals
+          goals: $goals,
+          createOnly: $createOnly
         ) {
           __typename
           ... on SaveKeeperGroupSuccess {
@@ -6731,26 +6733,37 @@ let test_patchbay_keeper_group_mutations () =
         }
       }|}
   in
-  let vars =
-    `Assoc
-      [ ("id", `String "builders")
-      ; ("name", `String "Builders")
-      ; ("description", `String "Feature builders")
-      ; ("instructions", `String "Ship cleanly")
-      ; ("goals", `List [ `String "goal-1"; `String "goal-2" ])
-      ]
+  let group_vars =
+    [ ("id", `String "builders")
+    ; ("name", `String "Builders")
+    ; ("description", `String "Feature builders")
+    ; ("instructions", `String "Ship cleanly")
+    ; ("goals", `List [ `String "goal-1"; `String "goal-2" ])
+    ]
   in
+  let vars = `Assoc group_vars in
   let denied = exec_ok ~config ~caller:worker ~variables_json:vars save_group_mut in
   Alcotest.(check bool)
     "worker denied saveKeeperGroup (requires CanAdmin)" true
     (List.length (gql_list (gql_member "errors" denied)) >= 1);
-  let saved =
-    exec_ok ~config ~caller:admin ~variables_json:vars save_group_mut
+  let create () =
+    exec_ok ~config ~caller:admin
+      ~variables_json:(`Assoc (("createOnly", `Bool true) :: group_vars)) save_group_mut
     |> gql_member "data" |> gql_member "saveKeeperGroup"
   in
+  let saved = create () in
   Alcotest.(check string)
     "admin saves group" "SaveKeeperGroupSuccess"
     (gql_string (gql_member "__typename" saved));
+  Alcotest.(check string)
+    "a second create cannot replace the group" "KeeperGroupValidationFailure"
+    (gql_string (gql_member "__typename" (create ())));
+  let edited =
+    exec_ok ~config ~caller:admin ~variables_json:vars save_group_mut
+    |> gql_member "data" |> gql_member "saveKeeperGroup"
+  in
+  Alcotest.(check string) "omitted createOnly allows an edit" "SaveKeeperGroupSuccess"
+    (gql_string (gql_member "__typename" edited));
   let grp = gql_member "group" saved in
   Alcotest.(check string) "group id" "builders" (gql_string (gql_member "id" grp));
   Alcotest.(check (list string))

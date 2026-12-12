@@ -21,6 +21,13 @@ include Fs_compat_owned_file
 include Fs_compat_owned_inventory
 include Fs_compat_owned_reader
 include Fs_compat_path_ops
+
+let create_file_atomic_staged path contents =
+  Fs_compat_base_io.test_exec_home_guard ~op:"create_file_atomic_staged" path;
+  Fs_compat_internal.Atomic_replace.write_file_atomic_strict_staged
+    ~publish:rename_noreplace path ~write:(fun channel -> output_string channel contents)
+;;
+
 include Fs_compat_jsonl_read
 include Fs_compat_durable_append
 include Fs_compat_private_jsonl_transaction

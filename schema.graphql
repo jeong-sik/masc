@@ -1430,7 +1430,7 @@ type McpClientsSnapshot {
 type Mutation {
   savePatch(createOnly: Boolean, id: String!, toml: String!): SavePatchResult!
   deletePatch(id: String!): DeletePatchResult!
-  saveKeeperGroup(description: String!, goals: [String!]!, id: String!, instructions: String!, name: String!): SaveKeeperGroupResult!
+  saveKeeperGroup(createOnly: Boolean, description: String!, goals: [String!]!, id: String!, instructions: String!, name: String!): SaveKeeperGroupResult!
   deleteKeeperGroup(id: String!): DeleteKeeperGroupResult!
   setKeeperGroup(groupId: String, keeperName: String!): SetKeeperGroupResult!
   generateLaneCover(archetype: PatchbayLaneArchetype, title: String!, topic: String): GenerateLaneCoverResult!

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { h } from '../../lib/html'
-import { navigate, resetRouterForTests, resolveRoute } from '../../routes/router'
+import { currentRoute, navigate, resetRouterForTests, resolveRoute, routeAddress } from '../../routes/router'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { SchedulesTab } from './schedules-tab'
@@ -96,6 +96,21 @@ it('never substitutes another instance or offers to act on it when a link has ex
   expect(writes).toHaveLength(0)
 })
 
+it('opens the same notification again after a different item was selected', async () => {
+  page = { status: 'ok', requests: [first, linked] }
+  const view = open()
+  const detailText = () => view.container.querySelector('.md-detail')?.textContent
+  await waitFor(() => expect(detailText()).toContain('Meeting'))
+  fireEvent.click(view.getByRole('button', { name: /First row/ }))
+  await waitFor(() => expect(detailText()).toContain('First row'))
+  expect(currentRoute.value.entityId).toBe('plan')
+  expect(currentRoute.value.query.instance).toBe('first')
+  act(() => { navigate(link) })
+  await waitFor(() => expect(detailText()).toContain('Meeting'))
+  expect(routeAddress(currentRoute.value)).toBe(link)
+  expect(calls.filter(path => path === endpoint)).toHaveLength(1)
+})
+
 it.each(['/work/schedules/agenda', '/work/schedules?instance=expired'])('rejects incomplete schedule identity %s', async path => {
   const view = open(path)
   expect(view.getByRole('alert')).toBeTruthy()
@@ -121,6 +136,7 @@ it('follows the replacement instance returned by edit even outside the loaded pa
   fireEvent.submit(dialog.querySelector('form')!)
   await waitFor(() => expect(view.container.querySelector('.md-detail')?.textContent).toContain('Updated meeting'))
   expect(writes).toMatchObject([{ schedule_id: 'agenda', expected_schedule_instance_id: 'expected' }])
+  expect(currentRoute.value.query.instance).toBe('edited')
   expect(calls).not.toContain(scheduleDetailPath(first.schedule_id))
 })
 

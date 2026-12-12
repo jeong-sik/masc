@@ -216,6 +216,28 @@ describe('askSeed', () => {
 })
 
 describe('NotificationDiffer · schedules', () => {
+  it('primes historical attempts on the first partial sighting and remembers them across page gaps', () => {
+    const differ = new NotificationDiffer()
+    const seen = schedules([
+      scheduleRow({ last_wake: wake() }),
+      scheduleRow({ schedule_id: 'sched-2', last_wake: wake({ status: 'failed' }) }),
+    ])
+    expect(differ.ingestSchedules(seen, OBSERVED, false)).toEqual([])
+    expect(differ.ingestSchedules([], OBSERVED, false)).toEqual([])
+    expect(differ.ingestSchedules(seen, OBSERVED)).toEqual([])
+    expect(differ.ingestSchedules(seen, OBSERVED)).toEqual([])
+  })
+
+  it('forgets a replaced instance on a partial page without ending it or replaying the new history', () => {
+    const differ = new NotificationDiffer()
+    differ.ingestSchedules(schedules([scheduleRow({ schedule_instance_id: 'old' })]), OBSERVED)
+    const edited = schedules([scheduleRow({ schedule_instance_id: 'new', last_wake: wake() })])
+    expect(differ.ingestSchedules(edited, OBSERVED, false)).toEqual([])
+    expect(differ.ingestSchedules(edited, OBSERVED, false)).toEqual([])
+    expect(differ.ingestSchedules([], OBSERVED, false)).toEqual([])
+    expect(differ.ingestSchedules([], OBSERVED).map(seed => seed.id)).toEqual(['schedule:end:sched-1:new'])
+  })
+
   it('reports a delivered run once per attempt', () => {
     const differ = new NotificationDiffer()
     differ.ingestSchedules(schedules([scheduleRow()]), OBSERVED)

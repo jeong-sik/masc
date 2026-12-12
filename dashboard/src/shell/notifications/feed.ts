@@ -56,24 +56,26 @@ function decodeOpenAsks(raw: unknown): OpenAskFeedRow[] {
   }))
 }
 
-// Cache a partial page for the usual TTL, but keep it out of the differ.
 interface ScheduleFeed {
-  readonly rows: readonly ScheduleRow[] | null
+  readonly rows: readonly ScheduleRow[]
+  readonly complete: boolean
 }
 
 function decodeScheduleFeed(raw: unknown): ScheduleFeed {
   const page = decodeSchedulesResponse(raw)
   if (page.state === 'unavailable') throw new Error(page.reason)
+  if (!isRecord(raw) || !Array.isArray(raw.requests) || raw.payload_target_selector != null
+    || raw.page_cursor != null || (raw.active_only_selector !== undefined && raw.active_only_selector !== true)) {
+    throw new Error('요청한 활성 예약 목록과 응답 범위가 다릅니다.')
+  }
   // Only the full active selection can prove a schedule ended. The workspace
   // decoder skips malformed rows and falls back to the decoded count.
   const size = page.rows.length
-  const complete = isRecord(raw) && Array.isArray(raw.requests) && raw.requests.length === size
-    && raw.payload_target_selector == null && raw.page_cursor == null && raw.next_cursor == null
-    && (raw.active_only_selector === undefined || raw.active_only_selector === true)
+  const complete = raw.requests.length === size && raw.next_cursor == null
     && (raw.truncated === undefined || raw.truncated === false)
     && (raw.request_count === undefined || raw.request_count === size)
     && (page.counts.active === null || page.counts.active === size)
-  return { rows: complete ? page.rows : null }
+  return { rows: page.rows, complete }
 }
 
 function options(reason: FetchReason) {
@@ -100,12 +102,12 @@ export async function readOpenAsksFeed(reason: FetchReason): Promise<readonly Op
   ))
 }
 
-export async function readSchedulesFeed(reason: FetchReason): Promise<readonly ScheduleRow[] | null> {
+export async function readSchedulesFeed(reason: FetchReason): Promise<ScheduleFeed | null> {
   return valueOf(await resourceCache.fetch<ScheduleFeed>(
     schedulesKey,
     (signal) => apiGet<ScheduleFeed>(SCHEDULES_PATH, { signal, decode: decodeScheduleFeed }),
     options(reason),
-  ))?.rows ?? null
+  ))
 }
 
 export async function readTasksFeed(reason: FetchReason): Promise<readonly TaskFeedItem[] | null> {

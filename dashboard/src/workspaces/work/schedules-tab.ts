@@ -42,8 +42,8 @@ function matches(row: Selection, selected: Selection): boolean {
   return row.scheduleId === selected.scheduleId && row.scheduleInstanceId === selected.scheduleInstanceId
 }
 
-export function SchedulesTab({ entityId, onNavigate }: WorkspaceViewProps) {
-  const { query } = currentRoute.value
+export function SchedulesTab({ onNavigate }: WorkspaceViewProps) {
+  const { entityId, query } = currentRoute.value
   const scope = routedScheduleScope(query)
   const link = entityId && query.instance ? { scheduleId: entityId, scheduleInstanceId: query.instance } : null
   if (!link && (entityId !== undefined || query.instance !== undefined)) {
@@ -55,7 +55,7 @@ export function SchedulesTab({ entityId, onNavigate }: WorkspaceViewProps) {
     `
   }
   return html`
-    <${ScheduleLedger} key=${JSON.stringify([scope, link])} scope=${scope} link=${link}
+    <${ScheduleLedger} key=${JSON.stringify(scope)} scope=${scope} link=${link}
       onNavigate=${onNavigate} />
   `
 }
@@ -87,7 +87,18 @@ function ScheduleLedger({ scope, link, onNavigate }: {
   const schedulesCurrent = scheduleObs.kind === 'value' && !scheduleObs.stale
     && schedules?.state === 'available'
 
-  const [selection, setSelection] = useState<Selection | null>(link)
+  // An explicit pick with a known instance gets its own URL. A default row
+  // or a row without an instance stays local to this page.
+  const [localSelection, setLocalSelection] = useState<Selection | null>(null)
+  const selection = link ?? localSelection
+  const select = (next: Selection | null) => {
+    if (next?.scheduleInstanceId) {
+      onNavigate(schedulesRoute(scope, next))
+    } else {
+      setLocalSelection(next)
+      if (link) onNavigate(schedulesRoute(scope))
+    }
+  }
   const [scheduleDialog, setScheduleDialog] = useState<ScheduleDialog | null>(null)
   const [scheduleActionError, setScheduleActionError] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
@@ -100,6 +111,14 @@ function ScheduleLedger({ scope, link, onNavigate }: {
       mountedRef.current = false
     }
   }, [])
+
+  useEffect(() => {
+    // A dialog opened on one notification cannot act on a later destination.
+    scheduleActionOwnerRef.current = null
+    setBusyAction(null)
+    setScheduleDialog(null)
+    setScheduleActionError(null)
+  }, [link?.scheduleId, link?.scheduleInstanceId])
 
   const session = authSession.value
   const canReadMember = canAccessMemberWorkspace(session)
@@ -128,7 +147,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
   useEffect(() => {
     if (!selection && schedulesCurrent && selectedSchedule) {
       const { scheduleId, scheduleInstanceId } = selectedSchedule
-      setSelection({ scheduleId, scheduleInstanceId })
+      setLocalSelection({ scheduleId, scheduleInstanceId })
     }
   }, [schedulesCurrent, selectedSchedule, selection])
   const detailId = target?.scheduleId ?? null
@@ -226,7 +245,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
         if (isEpochCurrent(startEpoch)) resourceCache.invalidateTopic('schedules')
         if (ownsAction()) {
           if (saved) {
-            setSelection(saved)
+            select(saved)
             await loadSchedules('manual')
           } else {
             await refresh()
@@ -333,7 +352,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
                 type="button"
                 className="wk-schedule-row"
                 aria-current=${selectedSchedule !== null && matches(s, selectedSchedule)}
-                onClick=${() => setSelection({ scheduleId: s.scheduleId, scheduleInstanceId: s.scheduleInstanceId })}
+                onClick=${() => select({ scheduleId: s.scheduleId, scheduleInstanceId: s.scheduleInstanceId })}
               >
                 <${ScheduleClock} at=${at} />
                 <span className="wk-schedule-row-body">
@@ -354,7 +373,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
         <nav className="wk-inset wk-schedule-pager" aria-label="예약 원장 페이지">
           <button type="button" className="btn-ghost" disabled=${scheduleCursors.length < 2}
             onClick=${() => {
-              setSelection(null)
+              select(null)
               setScheduleCursors(scheduleCursors.slice(0, -1))
             }}>이전 페이지</button>
           <span>${scheduleCursors.length}쪽</span>
@@ -362,7 +381,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
             disabled=${!schedulesCurrent || schedules?.state !== 'available' || !schedules.nextCursor}
             onClick=${() => {
               if (schedules?.state === 'available' && schedules.nextCursor !== null) {
-                setSelection(null)
+                select(null)
                 setScheduleCursors([...scheduleCursors, schedules.nextCursor])
               }
             }}>다음 페이지</button>

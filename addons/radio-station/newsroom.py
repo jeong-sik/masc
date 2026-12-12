@@ -63,16 +63,22 @@ class Newsroom:
     """One worker serializes tools, clock ticks and render completions on its event loop."""
 
     def __init__(self, db, lineup, library):
+        first = db.execute("SELECT start FROM editions ORDER BY start LIMIT 1").fetchone()
+        if first and lineup.start(first["start"]) != first["start"]:
+            raise Refusal("clock_alignment", "Keep this station's two-hour boundaries or use a new state directory")
         self.db, self.lineup, self.library = db, lineup, library
         self.configuration = stable_id({**asdict(lineup), "zone": lineup.zone.key},
                                        sorted(library, key=lambda track: track["track_id"]))
 
-    def get(self, start):
-        # Historical slots remain readable if the operator changes the clock alignment.
+    def lookup(self, start):
+        # A historical slot is identified by its saved start, independent of today's programme.
         if type(start) is not int:
             raise InvalidInput("Use the exact slot start returned by station_grid")
         self.lineup.local(start)
-        row = self.db.execute("SELECT * FROM editions WHERE start=?", (start,)).fetchone()
+        return self.db.execute("SELECT * FROM editions WHERE start=?", (start,)).fetchone()
+
+    def get(self, start):
+        row = self.lookup(start)
         if row is None:
             raise Refusal("unknown_edition", "Use an edition in station_desk or station_grid")
         return row
@@ -150,12 +156,16 @@ class Newsroom:
 
     def outbound(self, now):
         # Superseded and overtaken requests stay in the journal but are no longer actionable.
+        # The frozen take keeps its original configuration. An active substitution
+        # belongs to the people operating the transmitter now.
         rows = self.db.execute("""
             SELECT p.* FROM pages p JOIN editions e ON e.start=p.start AND e.revision=p.revision
-            WHERE p.event IS NULL AND e.configuration=? AND (
-              (e.feed IS NULL AND e.start>? AND e.phase<>?) OR (p.purpose=? AND e.start+?>?))
+            WHERE p.event IS NULL AND (
+              (e.feed IS NULL AND e.configuration=? AND e.start>? AND e.phase<>?) OR
+              (e.feed IS NOT NULL AND e.start=? AND p.purpose=? AND p.keeper IN (?,?)))
             ORDER BY p.start,p.created""",
-            (self.configuration, now, Phase.READY, Page.SUBSTITUTE, SLOT_SECONDS, now)).fetchall()
+            (self.configuration, now, Phase.READY, self.lineup.start(now), Page.SUBSTITUTE,
+             self.lineup.desks["scheduler"], self.lineup.desks["director"])).fetchall()
         return [p for p in rows if p["checkpoint"] == 0
                 or p["checkpoint"] == self.lineup.checkpoint(p["start"], now)]
 
@@ -301,6 +311,11 @@ class Newsroom:
         with self.db:
             row, _ = self.ensure_edition(start, now)
             if row["feed"] is not None:
+                # Reopen a pending incident for a replacement scheduler or director.
+                # The original pages and each recipient's delivery ID stay intact.
+                if self.db.execute("SELECT 1 FROM pages WHERE start=? AND purpose=? LIMIT 1",
+                                   (start, Page.SUBSTITUTE)).fetchone():
+                    self.alert(row, now, Page.SUBSTITUTE, 0)
                 return row
             feed = Feed.SHOW if Phase(row["phase"]) == Phase.READY else Feed.RESERVE
             self.db.execute("UPDATE editions SET feed=?,taken_at=? WHERE start=?", (feed, now, start))

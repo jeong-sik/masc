@@ -139,7 +139,7 @@ class TestStation(StationFixture):
         self.restart()
         self.assertEqual(self.room.take(self.now)["reel"], "replacement")
         self.assertEqual(self.room.log(self.start), log)
-        self.lineup = replace(self.lineup, epoch=self.lineup.epoch + 3600)
+        self.lineup = replace(self.lineup, epoch=self.lineup.epoch + 7200)
         self.restart()
         self.assertEqual(self.room.log(self.start), log)
 

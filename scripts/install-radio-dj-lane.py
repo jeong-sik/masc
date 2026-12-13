@@ -89,21 +89,28 @@ def installed_options(base_path, declaration):
     if ("--listener-wake-port" in options) != ("--listener-workspace" in options) or (
             "--listener-workspace" in options and options["--listener-workspace"] != str(workspace)):
         raise ValueError("The old listener belongs to a different workspace")
-    return options
+    return options, data
 
 
-def reuse_installed(args):
-    path = declaration_path(args.base_path)
+def read_installed(path, base_path):
     if path.is_symlink():
         raise ValueError("Use --catalog to prepare a custom declaration")
     source = path.read_text(encoding="utf-8")
     declaration = tomllib.loads(source)
-    previous = installed_options(args.base_path, declaration)
-    args.catalog = previous["--catalog"]
-    args.patchbay = args.patchbay or previous.get("--patchbay", False)
     hooks = declaration.get("webhooks", [])
     if not isinstance(hooks, list) or not all(isinstance(hook, dict) for hook in hooks):
         raise ValueError("Check the installed webhook declarations")
+    if any(hook.get("identity") != hooks[0].get("identity") for hook in hooks[1:]):
+        raise ValueError("All webhooks on this installation must share one identity")
+    options, manifest = installed_options(base_path, declaration)
+    return source, declaration, options, manifest
+
+
+def reuse_installed(args):
+    source, declaration, previous, _ = read_installed(declaration_path(args.base_path), args.base_path)
+    args.catalog = previous["--catalog"]
+    args.patchbay = args.patchbay or previous.get("--patchbay", False)
+    hooks = declaration.get("webhooks", [])
     listener = [hook for hook in hooks if hook.get("id") == "listener"]
     standard = tomllib.loads(LISTENER_WEBHOOK)["webhooks"]
     # A removed hook is an operator decision. The old command by itself
@@ -154,6 +161,16 @@ def update_declaration(source, prepared):
     return updated
 
 
+def validate_ports(listener_port, wake_port):
+    if not 0 <= listener_port <= 65535:
+        raise ValueError("Listener port must be between 0 and 65535")
+    if wake_port is not None:
+        if not 1 <= wake_port <= 65535:
+            raise ValueError("Use the local MASC HTTP port for listener notifications")
+        if wake_port == listener_port:
+            raise ValueError("The listening page and MASC must use different ports")
+
+
 def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_token_file=None,
             spotify_soloist_dir=None, *, elevenlabs_key_file=None, elevenlabs_voice_id=None,
             panel_voices_file=None, runtime_tts=None, patchbay=False, listener_wake_port=None, runtime_guests=None,
@@ -191,8 +208,7 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
     for track in library.read().values():
         if not isinstance(track.source, ProviderTrack):
             library.audio_path(track)
-    if not 0 <= listener_port <= 65535:
-        raise ValueError("Listener port must be between 0 and 65535")
+    validate_ports(listener_port, listener_wake_port)
     if apple_music_token_file is not None and not apple_music_token_file.is_file():
         raise ValueError("The MusicKit developer token file must exist")
     if spotify_soloist_dir is not None:
@@ -210,10 +226,6 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
         manifest = manifest.replace('contributions = ["observe"]', 'contributions = ["observe", "act"]', 1)
         manifest += '\n\n[world.actions]\ntool = "lane_act"\n'
     if listener_wake_port is not None:
-        if not 1 <= listener_wake_port <= 65535:
-            raise ValueError("Use the local MASC HTTP port for listener notifications")
-        if listener_wake_port == listener_port:
-            raise ValueError("The listening page and MASC must use different ports")
         if create_listener_key:
             # An external MASC_CONFIG_DIR can exist before the state directory.
             workspace.mkdir(mode=0o700, exist_ok=True)
@@ -293,6 +305,27 @@ def install(path, declaration):
                 raise ValueError(f"{path} already exists. Apply the prepared declaration through the MASC operator editor.") from None
 
 
+def connect(args):
+    """Connect the saved installation without preparing or running a new worker."""
+    path = declaration_path(args.base_path)
+    source, declaration, options, manifest = read_installed(path, args.base_path)
+    if declaration.get("operator_authority") is not True:
+        raise ValueError("Connecting Radio DJ requires an operator-authorized declaration")
+    validate_ports(options.get("--listener-port", 0), options.get("--listener-wake-port"))
+    sys.path[:0] = [str(PACKAGE), str(SOURCE)]
+    from install_patch import listener_patch, check_conflicts
+
+    target = path.parent.parent / "patches" / "radio-dj-listener.toml"
+    patch = listener_patch(args.base_path, declaration, options, manifest, tomllib.loads(LISTENER_WEBHOOK))
+    check_conflicts(target, patch)
+    if args.write:
+        if path.is_symlink() or path.read_text(encoding="utf-8") != source:
+            raise ValueError("The Radio DJ declaration changed. Check it and try again.")
+        install(target, patch)
+        print(f"Saved {target}", file=sys.stderr)
+    print(patch, end="")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-path", required=True, type=Path)
@@ -300,6 +333,8 @@ def main():
     source.add_argument("--catalog", type=Path)
     source.add_argument("--reuse-installed", action="store_true",
                         help="Prepare an update using the current installation. Leaves the declaration untouched.")
+    source.add_argument("--connect", choices=("listener",),
+                        help="Preview a Patchbay cable for the saved installation. Add --write to install it.")
     parser.add_argument("--keeper", help="DJ Keeper. Defaults to radio-dj for new installations.")
     parser.add_argument("--patchbay", action="store_true", help="Let Patchbay start the show after the Keeper prepares it.")
     parser.add_argument("--voice", help="Installed macOS voice. Defaults to the system voice.")
@@ -312,13 +347,18 @@ def main():
                         help="Send signed listener notifications to Patchbay on this Mac. Creates a private signing key.")
     parser.add_argument("--apple-music-token-file", type=Path, help="Local file containing a signed MusicKit developer token.")
     parser.add_argument("--spotify-soloist-dir", type=Path, help="Local directory containing Soloist and paired data.")
-    parser.add_argument("--write", action="store_true", help="Install a new declaration. Otherwise print it.")
+    parser.add_argument("--write", action="store_true", help="Install a new declaration or cable. Otherwise print it.")
     args = parser.parse_args()
+    if args.connect and any(value is not None and value is not False
+                            for key, value in vars(args).items() if key not in {"base_path", "connect", "write"}):
+        parser.error("Use --connect with --base-path and optional --write only. Apply installation changes first.")
     if args.write and args.reuse_installed:
         parser.error("Apply the prepared update in the MASC operator editor. --write is for new declarations.")
     os.umask(0o077)
     try:
         args.base_path = args.base_path.expanduser().resolve()
+        if args.connect:
+            return connect(args)
         args.runtime_guests = None
         args.keep_mail_output = False
         explicit_listener = args.listener_wake_port is not None

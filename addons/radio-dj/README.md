@@ -53,7 +53,8 @@ scripts/install-radio-dj-lane.py --base-path "$base" --reuse-installed
 
 설치기는 새 패키지를 준비하고 변경할 선언을 출력합니다. 기존 선언은 그대로 둡니다. 방송이 끝나면
 **Lanes → Add-ons → Keeper Radio DJ**의 선언 편집기에서 현재 값과 비교해 적용합니다.
-기존 선언을 따로 보관하면 이전 패키지로 돌아갈 수 있습니다. `--write`는 새로 설치할 때만 씁니다.
+기존 선언을 따로 보관하면 이전 패키지로 돌아갈 수 있습니다. `--write`는 새 선언이나
+케이블을 설치할 때만 씁니다. `--reuse-installed`와 함께 쓸 수 없습니다.
 
 - 선곡 목록, DJ, Spotify Soloist 연결 폴더, MusicKit 토큰 경로, ElevenLabs 키 파일 경로와 패널을 이어 씁니다.
   실행 중인 워커와 사용자 지정 선언의 설정을 바꾸지 않고 새 버전을 준비할 수 있습니다.
@@ -149,7 +150,34 @@ DJ를 교체해도 이전 DJ의 사연과 답변은 새 Keeper에게 전달되�
 
 ### 질문이 오면 자동으로 DJ 깨우기
 
-설치 명령에 `--listener-wake-port`와 **이 Mac에서 구동 중인 MASC HTTP 포트 번호**를 넣으세요. 청취 페이지 포트(`--listener-port`)와 다릅니다. 설치기는 선언을 준비할 때 워크스페이스의 `.masc/secrets/lane-webhooks/radio-dj/listener/signing`에 전용 키가 없으면 만들고 기존 키는 유지합니다. 키 내용은 선언에 들어가지 않습니다. 선언을 적용하고 **Lanes → Patchbay**에서 다음 케이블을 연결합니다. DJ를 다른 이름으로 설치했다면 받는 Keeper도 바꾸세요.
+설치 명령에 `--listener-wake-port`와 **이 Mac에서 구동 중인 MASC HTTP 포트 번호**를 넣으세요.
+청취 페이지 포트(`--listener-port`)와 다릅니다. 선언을 준비하면 설치기가 워크스페이스의
+`.masc/secrets/lane-webhooks/radio-dj/listener/signing`에 전용 키가 없을 때만 만듭니다.
+키 내용은 선언에 들어가지 않습니다.
+
+기존 설치에서 MASC HTTP 포트가 8935라면 다음과 같이 진행합니다. `base`와 포트는 실제 환경에 맞추세요.
+런타임 음성을 쓰고 있다면 아래 업데이트 명령에 `--runtime-tts "$(command -v masc)"`도 추가합니다.
+
+```sh
+base="$HOME/work"
+scripts/install-radio-dj-lane.py --base-path "$base" --reuse-installed --listener-wake-port 8935
+```
+
+방송이 끝나면 **Lanes → Add-ons → Keeper Radio DJ → 선언 파일 → 열기**에서 새 선언을 저장합니다.
+웹훅을 받으려면 운영자가 승인한 설치 선언이 필요합니다. 사연 케이블 자체에는 재생 권한이 없습니다.
+이어서 다음 명령으로 **저장한** 묶음과 DJ 이름을 확인하고 케이블을 추가하세요.
+
+```sh
+scripts/install-radio-dj-lane.py --base-path "$base" --connect listener
+scripts/install-radio-dj-lane.py --base-path "$base" --connect listener --write
+```
+
+첫 명령은 연결할 패치를 보여 줍니다. 두 번째 명령은 설정 폴더에 `patches/radio-dj-listener.toml`을
+만듭니다. 같은 파일이 있으면 그대로 둡니다. 다른 패치에 사연 출력이 이미 연결돼 있거나 대상 파일을
+수정하거나 꺼 둔 경우 **Lanes → Workflows → 패치베이**에서 검토하세요. 이 명령은 알림 키를 다시
+만들거나 재생 권한을 부여하지 않습니다. 자동 호출을 멈추려면 이 패치를 끕니다.
+
+직접 연결할 때는 다음 예시에서 묶음 이름과 받는 Keeper를 설치 환경에 맞추세요.
 
 ```toml
 [patch]

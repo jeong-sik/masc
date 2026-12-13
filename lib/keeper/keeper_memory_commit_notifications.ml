@@ -51,3 +51,22 @@ let notify_committed event =
   | Single (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace
   | Multiple failures -> raise (Eio.Exn.Multiple failures)
 ;;
+
+module Publication = Keeper_memory_budget_laws.Publication
+
+let capture f =
+  match f () with
+  | value -> Publication.Returned value
+  | exception exn -> Publication.Threw [ exn, Printexc.get_raw_backtrace () ]
+;;
+
+let with_cleanup work cleanup =
+  let result = capture work in
+  let cleaned = capture cleanup in
+  (* Combining a bare cancellation with another error via Eio.Exn.combine
+     discards cancellation. Preserve both causes and both traces here. *)
+  match Publication.finish List.append result cleaned with
+  | Returned value -> value
+  | Threw [ (exn, trace) ] -> Printexc.raise_with_backtrace exn trace
+  | Threw failures -> raise (Eio.Exn.Multiple failures)
+;;

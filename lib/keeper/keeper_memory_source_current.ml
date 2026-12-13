@@ -602,22 +602,7 @@ let install_commit_observer observer =
 
 module Publication = Keeper_memory_budget_laws.Publication
 
-let capture f =
-  match f () with
-  | value -> Publication.Returned value
-  | exception exn -> Publication.Threw [ exn, Printexc.get_raw_backtrace () ]
-;;
-
-let with_cleanup work cleanup =
-  let result = capture work in
-  let cleaned = capture cleanup in
-  (* Combining a bare cancellation with another error via Eio.Exn.combine
-     discards cancellation. Preserve both causes and both traces here. *)
-  match Publication.finish List.append result cleaned with
-  | Returned value -> value
-  | Threw [ (exn, trace) ] -> Printexc.raise_with_backtrace exn trace
-  | Threw failures -> raise (Eio.Exn.Multiple failures)
-;;
+let with_cleanup = Keeper_memory_commit_notifications.with_cleanup
 
 let with_commit_notification
       ?clock ?(on_saved = ignore) ~lock_error ~keepers_dir ~keeper_id write

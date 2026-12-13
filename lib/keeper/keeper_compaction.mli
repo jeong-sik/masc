@@ -224,7 +224,10 @@ val prefix_eviction_of_window
 
     The new atoms are secret-redacted and archived verbatim. The committed
     anchor is always bounded via {!bound_anchor_to_budget} to
-    {!effective_anchor_budget}. *)
+    {!effective_anchor_budget}. If a submitted worker commits while the
+    caller is cancelled, the caller attempts notification after joining the
+    worker and before propagating cancellation. Rollback and duplicate turns
+    leave no notification. *)
 val compact_evicted_messages
   :  ?redact:Keeper_secret_redaction.t
   -> ?max_anchor_bytes:int

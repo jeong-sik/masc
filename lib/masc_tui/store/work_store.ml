@@ -1946,7 +1946,15 @@ let equal_verification_dive_tab a b =
   Int.equal (verification_dive_tab_rank a) (verification_dive_tab_rank b)
 
 let set_verification_dive_tab verification_dive_tab t =
-  { t with verification_dive_tab }
+  (* Files on the source host can change while another tab is open.
+     Revalidate once on entry and distinguish the earlier answer. *)
+  let verification_specs =
+    if equal_verification_dive_tab verification_dive_tab Verif_tab_specs
+       && not (equal_verification_dive_tab t.verification_dive_tab Verif_tab_specs)
+    then Observed.invalidate t.verification_specs
+    else t.verification_specs
+  in
+  { t with verification_dive_tab; verification_specs }
 
 let cycle_verification_dive_tab t =
   let next =

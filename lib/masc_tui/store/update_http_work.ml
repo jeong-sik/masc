@@ -614,7 +614,7 @@ let verification_specs ~now
                  x with
                  verification_specs = settle_failed_read x.verification_specs;
                })))
-        ~source:Health.Source_client_http ~ko:"TLA+ 명세 조회"
+        ~source:Health.Source_client_http ~ko:"Rocq 검증 및 외부 명세 조회"
         ~en:"Verification specs fetch" err m
 
 let verification_tlc_results ~now

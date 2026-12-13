@@ -6731,14 +6731,14 @@ let verification_dive_tab_lines ~width (m : Model.t)
       | Rbac.Denied reason ->
           push_kv ~tone:Line_warn ~prefix:"[Access denied] "
             (Say.resolve m.lang (Rbac.deny_reason_say reason));
-          push_wrap "Switch tabs with [v] for Summary / Specs / TLC.";
+          push_wrap "Switch tabs with [v] for Summary / Rocq / TLC.";
           List.rev !lines
       | Rbac.Allowed ->
           if m.work.verification_evidence_auth_denied then (
             push_wrap ~tone:Line_warn
               "[CanAdmin required] verification evidence read returned 401/403";
             push_wrap
-              "Configure an admin token or switch tabs with [v] for Summary / Specs / TLC.")
+              "Configure an admin token or switch tabs with [v] for Summary / Rocq / TLC.")
           else (
             match m.work.verification_evidence with
             | Observed.Failed { reason; _ } ->
@@ -6853,21 +6853,37 @@ let verification_dive_tab_lines ~width (m : Model.t)
             ]);
       List.rev !lines
   | Work_store.Verif_tab_specs ->
+      let say ~ko ~en = Say.resolve m.lang (Say.make ~ko ~en) in
       (match m.work.verification_specs with
-      | Observed.Loading _ -> push_wrap "(loading verification specs...)"
+      | Observed.Loading _ | Observed.Unreported ->
+          push_wrap (say ~ko:"Rocq 결과를 확인하는 중입니다." ~en:"Checking Rocq evidence…")
       | Observed.Failed { reason; _ } ->
-          push_kv ~tone:Line_error
-            ~prefix:"Error loading verification specs: " reason
+          push_kv ~tone:Line_error ~prefix:"Rocq · " reason
       | Observed.Absent ->
-          push_wrap ~tone:Line_warn "(verification specs endpoint absent / 404)"
-      | Observed.Unreported ->
-          push_wrap
-            "(verification specs not yet reported — press [r] to refresh)"
-      | Observed.Value { data = sp; _ } ->
-          push_wrap
-            (Printf.sprintf "Updated: %s · Dir: %s · Specs: %d" sp.updated_at
-               (Option.value ~default:"-" sp.specs_dir)
-               (List.length sp.entries));
+          push_wrap ~tone:Line_warn
+            (say ~ko:"서버에 검증 정보가 없습니다." ~en:"Verification data is unavailable.")
+      | Observed.Value { data = sp; freshness; _ } ->
+          push_wrap (say ~ko:"조회 " ~en:"Observed " ^ sp.updated_at);
+          (match freshness, sp.rocq with
+           | Observed.Stale, _ ->
+             push_wrap ~tone:Line_warn
+               (say ~ko:"이전 조회 결과입니다. [r]로 다시 확인하세요."
+                  ~en:"Earlier observation. Press [r] to refresh.")
+           | Fresh, None ->
+             push_wrap ~tone:Line_warn
+               (say ~ko:"서버가 Rocq 결과를 제공하지 않습니다."
+                  ~en:"No Rocq field in the server response.")
+           | Fresh, Some snapshot ->
+             let line tone text =
+               let tone = match tone with
+                 | `Normal -> Line_plain | `Ok -> Line_ok
+                 | `Title -> Line_section | `Warn -> Line_warn in
+               push_wrap ~tone text
+             in
+             Rocq_inspector.show ~lang:m.lang ~line snapshot);
+          if not (List.is_empty sp.entries) then
+            push_wrap ~tone:Line_section
+              (say ~ko:"외부 TLA+ 명세" ~en:"External TLA+ specifications");
           List.iter
             (fun (e : Wire_work.tla_spec_entry) ->
               push_kv
@@ -6887,6 +6903,11 @@ let verification_dive_tab_lines ~width (m : Model.t)
           push_wrap ~tone:Line_warn "(TLC results endpoint absent / 404)"
       | Observed.Unreported ->
           push_wrap "(TLC results not yet reported — press [r] to refresh)"
+      | Observed.Value { data = tlc; _ } when List.is_empty tlc.entries ->
+          push_wrap
+            (Say.resolve m.lang (Say.make
+              ~ko:"외부 TLC 기록이 없습니다. [v]로 Rocq 탭을 선택하세요."
+              ~en:"No external TLC results. Use [v] to select Rocq."))
       | Observed.Value { data = tlc; _ } ->
           push_wrap
             (Printf.sprintf "Updated: %s · Dir: %s · Results: %d" tlc.updated_at

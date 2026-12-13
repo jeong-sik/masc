@@ -7131,8 +7131,23 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
           base.work;
     }
   in
-  let m_vd_sum, _ = step m_vdive (char_key "v") in
-  let m_vd_sp, _ = step m_vd_sum (char_key "v") in
+  let sample : Wire_work.verification_specs =
+    { updated_at = "2026-12-01T10:00:00Z"; entries = []; specs_dir = None;
+      rocq = Some (Wire_work.Rocq.Unavailable NO_REGISTRY) } in
+  let m_vdive = { m_vdive with work =
+      Work_store.apply_verification_specs ~observed_at:t0 sample m_vdive.work } in
+  let m_vd_sum, summary = step m_vdive (char_key "v") in
+  let m_vd_sp, specs = step m_vd_sum (char_key "v") in
+  let reads_source = has_cmd (function
+      | Cmd.Http_get { req = Cmd.Get_verification_specs; _ } -> true
+      | _ -> false) in
+  Alcotest.(check bool) "summary does not verify checkout inputs" false (reads_source summary);
+  Alcotest.(check bool) "Rocq requests a fresh observation" true
+    (reads_source specs && Observed.is_stale m_vd_sp.work.verification_specs);
+  let fresh = { m_vd_sp with work =
+      Work_store.apply_verification_specs ~observed_at:t0 sample m_vd_sp.work } in
+  let _, refresh = step fresh (char_key "r") in
+  Alcotest.(check bool) "operator refresh reads the source again" true (reads_source refresh);
   let m_vd_tlc, _ = step m_vd_sp (char_key "v") in
   Alcotest.(check bool) "Verification_inspector [v] cycles Evidence->Summary->Specs->TLC"
     true

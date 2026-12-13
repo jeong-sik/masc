@@ -899,7 +899,8 @@ let fetches_for_inspector ~force (m : Model.t) =
              (needs_fetch ~force m.work.verification_summary)
              Cmd.Get_verification_summary
         |> add_if
-             (needs_fetch ~force m.work.verification_specs)
+             (Work_store.equal_verification_dive_tab m.work.verification_dive_tab
+                Work_store.Verif_tab_specs && needs_fetch ~force m.work.verification_specs)
              Cmd.Get_verification_specs
         |> add_if
              (needs_fetch ~force m.work.verification_tlc_results)

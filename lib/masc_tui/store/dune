@@ -4,6 +4,7 @@
  (name masc_tui_store)
  (wrapped true)
  (private_modules
+  rocq_inspector
   update_action_focus
   update_back_overlay
   update_back_workspace

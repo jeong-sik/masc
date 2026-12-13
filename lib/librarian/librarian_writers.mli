@@ -124,8 +124,12 @@ val compaction_epoch_advanced : t -> string -> epoch_id:int -> unit
 
 (** Non-blocking structural molt notification (e.g. Memory OS growth past soft
     consolidation threshold) routed to the Keeper's Librarian writer via its
-    coalescing 1-slot molt mailbox. *)
-val request_molt : t -> string -> trigger:Librarian_lifecycle.molt_trigger -> unit
+    coalescing 1-slot molt mailbox. Returns [false] on a closed table
+    or an unavailable writer. *)
+val request_molt : t -> string -> trigger:Librarian_lifecycle.molt_trigger -> bool
+
+(** The table is open and the Keeper is still registered. No writer is started. *)
+val accepts_molt : t -> string -> bool
 
 (** Return [true] iff the Keeper currently has a live writer entry whose state
     is [Stopped _]. Read-only inspection: never spawns a writer. Used by Memory

@@ -36,3 +36,22 @@ let classify limit soft before total unavailable =
           if (<) bound total then Refuse (bound, reason) else Wake
         | None -> Wake)
   else Quiet
+
+module Routing =
+ struct
+  type ('workspace, 'dir, 'table) registry =
+    'workspace -> ('dir * 'table) option
+
+  (** val select :
+      ('a2 -> 'a2 -> bool) -> ('a1, 'a2, 'a4) registry -> ('a4 -> 'a3 ->
+      bool) -> 'a1 -> 'a2 -> 'a3 -> 'a4 option **)
+
+  let select same lookup member workspace directory name =
+    match lookup workspace with
+    | Some p ->
+      let (found, t) = p in
+      if same found directory
+      then if member t name then Some t else None
+      else None
+    | None -> None
+ end

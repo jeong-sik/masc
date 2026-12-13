@@ -81,8 +81,29 @@ val backstop_rejection_message
   -> reason:molt_receiver_unavailable_reason
   -> string
 
+(** The workspace and the actual store receiving a source-bound write.
+    Both must match the live table. *)
+type location =
+  { base_path : string
+  ; keepers_dir : string
+  }
+
+type origin =
+  | Writer_commit
+  | Source_proposal of location
+
+type molt_receiver =
+  { unavailable : origin -> keeper_id:string -> molt_receiver_unavailable_reason option
+  ; request : location -> keeper_id:string -> facts_budget -> bool
+  }
+(** [unavailable] samples the active receiver without starting a writer.
+    [None] means available. A [Writer_commit] already has a local writer.
+    [request] resolves the table again after publication. Its result says
+    whether the request reached a mailbox, including one at a stopped writer. *)
+
 val evaluate_facts_budget :
-  keeper_id:string
+  origin:origin
+  -> keeper_id:string
   -> previous_bytes:int
   -> ordinary_facts:Keeper_memory_os_types.fact list
   -> source_lines:string list
@@ -96,29 +117,20 @@ val evaluate_facts_budget :
 
 val uninstalled_receiver_warning_count : unit -> int
 (** How many uninstalled-receiver warnings {!notify_molt_if_recommended} has
-    logged. It warns once per [(keeper_id, maximum_bytes)] until
-    {!set_on_molt_requested} is called again, so a run of growing commits
+    logged. It warns once per [(location, keeper_id, maximum_bytes)] until
+    {!set_molt_receiver} is called again, so a run of growing commits
     without a receiver logs one line, not one per commit. *)
 
 val reset_uninstalled_receiver_warnings_for_testing : unit -> unit
 
-val set_on_molt_requested :
-  (keeper_id:string -> facts_budget -> unit) option -> unit
-(** Register or clear the non-blocking callback notified after a commit
-    crosses the soft molt threshold (wired to [Librarian_writers.request_molt]
-    in [Keeper_memory_writers]). *)
-
-val set_is_molt_receiver_stopped :
-  (keeper_id:string -> bool) option -> unit
-(** Register or clear the read-only predicate reporting whether [keeper_id]'s
-    Librarian writer is currently [Stopped _] (wired to
-    [Librarian_writers.is_stopped] in [Keeper_memory_writers]). *)
+val set_molt_receiver : molt_receiver option -> unit
+(** Install the admission and delivery callbacks together. [None] clears
+    both when the last workspace closes. *)
 
 val notify_molt_if_recommended :
-  keeper_id:string -> facts_budget_outcome -> unit
-(** Invoke the registered molt callback if [outcome] is [Molt_recommended _]
-    (or log [Log.Keeper.warn] if the receiver is uninstalled). Callers must
-    invoke this ONLY after all Memory OS locks have unwound. *)
+  location:location -> keeper_id:string -> facts_budget_outcome -> unit
+(** Deliver committed growth to this workspace and Keeper after all
+    Memory OS locks have unwound. A missing receiver is logged once. *)
 
 (** A Recall sentence kept under [config/prompts], as one reading of the
     prompt registry found it: wording that renders with the variables its line

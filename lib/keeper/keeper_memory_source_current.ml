@@ -597,6 +597,9 @@ let upsert_file_fact
       (Store_write_failed
          "source-bound memory timestamp must be finite and non-negative")
   else
+      let location : Keeper_memory_os_render.location =
+        { base_path = config.Workspace.base_path; keepers_dir }
+      in
       let molt_outcome = ref None in
       let propose incoming_source (previous : t option) =
         let previous_facts, previous_invalidations, revision, first_seen =
@@ -639,7 +642,7 @@ let upsert_file_fact
         let* budget_outcome =
           match
             Keeper_memory_os_render.evaluate_facts_budget
-              ~keeper_id:meta.Keeper_meta_contract.name
+              ~origin:(Source_proposal location) ~keeper_id:meta.Keeper_meta_contract.name
               ~previous_bytes
               ~ordinary_facts:ordinary
               ~source_lines
@@ -684,7 +687,7 @@ let upsert_file_fact
       (match result, !molt_outcome with
        | Ok _, Some outcome ->
          Keeper_memory_os_render.notify_molt_if_recommended
-           ~keeper_id:meta.Keeper_meta_contract.name
+           ~location ~keeper_id:meta.Keeper_meta_contract.name
            outcome
        | Ok _, None | Error _, (Some _ | None) -> ());
       result

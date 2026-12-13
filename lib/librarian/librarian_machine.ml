@@ -247,7 +247,7 @@ let growth_molt_trigger ~keeper_id ~before_facts ~after_facts =
   in
   match
     Keeper_memory_os_render.evaluate_facts_budget
-      ~keeper_id
+      ~origin:Writer_commit ~keeper_id
       ~previous_bytes
       ~ordinary_facts:after_facts
       ~source_lines:[]

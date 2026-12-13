@@ -223,12 +223,13 @@ let test_exception_after_install () =
     let taken =
       Masc_test_deps.with_file_owned_values
         [ Env_config.KeeperMemoryOs.facts_max_bytes_env_key, "200" ] @@ fun () ->
-      Fun.protect ~finally:(fun () ->
-        Render.set_is_molt_receiver_stopped None;
-        Render.set_on_molt_requested None)
+      Fun.protect ~finally:(fun () -> Render.set_molt_receiver None)
       @@ fun () ->
-      Render.set_on_molt_requested (Some (fun ~keeper_id:_ _ -> ()));
-      Render.set_is_molt_receiver_stopped (Some (fun ~keeper_id:_ -> failwith "after install"));
+      Render.set_molt_receiver
+        (Some
+           { unavailable = (fun _ ~keeper_id:_ -> failwith "after install")
+           ; request = (fun _ ~keeper_id:_ _ -> fail "a local commit never posts its wake")
+           });
       Writer.write writer ~by:Keeper ~trace:"turn" (remember (String.make 220 'x'))
     in
     (match taken, Writer.status writer with

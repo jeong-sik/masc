@@ -10,3 +10,10 @@ Print Assumptions active.
 Print Assumptions within_cushion.
 Print Assumptions no_wake_on_shrink.
 Print Assumptions end_of_counter.
+Print Assumptions Routing.exact_target.
+Print Assumptions Routing.isolated.
+Print Assumptions Routing.no_table.
+Print Assumptions Routing.moved_store.
+Print Assumptions Routing.unavailable.
+Print Assumptions Routing.replacement.
+Print Assumptions Routing.two_roots.

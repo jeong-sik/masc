@@ -26,6 +26,40 @@ let rec canonicalize_path path =
     else Filename.concat (canonicalize_path parent) (Filename.basename path)
 ;;
 
+module Render = Keeper_memory_os_render
+
+let molt_table (location : Render.location) keeper_id =
+  let workspace = workspace_key ~base_path:location.base_path in
+  let directory = canonicalize_path location.keepers_dir in
+  let lookup key =
+    Option.map (fun entry -> entry.memory_dir, entry.writers)
+      (By_workspace.find_opt key (Atomic.get tables))
+  in
+  Keeper_memory_budget_laws.Routing.select String.equal lookup
+    Librarian_writers.accepts_molt workspace directory keeper_id
+;;
+
+let unavailable origin ~keeper_id =
+  match (origin : Render.origin) with
+  | Writer_commit -> None
+  | Source_proposal location ->
+    (match molt_table location keeper_id with
+     | None -> Some Render.Receiver_uninstalled
+     | Some writers ->
+       if Librarian_writers.is_stopped writers keeper_id
+       then Some Render.Receiver_stopped
+       else None)
+;;
+
+let request location ~keeper_id (budget : Render.facts_budget) =
+  match molt_table location keeper_id with
+  | None -> false
+  | Some writers ->
+    Librarian_writers.request_molt writers keeper_id
+      ~trigger:(Memory_growth_molt_requested
+                  { current_bytes = budget.total_bytes; threshold_bytes = budget.maximum_bytes })
+;;
+
 let start ~sw ~ask ~ask_room ~start_turn_log ~(config : Workspace.config) =
   let base_path = config.base_path in
   let key = workspace_key ~base_path in
@@ -64,27 +98,7 @@ let start ~sw ~ask ~ask_room ~start_turn_log ~(config : Workspace.config) =
                    Librarian_writers.compaction_epoch_advanced entry.writers keeper_id
                      ~epoch_id:anchor.epoch_id)
               (Atomic.get tables)));
-    Keeper_memory_os_render.set_on_molt_requested
-      (Some
-         (fun ~keeper_id (budget : Keeper_memory_os_render.facts_budget) ->
-            By_workspace.iter
-              (fun (_ : string) entry ->
-                 Librarian_writers.request_molt entry.writers keeper_id
-                   ~trigger:
-                     (Librarian_lifecycle.Memory_growth_molt_requested
-                        { current_bytes = budget.total_bytes
-                        ; threshold_bytes = budget.maximum_bytes
-                        }))
-              (Atomic.get tables)));
-    Keeper_memory_os_render.set_is_molt_receiver_stopped
-      (Some
-         (fun ~keeper_id ->
-            let current_tables = Atomic.get tables in
-            By_workspace.is_empty current_tables
-            || By_workspace.exists
-                 (fun (_ : string) entry ->
-                    Librarian_writers.is_stopped entry.writers keeper_id)
-                 current_tables)));
+    Render.set_molt_receiver (Some { unavailable; request }));
   (* A later start may have replaced this table; only its own entry goes. *)
   Eio.Switch.on_release sw (fun () ->
     Stdlib.Mutex.protect lifecycle_mutex (fun () ->
@@ -95,8 +109,7 @@ let start ~sw ~ask ~ask_room ~start_turn_log ~(config : Workspace.config) =
       if By_workspace.is_empty (Atomic.get tables)
       then (
         Keeper_compaction.set_on_epoch_committed None;
-        Keeper_memory_os_render.set_on_molt_requested None;
-        Keeper_memory_os_render.set_is_molt_receiver_stopped None)));
+        Render.set_molt_receiver None)));
   table
 ;;
 

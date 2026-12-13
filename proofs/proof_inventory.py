@@ -23,23 +23,30 @@ def code(text):
             depth += 1
             masked[i:i + 2] = "  "
             i += 2
-        elif depth and text.startswith("*)", i):
+        elif not quoted and depth and text.startswith("*)", i):
             depth -= 1
             masked[i:i + 2] = "  "
             i += 2
+        elif quoted and text.startswith('""', i):
+            masked[i:i + 2] = "  "
+            i += 2
         else:
-            if depth:
-                masked[i] = " "
-            elif text[i] == '"':
+            if text[i] == '"':
                 quoted = not quoted
+                if depth:
+                    masked[i] = " "
+            elif quoted or depth:
+                masked[i] = " "
             i += 1
+    if quoted:
+        raise ValueError("unterminated proof string")
     if depth:
         raise ValueError("unterminated proof comment")
     return "".join(masked)
 
 
 def check_source(path):
-    forbidden = r"\b(Admitted|admit|Axioms?|Parameters?|Conjecture)\b"
+    forbidden = r"(?<![\w'])(Admitted|admit|Axioms?|Parameters?|Conjecture)(?![\w'])"
     found = re.search(forbidden, code(path.read_text(encoding="utf-8")))
     if found:
         raise ValueError(f"forbidden token {found[0]!r} in {path}")
@@ -163,7 +170,7 @@ def generate(stage, logical, main, expected):
     return len(names)
 
 
-def complete(stage, logical, main, total):
+def complete(stage, logical, main, total, base):
     _, declarations_in_suite = declarations(stage, logical, main)
     audited = checked_names(stage, logical, "AllAssumptions", total)
     if audited != set(declarations_in_suite):
@@ -171,6 +178,11 @@ def complete(stage, logical, main, total):
     for line in glob_lines(stage / "Extract.glob", f"{logical}.Extract"):
         if line.startswith("prf "):
             raise ValueError(f"{logical}: move proofs out of the extraction directive")
+
+    expected = {stage / f"{base}.{ext}" for ext in ("ml", "mli")}
+    emitted = {path for path in stage.rglob("*") if path.suffix in (".ml", ".mli")}
+    if emitted != expected or any(not p.is_file() or p.is_symlink() for p in emitted):
+        raise ValueError(f"{logical}: expected only the extracted pair for {base}")
 
 
 def main():
@@ -184,13 +196,15 @@ def main():
         proof.add_argument("logical")
         proof.add_argument("main")
         proof.add_argument("expected", type=int)
+        if name == "complete":
+            proof.add_argument("base")
     args = parser.parse_args()
     if args.mode == "registry":
         check_registry(Path(__file__).resolve().parents[1], args.rows, bless=args.bless)
     elif args.mode == "generate":
         print(generate(Path.cwd(), args.logical, args.main, args.expected))
     else:
-        complete(Path.cwd(), args.logical, args.main, args.expected)
+        complete(Path.cwd(), args.logical, args.main, args.expected, args.base)
 
 
 if __name__ == "__main__":

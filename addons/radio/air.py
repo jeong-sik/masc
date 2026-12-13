@@ -1925,6 +1925,7 @@ class AirEngine:
             await self._discard_standby([channel_id])
             self._reset_host_wait(channel_id)
             self._active_slot_state.pop(channel_id, None)
+            self.store.stop_handoff(channel_id)
             cancelled = self.scripts.cancel_channel_queue(channel_id)
             closed_asks = self.store.close_channel_asks(channel_id, now=ts)
             self.store.cancel_open_standby_offers(channel_id, reason="channel_closed", now=ts)
@@ -2418,6 +2419,7 @@ class AirEngine:
                 ts = float(self.clock()) if now is None else now
                 with self.store.transaction():
                     self.store.set_meta(f"stopped_at:{ch.id}", str(ts))
+                    self.store.stop_handoff(ch.id)
                     cancelled = self.scripts.cancel_channel_queue(ch.id)
                     self.store.close_channel_asks(ch.id, reason="stopped", now=ts)
                     self.store.cancel_open_standby_offers(ch.id, reason="stopped", now=ts)

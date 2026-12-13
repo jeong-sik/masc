@@ -63,6 +63,16 @@ class PlayoutTests(unittest.IsolatedAsyncioTestCase):
         await self.air.control(actor="host-a", channel="main", command=ControlCommand.SKIP)
         self.assertIsNone(self.air.public_on_air("main")["finished_voice_id"])
 
+    async def test_idle_stop_revokes_tail_and_clock_rollback_keeps_last_actual_voice(self):
+        for correction in (0, -120):
+            self.now += correction
+            pair = await self.air.speak(actor="host-a", text="잠시 후에 만나요.", consent=True)
+            self.now += 6
+            await self.air.tick()
+            self.assertEqual(self.air.public_on_air("main")["finished_voice_id"], pair["voice_segment"]["id"])
+        await self.air.control(actor="host-a", channel="main", command=ControlCommand.STOP)
+        self.assertIsNone(self.air.public_on_air("main")["finished_voice_id"])
+
     async def test_fifo_survives_clock_step_restart_and_cancelled_rows(self):
         for sid, when in (("c", 20), ("b", 20), ("a", 19)):
             self.store.enqueue_segment(seg_id=sid, kind=SegmentKind.VOICE, duration=3, now=when)

@@ -696,7 +696,37 @@
     stageWrap.hidden = !visible;
   }
 
+  function scheduleHandover(data, handoffDrift) {
+    if (handoverTimer) {
+      window.clearTimeout(handoverTimer);
+      handoverTimer = null;
+    }
+    const remSec = (data.state === "live" && data.playing && typeof data.playing.remaining === "number")
+      ? Math.max(0, data.playing.remaining - (handoffDrift || 0))
+      : null;
+    const tunedWaiting = data.state === "waiting"
+      && window.RadioPlayer
+      && typeof window.RadioPlayer.isTuned === "function"
+      && window.RadioPlayer.isTuned();
+    const waitingForHandover = (remSec !== null && remSec <= 12.0)
+      || (data.state === "live" && !data.playing && Array.isArray(data.up_next) && data.up_next.length > 0)
+      // The next station spot can begin between polls without a queued item.
+      || (data.state === "waiting" && !data.playing && lastPlayingSegId !== null)
+      || tunedWaiting;
+    if (waitingForHandover) {
+      const waitMs = (remSec !== null && remSec > 0)
+        ? Math.max(120, Math.ceil(remSec * 1000) + 180)
+        : (tunedWaiting && lastPlayingSegId === null ? 1000 : 220);
+      const scheduledChannel = channelSeq;
+      handoverTimer = window.setTimeout(() => {
+        handoverTimer = null;
+        if (!pageSuspended && scheduledChannel === channelSeq) refreshOnAir();
+      }, waitMs);
+    }
+  }
+
   function renderOnAir(data, forceResync, handoffDrift) {
+    scheduleHandover(data, handoffDrift);
     if (handoffDrift === undefined && window.RadioPlayer
         && window.RadioPlayer.sync(data, 0, forceResync ? { force: true } : undefined) === "deferred") return;
     const firstObservation = lastOnAir === null;
@@ -866,32 +896,6 @@
 
     renderStage(data);
     updateProgress();
-    if (handoverTimer) {
-      window.clearTimeout(handoverTimer);
-      handoverTimer = null;
-    }
-    const remSec = (data.state === "live" && data.playing && typeof data.playing.remaining === "number")
-      ? Math.max(0, data.playing.remaining - (handoffDrift || 0))
-      : null;
-    const tunedWaiting = data.state === "waiting"
-      && window.RadioPlayer
-      && typeof window.RadioPlayer.isTuned === "function"
-      && window.RadioPlayer.isTuned();
-    const waitingForHandover = (remSec !== null && remSec <= 12.0)
-      || (data.state === "live" && !data.playing && Array.isArray(data.up_next) && data.up_next.length > 0)
-      // The next station spot can begin between polls without a queued item.
-      || (data.state === "waiting" && !data.playing && lastPlayingSegId !== null)
-      || tunedWaiting;
-    if (waitingForHandover) {
-      const waitMs = (remSec !== null && remSec > 0)
-        ? Math.max(120, Math.ceil(remSec * 1000) + 180)
-        : (tunedWaiting && lastPlayingSegId === null ? 1000 : 220);
-      const scheduledChannel = channelSeq;
-      handoverTimer = window.setTimeout(() => {
-        handoverTimer = null;
-        if (!pageSuspended && scheduledChannel === channelSeq) refreshOnAir();
-      }, waitMs);
-    }
     const nextSegId = (data.state === "live" && data.playing && data.playing.id) ? data.playing.id : null;
     if (nextSegId !== lastPlayingSegId) {
       const hadPrev = lastPlayingSegId !== null;

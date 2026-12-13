@@ -315,7 +315,9 @@
       analyser = audioCtx.createAnalyser();
       analyser.fftSize = 256;
       analyser.smoothingTimeConstant = 0.65;
-      voiceData = new Uint8Array(analyser.fftSize);
+      if (typeof analyser.getFloatTimeDomainData === "function") {
+        voiceData = new Float32Array(analyser.fftSize);
+      }
       gainNode.gain.value = muted ? 0 : volume;
       gainNode.connect(analyser);
       analyser.connect(audioCtx.destination);
@@ -1384,8 +1386,8 @@
         }
       }
     };
-    voiceSource = src;
     src.start(at, startOffset);
+    voiceSource = src;
   }
 
   function playDirectAudio(url, clock, mySeq) {
@@ -1413,23 +1415,26 @@
         }
       }
       if (!seekLive(directAudio, clock)) return;
-      const pr = directAudio.play();
-      directAudioPlaying = true;
-      if (pr && typeof pr.catch === "function") {
-        pr.catch(() => {
-          if (mySeq !== seq) return;
-          directAudioPlaying = false;
-          if (tuned && hearBtn) hearBtn.hidden = false;
-        });
+      try {
+        await directAudio.play();
+        if (mySeq === seq && tuned && !directAudio.paused && !directAudio.ended) {
+          directAudioPlaying = true;
+        }
+      } catch (_) {
+        if (mySeq !== seq) return;
+        directAudioPlaying = false;
+        if (tuned && hearBtn) hearBtn.hidden = false;
       }
     };
     directAudio.onended = () => {
+      if (mySeq !== seq) return;
       directAudioPlaying = false;
       if (tuned && mySeq === seq && typeof onTrackEndedCb === "function") {
         try { onTrackEndedCb(); } catch (_) {}
       }
     };
     directAudio.onerror = () => {
+      if (mySeq !== seq) return;
       directAudioPlaying = false;
       if (mySeq === seq) {
         activeSegId = null;
@@ -1525,15 +1530,14 @@
     if (!ctx2d) return;
 
     let rms = null;
+    const direct = directAudioPlaying && directAudio && !directAudio.paused && !directAudio.ended
+      && directAudio.readyState >= 2;
     const measured = tuned && audioCtx && audioCtx.state === "running"
-      && (voiceSource || (directAudioPlaying && directAudioConnected)) && analyser && voiceData;
+      && (voiceSource || (direct && directAudioConnected)) && analyser && voiceData;
     if (measured) {
-      analyser.getByteTimeDomainData(voiceData);
+      analyser.getFloatTimeDomainData(voiceData);
       let sumSq = 0;
-      for (const sample of voiceData) {
-        const norm = (sample - 128) / 128;
-        sumSq += norm * norm;
-      }
+      for (const sample of voiceData) sumSq += sample * sample;
       rms = Math.sqrt(sumSq / voiceData.length);
     }
 
@@ -1541,8 +1545,10 @@
     // about decoded audio, preview availability or provider playback.
     const source = ({
       youtube: "YouTube", spotify: "Spotify", apple_music: "Apple Music", soundcloud: "SoundCloud",
-    })[activeSource] || (directAudioPlaying ? "Audio" : null);
-    const modeText = !tuned ? "VU OFF" : measured ? "VU LIVE" : source || "VU IDLE";
+    })[activeSource] || (direct && !directAudioConnected ? "Audio" : null)
+      || (activeStageVideoId && vaultVideo && !vaultVideo.muted ? "Video" : null);
+    const modeText = !tuned ? "VU OFF" : measured ? "VU LIVE"
+      : source || (voiceSource || direct ? "Audio" : "VU IDLE");
     const db = rms > 0 ? 20 * Math.log10(rms) : -Infinity;
     const dbText = rms === null ? (tuned && source ? "EXTERNAL" : "—")
       : Number.isFinite(db) ? Math.round(db) + " dBFS" : "−∞ dBFS";

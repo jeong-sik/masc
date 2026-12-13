@@ -31,7 +31,7 @@ function receiver(overrides = {}, onDecode = () => {}) {
   const audio = media();
   const video = media();
   const embed = mount();
-  let sample = 128;
+  let sample = 0;
   let frame;
   let lit = 0;
   const led = {
@@ -56,7 +56,8 @@ function receiver(overrides = {}, onDecode = () => {}) {
       get state() { return "running"; }
       get currentTime() { return now; }
       createGain() { return { gain: { setValueAtTime() {} }, connect() {} }; }
-      createAnalyser() { return { connect() {}, getByteTimeDomainData(data) { data.fill(sample); } }; }
+      createAnalyser() { return { connect() {}, getFloatTimeDomainData(data) { data.fill(sample); } }; }
+      createMediaElementSource() { return { connect() {} }; }
       decodeAudioData(buf, resolve) { decodes.push(resolve); onDecode(buf); }
       createBufferSource() {
         const rates = [];
@@ -1353,15 +1354,40 @@ test("only analysed samples drive the decibel meter and LEDs", async () => {
   await flush();
   decodes.shift()(speech(16));
   await flush();
-  assert.equal(readMeter(192).value, "-6 dBFS");
-  assert.equal(readMeter(128).value, "−∞ dBFS");
-  assert.ok(readMeter(192).lit > 0);
+  assert.equal(readMeter(0.001).value, "-60 dBFS");
+  assert.equal(readMeter(0.00001).value, "-100 dBFS");
+  assert.equal(readMeter(0.5).value, "-6 dBFS");
+  assert.equal(readMeter(0).value, "−∞ dBFS");
+  assert.ok(readMeter(0.5).lit > 0);
   radio.sync(spotify("A"));
   await flush();
   for (const volume of [25, 100]) {
     radio.setVolume(volume);
-    assert.deepEqual(readMeter(240), { mode: "Spotify", value: "EXTERNAL", lit: 0 });
+    assert.deepEqual(readMeter(0.9), { mode: "Spotify", value: "EXTERNAL", lit: 0 });
   }
   radio.toggleTune();
-  assert.deepEqual(readMeter(200), { mode: "VU OFF", value: "—", lit: 0 });
+  assert.deepEqual(readMeter(0.6), { mode: "VU OFF", value: "—", lit: 0 });
+});
+
+test("waiting for the local play promise cannot light the meter or claim the next stage", async () => {
+  const { radio, audio, readMeter } = receiver();
+  let ready;
+  audio.play = () => new Promise(resolve => { ready = resolve; });
+  radio.sync({ state: "live", playing: song(30) });
+  assert.equal(readMeter(0.75).lit, 0);
+  radio.sync({ state: "live", playing: null, stage: stage(3) });
+  ready();
+  await flush();
+  assert.deepEqual(readMeter(0.75), { mode: "Video", value: "EXTERNAL", lit: 0 });
+});
+
+test("a paused or waiting local stream has no measured level", async () => {
+  const { radio, audio, readMeter } = receiver();
+  radio.sync({ state: "live", playing: song(6) });
+  await flush();
+  assert.equal(readMeter(0.25).value, "—");
+  audio.readyState = 3;
+  assert.equal(readMeter(0.25).value, "-12 dBFS");
+  audio.paused = true;
+  assert.equal(readMeter(0.25).lit, 0);
 });

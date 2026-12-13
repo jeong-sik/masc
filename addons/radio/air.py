@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -518,11 +519,59 @@ class AirEngine:
         return True if sig["return_binding"] in self.wired_outputs else None
 
     def _requests_binding(self, host: str | None) -> str:
-        if not self.wired_outputs or "requests" in self.wired_outputs:
-            return "requests"
-        if host:
+        if host and self._host_binding(host) != "cue":
             return self._host_binding(host)
-        return "cue"
+        return "requests" if not self.wired_outputs or "requests" in self.wired_outputs else "cue"
+
+    def signal_current(self, sig: dict, payload: dict, now: float) -> bool:
+        """Recheck delayed Patchbay wakes against the current speaker and slot."""
+        kind = sig["kind"]
+        if kind not in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.SHIFT_INVITE,
+                        SignalKind.BREAK_DUE, SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY,
+                        SignalKind.LISTENER_REQUEST):
+            return True
+        st = self.config.station
+        ch = next((c for c in st.channels if c.id == payload.get("channel") and c.enabled), None)
+        if ch is None:
+            return False
+        if kind == SignalKind.SHIFT_INVITE:
+            row = self.store.get_shift_by_id(payload["shift_id"])
+            if not row or row["status"] != ShiftStatus.INVITED or row["slot_start"] <= now:
+                return False
+            return self.effective_host(ch, row["slot_start"], st.tz())[1] == row
+        host, row, start, end = self.effective_host(ch, now, st.tz())
+        if kind in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY):
+            ask = self.store.get_panel_ask(payload["ask_id"])
+            if not ask or ask["channel"] != ch.id:
+                return False
+            try:
+                self._check_guest_duty(st, ch, ask, now)
+            except ValueError:
+                return False
+            if kind == SignalKind.PANEL_ASK:
+                return (ask["state"] == AskState.OPEN and sig["binding"] == self._panel_binding(ask["guest"])
+                        and ask["created_at"] + st.panel_ask_timeout_seconds > now)
+            return (ask["state"] in (AskState.ANSWERED, AskState.DECLINED)
+                    and sig["binding"] == self._host_binding(ask["host"]))
+        if kind == SignalKind.LISTENER_REQUEST:
+            req = self.store.get_listener_request(payload["request_id"])
+            return bool(req and req["status"] == "pending" and req["channel"] == ch.id
+                        and self._requests_binding(host) == sig["binding"])
+        if (not host or not row or sig["binding"] != self._host_binding(host)
+                or host != payload.get("host") or sig["created_at"] < start
+                or payload.get("slot_start", start) != start or payload.get("slot_end", end) != end
+                or payload.get("shift_id", row["id"]) != row["id"]):
+            return False
+        if kind != SignalKind.BREAK_DUE:
+            return True
+        if payload.get("reason") in ("prepare_script", "pre_break", "idle"):
+            cur = self.current_air(ch, now)
+            if payload.get("track_segment_id") and (not cur or cur["id"] != payload["track_segment_id"]):
+                return False
+            if payload.get("reason") == "idle" and cur and cur["kind"] != SegmentKind.SPOT:
+                return False
+            return not self.next_break(ch, now)["script_ready"]
+        return True
 
     def _newsroom_binding(self, member: str) -> str:
         specific = binding_id("desk", member)
@@ -1067,6 +1116,58 @@ class AirEngine:
                 return result
             cursor += len(batch)
 
+    def _voice_ready(self, segment: dict) -> bool:
+        name = segment.get("audio_file")
+        if not name or Path(name).name != name or not (segment.get("text") or "").strip():
+            return False
+        try:
+            info = (self.store.audio_dir / name).lstat()
+            return stat.S_ISREG(info.st_mode) and info.st_size > 0
+        except OSError:
+            return False
+
+    def next_break(self, ch: ChannelConfig, now: float) -> dict:
+        """The next host line belongs to this occurrence and must already be playable.
+
+        No future playlist is required. Speech in progress, panel answers,
+        station fill and text-only drafts do not cover the next host break.
+        """
+        st = self.config.station
+        host, row, _, end = self.effective_host(ch, now, st.tz())
+        active = bool(host and row and row["status"] == ShiftStatus.ON_AIR
+                      and row["host"] == host and self.store.mode() == PlaybackMode.LIVE)
+        cur = self.current_air(ch, now) if active else None
+        queued = self.queued_air(ch, now, limit=1) if active else []
+        first = queued[0] if queued else None
+        earliest = cur["ends_at"] if cur else now
+        ready = bool(first and first["kind"] == SegmentKind.VOICE
+                     and not first["is_panel"] and first["speaker"] == host
+                     and (not ch.shows or earliest + first["duration"] <= end)
+                     and self._voice_ready(first))
+        until = None
+        if not active:
+            state = "off_duty"
+        elif self.store.count_open_panel_asks(ch.id):
+            state = "awaiting_panel"
+        elif self.store.count_pending_requests(ch.id):
+            state = "listener_request"
+        elif ch.shows and end - now <= 240:
+            state = "handover"
+        elif not cur or cur["kind"] != SegmentKind.TRACK:
+            state = "at_mic"
+        elif not ready:
+            state = "needs_script"
+        else:
+            state = "ready"
+            until = min(cur["ends_at"], end - 240) if ch.shows else cur["ends_at"]
+        return {
+            "state": state,
+            "script_ready": ready,
+            "voice_segment_id": first["id"] if ready else None,
+            "other_work_until": until,
+            "other_work_allowed": until is not None and until > now,
+        }
+
     def _next_air(self, ch: ChannelConfig, key: str | None, now: float, end: int,
                   host: str | None, start: int) -> dict | None:
         with self.store.transaction():
@@ -1179,9 +1280,10 @@ class AirEngine:
                     payload={
                         "channel": ch.id,
                         "host": active_host,
-                        "show_title": show.title if show else ch.name,
                         "slot_start": slot_start,
                         "slot_end": slot_end,
+                        "shift_id": shift_row["id"],
+                        "show_title": show.title if show else ch.name,
                         "duration_minutes": max(1, int((slot_end - slot_start) // 60)),
                         "remaining_minutes": shift_remaining_min,
                         "duty": "stay_at_booth_for_full_shift",
@@ -1204,8 +1306,10 @@ class AirEngine:
                         payload={
                             "channel": ch.id,
                             "host": active_host,
-                            "show_title": show.title if show else ch.name,
+                            "slot_start": slot_start,
                             "slot_end": slot_end,
+                            "shift_id": shift_row["id"],
+                            "show_title": show.title if show else ch.name,
                             "remaining_seconds": shift_remaining_sec,
                             "duty": "wrap_up_and_handover",
                             "tools": ["radio_status", "radio_speak", "radio_shifts"],
@@ -1260,7 +1364,8 @@ class AirEngine:
             buffer.clear()
             buffer.at_boundary = True
             return local_action
-        if (expired_asks or withdrawn) and active_host:
+        panel_just_closed = bool(expired_asks or withdrawn)
+        if panel_just_closed and active_host:
             self._reset_host_wait(ch.id)
             self._host_silent_since[ch.id] = (active_host, slot_start, now)
             self._pending_wake_at[(ch.id, active_host)] = (slot_start, now)
@@ -1271,6 +1376,9 @@ class AirEngine:
                 payload={
                     "channel": ch.id,
                     "host": active_host,
+                    "slot_start": slot_start,
+                    "slot_end": slot_end,
+                    "shift_id": shift_row["id"],
                     "reason": "panel_timeout" if expired_asks else "panel_unavailable",
                     "panel_missed": {
                         "ask_id": last_exp["id"],
@@ -1327,10 +1435,13 @@ class AirEngine:
         lead = self.adaptive_pre_break_seconds(active_host, st)
 
         if (not waiting_for_review and cur is not None and cur["kind"] == SegmentKind.TRACK and cur["ends_at"] is not None
-                and not has_queued and not expired_asks and active_host):
+                and not panel_just_closed and active_host and shift_row):
             remaining = cur["ends_at"] - now
-            if 0 < remaining <= lead:
-                bkey = f"prebreak:{ch.id}:{cur['id']}"
+            if remaining > 0 and (not has_queued or not self.next_break(ch, now)["script_ready"]):
+                # Start writing while the song plays. The existing pre-break
+                # boundary is a single reminder only when the script is still missing.
+                reason = "pre_break" if remaining <= lead else "prepare_script"
+                bkey = f"{reason}:{ch.id}:{shift_row['id']}:{cur['id']}"
                 if self._last_break_key.get(ch.id) != bkey:
                     self._last_break_key[ch.id] = bkey
                     self._pre_break_sent[ch.id] = (cur["id"], now)
@@ -1342,7 +1453,11 @@ class AirEngine:
                         payload={
                             "channel": ch.id,
                             "host": active_host,
-                            "reason": "pre_break",
+                            "slot_start": slot_start,
+                            "slot_end": slot_end,
+                            "shift_id": shift_row["id"],
+                            "reason": reason,
+                            "track_segment_id": cur["id"],
                             "remaining_seconds": int(remaining),
                             "adaptive_lead_seconds": int(round(lead)),
                             "shift_remaining_minutes": shift_remaining_min,
@@ -1421,7 +1536,7 @@ class AirEngine:
         needs_host = started_fill and ch.id not in self._host_silent_since
         if (cur is None or needs_host) and not has_queued:
             idle_start = self._idle_since.get(ch.id, now)
-            if active_host and not expired_asks:
+            if active_host and not panel_just_closed:
                 reason = "station_fill" if started_fill else "idle"
                 episode = cur["id"] if started_fill else int(now // 60)
                 ikey = f"{reason}:{ch.id}:{active_host}:{slot_start}:{episode}"
@@ -1437,6 +1552,9 @@ class AirEngine:
                         payload={
                             "channel": ch.id,
                             "host": active_host,
+                            "slot_start": slot_start,
+                            "slot_end": slot_end,
+                            "shift_id": shift_row["id"],
                             "reason": reason,
                             **({"segment_id": cur["id"]} if started_fill else {}),
                             "shift_remaining_minutes": shift_remaining_min,
@@ -1806,7 +1924,8 @@ class AirEngine:
 
         return {
             "channel": ch_post.id,
-            "voice_segment": keeper_segment(voice_seg),
+            "next_break": self.next_break(ch_post, post_ts),
+            "voice_segment": keeper_segment(self.store.get_segment(voice_seg["id"])),
             "track_segment": keeper_segment(track_seg) if track_seg else None,
             "panel_ask": {
                 "ask_id": created_ask["id"],
@@ -2582,7 +2701,7 @@ class AirEngine:
         self.store.enqueue_signal(
             binding=self._requests_binding(host),
             kind=SignalKind.LISTENER_REQUEST,
-            payload={"channel": ch.id, "request_id": req["id"]},
+            payload={"channel": ch.id, "request_id": req["id"], "host": host},
             dedup_key=f"req:{ch.id}:{req['id']}",
             coalesce_key=f"requests:{ch.id}",
             now=ts,

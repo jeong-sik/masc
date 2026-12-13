@@ -1478,6 +1478,100 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         ask = self.store.get_panel_ask(result["panel_ask"]["ask_id"])
         self.assertEqual(ask["state"], "withdrawn")
 
+    async def test_one_committed_line_opens_a_short_work_window_only_during_music(self):
+        async def status():
+            return (await self._call_keeper("host-a", "radio_status", {}))["structuredContent"]
+        await self.air.speak(actor="host-a", text="First track", consent=True, track_id=self.track["id"])
+        self.assertFalse((await status())["channel"]["next_break"]["other_work_allowed"])
+        self.now += 6
+        await self.air.tick(self.now)
+        self.assertEqual((await status())["channel"]["next_break"]["state"], "needs_script")
+        playing = self.store.current_segment("main")
+        await self.air.tick(self.now + 1)
+        wake, = [s for s in self.store.due_signals(self.now + 2)
+                 if json.loads(s["payload_json"]).get("reason") == "prepare_script"]
+        words = "A thought about the strings in that last verse."
+        line = await self.air.speak(actor="host-a", text=words, consent=True)
+        data = await status()
+        ready = data["channel"]["next_break"]
+        self.assertEqual(data["my_active_shift"]["next_break"], ready)
+        self.assertEqual(line["next_break"], ready)
+        self.assertEqual(ready["voice_segment_id"], line["voice_segment"]["id"])
+        self.assertTrue(ready["script_ready"] and ready["other_work_allowed"])
+        self.assertEqual(ready["other_work_until"], playing["ends_at"])
+        self.assertNotIn(words, str(ready))
+        self.assertFalse(self.air.signal_current(wake, json.loads(wake["payload_json"]), self.now))
+        self.now = playing["ends_at"]
+        self.assertFalse((await status())["channel"]["next_break"]["other_work_allowed"])
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["text"], words)
+        self.assertFalse((await status())["channel"]["next_break"]["script_ready"])
+
+    async def test_a_new_request_returns_only_the_on_duty_presenter_to_the_mic(self):
+        await self.air.play_track(actor="host-b", track_id=self.track["id"])
+        await self.air.speak(actor="host-b", text="Looking at that scene", consent=True)
+        ch = self.config.station.channel("cinema")
+        self.assertTrue(self.air.next_break(ch, self.now)["other_work_allowed"])
+        req = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="Private listener message", now=self.now,
+        )
+        self.air.notify_listener_request("cinema", req, self.now)
+        sig, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.LISTENER_REQUEST]
+        self.assertEqual(sig["binding"], "mic-host-b")
+        state = self.air.next_break(ch, self.now)
+        self.assertEqual(state["state"], "listener_request")
+        self.assertTrue(state["script_ready"])
+        self.assertFalse(state["other_work_allowed"])
+
+    async def test_music_alone_or_missing_audio_does_not_count_as_another_script(self):
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        ch = self.config.station.channel("main")
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        self.assertFalse(self.air.next_break(ch, self.now)["script_ready"])
+        self.store.cancel_queued("main")
+        await self.air.speak(actor="host-a", text="My next line", consent=True)
+        line, = self.store.queued_segments("main")
+        (self.store.audio_dir / line["audio_file"]).unlink()
+        self.assertFalse(self.air.next_break(ch, self.now)["other_work_allowed"])
+
+    async def test_deferred_cues_cannot_awaken_a_former_presenter_or_spent_invitation(self):
+        import worker
+        self._add_substitute()
+        await self.air.tick(self.now)
+        pending = [s for s in self.store.due_signals(self.now) if s["binding"] == "mic-host-b"]
+        self.assertTrue(pending)
+        await self._call_op("radio_shifts", {
+            "action": "book", "channel": "cinema", "host": "guest-c", "slot_index": 0,
+        })
+        with patch("worker.deliver") as deliver:
+            for s in pending:
+                await worker.deliver_signal(self.air, self.root, 8935, "radio", s)
+            deliver.assert_not_awaited()
+        for s in pending:
+            row = self.store.db.execute(
+                "SELECT terminal_error, delivered_at, receipt_id FROM signals WHERE id=?", (s["id"],)
+            ).fetchone()
+            self.assertEqual(tuple(row), ("superseded", None, None))
+
+    async def test_signed_wake_only_contains_public_clock_and_kind(self):
+        import patchbay_signal
+        class FakeCurl:
+            returncode = 0
+            async def communicate(_, data):
+                line = data.decode().splitlines()[1]
+                sent = json.loads(json.loads(line.split(" = ", 1)[1]))
+                self.assertEqual(sent["payload"], {
+                    "kind": "radio_break_due", "channel": "cinema", "slot_start": 42,
+                    "slot_end": 99, "reason": "prepare_script",
+                })
+                return b"body\\n403", b""
+        with patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32), \
+             patch.object(patchbay_signal.shutil, "which", return_value="/usr/bin/curl"), \
+             patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=FakeCurl()):
+            await patchbay_signal.deliver(self.root, 8080, "radio", "mic-host-b", "d3", "radio_break_due",
+                context={"channel":"cinema", "slot_start":42, "slot_end":99, "reason":"prepare_script",
+                         "previous_show_handover":{"text":"private"}, "host":"host-b", "note":"private"})
+
     async def test_panel_duty_change_closes_question_and_wakes_original_host(self):
         self.now = _kst_ts(16, 0) - 7
         original = await self._call_keeper("host-a", "radio_speak", {

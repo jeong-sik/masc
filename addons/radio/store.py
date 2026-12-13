@@ -2535,10 +2535,10 @@ class RadioStore:
             if coalesce_key:
                 self.db.execute(
                     """
-                    UPDATE signals SET delivered_at = ?, receipt_id = 'superseded'
+                    UPDATE signals SET terminal_error = 'superseded'
                     WHERE coalesce_key = ? AND delivered_at IS NULL AND terminal_error IS NULL AND id != ?
                     """,
-                    (ts, coalesce_key, sig_id),
+                    (coalesce_key, sig_id),
                 )
             cur = self.db.execute(
                 """

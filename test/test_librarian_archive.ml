@@ -485,6 +485,7 @@ let test_memory_diff_through_compaction () =
   let lineage = Archive.lineage only_damage in
   check bool "damage alone cannot certify a detached timeline" true
     (lineage.counts.lower_bound && List.is_empty lineage.active.changes);
+  cannot_rewrite large_archive lineage.active;
   save only_damage;
   let overlap = read_range at_last in
   check int "a still-visible live row may already be counted by the clipped publication" 2 overlap.unreadable;

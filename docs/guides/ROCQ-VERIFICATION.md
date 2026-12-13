@@ -73,7 +73,11 @@ The reader compares every report row with the corresponding registry
 entry in order. The name, namespace, proof, extraction and listed count
 must match. Each closed count must be at least the listed count and fit
 a GraphQL integer. A report with a future timestamp or an unusable
-observation clock is stale.
+observation clock is stale. Both timestamps must fit RFC 3339. A server
+that cannot timestamp the request returns a GraphQL error. Every alias
+uses the same time within a request. The external directory is scanned
+only if the client requests `specsDir` or `entries`. A query that only
+selects `rocq` is independent of that scan.
 
 The reader checks file identities and the roster again after hashing.
 It reads the report again before returning counts. If publication

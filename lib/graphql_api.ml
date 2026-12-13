@@ -746,6 +746,14 @@ let memoize (label : string) (slot : 'a option ref) (f : unit -> 'a) : 'a =
       slot := Some v;
       v
 
+(* One timestamp for all aliases. Each source is loaded on its own selection. *)
+type verification_specs_snapshot = {
+  vsp_now : float;
+  vsp_generated_at : string;
+  vsp_external : Dashboard_tla_specs.specs_snapshot option ref;
+  vsp_rocq : Dashboard_rocq.t option ref;
+}
+
 type live_ctx = {
   workspace_config : Workspace_utils.config;
   caller : Auth_gate.authenticated;
@@ -803,7 +811,7 @@ type live_ctx = {
   tasks_cache : (memoized_tasks, string) result option ref;
   task_goal_map_cache :
     (string list Workspace_goal_index.Task_id_map.t, string) result option ref;
-  rocq_cache : Dashboard_rocq.t option ref;
+  verification_specs_cache : (verification_specs_snapshot, string) result option ref;
   verification_runs_cache : memoized_verification_runs option ref;
   goal_verification_runs_cache : memoized_goal_verification_runs option ref;
   keeper_groups_cache : memoized_keeper_groups option ref;
@@ -1409,7 +1417,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       goals_cache = ref None;
       tasks_cache;
       task_goal_map_cache = ref None;
-      rocq_cache = ref None;
+      verification_specs_cache = ref None;
       verification_runs_cache = ref None;
       goal_verification_runs_cache = ref None;
       keeper_groups_cache = ref None;
@@ -4632,11 +4640,9 @@ let verification_tlc_status_name = function
   | Vts_error -> "ERROR"
   | Vts_not_run -> "NOT_RUN"
 
-type verification_specs_snapshot = {
-  vsp_generated_at : string;
-  vsp_specs_dir : string option;
-  vsp_entries : Dashboard_tla_specs.spec_entry list;
-}
+let external_specs s =
+  memoize "external_specs" s.vsp_external (fun () ->
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ Dashboard_tla_specs.specs_snapshot)
 
 let verification_spec_typ =
   Schema.obj "VerificationSpec"
@@ -4678,24 +4684,20 @@ let verification_specs_snapshot_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (s : verification_specs_snapshot) ->
             s.vsp_generated_at)
-      ; Schema.field "specsDir"
+      ; Schema.io_field "specsDir"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (s : verification_specs_snapshot) ->
-            s.vsp_specs_dir)
-      ; Schema.field "entries"
+          ~resolve:(fun _ s -> Ok (external_specs s).specs_dir)
+      ; Schema.io_field "entries"
           ~typ:
             (Schema.non_null
                (Schema.list (Schema.non_null verification_spec_typ)))
           ~args:Arg.[]
-          ~resolve:(fun _ (s : verification_specs_snapshot) ->
-            s.vsp_entries)
-      ; Graphql_rocq.make_field ~read:(fun ctx ->
-          (* The parent authorizes this request. Aliases share the same
-             observation without carrying a verdict across requests. *)
-          let live = require_live ctx in
-          memoize "rocq" live.rocq_cache (fun () ->
-            Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ Dashboard_rocq.snapshot))
+          ~resolve:(fun _ s -> Ok (external_specs s).entries)
+      ; Graphql_rocq.make_field ~read:(fun s ->
+          memoize "rocq" s.vsp_rocq (fun () ->
+            Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+              (fun () -> Dashboard_rocq.snapshot_at ~now:s.vsp_now)))
       ]
 
 type verification_tlc_results_snapshot = {
@@ -14821,17 +14823,14 @@ let schema : ctx Schema.schema =
             authorize_entry info.ctx ~parent:"Query" ~field:"verificationSpecs"
           with
           | Error msg -> Error msg
-          | Ok _live ->
-              (* Scans the specs directory. *)
-              Ok
-                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                   (fun () ->
-                     let snapshot = Dashboard_tla_specs.specs_snapshot () in
-                     {
-                       vsp_generated_at = Masc_domain.now_iso ();
-                       vsp_specs_dir = snapshot.specs_dir;
-                       vsp_entries = snapshot.entries;
-                     })))
+          | Ok live ->
+              memoize "verification_specs" live.verification_specs_cache (fun () ->
+                let now = Time_compat.now () in
+                match Time_codec.rfc3339_of_unix_checked now with
+                | Error _ -> Error "Verification clock outside RFC 3339 range"
+                | Ok stamp ->
+                  Ok { vsp_now = now; vsp_generated_at = stamp;
+                       vsp_external = ref None; vsp_rocq = ref None }))
     ; Schema.io_field "verificationTlcResults"
         ~typ:(Schema.non_null verification_tlc_results_snapshot_typ)
         ~args:Arg.[]

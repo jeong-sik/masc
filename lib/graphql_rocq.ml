@@ -69,5 +69,5 @@ let make_field ~read =
           ~args:[] ~resolve:(fun _ s -> entries s) ]
   in
   Schema.io_field "rocq" ~typ:(Schema.non_null snapshot) ~args:[]
-    ~resolve:(fun info _ -> Ok (read info.ctx))
+    ~resolve:(fun _ parent -> Ok (read parent))
 ;;

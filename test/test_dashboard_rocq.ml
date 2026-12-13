@@ -126,6 +126,24 @@ let malformed_report () =
     [ []; [`Assoc entry; `Assoc entry]; [`Assoc (change "namespace" (`String "Other") entry)] ]
 ;;
 
+let json_syntax () =
+  fixture @@ fun file publish read ->
+  Fs_compat.save_file (file "proofs/suites.tsv") registry;
+  let json = Yojson.Safe.to_string (`Assoc receipt) in
+  let bad bytes =
+    Fs_compat.save_file (file "report.json") bytes;
+    require_problem "invalid_report" (read ())
+  in
+  bad ("/* earlier run */" ^ json);
+  bad ("{schema" ^ String.drop_first 9 json);
+  bad (json ^ "// done");
+  let version = {|compiler "/* a */" at C:\tools|} in
+  publish (change "coqc" (`String version) receipt);
+  match read () with
+  | R.Verified run -> check string "quoted data" version run.coqc
+  | _ -> fail "valid punctuation inside a string"
+;;
+
 let full_registry () =
   fixture @@ fun file publish read ->
   let second = "proofs/two\tOther\tDemo.v\tother_laws\tlib/demo\t1\n" in
@@ -175,9 +193,11 @@ let invalid_clock () =
   Fs_compat.save_file (file "proofs/suites.tsv") registry;
   publish receipt;
   let read now = R.read ~now ~root:(file "") ~report:(file "report.json") in
-  (match read 100. with R.Verified _ -> () | _ -> fail "receipt at the boundary");
+  List.iter (fun now ->
+    match read now with R.Verified _ -> () | _ -> fail "receipt at the boundary")
+    [100.; 253_402_300_799.5];
   List.iter (fun now -> require_problem "invalid_report" (read now))
-    [99.999; Float.nan; Float.neg_infinity; Float.infinity]
+    [99.999; Float.nan; Float.neg_infinity; Float.infinity; 253_402_300_800.]
 ;;
 
 let replaced_report () =
@@ -267,6 +287,7 @@ let () =
              ; test_case "deleted launch directory" `Quick deleted_directory
              ; test_case "registry shape and unique paths" `Quick malformed_registry
              ; test_case "incomplete results cannot grant a verdict" `Quick malformed_report
+             ; test_case "JSON string and integer syntax" `Quick json_syntax
              ; test_case "ordered complete registry" `Quick full_registry
              ; test_case "finite verification clock" `Quick invalid_clock
              ; test_case "report replacement during source checks" `Quick replaced_report

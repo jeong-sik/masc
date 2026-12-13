@@ -45,6 +45,9 @@ end
 
 val source_root : unit -> string
 val report_path : root:string -> string
+val snapshot_at : now:float -> t
+(** Compare the report against the time assigned to the authorized read. *)
+
 val snapshot : unit -> t
 (** [MASC_LAUNCH_SOURCE_ROOT] defaults to the process working directory.
     Read [artifacts/rocq/verified.json] under that source root. *)

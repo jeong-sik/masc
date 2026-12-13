@@ -194,6 +194,18 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("status", help="Show station, channels, tracks, and revision")
     sub.add_parser("reload", help="Reload station.toml, spots.json, spotify.toml, and seed library")
 
+    editorial = sub.add_parser("editorial", help="Read a channel's rotation forecast and current news leads")
+    editorial.add_argument("--channel", required=True)
+    calendar = sub.add_parser("calendar", help="Read one page of the month's eligible station recordings")
+    calendar.add_argument("--channel", required=True)
+    calendar.add_argument("--month", required=True, help="YYYY-MM from editorial")
+    calendar.add_argument("--edition", help="Month edition from editorial or the preceding page")
+    calendar.add_argument("--offset", type=int, help="Use next_offset with its matching edition")
+    calendar.add_argument("--limit", type=int)
+    source = sub.add_parser("news-source", help="Read a publisher summary for a current lead without airing it")
+    source.add_argument("--channel", required=True)
+    source.add_argument("--item-id", required=True, help="Lead ID from editorial")
+
     shifts = sub.add_parser("shifts", help="Find shift IDs in the station's local timetable")
     shifts.add_argument("--channel")
     shifts.add_argument("--date", help="Local YYYY-MM-DD")
@@ -315,6 +327,25 @@ def main():
         client = RadioOperatorClient(args.base_path, args.masc_port, args.installation, timeout=effective_timeout)
         if args.cmd == "status":
             out = client.invoke("radio_configure", {"action": "status"})
+        elif args.cmd == "editorial":
+            channel = _slug(args.channel, "channel")
+            snapshot = client.invoke("radio_status", {"channel": channel})
+            current = snapshot["channel"]
+            if current["id"] != channel:
+                raise RadioCtlError("Editorial status returned a different channel")
+            out = {
+                "now": snapshot["now"], "timezone": snapshot["station"]["timezone"],
+                "channel": {k: current[k] for k in ("id", "active_host", "station_calendar", "news") if k in current},
+            }
+        elif args.cmd == "calendar":
+            out = client.invoke("radio_newsroom", {
+                "action": "calendar", "channel": _slug(args.channel, "channel"), "month": args.month,
+                **{k: getattr(args, k) for k in ("edition", "offset", "limit") if getattr(args, k) is not None},
+            })
+        elif args.cmd == "news-source":
+            out = client.invoke("radio_newsroom", {
+                "action": "read_source", "channel": _slug(args.channel, "channel"), "item_id": args.item_id,
+            })
         elif args.cmd == "shifts":
             out = client.invoke("radio_shifts", {
                 "action": "list", **{k: getattr(args, k) for k in ("date", "channel") if getattr(args, k)},

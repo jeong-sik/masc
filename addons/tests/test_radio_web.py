@@ -17,7 +17,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
 TESTS_DIR = Path(__file__).resolve().parent
@@ -491,6 +491,49 @@ class InstallerAndCliTests(unittest.TestCase):
                 self.ctl._slug("../bad", "installation")
             with self.assertRaises(self.ctl.RadioCtlError):
                 self.ctl._port(0)
+
+    def _run_ctl(self, server, *command):
+        args = ["radio-ctl", "--base-path", "/work", "--masc-port", "8935", *command]
+        with (patch.object(sys, "argv", args), patch.object(self.ctl, "RadioOperatorClient", return_value=server),
+              patch.object(self.ctl.os, "umask"), patch("builtins.print") as output):
+            self.ctl.main()
+        return json.loads(output.call_args.args[0])
+
+    def test_editorial_reads_keep_channels_and_private_work_separate(self):
+        server = Mock()
+        overview = {
+            "id": "cinema", "active_host": None,
+            "station_calendar": {"ready": True, "eligible": {"campaign": 2}},
+            "news": {"config_error": False, "refresh": None, "leads": []},
+        }
+        server.invoke.return_value = {
+            "now": 1234, "station": {"timezone": "Asia/Seoul", "broadcast": {"human_requests": 3}},
+            "channel": {**overview, "recent": [{"text": "private"}], "queued": [{"text": "draft"}]},
+        }
+        result = self._run_ctl(server, "editorial", "--channel", "cinema")
+        server.invoke.assert_called_once_with("radio_status", {"channel": "cinema"})
+        self.assertEqual(result, {"now": 1234, "timezone": "Asia/Seoul", "channel": overview})
+        # A worker without a forecast does not claim to have checked future months.
+        self.assertNotIn("months", result["channel"]["station_calendar"])
+
+    def test_editorial_reads_forward_page_and_story_identity(self):
+        server = Mock()
+        edition, item = "e" * 64, "a" * 64
+        page = {"items": [{"kind": "campaign"}], "next_offset": 20, "edition": edition}
+        server.invoke.return_value = page
+        self.assertEqual(self._run_ctl(server, "calendar", "--channel", "main", "--month", "2027-01",
+                                      "--edition", edition, "--offset", "10", "--limit", "10"), page)
+        server.invoke.assert_called_once_with("radio_newsroom", {
+            "action": "calendar", "channel": "main", "month": "2027-01", "edition": edition,
+            "offset": 10, "limit": 10,
+        })
+        server.reset_mock()
+        server.invoke.return_value = {"item_id": item, "state": "checking"}
+        result = self._run_ctl(server, "news-source", "--channel", "main", "--item-id", item)
+        server.invoke.assert_called_once_with("radio_newsroom", {
+            "action": "read_source", "channel": "main", "item_id": item,
+        })
+        self.assertEqual(result, server.invoke.return_value)
 
     def test_site_assets_and_js_player_behavior(self):
         css = (RADIO_DIR / "site" / "dial.css").read_text(encoding="utf-8")

@@ -179,7 +179,7 @@ export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): R
                         <div className="ap-service-note">${describeChannelBinding(ch)}</div>
                       </div>
                       <div className="ap-service-actions">
-                        ${canAccessAdmin(authSession.value) && html`
+                        ${canAdmin && html`
                           <a className="btn-ghost btn-sm"
                             href=${'#' + connectorTimelinePath({ kind: 'service', service: ch.connectorId, keeper: keeperName })}
                             aria-label=${ch.displayName + ' 활동 보기'}>활동 보기</a>

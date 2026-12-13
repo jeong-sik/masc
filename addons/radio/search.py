@@ -426,7 +426,32 @@ class TrackSearcher:
                 seen_ids.add(tr["id"])
                 results.append(dict(tr))
 
-        # 2. Live YouTube search when requested and catalog doesn't fill limit
+        # 2. Live Apple Music / iTunes catalog search when explicitly requested
+        if source == "apple_music" and len(results) < lim:
+            itunes_hits = await asyncio.to_thread(self._discover_itunes_sync, q, lim - len(results), "US")
+            with self.store.transaction():
+                for item in itunes_hits:
+                    sid = item.get("apple_song")
+                    if not sid:
+                        continue
+                    try:
+                        saved = self.store.upsert_track(
+                            track_id=f"apple:{sid}",
+                            source=TrackSource.APPLE_MUSIC,
+                            artist=item["artist"],
+                            title=item["title"],
+                            seconds=int(item["seconds"]),
+                            url=item.get("url") or f"https://music.apple.com/us/song/{sid}",
+                            tags=["apple-music"],
+                            added_by=actor,
+                        )
+                    except ValueError:
+                        continue
+                    if saved and saved["id"] not in seen_ids:
+                        seen_ids.add(saved["id"])
+                        results.append(dict(saved))
+
+        # 3. Live YouTube search when requested and catalog doesn't fill limit
         if allow_live_youtube and source in ("all", "youtube") and len(results) < lim and self.yt_dlp:
             cache_key = f"{normalize_text(q)}:{lim}"
             now = time.time()

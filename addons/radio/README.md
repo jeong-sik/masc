@@ -52,8 +52,8 @@ participating Keepers through Patchbay cables.
   station-agnostic web player with a top FM frequency channel bar (`?ch=<id>`),
   multimedia stage (`<video>`, `<img>`, chyron, speaker strip), Web Audio
   `AnalyserNode` live VU meter & gain control, synchronized YouTube playback,
-  optional Apple MusicKit (`GET /apple-token`), loopback-only Spotify Soloist
-  (`POST /spotify/sync`, `POST /spotify/stop`), live discovery, requests, and reactions.
+  Apple Music developer token endpoint (`GET /apple-token`, live-only) & deep links,
+  loopback-only Spotify Soloist (`POST /spotify/sync`, `POST /spotify/stop`), live discovery, requests, and reactions.
 - **Shipped MASC Patchbay Preset (`11 · 방송국 운영`)**: `config/patch-templates/preset-broadcast-station.toml`
   wires external Agent and human requests, media generation, stage cues, live host
   speech, panel wakes, director QC switch (`approve` → `addon:radio/radio.in.refresh`,
@@ -81,9 +81,9 @@ When `--agent-clients` is configured, external Agents sign requests with:
 
 - `X-Radio-Agent`: `<client_id>`
 - `X-Radio-Timestamp`: Unix epoch seconds (must be within `±300s`)
-- `X-Radio-Signature`: `sha256=<hmac_sha256_hex(secret, f"{ts}.".encode() + payload)>`
-  - For `POST /agent/request`, `payload` is the raw JSON request body.
-  - For `GET /agent/request/{ticket}`, `payload` is the UTF-8 request path (`/agent/request/<ticket>`).
+- `X-Radio-Signature`: `sha256=<hmac_sha256_hex(secret, f"{ts}.{METHOD}.{path}.".encode("utf-8") + body)>`
+  - For `POST /agent/request`, `METHOD` is `POST`, `path` is `/agent/request`, `body` is the raw JSON request body, and replaying an identical signed request within the skew window is rejected (`replay_detected`).
+  - For `GET /agent/request/{ticket}`, `METHOD` is `GET`, `path` is `/agent/request/<ticket>`, and `body` is empty (`b""`).
 
 ## Installation & Patchbay Wiring
 

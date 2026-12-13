@@ -43,9 +43,6 @@ lanes = ["radio/cue"]
 [world.outputs.requests]
 lanes = ["radio/requests"]
 
-[world.outputs.media]
-lanes = ["radio/media"]
-
 [world.outputs.human_requests]
 lanes = ["radio/human_requests"]
 

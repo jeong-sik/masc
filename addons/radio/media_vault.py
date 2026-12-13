@@ -8,6 +8,7 @@ procedural/generated station music) with strict SHA-256 verification and safe fi
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 import hashlib
 import html
 import json
@@ -23,11 +24,14 @@ import tempfile
 import time
 
 from inputs import Refusal, fields, require_str
-from models import apple_song_id, identity, slug, spotify_track_uri, video_id
+from models import apple_song_id, directory, identity, slug, spotify_track_uri, video_id
 
 ASSET_KINDS = ("image", "video", "audio", "youtube", "apple_music", "spotify")
 ORIGINS = ("existing", "generated")
 MAX_LOCAL_BYTES = 128 * 1024 * 1024  # 128 MiB ceiling per verified station asset
+CHUNK_BYTES = 256 * 1024
+VERIFIED_CACHE_MAX = 256
+XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 MIME_BY_EXT = {
     ".png": ("image", "image/png"),
     ".jpg": ("image", "image/jpeg"),
@@ -77,14 +81,18 @@ def init_vault_schema(db: sqlite3.Connection) -> None:
     """)
 
 
+def _svg_safe_text(raw: str, limit: int) -> str:
+    return html.escape(XML_CTRL_RE.sub("", raw)[:limit])
+
+
 def render_broadcast_svg(title: str, *, subtitle: str = "", channel: str = "LIVE",
                          mood: str = "amber", badge: str = "ON AIR") -> bytes:
     """Pure-Python broadcast graphic card generator (1280x720 16:9 SVG, zero external deps)."""
     bg0, bg1, accent, ink = PALETTES.get(mood, PALETTES["amber"])
-    t_esc = html.escape(title[:70])
-    s_esc = html.escape(subtitle[:100])
-    c_esc = html.escape(channel[:40])
-    b_esc = html.escape(badge[:20])
+    t_esc = _svg_safe_text(title, 70)
+    s_esc = _svg_safe_text(subtitle, 100)
+    c_esc = _svg_safe_text(channel, 40)
+    b_esc = _svg_safe_text(badge, 20)
     digest = hashlib.sha256(f"{title}|{subtitle}|{channel}|{mood}".encode("utf-8")).digest()
     bars = []
     for i in range(28):
@@ -138,14 +146,15 @@ class MediaVault:
     ):
         self.db = db
         init_vault_schema(self.db)
-        self.root = Path(root)
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.root = directory(root)
         self.ffmpeg = ffmpeg or shutil.which("ffmpeg")
         self.image_gen = Path(image_gen) if image_gen else None
         self.video_gen = Path(video_gen) if video_gen else None
         self.music_gen = Path(music_gen) if music_gen else None
         self.allowed_roots = tuple(Path(r).resolve() for r in allowed_roots if r is not None and Path(r).exists())
         self.clock = clock
+        self._gen_sem = asyncio.Semaphore(2)
+        self._verified_cache: OrderedDict[str, tuple[int, int, int]] = OrderedDict()
 
     def _row_to_asset(self, row: sqlite3.Row) -> dict:
         data = {
@@ -175,12 +184,26 @@ class MediaVault:
         digest = hashlib.sha256(raw).hexdigest()
         filename = digest + ext
         dest = self.root / filename
-        if not dest.exists():
+        need_write = True
+        if dest.is_symlink():
+            raise Refusal("invalid_media", "Refusing to use symlink in vault")
+        if dest.exists():
+            try:
+                info = dest.lstat()
+                if (stat.S_ISREG(info.st_mode)
+                        and info.st_uid == os.geteuid()
+                        and not (info.st_mode & 0o077)
+                        and info.st_size == len(raw)
+                        and hashlib.sha256(dest.read_bytes()).hexdigest() == digest):
+                    need_write = False
+            except OSError:
+                need_write = True
+        if need_write:
             fd, tmp_name = tempfile.mkstemp(prefix=".vault-", dir=self.root)
             tmp_path = Path(tmp_name)
             try:
-                os.chmod(tmp_path, 0o600)
                 with os.fdopen(fd, "wb") as stream:
+                    os.fchmod(stream.fileno(), 0o600)
                     stream.write(raw)
                     stream.flush()
                     os.fsync(stream.fileno())
@@ -419,25 +442,44 @@ class MediaVault:
                 raise Refusal("invalid_input", "duration must be a finite number")
             dur = float(raw_dur)
 
-        if kind == "audio":
+        if kind == "image":
+            if self.image_gen is not None:
+                self._validate_generator_bin(self.image_gen)
+        elif kind == "audio":
             dur = dur if dur is not None else 12.0
             if not 2.0 <= dur <= 300.0:
                 raise Refusal("invalid_input", "Generated audio duration must be between 2 and 300 seconds")
+            if self.music_gen is not None:
+                self._validate_generator_bin(self.music_gen)
+            elif not self.ffmpeg:
+                raise Refusal("ffmpeg_unavailable", "FFmpeg is required for built-in audio generation")
         elif kind == "video":
             dur = dur if dur is not None else 6.0
             if not 2.0 <= dur <= 180.0:
                 raise Refusal("invalid_input", "Generated video duration must be between 2 and 180 seconds")
+            if self.video_gen is not None:
+                self._validate_generator_bin(self.video_gen)
+            elif not self.ffmpeg:
+                raise Refusal("ffmpeg_unavailable", "FFmpeg is required for built-in video generation")
 
         img_path = None
         aud_path = None
         if kind == "video":
             if args.get("source_image"):
                 img_asset = self.require(require_str(args["source_image"], "source_image", max_len=64), allowed_kinds=("image",))
-                if img_asset["mime"] in ("image/png", "image/jpeg", "image/webp"):
-                    img_path = self.file_path(img_asset["asset_id"])
+                if self.video_gen is None and img_asset["mime"] not in ("image/png", "image/jpeg", "image/webp"):
+                    raise Refusal(
+                        "unsupported_source_image",
+                        f"Built-in video synthesis requires PNG, JPEG, or WebP source_image (got {img_asset['mime']})",
+                    )
+                img_path = self.file_path(img_asset["asset_id"])
+                if self.video_gen is None and img_path is None:
+                    raise Refusal("missing_source_asset", "source_image file is missing or unreadable in vault")
             if args.get("source_audio"):
                 aud_asset = self.require(require_str(args["source_audio"], "source_audio", max_len=64), allowed_kinds=("audio",))
                 aud_path = self.file_path(aud_asset["asset_id"])
+                if self.video_gen is None and aud_path is None:
+                    raise Refusal("missing_source_asset", "source_audio file is missing or unreadable in vault")
 
         return {
             "kind": kind, "title": title, "prompt": prompt, "subtitle": subtitle,
@@ -445,6 +487,10 @@ class MediaVault:
             "source_image": args.get("source_image"), "source_audio": args.get("source_audio"),
             "img_path": img_path, "aud_path": aud_path,
         }
+
+    def _validate_generator_bin(self, binary: Path) -> None:
+        if binary.is_symlink() or not binary.is_file() or not os.access(binary, os.X_OK):
+            raise Refusal("generator_invalid", "Configured media generator must be an executable regular file")
 
     def _synthesize_and_store_sync(self, plan: dict) -> tuple[str, str, int, str]:
         kind = plan["kind"]
@@ -456,7 +502,7 @@ class MediaVault:
         dur = plan["dur"]
 
         if kind == "image":
-            if self.image_gen and self.image_gen.is_file():
+            if self.image_gen is not None:
                 raw, ext = self._run_external_gen(
                     self.image_gen, {"title": title, "prompt": prompt, "mood": mood, "channel": channel},
                     (".png", ".jpg", ".jpeg", ".webp", ".svg"),
@@ -466,7 +512,7 @@ class MediaVault:
                 ext = ".svg"
         elif kind == "audio":
             assert dur is not None
-            if self.music_gen and self.music_gen.is_file():
+            if self.music_gen is not None:
                 raw, ext = self._run_external_gen(
                     self.music_gen, {"title": title, "prompt": prompt, "mood": mood, "duration": dur},
                     (".mp3", ".wav"),
@@ -497,7 +543,7 @@ class MediaVault:
                     raw, ext = out.read_bytes(), ".mp3"
         else:
             assert dur is not None
-            if self.video_gen and self.video_gen.is_file():
+            if self.video_gen is not None:
                 raw, ext = self._run_external_gen(
                     self.video_gen,
                     {"title": title, "prompt": prompt, "mood": mood, "duration": dur,
@@ -557,9 +603,10 @@ class MediaVault:
     async def generate_async(self, actor: str, args: dict, *, mark_effect=None) -> dict:
         """Async wrapper running FFmpeg/external generator subprocesses off the event loop."""
         plan = self._prepare_generate(args)
-        if mark_effect is not None:
-            mark_effect()
-        asset_id, filename, size, mime = await asyncio.to_thread(self._synthesize_and_store_sync, plan)
+        async with self._gen_sem:
+            if mark_effect is not None:
+                mark_effect()
+            asset_id, filename, size, mime = await asyncio.to_thread(self._synthesize_and_store_sync, plan)
         default_tags = (
             ["generated", plan["mood"]] if plan["kind"] == "image"
             else ["generated", "music" if plan["kind"] == "audio" else "video", plan["mood"]]
@@ -602,7 +649,7 @@ class MediaVault:
             return None
         return str(row["filename"]), str(row["mime"]), int(row["bytes"])
 
-    def read_verified_file(self, filename: str, mime: str, expected_bytes: int, expected_hash: str) -> tuple[bytes, str] | None:
+    def _open_vault_fd(self, filename: str, expected_bytes: int) -> tuple[int, tuple[int, int, int]] | None:
         try:
             dir_fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         except OSError:
@@ -613,15 +660,68 @@ class MediaVault:
             return None
         finally:
             os.close(dir_fd)
-        with os.fdopen(fd, "rb") as stream:
+        try:
             info = os.fstat(fd)
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
-                    or info.st_mode & 0o077 or info.st_size != expected_bytes):
+            if (not stat.S_ISREG(info.st_mode)
+                    or info.st_uid != os.geteuid()
+                    or info.st_nlink != 1
+                    or info.st_mode & 0o077
+                    or info.st_size != expected_bytes):
+                os.close(fd)
                 return None
-            raw = stream.read(expected_bytes + 1)
-        if len(raw) != expected_bytes or hashlib.sha256(raw).hexdigest() != expected_hash:
+            return fd, (info.st_ino, info.st_mtime_ns, info.st_size)
+        except OSError:
+            os.close(fd)
             return None
-        return raw, mime
+
+    def verify_and_read_slice(
+        self,
+        filename: str,
+        expected_bytes: int,
+        expected_hash: str,
+        start: int,
+        end: int,
+    ) -> bytes | None:
+        """Stream-verify SHA-256 (cached by ino+mtime+size) and return only bytes [start..end]."""
+        opened = self._open_vault_fd(filename, expected_bytes)
+        if opened is None:
+            self._verified_cache.pop(expected_hash, None)
+            return None
+        fd, stamp = opened
+        with os.fdopen(fd, "rb") as stream:
+            cached = self._verified_cache.get(expected_hash)
+            if cached != stamp:
+                h = hashlib.sha256()
+                total = 0
+                while True:
+                    chunk = stream.read(CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > expected_bytes:
+                        self._verified_cache.pop(expected_hash, None)
+                        return None
+                    h.update(chunk)
+                if total != expected_bytes or h.hexdigest() != expected_hash:
+                    self._verified_cache.pop(expected_hash, None)
+                    return None
+                self._verified_cache[expected_hash] = stamp
+                self._verified_cache.move_to_end(expected_hash)
+                while len(self._verified_cache) > VERIFIED_CACHE_MAX:
+                    self._verified_cache.popitem(last=False)
+            else:
+                self._verified_cache.move_to_end(expected_hash)
+            length = max(0, end - start + 1)
+            stream.seek(start)
+            return stream.read(length)
+
+    def read_verified_file(self, filename: str, mime: str, expected_bytes: int, expected_hash: str) -> tuple[bytes, str] | None:
+        if expected_bytes <= 0:
+            return None
+        data = self.verify_and_read_slice(filename, expected_bytes, expected_hash, 0, expected_bytes - 1)
+        if data is None or len(data) != expected_bytes:
+            return None
+        return data, mime
 
     def read_verified(self, asset_id: str) -> tuple[bytes, str] | None:
         meta = self.lookup_file_meta(asset_id)

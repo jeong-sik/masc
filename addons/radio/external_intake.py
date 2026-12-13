@@ -8,7 +8,7 @@ never execute instructions embedded inside external submissions.
 
 from __future__ import annotations
 
-from collections import deque
+from collections import OrderedDict, deque
 import hashlib
 import hmac
 import json
@@ -16,11 +16,12 @@ import os
 from pathlib import Path
 import re
 import sqlite3
-import stat
+import threading
 import time
+import unicodedata
 
 from inputs import Refusal, fields, require_str
-from models import apple_song_id, identity, slug, spotify_track_uri, video_id
+from models import apple_song_id, identity, read_private_file, slug, spotify_track_uri, video_id
 
 INTAKE_KINDS = (
     "song_request",
@@ -37,6 +38,8 @@ HEX64_RE = re.compile(r"[0-9a-f]{64}")
 CLIENT_ID_RE = re.compile(r"[a-zA-Z0-9._:-]{1,64}")
 MAX_SKEW_SECONDS = 300
 MAX_CLIENTS_BYTES = 256 * 1024
+MAX_REPLAY_CACHE = 4096
+MAX_PENDING_EXTERNAL = 200
 
 
 def init_external_schema(db: sqlite3.Connection) -> None:
@@ -64,12 +67,33 @@ def init_external_schema(db: sqlite3.Connection) -> None:
 
 
 def sanitize_untrusted(value: str, label: str, limit: int) -> str:
-    """Strip non-printable control chars and bound untrusted external Agent text."""
+    """Strip C0/C1/DEL/bidi format controls and bound untrusted external Agent text."""
     cleaned = require_str(value, label, max_len=limit)
-    cleaned = "".join(ch for ch in cleaned if ch in ("\n", "\t") or ord(ch) >= 32).strip()
-    if not cleaned:
+    out_chars: list[str] = []
+    for ch in cleaned:
+        if ch in ("\n", "\t"):
+            out_chars.append(ch)
+            continue
+        code = ord(ch)
+        if code < 32 or 0x7F <= code <= 0x9F:
+            continue
+        if unicodedata.category(ch) in ("Cc", "Cf", "Cs"):
+            continue
+        out_chars.append(ch)
+    result = "".join(out_chars).strip()
+    if not result:
         raise Refusal("invalid_input", f"{label} must contain printable text")
-    return cleaned
+    return result
+
+
+def canonical_media_url(raw_url: str) -> str | None:
+    if vid := video_id(raw_url):
+        return f"https://www.youtube.com/watch?v={vid}"
+    if aid := apple_song_id(raw_url):
+        return f"https://music.apple.com/us/song/{aid}"
+    if suri := spotify_track_uri(raw_url):
+        return suri
+    return None
 
 
 def load_agent_clients(path: Path | None) -> dict[str, dict]:
@@ -77,20 +101,10 @@ def load_agent_clients(path: Path | None) -> dict[str, dict]:
     if path is None:
         return {}
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
+        raw_bytes = read_private_file(path, max_bytes=MAX_CLIENTS_BYTES, secret=True)
+        raw = json.loads(raw_bytes.decode("utf-8"))
+    except (OSError, UnicodeError, ValueError):
         return {}
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-            return {}
-        try:
-            raw_bytes = stream.read(MAX_CLIENTS_BYTES + 1)
-            if len(raw_bytes) > MAX_CLIENTS_BYTES:
-                return {}
-            raw = json.loads(raw_bytes.decode("utf-8"))
-        except (OSError, UnicodeError, ValueError):
-            return {}
     if not isinstance(raw, dict):
         return {}
     clients: dict[str, dict] = {}
@@ -117,49 +131,112 @@ def load_agent_clients(path: Path | None) -> dict[str, dict]:
     return clients
 
 
+def _single_header(headers, name: str) -> str | None:
+    if hasattr(headers, "getall"):
+        vals = headers.getall(name, [])
+        if len(vals) != 1:
+            return None
+        return vals[0]
+    val = headers.get(name)
+    return val if isinstance(val, str) else None
+
+
 class AgentAuthenticator:
-    """Verifies HMAC-SHA256 signatures and per-client sliding-window rate limits."""
+    """Verifies method+path-bound HMAC-SHA256 signatures, replay protection, and per-client RPM."""
 
     def __init__(self, clients_file: Path | None, *, clock=time.time):
         self.clients_file = Path(clients_file) if clients_file else None
         self.clock = clock
+        self._lock = threading.Lock()
         self._hits: dict[str, deque[float]] = {}
+        self._seen_sigs: OrderedDict[tuple[str, int, str], float] = OrderedDict()
+        self._cache_stamp: tuple[int, int, int] | None = None
+        self._cache_clients: dict[str, dict] = {}
+
+    def _get_clients(self) -> dict[str, dict]:
+        if self.clients_file is None:
+            return {}
+        try:
+            st = self.clients_file.lstat()
+            stamp = (st.st_ino, st.st_mtime_ns, st.st_size)
+        except OSError:
+            self._cache_stamp = None
+            self._cache_clients = {}
+            return {}
+        if stamp == self._cache_stamp:
+            return self._cache_clients
+        loaded = load_agent_clients(self.clients_file)
+        self._cache_stamp = stamp if loaded else None
+        self._cache_clients = loaded
+        return loaded
 
     def enabled(self) -> bool:
-        return bool(load_agent_clients(self.clients_file))
+        with self._lock:
+            return bool(self._get_clients())
 
-    def verify(self, headers, signed_payload: bytes) -> dict:
-        clients = load_agent_clients(self.clients_file)
-        if not clients:
-            raise PermissionError("external_agents_disabled")
-        cid = headers.get("X-Radio-Agent", "")
-        ts_raw = headers.get("X-Radio-Timestamp", "")
-        sig = headers.get("X-Radio-Signature", "")
-        client = clients.get(cid)
-        if client is None or not isinstance(sig, str) or not sig.startswith("sha256="):
-            raise PermissionError("unauthorized")
-        try:
-            ts = int(ts_raw)
-        except (TypeError, ValueError):
-            raise PermissionError("unauthorized") from None
-        now = float(self.clock())
-        if abs(now - ts) > MAX_SKEW_SECONDS:
-            raise PermissionError("stale_timestamp")
-        mac = hmac.new(client["secret"], f"{ts}.".encode("ascii") + signed_payload, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(sig[7:], mac):
-            raise PermissionError("unauthorized")
+    def verify(
+        self,
+        headers,
+        signed_payload: bytes,
+        *,
+        method: str = "POST",
+        path: str = "/agent/request",
+        prevent_replay: bool = False,
+    ) -> dict:
+        with self._lock:
+            clients = self._get_clients()
+            if not clients:
+                raise PermissionError("external_agents_disabled")
+            cid = _single_header(headers, "X-Radio-Agent")
+            ts_raw = _single_header(headers, "X-Radio-Timestamp")
+            sig = _single_header(headers, "X-Radio-Signature")
+            if not cid or not ts_raw or not sig or not sig.startswith("sha256="):
+                raise PermissionError("unauthorized")
+            try:
+                ts = int(ts_raw)
+            except (TypeError, ValueError):
+                raise PermissionError("unauthorized") from None
+            now = float(self.clock())
+            # Check timestamp skew before client lookup to avoid client ID enumeration
+            if abs(now - ts) > MAX_SKEW_SECONDS:
+                raise PermissionError("unauthorized")
+            client = clients.get(cid)
+            if client is None:
+                raise PermissionError("unauthorized")
 
-        # Prune revoked/stale buckets to keep memory bounded
-        for existing_id in list(self._hits):
-            if existing_id not in clients:
-                self._hits.pop(existing_id, None)
-        window = self._hits.setdefault(cid, deque())
-        while window and window[0] <= now - 60.0:
-            window.popleft()
-        if len(window) >= client["rpm"]:
-            raise OverflowError("rate_limited")
-        window.append(now)
-        return client
+            prefix = f"{ts}.{method.upper()}.{path}.".encode("utf-8")
+            mac = hmac.new(client["secret"], prefix + signed_payload, hashlib.sha256).hexdigest()
+            sig_hex = sig[7:]
+            if not hmac.compare_digest(sig_hex, mac):
+                raise PermissionError("unauthorized")
+
+            # Prune expired replay cache entries and reject replays on mutating requests
+            cutoff_replay = now - (2 * MAX_SKEW_SECONDS)
+            while self._seen_sigs:
+                oldest_key, oldest_ts = next(iter(self._seen_sigs.items()))
+                if oldest_ts <= cutoff_replay:
+                    self._seen_sigs.popitem(last=False)
+                else:
+                    break
+            if prevent_replay:
+                rkey = (cid, ts, sig_hex)
+                if rkey in self._seen_sigs:
+                    raise PermissionError("replay_detected")
+                self._seen_sigs[rkey] = now
+                while len(self._seen_sigs) > MAX_REPLAY_CACHE:
+                    self._seen_sigs.popitem(last=False)
+
+            # Prune revoked/stale buckets to keep memory bounded
+            for existing_id in list(self._hits):
+                if existing_id not in clients:
+                    self._hits.pop(existing_id, None)
+            window = self._hits.setdefault(cid, deque())
+            while window and window[0] <= now - 60.0:
+                window.popleft()
+            if len(window) >= client["rpm"]:
+                raise OverflowError("rate_limited")
+            window.append(now)
+            return client
 
 
 class ExternalIntake:
@@ -216,9 +293,8 @@ class ExternalIntake:
         media_url = None
         if args.get("media_url"):
             raw_url = require_str(args["media_url"], "media_url", max_len=1024).strip()
-            if video_id(raw_url) or apple_song_id(raw_url) or spotify_track_uri(raw_url):
-                media_url = raw_url
-            else:
+            media_url = canonical_media_url(raw_url)
+            if not media_url:
                 raise Refusal("invalid_input", "media_url must be an official YouTube, Apple Music, or Spotify URL/URI")
         asset_id = (
             require_str(args["asset_id"], "asset_id", max_len=64).strip()
@@ -237,7 +313,7 @@ class ExternalIntake:
         ticket = (
             identity("ext-agent-v1", agent_id, req_id)
             if req_id
-            else identity("ext-agent-v1", agent_id, channel, now, title)
+            else identity("ext-agent-v1", agent_id, channel, now, title, os.urandom(8).hex())
         )
         with self.db:
             if req_id:
@@ -246,6 +322,11 @@ class ExternalIntake:
                 ).fetchone()
                 if existing is not None:
                     return {**self._row(existing), "duplicate": True}
+            pending_count = self.db.execute(
+                "SELECT count(*) FROM external_agent_requests WHERE status='pending'"
+            ).fetchone()[0]
+            if pending_count >= MAX_PENDING_EXTERNAL:
+                raise Refusal("queue_full", "External agent intake queue is full")
             if mark_effect is not None:
                 mark_effect()
             self.db.execute(

@@ -129,6 +129,28 @@ def _validate_data_dir(path: Path) -> Path:
     return path.resolve(strict=True)
 
 
+def _validate_soloist_dir(path: Path) -> Path:
+    if path.is_symlink():
+        raise ValueError("spotify-soloist must not be a symlink")
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise ValueError("spotify-soloist must be a private owner-only directory (chmod 700)")
+    resolved = path.resolve(strict=True)
+    bin_dir = resolved / "bin"
+    if bin_dir.is_symlink() or not bin_dir.is_dir():
+        raise ValueError("spotify-soloist must contain a non-symlink bin/ directory")
+    binfo = bin_dir.lstat()
+    if binfo.st_uid != os.geteuid() or binfo.st_mode & 0o022:
+        raise ValueError("spotify-soloist bin/ directory must be owner-controlled")
+    cli = bin_dir / "soloist"
+    if cli.is_symlink() or not cli.is_file() or not os.access(cli, os.X_OK):
+        raise ValueError("spotify-soloist must contain an executable bin/soloist file")
+    cinfo = cli.lstat()
+    if not stat.S_ISREG(cinfo.st_mode) or cinfo.st_uid != os.geteuid() or cinfo.st_mode & 0o022:
+        raise ValueError("spotify-soloist bin/soloist must be an owner-controlled regular file")
+    return resolved
+
+
 def _atomic_write_private(target: Path, content: str):
     if target.is_symlink():
         raise ValueError(f"Refusing to overwrite symlink: {target}")
@@ -372,7 +394,7 @@ def install_radio(args) -> dict:
     apple_raw = getattr(args, "apple_music_token_file", None)
     apple_token_file = _validate_regular_no_symlink(apple_raw, "apple-music-token-file", secret=True, max_bytes=8192) if apple_raw else None
     soloist_raw = getattr(args, "spotify_soloist", None)
-    spotify_soloist = _validate_data_dir(soloist_raw) if soloist_raw else None
+    spotify_soloist = _validate_soloist_dir(soloist_raw) if soloist_raw else None
     image_gen_raw = getattr(args, "image_gen", None)
     image_gen = _validate_regular_no_symlink(image_gen_raw, "image-gen", executable=True) if image_gen_raw else None
     video_gen_raw = getattr(args, "video_gen", None)

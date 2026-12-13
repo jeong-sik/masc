@@ -120,8 +120,17 @@ def _load_script(name: str):
     return mod
 
 
-def _sign_agent(agent_id: str, secret_hex: str, ts: int, payload: bytes) -> dict[str, str]:
-    sig = hmac.new(bytes.fromhex(secret_hex), f"{ts}.".encode("ascii") + payload, hashlib.sha256).hexdigest()
+def _sign_agent(
+    agent_id: str,
+    secret_hex: str,
+    ts: int,
+    payload: bytes,
+    *,
+    method: str = "POST",
+    path: str = "/agent/request",
+) -> dict[str, str]:
+    prefix = f"{ts}.{method.upper()}.{path}.".encode("utf-8")
+    sig = hmac.new(bytes.fromhex(secret_hex), prefix + payload, hashlib.sha256).hexdigest()
     return {
         "X-Radio-Agent": agent_id,
         "X-Radio-Timestamp": str(ts),
@@ -184,7 +193,10 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
             self.config,
             self.voice,
             local_playback=LocalPlayback(enabled=False),
-            wired_outputs={"air", "cue", "requests", "media", "human_requests", "external_requests", "mic-host-a", "mic-host-b"},
+            wired_outputs={
+                "air", "cue", "requests", "human_requests", "external_requests",
+                "mic-host-a", "mic-host-b", "panel-guest-c",
+            },
             clock=lambda: self.now,
         )
         self.hub = BroadcastHub(
@@ -566,16 +578,18 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
                 padded = synth_ff._master_audio_bytes(raw_bytes, ".mp3")
                 self.assertGreater(len(padded), len(raw_bytes))
 
-        # 3. Runtime TTS fallback via mock `masc voice-render` binary
+        # 3. Runtime TTS fallback via mock `masc voice-render` binary writing audio to stdout
         fake_bin = self.root / "bin"
         fake_bin.mkdir(mode=0o700)
         masc_mock = fake_bin / "masc"
+        marker = b"ID3RUNTIME_TTS_BYTES_" * 10
         masc_mock.write_text(
             "#!/usr/bin/env python3\n"
-            "import sys, pathlib\n"
+            "import sys\n"
             "args = sys.argv[1:]\n"
-            "out = pathlib.Path(args[args.index('--out') + 1])\n"
-            "out.write_bytes(b'ID3RUNTIME_TTS_BYTES_' * 10)\n",
+            "assert args[0] == 'voice-render'\n"
+            "assert '--base-path' in args and '--agent' in args and '--port' in args\n"
+            f"sys.stdout.buffer.write({marker!r})\n",
             encoding="utf-8",
         )
         os.chmod(masc_mock, 0o700)
@@ -588,15 +602,98 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
                 ffmpeg=None,
                 runtime_tts=True,
                 base_path=self.root,
+                masc_port=8935,
             )
+            # Disable ffmpeg so macOS say fallback cannot mask runtime TTS failure
+            synth.ffmpeg = None
             fname, dur = await synth.synthesize("host-a", "안녕하세요 테스트 방송입니다", key="rt-tts-1")
             self.assertIsNotNone(fname)
             self.assertGreater(dur, 0.0)
             audio_path = self.store.audio_dir / fname
             self.assertTrue(audio_path.is_file())
             self.assertEqual(audio_path.stat().st_mode & 0o077, 0)
+            self.assertEqual(audio_path.read_bytes(), marker)
         finally:
             os.environ["PATH"] = old_path
+
+    async def test_review_fixes_panelist_reply_stop_clears_cues_and_preeffect_refusals(self):
+        # 1. Non-host panelist asking human receives HUMAN_REPLY on panel-guest-c binding
+        p_ask = await self._keeper("guest-c", "radio_ask_human", {
+            "kind": "question", "title": "Guest Q", "prompt": "Can I mention album X?",
+        })
+        self.assertFalse(p_ask.get("isError"))
+        p_ticket = p_ask["structuredContent"]["ticket"]
+        p_rep = await self._operator("radio_human_reply", {
+            "ticket": p_ticket, "decision": "answer", "message": "Yes, go ahead.",
+        })
+        self.assertEqual(p_rep["structuredContent"]["status"], "confirmed")
+        sigs = self.store.due_signals(self.now + 5)
+        self.assertTrue(any(s["kind"] == SignalKind.HUMAN_REPLY.value and s["binding"] == "panel-guest-c" for s in sigs))
+
+        # 2. External media_url is canonicalized (query noise stripped)
+        sub_url = await self._operator("radio_agent_submit", {
+            "agent_id": "canon-bot",
+            "kind": "video_request",
+            "title": "Clean Link",
+            "message": "Check this video",
+            "media_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ&extra=ignore-me",
+        })
+        self.assertEqual(sub_url["structuredContent"]["status"], "confirmed")
+        self.assertEqual(
+            sub_url["structuredContent"]["result"]["media_url"],
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        )
+
+        # 3. radio_cue accepts full Apple Music URL and radio_control(stop) clears stage_cues
+        c_apple = await self._keeper("host-a", "radio_cue", {
+            "channel": "main",
+            "mode": "audio",
+            "title": "Apple Feature",
+            "apple_music": "https://music.apple.com/kr/song/1440857781",
+            "duration": 120,
+        })
+        self.assertFalse(c_apple.get("isError"))
+        self.assertEqual(c_apple["structuredContent"]["cue"]["apple_music"], "1440857781")
+        self.assertIsNotNone(self.hub.stage.active_cue("main", now=self.now))
+
+        stop_res = await self._keeper("host-a", "radio_control", {"command": "stop", "channel": "main"})
+        self.assertFalse(stop_res.get("isError"))
+        self.assertGreaterEqual(stop_res["structuredContent"]["cleared_cues"], 1)
+        self.assertIsNone(self.hub.stage.active_cue("main", now=self.now))
+
+        # 4. MediaVault pre-effect refusals: missing ffmpeg & SVG source_image for built-in video
+        svg = await self._keeper("host-a", "radio_generate", {
+            "kind": "image", "title": "Card", "prompt": "Warm sunset",
+        })
+        svg_id = svg["structuredContent"]["asset"]["asset_id"]
+        bad_svg_vid = await self._keeper("host-a", "radio_generate", {
+            "kind": "video", "title": "Bad Vid", "prompt": "Try svg", "source_image": svg_id,
+        })
+        self.assertTrue(bad_svg_vid.get("isError"))
+        self.assertEqual(bad_svg_vid["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+
+        orig_ff = self.hub.vault.ffmpeg
+        try:
+            self.hub.vault.ffmpeg = None
+            no_ff = await self._keeper("host-a", "radio_generate", {
+                "kind": "audio", "title": "No FF", "prompt": "Ambient",
+            })
+            self.assertTrue(no_ff.get("isError"))
+            self.assertEqual(no_ff["structuredContent"]["code"], "ffmpeg_unavailable")
+            self.assertEqual(no_ff["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+        finally:
+            self.hub.vault.ffmpeg = orig_ff
+
+        # 5. Read-only human_requests dynamically classifies expired status without writing SQLite
+        exp_ask = await self._keeper("host-a", "radio_ask_human", {
+            "kind": "question", "title": "Ephemeral", "prompt": "Ping?", "expires_in": 60,
+        })
+        exp_ticket = exp_ask["structuredContent"]["ticket"]
+        self.now += 120.0
+        listed_exp = await self._keeper("host-a", "radio_human_requests", {"status": "expired"})
+        self.assertTrue(any(r["ticket"] == exp_ticket and r["status"] == "expired" for r in listed_exp["structuredContent"]["requests"]))
+        raw_status = self.hub.db.execute("SELECT status FROM human_requests WHERE ticket=?", (exp_ticket,)).fetchone()[0]
+        self.assertEqual(raw_status, "pending")
 
     def test_installer_broadcast_flags_and_radio_ctl_subcommands(self):
         installer = _load_script("install-radio.py")
@@ -622,6 +719,19 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
 
         soloist_dir = self.root / "soloist-dir"
         soloist_dir.mkdir(mode=0o700)
+        # Missing bin/soloist fails closed during install
+        bad_soloist_args = installer.build_parser().parse_args([
+            "--base-path", str(ws), "--masc-port", "8935",
+            "--data-dir", str(self.data_dir), "--spotify-soloist", str(soloist_dir), "--dry-run",
+        ])
+        with self.assertRaises(ValueError):
+            installer.install_radio(bad_soloist_args)
+
+        (soloist_dir / "bin").mkdir(mode=0o700)
+        solo_cli = soloist_dir / "bin" / "soloist"
+        solo_cli.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+        os.chmod(solo_cli, 0o700)
+
         args = installer.build_parser().parse_args([
             "--base-path", str(ws),
             "--masc-port", "8935",
@@ -670,6 +780,11 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         ns_cue = p.parse_args(["--base-path", str(ws), "--masc-port", "8935", "cue",
                                "--channel", "main", "--mode", "video", "--title", "Show", "--show-video"])
         self.assertTrue(ns_cue.show_video)
+        self.assertIsNone(ns_cue.interrupt)
+        ns_cue_default = p.parse_args(["--base-path", str(ws), "--masc-port", "8935", "cue",
+                                       "--channel", "main", "--mode", "ad_lib", "--title", "Break"])
+        self.assertIsNone(ns_cue_default.show_video)
+        self.assertIsNone(ns_cue_default.interrupt)
 
 
 @unittest.skipIf(TestClient is None, "aiohttp not installed")
@@ -761,6 +876,11 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
             "kind": "image", "title": "Stage Banner", "prompt": "Neon amber", "channel": "main",
         })
         aid = svg_asset["asset_id"]
+        hdrs = {"Host": "radio.example.org"}
+
+        # Uncued draft vault asset is NOT exposed on /media/{id} until cued on air
+        self.assertEqual((await self.pub_client.get(f"/media/{aid}", headers=hdrs)).status, 404)
+
         self.hub.stage.cue("host-a", {
             "channel": "main",
             "mode": "image_audio",
@@ -771,13 +891,20 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
             "duration": 120,
         }, vault=self.hub.vault)
 
-        hdrs = {"Host": "radio.example.org"}
-        # /on-air & /stage expose active stage cue
+        # Standalone stage cue promotes /on-air state to "live" and exposes visual metadata
         r_air = await self.pub_client.get("/on-air?ch=main", headers=hdrs)
         self.assertEqual(r_air.status, 200)
         d_air = await r_air.json()
+        self.assertEqual(d_air["state"], "live")
         self.assertEqual(d_air["stage"]["visual_url"], f"/media/{aid}")
         self.assertEqual(d_air["stage"]["visual_kind"], "image")
+
+        # /station also reflects live state for standalone stage cues
+        r_sta = await self.pub_client.get("/station?ch=main", headers=hdrs)
+        d_sta = await r_sta.json()
+        main_ch = next(c for c in d_sta["channels"] if c["id"] == "main")
+        self.assertEqual(main_ch["state"], "live")
+        self.assertEqual(main_ch["playing_title"], "Stage Banner")
 
         r_st = await self.pub_client.get("/stage?ch=main", headers=hdrs)
         self.assertEqual(r_st.status, 200)
@@ -845,6 +972,16 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r_sp_stop.status, 200)
         self.assertEqual(self.spotify.stopped, 1)
 
+        # OFF AIR disables /apple-token (404) and /spotify/sync (400) even with explicit URI
+        self.store.set_mode(PlaybackMode.OFF)
+        self.assertEqual((await self.pub_client.get("/apple-token", headers=pub_hdrs)).status, 404)
+        r_sp_off = await self.loc_client.post(
+            "/spotify/sync",
+            headers=loc_hdrs,
+            data=json.dumps({"uri": "spotify:track:4cOdK2wGLETKBW3PvgPWqT"}),
+        )
+        self.assertEqual(r_sp_off.status, 400)
+
     async def test_external_agent_hmac_scopes_skew_isolation_and_rate_limit(self):
         host_hdr = {"Host": "radio.example.org", "Content-Type": "application/json"}
         ts = int(self.now)
@@ -892,19 +1029,31 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         sigs = self.store.due_signals(self.now + 1)
         self.assertTrue(any(s["kind"] == SignalKind.EXTERNAL_AGENT_REQUEST.value for s in sigs))
 
-        # 5. Rate limit enforced (agent-a has rpm=2 -> 3rd signed call returns 429!)
-        r_dup = await self.pub_client.post(
+        # 5. Replaying identical signed POST is rejected (401 replay_detected)
+        r_replay = await self.pub_client.post(
             "/agent/request",
             headers={**host_hdr, **_sign_agent("agent-a", self.secret_a, ts, raw_ok)},
             data=raw_ok,
         )
-        self.assertEqual(r_dup.status, 429)
+        self.assertEqual(r_replay.status, 401)
+        self.assertEqual((await r_replay.json())["error"], "replay_detected")
 
-        # 6. Cross-agent isolation: agent-b cannot read agent-a's ticket via GET (404), agent-a can after window resets
+        # 6. Rate limit enforced on fresh signed POST (agent-a has rpm=2 -> 3rd non-replay call returns 429!)
+        r_rl = await self.pub_client.post(
+            "/agent/request",
+            headers={**host_hdr, **_sign_agent("agent-a", self.secret_a, ts + 1, raw_ok)},
+            data=raw_ok,
+        )
+        self.assertEqual(r_rl.status, 429)
+
+        # 7. Cross-agent isolation: agent-b cannot read agent-a's ticket via GET (404), agent-a can after window resets
         get_path = f"/agent/request/{ticket}"
         r_other = await self.pub_client.get(
             get_path,
-            headers={"Host": "radio.example.org", **_sign_agent("agent-b", self.secret_b, ts, get_path.encode("utf-8"))},
+            headers={
+                "Host": "radio.example.org",
+                **_sign_agent("agent-b", self.secret_b, ts, b"", method="GET", path=get_path),
+            },
         )
         self.assertEqual(r_other.status, 404)
 
@@ -912,7 +1061,10 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         ts2 = int(self.now)
         r_self = await self.pub_client.get(
             get_path,
-            headers={"Host": "radio.example.org", **_sign_agent("agent-a", self.secret_a, ts2, get_path.encode("utf-8"))},
+            headers={
+                "Host": "radio.example.org",
+                **_sign_agent("agent-a", self.secret_a, ts2, b"", method="GET", path=get_path),
+            },
         )
         self.assertEqual(r_self.status, 200)
         self.assertEqual((await r_self.json())["ticket"], ticket)

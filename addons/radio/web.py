@@ -255,7 +255,9 @@ def build_app(
     req_limiter = RateLimiter(limit=10, window_seconds=60.0)
     react_limiter = RateLimiter(limit=30, window_seconds=60.0)
     discover_limiter = RateLimiter(limit=20, window_seconds=60.0)
+    agent_ip_limiter = RateLimiter(limit=60, window_seconds=60.0)
     discover_sem = asyncio.Semaphore(2)
+    media_sem = asyncio.Semaphore(4)
     voice_cache: OrderedDict[str, tuple[tuple[int, int], bytes]] = OrderedDict()
 
     def client_ip(request: web.Request) -> str:
@@ -419,6 +421,7 @@ def build_app(
                 continue
             show, s_ts, e_ts = ch.current_show(now, tz)
             cur = store.current_segment(ch.id) if is_live else None
+            stage = hub.stage.active_cue(ch.id, now=now) if (is_live and cur is None and hub is not None) else None
             channels_out.append({
                 "id": ch.id,
                 "name": ch.name,
@@ -430,11 +433,11 @@ def build_app(
                     (show.credit or st.participant_credit(show.host))
                     if show else st.participant_credit(ch.active_host(now, tz))
                 ),
-                "state": "live" if (is_live and cur is not None) else (
+                "state": "live" if (is_live and (cur is not None or stage is not None)) else (
                     "waiting" if is_live else "off"
                 ),
-                "playing_kind": cur["kind"] if (is_live and cur) else None,
-                "playing_title": cur["title"] if (is_live and cur) else None,
+                "playing_kind": cur["kind"] if (is_live and cur) else (stage["mode"] if stage else None),
+                "playing_title": cur["title"] if (is_live and cur) else (stage["title"] if stage else None),
             })
         return web.json_response({
             "station": {
@@ -458,7 +461,10 @@ def build_app(
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
         payload = air.public_on_air(cid)
         if hub is not None:
-            payload["stage"] = _public_stage_cue(cid)
+            stage = _public_stage_cue(cid)
+            payload["stage"] = stage
+            if stage is not None and payload.get("state") == "waiting":
+                payload["state"] = "live"
         return web.json_response(payload)
 
     async def handle_stage(request: web.Request) -> web.Response:
@@ -476,17 +482,16 @@ def build_app(
         asset_id = request.match_info.get("asset_id", "")
         if not HEX64_RE.fullmatch(asset_id):
             raise web.HTTPNotFound()
+        enabled_ids = {ch.id for ch in config.station.channels if ch.enabled}
+        active_ids = hub.stage.active_asset_ids(enabled_ids, now=float(air.clock()))
+        if asset_id not in active_ids:
+            raise web.HTTPNotFound()
         meta = hub.vault.lookup_file_meta(asset_id)
         if meta is None:
             raise web.HTTPNotFound()
-        filename, mime, expected_bytes = meta
-        loaded = await asyncio.to_thread(
-            hub.vault.read_verified_file, filename, mime, expected_bytes, asset_id
-        )
-        if loaded is None:
+        filename, content_type, total = meta
+        if total <= 0:
             raise web.HTTPNotFound()
-        data, content_type = loaded
-        total = len(data)
         extra_headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
         if content_type == "image/svg+xml":
             extra_headers["Content-Security-Policy"] = SVG_SANDBOX_CSP
@@ -500,17 +505,59 @@ def build_app(
                 resp.headers.update(extra_headers)
                 return resp
             start, end = parsed
-            resp = web.Response(status=206, body=data[start : end + 1], content_type=content_type)
+            async with media_sem:
+                chunk = await asyncio.to_thread(
+                    hub.vault.verify_and_read_slice, filename, total, asset_id, start, end
+                )
+            if chunk is None:
+                raise web.HTTPNotFound()
+            resp = web.Response(status=206, body=chunk, content_type=content_type)
             resp.headers["Content-Range"] = f"bytes {start}-{end}/{total}"
             resp.headers.update(extra_headers)
             return resp
 
-        resp = web.Response(status=200, body=data, content_type=content_type)
-        resp.headers.update(extra_headers)
-        return resp
+        # For full responses, stream in bounded chunks so large MP4s never allocate 128 MiB in RAM
+        chunk_size = 256 * 1024
+        if total <= chunk_size:
+            async with media_sem:
+                body = await asyncio.to_thread(
+                    hub.vault.verify_and_read_slice, filename, total, asset_id, 0, total - 1
+                )
+            if body is None:
+                raise web.HTTPNotFound()
+            resp = web.Response(status=200, body=body, content_type=content_type)
+            resp.headers.update(extra_headers)
+            return resp
+
+        async with media_sem:
+            first = await asyncio.to_thread(
+                hub.vault.verify_and_read_slice, filename, total, asset_id, 0, min(total, chunk_size) - 1
+            )
+            if first is None:
+                raise web.HTTPNotFound()
+            stream_resp = web.StreamResponse(status=200, headers={
+                "Content-Type": content_type,
+                "Content-Length": str(total),
+                **extra_headers,
+            })
+            _apply_security_headers(stream_resp, csp=effective_csp)
+            await stream_resp.prepare(request)
+            await stream_resp.write(first)
+            pos = len(first)
+            while pos < total:
+                end_pos = min(total - 1, pos + chunk_size - 1)
+                part = await asyncio.to_thread(
+                    hub.vault.verify_and_read_slice, filename, total, asset_id, pos, end_pos
+                )
+                if not part:
+                    break
+                await stream_resp.write(part)
+                pos += len(part)
+            await stream_resp.write_eof()
+            return stream_resp
 
     async def handle_apple_token(request: web.Request) -> web.Response:
-        if apple_token_file is None:
+        if apple_token_file is None or store.mode() != PlaybackMode.LIVE:
             raise web.HTTPNotFound()
         tok = await asyncio.to_thread(_read_apple_token_safe, apple_token_file)
         if tok is None:
@@ -521,14 +568,14 @@ def build_app(
         if not spotify_active or spotify is None:
             raise web.HTTPNotFound()
         check_write_origin(request)
+        if store.mode() != PlaybackMode.LIVE:
+            raise ValueError("Station is not live")
         body = await read_json_body(request)
         raw_uri = body.get("uri")
         sync_key = body.get("key")
         if sync_key is not None and (not isinstance(sync_key, str) or not sync_key.strip() or len(sync_key) > 128):
             raise ValueError("key must be a non-empty string up to 128 chars")
         if raw_uri is None:
-            if store.mode() != PlaybackMode.LIVE:
-                raise ValueError("Station is not live")
             cid = resolve_channel_id(body.get("channel"), require_enabled=True)
             cur = store.current_segment(cid)
             tr = cur.get("track") if cur else None
@@ -555,8 +602,10 @@ def build_app(
         return web.json_response(result)
 
     async def handle_agent_submit(request: web.Request) -> web.Response:
-        if hub is None or agent_auth is None or not agent_auth.enabled():
+        if hub is None or agent_auth is None:
             raise web.HTTPNotFound()
+        if not agent_ip_limiter.allow(client_ip(request)):
+            return web.json_response({"error": "rate_limited"}, status=429)
         if (request.content_type or "").lower() != "application/json":
             return web.json_response({"error": "Expected application/json"}, status=400)
         try:
@@ -566,8 +615,17 @@ def build_app(
         if len(raw) > MAX_AGENT_BODY:
             return web.json_response({"error": "Request body too large"}, status=413)
         try:
-            client = agent_auth.verify(request.headers, raw)
+            client = await asyncio.to_thread(
+                agent_auth.verify,
+                request.headers,
+                raw,
+                method=request.method,
+                path=request.path,
+                prevent_replay=True,
+            )
         except PermissionError as exc:
+            if str(exc) == "external_agents_disabled":
+                raise web.HTTPNotFound()
             return web.json_response({"error": str(exc)}, status=401)
         except OverflowError:
             return web.json_response({"error": "rate_limited"}, status=429)
@@ -590,7 +648,12 @@ def build_app(
         try:
             submitted = hub.external.submit(payload, allowed_scopes=client["scopes"], vault=hub.vault)
         except Refusal as exc:
-            status = 403 if exc.code == "scope_forbidden" else 400
+            if exc.code == "scope_forbidden":
+                status = 403
+            elif exc.code == "queue_full":
+                status = 429
+            else:
+                status = 400
             return web.json_response({"error": exc.code, "message": str(exc)[:200]}, status=status)
         if not submitted.get("duplicate"):
             binding = (
@@ -623,11 +686,22 @@ def build_app(
         )
 
     async def handle_agent_status(request: web.Request) -> web.Response:
-        if hub is None or agent_auth is None or not agent_auth.enabled():
+        if hub is None or agent_auth is None:
             raise web.HTTPNotFound()
+        if not agent_ip_limiter.allow(client_ip(request)):
+            return web.json_response({"error": "rate_limited"}, status=429)
         try:
-            client = agent_auth.verify(request.headers, request.path.encode("utf-8"))
+            client = await asyncio.to_thread(
+                agent_auth.verify,
+                request.headers,
+                b"",
+                method=request.method,
+                path=request.path,
+                prevent_replay=False,
+            )
         except PermissionError as exc:
+            if str(exc) == "external_agents_disabled":
+                raise web.HTTPNotFound()
             return web.json_response({"error": str(exc)}, status=401)
         except OverflowError:
             return web.json_response({"error": "rate_limited"}, status=429)

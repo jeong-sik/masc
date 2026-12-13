@@ -22,20 +22,32 @@ class Soloist:
         info = self.dir.lstat()
         if info.st_uid != os.geteuid() or info.st_mode & 0o077:
             raise Refusal("invalid_soloist", "Spotify Soloist directory must be private (chmod 700)")
-        self.cli = self.dir / "bin" / "soloist"
+        bin_dir = self.dir / "bin"
+        if not bin_dir.is_dir() or bin_dir.is_symlink():
+            raise Refusal("invalid_soloist", "Spotify Soloist bin directory must exist and not be a symlink")
+        binfo = bin_dir.lstat()
+        if binfo.st_uid != os.geteuid() or binfo.st_mode & 0o022:
+            raise Refusal("invalid_soloist", "Spotify Soloist bin directory must be owner-controlled")
+        self.cli = bin_dir / "soloist"
         if not self.cli.is_file() or self.cli.is_symlink() or not os.access(self.cli, os.X_OK):
             raise Refusal("invalid_soloist", "Spotify Soloist executable not found in bin/soloist")
+        cinfo = self.cli.lstat()
+        if not stat.S_ISREG(cinfo.st_mode) or cinfo.st_uid != os.geteuid() or cinfo.st_mode & 0o022:
+            raise Refusal("invalid_soloist", "Spotify Soloist executable must be an owner-controlled regular file")
 
     def run(self, *args: str) -> dict:
-        proc = subprocess.run(
-            [str(self.cli), *args],
-            cwd=str(self.dir),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=15,
-            check=False,
-        )
+        try:
+            proc = subprocess.run(
+                [str(self.cli), *args],
+                cwd=str(self.dir),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=15,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise Refusal("spotify_failed", "Spotify Soloist command failed") from exc
         if proc.returncode != 0:
             raise Refusal("spotify_failed", "Spotify Soloist command failed")
         text = proc.stdout.decode("utf-8", errors="replace").strip()

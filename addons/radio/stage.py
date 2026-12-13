@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
+import os
 import re
 import sqlite3
 import time
 
 from inputs import Refusal, fields, require_bool, require_str
-from models import APPLE_SONG_RE, identity, slug, spotify_track_uri, video_id
+from models import APPLE_SONG_RE, apple_song_id, identity, slug, spotify_track_uri, video_id
 
 CUE_MODES = ("video", "image_audio", "talk_show", "audio", "interlude", "ad_lib", "scripted")
 MAX_SPEAKERS = 8
@@ -92,7 +94,7 @@ class StageDirector:
         title = require_str(args["title"], "title", max_len=140)
         subtitle = require_str(args["subtitle"], "subtitle", max_len=200) if args.get("subtitle") else None
         duration = args.get("duration", 180)
-        if type(duration) not in (int, float) or not 3 <= duration <= MAX_CUE_SECONDS:
+        if type(duration) not in (int, float) or not math.isfinite(float(duration)) or not 3 <= float(duration) <= MAX_CUE_SECONDS:
             raise Refusal("invalid_input", f"duration must be between 3 and {MAX_CUE_SECONDS} seconds")
 
         audio_asset = require_str(args["audio_asset"], "audio_asset", max_len=64) if args.get("audio_asset") else None
@@ -113,10 +115,11 @@ class StageDirector:
 
         apple_music = None
         if args.get("apple_music"):
-            raw_apple = require_str(args["apple_music"], "apple_music", max_len=32)
-            if not APPLE_SONG_RE.fullmatch(raw_apple):
-                raise Refusal("invalid_input", "apple_music must be a numeric Apple Music song ID")
-            apple_music = raw_apple
+            raw_apple = require_str(args["apple_music"], "apple_music", max_len=1024).strip()
+            aid = apple_song_id(raw_apple) or (raw_apple if APPLE_SONG_RE.fullmatch(raw_apple) else None)
+            if not aid:
+                raise Refusal("invalid_input", "apple_music must be an official music.apple.com song URL or numeric song ID")
+            apple_music = aid
 
         spotify_uri = None
         if args.get("spotify_uri"):
@@ -141,7 +144,7 @@ class StageDirector:
                 entry = {
                     "name": require_str(sp["name"], "speaker.name", max_len=64),
                     "role": require_str(sp.get("role", "guest"), "speaker.role", max_len=40),
-                    "speaking": bool(sp.get("speaking", False)),
+                    "speaking": require_bool(sp.get("speaking", False), "speaker.speaking"),
                 }
                 if sp.get("avatar_asset"):
                     entry["avatar_asset"] = require_str(sp["avatar_asset"], "avatar_asset", max_len=64)
@@ -157,7 +160,11 @@ class StageDirector:
 
         now = float(self.clock())
         req_id = require_str(args["request_id"], "request_id", max_len=120) if args.get("request_id") else None
-        cue_id = identity("stage-cue", cid, actor, req_id) if req_id else identity("stage-cue", cid, actor, now, title)
+        cue_id = (
+            identity("stage-cue", cid, actor, req_id)
+            if req_id
+            else identity("stage-cue", cid, actor, now, title, os.urandom(8).hex())
+        )
         until = now + float(duration)
         with self.db:
             if req_id:
@@ -202,3 +209,31 @@ class StageDirector:
             (ts, ts),
         ).fetchone()
         return int(row[0]) if row else 0
+
+    def active_asset_ids(self, enabled_channels: set[str], now: float | None = None) -> set[str]:
+        if not enabled_channels:
+            return set()
+        ts = float(self.clock()) if now is None else float(now)
+        rows = self.db.execute(
+            "SELECT channel_id, audio_asset, visual_asset FROM stage_cues WHERE started<=? AND until>?",
+            (ts, ts),
+        ).fetchall()
+        out: set[str] = set()
+        for r in rows:
+            if r["channel_id"] not in enabled_channels:
+                continue
+            if r["audio_asset"]:
+                out.add(str(r["audio_asset"]))
+            if r["visual_asset"]:
+                out.add(str(r["visual_asset"]))
+        return out
+
+    def clear_channel(self, channel_id: str, now: float | None = None) -> int:
+        cid = slug(channel_id, "channel")
+        ts = float(self.clock()) if now is None else float(now)
+        with self.db:
+            cur = self.db.execute(
+                "UPDATE stage_cues SET until=? WHERE channel_id=? AND until>?",
+                (ts, cid, ts),
+            )
+            return int(cur.rowcount)

@@ -14,6 +14,9 @@
   let activeSegId = null;
   let activeKind = null;
   let activeStageVideoId = null;
+  let activeStageYtId = null;
+  let vaultVideoMuteOverride = false;
+  let vaultLoadedHandler = null;
   let seq = 0;
 
   let audioCtx = null;
@@ -111,7 +114,12 @@
 
   function stopVaultVideo() {
     activeStageVideoId = null;
+    vaultVideoMuteOverride = false;
     if (vaultVideo) {
+      if (vaultLoadedHandler) {
+        try { vaultVideo.removeEventListener("loadedmetadata", vaultLoadedHandler); } catch (_) {}
+        vaultLoadedHandler = null;
+      }
       try {
         vaultVideo.pause();
         vaultVideo.removeAttribute("src");
@@ -125,6 +133,7 @@
     seq += 1;
     activeSegId = null;
     activeKind = null;
+    activeStageYtId = null;
     lastSyncOnAir = null;
     ytRetrySegId = null;
     ytRetryCount = 0;
@@ -310,7 +319,7 @@
     if (vaultVideo) {
       try {
         vaultVideo.volume = volume;
-        vaultVideo.muted = muted;
+        vaultVideo.muted = muted || vaultVideoMuteOverride;
       } catch (_) {}
     }
     if (ytPlayer) {
@@ -405,17 +414,34 @@
     }, 1800);
   }
 
-  function playVaultVideo(stageId, url, offsetSec) {
+  function playVaultVideo(stageId, url, offsetSec, muteForSegmentAudio, keepYouTube) {
     if (!vaultVideo || !MEDIA_PATH_RE.test(url)) return;
-    if (activeStageVideoId === stageId) return;
-    stopYouTube();
+    vaultVideoMuteOverride = Boolean(muteForSegmentAudio);
+    if (activeStageVideoId === stageId) {
+      try {
+        vaultVideo.volume = volume;
+        vaultVideo.muted = muted || vaultVideoMuteOverride;
+      } catch (_) {}
+      return;
+    }
+    if (!keepYouTube) {
+      stopYouTube();
+    }
+    if (vaultLoadedHandler) {
+      try { vaultVideo.removeEventListener("loadedmetadata", vaultLoadedHandler); } catch (_) {}
+      vaultLoadedHandler = null;
+    }
     activeStageVideoId = stageId;
     vaultVideo.hidden = false;
     vaultVideo.src = url;
     vaultVideo.volume = volume;
-    vaultVideo.muted = muted;
+    vaultVideo.muted = muted || vaultVideoMuteOverride;
     const seek = Math.max(0, Number(offsetSec) || 0);
     const startPlay = () => {
+      if (vaultLoadedHandler === startPlay) {
+        vaultLoadedHandler = null;
+      }
+      if (!tuned || activeStageVideoId !== stageId) return;
       try {
         if (seek > 0 && Number.isFinite(vaultVideo.duration) && seek < vaultVideo.duration - 0.5) {
           vaultVideo.currentTime = seek;
@@ -424,13 +450,14 @@
       const pr = vaultVideo.play();
       if (pr && typeof pr.catch === "function") {
         pr.catch(() => {
-          if (hearBtn) hearBtn.hidden = false;
+          if (tuned && activeStageVideoId === stageId && hearBtn) hearBtn.hidden = false;
         });
       }
     };
     if (vaultVideo.readyState >= 1) {
       startPlay();
     } else {
+      vaultLoadedHandler = startPlay;
       vaultVideo.addEventListener("loadedmetadata", startPlay, { once: true });
     }
   }
@@ -555,9 +582,16 @@
       applyVolume();
       if (hearBtn) hearBtn.hidden = true;
       const resync = () => {
-        if (!tuned || !lastSyncOnAir || lastSyncOnAir.state !== "live" || !lastSyncOnAir.playing) return;
+        if (!tuned || !lastSyncOnAir || lastSyncOnAir.state !== "live") return;
+        if (!lastSyncOnAir.playing && !lastSyncOnAir.stage) return;
         const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
+        if (activeStageVideoId && vaultVideo && vaultVideo.paused) {
+          activeStageVideoId = null;
+        }
         if (activeKind === "track" && ytPlayer && ytPlaying) {
+          if (lastSyncOnAir.stage && lastSyncOnAir.stage.visual_kind === "video") {
+            window.RadioPlayer.sync(lastSyncOnAir, drift);
+          }
           return;
         }
         ytRetrySegId = null;
@@ -571,6 +605,7 @@
         }
         activeSegId = null;
         activeKind = null;
+        activeStageYtId = null;
         window.RadioPlayer.sync(lastSyncOnAir, drift);
       };
       if (ctx && ctx.state !== "running" && typeof ctx.resume === "function") {
@@ -592,14 +627,28 @@
       const seg = onAir.playing || null;
       const stage = onAir.stage || null;
       const force = Boolean(opts && opts.force);
+      const segHasAudio = Boolean(
+        seg && (
+          ((seg.kind === "voice" || seg.kind === "spot") && seg.audio_url)
+          || (seg.kind === "track" && seg.track && seg.track.video)
+        )
+      );
+      const segHasYouTube = Boolean(seg && seg.kind === "track" && seg.track && seg.track.video);
 
       if (stage && stage.visual_kind === "video" && stage.visual_url) {
-        playVaultVideo(stage.id, stage.visual_url, (Number(stage.elapsed) || 0) + lastSyncExtraDrift);
+        playVaultVideo(
+          stage.id,
+          stage.visual_url,
+          (Number(stage.elapsed) || 0) + lastSyncExtraDrift,
+          segHasAudio,
+          segHasYouTube,
+        );
       } else {
         stopVaultVideo();
       }
 
       if (!seg) {
+        activeStageYtId = null;
         if (stage && stage.audio_url && MEDIA_PATH_RE.test(stage.audio_url)) {
           const stKey = `stage-audio:${stage.id}`;
           if (!force && stKey === activeSegId) return;
@@ -639,11 +688,15 @@
         return;
       }
 
-      if (!force && seg.id === activeSegId) return;
+      const stageYtKey = (!segHasAudio && stage && stage.show_video && stage.video && VIDEO_RE.test(stage.video))
+        ? `${stage.id}:${stage.video}`
+        : null;
+      if (!force && seg.id === activeSegId && stageYtKey === activeStageYtId) return;
       seq += 1;
       const mySeq = seq;
       activeSegId = seg.id;
       activeKind = seg.kind;
+      activeStageYtId = stageYtKey;
       const offset = (Number(seg.elapsed) || 0) + lastSyncExtraDrift;
       startMeterLoop();
 
@@ -651,6 +704,7 @@
         if (mySeq === seq) {
           activeSegId = null;
           activeKind = null;
+          activeStageYtId = null;
         }
       };
 
@@ -658,7 +712,7 @@
         playVoice(seg.audio_url, offset, mySeq).catch(clearOnError);
       } else if (seg.kind === "track" && seg.track && seg.track.video) {
         playYouTube(seg.track.video, offset, mySeq).catch(clearOnError);
-      } else if (stage && stage.show_video && stage.video && VIDEO_RE.test(stage.video)) {
+      } else if (stageYtKey && stage && stage.video) {
         activeKind = "track";
         playYouTube(stage.video, (Number(stage.elapsed) || 0) + lastSyncExtraDrift, mySeq).catch(clearOnError);
       } else {

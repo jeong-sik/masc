@@ -35,7 +35,7 @@ from = "tool:radio_generate.out.succeeded"
 to = "group:broadcast-hosts.in.dispatch_one"
 wake = "now"
 when = "any"
-exclude_actor = false
+exclude_actor = true
 
 [[cables]]
 id = "cue-to-host"
@@ -43,7 +43,7 @@ from = "tool:radio_cue.out.succeeded"
 to = "group:broadcast-hosts.in.dispatch_one"
 wake = "now"
 when = "any"
-exclude_actor = false
+exclude_actor = true
 
 [[cables]]
 id = "live-speak-to-panel"
@@ -51,7 +51,7 @@ from = "tool:radio_speak.out.succeeded"
 to = "group:broadcast-panel.in.dispatch_one"
 wake = "now"
 when = "any"
-exclude_actor = false
+exclude_actor = true
 
 [[cables]]
 id = "prod-to-dir-review"

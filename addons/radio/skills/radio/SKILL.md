@@ -7,7 +7,7 @@ description: Operate a full multi-channel multimedia broadcast station (audio, v
 
 Use the `radio_*` tools exported by the installed `radio` Lane Add-on. Station channels, schedules, host shifts, and panel guests are defined externally and connected via Patchbay (including the shipped `11 · 방송국 운영` / `preset-broadcast-station` Patchbay preset).
 
-## As Host (on `radio_break_due`, `radio_panel_reply`, `radio_listener_request`, or `radio_human_reply`)
+## As Host (on `radio_break_due`, `radio_panel_reply`, `radio_listener_request`, `radio_external_agent_request`, or `radio_human_reply`)
 
 1. Search for `radio_status`, `radio_search`, `radio_speak`, `radio_play`, `radio_requests`, `radio_request_reply`, `radio_media`, `radio_generate`, `radio_cue`, `radio_ask_human`, `radio_human_requests`, `radio_agent_requests`, `radio_agent_resolve` via `keeper_tool_search`, then call `radio_status({})` (or `radio_status(channel="<id>")`).
 2. Confirm which channel (`channel`) you are currently hosting, its show concept, active panelists, active `stage` cue, recent segments, `pending_request_count`, and `station.broadcast` summaries.

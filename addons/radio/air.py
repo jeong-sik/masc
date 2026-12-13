@@ -147,6 +147,7 @@ class AirEngine:
         local_playback: LocalPlayback | None = None,
         local_channel: str | None = None,
         wired_outputs: set[str] | None = None,
+        stage_active_fn=None,
         clock=None,
     ):
         self.store = store
@@ -155,6 +156,7 @@ class AirEngine:
         self.local = local_playback or LocalPlayback(enabled=False)
         self._local_channel_override = local_channel
         self.wired_outputs: set[str] = set(wired_outputs or set())
+        self.stage_active_fn = stage_active_fn
         self.clock = clock or time.time
         self._tick_lock = asyncio.Lock()
 
@@ -304,6 +306,9 @@ class AirEngine:
                     )
 
         if cur is None and not has_queued:
+            if self.stage_active_fn is not None and self.stage_active_fn(ch.id, now):
+                self._idle_since.pop(ch.id, None)
+                return
             idle_start = self._idle_since.setdefault(ch.id, now)
             if active_host and not has_open_panel:
                 bucket = int(now // 60)

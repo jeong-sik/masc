@@ -79,6 +79,27 @@
     return resp.json();
   }
 
+  function stopSpotifyIfEnabled() {
+    if (!stationCapabilities.spotify_soloist) return;
+    fetch("/spotify/stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: "{}",
+    }).catch(() => {});
+  }
+
+  function extLinkLabel(urlStr) {
+    if (typeof urlStr !== "string") return "Open link";
+    try {
+      const host = new URL(urlStr).hostname.toLowerCase();
+      if (host.includes("youtube.com") || host === "youtu.be") return "Open on YouTube";
+      if (host === "music.apple.com") return "Open in Apple Music";
+      if (host === "open.spotify.com") return "Open in Spotify";
+    } catch (_) {}
+    return "Open link";
+  }
+
   function switchChannel(chId) {
     if (chId === activeChannel) return;
     channelSeq += 1;
@@ -101,6 +122,7 @@
     playlistNextBefore = null;
     lastShowsKey = "";
     if (window.RadioPlayer) window.RadioPlayer.stop();
+    stopSpotifyIfEnabled();
     refreshAll();
   }
 
@@ -365,17 +387,48 @@
 
       if (seg.track && seg.track.video && VIDEO_RE.test(seg.track.video)) {
         extLink.href = `https://www.youtube.com/watch?v=${seg.track.video}`;
+        extLink.textContent = "Open on YouTube";
         extLink.dataset.video = seg.track.video;
         extLink.hidden = false;
       } else {
         const safe = seg.track ? safeHttpsUrl(seg.track.url) : null;
         if (safe) {
           extLink.href = safe;
+          extLink.textContent = extLinkLabel(safe);
           delete extLink.dataset.video;
           extLink.hidden = false;
         } else {
           extLink.hidden = true;
         }
+      }
+    } else if (data.state === "live" && data.stage) {
+      const stage = data.stage;
+      $("np-kind").textContent = (stage.mode || "STAGE").toUpperCase();
+      $("np-speaker").textContent = (stage.chyron && stage.chyron.credit) || "";
+      $("np-title").textContent = stage.title || "Live Stage";
+      if (stage.subtitle) {
+        npText.textContent = stage.subtitle;
+        npText.hidden = false;
+      } else {
+        npText.hidden = true;
+      }
+      if (stage.video && VIDEO_RE.test(stage.video)) {
+        extLink.href = `https://www.youtube.com/watch?v=${stage.video}`;
+        extLink.textContent = "Open on YouTube";
+        extLink.dataset.video = stage.video;
+        extLink.hidden = false;
+      } else if (stage.apple_music) {
+        extLink.href = `https://music.apple.com/us/song/${stage.apple_music}`;
+        extLink.textContent = "Open in Apple Music";
+        delete extLink.dataset.video;
+        extLink.hidden = false;
+      } else if (stage.spotify_uri && stage.spotify_uri.startsWith("spotify:track:")) {
+        extLink.href = `https://open.spotify.com/track/${stage.spotify_uri.split(":").pop()}`;
+        extLink.textContent = "Open in Spotify";
+        delete extLink.dataset.video;
+        extLink.hidden = false;
+      } else {
+        extLink.hidden = true;
       }
     } else {
       $("np-kind").textContent = data.state === "off" ? "OFF AIR" : "STANDBY";
@@ -542,6 +595,8 @@
     if (isNowTuned && lastOnAir) {
       const drift = (Date.now() - lastOnAirReceivedAt) / 1000;
       window.RadioPlayer.sync(lastOnAir, drift);
+    } else if (!isNowTuned) {
+      stopSpotifyIfEnabled();
     }
   });
 

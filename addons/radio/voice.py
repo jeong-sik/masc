@@ -100,8 +100,9 @@ class VoiceSynthesizer:
         elevenlabs_model: str = DEFAULT_ELEVENLABS_MODEL,
         voice_python: str | None = None,
         voice_model_dir: Path | None = None,
-        runtime_tts: str | None = None,
+        runtime_tts: bool | str | None = False,
         base_path: Path | None = None,
+        masc_port: int | None = None,
         ffmpeg: str | None = None,
         ffprobe: str | None = None,
     ):
@@ -113,6 +114,7 @@ class VoiceSynthesizer:
         self.voice_model_dir = Path(voice_model_dir) if voice_model_dir else None
         self.runtime_tts = runtime_tts
         self.base_path = Path(base_path) if base_path else None
+        self.masc_port = masc_port
         self.ffmpeg = ffmpeg or shutil.which("ffmpeg")
         self.ffprobe = ffprobe or shutil.which("ffprobe")
         self.say_live_script = Path(__file__).resolve().parent / "say_live.py"
@@ -126,20 +128,23 @@ class VoiceSynthesizer:
         if not self.ffmpeg or len(raw) < 64:
             return raw
         self.audio_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with tempfile.TemporaryDirectory(prefix="radio-pad-", dir=self.audio_dir) as tmpdir:
-            src = (Path(tmpdir) / f"in{suffix}").resolve()
-            out = (Path(tmpdir) / "out.mp3").resolve()
-            src.write_bytes(raw)
-            enc = subprocess.run(
-                [
-                    self.ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(src),
-                    "-af", "adelay=350:all=1,apad=pad_dur=0.55",
-                    "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(out),
-                ],
-                capture_output=True, timeout=20, check=False,
-            )
-            if enc.returncode == 0 and out.is_file() and out.stat().st_size > 128:
-                return out.read_bytes()
+        try:
+            with tempfile.TemporaryDirectory(prefix="radio-pad-", dir=self.audio_dir) as tmpdir:
+                src = (Path(tmpdir) / f"in{suffix}").resolve()
+                out = (Path(tmpdir) / "out.mp3").resolve()
+                src.write_bytes(raw)
+                enc = subprocess.run(
+                    [
+                        self.ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(src),
+                        "-af", "adelay=350:all=1,apad=pad_dur=0.55",
+                        "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(out),
+                    ],
+                    capture_output=True, timeout=20, check=False,
+                )
+                if enc.returncode == 0 and out.is_file() and out.stat().st_size > 128:
+                    return out.read_bytes()
+        except (OSError, subprocess.SubprocessError) as exc:
+            LOG.warning("FFmpeg audio mastering skipped (%s): %s", type(exc).__name__, exc)
         return raw
 
     def _load_voices(self) -> dict[str, str]:
@@ -229,14 +234,31 @@ class VoiceSynthesizer:
             LOG.warning("ElevenLabs request error: %s", exc)
             return False
 
+    def _resolve_runtime_tts_bin(self) -> str | None:
+        if self.runtime_tts is True:
+            return shutil.which("masc")
+        if isinstance(self.runtime_tts, str) and self.runtime_tts.strip():
+            candidate = Path(self.runtime_tts)
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+            return shutil.which(self.runtime_tts)
+        return None
+
     def _synth_runtime_tts_sync(self, speaker: str, words: str, dest: Path) -> bool:
         if not (self.runtime_tts and self.base_path):
             return False
         if time.time() < self._runtime_cooldown_until:
             return False
+        masc_bin = self._resolve_runtime_tts_bin()
+        if not masc_bin:
+            self._runtime_cooldown_until = time.time() + 60.0
+            return False
+        cmd = [masc_bin, "voice-render", "--base-path", str(self.base_path), "--agent", speaker]
+        if self.masc_port:
+            cmd.extend(["--port", str(self.masc_port)])
         try:
             proc = subprocess.run(
-                [str(self.runtime_tts), "voice-render", "--base-path", str(self.base_path), "--agent", speaker],
+                cmd,
                 input=words.encode("utf-8"), capture_output=True, timeout=30, check=False,
             )
             if proc.returncode != 0 or not proc.stdout or len(proc.stdout) > MAX_MP3_BYTES:

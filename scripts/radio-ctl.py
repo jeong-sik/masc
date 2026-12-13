@@ -124,10 +124,11 @@ def verify_workspace_server(base: Path, port: int) -> None:
 
 
 class RadioOperatorClient:
-    def __init__(self, base: Path, port: int, installation: str = "radio"):
+    def __init__(self, base: Path, port: int, installation: str = "radio", *, timeout: int = OPERATOR_TIMEOUT):
         self.base = base.resolve(strict=True)
         self.port = _port(port)
         self.installation = _slug(installation, "installation")
+        self.timeout = max(5, min(int(timeout), 300))
         verify_workspace_server(self.base, self.port)
         try:
             cookie = read_session_cookie(self.base)
@@ -149,7 +150,7 @@ class RadioOperatorClient:
 
     def http(self, path: str, data: dict | None = None) -> dict:
         try:
-            with closing(HTTPConnection("127.0.0.1", self.port, timeout=OPERATOR_TIMEOUT)) as conn:
+            with closing(HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)) as conn:
                 conn.request(
                     "GET" if data is None else "POST",
                     path,
@@ -187,6 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-path", type=Path, required=True)
     parser.add_argument("--masc-port", type=int, required=True)
     parser.add_argument("--installation", default="radio")
+    parser.add_argument("--timeout", type=int, default=None, help="HTTP request timeout in seconds (default 10, or 130 for generate)")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("status", help="Show station, channels, tracks, and revision")
@@ -278,8 +280,8 @@ def build_parser() -> argparse.ArgumentParser:
     cue_p.add_argument("--video-url", default="")
     cue_p.add_argument("--apple-music", default="")
     cue_p.add_argument("--spotify-uri", default="")
-    cue_p.add_argument("--show-video", action="store_true")
-    cue_p.add_argument("--interrupt", action="store_true")
+    cue_p.add_argument("--show-video", action=argparse.BooleanOptionalAction, default=None)
+    cue_p.add_argument("--interrupt", action=argparse.BooleanOptionalAction, default=None)
     cue_p.add_argument("--headline", default="")
     cue_p.add_argument("--ticker", default="")
     cue_p.add_argument("--badge", default="")
@@ -291,7 +293,8 @@ def main():
     os.umask(0o077)
     args = build_parser().parse_args()
     try:
-        client = RadioOperatorClient(args.base_path, args.masc_port, args.installation)
+        effective_timeout = args.timeout if args.timeout is not None else (130 if args.cmd == "generate" else OPERATOR_TIMEOUT)
+        client = RadioOperatorClient(args.base_path, args.masc_port, args.installation, timeout=effective_timeout)
         if args.cmd == "status":
             out = client.invoke("radio_configure", {"action": "status"})
         elif args.cmd == "reload":
@@ -425,9 +428,11 @@ def main():
                 "mode": args.mode,
                 "title": args.title,
                 "duration": args.duration,
-                "show_video": bool(args.show_video),
-                "interrupt": bool(args.interrupt),
             }
+            if args.show_video is not None:
+                payload["show_video"] = bool(args.show_video)
+            if args.interrupt is not None:
+                payload["interrupt"] = bool(args.interrupt)
             for k, v in (
                 ("subtitle", args.subtitle),
                 ("visual_asset", args.visual_asset),

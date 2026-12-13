@@ -196,14 +196,14 @@ TOOL_SPECS = {
         closed({
             "channel": STR,
             "mode": {"type": "string", "enum": list(CUE_MODES)},
-            "title": {**STR, "maxLength": 160},
-            "subtitle": {**STR, "maxLength": 240},
-            "duration": {"type": "number", "minimum": 1, "maximum": 7200},
+            "title": {**STR, "maxLength": 140},
+            "subtitle": {**STR, "maxLength": 200},
+            "duration": {"type": "number", "minimum": 3, "maximum": 7200},
             "audio_asset": {**STR, "maxLength": 64},
             "visual_asset": {**STR, "maxLength": 64},
-            "video_url": {**STR, "maxLength": 1024},
+            "video_url": {**STR, "maxLength": 512},
             "apple_music": {**STR, "maxLength": 1024},
-            "spotify_uri": {**STR, "maxLength": 1024},
+            "spotify_uri": {**STR, "maxLength": 128},
             "show_video": BOOL,
             "interrupt": BOOL,
             "script": {**STR, "maxLength": 4000},
@@ -366,6 +366,15 @@ class RadioWorker:
         if not self.air.wired_outputs or preferred in self.air.wired_outputs:
             return preferred
         return fallback
+
+    def _participant_binding(self, participant: str) -> str:
+        mic = self.air._host_binding(participant)
+        if mic != "cue":
+            return mic
+        panel = self.air._panel_binding(participant)
+        if panel != "cue":
+            return panel
+        return "cue"
 
     def snapshot(self, args: dict) -> dict:
         fields(args, INPUT_SCHEMA["required"])
@@ -618,8 +627,9 @@ class RadioWorker:
                 raise Refusal("not_dynamic_channel", f"Channel '{cid}' is not an open pop-up channel")
             mark_effect()
             runtime_info = await self.air.close_channel_runtime(cid)
+            cleared_cues = self.hub.stage.clear_channel(cid, now=float(self.air.clock()))
             self.store.delete_dynamic_channel(cid)
-            return {"closed": cid, **runtime_info}
+            return {"closed": cid, **runtime_info, "cleared_cues": cleared_cues}
 
         raise Refusal("invalid_action", f"Unsupported configure action: {action}")
 
@@ -766,7 +776,10 @@ class RadioWorker:
             case "radio_control":
                 cmd = ControlCommand(require_enum(args["command"], "command", {"pause", "resume", "skip", "stop"}))
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel") if "channel" in args else None
-                return await self.air.control(actor=actor, command=cmd, channel=ch_id, mark_effect=mark_effect)
+                res = await self.air.control(actor=actor, command=cmd, channel=ch_id, mark_effect=mark_effect)
+                if cmd == ControlCommand.STOP and res.get("channel"):
+                    res["cleared_cues"] = self.hub.stage.clear_channel(res["channel"], now=float(self.air.clock()))
+                return res
 
             case "radio_media":
                 action = require_enum(args["action"], "action", {"register", "list", "get"})
@@ -790,9 +803,12 @@ class RadioWorker:
                 return {"asset": asset}
 
             case "radio_generate":
-                if "channel" in args:
-                    st.channel(slug(require_str(args["channel"], "channel", max_len=64), "channel"))
-                asset = await self.hub.vault.generate_async(actor or "operator", args, mark_effect=mark_effect)
+                gen_args = dict(args)
+                if "channel" in gen_args:
+                    st.channel(slug(require_str(gen_args["channel"], "channel", max_len=64), "channel"))
+                else:
+                    gen_args["channel"] = st.default_channel_for(actor, float(self.air.clock())).id
+                asset = await self.hub.vault.generate_async(actor or "operator", gen_args, mark_effect=mark_effect)
                 return {"asset": asset}
 
             case "radio_cue":
@@ -803,9 +819,12 @@ class RadioWorker:
                 return {"cue": cue}
 
             case "radio_ask_human":
-                if "channel" in args:
-                    st.channel(slug(require_str(args["channel"], "channel", max_len=64), "channel"))
-                ticket_res = self.hub.human.ask(actor or "operator", args, mark_effect=mark_effect)
+                ask_args = dict(args)
+                if "channel" in ask_args:
+                    st.channel(slug(require_str(ask_args["channel"], "channel", max_len=64), "channel"))
+                else:
+                    ask_args["channel"] = st.default_channel_for(actor, float(self.air.clock())).id
+                ticket_res = self.hub.human.ask(actor or "operator", ask_args, mark_effect=mark_effect)
                 if not ticket_res.get("duplicate"):
                     self.store.enqueue_signal(
                         binding=self._binding_if_wired("human_requests"),
@@ -834,7 +853,7 @@ class RadioWorker:
                 replied = self.hub.human.reply(args, vault=self.hub.vault, mark_effect=mark_effect)
                 if not replied.get("duplicate"):
                     target_binding = (
-                        self.air._host_binding(replied["keeper"])
+                        self._participant_binding(replied["keeper"])
                         if replied["keeper"] != "operator"
                         else self._binding_if_wired("human_requests")
                     )
@@ -881,9 +900,12 @@ class RadioWorker:
                 return resolved
 
             case "radio_agent_submit":
-                if "channel" in args:
-                    st.channel(slug(require_str(args["channel"], "channel", max_len=64), "channel"))
-                submitted = self.hub.external.submit(args, vault=self.hub.vault, mark_effect=mark_effect)
+                sub_args = dict(args)
+                if "channel" in sub_args:
+                    st.channel(slug(require_str(sub_args["channel"], "channel", max_len=64), "channel"))
+                else:
+                    sub_args["channel"] = st.default_channel_for(actor, float(self.air.clock())).id
+                submitted = self.hub.external.submit(sub_args, vault=self.hub.vault, mark_effect=mark_effect)
                 if not submitted.get("duplicate"):
                     self.store.enqueue_signal(
                         binding=self._binding_if_wired("external_requests", "requests"),
@@ -1021,21 +1043,12 @@ async def serve(args):
             ffmpeg=args.ffmpeg,
             runtime_tts=args.runtime_tts,
             base_path=args.base_path,
+            masc_port=args.masc_port,
         )
         local = LocalPlayback(enabled=args.local_audio, music_dir=args.music_dir)
-        air = AirEngine(
-            store,
-            config,
-            voice,
-            local_playback=local,
-            local_channel=args.local_channel,
-            wired_outputs=wired_outputs,
-        )
-        air.reconcile_on_boot()
         allowed_roots = tuple(r for r in (args.music_dir, args.media_dir) if r is not None)
         hub = BroadcastHub(
             args.state_dir,
-            clock=air.clock,
             ffmpeg=args.ffmpeg,
             image_gen=args.image_gen,
             video_gen=args.video_gen,
@@ -1043,6 +1056,16 @@ async def serve(args):
             allowed_roots=allowed_roots,
         )
         store.register_close(hub.close)
+        air = AirEngine(
+            store,
+            config,
+            voice,
+            local_playback=local,
+            local_channel=args.local_channel,
+            wired_outputs=wired_outputs,
+            stage_active_fn=lambda cid, now: hub.stage.active_cue(cid, now=now) is not None,
+        )
+        air.reconcile_on_boot()
         worker = RadioWorker(store, config, search, air, hub=hub)
 
         loop = asyncio.get_running_loop()

@@ -8,6 +8,8 @@ operator replies strictly gated to the authenticated operator port.
 from __future__ import annotations
 
 import json
+import math
+import os
 import sqlite3
 import time
 from urllib.parse import urlsplit
@@ -71,7 +73,10 @@ class HumanBridge:
                 (now,),
             )
 
-    def _row(self, row: sqlite3.Row) -> dict:
+    def _row(self, row: sqlite3.Row, *, now: float | None = None) -> dict:
+        status = row["status"]
+        if now is not None and status == "pending" and float(row["expires_at"]) <= now:
+            status = "expired"
         item = {
             "ticket": row["ticket"],
             "keeper": row["keeper"],
@@ -81,11 +86,11 @@ class HumanBridge:
             "prompt": row["prompt"],
             "options": json.loads(row["options"]),
             "blocking": bool(row["blocking"]),
-            "status": row["status"],
+            "status": status,
             "created_at": row["created_at"],
             "expires_at": row["expires_at"],
         }
-        if row["status"] == "answered":
+        if status == "answered":
             item["reply"] = {
                 "decision": row["decision"],
                 "message": row["answer"],
@@ -114,7 +119,7 @@ class HumanBridge:
         options = [require_str(opt, "option", max_len=80).strip() for opt in raw_options]
         blocking = require_bool(args.get("blocking", False), "blocking")
         expires_in = args.get("expires_in", 3600)
-        if type(expires_in) not in (int, float) or not (60 <= float(expires_in) <= 86400):
+        if type(expires_in) not in (int, float) or not math.isfinite(float(expires_in)) or not (60 <= float(expires_in) <= 86400):
             raise Refusal("invalid_input", "expires_in must be between 60 and 86400 seconds")
 
         now = float(self.clock())
@@ -123,7 +128,7 @@ class HumanBridge:
         ticket = (
             identity("human-req-v1", keeper, req_id)
             if req_id
-            else identity("human-req-v1", keeper, channel, now, title)
+            else identity("human-req-v1", keeper, channel, now, title, os.urandom(8).hex())
         )
         with self.db:
             if req_id:
@@ -208,15 +213,22 @@ class HumanBridge:
         keeper: str | None = None,
         limit: int = 30,
     ) -> list[dict]:
+        """Strictly read-only query; evaluates expiration dynamically without SQLite writes."""
         now = float(self.clock())
-        self._expire(now)
         clauses: list[str] = []
         params: list[object] = []
         if status is not None:
             if status not in STATUSES:
                 raise Refusal("invalid_input", f"status must be one of {', '.join(STATUSES)}")
-            clauses.append("status=?")
-            params.append(status)
+            if status == "pending":
+                clauses.append("status='pending' AND expires_at>?")
+                params.append(now)
+            elif status == "expired":
+                clauses.append("(status='expired' OR (status='pending' AND expires_at<=?))")
+                params.append(now)
+            else:
+                clauses.append("status=?")
+                params.append(status)
         if channel is not None:
             clauses.append("channel=?")
             params.append(slug(require_str(channel, "channel", max_len=64), "channel"))
@@ -229,14 +241,16 @@ class HumanBridge:
             f"SELECT * FROM human_requests{where} ORDER BY created_at DESC LIMIT ?",
             (*params, lim),
         ).fetchall()
-        return [self._row(r) for r in rows]
+        return [self._row(r, now=now) for r in rows]
 
     def summary(self) -> dict:
+        """Strictly read-only summary; evaluates expiration dynamically without SQLite writes."""
         now = float(self.clock())
-        self._expire(now)
-        pending = self.db.execute("SELECT count(*) FROM human_requests WHERE status='pending'").fetchone()[0]
+        pending = self.db.execute(
+            "SELECT count(*) FROM human_requests WHERE status='pending' AND expires_at>?", (now,)
+        ).fetchone()[0]
         answered = self.db.execute("SELECT count(*) FROM human_requests WHERE status='answered'").fetchone()[0]
         blocking = self.db.execute(
-            "SELECT count(*) FROM human_requests WHERE status='pending' AND blocking=1"
+            "SELECT count(*) FROM human_requests WHERE status='pending' AND expires_at>? AND blocking=1", (now,)
         ).fetchone()[0]
         return {"pending": pending, "blocking": blocking, "answered": answered}

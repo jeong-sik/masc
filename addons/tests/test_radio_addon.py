@@ -637,6 +637,22 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.finish_current())["id"], song)
         self.assertIsNone(self.store.next_queued("main"))
 
+    async def test_dialogue_voice_follows_thread_and_requires_consent(self):
+        dialogue = FakeVoice(self.store.audio_dir)
+        self.air.dialogue_voice = dialogue
+        turn = await self.ask_before_music()
+        ask = turn["panel_ask"]
+        denied = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": ask["ask_id"], "decision": "accept", "text": "Do not render."})
+        self.assertTrue(denied["isError"])
+        await self.answer_panel(turn)
+        await self.air.speak(actor="host-a", text="Listen again.", consent=True,
+                             channel="main", thread_id=ask["thread_id"])
+        await self.air.speak(actor="host-a", text="Regular show.", consent=True, channel="main")
+        self.assertEqual([actor for actor, _ in dialogue.calls], ["host-a", "guest-c", "host-a"])
+        self.assertEqual(dialogue.calls[1][1], "I hear the bass.")
+        self.assertEqual(self.voice.calls, [("host-a", "Regular show.")])
+
     async def test_each_consent_stays_with_its_question_across_restart_and_channels(self):
         await self.air.play_track(actor="host-a", channel="main", track_id=self.track["id"])
         self.now += 1.0

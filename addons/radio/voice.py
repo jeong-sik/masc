@@ -1,7 +1,7 @@
 """Voice synthesis pipeline for the unified Radio Lane Add-on.
 
 Fallback chain:
-1. ElevenLabs REST API (when voice ID + key are available and not cooling down)
+1. ElevenLabs REST or dialogue WebSocket (when voice ID + key are available and not cooling down)
 2. MASC Runtime TTS (`masc voice-render` — OpenAI/MLX/ElevenLabs configured in runtime.toml)
 3. Local Supertonic ONNX (`say_live.py` with configured venv + model)
 4. macOS `say` via stdin (`-f -`, never argv) + `ffmpeg` to MP3
@@ -13,6 +13,9 @@ tail silence padding so browser Web Audio transitions never clip spoken ments.
 from __future__ import annotations
 
 import asyncio
+import base64
+from enum import StrEnum
+import http.client
 import json
 import logging
 import os
@@ -38,6 +41,54 @@ MAX_MP3_BYTES = 16 * 1024 * 1024
 ELEVENLABS_BASE = "https://api.elevenlabs.io/v1/text-to-speech"
 DEFAULT_ELEVENLABS_MODEL = "eleven_multilingual_v2"
 SUPERTONIC_STYLES = ("F1", "M1", "F2", "M2")
+
+
+class DialogueModel(StrEnum):
+    RUNTIME = "runtime"
+    FLASH = "eleven_flash_v2_5"
+    TURBO = "eleven_v4_turbo"
+
+
+def _check_dialogue_mp3(audio: bytes) -> bytes:
+    # Match the voice bridge's ID3 or MPEG Layer III signature check.
+    if len(audio) <= 100 or not (
+        audio.startswith(b"ID3") or (audio[0] == 0xFF and audio[1] & 0xE6 == 0xE2)
+    ):
+        raise ValueError("Invalid dialogue audio")
+    return audio
+
+
+async def _turbo_dialogue(api_key: str, voice_id: str, words: str) -> bytes:
+    """One consented utterance per connection, with its own voice and end marker."""
+    import aiohttp
+
+    url = ("wss://api.elevenlabs.io/v1/text-to-dialogue/stream-input"
+           f"?model_id={DialogueModel.TURBO}&output_format=mp3_44100_128")
+    audio = bytearray()
+    try:
+        async with asyncio.timeout(25), aiohttp.ClientSession() as client:
+            async with client.ws_connect(url, headers={"xi-api-key": api_key}) as ws:
+                await ws.send_json({"voices": [voice_id]})
+                await ws.send_json({"inputs": [{"voice_id": voice_id, "text": words, "new_turn": False}]})
+                await ws.send_json({"close_socket": True})
+                async for message in ws:
+                    if message.type != aiohttp.WSMsgType.TEXT:
+                        break
+                    frame = message.json()
+                    if not isinstance(frame, dict) or frame.get("error"):
+                        raise ValueError("Dialogue generation failed")
+                    chunk = frame.get("audio")
+                    if chunk is not None:
+                        if not isinstance(chunk, str):
+                            raise ValueError("Invalid dialogue audio")
+                        audio.extend(base64.b64decode(chunk, validate=True))
+                        if len(audio) > MAX_MP3_BYTES:
+                            raise ValueError("Oversized dialogue audio")
+                    if frame.get("is_final") is True:
+                        return _check_dialogue_mp3(bytes(audio))
+    except aiohttp.ClientError as exc:
+        raise OSError("Dialogue connection failed") from exc
+    raise ValueError("Incomplete dialogue audio")
 
 
 def _probe_mp3_duration(ffprobe: str | None, path: Path) -> float:
@@ -102,6 +153,7 @@ class VoiceSynthesizer:
         voices_path: Path | None = None,
         elevenlabs_key_file: Path | None = None,
         elevenlabs_model: str = DEFAULT_ELEVENLABS_MODEL,
+        dialogue_model: DialogueModel | str | None = None,
         voice_python: str | None = None,
         voice_model_dir: Path | None = None,
         runtime_tts: bool | str | None = False,
@@ -115,9 +167,10 @@ class VoiceSynthesizer:
         self.voices_path = Path(voices_path) if voices_path else None
         self.elevenlabs_key_file = Path(elevenlabs_key_file) if elevenlabs_key_file else None
         self.elevenlabs_model = elevenlabs_model
+        self.dialogue_model = DialogueModel(dialogue_model) if dialogue_model is not None else None
         self.voice_python = voice_python
         self.voice_model_dir = Path(voice_model_dir) if voice_model_dir else None
-        self.runtime_tts = runtime_tts
+        self.runtime_tts = runtime_tts or self.dialogue_model == DialogueModel.RUNTIME
         self.base_path = Path(base_path) if base_path else None
         self.masc_port = masc_port
         self.ffmpeg = ffmpeg or shutil.which("ffmpeg")
@@ -288,6 +341,9 @@ class VoiceSynthesizer:
         spot_kind: str | None = None,
         spot_mood: str | None = None,
     ) -> bool:
+        dialogue = None if spot_kind else self.dialogue_model
+        if dialogue == DialogueModel.RUNTIME:
+            return False
         now = time.time()
         if now < self._cooldown_until:
             return False
@@ -295,13 +351,25 @@ class VoiceSynthesizer:
         vid = self._voice_id_for(speaker, spot_kind=spot_kind)
         if not api_key or not vid:
             return False
-        url = f"{ELEVENLABS_BASE}/{vid}?output_format=mp3_44100_128"
+        if dialogue == DialogueModel.TURBO:
+            try:
+                # The synchronous provider chain runs in a worker thread.
+                data = asyncio.run(_turbo_dialogue(api_key, vid, words))
+                _atomic_write_mp3(dest, self._master_audio_bytes(data, ".mp3"))
+                return True
+            except (ImportError, OSError, ValueError) as exc:
+                self._cooldown_until = time.time() + _parse_retry_after(None)
+                LOG.warning("Dialogue synthesis unavailable (%s)", type(exc).__name__)
+                return False
+        flash = dialogue == DialogueModel.FLASH
+        suffix = "/stream" if flash else ""
+        url = f"{ELEVENLABS_BASE}/{vid}{suffix}?output_format=mp3_44100_128"
         if spot_kind:
             profile = elevenlabs_spot_profile(spot_kind)
             model_id = profile["model_id"]
             voice_settings = profile["voice_settings"]
         else:
-            model_id = self.elevenlabs_model
+            model_id = dialogue or self.elevenlabs_model
             voice_settings = {
                 "stability": 0.48,
                 "similarity_boost": 0.78,
@@ -311,8 +379,9 @@ class VoiceSynthesizer:
         body = {
             "text": words,
             "model_id": model_id,
-            "voice_settings": voice_settings,
         }
+        if not flash:
+            body["voice_settings"] = voice_settings
         if language and len(language) == 2 and language.isalpha():
             body["language_code"] = language.lower()
         req = urllib.request.Request(
@@ -333,6 +402,11 @@ class VoiceSynthesizer:
                 if not data or len(data) > MAX_MP3_BYTES:
                     LOG.warning("ElevenLabs returned empty or oversized audio (%d bytes)", len(data))
                     return False
+                if flash:
+                    declared = resp.headers.get("Content-Length")
+                    if declared is not None and int(declared) != len(data):
+                        raise ValueError("Incomplete dialogue audio")
+                    _check_dialogue_mp3(data)
                 _atomic_write_mp3(
                     dest,
                     self._master_audio_bytes(data, ".mp3", spot_kind=spot_kind, spot_mood=spot_mood),
@@ -344,8 +418,10 @@ class VoiceSynthesizer:
                 self._cooldown_until = time.time() + delay
                 LOG.warning("ElevenLabs HTTP %s; cooling down %.0fs", exc.code, delay)
             return False
-        except (OSError, urllib.error.URLError) as exc:
-            LOG.warning("ElevenLabs request error: %s", exc)
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            if flash:
+                self._cooldown_until = time.time() + _parse_retry_after(None)
+            LOG.warning("ElevenLabs request error (%s)", type(exc).__name__)
             return False
 
     def _resolve_runtime_tts_bin(self) -> str | None:
@@ -538,6 +614,10 @@ class VoiceSynthesizer:
             resolved_kind = infer_spot_kind(None, spot_kind)
             resolved_mood = normalize_spot_mood(spot_mood, resolved_kind)
             filename = f"{identity('radio-spot-v1', speaker, key, words, resolved_kind, resolved_mood)}.mp3"
+        elif self.dialogue_model is not None:
+            resolved_kind = None
+            resolved_mood = None
+            filename = f"{identity('radio-dialogue-v1', self.dialogue_model, speaker, key, words, language)}.mp3"
         else:
             resolved_kind = None
             resolved_mood = None

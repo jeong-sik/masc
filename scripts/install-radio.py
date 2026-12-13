@@ -36,6 +36,7 @@ for p in (str(RADIO_PKG_DIR), str(ADDONS_DIR)):
 
 from models import StationConfig, binding_id, directory, load_spotify_toml, read_private_file, slug, workspace_root
 from patchbay_signal import signing_key
+from voice import DialogueModel
 
 PACKAGE_FILES = (
     "air.py",
@@ -526,6 +527,7 @@ def _render_manifest(
     local_channel: str | None,
     no_youtube: bool,
     extra_outputs: str,
+    dialogue_model: str | None = None,
 ) -> str:
     parsed = tomllib.loads(source)
     cmd = list(parsed["command"])
@@ -547,6 +549,8 @@ def _render_manifest(
         cmd.extend(["--ffmpeg", ffmpeg])
     if elevenlabs_key_file is not None:
         cmd.extend(["--elevenlabs-key-file", str(elevenlabs_key_file)])
+    if dialogue_model is not None:
+        cmd.extend(["--dialogue-model", DialogueModel(dialogue_model).value])
     if runtime_tts:
         cmd.append("--runtime-tts")
     if voice_python is not None:
@@ -698,6 +702,7 @@ def install_radio(args) -> dict:
         origin=origin,
         ffmpeg=ffmpeg_bin,
         elevenlabs_key_file=key_file,
+        dialogue_model=getattr(args, "dialogue_model", None),
         runtime_tts=bool(getattr(args, "runtime_tts", False)),
         voice_python=voice_python,
         voice_model_dir=voice_model_dir,
@@ -813,6 +818,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--python", type=str, help="Python executable for the radio worker (e.g. venv with aiohttp)")
     parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")
     parser.add_argument("--elevenlabs-key-file", type=Path, help="chmod 600 file containing ElevenLabs API key")
+    parser.add_argument("--dialogue-model", choices=list(DialogueModel),
+                        help="Use workspace TTS or a dedicated ElevenLabs model for panel conversations")
     parser.add_argument("--runtime-tts", action="store_true", help="Enable MASC runtime TTS fallback (masc voice-render)")
     parser.add_argument("--voice-python", type=str, help="Optional Python binary with local Supertonic TTS")
     parser.add_argument("--voice-model-dir", type=Path, help="Optional local Supertonic model directory")

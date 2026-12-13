@@ -1,0 +1,132 @@
+"""Offline contract tests for the panel conversation renderers."""
+
+import base64
+import http.client
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, MagicMock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
+
+import voice
+from voice import DialogueModel, VoiceSynthesizer
+
+try:
+    import aiohttp
+except ModuleNotFoundError:
+    aiohttp = None
+
+MP3 = b"ID3" + b"x" * 150
+VOICE = "guestVoice01"
+LINE = "베이스가 먼저 들어와요."
+
+
+def response(data=MP3, *, length=None):
+    stream = io.BytesIO(data)
+    stream.headers = {} if length is None else {"Content-Length": str(length)}
+    return stream
+
+
+def chunk(data):
+    return {"audio": base64.b64encode(data).decode("ascii")}
+
+
+def dialogue_socket(connect, frames):
+    ws = connect.return_value.__aenter__.return_value
+    ws.send_json = AsyncMock()
+    ws.__aiter__.return_value = [
+        aiohttp.WSMessage(aiohttp.WSMsgType.TEXT, json.dumps(frame), "") for frame in frames
+    ]
+    return ws
+
+
+class DialogueTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.audio = Path(tmp.name)
+        self.fallback = self.enterContext(patch.object(VoiceSynthesizer, "_synth_runtime_tts_sync", return_value=False))
+        self.enterContext(patch.object(VoiceSynthesizer, "_synth_supertonic_sync", return_value=False))
+        self.enterContext(patch.object(VoiceSynthesizer, "_synth_macos_say_sync", return_value=False))
+        self.key = self.enterContext(patch.object(VoiceSynthesizer, "_elevenlabs_key", return_value="fake"))
+        self.enterContext(patch.object(VoiceSynthesizer, "_voice_id_for", return_value=VOICE))
+
+    def renderer(self, model=None):
+        synth = VoiceSynthesizer(self.audio, dialogue_model=model, base_path=self.audio)
+        synth.ffmpeg = synth.ffprobe = None
+        return synth
+
+    async def test_runtime_passes_speaker_and_text_without_direct_provider_lookup(self):
+        synth = self.renderer("runtime")
+        self.assertTrue(synth.runtime_tts)
+        await synth.synthesize("guest", LINE)
+        self.key.assert_not_called()
+        self.assertEqual(self.fallback.call_args.args[:2], ("guest", LINE))
+
+    async def test_flash_uses_speakers_voice_and_its_own_cache(self):
+        with patch("voice.urllib.request.urlopen", side_effect=[response(), response()]) as post:
+            default, _ = await self.renderer().synthesize("guest", LINE)
+            flash = self.renderer(DialogueModel.FLASH)
+            filename, _ = await flash.synthesize("guest", LINE, language="KO")
+            self.assertEqual((await flash.synthesize("guest", LINE, language="KO"))[0], filename)
+        self.assertNotEqual(default, filename)
+        self.assertEqual(post.call_count, 2)
+        regular, fast = (call.args[0] for call in post.call_args_list)
+        self.assertEqual(json.loads(regular.data)["model_id"], "eleven_multilingual_v2")
+        self.assertEqual(fast.full_url, f"{voice.ELEVENLABS_BASE}/{VOICE}/stream?output_format=mp3_44100_128")
+        self.assertEqual(json.loads(fast.data), {"text": LINE, "model_id": "eleven_flash_v2_5", "language_code": "ko"})
+        self.assertEqual((self.audio / filename).read_bytes(), MP3)
+        self.fallback.assert_not_called()
+
+    async def test_flash_rejects_non_audio_and_incomplete_data(self):
+        for item in (response(b"{}" * 70), response(length=len(MP3) + 1), http.client.IncompleteRead(MP3)):
+            with self.subTest(item=item), patch("voice.urllib.request.urlopen", side_effect=[item]):
+                filename, _ = await self.renderer("eleven_flash_v2_5").synthesize("guest", LINE)
+                self.assertIsNone(filename)
+                self.assertEqual(list(self.audio.iterdir()), [])
+        self.assertEqual(self.fallback.call_count, 3)
+
+    @unittest.skipUnless(aiohttp, "aiohttp unavailable")
+    async def test_turbo_one_utterance_commits_audio_only_after_final(self):
+        with patch.object(aiohttp.ClientSession, "ws_connect") as connect:
+            ws = dialogue_socket(connect, [chunk(MP3[:8]), {**chunk(MP3[8:]), "is_final": True}])
+            filename, _ = await self.renderer("eleven_v4_turbo").synthesize("guest", LINE)
+        self.assertEqual((self.audio / filename).read_bytes(), MP3)
+        url = connect.call_args.args[0]
+        self.assertIn("/text-to-dialogue/stream-input?model_id=eleven_v4_turbo", url)
+        self.assertNotIn("fake", url)
+        self.assertEqual(connect.call_args.kwargs["headers"]["xi-api-key"], "fake")
+        self.assertEqual([call.args[0] for call in ws.send_json.await_args_list], [
+            {"voices": [VOICE]},
+            {"inputs": [{"voice_id": VOICE, "text": LINE, "new_turn": False}]},
+            {"close_socket": True},
+        ])
+        self.fallback.assert_not_called()
+
+    @unittest.skipUnless(aiohttp, "aiohttp unavailable")
+    async def test_turbo_bad_or_interrupted_stream_never_publishes_partial_voice(self):
+        final = {"is_final": True}
+        for frames in (
+            [chunk(MP3)], [final], [chunk(MP3), {"error": "voice unavailable"}, final],
+            [{"audio": "%", **final}], [chunk(MP3), chunk(MP3), final],
+            [chunk(b"not audio" * 14), final], [chunk(MP3), {"is_final": "true"}],
+        ):
+            with self.subTest(frames=frames), patch.object(aiohttp.ClientSession, "ws_connect") as connect:
+                dialogue_socket(connect, frames)
+                synth = self.renderer(DialogueModel.TURBO)
+                self.fallback.reset_mock()
+                with patch.object(voice, "MAX_MP3_BYTES", len(MP3)):
+                    for attempt in range(2):
+                        filename, _ = await synth.synthesize("guest", LINE, key=str(attempt))
+                        self.assertIsNone(filename)
+                connect.assert_called_once()
+                self.assertEqual(self.fallback.call_count, 2)
+                self.assertEqual(list(self.audio.iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

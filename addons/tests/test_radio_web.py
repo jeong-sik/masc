@@ -164,6 +164,7 @@ class InstallerAndCliTests(unittest.TestCase):
             self.assertIn("mic-host-a", manifest["world"]["outputs"])
             self.assertIn("panel-guest-c", manifest["world"]["outputs"])
             self.assertIn("--local-channel", manifest["command"])
+            self.assertNotIn("--dialogue-model", manifest["command"])
             cable_ids = {c["id"] for c in patch["cables"]}
             self.assertIn("mic-host-a", cable_ids)
             self.assertIn("mic-host-b", cable_ids)
@@ -259,6 +260,23 @@ class InstallerAndCliTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.installer.install_radio(self._base_args(root, data))
             self.assertFalse((root / ".masc/config/lane-addons/radio.toml").exists())
+
+    def test_installed_dialogue_model_reaches_worker(self):
+        from worker import build_parser
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".masc").mkdir(mode=0o700)
+            data = root / "data"
+            data.mkdir(mode=0o700)
+            (data / "station.toml").write_text(SAMPLE_STATION_TOML, encoding="utf-8")
+            (data / "station.toml").chmod(0o600)
+            for model in ("runtime", "eleven_flash_v2_5", "eleven_v4_turbo"):
+                with self.subTest(model=model):
+                    result = self.installer.install_radio(self._base_args(root, data, dialogue_model=model))
+                    cmd = tomllib.loads(Path(result["manifest_path"]).read_text())["command"]
+                    argv = [arg.replace("{max_reply_bytes}", "524288") for arg in cmd[cmd.index("worker.py") + 1:]]
+                    self.assertEqual(build_parser().parse_args(argv).dialogue_model, model)
 
     def test_installer_preserves_venv_symlink_handles_dotted_names_and_clean_dry_run(self):
         with tempfile.TemporaryDirectory() as tmp:

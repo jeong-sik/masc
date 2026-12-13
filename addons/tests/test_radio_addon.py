@@ -1847,6 +1847,27 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ValueError, "differs"):
                 load_breaks(self.data_dir, self.store.audio_dir)
 
+    async def test_clock_waits_only_until_the_first_channel_needs_a_cut(self):
+        from worker import air_loop
+        await self.air.speak(actor="host-a", text="First", consent=True)
+        self.now += 5.95
+        await self.air.speak(actor="host-b", text="Second", consent=True)
+        await self.air.speak(actor="host-a", text="Follow up", consent=True)
+        waits = []
+
+        async def advance(delay):
+            if waits:
+                raise asyncio.CancelledError()
+            waits.append(delay)
+            self.now += delay
+
+        with patch("worker.asyncio.sleep", side_effect=advance):
+            with self.assertRaises(asyncio.CancelledError):
+                await air_loop(self.air)
+        self.assertAlmostEqual(waits[0], .05, places=5)
+        self.assertEqual(self.store.current_segment("main")["text"], "Follow up")
+        self.assertEqual(self.store.current_segment("cinema")["text"], "Second")
+
     async def test_pausing_a_station_intro_does_not_create_an_unheard_playlist_entry(self):
         self._add_breaks()
         await self.air.tick(self.now)

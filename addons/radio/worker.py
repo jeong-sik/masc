@@ -1935,13 +1935,16 @@ class RadioWorker:
 
 async def air_loop(air: AirEngine):
     while True:
+        delay = AIR_TICK_SECONDS
         try:
             await air.tick()
+            # A polling interval must not become silence after every song.
+            delay = air.next_tick_delay(delay)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             LOG.warning("Air tick error (%s): %s", type(exc).__name__, exc)
-        await asyncio.sleep(air.next_tick_delay(AIR_TICK_SECONDS))
+        await asyncio.sleep(delay)
 
 
 SIGNAL_BATCH_CONCURRENCY = 8

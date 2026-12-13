@@ -1240,7 +1240,7 @@ let jack_names names =
   |> List.sort_uniq String.compare
 
 let is_dynamic_webhook_package (decl : Lane_addon_config.declaration) =
-  String.equal decl.package.id "webhook"
+  Lane_webhook_config.is_dynamic_port_package decl.package.id
 
 (* The outputs whose commits the runtime announces: the package's outputs,
    not its exact outputs ([Lane_addon_runtime] [notify_observation_committed]).

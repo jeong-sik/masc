@@ -1,0 +1,44 @@
+id = "signal-triggers"
+revision = "0.1.0"
+title = "Signal Triggers"
+ui_category = "external_communications"
+contributions = ["observe", "act"]
+runtime = "host_process"
+command = ["python3", "server.py"]
+
+[world.outputs.udp]
+all_lanes = true
+
+[world.outputs.osc]
+all_lanes = true
+
+[world.outputs.tcp]
+all_lanes = true
+
+[world.outputs.unix]
+all_lanes = true
+
+[world.outputs.audio_freq]
+all_lanes = true
+
+[world.outputs.bluetooth]
+all_lanes = true
+
+[world.outputs.thunderbolt_usb]
+all_lanes = true
+
+[world.outputs.fs_watch]
+all_lanes = true
+
+[world.outputs.call_poke]
+all_lanes = true
+
+[world.actions]
+tool = "send"
+
+[resources]
+max_reply_bytes = 262144
+
+[interface]
+presentation = '''{"description":"Multi-protocol signal triggers (UDP, OSC, TCP, Unix Socket, Audio Frequency Hz/DTMF, Bluetooth, Thunderbolt/USB, Filesystem, Call/Poke) wired into Patchbay via signed host ingress."}'''
+binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''

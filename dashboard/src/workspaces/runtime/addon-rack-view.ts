@@ -565,7 +565,7 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
           <dt>출력</dt>
           <dd>
             ${wiring.outputs.length === 0 ? '없음' : wiring.outputs.map((output) => {
-              const isWebhookOutput = module.webhookOutputs.includes(output) || (module.isWebhookPackage && output === 'received')
+              const isWebhookOutput = module.webhookOutputs.includes(output) || module.isWebhookPackage
               return html`
                 <div key=${output}>
                   <span className="mono">${output}</span>${readers(output).length > 0 && ` → ${readers(output).join(', ')}`}

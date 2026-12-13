@@ -33,7 +33,12 @@ export { WEBHOOK_PROTOCOLS }
 
 export const LANE_ADDON_WEBHOOKS_PATH = '/api/v1/lane-addons/webhooks'
 export const INSTALLATION_WEBHOOK_CREDENTIAL_PATH = '/api/v1/lane-addons/webhook-credentials'
+export const WEBHOOK_POKE_PATH = '/api/v1/lane-addons/webhook-poke'
 export const DEFAULT_STANDARD_TOLERANCE_SECONDS = 300
+
+export function isDynamicWebhookPackage(packageId: string): boolean {
+  return packageId === 'webhook' || packageId === 'signal-triggers'
+}
 
 const WEBHOOK_KEY_BYTES = 32
 const STANDARD_KEY_MIN_BYTES = 24
@@ -346,6 +351,202 @@ export interface ProvisionWebhookKeyReceipt {
   readonly bindingId: string
 }
 
+export interface PokeWebhookRequest {
+  readonly installationId: string
+  readonly bindingId: string
+  readonly payload?: unknown
+}
+
+export interface PokeWebhookReceipt {
+  readonly eventId: string
+  readonly deliveryId: string
+  readonly state: 'retained' | 'already_retained'
+}
+
+export type SignalTriggerKind =
+  | 'udp'
+  | 'osc'
+  | 'tcp'
+  | 'unix'
+  | 'audio_freq'
+  | 'bluetooth'
+  | 'thunderbolt_usb'
+  | 'fs_watch'
+  | 'call_poke'
+
+export interface SignalTriggerTransportInfo {
+  readonly id: SignalTriggerKind
+  readonly label: string
+  readonly category: '소켓' | '주파수/오디오' | '하드웨어/OS' | '호출/수동'
+  readonly defaultBindingId: string
+  readonly defaultPort: string
+  readonly summary: string
+  readonly examples: readonly string[]
+  readonly defaultArgLabel: string
+  readonly defaultArgValue: string
+}
+
+export const SIGNAL_TRIGGER_TRANSPORTS: readonly SignalTriggerTransportInfo[] = [
+  {
+    id: 'udp',
+    label: 'UDP / Wake-on-LAN',
+    category: '소켓',
+    defaultBindingId: 'udp-in',
+    defaultPort: 'udp',
+    summary: 'UDP 데이터그램·JSON·텍스트·Wake-on-LAN 매직 패킷을 수신해 Patchbay를 즉시 깨웁니다.',
+    examples: ['UDP 소켓', 'Wake-on-LAN', 'IoT 센서', 'syslog'],
+    defaultArgLabel: '바인드 주소 (HOST:PORT)',
+    defaultArgValue: '127.0.0.1:9100',
+  },
+  {
+    id: 'osc',
+    label: 'OSC (Open Sound Control)',
+    category: '주파수/오디오',
+    defaultBindingId: 'osc-in',
+    defaultPort: 'osc',
+    summary: 'OSC 1.0 바이너리 패킷(/address + args)을 파싱해 신스·DAW·터치 컨트롤러로 깨웁니다.',
+    examples: ['TouchOSC', 'Max/MSP', 'Ableton', 'SuperCollider', 'MIDI-OSC'],
+    defaultArgLabel: 'OSC 바인드 주소 (HOST:PORT)',
+    defaultArgValue: '127.0.0.1:9000',
+  },
+  {
+    id: 'tcp',
+    label: 'TCP Raw 소켓',
+    category: '소켓',
+    defaultBindingId: 'tcp-in',
+    defaultPort: 'tcp',
+    summary: '줄바꿈 구분 JSON·텍스트 TCP 연결 시도를 즉시 Patchbay 이벤트로 전달합니다.',
+    examples: ['nc / telnet', '임베디드 보드', '커스텀 데몬'],
+    defaultArgLabel: 'TCP 바인드 주소 (HOST:PORT)',
+    defaultArgValue: '127.0.0.1:9101',
+  },
+  {
+    id: 'unix',
+    label: 'Unix 도메인 소켓',
+    category: '소켓',
+    defaultBindingId: 'unix-in',
+    defaultPort: 'unix',
+    summary: '소유자 전용(0600) AF_UNIX 로컬 소켓으로 스크립트·git hook·Hammerspoon이 즉시 깨웁니다.',
+    examples: ['AF_UNIX', 'socat', 'git hook', 'Hammerspoon', 'cron'],
+    defaultArgLabel: '소켓 파일 경로 (소유자 전용 폴더 권장)',
+    defaultArgValue: './.masc/signal-trigger.sock',
+  },
+  {
+    id: 'audio_freq',
+    label: '오디오 주파수(Hz) · DTMF',
+    category: '주파수/오디오',
+    defaultBindingId: 'audio-freq',
+    defaultPort: 'audio_freq',
+    summary: 'Goertzel DFT로 특정 주파수(Hz)·DTMF 키패드 톤·소리 피크를 실시간 감지해 깨웁니다.',
+    examples: ['440Hz / 1000Hz / 18.5kHz', 'DTMF 0-9*#', '박수/피크 감지'],
+    defaultArgLabel: '감지 주파수 (Hz, dtmf, 또는 -20dB)',
+    defaultArgValue: '1000',
+  },
+  {
+    id: 'bluetooth',
+    label: '블루투스 기기 감지',
+    category: '하드웨어/OS',
+    defaultBindingId: 'bluetooth-in',
+    defaultPort: 'bluetooth',
+    summary: 'macOS system_profiler / Linux bluetoothctl 로 블루투스 기기 연결·해제를 감지해 깨웁니다.',
+    examples: ['AirPods', 'BLE 키보드', '근접 연결/해제'],
+    defaultArgLabel: '기기 이름 필터 (선택)',
+    defaultArgValue: '',
+  },
+  {
+    id: 'thunderbolt_usb',
+    label: '선더볼트 · USB 핫플러그',
+    category: '하드웨어/OS',
+    defaultBindingId: 'thunderbolt-usb',
+    defaultPort: 'thunderbolt_usb',
+    summary: '선더볼트 독·모니터·오디오 인터페이스·USB·YubiKey 탈착 이벤트를 감지해 깨웁니다.',
+    examples: ['Thunderbolt Dock', 'USB-C', '오디오 인터페이스', 'YubiKey'],
+    defaultArgLabel: '기기 이름 필터 (선택)',
+    defaultArgValue: '',
+  },
+  {
+    id: 'fs_watch',
+    label: '파일시스템 변경 감시',
+    category: '하드웨어/OS',
+    defaultBindingId: 'fs-watch',
+    defaultPort: 'fs_watch',
+    summary: '지정한 폴더의 파일 생성·수정·삭제를 감지해 즉시 Patchbay 잭을 울립니다.',
+    examples: ['다운로드 폴더', '드롭존', '로그/아티팩트 생성'],
+    defaultArgLabel: '감시 폴더 경로',
+    defaultArgValue: './inbox',
+  },
+  {
+    id: 'call_poke',
+    label: 'Call · Twilio · 즉시 찌르기',
+    category: '호출/수동',
+    defaultBindingId: 'call-poke',
+    defaultPort: 'call_poke',
+    summary: 'Twilio 전화/SMS·Apple 단축어·로컬 HTTP 호출 또는 Patchbay 1클릭 찌르기로 바로 깨웁니다.',
+    examples: ['전화 Call (Twilio)', 'Apple Shortcuts', 'Siri', '1클릭 찌르기'],
+    defaultArgLabel: '로컬 HTTP 리슨 주소',
+    defaultArgValue: '127.0.0.1:9102',
+  },
+]
+
+function sanitizeShellArg(value: string): string {
+  return value.replace(/[\x00-\x1f\x7f]/g, '').trim()
+}
+
+function shellQuote(value: string): string {
+  return `'${sanitizeShellArg(value).replace(/'/g, "'\\''")}'`
+}
+
+export function buildSignalBridgeCommand(
+  kind: SignalTriggerKind,
+  endpointUrl: string,
+  protocol: WebhookProtocol,
+  argValue: string,
+): string {
+  const bridgeProto = WEBHOOK_PROTOCOL_INFO[protocol].inboundSupported ? protocol : 'masc_v1'
+  const val = sanitizeShellArg(argValue)
+  const base = `MASC_WEBHOOK_SECRET='<저장한-키>' python3 addons/signal-triggers/bridge.py \\\n  --url ${shellQuote(endpointUrl)} \\\n  --protocol ${bridgeProto} \\`
+  switch (kind) {
+    case 'udp': {
+      const target = shellQuote(val || '127.0.0.1:9100')
+      return `${base}\n  --udp-listen ${target}\n# 테스트: python3 addons/signal-triggers/bridge.py --send-udp ${target} --data '{"hello":"udp"}'`
+    }
+    case 'osc': {
+      const target = shellQuote(val || '127.0.0.1:9000')
+      return `${base}\n  --osc-listen ${target} --osc-prefix '/masc/'\n# 테스트: python3 addons/signal-triggers/bridge.py --send-osc ${target} /masc/wake 440 0.9 go`
+    }
+    case 'tcp': {
+      const target = shellQuote(val || '127.0.0.1:9101')
+      return `${base}\n  --tcp-listen ${target}\n# 테스트: python3 addons/signal-triggers/bridge.py --send-tcp ${target} --data '{"hello":"tcp"}'`
+    }
+    case 'unix': {
+      const sock = shellQuote(val || './.masc/signal-trigger.sock')
+      return `${base}\n  --unix-socket ${sock}\n# 테스트: python3 addons/signal-triggers/bridge.py --send-unix ${sock} --data '{"hello":"unix"}'`
+    }
+    case 'audio_freq': {
+      if (val.toLowerCase() === 'dtmf') return `${base}\n  --audio-dtmf`
+      const peakMatch = /^(-\d+(?:\.\d+)?)\s*(?:db)?$/i.exec(val)
+      if (peakMatch !== null) return `${base}\n  --audio-peak-db ${peakMatch[1]}`
+      const hz = /^\d+(?:\.\d+)?$/.test(val) ? val : '1000'
+      const rateFlag = Number(hz) >= 7500 ? ' --sample-rate 48000' : ''
+      return `${base}\n  --audio-freq ${hz}${rateFlag}`
+    }
+    case 'bluetooth':
+      return val !== ''
+        ? `${base}\n  --bluetooth --bluetooth-filter ${shellQuote(val)}`
+        : `${base}\n  --bluetooth`
+    case 'thunderbolt_usb':
+      return val !== ''
+        ? `${base}\n  --thunderbolt-usb --usb-filter ${shellQuote(val)}`
+        : `${base}\n  --thunderbolt-usb`
+    case 'fs_watch':
+      return `${base}\n  --fs-watch ${shellQuote(val || './inbox')}`
+    case 'call_poke': {
+      const listen = val || '127.0.0.1:9102'
+      return `${base}\n  --http-call-listen ${shellQuote(listen)}\n# 테스트: curl -X POST ${shellQuote(`http://${listen}/call`)} -d 'CallSid=CA01&CallStatus=ringing'`
+    }
+  }
+}
+
 function expectBooleanField(record: Record<string, unknown>, field: string, context: string): boolean {
   const value = record[field]
   if (typeof value !== 'boolean') {
@@ -457,7 +658,7 @@ export function decodeWebhookInventoryPayload(raw: unknown, context = `GET ${LAN
         operatorAuthority: expectBooleanField(d, 'operator_authority', path),
         forbidsBindingSources: expectBooleanField(d, 'forbids_binding_sources', path),
         forbidsBindingRecords: expectBooleanField(d, 'forbids_binding_records', path),
-        allowDynamicPorts: expectOptionalBooleanField(d, 'allow_dynamic_ports', packageId === 'webhook', path),
+        allowDynamicPorts: expectOptionalBooleanField(d, 'allow_dynamic_ports', isDynamicWebhookPackage(packageId), path),
         availableOutputs: expectStringElements(
           expectRequiredArrayField<unknown>(d, 'available_outputs', path),
           'available_outputs',
@@ -554,6 +755,31 @@ export function provisionInstallationWebhookKey(
     key: req.key,
   }, {
     decode: (raw) => decodeProvisionReceipt(raw, `POST ${INSTALLATION_WEBHOOK_CREDENTIAL_PATH}`),
+  })
+}
+
+export function decodePokeReceipt(raw: unknown, context = `POST ${WEBHOOK_POKE_PATH}`): PokeWebhookReceipt {
+  const rec = expectWireRecord(raw, context)
+  const state = expectRequiredStringField(rec, 'state', context)
+  if (state !== 'retained' && state !== 'already_retained') {
+    throw new Error(`${context}: 예상치 못한 응답 상태 "${state}" 입니다.`)
+  }
+  return {
+    eventId: expectRequiredStringField(rec, 'event_id', context),
+    deliveryId: expectRequiredStringField(rec, 'delivery_id', context),
+    state,
+  }
+}
+
+export function pokeInboundWebhook(
+  req: PokeWebhookRequest,
+): Promise<Result<PokeWebhookReceipt, ApiError>> {
+  return apiMutate<PokeWebhookReceipt>('POST', WEBHOOK_POKE_PATH, {
+    installation_id: req.installationId,
+    binding_id: req.bindingId,
+    ...(req.payload !== undefined ? { payload: req.payload } : {}),
+  }, {
+    decode: (raw) => decodePokeReceipt(raw, `POST ${WEBHOOK_POKE_PATH}`),
   })
 }
 

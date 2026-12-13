@@ -8,10 +8,14 @@ import { changeBody } from './addon-inputs'
 import { rackOf } from './addon-rack'
 import { AddonModuleFacts } from './addon-rack-view'
 import {
+  buildSignalBridgeCommand,
   buildWebhookCurlExample,
   decodeKeeperWebhooksPayload,
+  decodePokeReceipt,
   decodeWebhookInventoryPayload,
   generateWebhookKey,
+  isDynamicWebhookPackage,
+  SIGNAL_TRIGGER_TRANSPORTS,
   validateWebhookDraft,
   validateWebhookKey,
   WEBHOOK_PROTOCOL_INFO,
@@ -829,5 +833,75 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       fireEvent.click(view.getByTestId('webhook-preset-discord-out'))
     })
     expect(view.getByTestId('addon-webhook-editor-form').textContent).toContain('Discord')
+  })
+
+  it('decodes poke receipt, builds safe bridge commands for all 9 signal transports, and pokes ready inbound bindings', async () => {
+    expect(isDynamicWebhookPackage('webhook')).toBe(true)
+    expect(isDynamicWebhookPackage('signal-triggers')).toBe(true)
+    expect(isDynamicWebhookPackage('radio-dj')).toBe(false)
+
+    expect(SIGNAL_TRIGGER_TRANSPORTS).toHaveLength(9)
+    for (const tr of SIGNAL_TRIGGER_TRANSPORTS) {
+      const cmd = buildSignalBridgeCommand(tr.id, 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'github_v1', tr.defaultArgValue)
+      expect(cmd).toContain('--protocol github_v1')
+      expect(cmd).toContain('addons/signal-triggers/bridge.py')
+    }
+    const dtmfCmd = buildSignalBridgeCommand('audio_freq', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', 'dtmf')
+    expect(dtmfCmd).toContain('--audio-dtmf')
+    const peakCmd = buildSignalBridgeCommand('audio_freq', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '-20dB')
+    expect(peakCmd).toContain('--audio-peak-db -20')
+    const ultraCmd = buildSignalBridgeCommand('audio_freq', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '18500')
+    expect(ultraCmd).toContain('--audio-freq 18500 --sample-rate 48000')
+    const quotedCmd = buildSignalBridgeCommand('bluetooth', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', "AirPods's $(rm)\nrm -rf /")
+    expect(quotedCmd).toContain("'AirPods'\\''s $(rm)rm -rf /'")
+    expect(quotedCmd.split('\n').some((line) => line.trim() === 'rm -rf /')).toBe(false)
+
+    const receipt = decodePokeReceipt({ event_id: 'evt-poke-1', delivery_id: 'poke-1', state: 'retained' })
+    expect(receipt).toEqual({ eventId: 'evt-poke-1', deliveryId: 'poke-1', state: 'retained' })
+    expect(() => decodePokeReceipt({ event_id: 'e', delivery_id: 'd', state: 'invalid' })).toThrow(/예상치 못한 응답 상태/)
+
+    const posted: Record<string, unknown>[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
+        posted.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+        return jsonResponse({ event_id: 'evt-poke-42', delivery_id: 'poke-42', state: 'retained' }, 202)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const onProvisioned = vi.fn()
+    const view = render(html`
+      <${AddonWebhooksPanel}
+        fileName="signal-triggers.toml"
+        installationId="signal-hub"
+        runId="default"
+        ports=${[{ id: 'udp-in', direction: 'inbound', port: 'udp' }]}
+        inventory=${sampleInventory({
+          installationId: 'signal-hub',
+          packageId: 'signal-triggers',
+          bindings: [sampleBinding({ id: 'udp-in', port: 'udp', protocol: 'masc_v1', credentialStatus: 'ready' })],
+        })}
+        inventoryState="ready"
+        inventoryError=${null}
+        lockedReason=${null}
+        onEditDeclaration=${vi.fn(async () => true)}
+        onRefreshInventory=${vi.fn()}
+        onCredentialProvisioned=${onProvisioned}
+      />
+    `)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('webhook-poke-btn-udp-in'))
+    })
+    await act(async () => {
+      fireEvent.submit(view.getByTestId('webhook-poke-form-udp-in'))
+    })
+
+    expect(posted).toHaveLength(1)
+    expect(posted[0]?.installation_id).toBe('signal-hub')
+    expect(posted[0]?.binding_id).toBe('udp-in')
+    expect(view.getByTestId('webhook-poke-receipt-udp-in').textContent).toContain('evt-poke-42')
+    expect(onProvisioned).toHaveBeenCalledTimes(1)
   })
 })

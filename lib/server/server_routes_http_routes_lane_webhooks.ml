@@ -126,7 +126,7 @@ let declaration_webhooks_json ~base_path ~can_provision_installation ~can_provis
   in
   let available_outputs = List.map fst d.package.outputs in
   let available_actions = Option.to_list d.package.action_tool @ d.package.exported_tools in
-  let allow_dynamic_ports = String.equal d.package.id "webhook" in
+  let allow_dynamic_ports = Lane_webhook_config.is_dynamic_port_package d.package.id in
   let bindings =
     List.map
       (fun (item : Lane_webhook_config.t) ->
@@ -196,6 +196,14 @@ let declaration_webhooks_json ~base_path ~can_provision_installation ~can_provis
     "bindings", `List bindings;
   ]
 
+let can_mutate_keeper keeper =
+  match Server_auth_context.current () with
+  | Some { caller; state = authz } ->
+      Server_auth_context.check_keeper_access ~state:authz ~caller
+        ~scope:Server_auth_context.Private_mutate ~keeper
+      && Keeper_access.pat_allows_keeper_mutation caller
+  | None -> Server_auth.request_credential_standing () = Server_auth.Operator_credential
+
 let list_webhooks state _actor request reqd =
   let query =
     Uri.query (Uri.of_string request.Httpun.Request.target)
@@ -225,14 +233,7 @@ let list_webhooks state _actor request reqd =
             | Some { caller; _ } -> Server_auth_context.is_admin_session caller
             | None -> Server_auth.request_credential_standing () = Server_auth.Operator_credential
           in
-          let can_provision_keeper keeper =
-            match Server_auth_context.current () with
-            | Some { caller; state = authz } ->
-                Server_auth_context.check_keeper_access ~state:authz ~caller
-                  ~scope:Server_auth_context.Private_mutate ~keeper
-                && Keeper_access.pat_allows_keeper_mutation caller
-            | None -> Server_auth.request_credential_standing () = Server_auth.Operator_credential
-          in
+          let can_provision_keeper = can_mutate_keeper in
           let snapshot =
             Systhread_host.run ~label:"lane-addon-webhook-inventory" (fun () ->
               Lane_addon_config.load
@@ -322,6 +323,83 @@ let provision_installation_credential state _actor request reqd =
               in
               respond_no_store ~status request reqd (`Assoc ["error", `String detail]))
 
+let parse_poke_body body =
+  let open Result.Syntax in
+  let text fields name =
+    match List.assoc_opt name fields with
+    | Some (`String value) when String.trim value <> "" -> Ok value
+    | Some _ | None -> Error (name ^ " requires a nonempty string")
+  in
+  let default_payload =
+    `Assoc ["trigger_kind", `String "call_poke"; "source", `String "patchbay_poke"]
+  in
+  try
+    match Yojson.Safe.from_string body with
+    | `Assoc fields ->
+        let names = List.map fst fields in
+        let unique = List.length names = List.length (List.sort_uniq String.compare names) in
+        let allowed = ["installation_id"; "binding_id"; "payload"] in
+        if not unique || List.exists (fun k -> not (List.mem k allowed)) names then
+          Error "expected installation_id, binding_id and optional payload"
+        else
+          let* installation_id = text fields "installation_id" in
+          let* binding_id = text fields "binding_id" in
+          let payload =
+            match List.assoc_opt "payload" fields with
+            | None | Some `Null -> default_payload
+            | Some value -> value
+          in
+          Ok (installation_id, binding_id, payload)
+    | _ -> Error "poke request requires a JSON object"
+  with Yojson.Json_error _ -> Error "invalid poke request JSON"
+
+let poke_inbound_webhook state _actor request reqd =
+  H.Request.read_body_async_with_limit reqd ~max_bytes:max_credential_body_bytes
+    ~on_error:(function
+      | H.Request.Too_large _ ->
+          respond_no_store ~status:`Payload_too_large request reqd
+            (`Assoc ["error", `String "request too large"])
+      | Internal _ ->
+          respond_no_store ~status:`Bad_request request reqd
+            (`Assoc ["error", `String "request body unavailable"]))
+    ~on_body:(fun body ->
+      match parse_poke_body body with
+      | Error reason ->
+          respond_no_store ~status:`Bad_request request reqd (`Assoc ["error", `String reason])
+      | Ok (installation_id, binding_id, payload) ->
+          let config = Mcp_server.workspace_config state in
+          match
+            Ingress.poke ~config ~installation_id ~binding_id
+              ~can_trigger_keeper:can_mutate_keeper ~payload
+          with
+          | Ok ({ event_id; acceptance }, delivery_id) ->
+              let state_str =
+                match acceptance with
+                | Lane_webhook_ingress_store.Retained -> "retained"
+                | Already_retained -> "already_retained"
+              in
+              respond_no_store ~status:`Accepted request reqd
+                (`Assoc [
+                  "event_id", `String event_id;
+                  "delivery_id", `String delivery_id;
+                  "state", `String state_str;
+                ])
+          | Error Ingress.Binding_not_found ->
+              respond_no_store ~status:`Not_found request reqd
+                (`Assoc ["error", `String "inbound webhook binding unavailable"])
+          | Error Authentication_failed ->
+              respond_no_store ~status:`Forbidden request reqd
+                (`Assoc ["error", `String "not authorized to trigger this webhook binding"])
+          | Error (Invalid_payload detail) ->
+              respond_no_store ~status:`Bad_request request reqd
+                (`Assoc ["error", `String detail])
+          | Error Delivery_conflict ->
+              respond_no_store ~status:`Conflict request reqd
+                (`Assoc ["error", `String "delivery conflict"])
+          | Error Service_unavailable ->
+              respond_no_store ~status:`Service_unavailable request reqd
+                (`Assoc ["error", `String "webhook credential or storage unavailable; save a signing key first"]))
+
 let add_routes router =
   router
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
@@ -330,5 +408,7 @@ let add_routes router =
        "/api/v1/lane-addons/webhooks" list_webhooks
   |> Server_route.post (Server_route.Private_token_permission Masc_domain.CanAdmin)
        "/api/v1/lane-addons/webhook-credentials" provision_installation_credential
+  |> Server_route.post (Server_route.Private_token_permission Masc_domain.CanAdmin)
+       "/api/v1/lane-addons/webhook-poke" poke_inbound_webhook
   |> Server_route.prefix_post (Server_route.Self_authenticated Route_access.Signed_addon_webhook) prefix receive
   |> Server_route.prefix_get (Server_route.Tool_actor {tool_name="masc_lane_evidence"}) evidence_path read

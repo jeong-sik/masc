@@ -12,6 +12,9 @@ type protocol =
   | Bearer_v1
 val protocol_to_string : protocol -> string
 val protocol_of_string : string -> (protocol, string) result
+val is_dynamic_port_package : string -> bool
+(** True for host-owned webhook/signal packages ([webhook], [signal-triggers])
+    whose declared inbound/outbound bindings dynamically define Patchbay jacks. *)
 type identity = Keeper of string | Installation
 type direction = Inbound of { output_id : string }
   | Outbound of { action_id : string; destination : string }

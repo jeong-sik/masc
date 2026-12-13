@@ -4997,6 +4997,7 @@
  ; The shipped DOS chain manifests and their checked-in declarations are read
  ; as files; the relative manifest_path in each example resolves inside _build.
  (deps ../addons/webhook/lane.toml ../docs/examples/lane-addons/webhook.toml
+       ../addons/signal-triggers/lane.toml ../docs/examples/lane-addons/signal-triggers.toml
        ../addons/shared-folders/lane.toml ../docs/examples/lane-addons/shared-folders.toml
        ../addons/dos-world/lane.toml ../addons/dos-world/install.toml
        ../addons/value-difference/lane.toml ../addons/output-statistics/lane.toml
@@ -5693,6 +5694,13 @@
  (deps ../addons/tests/stdio_fixture.py ../addons/protocol.py ../addons/webhook/server.py)
  (action (run python3 %{dep:../addons/tests/test_webhook.py})))
 
+(rule
+ (alias runtest-test_signal_triggers)
+ (deps ../addons/tests/stdio_fixture.py ../addons/protocol.py
+       ../addons/signal-triggers/server.py ../addons/signal-triggers/detectors.py
+       ../addons/signal-triggers/bridge.py)
+ (action (run python3 %{dep:../addons/tests/test_signal_triggers.py})))
+
 (alias
  (name runtest)
- (deps (alias runtest-test_webhook)))
+ (deps (alias runtest-test_webhook) (alias runtest-test_signal_triggers)))

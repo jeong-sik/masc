@@ -33,6 +33,9 @@ let protocol_of_string = function
   | "hmac_sha256_v1" -> Ok Hmac_sha256_v1
   | "bearer_v1" -> Ok Bearer_v1
   | _ -> Error "unknown webhook protocol"
+
+let is_dynamic_port_package id =
+  String.equal id "webhook" || String.equal id "signal-triggers"
 type identity = Keeper of string | Installation
 type direction = Inbound of { output_id : string }
   | Outbound of { action_id : string; destination : string }

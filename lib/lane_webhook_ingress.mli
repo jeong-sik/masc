@@ -14,6 +14,12 @@ val accept_http : config:Workspace.config -> installation_id:string -> binding_i
   headers:(string * string) list -> body:string -> (http_receipt,error) result
 (** Like [accept], and responds to authenticated Slack [url_verification]
     challenges without writing a source receipt to the inbox. *)
+val poke : config:Workspace.config -> installation_id:string -> binding_id:string ->
+  can_trigger_keeper:(string -> bool) -> payload:Yojson.Safe.t -> (receipt * string, error) result
+(** Operator-authorized direct trigger for a ready inbound binding. Checks
+    [can_trigger_keeper] for personal Keeper bindings, admits a durable receipt
+    matching the binding's wire payload format, and immediately offers it to
+    Patchbay without exposing signing key bytes. Returns [(receipt, delivery_id)]. *)
 val read_evidence : config:Workspace.config -> access:Lane_addon_sources.access -> event_id:string ->
   (Yojson.Safe.t option,string) result
 module For_testing : sig

@@ -478,6 +478,15 @@ let test_installation_http_provision_and_inventory () =
                   check bool "inventory never contains key" false (contains_key admin_list_before);
                   check string "inspect reports missing before installation provision" "missing"
                     (B.credential_status_to_string (B.inspect_connection ~base_path ~declaration (List.hd declaration.webhooks)));
+                  let poke_body = Yojson.Safe.to_string (`Assoc [
+                    "installation_id", `String "installation";
+                    "binding_id", `String "receive";
+                    "payload", `Assoc ["trigger_kind", `String "call_poke"; "note", `String "wake-now"];
+                  ]) in
+                  let unprovisioned_poke_status, _ =
+                    http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-poke"
+                      ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts) ~body:poke_body in
+                  check int "poke before credential provision returns 503" 503 unprovisioned_poke_status;
                   let worker_post_status, _ =
                     http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-credentials"
                       ~headers:(Masc_test_rbac_fixture.worker_headers ~unsafe:true accounts) ~body in
@@ -494,7 +503,101 @@ let test_installation_http_provision_and_inventory () =
                   check int "admin browser session with CSRF provisions installation key" 200 ok_status;
                   check bool "provision response never echoes key" false (contains_key ok_response);
                   check string "inspect reports ready after installation provision" "ready"
-                    (B.credential_status_to_string (B.inspect_connection ~base_path ~declaration (List.hd declaration.webhooks))))))))))))
+                    (B.credential_status_to_string (B.inspect_connection ~base_path ~declaration (List.hd declaration.webhooks)));
+                  let outbound_poke_body = Yojson.Safe.to_string (`Assoc [
+                    "installation_id", `String "installation";
+                    "binding_id", `String "send";
+                  ]) in
+                  let outbound_poke_status, _ =
+                    http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-poke"
+                      ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts) ~body:outbound_poke_body in
+                  check int "poking outbound binding returns 404" 404 outbound_poke_status;
+                  let worker_poke_status, _ =
+                    http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-poke"
+                      ~headers:(Masc_test_rbac_fixture.worker_headers ~unsafe:true accounts) ~body:poke_body in
+                  check int "worker cannot poke installation webhook" 403 worker_poke_status;
+                  let no_csrf_poke_status, _ =
+                    http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-poke"
+                      ~headers:without_csrf ~body:poke_body in
+                  check int "admin poke without CSRF is refused" 403 no_csrf_poke_status;
+                  let poke_status, poke_resp =
+                    http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-poke"
+                      ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts) ~body:poke_body in
+                  check int "admin poke admits durable signed receipt" 202 poke_status;
+                  let poke_json = Yojson.Safe.from_string poke_resp in
+                  let poke_event_id = Yojson.Safe.Util.(poke_json |> member "event_id" |> to_string) in
+                  check bool "poke event_id has webhook prefix" true
+                    (String.starts_with ~prefix:"webhook:" poke_event_id);
+                  let evidence =
+                    Lane_webhook_ingress.read_evidence
+                      ~config:(Workspace.default_config base_path)
+                      ~access:Lane_addon_sources.Operator_configuration
+                      ~event_id:poke_event_id
+                    |> ok |> Option.get
+                  in
+                  check string "poke payload readable via evidence" "wake-now"
+                    Yojson.Safe.Util.(evidence |> member "payload" |> member "note" |> to_string);
+                  (* Verify personal Keeper binding refuses unauthorized poke BEFORE touching disk credentials,
+                     and non-masc_v1 (github_v1) installation poke round-trips cleanly via read_evidence. *)
+                  let keeper_source = source ~identity:{|{kind="keeper",keeper="private_maker"}|} ()
+                    |> String.split_on_char '\n'
+                    |> List.map (fun line ->
+                         if String.equal line {|id="installation"|} then {|id="keeper-inst"|}
+                         else if String.starts_with ~prefix:"manifest_path=" line then
+                           Printf.sprintf "manifest_path=%S" (Filename.concat packages "lane.toml")
+                         else line)
+                    |> String.concat "\n" in
+                  write (Filename.concat directory "keeper.toml") keeper_source;
+                  (match
+                     Lane_webhook_ingress.poke
+                       ~config:(Workspace.default_config base_path)
+                       ~installation_id:"keeper-inst"
+                       ~binding_id:"receive"
+                       ~can_trigger_keeper:(fun _ -> false)
+                       ~payload:(`Assoc ["note", `String "denied"])
+                   with
+                   | Error Lane_webhook_ingress.Authentication_failed -> ()
+                   | Error _ -> fail "unauthorized keeper poke must fail with Authentication_failed before reading key"
+                   | Ok _ -> fail "unauthorized keeper poke must be rejected");
+                  let gh_source = source ~identity:{|{kind="installation"}|} ()
+                    |> String.split_on_char '\n'
+                    |> List.map (fun line ->
+                         if String.equal line {|id="installation"|} then {|id="gh-inst"|}
+                         else if String.starts_with ~prefix:"protocol=" line then {|protocol="github_v1"|}
+                         else if String.starts_with ~prefix:"manifest_path=" line then
+                           Printf.sprintf "manifest_path=%S" (Filename.concat packages "lane.toml")
+                         else line)
+                    |> String.concat "\n" in
+                  let gh_path = Filename.concat directory "gh.toml" in
+                  write gh_path gh_source;
+                  let gh_decl = Lane_addon_config.load_source ~packages
+                    ~manifest_scope:(Declared_authority base_path) ~source_path:gh_path ~source_text:gh_source |> ok in
+                  let () =
+                    B.provision_installation ~config:(Workspace.default_config base_path)
+                      ~installation_id:"gh-inst" ~binding_id:"receive"
+                      ~expected_source_revision:gh_decl.source_revision ~key:"gh-secret"
+                    |> Result.map_error Lane_webhook_grant.error_to_string |> ok
+                  in
+                  let gh_receipt, _ =
+                    Lane_webhook_ingress.poke
+                      ~config:(Workspace.default_config base_path)
+                      ~installation_id:"gh-inst"
+                      ~binding_id:"receive"
+                      ~can_trigger_keeper:(fun _ -> true)
+                      ~payload:(`Assoc ["action", `String "opened"; "number", `Int 7])
+                    |> Result.map_error (fun _ -> "github_v1 poke failed") |> ok
+                  in
+                  let gh_evidence =
+                    Lane_webhook_ingress.read_evidence
+                      ~config:(Workspace.default_config base_path)
+                      ~access:Lane_addon_sources.Operator_configuration
+                      ~event_id:gh_receipt.Lane_webhook_ingress.event_id
+                    |> ok |> Option.get
+                  in
+                  check string "github_v1 poke evidence protocol" "github_v1"
+                    Yojson.Safe.Util.(gh_evidence |> member "protocol" |> to_string);
+                  check string "github_v1 poke payload readable directly via evidence" "opened"
+                    Yojson.Safe.Util.(gh_evidence |> member "payload" |> member "action" |> to_string))))))))))))
 
 let test_all_webhook_protocols_and_dynamic_ports () =
   with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load d ->

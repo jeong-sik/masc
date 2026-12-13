@@ -13,6 +13,38 @@ def unique(names, label):
         raise ValueError(f"duplicate {label}: {', '.join(repeated)}")
 
 
+def code(text):
+    """Mask nested comments without joining keywords or parsing quoted comments."""
+    masked = list(text)
+    depth, i = 0, 0
+    quoted = False
+    while i < len(text):
+        if not quoted and text.startswith("(*", i):
+            depth += 1
+            masked[i:i + 2] = "  "
+            i += 2
+        elif depth and text.startswith("*)", i):
+            depth -= 1
+            masked[i:i + 2] = "  "
+            i += 2
+        else:
+            if depth:
+                masked[i] = " "
+            elif text[i] == '"':
+                quoted = not quoted
+            i += 1
+    if depth:
+        raise ValueError("unterminated proof comment")
+    return "".join(masked)
+
+
+def check_source(path):
+    forbidden = r"\b(Admitted|admit|Axioms?|Parameters?|Conjecture)\b"
+    found = re.search(forbidden, code(path.read_text(encoding="utf-8")))
+    if found:
+        raise ValueError(f"forbidden token {found[0]!r} in {path}")
+
+
 def check_registry(root, rows, *, bless=False):
     """Check both directions before doing any work, including a partial bless."""
     sources = set()
@@ -24,7 +56,7 @@ def check_registry(root, rows, *, bless=False):
             re.fullmatch(r"proofs/[a-z][a-z0-9_]*", directory)
             and re.fullmatch(r"[A-Z][A-Za-z0-9_]*", logical)
             and re.fullmatch(r"[A-Z][A-Za-z0-9_]*\.v", main)
-            and main not in ("Assumptions.v", "Composition.v", "Extract.v")
+            and main.casefold() not in ("assumptions.v", "composition.v", "extract.v", "allassumptions.v")
             and re.fullmatch(r"[a-z][a-z0-9_]*_laws", base)
             and re.fullmatch(r"lib(?:/[a-z][a-z0-9_]*)+", target)
             and re.fullmatch(r"[1-9][0-9]*", expected)
@@ -47,6 +79,8 @@ def check_registry(root, rows, *, bless=False):
     actual = set((root / "proofs").rglob("*.v"))
     if sources != actual:
         raise ValueError(f"unregistered or missing proof source: {sorted(sources ^ actual)}")
+    for source in sorted(sources):
+        check_source(source)
     generated = {
         path for path in (root / "lib").rglob("*_laws.ml*") if path.suffix in (".ml", ".mli")
     }
@@ -87,17 +121,25 @@ def declarations(stage, logical, main):
 
 def checked_names(stage, logical, unit, expected):
     """A repeated Print, Check, or import must not stand in for another proof."""
-    raw = (stage / f"{unit}.v").read_bytes()
+    source = code((stage / f"{unit}.v").read_text(encoding="utf-8"))
+    # Keep inventory files declarative. Only the fresh, canonical queries
+    # below supply output to the closure check.
+    allowed = (
+        r"(?:(?:From\s+[\w.']+\s+)?Require\s+(?:Import\s+)?[\w.']+"
+        r"|Set\s+Printing\s+All|Print\s+Assumptions\s+[\w.']+)\."
+    )
+    commands = re.split(r"(?<=\.)\s+", source.strip())
+    if any(not re.fullmatch(allowed, command) for command in commands):
+        raise ValueError(f"{unit}.v: expected imports and Print Assumptions queries")
+    if sum(command.startswith("Print") for command in commands) != expected:
+        raise ValueError(f"{unit}.v: expected {expected} queries")
     checked = []
     for line in glob_lines(stage / f"{unit}.glob", f"{logical}.{unit}"):
         if line.startswith("prf "):
             raise ValueError(f"{unit}.v contains a proof outside the decision or composition unit")
         if not line.startswith("R") or not line.endswith(" thm"):
             continue
-        span, module, scope, name, _ = line.split()
-        offset = int(span[1:].split(":")[0])
-        if not re.search(rb"\bPrint\s+Assumptions\s+$", raw[:offset]):
-            raise ValueError(f"{unit}.v: {name} is not a Print Assumptions reference")
+        _, module, scope, name, _ = line.split()
         checked.append(qualified(module, scope, name))
     unique(checked, "assumption check")
     if len(checked) != expected:
@@ -105,28 +147,26 @@ def checked_names(stage, logical, unit, expected):
     return set(checked)
 
 
-def supplement(stage, logical, main, expected):
+def generate(stage, logical, main, expected):
     modules, names = declarations(stage, logical, main)
     checked = checked_names(stage, logical, "Assumptions", expected)
     foreign = checked.difference(names)
     if foreign:
         raise ValueError(f"{logical}: references outside this suite: {sorted(foreign)}")
-    remaining = [name for name in names if name not in checked]
     # The source tree stays untouched. Fully qualified references also
     # distinguish Composition from the extracted decision module.
-    (stage / "Supplement.v").write_text(
-        "".join(f"Require {module}.\n" for module in modules)
-        + "".join(f"Print Assumptions {name}.\n" for name in remaining),
-        encoding="utf-8",
-    )
-    return len(remaining)
+    with (stage / "AllAssumptions.v").open("x", encoding="utf-8") as queries:
+        for module in modules:
+            queries.write(f"Require {module}.\n")
+        for name in names:
+            queries.write(f"Print Assumptions {name}.\n")
+    return len(names)
 
 
-def complete(stage, logical, main, expected, extra):
+def complete(stage, logical, main, total):
     _, declarations_in_suite = declarations(stage, logical, main)
-    listed = checked_names(stage, logical, "Assumptions", expected)
-    additional = checked_names(stage, logical, "Supplement", extra) if extra else set()
-    if listed & additional or listed | additional != set(declarations_in_suite):
+    audited = checked_names(stage, logical, "AllAssumptions", total)
+    if audited != set(declarations_in_suite):
         raise ValueError(f"{logical}: compiler declarations and assumption checks differ")
     for line in glob_lines(stage / "Extract.glob", f"{logical}.Extract"):
         if line.startswith("prf "):
@@ -139,20 +179,18 @@ def main():
     registry = modes.add_parser("registry")
     registry.add_argument("--bless", action="store_true")
     registry.add_argument("rows", nargs="+")
-    for name in ("supplement", "complete"):
+    for name in ("generate", "complete"):
         proof = modes.add_parser(name)
         proof.add_argument("logical")
         proof.add_argument("main")
         proof.add_argument("expected", type=int)
-        if name == "complete":
-            proof.add_argument("extra", type=int)
     args = parser.parse_args()
     if args.mode == "registry":
         check_registry(Path(__file__).resolve().parents[1], args.rows, bless=args.bless)
-    elif args.mode == "supplement":
-        print(supplement(Path.cwd(), args.logical, args.main, args.expected))
+    elif args.mode == "generate":
+        print(generate(Path.cwd(), args.logical, args.main, args.expected))
     else:
-        complete(Path.cwd(), args.logical, args.main, args.expected, args.extra)
+        complete(Path.cwd(), args.logical, args.main, args.expected)
 
 
 if __name__ == "__main__":

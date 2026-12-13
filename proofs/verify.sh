@@ -113,35 +113,7 @@ verify_suite() {
 
   echo "=== Verifying ${proof_dir} (${logical}) ==="
 
-  # 1. Forbid Admitted, admit, or Axiom in proof sources (stripping (* ... *) comments).
-  python3 - "$ROOT/$proof_dir" <<'PY'
-import pathlib, re, sys
-root = pathlib.Path(sys.argv[1])
-def strip_comments(s: str) -> str:
-    out, depth, i, n = [], 0, 0, len(s)
-    while i < n:
-        if i + 1 < n and s[i] == '(' and s[i+1] == '*':
-            depth += 1
-            i += 2
-        elif depth > 0 and i + 1 < n and s[i] == '*' and s[i+1] == ')':
-            depth -= 1
-            i += 2
-        elif depth == 0:
-            out.append(s[i])
-            i += 1
-        else:
-            i += 1
-    return ''.join(out)
-
-for vfile in sorted(root.glob("*.v")):
-    code = strip_comments(vfile.read_text(encoding="utf-8"))
-    for tok in (r"\bAdmitted\b", r"\badmit\b", r"\bAxiom\b", r"\bAxioms\b", r"\bParameter\b", r"\bParameters\b", r"\bConjecture\b"):
-        m = re.search(tok, code)
-        if m:
-            print(f"ERROR: forbidden token {m.group(0)!r} found in {vfile}", file=sys.stderr)
-            sys.exit(1)
-PY
-
+  # The registry preflight also checks every proof source for assumptions.
   local stage="$WORK/$base"
   mkdir -p "$stage"
   cp "$ROOT/$proof_dir"/*.v "$stage/"
@@ -162,15 +134,12 @@ PY
       done
       coqc "${load_path[@]}" Composition.v
     fi
-    coqc "${load_path[@]}" Assumptions.v > assumptions.txt
-    # Compiler identities distinguish identically named lemmas in different
-    # scopes. Generate checks for every proof outside the curated inventory.
-    local extra total closed_count
-    extra="$(python3 "$INVENTORY" supplement "$logical" "$main_v" "$expected_theorems")"
-    total=$((expected_theorems + extra))
-    if (( extra > 0 )); then
-      coqc "${load_path[@]}" Supplement.v >> assumptions.txt
-    fi
+    coqc "${load_path[@]}" Assumptions.v > listed.txt
+    # The hand-written list remains an inventory. Only the complete set
+    # of canonical compiler names contributes to the closure verdict.
+    local total closed_count
+    total="$(python3 "$INVENTORY" generate "$logical" "$main_v" "$expected_theorems")"
+    coqc "${load_path[@]}" AllAssumptions.v > assumptions.txt
     cat assumptions.txt
     closed_count="$(grep -c '^Closed under the global context$' assumptions.txt || true)"
     if [[ "$closed_count" != "$total" ]]; then
@@ -184,7 +153,7 @@ PY
 
     # 3. Extract OCaml code and forbid Obj.magic.
     coqc -Q . "$logical" Extract.v
-    python3 "$INVENTORY" complete "$logical" "$main_v" "$expected_theorems" "$extra"
+    python3 "$INVENTORY" complete "$logical" "$main_v" "$total"
     printf '%s\n' "$total" > checked-count
     if grep -n 'Obj\.magic' "${base}.ml" "${base}.mli"; then
       echo "ERROR: Obj.magic found in extracted OCaml for ${base}" >&2

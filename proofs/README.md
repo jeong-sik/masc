@@ -17,9 +17,11 @@ OCaml via `ExtrOcamlBasic`.
      proof sources (outside comments).
   2. The compiler index identifies every named proof in the decision
      module and its optional `Composition.v`. The verifier checks the
-     explicit `Assumptions.v` list, generates the remaining queries in a
-     temporary directory, and checks both sets against the compiled names.
-     Each proof must report `Closed under the global context`. Missing
+     explicit `Assumptions.v` list, then generates a separate file of
+     fully qualified queries for all declarations indexed as `prf`. Only
+     this generated file supplies the closure verdict. Its compiled names
+     must equal the entire set and each proof must report
+     `Closed under the global context`. Missing
      suites, unregistered proof sources or extraction files, duplicate
      queries, and references outside the suite fail verification.
   3. Zero occurrences of `Obj.magic` in extracted `.ml` / `.mli`.

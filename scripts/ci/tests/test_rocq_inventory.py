@@ -45,18 +45,19 @@ class ProofInventoryTest(unittest.TestCase):
         self.index(unit, refs)
 
     def test_same_leaf_in_different_modules(self):
-        self.assertEqual(inventory.supplement(self.stage, "Sample", "Rules.v", 1), 2)
-        supplement = (self.stage / "Supplement.v").read_text()
-        self.assertIn("Print Assumptions Sample.Rules.Nested.safe.", supplement)
-        self.assertIn("Print Assumptions Sample.Composition.safe.", supplement)
-        self.queries("Supplement", [
+        self.assertEqual(inventory.generate(self.stage, "Sample", "Rules.v", 1), 3)
+        generated = (self.stage / "AllAssumptions.v").read_text()
+        self.assertIn("Print Assumptions Sample.Rules.Nested.safe.", generated)
+        self.assertIn("Print Assumptions Sample.Composition.safe.", generated)
+        self.queries("AllAssumptions", [
+            ("Sample.Rules", "<>", "safe"),
             ("Sample.Rules", "Nested", "safe"),
             ("Sample.Composition", "<>", "safe"),
         ])
-        inventory.complete(self.stage, "Sample", "Rules.v", 1, 2)
-        self.queries("Supplement", [("Sample.Rules", "<>", "safe")])
+        inventory.complete(self.stage, "Sample", "Rules.v", 3)
+        self.queries("AllAssumptions", [("Sample.Rules", "<>", "safe")])
         with self.assertRaises(ValueError):
-            inventory.complete(self.stage, "Sample", "Rules.v", 1, 1)
+            inventory.complete(self.stage, "Sample", "Rules.v", 1)
 
     def test_duplicates_and_foreign_proofs(self):
         for queries in [
@@ -65,15 +66,40 @@ class ProofInventoryTest(unittest.TestCase):
         ]:
             with self.subTest(queries=queries), self.assertRaises(ValueError):
                 self.queries("Assumptions", queries)
-                inventory.supplement(self.stage, "Sample", "Rules.v", len(queries))
+                inventory.generate(self.stage, "Sample", "Rules.v", len(queries))
 
     def test_wrong_command_and_extra_proof(self):
         (self.stage / "Assumptions.v").write_text("Check Sample.Rules.safe.\n")
         with self.assertRaises(ValueError):
-            inventory.supplement(self.stage, "Sample", "Rules.v", 1)
+            inventory.generate(self.stage, "Sample", "Rules.v", 1)
         self.index("Assumptions", "prf 1:2 <> hidden\n")
         with self.assertRaises(ValueError):
-            inventory.supplement(self.stage, "Sample", "Rules.v", 1)
+            inventory.generate(self.stage, "Sample", "Rules.v", 1)
+
+    def test_redirected_output_cannot_replace_a_check(self):
+        path = self.stage / "Assumptions.v"
+        path.write_text('Redirect "other" Print Assumptions safe.\nPrint Assumptions Nat.add.\n')
+        with self.assertRaises(ValueError):
+            inventory.generate(self.stage, "Sample", "Rules.v", 1)
+        path.write_text("Print Assumptions (* an (* inner *) comment *) safe.\n")
+        self.assertEqual(inventory.generate(self.stage, "Sample", "Rules.v", 1), 3)
+
+    def test_comments_keep_keyword_boundaries(self):
+        path = self.stage / "Rules.v"
+        path.write_text("(* Axiom in a comment *) Axiom(* gap *)name : True.")
+        with self.assertRaises(ValueError):
+            inventory.check_source(path)
+        path.write_text('Definition s := "".\n(* nested (* Axiom in a comment *) *)')
+        inventory.check_source(path)
+
+    def test_reserved_unit_never_overwrites_source(self):
+        with self.assertRaisesRegex(ValueError, "invalid suite"):
+            inventory.check_registry(self.root, [self.rows[0].replace("Rules.v", "Allassumptions.v")])
+        path = self.stage / "AllAssumptions.v"
+        path.write_text("existing")
+        with self.assertRaises(FileExistsError):
+            inventory.generate(self.stage, "Sample", "Rules.v", 1)
+        self.assertEqual(path.read_text(), "existing")
 
     def test_orphans_and_missing_extraction(self):
         inventory.check_registry(self.root, self.rows)

@@ -1455,8 +1455,8 @@ let keeper_memory_write_with_outcome
             meta.name
             detail;
           respond ~ok:false ~error_kind:(Persistence_failed Source_bound_current) [ Write_receipt_key.detail, `String detail ]
-        | exception (Eio.Cancel.Cancelled _ as error) -> raise error
         | exception exn ->
+          Llm_provider.Reserved_exn.reraise_if_reserved exn;
           let detail = Printexc.to_string exn in
           Log.Keeper.warn
             "explicit source-bound memory write failed keeper=%s: %s"

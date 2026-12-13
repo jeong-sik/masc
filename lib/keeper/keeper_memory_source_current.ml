@@ -554,15 +554,18 @@ module Publication = Keeper_memory_budget_laws.Publication
 let capture f =
   match f () with
   | value -> Publication.Returned value
-  | exception exn -> Publication.Threw (exn, Printexc.get_raw_backtrace ())
+  | exception exn -> Publication.Threw [ exn, Printexc.get_raw_backtrace () ]
 ;;
 
 let with_cleanup work cleanup =
   let result = capture work in
   let cleaned = capture cleanup in
-  match Publication.finish Eio.Exn.combine result cleaned with
+  (* Combining a bare cancellation with another error via Eio.Exn.combine
+     discards cancellation. Preserve both causes and both traces here. *)
+  match Publication.finish List.append result cleaned with
   | Returned value -> value
-  | Threw (exn, trace) -> Printexc.raise_with_backtrace exn trace
+  | Threw [ (exn, trace) ] -> Printexc.raise_with_backtrace exn trace
+  | Threw failures -> raise (Eio.Exn.Multiple failures)
 ;;
 
 let with_commit_notification ?(on_saved = ignore) ~keepers_dir ~keeper_id write =
@@ -572,15 +575,19 @@ let with_commit_notification ?(on_saved = ignore) ~keepers_dir ~keeper_id write 
   let notify_after_write () =
     let state, receipt = Publication.publish !committed in
     committed := state;
-    Option.iter (fun (revision, outcome) ->
+    let notify (revision, outcome) =
       with_cleanup
         (fun () ->
           Keeper_memory_commit_notifications.notify_committed
             { keepers_dir; keeper_id; store = Source_bound; revision })
-        (fun () -> on_saved outcome)) receipt;
-    match Atomic.get health_commit_observers with
-    | [] -> ()
-    | (_, observer) :: _ -> observer ~keepers_dir ~keeper_id
+        (fun () -> on_saved outcome)
+    in
+    let attempt () =
+      match Atomic.get health_commit_observers with
+      | [] -> ()
+      | (_, observer) :: _ -> observer ~keepers_dir ~keeper_id
+    in
+    with_cleanup (fun () -> Option.iter notify receipt) attempt
   in
   (* Only the successful save under the source lock marks the receipt.
      The observer can reenter this store after the mark is taken. *)

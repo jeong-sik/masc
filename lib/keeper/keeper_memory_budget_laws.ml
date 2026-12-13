@@ -89,3 +89,30 @@ module Publication =
   | Saved row -> (Dispatched, (Some row))
   | Dispatched -> (Dispatched, None)
  end
+
+module Notices =
+ struct
+  type 'failure decision =
+  | Log
+  | Defer of 'failure list
+
+  (** val remember : ('a1 -> bool) -> 'a1 list -> 'a1 -> 'a1 decision **)
+
+  let remember reserved pending failure =
+    if reserved failure then Defer (failure :: pending) else Log
+
+  type 'failure delivery =
+  | Complete
+  | Single of 'failure
+  | Multiple of 'failure list
+
+  (** val deliver : 'a1 list -> 'a1 delivery **)
+
+  let deliver pending =
+    match Stdlib.List.rev pending with
+    | [] -> Complete
+    | x :: l ->
+      (match l with
+       | [] -> Single x
+       | y :: more -> Multiple (x :: (y :: more)))
+ end

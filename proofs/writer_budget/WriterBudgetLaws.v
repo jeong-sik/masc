@@ -264,3 +264,60 @@ Theorem reentry s r : unwind r (fst (publish s)) = r.
 Proof. unfold unwind, notify. rewrite at_most_once. apply primary_result. Qed.
 End Transaction.
 End Publication.
+
+(** Accumulate reserved subscriber failures without stopping delivery to
+    the remaining subscribers. Ordinary subscriber failures are logged. *)
+Module Notices.
+Section Errors.
+Context {Failure : Type}.
+Variable reserved : Failure -> bool.
+Inductive decision :=
+  | Log
+  | Defer (pending : list Failure).
+Definition remember pending failure :=
+  if reserved failure then Defer (failure :: pending) else Log.
+Definition collect pending failure :=
+  match remember pending failure with Log => pending | Defer newer => newer end.
+
+Theorem exactly failures pending :
+  rev (fold_left collect failures pending) = rev pending ++ filter reserved failures.
+Proof.
+  revert pending. induction failures as [|f rest IH]; intros pending; cbn.
+  - now rewrite app_nil_r.
+  - rewrite IH. unfold collect, remember. destruct (reserved f); cbn;
+      [now rewrite <- app_assoc|reflexivity].
+Qed.
+
+Inductive delivery :=
+  | Complete
+  | Single (failure : Failure)
+  | Multiple (all : list Failure).
+Definition deliver pending :=
+  match rev pending with
+  | [] => Complete
+  | [f] => Single f
+  | x :: y :: more => Multiple (x :: y :: more)
+  end.
+
+Definition raised d :=
+  match d with Complete => [] | Single f => [f] | Multiple many => many end.
+
+Theorem every_reserved failures :
+  raised (deliver (fold_left collect failures [])) = filter reserved failures.
+Proof.
+  unfold deliver. rewrite exactly. cbn.
+  destruct (filter reserved failures) as [|x [|y more]]; reflexivity.
+Qed.
+
+Theorem single_stays_bare e : deliver [e] = Single e.
+Proof. reflexivity. Qed.
+
+Theorem both_survive x y : deliver [y;x] = Multiple [x;y].
+Proof. reflexivity. Qed.
+
+Theorem combined {A : Type} x y :
+  @Publication.finish A (list Failure) (@app Failure)
+    (Publication.Threw [x]) (Publication.Threw [y]) = Publication.Threw [x;y].
+Proof. reflexivity. Qed.
+End Errors.
+End Notices.

@@ -28,23 +28,26 @@ let notify_committed event =
   let current =
     Stdlib.Mutex.protect registry_mutex (fun () -> !subscriptions)
   in
-  let cancellation = ref None in
-  List.iter
-    (fun subscription ->
-       (* A subscriber is an effect boundary owned by another lifecycle. Its
-          failure is not a failure of the snapshot that already committed. *)
-       try subscription.callback event with
-       | Eio.Cancel.Cancelled _ as exn ->
-         let backtrace = Printexc.get_raw_backtrace () in
-         if Option.is_none !cancellation then cancellation := Some (exn, backtrace)
-       | exn ->
-         Log.Keeper.warn
-           "memory commit subscriber failed keeper=%s revision=%d: %s"
-           event.keeper_id
-           event.revision
-           (Printexc.to_string exn))
-    current;
-  match !cancellation with
-  | None -> ()
-  | Some (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace
+  let module Notices = Keeper_memory_budget_laws.Notices in
+  let reserved (exn, _) = Llm_provider.Reserved_exn.contains_reserved exn in
+  let pending =
+    List.fold_left
+      (fun pending subscription ->
+         match subscription.callback event with
+         | () -> pending
+         | exception exn ->
+           let failure = exn, Printexc.get_raw_backtrace () in
+           (match Notices.remember reserved pending failure with
+            | Defer all -> all
+            | Log ->
+              Log.Keeper.warn
+                "memory commit subscriber failed keeper=%s revision=%d: %s"
+                event.keeper_id event.revision (Printexc.to_string exn);
+              pending))
+      [] current
+  in
+  match Notices.deliver pending with
+  | Complete -> ()
+  | Single (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace
+  | Multiple failures -> raise (Eio.Exn.Multiple failures)
 ;;

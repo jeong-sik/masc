@@ -292,7 +292,9 @@ An uncovered show may request relief up to the programme boundary. Offers
 expire at that boundary even if the normal reply window is longer.
 An accepted one-song cover reserves the relief presenter for that channel
 while their introduction or paired song is queued or playing. Other channels
-rotate to the next candidate. The cover ends with the last item or a change
+rotate to the next candidate. They also wait for queued and playing panel
+answers and newsroom announcements. A follow-up question for the relief
+presenter on this channel waits behind the song. The cover ends with the last item or a change
 of programme. A confirmed full shift still takes priority.
 
 After an upgrade the station honours delivery receipts for the same shift.

@@ -909,7 +909,9 @@ class AirEngine:
                 at = until
         return None
 
-    def busy_hosts(self, st: StationConfig, now: float, channel: str) -> set[str]:
+    def busy_hosts(
+        self, st: StationConfig, now: float, channel: str, *, include_guests: bool = False,
+    ) -> set[str]:
         tz = st.tz()
         busy = {
             host for ch in st.channels if ch.enabled and ch.id != channel
@@ -917,16 +919,25 @@ class AirEngine:
         }
         # Check the actual occurrence before the other channel's next tick.
         # An accepted full shift takes precedence over an earlier one-song cover.
-        covers = self.store.active_relief_elsewhere(channel, now)
-        if covers:
-            owner = self.effective_host(st.channel(channel), now, tz)[0]
-            enabled = {c.id: c for c in st.channels if c.enabled}
-            for cover in covers:
-                other = enabled.get(cover["channel"])
-                speaker = cover["speaker"]
-                if (other and speaker != owner and speaker not in busy and st.is_standby_host(speaker)
-                        and cover["programme_key"] and cover["programme_key"] == self._programme_key(other, now)):
-                    busy.add(speaker)
+        contributors = self.store.active_contributors_elsewhere(channel, now)
+        if not contributors:
+            return busy
+        owner = self.effective_host(st.channel(channel), now, tz)[0]
+        enabled = {c.id: c for c in st.channels if c.enabled}
+        for item in contributors:
+            other, speaker = enabled.get(item["channel"]), item["speaker"]
+            if not other or speaker == owner or speaker in busy or not item["programme_key"]:
+                continue
+            if item["is_panel"]:
+                if not include_guests or not st.panel_allowed(other, now, speaker):
+                    continue
+            elif item["is_news"]:
+                if not include_guests or not st.is_newsroom(speaker):
+                    continue
+            elif not st.is_standby_host(speaker):
+                continue
+            if item["programme_key"] == self._programme_key(other, now):
+                busy.add(speaker)
         return busy
 
     def _covered_handover(self, ch, row, current, now):
@@ -958,7 +969,7 @@ class AirEngine:
         return [offer for offer in rows if self.standby_current(offer, now)]
 
     def _unavailable_for_relief(self, st: StationConfig, now: float, channel: str) -> set[str]:
-        return self.busy_hosts(st, now, channel) | self.store.open_panel_guests(
+        return self.busy_hosts(st, now, channel, include_guests=True) | self.store.open_panel_guests(
             {c.id for c in st.channels if c.enabled}, now - st.panel_ask_timeout_seconds,
         )
 
@@ -1183,8 +1194,10 @@ class AirEngine:
         if not seg["is_panel"] and not seg["thread_id"]:
             if seg["speaker"] not in (None, "station") and self.store.is_relief_segment(seg["id"]):
                 st = self.config.station
+                # An upcoming panel question on this channel waits behind an
+                # accepted cover. It must not revoke a song already on air.
                 return (st.is_standby_host(seg["speaker"])
-                        and seg["speaker"] not in self._unavailable_for_relief(st, now, ch.id))
+                        and seg["speaker"] not in self.busy_hosts(st, now, ch.id))
         if seg["kind"] in (SegmentKind.VOICE, SegmentKind.SPOT):
             news = self.store.segment_news(seg["id"])
             if news and not self._news_presenter_allowed(news, seg, ch, now):

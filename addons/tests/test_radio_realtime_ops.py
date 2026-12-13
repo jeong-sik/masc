@@ -1005,6 +1005,81 @@ id = "lounge"''',
         self._write_station(STATION_TOML.replace("Evening Talk", "Another Show"))
         self.assertNotIn("relief-e", self.air.busy_hosts(self.config.station, self.clock(), "lounge"))
 
+    async def test_next_question_for_relief_waits_for_their_whole_song(self):
+        self._write_station(STATION_TOML.replace(
+            'panelists = ["guest-c", "guest-d"]', 'panelists = ["guest-c", "guest-d", "relief-e"]',
+        ))
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        reply = await self._accept_main_relief()
+        self.clock.advance(8)
+        await self.air.tick()
+        song = self.store.current_segment("main")
+        self.assertEqual(song["id"], reply["track_segment"]["id"])
+        self.clock.advance(10)
+        asked = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "ask_guest": "relief-e", "text": "What caught your ear?", "consent": True,
+        })
+        self.assertFalse(asked.get("isError"), asked)
+        self.assertEqual(self.air.public_on_air("main")["playing"]["id"], song["id"])
+        await self.air.tick()
+        ask, = self.store.open_panel_asks(channel="main")
+        self.assertFalse(self.air.question_live(ask, self.clock()))
+        self.clock.now = song["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(song["id"])["status"], SegmentStatus.FINISHED)
+        self.assertTrue(self.air.question_live(ask, self.clock()))
+
+    async def test_relief_skips_a_guest_until_their_accepted_reply_finishes(self):
+        self._write_station(STATION_TOML.replace(
+            'standby_hosts = ["relief-e"]', 'standby_hosts = ["guest-c", "relief-e"]',
+        ))
+        await self.air.tick()
+        self.clock.advance(85)
+        await self._keeper("host-b", "radio_speak", {
+            "channel": "lounge", "ask_guest": "guest-c", "text": "Ready?", "consent": True,
+        })
+        ask, = self.store.open_panel_asks(channel="lounge")
+        result = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": ask["id"], "decision": "accept", "text": "Here's my answer", "consent": True,
+        })
+        self.assertFalse(result.get("isError"), result)
+        self.assertIn("guest-c", self.air._unavailable_for_relief(self.config.station, self.clock(), "main"))
+        self.clock.advance(8)
+        await self.air.tick()
+        reply = self.store.current_segment("lounge")
+        self.assertTrue(reply["is_panel"])
+        self.clock.advance(2)
+        await self.air.tick()
+        offer, = self.store.open_standby_offers(channel="main")
+        self.assertEqual(offer["relief_host"], "relief-e")
+        await self._accept_main_relief()
+        self.assertEqual(self.air.public_on_air("lounge")["playing"]["id"], reply["id"])
+        self.clock.now = reply["ends_at"]
+        self.assertNotIn("guest-c", self.air._unavailable_for_relief(self.config.station, self.clock(), "main"))
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(reply["id"])["status"], SegmentStatus.FINISHED)
+
+    async def test_relief_waits_for_another_channels_news_reader(self):
+        self._write_station(STATION_TOML.replace(
+            'standby_hosts = ["relief-e"]', 'standby_hosts = ["news-ed", "relief-e"]',
+        ))
+        await self.air.tick()
+        self.clock.advance(85)
+        item = await self._queued_desk()
+        self.assertIn("news-ed", self.air._unavailable_for_relief(self.config.station, self.clock(), "lounge"))
+        self.clock.advance(8)
+        await self.air.tick()
+        self.clock.advance(2)
+        await self.air.tick()
+        cover, = self.store.open_standby_offers(channel="lounge")
+        self.assertEqual(cover["relief_host"], "relief-e")
+        self.clock.advance(6)
+        self.assertNotIn("news-ed", self.air._unavailable_for_relief(self.config.station, self.clock(), "lounge"))
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(item["aired_segment_id"])["status"], SegmentStatus.FINISHED)
+
     async def test_direct_guest_must_be_on_this_shows_panel(self):
         args = {"channel": "lounge", "ask_guest": "guest-d", "text": "What did you hear?", "consent": True}
         for roster in ('["guest-c"]', '[]'):

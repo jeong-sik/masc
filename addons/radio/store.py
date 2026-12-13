@@ -2595,18 +2595,19 @@ class RadioStore:
             )
             return cur.rowcount
 
-    def active_relief_elsewhere(self, channel: str, now: float) -> list[dict]:
-        """Read only queued or still audible relief, including a song after its intro."""
+    def active_contributors_elsewhere(self, channel: str, now: float) -> list[dict]:
+        """Guests, readers and relief commitments, including the song after its intro."""
         rows = self.db.execute(
-            """SELECT s.channel, s.speaker, s.programme_key FROM segments s
+            """SELECT s.channel, s.speaker, s.programme_key, s.is_panel,
+                      n.aired_segment_id IS NOT NULL AS is_news
+               FROM segments s
+               LEFT JOIN track_intros i ON i.track_segment_id=s.id
+               LEFT JOIN standby_offers o ON o.accepted_segment_id=COALESCE(i.intro_segment_id, s.id)
+                     AND o.state='accepted' AND o.channel=s.channel AND o.relief_host=s.speaker
+               LEFT JOIN newsroom_items n ON n.aired_segment_id=s.id AND n.handled_by=s.speaker
                WHERE (s.status='queued' OR s.status='playing') AND s.channel <> ?
                  AND (s.status='queued' OR s.ends_at > ?)
-                 AND EXISTS (
-                     SELECT 1 FROM standby_offers o
-                     WHERE o.accepted_segment_id = COALESCE(
-                         (SELECT intro_segment_id FROM track_intros WHERE track_segment_id=s.id), s.id)
-                       AND o.state='accepted' AND o.channel=s.channel AND o.relief_host=s.speaker
-                 )""",
+                 AND (s.is_panel OR n.aired_segment_id IS NOT NULL OR o.accepted_segment_id IS NOT NULL)""",
             (channel, float(now)),
         )
         return [dict(row) for row in rows]

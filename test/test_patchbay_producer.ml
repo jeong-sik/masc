@@ -273,6 +273,67 @@ let test_every_produced_jack_is_rung_by_a_producer () =
           (List.mem_assoc id rung))
     cabled
 
+let test_has_runtime_source_matches_producers_and_engine_jacks () =
+  let g = slug "g" in
+  let u = slug "u" in
+  let sw = slug "sw" in
+  let b = slug "b" in
+  let utilities = [ (u, FC.Util_gate); (sw, FC.Util_switch [ "ok" ]) ] in
+  List.iter
+    (fun (label, jack, expected) ->
+      Alcotest.(check bool) label expected
+        (P.has_runtime_source ~utilities jack))
+    [
+      ( "produced task submitted",
+        { FC.owner = FC.Mod_tasks; port = FC.Out_task_submitted },
+        true );
+      ( "produced tool succeeded",
+        { FC.owner = FC.Mod_tool "t"; port = FC.Out_tool_succeeded },
+        true );
+      ( "produced tool failed",
+        { FC.owner = FC.Mod_tool "t"; port = FC.Out_tool_failed },
+        true );
+      ( "produced tool all",
+        { FC.owner = FC.Mod_tool "t"; port = FC.Out_all },
+        true );
+      ( "unproduced tool called",
+        { FC.owner = FC.Mod_tool "t"; port = FC.Out_tool_called },
+        false );
+      ( "unproduced board post_published",
+        { FC.owner = FC.Mod_board (FC.Sub_board b); port = FC.Out_board_post_published },
+        false );
+      ( "unproduced board comment_published",
+        { FC.owner = FC.Mod_board (FC.Sub_board b); port = FC.Out_board_comment_published },
+        false );
+      ( "unproduced board upvoted",
+        { FC.owner = FC.Mod_board (FC.Sub_board b); port = FC.Out_board_upvoted },
+        false );
+      ( "unproduced domain:board out.all",
+        { FC.owner = FC.Mod_board FC.All_boards; port = FC.Out_all },
+        false );
+      ( "engine stall notice on keeper",
+        { FC.owner = FC.Mod_keeper "k"; port = FC.Out_stalled },
+        true );
+      ( "engine stall notice on group",
+        { FC.owner = FC.Mod_group g; port = FC.Out_stalled },
+        true );
+      ( "invalid stall notice on tasks",
+        { FC.owner = FC.Mod_tasks; port = FC.Out_stalled },
+        false );
+      ( "declared utility fire",
+        { FC.owner = FC.Mod_utility u; port = FC.Out_utility_fire },
+        true );
+      ( "undeclared utility fire",
+        { FC.owner = FC.Mod_utility (slug "ghost"); port = FC.Out_utility_fire },
+        false );
+      ( "declared switch branch",
+        { FC.owner = FC.Mod_utility sw; port = FC.Out_switch_branch "ok" },
+        true );
+      ( "undeclared switch branch",
+        { FC.owner = FC.Mod_utility sw; port = FC.Out_switch_branch "missing" },
+        false );
+    ]
+
 let pointers (env : S.trigger_envelope) =
   List.map
     (fun (r : FC.payload_ref) ->
@@ -438,6 +499,8 @@ let () =
             test_every_jack_a_producer_rings_is_produced;
           Alcotest.test_case "every produced jack is rung by a producer" `Quick
             test_every_produced_jack_is_rung_by_a_producer;
+          Alcotest.test_case "has_runtime_source matches producers and engine jacks"
+            `Quick test_has_runtime_source_matches_producers_and_engine_jacks;
         ] );
       ( "pointers",
         [

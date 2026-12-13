@@ -526,6 +526,11 @@ let payload_ref_digest (r : FC.payload_ref) =
     (String.length r.id) r.id
     (String.length r.revision_digest) r.revision_digest
 
+let causal_root_digest (r : causal_root) =
+  Printf.sprintf "cause:%d:%s@%d:%s"
+    (String.length r.root_event_id) r.root_event_id
+    (String.length r.revision_digest) r.revision_digest
+
 let envelope_revision_digest (env : trigger_envelope) =
   let parts =
     env.refs
@@ -533,7 +538,15 @@ let envelope_revision_digest (env : trigger_envelope) =
     |> List.sort_uniq String.compare
   in
   match parts with
-  | [] -> Printf.sprintf "event:%d:%s" (String.length env.event_id) env.event_id
+  | [] -> (
+      match
+        env.causes
+        |> List.map causal_root_digest
+        |> List.sort_uniq String.compare
+      with
+      | [] -> Printf.sprintf "event:%d:%s" (String.length env.event_id) env.event_id
+      | [ single ] -> single
+      | many -> String.concat "|" many)
   | [ single ] -> single
   | many -> String.concat "|" many
 

@@ -159,3 +159,12 @@ val produces : Patchbay_first_class.out_jack -> bool
     The answer is the same for every name, except that an add-on's output or
     action port rings only for its own id. A jack the grammar refuses is not
     produced. *)
+
+val has_runtime_source :
+  ?utilities:(Patchbay_first_class.slug * Patchbay_first_class.utility_kind) list ->
+  Patchbay_first_class.out_jack ->
+  bool
+(** Whether [jack] can be rung at runtime by a producer ({!produces}), by the
+    engine's stall notice ([out.stalled]), or by a declared utility
+    ([out.fire], [out.branch:<name>]). A jack refused by
+    {!Patchbay_first_class.validate_out_jack} returns [false]. *)

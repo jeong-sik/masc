@@ -1378,6 +1378,10 @@ let test_patchbay_toml_strict_rejections () =
 (* The text of a refused save, for a failure message. *)
 let save_error_text = function
   | Patchbay_toml.Save_rejected msg -> msg
+  | Patchbay_toml.Save_unproduced_cables errs ->
+      errs
+      |> List.map Patchbay_toml.unproduced_cable_to_string
+      |> String.concat "; "
   | Patchbay_toml.Save_storage_failed { detail; step = _ } -> detail
 
 let test_patchbay_two_tier_authority () =
@@ -3595,6 +3599,11 @@ wake = "now"
           Alcotest.(check bool)
             "patches dir not created on rejected save" false
             (Sys.file_exists (Patchbay_toml.patches_dir ~config_root))
+      | Error (Patchbay_toml.Save_unproduced_cables errs) ->
+          Alcotest.failf "an external cover came back as unproduced cables: %s"
+            (errs
+            |> List.map Patchbay_toml.unproduced_cable_to_string
+            |> String.concat "; ")
       | Error (Patchbay_toml.Save_storage_failed { detail = msg; step = _ }) ->
           Alcotest.failf "an external cover is a rejection, not a disk failure: %s"
             msg
@@ -3649,6 +3658,13 @@ let test_save_atomic_storage_failure_is_not_a_rejection () =
               Alcotest.failf
                 "enabled=%b: a disk failure came back as a rejection: %s"
                 enabled msg
+          | Error (Patchbay_toml.Save_unproduced_cables errs) ->
+              Alcotest.failf
+                "enabled=%b: a disk failure came back as unproduced cables: %s"
+                enabled
+                (errs
+                |> List.map Patchbay_toml.unproduced_cable_to_string
+                |> String.concat "; ")
           | Ok () ->
               Alcotest.failf "enabled=%b: a save over a patches file succeeded"
                 enabled)
@@ -3695,6 +3711,11 @@ let test_save_atomic_write_failure_names_the_write_step () =
           Alcotest.failf "the failure should name the write step: %s" detail
       | Error (Patchbay_toml.Save_rejected msg) ->
           Alcotest.failf "a failed write came back as a rejection: %s" msg
+      | Error (Patchbay_toml.Save_unproduced_cables errs) ->
+          Alcotest.failf "a failed write came back as unproduced cables: %s"
+            (errs
+            |> List.map Patchbay_toml.unproduced_cable_to_string
+            |> String.concat "; ")
       | Ok () -> Alcotest.fail "a save over a directory at <id>.toml succeeded");
       Alcotest.(check bool)
         "the directory at <id>.toml is still a directory" true
@@ -3794,6 +3815,12 @@ let test_cross_patch_union_save_scan_and_engine () =
       | Error (Patchbay_toml.Save_storage_failed { detail = msg; step = _ }) ->
           Alcotest.failf "a cross-patch cycle is a rejection, not a disk failure: %s"
             msg
+      | Error (Patchbay_toml.Save_unproduced_cables errs) ->
+          Alcotest.failf
+            "a cross-patch cycle came back as unproduced cables: %s"
+            (errs
+            |> List.map Patchbay_toml.unproduced_cable_to_string
+            |> String.concat "; ")
       | Error (Patchbay_toml.Save_rejected msg) ->
           Alcotest.(check bool)
             "save error names peer 'p1'" true (has_sub ~sub:"'p1'" msg);
@@ -3819,6 +3846,12 @@ let test_cross_patch_union_save_scan_and_engine () =
       | Error (Patchbay_toml.Save_storage_failed { detail = msg; step = _ }) ->
           Alcotest.failf "a cross-patch cycle is a rejection, not a disk failure: %s"
             msg
+      | Error (Patchbay_toml.Save_unproduced_cables errs) ->
+          Alcotest.failf
+            "re-enable cross-patch cycle came back as unproduced cables: %s"
+            (errs
+            |> List.map Patchbay_toml.unproduced_cable_to_string
+            |> String.concat "; ")
       | Error (Patchbay_toml.Save_rejected msg) ->
           Alcotest.(check bool)
             "re-enable error names peer 'p1'" true (has_sub ~sub:"'p1'" msg));
@@ -4883,6 +4916,211 @@ to = "%s"
   let state = deliver state "a" "r2" "a5" in
   ignore (stall state "a" "r2" "a6")
 
+(* #58026: Ref-less envelopes (Turn_closed, Tool_settled, Group_all_idle,
+   ref-less Barrier_released) with causal roots must hash their causal root
+   identities instead of per-occurrence event_id so repeated deliveries into
+   turnless targets (Mod_addon / Mod_fusion) and carry cables engage
+   Sample & Hold and stall once instead of looping forever. Independent
+   ref-less occurrences with causes = [] remain distinguished by event_id. *)
+let test_refless_causal_digest_and_turnless_hold () =
+  let module S = Patchbay_signal in
+  let module P = Patchbay_producer in
+  let module E = Patchbay_engine in
+  let root id rev visits : S.causal_root =
+    { root_event_id = id; revision_digest = rev; visits }
+  in
+  let visit : S.cable_visit =
+    { patch_id = "p"; cable_id = "c"; recipient = S.Keeper_visit "maker" }
+  in
+  let r1 = root "orig-1" "rev-1" [] in
+  let r1_visited = root "orig-1" "rev-1" [ visit ] in
+  let r2 = root "orig-2" "rev-2" [] in
+  (* 1. Digest laws: causal identity ignores event_id and visits; collision-free;
+        independent causes = [] keeps per-occurrence event_id. *)
+  let d1 = S.envelope_revision_digest (close_event "maker" "turn-1" [ r1 ]) in
+  let d1_again =
+    S.envelope_revision_digest (close_event "maker" "turn-2" [ r1_visited ])
+  in
+  let d2 = S.envelope_revision_digest (close_event "maker" "turn-3" [ r2 ]) in
+  Alcotest.(check string)
+    "same causal root ignores event_id and visits" d1 d1_again;
+  Alcotest.(check bool)
+    "different causal root advances digest" false (String.equal d1 d2);
+  let d_indep_1 = S.envelope_revision_digest (close_event "maker" "indep-1" []) in
+  let d_indep_2 = S.envelope_revision_digest (close_event "maker" "indep-2" []) in
+  Alcotest.(check bool)
+    "independent ref-less occurrences stay distinct" false
+    (String.equal d_indep_1 d_indep_2);
+  Alcotest.(check bool)
+    "causal digest is distinct from independent event digest" false
+    (String.equal d1 d_indep_1);
+  let d_at_a =
+    S.envelope_revision_digest (close_event "maker" "t1" [ root "a@b" "c" [] ])
+  in
+  let d_at_b =
+    S.envelope_revision_digest (close_event "maker" "t2" [ root "a" "b@c" [] ])
+  in
+  Alcotest.(check bool)
+    "causal digest distinguishes '@' boundary" false (String.equal d_at_a d_at_b);
+  let d_pipe_a =
+    S.envelope_revision_digest
+      (close_event "maker" "t1" [ root "x" "1|cause:1:y@1:2" [] ])
+  in
+  let d_pipe_b =
+    S.envelope_revision_digest
+      (close_event "maker" "t2" [ root "x" "1" []; root "y" "2" [] ])
+  in
+  Alcotest.(check bool)
+    "causal digest distinguishes '|' boundary" false
+    (String.equal d_pipe_a d_pipe_b);
+  (* 2. Turnless targets (Mod_addon in.refresh, Mod_addon in.act, Mod_fusion
+        in.deliberate) hold repeated ref-less Turn_closed, Tool_settled,
+        Group_all_idle, and ref-less Join Barrier_released on unchanged causes. *)
+  let is_dispatch = function
+    | E.Trigger_addon_refresh _ | E.Trigger_addon_act _
+    | E.Trigger_fusion_deliberate _ ->
+        true
+    | E.Wake_keeper _ | E.Enqueued_group_inbox _ | E.Emit_derived_trigger _
+    | E.Quorum_understaffed _ ->
+        false
+  in
+  let reopen st =
+    match E.state_of_yojson (E.state_to_yojson st) with
+    | Ok s -> s
+    | Error detail -> Alcotest.fail detail
+  in
+  let squad = must_id "squad" in
+  let tool_event id causes =
+    let env =
+      P.envelope
+        (P.Tool_settled
+           { event_id = id; tool_name = "inspect"; outcome = P.Succeeded; actor = Some "maker" })
+    in
+    { env with causes }
+  in
+  let idle_event id causes =
+    let env = P.envelope (P.Group_all_idle { event_id = id; group_id = squad }) in
+    { env with causes }
+  in
+  let check_target (target, idle_port) =
+    let patch =
+      must_parse_patch ~id:"refless-turnless"
+        (Printf.sprintf
+           {|
+[patch]
+name = "Ref-less turnless hold"
+operator_authority = true
+[[utilities]]
+id = "j"
+kind = "join"
+slots = ["s1", "s2"]
+[[cables]]
+id = "c-turn"
+from = "keeper:maker.out.turn_closed"
+to = "%s"
+[[cables]]
+id = "c-tool"
+from = "tool:inspect.out.succeeded"
+to = "%s"
+[[cables]]
+id = "c-idle"
+from = "group:squad.out.%s"
+to = "%s"
+[[cables]]
+id = "j-s1"
+from = "keeper:joined.out.turn_closed"
+to = "utility:j.in.slot:s1"
+[[cables]]
+id = "j-s2"
+from = "keeper:joined.out.turn_closed"
+to = "utility:j.in.slot:s2"
+[[cables]]
+id = "c-join"
+from = "utility:j.out.fire"
+to = "%s"
+|}
+           target target idle_port target target)
+    in
+    let step st env =
+      E.step_trigger ~patches:[ patch ] ~rosters:[] ~eval_gate:(fun _ -> true)
+        ~owner_of_subject:(fun ~subject_key:_ -> None) st env
+    in
+    let check_sequence ~label ~expected_stall_source ~mk =
+      let st, fx1 = step E.empty_state (mk "ev-1" [ r1 ]) in
+      Alcotest.(check int) (label ^ ": 1st delivers") 1
+        (List.length (List.filter is_dispatch fx1));
+      Alcotest.(check (list string)) (label ^ ": 1st has no stall") []
+        (feedback_stalls fx1);
+      let st, fx2 = step st (mk "ev-2" [ r1_visited ]) in
+      Alcotest.(check int) (label ^ ": 2nd held") 0
+        (List.length (List.filter is_dispatch fx2));
+      Alcotest.(check (list string)) (label ^ ": 2nd stalls once")
+        [ expected_stall_source ] (feedback_stalls fx2);
+      let st, fx3 = step (reopen st) (mk "ev-3" [ r1_visited ]) in
+      Alcotest.(check int) (label ^ ": 3rd stays quiet after restart") 0
+        (List.length (List.filter is_dispatch fx3));
+      Alcotest.(check (list string)) (label ^ ": 3rd emits no second stall") []
+        (feedback_stalls fx3);
+      let st, fx4 = step st (mk "ev-4" [ r2; r1_visited ]) in
+      Alcotest.(check int) (label ^ ": new causal root delivers again") 1
+        (List.length (List.filter is_dispatch fx4));
+      Alcotest.(check (list string)) (label ^ ": new root has no stall") []
+        (feedback_stalls fx4);
+      st
+    in
+    ignore
+      (check_sequence ~label:(target ^ " turn_closed")
+         ~expected_stall_source:"keeper:maker" ~mk:(close_event "maker"));
+    let st_tool =
+      check_sequence ~label:(target ^ " tool_settled")
+        ~expected_stall_source:"tool:inspect" ~mk:tool_event
+    in
+    let _, fx_indep = step st_tool (tool_event "indep-tool" []) in
+    Alcotest.(check int)
+      (target ^ " independent tool_settled still delivers") 1
+      (List.length (List.filter is_dispatch fx_indep));
+    ignore
+      (check_sequence ~label:(target ^ " group_all_idle")
+         ~expected_stall_source:"group:squad" ~mk:idle_event);
+    ignore
+      (check_sequence ~label:(target ^ " ref-less join barrier_released")
+         ~expected_stall_source:"utility:j" ~mk:(close_event "joined"))
+  in
+  List.iter check_target
+    [
+      ("addon:run1/worker.in.refresh", "all_idle");
+      ("addon:run1/worker.in.act:go", "all_idle");
+      ("fusion:judge.in.deliberate", "all");
+    ];
+  (* 3. Carry cable receiving repeated ref-less causal events holds quietly
+        without emitting Patch_stalled, and delivers again on new causal work. *)
+  let carry_patch =
+    must_parse_patch ~id:"refless-carry"
+      {|
+[patch]
+name = "Ref-less carry hold"
+[[cables]]
+id = "carry-close"
+from = "keeper:maker.out.turn_closed"
+to = "keeper:watcher.in.inbox"
+wake = "carry"
+exclude_actor = false
+|}
+  in
+  let step_carry st env =
+    E.step_trigger ~patches:[ carry_patch ] ~rosters:[] ~eval_gate:(fun _ -> true)
+      ~owner_of_subject:(fun ~subject_key:_ -> None) st env
+  in
+  let st, fx1 = step_carry E.empty_state (close_event "maker" "c1" [ r1 ]) in
+  Alcotest.(check (list string)) "carry 1st delivers" [ "watcher" ]
+    (woke_keepers fx1);
+  let st, fx2 = step_carry st (close_event "maker" "c2" [ r1_visited ]) in
+  Alcotest.(check (list string)) "carry 2nd suppressed" [] (woke_keepers fx2);
+  Alcotest.(check (list string)) "carry never stalls" [] (feedback_stalls fx2);
+  let _, fx3 = step_carry st (close_event "maker" "c3" [ r2 ]) in
+  Alcotest.(check (list string)) "carry advances on new causal root" [ "watcher" ]
+    (woke_keepers fx3)
+
 (* Engine coverage for a repeated carry revision: no new dispatch and no
    Patch_stalled announcement. This complements the extracted decision table. *)
 let test_engine_carry_repeat_is_quiet () =
@@ -5231,6 +5469,12 @@ let test_save_atomic_refuses_inserts_until_they_run () =
           (Printf.sprintf "%s: the refusal names [[inserts]]: %s" label msg)
           true
           (names "[[inserts]] do not run yet" msg)
+    | Error (Patchbay_toml.Save_unproduced_cables errs) ->
+        Alcotest.failf
+          "%s: [[inserts]] came back as unproduced cables: %s" label
+          (errs
+          |> List.map Patchbay_toml.unproduced_cable_to_string
+          |> String.concat "; ")
     | Error (Patchbay_toml.Save_storage_failed { detail = msg; step = _ }) ->
         Alcotest.failf "%s: [[inserts]] came back as a storage failure: %s" label
           msg
@@ -5249,6 +5493,12 @@ let test_save_atomic_refuses_inserts_until_they_run () =
             true
             (names "requires Operator" msg
             && not (names "[[inserts]] do not run yet" msg))
+      | Error (Patchbay_toml.Save_unproduced_cables errs) ->
+          Alcotest.failf
+            "a Keeper's authority refusal came back as unproduced cables: %s"
+            (errs
+            |> List.map Patchbay_toml.unproduced_cable_to_string
+            |> String.concat "; ")
       | Error (Patchbay_toml.Save_storage_failed { detail = msg; step = _ }) ->
           Alcotest.failf "a Keeper's refusal came back as a storage failure: %s" msg
       | Ok () -> Alcotest.fail "a Keeper saved a patch that declares [[inserts]]");
@@ -5303,6 +5553,206 @@ let test_save_atomic_refuses_inserts_until_they_run () =
         "the saved file declares no [[inserts]]" false
         (names "[[inserts]]"
            (In_channel.with_open_bin (path config_root) In_channel.input_all)))
+
+(* #58026: save_atomic refuses cables whose source jack has no runtime
+   producer (tool:*.out.called, board:*.out.*) with a typed
+   Save_unproduced_cables error, while scan_dir/parse_toml still load
+   pre-existing files on disk and produced/engine/utility jacks still save. *)
+let test_save_atomic_refuses_unproduced_cables () =
+  let module FC = Patchbay_first_class in
+  let make_doc ?(operator_authority = false) ?(utilities = []) ~id cables :
+      Patchbay_toml.patch_doc =
+    {
+      id;
+      name = "Dead cable check";
+      description = "";
+      enabled = true;
+      operator_authority;
+      archetype = None;
+      cover = None;
+      mounted = [];
+      bays = [];
+      utilities;
+      cables;
+      inserts = [];
+    }
+  in
+  let called_cable =
+    make_cable ~id:"c-tool-called" ~from_owner:(FC.Mod_tool "masc_transition")
+      ~from_port:FC.Out_tool_called ~to_target:(FC.Mod_keeper "alice")
+      ~to_port:FC.In_keeper_inbox ()
+  in
+  let rfc = must_id "rfc" in
+  let board_cables =
+    [
+      make_cable ~id:"c-board-post" ~from_owner:(FC.Mod_board (FC.Sub_board rfc))
+        ~from_port:FC.Out_board_post_published ~to_target:(FC.Mod_keeper "alice")
+        ~to_port:FC.In_keeper_inbox ();
+      make_cable ~id:"c-board-comment"
+        ~from_owner:(FC.Mod_board (FC.Sub_board rfc))
+        ~from_port:FC.Out_board_comment_published
+        ~to_target:(FC.Mod_keeper "alice") ~to_port:FC.In_keeper_inbox ();
+      make_cable ~id:"c-board-upvote"
+        ~from_owner:(FC.Mod_board (FC.Sub_board rfc))
+        ~from_port:FC.Out_board_upvoted ~to_target:(FC.Mod_keeper "alice")
+        ~to_port:FC.In_keeper_inbox ();
+      make_cable ~id:"c-board-all" ~from_owner:(FC.Mod_board FC.All_boards)
+        ~from_port:FC.Out_all ~to_target:(FC.Mod_keeper "alice")
+        ~to_port:FC.In_keeper_inbox ();
+    ]
+  in
+  let expect_unproduced ~label expected_pairs result =
+    match result with
+    | Error (Patchbay_toml.Save_unproduced_cables errs) ->
+        let actual =
+          List.map
+            (fun (e : Patchbay_toml.unproduced_cable) ->
+              (e.cable_id, FC.out_jack_to_string e.from_jack))
+            errs
+        in
+        Alcotest.(check (list (pair string string))) label expected_pairs actual
+    | Error (Patchbay_toml.Save_rejected msg) ->
+        Alcotest.failf "%s: expected Save_unproduced_cables, got Save_rejected: %s"
+          label msg
+    | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
+        Alcotest.failf
+          "%s: expected Save_unproduced_cables, got Save_storage_failed: %s"
+          label detail
+    | Ok () -> Alcotest.failf "%s: expected refusal, got Ok ()" label
+  in
+  with_temp_dir (fun config_root ->
+      let called_doc = make_doc ~id:"dead-tool" [ called_cable ] in
+      expect_unproduced ~label:"tool:X.out.called refused"
+        [ ("c-tool-called", "tool:masc_transition.out.called") ]
+        (Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+           ~existing:None called_doc);
+      Alcotest.(check bool)
+        "dead-tool.toml not created on disk" false
+        (Sys.file_exists (Patchbay_toml.patch_file_path ~config_root ~id:"dead-tool"));
+      let board_doc = make_doc ~id:"dead-board" board_cables in
+      expect_unproduced ~label:"board outputs refused"
+        [
+          ("c-board-post", "board:rfc.out.post_published");
+          ("c-board-comment", "board:rfc.out.comment_published");
+          ("c-board-upvote", "board:rfc.out.upvoted");
+          ("c-board-all", "domain:board.out.all");
+        ]
+        (Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+           ~existing:None board_doc);
+      Alcotest.(check bool)
+        "dead-board.toml not created on disk" false
+        (Sys.file_exists
+           (Patchbay_toml.patch_file_path ~config_root ~id:"dead-board"));
+      (* Authority check runs before dead-cable check: a Keeper wiring in.act
+         from tool:X.out.called hears authority denial first. *)
+      let unauth_act_dead =
+        make_doc ~id:"keeper-act-dead" ~operator_authority:true
+          [
+            make_cable ~id:"c-act-dead"
+              ~from_owner:(FC.Mod_tool "masc_transition")
+              ~from_port:FC.Out_tool_called
+              ~to_target:(FC.Mod_addon { run_id = "r1"; installation_id = "a1" })
+              ~to_port:(FC.In_addon_act "run") ();
+          ]
+      in
+      (match
+         Patchbay_toml.save_atomic ~config_root
+           ~caller:(Patchbay_toml.Keeper "alice") ~existing:None unauth_act_dead
+       with
+      | Error (Patchbay_toml.Save_rejected _) -> ()
+      | Error (Patchbay_toml.Save_unproduced_cables errs) ->
+          Alcotest.failf
+            "authority refusal should precede unproduced-cable check, got: %s"
+            (errs
+            |> List.map Patchbay_toml.unproduced_cable_to_string
+            |> String.concat "; ")
+      | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
+          Alcotest.failf "unexpected storage failure: %s" detail
+      | Ok () -> Alcotest.fail "keeper saved operator_authority dead patch");
+      (* Pre-existing file on disk with a dead cable still loads via scan_dir;
+         disabling it while keeping the dead cable fails without touching bytes;
+         fixing the cable to out.succeeded saves cleanly. *)
+      let legacy_path =
+        Patchbay_toml.patch_file_path ~config_root ~id:"dead-tool"
+      in
+      Fs_compat.mkdir_p (Patchbay_toml.patches_dir ~config_root);
+      (match
+         Fs_compat.save_file_atomic legacy_path
+           (Patchbay_toml.to_toml_string called_doc)
+       with
+      | Ok () -> ()
+      | Error msg -> Alcotest.failf "seed legacy file failed: %s" msg);
+      let on_disk =
+        match (Patchbay_toml.scan_dir ~config_root).active_patches with
+        | [ ({ id = "dead-tool"; _ } as d) ] -> d
+        | docs ->
+            Alcotest.failf "scan_dir should load pre-existing file, got %d"
+              (List.length docs)
+      in
+      let before = In_channel.with_open_bin legacy_path In_channel.input_all in
+      expect_unproduced ~label:"disabling while keeping dead cable refused"
+        [ ("c-tool-called", "tool:masc_transition.out.called") ]
+        (Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+           ~existing:(Some on_disk) { on_disk with enabled = false });
+      Alcotest.(check string)
+        "pre-existing file bytes unchanged after refusal" before
+        (In_channel.with_open_bin legacy_path In_channel.input_all);
+      let fixed_cable =
+        {
+          called_cable with
+          from_jack =
+            { owner = FC.Mod_tool "masc_transition"; port = FC.Out_tool_succeeded };
+        }
+      in
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+           ~existing:(Some on_disk)
+           { on_disk with enabled = false; cables = [ fixed_cable ] }
+       with
+      | Ok () -> ()
+      | Error err ->
+          Alcotest.failf "fixed cable should save: %s" (save_error_text err));
+      (* Produced observer jacks, engine stall jacks, utility outputs, and
+         add-on outputs all pass validate_produced_cables and save_atomic. *)
+      let g_id = must_id "g" in
+      let rev_id = must_id "reviewers" in
+      let live_doc =
+        make_doc ~id:"all-live"
+          ~utilities:[ (g_id, `Gate (Patchbay_signal.Gate_const true)) ]
+          [
+            make_cable ~id:"c-tool-ok"
+              ~from_owner:(FC.Mod_tool "masc_transition")
+              ~from_port:FC.Out_tool_succeeded ~to_target:(FC.Mod_keeper "alice")
+              ~to_port:FC.In_keeper_inbox ();
+            make_cable ~id:"c-tool-fail"
+              ~from_owner:(FC.Mod_tool "masc_transition")
+              ~from_port:FC.Out_tool_failed ~to_target:(FC.Mod_keeper "alice")
+              ~to_port:FC.In_keeper_inbox ();
+            make_cable ~id:"c-tool-all"
+              ~from_owner:(FC.Mod_tool "masc_transition") ~from_port:FC.Out_all
+              ~to_target:(FC.Mod_utility g_id) ~to_port:FC.In_utility_trigger ();
+            make_cable ~id:"c-gate-fire" ~from_owner:(FC.Mod_utility g_id)
+              ~from_port:FC.Out_utility_fire ~to_target:(FC.Mod_keeper "bob")
+              ~to_port:FC.In_keeper_inbox ();
+            make_cable ~id:"c-keeper-stalled"
+              ~from_owner:(FC.Mod_keeper "alice") ~from_port:FC.Out_stalled
+              ~to_target:(FC.Mod_keeper "oncall") ~to_port:FC.In_keeper_inbox ();
+            make_cable ~id:"c-group-stalled"
+              ~from_owner:(FC.Mod_group rev_id) ~from_port:FC.Out_stalled
+              ~to_target:(FC.Mod_keeper "oncall") ~to_port:FC.In_keeper_inbox ();
+            make_cable ~id:"c-addon-out"
+              ~from_owner:(FC.Mod_addon { run_id = "r1"; installation_id = "a1" })
+              ~from_port:(FC.Out_addon_output "rows")
+              ~to_target:(FC.Mod_keeper "alice") ~to_port:FC.In_keeper_inbox ();
+          ]
+      in
+      match
+        Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+          ~existing:None live_doc
+      with
+      | Ok () -> ()
+      | Error err ->
+          Alcotest.failf "all live jacks should save: %s" (save_error_text err))
 
 (* --- #58027: values the parser accepts but no event can match --- *)
 
@@ -5433,6 +5883,11 @@ let test_save_atomic_sees_enabled_peers_in_quarantine () =
             (Printf.sprintf "the refusal names p1 and p4: %s" msg)
             true
             (names "'p1'" msg && names "'p4'" msg)
+      | Error (Patchbay_toml.Save_unproduced_cables errs) ->
+          Alcotest.failf "p4's cycle came back as unproduced cables: %s"
+            (errs
+            |> List.map Patchbay_toml.unproduced_cable_to_string
+            |> String.concat "; ")
       | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
           Alcotest.failf "p4's cycle came back as a storage failure: %s" detail
       | Ok () ->
@@ -5464,6 +5919,13 @@ let test_save_atomic_sees_enabled_peers_in_quarantine () =
       | Error (Patchbay_toml.Save_rejected msg) ->
           Alcotest.failf
             "an enabled patch off the p1-p2 cycle was refused: %s" msg
+      | Error (Patchbay_toml.Save_unproduced_cables errs) ->
+          Alcotest.failf
+            "an enabled patch off the p1-p2 cycle came back as unproduced \
+             cables: %s"
+            (errs
+            |> List.map Patchbay_toml.unproduced_cable_to_string
+            |> String.concat "; ")
       | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
           Alcotest.failf
             "an enabled patch off the p1-p2 cycle hit a storage failure: %s"
@@ -5693,6 +6155,8 @@ let () =
             test_patchbay_toml_archetype_and_cover;
           Alcotest.test_case "save_atomic refuses [[inserts]] until they run"
             `Quick test_save_atomic_refuses_inserts_until_they_run;
+          Alcotest.test_case "save_atomic refuses dead/unproduced cables" `Quick
+            test_save_atomic_refuses_unproduced_cables;
         ] );
       ( "patchbay_engine",
         [
@@ -5747,6 +6211,9 @@ let () =
           Alcotest.test_case
             "Fusion announces one stall per held subject revision"
             `Quick (test_turnless_stall_follows_the_held_revision "fusion:judge.in.deliberate");
+          Alcotest.test_case
+            "ref-less causal events into turnless targets and carry cables hold and stall"
+            `Quick test_refless_causal_digest_and_turnless_hold;
           Alcotest.test_case
             "a repeated revision on a carry cable is quiet, not stalled"
             `Quick test_engine_carry_repeat_is_quiet;

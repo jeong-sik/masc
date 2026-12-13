@@ -5757,6 +5757,32 @@ let test_patchbay_save_and_delete_patch_authority () =
   Alcotest.(check bool)
     "the refusal names [[inserts]]" true
     (String.length reason >= 11 && String.equal (String.sub reason 0 11) "[[inserts]]");
+  (* #58026: savePatch refuses dead/unproduced cables such as tool:*.out.called
+     or board:*.out.* so unproduced wires are never saved. *)
+  let dead_tool_called_toml =
+    "[patch]\nname = \"Dead Tool Called\"\noperator_authority = false\n\n\
+     [[cables]]\nid = \"c-called\"\nfrom = \"tool:masc_transition.out.called\"\n\
+     to = \"keeper:alpha.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n"
+  in
+  let r_dead_tool =
+    run_save ~caller:admin ~id:"dead-tool-called" ~toml:dead_tool_called_toml
+  in
+  Alcotest.(check string)
+    "dead tool out.called cable fails validation" "PatchValidationFailure"
+    (gql_string (gql_member "__typename" r_dead_tool));
+  let dead_board_toml =
+    "[patch]\nname = \"Dead Board\"\noperator_authority = false\n\n\
+     [[cables]]\nid = \"c-board\"\nfrom = \"board:rfc.out.post_published\"\n\
+     to = \"keeper:alpha.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n"
+  in
+  let r_dead_board =
+    run_save ~caller:admin ~id:"dead-board" ~toml:dead_board_toml
+  in
+  Alcotest.(check string)
+    "dead board cable fails validation" "PatchValidationFailure"
+    (gql_string (gql_member "__typename" r_dead_board));
   let r_admin = run_save ~caller:admin ~id:"guard-insert" ~toml:op_only_toml in
   Alcotest.(check string)
     "admin allowed on operator_authority" "SavePatchSuccess"

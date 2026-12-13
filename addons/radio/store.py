@@ -3156,10 +3156,8 @@ class RadioStore:
         )
         for sid in ids:
             ask = self.question_for_segment(sid)
-            if ask and self.resolve_panel_ask(
-                ask["id"], AskState.WITHDRAWN, decline_reason="queue_expired", now=now,
-            ):
-                self._withdraw_panel_notice(SignalKind.PANEL_ASK, ask["id"])
+            if ask:
+                self._withdraw_expired_question(ask["id"], now)
             # A guest did accept this turn. Keep their decision and only
             # retire the pending host notice for the unplayed recording.
             reply = self.db.execute(
@@ -3169,6 +3167,23 @@ class RadioStore:
             if reply:
                 self._withdraw_panel_notice(SignalKind.PANEL_REPLY, reply["id"])
         return ids
+
+    def _withdraw_expired_question(self, ask_id: str, now: float):
+        if self.resolve_panel_ask(ask_id, AskState.WITHDRAWN, decline_reason="queue_expired", now=now):
+            self._withdraw_panel_notice(SignalKind.PANEL_ASK, ask_id)
+
+    def recover_expired_panel_asks(self, now: float):
+        # Older workers retired the audio alone. Never charge a guest with
+        # missing a question the station did not play.
+        with self.transaction():
+            rows = self.db.execute(
+                """SELECT a.id FROM panel_asks a JOIN segments q ON q.id=a.ask_segment_id
+                   WHERE a.state='open' AND q.status='cancelled'
+                     AND q.started_at IS NULL AND q.created_at < ?""",
+                (self.queue_cutoff(now),),
+            ).fetchall()
+            for row in rows:
+                self._withdraw_expired_question(row["id"], now)
 
     def _withdraw_panel_notice(self, kind: SignalKind, ask_id: str):
         self.db.execute(

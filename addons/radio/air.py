@@ -681,6 +681,7 @@ class AirEngine:
                 recovered += 1
         recovered += self.store.reconcile_orphaned_playing(ts)
         self.expire_queue(ts)
+        self.store.recover_expired_panel_asks(ts)
         self.scripts.recover_expired_notices(ts)
         # A restart should cover an already idle scheduled station immediately.
         st = self.config.station
@@ -1092,13 +1093,18 @@ class AirEngine:
                     self.scripts.cancel_unplayed(segment_id, "queue_expired", now)
 
     async def _tick_locked(self, now: float | None = None) -> tuple[str, dict | None] | None:
-        ts = float(self.clock()) if now is None else now
         self._next_boundary = None
         self._fallback_channels.clear()
         if self._shutting_down:
             self._retire_fallbacks()
             await self._discard_standby(list(self._standby))
             return ("stop", None)
+        # Cancelling in-flight audio for a removed channel can cross a
+        # playout deadline. Sample the live clock after that wait.
+        st = self.config.station
+        enabled_ids = {c.id for c in st.channels if c.enabled}
+        await self._discard_standby(self._standby.keys() - enabled_ids)
+        ts = float(self.clock()) if now is None else now
         if ts - self._last_news_check >= 10.0:
             self._last_news_check = ts
             self.publisher_previews.retire(ts)
@@ -1110,12 +1116,9 @@ class AirEngine:
                 self.store.reconcile_orphaned_playing(ts)
             protected = {buf.spot.audio_file for buf in self._standby.values() if buf.spot}
             self.store.retire_expired_audio(now=ts, protected=protected, library=self.breaks.library if self.breaks else None)
-        st = self.config.station
         if st != self._roster:
             self._reconcile_roster(st, ts)
             self._roster = st
-        enabled_ids = {c.id for c in st.channels if c.enabled}
-        await self._discard_standby(self._standby.keys() - enabled_ids)
         pending_action: tuple[str, dict | None] | None = None
         for retired in self._active_slot_state.keys() - enabled_ids:
             self._reset_host_wait(retired)
@@ -2330,7 +2333,7 @@ class AirEngine:
         if takeover:
             await self._play_takeover(takeover)
         if self.store.mode() == PlaybackMode.LIVE and self.current_air(ch_post, post_ts) is None:
-            await self.tick(post_ts)
+            await self.tick(now)
 
         return {
             "channel": ch_post.id,
@@ -2475,7 +2478,7 @@ class AirEngine:
         self.store.cancel_open_standby_offers(ch.id, reason="primary_returned", now=ts)
         self.notify_change(ch.id, "play_track")
         if mode == PlaybackMode.LIVE and self.current_air(ch, ts) is None:
-            await self.tick(ts)
+            await self.tick(now)
         return {"channel": ch.id, "track_segment": keeper_segment(seg)}
 
     async def panel_reply(
@@ -2676,7 +2679,7 @@ class AirEngine:
             mark_effect()
         self.notify_change(ch_id, "panel_reply")
         if self.store.mode() == PlaybackMode.LIVE and self.current_air(ch_post, post_ts) is None:
-            await self.tick(post_ts)
+            await self.tick(now)
 
         out = {
             "channel": ch_id,
@@ -2921,7 +2924,7 @@ class AirEngine:
         self._pending_wake_at.pop((ch_id, offer["primary_host"]), None)
         self.notify_change(ch_id, "standby_reply")
         if self.store.current_segment(ch_id) is None and self.store.mode() == PlaybackMode.LIVE:
-            await self.tick(post_ts)
+            await self.tick(now)
 
         return {
             "channel": ch_id,
@@ -3100,7 +3103,7 @@ class AirEngine:
         if approval is not None and takeover:
             await self._play_takeover(takeover)
         if self.store.current_segment(ch.id) is None and self.store.mode() == PlaybackMode.LIVE:
-            await self.tick(post_ts)
+            await self.tick(now)
         return {"item": self.store.get_newsroom_item(updated["id"]) if updated else None,
                 "segment": keeper_segment(self.store.get_segment(seg["id"]))}
 
@@ -3249,11 +3252,6 @@ class AirEngine:
         now: float | None = None,
         mark_effect=None,
     ) -> dict:
-        ts = float(self.clock()) if now is None else now
-        st = self.config.station
-        ch = self._resolve_channel(channel, actor, ts)
-        self._check_host_authority(st, ch, actor, ts)
-
         # Station-wide PAUSE/RESUME impacts all channels and rehearsal mode -> operator-only
         if command in (ControlCommand.PAUSE, ControlCommand.RESUME) and actor is not None:
             raise ValueError("Station-wide pause and resume require operator authority")
@@ -3261,6 +3259,10 @@ class AirEngine:
         local_action: tuple[str, dict | None] | None = None
         result: dict | None = None
         async with self._tick_lock:
+            ts = float(self.clock()) if now is None else now
+            st = self.config.station
+            ch = self._resolve_channel(channel, actor, ts)
+            self._check_host_authority(st, ch, actor, ts)
             if mark_effect is not None:
                 mark_effect()
             if command == ControlCommand.PAUSE:
@@ -3277,7 +3279,7 @@ class AirEngine:
                 result = {"channel": ch.id, "mode": PlaybackMode.OFF.value}
             elif command == ControlCommand.RESUME:
                 self.store.set_mode(PlaybackMode.LIVE)
-                local_action = await self._tick_locked(ts)
+                local_action = await self._tick_locked(now)
                 result = {"channel": ch.id, "mode": PlaybackMode.LIVE.value}
             elif command == ControlCommand.SKIP:
                 cur = self.store.current_segment(ch.id)
@@ -3285,7 +3287,7 @@ class AirEngine:
                     self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)
                     if ch.id == self.local.playing_channel:
                         local_action = ("stop", None)
-                tick_action = await self._tick_locked(ts)
+                tick_action = await self._tick_locked(now)
                 if tick_action is not None:
                     local_action = tick_action
                 result = {"channel": ch.id, "skipped": cur["id"] if cur else None}
